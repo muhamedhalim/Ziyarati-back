@@ -66,6 +66,19 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
   private lastPauseLogAt?: number;
 
   private readonly intervalMs = Number(process.env.OUTBOX_POLL_MS ?? '1000');
+  /**
+   * Idle back-off ceiling (perf/cost audit P1-4, DB-1). With nothing to publish the relay used to open a
+   * transaction every `intervalMs` - ~3,600 an hour per worker, most of the database's idle commits. While the
+   * table stays empty the wait now doubles (1 s, 2 s, 4 s ...) up to this ceiling and snaps back to
+   * `intervalMs` the moment a row is claimed, so under load nothing changes and an idle system adds at most
+   * this much latency to the first publish. Set it equal to OUTBOX_POLL_MS to restore the fixed cadence.
+   */
+  private readonly idleMaxMs = Math.max(
+    Number(process.env.OUTBOX_POLL_MS ?? '1000'),
+    Number(process.env.OUTBOX_IDLE_MAX_MS ?? '5000'),
+  );
+  private idleWaitMs = this.intervalMs;
+  private nextDueAt = 0;
   private readonly batchSize = Number(process.env.OUTBOX_BATCH ?? '100');
   private readonly maxAttempts = Number(process.env.OUTBOX_MAX_ATTEMPTS ?? '20');
   /** How often the stuck-PUBLISHING recovery sweep runs — deliberately slower than the main poll (that loop is cheap; this one is a safety net, not the hot path). */
@@ -95,6 +108,7 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
 
   private async tick(): Promise<void> {
     if (this.running || this.stopped) return;
+    if (Date.now() < this.nextDueAt) return; // idle back-off: no DB work on this beat
     this.running = true;
     try {
       // RL-08: while Redis is near maxmemory, leave rows PENDING in Postgres
@@ -105,7 +119,15 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
         return;
       }
       this.pausedSince = undefined;
-      await this.drainBatch();
+      const claimed = await this.drainBatch();
+      if (claimed > 0) {
+        this.idleWaitMs = this.intervalMs;
+        this.nextDueAt = 0;
+      } else {
+        // Half a beat of slack so a wait that is a whole number of beats is not stretched by one.
+        this.nextDueAt = Date.now() + this.idleWaitMs - this.intervalMs / 2;
+        this.idleWaitMs = Math.min(this.idleWaitMs * 2, this.idleMaxMs);
+      }
     } catch (err) {
       this.logger.error(`relay tick error: ${(err as Error)?.message}`);
     } finally {
@@ -126,11 +148,13 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
     );
   }
 
-  private async drainBatch(): Promise<void> {
+  /** Returns how many rows were claimed, so `tick` can tell an idle poll from a busy one. */
+  private async drainBatch(): Promise<number> {
     const claimed = await this.claimBatch();
     for (const row of claimed) {
       await this.publishAndMark(row);
     }
+    return claimed.length;
   }
 
   /** Phase 1 — short transaction: atomically claim a batch (PENDING → PUBLISHING). */

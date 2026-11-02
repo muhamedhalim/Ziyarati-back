@@ -157,6 +157,29 @@ run "log_groups_are_retained_and_encrypted" {
   }
 }
 
+# Perf/cost audit P1-1: Container Insights (~$18-20/month) is off by default and opt-in.
+run "container_insights_is_off_by_default_and_opt_in" {
+  command = plan
+
+  assert {
+    condition     = one([for s in aws_ecs_cluster.this.setting : s.value if s.name == "containerInsights"]) == "disabled"
+    error_message = "Container Insights must be disabled unless asked for"
+  }
+}
+
+run "container_insights_can_be_enabled" {
+  command = plan
+
+  variables {
+    container_insights = "enabled"
+  }
+
+  assert {
+    condition     = one([for s in aws_ecs_cluster.this.setting : s.value if s.name == "containerInsights"]) == "enabled"
+    error_message = "container_insights = enabled must reach the cluster setting"
+  }
+}
+
 # RL-03: the request-count policy is opt-in — off unless a target is given.
 run "request_count_scaling_is_off_by_default" {
   command = plan

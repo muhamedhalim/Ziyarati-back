@@ -61,6 +61,14 @@ resource "aws_db_parameter_group" "this" {
     apply_method = "pending-reboot"
   }
 
+  # Query history must not capture secrets. pg_stat_statements normalises ordinary
+  # queries (literals become $n) but stores UTILITY statements verbatim, e.g.
+  # `ALTER ROLE ... PASSWORD '...'`, so utility tracking stays off.
+  parameter {
+    name  = "pg_stat_statements.track_utility"
+    value = "off"
+  }
+
   lifecycle {
     create_before_destroy = true
   }

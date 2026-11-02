@@ -60,8 +60,8 @@ db = {
   max_connections          = 300
   allocated_storage_gb     = 50
   max_allocated_storage_gb = 200
-  backup_retention_days    = 14    # value used when backup_enabled = true (official launch)
-  backup_enabled           = true  # re-enabled 2026-10-16: retention = backup_retention_days (14); trial phase over
+  backup_retention_days    = 35    # PITR window AND AWS Backup vault retention (was 14; 35 per AWS-RDS-DATABASE-STRATEGY-2026-10-30.md, ~$0 at 21 MB)
+  backup_enabled           = true  # re-enabled 2026-10-16: retention = backup_retention_days; trial phase over
   apply_immediately        = false # was true for the 2026-10-16 changes (applied); keep false
 }
 

@@ -1027,6 +1027,7 @@ export const validate = (config: Record<string, unknown>) => {
     DLQ_WARN_THRESHOLD: Joi.number().integer().min(0),
     METRICS_QUEUE_DEPTH_POLL_MS: Joi.number().integer().min(1),
     OUTBOX_POLL_MS: Joi.number().integer().min(1),
+    OUTBOX_IDLE_MAX_MS: Joi.number().integer().min(1),
     OUTBOX_BATCH: Joi.number().integer().min(1),
     OUTBOX_MAX_ATTEMPTS: Joi.number().integer().min(1),
     OUTBOX_RECOVERY_POLL_MS: Joi.number().integer().min(1),
@@ -1055,6 +1056,7 @@ export const validate = (config: Record<string, unknown>) => {
     // platform-maintenance.service.ts).
     PLATFORM_API_LOG_ENABLED: Joi.string().valid('true', 'false'),
     PLATFORM_API_LOG_SAMPLE: Joi.number().min(0).max(1),
+    PLATFORM_API_LOG_ERROR_PER_MIN: Joi.number().integer().min(0),
     PLATFORM_API_LOG_RETENTION_DAYS: Joi.number().integer().min(1),
     PLATFORM_WEBHOOK_LOG_RETENTION_DAYS: Joi.number().integer().min(1),
 
@@ -1063,6 +1065,8 @@ export const validate = (config: Record<string, unknown>) => {
     // can never disable authorization; this makes it a loud boot error instead.
     ACCESS_POLICY_MODE: Joi.string().valid('shadow', 'enforce'),
     ACCESS_DECISION_CACHE_TTL_MS: Joi.number().integer(),
+    // Authenticated-principal cache (auth/principal-cache.service.ts); <= 0 disables it.
+    PRINCIPAL_CACHE_TTL_MS: Joi.number().integer(),
 
     // Staff invitation lifetime, minutes (auth.service.ts).
     STAFF_INVITATION_TTL_MIN: Joi.number().integer().min(5),

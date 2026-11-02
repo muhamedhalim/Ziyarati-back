@@ -2,6 +2,7 @@ import {
   CallHandler,
   ExecutionContext,
   Injectable,
+  Logger,
   NestInterceptor,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -28,8 +29,9 @@ import { TenantContextService } from '../../../core/tenant-context/tenant-contex
  *
  *   - API-key authenticated requests  -> ALWAYS recorded. Sampling these would
  *     corrupt the per-key usage numbers the table exists to report.
- *   - Responses >= 400                -> ALWAYS recorded. Error and security
- *     visibility must never be probabilistic.
+ *   - Responses >= 400                -> recorded, never sampled; only a burst
+ *     beyond PLATFORM_API_LOG_ERROR_PER_MIN (default 600/min) is counted
+ *     instead of stored (P2-6, see `admitError`).
  *   - Everything else (ordinary cookie/JWT UI traffic) -> sampled at
  *     PLATFORM_API_LOG_SAMPLE.
  *
@@ -49,6 +51,11 @@ import { TenantContextService } from '../../../core/tenant-context/tenant-contex
 export class ApiLoggingInterceptor implements NestInterceptor {
   private readonly enabled: boolean;
   private readonly sample: number;
+  private readonly logger = new Logger('ApiLogging');
+  private readonly errorCapPerMin: number;
+  private errorWindowStart = 0;
+  private errorsAdmitted = 0;
+  private errorsSuppressed = 0;
 
   /**
    * Paths that never produce a row.
@@ -75,6 +82,8 @@ export class ApiLoggingInterceptor implements NestInterceptor {
     const raw = config.get<string>('PLATFORM_API_LOG_SAMPLE');
     const s = Number(raw ?? (isProduction ? '0.1' : '1'));
     this.sample = Number.isFinite(s) ? Math.min(1, Math.max(0, s)) : 1;
+    const cap = Number(config.get<string>('PLATFORM_API_LOG_ERROR_PER_MIN') ?? '600');
+    this.errorCapPerMin = Number.isFinite(cap) && cap >= 0 ? Math.floor(cap) : 600;
   }
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
@@ -103,10 +112,38 @@ export class ApiLoggingInterceptor implements NestInterceptor {
    */
   private shouldRecord(statusCode: number): boolean {
     if (this.sample >= 1) return true;
-    if (statusCode >= 400) return true;
     if (this.apiKeyId() !== undefined) return true;
+    if (statusCode >= 400) return this.admitError();
     if (this.sample <= 0) return false;
     return Math.random() < this.sample;
+  }
+
+  /**
+   * Per-minute ceiling on error rows (perf/cost audit P2-6). Errors are always recorded, which is right
+   * for the odd 401/403/500 - but a scanner or a client in a retry loop can produce thousands a minute and
+   * turn this fire-and-forget write into the busiest statement in the database. Up to
+   * PLATFORM_API_LOG_ERROR_PER_MIN rows per minute are kept (default 600); the rest are counted, not
+   * stored, and the count is logged once when the window rolls over so a burst is still visible. API-key
+   * traffic is exempt (see above) and every error still reaches Prometheus (`recordHttpRequest`).
+   */
+  private admitError(): boolean {
+    const now = Date.now();
+    if (now - this.errorWindowStart >= 60_000) {
+      if (this.errorsSuppressed > 0) {
+        this.logger.warn(
+          `api_logs: ${this.errorsSuppressed} error row(s) not stored in the last minute (cap ${this.errorCapPerMin}/min); Prometheus still counted them`,
+        );
+      }
+      this.errorWindowStart = now;
+      this.errorsAdmitted = 0;
+      this.errorsSuppressed = 0;
+    }
+    if (this.errorsAdmitted < this.errorCapPerMin) {
+      this.errorsAdmitted += 1;
+      return true;
+    }
+    this.errorsSuppressed += 1;
+    return false;
   }
 
   /** API-key principals are synthesized as `apikey:<keyId>` — see ApiKeyAuthGuard. */

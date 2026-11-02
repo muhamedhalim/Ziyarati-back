@@ -7,7 +7,12 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { QueueEvents } from 'bullmq';
 
-import { ALL_QUEUES, bullPrefix, DLQ_QUEUES } from '../queue/queue.constants';
+import {
+  ALL_QUEUES,
+  bullPrefix,
+  DLQ_QUEUES,
+  type QueueName,
+} from '../queue/queue.constants';
 import { eventsConnectionOptions } from '../queue/redis.config';
 import { QueueService } from '../queue/queue.service';
 import { MetricsService } from '../metrics/metrics.service';
@@ -32,6 +37,16 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
   /** Bounded scan per DLQ per sweep (FND-037) — never an unbounded queue walk. */
   private static readonly DLQ_SWEEP_SCAN_CAP = 500;
 
+  /**
+   * Queues that get a `QueueEvents` subscription (perf/cost audit P2-3). Each subscription holds one
+   * blocking Redis connection per worker replica. The four DLQ parks are excluded: no Worker ever
+   * processes them (see `DLQ_QUEUES`), so they can never emit completed / failed / stalled; their depth
+   * is covered by the DLQ poll below, which does not need events.
+   */
+  static readonly EVENT_QUEUES: QueueName[] = ALL_QUEUES.filter(
+    (q) => !DLQ_QUEUES.includes(q),
+  );
+
   private readonly logger = new Logger('QueueMonitor');
   private readonly events: QueueEvents[] = [];
   private dlqTimer?: NodeJS.Timeout;
@@ -54,7 +69,7 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     const connection = eventsConnectionOptions(this.config); // dedicated events profile
-    for (const name of ALL_QUEUES) {
+    for (const name of QueueMonitorService.EVENT_QUEUES) {
       const qe = new QueueEvents(name, { connection, prefix: bullPrefix() });
       // Counting is unconditional (M14 — docs/CACHING_QUEUES_AUDIT.md): unlike
       // the per-job LOG line (deliberately gated behind QUEUE_LOG_COMPLETED,
@@ -97,7 +112,7 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
       this.events.push(qe);
     }
     this.logger.log(
-      `QueueEvents monitoring ${ALL_QUEUES.length} queues (completed-job logging ${this.logCompleted ? 'ON' : 'off'})`,
+      `QueueEvents monitoring ${QueueMonitorService.EVENT_QUEUES.length} queues (completed-job logging ${this.logCompleted ? 'ON' : 'off'})`,
     );
 
     this.dlqTimer = setInterval(() => {

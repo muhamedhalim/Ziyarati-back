@@ -273,6 +273,65 @@ describe('OutboxRelayService', () => {
       expect((service as unknown as { running: boolean }).running).toBe(false);
     });
 
+    describe('P1-4 idle back-off', () => {
+      const tick = () => (service as unknown as { tick: () => Promise<void> }).tick();
+      let now: number;
+      beforeEach(() => {
+        now = 1_000_000;
+        jest.spyOn(Date, 'now').mockImplementation(() => now);
+      });
+      afterEach(() => jest.restoreAllMocks());
+
+      /** Runs one 1 s beat and reports whether it touched the database. */
+      const beat = async () => {
+        const before = dataSource.transaction.mock.calls.length;
+        await tick();
+        now += 1000;
+        return dataSource.transaction.mock.calls.length - before;
+      };
+
+      it('polls the database less and less often while the table stays empty, up to the ceiling', async () => {
+        claimQb.getMany.mockResolvedValue([]);
+        const polled: number[] = [];
+        for (let i = 0; i < 20; i++) polled.push(await beat());
+        // 1 s, 2 s, 4 s, then 5 s cadence: gaps between polls are 1, 2, 4, 5, 5 beats.
+        const at = polled.flatMap((p, i) => (p ? [i] : []));
+        expect(at.slice(0, 5)).toEqual([0, 1, 3, 7, 12]);
+        expect(polled.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(7); // 20 beats, not 20 polls
+      });
+
+      it('snaps back to the base cadence as soon as a row is claimed', async () => {
+        claimQb.getMany.mockResolvedValue([]);
+        for (let i = 0; i < 10; i++) await beat(); // fully backed off
+        // Wait until the next due poll, which finds work.
+        claimQb.getMany.mockResolvedValueOnce([row()]);
+        let guard = 0;
+        while ((await beat()) === 0 && guard++ < 10) {
+          /* wait for the next scheduled poll */
+        }
+        // The very next beat polls again (no waiting), and an empty one restarts the back-off at 1 s.
+        claimQb.getMany.mockResolvedValue([]);
+        expect(await beat()).toBe(1);
+        expect(await beat()).toBe(1);
+      });
+
+      it('with OUTBOX_IDLE_MAX_MS equal to the poll interval the cadence stays fixed (old behaviour)', async () => {
+        process.env.OUTBOX_IDLE_MAX_MS = '1000';
+        try {
+          service = new OutboxRelayService(
+            dataSource as unknown as DataSource,
+            queue as unknown as QueueService,
+          );
+        } finally {
+          delete process.env.OUTBOX_IDLE_MAX_MS;
+        }
+        claimQb.getMany.mockResolvedValue([]);
+        let polls = 0;
+        for (let i = 0; i < 10; i++) polls += await beat();
+        expect(polls).toBe(10);
+      });
+    });
+
     // RL-08: rows wait in Postgres while Redis is near maxmemory.
     it('tick claims nothing while Redis has no enqueue headroom, then resumes', async () => {
       queue.hasEnqueueHeadroom.mockResolvedValueOnce(false);

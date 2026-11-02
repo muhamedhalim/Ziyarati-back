@@ -25,6 +25,7 @@ import { PermissionsService } from './permissions.service';
 import { PatientService } from './patient.service';
 import { CookieService } from './cookie.service';
 import { LoginProtectionService } from './login-protection.service';
+import { PrincipalCacheService } from './principal-cache.service';
 
 import { AuthController } from './auth.controller';
 import { RolesController } from './roles.controller';
@@ -70,6 +71,7 @@ import { PlatformModule } from '../platform/platform.module';
   controllers: [AuthController, MfaController, RolesController, PermissionsController],
   providers: [
     AuthService,
+    PrincipalCacheService,
     MfaService,
     RolesService,
     PermissionsService,

@@ -23,6 +23,17 @@ variable "image_tag" {
   type        = string
 }
 
+variable "container_insights" {
+  description = "ECS Container Insights: disabled | enabled | enhanced. Costs about $18-20/month at this size (83 custom metrics) and nothing in the platform alarms on it (perf/cost audit P1-1); turn it on temporarily for an investigation."
+  type        = string
+  default     = "disabled"
+
+  validation {
+    condition     = contains(["disabled", "enabled", "enhanced"], var.container_insights)
+    error_message = "container_insights must be disabled, enabled or enhanced."
+  }
+}
+
 variable "cpu_architecture" {
   description = "X86_64 (Phase 1; bcrypt arm64-musl prebuild unverified) or ARM64"
   type        = string

@@ -138,14 +138,17 @@ locals {
         op   = "GreaterThanThreshold", threshold = 3, period = 300, evals = 2, missing = "notBreaching"
         desc = "S-05: p95 > 3 s for 10 min"
       }
+      # Both alarms below used Container Insights' RunningTaskCount. They now use metrics that
+      # exist without it (perf/cost audit P1-1): healthy ALB targets for the API, and the
+      # number of AWS/ECS CPUUtilization datapoints for the worker (the service publishes one
+      # per minute while a task runs; no task = no datapoints = breaching).
       "critical-api-tasks-below-min" = {
-        ns   = "ECS/ContainerInsights", metric = "RunningTaskCount", stat = "Minimum"
-        dims = { ClusterName = var.cluster_name, ServiceName = var.api_service_name }
+        ns   = "AWS/ApplicationELB", metric = "HealthyHostCount", stat = "Minimum", dims = local.tg_dims
         op   = "LessThanThreshold", threshold = var.api_min_count, period = 60, evals = 5, missing = "breaching"
-        desc = "S-04: API running tasks below minimum for 5 min"
+        desc = "S-04: healthy API targets below the minimum for 5 min"
       }
       "critical-worker-not-running" = {
-        ns   = "ECS/ContainerInsights", metric = "RunningTaskCount", stat = "Minimum"
+        ns   = "AWS/ECS", metric = "CPUUtilization", stat = "SampleCount"
         dims = { ClusterName = var.cluster_name, ServiceName = var.worker_service_name }
         op   = "LessThanThreshold", threshold = 1, period = 60, evals = 5, missing = "breaching"
         desc = "S-04: no worker running — reminders/emails/WhatsApp not processed"
@@ -497,10 +500,10 @@ resource "aws_cloudwatch_dashboard" "this" {
       {
         type = "metric", x = 12, y = 6, width = 12, height = 6
         properties = {
-          title = "ECS — running tasks", region = var.region, stat = "Minimum", period = 60
+          title = "Healthy API targets / worker datapoints", region = var.region, period = 60
           metrics = [
-            ["ECS/ContainerInsights", "RunningTaskCount", "ClusterName", var.cluster_name, "ServiceName", var.api_service_name],
-            ["...", var.worker_service_name],
+            ["AWS/ApplicationELB", "HealthyHostCount", "LoadBalancer", var.alb_arn_suffix, "TargetGroup", var.target_group_arn_suffix, { stat = "Minimum" }],
+            ["AWS/ECS", "CPUUtilization", "ClusterName", var.cluster_name, "ServiceName", var.worker_service_name, { stat = "SampleCount", yAxis = "right" }],
           ]
         }
       },

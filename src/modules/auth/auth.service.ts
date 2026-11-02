@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService, JwtSignOptions } from '@nestjs/jwt';
 import { MfaService } from './mfa/mfa.service';
+import { PrincipalCacheService } from './principal-cache.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import * as bcrypt from 'bcrypt';
@@ -96,6 +97,7 @@ export class AuthService {
     private readonly limiter: FixedWindowLimiterService,
     private readonly metrics: MetricsService,
     @Optional() private readonly mfa?: MfaService,
+    @Optional() private readonly principalCache?: PrincipalCacheService,
   ) {}
 
   /** Base URL for links embedded in emails (APP_URL, else first FRONTEND_ORIGIN). */
@@ -1540,6 +1542,12 @@ export class AuthService {
   async buildAuthenticatedUserWithTenant(
     userId: string,
   ): Promise<{ principal: AuthenticatedUser; tenant: Tenant | null }> {
+    // HTTP guard path only (see PrincipalCacheService): hits skip the principal query entirely.
+    if (this.principalCache) {
+      return this.principalCache.getOrLoad(userId, () =>
+        this.loadPrincipal(userId),
+      );
+    }
     const { tenant, principal } = await this.loadPrincipal(userId);
     return { principal, tenant };
   }

@@ -97,8 +97,13 @@ run "production_phase1_plans" {
   }
 
   assert {
-    condition     = length(module.backup) == 0
-    error_message = "No cross-region copy may be created until decision D-1 sets dr_backup_region"
+    condition     = length(module.backup) == 1 && module.backup[0].dr_copy_enabled == false && module.backup[0].dr_vault_arn == null
+    error_message = "Backups are in-region only: no cross-region copy may be created until decision D-1 sets dr_backup_region"
+  }
+
+  assert {
+    condition     = module.backup[0].vault_locked == true
+    error_message = "The in-region backup vault must carry the governance lock"
   }
 
   assert {
@@ -142,8 +147,8 @@ run "dr_copy_only_when_region_chosen" {
   }
 
   assert {
-    condition     = length(module.backup) == 1
-    error_message = "Setting dr_backup_region must enable the cross-region backup module"
+    condition     = length(module.backup) == 1 && module.backup[0].dr_copy_enabled == true
+    error_message = "Setting dr_backup_region must enable the cross-region copy in the backup module"
   }
 }
 
@@ -195,7 +200,7 @@ run "no_backup_module_without_an_approved_destination" {
   command = plan
 
   assert {
-    condition     = length(module.backup) == 0
+    condition     = length(module.backup) == 0 || module.backup[0].dr_copy_enabled == false
     error_message = "No cross-region backup copy may exist when dr_backup_region is empty"
   }
 }

@@ -3,7 +3,7 @@ import { Logger } from '@nestjs/common';
 
 import { QueueMonitorService } from './queue-monitor.service';
 import { QueueService } from '../queue/queue.service';
-import { ALL_QUEUES, QUEUE } from '../queue/queue.constants';
+import { ALL_QUEUES, DLQ_QUEUES, QUEUE } from '../queue/queue.constants';
 
 type Handler = (...args: unknown[]) => void;
 
@@ -82,9 +82,13 @@ describe('QueueMonitorService', () => {
     delete process.env.QUEUE_LOG_COMPLETED;
   });
 
-  it('creates one QueueEvents per queue (all 25 — see queue.constants.ts)', () => {
+  it('creates one QueueEvents per queue that a Worker processes - never for the four DLQ parks (P2-3)', () => {
     service.onModuleInit();
-    expect(FakeQueueEvents.instances).toHaveLength(ALL_QUEUES.length);
+    const subscribed = FakeQueueEvents.instances.map((i) => i.name);
+    expect(subscribed).toHaveLength(ALL_QUEUES.length - DLQ_QUEUES.length);
+    for (const dlq of DLQ_QUEUES) expect(subscribed).not.toContain(dlq);
+    for (const q of ALL_QUEUES.filter((x) => !DLQ_QUEUES.includes(x)))
+      expect(subscribed).toContain(q);
   });
 
   it('does NOT log a `completed` event by default (still counts it for metrics — M14)', () => {

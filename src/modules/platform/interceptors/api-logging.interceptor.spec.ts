@@ -132,6 +132,45 @@ describe('ApiLoggingInterceptor', () => {
     });
   });
 
+  // P2-6: an error burst (scanner, retry loop) must not become the busiest write in the database.
+  describe('error-burst cap', () => {
+    const cfg = { PLATFORM_API_LOG_SAMPLE: '0', PLATFORM_API_LOG_ERROR_PER_MIN: '3' };
+    afterEach(() => jest.restoreAllMocks());
+
+    it('stores errors up to the per-minute cap, then counts instead of storing', async () => {
+      const i = build(cfg);
+      for (let n = 0; n < 10; n++) await run(i, '/api/v1/appointments', 404);
+      expect(record).toHaveBeenCalledTimes(3);
+    });
+
+    it('starts a fresh allowance every minute and reports how many were not stored', async () => {
+      let now = 5_000_000;
+      jest.spyOn(Date, 'now').mockImplementation(() => now);
+      const i = build(cfg);
+      const warn = jest
+        .spyOn((i as unknown as { logger: { warn: (m: string) => void } }).logger, 'warn')
+        .mockImplementation(() => undefined);
+      for (let n = 0; n < 5; n++) await run(i, '/api/v1/appointments', 500);
+      expect(record).toHaveBeenCalledTimes(3);
+      now += 60_000;
+      await run(i, '/api/v1/appointments', 500);
+      expect(record).toHaveBeenCalledTimes(4);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('2 error row(s) not stored'));
+    });
+
+    it('never throttles API-key traffic, even when it errors (per-key metering must stay exact)', async () => {
+      const i = build(cfg, 'apikey:key-123');
+      for (let n = 0; n < 6; n++) await run(i, '/api/v1/integration/appointments', 429);
+      expect(record).toHaveBeenCalledTimes(6);
+    });
+
+    it('does not apply outside production-style sampling (sample 1 records everything)', async () => {
+      const i = build({ PLATFORM_API_LOG_SAMPLE: '1', PLATFORM_API_LOG_ERROR_PER_MIN: '1' });
+      for (let n = 0; n < 4; n++) await run(i, '/api/v1/appointments', 404);
+      expect(record).toHaveBeenCalledTimes(4);
+    });
+  });
+
   it('records the mapped status when the handler errors', async () => {
     const interceptor = build({});
     await expect(

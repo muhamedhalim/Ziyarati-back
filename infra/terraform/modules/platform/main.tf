@@ -301,9 +301,11 @@ module "account_baseline" {
   tags                = local.tags
 }
 
+# In-region AWS Backup vault + daily plan whenever backups are on. The cross-Region
+# copy (DR key, vault, copy rule) exists only when decision D-1 sets dr_backup_region.
 module "backup" {
   source = "../backup"
-  count  = var.db.backup_enabled && var.dr_backup_region != "" ? 1 : 0
+  count  = var.db.backup_enabled ? 1 : 0
   providers = {
     aws    = aws
     aws.dr = aws.dr
@@ -313,6 +315,7 @@ module "backup" {
   kms_key_arn    = module.kms.key_arn
   rds_arn        = module.rds.arn
   retention_days = var.db.backup_retention_days
+  enable_dr_copy = var.dr_backup_region != ""
   tags           = local.tags
 }
 

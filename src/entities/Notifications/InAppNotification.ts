@@ -43,6 +43,9 @@ import { User } from '../Auth&RBAC/User';
 @Index('IX_in_app_notifications_recipient_created', ['recipient', 'created_at'])
 // Retention purge + support diagnostics by clinic.
 @Index('IX_in_app_notifications_tenant_created', ['tenant', 'created_at'])
+// Retention purge (`ORDER BY created_at LIMIT n` across all tenants) - without it the purge
+// seq-scans the table every run (perf/cost audit P1-5).
+@Index('IX_in_app_notifications_created', ['created_at'])
 export class InAppNotification {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
