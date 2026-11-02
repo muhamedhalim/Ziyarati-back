@@ -115,6 +115,9 @@ app_environment = {
   # Tier 2 (doctors, nurses, anyone with clinical-records access): MFA_ENFORCE_CLINICAL_FROM.
   # Removing the line and re-applying is the rollback. ISO 8601, UTC.
   # MFA_ENFORCE_FROM = "2026-11-08T00:00:00Z"
+  # Step-up code for money-moving platform actions (refunds, payout approval, billing mode).
+  # Enable AFTER the frontend with MfaStepUpDialog is live and every super admin is enrolled.
+  # MFA_STEP_UP_ENABLED = "true"
 
   # Tap — production boots only with the credentials below (env.validation.ts fails closed).
   # Follow the checklist in infra/runbooks/tap-payments-rollout.md §5 before the first deploy.

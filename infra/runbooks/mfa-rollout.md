@@ -28,8 +28,16 @@ dates mean "never enforced", so a typo cannot lock anyone out.
   mandatory user who has no factor. Keep it OFF until the platform UI is confirmed to prompt (the dialog
   exists in the frontend: `MfaStepUpDialog`).
 
+## What shipped after the 2026-11-02 audit (code, not yet deployed unless noted)
+- Frontend: `MfaSettingsCard` on clinic Settings -> Security and platform System Settings (enrol with setup key,
+  one-time recovery codes, disable when the role is not mandatory). Platform support/sales have no settings page yet.
+- Backend: `GET /auth/mfa/status` -> `{enabled, mandatory}`; deploy the BACKEND first, then the frontend.
+- Audit: `audit_logs` rows `auth.mfa.enrolled|disabled|locked|recovery_code_used` (plus existing `platform_admin.mfa.reset`).
+- Audit finding: production api:41 / worker:37 had NO `MFA_*` env var, which is why logins were not challenged.
+
 ## Preconditions (all must hold before setting a date)
 
+0. **Deploy backend, then frontend, with the enrolment UI** and confirm `GET /auth/mfa/status` answers 401 unauthenticated.
 1. **Backend deployed** with `mfa-policy.ts` (this change) - verify ECS image contains the commit, and
    `POST /api/v1/auth/mfa/verify` with a garbage token returns 401.
 2. **Frontend deployed** with the MFA step. Verified 2026-10-31: the live login bundle contains

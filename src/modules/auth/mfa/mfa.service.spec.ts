@@ -227,6 +227,46 @@ describe('MfaService', () => {
     expect(audit.save).toHaveBeenCalled();
   });
 
+  it('enrol, recovery-code use, lock and disable each leave an audit row without secrets', async () => {
+    const { svc, audit } = build();
+    const actions = () => audit.save.mock.calls.map((c: any[]) => c[0].action);
+
+    const { secret } = await svc.startSetup('u9', 'a@b.c');
+    const step = currentStep();
+    const codes = await svc.confirmSetup('u9', totpAt(secret, step));
+    expect(actions()).toContain('auth.mfa.enrolled');
+
+    await svc.verify('u9', { recoveryCode: codes[0] });
+    expect(actions()).toContain('auth.mfa.recovery_code_used');
+
+    for (let i = 0; i < 5; i++)
+      await expect(svc.verify('u9', { code: '000000' })).rejects.toThrow();
+    expect(actions()).toContain('auth.mfa.locked');
+
+    // unlock path: a fresh service state is simplest for disable
+    const b = build();
+    const s2 = await b.svc.startSetup('u8', 'a@b.c');
+    const st = currentStep();
+    await b.svc.confirmSetup('u8', totpAt(s2.secret, st));
+    await b.svc.disable('u8', totpAt(s2.secret, st + 1));
+    expect(b.audit.save.mock.calls.map((c: any[]) => c[0].action)).toContain(
+      'auth.mfa.disabled',
+    );
+
+    const serialised = JSON.stringify(audit.save.mock.calls);
+    expect(serialised).not.toContain(secret);
+    expect(serialised).not.toContain(codes[0]);
+  });
+
+  it('an audit write failure never blocks the security decision', async () => {
+    const { svc, audit } = build();
+    audit.save.mockRejectedValue(new Error('db down'));
+    const { secret } = await svc.startSetup('u7', 'a@b.c');
+    await expect(
+      svc.confirmSetup('u7', totpAt(secret, currentStep())),
+    ).resolves.toHaveLength(10);
+  });
+
   it('unused import guard', () => {
     expect(bcrypt).toBeDefined();
   });

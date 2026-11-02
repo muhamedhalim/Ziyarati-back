@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
@@ -124,6 +125,17 @@ export class MfaController {
   }
 
   // ── authenticated self-service ─────────────────────────────────────────
+
+  /** Whether the caller has a second factor, and whether their role must hold one. */
+  @ApiBearerAuth('JWT-auth')
+  @Get('status')
+  async status(@CurrentUser('id') userId: string) {
+    const principal = await this.auth.buildAuthenticatedUser(userId);
+    return {
+      enabled: await this.mfa.isEnabled(userId),
+      mandatory: this.mfa.isMandatory(principal),
+    };
+  }
 
   @ApiBearerAuth('JWT-auth')
   @Post('setup/start')

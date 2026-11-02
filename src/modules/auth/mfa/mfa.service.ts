@@ -172,6 +172,7 @@ export class MfaService {
     // A session opened before the factor existed must not outlive enrolment.
     await this.revokeSessions(userId);
     this.logger.log({ event: 'auth.mfa.enrolled', user_id: userId });
+    await this.record(userId, 'auth.mfa.enrolled');
     return codes;
   }
 
@@ -254,6 +255,8 @@ export class MfaService {
         user_id: userId,
         locked: lock,
       });
+      // Single failures stay in the app log; only the lock is a durable event.
+      if (lock) await this.record(userId, 'auth.mfa.locked');
       throw new AppError(ErrorCode.INVALID_CREDENTIALS, {
         message: 'Invalid verification code.',
       });
@@ -283,6 +286,7 @@ export class MfaService {
             event: 'auth.mfa.recovery_code_used',
             user_id: userId,
           });
+          await this.record(userId, 'auth.mfa.recovery_code_used');
           return true;
         }
       }
@@ -297,6 +301,26 @@ export class MfaService {
     await this.verify(userId, { code });
     await this.clear(userId);
     await this.revokeSessions(userId);
+    await this.record(userId, 'auth.mfa.disabled');
+  }
+
+  /**
+   * Durable record in `audit_logs` (identifiers only, never a code or secret).
+   * A write failure is logged and never blocks the security decision it records.
+   */
+  private async record(userId: string, action: string): Promise<void> {
+    try {
+      await this.audit.save(
+        this.audit.create({
+          user: { id: userId } as User,
+          action,
+          entity_type: 'UserMfa',
+          entity_id: userId,
+        }),
+      );
+    } catch (err) {
+      this.logger.warn({ event: 'auth.mfa.audit_write_failed', action, err: String(err) });
+    }
   }
 
   /** Admin-initiated reset by ANOTHER super-admin; audited. No self-bypass path. */
