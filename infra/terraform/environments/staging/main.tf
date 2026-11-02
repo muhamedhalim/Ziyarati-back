@@ -96,7 +96,10 @@ module "platform" {
 
   waf_mode         = var.waf_mode
   edge_proxy_token = var.edge_proxy_token
-  dmarc_rua        = var.dmarc_rua
+
+  external_health_check_regions = var.external_health_check_regions
+
+  dmarc_rua = var.dmarc_rua
 
   alert_emails       = var.alert_emails
   monthly_budget_usd = var.monthly_budget_usd

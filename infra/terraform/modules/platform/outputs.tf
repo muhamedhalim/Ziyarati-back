@@ -86,3 +86,8 @@ output "log_data_protection_groups" {
   description = "Log groups carrying the CloudWatch data-protection policy (empty while enable_log_data_protection is false)"
   value       = one(module.log_protection[*].protected_log_groups) == null ? [] : one(module.log_protection[*].protected_log_groups)
 }
+
+output "external_health_check_regions" {
+  description = "Route 53 probe locations on the API health check (null = AWS default)"
+  value       = module.monitoring.external_health_check_regions
+}

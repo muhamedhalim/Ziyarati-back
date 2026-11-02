@@ -30,9 +30,9 @@ describe('AvailabilityService.assertBookable', () => {
   let refs: { getBranch: jest.Mock; getStaff: jest.Mock };
   let slotService: { findAvailableForDay: jest.Mock };
   let blockedService: { findOverlapping: jest.Mock };
-  let holidayService: { findForDate: jest.Mock };
+  let holidayService: { findForDate: jest.Mock; findCandidates: jest.Mock };
   let staffSchedule: { getAvailability: jest.Mock; hasAnySchedule: jest.Mock };
-  let staffTimeOff: { isOffOn: jest.Mock };
+  let staffTimeOff: { isOffOn: jest.Mock; findOverlappingRange: jest.Mock };
 
   /** A calendar slot covering the whole day → positive availability covers the booking. */
   const fullDaySlot = () =>
@@ -62,14 +62,20 @@ describe('AvailabilityService.assertBookable', () => {
     };
     slotService = { findAvailableForDay: jest.fn().mockResolvedValue([]) };
     blockedService = { findOverlapping: jest.fn().mockResolvedValue([]) };
-    holidayService = { findForDate: jest.fn().mockResolvedValue([]) };
+    holidayService = {
+      findForDate: jest.fn().mockResolvedValue([]),
+      findCandidates: jest.fn().mockResolvedValue([]),
+    };
     staffSchedule = {
       getAvailability: jest.fn().mockResolvedValue(null),
       // No employee-specific working-days set by default — preserves the
       // pre-existing unrestricted default for staff nobody has configured.
       hasAnySchedule: jest.fn().mockResolvedValue(false),
     };
-    staffTimeOff = { isOffOn: jest.fn().mockResolvedValue(false) };
+    staffTimeOff = {
+      isOffOn: jest.fn().mockResolvedValue(false),
+      findOverlappingRange: jest.fn().mockResolvedValue([]),
+    };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -607,7 +613,14 @@ describe('AvailabilityService.assertBookable', () => {
         // One or more free windows per day, for at most 14 distinct days.
         const days = new Set(res.windows.map((w) => w.startAt.slice(0, 10)));
         expect(days.size).toBeLessThanOrEqual(14);
-        expect(slotService.findAvailableForDay).toHaveBeenCalledTimes(14);
+        // P2-2: ONE range query now (was one per day). Its window is what the
+        // cap bounds — 14 branch-local days, never the 6 months asked for.
+        expect(slotService.findAvailableForDay).toHaveBeenCalledTimes(1);
+        const [, , rangeStart, rangeEnd] =
+          slotService.findAvailableForDay.mock.calls[0];
+        const spanDays =
+          (rangeEnd.getTime() - rangeStart.getTime()) / 86_400_000;
+        expect(Math.round(spanDays)).toBe(14);
       });
 
       it('rejects a missing scope (branchId/staffId/dates all required)', async () => {

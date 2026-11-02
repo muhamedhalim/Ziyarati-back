@@ -7,9 +7,12 @@ import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { SchedulingRefService } from './scheduling-ref.service';
 import { CalendarSlotService } from './calendar-slot.service';
 import { BlockedSlotService } from './blocked-slot.service';
-import { HolidayService } from './holiday.service';
+import { HolidayService, holidayAppliesOn } from './holiday.service';
 import { StaffScheduleService } from '../staff/staff-schedule.service';
-import { StaffTimeOffService } from '../staff/staff-time-off.service';
+import {
+  StaffTimeOffService,
+  timeOffCovers,
+} from '../staff/staff-time-off.service';
 import { BookabilityReason } from './scheduling.constants';
 import {
   createMockRepository,
@@ -42,9 +45,9 @@ describe('AvailabilityService — named outcomes and range search', () => {
   let refs: { getBranch: jest.Mock; getStaff: jest.Mock };
   let slotService: { findAvailableForDay: jest.Mock };
   let blockedService: { findOverlapping: jest.Mock };
-  let holidayService: { findForDate: jest.Mock };
+  let holidayService: { findForDate: jest.Mock; findCandidates: jest.Mock };
   let staffSchedule: { getAvailability: jest.Mock; hasAnySchedule: jest.Mock };
-  let staffTimeOff: { isOffOn: jest.Mock };
+  let staffTimeOff: { isOffOn: jest.Mock; findOverlappingRange: jest.Mock };
 
   /**
    * Roster the doctor 10:00–20:00 local on the given weekdays (0=Sun…6=Sat),
@@ -84,12 +87,18 @@ describe('AvailabilityService — named outcomes and range search', () => {
     };
     slotService = { findAvailableForDay: jest.fn().mockResolvedValue([]) };
     blockedService = { findOverlapping: jest.fn().mockResolvedValue([]) };
-    holidayService = { findForDate: jest.fn().mockResolvedValue([]) };
+    holidayService = {
+      findForDate: jest.fn().mockResolvedValue([]),
+      findCandidates: jest.fn().mockResolvedValue([]),
+    };
     staffSchedule = {
       getAvailability: jest.fn().mockResolvedValue(null),
       hasAnySchedule: jest.fn().mockResolvedValue(true),
     };
-    staffTimeOff = { isOffOn: jest.fn().mockResolvedValue(false) };
+    staffTimeOff = {
+      isOffOn: jest.fn().mockResolvedValue(false),
+      findOverlappingRange: jest.fn().mockResolvedValue([]),
+    };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -327,6 +336,135 @@ describe('AvailabilityService — named outcomes and range search', () => {
       expect(days.filter((d) => !d.available).every((d) => !!d.reason)).toBe(
         true,
       );
+    });
+  });
+
+  // ── P2-2: batched reads must not change a single answer ──────────────────
+
+  describe('rangeWindows — batched reads (P2-2)', () => {
+    const RANGE = {
+      branchId: BRANCH,
+      staffId: STAFF,
+      fromDate: '2026-09-01',
+      toDate: '2026-09-14',
+      slotMinutes: 30,
+    };
+
+    /** A fixture touching every source the per-day path consults. */
+    const seed = () => {
+      rosterOn([0, 1, 2, 3, 4, 5]); // closed Saturdays
+      const holidays = [
+        // exact date
+        { id: 'h1', date: '2026-09-03', is_recurring: false },
+        // recurring: matches 09-07 in any year
+        { id: 'h2', date: '2020-09-07', is_recurring: true },
+        // non-recurring in another year: must NOT match
+        { id: 'h3', date: '2020-09-08', is_recurring: false },
+      ];
+      holidayService.findCandidates.mockResolvedValue(holidays);
+      holidayService.findForDate.mockImplementation(
+        (_t: string, _b: string, date: string) =>
+          Promise.resolve(holidays.filter((h) => holidayAppliesOn(h, date))),
+      );
+      const timeOff = [{ start_date: '2026-09-09', end_date: '2026-09-10' }];
+      staffTimeOff.findOverlappingRange.mockResolvedValue(timeOff);
+      staffTimeOff.isOffOn.mockImplementation(
+        (_t: string, _s: string, d: string) =>
+          Promise.resolve(timeOff.some((t) => timeOffCovers(t as never, d))),
+      );
+      // A block, a calendar slot and appointments (one 40 min before a day
+      // boundary so the buffer matters), all returned by every source call and
+      // filtered by whoever consumes them — as the real queries would.
+      const blocked = [
+        {
+          start_time: new Date('2026-09-02T08:00:00.000Z'),
+          end_time: new Date('2026-09-02T09:00:00.000Z'),
+        },
+      ];
+      const calSlots = [
+        {
+          start_time: new Date('2026-09-05T06:00:00.000Z'), // Saturday, extra
+          end_time: new Date('2026-09-05T08:00:00.000Z'),
+        },
+      ];
+      const booked = [
+        appt('2026-09-01T07:00:00.000Z', '2026-09-01T09:00:00.000Z'),
+        appt('2026-09-06T17:00:00.000Z', '2026-09-06T17:30:00.000Z'),
+        appt('2026-09-08T07:30:00.000Z', '2026-09-08T08:00:00.000Z'),
+      ];
+      const overlapping = (
+        rows: { start_time: Date; end_time: Date }[],
+        start: Date,
+        end: Date,
+      ) => rows.filter((r) => r.start_time < end && r.end_time > start);
+      blockedService.findOverlapping.mockImplementation(
+        (_t: string, _b: string, s: Date, e: Date) =>
+          Promise.resolve(overlapping(blocked, s, e)),
+      );
+      slotService.findAvailableForDay.mockImplementation(
+        (_t: string, _b: string, s: Date, e: Date) =>
+          Promise.resolve(overlapping(calSlots, s, e)),
+      );
+      appointments.find.mockResolvedValue(booked);
+      refs.getStaff.mockResolvedValue({
+        id: STAFF,
+        is_available_for_booking: true,
+        booking_buffer_minutes: 15,
+      });
+    };
+
+    it('returns exactly what a day-by-day pass returns', async () => {
+      seed();
+      const batched = await service.rangeWindows(TENANT, RANGE);
+
+      const perDay: unknown[] = [];
+      for (const d of batched.days) {
+        perDay.push(
+          await service.windows(TENANT, {
+            branchId: BRANCH,
+            staffId: STAFF,
+            date: d.date,
+            slotMinutes: RANGE.slotMinutes,
+          } as never),
+        );
+      }
+      expect(batched.days).toEqual(perDay);
+      // The fixture really exercised the rules, not 14 identical days.
+      const reasons = batched.days.map((d) => d.reason ?? 'ok');
+      for (const r of ['ok', 'holiday', 'time_off', 'not_working_that_day']) {
+        expect(reasons).toContain(r);
+      }
+    });
+
+    it('reads each source once per range, not once per day', async () => {
+      seed();
+      await service.rangeWindows(TENANT, RANGE);
+
+      expect(holidayService.findForDate).not.toHaveBeenCalled();
+      expect(staffTimeOff.isOffOn).not.toHaveBeenCalled();
+      expect(holidayService.findCandidates).toHaveBeenCalledTimes(1);
+      expect(staffTimeOff.findOverlappingRange).toHaveBeenCalledTimes(1);
+      expect(blockedService.findOverlapping).toHaveBeenCalledTimes(1);
+      expect(slotService.findAvailableForDay).toHaveBeenCalledTimes(1);
+      expect(appointments.find).toHaveBeenCalledTimes(1);
+      expect(refs.getBranch).toHaveBeenCalledTimes(1);
+      expect(refs.getStaff).toHaveBeenCalledTimes(1);
+      // The roster is a function of the weekday: 14 days → at most 7 lookups.
+      expect(staffSchedule.getAvailability.mock.calls.length).toBeLessThanOrEqual(
+        7,
+      );
+    });
+
+    it('does not preload anything for an inactive doctor', async () => {
+      seed();
+      refs.getStaff.mockResolvedValue({
+        id: STAFF,
+        is_available_for_booking: false,
+      });
+      const { days } = await service.rangeWindows(TENANT, RANGE);
+      expect(days.every((d) => d.reason === 'staff_inactive')).toBe(true);
+      expect(holidayService.findCandidates).not.toHaveBeenCalled();
+      expect(appointments.find).not.toHaveBeenCalled();
     });
   });
 

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 
 import { StaffCommission, CommissionType } from '../../entities/Staff/StaffCommission';
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
@@ -97,15 +97,44 @@ export class StaffCommissionService {
       else defaultRule = r;
     }
 
-    const appts = await this.appointments.find({
-      where: {
-        staff: { id: staffId },
-        tenant: { id: tenantId },
-        status: AppointmentStatus.COMPLETED,
-        start_at: Between(from, to),
-      },
-      relations: { services: { service: true } },
-    });
+    // P2-4 — aggregated in SQL. This used to load every completed appointment
+    // in the range with its service lines and the Service rows (an unbounded
+    // entity graph for a caller-chosen range) just to add numbers up. The
+    // commission rule is a pure function of (service, line price), so
+    // grouping by that pair and multiplying by the line count gives the same
+    // totals from one row per distinct (service, price).
+    const qb = () =>
+      this.appointments
+        .createQueryBuilder('a')
+        .where('a."tenantId" = :tenantId', { tenantId })
+        .andWhere('a."staffId" = :staffId', { staffId })
+        .andWhere('a.status = :status', { status: AppointmentStatus.COMPLETED })
+        .andWhere('a.start_at BETWEEN :from AND :to', { from, to });
+
+    const [appointmentsCount, lines] = await Promise.all([
+      qb().getCount(),
+      qb()
+        .innerJoin('a.services', 'line')
+        // LEFT, as the relation load was: a soft-deleted service resolves to
+        // no row and is reported as 'unknown' under the default rule.
+        .leftJoin('line.service', 'svc')
+        .select('svc.id', 'serviceId')
+        .addSelect('svc.name', 'serviceName')
+        .addSelect('line.price', 'price')
+        .addSelect('COUNT(*)', 'lines')
+        .groupBy('svc.id')
+        .addGroupBy('svc.name')
+        .addGroupBy('line.price')
+        .orderBy('svc.name', 'ASC', 'NULLS LAST')
+        .addOrderBy('svc.id', 'ASC', 'NULLS LAST')
+        .addOrderBy('line.price', 'ASC')
+        .getRawMany<{
+          serviceId: string | null;
+          serviceName: string | null;
+          price: string | null;
+          lines: string;
+        }>(),
+    ]);
 
     const breakdown = new Map<
       string,
@@ -114,37 +143,36 @@ export class StaffCommissionService {
     let totalCommission = 0;
     let totalBase = 0;
 
-    for (const appt of appts) {
-      for (const line of appt.services ?? []) {
-        const serviceId = line.service?.id ?? 'unknown';
-        const price = Number(line.price ?? 0);
-        const rule = (line.service && ruleByService.get(line.service.id)) || defaultRule;
-        if (!rule) continue;
+    for (const row of lines) {
+      const serviceId = row.serviceId ?? 'unknown';
+      const price = Number(row.price ?? 0);
+      const count = Number(row.lines);
+      const rule = (row.serviceId && ruleByService.get(row.serviceId)) || defaultRule;
+      if (!rule) continue;
 
-        const commission = this.computeCommission(rule, price);
-        totalCommission += commission;
-        totalBase += price;
+      const commission = this.computeCommission(rule, price) * count;
+      totalCommission += commission;
+      totalBase += price * count;
 
-        const entry =
-          breakdown.get(serviceId) ?? {
-            serviceId,
-            serviceName: line.service?.name,
-            count: 0,
-            base: 0,
-            commission: 0,
-          };
-        entry.count += 1;
-        entry.base = +(entry.base + price).toFixed(2);
-        entry.commission = +(entry.commission + commission).toFixed(2);
-        breakdown.set(serviceId, entry);
-      }
+      const entry =
+        breakdown.get(serviceId) ?? {
+          serviceId,
+          serviceName: row.serviceName ?? undefined,
+          count: 0,
+          base: 0,
+          commission: 0,
+        };
+      entry.count += count;
+      entry.base = +(entry.base + price * count).toFixed(2);
+      entry.commission = +(entry.commission + commission).toFixed(2);
+      breakdown.set(serviceId, entry);
     }
 
     return {
       staffId,
       from: from.toISOString(),
       to: to.toISOString(),
-      appointmentsCount: appts.length,
+      appointmentsCount,
       totalBaseAmount: +totalBase.toFixed(2),
       totalCommission: +totalCommission.toFixed(2),
       breakdown: [...breakdown.values()],

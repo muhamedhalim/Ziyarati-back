@@ -295,6 +295,17 @@ variable "enable_external_health_check" {
   default = true
 }
 
+variable "external_health_check_regions" {
+  description = "Route 53 checker locations (>= 3, or empty for the AWS default of all). See modules/monitoring."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = length(var.external_health_check_regions) == 0 || length(var.external_health_check_regions) >= 3
+    error_message = "Route 53 needs at least 3 health-checker regions, or an empty list for the AWS default."
+  }
+}
+
 variable "approved_dr_destinations" {
   description = "Regions a backup copy may leave the primary region for. Empty until the DR scenario is approved in writing: a backup is patient data and a foreign copy is a cross-border transfer."
   type        = list(string)

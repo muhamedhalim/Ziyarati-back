@@ -179,3 +179,9 @@ variable "waf_rate_rules_block" {
   type        = bool
   default     = true
 }
+
+variable "external_health_check_regions" {
+  description = "Route 53 health-checker locations (>= 3). Empty = AWS default (all ~15, ~1,800 probes/hour). Probes carry no data; they only GET the public /health path."
+  type        = list(string)
+  default     = []
+}

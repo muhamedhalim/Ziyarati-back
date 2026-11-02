@@ -282,6 +282,7 @@ module "monitoring" {
   nat_gateway_ids                 = module.network.nat_gateway_ids
   api_domain                      = local.api_domain
   enable_external_health_check    = var.enable_external_health_check
+  external_health_check_regions   = var.external_health_check_regions
   waf_mode                        = var.waf_rate_rules_block ? var.waf_mode : "count" # alarms track the rate rules
   tags                            = local.tags
 }

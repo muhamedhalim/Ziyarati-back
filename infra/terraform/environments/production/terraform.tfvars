@@ -162,3 +162,8 @@ monthly_budget_usd = 450 # GROSS usage (credits excluded since 2026-10); was 650
 # Empty = no cross-region copy (region loss => unbounded RPO, accepted only if
 # recorded in writing). Must differ from aws_region.
 dr_backup_region = ""
+
+# Route 53 health-check probe locations (audit P3-1). The default is all ~15
+# locations: ~1,800 probes/hour = ~95 % of ALB requests, which makes the ALB
+# request/latency metrics unreadable. Three locations is the AWS minimum.
+external_health_check_regions = ["eu-west-1", "us-east-1", "ap-southeast-1"]

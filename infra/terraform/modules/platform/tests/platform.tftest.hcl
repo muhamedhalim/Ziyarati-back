@@ -344,3 +344,35 @@ run "log_data_protection_can_be_switched_off" {
     error_message = "The toggle must remove the policies"
   }
 }
+
+run "external_health_check_uses_the_aws_default_locations_unless_told_otherwise" {
+  command = plan
+
+  assert {
+    condition     = output.external_health_check_regions == null
+    error_message = "No list configured must leave the provider default (all checker locations)"
+  }
+}
+
+run "external_health_check_probe_locations_can_be_narrowed" {
+  command = plan
+
+  variables {
+    external_health_check_regions = ["eu-west-1", "us-east-1", "ap-southeast-1"]
+  }
+
+  assert {
+    condition     = length(output.external_health_check_regions) == 3
+    error_message = "The configured probe locations must reach the health check (audit P3-1)"
+  }
+}
+
+run "external_health_check_needs_at_least_three_locations" {
+  command = plan
+
+  variables {
+    external_health_check_regions = ["eu-west-1", "us-east-1"]
+  }
+
+  expect_failures = [var.external_health_check_regions]
+}

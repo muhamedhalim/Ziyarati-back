@@ -16,3 +16,8 @@ output "dashboard_name" {
 output "infra_events_topic_arn" {
   value = aws_sns_topic.infra_events.arn
 }
+
+output "external_health_check_regions" {
+  description = "Probe locations requested for the external health check (null = AWS default)"
+  value       = local.external_health_check_regions
+}

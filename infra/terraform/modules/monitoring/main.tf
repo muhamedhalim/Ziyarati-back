@@ -448,6 +448,10 @@ resource "aws_cloudwatch_metric_alarm" "alb_5xx_rate" {
 # It is kept only so the deletion of the check itself is a separate, explicit
 # decision (infra/docs/DATA-RESIDENCY.md A.2b). With no hosted zone in Route 53
 # nothing else consumes it. Set enable_external_health_check = false to remove it.
+locals {
+  external_health_check_regions = length(var.external_health_check_regions) == 0 ? null : var.external_health_check_regions
+}
+
 resource "aws_route53_health_check" "api" {
   count             = var.enable_external_health_check ? 1 : 0
   fqdn              = var.api_domain
@@ -456,7 +460,10 @@ resource "aws_route53_health_check" "api" {
   resource_path     = "/api/v1/health"
   request_interval  = 30
   failure_threshold = 3
-  tags              = merge(local.tags, { Name = "${var.name}-api-health" })
+  # null = AWS default (every checker location). A shorter list keeps the
+  # probe's value and removes most of its request volume (audit P3-1).
+  regions = local.external_health_check_regions
+  tags    = merge(local.tags, { Name = "${var.name}-api-health" })
 }
 
 # ── Dashboard ────────────────────────────────────────────────────────────────

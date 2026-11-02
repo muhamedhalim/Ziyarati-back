@@ -90,6 +90,17 @@ variable "enable_external_health_check" {
   default     = true
 }
 
+variable "external_health_check_regions" {
+  description = "Route 53 checker locations for the external health check (AWS requires at least 3). Empty = AWS default, ALL ~15 locations, i.e. ~1,800 requests/hour at /api/v1/health, which drowns the ALB request metrics in probe traffic. Region codes live in tfvars, never in module code (region-gate)."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = length(var.external_health_check_regions) == 0 || length(var.external_health_check_regions) >= 3
+    error_message = "Route 53 needs at least 3 health-checker regions, or an empty list for the AWS default."
+  }
+}
+
 variable "tags" {
   type    = map(string)
   default = {}
