@@ -444,7 +444,10 @@ describe('Sales rep self-service + invitation lifecycle (HTTP e2e)', () => {
     it('a user who loses the role loses the API at once', async () => {
       const rep = await platformUser(ROLE.PLATFORM_SALES, 'norole');
       await api.get('/platform/sales/me', rep.token).expect(200);
-      await e2e.dataSource.query(`DELETE FROM user_roles WHERE "userId" = $1`, [rep.userId]);
+      // Through the repository, exactly as platform-staff.service does: raw SQL bypasses the TypeORM
+      // subscriber that invalidates the principal cache, so the guard would keep seeing the old role
+      // for the cache TTL and the route would answer 404 (no profile) instead of the 403 asserted here.
+      await e2e.dataSource.getRepository(UserRole).delete({ user: { id: rep.userId } });
       expect([401, 403]).toContain((await api.get('/platform/sales/me', rep.token)).status);
     });
   });

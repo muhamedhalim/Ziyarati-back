@@ -23,6 +23,25 @@ const TENANT = 't1';
  * T049 (US3, FR-M001–M005, FR-M013) — pins the reminder-scheduling
  * semantics BEFORE T052 wires the lifecycle listener on top of it.
  */
+// Pins ONLY the clock (timers/promises stay real) so a fixed calendar date used as the
+// appointment start cannot drift into the past as real time moves on.
+const PIN_CLOCK_ONLY = [
+  'nextTick',
+  'setImmediate',
+  'clearImmediate',
+  'setInterval',
+  'clearInterval',
+  'setTimeout',
+  'clearTimeout',
+  'hrtime',
+  'performance',
+  'queueMicrotask',
+  'requestAnimationFrame',
+  'cancelAnimationFrame',
+  'requestIdleCallback',
+  'cancelIdleCallback',
+] as const;
+
 describe('ReminderSchedulerService (T049, S3)', () => {
   let service: ReminderSchedulerService;
   let appointments: MockRepository;
@@ -76,7 +95,10 @@ describe('ReminderSchedulerService (T049, S3)', () => {
     service = moduleRef.get(ReminderSchedulerService);
   });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.clearAllMocks();
+  });
 
   it('schedules one row per configured lead time, using the active rule template for REMINDER_TRIGGER_EVENT', async () => {
     tenantSettings.findOne.mockResolvedValueOnce({
@@ -167,6 +189,12 @@ describe('ReminderSchedulerService (T049, S3)', () => {
 
   it('correct across a DST transition — the instant, not the wall-clock, is what is subtracted', async () => {
     // 2026-11-01 is a US "fall back" DST transition date.
+    // The clock is pinned to the week before the transition: the 24h lead must land
+    // BEFORE "now" is reached, whatever the real date is when the suite runs.
+    jest.useFakeTimers({
+      now: new Date('2026-10-28T00:00:00.000Z'),
+      doNotFake: [...PIN_CLOCK_ONLY],
+    });
     const startAt = new Date('2026-11-02T10:00:00.000Z');
     tenantSettings.findOne.mockResolvedValueOnce({
       reminders_enabled: true,

@@ -114,6 +114,7 @@
     "GET /appointments/:param/review",
     "GET /appointments/:param/timeline",
     "GET /auth/me",
+    "GET /auth/mfa/status",
     "GET /billing-upgrade-requests",
     "GET /billing-upgrade-requests/:param",
     "GET /billing/invoices",

@@ -80,6 +80,11 @@
     "reason": "Per-metric gating inside the service: each figure is included only if the caller holds the permission that governs it, and the cache is keyed by that permission scope (see dashboard-summary cacheSuffix)."
   },
   {
+    "method": "GET",
+    "path": "/auth/mfa/status",
+    "reason": "Self-service: reports only the caller's OWN second-factor state (enabled / mandatory for their role); the user id comes from the authenticated principal, never from the request."
+  },
+  {
     "method": "POST",
     "path": "/auth/mfa/setup/start",
     "reason": "Self-service: starts enrolment of the caller's OWN second factor; acts only on the authenticated principal."

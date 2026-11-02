@@ -15,6 +15,25 @@ import {
 
 const TENANT = 't1';
 
+// Pins ONLY the clock (timers/promises stay real) so a fixed calendar date used as the
+// appointment start cannot drift into the past as real time moves on.
+const PIN_CLOCK_ONLY = [
+  'nextTick',
+  'setImmediate',
+  'clearImmediate',
+  'setInterval',
+  'clearInterval',
+  'setTimeout',
+  'clearTimeout',
+  'hrtime',
+  'performance',
+  'queueMicrotask',
+  'requestAnimationFrame',
+  'cancelAnimationFrame',
+  'requestIdleCallback',
+  'cancelIdleCallback',
+] as const;
+
 describe('NotificationEventListener — T017 (S3 anchor)', () => {
   let listener: NotificationEventListener;
   let rules: { findActiveByTrigger: jest.Mock };
@@ -51,7 +70,10 @@ describe('NotificationEventListener — T017 (S3 anchor)', () => {
     listener = moduleRef.get(NotificationEventListener);
   });
 
-  afterEach(() => jest.clearAllMocks());
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.clearAllMocks();
+  });
 
   const event: AppointmentCreatedEvent = {
     tenantId: TENANT,
@@ -119,6 +141,12 @@ describe('NotificationEventListener — T017 (S3 anchor)', () => {
     // 2026-11-01 is a US "fall back" DST transition date. The absolute
     // instant arithmetic must not shift by an hour just because a wall-clock
     // reading of "1 day before" would land on the other side of the change.
+    // The clock is pinned to the week before the transition: the 24h lead must land
+    // BEFORE "now" is reached, whatever the real date is when the suite runs.
+    jest.useFakeTimers({
+      now: new Date('2026-10-28T00:00:00.000Z'),
+      doNotFake: [...PIN_CLOCK_ONLY],
+    });
     const startAt = new Date('2026-11-02T10:00:00.000Z');
     appointments.findOne.mockResolvedValueOnce({
       id: 'appt-1',
