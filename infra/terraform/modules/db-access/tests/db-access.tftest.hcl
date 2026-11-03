@@ -7,12 +7,13 @@ mock_provider "aws" {
 }
 
 variables {
-  name                  = "zt-test"
-  vpc_id                = "vpc-0123456789abcdef0"
-  subnet_id             = "subnet-0123456789abcdef0"
-  rds_security_group_id = "sg-0123456789abcdef0"
-  kms_key_arn           = "arn:aws:kms:eu-central-1:123456789012:key/11111111-2222-3333-4444-555555555555"
-  secret_prefix         = "zt/test"
+  name                    = "zt-test"
+  vpc_id                  = "vpc-0123456789abcdef0"
+  subnet_id               = "subnet-0123456789abcdef0"
+  rds_security_group_id   = "sg-0123456789abcdef0"
+  kms_key_arn             = "arn:aws:kms:eu-central-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+  secret_prefix           = "zt/test"
+  operator_principal_arns = ["arn:aws:iam::123456789012:user/operator"]
 }
 
 run "bastion_is_closed_and_hardened" {

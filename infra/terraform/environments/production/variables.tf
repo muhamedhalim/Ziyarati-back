@@ -191,3 +191,9 @@ variable "enable_db_access" {
   type        = bool
   default     = false
 }
+
+variable "db_access_operator_arns" {
+  description = "IAM user/role ARNs allowed to read the human read-only DB credential. Required when enable_db_access is true."
+  type        = list(string)
+  default     = []
+}

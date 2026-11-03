@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Mint the ziyarati_readonly credential without ever printing or storing the password in plaintext.
+r"""Mint the ziyarati_readonly credential without ever printing or storing the password in plaintext.
 
   1. generates a random password in memory
   2. writes {username,password,host,port,dbname} to the Secrets Manager container created by
      Terraform (zt/<env>/db-readonly), via a 0600 temp file that is deleted immediately
-  3. writes ONLY a SCRAM-SHA-256 verifier to --out, for infra/runbooks/sql/db-readonly-role.sql
+  3. writes ONLY a SCRAM-SHA-256 verifier to --out/readonly.vars.sql as a psql `\set` line, so the role SQL is run as
+     `psql -f readonly.vars.sql -f db-readonly-role.sql` and the verifier never appears on a command line
 
 Nothing secret is printed. Stdlib only. Requires `aws` on PATH with permission on the secret.
 
@@ -58,9 +59,10 @@ def main() -> int:
         return 1
 
     os.makedirs(a.out, exist_ok=True)
-    out = os.path.join(a.out, "readonly.verifier")
-    with open(out, "w") as f:
-        f.write(verifier)
+    out = os.path.join(a.out, "readonly.vars.sql")
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("\\set verifier '" + verifier + "'\n")
     print(f"secret zt/{a.env}/db-readonly updated (version {r.stdout.strip()}); verifier written to {out}")
     return 0
 

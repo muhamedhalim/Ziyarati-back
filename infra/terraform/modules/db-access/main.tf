@@ -85,6 +85,43 @@ resource "aws_iam_instance_profile" "this" {
   tags = local.tags
 }
 
+# ── Who may open a tunnel ────────────────────────────────────────────────────
+# SSM authorisation is identity-based: a principal can start a session only if one of ITS policies
+# allows ssm:StartSession on this instance. This managed policy is the least-privilege grant (this one
+# instance, this one port-forward document, own sessions only). It is created UNATTACHED; attach it to
+# the named operator(s). Principals with account-wide admin can still start sessions; that cannot be
+# narrowed from here (see infra/runbooks/db-access.md).
+data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
+
+data "aws_iam_policy_document" "sessions" {
+  statement {
+    sid     = "TunnelToThisHostOnly"
+    actions = ["ssm:StartSession"]
+    resources = [
+      aws_instance.this.arn,
+      "arn:aws:ssm:${data.aws_region.current.region}::document/AWS-StartPortForwardingSessionToRemoteHost",
+    ]
+  }
+  statement {
+    sid       = "OwnSessionsOnly"
+    actions   = ["ssm:TerminateSession", "ssm:ResumeSession"]
+    resources = ["arn:aws:ssm:*:${data.aws_caller_identity.current.account_id}:session/$${aws:userid}-*"]
+  }
+  statement {
+    sid       = "FindTheHost"
+    actions   = ["ec2:DescribeInstances", "ssm:DescribeInstanceInformation", "ssm:DescribeSessions"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_policy" "sessions" {
+  name        = "${var.name}-dbaccess-sessions"
+  description = "Start SSM port-forward sessions to the db-access bastion only. Attach to named operators."
+  policy      = data.aws_iam_policy_document.sessions.json
+  tags        = local.tags
+}
+
 # ── Host ─────────────────────────────────────────────────────────────────────
 resource "aws_instance" "this" {
   ami                         = data.aws_ssm_parameter.ami.insecure_value
@@ -122,4 +159,30 @@ resource "aws_secretsmanager_secret" "readonly" {
   kms_key_id              = var.kms_key_arn
   recovery_window_in_days = var.recovery_window_in_days
   tags                    = local.tags
+}
+
+# Value access is limited to the named operators. This is an explicit Deny, so it binds
+# AdministratorAccess too; it deliberately leaves the management actions (PutResourcePolicy,
+# DeleteSecret, DescribeSecret) alone so Terraform can still destroy or repair the secret.
+data "aws_iam_policy_document" "readonly_secret" {
+  statement {
+    sid       = "OnlyNamedOperatorsTouchTheValue"
+    effect    = "Deny"
+    actions   = ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue", "secretsmanager:UpdateSecret", "secretsmanager:RestoreSecret"]
+    resources = ["*"]
+    principals {
+      type        = "AWS"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "ArnNotEquals"
+      variable = "aws:PrincipalArn"
+      values   = var.operator_principal_arns
+    }
+  }
+}
+
+resource "aws_secretsmanager_secret_policy" "readonly" {
+  secret_arn = aws_secretsmanager_secret.readonly.arn
+  policy     = data.aws_iam_policy_document.readonly_secret.json
 }

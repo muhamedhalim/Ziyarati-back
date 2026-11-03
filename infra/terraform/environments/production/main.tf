@@ -80,6 +80,7 @@ module "platform" {
 
   enable_interface_endpoints = var.enable_interface_endpoints
   enable_db_access           = var.enable_db_access
+  db_access_operator_arns    = var.db_access_operator_arns
 
   enable_log_data_protection = var.enable_log_data_protection
 

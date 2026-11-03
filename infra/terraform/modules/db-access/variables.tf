@@ -47,3 +47,13 @@ variable "tags" {
   type    = map(string)
   default = {}
 }
+
+variable "operator_principal_arns" {
+  description = "IAM principals (users, or roles by role ARN) allowed to read or write the read-only credential secret. Everyone else, including account administrators, is denied by the secret's resource policy."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.operator_principal_arns) > 0 && alltrue([for a in var.operator_principal_arns : can(regex("^arn:aws:iam::[0-9]{12}:(user|role)/", a))])
+    error_message = "Name at least one IAM user or role ARN."
+  }
+}

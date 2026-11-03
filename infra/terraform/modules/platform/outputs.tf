@@ -97,5 +97,6 @@ output "db_access" {
   value = one([for m in module.db_access : {
     instance_id         = m.instance_id
     readonly_secret_arn = m.readonly_secret_arn
+    sessions_policy_arn = m.sessions_policy_arn
   }])
 }

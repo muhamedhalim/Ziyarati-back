@@ -171,4 +171,5 @@ dr_backup_region = ""
 # request/latency metrics unreadable. Three locations is the AWS minimum.
 external_health_check_regions = ["eu-west-1", "us-east-1", "ap-southeast-1"]
 
-enable_db_access = true
+enable_db_access        = true
+db_access_operator_arns = ["arn:aws:iam::270370109141:user/ziyarati-terraform"]
