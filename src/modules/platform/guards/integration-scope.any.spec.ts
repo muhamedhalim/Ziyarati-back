@@ -12,7 +12,7 @@ function ctx(permissions: string[] | null, meta: { all?: string[]; any?: string[
       key === REQUIRE_SCOPES_KEY ? meta.all : key === REQUIRE_ANY_SCOPE_KEY ? meta.any : undefined,
     ),
   } as unknown as Reflector;
-  const guard = new IntegrationScopeGuard(reflector);
+  const guard = new IntegrationScopeGuard(reflector, { record: jest.fn().mockResolvedValue(undefined) } as never);
   const context = {
     getHandler: () => undefined,
     getClass: () => undefined,

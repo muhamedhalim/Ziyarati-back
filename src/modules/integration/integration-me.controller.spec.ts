@@ -87,7 +87,7 @@ describe('IntegrationMeController', () => {
     const required = Reflect.getMetadata(REQUIRE_SCOPES_KEY, handler);
     expect(required).toEqual([]);
 
-    const guard = new IntegrationScopeGuard(new Reflector());
+    const guard = new IntegrationScopeGuard(new Reflector(), { record: jest.fn().mockResolvedValue(undefined) } as never);
     const ctxFor = (permissions: string[]) => ({
       getHandler: () => handler,
       getClass: () => IntegrationMeController,

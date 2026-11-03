@@ -171,6 +171,20 @@ export const INTEGRATION_PROVIDERS: Record<string, IntegrationProviderDef> = {
   },
 };
 
+// The offline OAuth test provider (oauth/oauth.registry.ts) is only ever resolvable when
+// INTEGRATION_OAUTH_TEST_PROVIDER=true — a flag env validation refuses in production. Without a
+// matching entry here no connection could be created for it, so the whole OAuth pipeline was
+// unreachable even where it is meant to be exercised (BUG-15). Read from the process env at load.
+if (process.env.INTEGRATION_OAUTH_TEST_PROVIDER === 'true') {
+  INTEGRATION_PROVIDERS.test_oauth = {
+    key: 'test_oauth',
+    label: 'Test OAuth provider (non-production)',
+    authTypes: [CONNECTION_AUTH_TYPE.OAUTH2],
+    oauth: true,
+    requiresBaseUrl: false,
+  };
+}
+
 export const INTEGRATION_PROVIDER_KEYS = Object.keys(INTEGRATION_PROVIDERS);
 
 export function getProvider(key: string): IntegrationProviderDef | undefined {
