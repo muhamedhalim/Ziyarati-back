@@ -75,7 +75,7 @@ test('a future date is refused', () => {
   const d = clone(realDoc());
   Object.assign(item(d, 'restore-drill-record'), {
     status: 'satisfied',
-    evidence: 'infra/docs/DISASTER-RECOVERY.md',
+    evidence: 'infra/docs/INCIDENT-RESPONSE.md', // tracked; DISASTER-RECOVERY.md is gitignored
     approved_by: 'Ops lead',
     date: '2099-01-01',
   });
@@ -236,7 +236,8 @@ test('an invalid deferral fails safely: incomplete, open-ended, malformed, terse
   assert.match(gate.validateStructure(terse, { today: TODAY }).join('\n'), /deferred_reason must explain/);
 
   const stale = withDeferrals(realDoc());
-  Object.assign(item(stale, 'scps-applied'), { status: 'satisfied', evidence: 'infra/docs/SECURITY.md', approved_by: 'Owner', date: '2026-10-01' });
+  // evidence must be a TRACKED file: most of infra/docs/ is gitignored, so CI's checkout lacks it
+  Object.assign(item(stale, 'scps-applied'), { status: 'satisfied', evidence: 'infra/docs/AWS-SECURITY.md', approved_by: 'Owner', date: '2026-10-01' });
   // inert: judged on its evidence, never reported as deferred
   const r = gate.evaluate(stale, opts);
   assert.deepEqual(r.errors, []);
