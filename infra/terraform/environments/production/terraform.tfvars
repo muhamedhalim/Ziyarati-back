@@ -170,3 +170,5 @@ dr_backup_region = ""
 # locations: ~1,800 probes/hour = ~95 % of ALB requests, which makes the ALB
 # request/latency metrics unreadable. Three locations is the AWS minimum.
 external_health_check_regions = ["eu-west-1", "us-east-1", "ap-southeast-1"]
+
+enable_db_access = true

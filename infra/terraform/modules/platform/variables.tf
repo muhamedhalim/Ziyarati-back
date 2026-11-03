@@ -397,3 +397,9 @@ variable "enable_log_data_protection" {
   type        = bool
   default     = true
 }
+
+variable "enable_db_access" {
+  description = "Human DB access: an SSM-only bastion (no inbound, no public IP) in an app subnet, one extra RDS ingress rule from it, and an empty Secrets Manager container for the read-only credential. Default false = nothing created."
+  type        = bool
+  default     = false
+}

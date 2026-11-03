@@ -49,3 +49,7 @@ output "uploads_bucket" {
 output "nat_egress_ips" {
   value = module.platform.nat_egress_ips
 }
+
+output "db_access" {
+  value = module.platform.db_access
+}

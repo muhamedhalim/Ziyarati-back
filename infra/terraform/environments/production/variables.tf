@@ -185,3 +185,9 @@ variable "external_health_check_regions" {
   type        = list(string)
   default     = []
 }
+
+variable "enable_db_access" {
+  description = "SSM-only bastion + read-only credential container for human DB browsing (DBeaver). Default false."
+  type        = bool
+  default     = false
+}

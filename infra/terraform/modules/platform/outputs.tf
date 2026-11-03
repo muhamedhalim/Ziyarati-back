@@ -91,3 +91,11 @@ output "external_health_check_regions" {
   description = "Route 53 probe locations on the API health check (null = AWS default)"
   value       = module.monitoring.external_health_check_regions
 }
+
+output "db_access" {
+  description = "SSM tunnel target for human DB access (null while enable_db_access is false)"
+  value = one([for m in module.db_access : {
+    instance_id         = m.instance_id
+    readonly_secret_arn = m.readonly_secret_arn
+  }])
+}

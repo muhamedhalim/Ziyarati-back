@@ -103,6 +103,18 @@ module "network" {
   tags                         = local.tags
 }
 
+module "db_access" {
+  count                 = var.enable_db_access ? 1 : 0
+  source                = "../db-access"
+  name                  = local.name
+  vpc_id                = module.network.vpc_id
+  subnet_id             = module.network.app_subnet_ids[0]
+  rds_security_group_id = module.network.security_group_ids.rds
+  kms_key_arn           = module.kms.key_arn
+  secret_prefix         = "zt/${var.environment}"
+  tags                  = local.tags
+}
+
 module "ecr" {
   source          = "../ecr"
   repository_name = "ziyaratech/backend"
