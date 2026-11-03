@@ -12,10 +12,14 @@ import {
   PlatformAdminAuditService,
   PLATFORM_ADMIN_AUDIT_ACTION,
 } from '../platform/platform-admin-audit.service';
+import { SystemSettingService } from '../platform/system-setting.service';
+import { BillingModeService } from './billing-mode.service';
 import { resolveGraceDays } from './subscription-status';
+import { resolveTrialEngagementConfig } from './trial-engagement.config';
+import { hasFinalMessage } from './trial-engagement.schedule';
 
 /** How far ahead of a boundary (expiry, or grace end) the "before" warning fires. */
-const WARNING_WINDOW_DAYS = 3;
+export const WARNING_WINDOW_DAYS = 3;
 
 /**
  * The subscription grace state machine, run by the `subscriptions.renewalCheck`
@@ -39,6 +43,8 @@ export class SubscriptionLifecycleService {
     private readonly email: EmailService,
     private readonly audit: PlatformAdminAuditService,
     private readonly config: ConfigService,
+    private readonly platformSettings: SystemSettingService,
+    private readonly billingMode: BillingModeService,
   ) {}
 
   /** The four sweeps, started in order (their first query is issued synchronously). */
@@ -65,7 +71,7 @@ export class SubscriptionLifecycleService {
     const windowEnd = new Date(
       now.getTime() + WARNING_WINDOW_DAYS * 86_400_000,
     );
-    const due = await this.subscriptions.find({
+    const found = await this.subscriptions.find({
       where: {
         status: In([SubscriptionStatus.ACTIVE, SubscriptionStatus.TRIAL]),
         ends_at: Between(now, windowEnd),
@@ -73,6 +79,26 @@ export class SubscriptionLifecycleService {
       },
       relations: { tenant: true, plan: true },
     });
+
+    // While free-trial messaging is live it owns a trial's ending notice (the
+    // trial-specific FINAL message — in-app and email, no super-admin fan-out),
+    // so this generic one steps aside for those trials. A trial too short to get
+    // a FINAL message (`hasFinalMessage`) keeps the generic warning: it is the
+    // only ending notice it would otherwise receive. With the feature off
+    // nothing changes — trials are warned exactly as before.
+    const trialMessages = await resolveTrialEngagementConfig(
+      this.platformSettings,
+      this.billingMode,
+    );
+    const due = found.filter(
+      (s) =>
+        !(
+          trialMessages.active &&
+          s.status === SubscriptionStatus.TRIAL &&
+          hasFinalMessage({ startsAt: s.starts_at, endsAt: s.ends_at })
+        ),
+    );
+
     for (const s of due) {
       await this.notify(s, 'expiring_soon', {
         endsAt: s.ends_at.toISOString(),

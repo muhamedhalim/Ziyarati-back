@@ -7,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -23,13 +24,18 @@ import {
   ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 
 import { SubscriptionService } from './subscription.service';
+import { TrialFeedbackService } from './trial-feedback.service';
+import { SubmitTrialFeedbackDto } from './dto/trial-feedback.dto';
+import { TRIAL_FEEDBACK_THROTTLE } from './trial-feedback.throttle';
 import { CreateSubscriptionDto } from './dto/create-subscription.dto';
 import { ChangePlanDto } from './dto/change-plan.dto';
 import { CancelSubscriptionDto } from './dto/cancel-subscription.dto';
 
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
@@ -193,6 +199,7 @@ const S_SUBSCRIPTION = {
 export class SubscriptionController {
   constructor(
     private readonly subscriptions: SubscriptionService,
+    private readonly trialFeedback: TrialFeedbackService,
     private readonly ctx: TenantContextService,
   ) {}
 
@@ -314,6 +321,116 @@ payment activates immediately, as before.
   @RequirePermissions(PERMISSION.SUBSCRIPTION_MANAGE)
   create(@Body() dto: CreateSubscriptionDto) {
     return this.subscriptions.create(this.ctx.requireTenantId(), dto);
+  }
+
+  @ApiOperation({
+    summary: 'Can this clinic start a free trial?',
+    description: `
+**Protected — requires \`subscription.read\`.**
+
+The server's answer for the billing page's "Start free trial" action, so the
+client never re-derives the rules. \`reason\` is one of \`FREE_MODE\` (the
+platform is in free mode), \`ALREADY_SUBSCRIBED\` or \`TRIAL_USED\` (one trial
+per clinic, ever). \`durationDays\` is the length a new trial would have.
+
+**Tenant scoping:** Always the caller's own tenant.
+    `.trim(),
+  })
+  @ApiOkResponse({
+    description: 'Eligibility.',
+    schema: {
+      type: 'object',
+      properties: {
+        eligible: { type: 'boolean' },
+        durationDays: { type: 'number', example: 14 },
+        reason: {
+          type: 'string',
+          nullable: true,
+          enum: ['FREE_MODE', 'ALREADY_SUBSCRIBED', 'TRIAL_USED'],
+        },
+      },
+    },
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `subscription.read`.',
+    schema: S_ERROR,
+  })
+  @Get('trial-eligibility')
+  @RequirePermissions(PERMISSION.SUBSCRIPTION_READ)
+  getTrialEligibility() {
+    return this.subscriptions.getTrialEligibility(this.ctx.requireTenantId());
+  }
+
+  @ApiOperation({
+    summary: "Get the clinic's free-trial feedback state",
+    description: `
+**Protected — requires \`subscription.manage\`.**
+
+Returns the live trial (end date and server-computed days left), the clinic's
+stored answer if there is one, and whether a new answer can be submitted. The
+trial is always the caller's own; no id is accepted.
+
+**Who can call this:** Owner (\`subscription.manage\`).
+    `.trim(),
+  })
+  @ApiOkResponse({ description: 'Feedback state.' })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `subscription.manage`.',
+    schema: S_ERROR,
+  })
+  @Get('trial-feedback')
+  @RequirePermissions(PERMISSION.SUBSCRIPTION_MANAGE)
+  getTrialFeedback() {
+    return this.trialFeedback.get(this.ctx.requireTenantId());
+  }
+
+  @ApiOperation({
+    summary: 'Submit (or update) free-trial feedback',
+    description: `
+**Protected — requires \`subscription.manage\`.**
+
+Stores a 1–5 rating and an optional comment (max 1000 characters) for the
+caller's own live trial. One answer per trial: submitting again updates it.
+The tenant and subscription come from the session — the body cannot name them.
+An optional \`messageId\` is kept only when it belongs to the caller's own
+trial; anything else is ignored.
+
+Throttled to 10 requests a minute.
+
+**Who can call this:** Owner (\`subscription.manage\`).
+    `.trim(),
+  })
+  @ApiOkResponse({ description: 'Feedback stored; the new feedback state.' })
+  @ApiBadRequestResponse({ description: 'Validation failed.', schema: S_ERROR })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `subscription.manage`.',
+    schema: S_ERROR,
+  })
+  @ApiConflictResponse({
+    description: 'The clinic has no active free trial.',
+    schema: S_ERROR,
+  })
+  @Put('trial-feedback')
+  @Throttle(TRIAL_FEEDBACK_THROTTLE)
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(PERMISSION.SUBSCRIPTION_MANAGE)
+  submitTrialFeedback(
+    @Body() dto: SubmitTrialFeedbackDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.trialFeedback.submit(this.ctx.requireTenantId(), userId, dto);
   }
 
   @ApiOperation({

@@ -19,6 +19,7 @@ import { AuthTokenMaintenanceService } from './modules/auth/auth-token-maintenan
 // satisfy this worker-only service's constructor — see the plan's rationale
 // on FreeAccessNoticeService's own docblock.
 import { FreeAccessNoticeService } from './modules/subscription-billing/free-access-notice.service';
+import { TrialEngagementService } from './modules/subscription-billing/trial-engagement.service';
 
 import { TenantContextModule } from './core/tenant-context/tenant-context.module';
 import { BranchScopeModule } from './core/branch-scope/branch-scope.module';
@@ -366,6 +367,7 @@ const WORKER_PROVIDERS =
   providers: [
     AuthTokenMaintenanceService,
     FreeAccessNoticeService,
+    TrialEngagementService,
     PaymentOutcomeService,
     ...WORKER_PROVIDERS,
   ],

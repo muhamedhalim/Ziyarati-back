@@ -315,6 +315,17 @@ export class ScheduleRegistrarService
         { tenantId: null },
         '20 * * * *',
       );
+      // Free-trial messaging sweep — every 10 minutes (a welcome should reach a
+      // new trial promptly, and the sweep is cheap: it reads live trials only).
+      // Minute offset 7 keeps it off the :00/:10/:20/:30 ticks above and the
+      // every-5-minute sweeps. A no-op while `billing.trial_messages_enabled`
+      // is off.
+      await this.queue.addRepeatable(
+        QUEUE.PLATFORM,
+        JOB.PLATFORM_TRIAL_ENGAGEMENT_SWEEP,
+        { tenantId: null },
+        '7,17,27,37,47,57 * * * *',
+      );
       // Ready-made notification rules driven by the calendar (re-engagement):
       // hourly at :30 — each clinic acts at its own local hour. Off the :00/:05,
       // :10 and :20 ticks above.

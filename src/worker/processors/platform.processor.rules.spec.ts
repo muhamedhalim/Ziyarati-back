@@ -37,6 +37,7 @@ describe('PlatformProcessor — notification rules + scheduled campaign launch',
       stub, // reportExport
       stub, // birthdayGreetings
       stub, // freeAccessNotice
+      stub, // trialEngagement
       rulesSweep as never,
       scheduledLaunch as never,
     );
@@ -152,6 +153,7 @@ describe('PlatformProcessor — notification rules + scheduled campaign launch',
   it('a processor built without the services has nothing to run for these jobs', async () => {
     const stub = {} as never;
     const p = new PlatformProcessor(
+      stub,
       stub,
       stub,
       stub,

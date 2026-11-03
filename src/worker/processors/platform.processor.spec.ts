@@ -10,6 +10,7 @@ import { PatientQueueService } from '../../modules/patient-queue/patient-queue.s
 import { ReportExportService } from '../../modules/report-export/report-export.service';
 import { BirthdayGreetingSweepService } from '../../modules/workflow/birthday-greeting.sweep.service';
 import { FreeAccessNoticeService } from '../../modules/subscription-billing/free-access-notice.service';
+import { TrialEngagementService } from '../../modules/subscription-billing/trial-engagement.service';
 
 describe('PlatformProcessor', () => {
   const build = (lockToken: string | null) => {
@@ -58,6 +59,12 @@ describe('PlatformProcessor', () => {
       sweepExpiring: jest.fn().mockResolvedValue({ claimed: 0, batches: 1 }),
     };
 
+    const trialEngagement = {
+      deliver: jest.fn().mockResolvedValue(undefined),
+      sweep: jest.fn().mockResolvedValue({ claimed: 0, batches: 1 }),
+      markFailed: jest.fn().mockResolvedValue(undefined),
+    };
+
     const processor = new PlatformProcessor(
       maintenance as any,
       authTokens as any,
@@ -71,6 +78,7 @@ describe('PlatformProcessor', () => {
       reportExport as unknown as ReportExportService,
       birthdayGreetings as unknown as BirthdayGreetingSweepService,
       freeAccessNotice as unknown as FreeAccessNoticeService,
+      trialEngagement as unknown as TrialEngagementService,
     );
     return {
       processor,
@@ -84,6 +92,7 @@ describe('PlatformProcessor', () => {
       reportExport,
       birthdayGreetings,
       freeAccessNotice,
+      trialEngagement,
       authz,
     };
   };
@@ -562,6 +571,108 @@ describe('PlatformProcessor', () => {
         'lock:free-access-expiry-sweep',
         'token-x',
       );
+      expect(metrics.setWorkerHeartbeat).not.toHaveBeenCalled();
+    });
+  });
+  describe('platform.trialMessage', () => {
+    it('delegates to TrialEngagementService.deliver with the ledger message id', async () => {
+      const { processor, trialEngagement } = build('token-t');
+      await processor.process({
+        name: JOB.PLATFORM_TRIAL_MESSAGE,
+        data: { tenantId: null, messageId: 'm-1' },
+      } as any);
+      expect(trialEngagement.deliver).toHaveBeenCalledWith({ messageId: 'm-1' });
+    });
+
+    it('lets a delivery failure propagate so BullMQ retries the job', async () => {
+      const { processor, trialEngagement } = build('token-t');
+      trialEngagement.deliver.mockRejectedValueOnce(new Error('email could not be queued'));
+      await expect(
+        processor.process({
+          name: JOB.PLATFORM_TRIAL_MESSAGE,
+          data: { tenantId: null, messageId: 'm-1' },
+        } as any),
+      ).rejects.toThrow('email could not be queued');
+    });
+
+    describe('failed handler — only the FINAL failed attempt marks the ledger row FAILED', () => {
+      const failedJob = (attemptsMade: number, attempts: number | undefined) =>
+        ({
+          name: JOB.PLATFORM_TRIAL_MESSAGE,
+          id: 'j1',
+          attemptsMade,
+          opts: { attempts },
+          data: { tenantId: null, messageId: 'm-9' },
+        }) as any;
+
+      it('does nothing on an intermediate failed attempt', () => {
+        const { processor, trialEngagement } = build('t');
+        processor.onFailed(failedJob(2, 5), new Error('boom'));
+        expect(trialEngagement.markFailed).not.toHaveBeenCalled();
+      });
+
+      it('marks the row FAILED once attempts are exhausted', () => {
+        const { processor, trialEngagement } = build('t');
+        const err = new Error('boom');
+        processor.onFailed(failedJob(5, 5), err);
+        expect(trialEngagement.markFailed).toHaveBeenCalledWith('m-9', err);
+      });
+
+      it('treats a job with no attempts option as single-attempt', () => {
+        const { processor, trialEngagement } = build('t');
+        processor.onFailed(failedJob(1, undefined), new Error('boom'));
+        expect(trialEngagement.markFailed).toHaveBeenCalledTimes(1);
+      });
+
+      it('ignores failures of other jobs', () => {
+        const { processor, trialEngagement } = build('t');
+        processor.onFailed(
+          { name: JOB.PLATFORM_FREE_ACCESS_NOTICE, id: 'j2', attemptsMade: 5, opts: { attempts: 5 }, data: {} } as any,
+          new Error('boom'),
+        );
+        expect(trialEngagement.markFailed).not.toHaveBeenCalled();
+      });
+
+      it('a failure to record the failure is swallowed (logged), never thrown', () => {
+        const { processor, trialEngagement } = build('t');
+        trialEngagement.markFailed.mockRejectedValueOnce(new Error('db down'));
+        expect(() => processor.onFailed(failedJob(5, 5), new Error('boom'))).not.toThrow();
+      });
+    });
+  });
+
+  describe('platform.trialEngagementSweep — lock guard + heartbeat (M5)', () => {
+    const sweepJob = { name: JOB.PLATFORM_TRIAL_ENGAGEMENT_SWEEP, data: {} } as any;
+
+    it('acquires the lock, runs the sweep, heartbeats and releases on a COMPLETED run — even zero-claimed', async () => {
+      const { processor, lock, metrics, trialEngagement } = build('token-te');
+      const result = await processor.process(sweepJob);
+      expect(trialEngagement.sweep).toHaveBeenCalledTimes(1);
+      expect(result).toEqual({ claimed: 0, batches: 1 });
+      expect(metrics.setWorkerHeartbeat).toHaveBeenCalledWith('platform.trialEngagementSweep');
+      expect(lock.release).toHaveBeenCalledWith('lock:trial-engagement-sweep', 'token-te');
+    });
+
+    it('still heartbeats when the feature is switched off (the sweep ran; it just had nothing to do)', async () => {
+      const { processor, metrics, trialEngagement } = build('token-te');
+      trialEngagement.sweep.mockResolvedValueOnce({ claimed: 0, batches: 0, skipped: 'disabled' });
+      await processor.process(sweepJob);
+      expect(metrics.setWorkerHeartbeat).toHaveBeenCalledWith('platform.trialEngagementSweep');
+    });
+
+    it('a lock-unavailable run logs a visible skip, runs NO sweep and emits NO heartbeat', async () => {
+      const { processor, metrics, trialEngagement } = build(null);
+      const result = await processor.process(sweepJob);
+      expect(result).toEqual({ skipped: true });
+      expect(trialEngagement.sweep).not.toHaveBeenCalled();
+      expect(metrics.setWorkerHeartbeat).not.toHaveBeenCalled();
+    });
+
+    it('still releases the lock if the sweep throws, and emits no heartbeat', async () => {
+      const { processor, lock, metrics, trialEngagement } = build('token-te');
+      trialEngagement.sweep.mockRejectedValueOnce(new Error('db down'));
+      await expect(processor.process(sweepJob)).rejects.toThrow('db down');
+      expect(lock.release).toHaveBeenCalled();
       expect(metrics.setWorkerHeartbeat).not.toHaveBeenCalled();
     });
   });

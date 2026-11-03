@@ -28,6 +28,7 @@ const ENTITY_PATHS: string[] = [
   'SaaS-Core/Tenant', 'SaaS-Core/TenantSetting', 'SaaS-Core/TenantApprovalEvent',
   'SaaS-Core/TenantVerificationDocument', 'SaaS-Core/Branch', 'SaaS-Core/FeatureFlag',
   'SaaS-Core/Subscription', 'SaaS-Core/SubscriptionInvoice', 'SaaS-Core/SubscriptionPlan', 'SaaS-Core/SubscriptionUsage',
+  'SaaS-Core/TrialEngagementMessage', 'SaaS-Core/TrialFeedback',
   // AI Agent
   'AI Agent/AiAgent', 'AI Agent/AiConversation', 'AI Agent/AiCostLog', 'AI Agent/AiMessage',
   'AI Agent/AiPrompt', 'AI Agent/AiTrainingFile', 'AI Agent/AiUsageLog', 'AI Agent/HandoverRequest',

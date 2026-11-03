@@ -22,6 +22,8 @@ import { PaymentReconciliationException } from '../../entities/Payments/PaymentR
 import { ReconciliationExceptionService } from '../payments/reconciliation/reconciliation-exception.service';
 
 import { SubscriptionService } from './subscription.service';
+import { TrialFeedbackService } from './trial-feedback.service';
+import { TrialEngagementAdminService } from './trial-engagement-admin.service';
 import { BillingService } from './billing.service';
 import { RenewalService } from './renewal.service';
 import { SubscriptionLifecycleService } from './subscription-lifecycle.service';
@@ -142,6 +144,11 @@ export function resolveSubscriptionPaymentProvider(
   ],
   providers: [
     SubscriptionService,
+    // Free-trial messaging, API side: the owner's feedback and the admin read
+    // model. They read the ledger and import only the pure schedule module;
+    // delivery (and its NotificationsModule dependency) stays worker-only.
+    TrialFeedbackService,
+    TrialEngagementAdminService,
     BillingService,
     InvoiceSettlementService,
     // FIN-S2: settling records captured-but-unbooked money in the reconciliation

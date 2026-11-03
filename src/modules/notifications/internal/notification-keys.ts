@@ -32,6 +32,12 @@ export const NOTIFICATION_CATEGORY = {
   SECURITY: 'SECURITY',
   /** Integrations, background work, and platform-generated operational news. */
   SYSTEM: 'SYSTEM',
+  /**
+   * Free-trial follow-ups ("how is it going?", feedback requests). Its own
+   * category so a clinic owner can mute these nudges without muting BILLING —
+   * the trial's start and end notices live in BILLING and are mandatory.
+   */
+  TRIAL: 'TRIAL',
 } as const;
 
 export type NotificationCategory =

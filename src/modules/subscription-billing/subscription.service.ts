@@ -86,6 +86,27 @@ export interface SubscriptionView {
   openInvoice?: OpenInvoiceSummary | null;
 }
 
+/** Why a tenant cannot start a free trial — see `SubscriptionService.trialBlockReason`. */
+export type TrialBlockReason =
+  | 'FREE_MODE'
+  | 'ALREADY_SUBSCRIBED'
+  | 'TRIAL_USED';
+
+export interface TrialEligibility {
+  eligible: boolean;
+  /** Length a new trial would have (`billing.trial_duration_days`). */
+  durationDays: number;
+  reason: TrialBlockReason | null;
+}
+
+const TRIAL_BLOCK_MESSAGE: Record<TrialBlockReason, string> = {
+  FREE_MODE:
+    'Free trials are not available while the platform is in free mode.',
+  ALREADY_SUBSCRIBED: 'This tenant already has an active subscription',
+  TRIAL_USED:
+    'A free trial has already been used by this tenant. Please choose a plan.',
+};
+
 /**
  * How a plan change took effect.
  *  - `switched`   — applied immediately (no payment involved: legacy provider, or a free plan);
@@ -159,41 +180,71 @@ export class SubscriptionService {
 
   // ─────────────────────────── Subscription ──────────────────────────────── //
 
-  async create(
-    tenantId: string,
-    dto: CreateSubscriptionDto,
-  ): Promise<SubscriptionView> {
-    const plan = await this.getActivePlan(dto.planId);
+  /**
+   * Why this tenant cannot start a free trial right now, or `null` when it can.
+   * The ONE statement of the trial rules: `create` enforces it and
+   * `GET /subscriptions/trial-eligibility` reports it, so the button the clinic
+   * sees and the refusal the server gives cannot disagree.
+   *
+   * - `FREE_MODE`: in free mode (Mode A) nobody's access is limited by a
+   *   subscription, so a trial countdown would be misleading.
+   * - `ALREADY_SUBSCRIBED`: a live (non-cancelled) subscription exists.
+   * - `TRIAL_USED` (FIN-005): one trial per tenant. A cancelled subscription no
+   *   longer blocks creating a new one, so cancel → create could restart the
+   *   trial forever. Derived from history (including soft-deleted rows), so it
+   *   also covers tenants that trialled before this rule existed — no new column.
+   */
+  async trialBlockReason(tenantId: string): Promise<TrialBlockReason | null> {
+    // Optional dependency: only absent in unit tests that do not exercise modes.
+    if (this.billingMode && !(await this.billingMode.isPaidMode())) {
+      return 'FREE_MODE';
+    }
+    if (await this.findLiveSubscription(tenantId)) return 'ALREADY_SUBSCRIBED';
+    const previous = await this.subscriptions.count({
+      where: { tenant: { id: tenantId } },
+      withDeleted: true,
+    });
+    return previous > 0 ? 'TRIAL_USED' : null;
+  }
 
-    const existing = await this.subscriptions.findOne({
+  /** Server-side answer for the billing page's "Start free trial" action. */
+  async getTrialEligibility(tenantId: string): Promise<TrialEligibility> {
+    const [reason, durationDays] = await Promise.all([
+      this.trialBlockReason(tenantId),
+      this.platformSettings.getTyped<number>(SettingKey.TRIAL_DURATION_DAYS),
+    ]);
+    return { eligible: reason === null, durationDays, reason };
+  }
+
+  private findLiveSubscription(tenantId: string): Promise<Subscription | null> {
+    return this.subscriptions.findOne({
       where: {
         tenant: { id: tenantId },
         status: Not(SubscriptionStatus.CANCELLED),
         deleted_at: IsNull(),
       },
     });
-    if (existing) {
-      throw new AppError(ErrorCode.CONFLICT, {
-        message: 'This tenant already has an active subscription',
-      });
-    }
+  }
+
+  async create(
+    tenantId: string,
+    dto: CreateSubscriptionDto,
+  ): Promise<SubscriptionView> {
+    const plan = await this.getActivePlan(dto.planId);
 
     if (dto.startTrial) {
-      // FIN-005: one trial per tenant. A cancelled subscription no longer blocks
-      // creating a new one, so cancel → create could restart the trial forever.
-      // Derived from history (including soft-deleted rows), so it also covers
-      // tenants that trialled before this rule existed — no new column.
-      const previous = await this.subscriptions.count({
-        where: { tenant: { id: tenantId } },
-        withDeleted: true,
-      });
-      if (previous > 0) {
+      const reason = await this.trialBlockReason(tenantId);
+      if (reason) {
         throw new AppError(ErrorCode.CONFLICT, {
-          message:
-            'A free trial has already been used by this tenant. Please choose a plan.',
+          message: TRIAL_BLOCK_MESSAGE[reason],
         });
       }
     } else {
+      if (await this.findLiveSubscription(tenantId)) {
+        throw new AppError(ErrorCode.CONFLICT, {
+          message: TRIAL_BLOCK_MESSAGE.ALREADY_SUBSCRIBED,
+        });
+      }
       await this.assertPaidPlanChargeable(plan);
     }
 

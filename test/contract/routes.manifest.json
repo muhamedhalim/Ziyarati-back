@@ -219,6 +219,8 @@
     "GET /platform/billing/renewals/tokenization-declines",
     "GET /platform/billing/tenants/:param/override",
     "GET /platform/billing/tenants/:param/override/history",
+    "GET /platform/billing/trial-engagement",
+    "GET /platform/billing/trial-feedback",
     "GET /platform/contact-leads",
     "GET /platform/dashboard/activity",
     "GET /platform/dashboard/alerts",
@@ -417,6 +419,8 @@
     "GET /subscriptions/current",
     "GET /subscriptions/plans",
     "GET /subscriptions/plans/:param",
+    "GET /subscriptions/trial-eligibility",
+    "GET /subscriptions/trial-feedback",
     "GET /support-tickets",
     "GET /support-tickets/:param",
     "GET /system/health/liveness",
@@ -860,6 +864,7 @@
     "PUT /roles/:param/permissions",
     "PUT /staff/:param/branches",
     "PUT /staff/:param/services",
+    "PUT /subscriptions/trial-feedback",
     "PUT /whatsapp/templates/:param/variable-mapping"
   ]
 }

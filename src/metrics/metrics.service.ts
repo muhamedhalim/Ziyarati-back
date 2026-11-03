@@ -293,6 +293,20 @@ export class MetricsService {
   });
 
   /**
+   * Free-trial messages (`TrialEngagementService`). `stage`: welcome |
+   * follow_up | final. `channel`: sweep (a message claimed into the ledger) |
+   * in_app | email. `outcome`: claimed | sent (email: handed to the queue) |
+   * duplicate | stale (trial changed before delivery) | failed | no_recipient |
+   * muted | skipped (email: no/invalid address, suppressed, or opted out).
+   */
+  private readonly trialMessages = new Counter({
+    name: 'trial_messages_total',
+    help: 'Free-trial messages, by stage/channel/outcome.',
+    labelNames: ['stage', 'channel', 'outcome'] as const,
+    registers: [this.registry],
+  });
+
+  /**
    * Logging & observability (LOGGING.md). Every label is a closed set — no
    * route, tenant, user, job id or host can reach a label value.
    *  - `log_events_total{level}`: log volume by level per process, so an error
@@ -490,6 +504,22 @@ export class MetricsService {
     outcome: 'sent' | 'duplicate' | 'stale' | 'failed' | 'no_recipient',
   ): void {
     this.freeAccessNotices.inc({ kind, channel, outcome });
+  }
+
+  recordTrialMessage(
+    stage: 'welcome' | 'follow_up' | 'final',
+    channel: 'sweep' | 'in_app' | 'email',
+    outcome:
+      | 'claimed'
+      | 'sent'
+      | 'duplicate'
+      | 'stale'
+      | 'failed'
+      | 'no_recipient'
+      | 'muted'
+      | 'skipped',
+  ): void {
+    this.trialMessages.inc({ stage, channel, outcome });
   }
 
   recordHttpRequest(method: string, statusCode: number, durationSeconds: number): void {

@@ -11,11 +11,17 @@ import {
   AI_MODEL_IDS,
   defaultModelForTier,
 } from '../ai/routing/ai-model-registry';
+import {
+  TRIAL_FINAL_WINDOW_DAYS,
+  TRIAL_FOLLOW_UP_INTERVAL,
+} from '../subscription-billing/trial-engagement.schedule';
 
 export enum SettingKey {
   MAINTENANCE_MODE    = 'platform.maintenance_mode',
   ALLOW_REGISTRATION  = 'platform.allow_tenant_registration',
   TRIAL_DURATION_DAYS = 'billing.trial_duration_days',
+  TRIAL_MESSAGES_ENABLED = 'billing.trial_messages_enabled',
+  TRIAL_FOLLOWUP_INTERVAL_DAYS = 'billing.trial_followup_interval_days',
   PAYMENT_LINK_TTL    = 'billing.payment_link_ttl_hours',
   DEFAULT_CURRENCY    = 'billing.default_currency',
   MAX_FILE_SIZE_MB    = 'uploads.max_file_size_mb',
@@ -68,6 +74,27 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingKey, SettingDefinition>> 
     default: 14,
     min: 1,
     max: 365,
+    unit: 'days',
+  },
+  [SettingKey.TRIAL_MESSAGES_ENABLED]: {
+    key: SettingKey.TRIAL_MESSAGES_ENABLED,
+    type: 'boolean',
+    category: 'billing',
+    label: 'Free-Trial Messages',
+    description:
+      'Automatically send clinic owners a welcome message when a free trial starts, follow-ups during it, and a final message shortly before it ends (email and in-app, with the days remaining and a feedback link). Off by default; turning it on only affects trials still running.',
+    default: false,
+  },
+  [SettingKey.TRIAL_FOLLOWUP_INTERVAL_DAYS]: {
+    key: SettingKey.TRIAL_FOLLOWUP_INTERVAL_DAYS,
+    type: 'number',
+    category: 'billing',
+    label: 'Trial Follow-up Interval',
+    description: `Days between automatic follow-up messages during a free trial, counted from the day it starts. The final message is sent ${TRIAL_FINAL_WINDOW_DAYS} days before the trial ends, and trials shorter than that only get the welcome message.`,
+    default: TRIAL_FOLLOW_UP_INTERVAL.DEFAULT,
+    min: TRIAL_FOLLOW_UP_INTERVAL.MIN,
+    max: TRIAL_FOLLOW_UP_INTERVAL.MAX,
+    step: 1,
     unit: 'days',
   },
   [SettingKey.PAYMENT_LINK_TTL]: {

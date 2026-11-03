@@ -19,6 +19,11 @@ import {
   freeAccessExpiryNotificationDedupe,
   freeAccessStartNotificationDedupe,
 } from '../../subscription-billing/free-access-notice-keys';
+import { trialMessageNotificationDedupe } from '../../subscription-billing/trial-engagement-keys';
+import {
+  formatCalendarDate,
+  formatDaysPhrase,
+} from '../../../common/utils/countdown-copy.util';
 
 /**
  * ============================================================================
@@ -524,6 +529,105 @@ export const NOTIFICATION_CATALOG = {
       ar: (v) => ({
         title: 'الوصول المجاني على وشك الانتهاء',
         body: `ينتهي وصولك المجاني في ${v.endsAt} (متبقٍ ${v.daysRemaining} يوم). اشترك للحفاظ على الوصول دون انقطاع.`,
+      }),
+    },
+  },
+
+  /**
+   * The free-trial family. All three are emitted by `TrialEngagementService.
+   * deliver()` (worker-only, `subscription-billing/trial-engagement.service.ts`)
+   * straight from a BullMQ job — NOT by `internal-notification.listener.ts` — for
+   * the same reason as the free-access keys above: the job can inspect
+   * `EmitResult.error` and retry the whole delivery as one unit.
+   *
+   * Dedupe is `trial:msg:<ledger row id>` — one notification per recipient per
+   * logical message, ever. The `endsOn` variable is a `YYYY-MM-DD` calendar date
+   * already resolved in the clinic's time zone; each renderer formats it for the
+   * READER's locale.
+   */
+  TRIAL_STARTED: {
+    scope: NOTIFICATION_SCOPE.TENANT,
+    category: NOTIFICATION_CATEGORY.BILLING,
+    priority: NOTIFICATION_PRIORITY.NORMAL,
+    recipients: tenantPermission(PERMISSION.SUBSCRIPTION_MANAGE),
+    // The start of the clock a clinic's access depends on — never mutable.
+    mandatory: true,
+    variables: ['clinicName', 'endsOn', 'daysRemaining'],
+    dedupe: (ctx) => {
+      const messageId = ref(ctx, 'messageId');
+      return messageId ? trialMessageNotificationDedupe(messageId) : null;
+    },
+    link: () => '/app/dashboard',
+    entity: (ctx) => ({
+      type: 'TrialEngagementMessage',
+      id: ref(ctx, 'messageId') ?? undefined,
+    }),
+    render: {
+      en: (v) => ({
+        title: 'Your free trial has started',
+        body: `Welcome, ${v.clinicName}! You have ${formatDaysPhrase('en', v.daysRemaining)} to explore everything and get set up. Your trial ends on ${formatCalendarDate('en', v.endsOn)}.`,
+      }),
+      ar: (v) => ({
+        title: 'بدأت فترتك التجريبية المجانية',
+        body: `أهلًا بك في ${v.clinicName}! لديك ${formatDaysPhrase('ar', v.daysRemaining)} لاستكشاف الميزات وإعداد عيادتك. تنتهي الفترة التجريبية في ${formatCalendarDate('ar', v.endsOn)}.`,
+      }),
+    },
+  },
+
+  TRIAL_FOLLOW_UP: {
+    scope: NOTIFICATION_SCOPE.TENANT,
+    category: NOTIFICATION_CATEGORY.TRIAL,
+    priority: NOTIFICATION_PRIORITY.NORMAL,
+    recipients: tenantPermission(PERMISSION.SUBSCRIPTION_MANAGE),
+    // The one optional message of the family: a satisfaction nudge.
+    mandatory: false,
+    variables: ['daysRemaining'],
+    dedupe: (ctx) => {
+      const messageId = ref(ctx, 'messageId');
+      return messageId ? trialMessageNotificationDedupe(messageId) : null;
+    },
+    link: () => '/app/trial-feedback',
+    entity: (ctx) => ({
+      type: 'TrialEngagementMessage',
+      id: ref(ctx, 'messageId') ?? undefined,
+    }),
+    render: {
+      en: (v) => ({
+        title: `${formatDaysPhrase('en', v.daysRemaining)} left in your free trial`,
+        body: 'How is it going so far? Tell us how satisfied you are — it takes under a minute.',
+      }),
+      ar: (v) => ({
+        title: `متبقٍ ${formatDaysPhrase('ar', v.daysRemaining)} في فترتك التجريبية`,
+        body: 'كيف تجري الأمور حتى الآن؟ أخبرنا بمدى رضاك — لن يستغرق ذلك أكثر من دقيقة.',
+      }),
+    },
+  },
+
+  TRIAL_ENDING: {
+    scope: NOTIFICATION_SCOPE.TENANT,
+    category: NOTIFICATION_CATEGORY.BILLING,
+    priority: NOTIFICATION_PRIORITY.HIGH,
+    recipients: tenantPermission(PERMISSION.SUBSCRIPTION_MANAGE),
+    // Access is about to lapse — same reasoning as FREE_ACCESS_EXPIRING.
+    mandatory: true,
+    variables: ['endsOn', 'daysRemaining'],
+    dedupe: (ctx) => {
+      const messageId = ref(ctx, 'messageId');
+      return messageId ? trialMessageNotificationDedupe(messageId) : null;
+    },
+    link: () => '/app/billing',
+    entity: (ctx) => ({
+      type: 'TrialEngagementMessage',
+      id: ref(ctx, 'messageId') ?? undefined,
+    }),
+    render: {
+      en: (v) => ({
+        title: 'Your free trial ends soon',
+        body: `${formatDaysPhrase('en', v.daysRemaining)} left — it ends on ${formatCalendarDate('en', v.endsOn)}. Choose a plan to keep your clinic running without interruption.`,
+      }),
+      ar: (v) => ({
+        title: 'فترتك التجريبية على وشك الانتهاء',
+        body: `متبقٍ ${formatDaysPhrase('ar', v.daysRemaining)} — تنتهي في ${formatCalendarDate('ar', v.endsOn)}. اختر باقة لتستمر عيادتك دون انقطاع.`,
       }),
     },
   },

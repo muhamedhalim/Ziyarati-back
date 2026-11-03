@@ -805,6 +805,41 @@ async function verify(ds: DataSource) {
       (await colExists('customers', 'preferred_locale')) &&
       (await colExists('notification_templates', 'provider_template_id_ar')),
   );
+
+  // ── TrialEngagement: trial_engagement_messages + trial_feedback + sweep index ─
+  // Additive only. Reverted BY NAME, then re-applied, so the block is independent
+  // of where the migration sits in the chain.
+  check(
+    'TrialEngagement: tables, identity/one-answer UNIQUE indexes and the partial sweep index exist',
+    (await tableExists('trial_engagement_messages')) &&
+      (await tableExists('trial_feedback')) &&
+      (await idxExists('UQ_trial_engagement_messages_identity')) &&
+      (await idxExists('UQ_trial_feedback_subscription')) &&
+      (await idxExists('idx_subscriptions_trial_live')),
+  );
+  check(
+    'TrialEngagement: CHECK constraints on stage, status, sequence and rating',
+    (await conExists('CHK_trial_engagement_messages_stage')) &&
+      (await conExists('CHK_trial_engagement_messages_status')) &&
+      (await conExists('CHK_trial_engagement_messages_sequence')) &&
+      (await conExists('CHK_trial_feedback_rating')),
+  );
+  await revert('TrialEngagement1730144000000');
+  check(
+    'TrialEngagement down removes only its two tables and the partial index',
+    !(await tableExists('trial_engagement_messages')) &&
+      !(await tableExists('trial_feedback')) &&
+      !(await idxExists('idx_subscriptions_trial_live')) &&
+      (await tableExists('subscriptions')) &&
+      (await idxExists('UQ_subscriptions_live_per_tenant')),
+  );
+  await ds.runMigrations();
+  check(
+    'TrialEngagement re-applied after down',
+    (await tableExists('trial_engagement_messages')) &&
+      (await tableExists('trial_feedback')) &&
+      (await idxExists('idx_subscriptions_trial_live')),
+  );
 }
 
 main().catch((e) => {

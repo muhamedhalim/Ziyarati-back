@@ -11,6 +11,8 @@ import { EmailService } from '../../modules/email/email.service';
 import { RenewalService } from '../../modules/subscription-billing/renewal.service';
 import { PendingPaymentExpiryService } from '../../modules/subscription-billing/pending-payment-expiry.service';
 import { ScheduledPlanChangeService } from '../../modules/subscription-billing/scheduled-plan-change.service';
+import { BillingModeService } from '../../modules/subscription-billing/billing-mode.service';
+import { SystemSettingService } from '../../modules/platform/system-setting.service';
 import { DistributedLockService } from '../../queue/distributed-lock.service';
 import { MetricsService } from '../../metrics/metrics.service';
 import {
@@ -89,6 +91,16 @@ describe('SubscriptionsProcessor', () => {
         { provide: DistributedLockService, useValue: lock },
         { provide: MetricsService, useValue: metrics },
         { provide: ScheduledPlanChangeService, useValue: scheduledChanges },
+        // Free-trial messaging OFF (the default): the lifecycle sweeps behave exactly
+        // as they did before it existed, which is what these cases pin.
+        {
+          provide: SystemSettingService,
+          useValue: { getTyped: jest.fn().mockResolvedValue(false) },
+        },
+        {
+          provide: BillingModeService,
+          useValue: { isPaidMode: jest.fn().mockResolvedValue(true) },
+        },
       ],
     }).compile();
     processor = moduleRef.get(SubscriptionsProcessor);

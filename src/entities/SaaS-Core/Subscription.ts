@@ -21,6 +21,12 @@ import { SubscriptionStatus } from '../enums';
   unique: true,
   where: `"deleted_at" IS NULL AND "status" <> 'CANCELLED'`,
 })
+// The trial-engagement sweep's candidate scan: live trials by end date. Partial, so it stays
+// as small as the number of trials in flight (migration TrialEngagement). The predicate has
+// no now(), which is what makes it indexable.
+@Index('idx_subscriptions_trial_live', ['ends_at'], {
+  where: `"status" = 'TRIAL' AND "deleted_at" IS NULL`,
+})
 export class Subscription {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

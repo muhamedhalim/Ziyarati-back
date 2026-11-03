@@ -60,6 +60,7 @@ describe('notification catalog', () => {
         endsAt: '2026-01-01T00:00:00.000Z',
         handoverId: 'ffffffff-0000-4000-8000-000000000006',
         conversationId: '11111111-0000-4000-8000-000000000007',
+        messageId: '22222222-0000-4000-8000-000000000008',
       },
     };
   }
@@ -274,6 +275,11 @@ describe('notification catalog', () => {
   const PENDING_EMITTER_KEYS: readonly NotificationKey[] = [
     'FREE_ACCESS_STARTED',
     'FREE_ACCESS_EXPIRING',
+    // Emitted straight from a worker job by `TrialEngagementService.deliver()`
+    // (not through the listener) — see the doc comment on `TRIAL_STARTED`.
+    'TRIAL_STARTED',
+    'TRIAL_FOLLOW_UP',
+    'TRIAL_ENDING',
   ];
 
   it('emits every key it declares — no orphaned catalog entries', () => {

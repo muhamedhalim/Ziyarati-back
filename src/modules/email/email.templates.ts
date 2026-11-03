@@ -10,6 +10,11 @@
  */
 
 import { redactProhibitedIdentifiers } from '../../common/utils/prohibited-content.util';
+import {
+  formatCalendarDate,
+  formatDaysLeftCaption,
+  formatDaysPhrase,
+} from '../../common/utils/countdown-copy.util';
 import { EMAIL_BRAND_NAME } from './email.config';
 
 export type EmailTemplateKey =
@@ -23,7 +28,7 @@ export type EmailTemplateKey =
   | 'subscription_invoice'
   | 'payment_failed'
   | 'payment_success'
-  | 'trial_ending'
+  | 'trial_engagement'
   | 'subscription_activated'
   | 'subscription_renewed'
   | 'subscription_cancelled'
@@ -82,15 +87,27 @@ const isArabic = (ctx: RenderContext): boolean => ctx.locale === 'ar';
 const t = (ctx: RenderContext, en: string, ar: string): string =>
   isArabic(ctx) ? ar : en;
 
-function layout(title: string, body: string, ctx: RenderContext): string {
+/**
+ * `footerHtml` replaces the default footer for emails that carry their own
+ * (e.g. a link to notification settings). It is inserted verbatim, so the
+ * caller must have escaped every interpolated value.
+ */
+function layout(
+  title: string,
+  body: string,
+  ctx: RenderContext,
+  footerHtml?: string,
+): string {
   const brand = esc(ctx.brand ?? EMAIL_BRAND_NAME);
   const dir = isArabic(ctx) ? 'rtl' : 'ltr';
   const lang = isArabic(ctx) ? 'ar' : 'en';
-  const footer = t(
-    ctx,
-    `You are receiving this email from ${brand}. If this wasn't you, you can ignore it.`,
-    `تصلك هذه الرسالة من ${brand}. إذا لم يكن هذا أنت، يمكنك تجاهلها.`,
-  );
+  const footer =
+    footerHtml ??
+    t(
+      ctx,
+      `You are receiving this email from ${brand}. If this wasn't you, you can ignore it.`,
+      `تصلك هذه الرسالة من ${brand}. إذا لم يكن هذا أنت، يمكنك تجاهلها.`,
+    );
   return `<!doctype html><html dir="${dir}" lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;background:#f5f7fa;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#1f2a37" dir="${dir}">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:24px 0"><tr><td align="center">
@@ -112,6 +129,60 @@ const h = (t: string): string =>
 const credRow = (label: string, value: string): string =>
   `<tr><td style="padding:6px 0 0;color:#5b6b7c;font-size:12px">${esc(label)}</td></tr>
    <tr><td style="padding:0 0 10px;font-family:ui-monospace,Consolas,monospace;font-size:15px;font-weight:600;word-break:break-all">${esc(value)}</td></tr>`;
+
+/**
+ * Table-based "N days left" card — large number, caption, optional sub-line.
+ * Plain `<table>`/`bgcolor`/inline CSS only, so Gmail, Outlook (Word engine)
+ * and mobile clients all render it; no JavaScript, no external CSS.
+ */
+const statCard = (value: string, caption: string, subline?: string): string =>
+  `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px"><tr><td align="center" bgcolor="#f0fdfa" style="background:#f0fdfa;border:1px solid #99f6e4;border-radius:12px;padding:20px 16px">` +
+  `<div style="font-size:44px;line-height:48px;font-weight:700;color:#0f766e">${esc(value)}</div>` +
+  `<div style="font-size:14px;color:#134e4a;margin-top:2px">${esc(caption)}</div>` +
+  (subline
+    ? `<div style="font-size:13px;color:#5b6b7c;margin-top:8px">${esc(subline)}</div>`
+    : '') +
+  `</td></tr></table>`;
+
+/** Table-based progress bar. `percent` is clamped to a whole 0–100, so it is safe to interpolate. */
+const progressBar = (percent: number, caption: string): string => {
+  const pct = Math.min(100, Math.max(0, Math.round(Number(percent) || 0)));
+  const filled =
+    pct > 0
+      ? `<td width="${pct}%" height="8" bgcolor="#0f766e" style="background:#0f766e;height:8px;font-size:0;line-height:0">&nbsp;</td>`
+      : '';
+  const rest =
+    pct < 100
+      ? `<td width="${100 - pct}%" height="8" bgcolor="#e5e9f0" style="background:#e5e9f0;height:8px;font-size:0;line-height:0">&nbsp;</td>`
+      : '';
+  return (
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 6px"><tr>${filled}${rest}</tr></table>` +
+    `<p style="margin:0 0 18px;color:#8a97a8;font-size:12px">${esc(caption)}</p>`
+  );
+};
+
+/**
+ * Five numbered links (1–5) to `${feedbackUrl}?rating=N`. Each is a plain
+ * `<a>`, so the rating is a GET into the signed-in feedback page that
+ * PRE-FILLS the form — it never records anything by itself, which is what keeps
+ * a mail scanner's link prefetch from submitting a rating.
+ */
+const ratingRow = (
+  feedbackUrl: string,
+  lowLabel: string,
+  highLabel: string,
+  rtl: boolean,
+): string => {
+  const cell = (n: number) =>
+    `<td align="center" style="padding:0 4px"><a href="${esc(`${feedbackUrl}?rating=${n}`)}" style="display:inline-block;width:40px;height:40px;line-height:40px;border-radius:20px;background:#ffffff;border:1px solid #0f766e;color:#0f766e;font-weight:700;text-decoration:none;text-align:center">${n}</a></td>`;
+  return (
+    `<table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:0 auto"><tr>${[1, 2, 3, 4, 5].map(cell).join('')}</tr></table>` +
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:6px 0 18px"><tr>` +
+    // In an RTL table the first cell sits on the right, so "start" is `right` there.
+    `<td align="${rtl ? 'right' : 'left'}" style="font-size:12px;color:#8a97a8">${esc(lowLabel)}</td>` +
+    `<td align="${rtl ? 'left' : 'right'}" style="font-size:12px;color:#8a97a8">${esc(highLabel)}</td></tr></table>`
+  );
+};
 
 /** Standard action email: heading + intro + button + fallback link. */
 function action(
@@ -350,22 +421,176 @@ export const EMAIL_TEMPLATES: Record<
       ctx,
     ),
 
-  trial_ending: (v, ctx) =>
-    action(
-      t(ctx, 'Your trial is ending', 'فترتك التجريبية على وشك الانتهاء'),
-      greet(v, ctx),
+  /**
+   * The free-trial family — ONE skeleton, three stages (`v.stage`): WELCOME,
+   * FOLLOW_UP and FINAL, differing only in copy, the primary button and whether
+   * the satisfaction question is shown. It replaces the former `trial_ending`
+   * template, which nothing ever sent.
+   *
+   * A service message about the clinic's own trial, so it has no marketing
+   * unsubscribe; the footer links to notification settings instead, where the
+   * follow-ups (not the welcome or final notice) can be muted.
+   *
+   * Every interpolated value goes through `esc()` (via the helpers). The
+   * `daysRemaining` and `progressPercent` figures are produced by the server's
+   * schedule module — this template only displays them.
+   */
+  trial_engagement: (v, ctx) => {
+    const stage = ((): 'WELCOME' | 'FOLLOW_UP' | 'FINAL' => {
+      const raw = s(v.stage);
+      return raw === 'WELCOME' || raw === 'FINAL' ? raw : 'FOLLOW_UP';
+    })();
+    const locale = isArabic(ctx) ? 'ar' : 'en';
+    const days = Math.max(0, Math.round(Number(v.daysRemaining) || 0));
+    const daysPhrase = formatDaysPhrase(locale, days);
+    const clinic = s(v.clinicName, t(ctx, 'your clinic', 'عيادتك'));
+    const endsOn = formatCalendarDate(locale, s(v.endsOn));
+    const brand = s(ctx.brand ?? EMAIL_BRAND_NAME);
+    const dashboardUrl = `${ctx.appUrl}/app/dashboard`;
+    const billingUrl = `${ctx.appUrl}/app/billing`;
+    const feedbackUrl = `${ctx.appUrl}/app/trial-feedback`;
+    const prefsUrl = `${ctx.appUrl}/app/notifications-inbox?prefs=1`;
+
+    const copy = {
+      WELCOME: {
+        title: t(
+          ctx,
+          'Your free trial has started',
+          'بدأت فترتك التجريبية المجانية',
+        ),
+        intro: t(
+          ctx,
+          `Welcome to ${brand}! ${clinic} is ready, and you have ${daysPhrase} to explore everything, invite your team and take your first bookings.`,
+          `أهلًا بك في ${brand}! ${clinic} جاهزة، ولديك ${daysPhrase} لاستكشاف كل الميزات ودعوة فريقك واستقبال أولى حجوزاتك.`,
+        ),
+        cta: {
+          label: t(ctx, 'Open your dashboard', 'افتح لوحة التحكم'),
+          url: dashboardUrl,
+        },
+        subject: t(
+          ctx,
+          `Welcome to ${brand} — your free trial has started`,
+          `أهلًا بك في ${brand} — بدأت فترتك التجريبية المجانية`,
+        ),
+        ask: false,
+      },
+      FOLLOW_UP: {
+        title: t(
+          ctx,
+          'How is your free trial going?',
+          'كيف تسير فترتك التجريبية؟',
+        ),
+        intro: t(
+          ctx,
+          `You have ${daysPhrase} left in your free trial. We'd love to know how ${brand} is working for ${clinic} so far.`,
+          `متبقٍ لك ${daysPhrase} في فترتك التجريبية. يسعدنا أن نعرف كيف يخدم ${brand} ${clinic} حتى الآن.`,
+        ),
+        cta: {
+          label: t(ctx, 'Continue in your dashboard', 'تابع من لوحة التحكم'),
+          url: dashboardUrl,
+        },
+        subject: t(
+          ctx,
+          `${daysPhrase} left in your free trial`,
+          `متبقٍ ${daysPhrase} في فترتك التجريبية`,
+        ),
+        ask: true,
+      },
+      FINAL: {
+        title: t(
+          ctx,
+          'Your free trial ends soon',
+          'فترتك التجريبية على وشك الانتهاء',
+        ),
+        intro: t(
+          ctx,
+          `Your free trial ends on ${endsOn} — ${daysPhrase} from now. Choose a plan to keep ${clinic} running without interruption.`,
+          `تنتهي فترتك التجريبية في ${endsOn} — بعد ${daysPhrase}. اختر باقة لتستمر ${clinic} دون انقطاع.`,
+        ),
+        cta: { label: t(ctx, 'Choose a plan', 'اختر باقة'), url: billingUrl },
+        subject: t(
+          ctx,
+          `Your free trial ends in ${daysPhrase}`,
+          `تنتهي فترتك التجريبية بعد ${daysPhrase}`,
+        ),
+        ask: true,
+      },
+    }[stage];
+
+    const question = t(
+      ctx,
+      'How satisfied are you with the service so far?',
+      'ما مدى رضاك عن الخدمة حتى الآن؟',
+    );
+    const progressCaption = t(
+      ctx,
+      `${Math.round(Number(v.progressPercent) || 0)}% of your trial has passed`,
+      `انقضى ${Math.round(Number(v.progressPercent) || 0)}% من فترتك التجريبية`,
+    );
+    const lowLabel = t(ctx, 'Not satisfied', 'غير راضٍ');
+    const highLabel = t(ctx, 'Very satisfied', 'راضٍ جدًا');
+    const feedbackLink = t(ctx, 'Share your feedback', 'شاركنا رأيك');
+    const footerHtml =
       t(
         ctx,
-        `Your free trial ends in ${s(v.daysLeft, 'a few')} day(s). Upgrade now to keep access to all features.`,
-        `تنتهي فترتك التجريبية المجانية خلال ${s(v.daysLeft, 'أيام قليلة')} يوم. قم بالترقية الآن للاحتفاظ بجميع الميزات.`,
-      ),
-      {
-        label: t(ctx, 'Choose a plan', 'اختر باقة'),
-        url: `${ctx.appUrl}/app/billing`,
-      },
+        `You're receiving this because your clinic started a free trial on ${esc(brand)}.`,
+        `تصلك هذه الرسالة لأن عيادتك بدأت فترة تجريبية مجانية على ${esc(brand)}.`,
+      ) +
+      ` <a href="${esc(prefsUrl)}" style="color:#8a97a8">${esc(
+        t(ctx, 'Manage notification settings', 'إدارة إعدادات الإشعارات'),
+      )}</a>`;
+
+    const body =
+      h(copy.title) +
+      p(esc(greet(v, ctx))) +
+      p(esc(copy.intro)) +
+      statCard(
+        String(days),
+        formatDaysLeftCaption(locale, days),
+        endsOn
+          ? t(
+              ctx,
+              `Trial ends ${endsOn}`,
+              `تنتهي الفترة التجريبية في ${endsOn}`,
+            )
+          : undefined,
+      ) +
+      progressBar(Number(v.progressPercent), progressCaption) +
+      (copy.ask
+        ? p(`<strong>${esc(question)}</strong>`) +
+          ratingRow(feedbackUrl, lowLabel, highLabel, isArabic(ctx))
+        : '') +
+      `<p style="margin:20px 0">${btn(copy.cta.label, copy.cta.url)}</p>` +
+      (copy.ask
+        ? p(
+            `<a href="${esc(feedbackUrl)}" style="color:#0f766e">${esc(feedbackLink)}</a>`,
+          )
+        : '') +
+      p(
+        `<span style="color:#8a97a8;font-size:13px">${esc(
+          t(ctx, 'Or paste this link:', 'أو الصق هذا الرابط:'),
+        )} ${esc(copy.cta.url)}</span>`,
+      );
+
+    const text = [
+      copy.title,
       '',
-      ctx,
-    ),
+      greet(v, ctx),
+      copy.intro,
+      `${days} ${formatDaysLeftCaption(locale, days)}${endsOn ? ` — ${endsOn}` : ''}`,
+      copy.ask ? `\n${question}\n${feedbackUrl}` : '',
+      `\n${copy.cta.label}: ${copy.cta.url}`,
+      `\n${t(ctx, 'Notification settings', 'إعدادات الإشعارات')}: ${prefsUrl}`,
+    ]
+      .filter((line) => line !== '')
+      .join('\n');
+
+    return {
+      subject: copy.subject,
+      html: layout(copy.title, body, ctx, footerHtml),
+      text,
+    };
+  },
 
   subscription_activated: (v, ctx) =>
     action(

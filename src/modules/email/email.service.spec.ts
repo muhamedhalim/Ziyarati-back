@@ -258,3 +258,58 @@ describe('EmailService — credential tokens never leak into job ids, logs or em
     err.mockRestore();
   });
 });
+
+describe('EmailService.sendTrialEngagement', () => {
+  let queue: { enqueueEmail: jest.Mock };
+  let service: EmailService;
+
+  const payload = () => ({
+    to: 'owner@clinic.test',
+    name: 'Sara',
+    stage: 'FOLLOW_UP' as const,
+    clinicName: 'Noor Clinic',
+    daysRemaining: 10,
+    durationDays: 14,
+    progressPercent: 29,
+    endsOn: '2026-06-15',
+    tenantId: 't1',
+    locale: 'ar',
+    idempotencyKey: 'trial-msg:abc:email',
+  });
+
+  beforeEach(() => {
+    queue = { enqueueEmail: jest.fn().mockResolvedValue(undefined) };
+    service = new EmailService(
+      queue as unknown as QueueService,
+      { deliver: jest.fn() } as unknown as EmailDeliveryService,
+      { get: jest.fn(() => undefined) } as never,
+    );
+  });
+
+  it('queues the trial_engagement template with the caller’s stable key, tenant and locale, and reports success', async () => {
+    await expect(service.sendTrialEngagement(payload())).resolves.toBe(true);
+    const job = queue.enqueueEmail.mock.calls[0][0];
+    expect(job).toMatchObject({
+      to: 'owner@clinic.test',
+      template: 'trial_engagement',
+      tenantId: 't1',
+      locale: 'ar',
+      idempotencyKey: 'trial-msg:abc:email', // never replaced by the content-hash fallback
+    });
+    expect(job.variables).toMatchObject({ stage: 'FOLLOW_UP', daysRemaining: 10, endsOn: '2026-06-15' });
+  });
+
+  it('reports FAILURE (without throwing) when the email could not be queued, so the caller can retry', async () => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    queue.enqueueEmail.mockRejectedValueOnce(new Error('redis unavailable'));
+    await expect(service.sendTrialEngagement(payload())).resolves.toBe(false);
+  });
+
+  it('the generic send() keeps its best-effort contract: resolves to undefined on success AND on failure', async () => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const input = { to: 'a@b.test', template: 'generic' as const, variables: {} };
+    await expect(service.send(input)).resolves.toBeUndefined();
+    queue.enqueueEmail.mockRejectedValueOnce(new Error('boom'));
+    await expect(service.send(input)).resolves.toBeUndefined();
+  });
+});

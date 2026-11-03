@@ -29,6 +29,11 @@ import { CreatePlanDto, UpdatePlanDto } from './dto/upsert-plan.dto';
 import { GrantOverrideDto, ExtendOverrideDto } from './dto/grant-override.dto';
 import { SetBillingModeDto } from './dto/set-billing-mode.dto';
 import { ListFreeAccessOverviewQueryDto } from './dto/list-free-access-overview.query.dto';
+import {
+  ListTrialEngagementQueryDto,
+  ListTrialFeedbackQueryDto,
+} from './dto/list-trial-engagement.query.dto';
+import { TrialEngagementAdminService } from './trial-engagement-admin.service';
 
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -57,6 +62,7 @@ export class PlatformBillingAdminController {
     private readonly plans: PlanAdminService,
     private readonly billing: BillingService,
     private readonly invoiceRefunds: SubscriptionInvoiceRefundService,
+    private readonly trialEngagement: TrialEngagementAdminService,
     private readonly ctx: TenantContextService,
   ) {}
 
@@ -177,6 +183,30 @@ export class PlatformBillingAdminController {
   @Get('overview')
   listOverview(@Query() query: ListFreeAccessOverviewQueryDto) {
     return this.overrides.listOverview(query);
+  }
+
+  // ───────────────────────────── Free-trial messaging ─────────────────────── //
+
+  @ApiOperation({
+    summary: 'Live free trials with their messaging status',
+    description:
+      'One row per TRIAL subscription (soonest to end first): days left, the latest message with per-channel status, the next scheduled message and the owner rating. "Sent" means accepted by the email provider, not delivered.',
+  })
+  @ApiOkResponse({ description: 'A page of trials plus the server clock.' })
+  @Get('trial-engagement')
+  listTrialEngagement(@Query() query: ListTrialEngagementQueryDto) {
+    return this.trialEngagement.listTrials(query);
+  }
+
+  @ApiOperation({
+    summary: 'Free-trial feedback submitted by clinic owners',
+    description:
+      'Newest first, with a summary (count, average, per-rating counts) over all answers.',
+  })
+  @ApiOkResponse({ description: 'A page of feedback plus the summary.' })
+  @Get('trial-feedback')
+  listTrialFeedback(@Query() query: ListTrialFeedbackQueryDto) {
+    return this.trialEngagement.listFeedback(query);
   }
 
   @ApiOperation({ summary: "Get a tenant's override history" })

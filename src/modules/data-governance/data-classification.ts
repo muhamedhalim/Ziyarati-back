@@ -121,6 +121,8 @@ const ROWS: Row[] = [
   ['resource_purchases', 'D5', C, 'Add-on purchases'],
   ['subscriptions', 'D5', C, 'Clinic subscriptions'],
   ['subscription_invoices', 'D5', C, 'Clinic subscription invoices'],
+  ['trial_engagement_messages', 'D1', '', 'Free-trial message ledger (which welcome/follow-up/final message was sent, per-channel status); holds ids and statuses only, failure text is stripped of addresses'],
+  ['trial_feedback', 'D2', S, 'Clinic owner’s 1–5 satisfaction rating and optional free-text comment about the free trial'],
   ['subscription_plans', 'D1', '', 'Plan catalogue'],
   ['subscription_usage', 'D1', '', 'Plan usage counters'],
   ['tenant_payment_methods', 'D5', C, 'Tokenised clinic payment methods (brand, scheme, last four only)'],

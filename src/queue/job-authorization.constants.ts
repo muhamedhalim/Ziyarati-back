@@ -231,6 +231,11 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   // Repeatable maintenance sweep — no per-invocation tenant identity, same
   // registration shape as PLATFORM_WAITLIST_EXPIRY / PLATFORM_QUEUE_DAY_CLOSE.
   [JOB.PLATFORM_FREE_ACCESS_EXPIRY_SWEEP]: SYSTEM,
+  // The ledger row id is looked up fresh inside `deliver()` — the tenant it
+  // belongs to is never trusted from the payload.
+  [JOB.PLATFORM_TRIAL_MESSAGE]: SYSTEM,
+  // Repeatable sweep — no per-invocation tenant identity.
+  [JOB.PLATFORM_TRIAL_ENGAGEMENT_SWEEP]: SYSTEM,
 };
 
 /**

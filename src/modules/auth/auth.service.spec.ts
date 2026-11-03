@@ -378,6 +378,23 @@ describe('AuthService', () => {
       );
     });
 
+    it('attributes the welcome email to the new clinic (tenantId reaches email_logs)', async () => {
+      tenants.findOne.mockResolvedValueOnce(null);
+      dataSource.manager.findOne.mockResolvedValueOnce({
+        id: 'role-owner',
+        slug: 'owner',
+      });
+      // The tenant is the first row the transaction saves.
+      dataSource.manager.save.mockResolvedValueOnce({ id: 'tenant-new' });
+      mockPrincipal(users, principalRow());
+
+      await service.registerOwner(dto);
+
+      expect(email.sendWelcome).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: 'tenant-new' }),
+      );
+    });
+
     it('omits preferred_locale (leaves it NULL) when the request supplies no locale', async () => {
       tenants.findOne.mockResolvedValueOnce(null);
       dataSource.manager.findOne.mockResolvedValueOnce({

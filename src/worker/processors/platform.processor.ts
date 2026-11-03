@@ -6,6 +6,7 @@ import { JOB, QUEUE, workerConcurrency } from '../../queue/queue.constants';
 import {
   PlatformWaitlistEvaluateJob,
   PlatformFreeAccessNoticeJob,
+  PlatformTrialMessageJob,
 } from '../../queue/job-data.interface';
 import { runInTenantContext } from '../../queue/tenant-context.runner';
 import { validateJobPayload } from '../../queue/job-payload-validator';
@@ -26,6 +27,7 @@ import { BirthdayGreetingSweepService } from '../../modules/workflow/birthday-gr
 import { NotificationRulesSweepService } from '../../modules/notifications/rule-library/notification-rules.sweep.service';
 import { CampaignScheduledLaunchService } from '../../modules/campaigns/campaign-scheduled-launch.service';
 import { FreeAccessNoticeService } from '../../modules/subscription-billing/free-access-notice.service';
+import { TrialEngagementService } from '../../modules/subscription-billing/trial-engagement.service';
 
 /** See `NotificationsProcessor`'s identical reap lock — same reasoning, own key. */
 const WAITLIST_EXPIRY_LOCK_KEY = 'lock:waitlist-expiry';
@@ -57,6 +59,15 @@ const BIRTHDAY_GREETINGS_LOCK_TTL_MS = 60_000;
 /** Free-access expiry-warning sweep. Same M5 reasoning, own key. */
 const FREE_ACCESS_EXPIRY_SWEEP_LOCK_KEY = 'lock:free-access-expiry-sweep';
 const FREE_ACCESS_EXPIRY_SWEEP_LOCK_TTL_MS = 45_000;
+
+/**
+ * Free-trial message sweep. Same M5 reasoning, own key. The TTL is generous
+ * (the sweep runs every 10 minutes and a crashed holder only delays one tick);
+ * two overlapping sweeps would still be safe — the ledger's unique identity is
+ * the real guard — the lock just avoids doing the same reads twice.
+ */
+const TRIAL_ENGAGEMENT_SWEEP_LOCK_KEY = 'lock:trial-engagement-sweep';
+const TRIAL_ENGAGEMENT_SWEEP_LOCK_TTL_MS = 120_000;
 
 /**
  * Consumes the `platform` queue — the retention sweeps:
@@ -108,6 +119,18 @@ const FREE_ACCESS_EXPIRY_SWEEP_LOCK_TTL_MS = 45_000;
  *                                 `platform.freeAccessNotice` (EXPIRING) per
  *                                 claim. Lock-guarded + heartbeat, SAME M5
  *                                 shape as the sweeps above.
+ *  - `platform.trialEngagementSweep` every 10 minutes; claims the free-trial
+ *                                 message that is due for each live trial into
+ *                                 the `trial_engagement_messages` ledger and
+ *                                 enqueues one `platform.trialMessage` per claim.
+ *                                 Lock-guarded + heartbeat. A no-op while
+ *                                 `billing.trial_messages_enabled` is off.
+ *  - `platform.trialMessage`      delivers one ledger message (in-app + email).
+ *                                 Per-event, not lock-guarded: its idempotency is
+ *                                 the ledger identity plus each channel's own
+ *                                 unique constraint. Throws on a channel failure
+ *                                 so BullMQ retries; the `failed` handler marks
+ *                                 the row FAILED once attempts are exhausted.
  *
  * Branches on the job NAME. It previously ignored it entirely and always ran
  * the log purge, which was harmless while one job existed and would have
@@ -130,6 +153,7 @@ export class PlatformProcessor extends WorkerHost {
     private readonly reportExport: ReportExportService,
     private readonly birthdayGreetings: BirthdayGreetingSweepService,
     private readonly freeAccessNotice: FreeAccessNoticeService,
+    private readonly trialEngagement: TrialEngagementService,
     // Optional + last: a processor built without them (older direct constructions)
     // simply has nothing to run for these two jobs.
     @Optional() private readonly rulesSweep?: NotificationRulesSweepService,
@@ -161,6 +185,10 @@ export class PlatformProcessor extends WorkerHost {
         return this.processFreeAccessNotice(job);
       case JOB.PLATFORM_FREE_ACCESS_EXPIRY_SWEEP:
         return this.processFreeAccessExpirySweep();
+      case JOB.PLATFORM_TRIAL_ENGAGEMENT_SWEEP:
+        return this.processTrialEngagementSweep();
+      case JOB.PLATFORM_TRIAL_MESSAGE:
+        return this.processTrialMessage(job);
       case JOB.PLATFORM_LOG_CLEANUP:
       default:
         // Default preserves the pre-existing behaviour for any job enqueued
@@ -210,6 +238,41 @@ export class PlatformProcessor extends WorkerHost {
     if (!outcome.ran) {
       this.logger.log(
         'free-access expiry sweep already in progress elsewhere (or the lock is unavailable) — skipping this run',
+      );
+      return { skipped: true };
+    }
+    return outcome.value;
+  }
+
+  /**
+   * SYSTEM tier, no tenant identity in the payload — `deliver()` re-reads the
+   * ledger row, subscription, tenant and owner fresh, so there is no
+   * `runInTenantContext`/`validateJobPayload` wrapper (matches the free-access
+   * notice branch above). A thrown error propagates to BullMQ's attempts/backoff.
+   */
+  private processTrialMessage(job: Job) {
+    const data = job.data as PlatformTrialMessageJob;
+    return this.trialEngagement.deliver({ messageId: data.messageId });
+  }
+
+  /** Same M5 shape as `processFreeAccessExpirySweep`: a skipped run logs and does not heartbeat; a completed run always does. */
+  private async processTrialEngagementSweep() {
+    const outcome = await withLock(
+      this.lock,
+      TRIAL_ENGAGEMENT_SWEEP_LOCK_KEY,
+      TRIAL_ENGAGEMENT_SWEEP_LOCK_TTL_MS,
+      async () => {
+        const result = await this.trialEngagement.sweep();
+        this.logger.log(
+          `trial engagement sweep: claimed=${result.claimed} batches=${result.batches}${result.skipped ? ` skipped=${result.skipped}` : ''}${result.truncated ? ' TRUNCATED' : ''}`,
+        );
+        this.metrics.setWorkerHeartbeat('platform.trialEngagementSweep');
+        return result;
+      },
+    );
+    if (!outcome.ran) {
+      this.logger.log(
+        'trial engagement sweep already in progress elsewhere (or the lock is unavailable) — skipping this run',
       );
       return { skipped: true };
     }
@@ -419,5 +482,22 @@ export class PlatformProcessor extends WorkerHost {
   onFailed(job: Job, err: Error) {
     // Logged at error by the job wrapper (common/logging/job-instrumentation.ts).
     this.logger.debug(`${job?.name} job=${job?.id} FAILED: ${err?.message}`);
+
+    // `failed` fires on EVERY failed attempt; only the last one is final. Record
+    // that on the ledger so the admin view shows FAILED instead of a message
+    // stuck in PROCESSING. Best-effort: a failure to record it is only logged.
+    if (
+      job?.name === JOB.PLATFORM_TRIAL_MESSAGE &&
+      job.attemptsMade >= (job.opts?.attempts ?? 1)
+    ) {
+      const { messageId } = job.data as PlatformTrialMessageJob;
+      this.trialEngagement
+        .markFailed(messageId, err)
+        .catch((e: Error) =>
+          this.logger.warn(
+            `could not mark trial message ${messageId} failed: ${e?.message}`,
+          ),
+        );
+    }
   }
 }

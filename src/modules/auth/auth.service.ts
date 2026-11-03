@@ -204,7 +204,7 @@ export class AuthService {
     // will normalise it to (see normalizeEmail / validateCredentials).
     const email = this.normalizeEmail(dto.email);
 
-    const userId = await this.dataSource.transaction(async (manager) => {
+    const owner = await this.dataSource.transaction(async (manager) => {
       const tenant = await manager.save(
         manager.create(Tenant, {
           name: dto.clinicName,
@@ -229,7 +229,7 @@ export class AuthService {
         ownerRole,
         tenant.id,
       );
-      return user.id;
+      return { userId: user.id, tenantId: tenant.id };
     });
 
     // Welcome the new clinic owner (best-effort; never blocks onboarding).
@@ -240,11 +240,13 @@ export class AuthService {
       to: email,
       name: dto.fullName,
       clinicName: dto.clinicName,
-      userId,
+      // Attributes the welcome's email_logs row to the new clinic (it was NULL).
+      tenantId: owner.tenantId,
+      userId: owner.userId,
       locale: dto.locale,
     });
 
-    return this.issueAuthResult(userId, context);
+    return this.issueAuthResult(owner.userId, context);
   }
 
   /**

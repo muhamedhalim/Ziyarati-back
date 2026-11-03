@@ -30,13 +30,13 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 163. A table counts under every class it can hold.
+Tables classified: 165. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
 | D0 | 6 |
-| D1 | 57 |
-| D2 | 54 |
+| D1 | 58 |
+| D2 | 55 |
 | D3 | 1 |
 | D4 | 19 |
 | D5 | 18 |
@@ -119,6 +119,8 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `resource_purchases` | D5 | clinic | Add-on purchases |
 | `subscriptions` | D5 | clinic | Clinic subscriptions |
 | `subscription_invoices` | D5 | clinic | Clinic subscription invoices |
+| `trial_engagement_messages` | D1 | - | Free-trial message ledger (which welcome/follow-up/final message was sent, per-channel status); holds ids and statuses only, failure text is stripped of addresses |
+| `trial_feedback` | D2 | staff | Clinic owner’s 1–5 satisfaction rating and optional free-text comment about the free trial |
 | `subscription_plans` | D1 | - | Plan catalogue |
 | `subscription_usage` | D1 | - | Plan usage counters |
 | `tenant_payment_methods` | D5 | clinic | Tokenised clinic payment methods (brand, scheme, last four only) |

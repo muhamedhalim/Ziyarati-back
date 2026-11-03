@@ -236,6 +236,20 @@ export const JOB = {
    * claim query itself is the source of truth, never anything in the payload.
    */
   PLATFORM_FREE_ACCESS_EXPIRY_SWEEP: 'platform.freeAccessExpirySweep',
+  /**
+   * Free-trial message delivery (in-app + email), one job per ledger row
+   * (`trial_engagement_messages`) — the welcome, a follow-up or the final notice.
+   * SYSTEM tier: `messageId` is the only anchor in the payload, and
+   * `TrialEngagementService.deliver()` re-reads the subscription, tenant and
+   * owner fresh from the database rather than trusting anything else in it.
+   */
+  PLATFORM_TRIAL_MESSAGE: 'platform.trialMessage',
+  /**
+   * Repeatable every-10-minutes sweep: claims the free-trial message that is due
+   * for each live trial and enqueues one `PLATFORM_TRIAL_MESSAGE` per claim — see
+   * `TrialEngagementService.sweep`. SYSTEM tier, same reasoning as the free-access sweep.
+   */
+  PLATFORM_TRIAL_ENGAGEMENT_SWEEP: 'platform.trialEngagementSweep',
 } as const;
 
 export type JobName = (typeof JOB)[keyof typeof JOB];

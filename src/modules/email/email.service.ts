@@ -64,6 +64,17 @@ export class EmailService {
 
   /** Generic send — queue (default) or inline (sync mode). Never throws. */
   async send(input: SendEmailInput): Promise<void> {
+    await this.dispatch(input);
+  }
+
+  /**
+   * The body of `send`, reporting whether the email was actually handed to the
+   * queue (or delivered inline). `send` discards the answer — best-effort is
+   * its contract — but a caller that records per-message state (the trial
+   * messaging ledger) must not mark an email "queued" when the enqueue
+   * silently failed. Never throws.
+   */
+  private async dispatch(input: SendEmailInput): Promise<boolean> {
     const job: EmailSendJob = {
       tenantId: input.tenantId ?? null,
       to: input.to,
@@ -83,10 +94,12 @@ export class EmailService {
     try {
       if (this.syncMode) await this.delivery.deliver(job);
       else await this.queue.enqueueEmail(job);
+      return true;
     } catch (err) {
       this.logger.error(
         `Failed to dispatch email "${input.template}" (tenant=${input.tenantId ?? '-'}, key=${job.idempotencyKey}): ${(err as Error)?.message}`,
       );
+      return false;
     }
   }
 
@@ -242,22 +255,35 @@ export class EmailService {
     });
   }
 
-  sendTrialEnding(p: {
+  /**
+   * One free-trial message (`stage`: WELCOME | FOLLOW_UP | FINAL — see the
+   * `trial_engagement` template). Returns whether the email was handed to the
+   * queue, so `TrialEngagementService` can record an honest per-channel status
+   * (a failed enqueue is retried by its job; the stable `idempotencyKey` makes
+   * the retry safe). `daysRemaining`, `progressPercent` and `endsOn` are
+   * computed server-side by the trial schedule module; this only carries them.
+   */
+  sendTrialEngagement(p: {
     to: string;
     name?: string;
-    daysLeft?: number;
+    stage: 'WELCOME' | 'FOLLOW_UP' | 'FINAL';
+    clinicName?: string;
+    daysRemaining: number;
+    durationDays: number;
+    progressPercent: number;
+    /** `YYYY-MM-DD`, in the clinic's time zone. */
+    endsOn: string;
     tenantId?: string;
+    idempotencyKey: string;
     locale?: string;
-  }) {
-    return this.send({
+  }): Promise<boolean> {
+    return this.dispatch({
       to: p.to,
-      template: 'trial_ending',
+      template: 'trial_engagement',
       variables: p,
       tenantId: p.tenantId,
       locale: p.locale,
-      idempotencyKey: p.tenantId
-        ? `trial-end:${p.tenantId}:${p.daysLeft ?? ''}`
-        : undefined,
+      idempotencyKey: p.idempotencyKey,
     });
   }
 
