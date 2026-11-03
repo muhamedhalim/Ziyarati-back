@@ -9,9 +9,11 @@ name: Terraform
 on:
   pull_request:
     paths: ["infra/terraform/**", "infra/scripts/**", "compliance/**", ".github/workflows/terraform.yml"]
+  # Same paths as pull_request: a push that only touches this workflow or its test
+  # scripts must still be checked (push runs static + read-only plan, never apply).
   push:
     branches: [master]
-    paths: ["infra/terraform/**"]
+    paths: ["infra/terraform/**", "infra/scripts/**", "compliance/**", ".github/workflows/terraform.yml"]
   workflow_dispatch:
     inputs:
       environment:

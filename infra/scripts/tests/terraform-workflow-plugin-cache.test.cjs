@@ -41,6 +41,16 @@ test('static job disables the setup-terraform wrapper (it never closes stdin, ha
   );
 });
 
+test('a push to master watches the same paths as a pull request', () => {
+  const text = fs.readFileSync(WORKFLOW, 'utf8');
+  const paths = (event) => {
+    const m = text.match(new RegExp(`\\n  ${event}:[\\s\\S]*?\\n    paths: (\\[.*\\])`));
+    assert.ok(m, `${event} trigger has no paths list`);
+    return JSON.parse(m[1]).sort();
+  };
+  assert.deepEqual(paths('push'), paths('pull_request'));
+});
+
 test('the cache lives outside the checkout so the Trivy scan and fmt never see it', () => {
   const job = staticJob();
   assert.doesNotMatch(job, /TF_PLUGIN_CACHE_DIR=\$\{?\{?\s*github\.workspace/);
