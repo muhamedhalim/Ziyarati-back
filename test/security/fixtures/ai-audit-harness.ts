@@ -22,7 +22,6 @@
  * W5 vector-path spec (T066/T067).
  */
 import { INestApplication } from '@nestjs/common';
-import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
@@ -33,6 +32,7 @@ import cookieParser from 'cookie-parser';
 // the "pgvector mode" note inside buildAiAuditHarness() below for why.
 import type { AppModule as AppModuleType } from '../../../src/app.module';
 import { AllExceptionsFilter } from '../../../src/common/filters/all-exceptions.filter';
+import { GlobalValidationPipe } from '../../../src/common/pipes/global-validation.pipe';
 import { requestContext } from '../../../src/common/middleware/request-context.middleware';
 import { TenantContextService } from '../../../src/core/tenant-context/tenant-context.service';
 import { registerSecurityHeaders } from '../../../src/config/security-headers';
@@ -162,14 +162,7 @@ export async function buildAiAuditHarness(options: AiAuditHarnessOptions = {}): 
   app.useGlobalFilters(new AllExceptionsFilter());
   app.use(cookieParser());
   app.setGlobalPrefix('api/v1');
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      transformOptions: { enableImplicitConversion: true },
-    }),
-  );
+  app.useGlobalPipes(new GlobalValidationPipe());
 
   await app.init();
   const s3 = installInMemoryS3(app);

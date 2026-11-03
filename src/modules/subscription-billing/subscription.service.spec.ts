@@ -359,6 +359,36 @@ describe('SubscriptionService', () => {
         service.changePlan(TENANT, { planId: 'p1' } as any),
       ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
     });
+
+    it('writes the switch as a UPDATE guarded on the plan and status it read, never save()', async () => {
+      liveSub({ plan: plan({ id: 'p1' }) });
+      plans.findOne.mockResolvedValueOnce(plan({ id: 'p2', price: 200 }));
+      await service.changePlan(TENANT, { planId: 'p2' } as any);
+      expect(lastUpdate!.andWhere).toHaveBeenCalledWith(
+        '"planId" = :expectedPlanId',
+        { expectedPlanId: 'p1' },
+      );
+      expect(lastUpdate!.andWhere).toHaveBeenCalledWith(
+        'status = :expectedStatus',
+        { expectedStatus: SubscriptionStatus.ACTIVE },
+      );
+      expect(subscriptions.save).not.toHaveBeenCalled();
+    });
+
+    it('a concurrent change that already moved the plan is refused (409): no void, no invoice, no event', async () => {
+      liveSub({ plan: plan({ id: 'p1' }) });
+      plans.findOne.mockResolvedValueOnce(plan({ id: 'p2', price: 200 }));
+      const qb = createMockQueryBuilder();
+      (qb.execute as jest.Mock).mockResolvedValue({ affected: 0, raw: [] });
+      subscriptions.createQueryBuilder.mockReturnValue(qb);
+
+      await expect(
+        service.changePlan(TENANT, { planId: 'p2' } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+      expect(billing.voidOpenInvoices).not.toHaveBeenCalled();
+      expect(billing.generateInvoice).not.toHaveBeenCalled();
+      expect(emitted(SubscriptionPlanChangedEvent)).toHaveLength(0);
+    });
   });
 
   describe('changePlan — D4 (a provider that can check out is bound)', () => {

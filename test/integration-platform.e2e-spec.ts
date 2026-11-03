@@ -1289,6 +1289,19 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
         .send({});
       expect([400, 422]).toContain(noCredential.status);
 
+      // No body at all is the same client mistake, not a server error (BUG-06: it 500'd).
+      const noBody = await request(server())
+        .post(`${API}/platform/integrations/connections/${tempId}/reconnect`)
+        .set(...authHeader(owner.token));
+      expect([400, 422]).toContain(noBody.status);
+
+      // The DTO is validated now (the old intersection type erased to Object), so junk is refused.
+      await request(server())
+        .post(`${API}/platform/integrations/connections/${tempId}/reconnect`)
+        .set(...authHeader(owner.token))
+        .send({ credential: 'x', bogus: true })
+        .expect(400);
+
       const reconnected = await request(server())
         .post(`${API}/platform/integrations/connections/${tempId}/reconnect`)
         .set(...authHeader(owner.token))

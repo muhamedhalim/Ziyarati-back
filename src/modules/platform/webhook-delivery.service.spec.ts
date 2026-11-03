@@ -394,13 +394,15 @@ describe('WebhookDeliveryService', () => {
     });
 
     it('is rate-limited per endpoint (5 per minute) with a retry hint, before writing anything', async () => {
-      deliveries.count.mockResolvedValueOnce(5);
+      const txCount = manager.getRepository(WebhookDelivery).count as jest.Mock;
+      txCount.mockResolvedValueOnce(5);
       await expect(service.sendTest(TENANT, ENDPOINT, ACTOR)).rejects.toMatchObject({
         code: ErrorCode.RATE_LIMITED,
         publicContext: { retryAfterMs: 60_000 },
       });
-      expect(dataSource.transaction).not.toHaveBeenCalled();
-      const where = deliveries.count.mock.calls[0][0].where;
+      // The refusal is thrown inside the transaction, before either row is saved (so it rolls back clean).
+      expect(manager.save).not.toHaveBeenCalled();
+      const where = txCount.mock.calls[0][0].where;
       // The window is evaluated by the database, never against a JS Date (timezone-safe).
       expect(where.created_at).toBeInstanceOf(FindOperator);
       expect(where.created_at.type).toBe('raw');
@@ -411,8 +413,23 @@ describe('WebhookDeliveryService', () => {
       });
     });
 
+    // BUG-05: a count outside the insert's transaction let 8 concurrent requests all pass.
+    it('counts under a per-endpoint transaction lock, in the same transaction as the insert', async () => {
+      const txCount = manager.getRepository(WebhookDelivery).count as jest.Mock;
+      txCount.mockResolvedValueOnce(4);
+      await service.sendTest(TENANT, ENDPOINT, ACTOR);
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(manager.query).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock(hashtext($1))', [
+        `webhook-test:${ENDPOINT}`,
+      ]);
+      const lockAt = manager.query.mock.invocationCallOrder[0];
+      expect(lockAt).toBeLessThan(txCount.mock.invocationCallOrder[0]);
+      expect(txCount.mock.invocationCallOrder[0]).toBeLessThan(manager.save.mock.invocationCallOrder[0]);
+      expect(deliveries.count).not.toHaveBeenCalled();
+    });
+
     it('still allows a test when fewer than 5 were sent in the window', async () => {
-      deliveries.count.mockResolvedValueOnce(4);
+      (manager.getRepository(WebhookDelivery).count as jest.Mock).mockResolvedValueOnce(4);
       await expect(service.sendTest(TENANT, ENDPOINT, ACTOR)).resolves.toBeDefined();
     });
   });

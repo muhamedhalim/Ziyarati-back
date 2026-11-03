@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
 import { Observable, tap } from 'rxjs';
 
+import { normalizeException } from '../../../common/errors/error-normalizer';
 import { ApiLogService } from '../api-log.service';
 import { TenantContextService } from '../../../core/tenant-context/tenant-context.service';
 
@@ -99,7 +100,9 @@ export class ApiLoggingInterceptor implements NestInterceptor {
     return next.handle().pipe(
       tap({
         next: () => finalize(context.switchToHttp().getResponse<Response>().statusCode),
-        error: (err: { status?: number }) => finalize(err?.status ?? 500),
+        // Same mapping AllExceptionsFilter uses, so the row carries the status the
+        // client actually received (AppError has `statusCode`, not `status`).
+        error: (err: unknown) => finalize(normalizeException(err, true).statusCode),
       }),
     );
   }

@@ -1,4 +1,4 @@
-import { IsOptional, IsUUID } from 'class-validator';
+import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 /** Re-activate an unlinked mapping, optionally retargeting it. */
@@ -23,4 +23,13 @@ export class ReconnectConnectionDto {
   @IsOptional()
   @IsUUID('4')
   replacementConnectionId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Fresh credential (API key value / bearer token / Basic Auth password) for an in-place reconnect — disconnect destroyed the stored one.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  credential?: string;
 }

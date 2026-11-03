@@ -1,4 +1,7 @@
+import { ConflictException } from '@nestjs/common';
 import { of, throwError, lastValueFrom } from 'rxjs';
+
+import { AppError } from '../../../common/errors/app-error';
 
 import { ApiLoggingInterceptor } from './api-logging.interceptor';
 
@@ -171,17 +174,23 @@ describe('ApiLoggingInterceptor', () => {
     });
   });
 
-  it('records the mapped status when the handler errors', async () => {
+  // BUG-01: domain refusals (AppError carries `statusCode`, not `status`) were all logged as 500.
+  it.each([
+    ['HttpException', () => new ConflictException(), 409],
+    ['AppError not found', () => AppError.notFound(), 404],
+    ['AppError forbidden', () => AppError.forbidden(), 403],
+    ['unknown error', () => new Error('boom'), 500],
+  ])('records the status the client receives when the handler throws %s', async (_n, make, expected) => {
     const interceptor = build({});
     await expect(
       lastValueFrom(
         interceptor.intercept(ctx('/api/v1/appointments'), {
-          handle: () => throwError(() => ({ status: 409 })),
+          handle: () => throwError(make),
         } as never),
       ),
     ).rejects.toBeDefined();
     expect(record).toHaveBeenCalledTimes(1);
-    expect(record.mock.calls[0][1]).toMatchObject({ statusCode: 409 });
+    expect(record.mock.calls[0][1]).toMatchObject({ statusCode: expected });
   });
 
   it('never lets a logging failure escape into the request', async () => {

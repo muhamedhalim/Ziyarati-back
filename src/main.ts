@@ -3,11 +3,11 @@
 import './common/logging/tracing-api';
 // Second: JSON logging for module-load-time Logger calls too.
 import './common/logging/logger-api';
-import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { GlobalValidationPipe } from './common/pipes/global-validation.pipe';
 import { createRootLogger } from './common/logging/structured-logger';
 import { createHttpObservabilityMiddleware, type ClientIpMode } from './common/logging/http-access-log';
 import { installProviderInstrumentation } from './common/logging/provider-instrumentation';
@@ -155,16 +155,7 @@ async function bootstrap() {
   app.setGlobalPrefix('api/v1');
 
   // ---------------- Global Validation ----------------
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      transformOptions: {
-        enableImplicitConversion: true,
-      },
-    }),
-  );
+  app.useGlobalPipes(new GlobalValidationPipe());
 
   // ---------------- API documentation (ZT-001: gated, not unconditional) ----------------
   // Both documents are controlled by their OWN independent flag, each

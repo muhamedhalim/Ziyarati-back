@@ -381,7 +381,19 @@ jobs:
           node scripts/ci/require-pgvector.js post --port 5434
 
       - name: AI security suite (harness-based, in band)
-        run: npx jest --config ./test/jest-security.json --ci --runInBand --forceExit
+        # Same remedy as the e2e job: 96 files in ONE --runInBand process keep every file's module graph alive
+        # (~40 MB each) and hit the 2 GB default heap limit (exit 134, "Ineffective mark-compacts near heap
+        # limit", run 41586910020 after 50 of 96 files). One Jest process per shard, run back to back (still
+        # in band: the files share one database and the Redis-outage specs stop the shared Redis container).
+        # EVERY shard must pass: the loop runs them all and exits non-zero if any failed.
+        run: |
+          rc=0
+          for shard in 1 2 3 4; do
+            echo "::group::ai-security shard ${shard}/4"
+            npx jest --config ./test/jest-security.json --ci --runInBand --forceExit --shard="${shard}/4" || rc=$?
+            echo "::endgroup::"
+          done
+          exit "$rc"
 
   # ── Deterministic AI audit (needs pgvector on its MAIN database: det-06 exercises vector retrieval) ──
   ai-audit:

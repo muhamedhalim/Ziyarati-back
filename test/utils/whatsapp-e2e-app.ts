@@ -29,9 +29,9 @@ import cookieParser from 'cookie-parser';
 
 import { AppModule } from '../../src/app.module';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
+import { GlobalValidationPipe } from '../../src/common/pipes/global-validation.pipe';
 import { requestContext } from '../../src/common/middleware/request-context.middleware';
 import { TenantContextService } from '../../src/core/tenant-context/tenant-context.service';
-import { ValidationPipe } from '@nestjs/common';
 import { registerSecurityHeaders } from '../../src/config/security-headers';
 
 import { MetaGraphClient } from '../../src/modules/whatsapp/meta/meta-graph.client';
@@ -188,14 +188,7 @@ export async function createE2eApp(
   app.useGlobalFilters(new AllExceptionsFilter());
   app.use(cookieParser());
   app.setGlobalPrefix('api/v1');
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      transformOptions: { enableImplicitConversion: true },
-    }),
-  );
+  app.useGlobalPipes(new GlobalValidationPipe());
 
   await app.init();
   // Listen BEFORE any spec fires requests. `supertest(server)` on a server that is not listening opens its own

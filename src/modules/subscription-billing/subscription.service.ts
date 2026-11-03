@@ -537,10 +537,24 @@ export class SubscriptionService {
     current: Subscription,
     newPlan: SubscriptionPlan,
   ): Promise<ChangePlanResult> {
+    // Guarded on the plan and status this request read: two concurrent changes
+    // both passed the "not already on this plan" check on the unlocked read, and
+    // an unguarded `save()` let both switch, void and invoice (one of them could
+    // then hit the one-OPEN-invoice index). Only one UPDATE matches; the loser is
+    // refused like every other plan-change race.
+    const written = await this.patch(
+      current,
+      {
+        plan: { id: newPlan.id } as SubscriptionPlan,
+        status: SubscriptionStatus.ACTIVE,
+        pending_plan: null,
+      },
+      { plan: true, status: true },
+    );
+    if (!written) throw this.changedMeanwhile();
     current.plan = { id: newPlan.id } as SubscriptionPlan;
     current.status = SubscriptionStatus.ACTIVE;
     current.pending_plan = null;
-    await this.subscriptions.save(current);
     // Plan entitlement (`feature_plans`) and every plan limit are keyed off the
     // plan id that just changed.
     this.access.invalidate(tenantId);

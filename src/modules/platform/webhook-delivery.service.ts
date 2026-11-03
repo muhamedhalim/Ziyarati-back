@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, FindOptionsWhere, Not, Raw, Repository } from 'typeorm';
+import { DataSource, EntityManager, FindOptionsWhere, Not, Raw, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 
 import { WebhookDelivery } from '../../entities/System/WebhookDelivery';
@@ -93,14 +93,17 @@ export class WebhookDeliveryService {
   /**
    * One delivery row + its outbox intent, in ONE transaction. Shared by the
    * event fan-out and "Send test event" so both take exactly the same path.
+   * `beforeInsert` runs first in the same transaction (the test-event cap).
    */
   private async enqueueDelivery(
     tenantId: string,
     endpoint: Pick<WebhookEndpoint, 'id' | 'url'>,
     eventType: string,
     payload: Record<string, unknown>,
+    beforeInsert?: (mgr: EntityManager) => Promise<void>,
   ): Promise<WebhookDelivery> {
     return this.dataSource.transaction(async (mgr) => {
+      if (beforeInsert) await beforeInsert(mgr);
       const delivery = await mgr.save(
         mgr.create(WebhookDelivery, {
           tenant: { id: tenantId } as Tenant,
@@ -141,31 +144,37 @@ export class WebhookDeliveryService {
       });
     }
 
-    const recent = await this.deliveries.count({
-      where: {
-        tenant: { id: tenantId },
-        webhook_endpoint: { id: endpointId },
-        event_type: WEBHOOK_TEST_EVENT,
-        // Compared IN THE DATABASE against its own clock: `created_at` is stamped
-        // by the DB default, so a JS-side Date comparison drifts whenever the app
-        // host's timezone differs from the DB session's (seen in dev: 3 hours).
-        // (The interval is a module constant, not caller input.)
-        created_at: Raw((col) => `${col} > now() - interval '${TEST_EVENT_WINDOW_MS / 1000} seconds'`),
-      },
-    });
-    if (recent >= TEST_EVENT_MAX_PER_WINDOW) {
-      throw new AppError(ErrorCode.RATE_LIMITED, {
-        message: 'Too many test events for this endpoint — wait a minute and try again',
-        publicContext: { retryAfterMs: TEST_EVENT_WINDOW_MS },
+    // Count and insert in ONE transaction, serialised per endpoint: counting
+    // first and inserting later let 8 concurrent requests all see "4 so far"
+    // and all succeed (BUG-05). The lock is released at commit.
+    const enforceCap = async (mgr: EntityManager): Promise<void> => {
+      await mgr.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`webhook-test:${endpointId}`]);
+      const recent = await mgr.getRepository(WebhookDelivery).count({
+        where: {
+          tenant: { id: tenantId },
+          webhook_endpoint: { id: endpointId },
+          event_type: WEBHOOK_TEST_EVENT,
+          // Compared IN THE DATABASE against its own clock: `created_at` is stamped
+          // by the DB default, so a JS-side Date comparison drifts whenever the app
+          // host's timezone differs from the DB session's (seen in dev: 3 hours).
+          // (The interval is a module constant, not caller input.)
+          created_at: Raw((col) => `${col} > now() - interval '${TEST_EVENT_WINDOW_MS / 1000} seconds'`),
+        },
       });
-    }
+      if (recent >= TEST_EVENT_MAX_PER_WINDOW) {
+        throw new AppError(ErrorCode.RATE_LIMITED, {
+          message: 'Too many test events for this endpoint — wait a minute and try again',
+          publicContext: { retryAfterMs: TEST_EVENT_WINDOW_MS },
+        });
+      }
+    };
 
     const delivery = await this.enqueueDelivery(tenantId, endpoint, WEBHOOK_TEST_EVENT, {
       test: true,
       message: 'This is a test event from ZiyaraTech. No action is required.',
       webhookEndpointId: endpointId,
       sentAt: new Date().toISOString(),
-    });
+    }, enforceCap);
     await this.audit.record(
       WEBHOOK_AUDIT_ACTION.TEST,
       tenantId,
