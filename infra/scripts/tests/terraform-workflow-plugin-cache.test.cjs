@@ -32,6 +32,15 @@ test('the plugin cache directory is created and written to GITHUB_ENV', () => {
   assert.match(job, /TF_PLUGIN_CACHE_DIR=\$RUNNER_TEMP\/tf-plugin-cache" >> "\$GITHUB_ENV"/);
 });
 
+test('static job disables the setup-terraform wrapper (it never closes stdin, hanging terraform console)', () => {
+  const job = staticJob();
+  assert.match(job, /uses: hashicorp\/setup-terraform@v3[\s\S]*?terraform_wrapper: false/);
+  assert.ok(
+    job.indexOf('terraform_wrapper: false') < job.indexOf('scp-semantics.test.cjs'),
+    'the wrapper must be off before the SCP semantics step runs',
+  );
+});
+
 test('the cache lives outside the checkout so the Trivy scan and fmt never see it', () => {
   const job = staticJob();
   assert.doesNotMatch(job, /TF_PLUGIN_CACHE_DIR=\$\{?\{?\s*github\.workspace/);

@@ -19,6 +19,17 @@ const os = require('node:os');
 const path = require('node:path');
 
 const MODULE_DIR = path.resolve(__dirname, '../terraform/modules/org-guardrails/policies');
+// A render takes seconds; a hung terraform (e.g. stdin never closed) must fail fast, not
+// burn the whole CI job budget.
+const TIMEOUT_MS = 120_000;
+
+function describe(step, result) {
+  if (result.error && result.error.code === 'ETIMEDOUT') {
+    return `terraform ${step} timed out after ${TIMEOUT_MS / 1000}s`;
+  }
+  if (result.error) return `terraform ${step} could not run: ${result.error.message}`;
+  return `terraform ${step} failed:\n${result.stdout}\n${result.stderr}`;
+}
 
 function terraformAvailable() {
   return spawnSync('terraform', ['version'], { encoding: 'utf8' }).status === 0;
@@ -33,14 +44,16 @@ function render(vars) {
     const init = spawnSync('terraform', ['-chdir=' + MODULE_DIR, 'init', '-backend=false', '-input=false', '-no-color'], {
       env,
       encoding: 'utf8',
+      timeout: TIMEOUT_MS,
     });
-    assert.equal(init.status, 0, `terraform init failed:\n${init.stdout}\n${init.stderr}`);
+    assert.equal(init.status, 0, describe('init', init));
     const run = spawnSync('terraform', ['-chdir=' + MODULE_DIR, 'console', '-no-color'], {
       env,
       input: 'jsonencode(local.documents)\n',
       encoding: 'utf8',
+      timeout: TIMEOUT_MS,
     });
-    assert.equal(run.status, 0, `terraform console failed:\n${run.stdout}\n${run.stderr}`);
+    assert.equal(run.status, 0, describe('console', run));
     // console prints the string as an HCL literal; its escapes are JSON-compatible here.
     const literal = run.stdout.trim().split('\n').pop();
     const documents = JSON.parse(JSON.parse(literal));

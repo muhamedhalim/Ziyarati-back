@@ -41,6 +41,10 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ env.TF_VERSION }}
+          # The wrapper runs terraform without ever closing its stdin, so the
+          # `terraform console` in infra/scripts/scp-render.cjs waits forever. Nothing in
+          # this job reads the wrapper's step outputs.
+          terraform_wrapper: false
       # The AWS provider is ~840 MB and every `terraform init` below (4 roots + 16 modules)
       # would otherwise install its own copy, filling the runner disk ("no space left on
       # device"). One shared cache makes each init link the same copy; the lock files still
