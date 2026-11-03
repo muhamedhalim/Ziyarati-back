@@ -41,6 +41,14 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: ${{ env.TF_VERSION }}
+      # The AWS provider is ~840 MB and every `terraform init` below (4 roots + 16 modules)
+      # would otherwise install its own copy, filling the runner disk ("no space left on
+      # device"). One shared cache makes each init link the same copy; the lock files still
+      # pin and verify it.
+      - name: share the provider plugin cache across every init
+        run: |
+          mkdir -p "$RUNNER_TEMP/tf-plugin-cache"
+          echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/tf-plugin-cache" >> "$GITHUB_ENV"
       - name: fmt
         run: terraform -chdir=infra/terraform fmt -check -recursive
       - name: region gate (no region literals; tfvars consistent)
@@ -73,6 +81,9 @@ jobs:
 
       - name: ECR scan gate (offline test of scan polling, failure reporting and the CRITICAL policy)
         run: bash infra/scripts/tests/ecr-scan-gate.test.sh
+
+      - name: workflow guard (shared provider plugin cache, so inits cannot fill the runner disk)
+        run: node --test infra/scripts/tests/terraform-workflow-plugin-cache.test.cjs
 
       - name: production gate (manifest well formed; checker tested offline)
         run: |
