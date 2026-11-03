@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
-import { getClientAddress } from '../../config/trust-proxy';
+import { getClientAddress, getEdgeProof } from '../../config/trust-proxy';
 import { isIP } from 'node:net';
 
 import { ROLE } from '../../rbac/rbac.constants';
@@ -14,7 +14,9 @@ import { LOG_EVENT } from './log-events';
  * Only an explicit allow-list of request metadata is ever read: method, the
  * matched ROUTE TEMPLATE (never the raw URL — no ids, no query string), status,
  * duration, response size, and the principal that authentication put on
- * `req.user`. Headers, cookies, bodies and query strings are never touched.
+ * `req.user`. Cookies, bodies and query strings are never touched, and no header
+ * VALUE is ever logged (the only header-derived fields are the edge-proof state
+ * and the X-Forwarded-For entry count, computed in `config/trust-proxy.ts`).
  *
  * Levels: routine health/metrics probes are `debug` (dropped at the production
  * default `info`) unless they fail; everything else is `info`. A failed request
@@ -121,6 +123,12 @@ function writeAccessLog(
   if (Number.isFinite(bytes) && bytes >= 0) record.response_bytes = bytes;
   const ip = formatClientIp(getClientAddress(req), ipMode);
   if (ip) record.client_ip = ip;
+  // Edge-token diagnostic (state + X-Forwarded-For entry count only; no header values).
+  const edge = getEdgeProof(req);
+  if (edge) {
+    record.edge_proof = edge.state;
+    record.xff_entries = edge.forwardedEntries;
+  }
   if (aborted) record.aborted = true;
 
   const isNoise = NOISE_PATH_RE.test(req.path ?? '') && status < 500;

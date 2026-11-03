@@ -144,10 +144,10 @@ app_secret_keys = [
   "META_EMBEDDED_SIGNUP_CONFIG_ID",
   "META_WEBHOOK_VERIFY_TOKEN",
   "EMAIL_UNSUBSCRIBE_SECRET",
-  # RL-01 FLIP — uncomment ONLY after the EDGE_PROXY_TOKEN key exists in
-  # zt/production/app (a listed key that is absent stops every task from
-  # starting). Until Vercel sends the header, the API ignores it.
-  # "EDGE_PROXY_TOKEN",
+  # RL-01 FLIP — done 2026-11-03: the key now exists in zt/production/app (a listed
+  # key that is absent stops every task from starting). Until Vercel sends the
+  # header, the API ignores it.
+  "EDGE_PROXY_TOKEN",
   # PHASE 8 FLIP — add ONLY after `aws secretsmanager put-secret-value` has stored the key in
   # zt/production/app; a key listed here but absent from the JSON stops every ECS task from
   # starting. Production carries the LIVE key only (never TAP_TEST_SECRET_KEY).

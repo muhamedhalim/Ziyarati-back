@@ -92,6 +92,28 @@ export function resolveEdgeClientAddress(
 }
 
 const CLIENT_ADDRESS = Symbol.for('zt.clientAddress');
+const EDGE_PROOF = Symbol.for('zt.edgeProof');
+
+/**
+ * Why a request was (not) treated as coming through the trusted edge — a
+ * diagnostic for the access log only, never an authorisation input. `absent` =
+ * no `X-ZT-Edge-Token` header arrived, `mismatch` = one arrived with a different
+ * value, `valid` = matches. Only the state and the X-Forwarded-For entry COUNT
+ * are exposed: neither the presented token nor any address is ever returned.
+ */
+export type EdgeProofState = 'absent' | 'mismatch' | 'valid';
+
+export function edgeProofState(
+  headers: IncomingHttpHeaders,
+  edgeToken: string,
+): EdgeProofState {
+  const presented = headers[EDGE_TOKEN_HEADER];
+  const presentedValue = Array.isArray(presented) ? presented[0] : presented;
+  if (typeof presentedValue !== 'string' || presentedValue.length === 0) {
+    return 'absent';
+  }
+  return tokensEqual(presentedValue, edgeToken) ? 'valid' : 'mismatch';
+}
 
 /**
  * RL-19 — resolves the client address ONCE per request: the edge-proven
@@ -103,10 +125,25 @@ const CLIENT_ADDRESS = Symbol.for('zt.clientAddress');
  */
 export function createClientAddressMiddleware(edgeToken: string | undefined) {
   return (req: Request, _res: unknown, next: () => void): void => {
-    (req as unknown as Record<symbol, unknown>)[CLIENT_ADDRESS] =
-      resolveEdgeClientAddress(req, edgeToken) ?? req.ip;
+    const slots = req as unknown as Record<symbol, unknown>;
+    slots[CLIENT_ADDRESS] = resolveEdgeClientAddress(req, edgeToken) ?? req.ip;
+    // Only when an edge token is configured, so deployments without one log nothing new.
+    if (edgeToken) {
+      slots[EDGE_PROOF] = {
+        state: edgeProofState(req.headers, edgeToken),
+        forwardedEntries: forwardedChain(req.headers).length,
+      };
+    }
     next();
   };
+}
+
+/** Edge-proof diagnostic recorded by {@link createClientAddressMiddleware}, or `undefined` when no edge token is configured. */
+export function getEdgeProof(
+  req: Request,
+): { state: EdgeProofState; forwardedEntries: number } | undefined {
+  const value = (req as unknown as Record<symbol, unknown>)[EDGE_PROOF];
+  return value as { state: EdgeProofState; forwardedEntries: number } | undefined;
 }
 
 /** The address set by {@link createClientAddressMiddleware}, or `req.ip` when it did not run. */

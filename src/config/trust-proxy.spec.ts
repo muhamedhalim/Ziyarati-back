@@ -7,6 +7,7 @@ import {
   createClientAddressMiddleware,
   EDGE_TOKEN_HEADER,
   getClientAddress,
+  getEdgeProof,
   resolveEdgeClientAddress,
   resolveHandshakeClientAddress,
 } from './trust-proxy';
@@ -274,5 +275,50 @@ describe('createClientAddressMiddleware / getClientAddress (RL-19)', () => {
     expect(getClientAddress({ ip: '203.0.113.9' } as never)).toBe(
       '203.0.113.9',
     );
+  });
+
+  describe('edge-proof diagnostic (access log)', () => {
+    function appWithProof(token: string | undefined) {
+      const app = express();
+      applyTrustProxy(
+        { getHttpAdapter: () => ({ getInstance: () => app }) } as never,
+        1,
+      );
+      app.use(createClientAddressMiddleware(token));
+      app.get('/p', (req, res) => res.json({ proof: getEdgeProof(req) ?? null }));
+      return app;
+    }
+
+    it('reports absent when no edge header arrives, with the X-Forwarded-For entry count', async () => {
+      const res = await request(appWithProof(TOKEN))
+        .get('/p')
+        .set('X-Forwarded-For', '198.51.100.1');
+      expect(res.body.proof).toEqual({ state: 'absent', forwardedEntries: 1 });
+    });
+
+    it('reports mismatch for a different value and never echoes it', async () => {
+      const sent = 'x'.repeat(40);
+      const res = await request(appWithProof(TOKEN))
+        .get('/p')
+        .set('X-Forwarded-For', '198.51.100.1, 203.0.113.5')
+        .set(EDGE_TOKEN_HEADER, sent);
+      expect(res.body.proof).toEqual({ state: 'mismatch', forwardedEntries: 2 });
+      expect(JSON.stringify(res.body)).not.toContain(sent);
+    });
+
+    it('reports valid for the configured token', async () => {
+      const res = await request(appWithProof(TOKEN))
+        .get('/p')
+        .set('X-Forwarded-For', '198.51.100.1, 203.0.113.5')
+        .set(EDGE_TOKEN_HEADER, TOKEN);
+      expect(res.body.proof).toEqual({ state: 'valid', forwardedEntries: 2 });
+    });
+
+    it('records nothing when no edge token is configured', async () => {
+      const res = await request(appWithProof(undefined))
+        .get('/p')
+        .set(EDGE_TOKEN_HEADER, TOKEN);
+      expect(res.body.proof).toBeNull();
+    });
   });
 });
