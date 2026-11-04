@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { AiProviderFactory } from '../ai/providers/ai-provider.factory';
 import { AiCostLedgerService } from '../ai/cost/ai-cost-ledger.service';
 import { AiModelRouterService } from '../ai/routing/ai-model-router.service';
+import { findModel } from '../ai/routing/ai-model-registry';
 import { SystemSettingService } from '../platform/system-setting.service';
 import { SettingKey } from '../platform/settings.registry';
 import { BillingUpgradeConfig } from './billing-upgrade.config';
@@ -100,6 +101,10 @@ export class BillingUpgradeAiEstimateService {
         ),
       });
       const provider = this.providers.resolve(routed.model);
+      // Capabilities of the routed model, as the chat path passes them: the
+      // GPT-5.6 models reject an explicit temperature, and this call used to send
+      // `0.2` with no flags, which the provider read as "supported".
+      const modelDefinition = routed.definition ?? findModel(routed.model);
       const result = await provider.complete({
         // Deliberately the 'platform' sentinel, NOT `input.tenantId`: this is a
         // platform-internal analysis and the existing data-safety test pins this
@@ -112,6 +117,8 @@ export class BillingUpgradeAiEstimateService {
         route: ESTIMATE_ROUTE,
         channel: 'internal',
         temperature: 0.2,
+        supportsTemperature: modelDefinition?.supportsTemperature,
+        reasoningEffort: modelDefinition?.reasoningEffort,
         messages: [
           {
             role: 'system',

@@ -103,6 +103,22 @@ describe('BillingUpgradeAiEstimateService', () => {
     expect(result.error).toBeUndefined();
   });
 
+  it('passes the routed model\'s capabilities, so a GPT-5.6 model is never sent a temperature', async () => {
+    const complete = jest.fn().mockResolvedValue({ content: 'not json', fallback: false });
+    providers.resolve.mockReturnValue({ complete });
+    modelRouter.resolve.mockReturnValue({ model: 'gpt-5.6-luna', routed: false, reason: 'legacy_flag' });
+
+    await service.estimate(input);
+
+    expect(complete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: 'gpt-5.6-luna',
+        supportsTemperature: false,
+        reasoningEffort: 'none',
+      }),
+    );
+  });
+
   it('clamps an out-of-range confidence score into [0, 1]', async () => {
     providers.resolve.mockReturnValue({
       complete: jest.fn().mockResolvedValue({

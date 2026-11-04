@@ -18,6 +18,7 @@ import {
 import {
   DEFAULT_AI_MODEL_ID,
   allowedModelId,
+  findModel,
 } from '../routing/ai-model-registry';
 
 /**
@@ -213,6 +214,41 @@ export class OpenAiChatProvider implements AiCompletionProvider {
   }
 
   /**
+   * The capability flags to build the body from, for the model ACTUALLY being sent.
+   *
+   * The caller resolves `supportsTemperature` / `reasoningEffort` for the model the
+   * router chose, and an explicit caller value wins for that model (the live
+   * compatibility suite relies on it to prove the omission is load-bearing). Two
+   * cases used to leave a forbidden parameter on the wire, and both are closed here
+   * by consulting the registry directly:
+   *
+   *  - the caller passed NO flags (an internal feature calling `complete()` with a
+   *    bare `temperature`): undefined used to mean "supported", so a GPT-5.6 model
+   *    was sent a temperature it rejects. For a REGISTERED model the registry's own
+   *    answer now fills the gap; an unregistered model keeps the old "assume
+   *    supported" behaviour.
+   *  - the circuit breaker substituted another model (`effectiveModel`): the
+   *    caller's flags describe the model it asked for, not the one being sent, so
+   *    they are ignored and the substitute's own registry entry is used.
+   */
+  private capabilities(
+    request: AiCompletionRequest,
+    model: string,
+  ): Pick<AiCompletionRequest, 'supportsTemperature' | 'reasoningEffort'> {
+    const sent = findModel(model);
+    const callerFlagsApply =
+      request.model === undefined || findModel(request.model)?.id === sent?.id;
+    return {
+      supportsTemperature: callerFlagsApply
+        ? (request.supportsTemperature ?? sent?.supportsTemperature)
+        : sent?.supportsTemperature,
+      reasoningEffort: callerFlagsApply
+        ? (request.reasoningEffort ?? sent?.reasoningEffort)
+        : sent?.reasoningEffort,
+    };
+  }
+
+  /**
    * `temperature` is OMITTED — not defaulted — for a model whose registry entry
    * says it does not support one. The GPT-5.x family accepts only the default
    * value and returns 400 for any explicit temperature, so the previous
@@ -223,13 +259,14 @@ export class OpenAiChatProvider implements AiCompletionProvider {
    * quality dial here so much as a cost dial: reasoning tokens bill as output.
    */
   private requestBody(request: AiCompletionRequest, model: string): OpenAI.Chat.ChatCompletionCreateParamsNonStreaming {
+    const { supportsTemperature, reasoningEffort } = this.capabilities(request, model);
     return {
       model,
-      ...(request.supportsTemperature === false
+      ...(supportsTemperature === false
         ? {}
         : { temperature: request.temperature ?? 0.2 }),
-      ...(request.reasoningEffort
-        ? { reasoning_effort: request.reasoningEffort }
+      ...(reasoningEffort
+        ? { reasoning_effort: reasoningEffort }
         : {}),
       messages: this.toOpenAiMessages(request.messages),
       ...(request.maxOutputTokens ? { max_completion_tokens: request.maxOutputTokens } : {}),

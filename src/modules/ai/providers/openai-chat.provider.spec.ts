@@ -421,3 +421,91 @@ describe('OpenAiChatProvider — F-22 circuit breaker', () => {
     expect(create.mock.calls[6][0].model).toBe(MODEL_A);
   });
 });
+
+/**
+ * Capabilities are looked up from the registry for the model ACTUALLY sent, so a
+ * caller that passes only a bare `temperature` (the billing-upgrade estimate did)
+ * can no longer put a forbidden parameter on the wire.
+ */
+describe('OpenAiChatProvider — capabilities come from the model actually sent', () => {
+  function harness() {
+    const provider = new OpenAiChatProvider(new ConfigService({ OPENAI_API_KEY: 'k' }));
+    const create = jest.fn().mockResolvedValue({
+      model: 'gpt-5.6-luna',
+      choices: [{ message: { content: 'ok', tool_calls: [] } }],
+      usage: { prompt_tokens: 1, completion_tokens: 1 },
+    });
+    (provider as any).client = { chat: { completions: { create } } };
+    return { provider, create, body: () => create.mock.calls[0][0] };
+  }
+
+  it.each(['gpt-5.6-luna', 'gpt-5.6-terra'])(
+    'omits temperature and sends reasoning_effort "none" for %s when the caller passed NO flags',
+    async (model) => {
+      const { provider, body } = harness();
+      await provider.complete({
+        tenantId: 't1', model, temperature: 0.2,
+        messages: [{ role: 'user', content: 'hi' }],
+      });
+      expect(body()).not.toHaveProperty('temperature');
+      expect(body().reasoning_effort).toBe('none');
+    },
+  );
+
+  it('does the same on the STREAMING request', async () => {
+    const provider = new OpenAiChatProvider(new ConfigService({ OPENAI_API_KEY: 'k' }));
+    const create = jest.fn().mockResolvedValue(
+      (async function* () {
+        yield { model: 'gpt-5.6-luna', choices: [{ delta: { content: 'hi' } }] };
+      })(),
+    );
+    (provider as any).client = { chat: { completions: { create } } };
+    for await (const _ of provider.stream({
+      tenantId: 't1', model: 'gpt-5.6-luna', temperature: 0.2,
+      messages: [{ role: 'user', content: 'hi' }],
+    })) {
+      // drain
+    }
+    expect(create.mock.calls[0][0]).not.toHaveProperty('temperature');
+    expect(create.mock.calls[0][0].reasoning_effort).toBe('none');
+  });
+
+  it('an explicit caller flag still wins for the model it was resolved for (the live suite forces supportsTemperature: true)', async () => {
+    const { provider, body } = harness();
+    await provider.complete({
+      tenantId: 't1', model: 'gpt-5.6-luna', supportsTemperature: true, temperature: 0.2,
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(body().temperature).toBe(0.2);
+  });
+
+  it('ignores the caller\'s flags when the circuit breaker swaps the model, and uses the substitute\'s own entry', async () => {
+    const { provider, body } = harness();
+    const fallback = (provider as any).fallbackModel as string;
+    const requested = fallback === 'gpt-5.6-luna' ? 'gpt-5.6-terra' : 'gpt-5.6-luna';
+    jest
+      .spyOn((provider as any).breaker, 'isOpen')
+      .mockImplementation((m: unknown) => m === requested);
+
+    await provider.complete({
+      tenantId: 't1', model: requested,
+      // Flags that describe the REQUESTED model; the substitute must not inherit them.
+      supportsTemperature: true, reasoningEffort: 'high', temperature: 0.7,
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+
+    expect(body().model).toBe(fallback);
+    expect(body()).not.toHaveProperty('temperature');
+    expect(body().reasoning_effort).toBe('none');
+  });
+
+  it('an unregistered model keeps the old behaviour (assume supported, no reasoning_effort)', async () => {
+    const { provider, body } = harness();
+    await provider.complete({
+      tenantId: 't1', model: 'gpt-4o', temperature: 0.4,
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(body().temperature).toBe(0.4);
+    expect(body()).not.toHaveProperty('reasoning_effort');
+  });
+});

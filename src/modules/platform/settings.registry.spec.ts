@@ -217,3 +217,17 @@ describe('SystemSettingService — whatsapp.opt_out_keywords (upsertByKey valida
     expect(withHook).toEqual([key]);
   });
 });
+
+describe('SETTINGS_REGISTRY — ai.default_temperature wording', () => {
+  const description = SETTINGS_REGISTRY[SettingKey.AI_DEFAULT_TEMP].description;
+
+  it('says what the value really is: the starting value for new agents and agent-less turns', () => {
+    expect(description).toMatch(/newly created/i);
+    expect(description).toMatch(/no agent/i);
+    expect(description).toMatch(/does not change existing agents/i);
+  });
+
+  it('no longer claims it applies to agents "that have no temperature of its own" (every agent has one)', () => {
+    expect(description).not.toMatch(/no temperature of its own/i);
+  });
+});

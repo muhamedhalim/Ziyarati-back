@@ -186,7 +186,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingKey, SettingDefinition>> 
     // AiTemperatureSettingRow); this text is also what the generic
     // NumericSettingRow/RawKvEditor show for any surface not aware of them.
     description:
-      'Controls the variety of AI responses — lower values are more consistent, higher values are more creative. Applied to any agent that has no temperature of its own.',
+      'The starting temperature for newly created AI agents and for conversations with no agent, such as the public booking widget. It does not change existing agents (each keeps the value it was created with). Lower values are more consistent, higher values more creative.',
     default: 0.2,
     min: 0,
     max: 1,
