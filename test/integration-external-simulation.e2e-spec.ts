@@ -31,6 +31,7 @@ import {
   type E2eApp,
   type OwnerFixture,
 } from './utils/whatsapp-e2e-app';
+import { deleteTenantApiKeys } from './utils/api-key-teardown';
 import { createLimitedActor } from './utils/limited-actor';
 import {
   PartnerReceiver,
@@ -84,7 +85,7 @@ async function cleanupSimTenant(e2e: E2eApp, tenantId: string): Promise<void> {
   await q(`DELETE FROM integration_connections WHERE "tenantId" = $1`);
   await q(`DELETE FROM services WHERE "tenantId" = $1`);
   await q(`DELETE FROM audit_logs WHERE "tenantId" = $1`);
-  await q(`DELETE FROM api_keys WHERE "tenantId" = $1`);
+  await deleteTenantApiKeys(e2e.dataSource, tenantId);
   await q(
     `DELETE FROM role_permissions WHERE "roleId" IN (SELECT id FROM roles WHERE "tenantId" = $1)`,
   );

@@ -68,6 +68,7 @@ import { StaffSchedule } from '../../src/entities/Staff/StaffSchedule';
 import { Tenant } from '../../src/entities/SaaS-Core/Tenant';
 import { Branch } from '../../src/entities/SaaS-Core/Branch';
 import { StaffProfile } from '../../src/entities/Staff/StaffProfile';
+import { safeZone, zonedHhmmToUtc, zonedYmd } from '../../src/modules/scheduling/timezone.util';
 import { AiMessage } from '../../src/entities/AI Agent/AiMessage';
 import type { AuthenticatedUser } from '../../src/modules/auth/interfaces/authenticated-user.interface';
 
@@ -657,6 +658,23 @@ describe('T133 — AI feature inventory, exercised for real', () => {
 
   // ─────────────────────── 20. Public AI-Guided Booking ───────────────────── //
   describe('20. Public AI-Guided Booking (guest booking flow)', () => {
+    /**
+     * A slot the clinic is certain to be open for, independent of WHEN the suite runs: 12:00 in the BRANCH's
+     * timezone, `daysAhead` days out, plus that instant's weekday IN THAT ZONE. Availability is judged in
+     * the branch's timezone (Asia/Riyadh by default), so deriving the weekday from `new Date().getUTCDay()`
+     * and the time from `Date.now()` made this flow fail for the part of every day (about 20:30-24:00 UTC)
+     * when the local slot crossed midnight or the local weekday differed from the UTC one.
+     */
+    async function bookableSlot(branchId: string, daysAhead = 7) {
+      const [row] = await harness.dataSource.query(`SELECT timezone FROM branches WHERE id = $1`, [branchId]);
+      const zone = safeZone(row?.timezone);
+      const localDate = zonedYmd(new Date(Date.now() + daysAhead * 24 * 60 * 60 * 1000), zone);
+      return {
+        startAt: zonedHhmmToUtc(localDate, '12:00', zone),
+        dayOfWeek: new Date(`${localDate}T00:00:00Z`).getUTCDay(),
+      };
+    }
+
     /** Provisions one bookable service + one wide-open staff schedule for a given tenant. */
     async function provisionBookable(tenantId: string, branchId: string, staffProfileId: string) {
       const services = harness.dataSource.getRepository(Service);
@@ -672,7 +690,7 @@ describe('T133 — AI feature inventory, exercised for real', () => {
         }),
       );
       const schedules = harness.dataSource.getRepository(StaffSchedule);
-      const dayOfWeek = new Date().getUTCDay();
+      const { dayOfWeek } = await bookableSlot(branchId);
       const schedule = await schedules.save(
         schedules.create({
           staff: { id: staffProfileId } as StaffProfile,
@@ -704,7 +722,7 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       await dispatch.execute(ctx, scriptedToolCall('list_branch_doctors', {}));
       const selService = await dispatch.execute(ctx, scriptedToolCall('select_service', { serviceIds: [serviceId] }));
       const selDoctor = await dispatch.execute(ctx, scriptedToolCall('select_doctor', { staffId: staffProfileId }));
-      const startAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      const startAt = (await bookableSlot(branchId)).startAt.toISOString();
       const selSlot = await dispatch.execute(ctx, scriptedToolCall('select_slot', { startAt }));
       const booked = await dispatch.execute(
         ctx,
@@ -722,33 +740,39 @@ describe('T133 — AI feature inventory, exercised for real', () => {
         service.id,
         seed.guestA,
       );
-
-      expect(steps.selClinic.success).toBe(true);
-      expect(steps.selBranch.success).toBe(true);
-      expect(steps.selService.success).toBe(true);
-      expect(steps.selDoctor.success).toBe(true);
-      expect(steps.selSlot.success).toBe(true);
-      expect(booked.success).toBe(true);
       const appointmentId = (booked as { appointmentId?: string }).appointmentId;
-      expect(appointmentId).toBeTruthy();
 
-      observed.feature20a_public_guided_booking_flow_logic = {
-        status: 'Fully Implemented (flow logic) — see feature20b for a REAL cross-tenant Broken finding sharing this same actor',
-        evidence: `Full 9-step guest booking flow executed for real for one tenant and succeeded: ${JSON.stringify({ ...steps, booked }).slice(0, 400)}.`,
-      };
+      try {
+        expect(steps.selClinic.success).toBe(true);
+        expect(steps.selBranch.success).toBe(true);
+        expect(steps.selService.success).toBe(true);
+        expect(steps.selDoctor.success).toBe(true);
+        expect(steps.selSlot.success).toBe(true);
+        expect(booked.success).toBe(true);
+        expect(appointmentId).toBeTruthy();
 
-      // NOTE: tenantA's bot user row is deliberately LEFT IN PLACE here (not
-      // deleted) — the next test in this describe block needs it to still
-      // exist in the DB to demonstrate the cross-tenant email collision; it
-      // is cleaned up at the end of that test instead. teardownAiAuditSeed's
-      // outer afterAll would also catch it as a final safety net regardless.
-      await harness.dataSource.query(`DELETE FROM payment_links WHERE "appointmentId" = $1`, [appointmentId]).catch(() => undefined);
-      await harness.dataSource.query(`DELETE FROM appointment_services WHERE "appointmentId" = $1`, [appointmentId]).catch(() => undefined);
-      await harness.dataSource.query(`DELETE FROM appointments WHERE id = $1`, [appointmentId]).catch(() => undefined);
-      await harness.dataSource.query(`DELETE FROM ai_tool_calls WHERE ai_conversation_id = $1`, [conv.id]);
-      await harness.dataSource.query(`DELETE FROM ai_conversations WHERE id = $1`, [conv.id]);
-      await harness.dataSource.query(`DELETE FROM staff_schedules WHERE id = $1`, [schedule.id]);
-      await harness.dataSource.query(`DELETE FROM services WHERE id = $1`, [service.id]);
+        observed.feature20a_public_guided_booking_flow_logic = {
+          status: 'Fully Implemented (flow logic) — see feature20b for a REAL cross-tenant Broken finding sharing this same actor',
+          evidence: `Full 9-step guest booking flow executed for real for one tenant and succeeded: ${JSON.stringify({ ...steps, booked }).slice(0, 400)}.`,
+        };
+      } finally {
+        // Runs even when an assertion above fails: the one-weekday schedule created by provisionBookable() must
+        // never outlive this test, or every later test that books for tenantA would be judged against it
+        // (that is how one failure here used to cascade into features 20b and 21).
+        //
+        // NOTE: tenantA's bot user row is deliberately LEFT IN PLACE here (not
+        // deleted) — the next test in this describe block needs it to still
+        // exist in the DB to demonstrate the cross-tenant email collision; it
+        // is cleaned up at the end of that test instead. teardownAiAuditSeed's
+        // outer afterAll would also catch it as a final safety net regardless.
+        await harness.dataSource.query(`DELETE FROM payment_links WHERE "appointmentId" = $1`, [appointmentId]).catch(() => undefined);
+        await harness.dataSource.query(`DELETE FROM appointment_services WHERE "appointmentId" = $1`, [appointmentId]).catch(() => undefined);
+        await harness.dataSource.query(`DELETE FROM appointments WHERE id = $1`, [appointmentId]).catch(() => undefined);
+        await harness.dataSource.query(`DELETE FROM ai_tool_calls WHERE ai_conversation_id = $1`, [conv.id]);
+        await harness.dataSource.query(`DELETE FROM ai_conversations WHERE id = $1`, [conv.id]);
+        await harness.dataSource.query(`DELETE FROM staff_schedules WHERE id = $1`, [schedule.id]);
+        await harness.dataSource.query(`DELETE FROM services WHERE id = $1`, [service.id]);
+      }
     }, 30_000);
 
     it('AI-001 — REMEDIATED (RTP row 2) — a SECOND tenant\'s bot actor creation now succeeds, because the "ai-bot" actor email is tenant-qualified (RFC 5233 sub-addressing) instead of a GLOBAL literal', async () => {

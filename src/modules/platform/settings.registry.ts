@@ -15,6 +15,7 @@ import {
   TRIAL_FINAL_WINDOW_DAYS,
   TRIAL_FOLLOW_UP_INTERVAL,
 } from '../subscription-billing/trial-engagement.schedule';
+import { validateOptOutKeywords } from '../whatsapp/opt-out.util';
 
 export enum SettingKey {
   MAINTENANCE_MODE    = 'platform.maintenance_mode',
@@ -46,6 +47,13 @@ export interface SettingDefinition {
   step?: number;
   unit?: string;
   allowedValues?: readonly string[];
+  /**
+   * Extra per-key check run AFTER the generic type check on every write.
+   * Returns `null` when acceptable, otherwise a reason that completes the
+   * sentence `Setting "<key>" …`. Never serialised (functions drop out of JSON),
+   * so the registry endpoint and the typed list are unchanged on the wire.
+   */
+  validate?: (value: unknown) => string | null;
 }
 
 export const SETTINGS_REGISTRY: Readonly<Record<SettingKey, SettingDefinition>> = {
@@ -190,8 +198,12 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingKey, SettingDefinition>> 
     category: 'whatsapp',
     label: 'WhatsApp Opt-Out Keywords',
     description:
-      'Comma-separated inbound keywords (any language/case) that mark a customer as opted out of WhatsApp messaging (FND-024). Matched on the whole message after trimming and case-folding — extend here, no deploy needed.',
-    default: 'stop,unsubscribe,cancel,opt out,optout,إلغاء,إيقاف,توقف,الغاء الاشتراك',
+      'Comma-separated inbound keywords (any language/case) that mark a customer as opted out of WhatsApp messaging (FND-024). Matched on the whole message after trimming and case-folding — extend here, no deploy needed. Do not add everyday words patients send for other reasons (for example "cancel", "yes", "ok"): they would be opted out by accident, so such words are rejected on save.',
+    // "cancel" / "إلغاء" were removed: patients send them to cancel an
+    // APPOINTMENT, and a bare one opted them out of all messaging with no reply.
+    default: 'stop,unsubscribe,opt out,optout,إيقاف,توقف,الغاء الاشتراك',
+    validate: (value) =>
+      typeof value === 'string' ? validateOptOutKeywords(value) : null,
   },
 };
 

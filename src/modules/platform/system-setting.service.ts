@@ -157,6 +157,19 @@ export class SystemSettingService {
     const def = SETTINGS_REGISTRY[key];
     if (!def) throw new BadRequestException(`Unknown setting key: "${key}"`);
 
+    this.validateByType(key, def, value);
+    // Per-key rule, after the type check has established what `value` is.
+    const problem = def.validate?.(value);
+    if (problem) {
+      throw new BadRequestException(`Setting "${key}" ${problem}`);
+    }
+  }
+
+  private validateByType(
+    key: SettingKey,
+    def: SettingDefinition,
+    value: unknown,
+  ): void {
     switch (def.type) {
       case 'boolean':
         if (typeof value !== 'boolean')

@@ -18,12 +18,12 @@ import { WhatsappMessagingService } from './whatsapp-messaging.service';
 import { WhatsappMessageRouter } from './routing/whatsapp-message.router';
 import { WhatsappMediaService } from './meta/whatsapp-media.service';
 import { SystemSettingService } from '../platform/system-setting.service';
-import { SettingKey } from '../platform/settings.registry';
+import { SETTINGS_REGISTRY, SettingKey } from '../platform/settings.registry';
 import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
 import { MetricsService } from '../../metrics/metrics.service';
 import { MessageStatusService } from '../conversations/message-status.service';
 import { AppError, ErrorCode } from '../../common/errors';
-import { isOptOutMessage } from './opt-out.util';
+import { isOptOutMessage, resolveOptOutKeywords } from './opt-out.util';
 import { WhatsappAiPolicyService } from './whatsapp-ai-policy.service';
 import {
   AI_POLICY_REASON,
@@ -459,6 +459,18 @@ export class WhatsappInboundAiService {
     });
   }
 
+  private lastOptOutFallbackWarnAt = 0;
+
+  /** At most once a minute: this runs per inbound message while the bad value stands. */
+  private warnOptOutKeywordsInvalid(): void {
+    const now = Date.now();
+    if (now - this.lastOptOutFallbackWarnAt < 60_000) return;
+    this.lastOptOutFallbackWarnAt = now;
+    this.logger.warn(
+      `${this.cid()} setting ${SettingKey.WHATSAPP_OPT_OUT_KEYWORDS} holds no usable keywords — using the built-in default list. Fix it on /platform/system-settings.`,
+    );
+  }
+
   /** Records the opt-out and returns true when `content` is an opt-out keyword. */
   private async recordOptOutIfRequested(
     tenantId: string,
@@ -466,9 +478,16 @@ export class WhatsappInboundAiService {
     content: string,
   ): Promise<boolean> {
     if (!contact.customer?.id) return false;
-    const keywordsCsv = await this.settings.getTyped<string>(
+    const stored = await this.settings.getTyped<unknown>(
       SettingKey.WHATSAPP_OPT_OUT_KEYWORDS,
     );
+    // An empty / non-string stored value (possible only via a direct DB edit —
+    // the API refuses it) must not switch opt-out detection off platform-wide.
+    const { csv: keywordsCsv, usedFallback } = resolveOptOutKeywords(
+      stored,
+      SETTINGS_REGISTRY[SettingKey.WHATSAPP_OPT_OUT_KEYWORDS].default as string,
+    );
+    if (usedFallback) this.warnOptOutKeywordsInvalid();
     if (!isOptOutMessage(content, keywordsCsv)) return false;
     await this.customers.recordOptOut(
       tenantId,

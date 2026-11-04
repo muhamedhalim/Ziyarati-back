@@ -20,6 +20,7 @@ import {
   type E2eApp,
   type OwnerFixture,
 } from './utils/whatsapp-e2e-app';
+import { deleteTenantApiKeys } from './utils/api-key-teardown';
 
 import { IsNull } from 'typeorm';
 import { Permission } from '../src/entities/Auth&RBAC/Permission';
@@ -93,7 +94,7 @@ async function cleanupIntegrationTenant(e2e: E2eApp, tenantId: string): Promise<
   const q = (sql: string) => e2e.dataSource.query(sql, [tenantId]);
   await q(`DELETE FROM api_logs WHERE "tenantId" = $1`);
   await q(`DELETE FROM audit_logs WHERE "tenantId" = $1`);
-  await q(`DELETE FROM api_keys WHERE "tenantId" = $1`);
+  await deleteTenantApiKeys(e2e.dataSource, tenantId);
   await q(`DELETE FROM role_permissions WHERE "roleId" IN (SELECT id FROM roles WHERE "tenantId" = $1)`);
   await q(`DELETE FROM roles WHERE "tenantId" = $1`);
   await q(`DELETE FROM services WHERE "tenantId" = $1`);
