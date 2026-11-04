@@ -17,6 +17,7 @@ import {
 } from '../whatsapp/template-variables.util';
 import {
   WORKFLOW_ACTION_TYPE,
+  WORKFLOW_RECIPIENT_TYPE,
   WORKFLOW_RECIPIENT_TYPES,
 } from './workflow.constants';
 import { WorkflowRecipientResolver } from './workflow-recipient.resolver';
@@ -26,7 +27,12 @@ import {
 } from './workflow-message-placeholders';
 
 export interface ActionOutcome {
-  status: 'SUCCEEDED' | 'FAILED';
+  /**
+   * `SKIPPED` = a deliberate, expected non-send (e.g. the patient opted out). It
+   * is recorded on the run like any result but is NOT a failure: the processor
+   * neither retries it nor marks the run FAILED.
+   */
+  status: 'SUCCEEDED' | 'FAILED' | 'SKIPPED';
   detail?: string;
 }
 
@@ -249,6 +255,23 @@ export class WorkflowActionExecutor {
         text,
         await this.recipients.placeholderValues(tenantId, context),
       );
+    }
+
+    // A workflow message is business-INITIATED, so a patient who said STOP (or
+    // unsubscribed, or asked to be erased) must not receive it. Checked BEFORE the
+    // dry-run return and BEFORE the claim: a dry run reports the same decision,
+    // and nothing is claimed, so no log row is left dangling in SENDING.
+    // `sendSession` itself cannot enforce this — it is also the reply channel for
+    // a patient's own message and only sees a phone number, never a customer.
+    // A STAFF recipient carries no opt-out and is never blocked here.
+    if (
+      recipientType === WORKFLOW_RECIPIENT_TYPE.CUSTOMER &&
+      contact.optedOutAt
+    ) {
+      return {
+        status: 'SKIPPED',
+        detail: `${dryRun ? '[dry run] ' : ''}WhatsApp not sent: the patient has opted out of messages`,
+      };
     }
 
     if (dryRun) {

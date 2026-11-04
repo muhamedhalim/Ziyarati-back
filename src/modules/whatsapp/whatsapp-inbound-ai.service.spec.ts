@@ -435,6 +435,35 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     expect(orchestrator.handleStream).not.toHaveBeenCalled();
   });
 
+  const inboundText = (id: string, body: string) =>
+    ({
+      messages: [
+        { id, from: '966500000000', type: 'text', text: { body } },
+      ],
+    }) as never;
+
+  it('an empty stored keyword list falls back to the built-in default instead of disabling opt-out', async () => {
+    settings.getTyped.mockResolvedValue('');
+
+    await service.handleInboundValue(TENANT, inboundText('wamid-fb1', 'STOP'));
+
+    expect(customers.recordOptOut).toHaveBeenCalledWith(
+      TENANT,
+      'cust-1',
+      'inbound_keyword',
+    );
+    expect(orchestrator.handleStream).not.toHaveBeenCalled();
+  });
+
+  it('a patient sending "Cancel" (an appointment request) is NOT opted out under the built-in default — it reaches the AI', async () => {
+    settings.getTyped.mockResolvedValue(null);
+
+    await service.handleInboundValue(TENANT, inboundText('wamid-fb2', 'Cancel'));
+
+    expect(customers.recordOptOut).not.toHaveBeenCalled();
+    expect(orchestrator.handleStream).toHaveBeenCalled();
+  });
+
   it('proceeds to the AI turn normally for an ordinary message (regression guard)', async () => {
     await service.handleInboundValue(TENANT, {
       messages: [

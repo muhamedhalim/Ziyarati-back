@@ -143,3 +143,77 @@ describe('SystemSettingService — free-trial messaging keys (upsertByKey valida
     }
   });
 });
+
+describe('SystemSettingService — whatsapp.opt_out_keywords (upsertByKey validation)', () => {
+  let service: SystemSettingService;
+  let settings: ReturnType<typeof createMockRepository>;
+
+  beforeEach(async () => {
+    settings = createMockRepository();
+    settings.findOne.mockResolvedValue(null);
+    settings.create.mockImplementation((v: unknown) => v);
+    settings.save.mockImplementation(async (s: unknown) => s);
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        SystemSettingService,
+        { provide: getRepositoryToken(SystemSetting), useValue: settings },
+        {
+          provide: PlatformAdminAuditService,
+          useValue: { record: jest.fn().mockResolvedValue(undefined) },
+        },
+        {
+          provide: TenantContextService,
+          useValue: { getUser: jest.fn().mockReturnValue({ id: 'sa-1' }) },
+        },
+      ],
+    }).compile();
+    service = moduleRef.get(SystemSettingService);
+  });
+
+  const key = SettingKey.WHATSAPP_OPT_OUT_KEYWORDS;
+
+  it('accepts the shipped default and a sensible custom list', async () => {
+    const def = SETTINGS_REGISTRY[key].default as string;
+    await expect(service.upsertByKey(key, def)).resolves.toBeDefined();
+    await expect(
+      service.upsertByKey(key, 'stop،إيقاف, quit'),
+    ).resolves.toBeDefined();
+  });
+
+  it('rejects an empty value — it would switch opt-out detection off platform-wide', async () => {
+    await expect(service.upsertByKey(key, '')).rejects.toThrow(
+      BadRequestException,
+    );
+    await expect(service.upsertByKey(key, ' , ، ')).rejects.toThrow(
+      /at least one keyword/,
+    );
+    expect(settings.save).not.toHaveBeenCalled();
+  });
+
+  it('rejects an everyday word and names it in the message', async () => {
+    await expect(service.upsertByKey(key, 'stop,cancel')).rejects.toThrow(
+      /keyword "cancel" is an everyday word/,
+    );
+    await expect(service.upsertByKey(key, 'stop,نعم')).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(settings.save).not.toHaveBeenCalled();
+  });
+
+  it('still rejects a non-string by type before the keyword rule runs', async () => {
+    await expect(service.upsertByKey(key, 42)).rejects.toThrow(/must be a string/);
+  });
+
+  it('the per-key validator never leaks onto the wire (functions drop out of JSON)', () => {
+    const json = JSON.parse(JSON.stringify(SETTINGS_REGISTRY[key]));
+    expect(json.validate).toBeUndefined();
+    expect(json.default).toBe(SETTINGS_REGISTRY[key].default);
+  });
+
+  it('every other setting is unaffected (no validate hook added elsewhere)', () => {
+    const withHook = Object.values(SETTINGS_REGISTRY)
+      .filter((d) => typeof d.validate === 'function')
+      .map((d) => d.key);
+    expect(withHook).toEqual([key]);
+  });
+});

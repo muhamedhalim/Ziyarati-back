@@ -10,6 +10,12 @@ import { WORKFLOW_RECIPIENT_TYPE } from './workflow.constants';
 export interface ResolvedWorkflowContact {
   phone?: string;
   email?: string;
+  /**
+   * CUSTOMER recipients only: when the patient opted out of messaging (an inbound
+   * "STOP", an email unsubscribe, an erasure request). A STAFF recipient is a
+   * clinic employee, not a patient, and never carries one.
+   */
+  optedOutAt?: Date | null;
 }
 
 /** Values for the `{{customerName}}` / `{{clinicName}}` message placeholders. */
@@ -47,7 +53,11 @@ export class WorkflowRecipientResolver {
         where: { id: customerId, tenant: { id: tenantId } },
       });
       if (!customer) return null;
-      return { phone: customer.phone, email: customer.email ?? undefined };
+      return {
+        phone: customer.phone,
+        email: customer.email ?? undefined,
+        optedOutAt: customer.opted_out_at ?? null,
+      };
     }
 
     if (recipientType === WORKFLOW_RECIPIENT_TYPE.STAFF) {

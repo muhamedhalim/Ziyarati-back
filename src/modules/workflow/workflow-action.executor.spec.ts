@@ -343,5 +343,68 @@ describe('WorkflowActionExecutor', () => {
       expect(res).toMatchObject({ status: 'SUCCEEDED' });
       expect(res.detail).not.toContain(CUSTOMER_CONTACT.phone);
     });
+
+    describe('opt-out (business-initiated sends honour STOP)', () => {
+      const OPTED_OUT = { ...CUSTOMER_CONTACT, optedOutAt: new Date('2026-10-01') };
+
+      it('SKIPS a CUSTOMER recipient who opted out: no claim, no send, not a failure', async () => {
+        recipients.resolve.mockResolvedValue(OPTED_OUT);
+        const res = await run({
+          type: WORKFLOW_ACTION_TYPE.WHATSAPP,
+          config: { text: 'hi' },
+        });
+        expect(res.status).toBe('SKIPPED');
+        expect(res.detail).toMatch(/opted out/);
+        expect(res.detail).not.toContain(CUSTOMER_CONTACT.phone);
+        expect(whatsappExecution.claimBySourceRef).not.toHaveBeenCalled();
+        expect(whatsappRouter.resolveForSend).not.toHaveBeenCalled();
+        expect(whatsappMessaging.sendSession).not.toHaveBeenCalled();
+      });
+
+      it('a dry run reports the same decision instead of claiming it would send', async () => {
+        recipients.resolve.mockResolvedValue(OPTED_OUT);
+        const res = await run({
+          type: WORKFLOW_ACTION_TYPE.WHATSAPP,
+          config: { text: 'hi' },
+          dryRun: true,
+        });
+        expect(res.status).toBe('SKIPPED');
+        expect(res.detail?.startsWith('[dry run]')).toBe(true);
+        expect(res.detail).toMatch(/opted out/);
+      });
+
+      it('still validates the message first (a missing text is a FAILED config error, not a silent skip)', async () => {
+        recipients.resolve.mockResolvedValue(OPTED_OUT);
+        const res = await run({ type: WORKFLOW_ACTION_TYPE.WHATSAPP, config: {} });
+        expect(res.status).toBe('FAILED');
+      });
+
+      it('never blocks a STAFF recipient (a clinic employee carries no patient opt-out)', async () => {
+        recipients.resolve.mockResolvedValue(OPTED_OUT);
+        const res = await run({
+          type: WORKFLOW_ACTION_TYPE.WHATSAPP,
+          recipientType: WORKFLOW_RECIPIENT_TYPE.STAFF,
+          config: { text: 'hi' },
+        });
+        expect(res.status).toBe('SUCCEEDED');
+        expect(whatsappMessaging.sendSession).toHaveBeenCalledTimes(1);
+      });
+
+      it('sends normally to a CUSTOMER who has not opted out', async () => {
+        recipients.resolve.mockResolvedValue({ ...CUSTOMER_CONTACT, optedOutAt: null });
+        const res = await run({
+          type: WORKFLOW_ACTION_TYPE.WHATSAPP,
+          config: { text: 'hi' },
+        });
+        expect(res.status).toBe('SUCCEEDED');
+        expect(whatsappMessaging.sendSession).toHaveBeenCalledTimes(1);
+      });
+
+      it('leaves the EMAIL action alone (out of scope here)', async () => {
+        recipients.resolve.mockResolvedValue(OPTED_OUT);
+        const res = await run({ type: WORKFLOW_ACTION_TYPE.EMAIL });
+        expect(res.status).toBe('SUCCEEDED');
+      });
+    });
   });
 });
