@@ -30,6 +30,7 @@ describe('RolesService', () => {
   let users: MockRepository;
   let userRoles: MockRepository;
   let auditLogs: MockRepository;
+  let txManager: MockEntityManager;
   let tenantContext: {
     getTenantId: jest.Mock;
     getUser: jest.Mock;
@@ -45,6 +46,21 @@ describe('RolesService', () => {
     users = createMockRepository();
     userRoles = createMockRepository();
     auditLogs = createMockRepository();
+    txManager = createMockEntityManager(
+      new Map<unknown, MockRepository>([
+        [Role, roles],
+        [Permission, permissions],
+        [RolePermission, rolePermissions],
+        [User, users],
+        [UserRole, userRoles],
+        [AuditLog, auditLogs],
+      ]),
+    );
+    (roles as unknown as { manager: unknown }).manager = {
+      transaction: jest.fn(async (cb: (m: MockEntityManager) => unknown) =>
+        cb(txManager),
+      ),
+    };
     tenantContext = {
       getTenantId: jest.fn().mockReturnValue(TENANT),
       getUser: jest.fn().mockReturnValue({ id: 'actor-1' }),
@@ -1240,6 +1256,168 @@ describe('RolesService', () => {
       expect(
         (manager.getRepository(Role) as unknown as MockRepository).softRemove,
       ).not.toHaveBeenCalled();
+    });
+  });
+  // ═══════════════════════════════════════════════════════════════════════
+  // /platform/permissions hardening — atomic + locked + audited mutation
+  // ═══════════════════════════════════════════════════════════════════════
+  describe('permission mutation is atomic, serialised and audited', () => {
+    const role = () => ({
+      id: 'r1',
+      slug: 'front-desk',
+      name: 'Front Desk',
+      is_system: false,
+      tenant: { id: TENANT },
+      rolePermissions: [],
+    });
+    const HELD = [PERMISSION.APPOINTMENTS_READ, PERMISSION.APPOINTMENTS_CREATE];
+
+    const P_READ = { id: 'p-read', slug: PERMISSION.APPOINTMENTS_READ };
+    const P_CREATE = { id: 'p-create', slug: PERMISSION.APPOINTMENTS_CREATE };
+    const arrange = (before: string[], found = [P_READ, P_CREATE]) => {
+      roles.findOne
+        .mockResolvedValueOnce(role()) // assertMutable
+        .mockResolvedValueOnce(role()); // reload
+      permissions.find.mockResolvedValueOnce(found);
+      rolePermissions.find.mockResolvedValueOnce(
+        before.map((slug) => ({ permission: { slug } })),
+      );
+    };
+
+    it('runs the delete + insert + audit row in ONE transaction', async () => {
+      arrange([PERMISSION.APPOINTMENTS_READ]);
+      await service.setPermissions('r1', ['p-read', 'p-create'], TENANT, HELD);
+
+      expect(
+        (roles as unknown as { manager: { transaction: jest.Mock } }).manager
+          .transaction,
+      ).toHaveBeenCalledTimes(1);
+      expect(rolePermissions.delete).toHaveBeenCalledTimes(1);
+      expect(rolePermissions.save).toHaveBeenCalledTimes(1);
+      expect(auditLogs.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('locks the role row before reading or writing its grants', async () => {
+      arrange([], [P_READ]);
+      await service.setPermissions('r1', ['p-read'], TENANT, HELD);
+
+      expect(txManager.query).toHaveBeenCalledWith(
+        expect.stringMatching(/FOR UPDATE/),
+        ['r1'],
+      );
+      const lockOrder = txManager.query.mock.invocationCallOrder[0];
+      const deleteOrder = rolePermissions.delete.mock.invocationCallOrder[0];
+      expect(lockOrder).toBeLessThan(deleteOrder);
+    });
+
+    it('records the real added/removed diff, actor and tenant on success', async () => {
+      arrange([PERMISSION.APPOINTMENTS_READ], [P_CREATE]);
+      await service.setPermissions('r1', ['p-create'], TENANT, HELD);
+
+      const row = auditLogs.create.mock.calls[0][0];
+      expect(row).toMatchObject({
+        action: 'rbac.role.permissions_replaced',
+        entity_type: 'role',
+        entity_id: 'r1',
+        entity_label: 'front-desk',
+        tenant: { id: TENANT },
+        user: { id: 'actor-1' },
+      });
+      expect(row.new_values).toMatchObject({
+        result: 'applied',
+        added: [PERMISSION.APPOINTMENTS_CREATE],
+        removed: [PERMISSION.APPOINTMENTS_READ],
+        correlationId: 'corr-1',
+      });
+      // The display name (may embed an employee name) is never audited.
+      expect(JSON.stringify(row)).not.toContain('Front Desk');
+    });
+
+    it('writes no audit row when the request changes nothing', async () => {
+      arrange([PERMISSION.APPOINTMENTS_READ, PERMISSION.APPOINTMENTS_CREATE]);
+      await service.setPermissions('r1', ['p-read', 'p-create'], TENANT, HELD);
+      expect(auditLogs.save).not.toHaveBeenCalled();
+    });
+
+    it('propagates a failure raised inside the transaction (nothing is swallowed)', async () => {
+      arrange([PERMISSION.APPOINTMENTS_READ], [P_READ]);
+      rolePermissions.save.mockRejectedValueOnce(new Error('insert failed'));
+      await expect(
+        service.setPermissions('r1', ['p-read'], TENANT, HELD),
+      ).rejects.toThrow('insert failed');
+      expect(auditLogs.save).not.toHaveBeenCalled();
+    });
+
+    it('update() rejects an unknown permission slug instead of silently dropping it', async () => {
+      // Platform path (tenantId null) on a global role: the held/reserved gate
+      // is exempt there, so the unknown-slug check is what must fire.
+      roles.findOne.mockResolvedValueOnce({
+        ...role(),
+        is_system: true,
+        tenant: null,
+      });
+      permissions.find.mockResolvedValueOnce([P_READ]);
+      await expect(
+        service.update(
+          'r1',
+          { permissionSlugs: [PERMISSION.APPOINTMENTS_READ, 'no.such.slug'] },
+          null,
+        ),
+      ).rejects.toMatchObject({ code: ErrorCode.PERMISSION_NOT_FOUND });
+      expect(rolePermissions.delete).not.toHaveBeenCalled();
+    });
+
+    it('create() rejects an unknown permission slug and creates nothing', async () => {
+      roles.findOne.mockResolvedValueOnce(null); // duplicate check
+      permissions.find.mockResolvedValueOnce([]);
+      await expect(
+        service.create(
+          { slug: 'x', name: 'X', permissionSlugs: ['no.such.slug'] },
+          null,
+        ),
+      ).rejects.toMatchObject({ code: ErrorCode.PERMISSION_NOT_FOUND });
+      expect(roles.save).not.toHaveBeenCalled();
+    });
+
+    it('audits role assignment and unassignment in the same transaction', async () => {
+      users.findOne.mockResolvedValue({ id: 'u1', tenant: { id: TENANT } });
+      roles.findOne.mockResolvedValueOnce({
+        id: 'r-rec',
+        slug: ROLE.RECEPTIONIST,
+        is_system: false,
+        tenant: { id: TENANT },
+      });
+      userRoles.findOne.mockResolvedValueOnce(null);
+      userRoles.save.mockResolvedValueOnce({ id: 'ur1' });
+      await service.assignRoleToUser('u1', 'r-rec', TENANT);
+      expect(auditLogs.create.mock.calls[0][0]).toMatchObject({
+        action: 'rbac.role.assigned',
+        entity_id: 'r-rec',
+      });
+
+      userRoles.findOne.mockResolvedValueOnce({ id: 'ur1' });
+      await service.removeRoleFromUser('u1', 'r-rec', TENANT);
+      expect(auditLogs.create.mock.calls[1][0]).toMatchObject({
+        action: 'rbac.role.unassigned',
+        entity_id: 'r-rec',
+      });
+    });
+
+    it('maps a concurrent duplicate assignment (unique violation) to 409, not 500', async () => {
+      users.findOne.mockResolvedValueOnce({ id: 'u1', tenant: { id: TENANT } });
+      roles.findOne.mockResolvedValueOnce({
+        id: 'r-rec',
+        slug: ROLE.RECEPTIONIST,
+        is_system: false,
+        tenant: { id: TENANT },
+      });
+      userRoles.findOne.mockResolvedValueOnce(null);
+      userRoles.save.mockRejectedValueOnce(
+        Object.assign(new Error('duplicate key'), { code: '23505' }),
+      );
+      await expect(
+        service.assignRoleToUser('u1', 'r-rec', TENANT),
+      ).rejects.toMatchObject({ code: ErrorCode.ROLE_ASSIGNMENT_EXISTS });
     });
   });
 });

@@ -28,13 +28,14 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 
-import { PermissionsService } from './permissions.service';
+import { PermissionsService, type CatalogueViewer } from './permissions.service';
 import { CreatePermissionDto } from './dto/create-permission.dto';
 import { UpdatePermissionDto } from './dto/update-permission.dto';
 
 import { Roles } from './decorators/roles.decorator';
 import { RequirePermissions } from './decorators/permissions.decorator';
 import { RolesGuard } from './guards/roles.guard';
+import { CurrentUser } from './decorators/current-user.decorator';
 import { PermissionsGuard } from './guards/permissions.guard';
 import { PERMISSION, ROLE } from '../../rbac/rbac.constants';
 
@@ -71,6 +72,15 @@ const S_PERMISSION_DETAIL = {
     updatedAt: { type: 'string', format: 'date-time' },
   },
 };
+
+/**
+ * Only a platform super-admin may see platform-reserved permissions (the ones
+ * a tenant can never be granted). A clinic Owner reaching this controller via
+ * `roles.manage` gets the delegable part of the catalogue only.
+ */
+const viewerOf = (roles: string[] | undefined): CatalogueViewer => ({
+  includeReserved: (roles ?? []).includes(ROLE.SUPER_ADMIN),
+});
 
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -131,8 +141,11 @@ tenants.
   @Post()
   @UseGuards(RolesGuard)
   @Roles(ROLE.SUPER_ADMIN)
-  create(@Body() dto: CreatePermissionDto) {
-    return this.permissionsService.create(dto);
+  create(
+    @Body() dto: CreatePermissionDto,
+    @CurrentUser('id') actorId: string,
+  ) {
+    return this.permissionsService.create(dto, actorId);
   }
 
   @ApiOperation({
@@ -180,8 +193,11 @@ clinic owners and managers who configure RBAC for their staff.
   @Get()
   @UseGuards(PermissionsGuard)
   @RequirePermissions(PERMISSION.ROLES_MANAGE)
-  findAll(@Query('module') module?: string) {
-    return this.permissionsService.findAll(module);
+  findAll(
+    @CurrentUser('roles') roles: string[],
+    @Query('module') module?: string,
+  ) {
+    return this.permissionsService.findAll(module, viewerOf(roles));
   }
 
   @ApiOperation({
@@ -224,8 +240,11 @@ after fetching it from a role's permission list.
   @Get(':id')
   @UseGuards(PermissionsGuard)
   @RequirePermissions(PERMISSION.ROLES_MANAGE)
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.permissionsService.findOne(id);
+  findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('roles') roles: string[],
+  ) {
+    return this.permissionsService.findOne(id, viewerOf(roles));
   }
 
   @ApiOperation({
@@ -276,8 +295,9 @@ code deploy + migration.
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdatePermissionDto,
+    @CurrentUser('id') actorId: string,
   ) {
-    return this.permissionsService.update(id, dto);
+    return this.permissionsService.update(id, dto, actorId);
   }
 
   @ApiOperation({
@@ -325,7 +345,10 @@ from \`rbac.constants.ts\`.
   @HttpCode(HttpStatus.NO_CONTENT)
   @UseGuards(RolesGuard)
   @Roles(ROLE.SUPER_ADMIN)
-  remove(@Param('id', ParseUUIDPipe) id: string) {
-    return this.permissionsService.remove(id);
+  remove(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('id') actorId: string,
+  ) {
+    return this.permissionsService.remove(id, actorId);
   }
 }

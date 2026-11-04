@@ -49,4 +49,29 @@ describe('RBAC audit authorization', () => {
       expect(guard.canActivate(ctx)).toBe(true);
     });
   });
+  describe('route surface', () => {
+    const proto = RbacAuditController.prototype as unknown as Record<string, unknown>;
+    const handlers = Object.getOwnPropertyNames(proto).filter(
+      (n) => n !== 'constructor' && typeof proto[n] === 'function',
+    );
+
+    it('exposes only read (GET) handlers - the audit centre never mutates RBAC state', () => {
+      expect(handlers.length).toBeGreaterThanOrEqual(8);
+      for (const name of handlers) {
+        const method = Reflect.getMetadata('method', proto[name] as object);
+        // RequestMethod.GET === 0
+        expect({ name, method }).toEqual({ name, method: 0 });
+      }
+    });
+
+    it('never overrides the class-level super_admin requirement on a handler', () => {
+      for (const name of handlers) {
+        expect(Reflect.getMetadata(ROLES_KEY, proto[name] as object)).toBeUndefined();
+      }
+    });
+
+    it('includes the role-details handler', () => {
+      expect(handlers).toContain('roleDetails');
+    });
+  });
 });

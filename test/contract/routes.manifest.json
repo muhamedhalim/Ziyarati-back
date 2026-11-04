@@ -273,6 +273,7 @@
     "GET /platform/rbac/permissions/:param",
     "GET /platform/rbac/permissions/stats",
     "GET /platform/rbac/roles",
+    "GET /platform/rbac/roles/:param",
     "GET /platform/resource-catalog",
     "GET /platform/resource-catalog/:param",
     "GET /platform/resource-catalog/:param/coverage",

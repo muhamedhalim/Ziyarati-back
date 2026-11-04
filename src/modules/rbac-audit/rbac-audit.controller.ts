@@ -21,6 +21,7 @@ import { RbacAuditService } from './rbac-audit.service';
 import { QueryPermissionsDto } from './dto/query-permissions.dto';
 import { QueryAuditDto } from './dto/query-audit.dto';
 import { CompareRolesDto } from './dto/compare-roles.dto';
+import { QueryRolesDto } from './dto/query-roles.dto';
 
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -104,14 +105,26 @@ export class RbacAuditController {
   }
 
   @ApiOperation({
-    summary: 'Roles list (for the comparison selectors)',
+    summary: 'Roles list (overview + comparison selectors)',
     description:
-      'Roles with permission and DISTINCT user counts. Used to populate the role-comparison pickers.',
+      'Roles with permission and DISTINCT ACTIVE-user counts. Filterable by scope/search and capped (default 100, max 200) because every clinic\'s custom roles live in the same table.',
   })
   @ApiOkResponse({ description: 'Array of role summaries.' })
   @Get('roles')
-  roles() {
-    return this.perms.listRoles();
+  roles(@Query() query: QueryRolesDto) {
+    return this.perms.listRoles(query);
+  }
+
+  @ApiOperation({
+    summary: 'Role details (full permission set)',
+    description:
+      'One role with the permissions it grants (metadata, risk, scope) and aggregate user count only — no user PII. Read-only.',
+  })
+  @ApiParam({ name: 'id', description: 'UUID of the role', type: 'string', format: 'uuid' })
+  @ApiOkResponse({ description: 'Role details payload.' })
+  @Get('roles/:id')
+  roleDetails(@Param('id', ParseUUIDPipe) id: string) {
+    return this.perms.roleDetails(id);
   }
 
   @ApiOperation({

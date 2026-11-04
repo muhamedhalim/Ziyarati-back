@@ -1,8 +1,15 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 import { PERMISSION_SCOPES, RISK_LEVELS } from '../../../rbac/permission-metadata';
+
+/** Module label the API reports for permissions whose `module` is NULL. */
+export const UNCATEGORIZED_MODULE = 'uncategorized';
+
+const RISK_LIST_PATTERN = new RegExp(
+  `^(${RISK_LEVELS.join('|')})(,(${RISK_LEVELS.join('|')}))*$`,
+);
 
 /** Whitelisted sortable columns — anything else is rejected by validation. */
 export const PERMISSION_SORTABLE = [
@@ -43,8 +50,14 @@ export class QueryPermissionsDto {
   @ApiPropertyOptional({ enum: PERMISSION_SCOPES, description: 'Filter by scope.' })
   @IsOptional() @IsIn(PERMISSION_SCOPES as unknown as string[]) scope?: string;
 
-  @ApiPropertyOptional({ enum: RISK_LEVELS, description: 'Filter by risk level.' })
-  @IsOptional() @IsIn(RISK_LEVELS as unknown as string[]) risk?: string;
+  @ApiPropertyOptional({
+    description:
+      'Filter by risk level. One level, or a comma-separated list (e.g. "high,critical") so the "High risk" KPI - which counts high AND critical - opens a list of the same size.',
+    example: 'high,critical',
+  })
+  @IsOptional()
+  @Matches(RISK_LIST_PATTERN, { message: 'risk must be low, medium, high, critical or a comma-separated list of them' })
+  risk?: string;
 
   @ApiPropertyOptional({ enum: PERMISSION_STATUS_FILTER, default: 'all', description: 'Active vs deprecated.' })
   @IsOptional() @IsIn(PERMISSION_STATUS_FILTER as unknown as string[]) status: PermissionStatusFilter = 'all';
