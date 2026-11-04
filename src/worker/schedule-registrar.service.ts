@@ -278,13 +278,15 @@ export class ScheduleRegistrarService
         { tenantId: null },
         '*/5 * * * *',
       );
-      // S10 — closes out the day's patient queue. 23:50 UTC, before midnight
-      // so a day's queue is settled before the NEXT day's work begins.
+      // S10 — closes out each branch's patient queue after ITS OWN local
+      // midnight. Hourly because the sweep judges every entry against its
+      // branch timezone (`closeUnresolvedEntries`); an hour with nothing past
+      // midnight is a cheap no-op, and re-running is idempotent.
       await this.queue.addRepeatable(
         QUEUE.PLATFORM,
         JOB.PLATFORM_QUEUE_DAY_CLOSE,
         { tenantId: null },
-        '50 23 * * *',
+        '50 * * * *',
       );
       // S13 — expires stale report-export downloads. 04:45 UTC, offset after
       // AI_TOOL_CALL_RETENTION (04:30) so the two `platform`/`ai`-queue daily

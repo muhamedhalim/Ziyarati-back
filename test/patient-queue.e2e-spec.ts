@@ -269,7 +269,7 @@ describe('Patient queue — lifecycle integrity (T166, US10, FR-Q004/FR-Q012)', 
     emitSpy.mockRestore();
   });
 
-  it('start refuses a WAITING (not yet CALLED) entry — never silently starts consultation', async () => {
+  it('start works straight from WAITING (no call-next step) — exactly once, one status-log row', async () => {
     const appointmentId = await createAppointment(
       AppointmentStatus.CONFIRMED,
       '11:00',
@@ -277,13 +277,18 @@ describe('Patient queue — lifecycle integrity (T166, US10, FR-Q004/FR-Q012)', 
     const checkInRes = await checkIn(appointmentId).expect(201);
     const entryId = checkInRes.body.id;
 
-    // Never called — still WAITING.
-    await start(entryId).expect(409);
+    // Never called — still WAITING. Reception no longer has a "call next"
+    // step, so a doctor starts the consultation directly.
+    await start(entryId).expect(200);
 
     const appointment = await e2e.dataSource
       .getRepository(Appointment)
       .findOneOrFail({ where: { id: appointmentId } });
-    expect(appointment.status).toBe(AppointmentStatus.CONFIRMED);
-    expect(await countStatusLogs(appointmentId)).toBe(0);
+    expect(appointment.status).toBe(AppointmentStatus.IN_PROGRESS);
+    expect(await countStatusLogs(appointmentId)).toBe(1);
+
+    // A second start is refused (already IN_CONSULTATION) — no second write.
+    await start(entryId).expect(409);
+    expect(await countStatusLogs(appointmentId)).toBe(1);
   });
 });

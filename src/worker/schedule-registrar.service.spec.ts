@@ -156,13 +156,13 @@ describe('ScheduleRegistrarService', () => {
     );
   });
 
-  it('registers platform.queueDayClose daily', async () => {
+  it('registers platform.queueDayClose hourly (per-branch timezone)', async () => {
     await service.onApplicationBootstrap();
     expect(queue.addRepeatable).toHaveBeenCalledWith(
       QUEUE.PLATFORM,
       JOB.PLATFORM_QUEUE_DAY_CLOSE,
       { tenantId: null },
-      '50 23 * * *',
+      '50 * * * *',
     );
   });
 

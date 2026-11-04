@@ -1,6 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import {
+  And,
+  In,
+  LessThan,
+  MoreThanOrEqual,
+  Not,
+  Repository,
+} from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 
 import { QueueEntry } from '../../entities/Calendar&Appointments/QueueEntry';
@@ -15,13 +22,19 @@ import {
   AppointmentsService,
   type AppointmentCaller,
 } from '../appointment/appointment.service';
-import { zonedYmd, safeZone } from '../scheduling/timezone.util';
+import {
+  zonedYmd,
+  safeZone,
+  zonedDayBoundsUtc,
+} from '../scheduling/timezone.util';
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { StaffScopeService } from '../../core/staff-scope/staff-scope.service';
 import { isScopedToOwnStaff } from '../../rbac/rbac.constants';
 import { CheckInQueueDto } from './dto/check-in-queue.dto';
 import { QueryQueueDto } from './dto/query-queue.dto';
+import { QueryQueueDayDto } from './dto/query-queue-day.dto';
+import { orderDayRows, type QueueAttendance } from './queue-day';
 import { orderQueueEntries, type OrderableQueueEntry } from './queue-ordering';
 
 /** Additive only. On the Activity allow-list since T023 — this is the writer
@@ -85,6 +98,40 @@ export interface QueueListResult {
    * if given, is honored as a filter). Echoed back so the UI states the
    * truth rather than guessing, mirroring `DashboardSummary.scope`.
    */
+  scope: { staff: 'ALL' | 'OWN' };
+}
+
+export interface QueueDayRow {
+  appointmentId: string;
+  /** The live queue entry, if the patient has been marked arrived. */
+  entryId: string | null;
+  attendance: QueueAttendance;
+  position: number | null;
+  arrivedAt: Date | null;
+  waitingMinutes: number;
+  customer: { id: string; fullName: string };
+  staff: { id: string; name: string } | null;
+  appointment: {
+    id: string;
+    startAt: Date;
+    endAt: Date;
+    status: AppointmentStatus;
+    paymentStatus: string;
+  };
+  blocked?: {
+    reason: 'AWAITING_CONFIRMATION';
+    requires: 'CONFIRM_APPOINTMENT';
+  };
+}
+
+export interface QueueDayResult {
+  data: QueueDayRow[];
+  /** Branch-local day shown (YYYY-MM-DD). */
+  date: string;
+  timezone: string;
+  /** True when `date` is the branch's current day; attendance actions need it. */
+  isToday: boolean;
+  asOf: string;
   scope: { staff: 'ALL' | 'OWN' };
 }
 
@@ -331,6 +378,262 @@ export class PatientQueueService {
     });
   }
 
+  // ─────────────────────── Daily board (appointment-derived) ──────────────── //
+
+  /**
+   * The reception board: every non-cancelled appointment of the branch's local
+   * `date`, LEFT-joined to its queue entry. Nothing is pre-created or synced —
+   * an appointment appears on its own day simply because its `start_at` falls
+   * inside that branch-local day, so the board is correct after restarts,
+   * refreshes and downtime, and cannot produce duplicates.
+   *
+   * Staff scoping is identical to {@link list}: a caller holding only
+   * `appointments.read_own` is forced to their own StaffProfile server-side and
+   * `dto.staffId` is ignored; no StaffProfile → empty (fail-closed).
+   */
+  async day(
+    tenantId: string,
+    caller: AppointmentCaller,
+    dto: QueryQueueDayDto,
+  ): Promise<QueueDayResult> {
+    const branch = await this.branches.findOne({
+      where: { id: dto.branchId, tenant: { id: tenantId } },
+    });
+    if (!branch) {
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Branch not found' });
+    }
+    await this.assertOwnBranch(tenantId, caller.id, branch.id);
+
+    const tz = safeZone(branch.timezone);
+    const today = zonedYmd(new Date(), tz);
+    const date = dto.date ?? today;
+    const base = {
+      date,
+      timezone: tz,
+      isToday: date === today,
+      asOf: new Date().toISOString(),
+    };
+
+    const ownScoped = isScopedToOwnStaff(caller.permissions);
+    const ownStaffId = ownScoped
+      ? await this.staffScope.resolveOwnStaffId(tenantId, caller.id)
+      : null;
+    if (ownScoped && !ownStaffId) {
+      return { ...base, data: [], scope: { staff: 'OWN' } };
+    }
+
+    const { dayStart, dayEnd } = zonedDayBoundsUtc(date, tz);
+    const staffFilter = ownScoped
+      ? (ownStaffId as string)
+      : (dto.staffId ?? null);
+
+    const appts = await this.appointments.find({
+      where: {
+        tenant: { id: tenantId },
+        branch: { id: branch.id },
+        start_at: And(MoreThanOrEqual(dayStart), LessThan(dayEnd)),
+        status: Not(AppointmentStatus.CANCELLED),
+        ...(staffFilter ? { staff: { id: staffFilter } } : {}),
+      },
+      relations: { customer: true, staff: { user: true } },
+      order: { start_at: 'ASC' },
+      take: 200,
+    });
+
+    const entries = appts.length
+      ? await this.entries.find({
+          where: {
+            tenant: { id: tenantId },
+            business_date: date,
+            appointment: { id: In(appts.map((a) => a.id)) },
+          },
+          relations: { appointment: true },
+          order: { created_at: 'DESC' },
+        })
+      : [];
+    // One entry per appointment: a LIVE one wins, else the most recent.
+    const byAppt = new Map<string, QueueEntry>();
+    for (const e of entries) {
+      const prev = byAppt.get(e.appointment.id);
+      const live = !TERMINAL_QUEUE_STATES.includes(e.state);
+      if (!prev || (live && TERMINAL_QUEUE_STATES.includes(prev.state))) {
+        byAppt.set(e.appointment.id, e);
+      }
+    }
+
+    const ordered = orderDayRows(
+      appts.map((a) => {
+        const e = byAppt.get(a.id) ?? null;
+        return {
+          appointment: { id: a.id, startAt: a.start_at, status: a.status },
+          entry: e
+            ? { id: e.id, state: e.state, arrivedAt: e.arrived_at }
+            : null,
+          a,
+        };
+      }),
+    );
+
+    const data: QueueDayRow[] = ordered.map(
+      ({ row, attendance, position, waitingMinutes }) => {
+        const a = row.a;
+        return {
+          appointmentId: a.id,
+          entryId: row.entry?.id ?? null,
+          attendance,
+          position,
+          arrivedAt: row.entry?.arrivedAt ?? null,
+          waitingMinutes,
+          customer: { id: a.customer.id, fullName: a.customer.full_name ?? '' },
+          staff: a.staff
+            ? {
+                id: a.staff.id,
+                name: a.staff.title || a.staff.user?.full_name || '',
+              }
+            : null,
+          appointment: {
+            id: a.id,
+            startAt: a.start_at,
+            endAt: a.end_at,
+            status: a.status,
+            paymentStatus: a.payment_status,
+          },
+          blocked:
+            a.status === AppointmentStatus.PENDING_PAYMENT
+              ? ({
+                  reason: 'AWAITING_CONFIRMATION',
+                  requires: 'CONFIRM_APPOINTMENT',
+                } as const)
+              : undefined,
+        };
+      },
+    );
+
+    return { ...base, data, scope: { staff: ownScoped ? 'OWN' : 'ALL' } };
+  }
+
+  // ───────────────────── Reception attendance (by appointment) ────────────── //
+
+  /**
+   * Loads the appointment for an attendance action: tenant-scoped (404 across
+   * tenants), doctor-confined (404 for another doctor's), branch-confined
+   * (FR-Q014) and — new — only valid on the branch's CURRENT local day.
+   */
+  private async loadForAttendance(
+    tenantId: string,
+    actorUserId: string,
+    appointmentId: string,
+  ): Promise<Appointment> {
+    const appointment = await this.appointments.findOne({
+      where: { id: appointmentId, tenant: { id: tenantId } },
+      relations: { branch: true, staff: true },
+    });
+    if (!appointment) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Appointment not found',
+      });
+    }
+    await this.staffScope.assertMayDriveAppointment(
+      tenantId,
+      appointment.staff?.id,
+    );
+    await this.assertOwnBranch(tenantId, actorUserId, appointment.branch.id);
+
+    const tz = safeZone(appointment.branch.timezone);
+    if (zonedYmd(appointment.start_at, tz) !== zonedYmd(new Date(), tz)) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: "Attendance can only be recorded on the appointment's day",
+        publicContext: { reason: 'NOT_TODAY' },
+      });
+    }
+    return appointment;
+  }
+
+  private findLiveEntry(
+    tenantId: string,
+    appointmentId: string,
+  ): Promise<QueueEntry | null> {
+    return this.entries.findOne({
+      where: {
+        tenant: { id: tenantId },
+        appointment: { id: appointmentId },
+        state: Not(In(TERMINAL_QUEUE_STATES)),
+      },
+      order: { created_at: 'DESC' },
+    });
+  }
+
+  /** حضر — arrived. A second click is a clean 409, never a duplicate row. */
+  async markArrived(
+    tenantId: string,
+    actorUserId: string,
+    appointmentId: string,
+  ): Promise<QueueEntryView> {
+    await this.loadForAttendance(tenantId, actorUserId, appointmentId);
+    const live = await this.findLiveEntry(tenantId, appointmentId);
+    if (!live) {
+      // The partial unique index turns a concurrent double check-in into 409.
+      return this.checkIn(tenantId, actorUserId, { appointmentId });
+    }
+    if (live.state === QueueState.SKIPPED) {
+      return this.recall(tenantId, actorUserId, live.id);
+    }
+    throw new AppError(ErrorCode.CONFLICT, {
+      message: 'Patient is already marked as arrived',
+      publicContext: { reason: 'ALREADY_ARRIVED', state: live.state },
+    });
+  }
+
+  /** لم يحضر — absent. Records NO_SHOW on the appointment exactly once. */
+  async markAbsent(
+    tenantId: string,
+    actorUserId: string,
+    appointmentId: string,
+  ): Promise<{ appointmentId: string; attendance: QueueAttendance }> {
+    const appointment = await this.loadForAttendance(
+      tenantId,
+      actorUserId,
+      appointmentId,
+    );
+    if (appointment.status === AppointmentStatus.NO_SHOW) {
+      // `changeStatus` answers a same-status repeat with 400; the attendance
+      // routes answer every repeat with the same clean 409 instead.
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: 'Patient is already marked as absent',
+        publicContext: { reason: 'ALREADY_ABSENT' },
+      });
+    }
+    const live = await this.findLiveEntry(tenantId, appointmentId);
+    if (live) {
+      await this.noShow(tenantId, actorUserId, live.id);
+    } else {
+      await this.appointmentsService.changeStatus(
+        tenantId,
+        actorUserId,
+        appointmentId,
+        { status: AppointmentStatus.NO_SHOW, note: 'Marked absent (queue)' },
+      );
+    }
+    return { appointmentId, attendance: QueueState.NO_SHOW };
+  }
+
+  /** تخطي — skip. Only for a patient who already arrived. */
+  async markSkipped(
+    tenantId: string,
+    actorUserId: string,
+    appointmentId: string,
+  ): Promise<QueueEntryView> {
+    await this.loadForAttendance(tenantId, actorUserId, appointmentId);
+    const live = await this.findLiveEntry(tenantId, appointmentId);
+    if (!live) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: 'Only a patient who has arrived can be skipped',
+        publicContext: { reason: 'NOT_ARRIVED' },
+      });
+    }
+    return this.skip(tenantId, actorUserId, live.id);
+  }
+
   // ───────────────────────────── Transitions ─────────────────────────────── //
 
   /** FR-Q009 — exclusive: `UPDATE … WHERE state = 'WAITING'`, checked by affected-row count. */
@@ -380,7 +683,7 @@ export class PatientQueueService {
     await this.claim(
       tenantId,
       entryId,
-      [QueueState.CALLED],
+      [QueueState.WAITING, QueueState.CALLED],
       QueueState.IN_CONSULTATION,
       { started_at: () => 'now()' },
     );
@@ -441,7 +744,7 @@ export class PatientQueueService {
     await this.claim(
       tenantId,
       entryId,
-      [QueueState.CALLED],
+      [QueueState.WAITING, QueueState.CALLED],
       QueueState.SKIPPED,
       {},
     );
@@ -480,7 +783,7 @@ export class PatientQueueService {
     await this.claim(
       tenantId,
       entryId,
-      [QueueState.WAITING, QueueState.CALLED],
+      [QueueState.WAITING, QueueState.CALLED, QueueState.SKIPPED],
       QueueState.NO_SHOW,
       { ended_at: () => 'now()' },
     );
@@ -521,6 +824,38 @@ export class PatientQueueService {
       .execute();
   }
 
+  /**
+   * Closes a LIVE entry whose `business_date` is no longer the appointment's
+   * (branch-local) day after a reschedule. Idempotent: a second run, or a
+   * same-day reschedule, matches nothing.
+   */
+  async closeEntryForRescheduledAppointment(
+    tenantId: string,
+    appointmentId: string,
+    newStartAt: Date,
+  ): Promise<void> {
+    const appt = await this.appointments.findOne({
+      where: { id: appointmentId, tenant: { id: tenantId } },
+      relations: { branch: true },
+    });
+    if (!appt) return;
+    const newDay = zonedYmd(newStartAt, safeZone(appt.branch.timezone));
+    await this.entries
+      .createQueryBuilder()
+      .update(QueueEntry)
+      .set({ state: QueueState.CANCELLED, ended_at: () => 'now()' })
+      .where(
+        '"tenantId" = :tenantId AND "appointmentId" = :appointmentId AND business_date <> :newDay AND state NOT IN (:...terminal)',
+        {
+          tenantId,
+          appointmentId,
+          newDay,
+          terminal: TERMINAL_QUEUE_STATES,
+        },
+      )
+      .execute();
+  }
+
   // ─────────────────────────── Day-close sweep (T174) ────────────────────── //
 
   /**
@@ -544,9 +879,21 @@ export class PatientQueueService {
       .createQueryBuilder()
       .update(QueueEntry)
       .set({ state: QueueState.CANCELLED, ended_at: () => 'now()' })
-      .where('state IN (:...unresolved) AND business_date <= CURRENT_DATE', {
-        unresolved: UNRESOLVED_STATES,
-      })
+      // Each entry is judged against ITS branch's local day, not the DB
+      // server's CURRENT_DATE: a UTC sweep must not close a UTC-minus branch's
+      // live evening queue, nor leave a UTC-plus branch's yesterday open. An
+      // unknown zone name degrades to UTC (like `safeZone`) instead of
+      // aborting the whole sweep.
+      .where(
+        `state IN (:...unresolved) AND business_date < (
+          SELECT (now() AT TIME ZONE COALESCE(
+            (SELECT z.name FROM pg_timezone_names z WHERE z.name = b.timezone LIMIT 1),
+            'UTC'
+          ))::date
+          FROM branches b WHERE b.id = "queue_entries"."branchId"
+        )`,
+        { unresolved: UNRESOLVED_STATES },
+      )
       .execute();
     return { closed: result.affected ?? 0 };
   }

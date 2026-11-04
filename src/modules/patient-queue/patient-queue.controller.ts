@@ -16,9 +16,11 @@ import {
   PatientQueueService,
   QueueListResult,
   QueueEntryView,
+  QueueDayResult,
 } from './patient-queue.service';
 import { CheckInQueueDto } from './dto/check-in-queue.dto';
 import { QueryQueueDto } from './dto/query-queue.dto';
+import { QueryQueueDayDto } from './dto/query-queue-day.dto';
 import { Branch } from '../../entities/SaaS-Core/Branch';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -32,6 +34,7 @@ import { RequireFeature } from '../subscription-billing/decorators/require-featu
 import { FeatureKey } from '../subscription-billing/feature-registry';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import {
+  redactQueueDayFinancials,
   redactQueueEntryFinancials,
   redactQueueListFinancials,
 } from './patient-queue-financial-redaction';
@@ -98,6 +101,89 @@ export class PatientQueueController {
     );
     return redactQueueListFinancials(
       result,
+      canViewAppointmentFinancials(user.permissions),
+    );
+  }
+
+  /**
+   * The reception board: the branch-local day's appointments, derived from
+   * appointments (no manual registration, no sync job). Scope rules are the
+   * service's: a doctor is forced to their own appointments server-side.
+   */
+  @Get('day')
+  @RequireAnyPermission(
+    PERMISSION.APPOINTMENTS_READ,
+    PERMISSION.APPOINTMENTS_READ_OWN,
+  )
+  async day(
+    @Query() dto: QueryQueueDayDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<QueueDayResult> {
+    const result = await this.queue.day(this.ctx.requireTenantId(), user, dto);
+    return redactQueueDayFinancials(
+      result,
+      canViewAppointmentFinancials(user.permissions),
+    );
+  }
+
+  /** حضر — mark the patient arrived (creates / revives the queue entry). */
+  @Post('appointments/:appointmentId/arrived')
+  @HttpCode(HttpStatus.OK)
+  @RequireAnyPermission(
+    PERMISSION.APPOINTMENTS_UPDATE,
+    PERMISSION.APPOINTMENTS_STATUS_UPDATE,
+  )
+  async arrived(
+    @Param('appointmentId', ParseUUIDPipe) appointmentId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<QueueEntryView> {
+    const view = await this.queue.markArrived(
+      this.ctx.requireTenantId(),
+      user.id,
+      appointmentId,
+    );
+    return redactQueueEntryFinancials(
+      view,
+      canViewAppointmentFinancials(user.permissions),
+    );
+  }
+
+  /** لم يحضر — mark the patient absent (appointment becomes NO_SHOW). */
+  @Post('appointments/:appointmentId/absent')
+  @HttpCode(HttpStatus.OK)
+  @RequireAnyPermission(
+    PERMISSION.APPOINTMENTS_UPDATE,
+    PERMISSION.APPOINTMENTS_STATUS_UPDATE,
+  )
+  absent(
+    @Param('appointmentId', ParseUUIDPipe) appointmentId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<{ appointmentId: string; attendance: string }> {
+    return this.queue.markAbsent(
+      this.ctx.requireTenantId(),
+      user.id,
+      appointmentId,
+    );
+  }
+
+  /** تخطي — skip an arrived patient out of the active order. */
+  @Post('appointments/:appointmentId/skip')
+  @HttpCode(HttpStatus.OK)
+  @RequireAnyPermission(
+    PERMISSION.APPOINTMENTS_UPDATE,
+    PERMISSION.APPOINTMENTS_STATUS_UPDATE,
+  )
+  async skipByAppointment(
+    @Param('appointmentId', ParseUUIDPipe) appointmentId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<QueueEntryView> {
+    const view = await this.queue.markSkipped(
+      this.ctx.requireTenantId(),
+      user.id,
+      appointmentId,
+    );
+    return redactQueueEntryFinancials(
+      view,
       canViewAppointmentFinancials(user.permissions),
     );
   }

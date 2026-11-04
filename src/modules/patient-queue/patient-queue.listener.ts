@@ -4,6 +4,7 @@ import { OnEvent } from '@nestjs/event-emitter';
 import {
   APPOINTMENT_EVENT,
   AppointmentCancelledEvent,
+  AppointmentRescheduledEvent,
 } from '../../events/appointment.events';
 import { PatientQueueService } from './patient-queue.service';
 
@@ -38,6 +39,29 @@ export class PatientQueueListener {
     } catch (err) {
       this.logger.error(
         `Failed to close queue entry for cancelled appointment ${event.appointmentId}: ${(err as Error)?.message}`,
+      );
+    }
+  }
+
+  /**
+   * A rescheduled appointment moves to its new day's board on its own (the
+   * board is derived from `start_at`). Any live entry left on the OLD day is
+   * closed so it cannot linger; same-day reschedules keep their entry.
+   * Idempotent bulk UPDATE; never throws out of the handler.
+   */
+  @OnEvent(APPOINTMENT_EVENT.RESCHEDULED)
+  async onAppointmentRescheduled(
+    event: AppointmentRescheduledEvent,
+  ): Promise<void> {
+    try {
+      await this.queue.closeEntryForRescheduledAppointment(
+        event.tenantId,
+        event.appointmentId,
+        event.newStartAt,
+      );
+    } catch (err) {
+      this.logger.error(
+        `Failed to close queue entry for rescheduled appointment ${event.appointmentId}: ${(err as Error)?.message}`,
       );
     }
   }

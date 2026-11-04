@@ -1,4 +1,8 @@
-import { QueueEntryView, QueueListResult } from './patient-queue.service';
+import {
+  QueueDayResult,
+  QueueEntryView,
+  QueueListResult,
+} from './patient-queue.service';
 
 /**
  * Nurse role — response-boundary financial redaction, the queue's own
@@ -24,5 +28,17 @@ export function redactQueueListFinancials(
 ): QueueListResult {
   if (canView) return result;
   for (const entry of result.data) redactQueueEntryFinancials(entry, canView);
+  return result;
+}
+
+export function redactQueueDayFinancials(
+  result: QueueDayResult,
+  canView: boolean,
+): QueueDayResult {
+  if (canView) return result;
+  for (const row of result.data) {
+    delete (row.appointment as unknown as Record<string, unknown>)
+      .paymentStatus;
+  }
   return result;
 }
