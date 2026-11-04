@@ -366,7 +366,7 @@ export class TenantService {
       [TenantApprovalStatus.SUSPENDED]: [TenantApprovalStatus.APPROVED],
     };
 
-    return this.dataSource.transaction(async (manager) => {
+    const updated = await this.dataSource.transaction(async (manager) => {
       const tenant = await manager.findOne(Tenant, { where: { id } });
       if (!tenant) {
         throw new AppError(ErrorCode.TENANT_NOT_FOUND);
@@ -426,6 +426,14 @@ export class TenantService {
       );
       return tenant;
     });
+
+    // Committed: drop any access decision cached BEFORE this transition. A
+    // clinic that was refused while pending (or suspended) has that refusal
+    // cached for up to the cache TTL; without this its owner would still be
+    // told "no active subscription" for seconds after the platform approved
+    // the clinic and its trial started.
+    this.access.invalidate(updated.id);
+    return updated;
   }
 
   /**

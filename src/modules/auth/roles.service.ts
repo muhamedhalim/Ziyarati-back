@@ -112,25 +112,47 @@ export class RolesService {
       );
     }
 
-    const role = this.roles.create({
-      name: dto.name,
-      slug: dto.slug,
-      description: dto.description,
-      is_system: false,
-      tenant: tenantId ? ({ id: tenantId } as Role['tenant']) : undefined,
-    });
-    const saved = await this.roles.save(role);
-
-    if (dto.permissionSlugs?.length) {
-      const perms = await this.permissions.find({
-        where: { slug: In(dto.permissionSlugs) },
+    // An unknown slug is a hard error here exactly as it is in setPermissions:
+    // silently dropping it would create a role weaker than the caller asked
+    // for and still report success.
+    const wanted = Array.from(new Set(dto.permissionSlugs ?? []));
+    const perms = wanted.length
+      ? await this.permissions.find({ where: { slug: In(wanted) } })
+      : [];
+    if (perms.length !== wanted.length) {
+      throw new AppError(ErrorCode.PERMISSION_NOT_FOUND, {
+        message: 'One or more permissions do not exist',
       });
-      await this.rolePermissions.save(
-        perms.map((permission) =>
-          this.rolePermissions.create({ role: saved, permission }),
-        ),
-      );
     }
+
+    // Role row, its grants and the audit record commit together or not at all.
+    const saved = await this.roles.manager.transaction(async (m) => {
+      const roleRepo = m.getRepository(Role);
+      const created = await roleRepo.save(
+        roleRepo.create({
+          name: dto.name,
+          slug: dto.slug,
+          description: dto.description,
+          is_system: false,
+          tenant: tenantId ? ({ id: tenantId } as Role['tenant']) : undefined,
+        }),
+      );
+      if (perms.length) {
+        const rpRepo = m.getRepository(RolePermission);
+        await rpRepo.save(
+          perms.map((permission) =>
+            rpRepo.create({ role: created, permission }),
+          ),
+        );
+      }
+      await this.writeAuditRow(m, tenantId, {
+        action: 'rbac.role.created',
+        roleId: created.id,
+        label: created.slug,
+        newValues: { permissions: perms.map((p) => p.slug).sort() },
+      });
+      return created;
+    });
     return this.findOne(saved.id, tenantId);
   }
 
@@ -202,23 +224,29 @@ export class RolesService {
       );
     }
 
-    Object.assign(role, {
-      name: dto.name ?? role.name,
-      description: dto.description ?? role.description,
-    });
-    await this.roles.save(role);
-
+    let perms: Permission[] | undefined;
     if (dto.permissionSlugs) {
-      const perms = dto.permissionSlugs.length
-        ? await this.permissions.find({
-            where: { slug: In(dto.permissionSlugs) },
-          })
+      const wanted = Array.from(new Set(dto.permissionSlugs));
+      perms = wanted.length
+        ? await this.permissions.find({ where: { slug: In(wanted) } })
         : [];
-      await this.replaceRolePermissions(
-        role,
-        perms.map((p) => p.id),
-      );
+      if (perms.length !== wanted.length) {
+        throw new AppError(ErrorCode.PERMISSION_NOT_FOUND, {
+          message: 'One or more permissions do not exist',
+        });
+      }
     }
+
+    await this.roles.manager.transaction(async (m) => {
+      Object.assign(role, {
+        name: dto.name ?? role.name,
+        description: dto.description ?? role.description,
+      });
+      await m.getRepository(Role).save(role);
+      if (perms) {
+        await this.replacePermissionsInTx(m, role, perms, tenantId, 'update');
+      }
+    });
     return this.findOne(id, tenantId);
   }
 
@@ -258,7 +286,9 @@ export class RolesService {
       'setPermissions',
     );
 
-    await this.replaceRolePermissions(role, permissionIds);
+    await this.roles.manager.transaction((m) =>
+      this.replacePermissionsInTx(m, role, found, tenantId, 'setPermissions'),
+    );
     this.logRoleChange('permissions_replaced', { role_id: roleId, tenant_id: tenantId ?? undefined, permission_count: permissionIds.length });
     return this.findOne(roleId, tenantId);
   }
@@ -548,13 +578,32 @@ export class RolesService {
     await this.assertNoStoredReservedPermission(role, tenantId, 'assign');
     await this.assertNoUnenforcedPermission(role);
 
-    const existing = await this.userRoles.findOne({
-      where: { user: { id: user.id }, role: { id: role.id } },
-    });
-    if (existing) {
-      throw new AppError(ErrorCode.ROLE_ASSIGNMENT_EXISTS);
-    }
-    const saved = await this.userRoles.save(this.userRoles.create({ user, role }));
+    // The (user, role) unique constraint serialises concurrent duplicates: the
+    // loser gets the same 409 as a sequential duplicate instead of a 500.
+    const saved = await this.roles.manager
+      .transaction(async (m) => {
+        const urRepo = m.getRepository(UserRole);
+        const existing = await urRepo.findOne({
+          where: { user: { id: user.id }, role: { id: role.id } },
+        });
+        if (existing) {
+          throw new AppError(ErrorCode.ROLE_ASSIGNMENT_EXISTS);
+        }
+        const link = await urRepo.save(urRepo.create({ user, role }));
+        await this.writeAuditRow(m, tenantId, {
+          action: 'rbac.role.assigned',
+          roleId: role.id,
+          label: role.slug,
+          newValues: { targetUserId: user.id },
+        });
+        return link;
+      })
+      .catch((err: unknown) => {
+        if ((err as { code?: string }).code === '23505') {
+          throw new AppError(ErrorCode.ROLE_ASSIGNMENT_EXISTS);
+        }
+        throw err;
+      });
     this.logRoleChange('role_assigned', { role_id: role.id, target_user_id: user.id, tenant_id: tenantId ?? undefined });
     return saved;
   }
@@ -571,7 +620,14 @@ export class RolesService {
     if (!link) {
       throw new AppError(ErrorCode.ROLE_ASSIGNMENT_NOT_FOUND);
     }
-    await this.userRoles.remove(link);
+    await this.roles.manager.transaction(async (m) => {
+      await m.getRepository(UserRole).remove(link);
+      await this.writeAuditRow(m, tenantId, {
+        action: 'rbac.role.unassigned',
+        roleId,
+        newValues: { targetUserId: userId },
+      });
+    });
     this.logRoleChange('role_unassigned', { role_id: roleId, target_user_id: userId, tenant_id: tenantId ?? undefined });
   }
 
@@ -805,20 +861,97 @@ export class RolesService {
     return user;
   }
 
-  private async replaceRolePermissions(
+  /**
+   * Replaces a role's grants INSIDE the caller's transaction.
+   *
+   * The role row is locked first, so two concurrent writers on the same role
+   * queue instead of interleaving one's delete with the other's insert (which
+   * either violated the (role, permission) unique constraint or silently
+   * merged both sets). The "before" set is read under that lock, so the audit
+   * diff is the real change, not a stale snapshot. Delete + insert + audit row
+   * are one atomic unit: a mid-way failure can no longer leave a role with ZERO
+   * permissions. A request that changes nothing writes no audit row.
+   */
+  private async replacePermissionsInTx(
+    m: EntityManager,
     role: Role,
-    permissionIds: string[],
+    perms: Pick<Permission, 'id' | 'slug'>[],
+    tenantId: string | null,
+    operation: 'update' | 'setPermissions',
   ): Promise<void> {
-    await this.rolePermissions.delete({ role: { id: role.id } });
-    if (permissionIds.length) {
-      await this.rolePermissions.save(
-        permissionIds.map((id) =>
-          this.rolePermissions.create({
-            role,
-            permission: { id } as Permission,
-          }),
+    await m.query('SELECT id FROM roles WHERE id = $1 FOR UPDATE', [role.id]);
+    const rpRepo = m.getRepository(RolePermission);
+    const current =
+      (await rpRepo.find({
+        where: { role: { id: role.id } },
+        relations: { permission: true },
+      })) ?? [];
+    const beforeSlugs = new Set(
+      current.map((rp) => rp.permission?.slug).filter((s): s is string => !!s),
+    );
+    const afterSlugs = new Set(perms.map((p) => p.slug));
+    const added = [...afterSlugs].filter((s) => !beforeSlugs.has(s)).sort();
+    const removed = [...beforeSlugs].filter((s) => !afterSlugs.has(s)).sort();
+
+    await rpRepo.delete({ role: { id: role.id } });
+    if (perms.length) {
+      await rpRepo.save(
+        perms.map((p) =>
+          rpRepo.create({ role, permission: { id: p.id } as Permission }),
         ),
       );
     }
+    if (added.length || removed.length) {
+      await this.writeAuditRow(m, tenantId, {
+        action: 'rbac.role.permissions_replaced',
+        roleId: role.id,
+        label: role.slug,
+        oldValues: { permissionCount: beforeSlugs.size },
+        newValues: {
+          operation,
+          permissionCount: afterSlugs.size,
+          added,
+          removed,
+        },
+      });
+    }
+  }
+
+  /**
+   * Success-path audit record, written through the CALLER's transaction so it
+   * is atomic with the change it describes (the rejected-path helper above is
+   * best-effort by design; a COMMITTED privilege change must never lack its
+   * record). Identifiers, slugs and counts only. `label` is the role SLUG,
+   * never the display name (custom role names embed an employee's name).
+   */
+  private async writeAuditRow(
+    m: EntityManager,
+    tenantId: string | null,
+    entry: {
+      action: string;
+      roleId: string;
+      label?: string;
+      oldValues?: Record<string, unknown>;
+      newValues?: Record<string, unknown>;
+    },
+  ): Promise<void> {
+    const actorId = this.tenantContext.getUser()?.id;
+    const repo = m.getRepository(AuditLog);
+    await repo.save(
+      repo.create({
+        tenant: tenantId ? ({ id: tenantId } as Tenant) : undefined,
+        user: actorId ? ({ id: actorId } as User) : undefined,
+        action: entry.action,
+        entity_type: 'role',
+        entity_id: entry.roleId,
+        entity_label: entry.label,
+        old_values: entry.oldValues,
+        new_values: {
+          ...entry.newValues,
+          result: 'applied',
+          correlationId: this.tenantContext.getCorrelationId() ?? null,
+        },
+      }),
+    );
   }
 }

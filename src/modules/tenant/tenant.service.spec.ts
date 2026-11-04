@@ -29,9 +29,11 @@ describe('TenantService', () => {
   let dataSource: MockDataSource;
   let manager: MockEntityManager;
   let tenantTrial: { startOnFirstApproval: jest.Mock };
+  let access: { assertAccess: jest.Mock; invalidate: jest.Mock };
 
   beforeEach(async () => {
     tenantTrial = { startOnFirstApproval: jest.fn().mockResolvedValue(true) };
+    access = { assertAccess: jest.fn(), invalidate: jest.fn() };
     tenants = createMockRepository();
     settings = createMockRepository();
     approvalEvents = createMockRepository();
@@ -44,10 +46,7 @@ describe('TenantService', () => {
         { provide: getRepositoryToken(TenantSetting), useValue: settings },
         { provide: getRepositoryToken(TenantApprovalEvent), useValue: approvalEvents },
         { provide: DataSource, useValue: dataSource },
-        {
-          provide: AccessControlService,
-          useValue: { assertAccess: jest.fn() },
-        },
+        { provide: AccessControlService, useValue: access },
         { provide: ActivityAuditService, useValue: { record: jest.fn() } },
         { provide: TenantTrialService, useValue: tenantTrial },
       ],
@@ -107,6 +106,25 @@ describe('TenantService', () => {
         'ten-1',
         TenantApprovalStatus.PENDING_VERIFICATION,
       );
+    });
+
+    it('drops the cached access decision only after the transition has committed', async () => {
+      manager.findOne.mockResolvedValueOnce({
+        id: 'ten-1',
+        approval_status: TenantApprovalStatus.PENDING_APPROVAL,
+        is_active: false,
+      });
+      let committed = false;
+      dataSource.transaction.mockImplementationOnce(async (work: any) => {
+        const out = await work(manager);
+        committed = true;
+        return out;
+      });
+      access.invalidate.mockImplementation(() => {
+        expect(committed).toBe(true);
+      });
+      await service.approve('ten-1', 'admin-1');
+      expect(access.invalidate).toHaveBeenCalledWith('ten-1');
     });
 
     it('a re-approval after SUSPENDED passes SUSPENDED (the trial service starts nothing for it)', async () => {

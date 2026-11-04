@@ -74,11 +74,18 @@ export class Tenant {
    * cannot reset, extend or shorten it. NULL = not approved yet, or a legacy
    * clinic. Distinct from a `subscriptions` row in status TRIAL, which is a
    * trial OF A PLAN started from /app/billing.
+   *
+   * `select: false`: these are internal billing state, read and written ONLY by
+   * `TenantTrialService` through raw SQL. Without it every route that returns a
+   * raw `Tenant` entity (`GET /tenants/me`, `GET /tenants/:id`, the platform
+   * list, approval transitions) would silently grow two fields — an unintended
+   * change to the pinned tenant response contract. The owner-facing view of the
+   * window is `GET /subscriptions/trial-eligibility` (`trialEndsAt`).
    */
-  @Column({ type: 'timestamptz', nullable: true })
+  @Column({ type: 'timestamptz', nullable: true, select: false })
   trial_started_at?: Date | null;
 
-  @Column({ type: 'timestamptz', nullable: true })
+  @Column({ type: 'timestamptz', nullable: true, select: false })
   trial_ends_at?: Date | null;
 
   @OneToOne(() => TenantSetting, (s) => s.tenant)

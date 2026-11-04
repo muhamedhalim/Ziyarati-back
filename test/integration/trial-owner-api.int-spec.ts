@@ -300,6 +300,8 @@ describe('trial eligibility (SubscriptionService.trialBlockReason)', () => {
       eligible: true,
       durationDays: 14,
       reason: null,
+      // Additive field: only populated while the automatic trial is running.
+      trialEndsAt: null,
     });
   });
 
