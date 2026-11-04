@@ -16,6 +16,11 @@ export enum AccessSource {
   PLATFORM_FREE_MODE = 'platform_free_mode',
   /** A super-admin `free_access_overrides` grant: tenant-wide, time-boxed. */
   ADMIN_FREE_ACCESS = 'free_override',
+  /**
+   * The clinic's own running free trial (`tenants.trial_ends_at`) — the
+   * automatic trial every clinic gets at its first approval, in either billing mode.
+   */
+  TENANT_TRIAL = 'tenant_trial',
   /** A usable paid subscription — the only source that carries plan quotas. */
   ACTIVE_SUBSCRIPTION = 'subscription',
   /** A super-admin per-feature grant via `/platform/feature-flags`. */
@@ -50,6 +55,8 @@ export enum QuotaPolicy {
   UNMETERED_PLATFORM_FREE = 'unmetered_platform_free',
   /** Tenant-wide super-admin free access. Recorded, not capped. */
   UNMETERED_ADMIN_GRANT = 'unmetered_admin_grant',
+  /** The clinic's own free trial — no plan behind it. Recorded, not capped. */
+  UNMETERED_TRIAL = 'unmetered_trial',
   /** Access refused — nothing may be consumed or recorded. */
   BLOCKED = 'blocked',
 }
@@ -59,6 +66,7 @@ export const UNMETERED_POLICIES: readonly QuotaPolicy[] = [
   QuotaPolicy.UNMETERED_BY_PLAN,
   QuotaPolicy.UNMETERED_PLATFORM_FREE,
   QuotaPolicy.UNMETERED_ADMIN_GRANT,
+  QuotaPolicy.UNMETERED_TRIAL,
 ];
 
 export function isUnmetered(policy: QuotaPolicy): boolean {

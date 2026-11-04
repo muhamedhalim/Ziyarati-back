@@ -27,6 +27,7 @@ import {
   deniedDecision,
 } from './tenant-access-decision';
 import { AccessCacheService } from './access-cache.service';
+import { TenantTrialService } from './tenant-trial.service';
 import { effectiveSubscriptionStatus, resolveGraceDays } from './subscription-status';
 import {
   AccessPolicyModeService,
@@ -85,6 +86,12 @@ interface BaseAccess {
  *      the tenant's billing state.
  *   2. PLATFORM FREE MODE        — the whole platform is ungated.
  *   3. ADMIN FREE ACCESS         — a tenant-wide `free_access_overrides` grant.
+ *   3b. CLINIC FREE TRIAL        — the clinic's own running trial window
+ *      (`tenants.trial_ends_at`, see `TenantTrialService`), stamped
+ *      automatically at first approval in either billing mode. Ranks ABOVE a
+ *      subscription: while it runs the clinic has free access — no plan or
+ *      "Start free trial" click needed, whatever it has bought or left unpaid
+ *      meanwhile; at `trial_ends_at` it lapses and rule 4 decides.
  *   4. ACTIVE SUBSCRIPTION       — a usable plan that includes the capability.
  *   5. FEATURE OVERRIDE          — a super-admin per-feature grant, covering
  *      the toggled key AND its registry-declared dependency closure, never
@@ -109,6 +116,7 @@ export class AccessControlService {
     private readonly config: ConfigService,
     private readonly cache: AccessCacheService,
     private readonly policyMode: AccessPolicyModeService,
+    private readonly trial: TenantTrialService,
   ) {}
 
   // ──────────────────────────── The authority ──────────────────────────── //
@@ -228,12 +236,14 @@ export class AccessControlService {
       };
     }
 
-    // 2/3. FREE mode and a tenant-wide admin grant both admit every
-    // capability; there is no plan to check inclusion against.
+    // 2/3/3b. FREE mode, a tenant-wide admin grant and the clinic's own free
+    // trial all admit every capability; there is no plan to check inclusion
+    // against.
     if (
       base.allowed &&
       (base.source === AccessSource.PLATFORM_FREE_MODE ||
-        base.source === AccessSource.ADMIN_FREE_ACCESS)
+        base.source === AccessSource.ADMIN_FREE_ACCESS ||
+        base.source === AccessSource.TENANT_TRIAL)
     ) {
       return { ...base, tenantId, featureKey };
     }
@@ -349,7 +359,9 @@ export class AccessControlService {
     // listing; the full chain there would multiply the fan-out.
     if (key === null) {
       if (!(await this.billingMode.isPaidMode(manager))) return false;
-      return !(await this.overrides.hasActive(tenantId, manager));
+      if (await this.overrides.hasActive(tenantId, manager)) return false;
+      // Rule 3b: a running clinic trial has no plan to enforce against.
+      return (await this.trial.getActive(tenantId, manager)) === null;
     }
 
     const decision = await this.resolve(tenantId, key, manager);
@@ -370,6 +382,9 @@ export class AccessControlService {
   async isBillableAllowed(tenantId: string): Promise<boolean> {
     if (!(await this.billingMode.isPaidMode())) return true;
     if (await this.overrides.hasActive(tenantId)) return true;
+    // Rule 3b outranks the subscription in `resolve`, so a grace-expired
+    // subscription cannot refuse writes while the clinic's trial still runs.
+    if (await this.trial.getActive(tenantId)) return true;
     const subscription = await this.findCurrent(tenantId);
     if (!subscription) return true; // no subscription at all is `resolve`'s concern
     return this.effective(subscription) !== SubscriptionStatus.GRACE_EXPIRED;
@@ -377,7 +392,7 @@ export class AccessControlService {
 
   // ──────────────────────────── Private helpers ──────────────────────────── //
 
-  /** Mode → tenant-wide admin grant → usable subscription → none. */
+  /** Mode → tenant-wide admin grant → clinic free trial → usable subscription → none. */
   private async resolveBase(
     tenantId: string,
     manager?: EntityManager,
@@ -397,6 +412,16 @@ export class AccessControlService {
         source: AccessSource.ADMIN_FREE_ACCESS,
         quotaPolicy: QuotaPolicy.UNMETERED_ADMIN_GRANT,
         expiresAt: override.ends_at,
+      };
+    }
+
+    const trial = await this.trial.getActive(tenantId, manager);
+    if (trial) {
+      return {
+        allowed: true,
+        source: AccessSource.TENANT_TRIAL,
+        quotaPolicy: QuotaPolicy.UNMETERED_TRIAL,
+        expiresAt: trial.endsAt,
       };
     }
 

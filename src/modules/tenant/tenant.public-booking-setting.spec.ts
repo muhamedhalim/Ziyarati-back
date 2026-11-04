@@ -34,6 +34,7 @@ describe('TenantService.updateSettings — public booking opt-in', () => {
       {} as never, // dataSource
       {} as never, // access (only used when switching the AI on)
       { record: jest.fn() } as never, // activityAudit
+      {} as never, // tenantTrial (only used when creating a tenant)
     );
     return { service, saved };
   };

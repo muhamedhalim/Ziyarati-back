@@ -3,6 +3,7 @@ import { Reflector } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 
 import { AccessControlService } from './access-control.service';
+import { TenantTrialService } from './tenant-trial.service';
 import { AccessCacheService } from './access-cache.service';
 import { AccessPolicyModeService } from './access-policy-mode.service';
 import { BillingModeService } from './billing-mode.service';
@@ -148,6 +149,10 @@ describe('Super-admin feature override — branch creation', () => {
       { get: jest.fn().mockReturnValue(14) } as unknown as ConfigService,
       createMockAccessCache() as unknown as AccessCacheService,
       createMockAccessPolicyMode() as unknown as AccessPolicyModeService,
+      // No clinic-level trial: these cases are about the per-feature override.
+      {
+        getActive: jest.fn().mockResolvedValue(null),
+      } as unknown as TenantTrialService,
     );
 
     usage = new UsageService(

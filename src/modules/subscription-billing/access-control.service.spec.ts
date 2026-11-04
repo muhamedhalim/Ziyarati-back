@@ -22,6 +22,7 @@ import {
 } from '../../../test/utils/mock-factories';
 import { AccessCacheService } from './access-cache.service';
 import { AccessPolicyModeService } from './access-policy-mode.service';
+import { TenantTrialService } from './tenant-trial.service';
 
 /** An authoritative (super-admin) grant for `keys`. */
 function granted(...keys: FeatureKey[]): Map<string, FlagState> {
@@ -47,6 +48,7 @@ describe('AccessControlService', () => {
   let featureFlags: { getStates: jest.Mock };
   let accessCache: ReturnType<typeof createMockAccessCache>;
   let policyMode: ReturnType<typeof createMockAccessPolicyMode>;
+  let tenantTrial: { getActive: jest.Mock };
 
   const future = new Date(Date.now() + 86_400_000);
   const past = new Date(Date.now() - 86_400_000);
@@ -69,6 +71,8 @@ describe('AccessControlService', () => {
     featureFlags = { getStates: jest.fn() };
     accessCache = createMockAccessCache();
     policyMode = createMockAccessPolicyMode();
+    // No clinic-level trial unless a test says so (see access-control.tenant-trial.spec.ts).
+    tenantTrial = { getActive: jest.fn().mockResolvedValue(null) };
 
     // Defaults: nothing configured. Individual tests override.
     definitions.find.mockResolvedValue([]);
@@ -96,6 +100,7 @@ describe('AccessControlService', () => {
         },
         { provide: AccessCacheService, useValue: accessCache },
         { provide: AccessPolicyModeService, useValue: policyMode },
+        { provide: TenantTrialService, useValue: tenantTrial },
       ],
     }).compile();
     service = moduleRef.get(AccessControlService);

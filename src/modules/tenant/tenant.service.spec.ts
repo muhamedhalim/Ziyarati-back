@@ -5,6 +5,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { TenantService } from './tenant.service';
 import { AccessControlService } from '../subscription-billing/access-control.service';
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
+import { TenantTrialService } from '../subscription-billing/tenant-trial.service';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { TenantApprovalEvent } from '../../entities/SaaS-Core/TenantApprovalEvent';
@@ -27,8 +28,10 @@ describe('TenantService', () => {
   let approvalEvents: MockRepository;
   let dataSource: MockDataSource;
   let manager: MockEntityManager;
+  let tenantTrial: { startOnFirstApproval: jest.Mock };
 
   beforeEach(async () => {
+    tenantTrial = { startOnFirstApproval: jest.fn().mockResolvedValue(true) };
     tenants = createMockRepository();
     settings = createMockRepository();
     approvalEvents = createMockRepository();
@@ -46,6 +49,7 @@ describe('TenantService', () => {
           useValue: { assertAccess: jest.fn() },
         },
         { provide: ActivityAuditService, useValue: { record: jest.fn() } },
+        { provide: TenantTrialService, useValue: tenantTrial },
       ],
     }).compile();
     service = moduleRef.get(TenantService);
@@ -68,6 +72,8 @@ describe('TenantService', () => {
         TenantApprovalEvent,
         expect.objectContaining({ action: 'CREATED', acted_by: 'admin-1' }),
       );
+      // A new clinic is pending: its trial starts at approval, not now.
+      expect(tenantTrial.startOnFirstApproval).not.toHaveBeenCalled();
     });
 
     it('rejects a taken slug', async () => {
@@ -95,6 +101,42 @@ describe('TenantService', () => {
       const saved = manager.save.mock.calls[0][0];
       expect(saved.approval_status).toBe(TenantApprovalStatus.APPROVED);
       expect(saved.is_active).toBe(true);
+      // The automatic trial starts on THIS transaction, told the prior state.
+      expect(tenantTrial.startOnFirstApproval).toHaveBeenCalledWith(
+        manager,
+        'ten-1',
+        TenantApprovalStatus.PENDING_VERIFICATION,
+      );
+    });
+
+    it('a re-approval after SUSPENDED passes SUSPENDED (the trial service starts nothing for it)', async () => {
+      manager.findOne.mockResolvedValueOnce({
+        id: 'ten-1',
+        approval_status: TenantApprovalStatus.SUSPENDED,
+        is_active: false,
+      });
+      await service.approve('ten-1', 'admin-1');
+      expect(tenantTrial.startOnFirstApproval).toHaveBeenCalledWith(
+        manager,
+        'ten-1',
+        TenantApprovalStatus.SUSPENDED,
+      );
+    });
+
+    it('never touches the trial on suspend or reject', async () => {
+      manager.findOne.mockResolvedValueOnce({
+        id: 'ten-1',
+        approval_status: TenantApprovalStatus.APPROVED,
+        is_active: true,
+      });
+      await service.suspend('ten-1', 'admin-1');
+      manager.findOne.mockResolvedValueOnce({
+        id: 'ten-2',
+        approval_status: TenantApprovalStatus.PENDING_APPROVAL,
+        is_active: false,
+      });
+      await service.reject('ten-2', 'admin-1');
+      expect(tenantTrial.startOnFirstApproval).not.toHaveBeenCalled();
     });
 
     it('suspends an APPROVED tenant and deactivates it', async () => {

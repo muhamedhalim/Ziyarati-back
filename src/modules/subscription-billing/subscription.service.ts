@@ -18,6 +18,7 @@ import { AppError, ErrorCode } from '../../common/errors';
 
 import { BillingService } from './billing.service';
 import { BillingModeService } from './billing-mode.service';
+import { TenantTrialService } from './tenant-trial.service';
 import { computeNextPeriodEnd } from './subscription-period.util';
 import {
   effectiveSubscriptionStatus,
@@ -90,19 +91,27 @@ export interface SubscriptionView {
 export type TrialBlockReason =
   | 'FREE_MODE'
   | 'ALREADY_SUBSCRIBED'
-  | 'TRIAL_USED';
+  | 'TRIAL_ACTIVE'
+  | 'TRIAL_USED'
+  | 'AWAITING_APPROVAL';
 
 export interface TrialEligibility {
   eligible: boolean;
   /** Length a new trial would have (`billing.trial_duration_days`). */
   durationDays: number;
   reason: TrialBlockReason | null;
+  /** Additive — when `reason` is `TRIAL_ACTIVE`: the clinic's automatic trial ends here. */
+  trialEndsAt: Date | null;
 }
 
 const TRIAL_BLOCK_MESSAGE: Record<TrialBlockReason, string> = {
   FREE_MODE:
     'Free trials are not available while the platform is in free mode.',
   ALREADY_SUBSCRIBED: 'This tenant already has an active subscription',
+  TRIAL_ACTIVE:
+    'This clinic is already on its free trial, which started automatically when the clinic was approved. A second trial cannot be started.',
+  AWAITING_APPROVAL:
+    'Your free trial starts automatically when the platform approves your clinic.',
   TRIAL_USED:
     'A free trial has already been used by this tenant. Please choose a plan.',
 };
@@ -158,6 +167,9 @@ export class SubscriptionService {
     private readonly emitter: EventEmitter2,
     private readonly config: ConfigService,
     @Optional() private readonly billingMode?: BillingModeService,
+    // Optional for the same reason as `billingMode`: provided by this module,
+    // absent only in unit tests that build the service by hand.
+    @Optional() private readonly tenantTrial?: TenantTrialService,
   ) {}
 
   // ───────────────────────────── Plans ───────────────────────────────────── //
@@ -193,18 +205,33 @@ export class SubscriptionService {
    *   longer blocks creating a new one, so cancel → create could restart the
    *   trial forever. Derived from history (including soft-deleted rows), so it
    *   also covers tenants that trialled before this rule existed — no new column.
+   *   Also `TRIAL_USED` once the clinic's automatic trial
+   *   (`tenants.trial_started_at`, stamped at first approval in either mode)
+   *   has ended — that WAS its one trial, so a plan trial on top would be a
+   *   second.
+   * - `TRIAL_ACTIVE`: that automatic trial is still running — the clinic
+   *   already has free access, and the button must not restart or extend it.
+   * - `AWAITING_APPROVAL`: the clinic has never been approved, so its automatic
+   *   trial is still to come; a plan trial now would run down while it cannot
+   *   use the product and would cost it the automatic one.
    */
   async trialBlockReason(tenantId: string): Promise<TrialBlockReason | null> {
     // Optional dependency: only absent in unit tests that do not exercise modes.
     if (this.billingMode && !(await this.billingMode.isPaidMode())) {
       return 'FREE_MODE';
     }
+    if (await this.tenantTrial?.getActive(tenantId)) return 'TRIAL_ACTIVE';
     if (await this.findLiveSubscription(tenantId)) return 'ALREADY_SUBSCRIBED';
     const previous = await this.subscriptions.count({
       where: { tenant: { id: tenantId } },
       withDeleted: true,
     });
-    return previous > 0 ? 'TRIAL_USED' : null;
+    if (previous > 0) return 'TRIAL_USED';
+    if (await this.tenantTrial?.hasHadTrial(tenantId)) return 'TRIAL_USED';
+    if (await this.tenantTrial?.awaitsFirstApproval(tenantId)) {
+      return 'AWAITING_APPROVAL';
+    }
+    return null;
   }
 
   /** Server-side answer for the billing page's "Start free trial" action. */
@@ -213,7 +240,11 @@ export class SubscriptionService {
       this.trialBlockReason(tenantId),
       this.platformSettings.getTyped<number>(SettingKey.TRIAL_DURATION_DAYS),
     ]);
-    return { eligible: reason === null, durationDays, reason };
+    const trialEndsAt =
+      reason === 'TRIAL_ACTIVE'
+        ? ((await this.tenantTrial?.getActive(tenantId))?.endsAt ?? null)
+        : null;
+    return { eligible: reason === null, durationDays, reason, trialEndsAt };
   }
 
   private findLiveSubscription(tenantId: string): Promise<Subscription | null> {

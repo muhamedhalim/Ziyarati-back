@@ -38,6 +38,7 @@ import {
 } from '../../../test/utils/mock-factories';
 import { AccessCacheService } from '../subscription-billing/access-cache.service';
 import { AccessPolicyModeService } from '../subscription-billing/access-policy-mode.service';
+import { TenantTrialService } from '../subscription-billing/tenant-trial.service';
 
 const TENANT = 't1';
 const ACCOUNT = {
@@ -1108,6 +1109,11 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
         {
           provide: AccessPolicyModeService,
           useValue: createMockAccessPolicyMode(),
+        },
+        // No clinic-level free trial: these cases are about admin grants.
+        {
+          provide: TenantTrialService,
+          useValue: { getActive: jest.fn().mockResolvedValue(null) },
         },
         { provide: getRepositoryToken(NotificationLog), useValue: logs },
         { provide: getRepositoryToken(WhatsappContact), useValue: contacts },

@@ -64,6 +64,23 @@ export class Tenant {
   @Column({ default: false })
   is_active!: boolean;
 
+  /**
+   * The clinic's own free-trial window — the ONE automatic trial every clinic
+   * receives at its FIRST platform approval, in FREE and PAID mode alike:
+   * free access until `trial_ends_at`, and a switch of the platform to PAID
+   * cannot cut it short. Written ONCE (`TenantTrialService.startOnFirstApproval`,
+   * or the TenantTrialWindow migration's backfill) and never moved: a mode
+   * switch, a re-approval or a later change to `billing.trial_duration_days`
+   * cannot reset, extend or shorten it. NULL = not approved yet, or a legacy
+   * clinic. Distinct from a `subscriptions` row in status TRIAL, which is a
+   * trial OF A PLAN started from /app/billing.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  trial_started_at?: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  trial_ends_at?: Date | null;
+
   @OneToOne(() => TenantSetting, (s) => s.tenant)
   settings!: TenantSetting;
 

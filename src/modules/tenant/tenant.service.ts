@@ -21,6 +21,7 @@ import { UpdateTenantSettingsDto } from './dto/update-tenant-settings.dto';
 import { AppError, ErrorCode } from '../../common/errors';
 import { AccessControlService } from '../subscription-billing/access-control.service';
 import { FeatureKey } from '../subscription-billing/feature-registry';
+import { TenantTrialService } from '../subscription-billing/tenant-trial.service';
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
 
 export interface Paginated<T> {
@@ -49,6 +50,7 @@ export class TenantService {
     private readonly dataSource: DataSource,
     private readonly access: AccessControlService,
     private readonly activityAudit: ActivityAuditService,
+    private readonly tenantTrial: TenantTrialService,
   ) {}
 
   // ----------------------------------------------------------------------- //
@@ -376,9 +378,21 @@ export class TenantService {
         });
       }
 
+      const previousStatus = tenant.approval_status;
       tenant.approval_status = opts.status;
       tenant.is_active = opts.isActive;
       await manager.save(tenant);
+
+      // The clinic's one automatic free trial starts at its FIRST approval —
+      // never at registration (it cannot use the product while pending) and
+      // never again on a re-approval after SUSPENDED. FREE and PAID mode alike.
+      if (opts.status === TenantApprovalStatus.APPROVED) {
+        await this.tenantTrial.startOnFirstApproval(
+          manager,
+          tenant.id,
+          previousStatus,
+        );
+      }
 
       // Auto-provision a default branch the first time a tenant becomes
       // APPROVED — no manual action required from the clinic owner. Guarded by

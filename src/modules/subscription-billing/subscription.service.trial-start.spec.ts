@@ -19,6 +19,12 @@ describe('SubscriptionService — free-trial start rules', () => {
     live?: boolean;
     history?: number;
     withBillingMode?: boolean;
+    /** The clinic's automatic trial has been had (running or spent). */
+    clinicTrial?: boolean;
+    /** …and is still running, until this instant. */
+    clinicTrialEndsAt?: Date;
+    /** Never approved yet: the automatic trial is still to come. */
+    awaitingApproval?: boolean;
   }) => {
     const subscriptions: any = {
       findOne: jest.fn().mockResolvedValue(opts.live ? { id: 'live' } : null),
@@ -37,6 +43,23 @@ describe('SubscriptionService — free-trial start rules', () => {
       { emit: jest.fn() } as any,
       { get: jest.fn((k: string) => (k === 'NODE_ENV' ? 'test' : 14)) } as any,
       opts.withBillingMode === false ? undefined : ({ isPaidMode } as any),
+      {
+        hasHadTrial: jest
+          .fn()
+          .mockResolvedValue(
+            (opts.clinicTrial ?? false) || !!opts.clinicTrialEndsAt,
+          ),
+        awaitsFirstApproval: jest
+          .fn()
+          .mockResolvedValue(opts.awaitingApproval ?? false),
+        getActive: jest
+          .fn()
+          .mockResolvedValue(
+            opts.clinicTrialEndsAt
+              ? { startedAt: new Date(0), endsAt: opts.clinicTrialEndsAt }
+              : null,
+          ),
+      } as any,
     );
     (svc as any).getActivePlan = jest.fn().mockResolvedValue(plan);
     (svc as any).withBilling = jest.fn(async (v: unknown) => v);
@@ -119,12 +142,102 @@ describe('SubscriptionService — free-trial start rules', () => {
       expect(await build({}).svc.trialBlockReason('t1')).toBeNull();
     });
 
+    it("TRIAL_USED once the clinic's automatic trial has ended", async () => {
+      // That window WAS its one trial: a plan trial on top would be a second.
+      expect(
+        await build({ clinicTrial: true }).svc.trialBlockReason('t1'),
+      ).toBe('TRIAL_USED');
+      const { svc, subscriptions } = build({ clinicTrial: true });
+      await expect(
+        svc.create('t1', { planId: 'p1', startTrial: true } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+      expect(subscriptions.save).not.toHaveBeenCalled();
+    });
+
+    it('TRIAL_ACTIVE while the automatic trial runs — ranked above ALREADY_SUBSCRIBED (paid mid-trial)', async () => {
+      const endsAt = new Date('2026-11-15T00:00:00Z');
+      expect(
+        await build({ clinicTrialEndsAt: endsAt }).svc.trialBlockReason('t1'),
+      ).toBe('TRIAL_ACTIVE');
+      expect(
+        await build({
+          clinicTrialEndsAt: endsAt,
+          live: true,
+          history: 1,
+        }).svc.trialBlockReason('t1'),
+      ).toBe('TRIAL_ACTIVE');
+      // FREE mode still answers first (nobody is gated there).
+      expect(
+        await build({
+          clinicTrialEndsAt: endsAt,
+          paidMode: false,
+        }).svc.trialBlockReason('t1'),
+      ).toBe('FREE_MODE');
+    });
+
+    it('"Start free trial" during the automatic trial: 409 with a clear message, nothing written', async () => {
+      const { svc, subscriptions } = build({
+        clinicTrialEndsAt: new Date('2026-11-15T00:00:00Z'),
+      });
+      await expect(
+        svc.create('t1', { planId: 'p1', startTrial: true } as any),
+      ).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+        message: expect.stringMatching(/already on its free trial/i),
+      });
+      expect(subscriptions.save).not.toHaveBeenCalled();
+    });
+
+    it('…while choosing a PAID plan during the trial is still allowed (checkout unchanged)', async () => {
+      const { svc, subscriptions } = build({
+        clinicTrialEndsAt: new Date('2026-11-15T00:00:00Z'),
+      });
+      await svc.create('t1', { planId: 'p1' } as any);
+      expect(subscriptions.save).toHaveBeenCalledTimes(1);
+      expect(subscriptions.save.mock.calls[0][0].status).toBe(
+        SubscriptionStatus.ACTIVE,
+      );
+    });
+
+    it('AWAITING_APPROVAL for a never-approved clinic: the plan trial is refused, nothing written', async () => {
+      expect(
+        await build({ awaitingApproval: true }).svc.trialBlockReason('t1'),
+      ).toBe('AWAITING_APPROVAL');
+      // History still answers first (a pending clinic that already trialled).
+      const pendingWithHistory = build({ awaitingApproval: true, history: 1 });
+      expect(await pendingWithHistory.svc.trialBlockReason('t1')).toBe(
+        'TRIAL_USED',
+      );
+      const { svc, subscriptions } = build({ awaitingApproval: true });
+      await expect(
+        svc.create('t1', { planId: 'p1', startTrial: true } as any),
+      ).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+        message: expect.stringMatching(
+          /starts automatically when the platform approves/i,
+        ),
+      });
+      expect(subscriptions.save).not.toHaveBeenCalled();
+    });
+
+    it('eligibility reports the running trial and its end', async () => {
+      const endsAt = new Date('2026-11-15T00:00:00Z');
+      const { svc } = build({ clinicTrialEndsAt: endsAt });
+      await expect(svc.getTrialEligibility('t1')).resolves.toEqual({
+        eligible: false,
+        durationDays: 14,
+        reason: 'TRIAL_ACTIVE',
+        trialEndsAt: endsAt,
+      });
+    });
+
     it('returns eligibility with the configured trial length', async () => {
       const { svc, getTyped } = build({});
       await expect(svc.getTrialEligibility('t1')).resolves.toEqual({
         eligible: true,
         durationDays: 14,
         reason: null,
+        trialEndsAt: null,
       });
       expect(getTyped).toHaveBeenCalledWith('billing.trial_duration_days');
     });
@@ -135,6 +248,7 @@ describe('SubscriptionService — free-trial start rules', () => {
         eligible: false,
         durationDays: 14,
         reason: 'TRIAL_USED',
+        trialEndsAt: null,
       });
     });
   });

@@ -29,6 +29,7 @@ describe('TenantService.updateSettings — WhatsApp AI settings', () => {
       {} as never,
       access as never,
       audit as never,
+      {} as never, // tenantTrial (only used when creating a tenant)
     );
     return { service, saved, access, audit };
   };

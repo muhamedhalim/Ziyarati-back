@@ -43,6 +43,7 @@ import { FeatureCatalogBootstrap } from './feature-catalog.bootstrap';
 import { BillingModeService } from './billing-mode.service';
 import { FreeAccessOverrideService } from './free-access-override.service';
 import { AccessControlService } from './access-control.service';
+import { TenantTrialService } from './tenant-trial.service';
 import { AccessCacheService } from './access-cache.service';
 import { AccessPolicyModeService } from './access-policy-mode.service';
 import { PlanAdminService } from './plan-admin.service';
@@ -173,6 +174,7 @@ export function resolveSubscriptionPaymentProvider(
     FreeAccessOverrideService,
     AccessCacheService,
     AccessPolicyModeService,
+    TenantTrialService,
     AccessControlService,
     PlanAdminService,
     PlanLimitStatusService,
@@ -235,6 +237,9 @@ export function resolveSubscriptionPaymentProvider(
     AccessControlService,
     BillingModeService,
     FreeAccessOverrideService,
+    // Stamps the clinic-level free trial when a clinic is created (auth
+    // registration, platform clinic creation/import).
+    TenantTrialService,
     SubscriptionAccessGuard,
     // Exported so the execution seams outside this module (AI, WhatsApp,
     // realtime) can invalidate a tenant's cached decision after a mutation

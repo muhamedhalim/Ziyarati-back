@@ -330,8 +330,11 @@ payment activates immediately, as before.
 
 The server's answer for the billing page's "Start free trial" action, so the
 client never re-derives the rules. \`reason\` is one of \`FREE_MODE\` (the
-platform is in free mode), \`ALREADY_SUBSCRIBED\` or \`TRIAL_USED\` (one trial
-per clinic, ever). \`durationDays\` is the length a new trial would have.
+platform is in free mode), \`TRIAL_ACTIVE\` (the clinic's automatic trial,
+started at its first approval, is still running — \`trialEndsAt\` says until
+when), \`ALREADY_SUBSCRIBED\`, \`TRIAL_USED\` (one trial per clinic, ever) or
+\`AWAITING_APPROVAL\` (never approved yet: the automatic trial starts then).
+\`durationDays\` is the length a new trial would have.
 
 **Tenant scoping:** Always the caller's own tenant.
     `.trim(),
@@ -346,8 +349,15 @@ per clinic, ever). \`durationDays\` is the length a new trial would have.
         reason: {
           type: 'string',
           nullable: true,
-          enum: ['FREE_MODE', 'ALREADY_SUBSCRIBED', 'TRIAL_USED'],
+          enum: [
+            'FREE_MODE',
+            'ALREADY_SUBSCRIBED',
+            'TRIAL_ACTIVE',
+            'TRIAL_USED',
+            'AWAITING_APPROVAL',
+          ],
         },
+        trialEndsAt: { type: 'string', format: 'date-time', nullable: true },
       },
     },
   })
