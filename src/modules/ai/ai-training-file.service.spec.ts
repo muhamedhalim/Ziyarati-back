@@ -71,6 +71,20 @@ describe('AiTrainingFileService physical indexing', () => {
       // lifecycle, so the cap is a satisfied no-op here.
       {
         assertResourceWithinLimit: jest.fn().mockResolvedValue(undefined),
+        // The authoritative, atomic check-and-insert (BAO-06): a satisfied
+        // pass-through whose transaction manager serves the same mock repository.
+        withCountCap: jest.fn(
+          async (
+            _t: string,
+            _caps: unknown,
+            count: (m: unknown) => Promise<number>,
+            write: (m: unknown) => Promise<unknown>,
+          ) => {
+            const manager = { getRepository: () => files };
+            await count(manager);
+            return write(manager);
+          },
+        ),
       } as any,
     );
     return { service, file, files, statuses, ingestion, storage, agents };

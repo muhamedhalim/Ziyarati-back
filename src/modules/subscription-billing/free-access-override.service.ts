@@ -546,6 +546,10 @@ export class FreeAccessOverrideService {
     input: GrantOverrideInput,
   ): Promise<FreeAccessOverride> {
     const durationDays = this.assertDuration(input.durationDays);
+    // The length is added as HOURS (days x 24), never as `days`: `timestamptz +
+    // 'N days'` follows the session TimeZone's DST rules and would make a grant
+    // that crosses a DST change an hour longer or shorter — the same exact-length
+    // rule the clinic trial uses (`TenantTrialService`).
     // The kill switch only affects the NOTICE side. The grant itself always
     // proceeds — flipping notices off must never change access-control
     // behaviour, only whether the clinic is told about it.
@@ -562,7 +566,7 @@ export class FreeAccessOverrideService {
            $1, $2, $3, $4,
            now(),
            CASE WHEN $5::int IS NULL THEN NULL
-                ELSE now() + make_interval(days => $5::int) END,
+                ELSE now() + make_interval(hours => $5::int * 24) END,
            'ACTIVE',
            CASE WHEN $6::boolean THEN now() END)
          RETURNING *`,
@@ -661,7 +665,7 @@ export class FreeAccessOverrideService {
         `UPDATE free_access_overrides
          SET ends_at = CASE WHEN $2::int IS NULL THEN NULL
                             ELSE GREATEST(ends_at, now())
-                                 + make_interval(days => $2::int) END,
+                                 + make_interval(hours => $2::int * 24) END,
              updated_at = now()
          WHERE id = $1
          RETURNING *`,

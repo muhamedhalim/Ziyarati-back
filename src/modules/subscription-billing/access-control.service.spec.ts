@@ -12,7 +12,7 @@ import { Subscription } from '../../entities/SaaS-Core/Subscription';
 import { FeatureDefinition } from '../../entities/SaaS-Core/FeatureDefinition';
 import { FeaturePlan } from '../../entities/SaaS-Core/FeaturePlan';
 import { FeatureFlagSource } from '../../entities/SaaS-Core/FeatureFlag';
-import { SubscriptionStatus } from '../../entities/enums';
+import { SubscriptionStatus, TenantApprovalStatus } from '../../entities/enums';
 import { ErrorCode } from '../../common/errors';
 import {
   createMockAccessCache,
@@ -48,7 +48,13 @@ describe('AccessControlService', () => {
   let featureFlags: { getStates: jest.Mock };
   let accessCache: ReturnType<typeof createMockAccessCache>;
   let policyMode: ReturnType<typeof createMockAccessPolicyMode>;
-  let tenantTrial: { getActive: jest.Mock };
+  let tenantTrial: { getActive: jest.Mock; getAccessState: jest.Mock };
+  /** The clinic's standing, mutable per test (default: approved + active). */
+  let standing: {
+    exists: boolean;
+    approvalStatus: TenantApprovalStatus | null;
+    isActive: boolean;
+  };
 
   const future = new Date(Date.now() + 86_400_000);
   const past = new Date(Date.now() - 86_400_000);
@@ -72,7 +78,19 @@ describe('AccessControlService', () => {
     accessCache = createMockAccessCache();
     policyMode = createMockAccessPolicyMode();
     // No clinic-level trial unless a test says so (see access-control.tenant-trial.spec.ts).
-    tenantTrial = { getActive: jest.fn().mockResolvedValue(null) };
+    standing = {
+      exists: true,
+      approvalStatus: TenantApprovalStatus.APPROVED,
+      isActive: true,
+    };
+    tenantTrial = {
+      getActive: jest.fn().mockResolvedValue(null),
+      // The combined read: standing + the same trial `getActive` reports.
+      getAccessState: jest.fn(async (...args: unknown[]) => ({
+        ...standing,
+        trial: await tenantTrial.getActive(...args),
+      })),
+    };
 
     // Defaults: nothing configured. Individual tests override.
     definitions.find.mockResolvedValue([]);
@@ -511,9 +529,255 @@ describe('AccessControlService', () => {
       expect(await service.isBillableAllowed('t1')).toBe(true);
 
       billingMode.isPaidMode.mockResolvedValue(true);
-      overrides.hasActive.mockResolvedValue(true);
+      overrides.getActive.mockResolvedValue({ ends_at: future });
       expect(await service.isBillableAllowed('t1')).toBe(true);
       expect(subscriptions.findOne).not.toHaveBeenCalled();
+    });
+
+    // BAO-01: a stale GRACE_EXPIRED subscription row must not restrict a
+    // tenant whose access comes from something that outranks it.
+    describe('a grace-expired subscription row does not restrict a tenant admitted by something that outranks it', () => {
+      const graceExpiredSub = {
+        ...activeSub,
+        status: SubscriptionStatus.GRACE_EXPIRED,
+        ends_at: past,
+      };
+
+      it('platform FREE mode', async () => {
+        billingMode.isPaidMode.mockResolvedValue(false);
+        subscriptions.findOne.mockResolvedValue(graceExpiredSub);
+        expect(await service.isBillableAllowed('t1')).toBe(true);
+      });
+
+      it('a running clinic trial', async () => {
+        billingMode.isPaidMode.mockResolvedValue(true);
+        tenantTrial.getActive.mockResolvedValue({
+          startedAt: past,
+          endsAt: future,
+        });
+        subscriptions.findOne.mockResolvedValue(graceExpiredSub);
+        expect(await service.isBillableAllowed('t1')).toBe(true);
+      });
+
+      it('an admin free-access grant', async () => {
+        billingMode.isPaidMode.mockResolvedValue(true);
+        overrides.getActive.mockResolvedValue({ ends_at: future });
+        subscriptions.findOne.mockResolvedValue(graceExpiredSub);
+        expect(await service.isBillableAllowed('t1')).toBe(true);
+      });
+    });
+
+    it('allows a tenant with no usable subscription at all (denial is a separate concern)', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      subscriptions.findOne.mockResolvedValue({
+        ...activeSub,
+        status: SubscriptionStatus.CANCELLED,
+      });
+      expect(await service.isBillableAllowed('t1')).toBe(true);
+    });
+  });
+
+  // ─────────────────── Clinic standing: rule 0 (BAO-05) ─────────────────────
+
+  /**
+   * Suspension used to live ONLY in the opt-in `ActiveTenantGuard`, so every
+   * surface that never meets it (public links, metering, sweeps, the DLQ
+   * controllers) resolved a suspended clinic straight through to its plan, its
+   * trial or a feature grant. The decision itself now refuses it.
+   */
+  describe('clinic standing (rule 0)', () => {
+    const NOT_IN_GOOD_STANDING: Array<[string, TenantApprovalStatus, boolean]> = [
+      ['never verified', TenantApprovalStatus.PENDING_VERIFICATION, false],
+      ['awaiting approval', TenantApprovalStatus.PENDING_APPROVAL, false],
+      ['rejected', TenantApprovalStatus.REJECTED, false],
+      ['suspended', TenantApprovalStatus.SUSPENDED, false],
+      ['approved but deactivated', TenantApprovalStatus.APPROVED, false],
+    ];
+
+    it.each(NOT_IN_GOOD_STANDING)(
+      '%s: DENIED with tenantBlock — even in platform FREE mode',
+      async (_l, approvalStatus, isActive) => {
+        standing = { exists: true, approvalStatus, isActive };
+        billingMode.isPaidMode.mockResolvedValue(false);
+
+        const feature = await service.resolve('t1', FeatureKey.APPOINTMENTS);
+        expect(feature.allowed).toBe(false);
+        expect(feature.source).toBe(AccessSource.DENIED);
+        expect(feature.quotaPolicy).toBe(QuotaPolicy.BLOCKED);
+        expect(feature.tenantBlock).toEqual({ approvalStatus, isActive });
+
+        const wide = await service.resolve('t1');
+        expect(wide.allowed).toBe(false);
+        expect(wide.tenantBlock).toBeDefined();
+      },
+    );
+
+    it('outranks EVERY grant: paid subscription, admin free access, running trial and a feature grant', async () => {
+      standing = {
+        exists: true,
+        approvalStatus: TenantApprovalStatus.SUSPENDED,
+        isActive: false,
+      };
+      billingMode.isPaidMode.mockResolvedValue(true);
+      subscriptions.findOne.mockResolvedValue(activeSub);
+      overrides.getActive.mockResolvedValue({ ends_at: future });
+      tenantTrial.getActive.mockResolvedValue({
+        startedAt: past,
+        endsAt: future,
+      });
+      featureFlags.getStates.mockResolvedValue(granted(FeatureKey.WHATSAPP));
+
+      for (const key of [FeatureKey.WHATSAPP, FeatureKey.APPOINTMENTS]) {
+        const d = await service.resolve('t1', key);
+        expect(d.allowed).toBe(false);
+        expect(d.tenantBlock).toBeDefined();
+      }
+      // ...and it never even looked at the subscription: nothing could rescue it.
+      expect(subscriptions.findOne).not.toHaveBeenCalled();
+    });
+
+    it('an always-on capability (billing) stays reachable, so the clinic can still reach a plan', async () => {
+      standing = {
+        exists: true,
+        approvalStatus: TenantApprovalStatus.PENDING_APPROVAL,
+        isActive: false,
+      };
+      billingMode.isPaidMode.mockResolvedValue(true);
+      const d = await service.resolve('t1', FeatureKey.BILLING);
+      expect(d.allowed).toBe(true);
+      expect(d.quotaPolicy).toBe(QuotaPolicy.UNMETERED_BY_PLAN);
+    });
+
+    it('a clinic that does not exist is refused (fail closed)', async () => {
+      standing = { exists: false, approvalStatus: null, isActive: false };
+      billingMode.isPaidMode.mockResolvedValue(false);
+      const d = await service.resolve('ghost', FeatureKey.APPOINTMENTS);
+      expect(d.allowed).toBe(false);
+      expect(d.tenantBlock).toEqual({ approvalStatus: null, isActive: false });
+    });
+
+    it('an approved, active clinic is unaffected (control)', async () => {
+      billingMode.isPaidMode.mockResolvedValue(false);
+      const d = await service.resolve('t1', FeatureKey.APPOINTMENTS);
+      expect(d.allowed).toBe(true);
+      expect(d.tenantBlock).toBeUndefined();
+    });
+
+    describe('what the caller is told', () => {
+      const suspended = () => {
+        standing = {
+          exists: true,
+          approvalStatus: TenantApprovalStatus.SUSPENDED,
+          isActive: false,
+        };
+        billingMode.isPaidMode.mockResolvedValue(true);
+      };
+
+      it('assertAccess throws the SAME tenant-not-allowed 403 ActiveTenantGuard gives, never "choose a plan"', async () => {
+        suspended();
+        await expect(
+          service.assertAccess('t1', FeatureKey.APPOINTMENTS),
+        ).rejects.toMatchObject({
+          code: ErrorCode.FORBIDDEN,
+          publicContext: { tenantStatus: 'SUSPENDED', isActive: false },
+        });
+      });
+
+      it('meteringPlan throws it too', async () => {
+        suspended();
+        await expect(
+          service.meteringPlan('t1', undefined, FeatureKey.APPOINTMENTS, {
+            surface: 'service',
+            detail: 'test',
+          }),
+        ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+      });
+
+      it('a billing denial is still NO_ACTIVE_SUBSCRIPTION (unchanged)', async () => {
+        billingMode.isPaidMode.mockResolvedValue(true);
+        await expect(
+          service.assertAccess('t1', FeatureKey.APPOINTMENTS),
+        ).rejects.toMatchObject({ code: ErrorCode.NO_ACTIVE_SUBSCRIPTION });
+      });
+    });
+  });
+
+  // ───────────── graceExpired on the decision + meteringPlan (BAO-01) ──────
+
+  describe('graceExpired (billing-restricted) decisions', () => {
+    const site = { surface: 'service' as const, detail: 'test' };
+
+    it('is set — with access still ALLOWED — once the grace window has run out', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      subscriptions.findOne.mockResolvedValue({
+        ...activeSub,
+        status: SubscriptionStatus.GRACE_EXPIRED,
+        ends_at: past,
+      });
+      const d = await service.resolve('t1', FeatureKey.APPOINTMENTS);
+      expect(d.allowed).toBe(true);
+      expect(d.source).toBe(AccessSource.ACTIVE_SUBSCRIPTION);
+      expect(d.graceExpired).toBe(true);
+    });
+
+    it.each([
+      ['an active subscription', () => activeSub],
+      [
+        'a PAST_DUE subscription still inside its grace window',
+        () => ({
+          ...activeSub,
+          status: SubscriptionStatus.PAST_DUE,
+          ends_at: past,
+          grace_started_at: justNow,
+        }),
+      ],
+    ])('is NOT set for %s', async (_l, make) => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      subscriptions.findOne.mockResolvedValue(make());
+      const d = await service.resolve('t1', FeatureKey.APPOINTMENTS);
+      expect(d.allowed).toBe(true);
+      expect(d.graceExpired).toBe(false);
+    });
+
+    it('meteringPlan refuses a grace-expired tenant with SUBSCRIPTION_GRACE_EXPIRED', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      subscriptions.findOne.mockResolvedValue({
+        ...activeSub,
+        status: SubscriptionStatus.GRACE_EXPIRED,
+        ends_at: past,
+      });
+      await expect(
+        service.meteringPlan('t1', undefined, FeatureKey.APPOINTMENTS, site),
+      ).rejects.toMatchObject({ code: ErrorCode.SUBSCRIPTION_GRACE_EXPIRED });
+    });
+
+    it('meteringPlan refuses even in shadow mode (the HTTP write gate never had one)', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      policyMode.shouldBlock.mockReturnValue(false);
+      subscriptions.findOne.mockResolvedValue({
+        ...activeSub,
+        status: SubscriptionStatus.GRACE_EXPIRED,
+        ends_at: past,
+      });
+      await expect(
+        service.meteringPlan('t1', undefined, FeatureKey.APPOINTMENTS, site),
+      ).rejects.toMatchObject({ code: ErrorCode.SUBSCRIPTION_GRACE_EXPIRED });
+    });
+
+    it('meteringPlan does not refuse a grace-expired row when a trial outranks it', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      tenantTrial.getActive.mockResolvedValue({
+        startedAt: past,
+        endsAt: future,
+      });
+      subscriptions.findOne.mockResolvedValue({
+        ...activeSub,
+        status: SubscriptionStatus.GRACE_EXPIRED,
+        ends_at: past,
+      });
+      await expect(
+        service.meteringPlan('t1', undefined, FeatureKey.APPOINTMENTS, site),
+      ).resolves.toBeNull();
     });
   });
 
@@ -555,6 +819,110 @@ describe('AccessControlService', () => {
         // stays server-side in `internalContext`.
         publicContext: { source: AccessSource.DENIED },
       });
+    });
+  });
+
+  // ─────────────────────────── meteringPlan (BAO-03) ──────────────────────
+
+  /**
+   * The ONE question the usage layer asks: "which plan do quotas apply
+   * against?". It exists so metering can never select a subscription on its
+   * own — it used to take the newest NON-cancelled row, which is a different
+   * choice from the authority's, so a tenant this service had just refused was
+   * still metered and admitted on every route with no guard.
+   */
+  describe('meteringPlan', () => {
+    const site = { surface: 'service' as const, detail: 'test' };
+
+    it('names the subscription the decision was made from', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      subscriptions.findOne.mockResolvedValue(activeSub);
+      await expect(
+        service.meteringPlan('t1', undefined, FeatureKey.APPOINTMENTS, site),
+      ).resolves.toEqual({ subscriptionId: 'sub-1' });
+    });
+
+    it.each([
+      ['PENDING_PAYMENT only', SubscriptionStatus.PENDING_PAYMENT],
+      ['CANCELLED', SubscriptionStatus.CANCELLED],
+      ['SUSPENDED', SubscriptionStatus.SUSPENDED],
+    ])('refuses a tenant whose newest subscription is %s — nothing to meter against', async (_l, status) => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      subscriptions.findOne.mockResolvedValue({ ...activeSub, status });
+      await expect(
+        service.meteringPlan('t1', undefined, FeatureKey.APPOINTMENTS, site),
+      ).rejects.toMatchObject({ code: ErrorCode.NO_ACTIVE_SUBSCRIPTION });
+    });
+
+    it('a newer CANCELLED row masks an older ACTIVE one (the authority reads only the newest)', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      // `findCurrent` orders by created_at DESC and takes ONE row: the cancelled one.
+      subscriptions.findOne.mockResolvedValue({
+        ...activeSub,
+        id: 'sub-new',
+        status: SubscriptionStatus.CANCELLED,
+      });
+      await expect(
+        service.meteringPlan('t1', undefined, FeatureKey.APPOINTMENTS, site),
+      ).rejects.toMatchObject({ code: ErrorCode.NO_ACTIVE_SUBSCRIPTION });
+    });
+
+    it('a denial that is only observed (shadow mode) is not blocked and meters nothing', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      policyMode.shouldBlock.mockReturnValue(false);
+      await expect(
+        service.meteringPlan('t1', undefined, FeatureKey.APPOINTMENTS, site),
+      ).resolves.toBeNull();
+      expect(policyMode.shouldBlock).toHaveBeenCalledWith(
+        expect.objectContaining({ allowed: false }),
+        site,
+      );
+    });
+
+    it.each([
+      [
+        'platform FREE mode',
+        () => billingMode.isPaidMode.mockResolvedValue(false),
+      ],
+      [
+        'an admin free-access grant',
+        () => {
+          billingMode.isPaidMode.mockResolvedValue(true);
+          overrides.getActive.mockResolvedValue({ ends_at: future });
+        },
+      ],
+      [
+        'a running clinic trial',
+        () => {
+          billingMode.isPaidMode.mockResolvedValue(true);
+          tenantTrial.getActive.mockResolvedValue({
+            startedAt: past,
+            endsAt: future,
+          });
+        },
+      ],
+      [
+        'a super-admin feature grant',
+        () => {
+          billingMode.isPaidMode.mockResolvedValue(true);
+          featureFlags.getStates.mockResolvedValue(
+            granted(FeatureKey.APPOINTMENTS),
+          );
+        },
+      ],
+    ])('has no plan to meter against under %s', async (_l, arrange) => {
+      arrange();
+      await expect(
+        service.meteringPlan('t1', undefined, FeatureKey.APPOINTMENTS, site),
+      ).resolves.toBeNull();
+    });
+
+    it('takes the first known key of a list and ignores unknown ones', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      subscriptions.findOne.mockResolvedValue(activeSub);
+      await expect(
+        service.meteringPlan('t1', undefined, ['nope', FeatureKey.APPOINTMENTS], site),
+      ).resolves.toEqual({ subscriptionId: 'sub-1' });
     });
   });
 

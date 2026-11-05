@@ -15,7 +15,7 @@ import { Subscription } from '../../entities/SaaS-Core/Subscription';
 import { FeatureDefinition } from '../../entities/SaaS-Core/FeatureDefinition';
 import { FeaturePlan } from '../../entities/SaaS-Core/FeaturePlan';
 import { FeatureFlagSource } from '../../entities/SaaS-Core/FeatureFlag';
-import { SubscriptionStatus } from '../../entities/enums';
+import { SubscriptionStatus, TenantApprovalStatus } from '../../entities/enums';
 import {
   createMockAccessCache,
   createMockAccessPolicyMode,
@@ -43,7 +43,7 @@ describe('AccessControlService — clinic free trial (rule 3b)', () => {
   let overrides: { getActive: jest.Mock; hasActive: jest.Mock };
   let featureFlags: { getStates: jest.Mock };
   let trials: Map<string, TenantTrialWindow>;
-  let tenantTrial: { getActive: jest.Mock };
+  let tenantTrial: { getActive: jest.Mock; getAccessState: jest.Mock };
 
   const window = (endsInMs: number): TenantTrialWindow => ({
     startedAt: new Date(Date.now() - 4 * DAY),
@@ -78,6 +78,14 @@ describe('AccessControlService — clinic free trial (rule 3b)', () => {
       getActive: jest.fn(
         async (tenantId: string) => trials.get(tenantId) ?? null,
       ),
+      // The combined read: an approved, active clinic plus the same per-clinic
+      // trial `getActive` reports.
+      getAccessState: jest.fn(async (tenantId: string) => ({
+        exists: true,
+        approvalStatus: TenantApprovalStatus.APPROVED,
+        isActive: true,
+        trial: trials.get(tenantId) ?? null,
+      })),
     };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
@@ -110,13 +118,12 @@ describe('AccessControlService — clinic free trial (rule 3b)', () => {
   // ─────────────────────────── The reported bug ─────────────────────────── //
 
   describe('switching FREE → PAID during a running trial', () => {
-    it('Active trial + FREE mode → granted by free mode (the trial is not even read)', async () => {
+    it('Active trial + FREE mode → granted by free mode (the trial window is not what decides)', async () => {
       billingMode.isPaidMode.mockResolvedValue(false);
       trials.set(CLINIC_A, window(10 * DAY));
       const d = await service.resolve(CLINIC_A, FeatureKey.CAMPAIGNS);
       expect(d.allowed).toBe(true);
       expect(d.source).toBe(AccessSource.PLATFORM_FREE_MODE);
-      expect(tenantTrial.getActive).not.toHaveBeenCalled();
     });
 
     it('Active trial + PAID mode + no subscription → granted until the ORIGINAL trial end', async () => {
@@ -162,7 +169,10 @@ describe('AccessControlService — clinic free trial (rule 3b)', () => {
         if (paid) expect(d.expiresAt).toEqual(w.endsAt);
       }
       // The authority only READS the trial; it has no way to move it.
-      expect(Object.keys(tenantTrial)).toEqual(['getActive']);
+      expect(Object.keys(tenantTrial).sort()).toEqual([
+        'getAccessState',
+        'getActive',
+      ]);
       expect(subscriptions.save).not.toHaveBeenCalled();
       expect(subscriptions.update).not.toHaveBeenCalled();
     });
@@ -203,7 +213,7 @@ describe('AccessControlService — clinic free trial (rule 3b)', () => {
     it('No trial at all + PAID + no subscription → DENIED (unchanged paid rules)', async () => {
       const d = await service.resolve(CLINIC_B, FeatureKey.CAMPAIGNS);
       expect(d.allowed).toBe(false);
-      expect(tenantTrial.getActive).toHaveBeenCalledWith(CLINIC_B, undefined);
+      expect(tenantTrial.getAccessState).toHaveBeenCalledWith(CLINIC_B, undefined);
     });
   });
 

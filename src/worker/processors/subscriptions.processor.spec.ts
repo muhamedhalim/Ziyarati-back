@@ -109,7 +109,7 @@ describe('SubscriptionsProcessor', () => {
   afterEach(() => jest.clearAllMocks());
 
   // `subscriptions.find` is called by process()'s existing due-count sweep
-  // FIRST, then by the 4 new sweeps (warnExpiringSoon, transitionToGrace,
+  // FIRST, then by the 5 new sweeps (endNonRenewing, warnExpiringSoon, transitionToGrace,
   // warnGraceEndingSoon, transitionGraceExpired) in order — default every
   // call to empty so a test only has to prime the ONE call it cares about.
   function primeEmptyExcept(overrides: Partial<Record<number, unknown[]>>) {
@@ -185,7 +185,7 @@ describe('SubscriptionsProcessor', () => {
         return { affected: 1 };
       });
       primeEmptyExcept({
-        2: [
+        3: [
           {
             id: 'sub-1',
             status: SubscriptionStatus.ACTIVE,
@@ -207,7 +207,7 @@ describe('SubscriptionsProcessor', () => {
         new Error('db hiccup'),
       );
       primeEmptyExcept({
-        2: [
+        3: [
           {
             id: 'sub-1',
             status: SubscriptionStatus.ACTIVE,
@@ -241,8 +241,8 @@ describe('SubscriptionsProcessor', () => {
         tenant: TENANT,
         plan: { name: 'Pro' },
       };
-      // sweep order: due-count(0), expiring-soon(1), transitionToGrace(2), grace-ending-soon(3), grace-expired(4)
-      primeEmptyExcept({ 2: [sub] });
+      // sweep order: due-count(0), endNonRenewing(1), expiring-soon(2), transitionToGrace(3), grace-ending-soon(4), grace-expired(5)
+      primeEmptyExcept({ 3: [sub] });
 
       const result = await runCheck();
 
@@ -280,7 +280,7 @@ describe('SubscriptionsProcessor', () => {
         grace_started_at: new Date(Date.now() - (GRACE_DAYS + 1) * 86_400_000),
         tenant: TENANT,
       };
-      primeEmptyExcept({ 4: [sub] });
+      primeEmptyExcept({ 5: [sub] });
 
       const result = await runCheck();
 
@@ -309,7 +309,7 @@ describe('SubscriptionsProcessor', () => {
         tenant: TENANT,
         plan: { name: 'Pro' },
       };
-      primeEmptyExcept({ 2: [sub] });
+      primeEmptyExcept({ 3: [sub] });
       // The settlement committed in between: the conditional UPDATE matches no row any more.
       (subscriptions.update as jest.Mock).mockResolvedValueOnce({ affected: 0 });
 
@@ -328,7 +328,7 @@ describe('SubscriptionsProcessor', () => {
         grace_started_at: new Date(Date.now() - (GRACE_DAYS + 1) * 86_400_000),
         tenant: TENANT,
       };
-      primeEmptyExcept({ 4: [sub] });
+      primeEmptyExcept({ 5: [sub] });
       (subscriptions.update as jest.Mock).mockResolvedValueOnce({ affected: 0 });
 
       const result = await runCheck();
@@ -346,7 +346,7 @@ describe('SubscriptionsProcessor', () => {
         tenant: TENANT,
         plan: { name: 'Pro' },
       };
-      primeEmptyExcept({ 1: [sub] });
+      primeEmptyExcept({ 2: [sub] });
 
       const result = await runCheck();
 
@@ -363,10 +363,11 @@ describe('SubscriptionsProcessor', () => {
       const sub = {
         id: 'sub-4',
         status: SubscriptionStatus.PAST_DUE,
+        ends_at: new Date(Date.now() - (GRACE_DAYS - 1) * 86_400_000),
         grace_started_at: new Date(Date.now() - (GRACE_DAYS - 1) * 86_400_000), // 1 day of grace left
         tenant: TENANT,
       };
-      primeEmptyExcept({ 3: [sub] });
+      primeEmptyExcept({ 4: [sub] });
 
       const result = await runCheck();
 
@@ -390,7 +391,7 @@ describe('SubscriptionsProcessor', () => {
         tenant: TENANT,
         plan: {},
       };
-      primeEmptyExcept({ 2: [sub] });
+      primeEmptyExcept({ 3: [sub] });
 
       await runCheck();
 
@@ -417,7 +418,7 @@ describe('SubscriptionsProcessor', () => {
         tenant: TENANT,
         plan: {},
       };
-      primeEmptyExcept({ 2: [sub] });
+      primeEmptyExcept({ 3: [sub] });
 
       await runCheck();
 
@@ -448,7 +449,7 @@ describe('SubscriptionsProcessor', () => {
         tenant: TENANT,
         plan: {},
       };
-      primeEmptyExcept({ 2: [sub] });
+      primeEmptyExcept({ 3: [sub] });
       await runCheck();
       expect(renewal.processDueBills).not.toHaveBeenCalled();
     });

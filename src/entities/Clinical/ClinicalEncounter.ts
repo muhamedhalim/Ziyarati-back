@@ -25,6 +25,11 @@ import { User } from '../Auth&RBAC/User';
 @Entity('clinical_encounters')
 @Index('IDX_clinical_encounters_timeline', ['tenant', 'customer'])
 @Index('IDX_clinical_encounters_appointment', ['tenant', 'appointment'])
+// One encounter per appointment (queue clinical popup finds-or-creates it).
+@Index('UQ_clinical_encounters_appointment', ['tenant', 'appointment'], {
+  unique: true,
+  where: '"appointmentId" IS NOT NULL',
+})
 export class ClinicalEncounter {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

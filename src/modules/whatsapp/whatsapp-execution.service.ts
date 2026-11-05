@@ -311,7 +311,7 @@ export class WhatsappExecutionService {
       1,
     );
     if (!admission.applied) {
-      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+      throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
         message: `Usage limit reached for ${USAGE_METRIC.WHATSAPP_MESSAGES} (${admission.used}/${admission.limit})`,
         publicContext: {
           metric: USAGE_METRIC.WHATSAPP_MESSAGES,

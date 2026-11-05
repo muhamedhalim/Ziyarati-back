@@ -9,6 +9,7 @@ import {
   DeleteDateColumn,
 } from 'typeorm';
 import { Tenant } from './Tenant';
+import { decimalTransformer } from '../../common/transformers/decimal.transformer';
 
 @Entity('branches')
 @Index(['tenant'])
@@ -27,6 +28,39 @@ export class Branch {
 
   @Column({ type: 'uuid', nullable: true })
   city_id?: string;
+
+  /**
+   * Map-picked point (WGS84). Both set or both null (DB CHECK). Null for
+   * branches whose owner never picked a spot on the map.
+   */
+  @Column({
+    type: 'numeric',
+    precision: 10,
+    scale: 7,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  latitude?: number | null;
+
+  @Column({
+    type: 'numeric',
+    precision: 10,
+    scale: 7,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  longitude?: number | null;
+
+  /** District / neighbourhood, as detected from the map and editable by the owner. */
+  @Column({ type: 'varchar', length: 150, nullable: true })
+  district?: string | null;
+
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  postal_code?: string | null;
+
+  /** ISO 3166-1 alpha-2, upper case. */
+  @Column({ type: 'varchar', length: 2, nullable: true })
+  country_code?: string | null;
 
   @Column({ nullable: true })
   phone?: string;

@@ -139,6 +139,23 @@ export const SUBPROCESSORS: readonly Subprocessor[] = [
       'No card number or CVV ever enters this system; hosted payment page only',
   }),
   proc({
+    id: 'geoapify',
+    name: 'Geoapify (address search and reverse geocoding)',
+    purpose:
+      'Branch map picker: turns typed address text or a map point into a structured address; also serves the map tiles to the browser',
+    state: 'active',
+    dataClasses: ['D1'],
+    flows: [],
+    healthData: false,
+    egressHosts: ['api.geoapify.com'],
+    referenceHosts: ['maps.geoapify.com'],
+    region: 'VC',
+    retention: 'VC',
+    control:
+      'Server-side proxy only (key never reaches the browser); sends just the typed query text or a clinic-picked coordinate - no tenant, user or patient identifier; per-clinic rate limit; branch managers only',
+    note: 'The browser fetches map tiles directly from maps.geoapify.com with a separate, referrer-restricted public key; tile requests carry the viewed area, not any account data.',
+  }),
+  proc({
     id: 'resend',
     name: 'Resend',
     purpose: 'Former transactional email provider; code path removed (Amazon SES is the only provider)',

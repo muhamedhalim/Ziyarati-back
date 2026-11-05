@@ -31,6 +31,36 @@ function firstResultSet(result: unknown[]): unknown[] {
   return Array.isArray(result[0]) ? (result[0] as unknown[]) : result;
 }
 
+/**
+ * SQL: "this clinic holds no subscription that should cost it its automatic
+ * trial". Written once so `startOnFirstApproval` and the backfill migration
+ * (`1730149000000-BackfillLostClinicTrials`) cannot disagree.
+ *
+ * Any subscription row — soft-deleted included — means the clinic already had a
+ * plan trial or paid access, EXCEPT one that never became either: still
+ * PENDING_PAYMENT, or CANCELLED with no money ever captured on it
+ * (an INITIAL checkout abandoned while the clinic was still pending approval,
+ * which the pending-payment expiry later cancelled). Such a row used to
+ * forfeit the trial (BAO-04) although the clinic had paid for and used nothing.
+ * A cancelled row that DID capture money (PAID / REFUNDED invoice) still counts.
+ *
+ * @param tenantRef SQL expression for the clinic id (a bind parameter or column)
+ */
+export function noTrialForfeitingSubscriptionSql(tenantRef: string): string {
+  return `NOT EXISTS (
+                SELECT 1 FROM "subscriptions" s
+                 WHERE s."tenantId" = ${tenantRef}
+                   AND NOT (
+                         s."status" IN ('PENDING_PAYMENT', 'CANCELLED')
+                     AND NOT EXISTS (
+                           SELECT 1 FROM "subscription_invoices" i
+                            WHERE i."subscription_id" = s."id"::text
+                              AND i."status" IN ('PAID', 'REFUNDED')
+                         )
+                       )
+              )`;
+}
+
 /** The registry bounds of `billing.trial_duration_days` (settings.registry.ts). */
 const MIN_TRIAL_DAYS = 1;
 const MAX_TRIAL_DAYS = 365;
@@ -90,7 +120,9 @@ export class TenantTrialService {
    * approval leaves no window), in FREE and PAID mode alike — but only when
    * this is its FIRST approval (`previousStatus` is a never-approved state)
    * and it has no subscription history (soft-deleted rows count: a plan trial
-   * or a purchase made while pending already was its trial / is paid access).
+   * or a purchase made while pending already was its trial / is paid access) —
+   * except a subscription that never became either: an unpaid, abandoned
+   * checkout (see {@link noTrialForfeitingSubscriptionSql}).
    *
    * Written once: the conditional UPDATE takes the row lock, so a concurrent
    * second call re-checks `IS NULL` after the first commits and writes nothing.
@@ -111,9 +143,7 @@ export class TenantTrialService {
               "trial_ends_at"    = now() + make_interval(hours => $2::int * 24)
         WHERE "id" = $1
           AND "trial_started_at" IS NULL
-          AND NOT EXISTS (
-                SELECT 1 FROM "subscriptions" s WHERE s."tenantId" = $1
-              )
+          AND ${noTrialForfeitingSubscriptionSql('$1')}
         RETURNING "id"`,
       [tenantId, days],
     );
@@ -167,6 +197,58 @@ export class TenantTrialService {
           endsAt: new Date(row.trial_ends_at),
         }
       : null;
+  }
+
+  /**
+   * The clinic's standing AND its trial window from ONE read of its `tenants`
+   * row — what `AccessControlService.resolveBase` needs first, in every
+   * billing mode: a clinic that is not APPROVED and active has no access path
+   * at all, whatever else it holds. A missing or soft-deleted row is reported
+   * as `exists: false` so the caller fails closed.
+   *
+   * `trial` follows {@link getActive}'s rule exactly (exclusive end, database
+   * clock), so the two can never disagree about whether a window is running.
+   */
+  async getAccessState(
+    tenantId: string,
+    manager?: EntityManager,
+  ): Promise<{
+    exists: boolean;
+    approvalStatus: TenantApprovalStatus | null;
+    isActive: boolean;
+    trial: TenantTrialWindow | null;
+  }> {
+    const runner = manager ?? this.dataSource;
+    const rows: {
+      approval_status: TenantApprovalStatus;
+      is_active: boolean;
+      trial_started_at: Date | null;
+      trial_ends_at: Date | null;
+      trial_running: boolean;
+    }[] = await runner.query(
+      `SELECT "approval_status", "is_active", "trial_started_at", "trial_ends_at",
+              ("trial_started_at" IS NOT NULL
+               AND "trial_ends_at" > clock_timestamp()) AS "trial_running"
+         FROM "tenants"
+        WHERE "id" = $1 AND "deleted_at" IS NULL`,
+      [tenantId],
+    );
+    const row = rows[0];
+    if (!row) {
+      return { exists: false, approvalStatus: null, isActive: false, trial: null };
+    }
+    return {
+      exists: true,
+      approvalStatus: row.approval_status,
+      isActive: row.is_active === true,
+      trial:
+        row.trial_running && row.trial_started_at && row.trial_ends_at
+          ? {
+              startedAt: new Date(row.trial_started_at),
+              endsAt: new Date(row.trial_ends_at),
+            }
+          : null,
+    };
   }
 
   /** Whether this clinic has ever been given a clinic-level trial (running or spent). */

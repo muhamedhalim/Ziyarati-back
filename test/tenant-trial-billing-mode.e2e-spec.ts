@@ -68,6 +68,7 @@ import { ClinicImportService } from '../src/modules/platform-sales/clinic-import
 import { SystemSettingService } from '../src/modules/platform/system-setting.service';
 import { SettingKey } from '../src/modules/platform/settings.registry';
 import { TenantTrialWindow1730146000000 } from '../src/migrations/1730146000000-TenantTrialWindow';
+import { BackfillLostClinicTrials1730149000000 } from '../src/migrations/1730149000000-BackfillLostClinicTrials';
 
 const API = '/api/v1';
 const DAY_S = 86_400;
@@ -766,6 +767,243 @@ describe('Automatic clinic trial in FREE and PAID mode — real Postgres', () =>
       await sql(`UPDATE subscriptions SET status = 'ACTIVE' WHERE id = $1`, [
         p.subscriptionId,
       ]);
+    });
+  });
+
+  // ═══ 4b. BAO-04 / D-3 / D-4: an abandoned pre-approval checkout ═══ //
+
+  describe('an abandoned pre-approval checkout (BAO-04)', () => {
+    let planId: string;
+
+    beforeAll(async () => {
+      await setMode(true);
+      [{ id: planId }] = await sql<{ id: string }>(
+        `INSERT INTO subscription_plans (name, price, billing_cycle, is_active, is_custom)
+         VALUES ($1, 99, 'MONTHLY', true, false) RETURNING id`,
+        [`bao04-plan-${randomUUID().slice(0, 8)}`],
+      );
+    });
+    afterAll(async () => {
+      await sql(
+        `DELETE FROM subscription_invoices WHERE subscription_id IN
+           (SELECT id::text FROM subscriptions WHERE "planId" = $1)`,
+        [planId],
+      );
+      await sql(`DELETE FROM subscriptions WHERE "planId" = $1`, [planId]);
+      await sql(`DELETE FROM subscription_plans WHERE id = $1`, [planId]);
+    });
+
+    const pay = (token: string, body: Record<string, unknown>) =>
+      request(e2e.app.getHttpServer())
+        .post(`${API}/subscriptions`)
+        .set(...authHeader(token))
+        .send(body);
+
+    /** A subscription row as a clinic's abandoned checkout leaves it. */
+    const seedRow = async (
+      tenantId: string,
+      status: string,
+      invoiceStatus?: string,
+    ) => {
+      const [row] = await sql<{ id: string }>(
+        `INSERT INTO subscriptions ("tenantId", "planId", status, starts_at, ends_at, auto_renew)
+         VALUES ($1, $2, $3, now(), now() + interval '30 days', true) RETURNING id`,
+        [tenantId, planId, status],
+      );
+      if (invoiceStatus) {
+        await sql(
+          `INSERT INTO subscription_invoices
+             (subscription_id, tenant_id, amount, currency, status, period_start, period_end)
+           VALUES ($1, $2, 99, 'SAR', $3, now(), now() + interval '30 days')`,
+          [row.id, tenantId, invoiceStatus],
+        );
+      }
+      return row.id;
+    };
+
+    it('D-3: a clinic awaiting approval cannot buy a plan — 409, no row, no invoice', async () => {
+      const reg = await register('bao04-block');
+      const res = await pay(reg.token, { planId }).expect(409);
+      expect(JSON.stringify(res.body)).toMatch(/has to be approved/i);
+      expect(await subscriptionCount(reg.tenantId)).toBe(0);
+      const invoices = await sql(
+        `SELECT 1 FROM subscription_invoices WHERE tenant_id = $1`,
+        [reg.tenantId],
+      );
+      expect(invoices).toHaveLength(0);
+      expect((await windowOf(reg.tenantId)).trial_started_at).toBeNull();
+    });
+
+    it('after approval the same clinic gets its trial AND can buy a plan', async () => {
+      const reg = await register('bao04-after');
+      await pay(reg.token, { planId }).expect(409);
+      await approve(reg.tenantId);
+      expect(Number((await windowOf(reg.tenantId)).span_s)).toBe(14 * DAY_S);
+      const res = await pay(reg.token, { planId });
+      expect([200, 201]).toContain(res.status);
+      expect(await subscriptionCount(reg.tenantId)).toBe(1);
+      // The trial it was given is untouched by the purchase.
+      expect(Number((await windowOf(reg.tenantId)).span_s)).toBe(14 * DAY_S);
+    });
+
+    it('an unpaid CANCELLED checkout left from before the fix no longer forfeits the trial', async () => {
+      const id = await platformCreate();
+      await seedRow(id, 'CANCELLED');
+      await approve(id);
+      expect(Number((await windowOf(id)).span_s)).toBe(14 * DAY_S);
+      expect((await decide(id)).source).toBe(AccessSource.TENANT_TRIAL);
+    });
+
+    it('…and so does a checkout still waiting for payment (PENDING_PAYMENT)', async () => {
+      const id = await platformCreate();
+      await seedRow(id, 'PENDING_PAYMENT', 'OPEN');
+      await approve(id);
+      expect(Number((await windowOf(id)).span_s)).toBe(14 * DAY_S);
+    });
+
+    it('a CANCELLED subscription that captured money (PAID / REFUNDED invoice) still counts: no trial', async () => {
+      for (const invoiceStatus of ['PAID', 'REFUNDED']) {
+        const id = await platformCreate();
+        await seedRow(id, 'CANCELLED', invoiceStatus);
+        await approve(id);
+        expect((await windowOf(id)).trial_started_at).toBeNull();
+      }
+    });
+
+    it('an ACTIVE / TRIAL row still counts, as before: no trial', async () => {
+      for (const status of ['ACTIVE', 'TRIAL', 'PAST_DUE']) {
+        const id = await platformCreate();
+        await seedRow(id, status);
+        await approve(id);
+        expect((await windowOf(id)).trial_started_at).toBeNull();
+      }
+    });
+
+    it('an abandoned row beside a paid one: the paid one wins, no trial', async () => {
+      const id = await platformCreate();
+      await seedRow(id, 'CANCELLED');
+      await seedRow(id, 'ACTIVE');
+      await approve(id);
+      expect((await windowOf(id)).trial_started_at).toBeNull();
+    });
+  });
+
+  // ═══ 4c. D-4: restoring the trials already lost ═══ //
+
+  describe('backfill of lost trials (BackfillLostClinicTrials, D-4)', () => {
+    it('restores only the still-running remainder, only for abandoned pre-approval checkouts, never duplicating or extending a window; idempotent', async () => {
+      await setMode(true);
+      const mk = (label: string) => createOwnerFixture(e2e, label);
+      const lost = await mk('lt-lost');
+      const lostPending = await mk('lt-lostpending');
+      const paid = await mk('lt-paid');
+      const after = await mk('lt-after');
+      const old = await mk('lt-old');
+      const kept = await mk('lt-kept');
+      const none = await mk('lt-none');
+      const all = [lost, lostPending, paid, after, old, kept, none];
+      cleanup.push(...all.map((f) => f.tenantId));
+      await sql(
+        `UPDATE tenants SET trial_started_at = NULL, trial_ends_at = NULL WHERE id = ANY($1)`,
+        [all.map((f) => f.tenantId)],
+      );
+      const approvedAgo = (tenantId: string, ago: string) =>
+        sql(
+          `INSERT INTO tenant_approval_events ("tenantId", action, acted_by, created_at)
+           VALUES ($1, 'APPROVED', 'e2e', clock_timestamp() - $2::interval)`,
+          [tenantId, ago],
+        );
+      for (const f of [lost, lostPending, paid, after, kept, none]) {
+        await approvedAgo(f.tenantId, '3 days');
+      }
+      await approvedAgo(old.tenantId, '40 days');
+
+      const [plan] = await sql<{ id: string }>(
+        `INSERT INTO subscription_plans (name, price, billing_cycle, is_active, is_custom)
+         VALUES ($1, 99, 'MONTHLY', false, false) RETURNING id`,
+        [`lt-plan-${randomUUID().slice(0, 8)}`],
+      );
+      // created_at is when the row was written: BEFORE approval for the
+      // abandoned checkouts, AFTER it for a clinic that cancelled once in use.
+      const row = async (
+        tenantId: string,
+        status: string,
+        createdAgo: string,
+        invoiceStatus?: string,
+      ) => {
+        const [r] = await sql<{ id: string }>(
+          `INSERT INTO subscriptions ("tenantId", "planId", status, starts_at, ends_at, created_at)
+           VALUES ($1, $2, $3, now() - interval '5 days', now() + interval '25 days',
+                   clock_timestamp() - $4::interval) RETURNING id`,
+          [tenantId, plan.id, status, createdAgo],
+        );
+        if (invoiceStatus) {
+          await sql(
+            `INSERT INTO subscription_invoices
+               (subscription_id, tenant_id, amount, currency, status, period_start, period_end)
+             VALUES ($1, $2, 99, 'SAR', $3, now() - interval '5 days', now() + interval '25 days')`,
+            [r.id, tenantId, invoiceStatus],
+          );
+        }
+      };
+      await row(lost.tenantId, 'CANCELLED', '5 days');
+      await row(lostPending.tenantId, 'PENDING_PAYMENT', '5 days', 'OPEN');
+      await row(paid.tenantId, 'CANCELLED', '5 days', 'PAID');
+      await row(after.tenantId, 'CANCELLED', '1 day'); // cancelled AFTER approval
+      await row(old.tenantId, 'CANCELLED', '45 days');
+      await row(kept.tenantId, 'CANCELLED', '5 days');
+      await sql(
+        `UPDATE tenants SET trial_started_at = '2026-01-01T00:00:00Z',
+                            trial_ends_at = '2026-01-15T00:00:00Z' WHERE id = $1`,
+        [kept.tenantId],
+      );
+      // none: no subscription at all — the earlier backfill's case, not this one.
+
+      const run = async () => {
+        const qr = e2e.dataSource.createQueryRunner();
+        await qr.connect();
+        try {
+          await new BackfillLostClinicTrials1730149000000().up(qr);
+        } finally {
+          await qr.release();
+        }
+      };
+      await run();
+
+      for (const f of [lost, lostPending]) {
+        const w = await windowOf(f.tenantId);
+        expect(w.trial_started_at).not.toBeNull();
+        expect(Number(w.span_s)).toBe(14 * DAY_S); // exactly N x 24h
+        const [{ days_ago }] = await sql<{ days_ago: string }>(
+          `SELECT round(EXTRACT(EPOCH FROM (clock_timestamp() - trial_started_at)) / 86400)::text AS days_ago
+             FROM tenants WHERE id = $1`,
+          [f.tenantId],
+        );
+        expect(days_ago).toBe('3'); // its FIRST approval — the remainder, not a fresh window
+        expect((await decide(f.tenantId)).source).toBe(AccessSource.TENANT_TRIAL);
+      }
+      expect((await windowOf(paid.tenantId)).trial_started_at).toBeNull();
+      expect((await windowOf(after.tenantId)).trial_started_at).toBeNull();
+      expect((await windowOf(old.tenantId)).trial_started_at).toBeNull(); // window long over
+      expect((await windowOf(none.tenantId)).trial_started_at).toBeNull();
+      expect(
+        new Date((await windowOf(kept.tenantId)).trial_ends_at!).toISOString(),
+      ).toBe('2026-01-15T00:00:00.000Z'); // never moved or extended
+
+      const before = await windowOf(lost.tenantId);
+      await run(); // idempotent
+      const again = await windowOf(lost.tenantId);
+      expect(new Date(again.trial_started_at!).getTime()).toBe(
+        new Date(before.trial_started_at!).getTime(),
+      );
+
+      await sql(
+        `DELETE FROM subscription_invoices WHERE subscription_id IN
+           (SELECT id::text FROM subscriptions WHERE "planId" = $1)`,
+        [plan.id],
+      );
+      await sql(`DELETE FROM subscriptions WHERE "planId" = $1`, [plan.id]);
+      await sql(`DELETE FROM subscription_plans WHERE id = $1`, [plan.id]);
     });
   });
 

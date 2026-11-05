@@ -20,7 +20,7 @@ const TENANT = 't1';
 describe('CustomerService', () => {
   let service: CustomerService;
   let customers: MockRepository;
-  let usage: { assertResourceWithinLimit: jest.Mock };
+  let usage: { withCountCap: jest.Mock };
   let staffScope: { hasAppointmentWithCustomer: jest.Mock };
 
   let identityLock: jest.Mock;
@@ -50,8 +50,21 @@ describe('CustomerService', () => {
           ? { joinColumns: [{ databaseName: 'tenantId' }] }
           : undefined,
     };
+    // `withCountCap` (BAO-06) runs the count and the write on ONE manager; here a
+    // pass-through that hands both the same fake manager the identity lock uses.
     usage = {
-      assertResourceWithinLimit: jest.fn().mockResolvedValue(undefined),
+      withCountCap: jest.fn(
+        async (
+          _tenantId: string,
+          _caps: unknown,
+          count: (m: unknown) => Promise<number>,
+          write: (m: unknown) => Promise<unknown>,
+        ) => {
+          const manager = { query: identityLock, getRepository: () => customers };
+          await count(manager);
+          return write(manager);
+        },
+      ),
     };
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -70,22 +83,41 @@ describe('CustomerService', () => {
     // `max_customers` is a real plan cap and "add a patient" is the deliberate
     // action it should refuse. Scoped to CRM, so a tenant running on a
     // super-admin grant (no plan) passes rather than 404ing.
-    it('checks the max_customers plan cap before writing', async () => {
+    it('checks the max_customers plan cap, atomically with the insert', async () => {
       customers.findOne.mockResolvedValueOnce(null);
       customers.count.mockResolvedValueOnce(7);
       await service.create(TENANT, {
         phone: '+966500',
         email: 'a@b.com',
       } as any);
-      expect(usage.assertResourceWithinLimit).toHaveBeenCalledWith(
+      expect(usage.withCountCap).toHaveBeenCalledWith(
         TENANT,
-        'customers',
-        7,
+        [{ resource: 'customers' }],
+        expect.any(Function),
+        expect.any(Function),
+      );
+      // The count is read through the transaction's own repository.
+      expect(customers.count).toHaveBeenCalledWith({
+        where: { tenant: { id: TENANT } },
+      });
+    });
+
+    it('the insert and the same-patient check join the cap transaction instead of opening a nested one', async () => {
+      customers.save.mockResolvedValueOnce({ id: 'c1' });
+      await service.create(TENANT, { phone: '+966500', email: 'a@b.com' } as any);
+      expect(
+        (customers as unknown as { manager: { transaction: jest.Mock } })
+          .manager.transaction,
+      ).not.toHaveBeenCalled();
+      // …and the per-(tenant, phone) advisory lock is still taken, inside it.
+      expect(identityLock).toHaveBeenCalledWith(
+        'SELECT pg_advisory_xact_lock(hashtext($1))',
+        [expect.stringContaining(TENANT)],
       );
     });
 
     it('does not write when the plan cap refuses', async () => {
-      usage.assertResourceWithinLimit.mockRejectedValueOnce(
+      usage.withCountCap.mockRejectedValueOnce(
         Object.assign(new Error('cap'), {
           code: ErrorCode.UNPROCESSABLE_ENTITY,
         }),

@@ -2,7 +2,7 @@ import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Not, Repository } from 'typeorm';
+import { IsNull, LessThanOrEqual, Not, Repository } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
@@ -22,6 +22,9 @@ import { TenantTrialService } from './tenant-trial.service';
 import { computeNextPeriodEnd } from './subscription-period.util';
 import {
   effectiveSubscriptionStatus,
+  endedForGood,
+  graceEndsAtOf,
+  graceStartOf,
   resolveGraceDays,
 } from './subscription-status';
 import { AccessControlService } from './access-control.service';
@@ -103,6 +106,10 @@ export interface TrialEligibility {
   /** Additive — when `reason` is `TRIAL_ACTIVE`: the clinic's automatic trial ends here. */
   trialEndsAt: Date | null;
 }
+
+/** Refusal of any plan purchase before the clinic's first approval (D-3). */
+export const SUBSCRIBE_BEFORE_APPROVAL_MESSAGE =
+  'Your clinic has to be approved by the platform before you can subscribe to a plan. Your free trial starts automatically when it is approved.';
 
 const TRIAL_BLOCK_MESSAGE: Record<TrialBlockReason, string> = {
   FREE_MODE:
@@ -247,14 +254,59 @@ export class SubscriptionService {
     return { eligible: reason === null, durationDays, reason, trialEndsAt };
   }
 
-  private findLiveSubscription(tenantId: string): Promise<Subscription | null> {
-    return this.subscriptions.findOne({
+  private async findLiveSubscription(
+    tenantId: string,
+  ): Promise<Subscription | null> {
+    const row = await this.subscriptions.findOne({
       where: {
         tenant: { id: tenantId },
         status: Not(SubscriptionStatus.CANCELLED),
         deleted_at: IsNull(),
       },
     });
+    // A subscription that has ended for good is not live, whether or not the
+    // sweep has caught up yet — and it must be CLOSED before a new one is created
+    // (one live subscription per tenant is a unique index).
+    if (row && (await this.closeIfEnded(tenantId, row))) return null;
+    return row;
+  }
+
+  /**
+   * A non-renewing subscription (cancel at period end, a legacy trial) whose term
+   * is over is already CANCELLED in every read (`effectiveSubscriptionStatus`);
+   * the sweep only catches the stored column up, once a day. A clinic acting
+   * before that — resubscribing, reactivating — must not be told it still has a
+   * subscription, so the same close is applied here, conditionally: only while the
+   * row is still the one read and still not renewing.
+   */
+  private async closeIfEnded(
+    tenantId: string,
+    row: Subscription,
+  ): Promise<boolean> {
+    if (row.status === SubscriptionStatus.CANCELLED) return true;
+    const now = new Date();
+    if (!endedForGood(row, now)) return false;
+    const res = await this.subscriptions.update(
+      row.status === SubscriptionStatus.TRIAL
+        ? {
+            id: row.id,
+            status: SubscriptionStatus.TRIAL,
+            ends_at: LessThanOrEqual(now),
+            deleted_at: IsNull(),
+          }
+        : {
+            id: row.id,
+            status: row.status,
+            auto_renew: false,
+            ends_at: LessThanOrEqual(now),
+            deleted_at: IsNull(),
+          },
+      { status: SubscriptionStatus.CANCELLED },
+    );
+    if (!res.affected) return false; // it changed under us: not ended after all
+    row.status = SubscriptionStatus.CANCELLED;
+    this.access.invalidate(tenantId);
+    return true;
   }
 
   async create(
@@ -271,6 +323,15 @@ export class SubscriptionService {
         });
       }
     } else {
+      // D-3 / BAO-04: nothing is bought before the platform has approved the
+      // clinic. It cannot use the product until then, and a subscription row
+      // created now (an abandoned checkout, a plan chosen blind) would sit in its
+      // history and cost it the automatic trial it is owed at approval.
+      if (await this.tenantTrial?.awaitsFirstApproval(tenantId)) {
+        throw new AppError(ErrorCode.CONFLICT, {
+          message: SUBSCRIBE_BEFORE_APPROVAL_MESSAGE,
+        });
+      }
       if (await this.findLiveSubscription(tenantId)) {
         throw new AppError(ErrorCode.CONFLICT, {
           message: TRIAL_BLOCK_MESSAGE.ALREADY_SUBSCRIBED,
@@ -482,6 +543,15 @@ export class SubscriptionService {
       // (`ScheduledPlanChangeService`), and turning auto-renew back on has the
       // renewal bill it as before.
       await this.patch(current, { auto_renew: false });
+      // The renewal invoice for the term it will not start is moot — and once
+      // `ends_at` passes the subscription is CANCELLED, which cannot apply a
+      // payment for it. A payment in flight is left alone (never orphan money);
+      // turning auto-renew back on lets the renewal job bill the next term afresh.
+      await this.billing.voidSupersededOpenInvoices(
+        current.id,
+        'Cancelled at period end',
+        'renewal',
+      );
     }
     current.auto_renew = false;
     if (neverPaid) {
@@ -533,6 +603,10 @@ export class SubscriptionService {
         message: 'No subscription found for this tenant',
       });
     }
+    // Ended for good but not yet written down: it is CANCELLED, so it comes back
+    // through payment like any other lapsed subscription — never by merely
+    // switching auto-renew back on.
+    await this.closeIfEnded(tenantId, subscription);
     if (subscription.status === SubscriptionStatus.ACTIVE) {
       return this.resumeAutoRenew(tenantId, subscription);
     }
@@ -584,14 +658,12 @@ export class SubscriptionService {
    * read-only endpoints must NEVER call this.
    */
   async assertBillableActionAllowed(tenantId: string): Promise<void> {
-    const subscription = await this.subscriptions.findOne({
-      where: { tenant: { id: tenantId }, deleted_at: IsNull() },
-      order: { created_at: 'DESC' },
-    });
-    if (!subscription) return; // no subscription at all is AccessControlService's concern, not this gate's
-    if (
-      this.getEffectiveStatus(subscription) === SubscriptionStatus.GRACE_EXPIRED
-    ) {
+    // The ONE rule lives in the access decision (`isBillableAllowed`): this used
+    // to read the newest subscription itself and refuse on GRACE_EXPIRED alone,
+    // so a tenant in platform FREE mode, on a running trial or holding an admin
+    // free-access grant — all of which outrank a stale subscription row — was
+    // refused here while the HTTP write gate, asking the decision, let it in.
+    if (!(await this.access.isBillableAllowed(tenantId))) {
       throw new AppError(ErrorCode.SUBSCRIPTION_GRACE_EXPIRED);
     }
   }
@@ -1229,12 +1301,11 @@ export class SubscriptionService {
         break;
       case SubscriptionStatus.PAST_DUE:
         accessState = 'expired-in-grace';
-        if (subscription.grace_started_at) {
-          graceEndsAt = new Date(
-            subscription.grace_started_at.getTime() +
-              graceDurationDays * 86_400_000,
-          );
-        }
+        // Counted from ends_at, like the status itself.
+        graceEndsAt = graceEndsAtOf(
+          graceStartOf(subscription),
+          graceDurationDays,
+        );
         break;
       default: // ACTIVE / TRIAL
         accessState = 'active';
@@ -1295,7 +1366,7 @@ export class SubscriptionService {
       relations: { plan: true, pending_plan: true },
       order: { created_at: 'DESC' },
     });
-    if (!subscription) {
+    if (!subscription || (await this.closeIfEnded(tenantId, subscription))) {
       throw new AppError(ErrorCode.NOT_FOUND, {
         message: 'No active subscription found for this tenant',
       });

@@ -154,11 +154,14 @@ export class BillingService {
    *
    * `scope: 'all'` drops the kind filter: an immediate cancellation leaves no use for
    * ANY unpaid invoice, but the same "nobody is paying it" rule still holds.
+   * `scope: 'renewal'` is for cancel-at-period-end: the invoice for the term the
+   * clinic has just decided not to start is moot (and, once the term is over, the
+   * subscription is CANCELLED and could no longer apply a payment for it).
    */
   async voidSupersededOpenInvoices(
     subscriptionId: string,
     reason: string,
-    scope: 'superseded' | 'all' = 'superseded',
+    scope: 'superseded' | 'all' | 'renewal' = 'superseded',
   ): Promise<number> {
     const now = Date.now();
     const claimFree = chargeClaimFree(now);
@@ -173,8 +176,14 @@ export class BillingService {
       .where('subscription_id = :subscriptionId', { subscriptionId })
       .andWhere('status = :open', { open: InvoiceStatus.OPEN })
       .andWhere(
-        scope === 'all' ? '1 = 1' : '(kind IS NULL OR kind = :upgrade)',
-        { upgrade: SubscriptionInvoiceKind.UPGRADE },
+        scope === 'all'
+          ? '1 = 1'
+          : scope === 'renewal'
+            ? 'kind = :renewal'
+            : '(kind IS NULL OR kind = :upgrade)',
+        scope === 'renewal'
+          ? { renewal: SubscriptionInvoiceKind.RENEWAL }
+          : { upgrade: SubscriptionInvoiceKind.UPGRADE },
       )
       // Not while a charge is live OR unresolved: voiding under it would orphan money.
       .andWhere(claimFree.sql, claimFree.params)

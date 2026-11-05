@@ -1,6 +1,13 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { FindOptionsWhere, ILike, In, Raw, Repository } from 'typeorm';
+import {
+  EntityManager,
+  FindOptionsWhere,
+  ILike,
+  In,
+  Raw,
+  Repository,
+} from 'typeorm';
 
 import { Customer } from '../../entities/CRM/Customer';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
@@ -111,17 +118,12 @@ export class CustomerService {
     ctx: CustomerWriteContext = {},
   ): Promise<Customer> {
     // `max_customers` is a real plan cap and this is the deliberate "add a
-    // patient" action, so it is the right place to refuse. Deliberately NOT
-    // applied to `findOrCreateForBooking` below: refusing there would abort a
-    // booking for a patient already mid-conversation with the clinic, turning a
-    // billing limit into a lost appointment. Scoped to CRM via
-    // `RESOURCE_LIMIT_FEATURE`, so a tenant running on a super-admin grant (no
-    // plan, `UNMETERED_BY_PLAN`) passes rather than 404ing.
-    await this.usage.assertResourceWithinLimit(
-      tenantId,
-      'customers',
-      await this.customers.count({ where: { tenant: { id: tenantId } } }),
-    );
+    // patient" action, so it is the right place to refuse (enforced below, atomic
+    // with the insert). Deliberately NOT applied to `findOrCreateForBooking`:
+    // refusing there would abort a booking for a patient already mid-conversation
+    // with the clinic, turning a billing limit into a lost appointment. Scoped to
+    // CRM via `RESOURCE_LIMIT_FEATURE`, so a tenant running on a super-admin
+    // grant (no plan, `UNMETERED_BY_PLAN`) passes rather than 404ing.
     if (dto.national_id) {
       await this.assertNationalIdUnique(tenantId, dto.national_id);
     }
@@ -157,18 +159,32 @@ export class CustomerService {
     // refused with a pointer to the first. Check and insert run under a lock
     // keyed on (tenant, phone digits), so two concurrent "Add patient" clicks
     // cannot both pass the check.
-    const saved = await this.withPatientIdentityLock(
+    // BAO-06: the plan cap is checked UNDER a per-tenant lock and the insert
+    // happens in the same transaction, so N concurrent "Add patient" requests
+    // cannot all see room for one more. Lock order is always tenant, then the
+    // identity lock (the booking flow takes only the latter).
+    const saved = await this.usage.withCountCap(
       tenantId,
-      dto.phone,
-      async (repo) => {
-        await this.assertNotSamePatient(
-          repo,
+      [{ resource: 'customers' }],
+      (manager) =>
+        manager
+          .getRepository(Customer)
+          .count({ where: { tenant: { id: tenantId } } }),
+      (manager) =>
+        this.withPatientIdentityLock(
           tenantId,
           dto.phone,
-          dto.full_name,
-        );
-        return repo.save(customer);
-      },
+          async (repo) => {
+            await this.assertNotSamePatient(
+              repo,
+              tenantId,
+              dto.phone,
+              dto.full_name,
+            );
+            return repo.save(customer);
+          },
+          manager,
+        ),
     );
     if (saved.marketing_opt_in) {
       await this.auditConsent(
@@ -703,13 +719,19 @@ export class CustomerService {
     tenantId: string,
     phone: string | null | undefined,
     work: (repo: Repository<Customer>) => Promise<T>,
+    // The caller's open transaction, when it already has one (the plan-cap
+    // admission in `create`): joined instead of opening a nested one.
+    inTransaction?: EntityManager,
   ): Promise<T> {
-    return this.customers.manager.transaction(async (manager) => {
+    const run = async (manager: EntityManager): Promise<T> => {
       await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
         `customer-identity:${tenantId}:${phoneDigits(phone)}`,
       ]);
       return work(manager.getRepository(Customer));
-    });
+    };
+    return inTransaction
+      ? run(inTransaction)
+      : this.customers.manager.transaction(run);
   }
 
   private async assertNationalIdUnique(

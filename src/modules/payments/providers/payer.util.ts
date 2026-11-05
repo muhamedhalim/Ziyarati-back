@@ -1,3 +1,4 @@
+import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
 import type { GatewayPayer } from './payment-gateway.provider.interface';
 
 /**
@@ -32,6 +33,17 @@ export function parsePhone(
   }
   if (digits.startsWith('0') && digits.length === 10) {
     return { countryCode: '966', number: digits.slice(1) };
+  }
+  // Any other country is split only when the number carries its own country
+  // code ("+"/"00" prefix) AND is valid for it — never a guess.
+  if (/^\s*(\+|00)/.test(String(raw ?? ''))) {
+    const parsed = parsePhoneNumberFromString(`+${digits}`);
+    if (parsed?.isValid()) {
+      return {
+        countryCode: parsed.countryCallingCode,
+        number: parsed.nationalNumber,
+      };
+    }
   }
   return undefined;
 }

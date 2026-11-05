@@ -4,9 +4,10 @@ import {
   IsOptional,
   IsString,
   MaxLength,
-  MinLength,
 } from 'class-validator';
+import { ValidOptionalPhone } from '../../../common/validators/phone';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsPolicyPassword } from '../../../common/validators/password-policy';
 import { ROLE } from '../../../rbac/rbac.constants';
 import type { RoleSlug } from '../../../rbac/rbac.constants';
 
@@ -35,14 +36,14 @@ export class RegisterUserDto {
   email!: string;
 
   @ApiProperty({
-    description: 'Initial password for the account. Minimum 8 characters, maximum 72.',
+    description: 'Initial password for the account. Minimum 12 characters with an uppercase letter, a lowercase letter, a number and a special character; no spaces; at most 72 bytes (bcrypt limit).',
     example: 'TempPass123!',
-    minLength: 8,
+    minLength: 12,
     maxLength: 72,
     format: 'password',
   })
   @IsString()
-  @MinLength(8)
+  @IsPolicyPassword()
   @MaxLength(72)
   password!: string;
 
@@ -61,8 +62,7 @@ export class RegisterUserDto {
     maxLength: 20,
   })
   @IsOptional()
-  @IsString()
-  @MaxLength(20)
+  @ValidOptionalPhone()
   phone?: string;
 
   @ApiPropertyOptional({

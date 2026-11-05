@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ValidOptionalPhone } from '../../../common/validators/phone';
 import { Transform } from 'class-transformer';
 import { IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
@@ -32,8 +33,7 @@ export class SubmitContactDto {
   @ApiPropertyOptional({ maxLength: 20 })
   @Transform(trimOrUndefined)
   @IsOptional()
-  @IsString()
-  @MaxLength(20)
+  @ValidOptionalPhone()
   phone?: string;
 
   @ApiPropertyOptional({ maxLength: 255 })

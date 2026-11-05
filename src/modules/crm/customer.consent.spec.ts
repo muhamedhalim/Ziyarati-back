@@ -46,7 +46,16 @@ describe('CustomerService — consent provenance', () => {
         { provide: getRepositoryToken(Customer), useValue: customers },
         {
           provide: UsageService,
-          useValue: { assertResourceWithinLimit: jest.fn() },
+          useValue: {
+            withCountCap: jest.fn(
+              async (
+                _t: string,
+                _c: unknown,
+                _count: unknown,
+                write: (m: unknown) => Promise<unknown>,
+              ) => write({ query: jest.fn(), getRepository: () => customers }),
+            ),
+          },
         },
         { provide: StaffScopeService, useValue: {} },
         { provide: ActivityAuditService, useValue: audit },

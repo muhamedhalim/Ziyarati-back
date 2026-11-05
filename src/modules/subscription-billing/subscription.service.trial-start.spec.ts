@@ -70,6 +70,32 @@ describe('SubscriptionService — free-trial start rules', () => {
     return { svc, subscriptions, isPaidMode, getTyped };
   };
 
+  describe('create — a plan purchase before the first approval (D-3 / BAO-04)', () => {
+    it('is refused with 409 for a never-approved clinic, and nothing is written', async () => {
+      const { svc, subscriptions } = build({ awaitingApproval: true });
+      await expect(
+        svc.create('t1', { planId: 'p1' } as any),
+      ).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+        message: expect.stringMatching(/has to be approved/i),
+      });
+      expect(subscriptions.save).not.toHaveBeenCalled();
+      expect(subscriptions.create).not.toHaveBeenCalled();
+    });
+
+    it('is refused before anything else is looked up (no live-subscription read)', async () => {
+      const { svc, subscriptions } = build({ awaitingApproval: true });
+      await svc.create('t1', { planId: 'p1' } as any).catch(() => undefined);
+      expect(subscriptions.findOne).not.toHaveBeenCalled();
+    });
+
+    it('an approved clinic can still subscribe', async () => {
+      const { svc, subscriptions } = build({ awaitingApproval: false });
+      await svc.create('t1', { planId: 'p1' } as any).catch(() => undefined);
+      expect(subscriptions.save).toHaveBeenCalled();
+    });
+  });
+
   describe('create({ startTrial: true })', () => {
     it('is refused with 409 in FREE mode and writes nothing', async () => {
       const { svc, subscriptions } = build({ paidMode: false });

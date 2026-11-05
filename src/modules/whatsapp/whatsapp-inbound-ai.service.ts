@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { toE164 } from '../../common/utils/phone.util';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 
@@ -1293,7 +1294,9 @@ export class WhatsappInboundAiService {
     try {
       return await this.customers.create(tenantId, {
         full_name: displayName,
-        phone: waId,
+        // Canonical E.164 so this row matches the same patient entered at the
+        // front desk (a bare "966…" would be a second spelling of the number).
+        phone: toE164(`+${waId}`) ?? waId,
         whatsapp_id: waId,
         whatsapp_name: displayName,
         source: 'whatsapp',

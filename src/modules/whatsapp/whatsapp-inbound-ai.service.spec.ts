@@ -2295,7 +2295,7 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
 
       const dto = customers.create.mock.calls[0][1];
       expect(dto).toMatchObject({
-        phone: '966500000000',
+        phone: '+966500000000', // canonical E.164 (whatsapp_id stays the bare wa_id)
         whatsapp_id: '966500000000',
         source: 'whatsapp',
       });

@@ -1,5 +1,9 @@
 import { TenantApprovalStatus } from '../../entities/enums';
-import { normalizeTrialDays, TenantTrialService } from './tenant-trial.service';
+import {
+  noTrialForfeitingSubscriptionSql,
+  normalizeTrialDays,
+  TenantTrialService,
+} from './tenant-trial.service';
 
 /**
  * Unit rules of the clinic-level trial window. What these CANNOT prove — that
@@ -56,6 +60,17 @@ describe('TenantTrialService', () => {
         /now\(\) \+ make_interval\(hours => \$2::int \* 24\)/,
       );
       expect(dataSource.query).not.toHaveBeenCalled();
+    });
+
+    it('an unpaid, abandoned checkout does not forfeit the trial (BAO-04)', async () => {
+      const { svc, manager } = build(14);
+      await svc.startOnFirstApproval(manager as never, 't1', PENDING);
+      const [sql] = manager.query.mock.calls[0];
+      // Still any row counts EXCEPT one that never became a trial or paid access…
+      expect(sql).toContain(`s."status" IN ('PENDING_PAYMENT', 'CANCELLED')`);
+      // …and "never paid" means no captured money: PAID or REFUNDED.
+      expect(sql).toContain(`i."status" IN ('PAID', 'REFUNDED')`);
+      expect(sql).toContain(noTrialForfeitingSubscriptionSql('$1'));
     });
 
     it('reports false when the row already had a window (nothing written)', async () => {
@@ -119,6 +134,76 @@ describe('TenantTrialService', () => {
         TenantApprovalStatus.REJECTED,
       ],
     ]);
+  });
+
+  describe('getAccessState (clinic standing + trial in ONE read)', () => {
+    it('reads one live clinic row, on the database clock', async () => {
+      const { svc, dataSource } = build();
+      await svc.getAccessState('t1');
+      expect(dataSource.query).toHaveBeenCalledTimes(1);
+      const [sql, params] = dataSource.query.mock.calls[0];
+      expect(params).toEqual(['t1']);
+      expect(sql).toContain('"id" = $1');
+      expect(sql).toContain('"deleted_at" IS NULL');
+      expect(sql).toContain('"trial_ends_at" > clock_timestamp()');
+    });
+
+    it('maps standing and a running window', async () => {
+      const { svc, dataSource } = build();
+      const startedAt = new Date('2026-11-01T00:00:00Z');
+      const endsAt = new Date('2026-11-15T00:00:00Z');
+      dataSource.query.mockResolvedValueOnce([
+        {
+          approval_status: 'APPROVED',
+          is_active: true,
+          trial_started_at: startedAt,
+          trial_ends_at: endsAt,
+          trial_running: true,
+        },
+      ]);
+      await expect(svc.getAccessState('t1')).resolves.toEqual({
+        exists: true,
+        approvalStatus: 'APPROVED',
+        isActive: true,
+        trial: { startedAt, endsAt },
+      });
+    });
+
+    it('reports a spent window as no trial, and a suspended clinic as inactive', async () => {
+      const { svc, dataSource } = build();
+      dataSource.query.mockResolvedValueOnce([
+        {
+          approval_status: 'SUSPENDED',
+          is_active: false,
+          trial_started_at: new Date('2026-10-01T00:00:00Z'),
+          trial_ends_at: new Date('2026-10-15T00:00:00Z'),
+          trial_running: false,
+        },
+      ]);
+      await expect(svc.getAccessState('t1')).resolves.toEqual({
+        exists: true,
+        approvalStatus: 'SUSPENDED',
+        isActive: false,
+        trial: null,
+      });
+    });
+
+    it('reports a missing or soft-deleted clinic as not existing (the caller fails closed)', async () => {
+      const { svc } = build();
+      await expect(svc.getAccessState('ghost')).resolves.toEqual({
+        exists: false,
+        approvalStatus: null,
+        isActive: false,
+        trial: null,
+      });
+    });
+
+    it('reads through the caller transaction manager when given one (FND-047)', async () => {
+      const { svc, dataSource, manager } = build();
+      await svc.getAccessState('t1', manager as never);
+      expect(manager.query).toHaveBeenCalledTimes(1);
+      expect(dataSource.query).not.toHaveBeenCalled();
+    });
   });
 
   describe('getActive', () => {

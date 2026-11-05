@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { FindOptionsWhere, Repository } from 'typeorm';
+import { EntityManager, FindOptionsWhere, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
 import { createHash } from 'node:crypto';
@@ -75,8 +75,12 @@ export class AiTrainingFileService {
   }
 
   /** Sum of `file_size` across this tenant's training files — mirrors `FileUploadService.usedBytes`. */
-  private async usedBytes(tenantId: string): Promise<number> {
-    const row = await this.files
+  private async usedBytes(
+    tenantId: string,
+    manager?: EntityManager,
+  ): Promise<number> {
+    const repo = manager ? manager.getRepository(AiTrainingFile) : this.files;
+    const row = await repo
       .createQueryBuilder('f')
       .innerJoin('f.tenant', 't')
       .where('t.id = :tenantId', { tenantId })
@@ -90,7 +94,6 @@ export class AiTrainingFileService {
     dto: UploadTrainingFileDto,
   ): Promise<AiTrainingFile> {
     const size = dto.fileSize ?? 0;
-    await this.assertTrainingFileQuota(tenantId, size);
     // Agents/models are Admin-managed platform config, invisible to the
     // clinic owner — the upload UI never sends an `agentId`. When one IS
     // supplied (e.g. a direct API caller), it is validated as before;
@@ -112,7 +115,17 @@ export class AiTrainingFileService {
       file_size: size,
       status: TRAINING_FILE_STATUS.PENDING,
     });
-    return this.files.save(file);
+    // `max_training_files`, counted UNDER a per-tenant lock with the insert in the
+    // same transaction (BAO-06), so concurrent uploads cannot all pass on the same
+    // stale total. (`uploadContent` additionally pre-checks BEFORE it writes to
+    // storage, to avoid an orphaned object — this is the authoritative check.)
+    return this.usage.withCountCap(
+      tenantId,
+      [{ resource: 'trainingFiles' }],
+      (manager) => this.usedBytes(tenantId, manager),
+      (manager) => manager.getRepository(AiTrainingFile).save(file),
+      size,
+    );
   }
 
   async uploadContent(

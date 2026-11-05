@@ -76,6 +76,11 @@ export const DASHBOARD_SUBSCRIPTION_STATES: DashboardSubscriptionState[] =
  * TypeScript method — `platform-dashboard.service.spec.ts` asserts the two agree
  * over a table of cases, including both grace boundaries.
  *
+ * Two rules beyond the plain status: a row that does not renew (a legacy TRIAL,
+ * or auto_renew = false) ends CANCELLED at ends_at instead of entering grace, and
+ * grace is measured from ends_at (`LEAST(grace_started_at, ends_at)`), never from
+ * a later sweep stamp.
+ *
  * @param sub    alias of the latest-subscription row (nullable — LEFT JOIN)
  * @param grace  bound-parameter placeholder holding `SUBSCRIPTION_GRACE_DAYS`
  */
@@ -83,17 +88,28 @@ export function effectiveStatusSql(sub: string, grace: string): string {
   return `
     CASE
       WHEN ${sub}.id IS NULL THEN '${DASHBOARD_SUBSCRIPTION_STATE.NONE}'
-      WHEN ${sub}.status IN ('${SubscriptionStatus.CANCELLED}','${SubscriptionStatus.SUSPENDED}','${SubscriptionStatus.GRACE_EXPIRED}','${SubscriptionStatus.PENDING_PAYMENT}')
+      WHEN ${sub}.status IN ('${SubscriptionStatus.CANCELLED}','${SubscriptionStatus.SUSPENDED}','${SubscriptionStatus.PENDING_PAYMENT}')
         THEN ${sub}.status::text
+      WHEN ${sub}.status = '${SubscriptionStatus.GRACE_EXPIRED}'
+           AND ${sub}.auto_renew = false AND ${sub}.ends_at <= now()
+        THEN '${SubscriptionStatus.CANCELLED}'
+      WHEN ${sub}.status = '${SubscriptionStatus.GRACE_EXPIRED}'
+        THEN '${SubscriptionStatus.GRACE_EXPIRED}'
       WHEN ${sub}.status = '${SubscriptionStatus.PAST_DUE}'
-           AND ${sub}.grace_started_at IS NOT NULL
-           AND ${sub}.grace_started_at + (${grace} * interval '1 day') < now()
+           AND ${sub}.auto_renew = false AND ${sub}.ends_at <= now()
+        THEN '${SubscriptionStatus.CANCELLED}'
+      WHEN ${sub}.status = '${SubscriptionStatus.PAST_DUE}'
+           AND LEAST(${sub}.grace_started_at, ${sub}.ends_at) + (${grace} * interval '1 day') < now()
         THEN '${SubscriptionStatus.GRACE_EXPIRED}'
       WHEN ${sub}.status = '${SubscriptionStatus.PAST_DUE}'
         THEN '${SubscriptionStatus.PAST_DUE}'
-      WHEN ${sub}.ends_at < now()
-        THEN '${SubscriptionStatus.PAST_DUE}'
-      ELSE ${sub}.status::text
+      WHEN ${sub}.ends_at > now()
+        THEN ${sub}.status::text
+      WHEN ${sub}.status = '${SubscriptionStatus.TRIAL}' OR ${sub}.auto_renew = false
+        THEN '${SubscriptionStatus.CANCELLED}'
+      WHEN ${sub}.ends_at + (${grace} * interval '1 day') < now()
+        THEN '${SubscriptionStatus.GRACE_EXPIRED}'
+      ELSE '${SubscriptionStatus.PAST_DUE}'
     END`;
 }
 

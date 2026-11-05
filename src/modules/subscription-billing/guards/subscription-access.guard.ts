@@ -8,6 +8,7 @@ import { AccessControlService } from '../access-control.service';
 import { FeatureKey } from '../feature-registry';
 import { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
 import { AppError, ErrorCode } from '../../../common/errors';
+import { accessDeniedError } from '../access-denial';
 
 import { resolveForRequest } from './request-access';
 
@@ -86,10 +87,7 @@ export class SubscriptionAccessGuard implements CanActivate {
         detail: `${request.method} ${request.route?.path ?? request.path}`,
       })
     ) {
-      throw new AppError(ErrorCode.NO_ACTIVE_SUBSCRIPTION, {
-        publicContext: { source: decision.source, featureKey },
-        internalContext: { reason: decision.reason },
-      });
+      throw accessDeniedError(decision, featureKey);
     }
 
     // FND-031/T082: narrower write-specific gate — read access (and DELETE,

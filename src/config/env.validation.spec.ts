@@ -737,6 +737,24 @@ describe('env.validation', () => {
         ).not.toThrow();
       });
 
+      // The Geoapify key rides in every lookup's query string: production may only talk to Geoapify.
+      it.each([
+        ['another host', 'https://geocoder-proxy.example.com'],
+        ['plain http', 'http://api.geoapify.com'],
+        ['a lookalike host', 'https://api.geoapify.com.evil.test'],
+      ])('rejects GEOAPIFY_API_BASE in production: %s', (_label, base) => {
+        expect(() => validate({ ...liveOk, GEOAPIFY_API_BASE: base })).toThrow(
+          /GEOAPIFY_API_BASE must be unset or https:\/\/api\.geoapify\.com/,
+        );
+      });
+
+      it('accepts GEOAPIFY_API_BASE unset, empty or exactly Geoapify in production', () => {
+        expect(() => validate({ ...liveOk, GEOAPIFY_API_BASE: '' })).not.toThrow();
+        expect(() =>
+          validate({ ...liveOk, GEOAPIFY_API_BASE: 'https://api.geoapify.com/' }),
+        ).not.toThrow();
+      });
+
       it('still allows a TAP_API_BASE stub with SANDBOX keys in production (lab/staging)', () => {
         expect(() =>
           validate({ ...sandboxOk, TAP_API_BASE: 'http://127.0.0.1:4455' }),

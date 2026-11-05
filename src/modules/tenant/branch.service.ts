@@ -48,18 +48,6 @@ export class BranchService {
     tenantId: string,
     dto: CreateBranchDto,
   ): Promise<BranchWithCity> {
-    // Plan limit: max_branches. Counts the tenant's existing (non-deleted)
-    // branches and rejects (422) when the cap would be exceeded. No-op under
-    // free mode / active override.
-    const current = await this.branches.count({
-      where: { tenant: { id: tenantId } },
-    });
-    await this.usage.assertCountWithinLimit(
-      tenantId,
-      COUNT_LIMIT.BRANCHES,
-      current,
-    );
-
     const tenant = await this.tenants.findOne({
       where: { id: tenantId },
       select: { id: true, default_timezone: true, country_id: true },
@@ -71,6 +59,11 @@ export class BranchService {
       name: dto.name,
       address: dto.address,
       city_id: cityId,
+      latitude: dto.latitude ?? null,
+      longitude: dto.longitude ?? null,
+      district: dto.district ?? null,
+      postal_code: dto.postalCode ?? null,
+      country_code: dto.countryCode ?? null,
       phone: dto.phone,
       whatsapp_phone: dto.whatsappPhone,
       // The branch form no longer asks for a timezone, so an unspecified one
@@ -78,7 +71,20 @@ export class BranchService {
       timezone: dto.timezone ?? tenant?.default_timezone ?? 'UTC',
       is_active: true,
     });
-    return this.withCity(await this.branches.save(branch));
+    // Plan limit: max_branches. The tenant's existing (non-deleted) branches are
+    // counted UNDER a per-tenant lock and the insert is in the same transaction
+    // (BAO-06), so concurrent creates cannot overshoot the cap; 422 when it would
+    // be exceeded. No-op (no lock) under free mode / trial / active override.
+    const saved = await this.usage.withCountCap(
+      tenantId,
+      [{ column: COUNT_LIMIT.BRANCHES }],
+      (manager) =>
+        manager
+          .getRepository(Branch)
+          .count({ where: { tenant: { id: tenantId } } }),
+      (manager) => manager.getRepository(Branch).save(branch),
+    );
+    return this.withCity(saved);
   }
 
   async findAll(tenantId: string): Promise<BranchWithCity[]> {
@@ -133,9 +139,26 @@ export class BranchService {
       });
       cityId = await this.resolveCityId(dto, tenant?.country_id);
     }
+    // A saved point is a pair. The DTO rejects a lone value or a half-null
+    // pair, but `undefined` ("keep") is invisible to it, so a request that
+    // changes one half and leaves the other alone is refused here rather than
+    // hitting the database CHECK as a 500.
+    if ((dto.latitude === undefined) !== (dto.longitude === undefined)) {
+      throw new AppError(ErrorCode.BAD_REQUEST, {
+        message: 'latitude and longitude must be provided together',
+      });
+    }
+    // Absent keeps the saved value; an explicit null clears it.
+    const keepOr = <T>(sent: T | undefined, saved: T): T =>
+      sent === undefined ? saved : sent;
     Object.assign(branch, {
       name: dto.name ?? branch.name,
       address: dto.address ?? branch.address,
+      latitude: keepOr(dto.latitude, branch.latitude),
+      longitude: keepOr(dto.longitude, branch.longitude),
+      district: keepOr(dto.district, branch.district),
+      postal_code: keepOr(dto.postalCode, branch.postal_code),
+      country_code: keepOr(dto.countryCode, branch.country_code),
       city_id: cityId,
       phone: dto.phone ?? branch.phone,
       whatsapp_phone: dto.whatsappPhone ?? branch.whatsapp_phone,

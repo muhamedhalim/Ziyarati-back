@@ -161,7 +161,7 @@ export class TenantService {
       default_currency: dto.defaultCurrency ?? tenant.default_currency,
       default_timezone: dto.defaultTimezone ?? tenant.default_timezone,
       commercial_registration_number:
-        dto.commercialRegistrationNumber ??
+        dto.commercialRegistrationNumber || // blank = unchanged (legacy values stay)
         tenant.commercial_registration_number,
     });
 

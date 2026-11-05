@@ -1,3 +1,8 @@
+import {
+  parsePhoneNumberFromString,
+  type CountryCode,
+} from 'libphonenumber-js/max';
+
 /**
  * One phone-number rule for every person-identifying phone the API accepts
  * (patients, staff, public bookings) — CRM-PHONE-01: these fields used to take
@@ -20,6 +25,47 @@ export const PHONE_PATTERN = /^\+?(?:[\s().-]*\d){7,15}[\s().-]*$/;
 
 export const PHONE_MESSAGE =
   'phone must be a phone number: 7–15 digits, optionally starting with + (spaces, dashes, dots and brackets allowed)';
+
+/**
+ * ── Country-aware validation / E.164 normalisation ─────────────────────────
+ * Uses libphonenumber-js `max` metadata (the `min` build wrongly accepts e.g.
+ * Egyptian `0101234567`). The frontend uses the same build so both sides agree.
+ */
+export const DEFAULT_PHONE_COUNTRY: CountryCode = 'SA';
+
+/** E.164 ceiling: "+" and at most 15 digits. */
+export const E164_MAX_LENGTH = 16;
+
+export const PHONE_INVALID_MESSAGE =
+  'phone must be a valid phone number for its country, in international format (e.g. +966512345678)';
+
+/**
+ * Parse any accepted spelling to canonical E.164 (`+966512345678`), or `null`
+ * when it is not a valid number. Numbers with `+`/`00` carry their own country;
+ * national spellings (`0512345678`, `512345678`) use `defaultCountry`.
+ * Letters and stray symbols are rejected (not stripped).
+ */
+export function toE164(
+  raw: unknown,
+  defaultCountry: CountryCode = DEFAULT_PHONE_COUNTRY,
+): string | null {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim();
+  if (!value || !/^\+?[\d\s().-]+$/.test(value)) return null;
+  const international = value.startsWith('00') ? `+${value.slice(2)}` : value;
+  const parsed = parsePhoneNumberFromString(international, defaultCountry);
+  return parsed && parsed.isValid() ? parsed.number : null;
+}
+
+/** Strictly E.164 and valid for its country — what the API accepts on write. */
+export function isValidE164(value: unknown): boolean {
+  return (
+    typeof value === 'string' &&
+    value.length <= E164_MAX_LENGTH &&
+    /^\+[1-9]\d{6,14}$/.test(value) &&
+    toE164(value) === value
+  );
+}
 
 /**
  * The digits of a phone number, for comparing two spellings of the same number

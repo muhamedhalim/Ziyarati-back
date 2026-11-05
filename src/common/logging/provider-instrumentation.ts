@@ -46,6 +46,7 @@ const PROVIDERS: Array<[RegExp, string]> = [
   [/(^|\.)openai\.azure\.com$/i, 'azure_openai'],
   [/(^|\.)api\.anthropic\.com$/i, 'anthropic'],
   [/(^|\.)api\.moyasar\.com$/i, 'moyasar'],
+  [/(^|\.)api\.geoapify\.com$/i, 'geoapify'],
 ];
 
 const TIMEOUT_CODES = new Set([

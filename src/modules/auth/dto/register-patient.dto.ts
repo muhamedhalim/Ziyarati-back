@@ -3,9 +3,10 @@ import {
   IsOptional,
   IsString,
   MaxLength,
-  MinLength,
 } from 'class-validator';
+import { ValidOptionalPhone } from '../../../common/validators/phone';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsPolicyPassword } from '../../../common/validators/password-policy';
 
 /**
  * Public B2C patient signup. No tenant, no role — patients are independent of
@@ -23,14 +24,14 @@ export class RegisterPatientDto {
   email!: string;
 
   @ApiProperty({
-    description: 'Account password. Minimum 8 characters, maximum 72.',
+    description: 'Account password. Minimum 12 characters with an uppercase letter, a lowercase letter, a number and a special character; no spaces; at most 72 bytes (bcrypt limit).',
     example: 'MySecret123!',
-    minLength: 8,
+    minLength: 12,
     maxLength: 72,
     format: 'password',
   })
   @IsString()
-  @MinLength(8)
+  @IsPolicyPassword()
   @MaxLength(72)
   password!: string;
 
@@ -49,7 +50,6 @@ export class RegisterPatientDto {
     maxLength: 20,
   })
   @IsOptional()
-  @IsString()
-  @MaxLength(20)
+  @ValidOptionalPhone()
   phone?: string;
 }

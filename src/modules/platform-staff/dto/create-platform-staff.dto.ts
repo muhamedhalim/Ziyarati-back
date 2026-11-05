@@ -6,6 +6,7 @@ import {
   IsString,
   MaxLength,
 } from 'class-validator';
+import { ValidOptionalPhone } from '../../../common/validators/phone';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 import { ROLE } from '../../../rbac/rbac.constants';
@@ -44,8 +45,7 @@ export class CreatePlatformStaffDto {
     maxLength: 20,
   })
   @IsOptional()
-  @IsString()
-  @MaxLength(20)
+  @ValidOptionalPhone()
   phone?: string;
 
   @ApiProperty({

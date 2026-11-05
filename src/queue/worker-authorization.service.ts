@@ -9,13 +9,18 @@ import { TenantLookupService } from '../core/tenant-context/tenant-lookup.servic
 import { AuthService } from '../modules/auth/auth.service';
 import { AccessControlService } from '../modules/subscription-billing/access-control.service';
 import { FeatureKey } from '../modules/subscription-billing/feature-registry';
-import { TenantAccessDecision } from '../modules/subscription-billing/tenant-access-decision';
+import {
+  TenantAccessDecision,
+  isBillingRestricted,
+} from '../modules/subscription-billing/tenant-access-decision';
 import { ROLE } from '../rbac/rbac.constants';
 import { BaseJobData } from './job-data.interface';
 import {
   JOB_AUTHZ_POLICY,
+  OUTBOUND_JOBS,
   resolveJobAuthzPolicy,
 } from './job-authorization.constants';
+import type { JobName } from './queue.constants';
 
 interface CacheEntry {
   ok: boolean;
@@ -170,7 +175,24 @@ export class WorkerAuthorizationService {
         `Entitlement check failed for job "${jobName}" (tenant=${tenantId}, feature=${featureKey}): ${(err as Error)?.message}`,
       );
     }
-    if (decision?.allowed) return;
+    if (decision?.allowed) {
+      // Allowed is not the same as billable: a grace-expired subscription keeps
+      // read access, but outbound automation (sends, reminders, campaigns, AI,
+      // workflows) is refused. Permanent, like every other entitlement refusal,
+      // and not subject to the rollout switch — the HTTP write gate never was.
+      if (
+        OUTBOUND_JOBS.has(jobName as JobName) &&
+        isBillingRestricted(decision)
+      ) {
+        this.logger.warn(
+          `Rejecting job "${jobName}": tenant ${tenantId} subscription grace period has expired`,
+        );
+        throw new UnrecoverableError(
+          `Job "${jobName}" is outbound automation and this tenant's subscription grace period has expired — job permanently rejected`,
+        );
+      }
+      return;
+    }
 
     // Rollout switch (plan §18): shadow mode records the would-be rejection and
     // lets the job run. A decision that could not be resolved AT ALL is never

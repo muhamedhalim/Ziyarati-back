@@ -477,7 +477,7 @@ describe('AppointmentsService', () => {
         limit: 10,
       });
       await expect(service.create(TENANT, USER, dto)).rejects.toMatchObject({
-        code: ErrorCode.UNPROCESSABLE_ENTITY,
+        code: ErrorCode.USAGE_LIMIT_EXCEEDED,
       });
       expect(repo(Appointment).save).not.toHaveBeenCalled();
     });
@@ -657,7 +657,7 @@ describe('AppointmentsService', () => {
       });
 
       await expect(service.create(TENANT, USER, dto)).rejects.toMatchObject({
-        code: ErrorCode.UNPROCESSABLE_ENTITY,
+        code: ErrorCode.USAGE_LIMIT_EXCEEDED,
       });
 
       expect(manager.create).not.toHaveBeenCalledWith(

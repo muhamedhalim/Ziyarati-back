@@ -10,6 +10,7 @@ import {
 import { AccessControlService } from '../subscription-billing/access-control.service';
 import { UsageService } from '../subscription-billing/usage.service';
 import { FeatureKey } from '../subscription-billing/feature-registry';
+import { isBillingRestricted } from '../subscription-billing/tenant-access-decision';
 import { USAGE_METRIC } from '../subscription-billing/usage-metric';
 import {
   assessSessionContent,
@@ -167,7 +168,22 @@ export class WhatsappMessagingService {
   ): Promise<WhatsappSendResult | null> {
     try {
       const decision = await this.access.resolve(tenantId, FeatureKey.WHATSAPP);
-      if (decision.allowed) return null;
+      if (decision.allowed) {
+        // Allowed is not billable: a grace-expired subscription keeps read
+        // access but sends nothing. Refused HERE, as a result, because this
+        // seam's callers (inbound bridge, workflow, sockets) expect a
+        // `WhatsappSendResult`, never a thrown error.
+        if (isBillingRestricted(decision)) {
+          this.logger.warn(
+            `Refusing WhatsApp session send for tenant ${tenantId}: subscription grace period has expired`,
+          );
+          return {
+            success: false,
+            error: 'WhatsApp messaging is not available for this clinic',
+          };
+        }
+        return null;
+      }
       if (
         !this.access.shouldBlock(decision, {
           surface: 'service',

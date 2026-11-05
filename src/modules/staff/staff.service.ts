@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { randomBytes } from 'crypto';
+import { generatePolicyPassword } from '../../common/validators/password-policy';
 import { DataSource, ILike, In, Repository } from 'typeorm';
 
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
@@ -415,7 +415,7 @@ export class StaffService {
       this.storage.assertAvatarKey(dto.avatarStorageKey, tenantId);
     }
 
-    const temporaryPassword = randomBytes(9).toString('base64url'); // 12 chars
+    const temporaryPassword = generatePolicyPassword(); // 16 chars, meets the password policy
 
     let assignedRole!: Role;
     const { profileId, userId } = await this.dataSource.transaction(

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { PHONE_MESSAGE, PHONE_PATTERN } from '../../../common/utils/phone.util';
+import { ValidPhone } from '../../../common/validators/phone';
 import {
   IsBoolean,
   IsEmail,
@@ -31,13 +31,11 @@ export class CreateCustomerDto {
 
   @ApiProperty({
     description:
-      'Phone number: 7–15 digits, optional leading +, separators allowed. Not unique — a household may share one; ' +
+      'Phone number, stored as E.164 (+<country><number>); national spellings like 0512345678 are normalised with the Saudi default. Not unique — a household may share one; ' +
       'the same phone AND the same name is the same patient (409).',
     example: '+966500000000',
   })
-  @IsString()
-  @MaxLength(20)
-  @Matches(PHONE_PATTERN, { message: PHONE_MESSAGE })
+  @ValidPhone()
   phone!: string;
 
   @ApiPropertyOptional({

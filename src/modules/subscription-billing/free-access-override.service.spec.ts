@@ -429,7 +429,9 @@ describe('FreeAccessOverrideService', () => {
 
       const [sql, params] = query.mock.calls[2];
       expect(sql).toContain('now()');
-      expect(sql).toContain('make_interval(days => $5::int)');
+      // Exactly N x 24h — never `days =>`, which follows the session TZ's DST.
+      expect(sql).toContain('make_interval(hours => $5::int * 24)');
+      expect(sql).not.toContain('make_interval(days');
       // Only the DAY COUNT crosses the boundary — never a timestamp.
       expect(params[4]).toBe(45);
       expect(params.some((p: unknown) => p instanceof Date)).toBe(false);
@@ -444,6 +446,8 @@ describe('FreeAccessOverrideService', () => {
 
       const [sql, params] = query.mock.calls[2];
       expect(sql).toContain('GREATEST(ends_at, now())');
+      expect(sql).toContain('make_interval(hours => $2::int * 24)');
+      expect(sql).not.toContain('make_interval(days');
       expect(params[1]).toBe(45);
     });
   });

@@ -48,6 +48,7 @@ export const TENANT_SCOPED_CONTROLLERS: readonly string[] = [
   'AvailabilityController',
   'BlockedSlotController',
   'BranchController',
+  'GeocodeController',
   'CalendarSlotController',
   'CampaignAnalyticsController',
   'CampaignController',

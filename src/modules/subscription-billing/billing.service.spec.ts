@@ -647,6 +647,33 @@ describe('BillingService', () => {
       expect(kindParams).toEqual({ upgrade: SubscriptionInvoiceKind.UPGRADE });
     });
 
+    it("voidSupersededOpenInvoices 'renewal' scope voids only the unpaid RENEWAL invoice, under the same not-being-paid guards", async () => {
+      const qb = createMockQueryBuilder();
+      qb.execute.mockResolvedValueOnce({ affected: 1, raw: [] });
+      invoices.createQueryBuilder.mockReturnValueOnce(qb);
+
+      await expect(
+        service.voidSupersededOpenInvoices(
+          'sub-1',
+          'Cancelled at period end',
+          'renewal',
+        ),
+      ).resolves.toBe(1);
+
+      const calls = qb.andWhere.mock.calls as unknown[][];
+      const kind = calls.find((c) => String(c[0]).includes('kind'))!;
+      expect(kind[0]).toBe('kind = :renewal');
+      expect(kind[1]).toEqual({ renewal: SubscriptionInvoiceKind.RENEWAL });
+      const predicates = calls.map((c) => String(c[0]));
+      expect(predicates).toEqual(
+        expect.arrayContaining([
+          'status = :open',
+          expect.stringContaining('charge_started_at'),
+          expect.stringContaining('checkout_started_at'),
+        ]),
+      );
+    });
+
     it("findOpenInvoice looks up the subscription's single OPEN invoice", async () => {
       invoices.findOne.mockResolvedValueOnce({ id: 'inv-9' });
       expect(await service.findOpenInvoice('sub-1')).toEqual({ id: 'inv-9' });

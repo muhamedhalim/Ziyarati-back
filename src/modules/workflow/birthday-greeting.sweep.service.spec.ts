@@ -105,6 +105,20 @@ describe('BirthdayGreetingSweepService', () => {
     );
   });
 
+  it('sends no greetings for a grace-expired subscription (read access is not send access)', async () => {
+    access.resolve.mockResolvedValue({
+      allowed: true,
+      source: 'subscription',
+      graceExpired: true,
+    });
+    wire([{ id: T1, tz: 'Asia/Riyadh' }], { [T1]: ['c1'] });
+
+    const res = await service.sweep(NOW);
+
+    expect(res).toEqual({ tenants: 1, processed: 0, emitted: 0 });
+    expect(events.emitAsync).not.toHaveBeenCalled();
+  });
+
   it('does nothing for a tenant whose local time is NOT the send hour', async () => {
     // America/New_York is 02:10 (or 01:10) at this instant.
     wire([{ id: T1, tz: 'America/New_York' }], { [T1]: ['c1'] });

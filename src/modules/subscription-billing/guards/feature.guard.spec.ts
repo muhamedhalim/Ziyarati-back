@@ -101,6 +101,23 @@ describe('FeatureGuard', () => {
     });
   });
 
+  // BAO-05: a clinic that is not in good standing is told so — the existing
+  // tenant-not-allowed 403 — not sent to "choose a plan".
+  it('reports a suspended clinic as the tenant-not-allowed 403, not NO_ACTIVE_SUBSCRIPTION', async () => {
+    const blocked = {
+      ...deny('Clinic is not in good standing'),
+      tenantBlock: { approvalStatus: 'SUSPENDED', isActive: false },
+    };
+    access.resolve
+      .mockResolvedValueOnce(blocked)
+      .mockResolvedValueOnce({ ...blocked, featureKey: null });
+
+    await expect(guard.canActivate(contextFor())).rejects.toMatchObject({
+      code: ErrorCode.FORBIDDEN,
+      publicContext: { tenantStatus: 'SUSPENDED', isActive: false },
+    });
+  });
+
   it('never leaks the technical reason to the client', async () => {
     access.resolve
       .mockResolvedValueOnce(

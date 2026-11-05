@@ -14,6 +14,7 @@ import { Branch } from '../../entities/SaaS-Core/Branch';
 import { ClinicalRecordService } from './clinical-record.service';
 import { ClinicalAccessLogService } from './clinical-access-log.service';
 import { ClinicalTimelineService } from './clinical-timeline.service';
+import { ClinicalVisitService } from './clinical-visit.service';
 import { ClinicalController } from './clinical.controller';
 
 import { ActivityLogModule } from '../activity-log/activity-log.module';
@@ -50,6 +51,7 @@ import { ActivityLogModule } from '../activity-log/activity-log.module';
     ClinicalRecordService,
     ClinicalAccessLogService,
     ClinicalTimelineService,
+    ClinicalVisitService,
   ],
   exports: [
     ClinicalRecordService,

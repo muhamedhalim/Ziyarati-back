@@ -190,7 +190,7 @@ public clinic sign-up page.
   })
   @ApiBadRequestResponse({
     description:
-      'Validation failed — missing required fields, invalid email, weak password (< 8 chars), or invalid slug format (must be lowercase alphanumeric with dashes).',
+      'Validation failed — missing required fields, invalid email, password that does not meet the policy (min 12 chars, upper, lower, number, special, no spaces), or invalid slug format (must be lowercase alphanumeric with dashes).',
     schema: S_ERROR,
   })
   @ApiConflictResponse({
@@ -538,7 +538,7 @@ exceeded, further requests within the window are refused with \`429\`.
   })
   @ApiBadRequestResponse({
     description:
-      'Token is invalid, expired, or already used; or the new password does not meet requirements (min 8 chars, max 72).',
+      'Token is invalid, expired, or already used; or the new password does not meet requirements (min 12 chars with upper, lower, number and special character; no spaces; max 72 bytes).',
     schema: S_ERROR,
   })
   @ApiTooManyRequestsResponse({
@@ -578,7 +578,7 @@ super-admin).
   })
   @ApiBadRequestResponse({
     description:
-      '`currentPassword` is incorrect, or `newPassword` is too short (< 8 chars) or too long (> 72 chars).',
+      '`currentPassword` is incorrect, or `newPassword` does not meet the password policy (min 12 chars with upper, lower, number and special character; no spaces; max 72 bytes).',
     schema: S_ERROR,
   })
   @ApiUnauthorizedResponse({

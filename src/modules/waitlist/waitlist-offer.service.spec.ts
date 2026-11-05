@@ -177,6 +177,49 @@ describe('WaitlistOfferService (T158)', () => {
     });
   });
 
+  // BAO-05. The booking is refused centrally by the access decision. This link
+  // is PUBLIC, so what the patient is told must not carry the clinic's account
+  // or billing state (suspension status, grace expiry, "no subscription").
+  describe('accept — a clinic that cannot take the booking', () => {
+    it.each([
+      [
+        'suspended / not in good standing',
+        ErrorCode.FORBIDDEN,
+        { tenantStatus: 'SUSPENDED', isActive: false },
+      ],
+      ['not subscribed', ErrorCode.NO_ACTIVE_SUBSCRIPTION, { source: 'none' }],
+      ['grace period expired', ErrorCode.SUBSCRIPTION_GRACE_EXPIRED, undefined],
+    ])(
+      '%s: reverts the offer/entry and tells the patient only "no longer actionable"',
+      async (_label, code, publicContext) => {
+        const { svc, offers, entries, appointments } = build();
+        offers.createQueryBuilder.mockReturnValue(mockQueryBuilder(1));
+        offers.findOne.mockResolvedValue(pendingOffer());
+        appointments.create.mockRejectedValue(
+          new AppError(code, { publicContext }),
+        );
+
+        const err = await svc.accept('t1', 'offer-1').catch((e) => e);
+
+        expect(err).toBeInstanceOf(AppError);
+        expect(err.code).toBe(ErrorCode.CONFLICT);
+        expect(err.message).toBe('This offer is no longer actionable.');
+        expect(err.publicContext).toEqual({
+          state: WaitlistOfferState.WITHDRAWN,
+        });
+        expect(JSON.stringify(err.publicContext)).not.toMatch(
+          /SUSPENDED|tenantStatus|subscription|source/i,
+        );
+        expect(offers.update).toHaveBeenCalledWith('offer-1', {
+          state: WaitlistOfferState.WITHDRAWN,
+        });
+        expect(entries.update).toHaveBeenCalledWith('entry-1', {
+          state: WaitlistState.WAITING,
+        });
+      },
+    );
+  });
+
   describe('decline', () => {
     it('the winner of the conditional update declines cleanly and reverts the entry to WAITING', async () => {
       const { svc, offers, entries } = build();

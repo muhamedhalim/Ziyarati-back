@@ -107,6 +107,41 @@ export interface TenantAccessDecision {
   reason?: string;
   /** When the grant lapses (override end / subscription end), if bounded. */
   expiresAt?: Date | null;
+  /**
+   * True only when `source === ACTIVE_SUBSCRIPTION` and the subscription's
+   * grace window has run out (GRACE_EXPIRED). The tenant keeps READ access
+   * (FR-B007d) — `allowed` stays true — but nothing billable or outbound may
+   * run for it: see {@link isBillingRestricted}. Absent/false for every other
+   * source, because a free mode, a trial or an admin grant has no unpaid plan
+   * behind it to be restricted by.
+   */
+  graceExpired?: boolean;
+  /**
+   * Present only when access was refused because the CLINIC ITSELF is not in
+   * good standing — never approved, rejected, suspended, deactivated or gone —
+   * rather than because of its plan. It outranks every grant (free mode, trial,
+   * admin free access, a feature grant, a paid subscription): an approval
+   * decision is the platform's kill-switch and billing state must not be able
+   * to defeat it. The remedy is not "choose a plan", so denial errors built
+   * from it are the tenant-not-allowed 403, not NO_ACTIVE_SUBSCRIPTION.
+   */
+  tenantBlock?: { approvalStatus: string | null; isActive: boolean };
+}
+
+/**
+ * Whether billable / outbound actions are refused although access is allowed.
+ * The ONE statement of that rule: HTTP writes (`isBillableAllowed`), metered
+ * admission (`meteringPlan`), the worker gate and the automation sweeps all
+ * ask this of the same decision, so they cannot disagree.
+ */
+export function isBillingRestricted(
+  decision: Pick<TenantAccessDecision, 'allowed' | 'source' | 'graceExpired'>,
+): boolean {
+  return (
+    decision.allowed &&
+    decision.source === AccessSource.ACTIVE_SUBSCRIPTION &&
+    decision.graceExpired === true
+  );
 }
 
 /**

@@ -60,7 +60,7 @@ const row = (label: string, over: Partial<Record<(typeof HEADER)[number], Cell>>
     clinic_name: `ClinicImp ${n}`,
     owner_name: `Owner ${n}`,
     owner_email: `imp-${n}@example.test`,
-    commercial_registration_number: `CR-${n}`,
+    commercial_registration_number: uniqueCr(),
     clinic_slug: `imp-${n}`.toLowerCase(),
     owner_phone: '+966501234567',
     sales_rep_email: undefined,
@@ -68,6 +68,11 @@ const row = (label: string, over: Partial<Record<(typeof HEADER)[number], Cell>>
   };
   return HEADER.map((h) => r[h]);
 };
+
+/** A unique, valid (10-digit) commercial registration number. */
+let crSeq = 0;
+const uniqueCr = (): string =>
+  String(Math.floor(1e6 + Math.random() * 9e6)) + String(++crSeq % 1000).padStart(3, '0');
 
 describe('Platform clinic import (HTTP e2e)', () => {
   let e2e: E2eApp;
@@ -591,7 +596,7 @@ describe('Platform clinic import (HTTP e2e)', () => {
       const body = {
         name: 'Platform Created',
         slug,
-        commercialRegistrationNumber: 'CR-PC',
+        commercialRegistrationNumber: uniqueCr(),
         contactEmail: `pc-${RUN}@example.test`,
       };
       const ok = await request(http()).post(`${API}/tenants`).set(...authHeader(admin.token)).send(body).expect(201);

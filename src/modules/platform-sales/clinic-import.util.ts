@@ -1,4 +1,6 @@
 import { isEmail } from 'class-validator';
+import { toE164 } from '../../common/utils/phone.util';
+import { CR_NUMBER_REGEX } from '../../common/validators/commercial-registration';
 
 import type { XlsxImportColumn } from '../../common/import/xlsx-row-parser';
 import {
@@ -154,8 +156,6 @@ const FORMULA_START = /^[=+\-@\t\r]/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const PHONE_RE = /^\+?[0-9][0-9 ().-]{4,}$/;
-const REGISTRATION_RE = /^[A-Za-z0-9][A-Za-z0-9 /._-]*$/;
 const CURRENCY_RE = /^[A-Z]{3}$/;
 
 /**
@@ -242,11 +242,14 @@ export function parseClinicRow(raw: RawClinicRow): ParsedClinicRow {
       err(field, 'too_long');
       return undefined;
     }
-    if (!PHONE_RE.test(value)) {
+    // Canonical E.164 (national spellings use the Saudi default); invalid for
+    // its country → invalid_phone. The stored value is always +<cc><number>.
+    const e164 = toE164(value);
+    if (!e164) {
       err(field, 'invalid_phone');
       return undefined;
     }
-    return value;
+    return e164;
   };
 
   const clinicName = text(
@@ -268,7 +271,7 @@ export function parseClinicRow(raw: RawClinicRow): ParsedClinicRow {
     err('commercial_registration_number', 'required');
   } else if (raw.commercialRegistration.length > LIMIT.commercialRegistration) {
     err('commercial_registration_number', 'too_long');
-  } else if (!REGISTRATION_RE.test(raw.commercialRegistration)) {
+  } else if (!CR_NUMBER_REGEX.test(raw.commercialRegistration)) {
     err('commercial_registration_number', 'invalid_registration');
   } else {
     commercialRegistration = raw.commercialRegistration;

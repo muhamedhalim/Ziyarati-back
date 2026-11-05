@@ -409,10 +409,7 @@ async function verify(ds: DataSource) {
   );
 
   // ── M-05 (FND-024): customer consent-state columns ─────────────────────────
-  check(
-    'customers.opted_out_at',
-    await colExists('customers', 'opted_out_at'),
-  );
+  check('customers.opted_out_at', await colExists('customers', 'opted_out_at'));
   check(
     'customers.opt_out_source',
     await colExists('customers', 'opt_out_source'),
@@ -422,7 +419,10 @@ async function verify(ds: DataSource) {
       `SELECT is_nullable FROM information_schema.columns WHERE table_name='customers' AND column_name='opted_out_at'`,
     )
   )[0]?.is_nullable as string;
-  check('customers.opted_out_at is nullable (no backfill)', optedOutNullable === 'YES');
+  check(
+    'customers.opted_out_at is nullable (no backfill)',
+    optedOutNullable === 'YES',
+  );
 
   // Down migration for M-05 CEASES USE rather than dropping (R-DB6) — the
   // columns must still exist after undo.
@@ -484,16 +484,14 @@ async function verify(ds: DataSource) {
     [`migtest2-${suffix}`, `migtest2-${suffix}@example.com`],
   );
   const sharedEmail = `shared-${suffix}@example.com`;
-  await q(`INSERT INTO customers ("tenantId", phone, email) VALUES ($1,$2,$3)`, [
-    tenant.id,
-    '+966500000001',
-    sharedEmail,
-  ]);
-  await q(`INSERT INTO customers ("tenantId", phone, email) VALUES ($1,$2,$3)`, [
-    tenant2.id,
-    '+966500000002',
-    sharedEmail,
-  ]);
+  await q(
+    `INSERT INTO customers ("tenantId", phone, email) VALUES ($1,$2,$3)`,
+    [tenant.id, '+966500000001', sharedEmail],
+  );
+  await q(
+    `INSERT INTO customers ("tenantId", phone, email) VALUES ($1,$2,$3)`,
+    [tenant2.id, '+966500000002', sharedEmail],
+  );
   let rollbackRefused = false;
   let refusalMessage = '';
   try {
@@ -548,7 +546,10 @@ async function verify(ds: DataSource) {
   } catch {
     secondOpenRejected = true;
   }
-  check('a second OPEN invoice for the same subscription is rejected', secondOpenRejected);
+  check(
+    'a second OPEN invoice for the same subscription is rejected',
+    secondOpenRejected,
+  );
 
   let paidInvoiceAccepted = true;
   try {
@@ -563,29 +564,43 @@ async function verify(ds: DataSource) {
     'a PAID invoice for the same subscription is NOT blocked (predicate is status=OPEN only)',
     paidInvoiceAccepted,
   );
-  await q(`DELETE FROM subscription_invoices WHERE subscription_id = $1`, [fakeSubId]);
+  await q(`DELETE FROM subscription_invoices WHERE subscription_id = $1`, [
+    fakeSubId,
+  ]);
 
   // M-04's down-migration check runs in the revert cascade further below.
 
   // ── M-02 (FND-031): GRACE_EXPIRED enum value ────────────────────────────────
-  const graceExpiredPresent = (
-    await q(
-      `SELECT 1 FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
+  const graceExpiredPresent =
+    (
+      await q(
+        `SELECT 1 FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
        WHERE t.typname = 'subscriptions_status_enum' AND e.enumlabel = 'GRACE_EXPIRED'`,
-    )
-  ).length > 0;
-  check('subscriptions_status_enum contains GRACE_EXPIRED', graceExpiredPresent);
+      )
+    ).length > 0;
+  check(
+    'subscriptions_status_enum contains GRACE_EXPIRED',
+    graceExpiredPresent,
+  );
 
   // ── M-03 (FND-031): grace-tracking columns + backfill ───────────────────────
-  check('subscriptions.grace_started_at', await colExists('subscriptions', 'grace_started_at'));
-  check('subscriptions.grace_expired_at', await colExists('subscriptions', 'grace_expired_at'));
+  check(
+    'subscriptions.grace_started_at',
+    await colExists('subscriptions', 'grace_started_at'),
+  );
+  check(
+    'subscriptions.grace_expired_at',
+    await colExists('subscriptions', 'grace_expired_at'),
+  );
   const graceColsNullable = await q(
     `SELECT column_name, is_nullable FROM information_schema.columns
      WHERE table_name='subscriptions' AND column_name IN ('grace_started_at','grace_expired_at')`,
   );
   check(
     'both grace columns are nullable (no backfill forces a value)',
-    graceColsNullable.every((r: { is_nullable: string }) => r.is_nullable === 'YES'),
+    graceColsNullable.every(
+      (r: { is_nullable: string }) => r.is_nullable === 'YES',
+    ),
   );
 
   // The throwaway DB has zero pre-existing subscriptions when M-03's own up()
@@ -618,7 +633,7 @@ async function verify(ds: DataSource) {
     [expiredSub.id],
   );
   check(
-    "M-03 backfill SQL moves an already-expired non-terminal subscription to PAST_DUE",
+    'M-03 backfill SQL moves an already-expired non-terminal subscription to PAST_DUE',
     backfilled.status === 'PAST_DUE',
   );
   check(
@@ -642,7 +657,8 @@ async function verify(ds: DataSource) {
   );
   check(
     'M-03 backfill SQL leaves a terminal (CANCELLED) subscription untouched',
-    terminalAfter.status === 'CANCELLED' && terminalAfter.grace_started_at === null,
+    terminalAfter.status === 'CANCELLED' &&
+      terminalAfter.grace_started_at === null,
   );
 
   // ── FND-020: campaign_recipients.dlq_recorded_at + backfill ────────────────
@@ -688,7 +704,10 @@ async function verify(ds: DataSource) {
   );
 
   // ── M-09 (CAP-I18N / T157 gap-closure): customers.preferred_locale ─────────
-  check('customers.preferred_locale', await colExists('customers', 'preferred_locale'));
+  check(
+    'customers.preferred_locale',
+    await colExists('customers', 'preferred_locale'),
+  );
   const custLocaleColNullable = (
     await q(
       `SELECT is_nullable FROM information_schema.columns WHERE table_name='customers' AND column_name='preferred_locale'`,
@@ -756,14 +775,15 @@ async function verify(ds: DataSource) {
       (await colExists('subscriptions', 'grace_expired_at')),
   );
   await revert('SubscriptionGraceExpiredEnum1730021000000'); // no-op down (PG cannot drop enum values)
-  const graceExpiredStillPresent = (
-    await q(
-      `SELECT 1 FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
+  const graceExpiredStillPresent =
+    (
+      await q(
+        `SELECT 1 FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
        WHERE t.typname = 'subscriptions_status_enum' AND e.enumlabel = 'GRACE_EXPIRED'`,
-    )
-  ).length > 0;
+      )
+    ).length > 0;
   check(
-    "M-02 down completes and GRACE_EXPIRED remains (Postgres cannot drop enum values — non-reversible, stated not hidden)",
+    'M-02 down completes and GRACE_EXPIRED remains (Postgres cannot drop enum values — non-reversible, stated not hidden)',
     graceExpiredStillPresent,
   );
 
@@ -793,7 +813,9 @@ async function verify(ds: DataSource) {
     'without the index, a second OPEN invoice for the same subscription is accepted (proves the index was the enforcement)',
     secondOpenAcceptedWithoutIndex,
   );
-  await q(`DELETE FROM subscription_invoices WHERE subscription_id = $1`, [fakeSubId]);
+  await q(`DELETE FROM subscription_invoices WHERE subscription_id = $1`, [
+    fakeSubId,
+  ]);
 
   await ds.runMigrations();
   check(
@@ -839,6 +861,115 @@ async function verify(ds: DataSource) {
     (await tableExists('trial_engagement_messages')) &&
       (await tableExists('trial_feedback')) &&
       (await idxExists('idx_subscriptions_trial_live')),
+  );
+
+  // ── ClinicalEncounterUniquePerAppointment: one encounter per appointment ───
+  // The old POST .../encounters route had no such guard, so a clinic can
+  // already hold duplicates. up() must DETACH the later ones (never delete) and
+  // then build the partial unique index; down() must drop only the index.
+  check(
+    'ClinicalEncounterUnique: partial unique index exists after the chain',
+    await idxExists('UQ_clinical_encounters_appointment'),
+  );
+  await revert('ClinicalEncounterUniquePerAppointment1730147000000');
+  check(
+    'ClinicalEncounterUnique down drops only the index (table + non-unique index stay)',
+    !(await idxExists('UQ_clinical_encounters_appointment')) &&
+      (await tableExists('clinical_encounters')) &&
+      (await idxExists('IDX_clinical_encounters_appointment')),
+  );
+  {
+    // FK enforcement is switched off for this one session only, so the legacy
+    // shape (two encounters on one appointment) can be seeded without building
+    // the whole tenant / customer / appointment graph.
+    const qr = ds.createQueryRunner();
+    await qr.connect();
+    try {
+      await qr.query(`SET session_replication_role = replica`);
+      const T = '00000000-0000-4000-8000-0000000000a1';
+      const T2 = '00000000-0000-4000-8000-0000000000a2';
+      const C = '00000000-0000-4000-8000-0000000000b1';
+      const A = '00000000-0000-4000-8000-0000000000c1'; // duplicated appointment
+      const A2 = '00000000-0000-4000-8000-0000000000c2'; // single appointment
+      const U = '00000000-0000-4000-8000-0000000000d1';
+      const ins = (
+        id: string,
+        tenant: string,
+        appt: string | null,
+        at: string,
+      ) =>
+        qr.query(
+          `INSERT INTO "clinical_encounters"
+             ("id","tenantId","customerId","appointmentId","authorId","occurred_at","created_at","updated_at")
+           VALUES ($1,$2,$3,$4,$5,$6,$6,$6)`,
+          [id, tenant, C, appt, U, at],
+        );
+      const E = (n: number) => `00000000-0000-4000-8000-00000000e00${n}`;
+      await ins(E(1), T, A, '2026-01-01T10:00:00Z'); // earliest -> keeps the link
+      await ins(E(2), T, A, '2026-01-01T11:00:00Z'); // duplicate -> detached
+      await ins(E(3), T, A, '2026-01-01T12:00:00Z'); // duplicate -> detached
+      await ins(E(4), T, A2, '2026-01-02T10:00:00Z'); // untouched
+      await ins(E(5), T, null, '2026-01-03T10:00:00Z'); // patient-level, untouched
+      await ins(E(6), T2, A, '2026-01-01T09:00:00Z'); // other tenant, same id: untouched
+      await qr.query(`SET session_replication_role = DEFAULT`);
+    } finally {
+      await qr.release();
+    }
+  }
+  await ds.runMigrations();
+  const encRows: { id: string; appointmentId: string | null }[] =
+    await ds.query(
+      `SELECT "id","appointmentId" FROM "clinical_encounters" ORDER BY "id"`,
+    );
+  const link = (n: number) =>
+    encRows.find((r) => r.id.endsWith(`e00${n}`))?.appointmentId ?? null;
+  check(
+    'ClinicalEncounterUnique up deletes nothing (all 6 legacy encounters survive)',
+    encRows.length === 6,
+  );
+  check(
+    'ClinicalEncounterUnique up keeps the earliest encounter linked and detaches the later duplicates',
+    link(1) !== null && link(2) === null && link(3) === null,
+  );
+  check(
+    'ClinicalEncounterUnique up leaves single, patient-level and other-tenant encounters alone',
+    link(4) !== null && link(5) === null && link(6) !== null,
+  );
+  check(
+    'ClinicalEncounterUnique index is rebuilt and valid after the detach',
+    await idxExists('UQ_clinical_encounters_appointment'),
+  );
+  let blocked = false;
+  const qr2 = ds.createQueryRunner();
+  await qr2.connect();
+  try {
+    await qr2.query(`SET session_replication_role = replica`);
+    await qr2.query(
+      `INSERT INTO "clinical_encounters"
+         ("id","tenantId","customerId","appointmentId","authorId","occurred_at")
+       VALUES ($1,$2,$3,$4,$5,now())`,
+      [
+        '00000000-0000-4000-8000-00000000e0ff',
+        '00000000-0000-4000-8000-0000000000a1',
+        '00000000-0000-4000-8000-0000000000b1',
+        '00000000-0000-4000-8000-0000000000c1',
+        '00000000-0000-4000-8000-0000000000d1',
+      ],
+    );
+  } catch (e) {
+    blocked = (e as { code?: string }).code === '23505';
+  } finally {
+    await qr2.release();
+  }
+  check(
+    'ClinicalEncounterUnique: a second encounter for the same appointment is refused (23505)',
+    blocked,
+  );
+  await ds.runMigrations(); // second up is a no-op, must not throw
+  check(
+    'ClinicalEncounterUnique second up is idempotent',
+    (await ds.query(`SELECT count(*)::int AS n FROM "clinical_encounters"`))[0]
+      .n === 6,
   );
 }
 

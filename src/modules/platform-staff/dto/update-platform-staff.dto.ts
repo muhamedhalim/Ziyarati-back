@@ -1,4 +1,5 @@
 import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { ValidOptionalPhone } from '../../../common/validators/phone';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 /** Allowed profile fields only — never email, role, or status. */
@@ -11,8 +12,7 @@ export class UpdatePlatformStaffDto {
 
   @ApiPropertyOptional({ example: '+966509876543', maxLength: 20 })
   @IsOptional()
-  @IsString()
-  @MaxLength(20)
+  @ValidOptionalPhone()
   phone?: string;
 
   @ApiPropertyOptional({ example: 'en', maxLength: 10 })

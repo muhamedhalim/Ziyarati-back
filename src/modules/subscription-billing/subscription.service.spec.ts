@@ -48,7 +48,11 @@ describe('SubscriptionService', () => {
     isPaymentInFlight: jest.Mock;
     reconcileHostedCheckout: jest.Mock;
   };
-  let access: { assertUsable: jest.Mock; invalidate: jest.Mock };
+  let access: {
+    assertUsable: jest.Mock;
+    invalidate: jest.Mock;
+    isBillableAllowed: jest.Mock;
+  };
   let emitter: { emit: jest.Mock };
 
   const plan = (overrides = {}) => ({
@@ -118,6 +122,7 @@ describe('SubscriptionService', () => {
     };
     access = {
       assertUsable: jest.fn().mockResolvedValue(undefined),
+      isBillableAllowed: jest.fn().mockResolvedValue(true),
       // Every lifecycle transition busts the tenant's cached decisions — a plan
       // change alters both entitlement and quota policy.
       invalidate: jest.fn(),
@@ -898,7 +903,119 @@ describe('SubscriptionService', () => {
 
   // ───────────────────────────── cancel / reactivate ────────────────────── //
 
+  describe('ended for good, sweep not yet run (BAO-02 / D-2)', () => {
+    const ended = (overrides: Record<string, unknown> = {}) =>
+      liveSub({
+        status: SubscriptionStatus.ACTIVE,
+        auto_renew: false,
+        ends_at: past,
+        ...overrides,
+      });
+
+    it('a cancel-at-period-end subscription past ends_at is NOT live: a new one can be created', async () => {
+      billing.supportsCheckout = true;
+      const sub = ended();
+      subscriptions.update.mockResolvedValue({ affected: 1 });
+      plans.findOne.mockResolvedValueOnce(plan());
+      subscriptions.create.mockImplementation((v: unknown) => v);
+      subscriptions.save.mockImplementation(async (v: Record<string, unknown>) => ({
+        ...v,
+        id: 'sub-new',
+      }));
+      await service.create(TENANT, { planId: 'p1' } as any);
+      // The old row was closed first (the one-live-subscription index would refuse the new one otherwise).
+      const [criteria, patch] = subscriptions.update.mock.calls[0];
+      expect(criteria).toMatchObject({
+        id: 'sub1',
+        status: SubscriptionStatus.ACTIVE,
+        auto_renew: false,
+      });
+      expect(patch).toEqual({ status: SubscriptionStatus.CANCELLED });
+      expect(sub.status).toBe(SubscriptionStatus.CANCELLED);
+      expect(access.invalidate).toHaveBeenCalledWith(TENANT);
+    });
+
+    it('is still live DURING its paid period, even with auto-renew off', async () => {
+      liveSub({ status: SubscriptionStatus.ACTIVE, auto_renew: false });
+      plans.findOne.mockResolvedValueOnce(plan());
+      await expect(
+        service.create(TENANT, { planId: 'p1' } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+      expect(subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('does not close a row that was reactivated since it was read (the guarded UPDATE matches nothing)', async () => {
+      ended();
+      plans.findOne.mockResolvedValueOnce(plan());
+      subscriptions.update.mockResolvedValue({ affected: 0 });
+      await expect(
+        service.create(TENANT, { planId: 'p1' } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+    });
+
+    it('a legacy TRIAL row past ends_at is closed without needing the auto-renew flag', async () => {
+      billing.supportsCheckout = true;
+      ended({ status: SubscriptionStatus.TRIAL, auto_renew: true });
+      subscriptions.update.mockResolvedValue({ affected: 1 });
+      plans.findOne.mockResolvedValueOnce(plan());
+      subscriptions.create.mockImplementation((v: unknown) => v);
+      subscriptions.save.mockImplementation(async (v: Record<string, unknown>) => ({
+        ...v,
+        id: 'sub-new',
+      }));
+      await service.create(TENANT, { planId: 'p1' } as any);
+      const [criteria] = subscriptions.update.mock.calls[0];
+      expect(criteria.status).toBe(SubscriptionStatus.TRIAL);
+      expect(criteria).not.toHaveProperty('auto_renew');
+    });
+
+    it('reactivate does NOT merely switch auto-renew back on: an ended subscription comes back through payment', async () => {
+      billing.supportsCheckout = true;
+      const sub = ended();
+      subscriptions.update.mockResolvedValue({ affected: 1 });
+      const res = await service.reactivate(TENANT);
+      expect(billing.generateInvoice).toHaveBeenCalledWith(
+        TENANT,
+        'sub1',
+        100,
+        expect.any(Date),
+        expect.any(Date),
+        'SAR',
+        InvoiceStatus.OPEN,
+        expect.objectContaining({ kind: SubscriptionInvoiceKind.REACTIVATION }),
+      );
+      expect(sub.status).toBe(SubscriptionStatus.PENDING_PAYMENT);
+      expect(res.isUsable).toBe(false);
+    });
+
+    it('cancel / change-plan on an ended subscription say there is none', async () => {
+      ended();
+      subscriptions.update.mockResolvedValue({ affected: 1 });
+      await expect(
+        service.cancel(TENANT, { cancelAtPeriodEnd: true } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+    });
+
+    it('every read already says CANCELLED / not usable, before any sweep', () => {
+      const sub = ended() as never;
+      expect(service.getEffectiveStatus(sub)).toBe(
+        SubscriptionStatus.CANCELLED,
+      );
+      expect(service.isUsable(sub)).toBe(false);
+    });
+  });
+
   describe('cancel', () => {
+    it('cancel-at-period-end voids the unpaid RENEWAL invoice (it could no longer be applied once the term ends)', async () => {
+      liveSub();
+      await service.cancel(TENANT, { cancelAtPeriodEnd: true } as any);
+      expect(billing.voidSupersededOpenInvoices).toHaveBeenCalledWith(
+        'sub1',
+        'Cancelled at period end',
+        'renewal',
+      );
+    });
+
     it('a second cancel-at-period-end is a no-op: nothing written, no second event', async () => {
       liveSub({ auto_renew: false });
       await service.cancel(TENANT, { cancelAtPeriodEnd: true } as any);
@@ -967,9 +1084,15 @@ describe('SubscriptionService', () => {
       await service.cancel(TENANT, { cancelAtPeriodEnd: true } as any);
       expect(sub.status).toBe(SubscriptionStatus.ACTIVE);
       expect(sub.auto_renew).toBe(false);
-      // The subscription keeps running to ends_at: nothing to void yet. Turning
-      // auto-renew off is NOT cancelling an invoice — whatever is open stays open.
-      expect(billing.voidSupersededOpenInvoices).not.toHaveBeenCalled();
+      // The subscription keeps running to ends_at, so an upgrade invoice (or
+      // anything else) stays open. Only the RENEWAL invoice goes: the term it bills
+      // will never start, and the subscription is CANCELLED at ends_at.
+      expect(billing.voidSupersededOpenInvoices).toHaveBeenCalledTimes(1);
+      expect(billing.voidSupersededOpenInvoices).toHaveBeenCalledWith(
+        'sub1',
+        expect.any(String),
+        'renewal',
+      );
       expect(billing.voidOpenInvoices).not.toHaveBeenCalled();
     });
 
@@ -1203,7 +1326,7 @@ describe('SubscriptionService', () => {
       const sub = liveSub({
         status: SubscriptionStatus.PAST_DUE,
         ends_at: past,
-        auto_renew: false,
+        auto_renew: true,
       });
       billing.findOpenInvoice.mockResolvedValue({
         id: 'inv-renewal',
@@ -1490,43 +1613,26 @@ describe('SubscriptionService', () => {
   });
 
   describe('assertBillableActionAllowed (FND-031/T082)', () => {
-    it('refuses a billable/usage-increasing action once grace-expired', async () => {
-      subscriptions.findOne.mockResolvedValueOnce({
-        id: 'sub1',
-        status: SubscriptionStatus.GRACE_EXPIRED,
-        ends_at: past,
-        plan: plan(),
-      });
+    // A thin wrapper: the rule itself (grace-expired + mode/trial/override
+    // precedence) is pinned in access-control.service.spec.ts. This only proves
+    // the refusal is raised, and that no second implementation reads the
+    // subscription table here.
+    it('refuses a billable/usage-increasing action when the decision says billing-restricted', async () => {
+      access.isBillableAllowed.mockResolvedValue(false);
       await expect(
         service.assertBillableActionAllowed(TENANT),
       ).rejects.toMatchObject({
         code: ErrorCode.SUBSCRIPTION_GRACE_EXPIRED,
       });
+      expect(subscriptions.findOne).not.toHaveBeenCalled();
     });
 
-    it('allows a billable action during expired-in-grace (PAST_DUE) — full capabilities unchanged', async () => {
-      subscriptions.findOne.mockResolvedValueOnce({
-        id: 'sub1',
-        status: SubscriptionStatus.PAST_DUE,
-        ends_at: past,
-        grace_started_at: new Date(),
-        plan: plan(),
-      });
+    it('allows a billable action when the decision allows it', async () => {
+      access.isBillableAllowed.mockResolvedValue(true);
       await expect(
         service.assertBillableActionAllowed(TENANT),
       ).resolves.toBeUndefined();
-    });
-
-    it('allows a billable action for an active subscription', async () => {
-      subscriptions.findOne.mockResolvedValueOnce({
-        id: 'sub1',
-        status: SubscriptionStatus.ACTIVE,
-        ends_at: future,
-        plan: plan(),
-      });
-      await expect(
-        service.assertBillableActionAllowed(TENANT),
-      ).resolves.toBeUndefined();
+      expect(subscriptions.findOne).not.toHaveBeenCalled();
     });
   });
 });

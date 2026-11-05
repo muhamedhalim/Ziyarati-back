@@ -6,7 +6,7 @@ import { EntityManager, IsNull, Repository } from 'typeorm';
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
 import { FeatureDefinition } from '../../entities/SaaS-Core/FeatureDefinition';
 import { FeaturePlan } from '../../entities/SaaS-Core/FeaturePlan';
-import { SubscriptionStatus } from '../../entities/enums';
+import { SubscriptionStatus, TenantApprovalStatus } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
 
 import { BillingModeService } from './billing-mode.service';
@@ -25,8 +25,10 @@ import {
   QuotaPolicy,
   TenantAccessDecision,
   deniedDecision,
+  isBillingRestricted,
 } from './tenant-access-decision';
 import { AccessCacheService } from './access-cache.service';
+import { accessDeniedError } from './access-denial';
 import { TenantTrialService } from './tenant-trial.service';
 import { effectiveSubscriptionStatus, resolveGraceDays } from './subscription-status';
 import {
@@ -65,6 +67,10 @@ interface BaseAccess {
   planId?: string;
   reason?: string;
   expiresAt?: Date | null;
+  /** See {@link TenantAccessDecision.graceExpired}. */
+  graceExpired?: boolean;
+  /** See {@link TenantAccessDecision.tenantBlock}. */
+  tenantBlock?: { approvalStatus: string | null; isActive: boolean };
 }
 
 /**
@@ -80,6 +86,14 @@ interface BaseAccess {
  * the usage layer, which had re-derived the answer without the feature in hand.
  *
  * PRECEDENCE (first match wins):
+ *   0. CLINIC STANDING           — the clinic itself must be APPROVED and
+ *      active. Never approved, rejected, suspended, deactivated or deleted
+ *      means NO access path exists at all — not FREE mode, not a trial, not an
+ *      admin grant, not a feature grant, not a paid plan. Only `alwaysOn`
+ *      capabilities (billing, support, the workspace shell) stay reachable, so
+ *      the clinic can still reach a plan and pay. Enforced here so the
+ *      surfaces that never meet `ActiveTenantGuard` (public links, metering,
+ *      sweeps) cannot be talked past it.
  *   1. ADMINISTRATIVE SUSPENSION — an explicit `feature_flags.is_suspended`
  *      block. Outranks everything, including FREE mode and a paid plan,
  *      because it is the incident kill-switch and must not be defeatable by
@@ -236,6 +250,19 @@ export class AccessControlService {
       };
     }
 
+    // 0. A clinic that is not in good standing has no access path: every grant
+    // below — including a super-admin feature grant — is skipped.
+    if (base.tenantBlock) {
+      return {
+        ...deniedDecision(
+          tenantId,
+          featureKey,
+          base.reason ?? 'Clinic is not approved or is deactivated',
+        ),
+        tenantBlock: base.tenantBlock,
+      };
+    }
+
     // 2/3/3b. FREE mode, a tenant-wide admin grant and the clinic's own free
     // trial all admit every capability; there is no plan to check inclusion
     // against.
@@ -301,12 +328,54 @@ export class AccessControlService {
   ): Promise<TenantAccessDecision> {
     const decision = await this.resolve(tenantId, featureKey);
     if (!decision.allowed && this.shouldBlock(decision, site)) {
-      throw new AppError(ErrorCode.NO_ACTIVE_SUBSCRIPTION, {
-        publicContext: { source: decision.source, featureKey },
-        internalContext: { reason: decision.reason },
-      });
+      throw accessDeniedError(decision, featureKey);
     }
     return decision;
+  }
+
+  /**
+   * The ONE question the usage layer asks before it caps or records anything:
+   * "which plan, if any, do quotas apply against?"
+   *
+   *  - DENIED + blocking  -> throws NO_ACTIVE_SUBSCRIPTION (nothing is consumed);
+   *  - DENIED + shadow    -> `null` (the denial is already recorded by
+   *                          `shouldBlock`; the unit is admitted uncapped);
+   *  - allowed, not PLAN_ENFORCED (free mode, trial, admin grant, feature
+   *    grant)              -> `null` (recorded, not capped);
+   *  - allowed, PLAN_ENFORCED -> the id of the subscription THIS decision was
+   *    made from. The caller must load THAT row — never pick "the newest
+   *    non-cancelled one" itself, which is a different selection and let a
+   *    tenant this method had just refused be metered against a stale row.
+   *
+   * `manager` joins the caller's transaction (and, as in `resolve`, bypasses
+   * the cache so a write made earlier in it is observed).
+   */
+  async meteringPlan(
+    tenantId: string,
+    manager: EntityManager | undefined,
+    featureKey: string | readonly string[] | null | undefined,
+    site: DenialSite,
+  ): Promise<{ subscriptionId: string } | null> {
+    const key = this.firstKnownKey(featureKey);
+    const decision = await this.resolve(tenantId, key, manager);
+    if (!decision.allowed) {
+      if (this.shouldBlock(decision, site)) {
+        throw accessDeniedError(decision, key);
+      }
+      return null;
+    }
+    if (
+      decision.quotaPolicy !== QuotaPolicy.PLAN_ENFORCED ||
+      !decision.subscriptionId
+    ) {
+      return null;
+    }
+    // Read access survives grace expiry; consuming a billable unit does not.
+    // Not subject to the rollout switch — the HTTP write gate never was.
+    if (isBillingRestricted(decision)) {
+      throw new AppError(ErrorCode.SUBSCRIPTION_GRACE_EXPIRED);
+    }
+    return { subscriptionId: decision.subscriptionId };
   }
 
   // ─────────────────────── Backwards-compatible shims ──────────────────── //
@@ -379,15 +448,15 @@ export class AccessControlService {
    * decision, which governs reads too: read access must survive grace expiry
    * (FR-B007d), so this must never be folded into `resolve`.
    */
-  async isBillableAllowed(tenantId: string): Promise<boolean> {
-    if (!(await this.billingMode.isPaidMode())) return true;
-    if (await this.overrides.hasActive(tenantId)) return true;
-    // Rule 3b outranks the subscription in `resolve`, so a grace-expired
-    // subscription cannot refuse writes while the clinic's trial still runs.
-    if (await this.trial.getActive(tenantId)) return true;
-    const subscription = await this.findCurrent(tenantId);
-    if (!subscription) return true; // no subscription at all is `resolve`'s concern
-    return this.effective(subscription) !== SubscriptionStatus.GRACE_EXPIRED;
+  async isBillableAllowed(
+    tenantId: string,
+    manager?: EntityManager,
+  ): Promise<boolean> {
+    // Derived from the ONE decision — mode, admin grant, trial and subscription
+    // in their usual precedence — never re-derived: a free mode, a running
+    // trial or an admin grant outranks a stale GRACE_EXPIRED subscription row,
+    // and a tenant with no usable subscription at all is `resolve`'s concern.
+    return !isBillingRestricted(await this.resolve(tenantId, null, manager));
   }
 
   // ──────────────────────────── Private helpers ──────────────────────────── //
@@ -397,6 +466,28 @@ export class AccessControlService {
     tenantId: string,
     manager?: EntityManager,
   ): Promise<BaseAccess> {
+    // Rule 0 — read FIRST, in every mode. One `tenants` row also carries the
+    // trial window, so this costs no extra round trip over the old trial read.
+    const standing = await this.trial.getAccessState(tenantId, manager);
+    if (
+      !standing.exists ||
+      standing.approvalStatus !== TenantApprovalStatus.APPROVED ||
+      !standing.isActive
+    ) {
+      return {
+        allowed: false,
+        source: AccessSource.DENIED,
+        quotaPolicy: QuotaPolicy.BLOCKED,
+        reason: standing.exists
+          ? `Clinic is not in good standing (approval: ${standing.approvalStatus}, active: ${standing.isActive})`
+          : 'Clinic does not exist',
+        tenantBlock: {
+          approvalStatus: standing.approvalStatus,
+          isActive: standing.isActive,
+        },
+      };
+    }
+
     if (!(await this.billingMode.isPaidMode(manager))) {
       return {
         allowed: true,
@@ -415,7 +506,7 @@ export class AccessControlService {
       };
     }
 
-    const trial = await this.trial.getActive(tenantId, manager);
+    const trial = standing.trial;
     if (trial) {
       return {
         allowed: true,
@@ -434,6 +525,9 @@ export class AccessControlService {
         subscriptionId: subscription.id,
         planId: subscription.plan?.id,
         expiresAt: subscription.ends_at,
+        // Read access survives grace expiry (FR-B007d); billable actions do not.
+        graceExpired:
+          this.effective(subscription) === SubscriptionStatus.GRACE_EXPIRED,
       };
     }
 

@@ -1,11 +1,16 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
   IsDateString,
   IsEnum,
   IsInt,
   IsObject,
   IsOptional,
   Min,
+  ValidateNested,
 } from 'class-validator';
 
 import { ClinicalEntryKind } from '../../../entities/enums';
@@ -58,4 +63,20 @@ export class CreateClinicalEncounterDto {
   @ApiProperty({ required: false })
   @IsOptional()
   summary?: string;
+}
+
+/**
+ * `POST /clinical/appointments/:appointmentId/visit` - the queue popup's save.
+ * The patient, branch and doctor come from the APPOINTMENT on the server;
+ * nothing here names them. Each entry is validated by its kind's data DTO in
+ * the service, exactly like the CRM composer's single entries.
+ */
+export class SaveClinicalVisitDto {
+  @ApiProperty({ type: () => [CreateClinicalEntryDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => CreateClinicalEntryDto)
+  entries!: CreateClinicalEntryDto[];
 }

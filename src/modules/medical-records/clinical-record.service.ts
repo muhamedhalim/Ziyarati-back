@@ -126,7 +126,7 @@ export class ClinicalRecordService {
    * `.manage` holder passes through unchecked; a nursing-only caller may
    * create only NOTE/VITALS.
    */
-  private assertNursingCreateAllowed(
+  assertNursingCreateAllowed(
     caller: ClinicalWriteCaller,
     kind: ClinicalEntryKind,
   ): void {
@@ -207,7 +207,7 @@ export class ClinicalRecordService {
   }
 
   /** Validates `data` against its kind's DTO. Throws BAD_REQUEST on the FIRST violation — nothing is stored on a rejected input. */
-  private validateEntryData(
+  validateEntryData(
     kind: ClinicalEntryKind,
     data: Record<string, unknown>,
   ): void {

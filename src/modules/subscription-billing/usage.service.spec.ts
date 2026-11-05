@@ -23,7 +23,7 @@ describe('UsageService', () => {
   let service: UsageService;
   let subscriptions: MockRepository;
   let usageRepo: MockRepository;
-  let access: { isEnforced: jest.Mock; assertAccess: jest.Mock };
+  let access: { isEnforced: jest.Mock; assertAccess: jest.Mock; meteringPlan: jest.Mock };
   let limitOverrides: { getActive: jest.Mock; getActiveMap: jest.Mock };
   let ledger: { capacityMap: jest.Mock };
   let credits: { tryDebit: jest.Mock; balanceMap: jest.Mock; settle: jest.Mock; refundReservation: jest.Mock };
@@ -53,6 +53,9 @@ describe('UsageService', () => {
       isEnforced: jest.fn().mockResolvedValue(true),
       // Default: access IS allowed. A denial is programmed per-test.
       assertAccess: jest.fn().mockResolvedValue({ allowed: true }),
+      // Default: a plan-enforced decision made from `sub-1`. Unmetered grants
+      // return null; a denial rejects (programmed per test).
+      meteringPlan: jest.fn().mockResolvedValue({ subscriptionId: 'sub-1' }),
     };
     // No active override in any existing scenario — preserves prior behavior.
     limitOverrides = {
@@ -127,7 +130,7 @@ describe('UsageService', () => {
       // billing — the operator's usage view read zero for every clinic running
       // on a super-admin grant. `incrementIfWithinLimit` already recorded on
       // this branch; the two now agree.
-      access.isEnforced.mockResolvedValueOnce(false);
+      access.meteringPlan.mockResolvedValueOnce(null);
       mockCurrentSubscriptionOnce(null);
       await service.increment('t1', USAGE_METRIC.APPOINTMENTS, 1);
       // insert(orIgnore) + update => two query builders
@@ -155,7 +158,7 @@ describe('UsageService', () => {
 
   describe('assertWithinLimit', () => {
     it('is a no-op when enforcement is off', async () => {
-      access.isEnforced.mockResolvedValueOnce(false);
+      access.meteringPlan.mockResolvedValueOnce(null);
       await expect(
         service.assertWithinLimit('t1', USAGE_METRIC.APPOINTMENTS),
       ).resolves.toBeUndefined();
@@ -192,8 +195,152 @@ describe('UsageService', () => {
       await expect(
         service.assertWithinLimit('t1', USAGE_METRIC.APPOINTMENTS, 1),
       ).rejects.toMatchObject({
-        code: ErrorCode.UNPROCESSABLE_ENTITY,
+        code: ErrorCode.USAGE_LIMIT_EXCEEDED,
       });
+    });
+  });
+
+  // BAO-06 — the cap check and the row it guards in ONE transaction, under a
+  // tenant lock, with the count taken UNDER that lock.
+  describe('withCountCap', () => {
+    let manager: ReturnType<typeof createMockEntityManager>;
+    const run = (
+      overrides: {
+        count?: jest.Mock;
+        write?: jest.Mock;
+        amount?: number;
+        caps?: Parameters<UsageService['withCountCap']>[1];
+      } = {},
+    ) => {
+      const count = overrides.count ?? jest.fn().mockResolvedValue(4);
+      const write = overrides.write ?? jest.fn().mockResolvedValue('row');
+      const order: string[] = [];
+      manager.query.mockImplementation(async (sql: string) => {
+        order.push(sql.includes('FOR NO KEY UPDATE') ? 'lock' : 'query');
+        return [];
+      });
+      count.mockImplementation(async () => {
+        order.push('count');
+        return 4;
+      });
+      write.mockImplementation(async () => {
+        order.push('write');
+        return 'row';
+      });
+      return {
+        order,
+        count,
+        write,
+        result: service.withCountCap(
+          't1',
+          overrides.caps ?? [{ resource: 'customers' }],
+          count,
+          write,
+          overrides.amount,
+        ),
+      };
+    };
+
+    // Inside the transaction the plan is read through the transaction's manager.
+    const primeSub = (row: unknown) => {
+      const qb = createMockQueryBuilder();
+      qb.getOne = jest.fn().mockResolvedValue(row);
+      manager.getRepository(Subscription).createQueryBuilder.mockReturnValue(qb);
+    };
+
+    beforeEach(() => {
+      manager = createMockEntityManager();
+      (subscriptions as unknown as { manager: unknown }).manager = {
+        transaction: jest.fn(async (cb: (m: unknown) => unknown) => cb(manager)),
+      };
+    });
+
+    it('locks the tenant row, THEN counts, THEN writes — all on the one transaction manager', async () => {
+      primeSub({ id: 'sub-1', plan: { max_customers: 5 } });
+      const { order, count, write, result } = run();
+      await expect(result).resolves.toBe('row');
+      expect(order).toEqual(['lock', 'count', 'write']);
+      expect(count).toHaveBeenCalledWith(manager);
+      expect(write).toHaveBeenCalledWith(manager);
+    });
+
+    it('takes a lock that does not stall foreign-key checks of unrelated inserts (NO KEY UPDATE)', async () => {
+      primeSub({ id: 'sub-1', plan: { max_customers: 5 } });
+      await run().result;
+      expect(manager.query).toHaveBeenCalledWith(
+        'SELECT id FROM tenants WHERE id = $1 FOR NO KEY UPDATE',
+        ['t1'],
+      );
+    });
+
+    it('refuses (422) when the count read UNDER the lock leaves no room — and writes nothing', async () => {
+      primeSub({ id: 'sub-1', plan: { max_customers: 4 } });
+      const { write, result } = run();
+      await expect(result).rejects.toMatchObject({
+        code: ErrorCode.USAGE_LIMIT_EXCEEDED,
+      });
+      expect(write).not.toHaveBeenCalled();
+    });
+
+    it('admits exactly up to the cap: 4 existing + 1 new = 5 of 5', async () => {
+      primeSub({ id: 'sub-1', plan: { max_customers: 5 } });
+      await expect(run().result).resolves.toBe('row');
+    });
+
+    it('adds purchased capacity and an admin override, same formula as the other asserts', async () => {
+      primeSub({ id: 'sub-1', plan: { max_customers: 4 } });
+      ledger.capacityMap.mockResolvedValue(new Map([['customers', 1]]));
+      await expect(run().result).resolves.toBe('row');
+    });
+
+    it('takes NO lock and counts nothing when no cap applies (free mode / trial / grant): write runs straight through', async () => {
+      access.meteringPlan.mockResolvedValue(null);
+      const { order, count, result } = run();
+      await expect(result).resolves.toBe('row');
+      expect(order).toEqual(['write']);
+      expect(count).not.toHaveBeenCalled();
+    });
+
+    it('takes NO lock for an unlimited plan (null cap)', async () => {
+      primeSub({ id: 'sub-1', plan: { max_customers: null } });
+      const { order, result } = run();
+      await expect(result).resolves.toBe('row');
+      expect(order).toEqual(['write']);
+    });
+
+    it('one count serves several caps (a file counts against storage AND uploaded-files): the tighter binds', async () => {
+      primeSub({
+        id: 'sub-1',
+        plan: { max_storage_bytes: 1000, max_uploaded_files: 6 },
+      });
+      const { write, result } = run({
+        caps: [{ resource: 'storageBytes' }, { resource: 'uploadedFiles' }],
+        amount: 3, // 4 + 3 = 7 > 6
+      });
+      await expect(result).rejects.toMatchObject({
+        code: ErrorCode.USAGE_LIMIT_EXCEEDED,
+      });
+      expect(write).not.toHaveBeenCalled();
+    });
+
+    it('a denied tenant is refused by the centralized policy, before any lock', async () => {
+      access.meteringPlan.mockRejectedValue(denied());
+      const { order, result } = run();
+      await expect(result).rejects.toMatchObject({
+        code: ErrorCode.NO_ACTIVE_SUBSCRIPTION,
+      });
+      expect(order).toEqual([]);
+    });
+
+    it('refuses a reporting-only resource metric, as assertResourceWithinLimit does', async () => {
+      await expect(
+        service.withCountCap(
+          't1',
+          [{ resource: 'appointments' as never }],
+          jest.fn(),
+          jest.fn(),
+        ),
+      ).rejects.toThrow(/reporting-only/);
     });
   });
 
@@ -206,7 +353,7 @@ describe('UsageService', () => {
       await expect(
         service.assertCountWithinLimit('t1', COUNT_LIMIT.USERS, 5),
       ).rejects.toMatchObject({
-        code: ErrorCode.UNPROCESSABLE_ENTITY,
+        code: ErrorCode.USAGE_LIMIT_EXCEEDED,
       });
     });
 
@@ -236,7 +383,7 @@ describe('UsageService', () => {
       // At 7 existing, +1 more would be the 8th — over the effective limit.
       await expect(
         service.assertCountWithinLimit('t1', COUNT_LIMIT.BRANCHES, 7),
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+      ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
     });
 
     it('honors an active OVERRIDE on top of the plan limit', async () => {
@@ -256,8 +403,12 @@ describe('UsageService', () => {
         plan: { max_branches: 5 },
       });
       await service.assertCountWithinLimit('t1', COUNT_LIMIT.BRANCHES, 1);
-      expect(limitOverrides.getActive).toHaveBeenCalledWith('t1', 'branches');
-      expect(ledger.capacityMap).toHaveBeenCalledWith('t1');
+      expect(limitOverrides.getActive).toHaveBeenCalledWith(
+        't1',
+        'branches',
+        undefined,
+      );
+      expect(ledger.capacityMap).toHaveBeenCalledWith('t1', undefined);
     });
   });
 
@@ -275,15 +426,20 @@ describe('UsageService', () => {
     });
 
     it('no subscription (empty result) → allowed, no plan to compare against', async () => {
-      mockCurrentSubscriptionOnce(null);
+      // The enforcement path no longer picks a subscription itself: no plan
+      // behind the decision (a grant, free mode, a trial) is `null` from the
+      // authority, and the reporting path (below) reads "none" as unlimited.
+      access.meteringPlan.mockResolvedValueOnce(null);
       await expect(
         service.assertCountWithinLimit('t1', COUNT_LIMIT.USERS, 999),
       ).resolves.toBeUndefined();
+      expect(subscriptions.createQueryBuilder).not.toHaveBeenCalled();
     });
 
     it('scopes strictly by the FK column resolved from metadata — a foreign tenant id never widens the filter', async () => {
+      // The reporting read is the only remaining "newest non-cancelled" lookup.
       const qb = mockCurrentSubscriptionOnce(null);
-      await service.assertCountWithinLimit('other-tenant', COUNT_LIMIT.USERS, 1);
+      await service.getUnifiedBreakdown('other-tenant');
       expect(qb.where).toHaveBeenCalledWith('s."tenantId" = :tenantId', {
         tenantId: 'other-tenant',
       });
@@ -548,7 +704,7 @@ describe('UsageService', () => {
       return qb;
     }
 
-    it('passes the manager through to access.isEnforced', async () => {
+    it('passes the manager through to access.meteringPlan', async () => {
       const { manager, managerSubscriptions, managerUsage } = newManager();
       mockSubscriptionWithPlanOnce(managerSubscriptions, {
         id: 'sub-mgr',
@@ -560,9 +716,9 @@ describe('UsageService', () => {
 
       await service.incrementIfWithinLimit('t1', metric, 1, manager as any);
 
-      expect(access.isEnforced).toHaveBeenCalledWith('t1', manager, [
+      expect(access.meteringPlan).toHaveBeenCalledWith('t1', manager, [
         'campaigns',
-      ]);
+      ], expect.anything());
     });
 
     it('resolves the subscription via manager.getRepository(Subscription), never the injected non-transactional repo', async () => {
@@ -623,10 +779,10 @@ describe('UsageService', () => {
     });
 
     it('free-mode short-circuit: the raw increment subscription lookup also uses the manager', async () => {
-      // isEnforced=false skips requirePlanOrDeny (findCurrentSubscriptionWithPlan)
+      // an unmetered decision skips the plan load (loadPlanSubscription)
       // entirely — only rawIncrement's plain findCurrentSubscription (still
       // findOne-based) runs, so this mock is unaffected by T045.
-      access.isEnforced.mockResolvedValueOnce(false);
+      access.meteringPlan.mockResolvedValueOnce(null);
       const { manager, managerSubscriptions, managerUsage } = newManager();
       managerSubscriptions.findOne.mockResolvedValueOnce({ id: 'sub-mgr' });
       managerUsage.createQueryBuilder.mockImplementation(() =>
@@ -681,9 +837,9 @@ describe('UsageService', () => {
 
       await service.incrementIfWithinLimit('t1', metric, 1);
 
-      expect(access.isEnforced).toHaveBeenCalledWith('t1', undefined, [
+      expect(access.meteringPlan).toHaveBeenCalledWith('t1', undefined, [
         'campaigns',
-      ]);
+      ], expect.anything());
       expect(limitOverrides.getActive).toHaveBeenCalledWith(
         't1',
         metric,
@@ -781,7 +937,7 @@ describe('UsageService', () => {
    */
   describe('incrementIfWithinLimit — free-access tenants (no subscription)', () => {
     it('does NOT throw "No active subscription found" when enforcement is off and no subscription exists', async () => {
-      access.isEnforced.mockResolvedValueOnce(false);
+      access.meteringPlan.mockResolvedValueOnce(null);
       mockCurrentSubscriptionAlways(null); // free-access tenant: no subscription
 
       const result = await service.incrementIfWithinLimit(
@@ -805,19 +961,50 @@ describe('UsageService', () => {
      * is simply an access denial.
      */
     it('refuses through the centralized policy, never with a bare NOT_FOUND', async () => {
-      access.isEnforced.mockResolvedValueOnce(true);
+      access.meteringPlan.mockRejectedValueOnce(denied());
       mockCurrentSubscriptionOnce(null);
-      access.assertAccess.mockRejectedValueOnce(denied());
 
       await expect(
         service.incrementIfWithinLimit('t1', USAGE_METRIC.WHATSAPP_MESSAGES, 1),
       ).rejects.toMatchObject({ code: ErrorCode.NO_ACTIVE_SUBSCRIPTION });
 
-      expect(access.assertAccess).toHaveBeenCalledWith(
+      expect(access.meteringPlan).toHaveBeenCalledWith(
         't1',
-        'whatsapp',
+        undefined,
+        ['whatsapp'],
         expect.objectContaining({ surface: 'service' }),
       );
+      // Nothing was consumed or recorded for the refused tenant.
+      expect(usageRepo.createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    /**
+     * BAO-03. The quota is enforced against the subscription the access
+     * decision was made FROM — loaded by id — never against whatever
+     * "newest non-cancelled" row the usage layer would pick on its own.
+     */
+    it('loads the subscription the decision named, by id', async () => {
+      access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-decided' });
+      const qb = mockCurrentSubscriptionOnce({
+        id: 'sub-decided',
+        plan: { max_campaigns: 100 },
+      });
+
+      await service.incrementIfWithinLimit('t1', USAGE_METRIC.CAMPAIGNS, 1);
+
+      expect(qb.where).toHaveBeenCalledWith('s.id = :subscriptionId', {
+        subscriptionId: 'sub-decided',
+      });
+    });
+
+    it('fails closed when the decided-on subscription no longer exists', async () => {
+      access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-gone' });
+      mockCurrentSubscriptionOnce(null);
+
+      await expect(
+        service.incrementIfWithinLimit('t1', USAGE_METRIC.APPOINTMENTS, 1),
+      ).rejects.toMatchObject({ code: ErrorCode.NO_ACTIVE_SUBSCRIPTION });
+      expect(usageRepo.createQueryBuilder).not.toHaveBeenCalled();
     });
 
     /**
@@ -826,10 +1013,9 @@ describe('UsageService', () => {
      * that landed between the two reads. Recording the usage and admitting is
      * correct — inventing a cap out of a missing subscription is not.
      */
-    it('records and admits when access is allowed but no plan exists', async () => {
-      access.isEnforced.mockResolvedValueOnce(true);
+    it('records and admits when a denial is only observed (shadow mode) and no plan exists', async () => {
+      access.meteringPlan.mockResolvedValueOnce(null);
       mockCurrentSubscriptionAlways(null);
-      access.assertAccess.mockResolvedValueOnce({ allowed: false });
 
       await expect(
         service.incrementIfWithinLimit('t1', USAGE_METRIC.WHATSAPP_MESSAGES, 1),
@@ -837,7 +1023,7 @@ describe('UsageService', () => {
     });
 
     it('asks about the feature the metric belongs to — scoped, never a blanket bypass', async () => {
-      access.isEnforced.mockResolvedValueOnce(false);
+      access.meteringPlan.mockResolvedValueOnce(null);
       mockCurrentSubscriptionAlways(null);
 
       await service.incrementIfWithinLimit(
@@ -845,15 +1031,15 @@ describe('UsageService', () => {
         USAGE_METRIC.WHATSAPP_MESSAGES,
         1,
       );
-      expect(access.isEnforced).toHaveBeenCalledWith('t1', undefined, [
+      expect(access.meteringPlan).toHaveBeenCalledWith('t1', undefined, [
         'whatsapp',
-      ]);
+      ], expect.anything());
 
-      access.isEnforced.mockResolvedValueOnce(false);
+      access.meteringPlan.mockResolvedValueOnce(null);
       await service.incrementIfWithinLimit('t1', USAGE_METRIC.APPOINTMENTS, 1);
-      expect(access.isEnforced).toHaveBeenCalledWith('t1', undefined, [
+      expect(access.meteringPlan).toHaveBeenCalledWith('t1', undefined, [
         'appointments',
-      ]);
+      ], expect.anything());
     });
 
     // The `ai` half of the old `['ai', 'ai.assistant']` alias is gone: the
@@ -867,10 +1053,10 @@ describe('UsageService', () => {
         [USAGE_METRIC.APPOINTMENTS, ['appointments']],
         [USAGE_METRIC.CAMPAIGNS, ['campaigns']],
       ] as const) {
-        access.isEnforced.mockResolvedValueOnce(false);
+        access.meteringPlan.mockResolvedValueOnce(null);
         mockCurrentSubscriptionAlways(null);
         await service.incrementIfWithinLimit('t1', metric, 1);
-        expect(access.isEnforced).toHaveBeenCalledWith('t1', undefined, keys);
+        expect(access.meteringPlan).toHaveBeenCalledWith('t1', undefined, keys, expect.anything());
       }
     });
   });
@@ -886,22 +1072,22 @@ describe('UsageService', () => {
    */
   describe('count caps and breakdowns for tenants with no plan', () => {
     it('asks the capability-scoped question for a branch cap', async () => {
-      access.isEnforced.mockResolvedValueOnce(false);
+      access.meteringPlan.mockResolvedValueOnce(null);
       await service.assertCountWithinLimit('t1', COUNT_LIMIT.BRANCHES, 5);
-      expect(access.isEnforced).toHaveBeenCalledWith('t1', undefined, [
+      expect(access.meteringPlan).toHaveBeenCalledWith('t1', undefined, [
         'branches',
-      ]);
+      ], expect.anything());
     });
 
     it('asks the capability-scoped question for a seat cap', async () => {
       const manager = createMockEntityManager();
-      access.isEnforced.mockResolvedValueOnce(false);
+      access.meteringPlan.mockResolvedValueOnce(null);
       await service.assertUserSeatWithinLimit('t1', manager as never);
-      expect(access.isEnforced).toHaveBeenCalledWith('t1', manager, ['staff']);
+      expect(access.meteringPlan).toHaveBeenCalledWith('t1', manager, ['staff'], expect.anything());
     });
 
     it('does not refuse a branch when there is no plan to cap against', async () => {
-      access.isEnforced.mockResolvedValue(true); // denied tenants stay enforced
+      access.meteringPlan.mockResolvedValue(null); // a grant with no plan behind it
       mockCurrentSubscriptionAlways(null);
       await expect(
         service.assertCountWithinLimit('t1', COUNT_LIMIT.BRANCHES, 5),
@@ -910,7 +1096,7 @@ describe('UsageService', () => {
 
     it('does not refuse a seat when there is no plan to cap against', async () => {
       const manager = createMockEntityManager();
-      access.isEnforced.mockResolvedValue(true);
+      access.meteringPlan.mockResolvedValue(null);
       await expect(
         service.assertUserSeatWithinLimit('t1', manager as never),
       ).resolves.toBeUndefined();
@@ -920,14 +1106,14 @@ describe('UsageService', () => {
     it('honors purchased CAPACITY on top of the seat cap', async () => {
       const managerSubscriptions = createMockRepository();
       const managerUsers = createMockRepository();
-      // NOT part of T045 — assertUserSeatWithinLimit has its own inline
-      // `findOne` (a separate, duplicated instance of the same query shape,
-      // not a call to findCurrentSubscriptionWithPlan), so this mock is
-      // unaffected and stays as-is.
-      managerSubscriptions.findOne.mockResolvedValueOnce({
+      // The seat cap loads the subscription the access decision named, by id
+      // (BAO-03), through the same query-builder path as every other cap.
+      const subQb = createMockQueryBuilder();
+      subQb.getOne = jest.fn().mockResolvedValue({
         id: 'sub-1',
         plan: { max_users: 5 },
       });
+      managerSubscriptions.createQueryBuilder.mockReturnValueOnce(subQb);
       managerUsers.count.mockResolvedValueOnce(6); // 6 existing seats
       const manager = createMockEntityManager(
         new Map<unknown, MockRepository>([
@@ -935,7 +1121,7 @@ describe('UsageService', () => {
           [User, managerUsers],
         ]),
       );
-      access.isEnforced.mockResolvedValueOnce(true);
+      access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-1' });
       ledger.capacityMap.mockResolvedValueOnce(new Map([['employees', 2]]));
 
       // effective = 5 (plan) + 2 (capacity) = 7; 6 existing + 1 fits.
@@ -976,7 +1162,7 @@ describe('UsageService', () => {
 
   describe('assertResourceWithinLimit', () => {
     it('enforces the plan column when the tenant is metered', async () => {
-      access.isEnforced.mockResolvedValueOnce(true);
+      access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-1' });
       mockCurrentSubscriptionOnce({
         id: 'sub-1',
         plan: { max_customers: 100 },
@@ -984,11 +1170,11 @@ describe('UsageService', () => {
 
       await expect(
         service.assertResourceWithinLimit('t1', 'customers', 100),
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+      ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
     });
 
     it('admits below the cap', async () => {
-      access.isEnforced.mockResolvedValueOnce(true);
+      access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-1' });
       mockCurrentSubscriptionOnce({
         id: 'sub-1',
         plan: { max_customers: 100 },
@@ -1005,14 +1191,14 @@ describe('UsageService', () => {
      * that by design does not exist.
      */
     it('asks about the CAPABILITY the resource belongs to, not a blanket question', async () => {
-      access.isEnforced.mockResolvedValueOnce(false);
+      access.meteringPlan.mockResolvedValueOnce(null);
       await service.assertResourceWithinLimit('t1', 'customers', 999_999);
-      expect(access.isEnforced).toHaveBeenCalledWith('t1', undefined, ['crm']);
+      expect(access.meteringPlan).toHaveBeenCalledWith('t1', undefined, ['crm'], expect.anything());
       expect(subscriptions.findOne).not.toHaveBeenCalled();
     });
 
     it('treats a null plan column as unlimited', async () => {
-      access.isEnforced.mockResolvedValueOnce(true);
+      access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-1' });
       mockCurrentSubscriptionOnce({
         id: 'sub-1',
         plan: { max_knowledge_base_files: null },
@@ -1026,7 +1212,7 @@ describe('UsageService', () => {
     // Phase 1.4 (closes G2) — same fix as assertCountWithinLimit, generalized
     // to every ENFORCED_RESOURCE_LIMITS metric.
     it('honors purchased CAPACITY on top of the plan limit', async () => {
-      access.isEnforced.mockResolvedValueOnce(true);
+      access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-1' });
       mockCurrentSubscriptionOnce({
         id: 'sub-1',
         plan: { max_customers: 100 },
@@ -1039,7 +1225,7 @@ describe('UsageService', () => {
     });
 
     it('honors an active OVERRIDE on top of the plan limit', async () => {
-      access.isEnforced.mockResolvedValueOnce(true);
+      access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-1' });
       mockCurrentSubscriptionOnce({
         id: 'sub-1',
         plan: { max_customers: 100 },
@@ -1051,7 +1237,7 @@ describe('UsageService', () => {
     });
 
     it('still refuses once override + capacity are exhausted too', async () => {
-      access.isEnforced.mockResolvedValueOnce(true);
+      access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-1' });
       mockCurrentSubscriptionOnce({
         id: 'sub-1',
         plan: { max_customers: 100 },
@@ -1061,7 +1247,7 @@ describe('UsageService', () => {
       // effective = max(100, 110) + 5 = 115; at 115 existing, +1 exceeds it.
       await expect(
         service.assertResourceWithinLimit('t1', 'customers', 115),
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+      ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
     });
 
     /**

@@ -31,7 +31,7 @@ describe('BranchService', () => {
     exists: jest.Mock;
     loadByIds: jest.Mock;
   };
-  let usage: { assertCountWithinLimit: jest.Mock };
+  let usage: { withCountCap: jest.Mock };
   let redis: { application: { get: jest.Mock; set: jest.Mock } };
 
   beforeEach(async () => {
@@ -49,7 +49,22 @@ describe('BranchService', () => {
       exists: jest.fn().mockResolvedValue(true),
       loadByIds: jest.fn().mockResolvedValue(new Map()),
     };
-    usage = { assertCountWithinLimit: jest.fn().mockResolvedValue(undefined) };
+    // `withCountCap` (BAO-06) counts and writes on ONE transaction manager; here a
+    // pass-through whose manager serves the same mock branch repository.
+    usage = {
+      withCountCap: jest.fn(
+        async (
+          _tenantId: string,
+          _caps: unknown,
+          count: (m: unknown) => Promise<number>,
+          write: (m: unknown) => Promise<unknown>,
+        ) => {
+          const manager = { getRepository: () => branches };
+          await count(manager);
+          return write(manager);
+        },
+      ),
+    };
     redis = {
       application: {
         get: jest.fn().mockResolvedValue(null),
@@ -81,20 +96,25 @@ describe('BranchService', () => {
 
   afterEach(() => jest.clearAllMocks());
 
-  it('creates a branch after enforcing the plan branch limit', async () => {
+  it('creates a branch after enforcing the plan branch limit, atomically with the insert', async () => {
     branches.count.mockResolvedValueOnce(2);
     branches.save.mockResolvedValueOnce({ id: 'b1' });
     await service.create(TENANT, { name: 'Main' } as any);
-    expect(usage.assertCountWithinLimit).toHaveBeenCalledWith(
+    expect(usage.withCountCap).toHaveBeenCalledWith(
       TENANT,
-      'max_branches',
-      2,
+      [{ column: 'max_branches' }],
+      expect.any(Function),
+      expect.any(Function),
     );
+    expect(branches.count).toHaveBeenCalledWith({
+      where: { tenant: { id: TENANT } },
+    });
+    expect(branches.save).toHaveBeenCalledTimes(1);
   });
 
   it('propagates a plan-limit rejection', async () => {
     branches.count.mockResolvedValueOnce(10);
-    usage.assertCountWithinLimit.mockRejectedValueOnce(
+    usage.withCountCap.mockRejectedValueOnce(
       Object.assign(new Error('limit'), {
         code: ErrorCode.UNPROCESSABLE_ENTITY,
       }),
@@ -224,6 +244,129 @@ describe('BranchService', () => {
         service.update(TENANT, 'b1', { cityId: 'missing' } as any),
       ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST });
       expect(branches.save).not.toHaveBeenCalled();
+    });
+
+    describe('map-picked location', () => {
+      it('create persists the coordinates and structured address', async () => {
+        branches.count.mockResolvedValueOnce(0);
+        await service.create(TENANT, {
+          name: 'Main',
+          latitude: 24.7136,
+          longitude: 46.6753,
+          district: 'Olaya',
+          postalCode: '12211',
+          countryCode: 'SA',
+        } as any);
+        expect(branches.save).toHaveBeenCalledWith(
+          expect.objectContaining({
+            latitude: 24.7136,
+            longitude: 46.6753,
+            district: 'Olaya',
+            postal_code: '12211',
+            country_code: 'SA',
+          }),
+        );
+      });
+
+      it('create without a location stores nulls (existing callers are unaffected)', async () => {
+        branches.count.mockResolvedValueOnce(0);
+        await service.create(TENANT, { name: 'Main' } as any);
+        expect(branches.save).toHaveBeenCalledWith(
+          expect.objectContaining({
+            latitude: null,
+            longitude: null,
+            district: null,
+            postal_code: null,
+            country_code: null,
+          }),
+        );
+      });
+
+      it('update leaves a saved location untouched when none is sent', async () => {
+        branches.findOne.mockResolvedValue({
+          id: 'b1',
+          name: 'Main',
+          latitude: 24.7,
+          longitude: 46.6,
+          district: 'Olaya',
+          postal_code: '12211',
+          country_code: 'SA',
+        });
+        const res = await service.update(TENANT, 'b1', {
+          name: 'Renamed',
+        } as any);
+        expect(res).toMatchObject({
+          name: 'Renamed',
+          latitude: 24.7,
+          longitude: 46.6,
+          district: 'Olaya',
+          postal_code: '12211',
+          country_code: 'SA',
+        });
+      });
+
+      it('update replaces the location when a new one is sent', async () => {
+        branches.findOne.mockResolvedValue({
+          id: 'b1',
+          name: 'Main',
+          latitude: 24.7,
+          longitude: 46.6,
+          district: 'Old',
+        });
+        const res = await service.update(TENANT, 'b1', {
+          latitude: 21.5,
+          longitude: 39.2,
+          district: 'Al Hamra',
+        } as any);
+        expect(res).toMatchObject({
+          latitude: 21.5,
+          longitude: 39.2,
+          district: 'Al Hamra',
+        });
+      });
+
+      it('update clears the location with explicit nulls', async () => {
+        branches.findOne.mockResolvedValue({
+          id: 'b1',
+          name: 'Main',
+          latitude: 24.7,
+          longitude: 46.6,
+        });
+        const res = await service.update(TENANT, 'b1', {
+          latitude: null,
+          longitude: null,
+        } as any);
+        expect(res.latitude).toBeNull();
+        expect(res.longitude).toBeNull();
+      });
+
+      it('update refuses to change only one half of the pair and writes nothing', async () => {
+        branches.findOne.mockResolvedValue({
+          id: 'b1',
+          name: 'Main',
+          latitude: 24.7,
+          longitude: 46.6,
+        });
+        await expect(
+          service.update(TENANT, 'b1', { latitude: 10 } as any),
+        ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST });
+        await expect(
+          service.update(TENANT, 'b1', { longitude: null } as any),
+        ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST });
+        expect(branches.save).not.toHaveBeenCalled();
+      });
+
+      it('update_own callers cannot move a branch they are not assigned to', async () => {
+        branches.findOne.mockResolvedValue({ id: 'b1', name: 'Main' });
+        branchUsers.find.mockResolvedValueOnce([{ branch: { id: 'other' } }]);
+        await expect(
+          service.update(TENANT, 'b1', { latitude: 1, longitude: 2 } as any, {
+            id: 'u2',
+            permissions: [PERMISSION.BRANCHES_UPDATE_OWN],
+          }),
+        ).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
+        expect(branches.save).not.toHaveBeenCalled();
+      });
     });
 
     it("findAll attaches each branch's city with a single batched lookup", async () => {

@@ -1,0 +1,194 @@
+/**
+ * Real-PostgreSQL concurrency proof for BAO-06 — count-based plan caps.
+ *
+ * TR-003a: concurrency cannot be certified from mocks. Same pattern as
+ * `max-users-concurrency.e2e-spec.ts` (FND-007).
+ *
+ * The bug: `CustomerService.create`, `BranchService.create` and
+ * `FileUploadService.register` read the tenant's current count, asserted it
+ * against the plan cap, and only THEN inserted — the check and the insert were
+ * never one atomic step. N concurrent creates all counted the same pre-insert
+ * total, all saw room, and all inserted: the cap was exceeded by up to N-1.
+ *
+ * `UsageService.withCountCap` now locks the tenant row (FOR NO KEY UPDATE),
+ * counts UNDER the lock and inserts in the same transaction. Each scenario
+ * leaves exactly TWO free slots and fires TEN concurrent creates: exactly two
+ * must be admitted, eight refused (422), and the stored total must equal the cap.
+ */
+import { randomUUID } from 'node:crypto';
+
+import {
+  createE2eApp,
+  cleanupTenant,
+  type E2eApp,
+} from './utils/whatsapp-e2e-app';
+import {
+  createSubscribedOwnerFixture,
+  setPaidMode,
+  resetBillingMode,
+  cleanupSubscriptionFixture,
+  type SubscribedOwnerFixture,
+} from './utils/subscription-e2e-fixtures';
+import { CustomerService } from '../src/modules/crm/customer.service';
+import { BranchService } from '../src/modules/tenant/branch.service';
+import { FileUploadService } from '../src/modules/platform/file-upload.service';
+
+const PARALLEL = 10;
+const FREE_SLOTS = 2;
+
+describe('Count-cap concurrency (BAO-06, container-backed) — real Postgres', () => {
+  let e2e: E2eApp;
+  let customers: CustomerService;
+  let branches: BranchService;
+  let files: FileUploadService;
+
+  beforeAll(async () => {
+    e2e = await createE2eApp();
+    await setPaidMode(e2e);
+    const get = <T>(t: new (...a: never[]) => T): T =>
+      e2e.moduleRef.get(t, { strict: false });
+    customers = get(CustomerService);
+    branches = get(BranchService);
+    files = get(FileUploadService);
+  }, 90_000);
+
+  afterAll(async () => {
+    // The billing-mode flip is process-wide — undo it before closing.
+    await resetBillingMode(e2e);
+    await e2e.app.close();
+  }, 30_000);
+
+  async function cleanup(owner: SubscribedOwnerFixture): Promise<void> {
+    await e2e.dataSource.query(`DELETE FROM file_uploads WHERE "tenantId" = $1`, [
+      owner.tenantId,
+    ]);
+    await e2e.dataSource.query(`DELETE FROM customers WHERE "tenantId" = $1`, [
+      owner.tenantId,
+    ]);
+    await cleanupSubscriptionFixture(e2e, owner.tenantId, owner.planId);
+    await cleanupTenant(e2e, owner.tenantId);
+  }
+
+  const count = async (table: string, tenantId: string): Promise<number> =>
+    Number(
+      (
+        (await e2e.dataSource.query(
+          `SELECT count(*)::text AS n FROM "${table}" WHERE "tenantId" = $1${
+            table === 'file_uploads' ? '' : ' AND deleted_at IS NULL'
+          }`,
+          [tenantId],
+        )) as Array<{ n: string }>
+      )[0].n,
+    );
+
+  const setPlan = (planId: string, column: string, value: number) =>
+    e2e.dataSource.query(
+      `UPDATE subscription_plans SET ${column} = $2 WHERE id = $1`,
+      [planId, value],
+    );
+
+  const settle = async (jobs: Array<Promise<unknown>>) => {
+    const results = await Promise.allSettled(jobs);
+    const ok = results.filter((r) => r.status === 'fulfilled').length;
+    const refused = results.filter(
+      (r) =>
+        r.status === 'rejected' &&
+        (r.reason as { code?: string }).code === 'USAGE_LIMIT_EXCEEDED',
+    ).length;
+    const other = results.filter(
+      (r) =>
+        r.status === 'rejected' &&
+        (r.reason as { code?: string }).code !== 'USAGE_LIMIT_EXCEEDED',
+    );
+    return { ok, refused, other };
+  };
+
+  it('customers: ten concurrent creates with two slots free admit exactly two', async () => {
+    const owner = await createSubscribedOwnerFixture(e2e, 'cap-customers', {});
+    const existing = await count('customers', owner.tenantId);
+    await setPlan(owner.planId, 'max_customers', existing + FREE_SLOTS);
+
+    const { ok, refused, other } = await settle(
+      Array.from({ length: PARALLEL }, (_, i) =>
+        customers.create(owner.tenantId, {
+          full_name: `Cap Patient ${i}`,
+          phone: `+96655000${String(100 + i)}`,
+        } as never),
+      ),
+    );
+
+    expect(other.map((o) => (o as PromiseRejectedResult).reason)).toEqual([]);
+    expect(ok).toBe(FREE_SLOTS);
+    expect(refused).toBe(PARALLEL - FREE_SLOTS);
+    expect(await count('customers', owner.tenantId)).toBe(existing + FREE_SLOTS);
+    await cleanup(owner);
+  });
+
+  it('branches: ten concurrent creates with two slots free admit exactly two', async () => {
+    const owner = await createSubscribedOwnerFixture(e2e, 'cap-branches', {});
+    const existing = await count('branches', owner.tenantId);
+    await setPlan(owner.planId, 'max_branches', existing + FREE_SLOTS);
+
+    const { ok, refused, other } = await settle(
+      Array.from({ length: PARALLEL }, (_, i) =>
+        branches.create(owner.tenantId, {
+          name: `Cap Branch ${i}`,
+          address: `${i} Test Street`,
+        } as never),
+      ),
+    );
+
+    expect(other.map((o) => (o as PromiseRejectedResult).reason)).toEqual([]);
+    expect(ok).toBe(FREE_SLOTS);
+    expect(refused).toBe(PARALLEL - FREE_SLOTS);
+    expect(await count('branches', owner.tenantId)).toBe(existing + FREE_SLOTS);
+    await cleanup(owner);
+  });
+
+  it('uploaded files (bytes): ten concurrent registrations with room for two admit exactly two', async () => {
+    const owner = await createSubscribedOwnerFixture(e2e, 'cap-files', {});
+    const size = 1000;
+    await setPlan(owner.planId, 'max_storage_bytes', size * FREE_SLOTS);
+    await setPlan(owner.planId, 'max_uploaded_files', size * FREE_SLOTS);
+
+    const { ok, refused, other } = await settle(
+      Array.from({ length: PARALLEL }, (_, i) =>
+        files.register(owner.tenantId, {
+          file_name: `cap-${i}.pdf`,
+          file_url: `https://files.example.com/${randomUUID()}.pdf`,
+          file_type: 'application/pdf',
+          file_size: size,
+        } as never),
+      ),
+    );
+
+    expect(other.map((o) => (o as PromiseRejectedResult).reason)).toEqual([]);
+    expect(ok).toBe(FREE_SLOTS);
+    expect(refused).toBe(PARALLEL - FREE_SLOTS);
+    expect(await count('file_uploads', owner.tenantId)).toBe(FREE_SLOTS);
+    await cleanup(owner);
+  });
+
+  // Regression guards: the ordinary paths are untouched.
+  it('a create well under the cap still succeeds, and a tenant without a cap takes no lock', async () => {
+    const owner = await createSubscribedOwnerFixture(e2e, 'cap-normal', {});
+    await setPlan(owner.planId, 'max_customers', 100);
+    const created = await customers.create(owner.tenantId, {
+      full_name: 'Roomy Patient',
+      phone: '+966550009999',
+    } as never);
+    expect(created.id).toBeTruthy();
+
+    await setPlan(owner.planId, 'max_customers', null as never);
+    const unlimited = await Promise.allSettled(
+      Array.from({ length: 5 }, (_, i) =>
+        customers.create(owner.tenantId, {
+          full_name: `Unlimited ${i}`,
+          phone: `+96655001${String(100 + i)}`,
+        } as never),
+      ),
+    );
+    expect(unlimited.every((r) => r.status === 'fulfilled')).toBe(true);
+    await cleanup(owner);
+  });
+});

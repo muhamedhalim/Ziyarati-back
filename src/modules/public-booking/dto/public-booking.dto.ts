@@ -13,8 +13,8 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { ValidPhone } from '../../../common/validators/phone';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { PHONE_MESSAGE, PHONE_PATTERN } from '../../../common/utils/phone.util';
 
 /**
  * `POST /public/booking/session` — both fields optional, so a body-less call (every existing
@@ -96,11 +96,12 @@ export class ConfirmBookingDto {
   @MaxLength(200)
   fullName!: string;
 
-  @ApiProperty({ maxLength: 32 })
-  @IsString()
-  @MinLength(4)
-  @MaxLength(32)
-  @Matches(PHONE_PATTERN, { message: PHONE_MESSAGE })
+  @ApiProperty({
+    description: 'Phone in international format (E.164). National spellings such as 0512345678 are normalised using the Saudi default; the stored value is always +<country><number>.',
+    example: '+966512345678',
+    maxLength: 16,
+  })
+  @ValidPhone()
   phone!: string;
 
   @ApiPropertyOptional()

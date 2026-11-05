@@ -152,6 +152,14 @@ describe('Super-admin feature override — branch creation', () => {
       // No clinic-level trial: these cases are about the per-feature override.
       {
         getActive: jest.fn().mockResolvedValue(null),
+        // Approved + active, no trial: the clinic-standing rule is not what
+        // these cases are about.
+        getAccessState: jest.fn().mockResolvedValue({
+          exists: true,
+          approvalStatus: 'APPROVED',
+          isActive: true,
+          trial: null,
+        }),
       } as unknown as TenantTrialService,
     );
 
@@ -305,7 +313,7 @@ describe('Super-admin feature override — branch creation', () => {
 
     await expect(
       usage.assertCountWithinLimit(TENANT, COUNT_LIMIT.BRANCHES, 2),
-    ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+    ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
 
     // …and admits it below the cap.
     await expect(
@@ -341,7 +349,7 @@ describe('Super-admin feature override — branch creation', () => {
     ).toBe(true);
     await expect(
       usage.assertCountWithinLimit(TENANT, COUNT_LIMIT.BRANCHES, 2),
-    ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+    ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
   });
 
   it('does not unmeter a capability the grant did not cover', async () => {

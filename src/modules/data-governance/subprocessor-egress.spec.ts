@@ -107,6 +107,7 @@ describe('subprocessor register ↔ code', () => {
     'modules/ai/providers/openai-embedding.provider.ts': 'openai',
     'modules/email/feedback/ses-feedback.consumer.ts': 'aws',
     'modules/email/providers/ses.provider.ts': 'aws',
+    'modules/location/geoapify.geocoder.ts': 'geoapify',
     'modules/integration-platform/providers/generic-rest-http-client.ts':
       'tenant-configured',
     'modules/notifications/channels/meta-whatsapp-cloud.provider.ts':

@@ -82,6 +82,15 @@ export enum ErrorCode {
   // ── Subscription grace lifecycle (FND-031) ────────────────────────────
   /** The subscription's grace window has elapsed with no settlement — new billable/usage-increasing actions are refused; read access is unaffected. */
   SUBSCRIPTION_GRACE_EXPIRED = 'SUBSCRIPTION_GRACE_EXPIRED',
+  /**
+   * A plan allowance is used up: a metered monthly quota (appointments, WhatsApp
+   * messages, AI requests, campaigns) or an absolute count cap (branches, staff
+   * seats, patients, files…). 422, like the generic error it replaces, but with a
+   * code a client can recognise and localise. `publicContext` carries only public
+   * figures — metered: `{ metric, used, limit, requested }`; count cap:
+   * `{ limit: <plan column>, current, max, requested }`.
+   */
+  USAGE_LIMIT_EXCEEDED = 'USAGE_LIMIT_EXCEEDED',
   /** Tenant has no usable access path at all (no paid subscription, no free-access override, platform not in free mode) — the broad gate, blocking the whole workspace rather than just billable actions. */
   NO_ACTIVE_SUBSCRIPTION = 'NO_ACTIVE_SUBSCRIPTION',
 
@@ -330,6 +339,11 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
       'This quote has expired — ask the platform to re-quote the request',
   },
 
+  [ErrorCode.USAGE_LIMIT_EXCEEDED]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message:
+      'You have reached the limit of your plan for this resource. Upgrade your plan or add capacity to continue.',
+  },
   [ErrorCode.SUBSCRIPTION_GRACE_EXPIRED]: {
     status: HttpStatus.UNPROCESSABLE_ENTITY,
     message:

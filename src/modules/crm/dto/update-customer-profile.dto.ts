@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ValidOptionalPhone } from '../../../common/validators/phone';
 import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
-import { PHONE_MESSAGE, PHONE_PATTERN } from '../../../common/utils/phone.util';
 
 /**
  * Upsert the customer's 1:1 profile (extended demographic / clinical info).
@@ -31,9 +31,7 @@ export class UpdateCustomerProfileDto {
 
   @ApiPropertyOptional({ description: 'Emergency contact phone.' })
   @IsOptional()
-  @IsString()
-  @MaxLength(20)
-  @Matches(PHONE_PATTERN, { message: PHONE_MESSAGE })
+  @ValidOptionalPhone()
   emergency_contact_phone?: string;
 
   @ApiPropertyOptional({ description: 'Internal profile notes (free text).' })

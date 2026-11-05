@@ -260,3 +260,31 @@ export function resolveJobAuthzPolicy(jobName: string): JobAuthzPolicy {
   }
   return policy;
 }
+
+/**
+ * Jobs that SEND something to a patient or spend provider budget on the
+ * tenant's behalf — outbound automation.
+ *
+ * A subscription whose grace window has run out (GRACE_EXPIRED) keeps READ
+ * access, but nothing may be sent or generated for it: these jobs are refused
+ * by the worker gate in that state (see `WorkerAuthorizationService` and
+ * `isBillingRestricted`). Everything else — ingest, exports, reconciliation —
+ * keeps running, because refusing it destroys data the clinic never gets to
+ * see once it pays again.
+ *
+ * Every member must also carry a `featureKey` in {@link JOB_AUTHZ_POLICY}
+ * (pinned in `job-entitlement-coverage.spec.ts`): the gate reads the
+ * restriction off the decision it already resolves for that capability.
+ */
+export const OUTBOUND_JOBS: ReadonlySet<JobName> = new Set<JobName>([
+  JOB.NOTIFICATIONS_DISPATCH,
+  JOB.REMINDERS_SCHEDULE,
+  JOB.WHATSAPP_SEND,
+  JOB.WHATSAPP_RETRY,
+  JOB.CAMPAIGNS_LAUNCH,
+  JOB.CAMPAIGNS_FANOUT_CHUNK,
+  JOB.CAMPAIGNS_PROCESS_RECIPIENT,
+  JOB.AI_EXECUTE,
+  JOB.WORKFLOW_RUN,
+  JOB.WORKFLOW_ACTION,
+]);

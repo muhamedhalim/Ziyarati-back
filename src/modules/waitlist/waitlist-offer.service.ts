@@ -319,6 +319,23 @@ export class WaitlistOfferService {
           publicContext: { state: WaitlistOfferState.WITHDRAWN },
         });
       }
+      // The clinic cannot take the booking — not in good standing, not
+      // subscribed, or its grace period has run out. The access decision made
+      // that call centrally (the booking goes through `AppointmentsService`);
+      // what the patient on this PUBLIC link is told must not reveal any of the
+      // clinic's account or billing state, which those errors carry.
+      if (
+        err instanceof AppError &&
+        (err.code === ErrorCode.NO_ACTIVE_SUBSCRIPTION ||
+          err.code === ErrorCode.SUBSCRIPTION_GRACE_EXPIRED ||
+          err.code === ErrorCode.FORBIDDEN)
+      ) {
+        throw new AppError(ErrorCode.CONFLICT, {
+          message: 'This offer is no longer actionable.',
+          publicContext: { state: WaitlistOfferState.WITHDRAWN },
+          internalContext: { reason: err.code },
+        });
+      }
       throw err;
     }
   }

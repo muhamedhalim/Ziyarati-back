@@ -11,7 +11,7 @@ const base = (over: Partial<RawClinicRow> = {}): RawClinicRow => ({
   clinicName: 'Al Noor Clinic',
   ownerName: 'Dr Ahmed',
   ownerEmail: 'Owner@AlNoor.test',
-  commercialRegistration: 'CR-1010',
+  commercialRegistration: '1010101010',
   ...over,
 });
 
@@ -51,7 +51,7 @@ describe('parseClinicRow', () => {
       ownerEmail: 'owner@alnoor.test',
       clinicEmail: 'owner@alnoor.test',
       slug: 'al-noor-clinic',
-      clinicPhone: '+966 50 123 4567',
+      clinicPhone: '+966501234567',
     });
   });
 
@@ -76,6 +76,30 @@ describe('parseClinicRow', () => {
     [{ clinicName: 'x'.repeat(101) }, 'clinic_name:too_long'],
     [
       { commercialRegistration: 'CR;DROP' },
+      'commercial_registration_number:invalid_registration',
+    ],
+    [
+      { commercialRegistration: 'CR-1010' },
+      'commercial_registration_number:invalid_registration',
+    ],
+    [
+      { commercialRegistration: '123456789' },
+      'commercial_registration_number:invalid_registration',
+    ],
+    [
+      { commercialRegistration: '12345678901' },
+      'commercial_registration_number:invalid_registration',
+    ],
+    [
+      { commercialRegistration: '12345 67890' },
+      'commercial_registration_number:invalid_registration',
+    ],
+    [
+      { commercialRegistration: '12345-67890' },
+      'commercial_registration_number:invalid_registration',
+    ],
+    [
+      { commercialRegistration: '١٢٣٤٥٦٧٨٩٠' },
       'commercial_registration_number:invalid_registration',
     ],
     [{ currency: 'SARR' }, 'default_currency:invalid_currency'],
@@ -128,26 +152,26 @@ describe('classifyClinicRows', () => {
         row: 3,
         clinicName: 'Other',
         ownerEmail: 'o2@x.test',
-        commercialRegistration: 'CR-2',
+        commercialRegistration: '1010000002',
         slug: 'al-noor-clinic',
       }), // slug
       base({
         row: 4,
         clinicName: 'Third',
         ownerEmail: 'OWNER@alnoor.test',
-        commercialRegistration: 'CR-3',
+        commercialRegistration: '1010000003',
       }), // owner email
       base({
         row: 5,
         clinicName: 'Fourth',
         ownerEmail: 'o4@x.test',
-        commercialRegistration: 'cr-1010',
-      }), // CR, case-insensitive
+        commercialRegistration: '1010101010',
+      }), // same CR number
       base({
         row: 6,
         clinicName: 'Fifth',
         ownerEmail: 'o5@x.test',
-        commercialRegistration: 'CR-5',
+        commercialRegistration: '1010000005',
         clinicEmail: 'owner@alnoor.test',
       }), // clinic email
     ]);
@@ -175,7 +199,7 @@ describe('classifyClinicRows', () => {
       slugs: new Set(['al-noor-clinic']),
       userEmails: new Set(['owner@alnoor.test']),
       clinicEmails: new Set(['owner@alnoor.test']),
-      registrations: new Set(['cr-1010']),
+      registrations: new Set(['1010101010']),
     });
     expect(r.status).toBe('already_exists');
     expect(r.conflicts).toEqual([

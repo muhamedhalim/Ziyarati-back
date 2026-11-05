@@ -30,11 +30,13 @@ import {
   type ClinicalWriteCaller,
 } from './clinical-record.service';
 import { ClinicalTimelineService } from './clinical-timeline.service';
+import { ClinicalVisitService } from './clinical-visit.service';
 import { ClinicalAccessLogService } from './clinical-access-log.service';
 import {
   CreateClinicalEncounterDto,
   CreateClinicalEntryDto,
   CorrectClinicalEntryDto,
+  SaveClinicalVisitDto,
 } from './dto/clinical-entry.dto';
 import { QueryClinicalTimelineDto } from './dto/query-clinical-timeline.dto';
 
@@ -90,6 +92,7 @@ export class ClinicalController {
   constructor(
     private readonly records: ClinicalRecordService,
     private readonly timeline: ClinicalTimelineService,
+    private readonly visits: ClinicalVisitService,
     private readonly accessLog: ClinicalAccessLogService,
     private readonly ctx: TenantContextService,
   ) {}
@@ -192,6 +195,71 @@ export class ClinicalController {
       customerId,
       this.requireActorId(),
       dto,
+    );
+  }
+
+  @ApiOperation({
+    summary: 'Clinical context for a visit started from the queue',
+    description:
+      '**Protected - `clinical.records.read`.** Patient header, allergies, current medications, latest vitals and the entries already saved on this appointment visit. ' +
+      'A doctor reaches only their own appointments; a foreign or unknown id is a 404.',
+  })
+  @ApiParam({ name: 'appointmentId', type: 'string', format: 'uuid' })
+  @ApiOkResponse({ description: 'Visit context.' })
+  @ApiUnauthorizedResponse({ schema: S_ERROR })
+  @ApiForbiddenResponse({ schema: S_ERROR })
+  @ApiNotFoundResponse({ schema: S_ERROR })
+  @Get('appointments/:appointmentId/context')
+  @RequirePermissions(PERMISSION.CLINICAL_RECORDS_READ)
+  async getVisitContext(
+    @Param('appointmentId', ParseUUIDPipe) appointmentId: string,
+  ) {
+    const tenantId = this.ctx.requireTenantId();
+    const actorId = this.requireActorId();
+    const context = await this.visits.getContext(
+      tenantId,
+      actorId,
+      appointmentId,
+      this.requireCaller(),
+    );
+    await this.accessLog.record(
+      tenantId,
+      context.patient.id,
+      actorId,
+      'summary',
+    );
+    return context;
+  }
+
+  @ApiOperation({
+    summary: 'Save the clinical entries of a visit',
+    description:
+      '**Protected - `clinical.records.manage` OR `clinical.records.nursing`.** ' +
+      'Finds-or-creates the single encounter of the appointment and adds the entries to it in one transaction. ' +
+      'The patient, branch and doctor come from the appointment. A nursing-only caller may save only NOTE/VITALS. ' +
+      'An entry identical to one already saved by the same author on this visit is skipped (idempotent).',
+  })
+  @ApiParam({ name: 'appointmentId', type: 'string', format: 'uuid' })
+  @ApiCreatedResponse({ description: 'Visit saved.' })
+  @ApiUnauthorizedResponse({ schema: S_ERROR })
+  @ApiForbiddenResponse({ schema: S_ERROR })
+  @ApiNotFoundResponse({ schema: S_ERROR })
+  @ApiConflictResponse({ schema: S_ERROR })
+  @Post('appointments/:appointmentId/visit')
+  @RequireAnyPermission(
+    PERMISSION.CLINICAL_RECORDS_MANAGE,
+    PERMISSION.CLINICAL_RECORDS_NURSING,
+  )
+  saveVisit(
+    @Param('appointmentId', ParseUUIDPipe) appointmentId: string,
+    @Body() dto: SaveClinicalVisitDto,
+  ) {
+    return this.visits.saveVisit(
+      this.ctx.requireTenantId(),
+      this.requireActorId(),
+      appointmentId,
+      dto,
+      this.requireCaller(),
     );
   }
 

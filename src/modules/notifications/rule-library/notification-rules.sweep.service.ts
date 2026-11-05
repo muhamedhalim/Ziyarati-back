@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 
 import { AccessControlService } from '../../subscription-billing/access-control.service';
 import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { isBillingRestricted } from '../../subscription-billing/tenant-access-decision';
 import { NotificationSchedulerService } from '../notification-scheduler.service';
 import { RECIPIENT_TYPE } from '../notification.constants';
 import { NotificationRuleLibraryService } from './rule-library.service';
@@ -136,6 +137,9 @@ export class NotificationRulesSweepService {
       tenantId,
       FeatureKey.NOTIFICATIONS,
     );
+    // Re-engagement / follow-up messages are outbound: a grace-expired
+    // subscription keeps read access but schedules nothing.
+    if (isBillingRestricted(decision)) return false;
     return (
       decision.allowed ||
       !this.access.shouldBlock(decision, {

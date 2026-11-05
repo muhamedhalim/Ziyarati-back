@@ -12,8 +12,8 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { ValidOptionalPhone } from '../../../common/validators/phone';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { PHONE_MESSAGE, PHONE_PATTERN } from '../../../common/utils/phone.util';
 
 import { CUSTOM_ROLE_SENTINEL, ROLE } from '../../../rbac/rbac.constants';
 
@@ -56,9 +56,7 @@ export class CreateStaffWithNewUserDto {
     maxLength: 20,
   })
   @IsOptional()
-  @IsString()
-  @MaxLength(20)
-  @Matches(PHONE_PATTERN, { message: PHONE_MESSAGE })
+  @ValidOptionalPhone()
   phone?: string;
 
   @ApiPropertyOptional({

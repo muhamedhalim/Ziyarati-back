@@ -43,7 +43,7 @@ function freshIdentity(label: string): OwnerDto {
     fullName: `E2E Owner ${suffix}`,
     clinicName: `E2E Register-Owner Clinic ${suffix}`,
     slug: `e2e-reg-${suffix}`,
-    commercialRegistrationNumber: `CR-${suffix}`,
+    commercialRegistrationNumber: String(Math.floor(1e9 + Math.random() * 9e9)),
   };
 }
 

@@ -394,6 +394,68 @@ describe('WorkerAuthorizationService', () => {
       ).rejects.toBeInstanceOf(UnrecoverableError);
     });
 
+    // BAO-01: allowed is not billable. A grace-expired subscription keeps READ
+    // access, but outbound automation must not run for it.
+    describe('grace-expired subscription (allowed, but billing-restricted)', () => {
+      const graceExpired = (featureKey: FeatureKey) => ({
+        allowed: true,
+        tenantId: 't1',
+        featureKey,
+        source: AccessSource.ACTIVE_SUBSCRIPTION,
+        quotaPolicy: QuotaPolicy.PLAN_ENFORCED,
+        graceExpired: true,
+      });
+
+      it.each([
+        [JOB.WHATSAPP_SEND, FeatureKey.WHATSAPP],
+        [JOB.CAMPAIGNS_PROCESS_RECIPIENT, FeatureKey.CAMPAIGNS],
+        [JOB.AI_EXECUTE, FeatureKey.AI_ASSISTANT],
+        [JOB.NOTIFICATIONS_DISPATCH, FeatureKey.NOTIFICATIONS],
+        [JOB.REMINDERS_SCHEDULE, FeatureKey.NOTIFICATIONS],
+        [JOB.WORKFLOW_RUN, FeatureKey.AUTOMATIONS],
+      ])('permanently rejects outbound job %s', async (job, key) => {
+        tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
+        access.resolve.mockResolvedValueOnce(graceExpired(key));
+        await expect(
+          service.assertAuthorized(job, { tenantId: 't1' }),
+        ).rejects.toBeInstanceOf(UnrecoverableError);
+      });
+
+      it('rejects even in shadow mode — the HTTP write gate never had one', async () => {
+        tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
+        access.resolve.mockResolvedValueOnce(
+          graceExpired(FeatureKey.WHATSAPP),
+        );
+        access.shouldBlock.mockReturnValue(false);
+        await expect(
+          service.assertAuthorized(JOB.WHATSAPP_SEND, { tenantId: 't1' }),
+        ).rejects.toBeInstanceOf(UnrecoverableError);
+      });
+
+      it.each([
+        [JOB.INTEGRATION_IMPORT, FeatureKey.INTEGRATIONS],
+        [JOB.ANALYTICS_EXPORT_GENERATE, FeatureKey.ANALYTICS],
+        [JOB.WHATSAPP_MEDIA_DOWNLOAD, FeatureKey.WHATSAPP],
+      ])('still runs non-outbound job %s (ingest / export keep working)', async (job, key) => {
+        tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
+        access.resolve.mockResolvedValueOnce(graceExpired(key));
+        await expect(
+          service.assertAuthorized(job, { tenantId: 't1' }),
+        ).resolves.toBeUndefined();
+      });
+
+      it('runs an outbound job when the decision is allowed and NOT restricted', async () => {
+        tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
+        access.resolve.mockResolvedValueOnce({
+          ...graceExpired(FeatureKey.WHATSAPP),
+          graceExpired: false,
+        });
+        await expect(
+          service.assertAuthorized(JOB.WHATSAPP_SEND, { tenantId: 't1' }),
+        ).resolves.toBeUndefined();
+      });
+    });
+
     it('skips the check for jobs that declare no capability', async () => {
       // Webhook delivery ships events already produced, and inbound ingest must
       // keep accepting data so nothing is lost while a tenant is blocked.

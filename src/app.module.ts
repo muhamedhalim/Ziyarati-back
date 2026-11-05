@@ -25,6 +25,7 @@ import { CsrfGuard } from './modules/auth/guards/csrf.guard';
 import { SubscriptionAccessGuard } from './modules/subscription-billing/guards/subscription-access.guard';
 import { FeatureGuard } from './modules/subscription-billing/guards/feature.guard';
 import { TenantModule } from './modules/tenant/tenant.module';
+import { LocationModule } from './modules/location/location.module';
 import { AppointmentModule } from './modules/appointment/appointment.module';
 import { StaffModule } from './modules/staff/staff.module';
 import { SubscriptionBillingModule } from './modules/subscription-billing/subscription-billing.module';
@@ -184,6 +185,7 @@ import { validate } from './config/env.validation';
     MetricsHttpModule,
     AuthModule,
     TenantModule,
+    LocationModule,
     AppointmentModule,
     StaffModule,
     SubscriptionBillingModule,

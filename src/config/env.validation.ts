@@ -538,6 +538,15 @@ export const validate = (config: Record<string, unknown>) => {
     TAP_WEBHOOK_URL: Joi.string().allow('', null),
     TAP_API_BASE: Joi.string().allow('', null),
     TAP_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1000).max(120000),
+    // Branch map picker address lookup (Geoapify). Key is server-side only;
+    // unset => the lookup answers "not configured" and the form is filled by hand.
+    GEOCODER_PROVIDER: Joi.string().valid('geoapify').empty(''),
+    GEOAPIFY_API_KEY: Joi.string().allow('', null),
+    GEOAPIFY_API_BASE: Joi.string()
+      .uri({ scheme: ['http', 'https'] })
+      .allow('', null),
+    GEOCODER_TIMEOUT_MS: Joi.number().integer().min(500).max(30000),
+    GEOCODER_RATE_LIMIT_PER_MIN: Joi.number().integer().min(1).max(600),
     // Opt-in payable window for a hosted charge (Tap allows 5–60 minutes).
     TAP_CHARGE_EXPIRY_MINUTES: Joi.number().integer().min(5).max(60),
     // Clinic-not-present renewals + card saving. Off until Tap has activated
@@ -1436,6 +1445,22 @@ export const validate = (config: Record<string, unknown>) => {
     ) {
       tapProblems.push(
         'TAP_API_BASE must be unset or https://api.tap.company when TAP_ENV=live in production',
+      );
+    }
+
+    // Same reasoning for the geocoder: every lookup carries the private Geoapify key in
+    // its query string, so in production only Geoapify's own API (or nothing, the
+    // default) is accepted. Local/lab stubs keep working outside production.
+    const geoapifyBase = String(value.GEOAPIFY_API_BASE ?? '')
+      .trim()
+      .replace(/\/+$/, '');
+    if (
+      value.NODE_ENV === 'production' &&
+      geoapifyBase &&
+      geoapifyBase !== 'https://api.geoapify.com'
+    ) {
+      tapProblems.push(
+        'GEOAPIFY_API_BASE must be unset or https://api.geoapify.com in production',
       );
     }
 

@@ -22,7 +22,11 @@ import {
 import { AccessControlService } from './access-control.service';
 import { BillingService } from './billing.service';
 import { computeNextPeriodEnd } from './subscription-period.util';
-import { resolveGraceDays } from './subscription-status';
+import {
+  graceEndsAtOf,
+  graceStartOf,
+  resolveGraceDays,
+} from './subscription-status';
 
 /** Bounds the DB round-trip and resident set per page — same reasoning as
  *  `SubscriptionsProcessor`'s own `RENEWAL_CHECK_PAGE_SIZE`. */
@@ -362,10 +366,11 @@ export class RenewalService {
       ];
     const candidateRetryAt = new Date(Date.now() + delayDays * 86_400_000);
 
+    // The grace window runs from ends_at (the same rule as the status itself).
     const graceEndsAt = subscription.grace_started_at
-      ? new Date(
-          subscription.grace_started_at.getTime() +
-            this.graceDurationDays() * 86_400_000,
+      ? graceEndsAtOf(
+          graceStartOf(subscription),
+          this.graceDurationDays(),
         )
       : null;
     const withinGrace =

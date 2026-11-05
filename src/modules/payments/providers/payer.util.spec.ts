@@ -76,3 +76,16 @@ describe('payer.util', () => {
     });
   });
 });
+
+describe('parsePhone — non-Saudi numbers that state their own country', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { parsePhone: parse } = require('./payer.util');
+  it('splits a valid international number', () => {
+    expect(parse('+201012345678')).toEqual({ countryCode: '20', number: '1012345678' });
+    expect(parse('00201012345678')).toEqual({ countryCode: '20', number: '1012345678' });
+  });
+  it('still refuses to guess a national number or an invalid international one', () => {
+    expect(parse('01012345678')).toBeUndefined();
+    expect(parse('+20101234')).toBeUndefined();
+  });
+});

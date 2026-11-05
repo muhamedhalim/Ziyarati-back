@@ -14,7 +14,11 @@ import {
 } from '../platform/platform-admin-audit.service';
 import { SystemSettingService } from '../platform/system-setting.service';
 import { BillingModeService } from './billing-mode.service';
-import { resolveGraceDays } from './subscription-status';
+import {
+  graceEndsAtOf,
+  graceStartOf,
+  resolveGraceDays,
+} from './subscription-status';
 import { resolveTrialEngagementConfig } from './trial-engagement.config';
 import { hasFinalMessage } from './trial-engagement.schedule';
 
@@ -24,8 +28,12 @@ export const WARNING_WINDOW_DAYS = 3;
 /**
  * The subscription grace state machine, run by the `subscriptions.renewalCheck`
  * sweep (`SubscriptionsProcessor`, which only schedules and delegates):
- *   ACTIVE/TRIAL --ends_at reached--> PAST_DUE (grace_started_at = now)
- *     --grace duration elapsed--> GRACE_EXPIRED (grace_expired_at = now)
+ *   ACTIVE (auto-renewing) --ends_at reached--> PAST_DUE (grace_started_at = now)
+ *     --grace duration elapsed since ends_at--> GRACE_EXPIRED (grace_expired_at = now)
+ *   TRIAL, or ACTIVE with auto-renew off --ends_at reached--> CANCELLED (no grace:
+ *     the clinic chose to leave, or its trial simply ran out — nothing to pay)
+ * The sweep only CATCHES UP the stored column; access never waits for it, because
+ * `effectiveSubscriptionStatus` derives the same answer live.
  * with notifications to the tenant and platform operators at the three defined
  * points. Every transition is a conditional UPDATE (CR-08) and is audited.
  * The grace length comes from `resolveGraceDays`, the same source the live
@@ -53,7 +61,11 @@ export class SubscriptionLifecycleService {
     enteredGrace: number;
     graceEndingSoon: number;
     graceExpired: number;
+    ended: number;
   }> {
+    // First, on its own: rows that end for good must be out of PAST_DUE /
+    // GRACE_EXPIRED before the grace steps look at them.
+    const ended = await this.endNonRenewing();
     const [expiringSoon, enteredGrace, graceEndingSoon, graceExpired] =
       await Promise.all([
         this.warnExpiringSoon(),
@@ -61,7 +73,81 @@ export class SubscriptionLifecycleService {
         this.warnGraceEndingSoon(),
         this.transitionGraceExpired(),
       ]);
-    return { expiringSoon, enteredGrace, graceEndingSoon, graceExpired };
+    return { expiringSoon, enteredGrace, graceEndingSoon, graceExpired, ended };
+  }
+
+  // ── Ends at ends_at: nothing renews, so there is no grace to give ──
+
+  /**
+   * Closes (CANCELLED) every subscription that does not renew once its paid term
+   * is over: a legacy plan TRIAL, and ACTIVE / PAST_DUE / GRACE_EXPIRED rows with
+   * auto-renew off (cancel at period end — the PAST_DUE / GRACE_EXPIRED ones were
+   * written by the sweep before this rule existed). `effectiveSubscriptionStatus`
+   * already reads these as CANCELLED at `ends_at`, so this only makes the stored
+   * column agree. No cancellation event or notice: the clinic asked for this when
+   * it cancelled, and a trial's end has its own notices.
+   */
+  async endNonRenewing(): Promise<number> {
+    const now = new Date();
+    const due = await this.subscriptions.find({
+      where: [
+        {
+          status: SubscriptionStatus.TRIAL,
+          ends_at: LessThanOrEqual(now),
+          deleted_at: IsNull(),
+        },
+        {
+          status: In([
+            SubscriptionStatus.ACTIVE,
+            SubscriptionStatus.PAST_DUE,
+            SubscriptionStatus.GRACE_EXPIRED,
+          ]),
+          auto_renew: false,
+          ends_at: LessThanOrEqual(now),
+          deleted_at: IsNull(),
+        },
+      ],
+      relations: { tenant: true },
+    });
+    let ended = 0;
+    for (const s of due) {
+      // Conditional, as every transition here (CR-08): a payment or a reactivation
+      // that landed since the read changed the status or turned auto-renew back
+      // on, and the predicate then no longer matches.
+      const res = await this.subscriptions.update(
+        s.status === SubscriptionStatus.TRIAL
+          ? {
+              id: s.id,
+              status: SubscriptionStatus.TRIAL,
+              ends_at: LessThanOrEqual(now),
+              deleted_at: IsNull(),
+            }
+          : {
+              id: s.id,
+              status: s.status,
+              auto_renew: false,
+              ends_at: LessThanOrEqual(now),
+              deleted_at: IsNull(),
+            },
+        { status: SubscriptionStatus.CANCELLED },
+      );
+      if (!res.affected) continue;
+      ended++;
+
+      await this.audit.record({
+        action: PLATFORM_ADMIN_AUDIT_ACTION.SUBSCRIPTION_ENDED_AT_TERM,
+        userId: undefined, // system-initiated — no HTTP caller
+        entityType: 'subscription',
+        entityId: s.id,
+        tenantId: s.tenant?.id,
+        before: { status: s.status, autoRenew: s.auto_renew },
+        after: {
+          status: SubscriptionStatus.CANCELLED,
+          ended_at: s.ends_at.toISOString(),
+        },
+      });
+    }
+    return ended;
   }
 
   // ── Point 1: "before expiry" — still ACTIVE/TRIAL, ends_at approaching ──
@@ -117,9 +203,12 @@ export class SubscriptionLifecycleService {
 
   async transitionToGrace(): Promise<number> {
     const now = new Date();
+    // Only a subscription that RENEWS gets a grace window to pay in; one that does
+    // not (cancel at period end, a trial) is closed by `endNonRenewing`.
     const due = await this.subscriptions.find({
       where: {
-        status: In([SubscriptionStatus.ACTIVE, SubscriptionStatus.TRIAL]),
+        status: SubscriptionStatus.ACTIVE,
+        auto_renew: true,
         ends_at: LessThanOrEqual(now),
         deleted_at: IsNull(),
       },
@@ -135,7 +224,8 @@ export class SubscriptionLifecycleService {
       const res = await this.subscriptions.update(
         {
           id: s.id,
-          status: In([SubscriptionStatus.ACTIVE, SubscriptionStatus.TRIAL]),
+          status: SubscriptionStatus.ACTIVE,
+          auto_renew: true,
           ends_at: LessThanOrEqual(now),
           deleted_at: IsNull(),
         },
@@ -157,8 +247,10 @@ export class SubscriptionLifecycleService {
         },
       });
 
-      const graceEndsAt = new Date(
-        now.getTime() + resolveGraceDays(this.config) * 86_400_000,
+      // The window runs from ends_at, not from this sweep's clock.
+      const graceEndsAt = graceEndsAtOf(
+        graceStartOf({ ends_at: s.ends_at, grace_started_at: now }),
+        resolveGraceDays(this.config),
       );
       await this.notify(s, 'entered_grace', {
         endsAt: s.ends_at.toISOString(),
@@ -190,9 +282,7 @@ export class SubscriptionLifecycleService {
       relations: { tenant: true },
     });
     for (const s of due) {
-      const graceEndsAt = new Date(
-        s.grace_started_at!.getTime() + graceDays * 86_400_000,
-      );
+      const graceEndsAt = graceEndsAtOf(graceStartOf(s), graceDays);
       await this.notify(s, 'grace_ending_soon', {
         graceEndsAt: graceEndsAt.toISOString(),
         idempotencyKey: `subscription:${s.id}:grace-ending-soon:${s.grace_started_at!.toISOString()}`,
@@ -207,12 +297,13 @@ export class SubscriptionLifecycleService {
   async transitionGraceExpired(): Promise<number> {
     const now = new Date();
     const graceDays = resolveGraceDays(this.config);
-    // A PAST_DUE row whose grace_started_at + graceDays <= now.
+    // A PAST_DUE row whose grace window — counted from ends_at, exactly like the
+    // live derivation — has run out.
     const cutoff = new Date(now.getTime() - graceDays * 86_400_000);
     const due = await this.subscriptions.find({
       where: {
         status: SubscriptionStatus.PAST_DUE,
-        grace_started_at: LessThanOrEqual(cutoff),
+        ends_at: LessThanOrEqual(cutoff),
         deleted_at: IsNull(),
       },
       relations: { tenant: true },
@@ -225,7 +316,7 @@ export class SubscriptionLifecycleService {
         {
           id: s.id,
           status: SubscriptionStatus.PAST_DUE,
-          grace_started_at: LessThanOrEqual(cutoff),
+          ends_at: LessThanOrEqual(cutoff),
           deleted_at: IsNull(),
         },
         { status: SubscriptionStatus.GRACE_EXPIRED, grace_expired_at: now },

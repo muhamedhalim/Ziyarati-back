@@ -108,7 +108,7 @@ describe('CampaignService', () => {
           name: 'Promo',
           templateId: 'tpl1',
         } as any),
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+      ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
       expect(campaigns.save).not.toHaveBeenCalled();
     });
 

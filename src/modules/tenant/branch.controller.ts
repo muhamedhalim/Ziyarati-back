@@ -76,6 +76,22 @@ const S_BRANCH_DETAIL = {
         name_en: { type: 'string', nullable: true, example: 'Riyadh' },
       },
     },
+    latitude: {
+      type: 'number',
+      nullable: true,
+      example: 24.7136,
+      description:
+        'Latitude of the point the owner picked on the map. `null` for branches with no picked location.',
+    },
+    longitude: { type: 'number', nullable: true, example: 46.6753 },
+    district: { type: 'string', nullable: true, example: 'Olaya' },
+    postal_code: { type: 'string', nullable: true, example: '12211' },
+    country_code: {
+      type: 'string',
+      nullable: true,
+      example: 'SA',
+      description: 'ISO 3166-1 alpha-2, upper case.',
+    },
     phone: { type: 'string', nullable: true, example: '+966112345678' },
     whatsappPhone: {
       type: 'string',

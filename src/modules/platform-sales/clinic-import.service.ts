@@ -156,7 +156,7 @@ export class ClinicImportService {
       [
         'commercial_registration_number',
         'Yes',
-        'Commercial registration number (letters, digits, space, - . _ /).',
+        'Commercial registration number: exactly 10 digits (0-9). Format the column as Text so leading zeros are kept.',
       ],
       [
         'clinic_slug',

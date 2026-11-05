@@ -32,6 +32,9 @@ export const PLATFORM_ADMIN_AUDIT_ACTION = {
   // transitions, reusing this seam per T016/T085 rather than a parallel one.
   SUBSCRIPTION_ENTERED_GRACE: 'subscription.entered_grace',
   SUBSCRIPTION_GRACE_EXPIRED: 'subscription.grace_expired',
+  // A subscription that does not renew (cancel at period end, or a legacy plan
+  // trial) reached its `ends_at` and was closed — no grace window.
+  SUBSCRIPTION_ENDED_AT_TERM: 'subscription.ended_at_term',
   // T085 (spec 014, US5) — the renewal cycle's own attempt/outcome trail,
   // same system-initiated (userId undefined) seam as the two rows above.
   SUBSCRIPTION_RENEWAL_ATTEMPTED: 'subscription.renewal_attempted',

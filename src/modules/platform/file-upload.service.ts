@@ -1,6 +1,6 @@
 import { forwardRef, Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { FindOptionsWhere, Repository } from 'typeorm';
+import { EntityManager, FindOptionsWhere, Repository } from 'typeorm';
 
 import { FileUpload } from '../../entities/System/FileUpload';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
@@ -75,31 +75,30 @@ export class FileUploadService {
     // Scoped to CORE_WORKSPACE (always-on): a tenant with a paid plan is
     // PLAN_ENFORCED here, while one running on a super-admin feature grant has
     // no plan and is UNMETERED_BY_PLAN, so uploads keep working for it.
-    await this.usage.assertResourceWithinLimit(
+    //
+    // `uploadedFiles` is also a byte-size cap (Pricing Catalog: priced per GB) —
+    // same bytes as `storageBytes`, just a separately-configurable plan ceiling,
+    // so ONE count serves both caps. Counted UNDER a per-tenant lock with the insert
+    // in the same transaction (BAO-06): concurrent uploads cannot all pass on
+    // the same stale total.
+    return this.usage.withCountCap(
       tenantId,
-      'storageBytes',
-      used,
+      [{ resource: 'storageBytes' }, { resource: 'uploadedFiles' }],
+      (manager) => this.usedBytes(tenantId, manager),
+      (manager) => {
+        const repo = manager.getRepository(FileUpload);
+        return repo.save(
+          repo.create({
+            tenant: { id: tenantId } as Tenant,
+            uploaded_by: userId ? ({ id: userId } as User) : undefined,
+            file_name: dto.file_name,
+            file_url: dto.file_url,
+            file_type: dto.file_type,
+            file_size: size,
+          }),
+        );
+      },
       size,
-    );
-    // `uploadedFiles` is also a byte-size cap (Pricing Catalog: priced per
-    // GB) — same `used`/`size` bytes as the `storageBytes` check above, just
-    // a separately-configurable plan ceiling.
-    await this.usage.assertResourceWithinLimit(
-      tenantId,
-      'uploadedFiles',
-      used,
-      size,
-    );
-
-    return this.files.save(
-      this.files.create({
-        tenant: { id: tenantId } as Tenant,
-        uploaded_by: userId ? ({ id: userId } as User) : undefined,
-        file_name: dto.file_name,
-        file_url: dto.file_url,
-        file_type: dto.file_type,
-        file_size: size,
-      }),
     );
   }
 
@@ -125,8 +124,12 @@ export class FileUploadService {
     }
   }
 
-  private async usedBytes(tenantId: string): Promise<number> {
-    const row = await this.files
+  private async usedBytes(
+    tenantId: string,
+    manager?: EntityManager,
+  ): Promise<number> {
+    const repo = manager ? manager.getRepository(FileUpload) : this.files;
+    const row = await repo
       .createQueryBuilder('f')
       .innerJoin('f.tenant', 't')
       .where('t.id = :tenantId', { tenantId })

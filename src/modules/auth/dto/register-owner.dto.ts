@@ -5,9 +5,11 @@ import {
   IsString,
   Matches,
   MaxLength,
-  MinLength,
 } from 'class-validator';
+import { ValidOptionalPhone } from '../../../common/validators/phone';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsPolicyPassword } from '../../../common/validators/password-policy';
+import { IsCommercialRegistrationNumber } from '../../../common/validators/commercial-registration';
 
 /**
  * Public clinic-onboarding payload. Creates a NEW tenant (clinic) and its
@@ -28,14 +30,14 @@ export class RegisterOwnerDto {
   email!: string;
 
   @ApiProperty({
-    description: 'Account password. Minimum 8 characters, maximum 72 (bcrypt limit).',
+    description: 'Account password. Minimum 12 characters with an uppercase letter, a lowercase letter, a number and a special character; no spaces; at most 72 bytes (bcrypt limit).',
     example: 'Str0ng!Pass',
-    minLength: 8,
+    minLength: 12,
     maxLength: 72,
     format: 'password',
   })
   @IsString()
-  @MinLength(8)
+  @IsPolicyPassword()
   @MaxLength(72)
   password!: string;
 
@@ -54,8 +56,7 @@ export class RegisterOwnerDto {
     maxLength: 20,
   })
   @IsOptional()
-  @IsString()
-  @MaxLength(20)
+  @ValidOptionalPhone()
   phone?: string;
 
   // ── Clinic (tenant) details ───────────────────────────────────────────
@@ -84,12 +85,14 @@ export class RegisterOwnerDto {
   slug!: string;
 
   @ApiProperty({
-    description: 'Official commercial registration number issued by the relevant government authority. Required for compliance.',
+    description: 'Official commercial registration number: exactly 10 digits (0-9), sent as a string so leading zeros are kept. Required for compliance.',
     example: '1010123456',
-    maxLength: 100,
+    minLength: 10,
+    maxLength: 10,
+    pattern: '^[0-9]{10}$',
   })
   @IsString()
-  @MaxLength(100)
+  @IsCommercialRegistrationNumber()
   commercialRegistrationNumber!: string;
 
   @ApiPropertyOptional({

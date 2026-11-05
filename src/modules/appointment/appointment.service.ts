@@ -567,7 +567,7 @@ export class AppointmentsService {
         manager,
       );
       if (!admission.applied) {
-        throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
           message: `Usage limit reached for ${USAGE_METRIC.APPOINTMENTS} (${admission.used}/${admission.limit})`,
           publicContext: {
             metric: USAGE_METRIC.APPOINTMENTS,

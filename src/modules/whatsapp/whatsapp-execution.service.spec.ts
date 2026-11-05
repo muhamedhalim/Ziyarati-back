@@ -485,7 +485,7 @@ describe('WhatsappExecutionService', () => {
         service.sendTemplateMessage(TENANT, 'tpl-1', {
           toWaId: '966500000000',
         } as any),
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+      ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
       expect(messaging.send).not.toHaveBeenCalled();
     });
 
@@ -1113,7 +1113,16 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
         // No clinic-level free trial: these cases are about admin grants.
         {
           provide: TenantTrialService,
-          useValue: { getActive: jest.fn().mockResolvedValue(null) },
+          // Rule 0 reads the clinic's standing first: an approved, active clinic.
+          useValue: {
+            getActive: jest.fn().mockResolvedValue(null),
+            getAccessState: jest.fn().mockResolvedValue({
+              exists: true,
+              approvalStatus: 'APPROVED',
+              isActive: true,
+              trial: null,
+            }),
+          },
         },
         { provide: getRepositoryToken(NotificationLog), useValue: logs },
         { provide: getRepositoryToken(WhatsappContact), useValue: contacts },
@@ -1282,7 +1291,7 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
       service.sendTemplateMessage(TENANT, 'tpl-1', {
         toWaId: '966500000000',
       } as any),
-    ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+    ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
     expect(messaging.send).not.toHaveBeenCalled();
   });
 });

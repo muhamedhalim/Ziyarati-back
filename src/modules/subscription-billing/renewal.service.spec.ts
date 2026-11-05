@@ -594,10 +594,10 @@ describe('RenewalService (T080/T081/T085/T086, US5)', () => {
 
     it('bumps retry_count and schedules a +1 day retry on the first decline', async () => {
       const bump = mockBump();
+      const endedYesterday = new Date(Date.now() - 86_400_000);
       const sub = baseSubscription({
-        grace_started_at: new Date(
-          Date.now() + 10 * 86_400_000,
-        ) as unknown as Date,
+        ends_at: endedYesterday,
+        grace_started_at: endedYesterday,
       });
       pageOf(sub);
       const invoice = {

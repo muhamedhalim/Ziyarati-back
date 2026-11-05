@@ -1,5 +1,5 @@
 import { DLQ_QUEUES, JOB, JobName } from './queue.constants';
-import { JOB_AUTHZ_POLICY } from './job-authorization.constants';
+import { JOB_AUTHZ_POLICY, OUTBOUND_JOBS } from './job-authorization.constants';
 import {
   FEATURE_KEYS,
   FEATURE_REGISTRY,
@@ -85,6 +85,19 @@ describe('background job entitlement coverage', () => {
       expect(policy).toBeDefined();
       expect(policy?.tier).toBe('tenant');
       expect(policy?.featureKey).toBeUndefined();
+    }
+  });
+
+  /**
+   * The grace-expired refusal reads the restriction off the decision the gate
+   * already resolves for the job's capability — so an outbound job with no
+   * `featureKey` would silently never be refused. Pin the pairing.
+   */
+  it('every outbound job is a registered tenant-tier job that declares a capability', () => {
+    for (const name of OUTBOUND_JOBS) {
+      const policy = JOB_AUTHZ_POLICY[name];
+      expect(policy?.tier).toBe('tenant');
+      expect(policy?.featureKey).toBeDefined();
     }
   });
 

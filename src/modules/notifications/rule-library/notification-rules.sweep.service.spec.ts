@@ -88,6 +88,19 @@ describe('NotificationRulesSweepService — patient re-engagement', () => {
     expect(scheduler.schedule).not.toHaveBeenCalled();
   });
 
+  it('skips a clinic whose subscription grace period has expired (read access is not send access)', async () => {
+    access.resolve.mockResolvedValue({
+      allowed: true,
+      source: 'subscription',
+      graceExpired: true,
+    });
+    access.shouldBlock.mockReturnValue(false); // even in shadow mode
+    db({ pages: [[{ id: 'c1' }]] });
+    const out = await service.sweep(AT_10_RIYADH);
+    expect(out.processed).toBe(0);
+    expect(scheduler.schedule).not.toHaveBeenCalled();
+  });
+
   it('skips a clinic that is no longer entitled to notifications', async () => {
     access.resolve.mockResolvedValue({ allowed: false });
     access.shouldBlock.mockReturnValue(true);
