@@ -71,6 +71,9 @@ const NUMERIC_FIELDS = ['durationMinutes', 'basePrice'] as const;
  * never created implicitly, and a sheet can never point at another tenant's
  * category because only this tenant's rows are ever looked up.
  */
+/** Marker for a bare category name that matches several subcategories. */
+const AMBIGUOUS = Symbol('ambiguous-category');
+
 @Injectable()
 export class ServiceImportService {
   private readonly logger = new Logger('ServiceImportService');
@@ -244,8 +247,14 @@ export class ServiceImportService {
       }
 
       if (data.category) {
-        const category = categoryByName.get(data.category.toLowerCase());
-        if (!category) {
+        const category = categoryByName.get(
+          data.category.replace(/\s*\/\s*/g, ' / ').toLowerCase(),
+        );
+        if (category === AMBIGUOUS) {
+          errors.push(
+            `Category "${data.category}" matches more than one subcategory — write it as "Main category / Subcategory"`,
+          );
+        } else if (!category) {
           errors.push(
             `Category "${data.category}" does not exist — create it first or leave the cell empty`,
           );
@@ -272,14 +281,40 @@ export class ServiceImportService {
     };
   }
 
-  /** This tenant's categories keyed by lower-cased name (a clinic has a handful, so one query). */
+  /**
+   * This tenant's categories keyed by lower-cased name, one query. Subcategories
+   * are also reachable by their path "Main / Sub". A bare name resolves to the
+   * MAIN category of that name when there is one, else to the single
+   * subcategory with it; a bare name shared by several subcategories (the same
+   * sub can sit under two mains) is AMBIGUOUS and must be written as a path.
+   */
   private async loadCategories(
     tenantId: string,
-  ): Promise<Map<string, ServiceCategory>> {
+  ): Promise<Map<string, ServiceCategory | typeof AMBIGUOUS>> {
     const list = await this.categories.find({
       where: { tenant: { id: tenantId } },
     });
-    return new Map(list.map((c) => [c.name.trim().toLowerCase(), c]));
+    const key = (name: string) => name.trim().toLowerCase();
+    const byId = new Map(list.map((c) => [c.id, c]));
+    const out = new Map<string, ServiceCategory | typeof AMBIGUOUS>();
+
+    for (const c of list) {
+      if (!c.parent_id) out.set(key(c.name), c);
+    }
+    const subsByName = new Map<string, ServiceCategory[]>();
+    for (const c of list) {
+      if (!c.parent_id) continue;
+      const parent = byId.get(c.parent_id);
+      if (parent) out.set(`${key(parent.name)} / ${key(c.name)}`, c);
+      const group = subsByName.get(key(c.name)) ?? [];
+      group.push(c);
+      subsByName.set(key(c.name), group);
+    }
+    for (const [name, subs] of subsByName) {
+      if (out.has(name)) continue; // a main category of that name wins
+      out.set(name, subs.length === 1 ? subs[0] : AMBIGUOUS);
+    }
+    return out;
   }
 
   /**
@@ -346,7 +381,7 @@ export class ServiceImportService {
       case 'basePrice':
         return 'A number, 0 or more, up to 2 decimals.';
       case 'category':
-        return 'Name of an existing, active category. Leave empty for none.';
+        return 'Name of an existing, active category, or "Main category / Subcategory" for a subcategory. Leave empty for none.';
       case 'isActive':
         return '"yes" or "no". Defaults to yes.';
       default:

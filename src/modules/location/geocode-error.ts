@@ -3,6 +3,8 @@ import { GeocodeFailureKind } from './geocoder.types';
 
 const MESSAGES: Record<GeocodeFailureKind, string> = {
   not_configured: 'Address lookup is not configured',
+  invalid_credentials:
+    'Address lookup credentials were rejected by the provider',
   rate_limited: 'Too many address lookups, try again in a moment',
   timeout: 'The address lookup timed out',
   unavailable: 'The address lookup is temporarily unavailable',

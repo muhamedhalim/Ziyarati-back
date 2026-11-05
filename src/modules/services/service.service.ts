@@ -222,7 +222,12 @@ export class ServiceService {
   async list(tenantId: string, query: QueryServicesDto) {
     const where: FindOptionsWhere<Service> = { tenant: { id: tenantId } };
     if (query.isActive !== undefined) where.is_active = query.isActive;
-    if (query.categoryId) where.category = { id: query.categoryId };
+    if (query.categoryId) {
+      // Filtering by a main category includes the services of its subcategories.
+      where.category = {
+        id: In(await this.categoriesSvc.idsWithSubcategories(tenantId, query.categoryId)),
+      };
+    }
     if (query.search) where.name = ILike(`%${query.search}%`);
 
     const duration = this.range(query.minDuration, query.maxDuration);
@@ -233,7 +238,7 @@ export class ServiceService {
 
     const [data, total] = await this.services.findAndCount({
       where,
-      relations: { category: true },
+      relations: { category: { parent: true } },
       // `id` is the unique tiebreaker so rows tying on the sort column (name, duration…)
       // are never repeated or skipped between pages.
       order: { [query.sortBy]: query.sortOrder, id: 'ASC' },
@@ -272,7 +277,11 @@ export class ServiceService {
       tenant: { id: tenantId },
       is_active: true,
     };
-    if (dto.categoryId) where.category = { id: dto.categoryId };
+    if (dto.categoryId) {
+      where.category = {
+        id: In(await this.categoriesSvc.idsWithSubcategories(tenantId, dto.categoryId)),
+      };
+    }
     if (dto.search) where.name = ILike(`%${dto.search}%`);
 
     if (dto.staffId) {
@@ -312,7 +321,7 @@ export class ServiceService {
   async findOneOrThrow(tenantId: string, id: string): Promise<Service> {
     const service = await this.services.findOne({
       where: { id, tenant: { id: tenantId } },
-      relations: { category: true },
+      relations: { category: { parent: true } },
     });
     if (!service) {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Service not found' });

@@ -39,6 +39,7 @@ export interface GeocodeReverseInput {
 /** Why a geocode call failed - the only thing a client is told. */
 export type GeocodeFailureKind =
   | 'not_configured'
+  | 'invalid_credentials'
   | 'rate_limited'
   | 'timeout'
   | 'unavailable';

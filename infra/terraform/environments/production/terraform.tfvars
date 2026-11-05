@@ -153,6 +153,11 @@ app_secret_keys = [
   # starting. Production carries the LIVE key only (never TAP_TEST_SECRET_KEY).
   "TAP_LIVE_SECRET_KEY",
   "TAP_MERCHANT_ID",
+  # Branch map location picker (docs/BRANCH-MAP-LOCATION.md). Private Geoapify geocoding
+  # key, stored in zt/production/app on 2026-11-05 (value never in git/state). The key is
+  # restricted in the Geoapify dashboard to the NAT gateway EIP. Deploy ORDER: the key must
+  # already be in the JSON (it is) before this list ships, or every task fails to start.
+  "GEOAPIFY_API_KEY",
 ]
 
 # The live SNS alert topics had ONE confirmed subscriber (below) and no Terraform-managed one; list both so a

@@ -74,6 +74,21 @@ const BRANCH_OFFERS_SERVICE = `(
      )
    )`;
 
+/**
+ * A service belongs to a public category when it is attached to that MAIN
+ * category or to one of its active, non-deleted subcategories. Needs the
+ * `s` (services) and `sc` (the main category) aliases.
+ */
+const CATEGORY_OR_ACTIVE_SUBS = `(
+  s."categoryId" = sc.id
+  OR s."categoryId" IN (
+    SELECT sub.id FROM service_categories sub
+     WHERE sub."parentId" = sc.id
+       AND sub.is_active = true
+       AND sub.deleted_at IS NULL
+  )
+)`;
+
 /** Upper bound on the public category index (busiest first). */
 /**
  * RL-14 — highest page any public listing serves. 500 × 24 rows is far beyond
@@ -1143,7 +1158,7 @@ export class PublicDiscoveryService {
               (
                 SELECT COUNT(DISTINCT s.id)::int
                   FROM services s
-                 WHERE s."categoryId" = sc.id
+                 WHERE ${CATEGORY_OR_ACTIVE_SUBS}
                    AND s."tenantId" = t.id
                    AND s.is_active = true
                    AND s.deleted_at IS NULL
@@ -1160,6 +1175,7 @@ export class PublicDiscoveryService {
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
         WHERE sc.is_active = true
           AND sc.deleted_at IS NULL
+          AND sc."parentId" IS NULL
           AND ${ELIGIBLE_CLINIC}`,
     )) as Record<string, unknown>[];
 
@@ -1223,7 +1239,7 @@ export class PublicDiscoveryService {
            SELECT sc.id AS category_id, s.public_slug, s.name,
                   t.name AS clinic_name, t.slug AS clinic_slug
              FROM services s
-            WHERE s."categoryId" = sc.id
+            WHERE ${CATEGORY_OR_ACTIVE_SUBS}
               AND s."tenantId" = t.id
               AND s.is_active = true
               AND s.deleted_at IS NULL
@@ -1314,7 +1330,7 @@ export class PublicDiscoveryService {
     const key = slugify(slug, '');
     if (!key) return [];
     const rows = (await this.dataSource.query(
-      `SELECT sc.id, sc.name
+      `SELECT sc.id, sc.name, sc."parentId" AS parent_id
          FROM service_categories sc
          JOIN tenants t ON t.id = sc."tenantId"
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
@@ -1322,11 +1338,20 @@ export class PublicDiscoveryService {
           AND sc.deleted_at IS NULL
           AND ${ELIGIBLE_CLINIC}`,
     )) as Record<string, unknown>[];
-    return rows
+    // The public identity belongs to MAIN categories only (subcategories are a
+    // clinic-side refinement); a main's results include its subcategories'.
+    const mainIds = rows
       .filter(
-        (r) => slugify(this.cleanCategoryName(r.name as string), '') === key,
+        (r) =>
+          !r.parent_id &&
+          slugify(this.cleanCategoryName(r.name as string), '') === key,
       )
       .map((r) => r.id as string);
+    const matched = new Set(mainIds);
+    const subIds = rows
+      .filter((r) => r.parent_id && matched.has(r.parent_id as string))
+      .map((r) => r.id as string);
+    return [...mainIds, ...subIds];
   }
 
   /**

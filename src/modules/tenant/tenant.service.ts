@@ -9,6 +9,7 @@ import {
 } from 'typeorm';
 
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
+import { seedServiceCategoryDirectoryBestEffort } from '../services/service-category-directory.seeder';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { TenantApprovalEvent } from '../../entities/SaaS-Core/TenantApprovalEvent';
 import { Branch } from '../../entities/SaaS-Core/Branch';
@@ -97,6 +98,9 @@ export class TenantService {
     );
 
     await manager.save(manager.create(TenantSetting, { tenant }));
+    // Starter service categories (clinic specialty directory) — best-effort,
+    // inside a savepoint, so provisioning never fails because of it.
+    await seedServiceCategoryDirectoryBestEffort(manager, tenant.id);
     await manager.save(
       manager.create(TenantApprovalEvent, {
         tenant,

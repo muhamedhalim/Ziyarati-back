@@ -119,16 +119,25 @@ describe('GeoapifyGeocoder', () => {
     expect(e.publicContext?.geocode?.kind).toBe('rate_limited');
   });
 
-  it.each([401, 403, 500, 502])(
-    'maps provider %s to unavailable',
+  it.each([401, 403])(
+    'maps provider %s to invalid_credentials',
     async (status) => {
       fetchMock.mockResolvedValue(respond(status, ''));
       const e = await failure(
         make().reverse({ latitude: 1, longitude: 1, language: 'en' }),
       );
-      expect(e.publicContext?.geocode?.kind).toBe('unavailable');
+      expect(e.publicContext?.geocode?.kind).toBe('invalid_credentials');
+      expect(JSON.stringify(e)).not.toContain('apiKey');
     },
   );
+
+  it.each([500, 502])('maps provider %s to unavailable', async (status) => {
+    fetchMock.mockResolvedValue(respond(status, ''));
+    const e = await failure(
+      make().reverse({ latitude: 1, longitude: 1, language: 'en' }),
+    );
+    expect(e.publicContext?.geocode?.kind).toBe('unavailable');
+  });
 
   it('maps a timeout (abort) to timeout', async () => {
     fetchMock.mockImplementation(

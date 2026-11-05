@@ -53,6 +53,7 @@ import {
 import { LOG_EVENT } from '../../common/logging/log-events';
 import { formatClientIp } from '../../common/logging/http-access-log';
 import { constantTimeEqual } from '../../common/utils/constant-time.util';
+import { seedServiceCategoryDirectoryBestEffort } from '../services/service-category-directory.seeder';
 
 const BCRYPT_ROUNDS = 12;
 
@@ -214,6 +215,10 @@ export class AuthService {
           commercial_registration_number: dto.commercialRegistrationNumber,
         }),
       );
+
+      // Starter service categories (clinic specialty directory). Best-effort
+      // inside a savepoint: never blocks onboarding.
+      await seedServiceCategoryDirectoryBestEffort(manager, tenant.id, this.logger);
 
       // Owner ALWAYS gets the owner role; if this fails the tenant+user roll back.
       const ownerRole = await this.resolveSystemRole(manager, ROLE.OWNER);

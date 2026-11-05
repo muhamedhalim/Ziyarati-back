@@ -102,8 +102,12 @@ export class GeoapifyGeocoder implements GeocoderPort {
     }
 
     if (status === 429) throw geocodeError('rate_limited');
-    // 401/403 (bad or exhausted key) and 5xx are the provider's problem, not the
-    // caller's: report "unavailable" without relaying the status.
+    // 401/403: the provider rejected OUR key (wrong, revoked or restricted). That
+    // is an operator fix, so it gets its own kind; the status itself is not relayed.
+    if (status === 401 || status === 403) {
+      throw geocodeError('invalid_credentials');
+    }
+    // 5xx and anything else are the provider's problem: "unavailable".
     if (status < 200 || status >= 300) throw geocodeError('unavailable');
     if (text.length > MAX_BODY_CHARS) throw geocodeError('unavailable');
 

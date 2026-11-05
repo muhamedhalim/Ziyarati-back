@@ -128,6 +128,17 @@ describe('PublicDiscoveryService.listCategories (C13)', () => {
     expect(sql).toMatch(/s\."tenantId" = t\.id/);
   });
 
+  it('lists MAIN categories only and counts services of their active subcategories', async () => {
+    const { service, query } = buildIndex({});
+    await service.listCategories();
+    const sql = query.mock.calls[0][0] as string;
+    expect(sql).toMatch(/sc\."parentId" IS NULL/);
+    // a service attached to a sub counts for its main
+    expect(sql).toMatch(/sub\."parentId" = sc\.id/);
+    expect(sql).toMatch(/sub\.is_active = true/);
+    expect(sql).toMatch(/sub\.deleted_at IS NULL/);
+  });
+
   it('the sample-services query applies the same visibility predicate', async () => {
     const { service, query } = buildIndex({
       categories: [cat('c1', 'Dental', 't1')],
