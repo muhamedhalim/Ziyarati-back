@@ -20,6 +20,7 @@ describe('AiRagService — agent-less knowledge retrieval', () => {
       pgvector as any,
       dataSource as any,
       config,
+      { seal: (s: string) => s, open: (s: string) => s, isSealed: () => false, active: false } as any,
     );
     return { value, kb };
   }

@@ -4,6 +4,7 @@ import type ExcelJSType from 'exceljs';
 
 import { escapeSpreadsheetRow } from '../../common/import/spreadsheet-escape';
 import { ExportColumn } from './export-registry';
+import type { ExportSheet } from './advanced-report.workbook';
 
 /** One page of rows plus the cursor to resume from (`null` = no more pages). */
 export interface ExportPage {
@@ -87,6 +88,54 @@ export class XlsxWriterService {
     }
 
     sheet.commit();
+    await workbook.commit();
+    passthrough.end();
+    await done;
+
+    return { buffer: Buffer.concat(chunks), rowCount };
+  }
+
+  /**
+   * One workbook, one worksheet per entry of `sheets` — the multi-section
+   * "Advanced Analytics Report". Same streaming writer and the same
+   * formula-injection escape as {@link writeToBuffer}; each sheet's header row
+   * is written even when it has no rows, so an empty section still opens as a
+   * valid, labelled sheet. The rows are already in memory (a section is
+   * bounded by days in range / catalogue size, see `advanced-report.workbook`),
+   * so there is nothing to page.
+   */
+  async writeSheetsToBuffer(
+    sheets: readonly ExportSheet[],
+  ): Promise<{ buffer: Buffer; rowCount: number }> {
+    const ExcelJS = this.loadExcelJs();
+    const passthrough = new PassThrough();
+    const chunks: Buffer[] = [];
+    passthrough.on('data', (chunk: Buffer) => chunks.push(chunk));
+    const done = new Promise<void>((resolve, reject) => {
+      passthrough.on('end', resolve);
+      passthrough.on('error', reject);
+    });
+
+    const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({
+      stream: passthrough,
+      useStyles: false,
+      useSharedStrings: false,
+    });
+
+    let rowCount = 0;
+    for (const def of sheets) {
+      const sheet = workbook.addWorksheet(def.name);
+      sheet.columns = def.columns.map((c) => ({
+        header: c.header,
+        key: c.key,
+      }));
+      for (const row of def.rows) {
+        sheet.addRow(escapeSpreadsheetRow(row)).commit();
+        rowCount++;
+      }
+      sheet.commit();
+    }
+
     await workbook.commit();
     passthrough.end();
     await done;

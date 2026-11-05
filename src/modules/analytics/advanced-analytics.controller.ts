@@ -12,6 +12,7 @@ import { AdvancedAnalyticsService } from './advanced-analytics.service';
 import { METRIC_REGISTRY } from './metric-registry';
 import { QueryAdvancedAnalyticsDto } from './dto/query-advanced-analytics.dto';
 import { QueryAdvancedAnalyticsPageDto } from './dto/query-advanced-analytics-page.dto';
+import { QuerySalesTrendDto } from './dto/query-sales-trend.dto';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequireAnyPermission } from '../auth/decorators/require-any-permission.decorator';
@@ -156,9 +157,30 @@ export class AdvancedAnalyticsController {
   }
 
   @ApiOperation({
-    summary: 'Revenue trend',
+    summary: 'Sales trend',
     description:
-      '**Protected — `analytics.dashboard.read` or `analytics.reports.read`. Clinic active.** Server-side, range- and branch-scoped daily SETTLED (PAID) revenue (FR-A003), same definition as `sumBranchRevenue`. `empty: true` when nothing matched.',
+      '**Protected — `analytics.dashboard.read` or `analytics.reports.read`. Clinic active.** Operational SALES: the booked value of consultations that have STARTED (queue "Start" → appointment `IN_PROGRESS`), bucketed by the clinic-local moment the consultation began — `granularity` `day` (default), `week` or `month`. Independent of payments: nothing here reads `payments`. Also returns `summary` (total, consultations, average, previous period and % change). Used by both `/app/analytics` and `/app/dashboard`. `empty: true` when nothing matched.',
+  })
+  @ApiOkResponse({ description: 'Sales trend.' })
+  @ApiUnauthorizedResponse(AUTH_RESPONSES.unauthorized)
+  @ApiForbiddenResponse(AUTH_RESPONSES.forbidden)
+  @Get('trends/sales')
+  @PrivateCache(ANALYTICS_MAX_AGE_SECONDS)
+  @RequireAnyPermission(
+    PERMISSION.ANALYTICS_DASHBOARD_READ,
+    PERMISSION.ANALYTICS_REPORTS_READ,
+  )
+  salesTrend(
+    @Query() dto: QuerySalesTrendDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.advanced.salesTrend(this.ctx.requireTenantId(), user, dto);
+  }
+
+  @ApiOperation({
+    summary: 'Revenue trend (collected payments)',
+    description:
+      '**Protected — `analytics.dashboard.read` or `analytics.reports.read`. Clinic active.** COLLECTION, not sales (see `trends/sales`). Server-side, range- and branch-scoped daily SETTLED (PAID) revenue (FR-A003), same definition as `sumBranchRevenue`. `empty: true` when nothing matched.',
   })
   @ApiOkResponse({ description: 'Revenue trend.' })
   @ApiUnauthorizedResponse(AUTH_RESPONSES.unauthorized)

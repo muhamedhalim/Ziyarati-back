@@ -143,9 +143,7 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
       { text: string; indexes: number[]; key: string }
     >();
     for (let i = 0; i < texts.length; i += 1) {
-      const normalized = texts[i].normalize('NFKC').trim().replace(/\s+/g, ' ');
-      const hash = createHash('sha256').update(normalized).digest('hex');
-      const key = `${cacheKeyPrefix()}ai:emb:${tenantId}:openai:${this.model}:${this.version}:${hash}`;
+      const { hash, key } = this.cacheKeyFor(tenantId, texts[i]);
       const existing = byHash.get(hash);
       if (existing) existing.indexes.push(i);
       else byHash.set(hash, { text: texts[i], indexes: [i], key });
@@ -317,6 +315,29 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
         `Embedding cache batch read unavailable: ${(err as Error).message}`,
       );
       return keys.map(() => undefined);
+    }
+  }
+
+  private cacheKeyFor(tenantId: string, text: string): { hash: string; key: string } {
+    const normalized = text.normalize('NFKC').trim().replace(/\s+/g, ' ');
+    const hash = createHash('sha256').update(normalized).digest('hex');
+    return {
+      hash,
+      key: `${cacheKeyPrefix()}ai:emb:${tenantId}:openai:${this.model}:${this.version}:${hash}`,
+    };
+  }
+
+  /** Secure deletion: drop cached vectors derived from deleted knowledge text. */
+  async evict(tenantId: string, texts: string[]): Promise<void> {
+    if (!this.cacheEnabled || texts.length === 0) return;
+    try {
+      await this.queue.kvDel([
+        ...new Set(texts.map((t) => this.cacheKeyFor(tenantId, t).key)),
+      ]);
+    } catch (err) {
+      this.logger.warn(
+        `Embedding cache eviction unavailable: ${(err as Error).message}`,
+      );
     }
   }
 

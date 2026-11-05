@@ -156,6 +156,12 @@ export interface AiEmbeddingProvider {
   readonly dimension: number;
   /** Batch-embed texts. Throws if not configured — callers guard with isConfigured(). */
   embed(tenantId: string, texts: string[], context?: AiEmbeddingContext): Promise<AiEmbeddingResult>;
+  /**
+   * Removes any cached vectors for these exact texts (knowledge deletion /
+   * replacement), so no derived copy outlives the knowledge it came from.
+   * Best-effort; optional for providers without a cache.
+   */
+  evict?(tenantId: string, texts: string[]): Promise<void>;
 }
 
 /** Single-provider DI token for the embedding backend. */

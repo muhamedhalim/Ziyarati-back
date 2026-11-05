@@ -29,6 +29,7 @@
     "seed": "ts-node --project tsconfig.seed.json src/seed/seed.ts",
     "service-categories:import": "ts-node -T -r tsconfig-paths/register scripts/import-service-category-directory.ts",
     "analytics:rebuild-reports": "ts-node -T -r tsconfig-paths/register scripts/rebuild-analytics-reports.ts",
+    "sales:backfill": "ts-node -T -r tsconfig-paths/register scripts/backfill-consultation-sales.ts",
     "seed:rtl": "ts-node --project tsconfig.seed.json src/seed/rtl-fixture.seed.ts",
     "seed:perf": "ts-node --project tsconfig.seed.json src/seed/perf-fixture.seed.ts",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
@@ -95,6 +96,7 @@
     "exceljs": "^4.4.0",
     "ioredis": "^5.11.1",
     "joi": "^18.3.1",
+    "jszip": "3.10.1",
     "libphonenumber-js": "^1.13.15",
     "openai": "^6.42.0",
     "passport": "^0.7.0",
@@ -108,6 +110,7 @@
     "socket.io": "^4.8.3",
     "swagger-ui-express": "^5.0.1",
     "typeorm": "^1.0.0",
+    "unpdf": "1.9.1",
     "uuid": "^14.0.0"
   },
   "devDependencies": {

@@ -4,7 +4,6 @@ import {
   EntityManager,
   FindOptionsWhere,
   ILike,
-  In,
   Raw,
   Repository,
 } from 'typeorm';
@@ -551,7 +550,17 @@ export class CustomerService {
   async search(tenantId: string, dto: SearchCustomersDto) {
     const base: FindOptionsWhere<Customer> = { tenant: { id: tenantId } };
     if (dto.isActive !== undefined) base.is_active = dto.isActive;
-    if (dto.tagIds?.length) base.tags = { tag: { id: In(dto.tagIds) } };
+    // Tag filter = ANY of the ids. Done as an `id IN (subquery)` rather than a
+    // `where` on the joined `tags` relation: the latter also prunes the JOINED
+    // rows, so a matched customer came back carrying only the filtered tag(s)
+    // instead of its full tag list.
+    if (dto.tagIds?.length) {
+      base.id = Raw(
+        (alias) =>
+          `${alias} IN (SELECT "customerId" FROM customer_tag_relations WHERE "tagId" IN (:...filterTagIds))`,
+        { filterTagIds: dto.tagIds },
+      );
+    }
 
     let where: FindOptionsWhere<Customer> | FindOptionsWhere<Customer>[] = base;
     if (dto.q) {

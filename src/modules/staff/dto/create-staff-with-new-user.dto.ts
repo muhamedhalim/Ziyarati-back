@@ -110,6 +110,26 @@ export class CreateStaffWithNewUserDto {
   @MaxLength(1024)
   avatarStorageKey?: string;
 
+  @ApiPropertyOptional({
+    description: 'Optional employee number.',
+    example: 'EMP-0042',
+    maxLength: 50,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  employeeNumber?: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional national ID.',
+    example: '1012345678',
+    maxLength: 50,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  nationalId?: string;
+
   // ── Booking settings ─────────────────────────────────────────────────── //
 
   @ApiPropertyOptional({

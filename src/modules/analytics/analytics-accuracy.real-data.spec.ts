@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 
 import { SeedDataSource } from '../../seed/data-source';
+import { ConsultationSalesService } from '../consultation-sales/consultation-sales.service';
 import { AnalyticsAggregationService } from './analytics-aggregation.service';
 import { AdvancedAnalyticsService } from './advanced-analytics.service';
 import { dayRangeInZone } from './analytics.constants';
@@ -641,12 +642,14 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
           producer: () => Promise<unknown>,
         ) => producer(),
       } as never,
+      new ConsultationSalesService(ds),
     );
   }, 180_000);
 
   afterAll(async () => {
     for (const tid of tenants) {
       for (const table of [
+        'consultation_sales',
         'payments',
         'appointment_cancellations',
         'appointment_services',
@@ -712,7 +715,29 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
     expect(out.excludedOtherCurrency).toEqual({ count: 1, amount: 40 });
   });
 
-  it('branch table rows + unattributed revenue add up to the trend total; branchless payments follow their appointment', async () => {
+  /**
+   * Sales oracle: every in-range appointment that actually ran (COMPLETED) has
+   * started its consultation at its start time, for its price — seeded straight
+   * into the ledger so these tests never touch payments. Idempotent.
+   */
+  let ledgerSeeded = false;
+  const startedAppts = () =>
+    inRangeAppts.filter((a) => a.status === AppointmentStatus.COMPLETED);
+  const seedLedger = async () => {
+    if (ledgerSeeded) return;
+    ledgerSeeded = true;
+    for (const a of startedAppts()) {
+      await ds.query(
+        `INSERT INTO consultation_sales
+           ("tenantId", "branchId", "appointmentId", amount, currency, source_channel, recognized_at)
+         VALUES ($1,$2,$3,$4,'SAR',$5,$6)`,
+        [tenantId, ids[a.branch], ids[`appt:${a.tag}`], a.price, a.source, a.start],
+      );
+    }
+  };
+
+  it('branch table SALES come from the ledger and add up to the Sales Trend total (nothing unattributed)', async () => {
+    await seedLedger();
     const out = await advanced.performanceBranches(tenantId, OWNER, {
       ...RANGE,
       page: 1,
@@ -720,46 +745,42 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
     });
     if (out.empty) throw new Error('expected data');
     const row = (id: string) => out.data.find((b) => b.branchId === id);
-    expect(row(ids.BR1)?.revenue).toBe(
-      rangedRevenue((p) => branchOf(p) === 'BR1'),
-    );
-    expect(row(ids.BR1)?.revenue).toBe(300); // 100 + 200 (via its appointment)
-    expect(row(ids.BR2)?.revenue).toBe(
-      rangedRevenue((p) => branchOf(p) === 'BR2'),
-    );
-    expect(out.unattributedRevenue).toBe(
-      rangedRevenue((p) => branchOf(p) === undefined),
-    );
-    expect(sum(out.data.map((b) => b.revenue)) + out.unattributedRevenue).toBe(
-      rangedRevenue(),
-    );
+    const salesOf = (branch: string) =>
+      sum(startedAppts().filter((a) => a.branch === branch).map((a) => a.price));
+    expect(row(ids.BR1)?.sales).toBe(salesOf('BR1'));
+    expect(row(ids.BR2)?.sales).toBe(salesOf('BR2'));
     expect(row(ids.BR1)?.appointments).toBe(
       inRangeAppts.filter((a) => a.branch === 'BR1').length,
+    );
+    const trend = await advanced.salesTrend(tenantId, OWNER, RANGE);
+    if (trend.empty) throw new Error('expected sales');
+    expect(sum(out.data.map((b) => b.sales))).toBe(trend.summary.totalSales);
+    expect(sum(out.data.map((b) => b.consultations))).toBe(
+      trend.summary.consultations,
     );
     // The other tenant's branch never appears.
     expect(out.data.some((b) => b.branchId === ids.otherBranch)).toBe(false);
   });
 
-  it('channel table rows + unattributed revenue add up to the trend total', async () => {
+  it('channel table SALES come from the ledger and add up to the Sales Trend total', async () => {
+    await seedLedger();
     const out = await advanced.performanceChannels(tenantId, OWNER, {
       ...RANGE,
       page: 1,
       limit: 10,
     });
     if (out.empty) throw new Error('expected data');
-    const sourceOf = (p: PayFixture) =>
-      p.appt ? apptByTag.get(p.appt)?.source : undefined;
     for (const row of out.data) {
-      expect(row.revenue).toBe(
-        rangedRevenue((p) => sourceOf(p) === row.source),
+      expect(row.sales).toBe(
+        sum(startedAppts().filter((a) => a.source === row.source).map((a) => a.price)),
       );
       expect(row.appointments).toBe(
         inRangeAppts.filter((a) => a.source === row.source).length,
       );
     }
-    expect(sum(out.data.map((c) => c.revenue)) + out.unattributedRevenue).toBe(
-      rangedRevenue(),
-    );
+    const trend = await advanced.salesTrend(tenantId, OWNER, RANGE);
+    if (trend.empty) throw new Error('expected sales');
+    expect(sum(out.data.map((c) => c.sales))).toBe(trend.summary.totalSales);
   });
 
   it('daily report revenue for one branch/day uses the same rule (branchless payment attributed via its appointment)', async () => {

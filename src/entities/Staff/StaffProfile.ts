@@ -76,6 +76,14 @@ export class StaffProfile {
   @Column({ type: 'varchar', nullable: true })
   avatar_storage_key?: string | null;
 
+  /** Optional HR employee number. Free text, clinic-internal. */
+  @Column({ type: 'varchar', length: 50, nullable: true })
+  employee_number?: string | null;
+
+  /** Optional national ID. Sensitive PII — never exposed on public routes. */
+  @Column({ type: 'varchar', length: 50, nullable: true })
+  national_id?: string | null;
+
   @Column({
     default: 0,
   })

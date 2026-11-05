@@ -740,6 +740,12 @@ export class QueueService {
     else await this.appRedis.application.set(key, value);
   }
 
+  /** Deletes keys (no-op for an empty list). Used for secure cache eviction. */
+  async kvDel(keys: string[]): Promise<void> {
+    if (keys.length === 0) return;
+    await this.appRedis.application.del(...keys);
+  }
+
   async kvGet(key: string): Promise<string | null> {
     return this.appRedis.application.get(key);
   }

@@ -37,6 +37,10 @@ import { UploadTrainingFileDto } from './dto/upload-training-file.dto';
 import { UpdateTrainingFileDto } from './dto/update-training-file.dto';
 import { TrainingFileFilterDto } from './dto/training-file-filter.dto';
 import { UploadTrainingContentDto } from './dto/upload-training-content.dto';
+import {
+  CreateKnowledgeTextDto,
+  UpdateKnowledgeTextDto,
+} from './knowledge/dto/knowledge.dto';
 import { AppError, ErrorCode } from '../../common/errors';
 import {
   MulterLimitsWithNestingDepth,
@@ -45,7 +49,9 @@ import {
 
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
-import { PERMISSION } from '../../rbac/rbac.constants';
+import { PERMISSION, ROLE } from '../../rbac/rbac.constants';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RolesGuard } from '../auth/guards/roles.guard';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
@@ -108,7 +114,7 @@ export class AiTrainingFileController {
   ) {}
 
   @ApiOperation({
-    summary: 'Upload a UTF-8 TXT/Markdown training file to private storage',
+    summary: 'Upload a knowledge file (TXT, Markdown, PDF or DOCX) to private storage',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -123,6 +129,8 @@ export class AiTrainingFileController {
   })
   @Post('upload')
   @UseInterceptors(FileInterceptor('file', { limits: UPLOAD_LIMITS }))
+  @UseGuards(RolesGuard)
+  @Roles(ROLE.OWNER)
   @RequirePermissions(PERMISSION.AI_TRAINING_MANAGE)
   uploadContent(
     @UploadedFile()
@@ -140,6 +148,47 @@ export class AiTrainingFileController {
       file,
       dto.agentId,
     );
+  }
+
+  @ApiOperation({
+    summary: 'Add a manual text knowledge source',
+    description: `**Protected — OWNER role + \`ai.training.manage\`.** Stores the text encrypted and processes it (clean → chunk → embed) in the background.`,
+  })
+  @ApiCreatedResponse({ description: 'Text source created (PENDING).', schema: S_FILE })
+  @ApiForbiddenResponse({ description: 'Caller is not the clinic owner.', schema: S_ERROR })
+  @Post('text')
+  @UseGuards(RolesGuard)
+  @Roles(ROLE.OWNER)
+  @RequirePermissions(PERMISSION.AI_TRAINING_MANAGE)
+  createText(@Body() dto: CreateKnowledgeTextDto) {
+    return this.files.createText(this.ctx.requireTenantId(), dto);
+  }
+
+  @ApiOperation({
+    summary: 'Read a manual text knowledge source',
+    description: `**Protected — \`ai.training.read\`.** Returns the decrypted text for editing.`,
+  })
+  @ApiParam({ name: 'id', type: 'string', format: 'uuid' })
+  @Get(':id/text')
+  @RequirePermissions(PERMISSION.AI_TRAINING_READ)
+  getText(@Param('id', ParseUUIDPipe) id: string) {
+    return this.files.getText(this.ctx.requireTenantId(), id);
+  }
+
+  @ApiOperation({
+    summary: 'Edit a manual text knowledge source',
+    description: `**Protected — OWNER role + \`ai.training.manage\`.** Replaces the text and re-processes it; the old chunks and vectors are replaced.`,
+  })
+  @ApiParam({ name: 'id', type: 'string', format: 'uuid' })
+  @Patch(':id/text')
+  @UseGuards(RolesGuard)
+  @Roles(ROLE.OWNER)
+  @RequirePermissions(PERMISSION.AI_TRAINING_MANAGE)
+  updateText(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateKnowledgeTextDto,
+  ) {
+    return this.files.updateText(this.ctx.requireTenantId(), id, dto);
   }
 
   @ApiOperation({
@@ -167,6 +216,8 @@ export class AiTrainingFileController {
     schema: S_ERROR,
   })
   @Post()
+  @UseGuards(RolesGuard)
+  @Roles(ROLE.OWNER)
   @RequirePermissions(PERMISSION.AI_TRAINING_MANAGE)
   upload(@Body() dto: UploadTrainingFileDto) {
     return this.files.upload(this.ctx.requireTenantId(), dto);
@@ -239,6 +290,8 @@ export class AiTrainingFileController {
   })
   @ApiNotFoundResponse({ description: 'File not found.', schema: S_ERROR })
   @Patch(':id')
+  @UseGuards(RolesGuard)
+  @Roles(ROLE.OWNER)
   @RequirePermissions(PERMISSION.AI_TRAINING_MANAGE)
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -269,6 +322,8 @@ export class AiTrainingFileController {
   @ApiNotFoundResponse({ description: 'File not found.', schema: S_ERROR })
   @Post(':id/process')
   @HttpCode(HttpStatus.OK)
+  @UseGuards(RolesGuard)
+  @Roles(ROLE.OWNER)
   @RequirePermissions(PERMISSION.AI_TRAINING_MANAGE)
   process(@Param('id', ParseUUIDPipe) id: string) {
     return this.files.process(this.ctx.requireTenantId(), id);
@@ -300,6 +355,8 @@ export class AiTrainingFileController {
   })
   @Post(':id/reprocess')
   @HttpCode(HttpStatus.OK)
+  @UseGuards(RolesGuard)
+  @Roles(ROLE.OWNER)
   @RequirePermissions(PERMISSION.AI_TRAINING_MANAGE)
   reprocess(@Param('id', ParseUUIDPipe) id: string) {
     return this.files.reprocess(this.ctx.requireTenantId(), id);
@@ -327,6 +384,8 @@ export class AiTrainingFileController {
   @ApiNotFoundResponse({ description: 'File not found.', schema: S_ERROR })
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(RolesGuard)
+  @Roles(ROLE.OWNER)
   @RequirePermissions(PERMISSION.AI_TRAINING_MANAGE)
   remove(@Param('id', ParseUUIDPipe) id: string) {
     return this.files.remove(this.ctx.requireTenantId(), id);

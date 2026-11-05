@@ -43,6 +43,8 @@ import {
   MockEntityManager,
 } from '../../../test/utils/mock-factories';
 
+import { ConsultationSalesService } from '../consultation-sales/consultation-sales.service';
+
 const TENANT = 'tenant-1';
 const USER = 'user-1';
 
@@ -58,6 +60,7 @@ describe('AppointmentsService', () => {
     incrementIfWithinLimit: jest.Mock;
   };
   let subscriptions: { assertBillableActionAllowed: jest.Mock };
+  let consultationSales: { recordConsultationStart: jest.Mock };
   let notesRepo: MockRepository;
   let historyRepo: MockRepository;
   let statusLogsRepo: MockRepository;
@@ -124,6 +127,10 @@ describe('AppointmentsService', () => {
       resolve: jest.fn().mockResolvedValue({ available: true }),
     };
 
+    consultationSales = {
+      recordConsultationStart: jest.fn().mockResolvedValue(true),
+    };
+
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         AppointmentsService,
@@ -170,6 +177,7 @@ describe('AppointmentsService', () => {
         },
         { provide: StaffScopeService, useValue: staffScope },
         { provide: OnlinePaymentCapabilityService, useValue: onlinePayments },
+        { provide: ConsultationSalesService, useValue: consultationSales },
       ],
     }).compile();
     service = moduleRef.get(AppointmentsService);
@@ -683,6 +691,72 @@ describe('AppointmentsService', () => {
         status: AppointmentStatus.IN_PROGRESS,
       } as any);
       expect(repo(Appointment).save).toHaveBeenCalled();
+    });
+
+    describe('Sales recognition (consultation start)', () => {
+      it('records the sale exactly once, in the status transaction, when the consultation starts', async () => {
+        loadAppointment(AppointmentStatus.CONFIRMED);
+        await service.changeStatus(TENANT, USER, 'appt-1', {
+          status: AppointmentStatus.IN_PROGRESS,
+        } as any);
+        expect(consultationSales.recordConsultationStart).toHaveBeenCalledTimes(
+          1,
+        );
+        // Same transaction manager, tenant from the caller, actor = who pressed Start.
+        expect(consultationSales.recordConsultationStart).toHaveBeenCalledWith(
+          manager,
+          TENANT,
+          'appt-1',
+          USER,
+        );
+      });
+
+      it.each([
+        AppointmentStatus.CONFIRMED,
+        AppointmentStatus.COMPLETED,
+        AppointmentStatus.NO_SHOW,
+      ])(
+        'does NOT record a sale when the target status is %s',
+        async (target) => {
+          loadAppointment(
+            target === AppointmentStatus.CONFIRMED
+              ? AppointmentStatus.PENDING_PAYMENT
+              : AppointmentStatus.CONFIRMED,
+          );
+          await service.changeStatus(TENANT, USER, 'appt-1', {
+            status: target,
+          } as any);
+          expect(
+            consultationSales.recordConsultationStart,
+          ).not.toHaveBeenCalled();
+        },
+      );
+
+      it('does NOT record a sale for a refused transition (already started → started)', async () => {
+        loadAppointment(AppointmentStatus.IN_PROGRESS);
+        await expect(
+          service.changeStatus(TENANT, USER, 'appt-1', {
+            status: AppointmentStatus.IN_PROGRESS,
+          } as any),
+        ).rejects.toBeDefined();
+        expect(
+          consultationSales.recordConsultationStart,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('propagates a ledger failure so the surrounding transaction (and the status change) rolls back', async () => {
+        loadAppointment(AppointmentStatus.CONFIRMED);
+        consultationSales.recordConsultationStart.mockRejectedValueOnce(
+          new Error('ledger write failed'),
+        );
+        await expect(
+          service.changeStatus(TENANT, USER, 'appt-1', {
+            status: AppointmentStatus.IN_PROGRESS,
+          } as any),
+        ).rejects.toThrow('ledger write failed');
+        // Nothing after the failed write (audit, status event) ran.
+        expect(appointmentAudit.record).not.toHaveBeenCalled();
+      });
     });
 
     it('routes CANCELLED to the dedicated endpoint (BAD_REQUEST)', async () => {

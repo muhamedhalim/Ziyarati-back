@@ -30,6 +30,12 @@ export class AiKnowledgeBase {
   @ManyToOne(() => AiAgent, { nullable: true, onDelete: 'CASCADE' })
   agent?: AiAgent;
 
+  /**
+   * Chunk text, ENCRYPTED at rest (`enc:v1:` envelope) by the ingestion
+   * pipeline via `KnowledgeContentCipher`; rows written before that are
+   * plaintext and still read correctly. Never filter or search on this column
+   * in SQL — decrypt first. `content_hash` is computed over the plaintext.
+   */
   @Column({ type: 'text' })
   content!: string;
 

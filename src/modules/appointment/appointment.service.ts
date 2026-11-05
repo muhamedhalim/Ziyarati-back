@@ -16,6 +16,7 @@ import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
 import { AppointmentService as AppointmentServiceEntity } from '../../entities/Calendar&Appointments/AppointmentService';
 import { AppointmentHistory } from '../../entities/Calendar&Appointments/AppointmentHistory';
 import { AppointmentStatusLog } from '../../entities/Calendar&Appointments/AppointmentStatusLog';
+import { ConsultationSalesService } from '../consultation-sales/consultation-sales.service';
 import { AppointmentNote } from '../../entities/Calendar&Appointments/AppointmentNote';
 import { AppointmentReschedule } from '../../entities/Calendar&Appointments/AppointmentReschedule';
 import { AppointmentCancellation } from '../../entities/Calendar&Appointments/AppointmentCancellation';
@@ -203,6 +204,8 @@ export class AppointmentsService {
     /** Can this clinic actually collect an online payment right now? Decides
      *  PENDING_PAYMENT vs CONFIRMED at booking (see `isOnlinePaymentDue`). */
     private readonly onlinePayments: OnlinePaymentCapabilityService,
+    /** Writes the Sales-ledger row when a consultation starts (IN_PROGRESS). */
+    private readonly consultationSales: ConsultationSalesService,
   ) {}
 
   // ────────────────────── Activity / audit trail ─────────────────────────── //
@@ -930,6 +933,20 @@ export class AppointmentsService {
         userId,
         dto.note ?? `Status changed ${previous} → ${dto.status}`,
       );
+
+      // The consultation has started: recognise its Sales value NOW, in this
+      // same transaction. If the ledger write fails, the status change rolls
+      // back with it — a started consultation without its sale is never
+      // persisted. Idempotent at the database (see ConsultationSalesService),
+      // and independent of payments: nothing here reads or writes them.
+      if (dto.status === AppointmentStatus.IN_PROGRESS) {
+        await this.consultationSales.recordConsultationStart(
+          manager,
+          tenantId,
+          appointment.id,
+          userId,
+        );
+      }
     });
 
     const updated = await this.findOne(tenantId, id);

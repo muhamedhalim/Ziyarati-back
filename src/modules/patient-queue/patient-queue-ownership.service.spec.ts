@@ -128,6 +128,42 @@ describe('PatientQueueService write actions — provider ownership', () => {
     ['noShow', (id) => service.noShow(TENANT, USER, id)],
   ];
 
+  describe('start — consultation never half-started', () => {
+    it('drives the appointment to IN_PROGRESS (which records its Sales row in the same transaction)', async () => {
+      entries.findOne.mockResolvedValueOnce(entry());
+      await service.start(TENANT, USER, 'e1');
+      expect(changeStatus).toHaveBeenCalledWith(
+        TENANT,
+        USER,
+        expect.any(String),
+        expect.objectContaining({ status: 'IN_PROGRESS' }),
+      );
+    });
+
+    it('puts the queue row back where it was, and rethrows, when the appointment side fails (e.g. the sale could not be recorded)', async () => {
+      entries.findOne.mockResolvedValueOnce(
+        entry({ state: 'CALLED' } as never),
+      );
+      const qb = {
+        update: jest.fn().mockReturnThis(),
+        set: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        execute: jest.fn().mockResolvedValue({ affected: 1 }),
+      };
+      entries.createQueryBuilder.mockReturnValue(qb);
+      changeStatus.mockRejectedValueOnce(new Error('ledger write failed'));
+
+      await expect(service.start(TENANT, USER, 'e1')).rejects.toThrow(
+        'ledger write failed',
+      );
+
+      expect(qb.set).toHaveBeenCalledWith(
+        expect.objectContaining({ state: 'CALLED', started_at: null }),
+      );
+      expect(qb.execute).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe.each(TRANSITIONS)('%s', (_name, run) => {
     it('asks the ownership gate with the appointment’s CURRENT staff (not the stale entry.staff snapshot) and the queue’s own not-found message', async () => {
       entries.findOne.mockResolvedValueOnce(entry());

@@ -39,6 +39,7 @@ export type MetricKey =
   // ── T145/T146 (US11, FR-A003–FR-A014) — advanced analytics (F11). Every
   // figure the 9 new routes return.
   | 'trends.appointments_daily'
+  | 'trends.sales'
   | 'trends.revenue_daily'
   | 'rates.cancellation'
   | 'rates.cancellation_by_patient'
@@ -73,7 +74,15 @@ export type MetricKey =
   | 'journey.no_show_share_by_reminder'
   | 'journey.stage_counts'
   | 'journey.service_duration_suggestion'
-  | 'journey.breakdown';
+  | 'journey.breakdown'
+  // ── Advanced tab: staff + customer analytics (`people/`).
+  | 'staff.distribution'
+  | 'staff.clients'
+  | 'staff.activity'
+  | 'customers.active'
+  | 'customers.engaged'
+  | 'customers.booking_rate'
+  | 'customers.tags';
 
 export interface MetricDefinition {
   key: MetricKey;
@@ -245,11 +254,18 @@ export const METRIC_REGISTRY: Record<MetricKey, MetricDefinition> = {
       'Appointment counts (total/completed/cancelled/no-show) bucketed by calendar day in the clinic reporting timezone (`GET /analytics/currency` → `timezone`), for every day in the requested [from, to] range and the requested branch (or the whole clinic) — never a fixed row count. Fixes R13: the previous UI read the last N *rows* of the per-branch daily report table, which silently mixed branches for a multi-branch clinic.',
     source: 'AnalyticsAggregationService.appointmentsTrend',
   },
+  'trends.sales': {
+    key: 'trends.sales',
+    label: 'Sales trend',
+    definition:
+      'Sales: the booked value of consultations that have STARTED (the queue "Start" action, appointment status IN_PROGRESS), recorded once per appointment in the Sales ledger at that moment from the server-side price snapshot (`appointments.total_amount`; no discount model exists). Bucketed by the clinic-local day, ISO week (Monday) or month of the instant the consultation started — never the payment date or the booking date. Independent of payments: a booking paid but not started adds nothing, a started booking not yet paid counts in full. Reported with the consultation count, the average Sales value, and the previous period of equal length for comparison. Not net revenue, profit or collected money.',
+    source: 'ConsultationSalesService.trend / totals (AdvancedAnalyticsService.salesTrend)',
+  },
   'trends.revenue_daily': {
     key: 'trends.revenue_daily',
-    label: 'Revenue trend',
+    label: 'Revenue collected trend',
     definition:
-      'Net collected money (revenue.total) bucketed by the clinic-local calendar day of `paid_at` (reporting timezone), for every day in the requested range and branch, in the reporting currency. Payments in other currencies are counted in a visible exclusion notice, never added in.',
+      'COLLECTION, not Sales: net collected money (revenue.total) bucketed by the clinic-local calendar day of `paid_at` (reporting timezone), for every day in the requested range and branch, in the reporting currency. Payments in other currencies are counted in a visible exclusion notice, never added in.',
     source: 'AnalyticsAggregationService.revenueTrend',
   },
   'rates.cancellation': {
@@ -322,14 +338,14 @@ export const METRIC_REGISTRY: Record<MetricKey, MetricDefinition> = {
     key: 'performance.branches',
     label: 'Branch performance',
     definition:
-      'Per branch, in the requested period: appointment count (by `start_at`) and net collected revenue (by `paid_at`) — same definitions as appointments.total / revenue.total, grouped by branch instead of filtered to one. Revenue that belongs to no branch (no branch on the payment or its appointment) is reported separately as `unattributedRevenue`, so rows + unattributed = the revenue trend total. A branch-restricted caller sees only their own branch(es), never a clinic-wide comparison.',
+      'Per branch, in the requested period: appointment count (by `start_at`) and Sales (trends.sales: consultations started in the period, by the instant they started) with the consultation count — grouped by branch, so the rows add up to the Sales trend total (every Sales row carries its branch). A branch-restricted caller sees only their own branch(es), never a clinic-wide comparison.',
     source: 'AnalyticsAggregationService.branchPerformance',
   },
   'performance.channels': {
     key: 'performance.channels',
     label: 'Channel performance',
     definition:
-      'Per `AppointmentSource` (PLATFORM / WHATSAPP_BOT / MANUAL / PUBLIC_AI), in the requested period/branch: appointment count, completion rate (rates.completion, grouped by channel) and net collected revenue (revenue.total) of payments linked to a booking of that channel. Payments not linked to any booking are reported separately as `unattributedRevenue`. Every channel is listed even at zero, so a channel with no bookings is never silently omitted.',
+      'Per `AppointmentSource` (PLATFORM / WHATSAPP_BOT / MANUAL / PUBLIC_AI), in the requested period/branch: appointment count, completion rate (rates.completion, grouped by channel) and Sales (trends.sales) of consultations that started, by the channel the booking came from — rows add up to the Sales trend total. Every channel is listed even at zero, so a channel with no bookings is never silently omitted.',
     source: 'AnalyticsAggregationService.channelPerformance',
   },
 
@@ -453,6 +469,55 @@ export const METRIC_REGISTRY: Record<MetricKey, MetricDefinition> = {
     definition:
       "The same wait/consultation/reminder figures as the summary, grouped by branch, practitioner, service, day of week or hour of day (local time, using the appointment's booked timezone, else the branch timezone, else UTC). A branch-restricted caller sees only their own branch. Multi-service and zero-service appointments are excluded from the service grouping only.",
     source: 'journey.JourneyAggregationService (buildJourneyDimensionQuery)',
+  },
+  'staff.distribution': {
+    key: 'staff.distribution',
+    label: 'Staff by role',
+    definition:
+      'Active (not deleted, not deactivated) users of the clinic, grouped by assigned role. A user who holds several roles is counted once under each role, so the role counts can add up to more than the total, which counts each user once. A user with no role is shown as unassigned. Pinned to the members of the selected branch. A current head-count — not a figure for the period.',
+    source: 'people.PeopleAggregationService.staffByRole',
+  },
+  'staff.clients': {
+    key: 'staff.clients',
+    label: 'Clients per staff member',
+    definition:
+      'Distinct customers across the appointments counted for that practitioner in the period (any status, by appointment start time — the same appointments as performance.staff). A customer seen twice counts once.',
+    source: 'people.PeopleAggregationService.staffClients',
+  },
+  'staff.activity': {
+    key: 'staff.activity',
+    label: 'Staff activity',
+    definition:
+      'Actions a user performed in the period that the Activity page lists (its allow-list, never a second one), counted from the audit log by the acting user. Shown only to callers who hold audit.read. System actions with no acting user are not attributed to anyone. With a branch selected, only actions stamped with that branch are counted.',
+    source: 'people.PeopleAggregationService.staffActivity',
+  },
+  'customers.active': {
+    key: 'customers.active',
+    label: 'Active customers',
+    definition:
+      'Distinct customers (not deleted) with at least one non-cancelled appointment starting in the period; branch-scoped when a branch is selected. Compared with the immediately preceding period of equal length.',
+    source: 'people.PeopleAggregationService.customerPeriod',
+  },
+  'customers.engaged': {
+    key: 'customers.engaged',
+    label: 'Engaged customers',
+    definition:
+      'Distinct customers (not deleted) who sent at least one message to the clinic in the period (WhatsApp / chat); with a branch selected, only messages in conversations of that branch. Compared with the immediately preceding period of equal length.',
+    source: 'people.PeopleAggregationService.customerPeriod',
+  },
+  'customers.booking_rate': {
+    key: 'customers.booking_rate',
+    label: 'Customer booking rate',
+    definition:
+      'Active customers divided by all customers (not deleted) — the share of the customer base that booked in the period. The new-customer booking rate is the share of customers created in the period that also booked in it. Clinic-wide only: customers belong to the clinic, not a branch.',
+    source: 'people.PeopleAnalyticsService.customersOverview',
+  },
+  'customers.tags': {
+    key: 'customers.tags',
+    label: 'Customers by tag',
+    definition:
+      'Customers (not deleted) currently carrying each tag. A customer with several tags is counted under each; customers with no tag are reported separately. A snapshot of current tagging — tags keep no history, so it does not depend on the period. Clinic-wide only.',
+    source: 'people.PeopleAggregationService.tagDistribution',
   },
 };
 

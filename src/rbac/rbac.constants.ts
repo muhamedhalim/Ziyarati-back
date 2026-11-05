@@ -1962,9 +1962,12 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.AI_AGENTS_READ,
     PERMISSION.AI_AGENTS_MANAGE,
     PERMISSION.AI_KNOWLEDGE_READ,
-    PERMISSION.AI_KNOWLEDGE_MANAGE,
+    // Clinic knowledge is OWNER-managed only (adding, editing, deleting and
+    // re-processing what the AI knows about the clinic). The manager keeps
+    // read access; the write routes are additionally pinned to the owner role
+    // server-side (`@Roles(ROLE.OWNER)`), so a custom role holding these
+    // slugs still cannot write. Revoked in KnowledgeOwnerOnly1730157000000.
     PERMISSION.AI_TRAINING_READ,
-    PERMISSION.AI_TRAINING_MANAGE,
     PERMISSION.AI_PROMPTS_READ,
     PERMISSION.AI_PROMPTS_MANAGE,
     PERMISSION.AI_CONVERSATIONS_READ,

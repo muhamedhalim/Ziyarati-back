@@ -219,6 +219,7 @@ function services(embedder: StubEmbeddingProvider) {
     pgvector,
     ds!,
     config,
+    { seal: (s: string) => s, open: (s: string) => s, isSealed: () => false, active: false } as any,
   );
   const rag = new AiRagService(
     ds!.getRepository(AiKnowledgeBase),
@@ -226,6 +227,7 @@ function services(embedder: StubEmbeddingProvider) {
     pgvector,
     ds!,
     config,
+    { seal: (s: string) => s, open: (s: string) => s, isSealed: () => false, active: false } as any,
   );
   return { ingestion, rag };
 }

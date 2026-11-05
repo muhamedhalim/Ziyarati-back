@@ -971,6 +971,80 @@ async function verify(ds: DataSource) {
     (await ds.query(`SELECT count(*)::int AS n FROM "clinical_encounters"`))[0]
       .n === 6,
   );
+
+  // ── ConsultationSales: the operational Sales ledger (additive, one table) ──
+  // up() must create the table with the exactly-once unique index and the
+  // non-negative CHECK; down() drops only that table; a second up is a no-op.
+  check(
+    'ConsultationSales: table + unique index + CHECK exist after the chain',
+    (await tableExists('consultation_sales')) &&
+      (await idxExists('UQ_consultation_sales_appointment')) &&
+      (await idxExists('IDX_consultation_sales_tenant_recognized')) &&
+      (await conExists('consultation_sales_amount_nonneg')),
+  );
+  await revert('ConsultationSales1730154000000');
+  check(
+    'ConsultationSales down drops only the ledger (appointments + payments untouched)',
+    !(await tableExists('consultation_sales')) &&
+      (await tableExists('appointments')) &&
+      (await tableExists('payments')),
+  );
+  await ds.runMigrations();
+  check(
+    'ConsultationSales re-applied after down',
+    (await tableExists('consultation_sales')) &&
+      (await idxExists('UQ_consultation_sales_appointment')),
+  );
+  await q(`SELECT 1`); // keep `q` referenced in every build of this file
+  await ds.runMigrations(); // second up is a no-op, must not throw
+  check(
+    'ConsultationSales second up is idempotent',
+    await idxExists('UQ_consultation_sales_appointment'),
+  );
+  {
+    const qrS = ds.createQueryRunner();
+    await qrS.connect();
+    let dup = false;
+    let negative = false;
+    try {
+      await qrS.query(`SET session_replication_role = replica`);
+      const row = [
+        '00000000-0000-4000-8000-0000000000a1',
+        '00000000-0000-4000-8000-0000000000b1',
+        '00000000-0000-4000-8000-0000000000c1',
+      ];
+      const ins = (id: string, amount: number) =>
+        qrS.query(
+          `INSERT INTO "consultation_sales"
+             ("id","tenantId","branchId","appointmentId","amount","currency","source_channel","recognized_at")
+           VALUES ($1,$2,$3,$4,$5,'SAR','MANUAL',now())`,
+          [id, row[0], row[1], row[2], amount],
+        );
+      await ins('00000000-0000-4000-8000-00000000f001', 10);
+      try {
+        await ins('00000000-0000-4000-8000-00000000f002', 10);
+      } catch (e) {
+        dup = (e as { code?: string }).code === '23505';
+      }
+      try {
+        await qrS.query(
+          `INSERT INTO "consultation_sales"
+             ("tenantId","branchId","appointmentId","amount","currency","source_channel","recognized_at")
+           VALUES ($1,$2,$3,-1,'SAR','MANUAL',now())`,
+          [row[0], row[1], '00000000-0000-4000-8000-0000000000c2'],
+        );
+      } catch (e) {
+        negative = (e as { code?: string }).code === '23514';
+      }
+    } finally {
+      await qrS.release();
+    }
+    check(
+      'ConsultationSales: a second row for the same appointment is refused (23505)',
+      dup,
+    );
+    check('ConsultationSales: a negative amount is refused (23514)', negative);
+  }
 }
 
 main().catch((e) => {

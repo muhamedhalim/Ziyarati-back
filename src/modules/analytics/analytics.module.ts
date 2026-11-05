@@ -26,6 +26,7 @@ import { StaffProfile } from '../../entities/Staff/StaffProfile';
 // owner of that lookup.
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 
+import { ConsultationSalesModule } from '../consultation-sales/consultation-sales.module';
 import { AnalyticsEventService } from './analytics-event.service';
 import { DashboardMetricService } from './dashboard-metric.service';
 import { DailyReportService } from './daily-report.service';
@@ -33,6 +34,7 @@ import { MonthlyReportService } from './monthly-report.service';
 import { StaffPerformanceService } from './staff-performance.service';
 import { AnalyticsAggregationService } from './analytics-aggregation.service';
 import { AnalyticsCacheService } from './analytics-cache.service';
+import { SalesCacheListener } from './sales-cache.listener';
 import { AnalyticsRetentionService } from './analytics-retention.service';
 import { AnalyticsSchemaBootstrap } from './analytics-schema.bootstrap';
 import { AdvancedAnalyticsService } from './advanced-analytics.service';
@@ -58,6 +60,12 @@ import { JourneyAggregationService } from './journey/journey-aggregation.service
 import { PatientJourneyService } from './journey/patient-journey.service';
 import { PatientJourneyController } from './journey/patient-journey.controller';
 
+// Staff + customer analytics for the Advanced tab — its own SQL in `people/`, per-staff
+// appointment/revenue/rating reused from `AnalyticsAggregationService.computeStaffPerformance`.
+import { PeopleAggregationService } from './people/people-aggregation.service';
+import { PeopleAnalyticsService } from './people/people-analytics.service';
+import { PeopleAnalyticsController } from './people/people-analytics.controller';
+
 /**
  * Analytics Domain.
  *
@@ -80,6 +88,8 @@ import { PatientJourneyController } from './journey/patient-journey.controller';
  */
 @Module({
   imports: [
+    // The single Sales source — the Sales Trend and the branch/channel tables read it.
+    ConsultationSalesModule,
     TypeOrmModule.forFeature([
       AnalyticsEvent,
       DailyReport,
@@ -106,6 +116,7 @@ import { PatientJourneyController } from './journey/patient-journey.controller';
     StaffPerformanceController,
     AdvancedAnalyticsController,
     PatientJourneyController,
+    PeopleAnalyticsController,
   ],
   providers: [
     AnalyticsEventService,
@@ -115,11 +126,14 @@ import { PatientJourneyController } from './journey/patient-journey.controller';
     StaffPerformanceService,
     AnalyticsAggregationService,
     AnalyticsCacheService,
+    SalesCacheListener,
     AnalyticsRetentionService,
     AnalyticsSchemaBootstrap,
     AdvancedAnalyticsService,
     JourneyAggregationService,
     PatientJourneyService,
+    PeopleAggregationService,
+    PeopleAnalyticsService,
   ],
   exports: [
     AnalyticsEventService,
@@ -137,6 +151,8 @@ import { PatientJourneyController } from './journey/patient-journey.controller';
     // ONE branch-scope resolution, FR-A016) and the row-returning query
     // methods; never a second implementation.
     AdvancedAnalyticsService,
+    // The composite Advanced Analytics export reuses the staff/customer payloads.
+    PeopleAnalyticsService,
   ],
 })
 export class AnalyticsModule {}

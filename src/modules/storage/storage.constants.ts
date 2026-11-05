@@ -119,13 +119,20 @@ export const DOCUMENT_UPLOAD_POLICY: UploadPolicy = {
 };
 
 export const AI_TRAINING_UPLOAD_POLICY: UploadPolicy = {
-  name: 'AI training text',
+  name: 'AI knowledge file',
   allowedTypes: [
     { mime: 'text/plain', extensions: ['txt'] },
     { mime: 'text/markdown', extensions: ['md', 'markdown'] },
+    { mime: 'application/pdf', extensions: ['pdf'] },
+    {
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      extensions: ['docx'],
+    },
   ],
   // Plain text has no reliable magic bytes; strict MIME + extension + UTF-8
-  // extraction validation is performed before indexing.
+  // extraction validation is performed before indexing. PDF ("%PDF") and DOCX
+  // (ZIP container) ARE signature-checked here (`hasSignature`), and deeply
+  // validated again by the isolated extractor (knowledge-extraction.ts).
   requireMagicBytes: false,
   requireExtensionMatch: true,
 };
@@ -236,6 +243,7 @@ const SIGNED_MIMES = new Set([
   'image/webp',
   'image/gif',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 ]);
 
 export function normalizeExtension(ext: string): string {
@@ -339,7 +347,8 @@ function matchesSignature(buf: Buffer, mime: string): boolean {
         buf[5] === 0x61
       );
     case 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':
-      // .xlsx is a ZIP (OOXML) container — "PK\x03\x04" local-file-header
+    case 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
+      // .xlsx / .docx is a ZIP (OOXML) container — "PK\x03\x04" local-file-header
       // signature. Same check any ZIP-based Office format would use; there is
       // no format-specific magic number deeper than "this is a ZIP".
       return (

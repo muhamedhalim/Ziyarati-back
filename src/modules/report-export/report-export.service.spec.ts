@@ -17,6 +17,8 @@ import { DailyReportService } from '../analytics/daily-report.service';
 import { MonthlyReportService } from '../analytics/monthly-report.service';
 import { StaffPerformanceService } from '../analytics/staff-performance.service';
 import { AnalyticsAggregationService } from '../analytics/analytics-aggregation.service';
+import { PeopleAnalyticsService } from '../analytics/people/people-analytics.service';
+import { PERMISSION } from '../../rbac/rbac.constants';
 import { XlsxWriterService } from './xlsx-writer.service';
 import { StorageService } from '../storage/storage.service';
 import { QueueService } from '../../queue/queue.service';
@@ -79,7 +81,11 @@ describe('ReportExportService (T181/T183/T184)', () => {
     query: jest.Mock;
     findOneOrFail: jest.Mock;
   };
-  let advanced: { resolveScope: jest.Mock; reportingTimezone: jest.Mock };
+  let advanced: {
+    resolveScope: jest.Mock;
+    reportingTimezone: jest.Mock;
+    getSalesCurrency: jest.Mock;
+  };
   let storage: {
     upload: jest.Mock;
     getSignedDownloadUrl: jest.Mock;
@@ -93,6 +99,7 @@ describe('ReportExportService (T181/T183/T184)', () => {
     recordRequested: jest.Mock;
     recordCompleted: jest.Mock;
   };
+  let people: { staffOverview: jest.Mock; customersOverview: jest.Mock };
 
   const USER = {
     id: 'user-1',
@@ -118,6 +125,7 @@ describe('ReportExportService (T181/T183/T184)', () => {
     advanced = {
       resolveScope: jest.fn().mockResolvedValue({}),
       reportingTimezone: jest.fn().mockResolvedValue('UTC'),
+      getSalesCurrency: jest.fn().mockResolvedValue('SAR'),
     };
     storage = {
       upload: jest
@@ -136,6 +144,7 @@ describe('ReportExportService (T181/T183/T184)', () => {
       recordRequested: jest.fn().mockResolvedValue(undefined),
       recordCompleted: jest.fn().mockResolvedValue(undefined),
     };
+    people = { staffOverview: jest.fn(), customersOverview: jest.fn() };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -158,6 +167,7 @@ describe('ReportExportService (T181/T183/T184)', () => {
         { provide: StorageService, useValue: storage },
         { provide: QueueService, useValue: queue },
         { provide: ReportExportAuditService, useValue: audit },
+        { provide: PeopleAnalyticsService, useValue: people },
       ],
     }).compile();
     service = moduleRef.get(ReportExportService);
@@ -306,6 +316,139 @@ describe('ReportExportService (T181/T183/T184)', () => {
         expect.anything(),
         'user-1',
       );
+    });
+  });
+
+  describe('requestExport — the Advanced tab report (advanced-analytics)', () => {
+    const ANALYST = {
+      ...USER,
+      permissions: [PERMISSION.ANALYTICS_REPORTS_READ],
+    };
+    const FILTERS = { from: '2026-08-01', to: '2026-08-14' };
+    const envelope = {
+      range: { from: '2026-08-01', to: '2026-08-14' },
+      scope: { branchId: 'ALL' },
+      currency: 'SAR',
+      timezone: 'Asia/Riyadh',
+      generatedAt: '2026-08-15T00:00:00.000Z',
+    };
+    const page = { ...envelope, empty: true, data: [], total: 0 };
+
+    beforeEach(() => {
+      Object.assign(advanced, {
+        appointmentsTrend: jest
+          .fn()
+          .mockResolvedValue({ ...envelope, empty: true, data: [] }),
+        salesTrend: jest.fn().mockResolvedValue({
+          ...envelope,
+          empty: true,
+          summary: { totalSales: 0, consultations: 0, averageSale: 0 },
+          data: [],
+        }),
+        rates: jest.fn().mockResolvedValue({ ...envelope, empty: true }),
+        retention: jest.fn().mockResolvedValue({ ...envelope, empty: true }),
+        performanceServices: jest.fn().mockResolvedValue(page),
+        performanceBranches: jest.fn().mockResolvedValue(page),
+        performanceChannels: jest.fn().mockResolvedValue(page),
+      });
+      people.staffOverview.mockResolvedValue({
+        ...envelope,
+        staff: { total: 0, byRole: [] },
+        empty: true,
+        data: [],
+      });
+      people.customersOverview.mockResolvedValue({
+        ...envelope,
+        previousRange: { from: '2026-07-18', to: '2026-07-31' },
+        totalCustomers: 0,
+        current: {
+          newCustomers: 0,
+          activeCustomers: 0,
+          engagedCustomers: 0,
+          newCustomersBooked: 0,
+        },
+        previous: {
+          newCustomers: 0,
+          activeCustomers: 0,
+          engagedCustomers: 0,
+          newCustomersBooked: 0,
+        },
+        rates: { bookingRate: null, newCustomerBookingRate: null },
+        tags: { data: [], tagged: 0, untagged: 0 },
+      });
+    });
+
+    it('returns the workbook directly (never a job), named for the range, with both audit stages', async () => {
+      const result = await service.requestExport('tenant-1', ANALYST, {
+        report: 'advanced-analytics',
+        format: 'XLSX',
+        filters: FILTERS,
+      });
+
+      expect(result).toMatchObject({
+        kind: 'sync',
+        filename: 'advanced-analytics_2026-08-01_2026-08-14.xlsx',
+      });
+      expect(exportJobs.save).not.toHaveBeenCalled();
+      expect(queue.enqueueAnalyticsExportGenerate).not.toHaveBeenCalled();
+      expect(audit.recordRequested).toHaveBeenCalledTimes(1);
+      expect(audit.recordCompleted).toHaveBeenCalledTimes(1);
+    });
+
+    it('builds every section from the CALLER and the on-screen filters', async () => {
+      await service.requestExport('tenant-1', ANALYST, {
+        report: 'advanced-analytics',
+        filters: {
+          ...FILTERS,
+          branchId: '11111111-1111-4111-8111-111111111111',
+        },
+      });
+
+      for (const fn of [
+        advanced['appointmentsTrend'],
+        advanced['salesTrend'],
+        advanced['rates'],
+        advanced['retention'],
+        people.staffOverview,
+        people.customersOverview,
+      ]) {
+        expect(fn).toHaveBeenCalledWith(
+          'tenant-1',
+          ANALYST,
+          expect.objectContaining({
+            ...FILTERS,
+            branchId: '11111111-1111-4111-8111-111111111111',
+          }),
+        );
+      }
+    });
+
+    it('refuses a caller who holds reports.export but no analytics read permission — nothing is built or audited', async () => {
+      await expect(
+        service.requestExport('tenant-1', USER, {
+          report: 'advanced-analytics',
+          filters: FILTERS,
+        }),
+      ).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
+      expect(advanced['appointmentsTrend']).not.toHaveBeenCalled();
+      expect(audit.recordRequested).not.toHaveBeenCalled();
+    });
+
+    it('rejects a missing or malformed range, and any format other than XLSX', async () => {
+      await expect(
+        service.requestExport('tenant-1', ANALYST, {
+          report: 'advanced-analytics',
+          filters: { from: 'yesterday' },
+        }),
+      ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+      await expect(
+        service.requestExport('tenant-1', ANALYST, {
+          report: 'advanced-analytics',
+          format: 'PDF',
+          filters: FILTERS,
+        }),
+      ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+      expect(audit.recordRequested).not.toHaveBeenCalled();
     });
   });
 

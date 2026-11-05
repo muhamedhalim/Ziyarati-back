@@ -84,6 +84,8 @@ export interface ExportRunContext {
    * revenue table sums the same money over the same calendar days.
    */
   currency?: string;
+  /** Currency Sales figures are summed in (Sales ledger) — distinct from the payments `currency`. */
+  salesCurrency?: string;
   timezone?: string;
 }
 
@@ -294,7 +296,8 @@ export const EXPORT_REGISTRY: Readonly<Record<ReportKey, ExportRegistryEntry>> =
       columns: [
         { key: 'name', header: 'Branch' },
         { key: 'appointments', header: 'Appointments' },
-        { key: 'revenue', header: 'Revenue' },
+        { key: 'sales', header: 'Sales' },
+        { key: 'consultations', header: 'Consultations started' },
       ],
       argsDto: QueryAdvancedAnalyticsPageDto,
       paginated: false,
@@ -304,7 +307,7 @@ export const EXPORT_REGISTRY: Readonly<Record<ReportKey, ExportRegistryEntry>> =
         return [
           ctx.tenantId,
           branchId ? [branchId as string] : undefined,
-          ctx.currency,
+          ctx.salesCurrency ?? ctx.currency,
           ...exportRange(ctx),
         ];
       },
@@ -313,7 +316,8 @@ export const EXPORT_REGISTRY: Readonly<Record<ReportKey, ExportRegistryEntry>> =
         return {
           name: r.name,
           appointments: r.appointments,
-          revenue: r.revenue,
+          sales: r.sales,
+          consultations: r.consultations,
         };
       },
     } as unknown as ExportRegistryEntry,
@@ -326,7 +330,8 @@ export const EXPORT_REGISTRY: Readonly<Record<ReportKey, ExportRegistryEntry>> =
         { key: 'source', header: 'Source' },
         { key: 'appointments', header: 'Appointments' },
         { key: 'completed', header: 'Completed' },
-        { key: 'revenue', header: 'Revenue' },
+        { key: 'sales', header: 'Sales' },
+        { key: 'consultations', header: 'Consultations started' },
       ],
       argsDto: QueryAdvancedAnalyticsPageDto,
       paginated: false,
@@ -334,7 +339,7 @@ export const EXPORT_REGISTRY: Readonly<Record<ReportKey, ExportRegistryEntry>> =
       toArgs: (ctx) => [
         ctx.tenantId,
         ctx.branchScope?.branchId ?? ctx.filters.branchId,
-        ctx.currency,
+        ctx.salesCurrency ?? ctx.currency,
         ...exportRange(ctx),
       ],
       serializeRow: (row) => {
@@ -343,7 +348,8 @@ export const EXPORT_REGISTRY: Readonly<Record<ReportKey, ExportRegistryEntry>> =
           source: r.source,
           appointments: r.appointments,
           completed: r.completed,
-          revenue: r.revenue,
+          sales: r.sales,
+          consultations: r.consultations,
         };
       },
     } as unknown as ExportRegistryEntry,

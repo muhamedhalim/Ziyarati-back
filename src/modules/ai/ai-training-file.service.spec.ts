@@ -30,6 +30,9 @@ describe('AiTrainingFileService physical indexing', () => {
         getRawOne: jest.fn().mockResolvedValue({ bytes: '0' }),
       })),
     };
+    const dataSource = {
+      query: jest.fn().mockResolvedValue([[{ id: 'claimed' }], 1]),
+    };
     const ingestion = {
       ingestDocument: jest
         .fn()
@@ -86,12 +89,16 @@ describe('AiTrainingFileService physical indexing', () => {
           },
         ),
       } as any,
+      { seal: (s: string) => s, open: (s: string) => s, isSealed: () => false, active: false } as any,
+      { extract: jest.fn() } as any,
+      // Atomic PENDING/FAILED → PROCESSING claim: one row claimed.
+      dataSource as any,
     );
-    return { service, file, files, statuses, ingestion, storage, agents };
+    return { service, file, files, statuses, ingestion, storage, agents, dataSource };
   }
 
   it('does not become INDEXED until fetch, extraction, chunking, embedding, and persistence complete', async () => {
-    const { service, statuses, ingestion } = setup();
+    const { service, statuses, ingestion, dataSource } = setup();
     let resolve!: (value: {
       chunks: number;
       embedded: number;
@@ -104,14 +111,21 @@ describe('AiTrainingFileService physical indexing', () => {
     );
     const processing = service.process('tenant-1', 'file-1');
     await new Promise((r) => setImmediate(r));
-    expect(statuses).toEqual([TRAINING_FILE_STATUS.PROCESSING]);
+    // PROCESSING is written by the atomic claim (one UPDATE … WHERE status IN
+    // (PENDING, FAILED)), and nothing reaches INDEXED while embedding is pending.
+    expect(dataSource.query).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE ai_training_files'),
+      expect.arrayContaining([
+        'file-1',
+        'tenant-1',
+        TRAINING_FILE_STATUS.PROCESSING,
+      ]),
+    );
+    expect(statuses).toEqual([]);
     resolve({ chunks: 1, embedded: 1, deduplicated: 0 });
     const result = await processing;
     expect(result.status).toBe(TRAINING_FILE_STATUS.INDEXED);
-    expect(statuses).toEqual([
-      TRAINING_FILE_STATUS.PROCESSING,
-      TRAINING_FILE_STATUS.INDEXED,
-    ]);
+    expect(statuses).toEqual([TRAINING_FILE_STATUS.INDEXED]);
   });
 
   it('cleans partial chunks and records a safe FAILED status when indexing fails', async () => {
@@ -179,9 +193,9 @@ describe('AiTrainingFileService physical indexing', () => {
   });
 
   it('fails unsupported extractor types honestly instead of reporting false success', async () => {
-    const { service, storage, ingestion, file } = setup('PDF');
+    const { service, storage, ingestion, file } = setup('XLS');
     await expect(service.process('tenant-1', 'file-1')).rejects.toThrow(
-      'No text extractor is configured for PDF.',
+      'No text extractor is configured for XLS.',
     );
     expect(storage.downloadObject).not.toHaveBeenCalled();
     expect(ingestion.ingestDocument).not.toHaveBeenCalled();

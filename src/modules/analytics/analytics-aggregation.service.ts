@@ -26,6 +26,10 @@ import {
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { AppError, ErrorCode } from '../../common/errors';
+import {
+  querySalesByBranch,
+  querySalesByChannel,
+} from '../consultation-sales/consultation-sales.service';
 import { CLINIC_REVENUE_PURPOSES } from '../payments/payments.constants';
 
 import {
@@ -85,7 +89,10 @@ export interface BranchPerformanceRow {
   branchId: string;
   name: string;
   appointments: number;
-  revenue: number;
+  /** Sales: value of consultations STARTED in range (the Sales ledger) — not collected payments. */
+  sales: number;
+  /** Consultations started in range. */
+  consultations: number;
 }
 
 /** T145, FR-A012 — per-channel source rows (always all 4 `AppointmentSource`s). */
@@ -93,7 +100,10 @@ export interface ChannelPerformanceRow {
   source: AppointmentSource;
   appointments: number;
   completed: number;
-  revenue: number;
+  /** Sales: value of consultations STARTED in range (the Sales ledger) — not collected payments. */
+  sales: number;
+  /** Consultations started in range. */
+  consultations: number;
 }
 
 export interface DailyMetrics {
@@ -1352,7 +1362,7 @@ export class AnalyticsAggregationService {
   }
 
   /**
-   * FR-A011 — per-branch appointment count + settled revenue, unpaged, one
+   * FR-A011 — per-branch appointment count + Sales (consultations started), unpaged, one
    * row for EVERY branch in scope (even zero-activity ones — a branch never
    * silently disappears from the comparison).
    */
@@ -1400,44 +1410,28 @@ export class AnalyticsAggregationService {
       apptRows.map((r) => [r.branchId, Number(r.count)]),
     );
 
-    const branchExpr = paymentBranchSql('pa');
-    // FR-A021 — currency-scoped like revenueTrend; a per-branch total must
-    // never silently mix currencies.
-    let payQb = whereCollectedClinicRevenue(
-      this.payments
-        .createQueryBuilder('p')
-        .innerJoin('p.tenant', 't')
-        .leftJoin('p.appointment', 'pa')
-        .select(branchExpr, 'branchId')
-        .addSelect(`COALESCE(SUM(${NET_COLLECTED_SQL}), 0)`, 'revenue')
-        .where('t.id = :tenantId', { tenantId })
-        .andWhere(`${branchExpr} IS NOT NULL`),
+    // SALES, not collected money: the branch's consultations started in range,
+    // from the Sales ledger (one source for every Sales figure; no `payments`).
+    const salesByBranch = await querySalesByBranch(
+      this.branches.manager,
+      tenantId,
+      branchIds,
       currency,
-    )
-      .andWhere(PAID_IN_RANGE_SQL, { start, end })
-      .groupBy(branchExpr);
-    if (branchIds?.length) {
-      payQb = payQb.andWhere(`${branchExpr} IN (:...branchIds)`, { branchIds });
-    }
-    const payRows = await payQb.getRawMany<{
-      branchId: string;
-      revenue: string;
-    }>();
-    const revenueByBranch = new Map(
-      payRows.map((r) => [r.branchId, round2(Number(r.revenue))]),
+      { start, end },
     );
 
     return allBranches.map((b) => ({
       branchId: b.branchId,
       name: b.name,
       appointments: apptByBranch.get(b.branchId) ?? 0,
-      revenue: revenueByBranch.get(b.branchId) ?? 0,
+      sales: salesByBranch.get(b.branchId)?.sales ?? 0,
+      consultations: salesByBranch.get(b.branchId)?.consultations ?? 0,
     }));
   }
 
   /**
-   * FR-A012 — per-`AppointmentSource` appointment/completed counts + settled
-   * revenue. Always returns all 4 sources, even at zero, matching the
+   * FR-A012 — per-`AppointmentSource` appointment/completed counts + Sales
+   * (consultations started). Always returns all 4 sources, even at zero, matching the
    * dashboard's own booking-by-source convention (never a silent gap).
    */
   async channelPerformance(
@@ -1474,72 +1468,21 @@ export class AnalyticsAggregationService {
       ]),
     );
 
-    // FR-A021 — currency-scoped like revenueTrend; a per-channel total must
-    // never silently mix currencies.
-    let payQb = whereCollectedClinicRevenue(
-      this.payments
-        .createQueryBuilder('p')
-        .innerJoin('p.tenant', 't')
-        .innerJoin('p.appointment', 'a')
-        .select('a.source', 'source')
-        .addSelect(`COALESCE(SUM(${NET_COLLECTED_SQL}), 0)`, 'revenue')
-        .where('t.id = :tenantId', { tenantId }),
+    // SALES, not collected money — same ledger as every other Sales figure.
+    const salesBySource = await querySalesByChannel(
+      this.branches.manager,
+      tenantId,
+      branchId,
       currency,
-    )
-      .andWhere(PAID_IN_RANGE_SQL, { start, end })
-      .groupBy('a.source');
-    if (branchId) {
-      payQb = payQb.andWhere(`${paymentBranchSql('a')} = :branchId`, {
-        branchId,
-      });
-    }
-    const payRows = await payQb.getRawMany<{
-      source: AppointmentSource;
-      revenue: string;
-    }>();
-    const revenueBySource = new Map(
-      payRows.map((r) => [r.source, round2(Number(r.revenue))]),
+      { start, end },
     );
 
     return Object.values(AppointmentSource).map((source) => ({
       source,
       appointments: apptBySource.get(source)?.total ?? 0,
       completed: apptBySource.get(source)?.completed ?? 0,
-      revenue: revenueBySource.get(source) ?? 0,
+      sales: salesBySource.get(source)?.sales ?? 0,
+      consultations: salesBySource.get(source)?.consultations ?? 0,
     }));
-  }
-
-  /**
-   * Collected revenue in range that a breakdown table cannot place in any row,
-   * so the table's rows plus this figure add up to the revenue trend total:
-   *  - `branch`: payments with no branch of their own AND no appointment branch;
-   *  - `channel`: payments not linked to an appointment (no booking source).
-   * Same collected-revenue and currency rule as every other revenue figure.
-   */
-  async unattributedRevenue(
-    tenantId: string,
-    kind: 'branch' | 'channel',
-    branchId: string | undefined,
-    currency: string,
-    start: Date,
-    end: Date,
-  ): Promise<number> {
-    const qb = whereCollectedClinicRevenue(
-      this.payments
-        .createQueryBuilder('p')
-        .innerJoin('p.tenant', 't')
-        .leftJoin('p.appointment', 'pa')
-        .select(`COALESCE(SUM(${NET_COLLECTED_SQL}), 0)`, 'sum')
-        .where('t.id = :tenantId', { tenantId }),
-      currency,
-    ).andWhere(PAID_IN_RANGE_SQL, { start, end });
-    if (kind === 'branch') {
-      qb.andWhere(`${paymentBranchSql('pa')} IS NULL`);
-    } else {
-      qb.andWhere('pa.id IS NULL');
-      if (branchId) qb.andWhere('p."branchId" = :branchId', { branchId });
-    }
-    const row = await qb.getRawOne<{ sum: string }>();
-    return round2(Number(row?.sum ?? 0));
   }
 }

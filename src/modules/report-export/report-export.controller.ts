@@ -34,6 +34,10 @@ import { AppError, ErrorCode } from '../../common/errors';
 import { CreateReportExportDto } from './dto/create-report-export.dto';
 import { ReportExportService } from './report-export.service';
 import { EXPORT_REGISTRY, EXPORT_REGISTRY_KEYS } from './export-registry';
+import {
+  ADVANCED_REPORT_KEY,
+  ADVANCED_REPORT_LABEL,
+} from './advanced-report.workbook';
 
 const S_ERROR = {
   type: 'object',
@@ -122,10 +126,18 @@ export class ReportExportController {
   @Get('reports')
   @RequirePermissions(PERMISSION.REPORTS_EXPORT)
   listReports() {
-    return EXPORT_REGISTRY_KEYS.map((key) => {
-      const entry = EXPORT_REGISTRY[key];
-      return { key: entry.key, label: entry.label, formats: entry.formats };
-    });
+    return [
+      ...EXPORT_REGISTRY_KEYS.map((key) => {
+        const entry = EXPORT_REGISTRY[key];
+        return { key: entry.key, label: entry.label, formats: entry.formats };
+      }),
+      // The Advanced tab's one-click, all-sections workbook.
+      {
+        key: ADVANCED_REPORT_KEY,
+        label: ADVANCED_REPORT_LABEL,
+        formats: ['XLSX'],
+      },
+    ];
   }
 
   @ApiOperation({

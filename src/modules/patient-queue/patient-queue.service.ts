@@ -680,6 +680,7 @@ export class PatientQueueService {
       });
     }
 
+    const previousState = entry.state;
     await this.claim(
       tenantId,
       entryId,
@@ -688,15 +689,38 @@ export class PatientQueueService {
       { started_at: () => 'now()' },
     );
 
-    await this.appointmentsService.changeStatus(
-      tenantId,
-      actorUserId,
-      entry.appointment.id,
-      {
-        status: AppointmentStatus.IN_PROGRESS,
-        note: 'Consultation started (queue)',
-      },
-    );
+    try {
+      // Moves the appointment to IN_PROGRESS AND records its Sales row in ONE
+      // transaction (AppointmentsService.changeStatus). It is the only thing
+      // that makes a consultation "started" for analytics.
+      await this.appointmentsService.changeStatus(
+        tenantId,
+        actorUserId,
+        entry.appointment.id,
+        {
+          status: AppointmentStatus.IN_PROGRESS,
+          note: 'Consultation started (queue)',
+        },
+      );
+    } catch (err) {
+      // The appointment side rolled back (illegal transition, ledger failure…),
+      // so the queue row must not claim a consultation that never started:
+      // put it back exactly where it was so Start can be retried.
+      await this.entries
+        .createQueryBuilder()
+        .update(QueueEntry)
+        .set({
+          state: previousState,
+          started_at: null,
+        } as QueryDeepPartialEntity<QueueEntry>)
+        .where('id = :id AND "tenantId" = :tenantId AND state = :now', {
+          id: entryId,
+          tenantId,
+          now: QueueState.IN_CONSULTATION,
+        })
+        .execute();
+      throw err;
+    }
 
     return this.reload(tenantId, entryId);
   }

@@ -8,6 +8,7 @@ import { AI_EMBEDDING_PROVIDER } from './providers/ai-provider.interface';
 import type { AiEmbeddingProvider } from './providers/ai-provider.interface';
 import { PgVectorBootstrapService } from './rag/pgvector-bootstrap.service';
 import { AI_KB_EMBEDDINGS_TABLE, toSqlVector } from './rag/pgvector.util';
+import { KnowledgeContentCipher } from './knowledge/knowledge-content-cipher.service';
 
 export interface RetrievedChunk {
   id: string;
@@ -41,6 +42,7 @@ export class AiRagService {
     private readonly pgvector: PgVectorBootstrapService,
     private readonly dataSource: DataSource,
     private readonly config: ConfigService,
+    private readonly cipher: KnowledgeContentCipher,
   ) {}
 
   /**
@@ -166,7 +168,10 @@ export class AiRagService {
                k.source_id AS "sourceId",
                1 - (e.embedding <=> $1::vector) AS score
         FROM ${AI_KB_EMBEDDINGS_TABLE} e
-        JOIN ai_knowledge_bases k ON k.id = e.kb_id
+        JOIN ai_knowledge_bases k ON k.id = e.kb_id AND k."tenantId" = $2
+        -- Tenant filter on BOTH sides (defence in depth): the sidecar row's
+        -- tenant_id AND the owning chunk's tenant must be the caller's, so a
+        -- mis-owned sidecar row can never surface another clinic's text.
         WHERE e.tenant_id = $2 AND (e.agent_id = $3 OR e.agent_id IS NULL)
         ORDER BY e.embedding <=> $1::vector
         LIMIT $4
@@ -189,7 +194,8 @@ export class AiRagService {
     const chunks = uniqueRows
       .map((r: Record<string, unknown>) => ({
         id: r.id as string,
-        content: r.content as string,
+        // Decrypted only AFTER the tenant-filtered query returned the row.
+        content: this.cipher.open(r.content as string),
         sourceType: (r.sourceType as string) ?? undefined,
         sourceId: (r.sourceId as string) ?? undefined,
         score: Number(r.score),
@@ -228,11 +234,12 @@ export class AiRagService {
     return uniqueCandidates
       .map((c) => ({
         id: c.id,
-        content: c.content,
+        content: this.cipher.open(c.content),
         sourceType: c.source_type,
         sourceId: c.source_id,
-        score: this.score(c.content, terms),
+        score: 0,
       }))
+      .map((c) => ({ ...c, score: this.score(c.content, terms) }))
       .filter((c) => c.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, topK);

@@ -84,6 +84,16 @@ function build(options: { cached?: unknown } = {}) {
     channelPerformance: jest.fn().mockResolvedValue([]),
   };
 
+  // The Sales ledger read (branch/channel tables and the Sales Trend).
+  const sales = {
+    resolveCurrency: jest.fn(
+      async (_t: string, configured: string) => configured,
+    ),
+    otherCurrency: jest.fn().mockResolvedValue({ count: 0, amount: 0 }),
+    trend: jest.fn().mockResolvedValue([]),
+    totals: jest.fn().mockResolvedValue({ sales: 0, consultations: 0 }),
+  };
+
   const cacheKeys: string[] = [];
   const cache = {
     wrap: <T>(
@@ -114,11 +124,13 @@ function build(options: { cached?: unknown } = {}) {
     branchScope as never,
     tenantSettings as never,
     cache as never,
+    sales as never,
   );
 
   return {
     service,
     aggregation,
+    sales,
     cache,
     cacheKeys,
     branchScope,
@@ -431,22 +443,22 @@ describe('AdvancedAnalyticsService — aggregate caching (T056, P8, CACHE-002)',
         rows: [],
         anyActivity: false,
       };
-      const { service, aggregation, tenantSettings } = build({ cached });
+      const { service, aggregation, sales, tenantSettings } = build({ cached });
 
       await service.performanceBranches(TENANT, TENANT_WIDE, PAGE_DTO as never);
 
       expect(aggregation.branchPerformance).not.toHaveBeenCalled();
-      expect(aggregation.countOtherCurrencyRevenue).not.toHaveBeenCalled();
+      expect(sales.otherCurrency).not.toHaveBeenCalled();
       expect(tenantSettings.findOne).not.toHaveBeenCalled();
     });
 
     it('a miss still reaches the aggregation engine', async () => {
-      const { service, aggregation } = build();
+      const { service, aggregation, sales } = build();
 
       await service.performanceBranches(TENANT, TENANT_WIDE, PAGE_DTO as never);
 
       expect(aggregation.branchPerformance).toHaveBeenCalledTimes(1);
-      expect(aggregation.countOtherCurrencyRevenue).toHaveBeenCalledTimes(1);
+      expect(sales.otherCurrency).toHaveBeenCalledTimes(1);
     });
 
     it('resolves branch scope BEFORE consulting the cache, even on a hit', async () => {
@@ -493,22 +505,22 @@ describe('AdvancedAnalyticsService — aggregate caching (T056, P8, CACHE-002)',
         data: [],
         totalAppointments: 0,
       };
-      const { service, aggregation, tenantSettings } = build({ cached });
+      const { service, aggregation, sales, tenantSettings } = build({ cached });
 
       await service.performanceChannels(TENANT, TENANT_WIDE, PAGE_DTO as never);
 
       expect(aggregation.channelPerformance).not.toHaveBeenCalled();
-      expect(aggregation.countOtherCurrencyRevenue).not.toHaveBeenCalled();
+      expect(sales.otherCurrency).not.toHaveBeenCalled();
       expect(tenantSettings.findOne).not.toHaveBeenCalled();
     });
 
     it('a miss still reaches the aggregation engine', async () => {
-      const { service, aggregation } = build();
+      const { service, aggregation, sales } = build();
 
       await service.performanceChannels(TENANT, TENANT_WIDE, PAGE_DTO as never);
 
       expect(aggregation.channelPerformance).toHaveBeenCalledTimes(1);
-      expect(aggregation.countOtherCurrencyRevenue).toHaveBeenCalledTimes(1);
+      expect(sales.otherCurrency).toHaveBeenCalledTimes(1);
     });
 
     it('resolves branch scope BEFORE consulting the cache, even on a hit', async () => {
@@ -581,5 +593,45 @@ describe('AdvancedAnalyticsService — aggregate caching (T056, P8, CACHE-002)',
     const result = await service.rates(TENANT, TENANT_WIDE, RANGE as never);
 
     expect(result).toMatchObject({ empty: false, cancellationRate: 0.2 });
+  });
+});
+
+describe('AdvancedAnalyticsService — Sales Trend caching and scope', () => {
+  const DTO = { from: '2026-06-01', to: '2026-06-30' };
+
+  it('keys the payload on range, RESOLVED branch scope and granularity (separate from the revenue key)', async () => {
+    const { service, cacheKeys } = build();
+    await service.salesTrend(TENANT, TENANT_WIDE, DTO as never);
+    await service.salesTrend(TENANT, TENANT_WIDE, {
+      ...DTO,
+      granularity: 'week',
+    } as never);
+    await service.salesTrend(TENANT, BRANCH_RESTRICTED, DTO as never);
+    expect(cacheKeys.filter((k) => k.startsWith('trend:'))).toEqual([
+      'trend:sales:2026-06-01:2026-06-30:ALL:day',
+      'trend:sales:2026-06-01:2026-06-30:ALL:week',
+      'trend:sales:2026-06-01:2026-06-30:branch-b:day',
+    ]);
+  });
+
+  it('never reads payments: the Sales Trend touches only the Sales ledger', async () => {
+    const { service, aggregation, sales } = build();
+    await service.salesTrend(TENANT, TENANT_WIDE, DTO as never);
+    expect(sales.trend).toHaveBeenCalledTimes(1);
+    expect(aggregation.revenueTrend).not.toHaveBeenCalled();
+    expect(aggregation.countOtherCurrencyRevenue).not.toHaveBeenCalled();
+  });
+
+  it('resolves branch scope before the cache, even on a hit', async () => {
+    const { service, branchScope } = build({ cached: { empty: true } });
+    await service.salesTrend(TENANT, BRANCH_RESTRICTED, DTO as never);
+    expect(branchScope.getMembershipBranchIds).toHaveBeenCalledTimes(1);
+  });
+
+  it('says empty (not zeros) when nothing started', async () => {
+    const { service } = build();
+    const out = await service.salesTrend(TENANT, TENANT_WIDE, DTO as never);
+    expect(out).toMatchObject({ empty: true, data: [] });
+    expect(out).toHaveProperty('summary.totalSales', 0);
   });
 });

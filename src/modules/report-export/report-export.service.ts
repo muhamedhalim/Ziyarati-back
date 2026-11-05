@@ -18,6 +18,9 @@ import { DailyReportService } from '../analytics/daily-report.service';
 import { MonthlyReportService } from '../analytics/monthly-report.service';
 import { StaffPerformanceService } from '../analytics/staff-performance.service';
 import { AnalyticsAggregationService } from '../analytics/analytics-aggregation.service';
+import { PeopleAnalyticsService } from '../analytics/people/people-analytics.service';
+import { QueryAdvancedAnalyticsDto } from '../analytics/dto/query-advanced-analytics.dto';
+import { PERMISSION } from '../../rbac/rbac.constants';
 
 import {
   ExportRegistryEntry,
@@ -29,6 +32,10 @@ import {
   SourceRow,
 } from './export-registry';
 import { FetchExportPage, XlsxWriterService } from './xlsx-writer.service';
+import {
+  ADVANCED_REPORT_KEY,
+  buildAdvancedReportSheets,
+} from './advanced-report.workbook';
 import { ReportExportAuditService } from './report-export-audit.service';
 import {
   exportConcurrencyCapPerTenant,
@@ -94,17 +101,19 @@ export class ReportExportService {
     private readonly storage: StorageService,
     private readonly queue: QueueService,
     private readonly audit: ReportExportAuditService,
+    private readonly people: PeopleAnalyticsService,
   ) {}
 
   /** Reporting currency + timezone for a run — the same ones the on-screen tables use. */
   private async reportingContext(
     tenantId: string,
-  ): Promise<{ currency: string; timezone: string }> {
-    const [{ currency }, timezone] = await Promise.all([
+  ): Promise<{ currency: string; salesCurrency: string; timezone: string }> {
+    const [{ currency }, timezone, salesCurrency] = await Promise.all([
       this.aggregation.resolveReportingCurrency(tenantId),
       this.advanced.reportingTimezone(tenantId),
+      this.advanced.getSalesCurrency(tenantId),
     ]);
-    return { currency, timezone };
+    return { currency, salesCurrency, timezone };
   }
 
   /** Which injected instance owns each registry entry's literal `query` method. */
@@ -130,6 +139,9 @@ export class ReportExportService {
     user: AuthenticatedUser,
     input: CreateExportInput,
   ): Promise<ExportRequestResult> {
+    if (input.report === ADVANCED_REPORT_KEY) {
+      return this.requestAdvancedReport(tenantId, user, input);
+    }
     const { entry, format, filters } = await this.validateRequest(input);
 
     const requestedBranchId =
@@ -245,6 +257,104 @@ export class ReportExportService {
     return { kind: 'async', jobId: job.id };
   }
 
+  /**
+   * The Advanced tab's one-click report: every displayed section in one
+   * workbook, for the filters on screen. Always synchronous (see
+   * `advanced-report.workbook`). Built from the same service methods the
+   * screen calls, which re-resolve the branch scope for this same caller — so
+   * a branch-restricted user's workbook is pinned to their branch exactly as
+   * their screen is, and `reports.export` alone (without an analytics read
+   * permission) exports nothing.
+   */
+  private async requestAdvancedReport(
+    tenantId: string,
+    user: AuthenticatedUser,
+    input: CreateExportInput,
+  ): Promise<ExportRequestResult> {
+    if (
+      !user.permissions.includes(PERMISSION.ANALYTICS_DASHBOARD_READ) &&
+      !user.permissions.includes(PERMISSION.ANALYTICS_REPORTS_READ)
+    ) {
+      throw new AppError(ErrorCode.PERMISSION_DENIED, {
+        message: 'Exporting analytics requires analytics read access',
+      });
+    }
+    const format = input.format ?? 'XLSX';
+    if (format !== 'XLSX') {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, {
+        message: `Report "${ADVANCED_REPORT_KEY}" does not support the "${format}" format`,
+      });
+    }
+    const filters = await this.parseFilters(
+      QueryAdvancedAnalyticsDto,
+      input.filters,
+    );
+    const range = {
+      from: String(filters.from),
+      to: String(filters.to),
+      branchId:
+        typeof filters.branchId === 'string' ? filters.branchId : undefined,
+    };
+
+    const auditId = randomUUID();
+    await this.audit.recordRequested(
+      tenantId,
+      auditId,
+      ADVANCED_REPORT_KEY,
+      filters,
+      user.id,
+    );
+    const sheets = await buildAdvancedReportSheets(
+      { advanced: this.advanced, people: this.people },
+      {
+        tenantId,
+        user,
+        filters: range,
+        branchName: async (branchId) =>
+          (await this.aggregation.assertBranch(tenantId, branchId)).name,
+      },
+    );
+    const { buffer, rowCount } = await this.xlsx.writeSheetsToBuffer(sheets);
+    await this.audit.recordCompleted(
+      tenantId,
+      auditId,
+      ADVANCED_REPORT_KEY,
+      filters,
+      rowCount,
+      user.id,
+    );
+    return {
+      kind: 'sync',
+      buffer,
+      filename: `${ADVANCED_REPORT_KEY}_${range.from}_${range.to}.xlsx`,
+      contentType: XLSX_MIME,
+    };
+  }
+
+  /** Validates a request's filters against a report's own DTO; returns the whitelisted, JSON-safe copy. */
+  private async parseFilters(
+    argsDto: new () => object,
+    raw: Record<string, unknown> | undefined,
+  ): Promise<Record<string, unknown>> {
+    const filtersInstance = plainToInstance(argsDto, raw ?? {});
+    const errors = await validate(filtersInstance, {
+      whitelist: true,
+      forbidNonWhitelisted: false,
+    });
+    if (errors.length > 0) {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, {
+        message: 'Invalid export filters',
+        publicContext: {
+          fields: errors.map((e) => e.property),
+        },
+      });
+    }
+    return JSON.parse(JSON.stringify(filtersInstance)) as Record<
+      string,
+      unknown
+    >;
+  }
+
   private async validateRequest(input: CreateExportInput): Promise<{
     entry: ExportRegistryEntry;
     format: 'XLSX' | 'PDF';
@@ -263,28 +373,9 @@ export class ReportExportService {
       });
     }
 
-    const filtersInstance = plainToInstance(entry.argsDto, input.filters ?? {});
-    const errors = await validate(filtersInstance, {
-      whitelist: true,
-      forbidNonWhitelisted: false,
-    });
-    if (errors.length > 0) {
-      throw new AppError(ErrorCode.VALIDATION_ERROR, {
-        message: 'Invalid export filters',
-        publicContext: {
-          fields: errors.map((e) => e.property),
-        },
-      });
-    }
+    const filters = await this.parseFilters(entry.argsDto, input.filters);
 
-    return {
-      entry,
-      format,
-      filters: JSON.parse(JSON.stringify(filtersInstance)) as Record<
-        string,
-        unknown
-      >,
-    };
+    return { entry, format, filters };
   }
 
   // ─────────────────────────── Status / download (T184) ─────────────────── //

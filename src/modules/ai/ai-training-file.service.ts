@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, FindOptionsWhere, Repository } from 'typeorm';
+import { DataSource, EntityManager, FindOptionsWhere, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
 import { createHash } from 'node:crypto';
@@ -29,13 +29,58 @@ import { AiBatchCompletedEvent } from '../../events/ai-batch.events';
 import { StorageService } from '../storage/storage.service';
 import { AI_TRAINING_UPLOAD_POLICY } from '../storage/storage.constants';
 import { UsageService } from '../subscription-billing/usage.service';
+import { KnowledgeContentCipher } from './knowledge/knowledge-content-cipher.service';
+import { KnowledgeExtractionService } from './knowledge/knowledge-extraction.service';
+import {
+  KnowledgeExtractionError,
+  type ExtractableType,
+} from './knowledge/knowledge-extraction';
+import { sanitizeKnowledgeText } from './knowledge/knowledge-sanitizer';
+import {
+  normalizeTemplateAnswers,
+  renderTemplateDocuments,
+  type TemplateAnswers,
+} from './knowledge/clinic-knowledge-template';
+
+/** Source kinds stored in `file_type`. Files keep their format; inline sources are TEXT / TEMPLATE. */
+export const KNOWLEDGE_SOURCE_TYPE = {
+  TXT: 'TXT',
+  MD: 'MD',
+  PDF: 'PDF',
+  DOCX: 'DOCX',
+  TEXT: 'TEXT',
+  TEMPLATE: 'TEMPLATE',
+} as const;
+
+const INLINE_TYPES = new Set<string>([
+  KNOWLEDGE_SOURCE_TYPE.TEXT,
+  KNOWLEDGE_SOURCE_TYPE.TEMPLATE,
+]);
+
+const MIME_TO_TYPE: Record<string, ExtractableType> = {
+  'text/plain': 'TXT',
+  'text/markdown': 'MD',
+  'application/pdf': 'PDF',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
+    'DOCX',
+};
+
+/** Hard cap on one manual-text source (characters). */
+export const MAX_KNOWLEDGE_TEXT_CHARS = 50_000;
 
 /**
  * AI training files and their physical private-storage indexing lifecycle.
  *
  * Tenant isolation: every query filters `tenant: { id: tenantId }`; the agent is
  * validated against the tenant. INDEXED is written only after private fetch,
- * UTF-8 extraction, chunking, embedding, and transactional persistence succeed.
+ * extraction, cleaning, chunking, embedding, and transactional persistence
+ * succeed.
+ *
+ * Each row is a clinic KNOWLEDGE SOURCE — an uploaded file (TXT/MD/PDF/DOCX),
+ * manual text (TEXT) or the clinic template (TEMPLATE). All three share one
+ * lifecycle: receive → extract → clean/screen → chunk → embed → store, with
+ * PENDING → PROCESSING → INDEXED | FAILED and retry. Creating or editing a
+ * source starts processing in the background; the UI polls the status.
  */
 @Injectable()
 export class AiTrainingFileService {
@@ -53,7 +98,28 @@ export class AiTrainingFileService {
     private readonly storage: StorageService,
     private readonly config: ConfigService,
     private readonly usage: UsageService,
+    private readonly cipher: KnowledgeContentCipher,
+    private readonly extraction: KnowledgeExtractionService,
+    private readonly dataSource: DataSource,
   ) {}
+
+  private isInline(file: AiTrainingFile): boolean {
+    return INLINE_TYPES.has((file.file_type ?? '').toUpperCase());
+  }
+
+  /**
+   * Starts processing without holding the request open. Errors are already
+   * recorded on the row by `process()` (FAILED + error_code); a crash mid-way
+   * is recovered by `reconcileProcessing` (PROCESSING_INTERRUPTED → retry).
+   */
+  private kick(tenantId: string, id: string): void {
+    if (String(this.config.get('AI_KNOWLEDGE_AUTO_PROCESS', 'true')) === 'false') {
+      return;
+    }
+    setImmediate(() => {
+      this.process(tenantId, id).catch(() => undefined);
+    });
+  }
 
   /**
    * `max_training_files` — a real plan cap on a deliberate clinic upload,
@@ -168,11 +234,14 @@ export class AiTrainingFileService {
       },
       AI_TRAINING_UPLOAD_POLICY,
     );
+    let row: AiTrainingFile;
     try {
-      return await this.upload(tenantId, {
-        fileName: stored.filename,
+      row = await this.upload(tenantId, {
+        // The owner's own file name is kept as the source title; the object
+        // key stays the server-generated `stored.storageKey`.
+        fileName: (file.originalname || stored.filename).slice(0, 255),
         fileUrl: stored.storageKey,
-        fileType: file.mimetype === 'text/markdown' ? 'MD' : 'TXT',
+        fileType: MIME_TO_TYPE[file.mimetype] ?? 'TXT',
         fileSize: file.size,
         agentId,
       });
@@ -181,6 +250,197 @@ export class AiTrainingFileService {
       await this.storage.discardOrphan(stored.storageKey, tenantId);
       throw err;
     }
+    this.kick(tenantId, row.id);
+    return row;
+  }
+
+  // ─────────────────────────── Manual text sources ─────────────────────────── //
+
+  async createText(
+    tenantId: string,
+    input: { title: string; content: string },
+  ): Promise<AiTrainingFile> {
+    const content = this.assertTextContent(input.content);
+    const size = Buffer.byteLength(content, 'utf8');
+    const agentId = await resolveDefaultAgentId(this.agents, tenantId);
+    const row = this.files.create({
+      tenant: { id: tenantId } as Tenant,
+      agent: agentId ? ({ id: agentId } as AiAgent) : undefined,
+      file_name: input.title.trim().slice(0, 255),
+      file_url: '',
+      file_type: KNOWLEDGE_SOURCE_TYPE.TEXT,
+      file_size: size,
+      status: TRAINING_FILE_STATUS.PENDING,
+      source_text: this.cipher.seal(content),
+    });
+    const saved = await this.usage.withCountCap(
+      tenantId,
+      [{ resource: 'trainingFiles' }],
+      (manager) => this.usedBytes(tenantId, manager),
+      (manager) => manager.getRepository(AiTrainingFile).save(row),
+      size,
+    );
+    delete saved.source_text;
+    this.kick(tenantId, saved.id);
+    return saved;
+  }
+
+  async getText(
+    tenantId: string,
+    id: string,
+  ): Promise<{ id: string; title: string; content: string }> {
+    const file = await this.loadWithText(tenantId, id);
+    if (file.file_type !== KNOWLEDGE_SOURCE_TYPE.TEXT) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'Only text sources can be read back as text',
+      });
+    }
+    return {
+      id: file.id,
+      title: file.file_name,
+      content: this.cipher.open(file.source_text) ?? '',
+    };
+  }
+
+  async updateText(
+    tenantId: string,
+    id: string,
+    input: { title?: string; content?: string },
+  ): Promise<AiTrainingFile> {
+    const file = await this.loadWithText(tenantId, id);
+    if (file.file_type !== KNOWLEDGE_SOURCE_TYPE.TEXT) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'Only text sources can be edited as text',
+      });
+    }
+    if (file.status === TRAINING_FILE_STATUS.PROCESSING) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: 'This source is being processed. Try again in a moment.',
+      });
+    }
+    if (input.title !== undefined) file.file_name = input.title.trim().slice(0, 255);
+    if (input.content !== undefined) {
+      const content = this.assertTextContent(input.content);
+      const size = Buffer.byteLength(content, 'utf8');
+      const delta = size - Number(file.file_size ?? 0);
+      if (delta > 0) await this.assertTrainingFileQuota(tenantId, delta);
+      file.source_text = this.cipher.seal(content);
+      file.file_size = size;
+    }
+    file.status = TRAINING_FILE_STATUS.PENDING;
+    file.error_code = undefined;
+    const saved = await this.files.save(file);
+    delete saved.source_text;
+    this.kick(tenantId, saved.id);
+    return saved;
+  }
+
+  // ─────────────────────────── Clinic template source ──────────────────────── //
+
+  /** The tenant's template source row (no body), or null when never saved. */
+  async findTemplateSource(tenantId: string): Promise<AiTrainingFile | null> {
+    return this.files.findOne({
+      where: {
+        tenant: { id: tenantId },
+        file_type: KNOWLEDGE_SOURCE_TYPE.TEMPLATE,
+      },
+    });
+  }
+
+  async getTemplateAnswers(tenantId: string): Promise<TemplateAnswers> {
+    const row = await this.files
+      .createQueryBuilder('f')
+      .addSelect('f.source_text')
+      .innerJoin('f.tenant', 't')
+      .where('t.id = :tenantId', { tenantId })
+      .andWhere('f.file_type = :type', { type: KNOWLEDGE_SOURCE_TYPE.TEMPLATE })
+      .getOne();
+    return this.parseTemplate(row?.source_text);
+  }
+
+  /** Validates, encrypts and stores the answers, then re-processes the template. */
+  async saveTemplate(tenantId: string, answers: unknown): Promise<AiTrainingFile> {
+    const normalized = normalizeTemplateAnswers(answers);
+    const body = JSON.stringify(normalized);
+    const size = Buffer.byteLength(body, 'utf8');
+    const existing = await this.findTemplateSource(tenantId);
+    if (existing?.status === TRAINING_FILE_STATUS.PROCESSING) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: 'The template is being processed. Try again in a moment.',
+      });
+    }
+    const delta = size - Number(existing?.file_size ?? 0);
+    if (delta > 0) await this.assertTrainingFileQuota(tenantId, delta);
+
+    let saved: AiTrainingFile;
+    if (existing) {
+      existing.source_text = this.cipher.seal(body);
+      existing.file_size = size;
+      existing.status = TRAINING_FILE_STATUS.PENDING;
+      existing.error_code = undefined;
+      saved = await this.files.save(existing);
+    } else {
+      const agentId = await resolveDefaultAgentId(this.agents, tenantId);
+      try {
+        saved = await this.files.save(
+          this.files.create({
+            tenant: { id: tenantId } as Tenant,
+            agent: agentId ? ({ id: agentId } as AiAgent) : undefined,
+            file_name: 'Clinic knowledge template',
+            file_url: '',
+            file_type: KNOWLEDGE_SOURCE_TYPE.TEMPLATE,
+            file_size: size,
+            status: TRAINING_FILE_STATUS.PENDING,
+            source_text: this.cipher.seal(body),
+          }),
+        );
+      } catch (err) {
+        // Two first saves raced; the partial unique index kept one row.
+        if ((err as { code?: string }).code !== '23505') throw err;
+        return this.saveTemplate(tenantId, normalized);
+      }
+    }
+    delete saved.source_text;
+    this.kick(tenantId, saved.id);
+    return saved;
+  }
+
+  private parseTemplate(stored: string | null | undefined): TemplateAnswers {
+    const json = this.cipher.open(stored);
+    if (!json) return {};
+    try {
+      return normalizeTemplateAnswers(JSON.parse(json));
+    } catch {
+      return {};
+    }
+  }
+
+  private assertTextContent(content: string): string {
+    const text = String(content ?? '').trim();
+    if (!text) {
+      throw new AppError(ErrorCode.BAD_REQUEST, { message: 'Content is required' });
+    }
+    if (text.length > MAX_KNOWLEDGE_TEXT_CHARS) {
+      throw new AppError(ErrorCode.BAD_REQUEST, {
+        message: `Content is limited to ${MAX_KNOWLEDGE_TEXT_CHARS} characters`,
+      });
+    }
+    return text;
+  }
+
+  private async loadWithText(tenantId: string, id: string): Promise<AiTrainingFile> {
+    const file = await this.files
+      .createQueryBuilder('f')
+      .addSelect('f.source_text')
+      .leftJoinAndSelect('f.agent', 'agent')
+      .innerJoin('f.tenant', 't')
+      .where('f.id = :id', { id })
+      .andWhere('t.id = :tenantId', { tenantId })
+      .getOne();
+    if (!file) {
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Training file not found' });
+    }
+    return file;
   }
 
   async findAll(tenantId: string, filter: TrainingFileFilterDto) {
@@ -222,71 +482,134 @@ export class AiTrainingFileService {
     return this.files.save(file);
   }
 
+  /**
+   * Atomically moves a source PENDING/FAILED → PROCESSING. Exactly one caller
+   * wins, so an automatic background run and an owner's "Retry" can never
+   * process (and bill) the same source twice.
+   */
+  private async claim(tenantId: string, id: string): Promise<boolean> {
+    const rows: unknown = await this.dataSource.query(
+      `UPDATE ai_training_files
+          SET status = $3, error_code = NULL, processing_started_at = now(),
+              indexed_at = NULL, attempts = attempts + 1, updated_at = now()
+        WHERE id = $1 AND "tenantId" = $2 AND status IN ($4, $5)
+        RETURNING id`,
+      [
+        id,
+        tenantId,
+        TRAINING_FILE_STATUS.PROCESSING,
+        TRAINING_FILE_STATUS.PENDING,
+        TRAINING_FILE_STATUS.FAILED,
+      ],
+    );
+    // pg returns [rows, count] for UPDATE ... RETURNING through TypeORM.
+    const list = Array.isArray(rows) && Array.isArray(rows[0]) ? rows[0] : rows;
+    return Array.isArray(list) && list.length > 0;
+  }
+
+  /** Reads a source's text: decrypted inline body, or the private file extracted in a worker. */
+  private async loadSourceDocuments(
+    tenantId: string,
+    file: AiTrainingFile,
+    type: string,
+  ): Promise<string | string[]> {
+    if (type === KNOWLEDGE_SOURCE_TYPE.TEXT || type === KNOWLEDGE_SOURCE_TYPE.TEMPLATE) {
+      const withText = await this.loadWithText(tenantId, file.id);
+      if (type === KNOWLEDGE_SOURCE_TYPE.TEMPLATE) {
+        return renderTemplateDocuments(this.parseTemplate(withText.source_text));
+      }
+      const body = this.cipher.open(withText.source_text) ?? '';
+      // The title travels with every chunk so a cut chunk still says what it is.
+      return `${file.file_name}\n${body}`;
+    }
+    if (/^https?:\/\//i.test(file.file_url)) {
+      throw new KnowledgeExtractionError(
+        'UNSUPPORTED_EXTRACTOR',
+        'Training files must use a tenant-owned private storage key.',
+      );
+    }
+    const maxBytes = Number(
+      this.config.get('AI_TRAINING_FILE_MAX_BYTES', 10 * 1024 * 1024),
+    );
+    const buffer = await this.storage.downloadObject(file.file_url, tenantId, maxBytes);
+    const text = await this.extraction.extract(buffer, type as ExtractableType);
+    return `${file.file_name}\n${text}`;
+  }
+
   /** Physical PENDING/FAILED → PROCESSING → INDEXED/FAILED transition. */
   async process(tenantId: string, id: string): Promise<AiTrainingFile> {
-    const file = await this.findOne(tenantId, id);
-    if (file.status === TRAINING_FILE_STATUS.PROCESSING) {
+    let file = await this.findOne(tenantId, id);
+    if (file.status === TRAINING_FILE_STATUS.INDEXED) return file;
+    if (!(await this.claim(tenantId, id))) {
+      file = await this.findOne(tenantId, id);
+      if (file.status === TRAINING_FILE_STATUS.INDEXED) return file;
       throw new AppError(ErrorCode.CONFLICT, {
         message: 'Training file is already processing',
       });
     }
-    if (file.status === TRAINING_FILE_STATUS.INDEXED) return file;
-
-    file.status = TRAINING_FILE_STATUS.PROCESSING;
-    file.error_code = undefined;
-    file.processing_started_at = new Date();
-    file.indexed_at = undefined;
-    file.attempts = (file.attempts ?? 0) + 1;
-    await this.files.save(file);
+    file = await this.findOne(tenantId, id);
 
     try {
       const type = this.detectType(file);
-      if (!['TXT', 'MD'].includes(type)) {
+      if (!(type in KNOWLEDGE_SOURCE_TYPE)) {
         return this.fail(
           file,
           'UNSUPPORTED_EXTRACTOR',
           `No text extractor is configured for ${type}.`,
         );
       }
-      if (/^https?:\/\//i.test(file.file_url)) {
+      let raw: string | string[];
+      try {
+        raw = await this.loadSourceDocuments(tenantId, file, type);
+      } catch (err) {
+        if (err instanceof KnowledgeExtractionError) {
+          return this.fail(file, err.code, err.message);
+        }
+        throw err;
+      }
+
+      // Clean + screen every document (template sections individually).
+      let removedLines = 0;
+      const docs = (Array.isArray(raw) ? raw : [raw])
+        .map((d) => {
+          const cleaned = sanitizeKnowledgeText(d);
+          removedLines += cleaned.removedLines;
+          return cleaned.text;
+        })
+        .filter((d) => d.length > 0);
+      file.removed_lines = removedLines;
+
+      if (docs.length === 0) {
+        if (type === KNOWLEDGE_SOURCE_TYPE.TEMPLATE) {
+          // An emptied template is valid: it simply contributes nothing.
+          await this.ingestion.cleanupSource(tenantId, file.id);
+          file.status = TRAINING_FILE_STATUS.INDEXED;
+          file.error_code = undefined;
+          file.chunk_count = 0;
+          file.content_hash = undefined;
+          file.indexed_at = new Date();
+          return this.files.save(file);
+        }
         return this.fail(
           file,
-          'EXTERNAL_URL_REJECTED',
-          'Training files must use a tenant-owned private storage key.',
+          'NO_INDEXABLE_CONTENT',
+          'The source did not contain any readable text.',
         );
       }
-      const maxBytes = Number(
-        this.config.get('AI_TRAINING_FILE_MAX_BYTES', 10 * 1024 * 1024),
-      );
-      const buffer = await this.storage.downloadObject(
-        file.file_url,
-        tenantId,
-        maxBytes,
-      );
-      const text = buffer
-        .toString('utf8')
-        .replace(/^\uFEFF/, '')
-        .trim();
-      if (!text || text.includes('\uFFFD')) {
-        return this.fail(
-          file,
-          'TEXT_EXTRACTION_FAILED',
-          'The file is empty or is not valid UTF-8 text.',
-        );
-      }
+      const input: string | string[] = Array.isArray(raw) ? docs : docs[0];
       const contentHash = createHash('sha256')
-        .update(text.normalize('NFKC'))
+        .update(docs.join('\n\u0000\n').normalize('NFKC'))
         .digest('hex');
 
-      // Decide the route via the execution policy. Large files use the async
-      // BATCH route when enabled; small files index synchronously. When batch is
+      // Decide the route via the execution policy. Large sources use the async
+      // BATCH route when enabled; small ones index synchronously. When batch is
       // DISABLED the policy applies the per-feature safe behavior — it will NOT
       // silently fan a very large file out synchronously (that FAILS with a clear
       // error rather than risking a huge single request / unexpected cost).
-      const chunkCount = splitIntoChunks(text, {
-        maxTokens: 500,
-        overlapTokens: 60,
-      }).length;
+      const chunkCount = docs.reduce(
+        (n, d) => n + splitIntoChunks(d, { maxTokens: 500, overlapTokens: 60 }).length,
+        0,
+      );
       const canBatch =
         this.batch.isConfigured() && this.ingestion.canStoreEmbeddings();
       const decision = this.policy.resolveEmbeddingExecution(
@@ -298,7 +621,7 @@ export class AiTrainingFileService {
         return this.fail(
           file,
           'BATCH_REQUIRED_DISABLED',
-          'This file is too large to index synchronously and the batch execution mode is disabled. ' +
+          'This source is too large to index synchronously and the batch execution mode is disabled. ' +
             'Enable AI_BATCH_ENABLED to index large files.',
         );
       }
@@ -307,14 +630,14 @@ export class AiTrainingFileService {
         const prepared = await this.ingestion.prepareBatchDocument(
           tenantId,
           file.agent?.id ?? null,
-          text,
+          input,
           file.id,
         );
         if (prepared.chunks <= 0) {
           return this.fail(
             file,
             'NO_INDEXABLE_CONTENT',
-            'The file did not contain indexable text.',
+            'The source did not contain indexable text.',
           );
         }
         file.content_hash = contentHash;
@@ -349,11 +672,11 @@ export class AiTrainingFileService {
         return file;
       }
 
-      // STANDARD synchronous indexing (small file, or batch unavailable & small).
+      // STANDARD synchronous indexing (small source, or batch unavailable & small).
       const result = await this.ingestion.ingestDocument(
         tenantId,
         file.agent?.id ?? null,
-        text,
+        input,
         file.id,
         { requireEmbedding: true },
       );
@@ -361,12 +684,12 @@ export class AiTrainingFileService {
         return this.fail(
           file,
           'NO_INDEXABLE_CONTENT',
-          'The file did not contain indexable text.',
+          'The source did not contain indexable text.',
         );
       }
       file.status = TRAINING_FILE_STATUS.INDEXED;
       file.error_code = undefined;
-      file.chunk_count = result.chunks + result.deduplicated;
+      file.chunk_count = result.chunks;
       file.content_hash = contentHash;
       file.indexed_at = new Date();
       return this.files.save(file);
@@ -379,12 +702,20 @@ export class AiTrainingFileService {
       await this.ingestion
         .cleanupSource(tenantId, file.id)
         .catch(() => undefined);
+      // A provider outage (auth, quota, network, timeout) is retryable and is
+      // reported as such; the provider's own message is never stored or shown.
+      const providerError =
+        typeof (err as { status?: unknown }).status === 'number' ||
+        /^(APIError|APIConnection|RateLimit|Authentication|PermissionDenied|InternalServer)/.test(
+          (err as Error).constructor?.name ?? '',
+        );
       const code =
-        (err as Error).message === 'AI_EMBEDDING_UNAVAILABLE'
+        (err as Error).message === 'AI_EMBEDDING_UNAVAILABLE' || providerError
           ? 'EMBEDDING_UNAVAILABLE'
           : (err as Error).message === 'AI_EMBEDDING_INCOMPLETE'
             ? 'EMBEDDING_INCOMPLETE'
             : 'INDEXING_FAILED';
+      // The code only — never the source text or a provider payload.
       this.logger.warn(
         `Training indexing failed tenant=${tenantId} file=${file.id} code=${code}`,
       );
@@ -492,6 +823,9 @@ export class AiTrainingFileService {
       take: limit,
     });
     let finalized = 0;
+    const staleMin = Number(
+      this.config.get('AI_KNOWLEDGE_STALE_PROCESSING_MINUTES', 15),
+    );
     for (const file of files) {
       // Give the synchronous path a moment before the reconciler intervenes.
       if (
@@ -503,6 +837,7 @@ export class AiTrainingFileService {
       const tenantId = file.tenant?.id;
       if (!tenantId) continue;
       await this.finalizeIndexing(tenantId, file.id);
+      await this.failIfInterrupted(tenantId, file.id, staleMin);
       const after = await this.files.findOne({
         where: { id: file.id },
         select: { id: true, status: true },
@@ -513,10 +848,52 @@ export class AiTrainingFileService {
     return { scanned: files.length, finalized };
   }
 
+  /**
+   * A synchronous run (no batch job) still PROCESSING long after it started was
+   * interrupted (process restart, deploy). Fail it with a retryable code and
+   * drop any partial index so it never sits in "Processing" forever.
+   */
+  private async failIfInterrupted(
+    tenantId: string,
+    fileId: string,
+    staleMinutes: number,
+  ): Promise<void> {
+    const file = await this.files.findOne({
+      where: { id: fileId, tenant: { id: tenantId } },
+    });
+    if (!file || file.status !== TRAINING_FILE_STATUS.PROCESSING) return;
+    if (
+      !file.processing_started_at ||
+      Date.now() - new Date(file.processing_started_at).getTime() <
+        staleMinutes * 60_000
+    )
+      return;
+    const job = await this.batchJobs.findOne({
+      where: { tenant_id: tenantId, source_type: 'training_file', source_id: fileId },
+    });
+    if (job) return;
+    await this.ingestion.cleanupSource(tenantId, fileId).catch(() => undefined);
+    file.status = TRAINING_FILE_STATUS.FAILED;
+    file.error_code = 'PROCESSING_INTERRUPTED';
+    file.chunk_count = 0;
+    file.indexed_at = undefined;
+    await this.files.save(file);
+  }
+
+  /**
+   * Deletes a source and EVERY copy of its knowledge, in this order: chunks +
+   * their vectors (one transaction), the original object in private storage
+   * (versions included, see StorageService.deleteObject), then the row itself —
+   * which also drops the encrypted inline body. Nothing is soft-deleted.
+   */
   async remove(tenantId: string, id: string): Promise<void> {
     const file = await this.findOne(tenantId, id);
     await this.ingestion.cleanupSource(tenantId, id);
-    if (!/^https?:\/\//i.test(file.file_url)) {
+    if (
+      !this.isInline(file) &&
+      file.file_url &&
+      !/^https?:\/\//i.test(file.file_url)
+    ) {
       await this.storage.deleteObject(file.file_url, tenantId);
     }
     await this.files.remove(file);

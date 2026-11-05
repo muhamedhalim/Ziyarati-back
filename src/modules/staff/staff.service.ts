@@ -472,6 +472,8 @@ export class StaffService {
             title: dto.title,
             bio: dto.bio,
             avatar_storage_key: dto.avatarStorageKey,
+            employee_number: dto.employeeNumber?.trim() || null,
+            national_id: dto.nationalId?.trim() || null,
             booking_buffer_minutes: dto.bookingBufferMinutes ?? 0,
             is_available_for_booking: bookable,
             public_slug: publicSlug,
@@ -759,6 +761,13 @@ export class StaffService {
 
     if (dto.title !== undefined) profile.title = dto.title;
     if (dto.bio !== undefined) profile.bio = dto.bio;
+    // null (not undefined) so TypeORM actually clears the column.
+    if (dto.employeeNumber !== undefined) {
+      profile.employee_number = dto.employeeNumber?.trim() || null;
+    }
+    if (dto.nationalId !== undefined) {
+      profile.national_id = dto.nationalId?.trim() || null;
+    }
     if (dto.bookingBufferMinutes !== undefined) {
       profile.booking_buffer_minutes = dto.bookingBufferMinutes;
     }

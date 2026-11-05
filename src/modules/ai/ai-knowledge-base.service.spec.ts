@@ -32,6 +32,7 @@ describe('AiKnowledgeBaseService — Knowledge without an Admin-provisioned agen
       agents as any,
       ingestion as any,
       usage as any,
+      { seal: (s: string) => s, open: (s: string) => s, isSealed: () => false, active: false } as any,
     );
     return { service, kb, agents, ingestion, usage };
   }

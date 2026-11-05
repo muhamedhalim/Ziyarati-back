@@ -1029,7 +1029,8 @@ describe('CustomerService', () => {
       for (const branch of arg.where as any[]) {
         expect(branch.tenant).toEqual({ id: TENANT });
         expect(branch.is_active).toBe(true);
-        expect(branch.tags).toBeDefined();
+        expect(branch.id).toBeDefined(); // tag filter = id IN (subquery)
+        expect(branch.tags).toBeUndefined(); // never a join-relation where (prunes the joined tags)
       }
       // Pagination + ordering are untouched by the extra OR branch.
       expect(arg.skip).toBe(10);

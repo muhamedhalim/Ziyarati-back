@@ -22,6 +22,10 @@ import { UserRole } from '../../entities/Auth&RBAC/UserRole';
 import { AiAgentService } from './ai-agent.service';
 import { AiKnowledgeBaseService } from './ai-knowledge-base.service';
 import { AiTrainingFileService } from './ai-training-file.service';
+import { AiKnowledgeController } from './knowledge/ai-knowledge.controller';
+import { AiKnowledgeService } from './knowledge/ai-knowledge.service';
+import { KnowledgeContentCipher } from './knowledge/knowledge-content-cipher.service';
+import { KnowledgeExtractionService } from './knowledge/knowledge-extraction.service';
 import { AiPromptService } from './ai-prompt.service';
 import { AiConversationService } from './ai-conversation.service';
 import { AiMessageService } from './ai-message.service';
@@ -154,6 +158,7 @@ import { AiBatchService } from './batch/ai-batch.service';
     AiAgentController,
     AiKnowledgeBaseController,
     AiTrainingFileController,
+    AiKnowledgeController,
     AiPromptController,
     AiConversationController,
     AiAnalyticsController,
@@ -164,6 +169,11 @@ import { AiBatchService } from './batch/ai-batch.service';
     AiAgentService,
     AiKnowledgeBaseService,
     AiTrainingFileService,
+    // Clinic knowledge: encryption-at-rest seam, isolated file extraction,
+    // and the overview/template/retrieval-preview orchestration.
+    KnowledgeContentCipher,
+    KnowledgeExtractionService,
+    AiKnowledgeService,
     AiPromptService,
     AiConversationService,
     AiMessageService,

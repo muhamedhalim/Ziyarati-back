@@ -178,6 +178,7 @@ function build(options: { cached?: JourneyAggregate } = {}) {
               new Error('advanced cache must not be used by journey tests'),
             ),
     } as never,
+    {} as never, // ConsultationSalesService — journey never reads sales
   );
 
   const service = new PatientJourneyService(

@@ -299,6 +299,7 @@ describe('Patient Journey — data moves from the database to the API response',
             ? Promise.resolve('UTC')
             : Promise.reject(new Error('advanced cache is not used by journey')),
       } as never,
+      {} as never, // ConsultationSalesService — journey never reads sales
     );
     svc = new PatientJourneyService(
       new JourneyAggregationService(ds.getRepository(Appointment)),
