@@ -27,6 +27,7 @@ import { ResourcePriceCatalog } from '../src/entities/ResourcePricing/ResourcePr
 import { ResourcePurchase } from '../src/entities/ResourcePricing/ResourcePurchase';
 import { UsageService } from '../src/modules/subscription-billing/usage.service';
 import { TenantMetricCreditsService } from '../src/modules/subscription-billing/tenant-metric-credits.service';
+import { FeatureKey } from '../src/modules/subscription-billing/feature-registry';
 
 const API = '/api/v1';
 
@@ -71,9 +72,14 @@ describe('Add-on credit purchase — WhatsApp messages (plan §24) — real Post
   }, 30_000);
 
   it('a purchased WhatsApp-message credit balance funds sends once the plan allowance is exhausted', async () => {
-    const owner = await createSubscribedOwnerFixture(e2e, 'wa-credit', {
-      max_whatsapp_messages: 10,
-    });
+    const owner = await createSubscribedOwnerFixture(
+      e2e,
+      'wa-credit',
+      { max_whatsapp_messages: 10 },
+      // whatsapp is off by default: a plan alone does not admit it, and metering
+      // follows the access authority (BAO-03), so it is granted.
+      [FeatureKey.WHATSAPP],
+    );
     await seedUsage(e2e, owner.tenantId, owner.subscriptionId, 'whatsapp_messages_used', 10);
 
     const refused = await usage.incrementIfWithinLimit(

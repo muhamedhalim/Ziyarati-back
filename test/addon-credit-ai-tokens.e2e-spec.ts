@@ -34,6 +34,7 @@ import { TenantMetricCreditsService } from '../src/modules/subscription-billing/
 import { SubscriptionPlan } from '../src/entities/SaaS-Core/SubscriptionPlan';
 import { Subscription } from '../src/entities/SaaS-Core/Subscription';
 import { BillingCycle } from '../src/entities/enums';
+import { FeatureKey } from '../src/modules/subscription-billing/feature-registry';
 
 const API = '/api/v1';
 
@@ -78,9 +79,14 @@ describe('Add-on credit purchase — AI tokens (plan §9/§24) — real Postgres
   }, 30_000);
 
   it('a purchased credit balance funds the next turn once the plan allowance is exhausted, survives a settle, a period rollover, and a plan change', async () => {
-    const owner = await createSubscribedOwnerFixture(e2e, 'ai-credit', {
-      max_ai_tokens: '2000',
-    });
+    const owner = await createSubscribedOwnerFixture(
+      e2e,
+      'ai-credit',
+      { max_ai_tokens: '2000' },
+      // ai.assistant is off by default: a plan alone does not admit it, and
+      // metering follows the access authority (BAO-03), so it is granted.
+      [FeatureKey.AI_ASSISTANT],
+    );
     await seedUsage(e2e, owner.tenantId, owner.subscriptionId, 'ai_tokens_used', 2000);
 
     // 1. Plan allowance exhausted — admission refused, no credit yet.

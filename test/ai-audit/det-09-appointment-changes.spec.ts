@@ -88,7 +88,8 @@ describe('Phase 2 — appointment changes: ownership, change window, confirmatio
     const phone = `9665${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
     reactive.setHandler(() => ({ content: 'hello' }));
     await whatsappTurn(rt, full.tenantId, phone, 'hello');
-    const rows = await q(`SELECT id FROM customers WHERE "tenantId"=$1 AND phone=$2`, [full.tenantId, phone]);
+    // The bridge stores the canonical E.164 spelling ("+966…"), not the bare WhatsApp id.
+    const rows = await q(`SELECT id FROM customers WHERE "tenantId"=$1 AND phone=$2`, [full.tenantId, `+${phone}`]);
     return { id: rows[0].id, phone };
   }
   const row = async (id: string) => (await q(`SELECT status, start_at FROM appointments WHERE id=$1`, [id]))[0];

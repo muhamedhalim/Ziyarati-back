@@ -234,7 +234,8 @@ describe('Automatic clinic trial in FREE and PAID mode — real Postgres', () =>
       `Imported Clinic ${suffix}`,
       `Owner ${suffix}`,
       `imp-${suffix}@example.test`,
-      `CRI-${suffix}`,
+      // The import enforces the Saudi CR format: exactly 10 digits.
+      `7${String(Math.floor(Math.random() * 1e9)).padStart(9, '0')}`,
       `imp-${suffix}`,
       '+966501234567',
     ]);

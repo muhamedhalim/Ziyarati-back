@@ -314,14 +314,37 @@ describe('trial eligibility (SubscriptionService.trialBlockReason)', () => {
   runIf(
     'a live subscription (trial or paid) is ALREADY_SUBSCRIBED',
     async () => {
-      const trial = await seedClinic();
-      const paid = await seedClinic({ status: 'ACTIVE' });
+      // "Live" depends on the clock: a trial past its `ends_at` has ended for
+      // good (`endedForGood`) and is no longer a subscription, so these rows
+      // start now rather than at the fixed T0 used by the engagement fixtures.
+      const trial = await seedClinic({ startsAt: new Date() });
+      const paid = await seedClinic({
+        status: 'ACTIVE',
+        startsAt: new Date(),
+        durationDays: 30,
+      });
       expect(await subscriptions.trialBlockReason(trial.tenantId)).toBe(
         'ALREADY_SUBSCRIBED',
       );
       expect(await subscriptions.trialBlockReason(paid.tenantId)).toBe(
         'ALREADY_SUBSCRIBED',
       );
+    },
+  );
+
+  runIf(
+    'a trial that has run out is not a live subscription: it is closed, and the clinic has used its trial',
+    async () => {
+      // Seeded at T0 (2026-06-01) with 14 days: long over by the real clock.
+      const ended = await seedClinic();
+      expect(await subscriptions.trialBlockReason(ended.tenantId)).toBe(
+        'TRIAL_USED',
+      );
+      const [row] = await ds.query(
+        `SELECT status FROM subscriptions WHERE id = $1`,
+        [ended.subId],
+      );
+      expect(row.status).toBe('CANCELLED');
     },
   );
 

@@ -2,7 +2,10 @@ import { Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
-import { WhatsappInboundAiService } from './whatsapp-inbound-ai.service';
+import {
+  ReplyDeliveryRetryError,
+  WhatsappInboundAiService,
+} from './whatsapp-inbound-ai.service';
 import { WhatsappContact } from '../../entities/WhatsApp/WhatsappContact';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { Message } from '../../entities/Conversations/Message';
@@ -346,6 +349,38 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
       expect(messaging.sendSession).toHaveBeenCalledTimes(1);
     });
 
+    describe('a failed reply send', () => {
+      it('a transient provider failure (HTTP 5xx / 429) fails the job so BullMQ retries it', async () => {
+        messaging.sendSession.mockResolvedValue({
+          success: false,
+          error: '500: fake transient failure',
+        });
+        await expect(
+          service.handleInboundValue(TENANT, inbound),
+        ).rejects.toBeInstanceOf(ReplyDeliveryRetryError);
+      });
+
+      it('a refusal retrying cannot fix is logged and does not fail the job', async () => {
+        messaging.sendSession.mockResolvedValue({
+          success: false,
+          error: 'Usage limit reached for whatsapp_messages (10/10)',
+        });
+        await expect(
+          service.handleInboundValue(TENANT, inbound),
+        ).resolves.toBeUndefined();
+      });
+
+      it('an ambiguous timeout is not retried (it may have been delivered; a retry would answer twice)', async () => {
+        messaging.sendSession.mockResolvedValue({
+          success: false,
+          error: 'Meta API timeout',
+        });
+        await expect(
+          service.handleInboundValue(TENANT, inbound),
+        ).resolves.toBeUndefined();
+      });
+    });
+
     it('runs no AI turn and sends no reply when the clinic switched it OFF', async () => {
       tenantSettings.findOne.mockResolvedValue({
         id: 'ts-1',
@@ -437,9 +472,7 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
 
   const inboundText = (id: string, body: string) =>
     ({
-      messages: [
-        { id, from: '966500000000', type: 'text', text: { body } },
-      ],
+      messages: [{ id, from: '966500000000', type: 'text', text: { body } }],
     }) as never;
 
   it('an empty stored keyword list falls back to the built-in default instead of disabling opt-out', async () => {
@@ -458,7 +491,10 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
   it('a patient sending "Cancel" (an appointment request) is NOT opted out under the built-in default — it reaches the AI', async () => {
     settings.getTyped.mockResolvedValue(null);
 
-    await service.handleInboundValue(TENANT, inboundText('wamid-fb2', 'Cancel'));
+    await service.handleInboundValue(
+      TENANT,
+      inboundText('wamid-fb2', 'Cancel'),
+    );
 
     expect(customers.recordOptOut).not.toHaveBeenCalled();
     expect(orchestrator.handleStream).toHaveBeenCalled();

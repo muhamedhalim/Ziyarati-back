@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { isUUID } from 'class-validator';
 import { randomUUID } from 'crypto';
 import { EntityManager, In, IsNull, Repository } from 'typeorm';
 
@@ -263,7 +264,11 @@ export class RolesService {
     callerPermissions: string[] = [],
   ): Promise<Role> {
     const role = await this.assertMutable(roleId, tenantId);
-    await this.assertNoStoredReservedPermission(role, tenantId, 'setPermissions');
+    await this.assertNoStoredReservedPermission(
+      role,
+      tenantId,
+      'setPermissions',
+    );
 
     let found: Permission[] = [];
     if (permissionIds.length) {
@@ -271,7 +276,9 @@ export class RolesService {
         where: { id: In(permissionIds) },
       });
       if (found.length !== permissionIds.length) {
-        throw new AppError(ErrorCode.PERMISSION_NOT_FOUND, { message: 'One or more permissions do not exist' });
+        throw new AppError(ErrorCode.PERMISSION_NOT_FOUND, {
+          message: 'One or more permissions do not exist',
+        });
       }
     }
 
@@ -289,7 +296,11 @@ export class RolesService {
     await this.roles.manager.transaction((m) =>
       this.replacePermissionsInTx(m, role, found, tenantId, 'setPermissions'),
     );
-    this.logRoleChange('permissions_replaced', { role_id: roleId, tenant_id: tenantId ?? undefined, permission_count: permissionIds.length });
+    this.logRoleChange('permissions_replaced', {
+      role_id: roleId,
+      tenant_id: tenantId ?? undefined,
+      permission_count: permissionIds.length,
+    });
     return this.findOne(roleId, tenantId);
   }
 
@@ -381,7 +392,9 @@ export class RolesService {
    * there is no way to escalate through this endpoint. Order is stable
    * (module, then name) for a predictable grouped UI.
    */
-  async findGrantableForCaller(callerPermissions: string[]): Promise<Permission[]> {
+  async findGrantableForCaller(
+    callerPermissions: string[],
+  ): Promise<Permission[]> {
     const selectable = callerPermissions.filter(
       (p) =>
         p !== PERMISSION.DASHBOARD_ACCESS &&
@@ -420,7 +433,9 @@ export class RolesService {
       });
     }
 
-    const reserved = slugs.filter((s) => RESERVED_PERMISSION_SLUGS.has(s as PermissionSlug));
+    const reserved = slugs.filter((s) =>
+      RESERVED_PERMISSION_SLUGS.has(s as PermissionSlug),
+    );
     if (reserved.length) {
       throw new AppError(ErrorCode.FORBIDDEN, {
         message: `These permissions can never be granted to a custom role: ${reserved.join(', ')}`,
@@ -487,7 +502,11 @@ export class RolesService {
         : perms;
 
     if (existingUserId) {
-      const reusable = await this.findSoleCustomRole(existingUserId, tenantId, manager);
+      const reusable = await this.findSoleCustomRole(
+        existingUserId,
+        tenantId,
+        manager,
+      );
       if (reusable) {
         await rolePermissionRepo.delete({ role: { id: reusable.id } });
         await rolePermissionRepo.save(
@@ -509,7 +528,9 @@ export class RolesService {
     });
     const saved = await roleRepo.save(role);
     await rolePermissionRepo.save(
-      grantedPerms.map((permission) => rolePermissionRepo.create({ role: saved, permission })),
+      grantedPerms.map((permission) =>
+        rolePermissionRepo.create({ role: saved, permission }),
+      ),
     );
     return saved;
   }
@@ -535,7 +556,9 @@ export class RolesService {
     const role = links[0].role;
     if (role.is_system || (role.tenant?.id ?? null) !== tenantId) return null;
 
-    const holders = await userRoleRepo.count({ where: { role: { id: role.id } } });
+    const holders = await userRoleRepo.count({
+      where: { role: { id: role.id } },
+    });
     return holders === 1 ? role : null;
   }
 
@@ -547,7 +570,10 @@ export class RolesService {
    * here. Runs inside the caller's transaction so the cleanup is atomic with
    * the reassignment that orphaned it.
    */
-  async deleteIfOrphanedCustomRole(role: Role, manager: EntityManager): Promise<void> {
+  async deleteIfOrphanedCustomRole(
+    role: Role,
+    manager: EntityManager,
+  ): Promise<void> {
     if (role.is_system) return;
     const remaining = await manager
       .getRepository(UserRole)
@@ -604,7 +630,11 @@ export class RolesService {
         }
         throw err;
       });
-    this.logRoleChange('role_assigned', { role_id: role.id, target_user_id: user.id, tenant_id: tenantId ?? undefined });
+    this.logRoleChange('role_assigned', {
+      role_id: role.id,
+      target_user_id: user.id,
+      tenant_id: tenantId ?? undefined,
+    });
     return saved;
   }
 
@@ -628,7 +658,11 @@ export class RolesService {
         newValues: { targetUserId: userId },
       });
     });
-    this.logRoleChange('role_unassigned', { role_id: roleId, target_user_id: userId, tenant_id: tenantId ?? undefined });
+    this.logRoleChange('role_unassigned', {
+      role_id: roleId,
+      target_user_id: userId,
+      tenant_id: tenantId ?? undefined,
+    });
   }
 
   /**
@@ -698,10 +732,14 @@ export class RolesService {
     // caller's, so "global role AND platform caller" and "platform caller"
     // are equivalent here by construction.
     if ((role.tenant?.id ?? null) !== tenantId) {
-      throw new AppError(ErrorCode.ROLE_IMMUTABLE, { message: 'You cannot modify this role' });
+      throw new AppError(ErrorCode.ROLE_IMMUTABLE, {
+        message: 'You cannot modify this role',
+      });
     }
     if (role.is_system && tenantId !== null) {
-      throw new AppError(ErrorCode.ROLE_IMMUTABLE, { message: 'System roles cannot be modified' });
+      throw new AppError(ErrorCode.ROLE_IMMUTABLE, {
+        message: 'System roles cannot be modified',
+      });
     }
     return role;
   }
@@ -732,7 +770,9 @@ export class RolesService {
     if (slugs.length === 0) return; // explicit empty selection — clear-all, always allowed
     if (tenantId === null) return; // platform path — exempt
 
-    const reserved = slugs.filter((s) => RESERVED_PERMISSION_SLUGS.has(s as PermissionSlug));
+    const reserved = slugs.filter((s) =>
+      RESERVED_PERMISSION_SLUGS.has(s as PermissionSlug),
+    );
     if (reserved.length) {
       await this.auditRejectedMutation(roleId, reserved, operation);
       throw new AppError(ErrorCode.FORBIDDEN, {
@@ -843,7 +883,9 @@ export class RolesService {
         }),
       );
     } catch (err) {
-      this.logger.warn(`Role mutation audit write failed: ${(err as Error).message}`);
+      this.logger.warn(
+        `Role mutation audit write failed: ${(err as Error).message}`,
+      );
     }
   }
 
@@ -935,7 +977,27 @@ export class RolesService {
       newValues?: Record<string, unknown>;
     },
   ): Promise<void> {
-    const actorId = this.tenantContext.getUser()?.id;
+    // A worker job with no human behind it runs as the literal principal
+    // `'system'` (see `runInTenantContext`) — not a `users` row. Writing it into
+    // the uuid `user` column fails the INSERT (22P02) and, because this row is in
+    // the caller's transaction, rolls the change back with it: the first
+    // WhatsApp AI turn of a clinic provisions its bot role from the worker, so
+    // that turn could never succeed. A system action simply has no actor row.
+    //
+    // The same holds for ANY ambient principal that is not a `users` row — an
+    // anonymous public-widget guest, whose session id is a uuid but not a user:
+    // the first public AI booking at a clinic provisions its bot role while the
+    // guest is still the ambient principal, and the `audit_logs.userId` foreign
+    // key then rejected the row and rolled the role (and the booking) back. The
+    // actor is therefore recorded only when it demonstrably is a user.
+    const rawActorId = this.tenantContext.getUser()?.id;
+    const actorId =
+      rawActorId &&
+      rawActorId !== 'system' &&
+      isUUID(rawActorId) &&
+      (await m.getRepository(User).count({ where: { id: rawActorId } })) > 0
+        ? rawActorId
+        : undefined;
     const repo = m.getRepository(AuditLog);
     await repo.save(
       repo.create({

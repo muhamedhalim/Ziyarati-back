@@ -38,6 +38,7 @@ describe('RolesService', () => {
   };
 
   const TENANT = 'tenant-1';
+  const ACTOR_ID = '6f1d3c2a-8b4e-4c7a-9d10-2e5f7a9b0c11';
 
   beforeEach(async () => {
     roles = createMockRepository();
@@ -63,7 +64,7 @@ describe('RolesService', () => {
     };
     tenantContext = {
       getTenantId: jest.fn().mockReturnValue(TENANT),
-      getUser: jest.fn().mockReturnValue({ id: 'actor-1' }),
+      getUser: jest.fn().mockReturnValue({ id: ACTOR_ID }),
       getCorrelationId: jest.fn().mockReturnValue('corr-1'),
     };
 
@@ -83,6 +84,8 @@ describe('RolesService', () => {
       ],
     }).compile();
     service = moduleRef.get(RolesService);
+    // The ambient actor is a real `users` row unless a test says otherwise.
+    users.count.mockResolvedValue(1);
   });
 
   afterEach(() => jest.clearAllMocks());
@@ -1310,6 +1313,20 @@ describe('RolesService', () => {
       expect(lockOrder).toBeLessThan(deleteOrder);
     });
 
+    it("a worker job's 'system' principal is not written into the uuid user column (it would fail the INSERT and roll the change back)", async () => {
+      tenantContext.getUser.mockReturnValue({ id: 'system' });
+      arrange([PERMISSION.APPOINTMENTS_READ], [P_CREATE]);
+      await service.setPermissions('r1', ['p-create'], TENANT, HELD);
+
+      const row = auditLogs.create.mock.calls[0][0];
+      expect(row.user).toBeUndefined();
+      expect(row).toMatchObject({
+        action: 'rbac.role.permissions_replaced',
+        tenant: { id: TENANT },
+      });
+      expect(auditLogs.save).toHaveBeenCalledTimes(1);
+    });
+
     it('records the real added/removed diff, actor and tenant on success', async () => {
       arrange([PERMISSION.APPOINTMENTS_READ], [P_CREATE]);
       await service.setPermissions('r1', ['p-create'], TENANT, HELD);
@@ -1321,7 +1338,7 @@ describe('RolesService', () => {
         entity_id: 'r1',
         entity_label: 'front-desk',
         tenant: { id: TENANT },
-        user: { id: 'actor-1' },
+        user: { id: ACTOR_ID },
       });
       expect(row.new_values).toMatchObject({
         result: 'applied',
@@ -1331,6 +1348,25 @@ describe('RolesService', () => {
       });
       // The display name (may embed an employee name) is never audited.
       expect(JSON.stringify(row)).not.toContain('Front Desk');
+    });
+
+    it('an ambient principal that is not a users row (an anonymous public-widget guest) is not written as the actor — the audit_logs FK would reject it and roll the change back', async () => {
+      users.count.mockResolvedValue(0); // a uuid, but no such user
+      arrange([PERMISSION.APPOINTMENTS_READ], [P_CREATE]);
+      await service.setPermissions('r1', ['p-create'], TENANT, HELD);
+
+      const row = auditLogs.create.mock.calls[0][0];
+      expect(row.user).toBeUndefined();
+      expect(auditLogs.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('a principal id that is not even a uuid is never looked up or written as the actor', async () => {
+      tenantContext.getUser.mockReturnValue({ id: 'guest-session-1' });
+      arrange([PERMISSION.APPOINTMENTS_READ], [P_CREATE]);
+      await service.setPermissions('r1', ['p-create'], TENANT, HELD);
+
+      expect(users.count).not.toHaveBeenCalled();
+      expect(auditLogs.create.mock.calls[0][0].user).toBeUndefined();
     });
 
     it('writes no audit row when the request changes nothing', async () => {

@@ -51,6 +51,32 @@ const ISO_INSTANT =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
 /**
+ * The AI's answer could not be handed to WhatsApp for a reason that will pass
+ * (Meta answered 5xx / 429, or the connection was refused before anything was
+ * sent). Thrown ONLY from the AI-answer send so the job fails and BullMQ retries
+ * it with backoff: the retry replays the stored answer (AI request claim) and
+ * `alreadySent` stops a second delivery. Before, the failure was logged and the
+ * job completed, so the patient's reply was silently lost. Not used for a
+ * refusal that retrying cannot fix (policy, usage limit, bad token, content).
+ */
+export class ReplyDeliveryRetryError extends Error {
+  constructor(detail: string) {
+    super(`WhatsApp could not take the reply yet (transient): ${detail}`);
+    this.name = 'ReplyDeliveryRetryError';
+  }
+}
+
+/** Failures where the message was certainly NOT delivered and trying again can succeed. */
+function isTransientSendFailure(error?: string): boolean {
+  if (!error) return false;
+  // Meta's own "try later" answers (the provider prefixes the HTTP status).
+  if (/^(5\d\d|429):/.test(error)) return true;
+  // Never reached Meta. A timeout / reset is deliberately NOT here: the message
+  // may have been delivered, and a retry would then answer the patient twice.
+  return /ECONNREFUSED|ENOTFOUND|EAI_AGAIN/i.test(error);
+}
+
+/**
  * What the STORE step (see `handleInboundValue`) learned about one inbound
  * message, for the AI step that may follow it.
  *  - `skip`   — nothing for the AI to do (no actionable content, or the patient
@@ -247,6 +273,7 @@ export class WhatsappInboundAiService {
    */
   private shouldRetryJob(err: unknown): boolean {
     if (err instanceof ContactTurnBusyError) return true;
+    if (err instanceof ReplyDeliveryRetryError) return true;
     if (!(err instanceof AppError) || err.code !== ErrorCode.CONFLICT) {
       return false;
     }
@@ -740,6 +767,7 @@ export class WhatsappInboundAiService {
       interactive,
       result.mirroredMessageId,
       item.accountId,
+      true,
     );
     if (sent) {
       this.metrics.observeWhatsappAiTurnSeconds(
@@ -918,6 +946,8 @@ export class WhatsappInboundAiService {
     interactive?: WhatsappSessionPayload['interactive'],
     mirroredMessageId?: string | null,
     accountId?: string | null,
+    /** The AI's answer itself: a transient provider failure fails the job so it is retried. */
+    retryTransient = false,
   ): Promise<boolean> {
     const decision = await this.policy.evaluate(tenantId, subject, 'pre_send');
     if (!decision.allowed) {
@@ -964,6 +994,9 @@ export class WhatsappInboundAiService {
         `${this.cid()} WhatsApp reply send failed: ${res.error}`,
       );
       this.metrics.recordWhatsappAiReply('failed');
+      if (retryTransient && isTransientSendFailure(res.error)) {
+        throw new ReplyDeliveryRetryError(res.error ?? 'unknown');
+      }
       return false;
     }
     if (mirroredMessageId && res.providerMessageId) {

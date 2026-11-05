@@ -24,6 +24,7 @@ import { DataSource } from 'typeorm';
 import cookieParser from 'cookie-parser';
 
 import { AppModule } from '../../src/app.module';
+import { ErrorCode } from '../../src/common/errors';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
 import { requestContext } from '../../src/common/middleware/request-context.middleware';
 import { TenantContextService } from '../../src/core/tenant-context/tenant-context.service';
@@ -255,7 +256,9 @@ describe('AI abuse — quota-exhaustion fail-closed (T151)', () => {
     await expect(
       execution.sendMessage(seed.tenantA.id, conv.id, { content: 'exhausted quota attempt' }, 'REST'),
     ).rejects.toMatchObject({
-      code: expect.stringContaining('UNPROCESSABLE'),
+      // A plan allowance that is used up has its own code (still HTTP 422), so a
+      // client can recognise and localise it — not the generic UNPROCESSABLE_ENTITY.
+      code: ErrorCode.USAGE_LIMIT_EXCEEDED,
     });
 
     expect(provider.callCount).toBe(0); // zero unmetered work
