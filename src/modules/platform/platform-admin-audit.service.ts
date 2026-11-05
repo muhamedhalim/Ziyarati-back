@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
 import { User } from '../../entities/Auth&RBAC/User';
@@ -100,6 +100,8 @@ export const PLATFORM_ADMIN_AUDIT_ACTION = {
     'platform_admin.reconciliation.exception_ignored',
   RECONCILIATION_REPORT_IMPORTED:
     'platform_admin.reconciliation.report_imported',
+  // Super Admin user directory — correcting a user's login email.
+  USER_EMAIL_CHANGED: 'platform_admin.user.email_changed',
 } as const;
 
 export type PlatformAdminAuditAction =
@@ -139,25 +141,39 @@ export class PlatformAdminAuditService {
     private readonly auditLogs: Repository<AuditLog>,
   ) {}
 
-  async record(input: PlatformAdminAuditInput): Promise<void> {
+  /**
+   * Best-effort by default. Pass `manager` to write the row INSIDE the
+   * caller's transaction instead: it then commits or rolls back with the
+   * mutation and a failure propagates (no swallow) — for changes whose audit
+   * trail is mandatory, e.g. a login-email change.
+   */
+  async record(
+    input: PlatformAdminAuditInput,
+    manager?: EntityManager,
+  ): Promise<void> {
+    if (manager) {
+      const repo = manager.getRepository(AuditLog);
+      await repo.save(repo.create(this.toRow(input)));
+      return;
+    }
     try {
-      await this.auditLogs.save(
-        this.auditLogs.create({
-          tenant: input.tenantId
-            ? ({ id: input.tenantId } as Tenant)
-            : undefined,
-          user: input.userId ? ({ id: input.userId } as User) : undefined,
-          action: input.action,
-          entity_type: input.entityType,
-          entity_id: input.entityId ?? undefined,
-          old_values: input.before ?? undefined,
-          new_values: input.after ?? undefined,
-        }),
-      );
+      await this.auditLogs.save(this.auditLogs.create(this.toRow(input)));
     } catch (err) {
       this.logger.warn(
         `Platform-admin audit write failed (${input.action}): ${(err as Error)?.message}`,
       );
     }
+  }
+
+  private toRow(input: PlatformAdminAuditInput): Partial<AuditLog> {
+    return {
+      tenant: input.tenantId ? ({ id: input.tenantId } as Tenant) : undefined,
+      user: input.userId ? ({ id: input.userId } as User) : undefined,
+      action: input.action,
+      entity_type: input.entityType,
+      entity_id: input.entityId ?? undefined,
+      old_values: input.before ?? undefined,
+      new_values: input.after ?? undefined,
+    };
   }
 }

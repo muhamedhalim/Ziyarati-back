@@ -28,6 +28,20 @@ const DEV_ONLY_FALLBACK = {
  *  - never duplicates the user or the role assignment;
  *  - does NOT overwrite an existing password on re-run.
  */
+/**
+ * The email the startup seed uses to find (or create) the bootstrap super
+ * admin, normalized. Shared with PlatformUsersService so a Super Admin cannot
+ * rename THAT account — the next boot would find no user at this address and
+ * create a second super admin.
+ */
+export function seededAdminEmail(
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  const envEmail = env.ADMIN_EMAIL?.trim();
+  if (envEmail) return envEmail.toLowerCase();
+  return env.NODE_ENV === 'production' ? null : DEV_ONLY_FALLBACK.email;
+}
+
 export async function seedAdminUser(manager: EntityManager): Promise<void> {
   logger.step('Seeding super-admin user');
 
@@ -39,7 +53,8 @@ export async function seedAdminUser(manager: EntityManager): Promise<void> {
   // database always has a usable super-admin. In production we never fabricate
   // credentials — we skip instead.
   const usingFallback = !isProduction && (!envEmail || !envPassword);
-  const email = envEmail || (!isProduction ? DEV_ONLY_FALLBACK.email : undefined);
+  const email =
+    envEmail || (!isProduction ? DEV_ONLY_FALLBACK.email : undefined);
   const password =
     envPassword || (!isProduction ? DEV_ONLY_FALLBACK.password : undefined);
 
