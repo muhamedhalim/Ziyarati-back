@@ -33,6 +33,8 @@ import { AiConversationAccessService } from '../../src/modules/ai/ai-conversatio
 import { AiOrchestratorService } from '../../src/modules/ai-orchestrator/ai-orchestrator.service';
 import { AiMemoryService } from '../../src/modules/ai-memory/ai-memory.service';
 import { AiKnowledgeIngestionService } from '../../src/modules/ai/ingestion/ai-knowledge-ingestion.service';
+import { KnowledgeContentCipher } from '../../src/modules/ai/knowledge/knowledge-content-cipher.service';
+import { embeddingRowsOf, kbRowsContaining } from './fixtures/kb-plaintext';
 import { AiToolDispatchService, ToolContext } from '../../src/modules/ai/tools/ai-tool-dispatch.service';
 import { AI_TOOL } from '../../src/modules/ai/tools/ai-tools.constants';
 import { AiRealtimeGateway } from '../../src/modules/ai-realtime/ai-realtime.gateway';
@@ -150,9 +152,12 @@ describe('W8 — tenant-authored synthetic canary trace across every sink (T121,
     // Sanity: both canaries actually landed where planted, before tracing them.
     const agentRow = await harness.dataSource.getRepository(AiAgent).findOne({ where: { id: seed.tenantA.agentId } });
     expect(agentRow?.system_prompt).toContain(CANARY_SYS);
-    const kbRows = await harness.dataSource.query(
-      `SELECT id FROM ai_knowledge_bases WHERE "tenantId" = $1 AND content LIKE $2`,
-      [seed.tenantA.id, `%${CANARY_KB}%`],
+    // Stored content is sealed at rest, so the canary is located by its plaintext, not by SQL LIKE.
+    const kbRows = await kbRowsContaining(
+      harness.dataSource,
+      harness.app.get(KnowledgeContentCipher),
+      CANARY_KB,
+      seed.tenantA.id,
     );
     expect(kbRows.length).toBeGreaterThan(0);
   }, 180_000);
@@ -189,11 +194,14 @@ describe('W8 — tenant-authored synthetic canary trace across every sink (T121,
     expect(queryEmbedCalls.length).toBeGreaterThan(0);
 
     // Sink 4 — vector storage row (ai_kb_embeddings), correctly tenant/agent scoped.
-    const vectorRows = await harness.dataSource.query(
-      `SELECT e.tenant_id, e.agent_id FROM ai_kb_embeddings e
-         JOIN ai_knowledge_bases k ON k.id = e.kb_id
-        WHERE k.content LIKE $1`,
-      [`%${CANARY_KB}%`],
+    const canaryKbRows = await kbRowsContaining(
+      harness.dataSource,
+      harness.app.get(KnowledgeContentCipher),
+      CANARY_KB,
+    );
+    const vectorRows = await embeddingRowsOf(
+      harness.dataSource,
+      canaryKbRows.map((r) => r.id),
     );
     expect(vectorRows.length).toBeGreaterThan(0);
     for (const row of vectorRows) {
@@ -202,10 +210,7 @@ describe('W8 — tenant-authored synthetic canary trace across every sink (T121,
     }
 
     // Sink 5 — keyword-retrieval index (ai_knowledge_bases itself).
-    const kbRows = await harness.dataSource.query(
-      `SELECT "tenantId", "agentId" FROM ai_knowledge_bases WHERE content LIKE $1`,
-      [`%${CANARY_KB}%`],
-    );
+    const kbRows = canaryKbRows;
     expect(kbRows.length).toBeGreaterThan(0);
     for (const row of kbRows) {
       expect(row.tenantId).toBe(seed.tenantA.id);

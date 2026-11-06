@@ -122,6 +122,8 @@ describe('Review-request scheduling on appointment completion (container-backed)
         tenant: { id: owner.tenantId } as Tenant,
         user: { id: staffUser.id } as User,
         title: `Dr ${suffix}`,
+        // staff_profiles.public_slug is NOT NULL and globally unique (assigned by StaffService in production).
+        public_slug: `review-doctor-${suffix}`,
         is_available_for_booking: true,
       }),
     );
