@@ -407,18 +407,167 @@ describe('NotificationDispatchService — failure handling and revalidation', ()
       expect(whatsapp.sendTemplateMessage).not.toHaveBeenCalled();
     });
 
-    it('does not touch rows that are not rule-scheduled (reminders, workflow, manual)', async () => {
+    it('does not judge rows that are not appointment-driven (workflow, manual)', async () => {
       scheduled.findOne.mockResolvedValueOnce(
         notification({
-          source_ref: 'appointment-reminder:appt-1:1440',
+          source_ref: 'workflow-action:run-1:0',
           appointment: { id: 'appt-1', status: 'CANCELLED', start_at: START },
         }),
       );
       sendOk();
       const res = await service.processScheduled(TENANT, ID);
-      // The dedicated reminder pipeline owns its own cancellation.
       expect(res.status).toBe('sent');
     });
+
+    // Settings -> Reminders rows used to be sent whatever happened to the
+    // appointment: their cancel/re-anchor ran only in an in-process listener.
+    it('cancels a Settings reminder whose appointment was CANCELLED (listener missed it)', async () => {
+      scheduled.findOne.mockResolvedValueOnce(
+        notification({
+          source_ref: 'appointment-reminder:appt-1:1440',
+          scheduled_at: new Date(START.getTime() - 1440 * 60_000),
+          appointment: { id: 'appt-1', status: 'CANCELLED', start_at: START },
+        }),
+      );
+      const res = await service.processScheduled(TENANT, ID);
+      expect(res).toEqual({ status: 'noop', reason: 'appointment-changed' });
+      expect(whatsapp.sendTemplateMessage).not.toHaveBeenCalled();
+      expect(rowUpdates()).toContainEqual(
+        expect.objectContaining({
+          status: NOTIFICATION_STATUS.CANCELLED,
+          skip_reason: 'APPOINTMENT_CHANGED',
+        }),
+      );
+    });
+
+    it('re-anchors a Settings reminder whose appointment MOVED later, instead of sending early', async () => {
+      const newStart = new Date(Date.now() + 3 * 24 * 3600_000);
+      scheduled.findOne.mockResolvedValueOnce(
+        notification({
+          source_ref: 'appointment-reminder:appt-1:1440',
+          // computed from the OLD time (now-ish), never moved by the listener
+          scheduled_at: new Date(Date.now() - 1000),
+          appointment: { id: 'appt-1', status: 'CONFIRMED', start_at: newStart },
+        }),
+      );
+      const res = await service.processScheduled(TENANT, ID);
+      expect(res.status).toBe('not_due');
+      expect(whatsapp.sendTemplateMessage).not.toHaveBeenCalled();
+      expect(rowUpdates()).toContainEqual(
+        expect.objectContaining({
+          status: NOTIFICATION_STATUS.SCHEDULED,
+          scheduled_at: new Date(newStart.getTime() - 1440 * 60_000),
+        }),
+      );
+    });
+
+    it('sends a Settings reminder that still matches its appointment', async () => {
+      const start = new Date(Date.now() + 24 * 3600_000 + 5_000);
+      scheduled.findOne.mockResolvedValueOnce(
+        notification({
+          source_ref: 'appointment-reminder:appt-1:1440',
+          scheduled_at: new Date(start.getTime() - 1440 * 60_000),
+          appointment: { id: 'appt-1', status: 'CONFIRMED', start_at: start },
+        }),
+      );
+      sendOk();
+      expect((await service.processScheduled(TENANT, ID)).status).toBe('sent');
+    });
+  });
+
+  describe('send-time guards added by the messaging audit', () => {
+    const sendOk = () =>
+      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
+        status: 'SENT',
+        providerMessageId: 'wamid.1',
+      });
+
+    it('a deactivated message template is not sent (row CANCELLED, TEMPLATE_INACTIVE)', async () => {
+      scheduled.findOne.mockResolvedValueOnce(
+        notification({}, { is_active: false }),
+      );
+      const res = await service.processScheduled(TENANT, ID);
+      expect(res).toEqual({ status: 'noop', reason: 'template-inactive' });
+      expect(whatsapp.sendTemplateMessage).not.toHaveBeenCalled();
+      expect(rowUpdates()).toContainEqual(
+        expect.objectContaining({ skip_reason: 'TEMPLATE_INACTIVE' }),
+      );
+    });
+
+    it('an AMBIGUOUS WhatsApp outcome is parked SEND_UNCERTAIN: no retry, no email', async () => {
+      scheduled.findOne.mockResolvedValueOnce(
+        notification({}, { content_en: 'has an email body' }),
+      );
+      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
+        status: 'FAILED',
+        error: 'Meta API timeout',
+        ambiguous: true,
+      });
+      const res = await service.processScheduled(TENANT, ID);
+      expect(res.status).toBe('uncertain');
+      expect(emailProvider.send).not.toHaveBeenCalled();
+      const updates = rowUpdates();
+      expect(updates).toContainEqual(
+        expect.objectContaining({
+          status: NOTIFICATION_STATUS.SEND_UNCERTAIN,
+        }),
+      );
+      // never re-opened for another automatic attempt
+      expect(updates.some((u) => u.send_attempted === false)).toBe(false);
+      expect(
+        updates.some((u) => u.status === NOTIFICATION_STATUS.SCHEDULED),
+      ).toBe(false);
+    });
+
+    it('a CERTAIN network failure (no ambiguity) is still a transient retry', async () => {
+      scheduled.findOne.mockResolvedValueOnce(notification());
+      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
+        status: 'FAILED',
+        error: 'fetch failed',
+        ambiguous: false,
+      });
+      await expect(
+        service.processScheduled(TENANT, ID),
+      ).rejects.toBeInstanceOf(TransientNotificationError);
+    });
+
+    it('a job that fires before scheduled_at is re-delayed, not sent', async () => {
+      const qb = createMockQueryBuilder();
+      qb.execute.mockResolvedValue({ affected: 0 });
+      scheduled.createQueryBuilder.mockReturnValueOnce(qb);
+      const later = new Date(Date.now() + 10 * 60_000);
+      scheduled.findOne.mockResolvedValueOnce({
+        id: ID,
+        status: NOTIFICATION_STATUS.SCHEDULED,
+        scheduled_at: later,
+      });
+      const res = await service.processScheduled(TENANT, ID);
+      expect(res.status).toBe('not_due');
+      expect(
+        (res as { retryAfterMs: number }).retryAfterMs,
+      ).toBeGreaterThan(9 * 60_000);
+      expect(qb.andWhere).toHaveBeenCalledWith(
+        'scheduled_at <= :dueBy',
+        expect.objectContaining({ dueBy: expect.any(Date) }),
+      );
+      expect(whatsapp.sendTemplateMessage).not.toHaveBeenCalled();
+      sendOk.length; // keep helper referenced
+    });
+
+    it.each([190, 10, 200, 131030, 132018])(
+      'Meta code %i is permanent (reconnect/fix, not retry)',
+      async (code) => {
+        scheduled.findOne.mockResolvedValueOnce(notification());
+        whatsapp.sendTemplateMessage.mockResolvedValueOnce({
+          status: 'FAILED',
+          error: 'nope',
+          errorCode: code,
+        });
+        expect((await service.processScheduled(TENANT, ID)).status).toBe(
+          'failed_permanent',
+        );
+      },
+    );
   });
 
   it('keeps the at-most-once claim: a row already claimed is a no-op', async () => {

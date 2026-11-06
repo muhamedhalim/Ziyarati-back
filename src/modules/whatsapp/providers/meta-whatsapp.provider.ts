@@ -218,7 +218,11 @@ export class MetaWhatsappProvider implements WhatsappMessageProvider {
         (err as Error)?.name === 'AbortError'
           ? 'Meta API timeout'
           : (err as Error)?.message;
-      return { success: false, error: message ?? 'network error' };
+      return {
+        success: false,
+        error: message ?? 'network error',
+        ambiguous: !neverReachedMeta(err),
+      };
     } finally {
       clearTimeout(timer);
     }
@@ -292,6 +296,27 @@ export class MetaWhatsappProvider implements WhatsappMessageProvider {
   private normalize(phone: string): string {
     return (phone ?? '').replace(/[^\d]/g, '');
   }
+}
+
+/**
+ * True only when the request certainly never left this process: the connection
+ * itself could not be made (DNS failure, refused, unreachable). A timeout or a
+ * reset after connecting is NOT such a case — Meta may already have accepted the
+ * message.
+ */
+const PRE_CONNECT_CODES = new Set([
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+export function neverReachedMeta(err: unknown): boolean {
+  const e = err as { name?: string; code?: string; cause?: { code?: string } };
+  if (e?.name === 'AbortError') return false;
+  const code = e?.cause?.code ?? e?.code;
+  return !!code && PRE_CONNECT_CODES.has(code);
 }
 
 interface MetaResponse {

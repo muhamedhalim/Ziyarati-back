@@ -4,6 +4,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { WhatsappExecutionService } from './whatsapp-execution.service';
 import { NotificationLog } from '../../entities/Notifications/NotificationLog';
+import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
 import { WhatsappContact } from '../../entities/WhatsApp/WhatsappContact';
 import { Customer } from '../../entities/CRM/Customer';
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
@@ -1293,5 +1294,65 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
       } as any),
     ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
     expect(messaging.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('WhatsappExecutionService — messaging audit 2026-11-06 (MSG-04 / MSG-05)', () => {
+  const build = async (sendResult: object) => {
+    const logs = createMockRepository();
+    logs.create.mockImplementation((v: object) => ({ ...v }));
+    logs.save.mockImplementation(async (v: object) => ({ id: 'log-1', ...v }));
+    const customers = createMockRepository();
+    customers.findOne.mockResolvedValue({ id: 'c1', phone: '+966500000001', marketing_opt_in: true });
+    const accounts = createMockRepository();
+    accounts.update.mockResolvedValue({ affected: 1 });
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        WhatsappExecutionService,
+        { provide: getRepositoryToken(NotificationLog), useValue: logs },
+        { provide: getRepositoryToken(WhatsappContact), useValue: createMockRepository() },
+        { provide: getRepositoryToken(Customer), useValue: customers },
+        { provide: getRepositoryToken(WhatsappAccount), useValue: accounts },
+        { provide: WhatsappMessageRouter, useValue: { resolveForSend: jest.fn().mockResolvedValue(ACCOUNT) } },
+        {
+          provide: WhatsappTemplateService,
+          useValue: { getSendableTemplate: jest.fn().mockResolvedValue(TEMPLATE), refresh: jest.fn() },
+        },
+        { provide: WhatsappMessagingService, useValue: { send: jest.fn().mockResolvedValue(sendResult) } },
+        { provide: QueueService, useValue: {} },
+        {
+          provide: UsageService,
+          useValue: {
+            incrementIfWithinLimit: jest.fn().mockResolvedValue({ applied: true, used: 0, limit: 9 }),
+            release: jest.fn(),
+          },
+        },
+        { provide: TenantContextService, useValue: new TenantContextService() },
+        { provide: SubscriptionService, useValue: { assertBillableActionAllowed: jest.fn() } },
+      ],
+    }).compile();
+    return { service: moduleRef.get(WhatsappExecutionService), accounts };
+  };
+
+  it('Meta 190 (token expired/revoked) marks a CONNECTED account EXPIRED so sends stop', async () => {
+    const { service, accounts } = await build({ success: false, error: '401: token', errorCode: 190 });
+    const res = await service.sendTemplateMessage(TENANT, 'tpl-1', { customerId: 'c1' } as any);
+    expect(res.status).toBe('FAILED');
+    expect(accounts.update).toHaveBeenCalledWith(
+      { id: 'acc-1', tenant: { id: TENANT }, connection_status: 'CONNECTED' },
+      { connection_status: 'EXPIRED' },
+    );
+  });
+
+  it('any other failure leaves the account alone', async () => {
+    const { service, accounts } = await build({ success: false, error: 'x', errorCode: 131026 });
+    await service.sendTemplateMessage(TENANT, 'tpl-1', { customerId: 'c1' } as any);
+    expect(accounts.update).not.toHaveBeenCalled();
+  });
+
+  it('passes an ambiguous provider outcome through to the caller', async () => {
+    const { service } = await build({ success: false, error: 'Meta API timeout', ambiguous: true });
+    const res = await service.sendTemplateMessage(TENANT, 'tpl-1', { customerId: 'c1' } as any);
+    expect(res).toMatchObject({ status: 'FAILED', ambiguous: true });
   });
 });

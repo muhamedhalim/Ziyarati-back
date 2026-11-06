@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Not, Repository } from 'typeorm';
 
 import { ScheduledNotification } from '../../entities/Notifications/ScheduledNotification';
+import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
 import { DELIVERY_STATUS, DeliveryStatus } from './notification.constants';
 
 export type DeliveryEvent = DeliveryStatus;
@@ -22,19 +23,42 @@ export type DeliveryResultOut =
  */
 @Injectable()
 export class NotificationDeliveryService {
-
   constructor(
     @InjectRepository(ScheduledNotification)
     private readonly scheduled: Repository<ScheduledNotification>,
   ) {}
 
-  async recordDelivery(providerRef: string, event: DeliveryEvent): Promise<DeliveryResultOut> {
+  /**
+   * `opts.tenantId` (the webhook event's own resolved tenant) confines the write
+   * to that clinic's rows; the legacy status-only webhook passes none and keeps
+   * the global `provider_ref` match. `errorCode`/`errorTitle` are Meta's reason
+   * for an asynchronous failure, kept on `failure_reason` (scrubbed).
+   */
+  async recordDelivery(
+    providerRef: string,
+    event: DeliveryEvent,
+    opts: { tenantId?: string; errorCode?: number; errorTitle?: string } = {},
+  ): Promise<DeliveryResultOut> {
     if (!providerRef) return { updated: false, reason: 'missing-provider-ref' };
+    const scope = opts.tenantId ? { tenant: { id: opts.tenantId } } : {};
 
     if (event === DELIVERY_STATUS.FAILED) {
+      const reason =
+        opts.errorCode !== undefined || opts.errorTitle
+          ? scrubFailureReason(
+              `META_DELIVERY_FAILED${opts.errorCode !== undefined ? ` ${opts.errorCode}` : ''}${opts.errorTitle ? `: ${opts.errorTitle}` : ''}`,
+            )
+          : undefined;
       const res = await this.scheduled.update(
-        { provider_ref: providerRef, delivery_status: Not(DELIVERY_STATUS.FAILED) },
-        { delivery_status: DELIVERY_STATUS.FAILED },
+        {
+          provider_ref: providerRef,
+          delivery_status: Not(DELIVERY_STATUS.FAILED),
+          ...scope,
+        },
+        {
+          delivery_status: DELIVERY_STATUS.FAILED,
+          ...(reason ? { failure_reason: reason } : {}),
+        },
       );
       return (res.affected ?? 0) > 0
         ? { updated: true, delivery: DELIVERY_STATUS.FAILED }
@@ -47,15 +71,26 @@ export class NotificationDeliveryService {
     let updated = false;
     if (target >= 1) {
       const r = await this.scheduled.update(
-        { provider_ref: providerRef, delivery_status: DELIVERY_STATUS.NONE },
+        {
+          provider_ref: providerRef,
+          delivery_status: DELIVERY_STATUS.NONE,
+          ...scope,
+        },
         { delivery_status: DELIVERY_STATUS.ACCEPTED },
       );
       updated ||= (r.affected ?? 0) > 0;
     }
     if (target >= 2) {
       const r = await this.scheduled.update(
-        { provider_ref: providerRef, delivery_status: In([DELIVERY_STATUS.NONE, DELIVERY_STATUS.ACCEPTED]) },
-        { delivery_status: DELIVERY_STATUS.DELIVERED, delivered_at: new Date() },
+        {
+          provider_ref: providerRef,
+          delivery_status: In([DELIVERY_STATUS.NONE, DELIVERY_STATUS.ACCEPTED]),
+          ...scope,
+        },
+        {
+          delivery_status: DELIVERY_STATUS.DELIVERED,
+          delivered_at: new Date(),
+        },
       );
       updated ||= (r.affected ?? 0) > 0;
     }
@@ -63,7 +98,12 @@ export class NotificationDeliveryService {
       const r = await this.scheduled.update(
         {
           provider_ref: providerRef,
-          delivery_status: In([DELIVERY_STATUS.NONE, DELIVERY_STATUS.ACCEPTED, DELIVERY_STATUS.DELIVERED]),
+          delivery_status: In([
+            DELIVERY_STATUS.NONE,
+            DELIVERY_STATUS.ACCEPTED,
+            DELIVERY_STATUS.DELIVERED,
+          ]),
+          ...scope,
         },
         { delivery_status: DELIVERY_STATUS.READ },
       );
@@ -72,8 +112,13 @@ export class NotificationDeliveryService {
 
     if (!updated) {
       // Either no such provider_ref, or already at/ahead of this state.
-      const exists = await this.scheduled.exists({ where: { provider_ref: providerRef } });
-      return { updated: false, reason: exists ? 'no-forward-transition' : 'recipient-not-found' };
+      const exists = await this.scheduled.exists({
+        where: { provider_ref: providerRef, ...scope },
+      });
+      return {
+        updated: false,
+        reason: exists ? 'no-forward-transition' : 'recipient-not-found',
+      };
     }
     return { updated: true, delivery: event };
   }

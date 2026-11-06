@@ -7,6 +7,7 @@ import { NotificationLog } from '../../entities/Notifications/NotificationLog';
 import { WhatsappContact } from '../../entities/WhatsApp/WhatsappContact';
 import { Customer } from '../../entities/CRM/Customer';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
+import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
 import { AppError, ErrorCode } from '../../common/errors';
 
 import { QueueService } from '../../queue/queue.service';
@@ -24,6 +25,7 @@ import {
   WHATSAPP_RECIPIENT_TYPE,
   WHATSAPP_SENDING_STALE_MS,
   SEND_REFUSAL_REASON,
+  WHATSAPP_CONNECTION_STATUS,
 } from './whatsapp.constants';
 import {
   missingVariables,
@@ -52,6 +54,9 @@ interface ResolvedRecipient {
 }
 
 const PG_UNIQUE_VIOLATION = '23505';
+
+/** Meta Graph `OAuthException`: token expired, revoked or invalidated. */
+const META_INVALID_TOKEN_CODE = 190;
 
 /**
  * Cloud API error codes that mean the TEMPLATE is the problem (not the
@@ -89,7 +94,21 @@ export class WhatsappExecutionService {
     private readonly subscriptions: SubscriptionService,
     // Optional so direct-construction tests keep working; Nest injects it.
     @Optional() private readonly config?: ConfigService,
+    // Optional + last so direct-construction tests keep working; Nest injects it.
+    @Optional()
+    @InjectRepository(WhatsappAccount)
+    private readonly accountsRepo?: Repository<WhatsappAccount>,
   ) {}
+
+  /** No-op stand-in when the repository was not injected (direct constructions). */
+  private get accounts(): Pick<Repository<WhatsappAccount>, 'update'> {
+    return (
+      this.accountsRepo ?? {
+        update: () =>
+          Promise.resolve({ affected: 0, raw: [], generatedMaps: [] }),
+      }
+    );
+  }
 
   /**
    * Sends a template message immediately and records the outcome.
@@ -380,6 +399,32 @@ export class WhatsappExecutionService {
         });
     }
 
+    // Meta error 190 = the access token is expired / revoked / invalidated. Every
+    // further send would fail the same way, so the account is marked EXPIRED: the
+    // resolver then stops offering it and the clinic sees "reauthorize" instead
+    // of a stream of failed messages. Only moves a CONNECTED account.
+    if (!result.success && result.errorCode === META_INVALID_TOKEN_CODE) {
+      await this.accounts
+        .update(
+          {
+            id: account.id,
+            tenant: { id: tenantId },
+            connection_status: WHATSAPP_CONNECTION_STATUS.CONNECTED,
+          },
+          { connection_status: WHATSAPP_CONNECTION_STATUS.EXPIRED },
+        )
+        .then(() =>
+          this.logger.warn(
+            `WhatsApp account ${account.id} marked EXPIRED after Meta error 190 (tenant=${tenantId})`,
+          ),
+        )
+        .catch((err: unknown) =>
+          this.logger.warn(
+            `Could not mark account ${account.id} expired: ${(err as Error)?.message}`,
+          ),
+        );
+    }
+
     // Only successful sends actually cost quota (unchanged, pre-existing
     // behavior) — a failure releases the reservation taken above.
     if (!result.success) {
@@ -420,6 +465,8 @@ export class WhatsappExecutionService {
       // failure that will repeat from one worth retrying — see
       // notifications/meta-error-classification.ts.
       errorCode: result.success ? undefined : result.errorCode,
+      // Possibly delivered: the caller must not resend on its own.
+      ambiguous: result.success ? undefined : result.ambiguous === true,
       recipient: {
         type: recipient.recipientType,
         id: recipient.recipientId,

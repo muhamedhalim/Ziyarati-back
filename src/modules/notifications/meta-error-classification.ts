@@ -16,12 +16,18 @@ export type SendFailureClass = 'permanent' | 'transient';
 
 /** The recipient, template or request itself is wrong — the same call fails again. */
 const PERMANENT_CODES = new Set<number>([
+  10, // permission denied (the token lacks whatsapp_business_messaging)
   100, // invalid parameter
+  190, // access token expired / revoked — needs a reconnect, not a retry
+  200, // permissions error
   131008, // required parameter missing
   131009, // parameter value invalid
   131026, // message undeliverable (not a WhatsApp user, blocked, old client)
   131047, // re-engagement: outside the 24h window
   131049, // Meta withheld a marketing message to protect the user experience
+  131030, // recipient not in the allowed list (test number)
+  131031, // business account locked
+  131042, // business eligibility / payment issue
   131051, // unsupported message type
   132000, // template parameter count mismatch
   132001, // template does not exist in that language
@@ -30,6 +36,7 @@ const PERMANENT_CODES = new Set<number>([
   132012, // template parameter format mismatch
   132015, // template paused
   132016, // template disabled
+  132018, // a parameter contains a newline/tab or 4+ consecutive spaces
 ]);
 
 /** Capacity or a passing fault — a later attempt can succeed. */

@@ -528,7 +528,9 @@ describe('NotificationRuleLibraryService', () => {
       );
       await service.configure(TENANT, 'r', { whatsappTemplateId: null }, ACTOR);
       const saved = rules.save.mock.calls[0][0];
-      expect(saved.template).toBeUndefined();
+      // `null`, not `undefined`: save() skips undefined, which used to keep the
+      // old template linked after "None".
+      expect(saved.template).toBeNull();
       expect(saved.is_active).toBe(false);
     });
 

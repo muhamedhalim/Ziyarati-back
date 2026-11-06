@@ -705,9 +705,33 @@ describe('WhatsappWebhookService', () => {
 
       await service.processEvent('evt-2');
 
+      // Scoped to the event's own tenant (a status can only move that clinic's rows).
       expect(notifDelivery.recordDelivery).toHaveBeenCalledWith(
         'wamid.9',
         DELIVERY_STATUS.DELIVERED,
+        expect.objectContaining({ tenantId: TENANT }),
+      );
+    });
+
+    it("keeps Meta's reason for an asynchronous failure", async () => {
+      const body = statusBody('wamid.11', 'failed') as {
+        entry: Array<{ changes: Array<{ value: { statuses: object[] } }> }>;
+      };
+      Object.assign(body.entry[0].changes[0].value.statuses[0], {
+        errors: [{ code: 131026, title: 'Message undeliverable' }],
+      });
+      webhooks.findOne.mockResolvedValueOnce({
+        id: 'evt-11',
+        processed: false,
+        event_type: 'message_status',
+        payload: body,
+        tenant: { id: TENANT },
+      });
+      await service.processEvent('evt-11');
+      expect(notifDelivery.recordDelivery).toHaveBeenCalledWith(
+        'wamid.11',
+        DELIVERY_STATUS.FAILED,
+        { tenantId: TENANT, errorCode: 131026, errorTitle: 'Message undeliverable' },
       );
     });
 
@@ -1246,6 +1270,84 @@ describe('WhatsappWebhookService', () => {
         await service.processEvent('evt-1');
         expect(templateSync.applyWebhookEvent).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  // ── Messaging audit 2026-11-06: the authenticated admin API cannot forge events ──
+  describe('manual (admin API) events are diagnostic notes, never processed', () => {
+    it('create() stores the row already processed under a manual: key and never enqueues it', async () => {
+      const saved = await service.create(TENANT, {
+        eventType: 'message_status',
+        payload: statusBody('wamid.victim', 'read'),
+        idempotencyKey: 'abc',
+        processed: false,
+      } as never);
+      expect(saved).toMatchObject({
+        processed: true,
+        idempotency_key: 'manual:abc',
+      });
+      expect(queue.enqueueWhatsappWebhook).not.toHaveBeenCalled();
+    });
+
+    it('retry() refuses a manual event (it would replay content Meta never sent)', async () => {
+      webhooks.findOne.mockResolvedValueOnce({
+        id: 'evt-m',
+        processed: true,
+        idempotency_key: 'manual:x',
+        tenant: { id: TENANT },
+      });
+      await expect(service.retry(TENANT, 'evt-m')).rejects.toThrow(
+        'Only events received from Meta can be retried',
+      );
+      expect(queue.enqueueWhatsappWebhook).not.toHaveBeenCalled();
+    });
+
+    it('update() refuses to rewrite the payload / type / key of a stored event', async () => {
+      webhooks.findOne.mockResolvedValue({
+        id: 'evt-s',
+        processed: true,
+        idempotency_key: 'status:wamid.1:sent',
+        payload: statusBody('wamid.1', 'sent'),
+        tenant: { id: TENANT },
+      });
+      for (const dto of [
+        { payload: statusBody('wamid.other', 'read') },
+        { eventType: 'message_template_status_update' },
+        { idempotencyKey: 'x' },
+      ]) {
+        await expect(
+          service.update(TENANT, 'evt-s', dto as never),
+        ).rejects.toThrow('immutable');
+      }
+      expect(webhooks.save).not.toHaveBeenCalled();
+    });
+
+    it('update() still lets an operator flip processed on a Meta event', async () => {
+      webhooks.findOne.mockResolvedValueOnce({
+        id: 'evt-s',
+        processed: true,
+        idempotency_key: 'status:wamid.1:sent',
+        tenant: { id: TENANT },
+      });
+      await expect(
+        service.update(TENANT, 'evt-s', { processed: false } as never),
+      ).resolves.toMatchObject({ processed: false });
+    });
+
+    it('processEvent() refuses a manual event even if it was queued somehow', async () => {
+      webhooks.findOne.mockResolvedValueOnce({
+        id: 'evt-m',
+        processed: false,
+        idempotency_key: 'manual:x',
+        event_type: 'message_status',
+        payload: statusBody('wamid.victim', 'read'),
+        tenant: { id: TENANT },
+      });
+      await expect(service.processEvent('evt-m')).resolves.toEqual({
+        processed: false,
+        reason: 'manual-event',
+      });
+      expect(notifDelivery.recordDelivery).not.toHaveBeenCalled();
     });
   });
 });

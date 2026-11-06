@@ -828,7 +828,7 @@ export class WhatsappTemplateService {
         await this.assertAccount(tenantId, dto.accountId);
         template.whatsapp_account = { id: dto.accountId } as WhatsappAccount;
       } else {
-        template.whatsapp_account = undefined;
+        template.whatsapp_account = null as unknown as WhatsappAccount;
       }
     }
     if (dto.name !== undefined) template.name = dto.name;

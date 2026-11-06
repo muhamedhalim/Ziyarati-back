@@ -33,7 +33,7 @@ export class NotificationTemplate {
    * This is the DEFAULT/fallback variant — see `provider_template_id_ar`.
    */
   @Column({ type: 'uuid', nullable: true })
-  provider_template_id?: string;
+  provider_template_id?: string | null;
 
   /**
    * M-10/CAP-I18N (T157 gap-closure): optional Arabic-language sibling
@@ -44,7 +44,7 @@ export class NotificationTemplate {
    * Arabic variant linked, falls back to `provider_template_id` unchanged.
    */
   @Column({ type: 'uuid', nullable: true })
-  provider_template_id_ar?: string;
+  provider_template_id_ar?: string | null;
 
   /** Default template variable values (overridden per-notification). */
   @Column({ type: 'jsonb', nullable: true })

@@ -1,8 +1,5 @@
-import {
-  Injectable,
-  Logger,
-  Optional,
-} from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   Between,
@@ -51,6 +48,23 @@ import { WEBHOOK_SIGNATURE_SCHEME } from '../integration-platform/integration-pl
 import { COEXISTENCE_SYNC_STATUS } from './whatsapp.constants';
 
 const PG_UNIQUE_VIOLATION = '23505';
+
+/**
+ * Prefix of the idempotency key of every event created through the
+ * AUTHENTICATED admin API (`POST /whatsapp/webhooks`) rather than received,
+ * signed, from Meta. Such a row is a diagnostic note: it is stored as already
+ * processed, can never be re-queued, and the worker refuses it. Without this a
+ * clinic manager could write a `message_status` "read" or a template "APPROVED"
+ * event themselves, retry it, and have the worker apply it as if Meta had sent
+ * it (and the delivery lookup was by global `wamid`, so even across tenants).
+ * Keys derived from Meta payloads (`status:` / `message:` / `tpl:` / `echo:` /
+ * content hashes) never start with it.
+ */
+export const MANUAL_WEBHOOK_KEY_PREFIX = 'manual:';
+
+function isManualEvent(row: Pick<WhatsappWebhook, 'idempotency_key'>): boolean {
+  return !!row.idempotency_key?.startsWith(MANUAL_WEBHOOK_KEY_PREFIX);
+}
 
 /**
  * Change fields that describe a TEMPLATE rather than a message. Their payload
@@ -329,12 +343,21 @@ export class WhatsappWebhookService {
     const statuses = (value?.statuses ?? []) as Array<{
       id?: string;
       status?: string;
+      errors?: Array<{ code?: number; title?: string }>;
     }>;
     for (const st of statuses) {
       if (!st?.id) continue;
       const notifEvent = this.mapDeliveryStatus(st.status);
       if (notifEvent)
-        await this.notifDelivery.recordDelivery(st.id, notifEvent);
+        // Scoped to THIS event's tenant: a status can only move a row of the
+        // clinic whose number Meta delivered it for. Meta's own reason for an
+        // asynchronous failure (e.g. 131026 undeliverable) is kept — before,
+        // only "FAILED" survived and nobody could tell why.
+        await this.notifDelivery.recordDelivery(st.id, notifEvent, {
+          tenantId,
+          errorCode: st.errors?.[0]?.code,
+          errorTitle: st.errors?.[0]?.title,
+        });
 
       const recipientEvent = this.mapRecipientDelivery(st.status);
       if (recipientEvent) {
@@ -413,7 +436,12 @@ export class WhatsappWebhookService {
     }
   }
 
-  /** Authenticated manual create of a webhook log entry. */
+  /**
+   * Authenticated manual create of a webhook log entry — a DIAGNOSTIC NOTE only.
+   * Stored already processed under a `manual:` key and never handed to the
+   * worker (see MANUAL_WEBHOOK_KEY_PREFIX): only a payload Meta signed may
+   * change delivery or template state.
+   */
   create(
     tenantId: string,
     dto: CreateWhatsappWebhookDto,
@@ -422,8 +450,8 @@ export class WhatsappWebhookService {
       tenant: { id: tenantId } as Tenant,
       event_type: dto.eventType,
       payload: dto.payload,
-      idempotency_key: dto.idempotencyKey,
-      processed: dto.processed ?? false,
+      idempotency_key: `${MANUAL_WEBHOOK_KEY_PREFIX}${dto.idempotencyKey ?? randomUUID()}`,
+      processed: true,
     });
     return this.webhooks.save(row);
   }
@@ -470,11 +498,30 @@ export class WhatsappWebhookService {
     dto: UpdateWhatsappWebhookDto,
   ): Promise<WhatsappWebhook> {
     const row = await this.findOne(tenantId, id);
-    if (dto.eventType !== undefined) row.event_type = dto.eventType;
-    if (dto.payload !== undefined) row.payload = dto.payload;
-    if (dto.idempotencyKey !== undefined)
-      row.idempotency_key = dto.idempotencyKey;
-    if (dto.processed !== undefined) row.processed = dto.processed;
+    // What Meta signed is evidence, not a draft: rewriting the payload, type or
+    // key of a stored event and then retrying it would replay content Meta never
+    // sent. Only the `processed` flag stays editable (`retry` re-reads the
+    // original signed payload).
+    if (
+      dto.eventType !== undefined ||
+      dto.payload !== undefined ||
+      dto.idempotencyKey !== undefined
+    ) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message:
+          'A stored webhook event is immutable; only its processed flag can be changed.',
+        publicContext: { reason: 'WEBHOOK_EVENT_IMMUTABLE' },
+      });
+    }
+    if (dto.processed !== undefined) {
+      if (dto.processed === false && isManualEvent(row)) {
+        throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+          message: 'A manually created event can never be processed.',
+          publicContext: { reason: 'MANUAL_WEBHOOK_EVENT' },
+        });
+      }
+      row.processed = dto.processed;
+    }
     return this.webhooks.save(row);
   }
 
@@ -488,6 +535,13 @@ export class WhatsappWebhookService {
    */
   async retry(tenantId: string, id: string): Promise<WhatsappWebhook> {
     const row = await this.findOne(tenantId, id);
+    if (isManualEvent(row)) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message:
+          'Only events received from Meta can be retried; a manually created event is a note.',
+        publicContext: { reason: 'MANUAL_WEBHOOK_EVENT' },
+      });
+    }
     row.processed = false;
     const saved = await this.webhooks.save(row);
     await this.queue.enqueueWhatsappWebhook({ webhookEventId: id, tenantId });
@@ -513,6 +567,12 @@ export class WhatsappWebhookService {
     if (!event) return { processed: false, reason: 'event-missing' };
     if (event.processed)
       return { processed: false, reason: 'already-processed' };
+    // Defence in depth: whatever path queued it, an event that did not arrive
+    // signed from Meta never changes delivery, template or conversation state.
+    if (isManualEvent(event)) {
+      await this.markProcessed(event.id);
+      return { processed: false, reason: 'manual-event' };
+    }
 
     const tenantId = event.tenant?.id;
     if (!tenantId) {
@@ -648,7 +708,9 @@ export class WhatsappWebhookService {
     // The tenant is whoever already OWNS that exact (waba_id, template id)
     // row — an event can attribute itself only to an existing template, never
     // introduce one.
-    const templateEvent = this.templateEventFromBody(payload as WhatsappWebhookBody);
+    const templateEvent = this.templateEventFromBody(
+      payload as WhatsappWebhookBody,
+    );
     if (templateEvent) {
       const tenants = await this.templateSync?.tenantsForTemplate(
         templateEvent.wabaId,
@@ -682,7 +744,8 @@ export class WhatsappWebhookService {
     body: WhatsappWebhookBody | undefined,
   ): TemplateWebhookEvent | undefined {
     const entries =
-      body?.entry ?? (body?.payload as { entry?: MetaWebhookEntry[] } | undefined)?.entry;
+      body?.entry ??
+      (body?.payload as { entry?: MetaWebhookEntry[] } | undefined)?.entry;
     const entry = entries?.[0];
     const change = entry?.changes?.[0];
     const field = change?.field;
@@ -691,7 +754,9 @@ export class WhatsappWebhookService {
     const value = (change?.value ?? {}) as Record<string, unknown>;
     const rawId = value.message_template_id;
     const templateId =
-      typeof rawId === 'number' || typeof rawId === 'string' ? String(rawId) : undefined;
+      typeof rawId === 'number' || typeof rawId === 'string'
+        ? String(rawId)
+        : undefined;
     const wabaId = entry?.id !== undefined ? String(entry.id) : undefined;
     const eventTime = Number(entry?.time);
     if (!templateId || !wabaId || !Number.isFinite(eventTime)) return undefined;
@@ -708,7 +773,9 @@ export class WhatsappWebhookService {
       event: typeof value.event === 'string' ? value.event : undefined,
       reason: typeof value.reason === 'string' ? value.reason : null,
       rejectionRecommendation:
-        typeof rejection?.recommendation === 'string' ? rejection.recommendation : undefined,
+        typeof rejection?.recommendation === 'string'
+          ? rejection.recommendation
+          : undefined,
       category: isCategory
         ? typeof value.new_category === 'string'
           ? value.new_category
@@ -716,7 +783,8 @@ export class WhatsappWebhookService {
         : typeof value.message_template_category === 'string'
           ? value.message_template_category
           : undefined,
-      impendingCategoryChange: isCategory && value.correct_category !== undefined,
+      impendingCategoryChange:
+        isCategory && value.correct_category !== undefined,
     };
   }
 

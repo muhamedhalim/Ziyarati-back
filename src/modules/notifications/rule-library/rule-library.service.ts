@@ -187,7 +187,8 @@ export class NotificationRuleLibraryService {
               dto.whatsappTemplateId,
             ),
           } as NotificationTemplate)
-        : undefined;
+        : // `null` clears the FK; `undefined` would be skipped by save().
+          null;
       // Changing the template of a RUNNING rule must not leave it pointing at nothing.
       if (!dto.whatsappTemplateId && rule.is_active) rule.is_active = false;
     }

@@ -16,7 +16,8 @@ import { NOTIFICATION_CHANNELS_LIST } from '../notification.constants';
  */
 export class CreateNotificationTemplateDto {
   @ApiProperty({
-    description: 'Human-readable template name (unique-ish per tenant by convention).',
+    description:
+      'Human-readable template name (unique-ish per tenant by convention).',
     example: 'Appointment Reminder (24h)',
     maxLength: 100,
   })
@@ -46,7 +47,8 @@ export class CreateNotificationTemplateDto {
   channel?: string;
 
   @ApiPropertyOptional({
-    description: 'Arabic message body. May contain placeholders like `{{customerName}}`.',
+    description:
+      'Arabic message body. May contain placeholders like `{{customerName}}`.',
     example: 'مرحباً {{customerName}}، نذكّرك بموعدك غداً الساعة {{time}}.',
   })
   @IsOptional()
@@ -54,8 +56,10 @@ export class CreateNotificationTemplateDto {
   contentAr?: string;
 
   @ApiPropertyOptional({
-    description: 'English message body. May contain placeholders like `{{customerName}}`.',
-    example: 'Hi {{customerName}}, a reminder of your appointment tomorrow at {{time}}.',
+    description:
+      'English message body. May contain placeholders like `{{customerName}}`.',
+    example:
+      'Hi {{customerName}}, a reminder of your appointment tomorrow at {{time}}.',
   })
   @IsOptional()
   @IsString()
@@ -72,13 +76,14 @@ export class CreateNotificationTemplateDto {
 
   @ApiPropertyOptional({
     description:
-      'For channel=WHATSAPP: the approved WhatsappTemplate id to send (default/fallback variant). Must belong to the caller\'s tenant.',
+      "For channel=WHATSAPP: the approved WhatsappTemplate id to send (default/fallback variant). Must belong to the caller's tenant.",
     format: 'uuid',
     example: 'a1b2c3d4-0000-0000-0000-000000000300',
   })
+  // `null` (on update) unlinks; an omitted key leaves the link unchanged.
   @IsOptional()
   @IsUUID()
-  providerTemplateId?: string;
+  providerTemplateId?: string | null;
 
   @ApiPropertyOptional({
     description:
@@ -88,5 +93,5 @@ export class CreateNotificationTemplateDto {
   })
   @IsOptional()
   @IsUUID()
-  providerTemplateIdAr?: string;
+  providerTemplateIdAr?: string | null;
 }

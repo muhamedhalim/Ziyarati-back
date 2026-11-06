@@ -163,7 +163,7 @@ export class NotificationsProcessor extends WorkerHost {
           data.tenantId,
           data.notificationId,
         );
-        if (outcome.status === 'rate_limited') {
+        if (outcome.status === 'rate_limited' || outcome.status === 'not_due') {
           // Defer WITHOUT consuming an attempt (tenant pacing, not a failure).
           await job.moveToDelayed(Date.now() + outcome.retryAfterMs, token);
           throw new DelayedError();

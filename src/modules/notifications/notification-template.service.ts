@@ -200,7 +200,9 @@ export class NotificationTemplateService {
             undefined,
             dto.providerTemplateId === template.provider_template_id,
           )
-        : undefined;
+        : // `null`, not `undefined`: TypeORM's save() skips an undefined
+          // property, so "None" used to leave the old link in place.
+          null;
     }
     if (dto.providerTemplateIdAr !== undefined) {
       template.provider_template_id_ar = dto.providerTemplateIdAr
@@ -210,7 +212,7 @@ export class NotificationTemplateService {
             'ar',
             dto.providerTemplateIdAr === template.provider_template_id_ar,
           )
-        : undefined;
+        : null;
     }
     return this.templates.save(template);
   }

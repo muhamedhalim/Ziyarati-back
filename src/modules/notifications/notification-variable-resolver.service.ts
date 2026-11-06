@@ -17,6 +17,48 @@ import {
   urlButtonParameters,
 } from '../whatsapp/template-variables.util';
 
+/**
+ * Names a clinic can write inside a free-text (email) body, mapped to the SAME
+ * closed source vocabulary a WhatsApp binding uses. Both the source key itself
+ * (`patient_name`) and the camelCase spellings the template editor has always
+ * shown (`{{customerName}}`, `{cancelUrl}`) are accepted.
+ */
+const TEXT_PLACEHOLDER_SOURCES: Record<string, WhatsappTemplateVariableSource> =
+  {
+    patient_name: SRC.PATIENT_NAME,
+    patientName: SRC.PATIENT_NAME,
+    customer_name: SRC.PATIENT_NAME,
+    customerName: SRC.PATIENT_NAME,
+    patient_first_name: SRC.PATIENT_FIRST_NAME,
+    firstName: SRC.PATIENT_FIRST_NAME,
+    clinic_name: SRC.CLINIC_NAME,
+    clinicName: SRC.CLINIC_NAME,
+    branch_name: SRC.BRANCH_NAME,
+    branchName: SRC.BRANCH_NAME,
+    doctor_name: SRC.DOCTOR_NAME,
+    doctorName: SRC.DOCTOR_NAME,
+    appointment_date: SRC.APPOINTMENT_DATE,
+    appointmentDate: SRC.APPOINTMENT_DATE,
+    date: SRC.APPOINTMENT_DATE,
+    appointment_time: SRC.APPOINTMENT_TIME,
+    appointmentTime: SRC.APPOINTMENT_TIME,
+    time: SRC.APPOINTMENT_TIME,
+    cancel_url: SRC.CANCEL_URL,
+    cancelUrl: SRC.CANCEL_URL,
+    reschedule_url: SRC.RESCHEDULE_URL,
+    rescheduleUrl: SRC.RESCHEDULE_URL,
+  };
+
+/** `{{name}}` (always a placeholder) or `{name}` (a placeholder only when known). */
+const TEXT_PLACEHOLDER =
+  /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}|\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+
+export interface RenderedText {
+  text: string;
+  /** Placeholder names that could not be filled — the message must NOT go out. */
+  unresolved: string[];
+}
+
 export interface ResolvedTemplateVariables {
   /** Values for the template's placeholders (plus any pass-through extras). */
   variables: Record<string, unknown>;
@@ -129,6 +171,78 @@ export class NotificationVariableResolver {
       else unresolved.push({ placeholder: name, source });
     }
     return { variables: out, unresolved };
+  }
+
+  /**
+   * Fills the placeholders of a free-text body (the email channel) from the same
+   * trusted rows and the same per-message values (`cancelUrl`, `rescheduleUrl`)
+   * as `resolve`. A `{{name}}` that is neither a known source nor a supplied
+   * value is reported unresolved; a single-brace `{word}` that is not a known
+   * name is ordinary text and left alone. Values are inserted as plain text —
+   * the email channel HTML-escapes the whole body afterwards.
+   */
+  async renderText(
+    tenantId: string,
+    text: string,
+    input: {
+      customer: Pick<Customer, 'id' | 'full_name'>;
+      appointmentId?: string;
+      supplied: Record<string, unknown>;
+      /** `ar…` or `en…` — date/time wording follows it. */
+      language: string;
+    },
+  ): Promise<RenderedText> {
+    const names = new Set<string>();
+    for (const m of text.matchAll(TEXT_PLACEHOLDER)) names.add(m[1] ?? m[2]);
+    if (names.size === 0) return { text, unresolved: [] };
+
+    const sources = [...names]
+      .map((n) => TEXT_PLACEHOLDER_SOURCES[n])
+      .filter(Boolean);
+    const needsAppointment = sources.some((s) =>
+      [
+        SRC.APPOINTMENT_DATE,
+        SRC.APPOINTMENT_TIME,
+        SRC.DOCTOR_NAME,
+        SRC.BRANCH_NAME,
+      ].includes(s as never),
+    );
+    const appointment =
+      needsAppointment && input.appointmentId
+        ? await this.loadAppointment(
+            tenantId,
+            input.appointmentId,
+            input.customer.id,
+          )
+        : undefined;
+    const clinicName = sources.includes(SRC.CLINIC_NAME)
+      ? await this.loadClinicName(tenantId)
+      : undefined;
+    const ctx = {
+      customer: input.customer,
+      appointment,
+      clinicName,
+      locale: this.localeOf(input.language),
+      supplied: input.supplied,
+    };
+
+    const unresolved = new Set<string>();
+    const out = text.replace(
+      TEXT_PLACEHOLDER,
+      (whole, doubleName?: string, singleName?: string) => {
+        const name = (doubleName ?? singleName) as string;
+        const source = TEXT_PLACEHOLDER_SOURCES[name];
+        const value = source
+          ? this.valueFor(source, ctx)
+          : this.clean(input.supplied[name]);
+        if (this.hasValue(value)) return String(value);
+        // An unknown single-brace word is just text, e.g. "{note}".
+        if (!doubleName && !source) return whole;
+        unresolved.add(name);
+        return whole;
+      },
+    );
+    return { text: out, unresolved: [...unresolved] };
   }
 
   private valueFor(

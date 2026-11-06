@@ -112,7 +112,8 @@ export class NotificationRuleService {
         await this.assertTemplate(tenantId, dto.templateId);
         rule.template = { id: dto.templateId } as NotificationTemplate;
       } else {
-        rule.template = undefined;
+        // `null` clears the FK; `undefined` is silently skipped by save().
+        rule.template = null;
       }
     }
     if (dto.triggerEvent !== undefined) rule.trigger_event = dto.triggerEvent;

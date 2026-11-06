@@ -296,6 +296,7 @@ export class NotificationEventListener {
     if (!event.customerId) return; // no customer to notify
     await this.dispatch(event.tenantId, PAYMENT_EVENT.SUCCEEDED, {
       customerId: event.customerId,
+      paymentId: event.paymentId,
     });
   }
 
@@ -304,6 +305,7 @@ export class NotificationEventListener {
     if (!event.customerId) return;
     await this.dispatch(event.tenantId, PAYMENT_EVENT.REFUNDED, {
       customerId: event.customerId,
+      paymentId: event.paymentId,
     });
   }
 
@@ -312,6 +314,7 @@ export class NotificationEventListener {
     if (!event.customerId) return;
     await this.dispatch(event.tenantId, PAYMENT_EVENT.FAILED, {
       customerId: event.customerId,
+      paymentId: event.paymentId,
     });
   }
 
@@ -447,6 +450,8 @@ export class NotificationEventListener {
       appointmentId?: string;
       tenantId?: string;
       userId?: string;
+      /** Payment events: keys the row so a re-emitted event cannot send twice. */
+      paymentId?: string;
     },
     extraVariables?: Record<string, unknown>,
     opts: { onlyBefore?: boolean; discriminator?: number } = {},
@@ -463,6 +468,8 @@ export class NotificationEventListener {
 
     for (const rule of activeRules) {
       if (!rule.template) continue; // rule has no template — cannot dispatch
+      // A deactivated message template is the clinic saying "stop sending this".
+      if (rule.template.is_active === false) continue;
       if (opts.onlyBefore && rule.anchor !== 'BEFORE_APPOINTMENT_START')
         continue;
 
@@ -511,11 +518,15 @@ export class NotificationEventListener {
 
         // Deterministic key: the same rule never schedules the same logical
         // message twice, however often the event is delivered.
-        const sourceRef = context.appointmentId
+        // A payment event is keyed by its payment (stored in the id slot of
+        // the same shape): `staleReason` never judges a `payment.*` kind
+        // against an appointment, so it is idempotency only.
+        const keyId = context.appointmentId ?? context.paymentId;
+        const sourceRef = keyId
           ? buildRuleSourceRef({
               ruleId: rule.id,
               kind: startAt ? 'before' : kindOfTrigger(trigger),
-              appointmentId: context.appointmentId,
+              appointmentId: keyId,
               startEpoch: startAt ? startAt.getTime() : opts.discriminator,
             })
           : undefined;

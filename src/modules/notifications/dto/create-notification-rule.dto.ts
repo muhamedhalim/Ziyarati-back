@@ -19,6 +19,29 @@ export const NOTIFICATION_RULE_ANCHORS = [
 export type NotificationRuleAnchor = (typeof NOTIFICATION_RULE_ANCHORS)[number];
 
 /**
+ * The triggers a hand-made rule can use: events that are really emitted AND
+ * carry a patient the dispatcher can message. Anything else used to be stored
+ * and then never fire (`appointment.missed`, `payment.due`, … are not emitted)
+ * or fail every time (`subscription.*` / `handover.*` have no CUSTOMER
+ * recipient, so dispatch refuses them as INVALID_RECIPIENT). Ready-made rules
+ * (`rule_key`) are inserted by the rule library, not through this DTO.
+ */
+export const SUPPORTED_RULE_TRIGGERS = [
+  'appointment.created',
+  'appointment.confirmed',
+  'appointment.cancelled',
+  'appointment.completed',
+  'appointment.rescheduled',
+  'appointment.no_show',
+  'appointment.in_progress',
+  // Template source for Settings -> Reminders (ReminderSchedulerService).
+  'appointment.reminder',
+  'payment.succeeded',
+  'payment.refunded',
+  'payment.failed',
+] as const;
+
+/**
  * Creates an automation rule for the caller's tenant: when `trigger_event`
  * fires, a notification (using `template`) is scheduled `delay_minutes` after
  * (or before, via the trigger's own semantics) the event.
@@ -26,23 +49,30 @@ export type NotificationRuleAnchor = (typeof NOTIFICATION_RULE_ANCHORS)[number];
 export class CreateNotificationRuleDto {
   @ApiProperty({
     description:
-      'Event that triggers the rule, e.g. `appointment.created`, `appointment.completed`, `appointment.missed`, `payment.due`, `subscription.expiring`.',
+      'Event that triggers the rule — one of SUPPORTED_RULE_TRIGGERS, e.g. `appointment.created`, `appointment.completed`, `payment.succeeded`.',
     example: 'appointment.completed',
     maxLength: 100,
   })
   @IsString()
   @MinLength(1)
   @MaxLength(100)
+  @IsIn(SUPPORTED_RULE_TRIGGERS, {
+    message:
+      'triggerEvent must be one of the supported triggers: ' +
+      SUPPORTED_RULE_TRIGGERS.join(', '),
+  })
   triggerEvent!: string;
 
   @ApiPropertyOptional({
-    description: 'Template to use when the rule fires. Must belong to the caller\'s tenant.',
+    description:
+      "Template to use when the rule fires. Must belong to the caller's tenant.",
     format: 'uuid',
     example: 'a1b2c3d4-0000-0000-0000-000000000300',
   })
+  // `null` (on update) unlinks; an omitted key leaves it unchanged.
   @IsOptional()
   @IsUUID()
-  templateId?: string;
+  templateId?: string | null;
 
   @ApiPropertyOptional({
     description:
@@ -69,7 +99,7 @@ export class CreateNotificationRuleDto {
 
   @ApiPropertyOptional({
     description:
-      '`AFTER_EVENT` (default) — `delayMinutes` after the trigger fires, the pre-existing behaviour. `BEFORE_APPOINTMENT_START` — `delayMinutes` before the appointment\'s own start time, for reminders (S3).',
+      "`AFTER_EVENT` (default) — `delayMinutes` after the trigger fires, the pre-existing behaviour. `BEFORE_APPOINTMENT_START` — `delayMinutes` before the appointment's own start time, for reminders (S3).",
     enum: NOTIFICATION_RULE_ANCHORS,
     default: 'AFTER_EVENT',
     example: 'AFTER_EVENT',

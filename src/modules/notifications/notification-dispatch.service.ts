@@ -1,8 +1,4 @@
-import {
-  Injectable,
-  Logger,
-  Optional,
-} from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
 import { Repository } from 'typeorm';
@@ -36,13 +32,24 @@ import {
   parseRuleSourceRef,
   staleReason,
 } from './rule-library/rule-source-ref';
+import { leadMinutesFromReminderSourceRef } from './reminder-source-ref';
+import { AppointmentStatus } from '../../entities/enums';
 import { AppError as AppErr, ErrorCode } from '../../common/errors';
 
 export type DispatchOutcome =
   | { status: 'sent'; providerRef: string }
   | { status: 'failed_permanent'; reason: string }
   | { status: 'rate_limited'; retryAfterMs: number }
+  /** Fired before `scheduled_at` (a stale delayed job, a moved reminder): re-delay. */
+  | { status: 'not_due'; retryAfterMs: number }
+  /** The provider may have accepted it but never said so: parked, never resent. */
+  | { status: 'uncertain'; reason: string }
   | { status: 'noop'; reason: string };
+
+/** Clock skew tolerated between the scheduler and a worker (and BullMQ timers). */
+const DUE_SKEW_MS = 30_000;
+/** A Settings reminder further than this from `start_at - lead` was not re-anchored. */
+const REMINDER_DRIFT_MS = 60_000;
 
 const NOTIF_RATE_PER_MIN = Number(process.env.NOTIF_RATE_PER_MIN ?? '120');
 const LOG_RETENTION_DAYS = Number(process.env.NOTIF_LOG_RETENTION_DAYS ?? '90');
@@ -103,9 +110,18 @@ export class NotificationDispatchService {
       .where('id = :id', { id })
       .andWhere('"tenantId" = :tenantId', { tenantId })
       .andWhere('status IN (:...claimable)', { claimable: CLAIMABLE_STATUSES })
+      // Only a DUE row is claimable. A job can fire early — a delayed job that
+      // could not be removed when the row was moved later (Redis hiccup, job
+      // locked) still fires at the OLD time — and must not send ahead of time.
+      .andWhere('scheduled_at <= :dueBy', {
+        dueBy: new Date(Date.now() + DUE_SKEW_MS),
+      })
       .execute();
-    if ((claim.affected ?? 0) === 0)
+    if ((claim.affected ?? 0) === 0) {
+      const early = await this.notYetDue(tenantId, id);
+      if (early) return early;
       return { status: 'noop', reason: 'already-claimed-or-terminal' };
+    }
 
     const notification = await this.scheduled.findOne({
       where: { id, tenant: { id: tenantId } },
@@ -130,6 +146,25 @@ export class NotificationDispatchService {
         );
         return { status: 'noop', reason: 'appointment-changed' };
       }
+    }
+
+    // Settings -> Reminders rows are re-checked too: the cancel / re-anchor runs
+    // in an in-process event listener, which a crash or an error can skip.
+    const reminderCheck = await this.checkReminder(notification);
+    if (reminderCheck) return reminderCheck;
+
+    // A deactivated message template is the clinic saying "stop sending this";
+    // rows scheduled before it was switched off obey it too.
+    if (notification.template && notification.template.is_active === false) {
+      await this.scheduled.update(
+        { id },
+        {
+          status: NOTIFICATION_STATUS.CANCELLED,
+          processing_at: null,
+          skip_reason: 'TEMPLATE_INACTIVE',
+        },
+      );
+      return { status: 'noop', reason: 'template-inactive' };
     }
 
     const channel =
@@ -401,6 +436,35 @@ export class NotificationDispatchService {
       );
     }
 
+    // Timed out / reset AFTER the request may have reached Meta. Meta has no
+    // idempotency key for messages, so an automatic retry (or an email "fallback")
+    // could give the patient the same message twice. Parked as SEND_UNCERTAIN:
+    // `send_attempted` stays true, nothing re-queues it, and staff can retry it
+    // deliberately (audited) after checking.
+    if ((res as { ambiguous?: boolean } | undefined)?.ambiguous) {
+      const reason = scrubFailureReason(
+        `META_OUTCOME_UNKNOWN: ${res?.error ?? 'no response from WhatsApp'}`,
+      );
+      await this.scheduled.update(
+        { id },
+        {
+          status: NOTIFICATION_STATUS.SEND_UNCERTAIN,
+          processing_at: null,
+          failure_reason: reason,
+          channel: NOTIFICATION_CHANNEL.WHATSAPP,
+        },
+      );
+      await this.logs.record(tenantId, {
+        templateId: notification.template?.id,
+        recipientType: notification.recipient_type,
+        recipientId: notification.recipient_id,
+        channel: originalChannel,
+        status: NOTIFICATION_STATUS.SEND_UNCERTAIN,
+        errorMessage: reason,
+      });
+      return { status: 'uncertain', reason };
+    }
+
     // Returned FAILED = the provider refused or errored. Whether another attempt
     // can help depends on Meta's code: an invalid number or a paused template
     // fails identically every time (PERMANENT: stop, optionally email), while
@@ -461,10 +525,50 @@ export class NotificationDispatchService {
     originalChannel: string,
   ): Promise<DispatchOutcome> {
     const provider = this.channelFactory.resolve(NOTIFICATION_CHANNEL.EMAIL);
+    const locale =
+      customer.preferred_locale ?? this.config.get<string>('DEFAULT_LOCALE');
     const content = {
       ar: notification.template?.content_ar,
       en: notification.template?.content_en,
     };
+    // Placeholders (`{{patient_name}}`, `{cancelUrl}`, …) are filled from the
+    // same trusted rows the WhatsApp path uses. They used to go out verbatim —
+    // the patient read "{{customerName}}" and never got the cancel link. A
+    // placeholder that cannot be filled blocks the email: a blank is never sent.
+    if (this.variableResolver) {
+      const supplied = {
+        ...(notification.template?.variables ?? {}),
+        ...(notification.variables ?? {}),
+      };
+      const render = (text: string | undefined, lang: string) =>
+        text
+          ? this.variableResolver!.renderText(tenantId, text, {
+              customer,
+              appointmentId: notification.appointment?.id,
+              supplied,
+              language: lang,
+            })
+          : Promise.resolve(undefined);
+      const [ar, en] = await Promise.all([
+        render(content.ar, 'ar'),
+        render(content.en, 'en'),
+      ]);
+      // The same body the email provider will pick (see EmailChannelProvider).
+      const chosen = (locale === 'en' ? en : ar) ?? en ?? ar;
+      if (chosen && chosen.unresolved.length > 0) {
+        return this.permanent(
+          tenantId,
+          notification,
+          originalChannel,
+          `Email placeholder(s) could not be filled: ${chosen.unresolved
+            .map((n) => `{{${n}}}`)
+            .join(', ')}`,
+          { skipReason: 'UNRESOLVED_VARIABLE' },
+        );
+      }
+      content.ar = ar?.text;
+      content.en = en?.text;
+    }
     const result = await provider.send({
       tenantId,
       channel: NOTIFICATION_CHANNEL.EMAIL,
@@ -475,8 +579,7 @@ export class NotificationDispatchService {
       appointmentId: notification.appointment?.id,
       contentAr: content.ar,
       contentEn: content.en,
-      locale:
-        customer.preferred_locale ?? this.config.get<string>('DEFAULT_LOCALE'),
+      locale,
     });
 
     if (result.success && result.providerRef) {
@@ -642,6 +745,84 @@ export class NotificationDispatchService {
   // ──────────────────────────── helpers ──────────────────────────── //
 
   /**
+   * The claim matched nothing. If the row is still waiting and simply not due
+   * yet, report how long to wait (the processor re-delays the job) instead of
+   * calling it handled.
+   */
+  private async notYetDue(
+    tenantId: string,
+    id: string,
+  ): Promise<DispatchOutcome | null> {
+    const row = await this.scheduled.findOne({
+      where: { id, tenant: { id: tenantId } },
+      select: { id: true, status: true, scheduled_at: true },
+    });
+    if (
+      !row ||
+      !CLAIMABLE_STATUSES.includes(row.status as never) ||
+      !row.scheduled_at
+    )
+      return null;
+    const waitMs = new Date(row.scheduled_at).getTime() - Date.now();
+    return waitMs > DUE_SKEW_MS
+      ? { status: 'not_due', retryAfterMs: waitMs }
+      : null;
+  }
+
+  /**
+   * A Settings -> Reminders row (`appointment-reminder:{id}:{lead}`) is re-read
+   * against its appointment, like rule rows are (`staleReason`):
+   *  - appointment gone / cancelled / no-show / completed -> CANCELLED;
+   *  - moved and nobody re-anchored the row -> re-anchored to the new
+   *    `start_at - lead` if that is still ahead (re-delayed), else CANCELLED
+   *    (never a late reminder, FR-M005).
+   * `null` = fine to send.
+   */
+  private async checkReminder(
+    notification: ScheduledNotification,
+  ): Promise<DispatchOutcome | null> {
+    const lead = leadMinutesFromReminderSourceRef(notification.source_ref);
+    if (lead === null) return null;
+    const appt = notification.appointment;
+    const cancel = async (): Promise<DispatchOutcome> => {
+      await this.scheduled.update(
+        { id: notification.id },
+        {
+          status: NOTIFICATION_STATUS.CANCELLED,
+          processing_at: null,
+          skip_reason: 'APPOINTMENT_CHANGED',
+        },
+      );
+      return { status: 'noop', reason: 'appointment-changed' };
+    };
+    const status = appt?.status as string | undefined;
+    if (
+      !appt ||
+      status === AppointmentStatus.CANCELLED ||
+      status === AppointmentStatus.NO_SHOW ||
+      status === AppointmentStatus.COMPLETED
+    ) {
+      return cancel();
+    }
+    const expected = new Date(appt.start_at).getTime() - lead * 60_000;
+    const drift = Math.abs(
+      expected - new Date(notification.scheduled_at).getTime(),
+    );
+    if (drift <= REMINDER_DRIFT_MS) return null;
+    const waitMs = expected - Date.now();
+    if (waitMs <= DUE_SKEW_MS) return cancel();
+    await this.scheduled.update(
+      { id: notification.id },
+      {
+        scheduled_at: new Date(expected),
+        status: NOTIFICATION_STATUS.SCHEDULED,
+        processing_at: null,
+      },
+    );
+    return { status: 'not_due', retryAfterMs: waitMs };
+  }
+
+  /**
    * T157/LG-8 — connects WhatsApp template LANGUAGE selection to the
    * recipient's locale CHOICE (FR-H015), using the existing template
    * language field (M-10's `provider_template_id_ar`, validated at
@@ -664,7 +845,7 @@ export class NotificationDispatchService {
         customer.preferred_locale ?? this.config.get<string>('DEFAULT_LOCALE');
       if (locale === 'ar') return template.provider_template_id_ar;
     }
-    return template?.provider_template_id;
+    return template?.provider_template_id ?? undefined;
   }
 
   /**

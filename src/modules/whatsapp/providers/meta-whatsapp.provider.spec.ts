@@ -201,6 +201,30 @@ describe('MetaWhatsappProvider — template parameters', () => {
     ).resolves.toEqual({
       success: false,
       error: 'Meta API timeout',
+      // Meta may have accepted it: callers must not resend automatically.
+      ambiguous: true,
     });
+  });
+
+  it('a connection that was never established is a CERTAIN failure (safe to retry)', async () => {
+    fetchMock.mockRejectedValueOnce(
+      Object.assign(new TypeError('fetch failed'), {
+        cause: { code: 'ECONNREFUSED' },
+      }),
+    );
+    await expect(
+      provider.send({ ...base, templateParameters: [] }),
+    ).resolves.toMatchObject({ success: false, ambiguous: false });
+  });
+
+  it('a reset after connecting is ambiguous', async () => {
+    fetchMock.mockRejectedValueOnce(
+      Object.assign(new TypeError('fetch failed'), {
+        cause: { code: 'ECONNRESET' },
+      }),
+    );
+    await expect(
+      provider.send({ ...base, templateParameters: [] }),
+    ).resolves.toMatchObject({ success: false, ambiguous: true });
   });
 });

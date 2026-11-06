@@ -30,7 +30,7 @@ export class NotificationRule {
   @ManyToOne(() => NotificationTemplate, {
     nullable: true,
   })
-  template?: NotificationTemplate;
+  template?: NotificationTemplate | null;
 
   @Column({ length: 100 })
   trigger_event!: string;

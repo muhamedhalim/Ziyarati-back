@@ -11,27 +11,14 @@ import { NotificationSchedulerService } from './notification-scheduler.service';
 import { RECIPIENT_TYPE, TERMINAL_STATUSES } from './notification.constants';
 import { PatientActionLinkVariablesService } from './patient-action-link-variables.service';
 
-/** The `source_ref` convention every reminder row is written under —
- *  `appointment-reminder:{appointmentId}:{leadMinutes}` — shared with
- *  `ReminderListener` (T052) and the reminders-visibility endpoint (T055),
- *  so it is defined once, here, rather than as a string literal in three
- *  places. */
-export const reminderSourceRef = (
-  appointmentId: string,
-  leadMinutes: number,
-): string => `appointment-reminder:${appointmentId}:${leadMinutes}`;
-
-/** Parses the trailing `{leadMinutes}` segment from a reminder `source_ref`
- *  — the appointment id itself may contain no colons (it's a UUID), so the
- *  last segment is unambiguous. `null` for anything not in this shape. */
-export function leadMinutesFromReminderSourceRef(
-  sourceRef?: string | null,
-): number | null {
-  if (!sourceRef?.startsWith('appointment-reminder:')) return null;
-  const parts = sourceRef.split(':');
-  const value = Number(parts[parts.length - 1]);
-  return Number.isFinite(value) ? value : null;
-}
+/** The reminder `source_ref` convention now lives in `reminder-source-ref.ts`
+ *  (dependency-free, so the dispatcher can read it without an import cycle);
+ *  re-exported here for the existing callers. */
+import { reminderSourceRef } from './reminder-source-ref';
+export {
+  reminderSourceRef,
+  leadMinutesFromReminderSourceRef,
+} from './reminder-source-ref';
 
 /**
  * Spec 014 (Clinic Platform Completion) — S3. The well-known `trigger_event`
@@ -119,7 +106,10 @@ export class ReminderSchedulerService {
       tenantId,
       REMINDER_TRIGGER_EVENT,
     );
-    const templateId = activeRules.find((r) => r.template)?.template?.id;
+    // A deactivated message template is the clinic saying "do not send this".
+    const templateId = activeRules.find(
+      (r) => r.template && r.template.is_active !== false,
+    )?.template?.id;
     if (!templateId) return; // FR-M010 — no clinic-configured template, nothing to send
 
     // T054 (FR-M017) — the same links the confirmation carries, so a

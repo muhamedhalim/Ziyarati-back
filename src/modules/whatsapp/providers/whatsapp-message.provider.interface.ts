@@ -44,6 +44,14 @@ export interface WhatsappSendResult {
   error?: string;
   /** Provider error code (Meta's `error.code`) when the send was refused. */
   errorCode?: number;
+  /**
+   * The request may have REACHED Meta but no answer came back (timeout, a
+   * connection reset mid-request). Meta has no idempotency key for messages, so
+   * resending could deliver the message twice: callers must not retry this
+   * automatically. False/absent when the failure is certain (an HTTP answer, or
+   * a connection that was never established).
+   */
+  ambiguous?: boolean;
 }
 
 /** A tappable reply button (interactive `button` message, max 3 per message). */

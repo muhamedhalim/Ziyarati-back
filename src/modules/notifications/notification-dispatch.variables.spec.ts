@@ -35,7 +35,7 @@ describe('NotificationDispatchService — template variable binding', () => {
   let customers: MockRepository;
   let whatsapp: { sendTemplateMessage: jest.Mock };
   let waTemplates: { findOne: jest.Mock };
-  let resolver: { resolve: jest.Mock };
+  let resolver: { resolve: jest.Mock; renderText: jest.Mock };
   let emailProvider: { send: jest.Mock };
 
   const notification = (over: Record<string, unknown> = {}) => ({
@@ -84,6 +84,10 @@ describe('NotificationDispatchService — template variable binding', () => {
         variables: { '1': 'Sara', '2': 'Sunday 11 October 2026' },
         unresolved: [],
       }),
+      // Email bodies: pass-through unless a test says otherwise.
+      renderText: jest.fn((_t: string, text: string) =>
+        Promise.resolve({ text, unresolved: [] }),
+      ),
     };
     emailProvider = {
       send: jest
@@ -282,5 +286,59 @@ describe('NotificationDispatchService — template variable binding', () => {
     });
     expect(whatsapp.sendTemplateMessage).not.toHaveBeenCalled();
     expect(emailProvider.send).not.toHaveBeenCalled();
+  });
+
+  // MSG-03 — email bodies used to go out with their placeholders verbatim.
+  describe('email body rendering (messaging audit MSG-03)', () => {
+    const emailOnly = () =>
+      notification({
+        template: {
+          id: 'nt-2',
+          channel: NOTIFICATION_CHANNEL.EMAIL,
+          variables: {},
+          content_en: 'Hi {{customerName}}, cancel here: {cancelUrl}',
+        },
+      });
+
+    it('sends the RENDERED body, with the per-message link variables supplied', async () => {
+      claim();
+      scheduled.findOne.mockResolvedValueOnce(emailOnly());
+      scheduled.update.mockResolvedValue({ affected: 1 });
+      resolver.renderText.mockImplementation(async (_t: string, text: string) => ({
+        text: text.replace('{{customerName}}', 'Sara').replace('{cancelUrl}', 'https://app/a/SECRET'),
+        unresolved: [],
+      }));
+      const res = await service.processScheduled(TENANT, ID);
+      expect(res).toEqual({ status: 'sent', providerRef: 'email-1' });
+      expect(resolver.renderText).toHaveBeenCalledWith(
+        TENANT,
+        'Hi {{customerName}}, cancel here: {cancelUrl}',
+        expect.objectContaining({
+          appointmentId: 'appt-1',
+          supplied: { cancelUrl: 'https://app/a/SECRET' },
+          language: 'en',
+        }),
+      );
+      expect(emailProvider.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          contentEn: 'Hi Sara, cancel here: https://app/a/SECRET',
+        }),
+      );
+    });
+
+    it('a placeholder that cannot be filled blocks the email (UNRESOLVED_VARIABLE), never a literal {{x}}', async () => {
+      claim();
+      scheduled.findOne.mockResolvedValueOnce(emailOnly());
+      scheduled.update.mockResolvedValue({ affected: 1 });
+      resolver.renderText.mockResolvedValue({ text: 'x', unresolved: ['customerName'] });
+      const res = await service.processScheduled(TENANT, ID);
+      expect(res).toMatchObject({ status: 'failed_permanent' });
+      expect((res as { reason: string }).reason).toContain('{{customerName}}');
+      expect(emailProvider.send).not.toHaveBeenCalled();
+      expect(scheduled.update).toHaveBeenCalledWith(
+        { id: ID },
+        expect.objectContaining({ skip_reason: 'UNRESOLVED_VARIABLE' }),
+      );
+    });
   });
 });
