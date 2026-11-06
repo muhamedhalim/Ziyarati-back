@@ -193,13 +193,10 @@ import { PaymentsSchemaBootstrap } from './payments-schema.bootstrap';
     PaymentReconciliationService,
     // Exposed so the worker can write the reaper heartbeat.
     FinancialMetricsService,
-<<<<<<< HEAD
-=======
     // The daily provider reconciliation runs in the worker; the exception queue is
     // also raised from the outcome consumer there.
     ProviderReconciliationService,
     ReconciliationExceptionService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // Exposed so the AI booking flow can auto-generate a payment link for
     // uninsured bookings when the tenant requires online payment (see
     // AiToolDispatchService.bookAppointment) — reuses the same

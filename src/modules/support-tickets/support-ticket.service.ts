@@ -20,8 +20,6 @@ import { AddTicketReplyDto } from './dto/add-ticket-reply.dto';
 import { ReopenTicketDto } from './dto/reopen-ticket.dto';
 import { REPLYABLE_TICKET_STATUSES, TERMINAL_TICKET_STATUSES, TicketStatus } from './support-tickets.constants';
 import { PERMISSION } from '../../rbac/rbac.constants';
-<<<<<<< HEAD
-=======
 import {
   SupportTicketCreatedEvent,
   SupportTicketRepliedEvent,
@@ -30,7 +28,6 @@ import {
   TICKET_ACTOR_SIDE,
   type TicketActorSide,
 } from '../../events/support-ticket.events';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /** Minimal actor identity — snapshotted onto tickets/events so history survives user deletion. */
 export interface TicketActor {
@@ -245,19 +242,13 @@ export class SupportTicketService {
         message: 'This ticket is closed and can no longer receive replies. Please open a new ticket.',
       });
     }
-<<<<<<< HEAD
-    await this.recordEvent({
-=======
     const event = await this.recordEvent({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ticketId: id,
       type: 'REPLY',
       note: dto.note,
       internalOnly: false,
       actor,
     });
-<<<<<<< HEAD
-=======
 
     // The mirror image of the platform reply: a clinic waiting on support is
     // just as invisible as support waiting on a clinic was. Same event, and the
@@ -278,7 +269,6 @@ export class SupportTicketService {
       ),
     );
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return this.getForTenant(tenantId, id);
   }
 
@@ -314,11 +304,7 @@ export class SupportTicketService {
     ticket.resolved_at = null;
     ticket.closed_at = null;
     await this.tickets.save(ticket);
-<<<<<<< HEAD
-    await this.recordEvent({
-=======
     const event = await this.recordEvent({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ticketId: id,
       type: 'STATUS_CHANGED',
       fromValue: from,
@@ -327,8 +313,6 @@ export class SupportTicketService {
       internalOnly: false,
       actor,
     });
-<<<<<<< HEAD
-=======
 
     // Its own event rather than a STATUS_CHANGED: this one pushes the ticket
     // back into the PLATFORM's active queue, so its audience is the opposite of
@@ -347,7 +331,6 @@ export class SupportTicketService {
       ),
     );
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return this.getForTenant(tenantId, id);
   }
 
@@ -555,19 +538,13 @@ export class SupportTicketService {
         message: `Ticket is already "${ticket.status}" and can no longer receive replies.`,
       });
     }
-<<<<<<< HEAD
-    await this.recordEvent({
-=======
     const event = await this.recordEvent({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ticketId: id,
       type: 'REPLY',
       note: dto.note,
       internalOnly: false,
       actor,
     });
-<<<<<<< HEAD
-=======
 
     // THE REPORTED BUG. Until this emit existed, a platform reply wrote the
     // timeline row above and stopped — the clinic found out only if somebody
@@ -592,7 +569,6 @@ export class SupportTicketService {
       );
     }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return this.getForAdmin(id);
   }
 
@@ -629,8 +605,6 @@ export class SupportTicketService {
     }
   }
 
-<<<<<<< HEAD
-=======
   /**
    * Loads any tenant's ticket (platform principals are cross-tenant by design).
    *
@@ -641,7 +615,6 @@ export class SupportTicketService {
    * resolver refuses outright (correctly — it would otherwise be a broadcast).
    * A single-row primary-key lookup with one join is not a cost worth avoiding.
    */
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   private async findAnyOrThrow(id: string): Promise<SupportTicket> {
     const ticket = await this.tickets.findOne({
       where: { id },

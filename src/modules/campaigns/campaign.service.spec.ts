@@ -24,16 +24,12 @@ describe('CampaignService', () => {
   let campaigns: MockRepository;
   let templates: MockRepository;
   let accounts: MockRepository;
-<<<<<<< HEAD
-  let usage: { assertWithinLimit: jest.Mock; increment: jest.Mock; incrementIfWithinLimit: jest.Mock };
-=======
   let segments: MockRepository;
   let usage: {
     assertWithinLimit: jest.Mock;
     increment: jest.Mock;
     incrementIfWithinLimit: jest.Mock;
   };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let subscriptions: { assertBillableActionAllowed: jest.Mock };
   let dataSource: { transaction: jest.Mock };
 
@@ -48,11 +44,6 @@ describe('CampaignService', () => {
     usage = {
       assertWithinLimit: jest.fn().mockResolvedValue(undefined),
       increment: jest.fn().mockResolvedValue(undefined),
-<<<<<<< HEAD
-      incrementIfWithinLimit: jest.fn().mockResolvedValue({ applied: true, used: 0, limit: 100 }),
-    };
-    subscriptions = { assertBillableActionAllowed: jest.fn().mockResolvedValue(undefined) };
-=======
       incrementIfWithinLimit: jest
         .fn()
         .mockResolvedValue({ applied: true, used: 0, limit: 100 }),
@@ -60,7 +51,6 @@ describe('CampaignService', () => {
     subscriptions = {
       assertBillableActionAllowed: jest.fn().mockResolvedValue(undefined),
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // FND-034: CampaignService.create now runs inside a transaction — the
     // fake manager routes getRepository(Campaign) back to the SAME mock repo
     // so existing assertions on campaigns.create/save keep working unchanged.
@@ -90,14 +80,10 @@ describe('CampaignService', () => {
     it('enforces quota atomically (inside the transaction) and creates a DRAFT', async () => {
       campaigns.save.mockResolvedValueOnce({ id: 'camp1' });
       campaigns.findOne.mockResolvedValueOnce({ id: 'camp1' });
-<<<<<<< HEAD
-      await service.create(TENANT, USER, { name: 'Promo', templateId: 'tpl1' } as any);
-=======
       await service.create(TENANT, USER, {
         name: 'Promo',
         templateId: 'tpl1',
       } as any);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(usage.incrementIfWithinLimit).toHaveBeenCalledWith(
         TENANT,
         'CAMPAIGNS',
@@ -112,12 +98,6 @@ describe('CampaignService', () => {
     // the check now runs inside the same transaction as the insert — nothing
     // is created.
     it('refuses to create when the quota is exhausted', async () => {
-<<<<<<< HEAD
-      usage.incrementIfWithinLimit.mockResolvedValueOnce({ applied: false, used: 100, limit: 100 });
-      await expect(
-        service.create(TENANT, USER, { name: 'Promo', templateId: 'tpl1' } as any),
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-=======
       usage.incrementIfWithinLimit.mockResolvedValueOnce({
         applied: false,
         used: 100,
@@ -129,7 +109,6 @@ describe('CampaignService', () => {
           templateId: 'tpl1',
         } as any),
       ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(campaigns.save).not.toHaveBeenCalled();
     });
 
@@ -137,11 +116,6 @@ describe('CampaignService', () => {
     // covered too, not just the HTTP path (SubscriptionAccessGuard).
     it('refuses to create once grace-expired', async () => {
       subscriptions.assertBillableActionAllowed.mockRejectedValueOnce(
-<<<<<<< HEAD
-        Object.assign(new Error('grace expired'), { code: ErrorCode.SUBSCRIPTION_GRACE_EXPIRED }),
-      );
-      await expect(service.create(TENANT, USER, { name: 'x', templateId: 'tpl1' } as any)).rejects.toMatchObject({
-=======
         Object.assign(new Error('grace expired'), {
           code: ErrorCode.SUBSCRIPTION_GRACE_EXPIRED,
         }),
@@ -149,7 +123,6 @@ describe('CampaignService', () => {
       await expect(
         service.create(TENANT, USER, { name: 'x', templateId: 'tpl1' } as any),
       ).rejects.toMatchObject({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         code: ErrorCode.SUBSCRIPTION_GRACE_EXPIRED,
       });
       expect(campaigns.save).not.toHaveBeenCalled();

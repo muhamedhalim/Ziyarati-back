@@ -401,8 +401,6 @@ export const ADMISSION_OP = {
   SYNC_START: 'sync.start',
   SYNC_RETRY: 'sync.retry',
   INBOUND_WEBHOOK: 'inbound.webhook',
-<<<<<<< HEAD
-=======
   /**
    * Deliveries that FAILED authentication (missing/invalid signature, stale
    * timestamp). Charged to their own per-source-IP and per-connection buckets so
@@ -410,7 +408,6 @@ export const ADMISSION_OP = {
    * events (the connection id in the URL is not a secret).
    */
   INBOUND_WEBHOOK_UNSIGNED: 'inbound.webhook.unsigned',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   HEALTH_PROBE: 'health.probe',
   /** Test-connection probe against an UNSAVED draft config — real outbound I/O. */
   CONNECTION_TEST: 'connection.test',
@@ -423,11 +420,7 @@ export type AdmissionOp = (typeof ADMISSION_OP)[keyof typeof ADMISSION_OP];
  */
 export const ADMISSION_LIMITS: Record<
   AdmissionOp,
-<<<<<<< HEAD
-  { perKeyPerMin?: number; perTenantPerMin: number; perConnectionPerMin?: number }
-=======
   { perKeyPerMin?: number; perIpPerMin?: number; perTenantPerMin: number; perConnectionPerMin?: number }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 > = {
   [ADMISSION_OP.WRITE]: { perKeyPerMin: 300, perTenantPerMin: 600, perConnectionPerMin: 300 },
   [ADMISSION_OP.IMPORT_CREATE]: { perTenantPerMin: 10, perConnectionPerMin: 5 },
@@ -435,10 +428,7 @@ export const ADMISSION_LIMITS: Record<
   [ADMISSION_OP.SYNC_START]: { perTenantPerMin: 20, perConnectionPerMin: 10 },
   [ADMISSION_OP.SYNC_RETRY]: { perTenantPerMin: 20, perConnectionPerMin: 10 },
   [ADMISSION_OP.INBOUND_WEBHOOK]: { perTenantPerMin: 1200, perConnectionPerMin: 600 },
-<<<<<<< HEAD
-=======
   [ADMISSION_OP.INBOUND_WEBHOOK_UNSIGNED]: { perIpPerMin: 60, perTenantPerMin: 1200, perConnectionPerMin: 300 },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   [ADMISSION_OP.HEALTH_PROBE]: { perTenantPerMin: 60, perConnectionPerMin: 12 },
   [ADMISSION_OP.CONNECTION_TEST]: { perTenantPerMin: 30, perConnectionPerMin: 10 },
 };
@@ -499,8 +489,6 @@ export const INBOUND_EVENT_MAP: Record<
   },
 };
 
-<<<<<<< HEAD
-=======
 /**
  * Explicit lifecycle a write is allowed to perform on an appointment. Derived
  * ONLY from an authorised event type (inbound webhooks) — never from a payload
@@ -513,7 +501,6 @@ export const UPSERT_LIFECYCLE = {
 } as const;
 export type UpsertLifecycle = (typeof UPSERT_LIFECYCLE)[keyof typeof UPSERT_LIFECYCLE];
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /** Lifecycle of one received inbound event. */
 export const INBOUND_STATUS = {
   /** Verified + persisted, waiting for the worker. */
@@ -558,12 +545,9 @@ export const INBOUND_REJECTION = {
   EVENT_NOT_ALLOWED: 'event_not_allowed',
   UNSUPPORTED_EVENT: 'unsupported_event',
   MISSING_EVENT_ID: 'missing_event_id',
-<<<<<<< HEAD
-=======
   MISSING_EVENT_TYPE: 'missing_event_type',
   /** The event id/type in a header disagrees with the one inside the signed body. */
   HEADER_BODY_MISMATCH: 'header_body_mismatch',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   MISSING_EXTERNAL_ID: 'missing_external_id',
   PAYLOAD_TOO_LARGE: 'payload_too_large',
   PROTECTED_FIELDS: 'protected_fields',
@@ -573,12 +557,6 @@ export type InboundRejection = (typeof INBOUND_REJECTION)[keyof typeof INBOUND_R
 
 /** Compiled signature schemes. A tenant selects one; it can never supply code. */
 export const WEBHOOK_SIGNATURE_SCHEME = {
-<<<<<<< HEAD
-  /** HMAC-SHA256 over `"{timestamp}.{rawBody}"`, header `sha256=<hex>`. */
-  HMAC_SHA256_TIMESTAMPED: 'hmac_sha256_timestamped',
-  /** HMAC-SHA256 over the raw body alone, header `sha256=<hex>`. */
-  HMAC_SHA256_BODY: 'hmac_sha256_body',
-=======
   /**
    * HMAC-SHA256 over `"{timestamp}.{rawBody}"`, header `sha256=<hex>`. LEGACY:
    * the event-id and event-type headers are NOT covered by the MAC (SEC-01), so
@@ -600,14 +578,11 @@ export const WEBHOOK_SIGNATURE_SCHEME = {
    * would let `ts="1.5", id="x"` and `ts="1", id="5.x"` sign identically).
    */
   HMAC_SHA256_TIMESTAMPED_V2: 'hmac_sha256_timestamped_v2',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 } as const;
 export type WebhookSignatureScheme =
   (typeof WEBHOOK_SIGNATURE_SCHEME)[keyof typeof WEBHOOK_SIGNATURE_SCHEME];
 export const WEBHOOK_SIGNATURE_SCHEMES: WebhookSignatureScheme[] =
   Object.values(WEBHOOK_SIGNATURE_SCHEME);
-<<<<<<< HEAD
-=======
 /** Scheme a NEW endpoint gets when the caller does not choose one. */
 export const DEFAULT_WEBHOOK_SIGNATURE_SCHEME: WebhookSignatureScheme =
   WEBHOOK_SIGNATURE_SCHEME.HMAC_SHA256_TIMESTAMPED_V2;
@@ -616,7 +591,6 @@ export const LEGACY_WEBHOOK_SIGNATURE_SCHEMES: WebhookSignatureScheme[] = [
   WEBHOOK_SIGNATURE_SCHEME.HMAC_SHA256_TIMESTAMPED,
   WEBHOOK_SIGNATURE_SCHEME.HMAC_SHA256_BODY,
 ];
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /** Inbound request headers the platform reads. */
 export const INBOUND_HEADER = {

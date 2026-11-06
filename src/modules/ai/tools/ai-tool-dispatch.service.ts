@@ -1,13 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-<<<<<<< HEAD
-
-import { AppError } from '../../../common/errors';
-import { constantTimeEqual } from '../../../common/utils/constant-time.util';
-import { Appointment } from '../../../entities/Calendar&Appointments/Appointment';
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AppointmentSource } from '../../../entities/enums';
 import { AppointmentsService } from '../../appointment/appointment.service';
 import { PublicDiscoveryService } from '../../public-discovery/public-discovery.service';
@@ -20,31 +13,11 @@ import { UsageService } from '../../subscription-billing/usage.service';
 import { CustomerService } from '../../crm/customer.service';
 import { StaffService } from '../../staff/staff.service';
 import { TenantService } from '../../tenant/tenant.service';
-<<<<<<< HEAD
-=======
 import { BranchService } from '../../tenant/branch.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { PaymentLinkService } from '../../payments/payment-link.service';
 import { AiToolCall } from '../providers/ai-provider.interface';
 import { AiAnalyticsService } from '../ai-analytics.service';
 import { HandoverRequestService } from '../handover-request.service';
-<<<<<<< HEAD
-import { AI_TOOL } from './ai-tools.constants';
-import { AI_PUBLIC_TOOL } from './ai-public-booking-tools.constants';
-import { PublicBookingContextService } from '../../public-booking/public-booking-context.service';
-import {
-  ConversationSessionService,
-  SESSION_UNSET,
-} from '../../ai-orchestrator/conversation-session.service';
-import { WhatsappBotActorService } from '../../whatsapp/whatsapp-bot-actor.service';
-import { TenantContextService } from '../../../core/tenant-context/tenant-context.service';
-import type { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
-import {
-  AI_ADMIN_TOOL,
-  AI_ADMIN_TOOL_PERMISSION,
-  AiAdminToolName,
-} from './ai-admin-tools.constants';
-=======
 import { AI_CHANNEL } from '../../ai-orchestrator/ai-channel.constants';
 import { AI_TOOL, AI_TOOL_PERMISSION } from './ai-tools.constants';
 import {
@@ -68,7 +41,6 @@ import { WhatsappBotActorService } from '../../whatsapp/whatsapp-bot-actor.servi
 import { TenantContextService } from '../../../core/tenant-context/tenant-context.service';
 import type { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
 import { AI_ADMIN_TOOL, AI_ADMIN_TOOL_PERMISSION, AiAdminToolName } from './ai-admin-tools.constants';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { PERMISSION } from '../../../rbac/rbac.constants';
 
 /** Days searched when the model gives no `daysAhead` — a week reads naturally. */
@@ -149,8 +121,6 @@ export interface ToolContext {
    * discovery tenant.
    */
   principal?: AuthenticatedUser;
-<<<<<<< HEAD
-=======
   /**
    * The transport this turn runs on ('WHATSAPP', 'WEBSOCKET', …), set by
    * `AiExecutionService`. Only used to decide whether a successful discovery call
@@ -178,7 +148,6 @@ export interface ToolContext {
    * tests that build their own context) means no restriction, as before.
    */
   allowedTools?: readonly string[];
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 /** Every tool the dispatcher can execute (an unknown name keeps its own answer). */
@@ -252,9 +221,6 @@ export class AiToolDispatchService {
     private readonly tenantContext: TenantContextService,
     /** AI-019/F1: backs the application-issued confirmation gate on irreversible actions. */
     private readonly sessions: ConversationSessionService,
-<<<<<<< HEAD
-  ) {}
-=======
     /** Own-clinic branch discovery for the WhatsApp channel toolset. */
     private readonly branches: BranchService,
   ) {
@@ -299,7 +265,6 @@ export class AiToolDispatchService {
   ): Promise<string> {
     return this.ownClinic.describeOwnClinicContext(tenantId, aiConversationId);
   }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   /** Parse + route one tool call. Never throws — returns a result for the model. */
   async execute(ctx: ToolContext, call: AiToolCall): Promise<ToolResult> {
@@ -311,8 +276,6 @@ export class AiToolDispatchService {
         success: false,
         error: 'Invalid tool arguments (not valid JSON).',
       };
-<<<<<<< HEAD
-=======
     }
 
     if (this.notOffered(ctx, call.name)) {
@@ -325,7 +288,6 @@ export class AiToolDispatchService {
         () => undefined,
       );
       return { success: false, error: reason };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
 
     try {
@@ -372,15 +334,11 @@ export class AiToolDispatchService {
             await this.ownClinic.listClinicServices(ctx, args),
           );
         case AI_TOOL.CHECK_AVAILABILITY:
-<<<<<<< HEAD
-          return await this.checkAvailability(ctx, args);
-=======
           return await this.ownClinic.remembered(
             ctx,
             args,
             await this.checkAvailability(ctx, args),
           );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         case AI_TOOL.GET_CUSTOMER_INSURANCE_STATUS:
           return await this.getCustomerInsuranceStatus(ctx, args);
         case AI_TOOL.BOOK_APPOINTMENT:
@@ -400,47 +358,13 @@ export class AiToolDispatchService {
         // monitoring surfaces.
         case AI_PUBLIC_TOOL.LIST_CITIES:
           return await this.recordSessionAttempt(ctx, call.name, args, () =>
-<<<<<<< HEAD
-            this.listCities(),
-=======
             this.publicBooking.listCities(),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           );
         // AI-008/C1 (FR-026): these 7 session-state tools never call
         // run() — recordSessionAttempt records one attempt-only row per
         // call, on the same terms as a denial, regardless of outcome.
         case AI_PUBLIC_TOOL.SELECT_CLINIC:
           return await this.recordSessionAttempt(ctx, call.name, args, () =>
-<<<<<<< HEAD
-            this.selectClinic(ctx, args),
-          );
-        case AI_PUBLIC_TOOL.SELECT_BRANCH:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.selectBranch(ctx, args),
-          );
-        case AI_PUBLIC_TOOL.LIST_BRANCH_SERVICES:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.listBranchServices(ctx),
-          );
-        case AI_PUBLIC_TOOL.LIST_BRANCH_DOCTORS:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.listBranchDoctors(ctx),
-          );
-        case AI_PUBLIC_TOOL.SELECT_SERVICE:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.selectService(ctx, args),
-          );
-        case AI_PUBLIC_TOOL.SELECT_DOCTOR:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.selectDoctor(ctx, args),
-          );
-        case AI_PUBLIC_TOOL.SELECT_SLOT:
-          return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.selectSlot(ctx, args),
-          );
-        case AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT:
-          return await this.bookPublicAppointment(ctx, args);
-=======
             this.publicBooking.selectClinic(ctx, args),
           );
         case AI_PUBLIC_TOOL.SELECT_BRANCH:
@@ -469,7 +393,6 @@ export class AiToolDispatchService {
           );
         case AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT:
           return await this.publicBooking.bookPublicAppointment(ctx, args);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         case AI_ADMIN_TOOL.GET_DASHBOARD_KPIS:
         case AI_ADMIN_TOOL.GET_SUBSCRIPTION_STATUS:
         case AI_ADMIN_TOOL.GET_USAGE_QUOTA:
@@ -732,9 +655,6 @@ export class AiToolDispatchService {
     );
   }
 
-<<<<<<< HEAD
-  /** Free slots for a publicly-discovered clinic's branch + doctor on a day. */
-=======
   /**
    * REAL bookable times for a publicly-discovered clinic's branch + doctor,
    * over a DATE RANGE rather than a single day.
@@ -756,25 +676,10 @@ export class AiToolDispatchService {
    *     tool returned raw 10:00–20:00 windows and the model invented times
    *     inside them, including ones too short for the actual appointment.
    */
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   private async searchPublicAvailability(
     ctx: ToolContext,
     args: Record<string, unknown>,
   ): Promise<ToolResult> {
-<<<<<<< HEAD
-    const branchId = this.uuid(args.branchId);
-    const staffId = this.uuid(args.staffId);
-    const date = this.str(args.date);
-    if (!branchId || !staffId) {
-      return this.badId(
-        'branchId and staffId',
-        'get_clinic_details / list_branch_doctors',
-      );
-    }
-    if (!date) {
-      return { success: false, error: 'date is required (YYYY-MM-DD).' };
-    }
-=======
     // Ids are OPTIONAL now: on the public widget the branch and doctor already
     // live on the server-side booking session, so the model has nothing to get
     // wrong (and nothing an injection could redirect). An explicitly supplied
@@ -792,22 +697,12 @@ export class AiToolDispatchService {
       };
     }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return this.run(
       ctx,
       AI_TOOL.SEARCH_PUBLIC_AVAILABILITY,
       `pub_avail:${randomUUID()}`,
       args,
       async () => {
-<<<<<<< HEAD
-        const result = await this.discovery.publicAvailability(
-          branchId,
-          staffId,
-          date,
-          typeof args.slotMinutes === 'number' ? args.slotMinutes : undefined,
-        );
-        return { toolResult: { success: true, ...result }, resultJson: result };
-=======
         const result = await this.availabilityAnswer(
           (from, to, slotMinutes, maxDays) =>
             this.discovery.publicRangeAvailability(branchId, staffId, {
@@ -833,7 +728,6 @@ export class AiToolDispatchService {
             slotCount: result.slotCount,
           },
         };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       },
     );
   }
@@ -1254,24 +1148,6 @@ export class AiToolDispatchService {
     // narrowly, on the same "no acting user" precondition already used by
     // the core write tools (bookAppointment et al.), rather than widening
     // what guests are advertised.
-<<<<<<< HEAD
-    if (!ctx.actorUserId) {
-      return {
-        success: false,
-        error:
-          'This tool is not available in this context (no acting user).',
-      };
-    }
-    const branchId = this.str(args.branchId);
-    const staffId = this.str(args.staffId);
-    const date = this.str(args.date);
-    if (!branchId || !staffId || !date) {
-      return {
-        success: false,
-        error: 'branchId, staffId and date are required.',
-      };
-    }
-=======
     if (this.isGuest(ctx)) {
       return {
         success: false,
@@ -1290,23 +1166,12 @@ export class AiToolDispatchService {
     if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return { success: false, error: 'date must be YYYY-MM-DD.' };
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return this.run(
       ctx,
       AI_TOOL.CHECK_AVAILABILITY,
       `check:${randomUUID()}`,
       args,
       async () => {
-<<<<<<< HEAD
-        const result = await this.availability.windows(ctx.tenantId, {
-          branchId,
-          staffId,
-          date,
-          slotMinutes:
-            typeof args.slotMinutes === 'number' ? args.slotMinutes : undefined,
-        } as never);
-        return { toolResult: { success: true, ...result }, resultJson: result };
-=======
         // Same fallback contract as the public tool — one shared routine, so
         // the WhatsApp/staff channel can never regress to "unavailable, full
         // stop" while the widget offers alternatives.
@@ -1340,7 +1205,6 @@ export class AiToolDispatchService {
             slotCount: result.slotCount,
           },
         };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       },
     );
   }
@@ -1368,11 +1232,7 @@ export class AiToolDispatchService {
     // AI-003 gate below already uses (AI-008/T055) — a guest hitting this
     // tool at all is itself a foreign-id/no-context probe worth auditing,
     // not a silent drop.
-<<<<<<< HEAD
-    if (!ctx.actorUserId) {
-=======
     if (this.isGuest(ctx)) {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const reason =
         'This tool is not available in this context (no acting user).';
       await this.recordAttempt(
@@ -1383,75 +1243,6 @@ export class AiToolDispatchService {
         reason,
       );
       return { success: false, error: reason };
-<<<<<<< HEAD
-    }
-    // F-8 (second site): same inversion, and it matters more here — this tool
-    // is NOT permission-gated, and `resolveInsurance` WRITES through
-    // `setInsuranceStatus`. With the model's id winning, a prompt injection
-    // could read and then overwrite a stranger's health-insurance flag.
-    const boundCustomerId = ctx.customerId;
-    const customerId = boundCustomerId ?? this.str(args.customerId);
-    if (!customerId) {
-      return {
-        success: false,
-        error: 'No customer is bound to this conversation yet.',
-      };
-    }
-    // AI-003: an id the model supplied (not the server-bound identity) needs
-    // a real customer-read permission — checked here, before any lookup, so
-    // the refusal never doubles as an existence oracle (FR-011, FR-083).
-    if (
-      !boundCustomerId &&
-      !(ctx.permissions ?? []).includes(PERMISSION.CUSTOMERS_READ)
-    ) {
-      const reason = `Forbidden: reading another customer's insurance status requires the "${PERMISSION.CUSTOMERS_READ}" permission.`;
-      // AI-008/T067: this permission gate was added by this same feature
-      // (T038) — recorded on the same terms as the finding's original 11
-      // gated tools, so it does not reintroduce the exact gap AI-008 exists
-      // to close.
-      await this.recordAttempt(
-        ctx,
-        AI_TOOL.GET_CUSTOMER_INSURANCE_STATUS,
-        args,
-        'DENIED',
-        reason,
-      );
-      return { success: false, error: reason };
-    }
-    return this.run(
-      ctx,
-      AI_TOOL.GET_CUSTOMER_INSURANCE_STATUS,
-      `insurance_status:${randomUUID()}`,
-      args,
-      async () => {
-        const customer = await this.customers.findOneOrThrow(
-          ctx.tenantId,
-          customerId,
-        );
-        const hasInsurance = customer.has_health_insurance ?? null;
-        return {
-          toolResult: {
-            success: true,
-            hasInsurance,
-            known: hasInsurance !== null,
-          },
-          resultJson: { customerId, hasInsurance },
-        };
-      },
-    );
-  }
-
-  private async bookAppointment(
-    ctx: ToolContext,
-    args: Record<string, unknown>,
-  ): Promise<ToolResult> {
-    if (!ctx.actorUserId) {
-      return {
-        success: false,
-        error: 'Booking is not available in this context (no acting user).',
-      };
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
     // F-8 (second site): same inversion, and it matters more here — this tool
     // is NOT permission-gated, and `resolveInsurance` WRITES through
@@ -1601,11 +1392,7 @@ export class AiToolDispatchService {
       // (not just left to maybeCreatePaymentLink) so the intent reads clearly.
       const paymentLink = hasInsurance
         ? undefined
-<<<<<<< HEAD
-        : await this.maybeCreatePaymentLink(ctx.tenantId, appt);
-=======
         : await this.publicBooking.maybeCreatePaymentLink(ctx.tenantId, appt);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       return {
         appointmentId: appt.id,
@@ -1655,670 +1442,6 @@ export class AiToolDispatchService {
       // An invalid customerId surfaces properly from AppointmentsService's own
       // assertCustomer check right after this — nothing to do here but fall
       // through with "unknown".
-<<<<<<< HEAD
-    }
-
-    if (arg === undefined) return stored === true;
-
-    if (arg !== stored) {
-      await this.customers
-        .setInsuranceStatus(tenantId, customerId, arg)
-        .catch((err) =>
-          this.logger.warn(
-            `could not persist insurance status for customer ${customerId}: ${this.msg(err)}`,
-          ),
-        );
-    }
-    return arg;
-  }
-
-  /**
-   * Auto-generates a shareable payment link for an uninsured booking, but
-   * ONLY when the tenant's own business rule (`payment_required`) calls for
-   * online payment — the backend decision the FR requires. Reuses
-   * `PaymentLinkService.create()` verbatim (same marketplace-chargeability
-   * gate, same server-priced amount the manual staff flow gets). Never
-   * throws: a payments-side failure (clinic not yet payment-approved, no
-   * payable total, etc.) must not block a booking that already succeeded.
-   */
-  private async maybeCreatePaymentLink(
-    tenantId: string,
-    appt: Appointment,
-  ): Promise<
-    | { token: string; amount: number; currency: string; expiresAt?: string }
-    | undefined
-  > {
-    try {
-      const settings = await this.tenants.getSettings(tenantId);
-      if (!settings.payment_required) return undefined;
-
-      const amount = Number(appt.total_amount ?? 0);
-      if (!(amount > 0)) return undefined;
-
-      const link = await this.paymentLinks.create(tenantId, {
-        appointmentId: appt.id,
-        amount,
-      });
-      return {
-        token: link.link_token,
-        amount: Number(link.amount),
-        currency: appt.currency,
-        expiresAt: link.expires_at?.toISOString(),
-      };
-    } catch (err) {
-      this.logger.warn(
-        `payment link auto-generation skipped for appointment ${appt.id}: ${this.msg(err)}`,
-      );
-      return undefined;
-    }
-  }
-
-  // ─────────────────────── Public booking (anonymous) ─────────────────────── //
-  //
-  // Every tool below is safe for a principal with NO permissions and NO clinic
-  // tenant, because of three invariants:
-  //   1. the clinic tenant is re-derived server-side from the persisted branch
-  //      selection (`PublicBookingContextService`), never taken from an argument;
-  //   2. each `select_*` VALIDATES against live data before recording, so the
-  //      session can never hold a combination the backend would not accept; and
-  //   3. the write itself runs as the SELECTED clinic's `ai-bot` actor, so the
-  //      visitor is never granted `appointments.create`.
-
-  /**
-   * The cities that have bookable clinics — AND the counts that stop an empty
-   * list from being read as an empty platform.
-   *
-   * `branches.city_id` is nullable, so a perfectly bookable clinic that never
-   * recorded a city contributes no city here. The model used to receive a bare
-   * `{ cities: [] }` and told the visitor "no clinics are available for public
-   * booking", which is a claim this tool cannot support. It now reports what it
-   * actually knows: how many bookable clinics exist, how many of them are not
-   * placed in any city, and what to do next.
-   */
-  private async listCities(): Promise<ToolResult> {
-    const { cities, bookableClinics, clinicsWithoutCity } =
-      await this.discovery.cityCoverage();
-
-    const guidance =
-      bookableClinics === 0
-        ? 'No clinic has opted in to public booking. Say so plainly and offer a human handover.'
-        : cities.length === 0
-          ? 'Cities are not recorded for these clinics. Bookable clinics DO exist — call search_clinics with no arguments and offer them. Never tell the visitor there are no clinics.'
-          : clinicsWithoutCity > 0
-            ? 'Some bookable clinics have no city recorded. If the visitor does not want any of these cities, call search_clinics with no arguments to offer the rest.'
-            : 'Ask which city, then pass its id to search_clinics as cityId.';
-
-    return {
-      success: true,
-      cities,
-      cityCount: cities.length,
-      bookableClinics,
-      clinicsWithoutCity,
-      guidance,
-    };
-  }
-
-  /**
-   * Records the chosen clinic, and auto-selects its branch when there is only
-   * one — a single-branch clinic should not make the visitor "choose" from a
-   * list of one.
-   */
-  private async selectClinic(
-    ctx: ToolContext,
-    args: Record<string, unknown>,
-  ): Promise<ToolResult> {
-    const clinicId = this.uuid(args.clinicId);
-    if (!clinicId) return this.badId('clinicId', 'search_clinics');
-
-    // Throws if the clinic is not publicly bookable — same check the booking
-    // itself will make, so an ineligible clinic is rejected at selection time
-    // rather than silently at the end.
-    //
-    // The bare "Clinic not found" it used to surface was true but unusable:
-    // observed live, the model passed the CITY's uuid as `clinicId` (a
-    // well-formed uuid, so the shape check could not catch it), read the
-    // refusal as "this clinic does not exist", and escalated to a human rather
-    // than re-reading the id from the search result it already had. The
-    // rejection is unchanged — only what the model is told to do next.
-    let detail: Awaited<ReturnType<typeof this.discovery.clinicDetail>>;
-    try {
-      detail = await this.discovery.clinicDetail(clinicId);
-    } catch {
-      return {
-        success: false,
-        error:
-          'No bookable clinic has that id. It must be the `id` of one of the CLINIC objects search_clinics returned — not a city id, a branch id, or a name. Re-read it from that result and call select_clinic again; only report a problem to the visitor if the id you sent really was one of those clinic ids.',
-      };
-    }
-    const branches = detail.branches;
-
-    // FR-022: only a genuine re-selection (something was already chosen)
-    // needs guidance — a visitor's very first clinic pick has nothing to
-    // "re-select".
-    const prior = await this.bookingContext.getSelection(
-      ctx.tenantId,
-      ctx.aiConversationId,
-      ctx.principal,
-    );
-    const hadPriorSelection = Boolean(
-      prior.selectedDoctorId ||
-        prior.selectedServiceIds?.length ||
-        prior.selectedStartAt,
-    );
-
-    const only = branches.length === 1 ? branches[0] : undefined;
-    const session = await this.bookingContext.patchSelection(
-      ctx.tenantId,
-      ctx.aiConversationId,
-      {
-        selectedClinicId: clinicId,
-        selectedBranchId: only?.id,
-        // AI-006: a new clinic invalidates every downstream choice.
-        // SESSION_UNSET, not `undefined` — `clean()` drops `undefined` to
-        // PRESERVE the existing value, which is exactly why this reset
-        // silently never worked before. SESSION_UNSET genuinely clears it.
-        selectedDoctorId: SESSION_UNSET,
-        selectedServiceIds: SESSION_UNSET,
-        selectedStartAt: SESSION_UNSET,
-      },
-    );
-
-    return {
-      success: true,
-      clinic: detail.clinic,
-      branches,
-      branchAutoSelected: !!only,
-      selectedBranch: only ?? null,
-      ...(hadPriorSelection
-        ? { reselectionGuidance: this.reselectionGuidance(session.language) }
-        : {}),
-    };
-  }
-
-  /**
-   * FR-022: reaches the visitor through the assistant's reply, so it is
-   * produced in the conversation's OWN language — never a fixed English
-   * literal injected into an Arabic conversation. "Actionable" is asserted
-   * on structure (resolves analysis finding G11): names exactly which
-   * selections were cleared (service, doctor, time slot) and that they need
-   * choosing again — an opaque failure or a bare "please try again" both
-   * fail this. Contrast with T106/T114's machine-consumed codes: this text
-   * is read by a person, not parsed by a client, so it carries no code.
-   */
-  private reselectionGuidance(language?: string): string {
-    if (language === 'ar') {
-      return 'بما أنك اخترت عيادة جديدة، تم إلغاء اختيارك السابق للخدمة والطبيب والموعد. الرجاء اختيار الخدمة والطبيب والموعد مرة أخرى لهذه العيادة.';
-    }
-    return 'Since you switched clinics, your previous service, doctor, and time-slot selections were cleared. Please choose the service, doctor, and time slot again for this clinic.';
-  }
-
-  private async selectBranch(
-    ctx: ToolContext,
-    args: Record<string, unknown>,
-  ): Promise<ToolResult> {
-    const branchId = this.uuid(args.branchId);
-    if (!branchId) return this.badId('branchId', 'get_clinic_details');
-
-    // Resolving the branch's owner IS the ownership check: if it does not
-    // belong to the selected clinic, the ids disagree and we refuse.
-    const owner = await this.bookingContext.resolveTenantFromBranch(branchId);
-    const session = await this.bookingContext.getSelection(
-      ctx.tenantId,
-      ctx.aiConversationId,
-      ctx.principal,
-    );
-    if (session.selectedClinicId && session.selectedClinicId !== owner) {
-      return {
-        success: false,
-        error: 'That branch does not belong to the selected clinic.',
-      };
-    }
-
-    await this.bookingContext.patchSelection(
-      ctx.tenantId,
-      ctx.aiConversationId,
-      {
-        selectedClinicId: owner,
-        selectedBranchId: branchId,
-        // Doctors and services are branch-specific — a branch change invalidates them.
-        selectedDoctorId: undefined,
-        selectedServiceIds: undefined,
-        selectedStartAt: undefined,
-      },
-    );
-    return { success: true, branchId };
-  }
-
-  private async listBranchServices(ctx: ToolContext): Promise<ToolResult> {
-    const booking = await this.requirePublicContext(ctx, 'branch');
-    const services = await this.discovery.listBranchServices(
-      booking.tenantId,
-      booking.branchId,
-    );
-    return { success: true, services };
-  }
-
-  private async listBranchDoctors(ctx: ToolContext): Promise<ToolResult> {
-    const booking = await this.requirePublicContext(ctx, 'branch');
-    const doctors = await this.discovery.listBranchDoctors(
-      booking.tenantId,
-      booking.branchId,
-    );
-    return { success: true, doctors };
-  }
-
-  private async selectService(
-    ctx: ToolContext,
-    args: Record<string, unknown>,
-  ): Promise<ToolResult> {
-    const proposed = Array.isArray(args.serviceIds) ? args.serviceIds : [];
-    const serviceIds = proposed
-      .map((s) => this.uuid(s))
-      .filter((s): s is string => !!s);
-    if (serviceIds.length === 0 || serviceIds.length !== proposed.length) {
-      return this.badId('Every serviceIds entry', 'list_branch_services');
-    }
-
-    const booking = await this.requirePublicContext(ctx, 'branch');
-    const offered = await this.discovery.listBranchServices(
-      booking.tenantId,
-      booking.branchId,
-    );
-    const offeredIds = new Set(offered.map((s) => s.id));
-
-    const rejected = serviceIds.filter((id) => !offeredIds.has(id));
-    if (rejected.length > 0) {
-      return {
-        success: false,
-        error:
-          'One or more of those services are not offered at the selected branch.',
-        rejectedServiceIds: rejected,
-      };
-    }
-
-    await this.bookingContext.patchSelection(
-      ctx.tenantId,
-      ctx.aiConversationId,
-      {
-        selectedServiceIds: serviceIds,
-      },
-    );
-    return {
-      success: true,
-      services: offered.filter(
-        (s) => offeredIds.has(s.id) && serviceIds.includes(s.id),
-      ),
-    };
-  }
-
-  private async selectDoctor(
-    ctx: ToolContext,
-    args: Record<string, unknown>,
-  ): Promise<ToolResult> {
-    const staffId = this.uuid(args.staffId);
-    if (!staffId) return this.badId('staffId', 'list_branch_doctors');
-
-    const booking = await this.requirePublicContext(ctx, 'branch');
-    const doctors = await this.discovery.listBranchDoctors(
-      booking.tenantId,
-      booking.branchId,
-    );
-    if (!doctors.some((d) => d.id === staffId)) {
-      return {
-        success: false,
-        error: 'That doctor does not work at the selected branch.',
-      };
-    }
-
-    await this.bookingContext.patchSelection(
-      ctx.tenantId,
-      ctx.aiConversationId,
-      {
-        selectedDoctorId: staffId,
-        // The doctor's calendar differs, so a previously chosen time is stale.
-        selectedStartAt: undefined,
-      },
-    );
-    return { success: true, staffId };
-  }
-
-  private async selectSlot(
-    ctx: ToolContext,
-    args: Record<string, unknown>,
-  ): Promise<ToolResult> {
-    const startAt = this.str(args.startAt);
-    if (!startAt || Number.isNaN(new Date(startAt).getTime())) {
-      return {
-        success: false,
-        error: 'startAt must be a valid ISO-8601 timestamp.',
-      };
-    }
-    // Requires a doctor first: a time means nothing without whose calendar it is.
-    await this.requirePublicContext(ctx, 'doctor');
-    await this.bookingContext.patchSelection(
-      ctx.tenantId,
-      ctx.aiConversationId,
-      {
-        selectedStartAt: startAt,
-      },
-    );
-    return { success: true, startAt };
-  }
-
-  /**
-   * Creates the appointment for an anonymous visitor.
-   *
-   * Takes NO resource ids — clinic, branch, service, doctor and time all come
-   * from the validated session, so there is nothing here for a prompt injection
-   * to redirect. Reuses `AppointmentsService.create` verbatim, which re-runs
-   * every check (branch ⊂ clinic, service offered at branch, doctor works at
-   * branch, slot free) transactionally, so a selection that has gone stale
-   * during the conversation fails at commit rather than booking wrongly.
-   */
-  private async bookPublicAppointment(
-    ctx: ToolContext,
-    args: Record<string, unknown>,
-  ): Promise<ToolResult> {
-    const fullName = this.str(args.fullName);
-    const phone = this.str(args.phone);
-    if (!fullName || !phone) {
-      return {
-        success: false,
-        error: 'fullName and phone are required to book.',
-      };
-    }
-
-    const booking = await this.requirePublicContext(ctx, 'book');
-    const hasInsurance =
-      typeof args.hasInsurance === 'boolean' ? args.hasInsurance : false;
-
-    // Deterministic key on the SESSION-resolved values, so a retried turn books
-    // at most once even though the model supplied no ids.
-    const key = `public_book:${ctx.aiConversationId}:${booking.staffId}:${booking.startAt}`;
-
-    return this.run(
-      ctx,
-      AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT,
-      key,
-      args,
-      async () => {
-        // Act as the SELECTED clinic's bot, in that clinic's tenant context — the
-        // guest principal is never elevated and never leaves its own tenant.
-        const bot = await this.botActor.ensureBotActor(booking.tenantId);
-
-        const appt = await this.tenantContext.run(async () => {
-          this.tenantContext.setPrincipal(bot);
-
-          const customer = await this.customers.findOrCreateForBooking(
-            booking.tenantId,
-            {
-              fullName,
-              phone,
-              email: this.str(args.email),
-            },
-          );
-
-          // Bind the customer server-side so nothing later in this conversation
-          // can retarget the booking at someone else's record.
-          await this.bookingContext.patchSelection(
-            ctx.tenantId,
-            ctx.aiConversationId,
-            {
-              bookingCustomerId: customer.id,
-            },
-          );
-
-          return this.appointments.create(booking.tenantId, bot.id, {
-            branchId: booking.branchId,
-            customerId: customer.id,
-            staffId: booking.staffId!,
-            startAt: booking.startAt!,
-            serviceIds: booking.serviceIds,
-            notes: this.str(args.notes),
-            source: AppointmentSource.PUBLIC_AI,
-            hasInsurance,
-          });
-        });
-
-        const paymentLink = hasInsurance
-          ? undefined
-          : await this.maybeCreatePaymentLink(booking.tenantId, appt);
-
-        return {
-          appointmentId: appt.id,
-          // `run()` replays THIS object verbatim on a retried turn, so it must
-          // carry `success` — otherwise the replay hands the model a result with
-          // no success flag and it cannot tell the booking worked.
-          resultJson: {
-            success: true,
-            appointmentId: appt.id,
-            tenantId: booking.tenantId,
-            branchId: booking.branchId,
-            status: appt.status,
-            paymentStatus: appt.payment_status,
-            hasInsurance,
-          },
-          toolResult: {
-            success: true,
-            appointmentId: appt.id,
-            status: appt.status,
-            paymentStatus: appt.payment_status,
-            startAt: appt.start_at,
-            endAt: appt.end_at,
-            totalAmount: appt.total_amount ?? null,
-            currency: appt.currency,
-            hasInsurance,
-            ...(paymentLink ? { paymentLink } : {}),
-          },
-        };
-      },
-      // AI-024: the resolved clinic tenant — set only where it differs
-      // from ctx.tenantId (the conversation/discovery tenant), which for
-      // every public booking it does.
-      booking.tenantId,
-    );
-  }
-
-  /** Resolves the booking context, turning a missing step into model-readable guidance. */
-  private async requirePublicContext(
-    ctx: ToolContext,
-    need: 'branch' | 'doctor' | 'book',
-  ) {
-    return this.bookingContext.requireContext(
-      ctx.tenantId,
-      ctx.aiConversationId,
-      ctx.principal,
-      need,
-    );
-  }
-
-  private async rescheduleAppointment(
-    ctx: ToolContext,
-    args: Record<string, unknown>,
-  ): Promise<ToolResult> {
-    if (!ctx.actorUserId) {
-      return {
-        success: false,
-        error: 'Reschedule is not available in this context (no acting user).',
-      };
-    }
-    if (!(ctx.permissions ?? []).includes(PERMISSION.APPOINTMENTS_RESCHEDULE)) {
-      const reason = `Forbidden: rescheduling requires the "${PERMISSION.APPOINTMENTS_RESCHEDULE}" permission.`;
-      await this.recordAttempt(
-        ctx,
-        AI_TOOL.RESCHEDULE_APPOINTMENT,
-        args,
-        'DENIED',
-        reason,
-      );
-      return { success: false, error: reason };
-    }
-    const appointmentId = this.str(args.appointmentId);
-    const newStartAt = this.str(args.newStartAt);
-    if (!appointmentId || !newStartAt) {
-      return {
-        success: false,
-        error: 'appointmentId and newStartAt are required.',
-      };
-    }
-    const key = `reschedule:${appointmentId}:${newStartAt}`;
-    // AI-019/F1/PD-1: irreversible action — a valid, application-issued
-    // confirmation is required and NEVER substitutes for the permission
-    // check above (already run) or the ownership/business checks inside
-    // AppointmentsService.reschedule (still run, below, unconditionally).
-    // Skipped only when this EXACT (appointment, newStartAt) pair already
-    // has a ledger row — a retried/replayed call must reach `run()`'s own
-    // idempotent-replay/in-flight handling below, not be asked to
-    // re-confirm an action already decided (FR-027: idempotency semantics
-    // are not disturbed by this gate).
-    if (
-      !(await this.findByKey(ctx.tenantId, key)) &&
-      !(await this.verifyConfirmation(
-        ctx,
-        'reschedule',
-        appointmentId,
-        this.str(args.confirmationToken),
-      ))
-    ) {
-      const confirmationToken = await this.issueConfirmation(
-        ctx,
-        'reschedule',
-        appointmentId,
-      );
-      const reason = 'Reschedule requires confirmation (no valid confirmationToken supplied).';
-      await this.recordAttempt(
-        ctx,
-        AI_TOOL.RESCHEDULE_APPOINTMENT,
-        args,
-        'REFUSED',
-        reason,
-      );
-      return {
-        success: false,
-        confirmationRequired: true,
-        confirmationToken,
-        error:
-          'This reschedule requires confirmation. Confirm the change with the customer, then call this tool again with the same appointmentId/newStartAt and this confirmationToken.',
-      };
-    }
-
-    return this.run(
-      ctx,
-      AI_TOOL.RESCHEDULE_APPOINTMENT,
-      key,
-      args,
-      async () => {
-        const appt = await this.appointments.reschedule(
-          ctx.tenantId,
-          ctx.actorUserId!,
-          appointmentId,
-          {
-            newStartAt,
-            reason: this.str(args.reason),
-          },
-        );
-        return {
-          appointmentId: appt.id,
-          resultJson: {
-            appointmentId: appt.id,
-            startAt: appt.start_at,
-            endAt: appt.end_at,
-          },
-          toolResult: {
-            success: true,
-            appointmentId: appt.id,
-            startAt: appt.start_at,
-            endAt: appt.end_at,
-          },
-        };
-      },
-    );
-  }
-
-  private async cancelAppointment(
-    ctx: ToolContext,
-    args: Record<string, unknown>,
-  ): Promise<ToolResult> {
-    if (!ctx.actorUserId) {
-      return {
-        success: false,
-        error:
-          'Cancellation is not available in this context (no acting user).',
-      };
-    }
-    if (!(ctx.permissions ?? []).includes(PERMISSION.APPOINTMENTS_CANCEL)) {
-      const reason = `Forbidden: cancellation requires the "${PERMISSION.APPOINTMENTS_CANCEL}" permission.`;
-      await this.recordAttempt(
-        ctx,
-        AI_TOOL.CANCEL_APPOINTMENT,
-        args,
-        'DENIED',
-        reason,
-      );
-      return { success: false, error: reason };
-    }
-    const appointmentId = this.str(args.appointmentId);
-    if (!appointmentId) {
-      return { success: false, error: 'appointmentId is required.' };
-    }
-    const key = `cancel:${appointmentId}`;
-    // AI-019/F1/PD-1: irreversible action — see rescheduleAppointment's
-    // identical gate immediately above for the full rationale. A valid
-    // confirmation never substitutes for the permission check above
-    // (already run) or the ownership check inside AppointmentsService.cancel
-    // (still run, below, unconditionally). Skipped only when this EXACT
-    // appointmentId already has a ledger row (FR-027 idempotency).
-    if (
-      !(await this.findByKey(ctx.tenantId, key)) &&
-      !(await this.verifyConfirmation(
-        ctx,
-        'cancel',
-        appointmentId,
-        this.str(args.confirmationToken),
-      ))
-    ) {
-      const confirmationToken = await this.issueConfirmation(
-        ctx,
-        'cancel',
-        appointmentId,
-      );
-      const reason = 'Cancellation requires confirmation (no valid confirmationToken supplied).';
-      await this.recordAttempt(
-        ctx,
-        AI_TOOL.CANCEL_APPOINTMENT,
-        args,
-        'REFUSED',
-        reason,
-      );
-      return {
-        success: false,
-        confirmationRequired: true,
-        confirmationToken,
-        error:
-          'This cancellation requires confirmation. Confirm with the customer, then call this tool again with the same appointmentId and this confirmationToken.',
-      };
-    }
-
-    return this.run(ctx, AI_TOOL.CANCEL_APPOINTMENT, key, args, async () => {
-      const appt = await this.appointments.cancel(
-        ctx.tenantId,
-        ctx.actorUserId!,
-        appointmentId,
-        {
-          reason: this.str(args.reason),
-        },
-      );
-      return {
-        appointmentId: appt.id,
-        resultJson: { appointmentId: appt.id, status: appt.status },
-        toolResult: {
-          success: true,
-          appointmentId: appt.id,
-          status: appt.status,
-        },
-      };
-    });
-=======
     }
 
     if (arg === undefined) return stored === true;
@@ -2357,7 +1480,6 @@ export class AiToolDispatchService {
       success: false,
       error: `${reason} Offer to connect the person with the clinic team (request_human_handover).`,
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
@@ -2383,12 +1505,6 @@ export class AiToolDispatchService {
       key,
       args,
       async () => {
-<<<<<<< HEAD
-        const handover = await this.handovers.create(ctx.tenantId, {
-          aiConversationId: ctx.aiConversationId,
-          reason,
-        });
-=======
         // A web guest's request is filed under the clinic it selected (F-07);
         // every other principal escalates within its own tenant, as before.
         const handover = await this.handovers.requestForCustomer(
@@ -2399,7 +1515,6 @@ export class AiToolDispatchService {
             reason,
           },
         );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         return {
           toolResult: {
             success: true,
@@ -2437,126 +1552,6 @@ export class AiToolDispatchService {
   }
 
   /**
-<<<<<<< HEAD
-   * AI-008/C1 (FR-023): recording that a call was ATTEMPTED and claiming an
-   * idempotency key for a business-action WRITE are separable concerns —
-   * this is the record step. Used for a `DENIED` or `REFUSED` outcome,
-   * which never reaches `run()`'s claim step below (the permission check
-   * that produces them runs and returns before `run()` is ever called).
-   *
-   * Never claims anything — always inserts under the non-claiming
-   * `attempt:` key namespace (T066), so it can never pre-claim, block, or
-   * collide with a real business-action claim (FR-027). Never replays —
-   * every denial is its own fresh attempt, by design (FR-024: "a denial
-   * followed by a retry is two attempts and therefore two records").
-   * Best-effort: a ledger write failure here degrades to a logged warning
-   * and never fails the attempt itself (FR-028, matching the turn-metric
-   * record's existing posture).
-   */
-  private async recordAttempt(
-    ctx: ToolContext,
-    toolName: string,
-    args: Record<string, unknown>,
-    status: 'DENIED' | 'REFUSED',
-    reason: string,
-  ): Promise<void> {
-    await this.writeAttemptRow(ctx, toolName, args, status, reason);
-  }
-
-  /**
-   * AI-008/C1 (FR-026): the seven public-booking session-state tools
-   * (`selectClinic`…`selectSlot`) never call `run()` at all, on success or
-   * failure — they record on the SAME `attempt:` terms as a denial, one row
-   * per call, regardless of outcome. Deliberately NOT idempotency-claimed
-   * (no `PENDING`/`EXECUTING`, no replay) — these are session-state writes,
-   * not business-action writes, and MUST NOT acquire semantics they do not
-   * need (FR-026): there is no side effect here to dedupe, and a real claim
-   * key would misrepresent the record kind.
-   */
-  private async recordSessionAttempt(
-    ctx: ToolContext,
-    toolName: string,
-    args: Record<string, unknown>,
-    fn: () => Promise<ToolResult>,
-  ): Promise<ToolResult> {
-    try {
-      const result = await fn();
-      const status = result.success === false ? 'REFUSED' : 'SUCCEEDED';
-      const reason =
-        result.success === false && typeof result.error === 'string'
-          ? result.error
-          : null;
-      await this.writeAttemptRow(ctx, toolName, args, status, reason);
-      return result;
-    } catch (err) {
-      await this.writeAttemptRow(
-        ctx,
-        toolName,
-        args,
-        'REFUSED',
-        this.msg(err),
-      );
-      throw err;
-    }
-  }
-
-  /**
-   * AI-017 (FR-033, FR-034): the acting STAFF principal, explicit null for
-   * guests — never a guest's own principal id. `ctx.actorUserId` alone is
-   * not sufficient (a guest turn's `ToolContext` can carry `actorUserId`
-   * too, from `this.ctx.getUser()?.id` upstream in `ai-execution.service.ts`
-   * without a guest check — that field means something different there:
-   * "is a real user bound to this conversation," which is separately true
-   * or false for guests). `ctx.principal?.guest` is the authoritative
-   * signal.
-   */
-  private actorUserId(ctx: ToolContext): string | null {
-    if (ctx.principal?.guest) return null;
-    return ctx.actorUserId ?? null;
-  }
-
-  /** Shared by `recordAttempt` and `recordSessionAttempt` — one INSERT, never a claim. */
-  private async writeAttemptRow(
-    ctx: ToolContext,
-    toolName: string,
-    args: Record<string, unknown>,
-    status: 'DENIED' | 'REFUSED' | 'SUCCEEDED',
-    reason: string | null,
-  ): Promise<void> {
-    const key = `attempt:${toolName}:${randomUUID()}`;
-    try {
-      await this.dataSource.query(
-        `INSERT INTO ai_tool_calls (tenant_id, ai_conversation_id, conversation_id, tool_name, arguments, status, error, idempotency_key, correlation_id, actor_user_id)
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10)`,
-        [
-          ctx.tenantId,
-          ctx.aiConversationId,
-          ctx.conversationId ?? null,
-          toolName,
-          JSON.stringify(args),
-          status,
-          reason,
-          key,
-          // AI-016 (FR-030, FR-032): written as explicit null when none can
-          // be established, never omitted, so an operator can tell "not
-          // recorded" from "not applicable."
-          this.tenantContext.getCorrelationId(),
-          this.actorUserId(ctx),
-        ],
-      );
-    } catch (err) {
-      this.logger.warn(
-        `Failed to record ${status} attempt for ${toolName}: ${(err as Error).message}`,
-      );
-    }
-  }
-
-  /**
-   * Claim the idempotency key, run `executor`, and record the outcome. Replays a
-   * prior SUCCEEDED call and reports in-flight or terminal/unknown outcomes
-   * without replaying a potentially completed side effect. The claim step
-   * (FR-023) — byte-for-byte unchanged by the record/claim split above.
-=======
    * Is this turn a public guest (or otherwise has no acting user)?
    *
    * `!ctx.actorUserId` alone answers a different question. `AiExecutionService`
@@ -2568,7 +1563,6 @@ export class AiToolDispatchService {
    * (see `actorUserId()` below, which already relies on it for the audit rows);
    * a missing `actorUserId` is kept as guest too, so no turn that has no user
    * at all is ever treated as authenticated.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
   private isGuest(ctx: ToolContext): boolean {
     return !ctx.actorUserId || ctx.principal?.guest === true;
@@ -2588,120 +1582,6 @@ export class AiToolDispatchService {
     toolName: string,
     key: string,
     args: Record<string, unknown>,
-<<<<<<< HEAD
-    executor: () => Promise<{
-      toolResult: ToolResult;
-      resultJson: unknown;
-      appointmentId?: string;
-    }>,
-    /**
-     * AI-024 (FR-035, FR-036, C4): the tenant OWNING the resource acted
-     * upon, when it differs from `ctx.tenantId` (the conversation tenant —
-     * today, only `bookPublicAppointment`'s resolved clinic tenant).
-     * Additive: `tenant_id` on the claim row is never repurposed or
-     * overwritten — it stays the conversation tenant, byte-identical to
-     * before this parameter existed. Omitted (`undefined`) for every other
-     * caller, which is exactly "same as tenant_id" (null).
-     */
-    resourceTenantId?: string,
-  ): Promise<ToolResult> {
-    const existing = await this.findByKey(ctx.tenantId, key);
-    if (existing) {
-      if (existing.status === 'SUCCEEDED') {
-        return { ...(existing.result as ToolResult), idempotentReplay: true };
-      }
-      if (existing.status === 'PENDING' || existing.status === 'EXECUTING') {
-        return {
-          success: false,
-          error: 'A matching action is already in progress.',
-        };
-      }
-      // FAILED → allow a retry by reopening the same ledger row.
-      return {
-        success: false,
-        error:
-          'This action was already attempted and requires manual verification.',
-      };
-    }
-
-    // Claim atomically; on a concurrent race the conflicting row already owns it.
-    // AI-016/AI-017/AI-024 (FR-030, FR-032, FR-033, FR-034, FR-035, FR-036):
-    // correlation_id, actor_user_id, and resource_tenant_id are additive to
-    // this claim insert — the ON CONFLICT/idempotency semantics, and
-    // tenant_id itself, are unchanged (FR-027, FR-036).
-    const claimed = await this.dataSource.query(
-      `INSERT INTO ai_tool_calls (tenant_id, ai_conversation_id, conversation_id, tool_name, arguments, status, idempotency_key, correlation_id, actor_user_id, resource_tenant_id)
-       VALUES ($1, $2, $3, $4, $5::jsonb, 'PENDING', $6, $7, $8, $9)
-       ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
-       RETURNING id`,
-      [
-        ctx.tenantId,
-        ctx.aiConversationId,
-        ctx.conversationId ?? null,
-        toolName,
-        JSON.stringify(args),
-        key,
-        this.tenantContext.getCorrelationId(),
-        this.actorUserId(ctx),
-        // Null means "same as tenant_id" — only set when it genuinely
-        // differs (today: bookPublicAppointment's resolved clinic tenant).
-        resourceTenantId && resourceTenantId !== ctx.tenantId
-          ? resourceTenantId
-          : null,
-      ],
-    );
-    const id: string | undefined = claimed[0]?.id;
-    if (!id) {
-      const raced = await this.findByKey(ctx.tenantId, key);
-      if (raced?.status === 'SUCCEEDED')
-        return { ...(raced.result as ToolResult), idempotentReplay: true };
-      return {
-        success: false,
-        error: 'A matching action is already in progress.',
-      };
-    }
-
-    return this.executeAndRecord(id, executor);
-  }
-
-  private async executeAndRecord(
-    id: string,
-    executor: () => Promise<{
-      toolResult: ToolResult;
-      resultJson: unknown;
-      appointmentId?: string;
-    }>,
-  ): Promise<ToolResult> {
-    try {
-      await this.dataSource.query(
-        `UPDATE ai_tool_calls SET status='EXECUTING' WHERE id=$1 AND status='PENDING'`,
-        [id],
-      );
-      const { toolResult, resultJson, appointmentId } = await executor();
-      await this.dataSource.query(
-        `UPDATE ai_tool_calls
-         SET status='SUCCEEDED', result=$2::jsonb, appointment_id=$3, completed_at=now()
-         WHERE id=$1`,
-        [id, JSON.stringify(resultJson), appointmentId ?? null],
-      );
-      return toolResult;
-    } catch (err) {
-      const state =
-        err instanceof AppError ? 'FAILED_PERMANENT' : 'UNKNOWN_OUTCOME';
-      const message =
-        err instanceof AppError
-          ? this.msg(err)
-          : 'Unknown execution outcome; manual verification is required.';
-      await this.dataSource.query(
-        `UPDATE ai_tool_calls SET status=$2, error=$3, completed_at=now() WHERE id=$1`,
-        [id, state, message],
-      );
-      this.logger.warn(`tool call ${id} ${state}`);
-      // Returned to the model so it can apologize / offer an alternative.
-      return { success: false, error: message };
-    }
-  }
-=======
     executor: Parameters<AiToolCallLedger['run']>[4],
     resourceTenantId?: string,
   ): Promise<ToolResult> {
@@ -2710,7 +1590,6 @@ export class AiToolDispatchService {
 
   // ──────────── AI-019/F1/PD-1: application-issued confirmation gate ─────── //
   // Implemented by `AiToolConfirmationGate`.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   private verifyConfirmation(
     ctx: ToolContext,
@@ -2721,69 +1600,6 @@ export class AiToolDispatchService {
 
   private issueConfirmation(ctx: ToolContext, key: string): Promise<string> {
     return this.gate.issue(ctx, key);
-  }
-
-  // ──────────── AI-019/F1/PD-1: application-issued confirmation gate ─────── //
-
-  private static readonly CONFIRMATION_TTL_MS = 5 * 60 * 1000;
-
-  /**
-   * Verifies a model-supplied `confirmationToken` against the one the
-   * application itself issued for this exact (conversation, action,
-   * appointment) triple. Never trusts the model's claim (FR-073) — only a
-   * byte-exact match against server-held state, not expired, counts.
-   * Single-use: consumes (deletes) the pending entry on a successful match,
-   * so a captured token cannot be replayed for a second execution.
-   */
-  private async verifyConfirmation(
-    ctx: ToolContext,
-    action: 'cancel' | 'reschedule',
-    appointmentId: string,
-    suppliedToken: string | undefined,
-  ): Promise<boolean> {
-    if (!suppliedToken) return false;
-    const key = `${action}:${appointmentId}`;
-    const session = await this.sessions.get(ctx.tenantId, ctx.aiConversationId);
-    const pending = session.pendingConfirmations?.[key];
-    if (!pending) return false;
-    const valid =
-      constantTimeEqual(pending.token, suppliedToken) &&
-      new Date(pending.expiresAt).getTime() > Date.now();
-    // Consumed either way once found — a stale/mismatched attempt should not
-    // leave a stale entry a later, unrelated call could stumble into.
-    const remaining = { ...(session.pendingConfirmations ?? {}) };
-    delete remaining[key];
-    await this.sessions.patch(ctx.tenantId, ctx.aiConversationId, {
-      pendingConfirmations: remaining,
-    });
-    return valid;
-  }
-
-  /**
-   * Mints a fresh confirmation token for this (conversation, action,
-   * appointment) triple and persists it server-side, so a subsequent call
-   * to the same tool carrying it back can be independently verified.
-   */
-  private async issueConfirmation(
-    ctx: ToolContext,
-    action: 'cancel' | 'reschedule',
-    appointmentId: string,
-  ): Promise<string> {
-    const key = `${action}:${appointmentId}`;
-    const token = randomUUID();
-    const session = await this.sessions.get(ctx.tenantId, ctx.aiConversationId);
-    await this.sessions.patch(ctx.tenantId, ctx.aiConversationId, {
-      pendingConfirmations: {
-        ...(session.pendingConfirmations ?? {}),
-        [key]: {
-          token,
-          expiresAt: new Date(
-            Date.now() + AiToolDispatchService.CONFIRMATION_TTL_MS,
-          ).toISOString(),
-        },
-      },
-    });
-    return token;
   }
 
   // ──────────────────────────── small helpers ────────────────────────────── //
@@ -2799,37 +1615,6 @@ export class AiToolDispatchService {
 
   private badId(field: string, source: string): ToolResult {
     return toolBadId(field, source);
-  }
-
-  /**
-   * A resource id the model proposed, accepted ONLY if it is a real UUID.
-   *
-   * Every public lookup casts its id to `uuid` in SQL, so a value that is not
-   * one does not "find nothing" — it makes Postgres raise, and the driver's own
-   * message (`invalid input syntax for type uuid: "..."`) came straight back as
-   * the tool's error. Observed live: the model, handed a clinic named
-   * `owner@inovra`, passed the NAME as `clinicId`; the model read the resulting
-   * driver error as a platform fault, told the visitor the system had failed,
-   * and escalated to a human — when all that had happened was a wrong argument
-   * it could have corrected by re-reading the search result.
-   *
-   * Checking the shape first turns that into an ordinary, recoverable refusal
-   * and keeps schema details out of the conversation.
-   */
-  private uuid(v: unknown): string | undefined {
-    const s = this.str(v)?.trim();
-    return s &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)
-      ? s
-      : undefined;
-  }
-
-  /** The refusal for a malformed id — names the recovery, leaks no schema. */
-  private badId(field: string, source: string): ToolResult {
-    return {
-      success: false,
-      error: `${field} must be the UUID exactly as returned by ${source} — not a name, and not a value you composed. Re-read it from that result and try again.`,
-    };
   }
 
   private msg(err: unknown): string {

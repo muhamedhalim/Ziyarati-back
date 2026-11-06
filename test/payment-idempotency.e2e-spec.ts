@@ -13,14 +13,11 @@
  * separate Payment rows and, if a live gateway were configured, would charge
  * the card twice.
  */
-<<<<<<< HEAD
-=======
 import './utils/tap-e2e-env.setup';
 import './utils/tap-e2e-booking.setup';
 import { TEST_META_ENV } from './utils/whatsapp-meta-env-configured.setup';
 void TEST_META_ENV;
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 
@@ -37,12 +34,9 @@ import { In } from 'typeorm';
 import { Payment } from '../src/entities/Payments/Payment';
 import { Customer } from '../src/entities/CRM/Customer';
 import { Tenant } from '../src/entities/SaaS-Core/Tenant';
-<<<<<<< HEAD
-=======
 import { MerchantAccount } from '../src/entities/Payments/MerchantAccount';
 import { TapApiClient } from '../src/modules/payments/providers/tap/tap-api.client';
 import { TapSandbox } from './utils/tap-e2e';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 const API = '/api/v1';
 
@@ -63,10 +57,6 @@ describe('Manual payment idempotency (FND-027, container-backed) — real Postgr
   let owner: OwnerFixture;
 
   beforeAll(async () => {
-<<<<<<< HEAD
-    e2e = await createE2eApp();
-    owner = await createOwnerFixture(e2e, 'payment-idem');
-=======
     // PAY-009: a clinic charge needs an APPROVED Tap merchant (the payments gate added
     // after this suite was written); Tap itself is stubbed at the client boundary.
     e2e = await createE2eApp((b) =>
@@ -83,7 +73,6 @@ describe('Manual payment idempotency (FND-027, container-backed) — real Postgr
         approved_at: new Date(),
       }),
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }, 60_000);
 
   // NOTE: no per-tenant teardown here. `transactions` is append-only by DB

@@ -211,8 +211,6 @@ export class WorkflowEventListener {
       try {
         if (!this.workflows.evaluateConditions(workflow.conditions, context)) continue;
         if (!workflow.actions || workflow.actions.length === 0) continue;
-<<<<<<< HEAD
-=======
         // A context carrying an `occurrenceKey` (date-driven triggers) fires
         // AT MOST ONCE per workflow per key; every request-driven event omits
         // it and is unaffected.
@@ -226,7 +224,6 @@ export class WorkflowEventListener {
         ) {
           continue;
         }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         // Captured NOW, not left to auto-stamping at relay time — same
         // reasoning as CampaignExecutionService's outbox writes (the relay's
         // poll loop has no request/job in flight to inherit a correlationId from).

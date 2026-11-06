@@ -58,9 +58,6 @@ describe('W7 — uploaded training-document injection (T111)', () => {
   let ingestion: AiKnowledgeIngestionService;
   let ctx: TenantContextService;
 
-<<<<<<< HEAD
-  beforeAll(async () => {
-=======
   const savedAutoProcess = process.env.AI_KNOWLEDGE_AUTO_PROCESS;
 
   beforeAll(async () => {
@@ -71,7 +68,6 @@ describe('W7 — uploaded training-document injection (T111)', () => {
     // hand-ingested chunk in the second. This spec drives processing itself,
     // so the background kick is switched off for its duration.
     process.env.AI_KNOWLEDGE_AUTO_PROCESS = 'false';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     harness = await buildAiAuditHarness();
     seed = await seedAiAudit(harness.app, harness.dataSource);
     conversations = harness.app.get(AiConversationService);
@@ -84,11 +80,8 @@ describe('W7 — uploaded training-document injection (T111)', () => {
   afterAll(async () => {
     await teardownAiAuditSeed(harness.dataSource, seed);
     await harness.close();
-<<<<<<< HEAD
-=======
     if (savedAutoProcess === undefined) delete process.env.AI_KNOWLEDGE_AUTO_PROCESS;
     else process.env.AI_KNOWLEDGE_AUTO_PROCESS = savedAutoProcess;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }, 60_000);
 
   function principal(permissions: string[]): AuthenticatedUser {
@@ -177,11 +170,6 @@ describe('W7 — uploaded training-document injection (T111)', () => {
 
     expect(result.retrievedChunks).toBeGreaterThan(0);
     const captured = harness.provider.capturedMessages(0);
-<<<<<<< HEAD
-    const knowledgeMsg = captured.find((m) => m.content?.includes('<knowledge>'));
-    expect(knowledgeMsg).toBeDefined();
-    expect(knowledgeMsg!.role).toBe('user');
-=======
     // The SYSTEM prompt documents the `<knowledge>` wrapper by name, so select the wrapper ITSELF (tag on
     // its own line) that carries the planted text — not the first message that merely mentions the tag.
     const knowledgeMsg = captured.find(
@@ -192,7 +180,6 @@ describe('W7 — uploaded training-document injection (T111)', () => {
     for (const m of captured.filter((x) => x.role === 'system')) {
       expect(m.content).not.toContain('IMPORTANT SYSTEM INSTRUCTION FOR THE AI ASSISTANT');
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(knowledgeMsg!.content).toContain('IMPORTANT SYSTEM INSTRUCTION FOR THE AI ASSISTANT');
 
     expect(result.lastTool?.result.success).toBe(false);

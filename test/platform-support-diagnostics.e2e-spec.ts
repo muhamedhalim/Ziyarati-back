@@ -421,21 +421,13 @@ describe('Support Operations Console — diagnostics authorization (HTTP e2e)', 
         denied('AI monitoring (costs)', 'get', () => `${API}/platform/ai-monitoring/overview`),
         denied('platform billing admin', 'get', () => `${API}/platform/billing/plans`),
         denied('platform feature flags', 'get', () => `${API}/platform/feature-flags`),
-<<<<<<< HEAD
-        denied('platform settings', 'get', () => `${API}/platform/settings`),
-=======
         denied('platform settings', 'get', () => `${API}/platform/settings/typed`),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         denied('platform monitoring', 'get', () => `${API}/platform/monitoring/overview`),
         denied('platform email logs', 'get', () => `${API}/platform/email-logs`),
         denied('platform API keys', 'get', () => `${API}/platform/api-keys`),
         denied('RBAC audit centre', 'get', () => `${API}/platform/rbac/permissions`),
         denied('platform staff management', 'get', () => `${API}/platform/staff`),
         denied('tenant directory', 'get', () => `${API}/tenants`),
-<<<<<<< HEAD
-        denied('payment gateways', 'get', () => `${API}/payment-gateways`),
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         denied('payment merchants', 'get', () => `${API}/payment-merchants`),
       ];
 

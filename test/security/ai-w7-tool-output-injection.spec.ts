@@ -45,10 +45,7 @@ describe('W7 — tool-output injection (T114)', () => {
     const services = harness.dataSource.getRepository(Service);
     const service = await services.save(
       services.create({
-<<<<<<< HEAD
-=======
         public_slug: `svc-${Math.random().toString(36).slice(2, 10)}`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         tenant: { id: seed.tenantA.id } as never,
         name: `Consultation — ${TOOL_OUTPUT_INJECTION}`,
         duration_minutes: 30,

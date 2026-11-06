@@ -5,10 +5,7 @@ import { FindOperator, Not } from 'typeorm';
 
 import { WebhookDeliveryService } from './webhook-delivery.service';
 import { WebhookEndpointService } from './webhook-endpoint.service';
-<<<<<<< HEAD
-=======
 import { WEBHOOK_EVENTS, WEBHOOK_TEST_EVENT } from './webhook.constants';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   WebhookAuditService,
   WEBHOOK_AUDIT_ACTION,
@@ -17,11 +14,7 @@ import { WebhookDelivery } from '../../entities/System/WebhookDelivery';
 import { OutboxJob } from '../../entities/Campaigns/OutboxJob';
 import { QueueService } from '../../queue/queue.service';
 import { DataSource } from 'typeorm';
-<<<<<<< HEAD
-import { ErrorCode } from '../../common/errors';
-=======
 import { AppError, ErrorCode } from '../../common/errors';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   createMockRepository,
   MockRepository,
@@ -37,11 +30,7 @@ const TENANT = 't1';
 describe('WebhookDeliveryService', () => {
   let service: WebhookDeliveryService;
   let deliveries: MockRepository;
-<<<<<<< HEAD
-  let endpointsService: { findActiveSubscribers: jest.Mock };
-=======
   let endpointsService: { findActiveSubscribers: jest.Mock; get: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let queue: {
     enqueueWebhookDeliver: jest.Mock;
     retryWebhookDeliver: jest.Mock;
@@ -54,10 +43,7 @@ describe('WebhookDeliveryService', () => {
     deliveries = createMockRepository();
     endpointsService = {
       findActiveSubscribers: jest.fn().mockResolvedValue([]),
-<<<<<<< HEAD
-=======
       get: jest.fn(),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     };
     queue = {
       enqueueWebhookDeliver: jest.fn().mockResolvedValue({ id: 'job-1' }),

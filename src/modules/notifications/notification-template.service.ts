@@ -8,12 +8,9 @@ import { ScheduledNotification } from '../../entities/Notifications/ScheduledNot
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
 import { WhatsappTemplateService } from '../whatsapp/whatsapp-template.service';
-<<<<<<< HEAD
-=======
 import { unsupportedTemplateShape } from '../whatsapp/template-variables.util';
 import { unboundPlaceholders } from '../whatsapp/template-readiness';
 import { WHATSAPP_TEMPLATE_STATUS } from '../whatsapp/whatsapp.constants';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { CreateNotificationTemplateDto } from './dto/create-notification-template.dto';
 import { UpdateNotificationTemplateDto } from './dto/update-notification-template.dto';
@@ -46,15 +43,11 @@ export class NotificationTemplateService {
       ? await this.assertWhatsappTemplate(tenantId, dto.providerTemplateId)
       : undefined;
     const providerTemplateIdAr = dto.providerTemplateIdAr
-<<<<<<< HEAD
-      ? await this.assertWhatsappTemplate(tenantId, dto.providerTemplateIdAr, 'ar')
-=======
       ? await this.assertWhatsappTemplate(
           tenantId,
           dto.providerTemplateIdAr,
           'ar',
         )
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       : undefined;
 
     const template = this.templates.create({
@@ -71,8 +64,6 @@ export class NotificationTemplateService {
     return this.templates.save(template);
   }
 
-<<<<<<< HEAD
-=======
   /** Throws unless the WhatsApp template can be linked (approved, sendable, every placeholder bound). */
   assertLinkable(
     template: Parameters<NotificationTemplateService['assertReadyToLink']>[0],
@@ -80,7 +71,6 @@ export class NotificationTemplateService {
     this.assertReadyToLink(template);
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /**
    * T157 gap-closure: `provider_template_id`/`provider_template_id_ar` name a
    * `WhatsappTemplate` (its own local UUID, not Meta's id — see that
@@ -95,11 +85,8 @@ export class NotificationTemplateService {
     tenantId: string,
     id: string,
     expectLanguagePrefix?: string,
-<<<<<<< HEAD
-=======
     /** Already linked and unchanged: not re-judged (an unrelated edit must not fail on today's status). */
     alreadyLinked = false,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ): Promise<string> {
     const template = await this.whatsappTemplates.findOne(tenantId, id);
     if (
@@ -110,11 +97,6 @@ export class NotificationTemplateService {
         message: `WhatsApp template "${template.name}" is not a "${expectLanguagePrefix}" language variant (its language is "${template.language}")`,
       });
     }
-<<<<<<< HEAD
-    return id;
-  }
-
-=======
     if (!alreadyLinked) this.assertReadyToLink(template);
     return id;
   }
@@ -167,7 +149,6 @@ export class NotificationTemplateService {
     }
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   async findAll(tenantId: string, filter: NotificationTemplateFilterDto) {
     const where: FindOptionsWhere<NotificationTemplate> = {
       tenant: { id: tenantId },
@@ -213,15 +194,6 @@ export class NotificationTemplateService {
     if (dto.isActive !== undefined) template.is_active = dto.isActive;
     if (dto.providerTemplateId !== undefined) {
       template.provider_template_id = dto.providerTemplateId
-<<<<<<< HEAD
-        ? await this.assertWhatsappTemplate(tenantId, dto.providerTemplateId)
-        : undefined;
-    }
-    if (dto.providerTemplateIdAr !== undefined) {
-      template.provider_template_id_ar = dto.providerTemplateIdAr
-        ? await this.assertWhatsappTemplate(tenantId, dto.providerTemplateIdAr, 'ar')
-        : undefined;
-=======
         ? await this.assertWhatsappTemplate(
             tenantId,
             dto.providerTemplateId,
@@ -241,7 +213,6 @@ export class NotificationTemplateService {
             dto.providerTemplateIdAr === template.provider_template_id_ar,
           )
         : null;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
     return this.templates.save(template);
   }

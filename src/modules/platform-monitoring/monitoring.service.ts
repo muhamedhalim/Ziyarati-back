@@ -163,8 +163,6 @@ export class MonitoringService {
     };
   }
 
-<<<<<<< HEAD
-=======
   /**
    * Jobs failed within the last {@link RECENT_FAILURE_WINDOW_HOURS} hours, per
    * queue. `failed` alone is the whole retained failed set (7 days), so a
@@ -235,7 +233,6 @@ export class MonitoringService {
     return { redriven };
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** Failed webhook deliveries since `since` — indexed on `created_at`. */
   private async recentWebhookFailures(since: Date): Promise<number> {
     const [row] = await this.dataSource.query(
@@ -414,15 +411,9 @@ export class MonitoringService {
         detail: 'Platform Meta App (tenants connect their own WABA via Embedded Signup)',
       },
       { name: 'AI (OpenAI)', status: has('OPENAI_API_KEY') ? 'configured' : 'not_configured', detail: 'Chat + embeddings' },
-<<<<<<< HEAD
-      { name: 'Payment Gateway (Moyasar)', status: has('MOYASAR_SECRET_KEY') ? 'configured' : 'not_configured', detail: 'Card charges + webhooks' },
-      { name: 'Object Storage (R2)', status: this.storage.isConfigured() ? 'configured' : 'not_configured', detail: 'Verification documents' },
-      { name: 'Email Provider (Resend)', status: has('RESEND_API_KEY') ? 'configured' : 'not_configured', detail: 'Transactional email via EmailService' },
-=======
       { name: 'Payment Gateway (Tap)', status: has('TAP_LIVE_SECRET_KEY') || has('TAP_TEST_SECRET_KEY') ? 'configured' : 'not_configured', detail: 'Card charges + webhooks' },
       { name: 'Object Storage (S3)', status: this.storage.isConfigured() ? 'configured' : 'not_configured', detail: 'Verification documents' },
       this.emailProviderStatus(has),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ];
   }
 

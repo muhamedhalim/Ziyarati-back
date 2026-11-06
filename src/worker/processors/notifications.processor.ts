@@ -15,11 +15,8 @@ import { WorkerAuthorizationService } from '../../queue/worker-authorization.ser
 import { QueueService } from '../../queue/queue.service';
 import { DistributedLockService } from '../../queue/distributed-lock.service';
 import { NotificationDispatchService } from '../../modules/notifications/notification-dispatch.service';
-<<<<<<< HEAD
-=======
 import { ReminderSchedulerService } from '../../modules/notifications/reminder-scheduler.service';
 import { InternalNotificationReadService } from '../../modules/notifications/internal/internal-notification-read.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { MetricsService } from '../../metrics/metrics.service';
 
 const REAP_LOCK_KEY = 'lock:notifications-reap';
@@ -41,8 +38,6 @@ const REAP_LOCK_TTL_MS = 45_000;
  *      Lock-guarded: an overlapping reap run doubles the DB scan/enqueue load
  *      exactly when the system is already slow (M9) — not a correctness risk
  *      (the reclaim itself is a conditional `UPDATE`), just wasted work.
-<<<<<<< HEAD
-=======
  *  - reminders.schedule     : P1.5 (MS-007) — durable, outbox-driven
  *      reminder scheduling for a newly-created appointment (see
  *      `AppointmentsService.create`'s transaction, and
@@ -56,7 +51,6 @@ const REAP_LOCK_TTL_MS = 45_000;
  *      machinery, since 5 retries already closes the measured gap (0
  *      retries today) without building a new replay UI this finding never
  *      asked for.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  */
 @Processor(QUEUE.NOTIFICATIONS, { concurrency: workerConcurrency() })
 export class NotificationsProcessor extends WorkerHost {
@@ -69,8 +63,6 @@ export class NotificationsProcessor extends WorkerHost {
     private readonly authz: WorkerAuthorizationService,
     private readonly lock: DistributedLockService,
     private readonly metrics: MetricsService,
-<<<<<<< HEAD
-=======
     /**
      * Owns retention for the internal in-app inbox — see the reap branch.
      *
@@ -83,7 +75,6 @@ export class NotificationsProcessor extends WorkerHost {
      *  replacement for `ReminderListener.onCreated`'s post-commit read.
      *  Appended for the same reason as `inApp` above. */
     private readonly reminders: ReminderSchedulerService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {
     super();
   }
@@ -102,10 +93,6 @@ export class NotificationsProcessor extends WorkerHost {
       }
       try {
         const res = await this.dispatch.reapAndRequeue();
-<<<<<<< HEAD
-        this.logger.log(
-          `reap: reclaimed=${res.reclaimed} strandedForReview=${res.strandedForReview} requeued=${res.requeued} purgedLogs=${res.purgedLogs}`,
-=======
 
         // Retention for the INTERNAL in-app inbox rides on this existing sweep
         // rather than adding a second schedule: it is already lock-guarded,
@@ -127,17 +114,10 @@ export class NotificationsProcessor extends WorkerHost {
         this.logger.log(
           `reap: reclaimed=${res.reclaimed} strandedForReview=${res.strandedForReview} ` +
             `requeued=${res.requeued} purgedLogs=${res.purgedLogs} purgedInApp=${purgedInApp}`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         );
         // Last-successful-run signal (M9's own deferred half, folded into
         // M14 — see docs/CACHING_QUEUES_AUDIT.md).
         this.metrics.setWorkerHeartbeat('notifications.reap');
-<<<<<<< HEAD
-        return res;
-      } finally {
-        await this.lock.release(REAP_LOCK_KEY, lockToken);
-      }
-=======
         return { ...res, purgedInApp };
       } finally {
         await this.lock.release(REAP_LOCK_KEY, lockToken);
@@ -166,7 +146,6 @@ export class NotificationsProcessor extends WorkerHost {
             remindersData.appointmentId,
           ),
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
 
     const data = job.data as NotificationDispatchJob;
@@ -184,11 +163,7 @@ export class NotificationsProcessor extends WorkerHost {
           data.tenantId,
           data.notificationId,
         );
-<<<<<<< HEAD
-        if (outcome.status === 'rate_limited') {
-=======
         if (outcome.status === 'rate_limited' || outcome.status === 'not_due') {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           // Defer WITHOUT consuming an attempt (tenant pacing, not a failure).
           await job.moveToDelayed(Date.now() + outcome.retryAfterMs, token);
           throw new DelayedError();

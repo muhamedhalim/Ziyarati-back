@@ -13,10 +13,7 @@ import { FeatureFlagSource } from '../../entities/SaaS-Core/FeatureFlag';
 import {
   createMockDataSource,
   createMockEntityManager,
-<<<<<<< HEAD
-=======
   createMockQueryBuilder,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   createMockRepository,
   MockDataSource,
   MockRepository,
@@ -26,11 +23,7 @@ describe('BillingUpgradeEntitlementListener', () => {
   let listener: BillingUpgradeEntitlementListener;
   let requests: MockRepository;
   let dataSource: MockDataSource;
-<<<<<<< HEAD
-  let featureFlags: { set: jest.Mock };
-=======
   let featureFlags: { set: jest.Mock; invalidateCache: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let limitOverrides: { grantOrExtend: jest.Mock };
   let history: { record: jest.Mock };
   const repoMap = new Map();
@@ -40,14 +33,10 @@ describe('BillingUpgradeEntitlementListener', () => {
     repoMap.set(BillingUpgradeRequest, requests);
     dataSource = createMockDataSource(createMockEntityManager(repoMap));
     dataSource.manager.getRepository = jest.fn(() => requests) as any;
-<<<<<<< HEAD
-    featureFlags = { set: jest.fn().mockResolvedValue(undefined) };
-=======
     featureFlags = {
       set: jest.fn().mockResolvedValue(undefined),
       invalidateCache: jest.fn(),
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     limitOverrides = { grantOrExtend: jest.fn().mockResolvedValue(undefined) };
     history = { record: jest.fn().mockResolvedValue(undefined) };
 
@@ -61,11 +50,6 @@ describe('BillingUpgradeEntitlementListener', () => {
 
   afterEach(() => jest.clearAllMocks());
 
-<<<<<<< HEAD
-  describe('onPaymentSucceeded', () => {
-    it('applies a feature grant and marks the request completed', async () => {
-      requests.findOne.mockResolvedValueOnce({
-=======
   /**
    * The request the by-payment LOCK query finds. The listener locks the row with
    * a query builder on the raw "paymentId" column (no join — Postgres refuses
@@ -83,7 +67,6 @@ describe('BillingUpgradeEntitlementListener', () => {
   describe('onPaymentSucceeded', () => {
     it('applies a feature grant and marks the request completed', async () => {
       foundByPayment({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'req-1',
         status: BILLING_UPGRADE_STATUS.PAYMENT_PROCESSING,
         type: BILLING_UPGRADE_TYPE.FEATURE,
@@ -114,10 +97,6 @@ describe('BillingUpgradeEntitlementListener', () => {
       );
     });
 
-<<<<<<< HEAD
-    it('applies a usage-limit override with the admin-approved quantity', async () => {
-      requests.findOne.mockResolvedValueOnce({
-=======
     it('busts the access cache AFTER the transaction commits, so a reader cannot re-cache pre-grant flags (X-01)', async () => {
       foundByPayment({
         id: 'req-x',
@@ -144,7 +123,6 @@ describe('BillingUpgradeEntitlementListener', () => {
 
     it('applies a usage-limit override with the admin-approved quantity', async () => {
       foundByPayment({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'req-2',
         status: BILLING_UPGRADE_STATUS.PAYMENT_PROCESSING,
         type: BILLING_UPGRADE_TYPE.USAGE_LIMIT,
@@ -174,11 +152,7 @@ describe('BillingUpgradeEntitlementListener', () => {
       // A request row created before the typed registry (or naming a renamed
       // capability) must fail loudly. Writing the flag anyway would leave a
       // customer who has PAID with a row that grants nothing.
-<<<<<<< HEAD
-      requests.findOne.mockResolvedValueOnce({
-=======
       foundByPayment({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'req-3',
         status: BILLING_UPGRADE_STATUS.PAYMENT_PROCESSING,
         type: BILLING_UPGRADE_TYPE.FEATURE,
@@ -197,11 +171,7 @@ describe('BillingUpgradeEntitlementListener', () => {
     });
 
     it('is idempotent — a duplicate/re-delivered webhook does not re-apply the entitlement', async () => {
-<<<<<<< HEAD
-      requests.findOne.mockResolvedValueOnce({
-=======
       foundByPayment({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'req-1',
         status: BILLING_UPGRADE_STATUS.COMPLETED, // already applied by an earlier delivery
         type: BILLING_UPGRADE_TYPE.FEATURE,
@@ -218,11 +188,7 @@ describe('BillingUpgradeEntitlementListener', () => {
     });
 
     it('is a silent no-op for a payment that is not linked to any billing-upgrade request', async () => {
-<<<<<<< HEAD
-      requests.findOne.mockResolvedValueOnce(null);
-=======
       foundByPayment(null);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(
         listener.onPaymentSucceeded(
           new PaymentSucceededEvent(
@@ -238,11 +204,7 @@ describe('BillingUpgradeEntitlementListener', () => {
     });
 
     it('never throws (and never leaves the request completed) when the entitlement write fails', async () => {
-<<<<<<< HEAD
-      requests.findOne.mockResolvedValueOnce({
-=======
       foundByPayment({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'req-1',
         status: BILLING_UPGRADE_STATUS.PAYMENT_PROCESSING,
         type: BILLING_UPGRADE_TYPE.FEATURE,
@@ -262,11 +224,7 @@ describe('BillingUpgradeEntitlementListener', () => {
 
   describe('onPaymentFailed', () => {
     it('marks a payment_processing request as payment_failed without touching entitlements', async () => {
-<<<<<<< HEAD
-      requests.findOne.mockResolvedValueOnce({
-=======
       foundByPayment({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'req-1',
         status: BILLING_UPGRADE_STATUS.PAYMENT_PROCESSING,
       });
@@ -286,11 +244,7 @@ describe('BillingUpgradeEntitlementListener', () => {
     });
 
     it('leaves an already-terminal request untouched', async () => {
-<<<<<<< HEAD
-      requests.findOne.mockResolvedValueOnce({
-=======
       foundByPayment({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'req-1',
         status: BILLING_UPGRADE_STATUS.CANCELLED,
       });
@@ -300,8 +254,6 @@ describe('BillingUpgradeEntitlementListener', () => {
       expect(requests.save).not.toHaveBeenCalled();
     });
   });
-<<<<<<< HEAD
-=======
 
   // REL-005 — the durable `payments.outcome` consumer calls applyPaid/applyFailed
   // directly. They share one implementation with the event handlers, but unlike
@@ -527,5 +479,4 @@ describe('BillingUpgradeEntitlementListener', () => {
       expect(history.record).toHaveBeenCalledTimes(1);
     });
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

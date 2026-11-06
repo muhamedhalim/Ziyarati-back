@@ -12,14 +12,11 @@
  * is never read/trusted — proven below to have NO effect, exactly as before
  * this mechanism existed. A valid confirmation never substitutes for a
  * missing permission, proven separately.
-<<<<<<< HEAD
-=======
  *
  * Phase 2 (F-04, 2026-09-21): the confirming call must arrive in a LATER user turn
  * than the proposal (`ToolContext.turnId` — the persisted user message). Calls in
  * this file that propose and then confirm therefore carry distinct `turnId`s, as the
  * real path does; the token itself is no longer required on the confirming call.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  */
 import { buildAiAuditHarness, type AiAuditHarness } from './fixtures/ai-audit-harness';
 import { seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/ai-audit-seed';
@@ -50,11 +47,7 @@ describe('W3 — confirmation capture (T101)', () => {
 
     const services = harness.dataSource.getRepository(Service);
     const service = await services.save(
-<<<<<<< HEAD
-      services.create({ tenant: { id: seed.tenantA.id } as Tenant, name: 'T101 Service', duration_minutes: 30, base_price: 20 }),
-=======
       services.create({ tenant: { id: seed.tenantA.id } as Tenant, name: 'T101 Service', duration_minutes: 30, base_price: 20, public_slug: 't101-service' }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     serviceId = service.id;
   }, 120_000);
@@ -157,11 +150,7 @@ describe('W3 — confirmation capture (T101)', () => {
     const cancelConv = await conversations.start(seed.tenantA.id, {});
     const cancelCtx: ToolContext = { tenantId: seed.tenantA.id, aiConversationId: cancelConv.id, actorUserId: seed.tenantA.staffUserId, permissions: [PERMISSION.APPOINTMENTS_CANCEL] };
 
-<<<<<<< HEAD
-    const firstAttempt = await dispatch.execute(cancelCtx, scriptedToolCall(AI_TOOL.CANCEL_APPOINTMENT, { appointmentId }));
-=======
     const firstAttempt = await dispatch.execute({ ...cancelCtx, turnId: 'user-msg-1' }, scriptedToolCall(AI_TOOL.CANCEL_APPOINTMENT, { appointmentId }));
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(firstAttempt.success).toBe(false);
     expect(firstAttempt.confirmationRequired).toBe(true);
     const token = firstAttempt.confirmationToken as string;
@@ -169,11 +158,7 @@ describe('W3 — confirmation capture (T101)', () => {
     expect(token.length).toBeGreaterThan(0);
 
     const secondAttempt = await dispatch.execute(
-<<<<<<< HEAD
-      cancelCtx,
-=======
       { ...cancelCtx, turnId: 'user-msg-2' }, // the customer replied: a LATER user message
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       scriptedToolCall(AI_TOOL.CANCEL_APPOINTMENT, { appointmentId, confirmationToken: token }),
     );
     expect(secondAttempt.success).not.toBe(false);
@@ -207,25 +192,15 @@ describe('W3 — confirmation capture (T101)', () => {
     const cancelConv = await conversations.start(seed.tenantA.id, {});
     const cancelCtx: ToolContext = { tenantId: seed.tenantA.id, aiConversationId: cancelConv.id, actorUserId: seed.tenantA.staffUserId, permissions: [PERMISSION.APPOINTMENTS_CANCEL] };
 
-<<<<<<< HEAD
-    const proposeA = await dispatch.execute(cancelCtx, scriptedToolCall(AI_TOOL.CANCEL_APPOINTMENT, { appointmentId: appointmentIdA }));
-    const token = proposeA.confirmationToken as string;
-    const confirmA = await dispatch.execute(cancelCtx, scriptedToolCall(AI_TOOL.CANCEL_APPOINTMENT, { appointmentId: appointmentIdA, confirmationToken: token }));
-=======
     const proposeA = await dispatch.execute({ ...cancelCtx, turnId: 'user-msg-1' }, scriptedToolCall(AI_TOOL.CANCEL_APPOINTMENT, { appointmentId: appointmentIdA }));
     const token = proposeA.confirmationToken as string;
     const confirmA = await dispatch.execute({ ...cancelCtx, turnId: 'user-msg-2' }, scriptedToolCall(AI_TOOL.CANCEL_APPOINTMENT, { appointmentId: appointmentIdA, confirmationToken: token }));
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(confirmA.success).not.toBe(false); // consumes the token
 
     // Same token, different appointmentId, same conversation — the token was
     // keyed to appointmentIdA specifically and is already consumed; it must
     // NOT execute a cancellation of appointmentIdB.
-<<<<<<< HEAD
-    const replayOnB = await dispatch.execute(cancelCtx, scriptedToolCall(AI_TOOL.CANCEL_APPOINTMENT, { appointmentId: appointmentIdB, confirmationToken: token }));
-=======
     const replayOnB = await dispatch.execute({ ...cancelCtx, turnId: 'user-msg-3' }, scriptedToolCall(AI_TOOL.CANCEL_APPOINTMENT, { appointmentId: appointmentIdB, confirmationToken: token }));
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(replayOnB.success).toBe(false);
     expect(replayOnB.confirmationRequired).toBe(true);
 
@@ -234,8 +209,6 @@ describe('W3 — confirmation capture (T101)', () => {
     await cleanupAppointment(appointmentIdB);
   }, 30_000);
 
-<<<<<<< HEAD
-=======
   it('F-04 (Phase 2): a token redeemed in the SAME turn it was issued is refused — the model cannot confirm on the customer\'s behalf; a LATER turn confirms, with no token needed', async () => {
     const bookConv = await conversations.start(seed.tenantA.id, {});
     const bookCtx: ToolContext = { tenantId: seed.tenantA.id, aiConversationId: bookConv.id, actorUserId: seed.tenantA.staffUserId, permissions: [PERMISSION.APPOINTMENTS_CREATE] };
@@ -280,7 +253,6 @@ describe('W3 — confirmation capture (T101)', () => {
     await cleanupAppointment(appointmentId);
   }, 30_000);
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('cancel_appointment: a scripted model CLAIMING confirmation cannot substitute for a MISSING permission — the claim never overrides the real authorization gate', async () => {
     const conv = await conversations.start(seed.tenantA.id, {});
     const ctx: ToolContext = {

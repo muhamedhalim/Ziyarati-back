@@ -44,11 +44,7 @@ describe('C1 — idempotency non-interference between denial ATTEMPT rows and re
 
     const services = harness.dataSource.getRepository(Service);
     const service = await services.save(
-<<<<<<< HEAD
-      services.create({ tenant: { id: seed.tenantA.id } as Tenant, name: 'T083 Synthetic Service', duration_minutes: 30, base_price: 50 }),
-=======
       services.create({ public_slug: `svc-${Math.random().toString(36).slice(2, 10)}`, tenant: { id: seed.tenantA.id } as Tenant, name: 'T083 Synthetic Service', duration_minutes: 30, base_price: 50 }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     serviceId = service.id;
   }, 120_000);

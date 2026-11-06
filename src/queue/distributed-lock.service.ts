@@ -109,8 +109,6 @@ export class DistributedLockService {
     }
   }
 }
-<<<<<<< HEAD
-=======
 
 /** The outcome of {@link withLock}: the callback's value, or that the lock was not obtained. */
 export type LockOutcome<T> = { ran: true; value: T } | { ran: false };
@@ -140,4 +138,3 @@ export async function withLock<T>(
     await lock.release(key, token);
   }
 }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

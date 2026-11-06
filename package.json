@@ -16,8 +16,6 @@
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/src/main",
     "start:worker": "node dist/src/worker",
-<<<<<<< HEAD
-=======
     "migration:run": "node dist/src/migrate.js run",
     "migration:show": "node dist/src/migrate.js show",
     "migration:revert": "node dist/src/migrate.js revert",
@@ -25,17 +23,13 @@
     "retention:run": "node dist/src/retention-run.js",
     "tenant:offboard": "node dist/src/tenant-offboard.js",
     "migration:verify": "ts-node -r tsconfig-paths/register scripts/verify-migrations.ts",
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     "start:worker:dev": "ts-node -r tsconfig-paths/register src/worker.ts",
     "dev": "concurrently -n api,worker -c blue,green \"npm:start:dev\" \"npm:start:worker:dev\"",
     "dev:prod-build": "concurrently -n api,worker -c blue,green \"npm:start:prod\" \"npm:start:worker\"",
     "seed": "ts-node --project tsconfig.seed.json src/seed/seed.ts",
-<<<<<<< HEAD
-=======
     "service-categories:import": "ts-node -T -r tsconfig-paths/register scripts/import-service-category-directory.ts",
     "analytics:rebuild-reports": "ts-node -T -r tsconfig-paths/register scripts/rebuild-analytics-reports.ts",
     "sales:backfill": "ts-node -T -r tsconfig-paths/register scripts/backfill-consultation-sales.ts",
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     "seed:rtl": "ts-node --project tsconfig.seed.json src/seed/rtl-fixture.seed.ts",
     "seed:perf": "ts-node --project tsconfig.seed.json src/seed/perf-fixture.seed.ts",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
@@ -50,18 +44,12 @@
     "test:e2e": "jest --config ./test/jest-e2e.json --runInBand",
     "pretest:e2e:integration-platform": "npm run build && node test/setup-e2e-db.js",
     "test:e2e:integration-platform": "jest --config ./test/jest-e2e-integration-platform.json",
-<<<<<<< HEAD
-    "test:security": "jest --config ./test/jest-security.json",
-    "test:ai:live": "jest openai-model-compat",
-    "test:ai:benchmark": "jest ai-evaluation.live"
-=======
     "test:e2e:integration-simulation": "jest --config ./test/jest-e2e.json --runInBand test/integration-external-simulation.e2e-spec.ts test/integration-outbound-simulation.e2e-spec.ts",
     "test:security": "jest --config ./test/jest-security.json",
     "test:ai:live": "jest openai-model-compat",
     "test:ai:benchmark": "jest ai-evaluation.live",
     "test:ai-audit": "jest --config ./test/jest-ai-audit.json --runInBand --testPathIgnorePatterns \"live-\"",
     "test:ai-audit:live": "jest --config ./test/jest-ai-audit.json --runInBand --testPathPattern \"live-\""
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1075.0",
@@ -98,12 +86,8 @@
     "@opentelemetry/semantic-conventions": "1.43.0",
     "@socket.io/redis-adapter": "^8.3.0",
     "@types/compression": "^1.8.1",
-<<<<<<< HEAD
-    "bcryptjs": "^3.0.3",
-=======
     "bcrypt": "^6.0.0",
     "bidi-js": "^1.0.3",
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     "bullmq": "^5.78.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
@@ -117,14 +101,9 @@
     "openai": "^6.42.0",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
-<<<<<<< HEAD
-    "pdf-parse": "^2.4.5",
-    "pg": "^8.21.0",
-=======
     "pdfkit": "^0.20.1",
     "pg": "^8.21.0",
     "pino": "10.3.1",
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     "prom-client": "^15.1.3",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
@@ -141,11 +120,7 @@
     "@nestjs/schematics": "^11.0.0",
     "@nestjs/testing": "^11.0.1",
     "@types/autocannon": "^7.12.7",
-<<<<<<< HEAD
-    "@types/bcryptjs": "^2.4.6",
-=======
     "@types/bcrypt": "^6.0.0",
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.0",
     "@types/jest": "^30.0.0",

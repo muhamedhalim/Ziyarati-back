@@ -101,9 +101,6 @@ export class MetricsAwareTypeOrmLogger implements TypeOrmLogger {
   }
 }
 
-import { runMigrationsWithAdvisoryLock } from './run-migrations-with-lock';
-import { databaseSslOptions } from './database-ssl';
-
 /**
  * Shared TypeORM configuration factory.
  *
@@ -123,10 +120,7 @@ import { databaseSslOptions } from './database-ssl';
 export async function typeOrmFactory(
   config: ConfigService,
   poolRole: 'api' | 'worker' = 'api',
-<<<<<<< HEAD
-=======
   metrics?: MetricsService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 ): Promise<TypeOrmModuleOptions> {
   const logger = new Logger('TypeORM');
 
@@ -242,9 +236,6 @@ export async function typeOrmFactory(
     // OutboxHardening's `ALTER TYPE ... ADD VALUE`). 'each' closes that
     // structurally rather than by convention.
     migrationsTransactionMode: 'each',
-<<<<<<< HEAD
-    logging: logging ? ['query', 'error', 'warn'] : ['error'],
-=======
     // `logger` (not `logging`) — a custom logger object makes TypeORM ignore
     // `logging` entirely (see `MetricsAwareTypeOrmLogger`'s docstring), so
     // the on/off + level behavior `logging` used to provide is reproduced by
@@ -256,7 +247,6 @@ export async function typeOrmFactory(
       metrics,
       logging ? ['query', 'error', 'warn'] : ['error'],
     ),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ssl,
     extra: {
       // Default raised 10 → 15 (Phase 0 correction, measured — see
@@ -285,8 +275,6 @@ export async function typeOrmFactory(
         'DB_POOL_CONNECTION_TIMEOUT',
         10000,
       ),
-<<<<<<< HEAD
-=======
       // ── Server-side backstops (P0 booking remediation) ───────────────────
       //
       // node-postgres applies both of these per connection at session setup,
@@ -324,13 +312,10 @@ export async function typeOrmFactory(
         'DB_IDLE_IN_TRANSACTION_TIMEOUT',
         poolRole === 'worker' ? 120_000 : 60_000,
       ),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     },
   } as TypeOrmModuleOptions;
 }
 
-<<<<<<< HEAD
-=======
 /**
  * Env var that waives {@link assertSynchronizeIsSafeForTarget} — P0.6
  * SCOPE: the value must equal the TARGET DATABASE'S OWN NAME (from
@@ -543,7 +528,6 @@ function timeoutMs(
   return shared !== undefined && shared !== null ? Number(shared) : fallback;
 }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /** Role-specific pool size, falling back to the shared `DB_POOL_MAX` (default 15) when unset. */
 function poolMax(config: ConfigService, poolRole: 'api' | 'worker'): number {
   const specific = config.get<number>(

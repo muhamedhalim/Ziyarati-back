@@ -14,11 +14,8 @@ import { AppError, ErrorCode } from '../../common/errors';
 import { AI_CONVERSATION_STATUS } from '../ai/ai.constants';
 import { ConfigService } from '@nestjs/config';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
-<<<<<<< HEAD
-=======
 import { HandoverRequestService } from '../ai/handover-request.service';
 import { promisesHumanContact } from './human-contact-promise.util';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 export interface OrchestrateInput {
   channel: AiChannel;
@@ -31,14 +28,6 @@ export interface OrchestrateInput {
   language?: string;
   device?: string;
   timezone?: string;
-  /**
-   * Ids of files the visitor uploaded through the guest attachment endpoint
-   * and wants this turn to consider. Opaque and safe to accept from a client:
-   * they are redeemed against a staging key derived from the CALLER's own
-   * verified subject, single-use, and every value the model ends up seeing
-   * (filename, extracted text) was produced server-side at upload time.
-   */
-  attachmentIds?: string[];
   /** When true, re-route to the best specialized agent on every turn (Feature 7). */
   autoRoute?: boolean;
   /** When true, recall long-term memory for this turn and attach it to context (Feature 5). */
@@ -133,10 +122,7 @@ export class AiOrchestratorService {
     private readonly config: ConfigService,
     private readonly tenantContext: TenantContextService,
     private readonly access: AiConversationAccessService,
-<<<<<<< HEAD
-=======
     private readonly handovers: HandoverRequestService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   /**
@@ -172,12 +158,8 @@ export class AiOrchestratorService {
 
   /** Synchronous turn (REST). Delegates to the engine's sendMessage. */
   async handle(tenantId: string, input: OrchestrateInput) {
-<<<<<<< HEAD
-    const transport = input.channel === 'WHATSAPP' ? 'WHATSAPP' : 'REST';
-=======
     this.assertChannelAllowed(input);
     const transport = input.channel === AI_CHANNEL.WHATSAPP ? 'WHATSAPP' : 'REST';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const { conversationId, session, routedRole, handedOver, memoryLoader } =
       await this.prepare(tenantId, input, transport);
     if (handedOver) {
@@ -185,10 +167,7 @@ export class AiOrchestratorService {
         tenantId,
         conversationId,
         input.content,
-<<<<<<< HEAD
-=======
         input.origin,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       return this.handedOverEnvelope(
         input.channel,
@@ -203,22 +182,15 @@ export class AiOrchestratorService {
       {
         content: input.content,
         idempotencyKey: input.idempotencyKey,
-<<<<<<< HEAD
-        attachmentIds: input.attachmentIds,
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       },
       transport,
       memoryLoader,
     );
-<<<<<<< HEAD
-=======
     await this.maybeEscalateOnPromisedContact(
       tenantId,
       conversationId,
       result.message.content,
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return {
       channel: input.channel,
       aiConversationId: conversationId,
@@ -266,12 +238,8 @@ export class AiOrchestratorService {
      */
     onToolEvent?: AiToolProgressListener,
   ) {
-<<<<<<< HEAD
-    const transport = input.channel === 'WHATSAPP' ? 'WHATSAPP' : 'WEBSOCKET';
-=======
     this.assertChannelAllowed(input);
     const transport = input.channel === AI_CHANNEL.WHATSAPP ? 'WHATSAPP' : 'WEBSOCKET';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const { conversationId, session, routedRole, handedOver, memoryLoader } =
       await this.prepare(tenantId, input, transport);
     if (handedOver) {
@@ -279,10 +247,7 @@ export class AiOrchestratorService {
         tenantId,
         conversationId,
         input.content,
-<<<<<<< HEAD
-=======
         input.origin,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       return this.handedOverEnvelope(
         input.channel,
@@ -297,24 +262,17 @@ export class AiOrchestratorService {
       {
         content: input.content,
         idempotencyKey: input.idempotencyKey ?? input.origin?.waMessageId,
-<<<<<<< HEAD
-        attachmentIds: input.attachmentIds,
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       },
       onToken,
       input.origin,
       transport,
       memoryLoader,
       onToolEvent,
-<<<<<<< HEAD
-=======
     );
     await this.maybeEscalateOnPromisedContact(
       tenantId,
       conversationId,
       result.message.content,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     return {
       channel: input.channel,
@@ -456,8 +414,6 @@ export class AiOrchestratorService {
         input.aiConversationId,
         this.tenantContext.getUser(),
       );
-<<<<<<< HEAD
-=======
       // A trusted bridge that owns the unified-timeline thread binds a resumed
       // session to it the first time it knows the thread (a WhatsApp session
       // that predates timeline storage has none). `trustedChannel` is the same
@@ -476,7 +432,6 @@ export class AiOrchestratorService {
           input.conversationId,
         );
       }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     } else {
       let agentId = input.agentId;
       if (!agentId) {
@@ -524,8 +479,6 @@ export class AiOrchestratorService {
         conv.id,
         input.sessionPatch,
       );
-<<<<<<< HEAD
-=======
 
     // Applied AFTER (and therefore winning over) any client-controlled
     // `sessionPatch` above, and UNFILTERED (`patch`, not `patchFromClient`) —
@@ -536,7 +489,6 @@ export class AiOrchestratorService {
     // idempotent merge that also self-heals if anything else ever cleared it.
     if (input.trustedSessionPatch)
       await this.sessions.patch(tenantId, conv.id, input.trustedSessionPatch);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     if (input.autoRoute && input.aiConversationId) {
       const current = await this.sessions.get(tenantId, conv.id);

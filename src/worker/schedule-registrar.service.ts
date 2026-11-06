@@ -8,14 +8,10 @@ import { ConfigService } from '@nestjs/config';
 
 import { JOB, QUEUE } from '../queue/queue.constants';
 import { QueueService } from '../queue/queue.service';
-<<<<<<< HEAD
-import { AnalyticsGenerateReportJob } from '../queue/job-data.interface';
-=======
 import {
   AnalyticsGenerateReportJob,
   PaymentsProviderReconcileJob,
 } from '../queue/job-data.interface';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * Registers the platform's REPEATABLE (cron) jobs on worker startup, using
@@ -81,24 +77,16 @@ export class ScheduleRegistrarService
   private async registerAll(): Promise<void> {
     {
       // Daily report generation sweep — 00:30 UTC.
-<<<<<<< HEAD
-      await this.queue.addRepeatable(QUEUE.ANALYTICS, JOB.ANALYTICS_GENERATE_REPORT, { tenantId: null }, '30 0 * * *');
-=======
       await this.queue.addRepeatable(
         QUEUE.ANALYTICS,
         JOB.ANALYTICS_GENERATE_REPORT,
         { tenantId: null },
         '30 0 * * *',
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Monthly report generation sweep (FND-014 — previously manual-only) —
       // 00:35 UTC on the 1st of each month: offset 5 minutes after the daily
       // tick above so the two sweeps don't contend for the same instant, and
       // scheduled for the 1st so it reports on the month that just completed.
-<<<<<<< HEAD
-      const monthlyReportTick: AnalyticsGenerateReportJob = { tenantId: null, kind: 'monthly' };
-      await this.queue.addRepeatable(QUEUE.ANALYTICS, JOB.ANALYTICS_GENERATE_REPORT, monthlyReportTick, '35 0 1 * *');
-=======
       const monthlyReportTick: AnalyticsGenerateReportJob = {
         tenantId: null,
         kind: 'monthly',
@@ -109,7 +97,6 @@ export class ScheduleRegistrarService
         monthlyReportTick,
         '35 0 1 * *',
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Dashboard metric aggregation sweep — hourly.
       await this.queue.addRepeatable(
         QUEUE.ANALYTICS,
@@ -202,13 +189,6 @@ export class ScheduleRegistrarService
         '* * * * *',
       );
       // Platform log retention purge — 03:30 UTC daily.
-<<<<<<< HEAD
-      await this.queue.addRepeatable(QUEUE.PLATFORM, JOB.PLATFORM_LOG_CLEANUP, { tenantId: null }, '30 3 * * *');
-      // AUTH-005: expired refresh_tokens / password_resets retention purge —
-      // 03:45 UTC daily, offset 15 minutes after the log purge above so the two
-      // sweeps on this same queue never contend for the same instant.
-      await this.queue.addRepeatable(QUEUE.PLATFORM, JOB.PLATFORM_AUTH_TOKEN_CLEANUP, { tenantId: null }, '45 3 * * *');
-=======
       await this.queue.addRepeatable(
         QUEUE.PLATFORM,
         JOB.PLATFORM_LOG_CLEANUP,
@@ -224,7 +204,6 @@ export class ScheduleRegistrarService
         { tenantId: null },
         '45 3 * * *',
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Scheduled usage-report tick — hourly (runs schedules that are due).
       await this.queue.addRepeatable(
         QUEUE.USAGE_REPORT,
@@ -233,13 +212,6 @@ export class ScheduleRegistrarService
         '5 * * * *',
       );
       // Long-term AI memory expiry purge — 04:00 UTC daily.
-<<<<<<< HEAD
-      await this.queue.addRepeatable(QUEUE.AI, JOB.AI_MEMORY_CLEANUP, { tenantId: null }, '0 4 * * *');
-      // AI-008 (FR-029c): attempt-only ai_tool_calls retention purge — 04:30
-      // UTC daily, offset from AI_MEMORY_CLEANUP (04:00) and
-      // ANALYTICS_CLEANUP (03:15) so the three sweeps do not contend.
-      await this.queue.addRepeatable(QUEUE.AI, JOB.AI_TOOL_CALL_RETENTION, { tenantId: null }, '30 4 * * *');
-=======
       await this.queue.addRepeatable(
         QUEUE.AI,
         JOB.AI_MEMORY_CLEANUP,
@@ -255,7 +227,6 @@ export class ScheduleRegistrarService
         { tenantId: null },
         '30 4 * * *',
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // AI batch poll sweep — polls live OpenAI batches and processes terminal
       // ones. Cheap no-op when batch is unconfigured. Cadence is env-tunable.
       await this.queue.addRepeatable(
@@ -268,9 +239,6 @@ export class ScheduleRegistrarService
       // (gap-closure pass — see docs/CACHING_QUEUES_AUDIT.md §0.8.8). Lock-
       // guarded in IntegrationRecoveryProcessor so a stalled-job redelivery
       // can't run the sweep twice concurrently.
-<<<<<<< HEAD
-      await this.queue.addRepeatable(QUEUE.INTEGRATION_MAINTENANCE, JOB.INTEGRATION_RECOVER_STALE, { tenantId: null }, '*/2 * * * *');
-=======
       await this.queue.addRepeatable(
         QUEUE.INTEGRATION_MAINTENANCE,
         JOB.INTEGRATION_RECOVER_STALE,
@@ -289,18 +257,11 @@ export class ScheduleRegistrarService
         { tenantId: null },
         '50 3 * * *',
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Campaign dead-letter recovery sweep (FND-020) — every 5 minutes.
       // Lock-guarded in CampaignDlqRecoveryProcessor, mirrors the integration
       // recovery sweep above exactly. A dead-lettered recipient whose DLQ
       // write failed sits for at most DLQ_RECOVERY_GRACE_MS (60s) before the
       // NEXT tick picks it up.
-<<<<<<< HEAD
-      await this.queue.addRepeatable(QUEUE.CAMPAIGNS_MAINTENANCE, JOB.CAMPAIGNS_RECOVER_DLQ, { tenantId: null }, '*/5 * * * *');
-      this.logger.log('Repeatable jobs registered (analytics ×4, settlements, subscriptions, refunds-reaper, notifications-reaper, platform-log-cleanup, usage-report-tick, ai-batch-poll, integration-recover-stale, campaigns-recover-dlq)');
-    } catch (err) {
-      this.logger.error(`Could not register repeatable jobs (is Redis reachable?): ${(err as Error)?.message}`);
-=======
       await this.queue.addRepeatable(
         QUEUE.CAMPAIGNS_MAINTENANCE,
         JOB.CAMPAIGNS_RECOVER_DLQ,
@@ -387,7 +348,6 @@ export class ScheduleRegistrarService
       this.logger.log(
         'Repeatable jobs registered (analytics ×4, settlements, subscriptions ×2, refunds-reaper, notifications-reaper, platform-log-cleanup, usage-report-tick, ai-batch-poll, integration-recover-stale, integration-purge-expired, campaigns-recover-dlq, waitlist-expiry, queue-day-close, export-expiry, birthday-greetings, free-access-expiry-sweep, notification-rules-sweep, campaigns-scheduled-launch)',
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
   }
 }

@@ -14,11 +14,7 @@
  * `PERMISSION.<KEY>`, never a raw string, so a symbol-name scan has no
  * practical false negatives.
  */
-<<<<<<< HEAD
-/* eslint-disable @typescript-eslint/no-var-requires */
-=======
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
@@ -31,25 +27,11 @@ import {
   PLATFORM_SUPPORT_DIAGNOSTIC_SLUGS,
   RESERVED_PERMISSION_SLUGS,
   ROLE,
-<<<<<<< HEAD
-=======
   ROLES,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ROLE_GATED_PERMISSION_SLUGS,
   ROLE_PERMISSIONS,
   UNENFORCED_PERMISSION_SLUGS,
   UNTRIAGED_COVERAGE_GAP_SLUGS,
-<<<<<<< HEAD
-} from './rbac.constants';
-
-const SRC_ROOT = path.join(__dirname, '..');
-
-/** Files whose own references to PERMISSION.<KEY> don't count as "enforcement". */
-const EXCLUDED_FILES = new Set(
-  ['rbac.constants.ts', 'rbac.constants.spec.ts', 'permission-metadata.ts', 'permission-metadata.spec.ts'].map(
-    (f) => path.join(__dirname, f),
-  ),
-=======
   isBranchRestricted,
   isScopedToOwnStaff,
   isStatusWriteScopedToOwnStaff,
@@ -95,7 +77,6 @@ const EXCLUDED_FILES = new Set(
     'permission-metadata.ts',
     'permission-metadata.spec.ts',
   ].map((f) => path.join(__dirname, f)),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 );
 
 function findTsFiles(dir: string, acc: string[] = []): string[] {
@@ -140,8 +121,6 @@ describe('RBAC catalogue-coverage invariant (FND-010)', () => {
     expect(unexpectedlyUnenforced).toEqual([]);
   });
 
-<<<<<<< HEAD
-=======
   /**
    * T193 (spec 014, US14) — `audit.read`'s enforcing controller
    * (`ActivityLogController`) has now landed, so per
@@ -192,7 +171,6 @@ describe('RBAC catalogue-coverage invariant (FND-010)', () => {
     expect(ENFORCED_KEYS.has('REPORTS_EXPORT')).toBe(true);
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('none of the three exception sets contain a stale entry (a slug that actually IS referenced elsewhere)', () => {
     const allExceptions = [
       ...UNENFORCED_PERMISSION_SLUGS,
@@ -213,13 +191,9 @@ describe('RBAC catalogue-coverage invariant (FND-010)', () => {
     // its assignment is safe. A change here should be a deliberate, reviewed
     // decision — see UNTRIAGED_COVERAGE_GAP_SLUGS for why the other
     // known-unenforced permissions are NOT guarded the same way.
-<<<<<<< HEAD
-    expect(Array.from(UNENFORCED_PERMISSION_SLUGS)).toEqual([PERMISSION.PROFILE_UPDATE_OWN]);
-=======
     expect(Array.from(UNENFORCED_PERMISSION_SLUGS)).toEqual([
       PERMISSION.PROFILE_UPDATE_OWN,
     ]);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 });
 
@@ -250,13 +224,9 @@ describe('RBAC branch permissions (FND-017 / M-07)', () => {
   });
 
   it('branches.update_own is registered as ownership-scoped (ABAC)', () => {
-<<<<<<< HEAD
-    expect(OWNERSHIP_SCOPED_PERMISSIONS.has(PERMISSION.BRANCHES_UPDATE_OWN)).toBe(true);
-=======
     expect(
       OWNERSHIP_SCOPED_PERMISSIONS.has(PERMISSION.BRANCHES_UPDATE_OWN),
     ).toBe(true);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   it('OWNER gains tenant-wide branch authority (create/update/delete) — matches its pre-existing full-control scope', () => {
@@ -292,14 +262,10 @@ describe('RBAC branch permissions (FND-017 / M-07)', () => {
   it('MANAGER gains create/update ONLY — no branches.delete, matching its pre-existing (no-delete) scope exactly', () => {
     const manager = ROLE_PERMISSIONS[ROLE.MANAGER] as string[];
     expect(manager).toEqual(
-<<<<<<< HEAD
-      expect.arrayContaining([PERMISSION.BRANCHES_CREATE, PERMISSION.BRANCHES_UPDATE]),
-=======
       expect.arrayContaining([
         PERMISSION.BRANCHES_CREATE,
         PERMISSION.BRANCHES_UPDATE,
       ]),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     expect(manager).not.toContain(PERMISSION.BRANCHES_DELETE);
     expect(manager).not.toContain(PERMISSION.BRANCHES_UPDATE_OWN);
@@ -316,16 +282,12 @@ describe('RBAC branch permissions (FND-017 / M-07)', () => {
   });
 
   it('every other role (receptionist, doctor, customer, ai-bot) gains NO branch permission — least privilege preserved', () => {
-<<<<<<< HEAD
-    for (const role of [ROLE.RECEPTIONIST, ROLE.DOCTOR, ROLE.CUSTOMER, ROLE.AI_BOT]) {
-=======
     for (const role of [
       ROLE.RECEPTIONIST,
       ROLE.DOCTOR,
       ROLE.CUSTOMER,
       ROLE.AI_BOT,
     ]) {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const grants = ROLE_PERMISSIONS[role] as string[];
       expect(grants).not.toEqual(
         expect.arrayContaining([
@@ -340,8 +302,6 @@ describe('RBAC branch permissions (FND-017 / M-07)', () => {
 });
 
 /**
-<<<<<<< HEAD
-=======
  * T192 (spec 014, US14, FR-U009) — `audit.read`'s grant matrix. Only clinic
  * ownership and management may reach the Activity UI; the surface must be
  * absent from reception/doctor navigation, not merely refused at the API, so
@@ -377,7 +337,6 @@ describe('audit.read grant matrix (T192, FR-U009)', () => {
 });
 
 /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * Support Operations Console — the `platform.support.*` diagnostic family.
  *
  * These assertions are the RBAC half of the console's security boundary: they
@@ -468,13 +427,9 @@ describe('Support Operations Console diagnostic permissions', () => {
     const reservedDiagnostics = [...RESERVED_PERMISSION_SLUGS].filter((s) =>
       s.startsWith('platform.support.'),
     );
-<<<<<<< HEAD
-    expect(reservedDiagnostics.sort()).toEqual([...PLATFORM_SUPPORT_DIAGNOSTIC_SLUGS].sort());
-=======
     expect(reservedDiagnostics.sort()).toEqual(
       [...PLATFORM_SUPPORT_DIAGNOSTIC_SLUGS].sort(),
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   it('no tenant role — nor the AI bot, nor the end customer — receives any diagnostic slug', () => {
@@ -497,14 +452,11 @@ describe('Support Operations Console diagnostic permissions', () => {
     expect(NON_STAFF_ROLE_SLUGS).toContain(ROLE.PLATFORM_SUPPORT);
   });
 
-<<<<<<< HEAD
-=======
   it('manager (Operations Manager) is retired from staff assignment — branch_manager replaces it for new hires', () => {
     expect(NON_STAFF_ROLE_SLUGS).toContain(ROLE.MANAGER);
     expect(NON_STAFF_ROLE_SLUGS).not.toContain(ROLE.BRANCH_MANAGER);
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('exposes exactly three write actions — and no bulk/retry-all/queue-administration slug exists', () => {
     const writes = PLATFORM_SUPPORT_DIAGNOSTIC_SLUGS.filter(
       (s) => !s.includes('.read'),
@@ -515,13 +467,9 @@ describe('Support Operations Console diagnostic permissions', () => {
       PERMISSION.PLATFORM_SUPPORT_INTEGRATIONS_RECHECK,
     ]);
     for (const slug of ALL_PERMISSION_SLUGS) {
-<<<<<<< HEAD
-      expect(slug).not.toMatch(/platform\.support\..*(all|purge|pause|resume|clean|delete)/);
-=======
       expect(slug).not.toMatch(
         /platform\.support\..*(all|purge|pause|resume|clean|delete)/,
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
   });
 
@@ -529,8 +477,6 @@ describe('Support Operations Console diagnostic permissions', () => {
     expect(ALL_PERMISSION_SLUGS).not.toContain('platform.support.manage');
   });
 });
-<<<<<<< HEAD
-=======
 
 /**
  * ============================================================================
@@ -1123,4 +1069,3 @@ describe('platform_sales role (Sales Staff Management)', () => {
     expect(NON_STAFF_ROLE_SLUGS).toContain(ROLE.PLATFORM_SALES);
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

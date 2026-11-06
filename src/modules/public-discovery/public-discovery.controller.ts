@@ -1,19 +1,12 @@
-<<<<<<< HEAD
-import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
-=======
 import { Controller, Get, Param, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   ApiOkResponse,
   ApiOperation,
   ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
-<<<<<<< HEAD
-=======
 import { Throttle } from '@nestjs/throttler';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { PublicDiscoveryService } from './public-discovery.service';
 import { StorageService } from '../storage/storage.service';
@@ -57,19 +50,13 @@ export class PublicDiscoveryController {
       'The first step of the public booking flow. Derived from live branches of APPROVED, active, publicly-bookable clinics, so a city is never offered with nothing behind it.',
   })
   @ApiOkResponse({ description: 'Cities with at least one bookable branch.' })
-<<<<<<< HEAD
-=======
   @Throttle(PUBLIC_DISCOVERY_CITIES_THROTTLE)
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @Get('cities')
   cities() {
     return this.discovery.listCities();
   }
 
   @Public()
-<<<<<<< HEAD
-  @ApiOperation({ summary: 'Search public clinics by name or offered service' })
-=======
   @ApiOperation({
     summary: 'Search public clinics by name or offered service',
     description:
@@ -77,7 +64,6 @@ export class PublicDiscoveryController {
       'original bare array capped at 24 — the shape the shipped chat widget depends on. ' +
       'Passing page/pageSize opts into the {items,total,page,pageSize} envelope instead.',
   })
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @ApiQuery({ name: 'q', required: false, example: 'dentist' })
   @ApiQuery({
     name: 'cityId',
@@ -86,12 +72,6 @@ export class PublicDiscoveryController {
     description:
       'Narrow to clinics with at least one active branch in this city.',
   })
-<<<<<<< HEAD
-  @ApiOkResponse({ description: 'Matching public clinics (cards).' })
-  @Get('clinics')
-  clinics(@Query('q') q?: string, @Query('cityId') cityId?: string) {
-    return this.discovery.searchClinics(q, undefined, cityId);
-=======
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiOkResponse({
@@ -122,19 +102,15 @@ export class PublicDiscoveryController {
       page: parsedPage,
       pageSize: parsedPageSize,
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   @Public()
   @ApiOperation({
     summary: 'Public clinic detail: branches, services, doctors',
-<<<<<<< HEAD
-=======
     description:
       'Contract C2a: `id` may be a UUID or a clinic slug. Resolution is unambiguous ' +
       '(tenants.slug is unique and cannot collide with the UUID format). An identifier ' +
       'that resolves to nothing — malformed, unknown, or de-listed — 404s identically.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   })
   @ApiOkResponse({ description: 'Clinic public detail for the booking flow.' })
   @Throttle(PUBLIC_DISCOVERY_CLINIC_DETAIL_THROTTLE)

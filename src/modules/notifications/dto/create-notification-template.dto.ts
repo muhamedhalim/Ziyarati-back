@@ -76,15 +76,6 @@ export class CreateNotificationTemplateDto {
 
   @ApiPropertyOptional({
     description:
-<<<<<<< HEAD
-      'For channel=WHATSAPP: the approved WhatsappTemplate id to send (default/fallback variant). Must belong to the caller\'s tenant.',
-    format: 'uuid',
-    example: 'a1b2c3d4-0000-0000-0000-000000000300',
-  })
-  @IsOptional()
-  @IsUUID()
-  providerTemplateId?: string;
-=======
       "For channel=WHATSAPP: the approved WhatsappTemplate id to send (default/fallback variant). Must belong to the caller's tenant.",
     format: 'uuid',
     example: 'a1b2c3d4-0000-0000-0000-000000000300',
@@ -93,7 +84,6 @@ export class CreateNotificationTemplateDto {
   @IsOptional()
   @IsUUID()
   providerTemplateId?: string | null;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   @ApiPropertyOptional({
     description:
@@ -103,9 +93,5 @@ export class CreateNotificationTemplateDto {
   })
   @IsOptional()
   @IsUUID()
-<<<<<<< HEAD
-  providerTemplateIdAr?: string;
-=======
   providerTemplateIdAr?: string | null;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }

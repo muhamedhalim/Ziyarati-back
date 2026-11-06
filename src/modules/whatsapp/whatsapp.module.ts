@@ -34,13 +34,10 @@ import { WhatsappContactService } from './whatsapp-contact.service';
 import { WhatsappMessagingService } from './whatsapp-messaging.service';
 import { WhatsappExecutionService } from './whatsapp-execution.service';
 import { WhatsappInboundAiService } from './whatsapp-inbound-ai.service';
-<<<<<<< HEAD
-=======
 import { WhatsappAiPolicyService } from './whatsapp-ai-policy.service';
 import { WhatsappAiHoursService } from './whatsapp-ai-hours.service';
 import { WorkingHour } from '../../entities/Staff/WorkingHour';
 import { ContactTurnLockService } from './contact-turn-lock.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AiBotActorModule } from '../ai-bot-actor/ai-bot-actor.module';
 import { WhatsappAnalyticsService } from './whatsapp-analytics.service';
 import { WhatsappNotificationAnalyticsService } from './whatsapp-notification-analytics.service';
@@ -102,14 +99,11 @@ import { MessageStatusService } from '../conversations/message-status.service';
 // than importing ConversationsModule. Used by WhatsappInboundAiService to
 // attach a bot reply's provider message id once its send completes.
 import { ConversationExecutionService } from '../conversations/conversation-execution.service';
-<<<<<<< HEAD
-=======
 // Same reasoning once more: the coexistence echo stamps the automatic human
 // takeover, and ConversationAiTakeoverService depends only on the Conversation
 // and TenantSetting repositories this module already registers.
 import { ConversationAiTakeoverService } from '../conversations/conversation-ai-takeover.service';
 import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * WhatsApp Domain.
@@ -154,8 +148,6 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
       Conversation,
       // DLQ admin actions write a safe audit record (FND-002, FR-013).
       AuditLog,
-<<<<<<< HEAD
-=======
       // READ-ONLY: `bot_enabled`, the clinic's own switch for the inbound AI
       // auto-reply (`WhatsappAiPolicyService`).
       TenantSetting,
@@ -165,7 +157,6 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
       // READ-ONLY: the contact's AI session, to find the timeline thread it is
       // already bound to (`WhatsappInboundAiService.storeOnTimeline`).
       AiConversation,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ]),
     // Usage-quota enforcement (UsageService) for WhatsApp message metering.
     SubscriptionBillingModule,
@@ -212,8 +203,6 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
     WhatsappMessagingService,
     WhatsappExecutionService,
     WhatsappInboundAiService,
-<<<<<<< HEAD
-=======
     // The single decision on whether the AI may answer (clinic switch, plan,
     // human takeover), asked before the model runs and again before the send.
     WhatsappAiPolicyService,
@@ -224,7 +213,6 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
     // gateway provides the same class; it depends only on Redis and config, and
     // importing AiRealtimeModule here would be a cycle (it imports this module).
     AiWsRateLimitService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     WhatsappAnalyticsService,
     WhatsappNotificationAnalyticsService,
     WhatsappProviderFactory,
@@ -245,10 +233,7 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
     RecipientDeliveryService,
     MessageStatusService,
     ConversationExecutionService,
-<<<<<<< HEAD
-=======
     ConversationAiTakeoverService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // REAL provider registered into the strategy token (per-tenant credentials,
     // approved template sends). NoopWhatsappProvider stays only as the factory's
     // typed fallback dependency and is never resolved (Meta supports() === true).

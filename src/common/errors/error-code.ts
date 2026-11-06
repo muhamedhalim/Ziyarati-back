@@ -22,8 +22,6 @@ export enum ErrorCode {
    * retryable — the client should back off and retry.
    */
   SERVICE_UNAVAILABLE = 'SERVICE_UNAVAILABLE',
-<<<<<<< HEAD
-=======
   /**
    * The platform is in maintenance mode (`platform.maintenance_mode`). Distinct from
    * `SERVICE_UNAVAILABLE` on purpose: the web client sends the user to the maintenance page for
@@ -31,7 +29,6 @@ export enum ErrorCode {
    * backpressure) is shown as the error it is instead of as "maintenance" (CR-04).
    */
   MAINTENANCE_MODE = 'MAINTENANCE_MODE',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   // ── File uploads ─────────────────────────────────────────────────────
   /**
@@ -41,24 +38,13 @@ export enum ErrorCode {
    * prose, while the frontend's `app/lib/api-error.ts` has long DECLARED file
    * codes the backend never actually emitted.
    *
-<<<<<<< HEAD
-   * Deliberately thrown ONLY from the guest chat-attachment path. The older
-   * `/uploads` routes keep emitting `BAD_REQUEST` — retrofitting them would
-   * change a shipped contract for no caller that reads it yet.
-=======
    * Thrown by the spreadsheet import paths (`xlsx-row-parser.ts`). The older
    * `/uploads` routes keep emitting `BAD_REQUEST`.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
   FILE_TOO_LARGE = 'FILE_TOO_LARGE',
   UNSUPPORTED_FILE_TYPE = 'UNSUPPORTED_FILE_TYPE',
   /** Declared type and actual bytes disagree (magic bytes), or the file is corrupt. */
   FILE_CONTENT_MISMATCH = 'FILE_CONTENT_MISMATCH',
-<<<<<<< HEAD
-  /** This conversation already holds as many attachments as it may. */
-  ATTACHMENT_LIMIT_REACHED = 'ATTACHMENT_LIMIT_REACHED',
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   // ── Authentication ───────────────────────────────────────────────────
   INVALID_CREDENTIALS = 'INVALID_CREDENTIALS',
@@ -96,8 +82,6 @@ export enum ErrorCode {
   // ── Subscription grace lifecycle (FND-031) ────────────────────────────
   /** The subscription's grace window has elapsed with no settlement — new billable/usage-increasing actions are refused; read access is unaffected. */
   SUBSCRIPTION_GRACE_EXPIRED = 'SUBSCRIPTION_GRACE_EXPIRED',
-<<<<<<< HEAD
-=======
   /**
    * A plan allowance is used up: a metered monthly quota (appointments, WhatsApp
    * messages, AI requests, campaigns) or an absolute count cap (branches, staff
@@ -107,7 +91,6 @@ export enum ErrorCode {
    * `{ limit: <plan column>, current, max, requested }`.
    */
   USAGE_LIMIT_EXCEEDED = 'USAGE_LIMIT_EXCEEDED',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** Tenant has no usable access path at all (no paid subscription, no free-access override, platform not in free mode) — the broad gate, blocking the whole workspace rather than just billable actions. */
   NO_ACTIVE_SUBSCRIPTION = 'NO_ACTIVE_SUBSCRIPTION',
 
@@ -135,8 +118,6 @@ export enum ErrorCode {
    * client should refresh the available slots and re-pick.
    */
   SLOT_ALREADY_BOOKED = 'SLOT_ALREADY_BOOKED',
-<<<<<<< HEAD
-=======
 
   // ── Patient queue (Spec 014, US10) ─────────────────────────────────────
   /**
@@ -182,7 +163,6 @@ export enum ErrorCode {
    * number AND the same name. `context.existingCustomerId` names that record.
    */
   DUPLICATE_PATIENT = 'DUPLICATE_PATIENT',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 export interface ErrorCodeMeta {
@@ -237,14 +217,11 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
     status: HttpStatus.SERVICE_UNAVAILABLE,
     message: 'Service temporarily unavailable — please retry',
   },
-<<<<<<< HEAD
-=======
   [ErrorCode.MAINTENANCE_MODE]: {
     status: HttpStatus.SERVICE_UNAVAILABLE,
     message:
       'The platform is currently under maintenance. Please try again later.',
   },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   [ErrorCode.FILE_TOO_LARGE]: {
     status: HttpStatus.PAYLOAD_TOO_LARGE,
@@ -259,13 +236,6 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
     message:
       'File content does not match its declared type, or the file is corrupted',
   },
-<<<<<<< HEAD
-  [ErrorCode.ATTACHMENT_LIMIT_REACHED]: {
-    status: HttpStatus.CONFLICT,
-    message: 'No more files can be attached to this conversation',
-  },
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   [ErrorCode.INVALID_CREDENTIALS]: {
     status: HttpStatus.UNAUTHORIZED,
@@ -348,12 +318,8 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
 
   [ErrorCode.DUPLICATE_ACTIVE_REQUEST]: {
     status: HttpStatus.CONFLICT,
-<<<<<<< HEAD
-    message: 'An active upgrade request already exists for this feature or usage limit',
-=======
     message:
       'An active upgrade request already exists for this feature or usage limit',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   },
   [ErrorCode.INVALID_UPGRADE_METRIC]: {
     status: HttpStatus.UNPROCESSABLE_ENTITY,
@@ -369,14 +335,6 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
   },
   [ErrorCode.QUOTE_EXPIRED]: {
     status: HttpStatus.CONFLICT,
-<<<<<<< HEAD
-    message: 'This quote has expired — ask the platform to re-quote the request',
-  },
-
-  [ErrorCode.SUBSCRIPTION_GRACE_EXPIRED]: {
-    status: HttpStatus.UNPROCESSABLE_ENTITY,
-    message: 'Your subscription grace period has ended. Renew or contact support to continue this action — your existing data remains fully accessible.',
-=======
     message:
       'This quote has expired — ask the platform to re-quote the request',
   },
@@ -390,7 +348,6 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
     status: HttpStatus.UNPROCESSABLE_ENTITY,
     message:
       'Your subscription grace period has ended. Renew or contact support to continue this action — your existing data remains fully accessible.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   },
   [ErrorCode.NO_ACTIVE_SUBSCRIPTION]: {
     status: HttpStatus.FORBIDDEN,
@@ -400,12 +357,8 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
 
   [ErrorCode.VARIABLE_PRICING_UNSUPPORTED]: {
     status: HttpStatus.UNPROCESSABLE_ENTITY,
-<<<<<<< HEAD
-    message: 'This service uses variable pricing, which cannot be booked online yet. Please arrange this booking directly with the clinic.',
-=======
     message:
       'This service uses variable pricing, which cannot be booked online yet. Please arrange this booking directly with the clinic.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   },
 
   [ErrorCode.STAFF_NOT_AVAILABLE]: {
@@ -417,8 +370,6 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
     message:
       'This time slot was just booked for the selected staff member. Please choose another time.',
   },
-<<<<<<< HEAD
-=======
 
   [ErrorCode.AWAITING_CONFIRMATION]: {
     status: HttpStatus.CONFLICT,
@@ -487,5 +438,4 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
     status: HttpStatus.CONFLICT,
     message: 'A patient with this phone number and name already exists',
   },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 };

@@ -32,10 +32,6 @@ import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.fil
 import { GlobalValidationPipe } from '../../src/common/pipes/global-validation.pipe';
 import { requestContext } from '../../src/common/middleware/request-context.middleware';
 import { TenantContextService } from '../../src/core/tenant-context/tenant-context.service';
-<<<<<<< HEAD
-import { ValidationPipe } from '@nestjs/common';
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { registerSecurityHeaders } from '../../src/config/security-headers';
 
 import { MetaGraphClient } from '../../src/modules/whatsapp/meta/meta-graph.client';
@@ -339,45 +335,6 @@ export async function cleanupTenant(
   e2e: E2eApp,
   tenantId: string,
 ): Promise<void> {
-<<<<<<< HEAD
-  const q = (sql: string) => e2e.dataSource.query(sql, [tenantId]);
-  // Every HTTP request the tests made against this tenant left a request-log
-  // row with an FK to it — delete those first or the final tenant DELETE 409s.
-  await q(`DELETE FROM api_logs WHERE "tenantId" = $1`);
-  await q(`DELETE FROM notification_logs WHERE "tenantId" = $1`);
-  // Only populated if a real worker happens to run an analytics job against
-  // this tenant while the test is still live (e.g. a manual worker boot
-  // during local debugging) — harmless no-op otherwise.
-  await q(`DELETE FROM dashboard_metrics WHERE "tenantId" = $1`);
-  await q(`DELETE FROM message_status_logs WHERE "tenantId" = $1`);
-  await q(`DELETE FROM message_attachments WHERE "tenantId" = $1`);
-  await q(`DELETE FROM messages WHERE "tenantId" = $1`);
-  await q(`DELETE FROM conversations WHERE "tenantId" = $1`);
-  await q(
-    `DELETE FROM campaign_recipients WHERE "runId" IN (SELECT id FROM campaign_runs WHERE "tenantId" = $1)`,
-  );
-  await q(`DELETE FROM campaign_runs WHERE "tenantId" = $1`);
-  await q(`DELETE FROM campaigns WHERE "tenantId" = $1`);
-  await q(`DELETE FROM whatsapp_webhooks WHERE "tenantId" = $1`);
-  await q(`DELETE FROM whatsapp_templates WHERE "tenantId" = $1`);
-  await q(`DELETE FROM whatsapp_contacts WHERE "tenantId" = $1`);
-  await q(`DELETE FROM whatsapp_accounts WHERE "tenantId" = $1`);
-  // Uploaded-file metadata (ZT-004b coverage is the first e2e path to create
-  // rows here) — children of `customers` / `tenants` respectively, so both
-  // must go before the deletes below.
-  await q(`DELETE FROM customer_files WHERE "tenantId" = $1`);
-  await q(`DELETE FROM ai_training_files WHERE "tenantId" = $1`);
-  await q(`DELETE FROM customers WHERE "tenantId" = $1`);
-  await q(
-    `DELETE FROM user_roles WHERE "userId" IN (SELECT id FROM users WHERE "tenantId" = $1)`,
-  );
-  await q(`DELETE FROM users WHERE "tenantId" = $1`);
-  // Request logging is async (fire-and-forget), so a row for the very last
-  // HTTP call in a test can still land after the FIRST api_logs delete above
-  // — delete again immediately before the tenant row it FKs to.
-  await q(`DELETE FROM api_logs WHERE "tenantId" = $1`);
-  await q(`DELETE FROM tenants WHERE id = $1`);
-=======
   const ds = e2e.dataSource;
 
   /**
@@ -437,7 +394,6 @@ export async function cleanupTenant(
     }
     throw error;
   }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 /**

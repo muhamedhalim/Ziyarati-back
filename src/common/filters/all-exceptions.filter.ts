@@ -7,10 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-<<<<<<< HEAD
-=======
 import { getClientAddress } from '../../config/trust-proxy';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { AppError } from '../errors/app-error';
 import { normalizeException } from '../errors/error-normalizer';
@@ -21,14 +18,11 @@ import { scrubText, summarizeBodyForLog } from '../utils/log-scrubber.util';
 import { formatClientIp, routeTemplate } from '../logging/http-access-log';
 import { LOG_EVENT } from '../logging/log-events';
 
-<<<<<<< HEAD
-=======
 /** `Retry-After` bounds (seconds). A 429 with no hint falls back to the length of the rate-limit windows in use. */
 const RETRY_AFTER_MIN_SECONDS = 1;
 const RETRY_AFTER_MAX_SECONDS = 3600;
 const RETRY_AFTER_DEFAULT_429_SECONDS = 60;
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /**
  * Catches EVERY exception thrown anywhere in the request lifecycle (guards,
  * pipes, controllers, services) and renders the single canonical error shape.
@@ -85,8 +79,6 @@ export class AllExceptionsFilter implements ExceptionFilter {
     response.status(normalized.statusCode).json(body);
   }
 
-<<<<<<< HEAD
-=======
   /**
    * `Retry-After` for throttled/unavailable responses, so an integrator can back
    * off precisely instead of guessing.
@@ -119,7 +111,6 @@ export class AllExceptionsFilter implements ExceptionFilter {
       : undefined;
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // ----------------------------------------------------------------------- //
   // Structured logging (server-side only)
   // ----------------------------------------------------------------------- //

@@ -1,8 +1,5 @@
-<<<<<<< HEAD
-=======
 import { UnrecoverableError } from 'bullmq';
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { EmailDeliveryService } from './email-delivery.service';
 import { EmailLog } from '../../entities/System/EmailLog';
 import { EmailProviderFactory } from './providers/email-provider.factory';
@@ -92,11 +89,6 @@ describe('EmailDeliveryService (atomic claim — gap-closure pass, §0.8.11)', (
     (manager.query as jest.Mock).mockResolvedValueOnce([{ id: 'row-1' }]);
     provider.send.mockResolvedValueOnce({ success: false, error: 'timeout', transient: true });
 
-<<<<<<< HEAD
-    await expect(service.deliver(job() as never)).rejects.toThrow('timeout');
-    expect(logs.save).toHaveBeenCalledWith(expect.objectContaining({ status: 'FAILED' }));
-  });
-=======
     const err = await service.deliver(job() as never).catch((e) => e);
     expect(err.message).toBe('timeout');
     expect(err).not.toBeInstanceOf(UnrecoverableError); // retryable
@@ -167,7 +159,6 @@ describe('EmailDeliveryService (atomic claim — gap-closure pass, §0.8.11)', (
     (manager.query as jest.Mock).mockResolvedValueOnce([{ id: 'row-1' }]);
     await expect(service.deliver(job() as never)).resolves.toBeUndefined();
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });
 
 // VER-016 (REQ-NOTIF-002) — platform email delivery logs (`GET

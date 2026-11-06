@@ -96,10 +96,7 @@ const S_SUBSCRIPTION = {
             'CANCELLED',
             'SUSPENDED',
             'GRACE_EXPIRED',
-<<<<<<< HEAD
-=======
             'PENDING_PAYMENT',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           ],
           example: 'ACTIVE',
         },
@@ -131,10 +128,7 @@ const S_SUBSCRIPTION = {
         'CANCELLED',
         'SUSPENDED',
         'GRACE_EXPIRED',
-<<<<<<< HEAD
-=======
         'PENDING_PAYMENT',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ],
       example: 'ACTIVE',
       description:
@@ -148,9 +142,6 @@ const S_SUBSCRIPTION = {
     },
     accessState: {
       type: 'string',
-<<<<<<< HEAD
-      enum: ['active', 'expired-in-grace', 'grace-expired', 'terminal'],
-=======
       enum: [
         'active',
         'expired-in-grace',
@@ -158,7 +149,6 @@ const S_SUBSCRIPTION = {
         'terminal',
         'pending-payment',
       ],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       example: 'active',
       description:
         'FND-031 — the three (plus terminal) access states named in the finding. Additive; never derive this from `status` client-side (LG-10).',
@@ -169,8 +159,6 @@ const S_SUBSCRIPTION = {
       nullable: true,
       description:
         'FND-031 — set only while accessState is "expired-in-grace"; when new billable/usage-increasing actions will start being refused.',
-<<<<<<< HEAD
-=======
     },
     pendingPlan: {
       ...S_PLAN,
@@ -193,7 +181,6 @@ const S_SUBSCRIPTION = {
         amount: { type: 'string', example: '299.00' },
         currency: { type: 'string', example: 'SAR' },
       },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     },
   },
 };
@@ -646,12 +633,8 @@ current period is already paid, and the renewal bills the next one when due.
     schema: S_ERROR,
   })
   @ApiConflictResponse({
-<<<<<<< HEAD
-    description: 'Subscription is already active.',
-=======
     description:
       'Subscription is already active and auto-renewing, suspended, or a trial.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     schema: S_ERROR,
   })
   @Post('reactivate')

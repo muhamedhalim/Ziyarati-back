@@ -14,10 +14,7 @@ import {
   AnalyticsGenerateReportJob,
   AnalyticsInvoiceDocumentJob,
 } from '../../queue/job-data.interface';
-<<<<<<< HEAD
-=======
 import { validateJobPayload } from '../../queue/job-payload-validator';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { previousMonthUtc } from '../../modules/analytics/analytics.constants';
 import { runInTenantContext } from '../../queue/tenant-context.runner';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
@@ -53,13 +50,10 @@ export class AnalyticsProcessor extends WorkerHost {
     private readonly queue: QueueService,
     private readonly ctx: TenantContextService,
     private readonly authz: WorkerAuthorizationService,
-<<<<<<< HEAD
-=======
     private readonly invoiceDocuments: InvoiceDocumentService,
     private readonly renderer: DocumentRendererService,
     private readonly storage: StorageService,
     private readonly reportExport: ReportExportService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {
     super();
   }
@@ -119,18 +113,6 @@ export class AnalyticsProcessor extends WorkerHost {
       job.name,
       data,
       async () => {
-<<<<<<< HEAD
-        if (data.kind === 'monthly') {
-          return this.monthly.generate(data.tenantId!, {
-            month: data.month!,
-            branchId: data.branchId,
-          });
-        }
-        return this.daily.generate(data.tenantId!, {
-          date: data.date!,
-          branchId: data.branchId,
-        });
-=======
         // Per-tenant report jobs only come from the scheduled sweeps, which
         // fan out to every active tenant — a clinic with no active branch has
         // nothing to report, so that is a recorded skip, not a failure.
@@ -153,14 +135,11 @@ export class AnalyticsProcessor extends WorkerHost {
           );
         }
         return result;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       },
     );
   }
 
   /**
-<<<<<<< HEAD
-=======
    * T095 (spec 014, US12, R2, FR-I012, FR-I013) — the ONE place PDF
    * rendering is allowed to run (`DocumentRendererService` throws if
    * constructed outside the worker process). Idempotent on `(invoiceId,
@@ -201,7 +180,6 @@ export class AnalyticsProcessor extends WorkerHost {
   }
 
   /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * Pages through active tenants (M7 — docs/CACHING_QUEUES_AUDIT.md) instead
    * of loading all of them in one unbounded query, and `addBulk`s each page
    * in one round trip instead of one `add()` per tenant — bounded DB reads
@@ -228,15 +206,12 @@ export class AnalyticsProcessor extends WorkerHost {
   }
 
   private async sweepReports(template: AnalyticsGenerateReportJob) {
-<<<<<<< HEAD
-=======
     // The report DAY is the clinic's local calendar day (generation measures
     // it in the clinic's reporting timezone). The tick fires at 00:30 UTC, when
     // "yesterday in UTC" has fully ended for every clinic at or ahead of UTC
     // (all current clinics: UTC / Asia/Riyadh). A clinic BEHIND UTC would have
     // its day still open at this tick and need a later tick or a manual
     // regenerate — documented, not handled, since none exists today.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const date =
       template.date ??
       new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
@@ -295,12 +270,8 @@ export class AnalyticsProcessor extends WorkerHost {
 
   @OnWorkerEvent('failed')
   onFailed(job: Job, err: Error) {
-<<<<<<< HEAD
-    this.logger.error(
-=======
     // Logged at error by the job wrapper (common/logging/job-instrumentation.ts).
     this.logger.debug(
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       `${job?.name} job=${job?.id} FAILED (attempt ${job?.attemptsMade}): ${err?.message}`,
     );
   }

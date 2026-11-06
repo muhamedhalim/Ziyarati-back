@@ -1,9 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-<<<<<<< HEAD
-=======
 import { isUUID } from 'class-validator';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { randomUUID } from 'crypto';
 import { EntityManager, In, IsNull, Repository } from 'typeorm';
 
@@ -19,10 +16,7 @@ import { CreateRoleDto } from './dto/create-role.dto';
 import { UpdateRoleDto } from './dto/update-role.dto';
 import { AppError, ErrorCode } from '../../common/errors';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
-<<<<<<< HEAD
-=======
 import { LOG_EVENT } from '../../common/logging/log-events';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   CUSTOM_ROLE_NAME_FALLBACK,
   CUSTOM_ROLE_NAME_PREFIX,
@@ -59,10 +53,7 @@ const API_PROTECTED_ROLE_SLUGS: readonly string[] = [
   ROLE.SUPER_ADMIN,
   ROLE.OWNER,
   ROLE.PLATFORM_SUPPORT,
-<<<<<<< HEAD
-=======
   ROLE.PLATFORM_SALES,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 ];
 
 /**
@@ -112,28 +103,6 @@ export class RolesService {
     // FND-009 — validated BEFORE any row is written, so a refused request
     // creates nothing at all (mirrors validateCustomPermissions' own
     // "fail fast before any transaction opens" rule).
-<<<<<<< HEAD
-    if (dto.permissionSlugs?.length) {
-      await this.assertMutationPermissionsAllowed(
-        dto.permissionSlugs,
-        callerPermissions,
-        tenantId,
-        undefined,
-        'create',
-      );
-    }
-
-    const role = this.roles.create({
-      name: dto.name,
-      slug: dto.slug,
-      description: dto.description,
-      is_system: false,
-      tenant: tenantId ? ({ id: tenantId } as Role['tenant']) : undefined,
-    });
-    const saved = await this.roles.save(role);
-
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (dto.permissionSlugs?.length) {
       await this.assertMutationPermissionsAllowed(
         dto.permissionSlugs,
@@ -245,25 +214,6 @@ export class RolesService {
     // even for a metadata-only change. Exempt on the platform path, where
     // legitimately-reserved global roles (owner/super_admin) live.
     await this.assertNoStoredReservedPermission(role, tenantId, 'update');
-<<<<<<< HEAD
-
-    if (dto.permissionSlugs) {
-      await this.assertMutationPermissionsAllowed(
-        dto.permissionSlugs,
-        callerPermissions,
-        tenantId,
-        id,
-        'update',
-      );
-    }
-
-    Object.assign(role, {
-      name: dto.name ?? role.name,
-      description: dto.description ?? role.description,
-    });
-    await this.roles.save(role);
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     if (dto.permissionSlugs) {
       await this.assertMutationPermissionsAllowed(
@@ -314,15 +264,11 @@ export class RolesService {
     callerPermissions: string[] = [],
   ): Promise<Role> {
     const role = await this.assertMutable(roleId, tenantId);
-<<<<<<< HEAD
-    await this.assertNoStoredReservedPermission(role, tenantId, 'setPermissions');
-=======
     await this.assertNoStoredReservedPermission(
       role,
       tenantId,
       'setPermissions',
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     let found: Permission[] = [];
     if (permissionIds.length) {
@@ -347,9 +293,6 @@ export class RolesService {
       'setPermissions',
     );
 
-<<<<<<< HEAD
-    await this.replaceRolePermissions(role, permissionIds);
-=======
     await this.roles.manager.transaction((m) =>
       this.replacePermissionsInTx(m, role, found, tenantId, 'setPermissions'),
     );
@@ -358,7 +301,6 @@ export class RolesService {
       tenant_id: tenantId ?? undefined,
       permission_count: permissionIds.length,
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return this.findOne(roleId, tenantId);
   }
 
@@ -450,13 +392,9 @@ export class RolesService {
    * there is no way to escalate through this endpoint. Order is stable
    * (module, then name) for a predictable grouped UI.
    */
-<<<<<<< HEAD
-  async findGrantableForCaller(callerPermissions: string[]): Promise<Permission[]> {
-=======
   async findGrantableForCaller(
     callerPermissions: string[],
   ): Promise<Permission[]> {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const selectable = callerPermissions.filter(
       (p) =>
         p !== PERMISSION.DASHBOARD_ACCESS &&
@@ -495,13 +433,9 @@ export class RolesService {
       });
     }
 
-<<<<<<< HEAD
-    const reserved = slugs.filter((s) => RESERVED_PERMISSION_SLUGS.has(s as PermissionSlug));
-=======
     const reserved = slugs.filter((s) =>
       RESERVED_PERMISSION_SLUGS.has(s as PermissionSlug),
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (reserved.length) {
       throw new AppError(ErrorCode.FORBIDDEN, {
         message: `These permissions can never be granted to a custom role: ${reserved.join(', ')}`,
@@ -568,15 +502,11 @@ export class RolesService {
         : perms;
 
     if (existingUserId) {
-<<<<<<< HEAD
-      const reusable = await this.findSoleCustomRole(existingUserId, tenantId, manager);
-=======
       const reusable = await this.findSoleCustomRole(
         existingUserId,
         tenantId,
         manager,
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       if (reusable) {
         await rolePermissionRepo.delete({ role: { id: reusable.id } });
         await rolePermissionRepo.save(
@@ -598,13 +528,9 @@ export class RolesService {
     });
     const saved = await roleRepo.save(role);
     await rolePermissionRepo.save(
-<<<<<<< HEAD
-      grantedPerms.map((permission) => rolePermissionRepo.create({ role: saved, permission })),
-=======
       grantedPerms.map((permission) =>
         rolePermissionRepo.create({ role: saved, permission }),
       ),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     return saved;
   }
@@ -630,13 +556,9 @@ export class RolesService {
     const role = links[0].role;
     if (role.is_system || (role.tenant?.id ?? null) !== tenantId) return null;
 
-<<<<<<< HEAD
-    const holders = await userRoleRepo.count({ where: { role: { id: role.id } } });
-=======
     const holders = await userRoleRepo.count({
       where: { role: { id: role.id } },
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return holders === 1 ? role : null;
   }
 
@@ -648,14 +570,10 @@ export class RolesService {
    * here. Runs inside the caller's transaction so the cleanup is atomic with
    * the reassignment that orphaned it.
    */
-<<<<<<< HEAD
-  async deleteIfOrphanedCustomRole(role: Role, manager: EntityManager): Promise<void> {
-=======
   async deleteIfOrphanedCustomRole(
     role: Role,
     manager: EntityManager,
   ): Promise<void> {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (role.is_system) return;
     const remaining = await manager
       .getRepository(UserRole)
@@ -686,10 +604,6 @@ export class RolesService {
     await this.assertNoStoredReservedPermission(role, tenantId, 'assign');
     await this.assertNoUnenforcedPermission(role);
 
-<<<<<<< HEAD
-    const existing = await this.userRoles.findOne({
-      where: { user: { id: user.id }, role: { id: role.id } },
-=======
     // The (user, role) unique constraint serialises concurrent duplicates: the
     // loser gets the same 409 as a sequential duplicate instead of a 500.
     const saved = await this.roles.manager
@@ -720,7 +634,6 @@ export class RolesService {
       role_id: role.id,
       target_user_id: user.id,
       tenant_id: tenantId ?? undefined,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
     return saved;
   }
@@ -857,13 +770,9 @@ export class RolesService {
     if (slugs.length === 0) return; // explicit empty selection — clear-all, always allowed
     if (tenantId === null) return; // platform path — exempt
 
-<<<<<<< HEAD
-    const reserved = slugs.filter((s) => RESERVED_PERMISSION_SLUGS.has(s as PermissionSlug));
-=======
     const reserved = slugs.filter((s) =>
       RESERVED_PERMISSION_SLUGS.has(s as PermissionSlug),
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (reserved.length) {
       await this.auditRejectedMutation(roleId, reserved, operation);
       throw new AppError(ErrorCode.FORBIDDEN, {
@@ -974,13 +883,9 @@ export class RolesService {
         }),
       );
     } catch (err) {
-<<<<<<< HEAD
-      this.logger.warn(`Role mutation audit write failed: ${(err as Error).message}`);
-=======
       this.logger.warn(
         `Role mutation audit write failed: ${(err as Error).message}`,
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
   }
 

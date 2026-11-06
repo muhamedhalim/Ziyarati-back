@@ -96,15 +96,6 @@ const S_SETTINGS = {
         'Whether bookings are auto-confirmed or require staff approval.',
     },
     paymentRequired: { type: 'boolean', example: false },
-<<<<<<< HEAD
-    reviewRequestDelayMinutes: {
-      type: 'array',
-      items: { type: 'number', enum: [30, 60, 120] },
-      example: [30, 120],
-      description:
-        'Which delays (minutes after the consultation ENDS) send a post-visit WhatsApp review request. Any subset of 30/60/120; [] = never sent automatically.',
-    },
-=======
     cancellationHours: {
       type: 'number',
       example: 24,
@@ -118,7 +109,6 @@ const S_SETTINGS = {
         'Minutes after appointment before the feedback request is sent.',
     },
     defaultLanguage: { type: 'string', example: 'ar' },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     currency: { type: 'string', example: 'SAR' },
     botEnabled: { type: 'boolean', example: true },
   },
@@ -459,17 +449,13 @@ current values.
 **Key settings:**
 - \`bookingConfirmation\`: \`AUTO\` (instant confirmation) or \`MANUAL\`
   (staff must approve each booking).
-- \`reviewRequestDelayMinutes\`: Which delays (any subset of 30/60/120
-  minutes after the consultation ENDS) send a post-visit WhatsApp review
-  request. \`[]\` = never sent automatically.
+- \`cancellationHours\`: How many hours before the appointment
+  cancellation is blocked (0 = always allowed).
 - \`botEnabled\`: Enables/disables the WhatsApp AI chatbot for this
   clinic. Switching it ON is refused when the plan does not include the
   AI assistant; switching it OFF is always allowed.
 - \`aiHumanTakeoverMinutes\`: How long the AI stays silent on a conversation
   after a staff member replies (0 = off, max 1440).
-
-Staff working-hours enforcement is a fixed system requirement, not a
-setting on this endpoint — see \`AvailabilityService\`.
 
 **Who can call this:** Clinic Owner or Manager.
 
@@ -478,12 +464,7 @@ setting on this endpoint — see \`AvailabilityService\`.
   })
   @ApiOkResponse({ description: 'Settings updated.', schema: S_SETTINGS })
   @ApiBadRequestResponse({
-<<<<<<< HEAD
-    description:
-      'Validation failed (e.g. an unsupported reviewRequestDelayMinutes value).',
-=======
     description: 'Validation failed (e.g. cancellationHours > 720).',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     schema: S_ERROR,
   })
   @ApiUnauthorizedResponse({

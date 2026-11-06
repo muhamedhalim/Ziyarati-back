@@ -2,10 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-<<<<<<< HEAD
-=======
 import { createHash } from 'node:crypto';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { IntegrationImportJob } from '../../../entities/Integration/IntegrationImportJob';
 import { IntegrationSyncJob } from '../../../entities/Integration/IntegrationSyncJob';
@@ -26,11 +23,8 @@ export interface AdmissionContext {
   /** API key id when the caller is an external M2M client. */
   keyId?: string | null;
   connectionId?: string | null;
-<<<<<<< HEAD
-=======
   /** Caller's source address — only used by ops with a per-IP budget. Hashed in the bucket key. */
   ip?: string | null;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 /**
@@ -75,8 +69,6 @@ export class IntegrationAdmissionService {
     if (limits.perKeyPerMin && ctx.keyId) {
       scopes.push({ bucket: `int:${op}:key:${ctx.keyId}`, ratePerMinute: this.limit(op, 'KEY', limits.perKeyPerMin) });
     }
-<<<<<<< HEAD
-=======
     if (limits.perIpPerMin && ctx.ip) {
       const ipHash = createHash('sha256').update(ctx.ip).digest('hex').slice(0, 16);
       scopes.push({
@@ -84,7 +76,6 @@ export class IntegrationAdmissionService {
         ratePerMinute: this.limit(op, 'IP', limits.perIpPerMin),
       });
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     scopes.push({ bucket: `int:${op}:tenant`, ratePerMinute: this.limit(op, 'TENANT', limits.perTenantPerMin) });
     if (limits.perConnectionPerMin && ctx.connectionId) {
       scopes.push({
@@ -106,22 +97,16 @@ export class IntegrationAdmissionService {
         );
         throw new AppError(ErrorCode.SERVICE_UNAVAILABLE, {
           message: 'Integration admission control is temporarily unavailable — retry shortly',
-<<<<<<< HEAD
-=======
           publicContext: { retryAfterMs: 5_000 },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         });
       }
       if (!decision.allowed) {
         throw new AppError(ErrorCode.RATE_LIMITED, {
           message: `Rate limit exceeded for ${op} — slow down and retry later`,
-<<<<<<< HEAD
-=======
           // The limiter knows when a token frees up; the filter turns this into
           // a `Retry-After` header so a client can back off precisely.
           publicContext:
             decision.reason === 'RATE' ? { retryAfterMs: decision.retryAfterMs } : undefined,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         });
       }
     }
@@ -174,11 +159,7 @@ export class IntegrationAdmissionService {
   // ── Config helpers ────────────────────────────────────────────────────────
 
   /** Env override: `INTEGRATION_RL_<OP>_<SCOPE>` (op dots → underscores). */
-<<<<<<< HEAD
-  private limit(op: AdmissionOp, scope: 'KEY' | 'TENANT' | 'CONNECTION', fallback: number): number {
-=======
   private limit(op: AdmissionOp, scope: 'KEY' | 'IP' | 'TENANT' | 'CONNECTION', fallback: number): number {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const key = `INTEGRATION_RL_${op.toUpperCase().replace(/\./g, '_')}_${scope}`;
     return this.num(key, fallback);
   }

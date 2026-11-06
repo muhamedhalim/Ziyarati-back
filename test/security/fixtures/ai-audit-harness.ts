@@ -22,10 +22,6 @@
  * W5 vector-path spec (T066/T067).
  */
 import { INestApplication } from '@nestjs/common';
-<<<<<<< HEAD
-import { ValidationPipe } from '@nestjs/common';
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
@@ -36,10 +32,7 @@ import cookieParser from 'cookie-parser';
 // the "pgvector mode" note inside buildAiAuditHarness() below for why.
 import type { AppModule as AppModuleType } from '../../../src/app.module';
 import { AllExceptionsFilter } from '../../../src/common/filters/all-exceptions.filter';
-<<<<<<< HEAD
-=======
 import { GlobalValidationPipe } from '../../../src/common/pipes/global-validation.pipe';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { requestContext } from '../../../src/common/middleware/request-context.middleware';
 import { TenantContextService } from '../../../src/core/tenant-context/tenant-context.service';
 import { registerSecurityHeaders } from '../../../src/config/security-headers';
@@ -49,12 +42,9 @@ import {
 } from '../../../src/modules/ai/providers/ai-provider.interface';
 import { PgVectorBootstrapService } from '../../../src/modules/ai/rag/pgvector-bootstrap.service';
 
-<<<<<<< HEAD
-=======
 import { randomUUID } from 'node:crypto';
 
 import { installInMemoryS3, type InMemoryS3 } from '../../utils/in-memory-s3';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { ScriptedAiProvider } from './scripted-ai-provider';
 import { ScriptedEmbeddingProvider } from './scripted-ai-embedding-provider';
 
@@ -72,14 +62,11 @@ export interface AiAuditHarness {
   dataSource: DataSource;
   provider: ScriptedAiProvider;
   embedding: ScriptedEmbeddingProvider;
-<<<<<<< HEAD
-=======
   /**
    * The object store behind `StorageService`. The REAL service runs (key shape, tenant prefix, upload
    * policy, magic bytes); only the S3 network edge is in memory, so no spec can reach a real bucket (CR-55).
    */
   s3: InMemoryS3;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   jwt: JwtService;
   config: ConfigService;
   /** True only when pgvector mode was requested AND `PgVectorBootstrapService` actually reports itself available (T067's path proof). */
@@ -94,8 +81,6 @@ export interface AiAuditHarness {
  * need independent capture state; call `close()` in `afterAll`.
  */
 export async function buildAiAuditHarness(options: AiAuditHarnessOptions = {}): Promise<AiAuditHarness> {
-<<<<<<< HEAD
-=======
   // A CANARY, not a credential. The suites run credential-free (jest-e2e.env.js blanks every live
   // provider key — CR-55), but several specs assert that "the platform's OPENAI_API_KEY never crosses the
   // provider seam / never reaches a log", which is only a meaningful test when a key value exists to look
@@ -106,7 +91,6 @@ export async function buildAiAuditHarness(options: AiAuditHarnessOptions = {}): 
     process.env.OPENAI_API_KEY = `sk-audit-canary-${randomUUID().replace(/-/g, '')}`;
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   if (options.pgvector) {
     // Must be set before `app.module.ts` is evaluated for the FIRST time in this
     // process — NOT merely before `.compile()`. Empirically verified (T067 dry
@@ -178,23 +162,10 @@ export async function buildAiAuditHarness(options: AiAuditHarnessOptions = {}): 
   app.useGlobalFilters(new AllExceptionsFilter());
   app.use(cookieParser());
   app.setGlobalPrefix('api/v1');
-<<<<<<< HEAD
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      transformOptions: { enableImplicitConversion: true },
-    }),
-  );
-
-  await app.init();
-=======
   app.useGlobalPipes(new GlobalValidationPipe());
 
   await app.init();
   const s3 = installInMemoryS3(app);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   const bootstrap = app.get(PgVectorBootstrapService, { strict: false });
   const pgvectorAvailable = !!bootstrap?.isAvailable?.();
@@ -205,10 +176,7 @@ export async function buildAiAuditHarness(options: AiAuditHarnessOptions = {}): 
     dataSource: app.get(DataSource),
     provider,
     embedding,
-<<<<<<< HEAD
-=======
     s3,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     jwt: app.get(JwtService),
     config: app.get(ConfigService),
     pgvectorAvailable,

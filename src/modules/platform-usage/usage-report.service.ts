@@ -23,12 +23,9 @@ import {
  */
 const USAGE_REPORT_CLAIM_WINDOW_MS = 5_000;
 
-<<<<<<< HEAD
-=======
 /** Upper bound on one webhook POST, so a hung receiver cannot pin a worker slot. */
 const USAGE_REPORT_WEBHOOK_TIMEOUT_MS = 10_000;
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /**
  * Scheduled usage reports (PART 5). CRUD + generation + delivery. The report
  * BODY is assembled entirely from `PlatformUsageService` (summary + executive

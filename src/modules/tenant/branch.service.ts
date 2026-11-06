@@ -12,38 +12,18 @@ import { UpdateBranchDto } from './dto/update-branch.dto';
 import { AppError, ErrorCode } from '../../common/errors';
 import { UsageService } from '../subscription-billing/usage.service';
 import { COUNT_LIMIT } from '../subscription-billing/usage-metric';
-<<<<<<< HEAD
-import { AppRedisService } from '../../queue/app-redis.service';
-import { PERMISSION } from '../../rbac/rbac.constants';
-=======
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { BranchCity, BranchCityService } from './branch-city.service';
 
 /** A branch plus its resolved city (`null` when none is recorded). */
 export type BranchWithCity = Branch & { city: BranchCity | null };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /** Caller identity for the branches.update_own ownership check (FND-017). */
 export interface BranchCaller {
   id: string;
   permissions: string[];
 }
-<<<<<<< HEAD
-
-/**
- * Bounds staleness of the ABAC branch-membership cache below (FND-017): a
- * staff member reassigned to a different branch may still be able to update
- * their PREVIOUS branch, or be refused their NEW one, for up to this long.
- * TTL-only (no explicit invalidation on `StaffService.assignBranches`) is a
- * deliberate trade-off — this is an authorization-adjacent read, not a hard
- * security boundary (tenant isolation and possession of `branches.update`/
- * `_own` are still fully enforced regardless of staleness), so a short TTL is
- * ample without building a write-side invalidation pipeline for one query.
- */
-const BRANCH_MEMBERSHIP_CACHE_TTL_SECONDS = 60;
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * Branches are a child aggregate of Tenant. EVERY method is scoped to a
@@ -60,12 +40,8 @@ export class BranchService {
     private readonly appointments: Repository<Appointment>,
     @InjectRepository(Tenant) private readonly tenants: Repository<Tenant>,
     private readonly usage: UsageService,
-<<<<<<< HEAD
-    private readonly redis: AppRedisService,
-=======
     private readonly branchScope: BranchScopeService,
     private readonly cities: BranchCityService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   async create(
@@ -143,13 +119,8 @@ export class BranchService {
     id: string,
     dto: UpdateBranchDto,
     caller?: BranchCaller,
-<<<<<<< HEAD
-  ): Promise<Branch> {
-    const branch = await this.findOne(tenantId, id);
-=======
   ): Promise<BranchWithCity> {
     const branch = await this.findEntity(tenantId, id);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // FND-017 — a caller holding only branches.update_own (not the
     // tenant-wide branches.update) may update ONLY a branch they're
     // assigned to. Mirrors the APPOINTMENTS_READ_OWN pattern: the guard
@@ -158,8 +129,6 @@ export class BranchService {
     if (caller && !caller.permissions.includes(PERMISSION.BRANCHES_UPDATE)) {
       await this.assertOwnBranch(tenantId, id, caller.id);
     }
-<<<<<<< HEAD
-=======
     // Only touch the city when the caller actually sent one, so a partial
     // update (e.g. the active toggle) never re-resolves or clears it.
     let cityId = branch.city_id;
@@ -182,7 +151,6 @@ export class BranchService {
     // Absent keeps the saved value; an explicit null clears it.
     const keepOr = <T>(sent: T | undefined, saved: T): T =>
       sent === undefined ? saved : sent;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     Object.assign(branch, {
       name: dto.name ?? branch.name,
       address: dto.address ?? branch.address,
@@ -289,8 +257,6 @@ export class BranchService {
 
   // ─────────────────────── FND-017: branch ABAC ──────────────────────── //
 
-<<<<<<< HEAD
-=======
   /**
    * The membership lookup that used to live here (the `branch_users` query
    * plus its Redis cache) now lives in {@link BranchScopeService} — the one
@@ -302,60 +268,19 @@ export class BranchService {
    * `branches.update` is checked by `update` above, so only a caller holding
    * just `branches.update_own` ever reaches here.
    */
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   private async assertOwnBranch(
     tenantId: string,
     branchId: string,
     userId: string,
   ): Promise<void> {
-<<<<<<< HEAD
-    const ownBranchIds = await this.resolveOwnBranchIds(tenantId, userId);
-=======
     const ownBranchIds = await this.branchScope.getMembershipBranchIds(
       tenantId,
       userId,
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (!ownBranchIds.includes(branchId)) {
       throw new AppError(ErrorCode.PERMISSION_DENIED, {
         message: 'You can only update a branch you are assigned to',
       });
     }
   }
-<<<<<<< HEAD
-
-  /**
-   * The branch ids `userId` is assigned to in this tenant (via `branch_users`),
-   * Redis-cached with a tenant-qualified key (PR-006) so this ABAC check adds
-   * at most one scoped read per `BRANCH_MEMBERSHIP_CACHE_TTL_SECONDS` window
-   * rather than one per request. Fails open to a real DB read on any cache
-   * error (`AppRedisService`'s own client already fails open at the connection
-   * level — this call site never lets a Redis hiccup turn into a 500).
-   */
-  private async resolveOwnBranchIds(
-    tenantId: string,
-    userId: string,
-  ): Promise<string[]> {
-    const cacheKey = `branch-membership:${tenantId}:${userId}`;
-    const cached = await this.redis.application.get(cacheKey).catch(() => null);
-    if (cached !== null) {
-      try {
-        return JSON.parse(cached) as string[];
-      } catch {
-        // Corrupt cache entry — fall through to a real read below.
-      }
-    }
-
-    const rows = await this.branchUsers.find({
-      where: { tenant: { id: tenantId }, user: { id: userId } },
-      relations: { branch: true },
-    });
-    const branchIds = rows.map((r) => r.branch.id);
-    await this.redis.application
-      .set(cacheKey, JSON.stringify(branchIds), 'EX', BRANCH_MEMBERSHIP_CACHE_TTL_SECONDS)
-      .catch(() => undefined);
-    return branchIds;
-  }
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }

@@ -90,8 +90,6 @@ describe('MonthlyReportService', () => {
     });
   });
 
-<<<<<<< HEAD
-=======
   it('with skipWhenNoActiveBranches (scheduled sweep), records a skip instead of throwing', async () => {
     aggregation.listActiveBranchIds.mockResolvedValue([]);
     const result = await service.generate(
@@ -113,7 +111,6 @@ describe('MonthlyReportService', () => {
     expect(result.skipped).toBeUndefined();
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('isolates a per-branch failure rather than aborting the whole batch', async () => {
     aggregation.computeMonthlyTotals
       .mockResolvedValueOnce({ total_appointments: 3, total_revenue: 150 })

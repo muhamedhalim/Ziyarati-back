@@ -3,11 +3,8 @@ import { OnEvent } from '@nestjs/event-emitter';
 import { DataSource } from 'typeorm';
 
 import { BillingUpgradeRequest } from '../../entities/BillingUpgrades/BillingUpgradeRequest';
-<<<<<<< HEAD
-=======
 import { FeatureFlag } from '../../entities/SaaS-Core/FeatureFlag';
 import { TenantUsageLimitOverride } from '../../entities/SaaS-Core/TenantUsageLimitOverride';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { FeatureFlagSource } from '../../entities/SaaS-Core/FeatureFlag';
 import { AppError, ErrorCode } from '../../common/errors';
 import {
@@ -21,10 +18,7 @@ import { isFeatureKey } from '../subscription-billing/feature-registry';
 import { TenantUsageLimitOverrideService } from '../subscription-billing/tenant-usage-limit-override.service';
 
 import { BillingUpgradeEventService } from './billing-upgrade-event.service';
-<<<<<<< HEAD
-=======
 import { lockRequestByPayment } from './billing-upgrade-lock.util';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   BILLING_UPGRADE_BILLING_PERIOD,
   BILLING_UPGRADE_EVENT_TYPE,
@@ -58,83 +52,11 @@ export class BillingUpgradeEntitlementListener {
     private readonly history: BillingUpgradeEventService,
   ) {}
 
-<<<<<<< HEAD
-  @OnEvent(PAYMENT_EVENT.SUCCEEDED)
-  async onPaymentSucceeded(event: PaymentSucceededEvent): Promise<void> {
-    try {
-      await this.dataSource.transaction(async (manager) => {
-        const repo = manager.getRepository(BillingUpgradeRequest);
-        const request = await repo.findOne({
-          where: { payment: { id: event.paymentId } },
-          relations: { tenant: true },
-          lock: { mode: 'pessimistic_write' },
-        });
-        if (!request) return; // not a billing-upgrade payment
-
-        // Idempotent: already applied (this is a duplicate/re-delivered event).
-        if (request.status === BILLING_UPGRADE_STATUS.COMPLETED) return;
-
-        if (
-          request.type === BILLING_UPGRADE_TYPE.FEATURE &&
-          request.feature_key
-        ) {
-          // The stored key came from a request row that predates the typed
-          // registry, so it is validated here rather than trusted: a stale or
-          // renamed key must fail loudly at grant time, not silently write a
-          // flag that grants nothing and leave the customer paid-but-blocked.
-          if (!isFeatureKey(request.feature_key)) {
-            throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-              message: `Billing upgrade names an unknown feature "${request.feature_key}"`,
-              publicContext: { featureKey: request.feature_key },
-            });
-          }
-          await this.featureFlags.set(
-            request.tenant.id,
-            request.feature_key,
-            true,
-            { source: FeatureFlagSource.BILLING_UPGRADE, manager },
-          );
-        } else if (
-          request.type === BILLING_UPGRADE_TYPE.USAGE_LIMIT &&
-          request.usage_metric &&
-          request.approved_quantity !== undefined
-        ) {
-          await this.limitOverrides.grantOrExtend(
-            request.tenant.id,
-            request.usage_metric,
-            {
-              overrideLimit: Number(request.approved_quantity),
-              sourceRequestId: request.id,
-              expiresAt: this.computeExpiry(request.billing_period),
-            },
-            manager,
-          );
-        }
-
-        const fromStatus = request.status;
-        request.status = BILLING_UPGRADE_STATUS.COMPLETED;
-        request.completed_at = new Date();
-        const saved = await repo.save(request);
-
-        await this.history.record(
-          {
-            requestId: saved.id,
-            type: BILLING_UPGRADE_EVENT_TYPE.STATUS_CHANGED,
-            fromValue: fromStatus,
-            toValue: BILLING_UPGRADE_STATUS.COMPLETED,
-            note: 'Payment confirmed — entitlement applied.',
-            metadata: { paymentId: event.paymentId },
-          },
-          manager,
-        );
-      });
-=======
   /** Fast path: the in-process event. Failures are logged, never rethrown. */
   @OnEvent(PAYMENT_EVENT.SUCCEEDED)
   async onPaymentSucceeded(event: PaymentSucceededEvent): Promise<void> {
     try {
       await this.applyPaid(event.paymentId);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     } catch (err) {
       this.logger.error(
         `Failed to apply entitlement for payment ${event.paymentId}: ${(err as Error).message}`,
@@ -142,39 +64,6 @@ export class BillingUpgradeEntitlementListener {
     }
   }
 
-<<<<<<< HEAD
-  @OnEvent(PAYMENT_EVENT.FAILED)
-  async onPaymentFailed(event: PaymentFailedEvent): Promise<void> {
-    try {
-      await this.dataSource.transaction(async (manager) => {
-        const repo = manager.getRepository(BillingUpgradeRequest);
-        const request = await repo.findOne({
-          where: { payment: { id: event.paymentId } },
-          lock: { mode: 'pessimistic_write' },
-        });
-        if (!request) return;
-        // Only a request still awaiting this payment transitions — a request
-        // already terminal (e.g. cancelled in the meantime) is left alone.
-        if (request.status !== BILLING_UPGRADE_STATUS.PAYMENT_PROCESSING)
-          return;
-
-        const fromStatus = request.status;
-        request.status = BILLING_UPGRADE_STATUS.PAYMENT_FAILED;
-        const saved = await repo.save(request);
-
-        await this.history.record(
-          {
-            requestId: saved.id,
-            type: BILLING_UPGRADE_EVENT_TYPE.STATUS_CHANGED,
-            fromValue: fromStatus,
-            toValue: BILLING_UPGRADE_STATUS.PAYMENT_FAILED,
-            note: 'Payment failed or was declined — no entitlement was applied.',
-            metadata: { paymentId: event.paymentId },
-          },
-          manager,
-        );
-      });
-=======
   /**
    * Apply the entitlement for a CAPTURED payment. Idempotent (see the class
    * doc) and — unlike the event handler above — it THROWS on failure: the
@@ -260,7 +149,6 @@ export class BillingUpgradeEntitlementListener {
   async onPaymentFailed(event: PaymentFailedEvent): Promise<void> {
     try {
       await this.applyFailed(event.paymentId);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     } catch (err) {
       this.logger.error(
         `Failed to record payment failure for payment ${event.paymentId}: ${(err as Error).message}`,
@@ -268,8 +156,6 @@ export class BillingUpgradeEntitlementListener {
     }
   }
 
-<<<<<<< HEAD
-=======
   /** Throwing twin of {@link onPaymentFailed} for the durable consumer. Idempotent. */
   async applyFailed(paymentId: string): Promise<void> {
     await this.dataSource.transaction(async (manager) => {
@@ -382,7 +268,6 @@ export class BillingUpgradeEntitlementListener {
     if (flagTenantId) this.featureFlags.invalidateCache(flagTenantId);
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** null (permanent) for one_time/unspecified; otherwise the billing period's end date. */
   private computeExpiry(billingPeriod?: string): Date | null {
     const now = new Date();

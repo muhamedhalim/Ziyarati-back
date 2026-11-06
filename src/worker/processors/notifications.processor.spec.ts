@@ -18,11 +18,8 @@ describe('NotificationsProcessor — reap sweep lock guard (M9)', () => {
         .mockResolvedValue({ reclaimed: 1, requeued: 2, purgedLogs: 3 }),
     };
     const metrics = { setWorkerHeartbeat: jest.fn() };
-<<<<<<< HEAD
-=======
     /** In-app inbox retention rides on this same sweep. */
     const inApp = { purgeExpired: jest.fn().mockResolvedValue(4) };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const processor = new NotificationsProcessor(
       dispatch as unknown as NotificationDispatchService,
       {} as any,
@@ -30,14 +27,6 @@ describe('NotificationsProcessor — reap sweep lock guard (M9)', () => {
       {} as any,
       lock as unknown as DistributedLockService,
       metrics as any,
-<<<<<<< HEAD
-    );
-    return { processor, lock, dispatch, metrics };
-  };
-
-  it('acquires the lock, runs the reap sweep, and releases the lock afterwards', async () => {
-    const { processor, lock, dispatch, metrics } = build('token-abc');
-=======
       inApp as any,
       {} as any,
     );
@@ -46,7 +35,6 @@ describe('NotificationsProcessor — reap sweep lock guard (M9)', () => {
 
   it('acquires the lock, runs the reap sweep, and releases the lock afterwards', async () => {
     const { processor, lock, dispatch, metrics, inApp } = build('token-abc');
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const result = await processor.process({
       name: JOB.NOTIFICATIONS_REAP,
@@ -54,9 +42,6 @@ describe('NotificationsProcessor — reap sweep lock guard (M9)', () => {
     } as any);
 
     expect(dispatch.reapAndRequeue).toHaveBeenCalled();
-<<<<<<< HEAD
-    expect(result).toEqual({ reclaimed: 1, requeued: 2, purgedLogs: 3 });
-=======
     expect(inApp.purgeExpired).toHaveBeenCalled();
     expect(result).toEqual({
       reclaimed: 1,
@@ -64,7 +49,6 @@ describe('NotificationsProcessor — reap sweep lock guard (M9)', () => {
       purgedLogs: 3,
       purgedInApp: 4,
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(lock.release).toHaveBeenCalledWith(
       'lock:notifications-reap',
       'token-abc',
@@ -74,8 +58,6 @@ describe('NotificationsProcessor — reap sweep lock guard (M9)', () => {
     );
   });
 
-<<<<<<< HEAD
-=======
   it('still reclaims and requeues when the in-app retention purge fails', async () => {
     // Retention is housekeeping; reclaim/requeue moves real outbound messages.
     // A failure in the former must never cost us the latter — nor the lock.
@@ -100,7 +82,6 @@ describe('NotificationsProcessor — reap sweep lock guard (M9)', () => {
     );
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('skips the reap sweep when the lock is already held elsewhere (overlapping run, M9)', async () => {
     const { processor, dispatch, lock } = build(null);
 
@@ -143,11 +124,8 @@ describe('NotificationsProcessor — onFailed DLQ gate (§18 test-plan #20)', ()
       {} as any,
       {} as any,
       { setWorkerHeartbeat: jest.fn() } as any,
-<<<<<<< HEAD
-=======
       {} as any,
       {} as any,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     return { processor, dispatch, queue };
   };
@@ -211,8 +189,6 @@ describe('NotificationsProcessor — onFailed DLQ gate (§18 test-plan #20)', ()
     );
   });
 });
-<<<<<<< HEAD
-=======
 
 // P1.5 (MS-007) — the outbox-driven replacement for
 // `ReminderListener.onCreated`'s post-commit read. See
@@ -298,4 +274,3 @@ describe('NotificationsProcessor — reminders.schedule (P1.5 / MS-007)', () => 
     expect(reminders.scheduleFor).toHaveBeenCalledTimes(1);
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

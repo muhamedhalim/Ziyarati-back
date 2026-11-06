@@ -50,20 +50,9 @@
     "reason": "Mints a new HttpOnly guest_token for an anonymous visitor starting a guest AI conversation — by definition pre-authentication."
   },
   {
-<<<<<<< HEAD
-    "method": "POST",
-    "path": "/public/guest/attachments",
-    "reason": "Anonymous visitors attach a report/photo to the public AI chat; there is no account to authenticate against. NOT unauthorized: authorizes on the guest_token cookie via GuestSessionService.verifyGuest (same rules as convert()), rejecting with the uniform NOT_FOUND rather than 401. Bounded by a per-guest Redis limiter (6/5min, fail-closed), a per-IP @Throttle (20/min), a 5MB cap, one file per request, and a four-format magic-byte-verified policy."
-  },
-  {
-    "method": "DELETE",
-    "path": "/public/guest/attachments/:id",
-    "reason": "Discards a staged attachment the same anonymous visitor uploaded. Authorizes on the guest_token cookie; the staging key is derived from the guest subject, so another visitor's id simply does not resolve. Always 204 so it is not an existence oracle."
-=======
     "method": "GET",
     "path": "/public/discovery/categories",
     "reason": "Public clinic-discovery directory (marketplace contract C13) — clinic-managed service categories folded across ELIGIBLE clinics, throttled, no tenant-private data."
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   },
   {
     "method": "GET",
@@ -107,10 +96,6 @@
   },
   {
     "method": "POST",
-<<<<<<< HEAD
-    "path": "/payments/webhooks/moyasar",
-    "reason": "Moyasar payment-provider webhook — authenticated by a constant-time shared-secret comparison, fail-closed in production, not JWT."
-=======
     "path": "/payments/webhooks/tap",
     "reason": "Tap payment-provider webhook — authenticated by an HMAC-SHA256 'hashstring' header (constant-time compare, fail-closed with no dev bypass), then the charge is re-fetched from Tap with our own key before any state change; not JWT."
   },
@@ -298,6 +283,5 @@
     "method": "POST",
     "path": "/auth/mfa/enroll/confirm",
     "reason": "Login-time enrolment confirmation: mfa_enroll challenge token plus a valid TOTP code; issues the session only on success."
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 ]

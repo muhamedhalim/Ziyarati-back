@@ -30,19 +30,6 @@ export class CreateCustomerDto {
   full_name?: string;
 
   @ApiProperty({
-<<<<<<< HEAD
-    description: 'Phone number (unique per tenant).',
-    example: '+966500000000',
-  })
-  @IsString()
-  @MaxLength(20)
-  phone!: string;
-
-  @ApiProperty({
-    description: 'Email (unique within this tenant).',
-    example: 'sara@example.com',
-  })
-=======
     description:
       'Phone number, stored as E.164 (+<country><number>); national spellings like 0512345678 are normalised with the Saudi default. Not unique — a household may share one; ' +
       'the same phone AND the same name is the same patient (409).',
@@ -58,7 +45,6 @@ export class CreateCustomerDto {
     nullable: true,
   })
   @IsOptional()
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @IsEmail()
   @MaxLength(255)
   email?: string | null;
@@ -91,11 +77,7 @@ export class CreateCustomerDto {
 
   @ApiPropertyOptional({
     description:
-<<<<<<< HEAD
-      'Client ID/identity number (unique within this tenant when provided). Letters, digits and dashes only.',
-=======
       "Client ID/identity number (unique among this tenant's live customers when provided). Letters, digits and dashes only.",
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     example: '1234567890',
   })
   @IsOptional()

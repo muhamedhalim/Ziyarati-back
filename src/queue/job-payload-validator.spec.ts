@@ -108,8 +108,6 @@ describe('validateJobPayload', () => {
       ).toThrow(UnrecoverableError);
     }
   });
-<<<<<<< HEAD
-=======
 
   it('requires tenantId, paymentId and outcome for payments.outcome (REL-005)', () => {
     const valid = { tenantId: 't1', paymentId: 'p1', outcome: 'paid' };
@@ -121,5 +119,4 @@ describe('validateJobPayload', () => {
       );
     }
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

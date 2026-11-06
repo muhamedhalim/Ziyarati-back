@@ -57,12 +57,8 @@ export class CampaignLaunchProcessor extends WorkerHost {
 
   @OnWorkerEvent('failed')
   async onFailed(job: Job, err: Error) {
-<<<<<<< HEAD
-    this.logger.error(`launch job=${job?.id} FAILED: ${err?.message}`);
-=======
     // Logged at error by the job wrapper (common/logging/job-instrumentation.ts).
     this.logger.debug(`launch job=${job?.id} FAILED: ${err?.message}`);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     await parkExhaustedOrPermanent(this.queue, QUEUE.CAMPAIGNS_LAUNCH, job, err, this.logger);
   }
 }
@@ -97,12 +93,8 @@ export class CampaignFanoutProcessor extends WorkerHost {
 
   @OnWorkerEvent('failed')
   async onFailed(job: Job, err: Error) {
-<<<<<<< HEAD
-    this.logger.error(`fanoutChunk job=${job?.id} FAILED: ${err?.message}`);
-=======
     // Logged at error by the job wrapper (common/logging/job-instrumentation.ts).
     this.logger.debug(`fanoutChunk job=${job?.id} FAILED: ${err?.message}`);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     await parkExhaustedOrPermanent(this.queue, QUEUE.CAMPAIGNS_FANOUT, job, err, this.logger);
   }
 }
@@ -138,11 +130,7 @@ async function parkExhaustedOrPermanent(
       sourceJobName: job.name,
       originalJobId: String(job?.id ?? ''),
       originalData: data as unknown as Record<string, unknown>,
-<<<<<<< HEAD
-      failedReason: err?.message ?? 'unknown',
-=======
       failedReason: scrubFailureReason(err),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       attemptsMade: job?.attemptsMade ?? 0,
       diedAt: new Date().toISOString(),
     } satisfies CampaignDlqJob)

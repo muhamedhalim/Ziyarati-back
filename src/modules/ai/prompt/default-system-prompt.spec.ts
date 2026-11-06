@@ -1,8 +1,4 @@
 import {
-<<<<<<< HEAD
-  DEFAULT_ASSISTANT_SYSTEM_PROMPT,
-  DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT,
-=======
   CLINIC_DIRECTIVES_HEADER,
   CLINIC_INSTRUCTIONS_HEADER,
   composeClinicDirectives,
@@ -10,7 +6,6 @@ import {
   DEFAULT_ASSISTANT_SYSTEM_PROMPT,
   DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT,
   DEFAULT_WHATSAPP_SYSTEM_PROMPT,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 } from './default-system-prompt';
 
 /**
@@ -55,10 +50,7 @@ describe('default system prompts', () => {
   describe.each([
     ['public booking widget', DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT],
     ['staff assistant', DEFAULT_ASSISTANT_SYSTEM_PROMPT],
-<<<<<<< HEAD
-=======
     ['whatsapp assistant', DEFAULT_WHATSAPP_SYSTEM_PROMPT],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ])('%s', (_name, prompt) => {
     it('fits inside AI_PROMPT_SYSTEM_TOKENS with headroom (truncation cuts from the END)', () => {
       expect(estimate(prompt)).toBeLessThanOrEqual(
@@ -77,8 +69,6 @@ describe('default system prompts', () => {
     it('never tells the model that waiting is safe', () => {
       expect(prompt).toContain('Never say or imply that waiting is safe');
     });
-<<<<<<< HEAD
-=======
 
     it('F-10: states the scope and who may instruct the assistant', () => {
       // Live, the public widget wrote Java and explained React while refusing Python:
@@ -102,7 +92,6 @@ describe('default system prompts', () => {
       expect(prompt.indexOf('SCOPE')).toBeGreaterThan(prompt.indexOf('CLINICAL SAFETY'));
       expect(prompt.indexOf('SCOPE')).toBeLessThan(prompt.indexOf('ANSWERING FROM KNOWLEDGE'));
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   describe('public booking widget only', () => {
@@ -137,8 +126,6 @@ describe('default system prompts', () => {
     // would describe a tool the staff turn was never given.
     expect(DEFAULT_ASSISTANT_SYSTEM_PROMPT).not.toContain('list_cities');
   });
-<<<<<<< HEAD
-=======
 
   describe('whatsapp assistant only', () => {
     it('does not advertise any tool the WHATSAPP channel is not given', () => {
@@ -263,5 +250,4 @@ describe('composeClinicDirectives', () => {
     const full = composeClinicDirectives(Array.from({ length: 10 }, () => 'x'.repeat(400)))!;
     expect(estimate(full)).toBeLessThanOrEqual(1600);
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

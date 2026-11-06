@@ -114,11 +114,7 @@ export class AiTrainingFileController {
   ) {}
 
   @ApiOperation({
-<<<<<<< HEAD
-    summary: 'Upload a UTF-8 TXT/Markdown training file to private storage',
-=======
     summary: 'Upload a knowledge file (TXT, Markdown, PDF or DOCX) to private storage',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -133,11 +129,8 @@ export class AiTrainingFileController {
   })
   @Post('upload')
   @UseInterceptors(FileInterceptor('file', { limits: UPLOAD_LIMITS }))
-<<<<<<< HEAD
-=======
   @UseGuards(RolesGuard)
   @Roles(ROLE.OWNER)
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @RequirePermissions(PERMISSION.AI_TRAINING_MANAGE)
   uploadContent(
     @UploadedFile()
@@ -158,8 +151,6 @@ export class AiTrainingFileController {
   }
 
   @ApiOperation({
-<<<<<<< HEAD
-=======
     summary: 'Add a manual text knowledge source',
     description: `**Protected — OWNER role + \`ai.training.manage\`.** Stores the text encrypted and processes it (clean → chunk → embed) in the background.`,
   })
@@ -201,7 +192,6 @@ export class AiTrainingFileController {
   }
 
   @ApiOperation({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     summary: 'Register a training file',
     description: `**Protected — \`ai.training.manage\`. Clinic active.** Registers a tenant-owned private key in PENDING state.`,
   })

@@ -53,12 +53,8 @@ export class IntegrationImportProcessor extends WorkerHost {
   @OnWorkerEvent('failed')
   async onFailed(job: Job, err: Error) {
     const data = job?.data as IntegrationImportJobData | undefined;
-<<<<<<< HEAD
-    this.logger.error(
-=======
     // Logged at error by the job wrapper (common/logging/job-instrumentation.ts).
     this.logger.debug(
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       `integration.import job=${job?.id} import=${data?.importJobId} FAILED (attempt ${job?.attemptsMade}): ${err?.message}`,
     );
   }

@@ -32,10 +32,7 @@ import {
 import { AvailabilityQueryDto } from './dto/availability-query.dto';
 import {
   BookabilityReason,
-<<<<<<< HEAD
-=======
   ENFORCE_AVAILABILITY_WHEN_UNDEFINED,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   Interval,
   OCCUPYING_APPOINTMENT_STATUSES,
   chunkIntervals,
@@ -170,12 +167,6 @@ interface OccupancyOptions {
  *   (the window is covered by the POSITIVE availability set — recurring windows
  *   ∪ calendar slots — when that set is defined).
  *
-<<<<<<< HEAD
- * Positive-availability gating is a FIXED system requirement, not a per-tenant
- * opt-in (see `enforceWorkingHours`): if a staff member has no schedule and no
- * calendar slot for the day, the window is NOT bookable. Every HARD exclusion
- * above is, as always, unconditionally enforced.
-=======
  * Positive-availability gating for a day with NO schedule/calendar-slot
  * coverage is skipped (day is treated as unrestricted) UNLESS either (a) the
  * clinic opted into tenant-wide strict enforcement
@@ -186,7 +177,6 @@ interface OccupancyOptions {
  * per-employee working-days assignment is enforced from the moment it exists,
  * independent of the tenant toggle. Every HARD exclusion above is always
  * enforced.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  *
  * Tenant isolation: branch + staff are tenant-validated; every composed query is
  * tenant-scoped.
@@ -326,11 +316,8 @@ export class AvailabilityService {
     const branch = await this.refs.getBranch(tenantId, q.branchId);
     const zone = safeZone(branch.timezone);
     const staff = await this.refs.getStaff(tenantId, q.staffId!);
-<<<<<<< HEAD
-=======
     return this.computeDay(tenantId, q, opts, zone, staff);
   }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   /**
    * The ONE per-day computation behind both {@link windows} and
@@ -353,52 +340,6 @@ export class AvailabilityService {
     const dateStr = q.date!; // interpreted as the branch's LOCAL calendar date
     const { dayStart, dayEnd } = zonedDayBoundsUtc(dateStr, zone);
 
-<<<<<<< HEAD
-    const [holidays, offToday] = await Promise.all([
-      this.holidayService.findForDate(tenantId, q.branchId, dateStr),
-      this.staffTimeOff.isOffOn(tenantId, q.staffId!, dateStr),
-    ]);
-    if (holidays.length > 0 || offToday) {
-      return {
-        date: dateStr,
-        branchId: q.branchId,
-        staffId: q.staffId,
-        available: false,
-        // `reason` is the pre-existing lowercase string, kept for back-compat;
-        // `reasonCode` is the stable enum a client should branch on.
-        reason: holidays.length > 0 ? 'holiday' : 'time_off',
-        reasonCode:
-          holidays.length > 0
-            ? BookabilityReason.HOLIDAY
-            : BookabilityReason.TIME_OFF,
-        windows: [],
-      };
-    }
-
-    const [positive, busy] = await Promise.all([
-      this.computePositiveWindows(
-        tenantId,
-        q.branchId,
-        q.staffId!,
-        dateStr,
-        dayStart,
-        dayEnd,
-        zone,
-      ),
-      this.busyIntervals(
-        tenantId,
-        q.branchId,
-        q.staffId!,
-        dayStart,
-        dayEnd,
-        staff.booking_buffer_minutes,
-      ),
-    ]);
-    let free = mergeIntervals(
-      positive.flatMap((p) => subtractIntervals(p, busy)),
-    );
-    if (q.slotMinutes) free = chunkIntervals(free, q.slotMinutes);
-=======
     const empty = (
       reason: string,
       reasonCode?: BookabilityReason,
@@ -521,7 +462,6 @@ export class AvailabilityService {
         .filter((w) => w.end > w.start);
       if (free.length === 0) return empty('day_already_past');
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     return {
       date: dateStr,
@@ -807,11 +747,6 @@ export class AvailabilityService {
     end: Date,
     opts: AssertBookableOptions = {},
   ): Promise<BookabilityResult> {
-<<<<<<< HEAD
-    const [branch, staff] = await Promise.all([
-      this.refs.getBranch(tenantId, branchId),
-      this.refs.getStaff(tenantId, staffId),
-=======
     // P2 (Phase 6) — `create()`'s own Phase-1 validation already loaded these
     // exact tenant-owned rows moments ago; re-fetching them here (as this
     // used to, unconditionally) was measured as 4 duplicate SQL statements
@@ -825,7 +760,6 @@ export class AvailabilityService {
       opts.preloadedStaff
         ? Promise.resolve(opts.preloadedStaff)
         : this.refs.getStaff(tenantId, staffId),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ]);
     const zone = safeZone(branch.timezone);
     const staffInactive = !staff.is_available_for_booking;
@@ -835,36 +769,6 @@ export class AvailabilityService {
     const dateStr = zonedYmd(start, zone);
     const { dayStart, dayEnd } = zonedDayBoundsUtc(dateStr, zone);
 
-<<<<<<< HEAD
-    const [holidays, blocked, timeOff, occupying, positive] = await Promise.all(
-      [
-        this.holidayService.findForDate(tenantId, branchId, dateStr),
-        this.blockedService.findOverlapping(
-          tenantId,
-          branchId,
-          start,
-          end,
-          staffId,
-        ),
-        this.staffTimeOff.isOffOn(tenantId, staffId, dateStr),
-        this.findOccupying(tenantId, branchId, start, end, {
-          staffId,
-          excludeAppointmentId: opts.excludeAppointmentId,
-          manager: opts.manager,
-          bufferMinutes: staff.booking_buffer_minutes,
-        }),
-        this.computePositiveWindows(
-          tenantId,
-          branchId,
-          staffId,
-          dateStr,
-          dayStart,
-          dayEnd,
-          zone,
-        ),
-      ],
-    );
-=======
     const [
       holidays,
       blocked,
@@ -901,21 +805,11 @@ export class AvailabilityService {
       this.enforceWorkingHours(tenantId, opts.manager),
       this.staffSchedule.hasAnySchedule(tenantId, staffId),
     ]);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const holiday = holidays.length > 0;
     const isBlocked = blocked.length > 0;
     const occupied = occupying.length > 0;
 
-<<<<<<< HEAD
-    // Nothing configured for this staff member on this day means NOT
-    // bookable — a fixed system rule (see the class docstring), not a
-    // per-clinic choice.
-    const outsideAvailability =
-      positive.length > 0
-        ? subtractIntervals({ start, end }, positive).length > 0
-        : true;
-=======
     let outsideAvailability = false;
     if (positive.length > 0) {
       outsideAvailability =
@@ -929,7 +823,6 @@ export class AvailabilityService {
       // keeps the original unrestricted default.
       outsideAvailability = true;
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     // Prose and codes are built together so they can never drift apart: the
     // prose is what a human (or the AI assistant) reads, the code is what a
@@ -1052,8 +945,6 @@ export class AvailabilityService {
     dateStr: string,
     zone: string,
   ): Promise<Interval[]> {
-<<<<<<< HEAD
-=======
     return this.rosterToIntervals(
       await this.rosterHhmm(tenantId, branchId, staffId, dateStr),
       dateStr,
@@ -1068,7 +959,6 @@ export class AvailabilityService {
     staffId: string,
     dateStr: string,
   ): Promise<{ start: string; end: string }[]> {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const avail: any = await this.staffSchedule.getAvailability(
       tenantId,
       branchId,

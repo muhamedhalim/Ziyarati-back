@@ -1,12 +1,7 @@
-<<<<<<< HEAD
-import { typeOrmFactory } from './typeorm.config';
-import { createMockConfigService } from '../../test/utils/mock-factories';
-=======
 import { typeOrmFactory, MetricsAwareTypeOrmLogger } from './typeorm.config';
 import { createMockConfigService } from '../../test/utils/mock-factories';
 import { MetricsService } from '../metrics/metrics.service';
 import { TenantContextService } from '../core/tenant-context/tenant-context.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 jest.mock('./run-migrations-with-lock', () => ({
   runMigrationsWithAdvisoryLock: jest.fn().mockResolvedValue(undefined),
@@ -32,14 +27,10 @@ describe('typeOrmFactory', () => {
   });
 
   it('honors DB_POOL_CONNECTION_TIMEOUT when set', async () => {
-<<<<<<< HEAD
-    const config = createMockConfigService({ ...baseEnv, DB_POOL_CONNECTION_TIMEOUT: 5000 });
-=======
     const config = createMockConfigService({
       ...baseEnv,
       DB_POOL_CONNECTION_TIMEOUT: 5000,
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const options = await typeOrmFactory(config as any);
     const extra = (options as { extra: Record<string, unknown> }).extra;
     expect(extra.connectionTimeoutMillis).toBe(5000);
@@ -51,8 +42,6 @@ describe('typeOrmFactory', () => {
     const extra = (options as { extra: Record<string, unknown> }).extra;
     expect(extra.max).toBe(15); // unchanged existing default
   });
-<<<<<<< HEAD
-=======
 
   // ── 015-db-api-efficiency-audit — P10/T062/T063 (spec §21.2 gap) ──────────
 
@@ -366,5 +355,4 @@ describe('typeOrmFactory — the synchronize-migrated-DB waiver is scoped (P0.6)
     const options = await typeOrmFactory(config as any);
     expect((options as { synchronize: boolean }).synchronize).toBe(true);
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

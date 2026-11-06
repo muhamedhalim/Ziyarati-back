@@ -15,8 +15,6 @@
  *  - A caller can never grant a permission they don't hold, or one reserved
  *    for owner/super_admin (roles.manage), even if they DO hold it.
  *
-<<<<<<< HEAD
-=======
  * Doctor role permission refinement (2026-09-10) added four more blocks:
  *  - A doctor's `GET /queue` returns ONLY their own entry (`staffId` in the
  *    query is silently overridden, never honored); every queue MUTATION
@@ -33,7 +31,6 @@
  *    to `appointments` for a doctor, and present (tenant-wide) for the owner.
  *  - `GET /appointments?order=ASC` reverses the default DESC ordering.
  *
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * Boots the REAL AppModule (see whatsapp-e2e-app.ts's createE2eApp) against
  * the real dev Postgres so the guard chain (JwtAuthGuard -> PermissionsGuard
  * -> ActiveTenantGuard -> SubscriptionAccessGuard) runs exactly as it does in
@@ -112,10 +109,7 @@ describe('Staff role scoping (Doctor / "Other") — HTTP e2e', () => {
 
   afterAll(async () => {
     const q = (sql: string) => e2e.dataSource.query(sql, [owner.tenantId]);
-<<<<<<< HEAD
-=======
     await q(`DELETE FROM queue_entries WHERE "tenantId" = $1`);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     await q(`DELETE FROM appointments WHERE "tenantId" = $1`);
     await q(`DELETE FROM staff_profiles WHERE "tenantId" = $1`);
     await q(`DELETE FROM audit_logs WHERE "tenantId" = $1`);
@@ -265,8 +259,6 @@ describe('Staff role scoping (Doctor / "Other") — HTTP e2e', () => {
     });
   });
 
-<<<<<<< HEAD
-=======
   // ── Doctor: queue read access, widened by the permission refinement ────── //
 
   describe('Doctor: queue read access (own-scope)', () => {
@@ -807,7 +799,6 @@ describe('Staff role scoping (Doctor / "Other") — HTTP e2e', () => {
     });
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // ── "Other" custom role: creation, scoping, per-employee isolation ─────── //
 
   describe('"Other" role: custom permissions, per-employee isolation, reserved-permission blocking', () => {

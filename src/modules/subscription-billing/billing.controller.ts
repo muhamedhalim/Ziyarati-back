@@ -270,10 +270,7 @@ is marked PAID; on a decline it stays unpaid and returns 422.
     description: 'Invoice not payable, or payment declined.',
     schema: S_ERROR,
   })
-<<<<<<< HEAD
-=======
   @Throttle(BILLING_CHECKOUT_THROTTLE) // FIN-S6: each call is a provider charge attempt
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @Post('invoices/:id/pay')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(PERMISSION.BILLING_MANAGE)

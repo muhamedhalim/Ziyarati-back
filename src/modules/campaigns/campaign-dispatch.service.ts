@@ -41,23 +41,6 @@ const DLQ_RECOVERY_GRACE_MS = 60_000;
 /** Bounds one sweep pass — a system-wide sweep must never be an unbounded scan. */
 const DLQ_RECOVERY_BATCH_SIZE = 500;
 
-/** Caller-supplied context for recording a dead-lettered recipient's DLQ entry (FND-020). */
-export interface DlqRecoveryContext {
-  tenantId: string | null;
-  correlationId?: string;
-  attemptsMade?: number;
-}
-
-/**
- * How long a dead-lettered recipient must sit with `dlq_recorded_at IS NULL`
- * before the recovery sweep re-attempts its DLQ write — comfortably above
- * how long the LIVE path's own enqueue takes, so the sweep never races (and
- * duplicate-enqueues, though harmlessly, against) an attempt still in flight.
- */
-const DLQ_RECOVERY_GRACE_MS = 60_000;
-/** Bounds one sweep pass — a system-wide sweep must never be an unbounded scan. */
-const DLQ_RECOVERY_BATCH_SIZE = 500;
-
 export type DispatchOutcome =
   | { status: 'dispatched'; providerRef: string }
   | { status: 'skipped'; reason: string }
@@ -319,36 +302,23 @@ export class CampaignDispatchService {
     // 4 + 5. CLASSIFY & PERSIST.
     if (result.success && result.providerRef) {
       // FND-025 — under correct configuration this is unreachable (the real
-<<<<<<< HEAD
-      // WhatsApp provider unconditionally supports the hardcoded 'whatsapp'
-      // channel), so noop here signals a genuine misconfiguration (or a new
-      // channel added with no real provider registered yet). The recipient
-      // still settles — a run must still be able to complete in dev/test,
-      // where noop is the legitimate, expected path — but a simulated send
-      // completing a PRODUCTION run must never look identical to a real one.
-=======
       // WhatsApp/email providers unconditionally support their own hardcoded
       // channel), so noop here signals a genuine misconfiguration. The
       // recipient still settles — a run must still be able to complete in
       // dev/test, where noop is the legitimate, expected path (the WhatsApp
       // default channel only) — but a simulated send completing a
       // PRODUCTION run must never look identical to a real one.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       if (provider.name === 'noop') {
         this.logger.error(
           `Campaign recipient ${recipientId} (run ${runId}) dispatched via the NOOP delivery provider — NO REAL MESSAGE WAS SENT. Verify CAMPAIGN_DELIVERY_PROVIDERS registration for this channel.`,
         );
       }
-<<<<<<< HEAD
-      await this.markDispatched(runId, recipientId, result.providerRef);
-=======
       await this.markDispatched(
         runId,
         recipientId,
         result.providerRef,
         resolvedEmail,
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await this.checkCompletion(runId);
       return { status: 'dispatched', providerRef: result.providerRef };
     }
@@ -438,13 +408,6 @@ export class CampaignDispatchService {
         sourceJobName: JOB.CAMPAIGNS_PROCESS_RECIPIENT,
         originalJobId: recipientId,
         originalData: { tenantId: ctx.tenantId, runId, recipientId },
-<<<<<<< HEAD
-        failedReason: reason,
-        attemptsMade: ctx.attemptsMade ?? 0,
-        diedAt: new Date().toISOString(),
-      });
-      await this.recipients.update(recipientId, { dlq_recorded_at: new Date() });
-=======
         failedReason: scrubFailureReason(reason),
         attemptsMade: ctx.attemptsMade ?? 0,
         diedAt: new Date().toISOString(),
@@ -452,7 +415,6 @@ export class CampaignDispatchService {
       await this.recipients.update(recipientId, {
         dlq_recorded_at: new Date(),
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       return true;
     } catch (err) {
       this.logger.error(
@@ -473,14 +435,10 @@ export class CampaignDispatchService {
    * first attempt; batch-bounded so a system-wide sweep is never an
    * unbounded scan.
    */
-<<<<<<< HEAD
-  async recoverDeadLetters(): Promise<{ recovered: number; attempted: number }> {
-=======
   async recoverDeadLetters(): Promise<{
     recovered: number;
     attempted: number;
   }> {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const cutoff = new Date(Date.now() - DLQ_RECOVERY_GRACE_MS);
     const stranded = await this.recipients.find({
       where: {
@@ -494,12 +452,6 @@ export class CampaignDispatchService {
 
     let recovered = 0;
     for (const r of stranded) {
-<<<<<<< HEAD
-      const ok = await this.recordDlqEntry(r.id, r.run.id, r.failure_reason ?? 'exhausted', {
-        tenantId: r.run.tenant?.id ?? null,
-        attemptsMade: r.attempts,
-      });
-=======
       const ok = await this.recordDlqEntry(
         r.id,
         r.run.id,
@@ -509,7 +461,6 @@ export class CampaignDispatchService {
           attemptsMade: r.attempts,
         },
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       if (ok) recovered++;
     }
     if (stranded.length > 0) {
@@ -540,14 +491,6 @@ export class CampaignDispatchService {
    * counted reason); `WhatsappExecutionService.sendTemplateMessage` enforces
    * the same signal as a backstop for every send path, including this one.
    */
-<<<<<<< HEAD
-  private checkConsent(customer?: {
-    marketing_opt_in?: boolean;
-    is_active?: boolean;
-    phone?: string;
-    opted_out_at?: Date | null;
-  }): { allowed: true } | { allowed: false; reason: string } {
-=======
   private checkConsent(
     customer:
       | {
@@ -560,16 +503,11 @@ export class CampaignDispatchService {
       | undefined,
     channel: string,
   ): { allowed: true } | { allowed: false; reason: string } {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (!customer) return { allowed: false, reason: 'customer-missing' };
     if (customer.marketing_opt_in !== true) {
       return { allowed: false, reason: 'no-marketing-consent' };
     }
     if (customer.opted_out_at) return { allowed: false, reason: 'opted-out' };
-<<<<<<< HEAD
-    if (customer.is_active === false) return { allowed: false, reason: 'customer-inactive' };
-    if (!customer.phone) return { allowed: false, reason: 'customer-has-no-phone' };
-=======
     if (customer.is_active === false)
       return { allowed: false, reason: 'customer-inactive' };
     // Phase 11 (US7) — the "nothing to send to" check is channel-specific:
@@ -581,7 +519,6 @@ export class CampaignDispatchService {
     } else if (!customer.phone) {
       return { allowed: false, reason: 'customer-has-no-phone' };
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return { allowed: true };
   }
 

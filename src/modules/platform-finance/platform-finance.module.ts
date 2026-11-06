@@ -30,15 +30,11 @@ import { PlatformFinanceController } from './platform-finance.controller';
     ]),
   ],
   controllers: [PlatformFinanceController],
-<<<<<<< HEAD
-  providers: [MarketplaceFinanceService, FinancialAuditService],
-=======
   providers: [
     MarketplaceFinanceService,
     SubscriptionFinanceService,
     FinancialAuditService,
   ],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // Exported so the Platform Control Center reuses the marketplace ledger
   // aggregation rather than writing a second one over the same tables.
   exports: [MarketplaceFinanceService],

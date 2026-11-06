@@ -1,13 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { HandoverRequestService } from '../ai/handover-request.service';
-<<<<<<< HEAD
-import { WhatsappMessagingService } from '../whatsapp/whatsapp-messaging.service';
-import { WhatsappMessageRouter } from '../whatsapp/routing/whatsapp-message.router';
-import { ConversationExecutionService } from '../conversations/conversation-execution.service';
-=======
 import { ConversationAiTakeoverService } from '../conversations/conversation-ai-takeover.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { Message } from '../../entities/Conversations/Message';
 import { AgentWhatsappDispatcher } from './agent-whatsapp-dispatcher.service';
 
@@ -27,14 +21,8 @@ import { AgentWhatsappDispatcher } from './agent-whatsapp-dispatcher.service';
 export class HandoverChatService {
   constructor(
     private readonly handovers: HandoverRequestService,
-<<<<<<< HEAD
-    private readonly messaging: WhatsappMessagingService,
-    private readonly router: WhatsappMessageRouter,
-    private readonly conversationExecution: ConversationExecutionService,
-=======
     private readonly dispatcher: AgentWhatsappDispatcher,
     private readonly takeover: ConversationAiTakeoverService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   async sendAgentReply(
@@ -54,48 +42,6 @@ export class HandoverChatService {
       content,
     );
 
-<<<<<<< HEAD
-    let dispatchedToWhatsapp = false;
-    const to =
-      conversation.customer?.whatsapp_id || conversation.customer?.phone;
-    if (conversation.whatsapp_account && to) {
-      try {
-        const account = await this.router.resolveForSend(tenantId, {
-          accountId: conversation.whatsapp_account.id,
-        });
-        const res = await this.messaging.sendSession({
-          tenantId,
-          accountId: account.id ?? conversation.whatsapp_account.id,
-          phoneNumberId: account.phoneNumberId,
-          mode: account.mode,
-          to,
-          text: content,
-        });
-        dispatchedToWhatsapp = res.success;
-        if (res.success && res.providerMessageId) {
-          // FND-023 — lets a later delivery/read webhook (matched by wamid)
-          // find its way back to this reply on the unified timeline.
-          await this.conversationExecution
-            .recordProviderMessageId(
-              tenantId,
-              message.id,
-              res.providerMessageId,
-            )
-            .catch((e) =>
-              this.logger.warn(
-                `could not record provider message id: ${(e as Error)?.message}`,
-              ),
-            );
-        }
-        if (!res.success)
-          this.logger.warn(`agent reply WhatsApp send failed: ${res.error}`);
-      } catch (err) {
-        this.logger.warn(
-          `agent reply WhatsApp dispatch failed: ${(err as Error)?.message}`,
-        );
-      }
-    }
-=======
     // Before delivery, so an AI turn already in flight sees it at its pre-send
     // check. While the conversation is handed over the AI is silent anyway; this
     // is what keeps it silent for the clinic's window once it is returned.
@@ -107,7 +53,6 @@ export class HandoverChatService {
       message.id,
       content,
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     return { message, conversationId: conversation.id, dispatchedToWhatsapp };
   }

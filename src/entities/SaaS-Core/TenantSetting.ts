@@ -36,45 +36,12 @@ export class TenantSetting {
   @Column({ default: true })
   payment_required!: boolean;
 
-  /**
-   * @deprecated Never enforced anywhere in booking/cancellation logic (dead
-   * storage — confirmed by a full-codebase trace). Removed from
-   * `UpdateTenantSettingsDto` and the Booking & Operations UI; kept only so
-   * existing rows and the read-only platform-support projection
-   * (`ClinicSupportProfileService`) are not broken by a column drop.
-   */
   @Column({ default: 24 })
   cancellation_hours!: number;
 
-  /**
-   * @deprecated Superseded by `review_request_delay_minutes` below, which
-   * supports multiple independent delays instead of one. Never read by any
-   * scheduling code (confirmed by a full-codebase trace) — kept only for
-   * existing rows.
-   */
   @Column({ default: 360 })
   feedback_delay_minutes!: number;
 
-  /**
-   * Which delays (in minutes, after the consultation ENDS — i.e.
-   * `Appointment.completed_at`, not `created_at`) to send a WhatsApp
-   * post-visit feedback/review request at. Each selected value schedules its
-   * own independent, idempotent `ScheduledNotification`
-   * (`ReviewRequestListener`, sourceRef `review-request:{appointmentId}:{minutes}`).
-   * Only 30/60/120 are accepted (`UpdateTenantSettingsDto`); `[]` (the
-   * default) means no automatic review request is ever sent.
-   */
-  @Column({ type: 'int', array: true, default: () => "'{}'" })
-  review_request_delay_minutes!: number[];
-
-  /**
-   * @deprecated Never read for template/language selection anywhere (dead
-   * storage — confirmed by a full-codebase trace; the real per-customer
-   * locale is `Customer.preferred_locale`). Removed from
-   * `UpdateTenantSettingsDto` and the Booking & Operations UI; kept only so
-   * existing rows and the read-only platform-support projection are not
-   * broken by a column drop.
-   */
   @Column({ default: 'ar' })
   default_language!: string;
 
@@ -86,8 +53,6 @@ export class TenantSetting {
   bot_enabled!: boolean;
 
   /**
-<<<<<<< HEAD
-=======
    * How long the WhatsApp AI stays silent on a conversation after a staff member
    * replies to it, in minutes (0–1440). `0` (the default) = no automatic
    * takeover, which is exactly today's behaviour. Applied as a timestamp on the
@@ -114,7 +79,6 @@ export class TenantSetting {
   ai_assignment_mode!: string;
 
   /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * Whether this clinic is discoverable and bookable by ANONYMOUS visitors
    * through the public AI assistant.
    *
@@ -128,16 +92,6 @@ export class TenantSetting {
   public_booking_enabled!: boolean;
 
   /**
-<<<<<<< HEAD
-   * @deprecated Staff working-hours enforcement is now a FIXED system
-   * requirement, not a per-clinic opt-in: `AvailabilityService` always treats
-   * "nothing configured for this staff member that day" as "not bookable"
-   * (every HARD exclusion — holiday, time off, blocked period, inactive
-   * staff, double-booking — was already unconditional). This column is no
-   * longer read anywhere and is removed from `UpdateTenantSettingsDto` and
-   * the Booking & Operations UI; kept only so existing rows are not broken by
-   * a column drop.
-=======
    * Whether a staff member must have an explicitly configured working window
    * (a `StaffSchedule` intersected with the branch's `WorkingHour`, or a
    * `CalendarSlot`) before they can be booked at a given time.
@@ -152,15 +106,10 @@ export class TenantSetting {
    * Read in exactly one place — `AvailabilityService.enforceWorkingHours` — so
    * every booking source (reception, admin, WhatsApp bot, public AI assistant,
    * integration platform) obeys it identically.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
   @Column({ default: false })
   enforce_staff_working_hours!: boolean;
 
-<<<<<<< HEAD
-  @Column({ type: 'timestamptz', nullable: true })
-  updated_at?: Date;
-=======
   /**
    * Monthly goal for completed appointments, set by the clinic owner and
    * shown as a progress card on the dashboard. `null` = no target set (the
@@ -209,5 +158,4 @@ export class TenantSetting {
    */
   @Column({ type: 'int', array: true, default: '{}' })
   reminder_lead_minutes!: number[];
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }

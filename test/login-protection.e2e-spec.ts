@@ -15,11 +15,7 @@
 import './utils/login-protection-env.setup';
 
 import { createHash } from 'crypto';
-<<<<<<< HEAD
-import * as bcrypt from 'bcryptjs';
-=======
 import * as bcrypt from 'bcrypt';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import request from 'supertest';
 import type { Redis } from 'ioredis';
 

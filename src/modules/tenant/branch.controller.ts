@@ -64,9 +64,6 @@ const S_BRANCH_DETAIL = {
       nullable: true,
       example: 'King Fahad Rd, Olaya, Riyadh 12211',
     },
-<<<<<<< HEAD
-    cityId: { type: 'string', format: 'uuid', nullable: true },
-=======
     city_id: { type: 'string', format: 'uuid', nullable: true },
     city: {
       type: 'object',
@@ -95,7 +92,6 @@ const S_BRANCH_DETAIL = {
       example: 'SA',
       description: 'ISO 3166-1 alpha-2, upper case.',
     },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     phone: { type: 'string', nullable: true, example: '+966112345678' },
     whatsappPhone: {
       type: 'string',

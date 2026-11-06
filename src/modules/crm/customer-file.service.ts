@@ -62,18 +62,6 @@ export class CustomerFileService {
       buffer: input.buffer,
     });
 
-<<<<<<< HEAD
-    const file = await this.files.save(
-      this.files.create({
-        customer: { id: customerId } as Customer,
-        tenant: { id: tenantId } as Tenant,
-        uploaded_by: userId ? ({ id: userId } as User) : undefined,
-        file_name: input.fileName?.trim() || stored.filename,
-        file_type: stored.mimeType,
-        storage_key: stored.storageKey,
-      }),
-    );
-=======
     let file: CustomerFile;
     try {
       file = await this.files.save(
@@ -91,7 +79,6 @@ export class CustomerFileService {
       await this.storage.discardOrphan(stored.storageKey, tenantId);
       throw err;
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return this.withResolvedUrl(file, tenantId);
   }
 
@@ -101,14 +88,10 @@ export class CustomerFileService {
 
     if (file.storage_key) {
       try {
-<<<<<<< HEAD
-        await this.storage.deleteObject(file.storage_key, tenantId);
-=======
         // A patient document is D4 data: remove it PERMANENTLY, every stored version.
         // `deleteObject` on a versioned bucket only writes a delete marker and leaves the
         // document readable by version id (residency plan P11).
         await this.storage.purgeObject(file.storage_key, tenantId);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       } catch (err) {
         // The row is already gone, so this object can no longer be reached from the app:
         // log at error level with a greppable marker so the leak is alertable.

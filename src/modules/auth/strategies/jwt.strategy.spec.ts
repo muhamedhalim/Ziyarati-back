@@ -7,26 +7,18 @@ import { createMockConfigService } from '../../../../test/utils/mock-factories';
 
 describe('JwtStrategy', () => {
   let strategy: JwtStrategy;
-<<<<<<< HEAD
-  let authService: { buildAuthenticatedUserWithTenant: jest.Mock };
-=======
   let authService: {
     buildAuthenticatedUserWithTenant: jest.Mock;
     isSessionLive: jest.Mock;
   };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   const req = {} as any;
 
   beforeEach(() => {
     req.preloadedTenant = undefined;
-<<<<<<< HEAD
-    authService = { buildAuthenticatedUserWithTenant: jest.fn() };
-=======
     authService = {
       buildAuthenticatedUserWithTenant: jest.fn(),
       isSessionLive: jest.fn(),
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     strategy = new JwtStrategy(
       createMockConfigService({
         JWT_ACCESS_SECRET: 'test-secret',
@@ -36,15 +28,6 @@ describe('JwtStrategy', () => {
   });
 
   it('resolves the LIVE principal for an access token (fresh roles/permissions)', async () => {
-<<<<<<< HEAD
-    const principal = { id: 'u1', tenantId: 't1', roles: ['owner'], permissions: [] };
-    const tenant = { id: 't1', approval_status: 'approved', is_active: true };
-    authService.buildAuthenticatedUserWithTenant.mockResolvedValueOnce({ principal, tenant });
-
-    const result = await strategy.validate(req, { sub: 'u1', tenantId: 't1', type: 'access' } as any);
-
-    expect(authService.buildAuthenticatedUserWithTenant).toHaveBeenCalledWith('u1');
-=======
     const principal = {
       id: 'u1',
       tenantId: 't1',
@@ -66,13 +49,10 @@ describe('JwtStrategy', () => {
     expect(authService.buildAuthenticatedUserWithTenant).toHaveBeenCalledWith(
       'u1',
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(result).toBe(principal);
     // Stashed for ActiveTenantGuard to reuse — never merged into the principal itself.
     expect(req.preloadedTenant).toBe(tenant);
     expect((result as any).tenant).toBeUndefined();
-<<<<<<< HEAD
-=======
   });
 
   describe('session binding (SEC-02)', () => {
@@ -127,7 +107,6 @@ describe('JwtStrategy', () => {
       ).resolves.toBe(principal);
       expect(authService.isSessionLive).not.toHaveBeenCalled();
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   it('rejects a non-access token type (e.g. a patient/refresh token)', async () => {

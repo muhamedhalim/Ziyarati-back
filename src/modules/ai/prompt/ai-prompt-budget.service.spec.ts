@@ -212,8 +212,6 @@ describe('AiPromptBudgetService — pinned booking context', () => {
     expect(built.messages.filter((m) => m.role === 'system')).toHaveLength(1);
   });
 });
-<<<<<<< HEAD
-=======
 
 describe('AiPromptBudgetService — clinic agent instructions (F-12)', () => {
   const service = (overrides: Record<string, unknown> = {}) =>
@@ -317,4 +315,3 @@ describe('AiPromptBudgetService — clinic directives', () => {
     expect(systemOf(r)[1].content).toBe('BOOKING CTX');
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

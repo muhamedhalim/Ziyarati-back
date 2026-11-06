@@ -1,6 +1,3 @@
-<<<<<<< HEAD
-import { isOptOutMessage, parseOptOutKeywords } from './opt-out.util';
-=======
 import {
   isOptOutMessage,
   OPT_OUT_KEYWORD_LIMITS,
@@ -9,7 +6,6 @@ import {
   validateOptOutKeywords,
 } from './opt-out.util';
 import { SETTINGS_REGISTRY, SettingKey } from '../platform/settings.registry';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 const KEYWORDS = 'stop,unsubscribe,cancel,opt out,optout,إلغاء,إيقاف,توقف,الغاء الاشتراك';
 
@@ -66,8 +62,6 @@ describe('parseOptOutKeywords', () => {
     expect(parseOptOutKeywords('stop,,cancel,')).toEqual(['stop', 'cancel']);
   });
 });
-<<<<<<< HEAD
-=======
 
 describe('parseOptOutKeywords — separators', () => {
   it('splits on the Arabic comma and on line breaks as well as the Latin comma', () => {
@@ -163,4 +157,3 @@ describe('registry default', () => {
     expect(isOptOutMessage('توقف', def)).toBe(true);
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

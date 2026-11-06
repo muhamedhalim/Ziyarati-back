@@ -169,8 +169,6 @@ export class IntegrationIdMapService {
     }
   }
 
-<<<<<<< HEAD
-=======
   /**
    * Remember the fingerprint of the platform record as the integration last left
    * it. Best-effort: a failure here only means the next update is treated
@@ -182,7 +180,6 @@ export class IntegrationIdMapService {
       .catch((e) => this.logger.warn(`baseline record failed: ${(e as Error)?.message}`));
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   async list(tenantId: string, query: QueryMappingsDto) {
     const base: FindOptionsWhere<IntegrationIdMap> = { tenant: { id: tenantId } };
     if (query.connectionId) base.connection = { id: query.connectionId };

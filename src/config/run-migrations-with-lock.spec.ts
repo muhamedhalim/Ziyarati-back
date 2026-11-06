@@ -13,12 +13,6 @@ const dataSourceInstance = {
 
 jest.mock('typeorm', () => ({
   DataSource: jest.fn().mockImplementation(() => dataSourceInstance),
-<<<<<<< HEAD
-}));
-
-import { DataSource } from 'typeorm';
-import { runMigrationsWithAdvisoryLock } from './run-migrations-with-lock';
-=======
   // SafeTypeOrmLogger (LSA-01) builds its dev-only echo delegate from this.
   AdvancedConsoleLogger: jest.fn().mockImplementation(() => ({})),
 }));
@@ -29,7 +23,6 @@ import {
   runMigrationsWithAdvisoryLock,
   withMigrationAdvisoryLock,
 } from './run-migrations-with-lock';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 describe('runMigrationsWithAdvisoryLock', () => {
   beforeEach(() => {
@@ -111,8 +104,6 @@ describe('runMigrationsWithAdvisoryLock', () => {
     );
   });
 });
-<<<<<<< HEAD
-=======
 
 describe('withMigrationAdvisoryLock (standalone migrator, CR-11)', () => {
   beforeEach(() => {
@@ -154,4 +145,3 @@ describe('withMigrationAdvisoryLock (standalone migrator, CR-11)', () => {
     expect(queryRunner.query).toHaveBeenCalledWith('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_ID]);
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

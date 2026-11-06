@@ -2,11 +2,8 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { StorageModule } from '../storage/storage.module';
-<<<<<<< HEAD
-=======
 import { MedicalRecordsModule } from '../medical-records/medical-records.module';
 import { ActivityLogModule } from '../activity-log/activity-log.module';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
 
 import { Customer } from '../../entities/CRM/Customer';
@@ -65,11 +62,6 @@ import { CustomerSegmentController } from './customer-segment.controller';
       CustomerSegment,
     ]),
     StorageModule,
-<<<<<<< HEAD
-    // `max_customers` is a plan cap enforced at `CustomerService.create`.
-    // Acyclic: SubscriptionBillingModule imports only PlatformModule.
-    SubscriptionBillingModule,
-=======
     // Read-audit of D4 reads (profile, notes, files) — residency plan P14. Acyclic:
     // MedicalRecordsModule imports only ActivityLogModule.
     MedicalRecordsModule,
@@ -78,7 +70,6 @@ import { CustomerSegmentController } from './customer-segment.controller';
     SubscriptionBillingModule,
     // Audit records for excluding a patient from the WhatsApp AI. Acyclic: imports only TypeORM.
     ActivityLogModule,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ],
   controllers: [
     CustomerController,

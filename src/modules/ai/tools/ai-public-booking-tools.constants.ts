@@ -159,15 +159,9 @@ const PUBLIC_ONLY_TOOLS: AiToolDefinition[] = [
     name: AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT,
     description:
       "Create the appointment. Call this ONLY after city, clinic, branch, service, doctor and slot have all been recorded via the select_* tools, and after you have the patient's name and phone. " +
-<<<<<<< HEAD
-      'You must also know their health-insurance status: ask exactly — Arabic: "هل لديك تأمين صحي؟" / English: "Do you have health insurance?" — and pass the answer as hasInsurance. ' +
-      'Insured patients are never charged online and no payment link is created for them, regardless of what you say. ' +
-      "Uninsured patients may receive a payment link in this tool's result when the clinic requires online payment; if `paymentLink` is present, share its details. That decision is the backend's, not yours. " +
-=======
       'You must also know their health-insurance status: ask a plain yes/no question, IN THE LANGUAGE THE PATIENT HAS BEEN USING (never a fixed script and never switch language for this one question) — and pass the answer as hasInsurance. ' +
       'Insured patients are never charged online and no payment link is created for them, regardless of what you say. ' +
       "Uninsured patients may receive a payment link in this tool's result when the clinic requires online payment; if `paymentLink` is present, share its `payUrl` and amount. That decision is the backend's, not yours. " +
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'Takes no clinic, branch, service, doctor or time arguments — those come from what you already recorded, so they cannot drift. ' +
       'Do not tell the visitor the booking succeeded until this tool returns success.',
     parameters: {
@@ -180,11 +174,7 @@ const PUBLIC_ONLY_TOOLS: AiToolDefinition[] = [
         hasInsurance: {
           type: 'boolean',
           description:
-<<<<<<< HEAD
-            'The patient\'s confirmed answer to the health-insurance question. Omit only if you truly could not obtain one — the backend then defaults to "no insurance", and payment is collected as usual.',
-=======
             'The patient\'s answer to the health-insurance question, asked once in this turn. Omit only if you truly could not obtain one — the backend then defaults to "no insurance", and payment is collected as usual.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         },
         notes: {
           type: 'string',
@@ -204,8 +194,6 @@ export const PUBLIC_DISCOVERY_TOOL_NAMES: string[] = [
   AI_TOOL.SEARCH_CLINICS,
   AI_TOOL.GET_CLINIC_DETAILS,
   AI_TOOL.SEARCH_PUBLIC_AVAILABILITY,
-<<<<<<< HEAD
-=======
   // Branch facts and doctor rosters. They take NO ids on this surface — both
   // resolve branch and doctor from the server-side booking session, so they
   // add read surface without adding a single argument a prompt injection
@@ -214,7 +202,6 @@ export const PUBLIC_DISCOVERY_TOOL_NAMES: string[] = [
   // <knowledge>, which most clinics never populate.
   AI_TOOL.GET_BRANCH_INFO,
   AI_TOOL.GET_DOCTOR_SCHEDULE,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   AI_TOOL.REQUEST_HUMAN_HANDOVER,
 ];
 

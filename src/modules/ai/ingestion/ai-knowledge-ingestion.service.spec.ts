@@ -90,10 +90,7 @@ describe('AiKnowledgeIngestionService content deduplication', () => {
       const value = new AiKnowledgeIngestionService(
         kb as any, embedder as any, pgvector as any, dataSource as any,
         new ConfigService({ OPENAI_EMBEDDING_MODEL: 'text-embedding-3-small', AI_EMBEDDING_VERSION: 'v1' }),
-<<<<<<< HEAD
-=======
       { seal: (s: string) => s, open: (s: string) => s, isSealed: () => false, active: false } as any,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       return { value, kb, embedder, manager };
     }
@@ -158,20 +155,13 @@ describe('AiKnowledgeIngestionService content deduplication', () => {
       const manager = { query: jest.fn(async (sql: string) => { queries.push(sql); return []; }) };
       const dataSource = {
         manager,
-<<<<<<< HEAD
-        query: jest.fn(),
-=======
         query: jest.fn().mockResolvedValue([]),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         transaction: jest.fn((work: (m: typeof manager) => unknown) => work(manager)),
       };
       const value = new AiKnowledgeIngestionService(
         kb as any, embedder as any, pgvector as any, dataSource as any,
         new ConfigService({ OPENAI_EMBEDDING_MODEL: 'text-embedding-3-small', AI_EMBEDDING_VERSION: 'v1' }),
-<<<<<<< HEAD
-=======
       { seal: (s: string) => s, open: (s: string) => s, isSealed: () => false, active: false } as any,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       return { value, queries };
     }

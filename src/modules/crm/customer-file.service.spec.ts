@@ -152,11 +152,7 @@ describe('CustomerFileService', () => {
     it('removes the row and best-effort deletes the R2 object', async () => {
       files.findOne.mockResolvedValueOnce({ id: 'f1', storage_key: 'k1' });
       await expect(service.remove(TENANT, CUSTOMER, 'f1')).resolves.toEqual({ id: 'f1', deleted: true });
-<<<<<<< HEAD
-      expect(storage.deleteObject).toHaveBeenCalledWith('k1', TENANT);
-=======
       expect(storage.purgeObject).toHaveBeenCalledWith('k1', TENANT);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('does not call storage.getSignedDownloadUrl while removing (raw load only)', async () => {

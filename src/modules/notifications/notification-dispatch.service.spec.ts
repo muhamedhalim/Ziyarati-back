@@ -10,19 +10,10 @@ import { QueueService } from '../../queue/queue.service';
 import { TenantRateLimiterService } from '../../queue/tenant-rate-limiter.service';
 import { WhatsappExecutionService } from '../whatsapp/whatsapp-execution.service';
 import { TransientNotificationError } from './notification-dispatch.errors';
-<<<<<<< HEAD
-import {
-  NOTIFICATION_CHANNEL,
-  RECIPIENT_TYPE,
-  REVIEW_REQUEST_TEMPLATE_TYPE,
-} from './notification.constants';
-import { AppointmentStatus } from '../../entities/enums';
-=======
 import { NOTIFICATION_CHANNEL, RECIPIENT_TYPE } from './notification.constants';
 import { AppError, ErrorCode } from '../../common/errors';
 import { USAGE_METRIC } from '../subscription-billing/usage-metric';
 import { NotificationChannelFactory } from './channels/notification-channel.factory';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   createMockRepository,
   createMockQueryBuilder,
@@ -41,11 +32,8 @@ describe('NotificationDispatchService.processScheduled', () => {
   let rateLimiter: { consume: jest.Mock };
   let whatsapp: { sendTemplateMessage: jest.Mock };
   let config: { get: jest.Mock };
-<<<<<<< HEAD
-=======
   let emailProvider: { send: jest.Mock };
   let channelFactory: { resolve: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   const whatsappNotification = (overrides: Record<string, unknown> = {}) => ({
     id: ID,
@@ -55,10 +43,7 @@ describe('NotificationDispatchService.processScheduled', () => {
       channel: NOTIFICATION_CHANNEL.WHATSAPP,
       provider_template_id: 'ptid',
       variables: {},
-<<<<<<< HEAD
-=======
       content_en: 'hello',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     },
     recipient_type: RECIPIENT_TYPE.CUSTOMER,
     recipient_id: 'cust-1',
@@ -79,14 +64,7 @@ describe('NotificationDispatchService.processScheduled', () => {
   beforeEach(async () => {
     scheduled = createMockRepository();
     customers = createMockRepository();
-<<<<<<< HEAD
-    customers.findOne.mockResolvedValue({
-      id: 'cust-1',
-      preferred_locale: null,
-    });
-=======
     customers.findOne.mockResolvedValue(defaultCustomer());
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     logs = {
       record: jest.fn().mockResolvedValue(undefined),
       purgeOlderThan: jest.fn().mockResolvedValue(0),
@@ -97,8 +75,6 @@ describe('NotificationDispatchService.processScheduled', () => {
     rateLimiter = { consume: jest.fn().mockResolvedValue({ allowed: true }) };
     whatsapp = { sendTemplateMessage: jest.fn() };
     config = { get: jest.fn().mockReturnValue('en') };
-<<<<<<< HEAD
-=======
     emailProvider = {
       send: jest
         .fn()
@@ -112,7 +88,6 @@ describe('NotificationDispatchService.processScheduled', () => {
         throw new Error(`no provider for channel "${channel ?? 'UNKNOWN'}"`);
       }),
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -127,10 +102,7 @@ describe('NotificationDispatchService.processScheduled', () => {
         { provide: TenantRateLimiterService, useValue: rateLimiter },
         { provide: WhatsappExecutionService, useValue: whatsapp },
         { provide: ConfigService, useValue: config },
-<<<<<<< HEAD
-=======
         { provide: NotificationChannelFactory, useValue: channelFactory },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ],
     }).compile();
     service = moduleRef.get(NotificationDispatchService);
@@ -171,20 +143,6 @@ describe('NotificationDispatchService.processScheduled', () => {
     expect(logs.record).toHaveBeenCalled();
   });
 
-<<<<<<< HEAD
-  it('marks PERMANENT when the template is not linked to an approved WhatsApp template', async () => {
-    scheduled.findOne.mockResolvedValueOnce(
-      whatsappNotification({
-        template: {
-          id: 't',
-          channel: NOTIFICATION_CHANNEL.WHATSAPP,
-          provider_template_id: null,
-        },
-      }),
-    );
-    const res = await service.processScheduled(TENANT, ID);
-    expect(res).toMatchObject({ status: 'failed_permanent' });
-=======
   // ── T014 (spec 014): WhatsApp-first / email-fallback ──────────────────
   describe('channel fallback (T014, FR-G010)', () => {
     it('falls back to email when the clinic has no approved WhatsApp template', async () => {
@@ -485,187 +443,6 @@ describe('NotificationDispatchService.processScheduled', () => {
       expect(res).toMatchObject({ status: 'failed_permanent' });
       expect(whatsapp.sendTemplateMessage).not.toHaveBeenCalled();
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
-  });
-
-  // ── T157 gap-closure: locale-based WhatsApp template selection (LG-8) ────
-  describe('[T157] locale-based template selection', () => {
-    it('sends the DEFAULT provider_template_id when the customer has no recorded locale', async () => {
-      customers.findOne.mockResolvedValueOnce({
-        id: 'cust-1',
-        preferred_locale: null,
-      });
-      scheduled.findOne.mockResolvedValueOnce(
-        whatsappNotification({
-          template: {
-            id: 'tmpl-1',
-            channel: NOTIFICATION_CHANNEL.WHATSAPP,
-            provider_template_id: 'ptid-default',
-            provider_template_id_ar: 'ptid-ar',
-            variables: {},
-          },
-        }),
-      );
-      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
-        status: 'SENT',
-        providerMessageId: 'w1',
-      });
-      await service.processScheduled(TENANT, ID);
-      expect(whatsapp.sendTemplateMessage).toHaveBeenCalledWith(
-        TENANT,
-        'ptid-default',
-        expect.anything(),
-      );
-    });
-
-    it('sends provider_template_id_ar when the recipient customer prefers Arabic', async () => {
-      customers.findOne.mockResolvedValueOnce({
-        id: 'cust-1',
-        preferred_locale: 'ar',
-      });
-      scheduled.findOne.mockResolvedValueOnce(
-        whatsappNotification({
-          template: {
-            id: 'tmpl-1',
-            channel: NOTIFICATION_CHANNEL.WHATSAPP,
-            provider_template_id: 'ptid-default',
-            provider_template_id_ar: 'ptid-ar',
-            variables: {},
-          },
-        }),
-      );
-      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
-        status: 'SENT',
-        providerMessageId: 'w1',
-      });
-      await service.processScheduled(TENANT, ID);
-      expect(whatsapp.sendTemplateMessage).toHaveBeenCalledWith(
-        TENANT,
-        'ptid-ar',
-        expect.anything(),
-      );
-    });
-
-    it('falls back to provider_template_id when the customer prefers Arabic but no Arabic variant is linked (no regression)', async () => {
-      customers.findOne.mockResolvedValueOnce({
-        id: 'cust-1',
-        preferred_locale: 'ar',
-      });
-      scheduled.findOne.mockResolvedValueOnce(
-        whatsappNotification({
-          template: {
-            id: 'tmpl-1',
-            channel: NOTIFICATION_CHANNEL.WHATSAPP,
-            provider_template_id: 'ptid-default',
-            variables: {},
-          },
-        }),
-      );
-      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
-        status: 'SENT',
-        providerMessageId: 'w1',
-      });
-      await service.processScheduled(TENANT, ID);
-      expect(whatsapp.sendTemplateMessage).toHaveBeenCalledWith(
-        TENANT,
-        'ptid-default',
-        expect.anything(),
-      );
-    });
-
-    it('falls back to DEFAULT_LOCALE when the customer row itself is missing (never blocks the send)', async () => {
-      customers.findOne.mockResolvedValueOnce(null);
-      scheduled.findOne.mockResolvedValueOnce(
-        whatsappNotification({
-          template: {
-            id: 'tmpl-1',
-            channel: NOTIFICATION_CHANNEL.WHATSAPP,
-            provider_template_id: 'ptid-default',
-            provider_template_id_ar: 'ptid-ar',
-            variables: {},
-          },
-        }),
-      );
-      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
-        status: 'SENT',
-        providerMessageId: 'w1',
-      });
-      await service.processScheduled(TENANT, ID);
-      expect(whatsapp.sendTemplateMessage).toHaveBeenCalledWith(
-        TENANT,
-        'ptid-default',
-        expect.anything(),
-      );
-    });
-  });
-
-  // ── Review-request eligibility re-check at SEND time (not just at schedule time) ──
-  describe('review-request eligibility re-check', () => {
-    const reviewTemplate = {
-      id: 'tmpl-rr',
-      channel: NOTIFICATION_CHANNEL.WHATSAPP,
-      type: REVIEW_REQUEST_TEMPLATE_TYPE,
-      provider_template_id: 'ptid',
-    };
-
-    it('marks PERMANENT (does not send) when the appointment is no longer COMPLETED', async () => {
-      scheduled.findOne.mockResolvedValueOnce(
-        whatsappNotification({
-          template: reviewTemplate,
-          appointment: { id: 'appt-1', status: AppointmentStatus.CANCELLED },
-        }),
-      );
-      const res = await service.processScheduled(TENANT, ID);
-      expect(res).toMatchObject({
-        status: 'failed_permanent',
-        reason: 'appointment no longer eligible for a review request',
-      });
-      expect(whatsapp.sendTemplateMessage).not.toHaveBeenCalled();
-    });
-
-    it('marks PERMANENT (does not send) when the appointment is missing (vanished/soft-deleted)', async () => {
-      scheduled.findOne.mockResolvedValueOnce(
-        whatsappNotification({
-          template: reviewTemplate,
-          appointment: undefined,
-        }),
-      );
-      const res = await service.processScheduled(TENANT, ID);
-      expect(res).toMatchObject({
-        status: 'failed_permanent',
-        reason: 'appointment no longer eligible for a review request',
-      });
-      expect(whatsapp.sendTemplateMessage).not.toHaveBeenCalled();
-    });
-
-    it('sends normally when the appointment is still COMPLETED', async () => {
-      scheduled.findOne.mockResolvedValueOnce(
-        whatsappNotification({
-          template: reviewTemplate,
-          appointment: { id: 'appt-1', status: AppointmentStatus.COMPLETED },
-        }),
-      );
-      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
-        status: 'SENT',
-        providerMessageId: 'w1',
-      });
-      const res = await service.processScheduled(TENANT, ID);
-      expect(res).toEqual({ status: 'sent', providerRef: 'w1' });
-    });
-
-    it('does not apply this re-check to non-review-request templates', async () => {
-      scheduled.findOne.mockResolvedValueOnce(
-        whatsappNotification({
-          appointment: { id: 'appt-1', status: AppointmentStatus.CANCELLED },
-        }),
-      );
-      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
-        status: 'SENT',
-        providerMessageId: 'w1',
-      });
-      const res = await service.processScheduled(TENANT, ID);
-      expect(res).toEqual({ status: 'sent', providerRef: 'w1' });
-    });
   });
 
   it('marks PERMANENT when the recipient is not a CUSTOMER', async () => {
@@ -710,10 +487,7 @@ describe('NotificationDispatchService.processScheduled', () => {
       status: 'failed_permanent',
       reason: 'template not approved',
     });
-<<<<<<< HEAD
-=======
     expect(emailProvider.send).not.toHaveBeenCalled();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   it('marks SENT and stores the provider ref on success', async () => {

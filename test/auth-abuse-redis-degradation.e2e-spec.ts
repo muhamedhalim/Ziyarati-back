@@ -23,11 +23,7 @@ import './utils/auth-abuse-degradation-env.setup';
 
 import { Logger } from '@nestjs/common';
 import { createHash } from 'crypto';
-<<<<<<< HEAD
-import * as bcrypt from 'bcryptjs';
-=======
 import * as bcrypt from 'bcrypt';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import request from 'supertest';
 import type { Redis } from 'ioredis';
 
@@ -287,10 +283,6 @@ describe('Redis degradation and recovery — HTTP e2e (009, ZT-002)', () => {
         safely(dockerStart);
       }
 
-<<<<<<< HEAD
-      // Give ioredis's retryStrategy a moment to reconnect (no app restart).
-      await sleep(1_500);
-=======
       // Wait for ioredis's retryStrategy to reconnect the APP's own client (no app restart). A fixed sleep
       // raced the reconnect backoff on a slower runner (the first decision after `docker start` was still
       // served by the degraded fallback -> 429). The assertion below is unchanged: it still proves that the
@@ -309,7 +301,6 @@ describe('Redis degradation and recovery — HTTP e2e (009, ZT-002)', () => {
         }
         await sleep(200);
       }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       // Redis's OWN counter for this identity was never touched while it was
       // down (nothing was written there), so the very next decision — made

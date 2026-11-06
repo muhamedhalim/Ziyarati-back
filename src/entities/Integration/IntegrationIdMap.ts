@@ -76,8 +76,6 @@ export class IntegrationIdMap {
   @Column({ type: 'uuid', nullable: true })
   replaced_connection_id?: string | null;
 
-<<<<<<< HEAD
-=======
   /**
    * SHA-256 fingerprint of the platform record's comparable view as of the last
    * write THIS integration applied (or observed equal). Lets the default
@@ -91,7 +89,6 @@ export class IntegrationIdMap {
   @Column({ type: 'timestamptz', nullable: true })
   last_synced_at?: Date | null;
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @CreateDateColumn()
   created_at!: Date;
 

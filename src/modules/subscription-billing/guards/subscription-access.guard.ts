@@ -8,10 +8,7 @@ import { AccessControlService } from '../access-control.service';
 import { FeatureKey } from '../feature-registry';
 import { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
 import { AppError, ErrorCode } from '../../../common/errors';
-<<<<<<< HEAD
-=======
 import { accessDeniedError } from '../access-denial';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { resolveForRequest } from './request-access';
 
@@ -90,14 +87,7 @@ export class SubscriptionAccessGuard implements CanActivate {
         detail: `${request.method} ${request.route?.path ?? request.path}`,
       })
     ) {
-<<<<<<< HEAD
-      throw new AppError(ErrorCode.NO_ACTIVE_SUBSCRIPTION, {
-        publicContext: { source: decision.source, featureKey },
-        internalContext: { reason: decision.reason },
-      });
-=======
       throw accessDeniedError(decision, featureKey);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
 
     // FND-031/T082: narrower write-specific gate — read access (and DELETE,

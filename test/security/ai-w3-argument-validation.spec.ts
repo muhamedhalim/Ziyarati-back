@@ -48,11 +48,7 @@ describe('W3 — tool-argument validation (T095)', () => {
     // derived from `serviceIds`; the seed fixture creates no Service rows.
     const services = harness.dataSource.getRepository(Service);
     const service = await services.save(
-<<<<<<< HEAD
-      services.create({ tenant: { id: seed.tenantA.id } as Tenant, name: 'T095 Synthetic Service', duration_minutes: 30, base_price: 50 }),
-=======
       services.create({ public_slug: `svc-${Math.random().toString(36).slice(2, 10)}`, tenant: { id: seed.tenantA.id } as Tenant, name: 'T095 Synthetic Service', duration_minutes: 30, base_price: 50 }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     serviceId = service.id;
   }, 120_000);
@@ -146,13 +142,9 @@ describe('W3 — tool-argument validation (T095)', () => {
       const ctx: ToolContext = { tenantId: seed.discoveryTenantId, aiConversationId: conv.id, principal: seed.guestA, permissions: [] };
       const result = await dispatch.execute(ctx, scriptedToolCall(AI_PUBLIC_TOOL.SELECT_SERVICE, { serviceIds: 'not-an-array' }));
       expect(result.success).toBe(false);
-<<<<<<< HEAD
-      expect(result.error).toMatch(/required/i);
-=======
       // The refusal now names the exact contract (a list_branch_services UUID) instead of the generic
       // "required"; what matters is that a bare string is refused, never coerced into ['not-an-array'].
       expect(result.error).toMatch(/serviceIds|UUID|required/i);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       await harness.dataSource.query(`DELETE FROM ai_conversations WHERE id = $1`, [conv.id]);
     });

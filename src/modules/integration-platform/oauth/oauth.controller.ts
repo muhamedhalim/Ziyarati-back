@@ -8,11 +8,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
-<<<<<<< HEAD
-  Query,
-=======
   
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   UseGuards,
 } from '@nestjs/common';
 import {

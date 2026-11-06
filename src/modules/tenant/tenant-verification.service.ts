@@ -424,11 +424,7 @@ export class TenantVerificationService {
     return { missing, unapproved };
   }
 
-<<<<<<< HEAD
-  /** Deletes an R2 object, swallowing failures (cleanup must not block flow). */
-=======
   /** Deletes an S3 object, swallowing failures (cleanup must not block flow). */
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   private async safeDeleteObject(key: string, tenantId: string): Promise<void> {
     try {
       await this.storage.deleteObject(key, tenantId);

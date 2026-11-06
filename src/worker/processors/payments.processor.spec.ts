@@ -1,9 +1,3 @@
-<<<<<<< HEAD
-import { PaymentsProcessor } from './payments.processor';
-import { DistributedLockService } from '../../queue/distributed-lock.service';
-import { PaymentReconciliationService } from '../../modules/payments/payment-reconciliation.service';
-import { MetricsService } from '../../metrics/metrics.service';
-=======
 import { UnrecoverableError } from 'bullmq';
 
 import { PaymentsProcessor } from './payments.processor';
@@ -13,7 +7,6 @@ import { PaymentReconciliationService } from '../../modules/payments/payment-rec
 import { ProviderReconciliationService } from '../../modules/payments/reconciliation/provider-reconciliation.service';
 import { MetricsService } from '../../metrics/metrics.service';
 import { PaymentOutcomeService } from '../payment-outcome.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 describe('PaymentsProcessor', () => {
   const build = (lockToken: string | null) => {
@@ -23,16 +16,6 @@ describe('PaymentsProcessor', () => {
     };
     const reconciliation = {
       reconcileStalePending: jest.fn().mockResolvedValue({ verified: 3 }),
-<<<<<<< HEAD
-    };
-    const metrics = { setWorkerHeartbeat: jest.fn() };
-    const processor = new PaymentsProcessor(
-      reconciliation as unknown as PaymentReconciliationService,
-      lock as unknown as DistributedLockService,
-      metrics as unknown as MetricsService,
-    );
-    return { processor, lock, reconciliation, metrics };
-=======
       reconcileStaleSubscriptionInvoices: jest.fn().mockResolvedValue({
         scanned: 0,
         settled: 0,
@@ -65,7 +48,6 @@ describe('PaymentsProcessor', () => {
       metrics,
       outcome,
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   };
 
   it('acquires the lock, runs the reconciliation sweep, and releases the lock afterwards', async () => {
@@ -74,9 +56,6 @@ describe('PaymentsProcessor', () => {
     const result = await processor.process({} as any);
 
     expect(reconciliation.reconcileStalePending).toHaveBeenCalled();
-<<<<<<< HEAD
-    expect(result).toEqual({ verified: 3 });
-=======
     expect(
       reconciliation.reconcileStaleSubscriptionInvoices,
     ).toHaveBeenCalled();
@@ -84,7 +63,6 @@ describe('PaymentsProcessor', () => {
       verified: 3,
       subscriptions: { scanned: 0, settled: 0, released: 0, stillClaimed: 0 },
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(lock.release).toHaveBeenCalledWith(
       'lock:payments-reconcile',
       'token-abc',
@@ -100,12 +78,9 @@ describe('PaymentsProcessor', () => {
     const result = await processor.process({} as any);
 
     expect(reconciliation.reconcileStalePending).not.toHaveBeenCalled();
-<<<<<<< HEAD
-=======
     expect(
       reconciliation.reconcileStaleSubscriptionInvoices,
     ).not.toHaveBeenCalled();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(result).toEqual({ skipped: true });
     expect(lock.release).not.toHaveBeenCalled();
   });
@@ -122,8 +97,6 @@ describe('PaymentsProcessor', () => {
       'token-xyz',
     );
   });
-<<<<<<< HEAD
-=======
 
   it('T084 — still releases the lock if the subscription-invoice sweep throws', async () => {
     const { processor, lock, reconciliation } = build('token-sub');
@@ -411,5 +384,4 @@ describe('PaymentsProcessor', () => {
       expect(metrics.setWorkerHeartbeat).not.toHaveBeenCalled();
     });
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

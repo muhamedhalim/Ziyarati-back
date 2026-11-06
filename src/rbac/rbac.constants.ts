@@ -316,8 +316,6 @@ export const PERMISSION = {
   BRANCHES_UPDATE: 'branches.update',
   BRANCHES_UPDATE_OWN: 'branches.update_own', // ABAC — see below
   BRANCHES_DELETE: 'branches.delete',
-<<<<<<< HEAD
-=======
 
   // Clinical records (medical-records module — extends the patient record
   // domain; not granted to any role yet, see T104's enforcing controller)
@@ -342,7 +340,6 @@ export const PERMISSION = {
   // and `manager` only — see T192's migration and T193's enforcing
   // `ActivityLogController`.
   AUDIT_READ: 'audit.read',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 } as const;
 
 export type PermissionSlug = (typeof PERMISSION)[keyof typeof PERMISSION];
@@ -366,8 +363,6 @@ export const OWNERSHIP_SCOPED_PERMISSIONS: ReadonlySet<PermissionSlug> =
     PERMISSION.APPOINTMENTS_READ_OWN,
     PERMISSION.PROFILE_UPDATE_OWN,
     PERMISSION.BRANCHES_UPDATE_OWN,
-<<<<<<< HEAD
-=======
     PERMISSION.STAFF_READ_OWN,
     // Nurse's clinical write permission is ownership-scoped on CORRECTION
     // only (create is kind-scoped, not author-scoped) — see its own
@@ -377,7 +372,6 @@ export const OWNERSHIP_SCOPED_PERMISSIONS: ReadonlySet<PermissionSlug> =
     // (an appointment with the caller's own StaffProfile) — see its own
     // docblock above and CustomerService.updateOwnPatient's enforcement.
     PERMISSION.CRM_CUSTOMERS_UPDATE_OWN,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ]);
 
 /**
@@ -419,14 +413,10 @@ export const ROLE_GATED_PERMISSION_SLUGS: ReadonlySet<PermissionSlug> = new Set(
   [
     PERMISSION.PLATFORM_SETTINGS_READ, // system-setting.controller.ts:70, @Roles(ROLE.SUPER_ADMIN)
     PERMISSION.PLATFORM_SETTINGS_MANAGE, // ditto — same blanket controller-level gate
-<<<<<<< HEAD
-    PERMISSION.TENANTS_MANAGE, // tenant.controller.ts:151 (class) + per-method @Roles(ROLE.SUPER_ADMIN)
-=======
     // `tenants.manage` is still role-gated by tenant.controller.ts:151 (class) + per-method
     // @Roles(ROLE.SUPER_ADMIN), but it is no longer listed HERE: notification-catalog.ts now
     // references `PERMISSION.TENANTS_MANAGE` (recipient resolution), so the coverage scan sees it
     // and the stale-entry invariant (rbac.constants.spec.ts) forbids keeping it in this set.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ],
 );
 
@@ -441,16 +431,10 @@ export const ROLE_GATED_PERMISSION_SLUGS: ReadonlySet<PermissionSlug> = new Set(
  *   - CUSTOMERS_CREATE / CUSTOMERS_UPDATE — `CustomerController` (the real,
  *     live route) checks `CRM_CUSTOMERS_MANAGE` instead; these look like
  *     leftovers from before the `crm.*` namespace was split out.
-<<<<<<< HEAD
- *   - REPORTS_READ / REPORTS_EXPORT — no `reports.controller.ts` exists; the
- *     equivalent read is `ANALYTICS_REPORTS_READ` (daily/monthly report
- *     controllers), and no export feature exists anywhere in the codebase.
-=======
  *   - REPORTS_READ — no `reports.controller.ts` exists; the equivalent read
  *     is `ANALYTICS_REPORTS_READ` (daily/monthly report controllers).
  *     REPORTS_EXPORT was removed from this set in T004 (spec 014): T184
  *     gives it a real enforcing route (`report-export.controller.ts`).
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  *   - AI_CHAT — both AI message routes check `AI_CONVERSATIONS_MANAGE`
  *     instead.
  *
@@ -467,10 +451,6 @@ export const UNTRIAGED_COVERAGE_GAP_SLUGS: ReadonlySet<PermissionSlug> =
     PERMISSION.CUSTOMERS_CREATE,
     PERMISSION.CUSTOMERS_UPDATE,
     PERMISSION.REPORTS_READ,
-<<<<<<< HEAD
-    PERMISSION.REPORTS_EXPORT,
-    PERMISSION.AI_CHAT,
-=======
     PERMISSION.AI_CHAT,
     // clinical.records.* enforcing controller landed in T112 — removed here
     // per this set's own rule ("remove each entry the moment its controller
@@ -478,7 +458,6 @@ export const UNTRIAGED_COVERAGE_GAP_SLUGS: ReadonlySet<PermissionSlug> =
     // audit.read's enforcing `ActivityLogController` landed in T193 — removed
     // here for the same reason (was declared in T003 as a known, documented
     // gap pending exactly this controller).
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ]);
 
 /**
@@ -547,8 +526,6 @@ export const RESERVED_PERMISSION_SLUGS: ReadonlySet<PermissionSlug> = new Set([
   // same reason as the ticket family: none of it may ever be delegated into a
   // tenant custom role by a clinic Owner who happens to hold `roles.manage`.
   ...PLATFORM_SUPPORT_DIAGNOSTIC_SLUGS,
-<<<<<<< HEAD
-=======
   // T106 (spec 014, US6, FR-H010b) — the clinical permission decision.
   // OWNER now holds `roles.manage` AND (T105) `clinical.records.read`/
   // `.manage`, so without this reservation an Owner could self-delegate
@@ -567,7 +544,6 @@ export const RESERVED_PERMISSION_SLUGS: ReadonlySet<PermissionSlug> = new Set([
   // delegable into an arbitrary "Other" custom role just because a caller
   // (e.g. Owner, via `clinical.records.manage`) happens to hold it.
   PERMISSION.CLINICAL_RECORDS_NURSING,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 ]);
 
 // ---------------------------------------------------------------------------
@@ -600,8 +576,6 @@ export const ROLE = {
   BRANCH_MANAGER: 'branch_manager',
   RECEPTIONIST: 'receptionist',
   DOCTOR: 'doctor',
-<<<<<<< HEAD
-=======
   /**
    * Clinic-wide (not branch-restricted), like `doctor`/`receptionist`. Reads
    * patients, appointments and the clinical timeline; runs queue/status
@@ -612,7 +586,6 @@ export const ROLE = {
    * No finance, staff, roles, users, settings, services or branch slug.
    */
   NURSE: 'nurse',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   CUSTOMER: 'customer',
   /** Per-tenant system actor driving AI-initiated bookings (e.g. WhatsApp). */
   AI_BOT: 'ai-bot',
@@ -624,8 +597,6 @@ export const ROLE = {
    * API_PROTECTED_ROLE_SLUGS in roles.service.ts).
    */
   PLATFORM_SUPPORT: 'platform_support',
-<<<<<<< HEAD
-=======
   /**
    * Platform-level system role (tenant = NULL, is_system = true) for a ZiyaraTech
    * field-sales employee. Holds NO permissions: the admin `/platform/sales/**`
@@ -637,14 +608,11 @@ export const ROLE = {
    * NON_STAFF_ROLE_SLUGS and API_PROTECTED_ROLE_SLUGS in roles.service.ts).
    */
   PLATFORM_SALES: 'platform_sales',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 } as const;
 
 export type RoleSlug = (typeof ROLE)[keyof typeof ROLE];
 
 /**
-<<<<<<< HEAD
-=======
  * Roles whose staff may be chosen as the "Employee" of a NEW appointment made
  * from the clinic dashboard — doctors, nurses and managers. Receptionists (and
  * every other role) run the front desk; they are not bookable as the provider.
@@ -830,7 +798,6 @@ export function canViewAppointmentFinancials(
 }
 
 /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * Reserved `roleSlug` sentinel for the "Other" option on the Add/Edit Staff
  * role selector. It is deliberately NOT a member of {@link ROLE} / `RoleSlug`
  * and never becomes a row in the `roles` table under this literal slug — it
@@ -867,14 +834,10 @@ export const CUSTOM_ROLE_NAME_FALLBACK = 'Custom role';
  * whoever currently holds the role (see {@link CUSTOM_ROLE_NAME_PREFIX}).
  */
 export function isSynthesizedCustomRoleName(name: string): boolean {
-<<<<<<< HEAD
-  return name === CUSTOM_ROLE_NAME_FALLBACK || name.startsWith(CUSTOM_ROLE_NAME_PREFIX);
-=======
   return (
     name === CUSTOM_ROLE_NAME_FALLBACK ||
     name.startsWith(CUSTOM_ROLE_NAME_PREFIX)
   );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 /**
@@ -900,12 +863,9 @@ export const NON_STAFF_ROLE_SLUGS: readonly RoleSlug[] = [
   // Platform-level role — never a clinic staff role. Belongs only to a
   // tenantId = NULL user, provisioned exclusively via /platform/staff.
   ROLE.PLATFORM_SUPPORT,
-<<<<<<< HEAD
-=======
   ROLE.PLATFORM_SALES,
   // Retired from staff assignment in favor of branch_manager. See docblock.
   ROLE.MANAGER,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 ];
 
 // ---------------------------------------------------------------------------
@@ -966,14 +926,11 @@ export const PERMISSIONS: PermissionDef[] = [
     name: 'Manage all appointments',
     module: 'appointments',
   },
-<<<<<<< HEAD
-=======
   {
     slug: PERMISSION.APPOINTMENTS_STATUS_UPDATE,
     name: 'Update appointment queue status',
     module: 'appointments',
   },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   {
     slug: PERMISSION.REVIEWS_READ,
@@ -1023,8 +980,6 @@ export const PERMISSIONS: PermissionDef[] = [
     module: 'crm',
   },
   {
-<<<<<<< HEAD
-=======
     slug: PERMISSION.CRM_CUSTOMERS_UPDATE_OWN,
     name: "Edit own patients' details",
     module: 'crm',
@@ -1048,7 +1003,6 @@ export const PERMISSIONS: PermissionDef[] = [
     module: 'clinical',
   },
   {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     slug: PERMISSION.CRM_NOTES_READ,
     name: 'Read customer notes',
     module: 'crm',
@@ -1237,14 +1191,11 @@ export const PERMISSIONS: PermissionDef[] = [
     module: 'staff',
   },
   {
-<<<<<<< HEAD
-=======
     slug: PERMISSION.STAFF_SCHEDULE_READ,
     name: 'View branch working hours',
     module: 'staff',
   },
   {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     slug: PERMISSION.STAFF_TIMEOFF_MANAGE,
     name: 'Manage staff time off',
     module: 'staff',
@@ -1684,8 +1635,6 @@ export const PERMISSIONS: PermissionDef[] = [
     name: 'Delete branches',
     module: 'branches',
   },
-<<<<<<< HEAD
-=======
 
   {
     // T192 (spec 014, US14, FR-U009) — the clinic-facing accountability
@@ -1695,7 +1644,6 @@ export const PERMISSIONS: PermissionDef[] = [
     name: 'Read clinic activity log',
     module: 'activity_log',
   },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 ];
 
 export const ROLES: RoleDef[] = [
@@ -1731,15 +1679,12 @@ export const ROLES: RoleDef[] = [
     name: 'Doctor',
     description:
       'Clinical staff who treat customers. Manages own appointments and schedule.',
-<<<<<<< HEAD
-=======
   },
   {
     slug: ROLE.NURSE,
     name: 'Nurse',
     description:
       'Clinical support staff. Views patients, appointments and the clinical record; records nursing notes and vitals; runs queue check-in and status updates. No diagnoses, prescriptions, finances, staff or settings.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   },
   {
     slug: ROLE.CUSTOMER,
@@ -1752,15 +1697,12 @@ export const ROLES: RoleDef[] = [
     description:
       'ZiyaraTech support employee. Triages clinic support tickets across tenants. Cannot close tickets or access Super Admin functionality.',
   },
-<<<<<<< HEAD
-=======
   {
     slug: ROLE.PLATFORM_SALES,
     name: 'Platform Sales',
     description:
       'ZiyaraTech field-sales employee. Owns a portfolio of clinics with monthly targets, managed by Super Admin. Holds no console permissions.',
   },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 ];
 
 // ---------------------------------------------------------------------------
@@ -1927,12 +1869,9 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.BRANCHES_CREATE,
     PERMISSION.BRANCHES_UPDATE,
     PERMISSION.BRANCHES_DELETE,
-<<<<<<< HEAD
-=======
     // T192 (spec 014, US14, FR-U009) — clinic ownership only, alongside
     // manager. Deliberately NOT granted to receptionist or doctor.
     PERMISSION.AUDIT_READ,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ],
 
   // Operations manager: appointments + customers + staff + reports.
@@ -2048,8 +1987,6 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.PLATFORM_FILES_MANAGE,
     PERMISSION.BRANCHES_CREATE,
     PERMISSION.BRANCHES_UPDATE,
-<<<<<<< HEAD
-=======
     // T192 (spec 014, US14, FR-U009) — clinic management, alongside owner.
     // Deliberately NOT granted to receptionist or doctor.
     PERMISSION.AUDIT_READ,
@@ -2170,7 +2107,6 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.BRANCHES_UPDATE_OWN,
     // Narrowed to the caller's branch(es) by `ActivityLogService`.
     PERMISSION.AUDIT_READ,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ],
 
   // Front desk: books appointments, manages customer records, WhatsApp replies.
@@ -2236,26 +2172,6 @@ export const ROLE_PERMISSIONS: Record<
   //     server-side (filters by the caller's own StaffProfile via
   //     `appointment.staff.id`), so a doctor can list/view only appointments
   //     assigned to them, including the notes/timeline sub-resources.
-<<<<<<< HEAD
-  //     Patient data is exposed ONLY as the `customer` relation embedded in
-  //     that already-scoped response — never a broad customers/CRM read
-  //     permission, which would let a doctor browse or read notes/files for
-  //     every patient in the tenant regardless of whether that doctor ever
-  //     treated them (CustomerNote/CustomerFile are scoped to the customer,
-  //     not to a specific appointment or staff member, so there is currently
-  //     no way to grant them without that leak — see the Doctor permissions
-  //     report for what a schema change would need to add here).
-  //
-  // Explicitly NOT granted (see the Doctor permissions report for the full
-  // reasoning): appointments.create/update/reschedule/cancel (status/lifecycle
-  // changes), customers.*/crm.*, staff.* (including own-schedule viewing —
-  // no ownership-scoped variant exists yet), services.read, notifications.read,
-  // ai.chat, reviews.read. Add only once there is a real ownership-scoped
-  // enforcement path for each, mirroring APPOINTMENTS_READ_OWN.
-  [ROLE.DOCTOR]: [
-    PERMISSION.DASHBOARD_ACCESS,
-    PERMISSION.APPOINTMENTS_READ_OWN,
-=======
   //   - CRM_CUSTOMERS_READ (T105, spec 014, US6, FR-H010c) — a DELIBERATE
   //     REVERSAL of this block's own prior reasoning below, made explicitly
   //     by the spec: without it a doctor cannot open ANY patient record at
@@ -2376,7 +2292,6 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.CLINICAL_RECORDS_READ,
     PERMISSION.CLINICAL_RECORDS_NURSING,
     PERMISSION.STAFF_READ_OWN,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ],
 
   // End user: self-service only (ownership enforced in the service layer).
@@ -2415,13 +2330,10 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.PLATFORM_SUPPORT_TICKETS_REPLY,
     ...PLATFORM_SUPPORT_DIAGNOSTIC_SLUGS,
   ],
-<<<<<<< HEAD
-=======
 
   // Platform Sales: no permission slug. The admin /platform/sales/** routes are
   // gated on Super Admin by role (like /platform/staff); the rep's own
   // /platform/sales/me/** routes are gated on this role. No clinic-workspace
   // access (no DASHBOARD_ACCESS) and no platform diagnostics.
   [ROLE.PLATFORM_SALES]: [],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 };

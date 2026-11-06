@@ -75,33 +75,6 @@ export class FileUploadService {
     // Scoped to CORE_WORKSPACE (always-on): a tenant with a paid plan is
     // PLAN_ENFORCED here, while one running on a super-admin feature grant has
     // no plan and is UNMETERED_BY_PLAN, so uploads keep working for it.
-<<<<<<< HEAD
-    await this.usage.assertResourceWithinLimit(
-      tenantId,
-      'storageBytes',
-      used,
-      size,
-    );
-    // `uploadedFiles` is also a byte-size cap (Pricing Catalog: priced per
-    // GB) — same `used`/`size` bytes as the `storageBytes` check above, just
-    // a separately-configurable plan ceiling.
-    await this.usage.assertResourceWithinLimit(
-      tenantId,
-      'uploadedFiles',
-      used,
-      size,
-    );
-
-    return this.files.save(
-      this.files.create({
-        tenant: { id: tenantId } as Tenant,
-        uploaded_by: userId ? ({ id: userId } as User) : undefined,
-        file_name: dto.file_name,
-        file_url: dto.file_url,
-        file_type: dto.file_type,
-        file_size: size,
-      }),
-=======
     //
     // `uploadedFiles` is also a byte-size cap (Pricing Catalog: priced per GB) —
     // same bytes as `storageBytes`, just a separately-configurable plan ceiling,
@@ -126,7 +99,6 @@ export class FileUploadService {
         );
       },
       size,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   }
 

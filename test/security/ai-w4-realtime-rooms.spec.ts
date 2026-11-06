@@ -19,10 +19,7 @@ import { seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/a
 import { AiConversationService } from '../../src/modules/ai/ai-conversation.service';
 import { AiRealtimeGateway } from '../../src/modules/ai-realtime/ai-realtime.gateway';
 import { room } from '../../src/modules/ai-realtime/ai-events.constants';
-<<<<<<< HEAD
-=======
 import { PERMISSION } from '../../src/rbac/rbac.constants';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import type { AuthenticatedUser } from '../../src/modules/auth/interfaces/authenticated-user.interface';
 import type { AiConversation } from '../../src/entities/AI Agent/AiConversation';
 
@@ -80,8 +77,6 @@ describe('AI-W4 realtime-room cross-tenant reproduction (T057)', () => {
     // guest-vs-guest (W6's job). `AiConversationAccessService.assertAccess`
     // only applies the extra guest-subject check when `principal.guest` is
     // set, so a real staff principal's refusal here is purely tenant-scoped.
-<<<<<<< HEAD
-=======
     //
     // They hold `ai.handover.read` (CSWSH F-6: `ai:join` now requires an AI
     // conversation/handover permission for staff). That is load-bearing for this
@@ -89,26 +84,17 @@ describe('AI-W4 realtime-room cross-tenant reproduction (T057)', () => {
     // would still pass — refused by the permission gate instead — and stop
     // testing tenant isolation at all. The permission-less case has its own
     // describe further down.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     staffA = {
       id: seed.tenantA.staffUserId,
       tenantId: seed.tenantA.id,
       roles: ['doctor'],
-<<<<<<< HEAD
-      permissions: [],
-=======
       permissions: [PERMISSION.AI_HANDOVER_READ],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     };
     staffB = {
       id: seed.tenantB.staffUserId,
       tenantId: seed.tenantB.id,
       roles: ['doctor'],
-<<<<<<< HEAD
-      permissions: [],
-=======
       permissions: [PERMISSION.AI_HANDOVER_READ],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     };
   }, 120_000);
 
@@ -152,8 +138,6 @@ describe('AI-W4 realtime-room cross-tenant reproduction (T057)', () => {
     });
   });
 
-<<<<<<< HEAD
-=======
   describe('onJoin — the permission gate (CSWSH F-6), independent of tenant', () => {
     it('refuses staff with NO AI permission a conversation room in their OWN tenant — same tenant is not enough', async () => {
       const doctorNoAi: AuthenticatedUser = { ...staffA, permissions: [] };
@@ -171,7 +155,6 @@ describe('AI-W4 realtime-room cross-tenant reproduction (T057)', () => {
     });
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   describe('typing/seen relay — no event delivered into a room never joined', () => {
     it('tenant-A staff who never joined tenant B\'s room gets zero relay on typing', async () => {
       const socket = fakeSocket(staffA);

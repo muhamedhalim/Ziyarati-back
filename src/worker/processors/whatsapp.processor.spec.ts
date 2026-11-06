@@ -47,10 +47,7 @@ describe('WhatsappProcessor — pre-deployment payload compatibility (T050)', ()
       ctx,
       authz as unknown as WorkerAuthorizationService,
       queue as unknown as QueueService,
-<<<<<<< HEAD
-=======
       {} as never, // WhatsappCoexistenceSyncService — only the coexistence-sync job uses it
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   });
 

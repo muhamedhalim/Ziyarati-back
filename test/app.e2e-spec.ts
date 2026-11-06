@@ -4,15 +4,11 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
 import { AllExceptionsFilter } from './../src/common/filters/all-exceptions.filter';
-<<<<<<< HEAD
-
-=======
 import { advertisedApiDocs } from './../src/config/api-docs';
 
 // Both documentation flags on, so the payload below is the same whatever NODE_ENV this suite runs under.
 const bothDocsOn = { get: () => 'true' } as unknown as Parameters<typeof advertisedApiDocs>[0];
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /**
  * VAL-001′ — rewritten against the REAL running contract (main.ts), not the
  * unmodified NestJS starter. FND-005 resolved (T169, Wave 6) by deleting the
@@ -57,12 +53,7 @@ describe('root route + api/v1 contract (FND-005 / VAL-001′)', () => {
         return res.status(200).json({
           status: 'ok',
           message: 'Clinic SaaS API is running',
-<<<<<<< HEAD
-          docs: '/api/v1/docs',
-          integrationDocs: '/docs/integrations',
-=======
           ...advertisedApiDocs(bothDocsOn),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           health: '/api/v1/health',
         });
       }
@@ -81,12 +72,8 @@ describe('root route + api/v1 contract (FND-005 / VAL-001′)', () => {
     expect(res.body).toEqual({
       status: 'ok',
       message: 'Clinic SaaS API is running',
-<<<<<<< HEAD
-      docs: '/api/v1/docs',
-=======
       // CR-35: the paths the docs are really served from (outside the api/v1 prefix).
       docs: '/docs',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       integrationDocs: '/docs/integrations',
       health: '/api/v1/health',
     });

@@ -3,12 +3,9 @@ import { DistributedLockService } from '../../queue/distributed-lock.service';
 import { IntegrationImportJobService } from '../../modules/integration-platform/imports/integration-import-job.service';
 import { IntegrationSyncService } from '../../modules/integration-platform/sync/integration-sync.service';
 import { IntegrationInboundService } from '../../modules/integration-platform/inbound/integration-inbound.service';
-<<<<<<< HEAD
-=======
 import { IntegrationIdempotencyService } from '../../modules/integration-platform/idempotency/integration-idempotency.service';
 import { IntegrationOAuthService } from '../../modules/integration-platform/oauth/integration-oauth.service';
 import { JOB } from '../../queue/queue.constants';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 describe('IntegrationRecoveryProcessor', () => {
   const build = (lockToken: string | null) => {
@@ -18,16 +15,12 @@ describe('IntegrationRecoveryProcessor', () => {
     };
     const imports = { recoverStale: jest.fn().mockResolvedValue(2) };
     const syncs = { recoverStale: jest.fn().mockResolvedValue(1) };
-<<<<<<< HEAD
-    const inbound = { recoverStale: jest.fn().mockResolvedValue(3) };
-=======
     const inbound = {
       recoverStale: jest.fn().mockResolvedValue(3),
       purgeExpired: jest.fn().mockResolvedValue(7),
     };
     const idempotency = { purgeExpired: jest.fn().mockResolvedValue(11) };
     const oauth = { purgeExpiredStates: jest.fn().mockResolvedValue(2) };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const metrics = { setWorkerHeartbeat: jest.fn() };
     const processor = new IntegrationRecoveryProcessor(
       lock as unknown as DistributedLockService,
@@ -35,15 +28,10 @@ describe('IntegrationRecoveryProcessor', () => {
       syncs as unknown as IntegrationSyncService,
       inbound as unknown as IntegrationInboundService,
       metrics as any,
-<<<<<<< HEAD
-    );
-    return { processor, lock, imports, syncs, inbound, metrics };
-=======
       idempotency as unknown as IntegrationIdempotencyService,
       oauth as unknown as IntegrationOAuthService,
     );
     return { processor, lock, imports, syncs, inbound, idempotency, oauth, metrics };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   };
 
   it('acquires the lock, sweeps all three services, and releases the lock afterwards', async () => {
@@ -93,8 +81,6 @@ describe('IntegrationRecoveryProcessor', () => {
       'token-xyz',
     );
   });
-<<<<<<< HEAD
-=======
 
   describe('retention purge (integration.purgeExpired)', () => {
     const purgeJob = { name: JOB.INTEGRATION_PURGE_EXPIRED, data: { tenantId: null } } as any;
@@ -152,5 +138,4 @@ describe('IntegrationRecoveryProcessor', () => {
       expect(lock.release).toHaveBeenCalledWith('lock:integration-purge-expired', 't-err');
     });
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

@@ -117,11 +117,6 @@ export class WhatsappBotActorService {
   }
 
   private async ensureBotRole(tenantId: string): Promise<string> {
-<<<<<<< HEAD
-    const existing = await this.roles.findAll(tenantId);
-    const found = existing.find(
-      (r) => r.slug === BOT_ROLE_SLUG && r.tenant?.id === tenantId,
-=======
     // Looked up by the same (tenant, slug) key `roles.create` de-duplicates on.
     // (Filtering `findAll()` on `role.tenant?.id` never matched — `findAll`
     // does not load the relation — so once the 60 s cache expired every
@@ -129,7 +124,6 @@ export class WhatsappBotActorService {
     const found = await this.roles.findTenantRoleBySlug(
       tenantId,
       BOT_ROLE_SLUG,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     if (found) return found.id;
 
@@ -166,15 +160,9 @@ export class WhatsappBotActorService {
         err instanceof AppError &&
         err.code === ErrorCode.ROLE_ALREADY_EXISTS
       ) {
-<<<<<<< HEAD
-        const reloaded = await this.roles.findAll(tenantId);
-        const race = reloaded.find(
-          (r) => r.slug === BOT_ROLE_SLUG && r.tenant?.id === tenantId,
-=======
         const race = await this.roles.findTenantRoleBySlug(
           tenantId,
           BOT_ROLE_SLUG,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         );
         if (race) return race.id;
       }

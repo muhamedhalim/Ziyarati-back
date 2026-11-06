@@ -4,10 +4,7 @@ import { BadRequestException } from '@nestjs/common';
 
 import { SystemSettingService } from './system-setting.service';
 import { SettingKey } from './settings.registry';
-<<<<<<< HEAD
-=======
 import { AI_MODEL_IDS } from '../ai/routing/ai-model-registry';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { SystemSetting } from '../../entities/System&Lookup/SystemSetting';
 import { createMockRepository, MockRepository } from '../../../test/utils/mock-factories';
 import { PlatformAdminAuditService } from './platform-admin-audit.service';
@@ -278,136 +275,6 @@ describe('SystemSettingService — F-22 listTyped() source', () => {
     await expect(service.upsertByKey(SettingKey.MAINTENANCE_MODE, true)).resolves.toMatchObject({
       id: 's9',
       value: true,
-    });
-  });
-
-  // FND-015 — these mutations previously wrote NO audit entry and captured no
-  // actor. Each now records at the service seam so no controller can bypass it.
-  describe('FND-015 — audit trail', () => {
-    it('audits a successful create with the acting super admin and the after-value', async () => {
-      settings.findOne.mockResolvedValueOnce(null);
-      settings.save.mockResolvedValueOnce({ id: 's1', key: 'k', value: { a: 1 } });
-
-      await service.create({ key: 'k', value: { a: 1 } } as any);
-
-      expect(audit.record).toHaveBeenCalledTimes(1);
-      expect(audit.record).toHaveBeenCalledWith(
-        expect.objectContaining({
-          userId: 'super-admin-1',
-          entityType: 'system_setting',
-          entityId: 's1',
-          before: null,
-          after: { key: 'k', value: { a: 1 } },
-        }),
-      );
-    });
-
-    it('audits a successful update with both the before and after value', async () => {
-      settings.findOne
-        .mockResolvedValueOnce({ id: 's1', key: 'billing.mode', value: { mode: 'free' } })
-        .mockResolvedValueOnce(null); // key unique on rename
-      settings.save.mockImplementationOnce(async (s: any) => s);
-
-      await service.update('s1', { key: 'billing.mode', value: { mode: 'paid' } } as any);
-
-      expect(audit.record).toHaveBeenCalledWith(
-        expect.objectContaining({
-          userId: 'super-admin-1',
-          entityType: 'system_setting',
-          entityId: 's1',
-          before: { key: 'billing.mode', value: { mode: 'free' } },
-          after: { key: 'billing.mode', value: { mode: 'paid' } },
-        }),
-      );
-    });
-
-    it('audits a successful delete with the removed value as "before" and null "after"', async () => {
-      settings.findOne.mockResolvedValueOnce({ id: 's1', key: 'k', value: { a: 1 } });
-
-      await service.remove('s1');
-
-      expect(audit.record).toHaveBeenCalledWith(
-        expect.objectContaining({
-          userId: 'super-admin-1',
-          entityType: 'system_setting',
-          entityId: 's1',
-          before: { key: 'k', value: { a: 1 } },
-          after: null,
-        }),
-      );
-    });
-
-    it('audits a REJECTED create too (AD-14: both success and refusal are recorded)', async () => {
-      settings.findOne.mockResolvedValueOnce({ id: 'existing', key: 'k' });
-      await expect(service.create({ key: 'k' } as any)).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
-      expect(audit.record).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: 'platform_admin.system_setting.create_rejected',
-          userId: 'super-admin-1',
-          entityType: 'system_setting',
-          entityId: 'existing',
-        }),
-      );
-    });
-  });
-
-  // ai.default_temperature is the registry's only 'number' entry with a
-  // `step`, and upsertByKey (PUT /platform/settings/by-key/:key) is the path
-  // the typed-settings UI actually saves through.
-  describe('typed settings — number validation (upsertByKey)', () => {
-    it('accepts a value on the 0.1 step grid', async () => {
-      settings.findOne.mockResolvedValueOnce({ id: 's1', key: SettingKey.AI_DEFAULT_TEMP, value: 0.2 });
-      settings.save.mockImplementationOnce(async (s: any) => s);
-      await expect(
-        service.upsertByKey(SettingKey.AI_DEFAULT_TEMP, 0.3),
-      ).resolves.toMatchObject({ value: 0.3 });
-    });
-
-    it('rejects a value off the 0.1 step grid', async () => {
-      await expect(
-        service.upsertByKey(SettingKey.AI_DEFAULT_TEMP, 0.25),
-      ).rejects.toThrow(BadRequestException);
-    });
-
-    it('rejects a value below the registry minimum', async () => {
-      await expect(
-        service.upsertByKey(SettingKey.AI_DEFAULT_TEMP, -0.1),
-      ).rejects.toThrow(BadRequestException);
-    });
-
-    it('rejects a value above the registry maximum (range is 0–1, not 0–2)', async () => {
-      await expect(
-        service.upsertByKey(SettingKey.AI_DEFAULT_TEMP, 1.1),
-      ).rejects.toThrow(BadRequestException);
-    });
-
-    it('accepts both range endpoints', async () => {
-      settings.findOne.mockResolvedValue({ id: 's1', key: SettingKey.AI_DEFAULT_TEMP, value: 0.2 });
-      settings.save.mockImplementation(async (s: any) => s);
-      await expect(service.upsertByKey(SettingKey.AI_DEFAULT_TEMP, 0)).resolves.toMatchObject({ value: 0 });
-      await expect(service.upsertByKey(SettingKey.AI_DEFAULT_TEMP, 1)).resolves.toMatchObject({ value: 1 });
-    });
-
-    it('rejects a non-numeric value for a number setting', async () => {
-      await expect(
-        service.upsertByKey(SettingKey.AI_DEFAULT_TEMP, 'high' as any),
-      ).rejects.toThrow(BadRequestException);
-    });
-
-    it('is not fooled by floating-point step arithmetic (0.1 + 0.2 !== 0.3 in IEEE 754)', async () => {
-      settings.findOne.mockResolvedValueOnce({ id: 's1', key: SettingKey.AI_DEFAULT_TEMP, value: 0.2 });
-      settings.save.mockImplementationOnce(async (s: any) => s);
-      await expect(
-        service.upsertByKey(SettingKey.AI_DEFAULT_TEMP, 0.1 + 0.2),
-      ).resolves.toMatchObject({ value: 0.1 + 0.2 });
-    });
-
-    it('does not enforce a step grid for a number setting that declares none', async () => {
-      settings.findOne.mockResolvedValueOnce({ id: 's1', key: SettingKey.TENANT_QUOTA_GB, value: 5 });
-      settings.save.mockImplementationOnce(async (s: any) => s);
-      await expect(
-        service.upsertByKey(SettingKey.TENANT_QUOTA_GB, 7),
-      ).resolves.toMatchObject({ value: 7 });
     });
   });
 });

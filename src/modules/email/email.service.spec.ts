@@ -1,9 +1,6 @@
-<<<<<<< HEAD
-=======
 import { createHash } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { EmailService } from './email.service';
 import { QueueService } from '../../queue/queue.service';
 import { EmailDeliveryService } from './email-delivery.service';
@@ -83,14 +80,10 @@ describe('EmailService — fallback idempotencyKey (gap-closure pass, §0.8.11)'
     });
 
     const job = queue.enqueueEmail.mock.calls[0][0];
-<<<<<<< HEAD
-    expect(job.idempotencyKey).toBe('reset:tok-123');
-=======
     // Hashed — the raw token must never become a job id / log line / DB key.
     expect(job.idempotencyKey).toBe(
       'reset:' + createHash('sha256').update('tok-123').digest('hex'),
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   it("sendWelcome keys on the new user's own row id, not on to+tenantId (L4) — a recreated account with a new userId can get a second welcome email", async () => {
@@ -159,8 +152,6 @@ describe('EmailService — fallback idempotencyKey (gap-closure pass, §0.8.11)'
     expect(first).not.toBe(second);
   });
 });
-<<<<<<< HEAD
-=======
 
 describe('EmailService — credential tokens never leak into job ids, logs or email_logs', () => {
   const RAW = 'a'.repeat(64);
@@ -322,4 +313,3 @@ describe('EmailService.sendTrialEngagement', () => {
     await expect(service.send(input)).resolves.toBeUndefined();
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

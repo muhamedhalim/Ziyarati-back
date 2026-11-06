@@ -337,11 +337,7 @@ export class MarketplaceFinanceService {
     // parameter independently — none consumes another's result — so they run
     // concurrently (PERF-BE-005). `serviceRows` genuinely depends on
     // `payment.appointment.id` and stays sequential after.
-<<<<<<< HEAD
-    const [payment, events, refunds, settlement] = await Promise.all([
-=======
     const [payment, events, refunds, settlement, exceptions] = await Promise.all([
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       this.payments.findOne({
         where: { id },
         relations: { tenant: true, branch: true, customer: true, appointment: true },
@@ -361,8 +357,6 @@ export class MarketplaceFinanceService {
         WHERE si.payment_id = $1 LIMIT 1`,
         [id],
       ),
-<<<<<<< HEAD
-=======
       // What the provider reconciliation has flagged on this payment (any state, newest first).
       this.dataSource.query(
         `SELECT id, kind, status, occurrences, first_seen_at, last_seen_at
@@ -371,7 +365,6 @@ export class MarketplaceFinanceService {
           ORDER BY last_seen_at DESC LIMIT 20`,
         [id],
       ),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ]);
     if (!payment) {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Transaction not found' });
@@ -503,12 +496,6 @@ export class MarketplaceFinanceService {
     // Four independent domains (payments, subscriptions, subscription-plan MRR,
     // tenants) — none depends on another's result, so they run concurrently
     // instead of as four sequential round-trips (PERF-BE-005).
-<<<<<<< HEAD
-    const [[r], [subs], [mrrRow], [clinics], currencyRows] = await Promise.all([
-      // Payment-derived metrics — single pass over the PAID set (no per-card query).
-      this.dataSource.query(`
-      WITH paid AS (SELECT * FROM payments WHERE status = 'PAID')
-=======
     const [[r], [subs], [mrrRow], [clinics], currencyRows, platformRows, revenueRows] = await Promise.all([
       // Payment-derived metrics — single pass over the money-kept set (no per-card query).
       // FIN-X3: a part-refunded payment still earned money, and every revenue figure is
@@ -519,7 +506,6 @@ export class MarketplaceFinanceService {
           FROM payments
          WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND purpose = ANY($1)
       )
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       SELECT
         COALESCE((SELECT SUM(net_paid) FROM paid WHERE paid_at >= date_trunc('day', now())), 0) AS today_revenue,
         COALESCE((SELECT COUNT(*) FROM paid WHERE paid_at >= date_trunc('day', now())), 0) AS today_transactions,
@@ -535,13 +521,8 @@ export class MarketplaceFinanceService {
         COALESCE((SELECT SUM(rf.amount) FROM refunds rf JOIN payments rp ON rp.id = rf."paymentId" WHERE rf.status = 'SUCCEEDED' AND rp.purpose = ANY($1)), 0) AS refunds_total,
         COALESCE((SELECT AVG(amount) FROM paid), 0) AS avg_booking_value,
         COALESCE((SELECT COUNT(DISTINCT "tenantId") FROM paid), 0) AS clinic_count,
-<<<<<<< HEAD
-        COALESCE((SELECT SUM(COALESCE(net_amount, amount)) FROM paid), 0) AS net_total
-    `),
-=======
         COALESCE((SELECT SUM(COALESCE(net_amount, amount) - COALESCE(refunded_amount, 0)) FROM paid), 0) AS net_total
     `, [[...CLINIC_REVENUE_PURPOSES]]),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Subscription metrics (distinct domain — not a payment calculation).
       this.dataSource.query(`
       SELECT
@@ -564,9 +545,6 @@ export class MarketplaceFinanceService {
       // visible to the caller instead of leaving it to be discovered later; the
       // sums themselves are unchanged (additive field, no contract break).
       this.dataSource.query(
-<<<<<<< HEAD
-        `SELECT DISTINCT currency FROM payments WHERE status = 'PAID' AND currency IS NOT NULL ORDER BY currency`,
-=======
         `SELECT DISTINCT currency FROM payments WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND purpose = ANY($1) AND currency IS NOT NULL ORDER BY currency`,
         [[...CLINIC_REVENUE_PURPOSES]],
       ),
@@ -584,7 +562,6 @@ export class MarketplaceFinanceService {
           WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND purpose = ANY($1) AND currency IS NOT NULL
           GROUP BY currency ORDER BY currency`,
         [[...CLINIC_REVENUE_PURPOSES]],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ),
     ]);
 
@@ -624,8 +601,6 @@ export class MarketplaceFinanceService {
        * with a single currency symbol.
        */
       currencies: (currencyRows as { currency: string }[]).map((c) => c.currency),
-<<<<<<< HEAD
-=======
       /** The revenue / fee figures above, split by currency (use these when `currencies` has more than one). */
       revenueByCurrency: (revenueRows as Record<string, unknown>[]).map((c) => ({
         currency: c.currency as string,
@@ -640,7 +615,6 @@ export class MarketplaceFinanceService {
        * payments, net of refunds, one entry per currency.
        */
       collectedRevenue: platformRows,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     };
   }
 

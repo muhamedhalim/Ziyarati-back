@@ -14,9 +14,6 @@ declare module 'ioredis' {
   }
 }
 
-<<<<<<< HEAD
-export type AiWsRateLimitTier = 'authenticated' | 'guest';
-=======
 /**
  * `authenticated` and `guest` are the original per-identity tiers. The rest are
  * F-16:
@@ -38,14 +35,11 @@ export type AiWsRateLimitTier =
   | 'guest-day'
   | 'whatsapp-contact'
   | 'whatsapp-contact-day';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 export interface AiWsRateLimitDecision {
   allowed: boolean;
   /** Present only when `allowed` is false — which existing ErrorCode to emit. */
   code?: ErrorCode.RATE_LIMITED | ErrorCode.SERVICE_UNAVAILABLE;
-<<<<<<< HEAD
-=======
   /** Which tier refused (present when `allowed` is false). */
   tier?: AiWsRateLimitTier;
   /**
@@ -55,7 +49,6 @@ export interface AiWsRateLimitDecision {
    */
   count?: number;
   limit?: number;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 /**
@@ -153,17 +146,11 @@ export class AiWsRateLimitService {
     identity: string,
     tier: AiWsRateLimitTier,
   ): Promise<AiWsRateLimitDecision> {
-<<<<<<< HEAD
-    const key = this.keyFor(identity);
-    const ttl = this.windowSeconds(tier);
-    const threshold = this.maxTurns(tier);
-=======
     const threshold = this.maxTurns(tier);
     // A tier configured to 0 is switched off: no Redis round-trip, no key.
     if (threshold <= 0) return { allowed: true };
     const key = this.keyFor(this.bucketIdentity(identity, tier));
     const ttl = this.windowSeconds(tier);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     try {
       const count = await this.appRedis.rateLimiter.aiWsTurnRecord(
         key,
@@ -171,9 +158,6 @@ export class AiWsRateLimitService {
       );
       this.degradedLog.recordSuccess();
       if (count > threshold) {
-<<<<<<< HEAD
-        return { allowed: false, code: ErrorCode.RATE_LIMITED };
-=======
         return {
           allowed: false,
           code: ErrorCode.RATE_LIMITED,
@@ -181,7 +165,6 @@ export class AiWsRateLimitService {
           count,
           limit: threshold,
         };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       }
       return { allowed: true };
     } catch (err) {
@@ -190,8 +173,6 @@ export class AiWsRateLimitService {
   }
 
   /**
-<<<<<<< HEAD
-=======
    * The bucket an identity lands in. The original two tiers keep their historic
    * key (identity alone); every F-16 tier is namespaced by its own name so a
    * WhatsApp number can never share a counter with a guest subject, and the
@@ -207,7 +188,6 @@ export class AiWsRateLimitService {
   }
 
   /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * The Redis key: namespaced via the existing `cacheKeyPrefix()` helper,
    * holding a SHA-256 hash of the identity rather than the raw id — same
    * rationale as `LoginProtectionService.keyFor` (Redis keys surface in
@@ -218,27 +198,6 @@ export class AiWsRateLimitService {
     return `${cacheKeyPrefix()}ai:ws:turn:${hash}`;
   }
 
-<<<<<<< HEAD
-  private maxTurns(tier: AiWsRateLimitTier): number {
-    return tier === 'authenticated'
-      ? this.config.get<number>('AI_WS_RATE_LIMIT_AUTHENTICATED_MAX_TURNS', 30)
-      : this.config.get<number>('AI_WS_RATE_LIMIT_GUEST_MAX_TURNS', 15);
-  }
-
-  private windowSeconds(tier: AiWsRateLimitTier): number {
-    return tier === 'authenticated'
-      ? this.config.get<number>(
-          'AI_WS_RATE_LIMIT_AUTHENTICATED_WINDOW_SECONDS',
-          60,
-        )
-      : this.config.get<number>('AI_WS_RATE_LIMIT_GUEST_WINDOW_SECONDS', 60);
-  }
-
-  /** Degraded-mode limit — always stricter than the healthy threshold (mirrors LoginProtectionService's degradedThreshold). */
-  private degradedMaxTurns(tier: AiWsRateLimitTier): number {
-    const factor = this.config.get<number>('AUTH_ABUSE_DEGRADED_FACTOR', 0.5);
-    return Math.max(1, Math.ceil(this.maxTurns(tier) * factor));
-=======
   /**
    * Turns allowed per window. `0` switches a tier off — an operator's escape
    * hatch for the F-16 tiers, whose right size depends on a deployment's traffic
@@ -318,7 +277,6 @@ export class AiWsRateLimitService {
       this.maxTurns(tier) *
       Math.min(1, this.windowSeconds('guest') / this.windowSeconds(tier));
     return Math.max(5, Math.ceil(perFallbackWindow * factor));
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
@@ -334,10 +292,6 @@ export class AiWsRateLimitService {
   ): AiWsRateLimitDecision {
     this.degradedLog.recordFailure((err as Error)?.message ?? String(err));
     const count = this.fallback.increment(key);
-<<<<<<< HEAD
-    if (count > this.degradedMaxTurns(tier)) {
-      return { allowed: false, code: ErrorCode.SERVICE_UNAVAILABLE };
-=======
     const limit = this.degradedMaxTurns(tier);
     if (count > limit) {
       return {
@@ -347,7 +301,6 @@ export class AiWsRateLimitService {
         count,
         limit,
       };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
     return { allowed: true };
   }

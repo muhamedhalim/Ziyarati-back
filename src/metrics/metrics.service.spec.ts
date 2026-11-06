@@ -29,8 +29,6 @@ describe('MetricsService (M14)', () => {
     expect(body).toContain('42');
   });
 
-<<<<<<< HEAD
-=======
   it('renders the three db_pool_* gauges from a single setDbPoolStats call (P1.3)', async () => {
     service.setDbPoolStats({ total: 15, idle: 10, waiting: 2 });
     const body = await service.render();
@@ -47,7 +45,6 @@ describe('MetricsService (M14)', () => {
     expect(body).not.toContain('db_pool_waiting 8');
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('renders cache_operations_total labeled by cache name and hit/miss result', async () => {
     service.recordCacheOperation('analytics', 'hit');
     service.recordCacheOperation('embedding', 'miss');
@@ -143,10 +140,7 @@ describe('MetricsService (M14)', () => {
       'reset_account',
       'reset_invalid',
       'register_identity',
-<<<<<<< HEAD
-=======
       'register_client',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'register_endpoint',
     ];
     const events: Array<Parameters<MetricsService['recordAuthAbuseLimiterEvent']>[1]> = [
@@ -179,8 +173,6 @@ describe('MetricsService (M14)', () => {
     const body = await service.render();
     expect(body).toMatch(/process_cpu_user_seconds_total|nodejs_heap_size/);
   });
-<<<<<<< HEAD
-=======
 
   // ── 015-db-api-efficiency-audit — P10/T062/T063 (spec §21.2 gap) ──────────
 
@@ -246,5 +238,4 @@ describe('MetricsService (M14)', () => {
       expect(body).toContain('whatsapp_ai_turn_seconds_bucket{le="5"} 1');
     });
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

@@ -169,8 +169,6 @@ export class WebhookDeliveryProcessor extends WorkerHost {
       bodyString,
     );
 
-<<<<<<< HEAD
-=======
     const signatureV2 = computeWebhookSignatureV2(
       secret,
       timestampSeconds,
@@ -180,23 +178,16 @@ export class WebhookDeliveryProcessor extends WorkerHost {
     );
     const originalId = await this.deliveryService.rootDeliveryId(delivery);
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const result = await deliverWebhookRequest(
       endpoint.url,
       bodyString,
       {
         [WEBHOOK_HEADER.ID]: delivery.id,
-<<<<<<< HEAD
-        [WEBHOOK_HEADER.EVENT]: delivery.event_type,
-        [WEBHOOK_HEADER.TIMESTAMP]: String(timestampSeconds),
-        [WEBHOOK_HEADER.SIGNATURE]: signature,
-=======
         [WEBHOOK_HEADER.ORIGINAL_ID]: originalId,
         [WEBHOOK_HEADER.EVENT]: delivery.event_type,
         [WEBHOOK_HEADER.TIMESTAMP]: String(timestampSeconds),
         [WEBHOOK_HEADER.SIGNATURE]: signature,
         [WEBHOOK_HEADER.SIGNATURE_V2]: signatureV2,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       },
       this.timeoutMs,
     );

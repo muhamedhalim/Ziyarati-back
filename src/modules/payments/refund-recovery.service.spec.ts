@@ -5,15 +5,10 @@ import { DataSource } from 'typeorm';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { RefundRecoveryService } from './refund-recovery.service';
-<<<<<<< HEAD
-import { Refund } from '../../entities/Payments/Refund';
-import { REFUND_STATUS } from './payments.constants';
-=======
 import { RefundCompletionService } from './refund-completion.service';
 import { Refund } from '../../entities/Payments/Refund';
 import { REFUND_STATUS } from './payments.constants';
 import { ReconciliationExceptionService } from './reconciliation/reconciliation-exception.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { PaymentGatewayFactory } from './providers/payment-gateway.factory';
 import { TransactionService } from './transaction.service';
 import { SettlementAdjustmentService } from './settlement-adjustment.service';
@@ -39,10 +34,7 @@ describe('RefundRecoveryService.reapStalePending — completion re-clamp', () =>
   let transactions: { record: jest.Mock };
   let adjustments: { recordClawbackIfSettled: jest.Mock };
   let emitter: { emit: jest.Mock };
-<<<<<<< HEAD
-=======
   let exceptions: { raiseQuietly: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** `succeededCents` the completion phase reads via raw SQL `m.query(...)`. */
   let succeededCentsRow: Array<{ sum: string }>;
 
@@ -67,17 +59,12 @@ describe('RefundRecoveryService.reapStalePending — completion re-clamp', () =>
     manager.getRepository = jest.fn((entity: unknown) =>
       entity === Refund ? refunds : paymentsRepo,
     );
-<<<<<<< HEAD
-    manager.createQueryBuilder = jest.fn(() => createMockQueryBuilder());
-    succeededCentsRow = [{ sum: '0.00' }];
-=======
     succeededCentsRow = [{ sum: '0.00' }];
     manager.createQueryBuilder = jest.fn(() => {
       const qb = createMockQueryBuilder();
       qb.getRawOne = jest.fn(async () => succeededCentsRow[0]);
       return qb;
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     manager.query = jest.fn().mockImplementation(async (sql: string) => {
       if (typeof sql === 'string' && sql.includes('SUM(amount)')) return succeededCentsRow;
       if (typeof sql === 'string' && sql.includes('"tenantId"')) return [{ t: 't1' }];
@@ -89,18 +76,12 @@ describe('RefundRecoveryService.reapStalePending — completion re-clamp', () =>
     transactions = { record: jest.fn().mockResolvedValue(undefined) };
     adjustments = { recordClawbackIfSettled: jest.fn().mockResolvedValue(undefined) };
     emitter = { emit: jest.fn() };
-<<<<<<< HEAD
-=======
     exceptions = { raiseQuietly: jest.fn().mockResolvedValue(undefined) };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         RefundRecoveryService,
-<<<<<<< HEAD
-=======
         RefundCompletionService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         { provide: getRepositoryToken(Refund), useValue: refunds },
         { provide: DataSource, useValue: dataSource },
         { provide: PaymentGatewayFactory, useValue: gateways },
@@ -108,10 +89,7 @@ describe('RefundRecoveryService.reapStalePending — completion re-clamp', () =>
         { provide: SettlementAdjustmentService, useValue: adjustments },
         { provide: ConfigService, useValue: createMockConfigService() },
         { provide: EventEmitter2, useValue: emitter },
-<<<<<<< HEAD
-=======
         { provide: ReconciliationExceptionService, useValue: exceptions },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ],
     }).compile();
     service = moduleRef.get(RefundRecoveryService);
@@ -226,8 +204,6 @@ describe('RefundRecoveryService.reapStalePending — completion re-clamp', () =>
 
     expect(summary.succeeded).toBe(1); // 60 headroom covers this 60 row — untouched by the new guard
   });
-<<<<<<< HEAD
-=======
 
   // REL-005 — same guarantee as RefundService.create, for a refund the reaper finalizes.
   describe('REL-005 — durable refund_recorded row', () => {
@@ -453,5 +429,4 @@ describe('RefundRecoveryService.reapStalePending — completion re-clamp', () =>
       });
     });
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

@@ -14,26 +14,14 @@ jest.mock('@aws-sdk/client-s3', () => ({
 }));
 
 jest.mock('@aws-sdk/s3-request-presigner', () => ({
-<<<<<<< HEAD
-  getSignedUrl: jest.fn().mockResolvedValue('https://r2.example/signed-fake-url'),
-=======
   getSignedUrl: jest.fn().mockResolvedValue('https://s3.example/signed-fake-url'),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }));
 
 /** Fully configured so `isConfigured()` is true and the real S3 call path (mocked above) runs. */
 function makeService(): StorageService {
   const values: Record<string, string> = {
-<<<<<<< HEAD
-    R2_ACCOUNT_ID: 'test-account',
-    R2_ACCESS_KEY_ID: 'test-key',
-    R2_SECRET_ACCESS_KEY: 'test-secret',
-    R2_BUCKET: 'test-bucket',
-    R2_REGION: 'auto',
-=======
     S3_BUCKET: 'test-bucket',
     S3_REGION: 'eu-central-1',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   };
   const config = {
     get: (name: string) => values[name],
@@ -84,8 +72,6 @@ describe('StorageService — tenant-ownership enforcement (FND-039)', () => {
     });
   });
 });
-<<<<<<< HEAD
-=======
 
 describe('StorageService — STORAGE_PROVIDER=s3 (AWS migration)', () => {
   const TENANT_A = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -197,4 +183,3 @@ describe('StorageService - docType key binding (CR-40)', () => {
     expect(() => service.assertKeyInDocType(`${T}/ai_training/a.txt`, T, 'ai_training')).not.toThrow();
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

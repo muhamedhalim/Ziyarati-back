@@ -2,11 +2,8 @@ import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
-<<<<<<< HEAD
-=======
 import { SchemaGuardRegistry } from '../../config/schema-guard.registry';
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /**
  * The `EXCLUDE USING gist` constraint created by the `AppointmentNoOverlap`
  * migration. It is the ONLY thing that makes concurrent booking safe: an
@@ -21,15 +18,6 @@ const OVERLAP_CONSTRAINT = 'appointments_no_overlap';
  * Fails loudly at boot when the double-booking guarantee is not actually
  * installed.
  *
-<<<<<<< HEAD
- * Why this exists: TypeORM cannot express an EXCLUSION constraint in entity
- * metadata, so `appointments_no_overlap` lives only in migration SQL. A
- * database built with `TYPEORM_SYNCHRONIZE=true` skips the migration chain
- * entirely (see `typeorm.config.ts`), which produces a schema that looks
- * complete, passes every unit test, and silently permits double-booking under
- * concurrency. That is a failure mode no test inside the app can catch, because
- * the app-level check still returns the right answer — it just loses the race.
-=======
  * Why this exists: the constraint can go missing from a database that reports
  * itself fully migrated, and nothing else notices. Two distinct ways (P0.1,
  * both reproduced):
@@ -49,14 +37,11 @@ const OVERLAP_CONSTRAINT = 'appointments_no_overlap';
  * already lost it. This check remains as the last line of defence, because the
  * failure it detects is invisible from inside the app: the app-level
  * availability check still returns the right answer — it just loses the race.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  *
  * Deliberately LOG-ONLY, never fatal. A missing constraint degrades a safety
  * property; refusing to boot over it would turn a degraded API into a dead one,
  * which is strictly worse for a clinic mid-day. Operators get an unmissable
  * error line with the actual cause and the fix.
-<<<<<<< HEAD
-=======
  *
  * P0.5 / P04-001: also reports into `SchemaGuardRegistry`, so the ONE guard
  * this service already detects reliably (and has since P0.1) is no longer
@@ -67,20 +52,15 @@ const OVERLAP_CONSTRAINT = 'appointments_no_overlap';
  * check — this one's targeted `pg_constraint.conname` lookup and its
  * detailed, guard-specific remediation message predate and are kept
  * alongside the generic one, not replaced by it.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  */
 @Injectable()
 export class SchedulingIntegrityService implements OnApplicationBootstrap {
   private readonly logger = new Logger(SchedulingIntegrityService.name);
 
-<<<<<<< HEAD
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
-=======
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly guards: SchemaGuardRegistry,
   ) {}
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   async onApplicationBootstrap(): Promise<void> {
     const present = await this.overlapConstraintExists();
@@ -92,21 +72,6 @@ export class SchedulingIntegrityService implements OnApplicationBootstrap {
       this.logger.log(
         `Double-booking guard verified: EXCLUSION constraint "${OVERLAP_CONSTRAINT}" is installed.`,
       );
-<<<<<<< HEAD
-      return;
-    }
-
-    this.logger.error(
-      `⚠️ MISSING DOUBLE-BOOKING GUARD — the EXCLUSION constraint "${OVERLAP_CONSTRAINT}" ` +
-        `is not installed on "appointments". Concurrent bookings for the same staff member ` +
-        `and overlapping window can BOTH succeed. Most likely cause: this database was built ` +
-        `with TYPEORM_SYNCHRONIZE=true, which skips the migration chain — and the constraint ` +
-        `exists only in migration SQL (TypeORM cannot express EXCLUDE in entity metadata). ` +
-        `Fix: run the migrations against this database (set TYPEORM_SYNCHRONIZE=false, or use ` +
-        `test/setup-e2e-db.js for tests). If the ALTER fails, the table already contains ` +
-        `overlapping rows — the diagnostic query is in the AppointmentNoOverlap migration.`,
-    );
-=======
       await this.guards.ensure({
         owner: 'SchedulingIntegrityService',
         label: OVERLAP_CONSTRAINT,
@@ -139,7 +104,6 @@ export class SchedulingIntegrityService implements OnApplicationBootstrap {
       criticality: 'required',
       run: () => Promise.reject(new Error(detail)),
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /** `true` / `false`, or `null` when the check itself could not run. */

@@ -3,12 +3,8 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DataSource } from 'typeorm';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
-<<<<<<< HEAD
-import { RefundService } from './refund.service';
-=======
 import { RefundService, refundOutcomeOf } from './refund.service';
 import { RefundCompletionService } from './refund-completion.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { Payment } from '../../entities/Payments/Payment';
 import { Refund } from '../../entities/Payments/Refund';
 import { PaymentStatus } from '../../entities/enums';
@@ -94,10 +90,7 @@ describe('RefundService.create — FND-026 admission and re-clamp', () => {
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         RefundService,
-<<<<<<< HEAD
-=======
         RefundCompletionService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         { provide: getRepositoryToken(Refund), useValue: refunds },
         { provide: getRepositoryToken(Payment), useValue: payments },
         { provide: DataSource, useValue: dataSource },
@@ -116,11 +109,7 @@ describe('RefundService.create — FND-026 admission and re-clamp', () => {
     payments.findOne.mockResolvedValue(paidPayment());
     refunds.create.mockImplementation((data: any) => ({ id: 'rf-1', ...data }));
     refunds.save.mockImplementation(async (r: any) => r);
-<<<<<<< HEAD
-    (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', status: 'PENDING' });
-=======
     (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', amount: 60, status: 'PENDING' });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     sumQueue = ['0.00']; // no prior PENDING/SUCCEEDED anywhere in this payment's history
 
     const result = await service.create(TENANT, { paymentId: 'pay-1', amount: 60 } as any);
@@ -135,11 +124,7 @@ describe('RefundService.create — FND-026 admission and re-clamp', () => {
       payments.findOne.mockResolvedValue(paidPayment());
       refunds.create.mockImplementation((data: any) => ({ id: 'rf-1', ...data }));
       refunds.save.mockImplementation(async (r: any) => r);
-<<<<<<< HEAD
-      (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', status: 'PENDING' });
-=======
       (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', amount: 60, status: 'PENDING' });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // admission=0, completion re-clamp=0, final cumulative-succeeded=60.
       sumQueue = ['0.00', '0.00', '60.00'];
 
@@ -161,11 +146,7 @@ describe('RefundService.create — FND-026 admission and re-clamp', () => {
       payments.findOne.mockResolvedValue(paidPayment());
       refunds.create.mockImplementation((data: any) => ({ id: 'rf-1', ...data }));
       refunds.save.mockImplementation(async (r: any) => r);
-<<<<<<< HEAD
-      (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', status: 'PENDING' });
-=======
       (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', amount: 60, status: 'PENDING' });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       sumQueue = ['0.00'];
       gateway.refundPayment.mockResolvedValueOnce({ success: false, failureReason: 'declined', raw: {} });
 
@@ -205,11 +186,7 @@ describe('RefundService.create — FND-026 admission and re-clamp', () => {
     payments.findOne.mockResolvedValue(paidPayment());
     refunds.create.mockImplementation((data: any) => ({ id: 'rf-1', ...data }));
     refunds.save.mockImplementation(async (r: any) => r);
-<<<<<<< HEAD
-    (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', status: 'PENDING' });
-=======
     (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', amount: 60, status: 'PENDING' });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     sumQueue = ['0.00'];
 
     await service.create(TENANT, { paymentId: 'pay-1', amount: 10 } as any);
@@ -227,11 +204,7 @@ describe('RefundService.create — FND-026 admission and re-clamp', () => {
     payments.findOne.mockResolvedValue(paidPayment());
     refunds.create.mockImplementation((data: any) => ({ id: 'rf-1', ...data }));
     refunds.save.mockImplementation(async (r: any) => r);
-<<<<<<< HEAD
-    (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', status: 'PENDING' });
-=======
     (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', amount: 60, status: 'PENDING' });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // A prior refund attempt FAILED — the admission sum must read as if it never happened.
     sumQueue = ['0.00'];
 
@@ -243,11 +216,7 @@ describe('RefundService.create — FND-026 admission and re-clamp', () => {
     payments.findOne.mockResolvedValue(paidPayment());
     refunds.create.mockImplementation((data: any) => ({ id: 'rf-1', ...data }));
     refunds.save.mockImplementation(async (r: any) => r);
-<<<<<<< HEAD
-    (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', status: 'PENDING' });
-=======
     (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', amount: 60, status: 'PENDING' });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // 1st call = Phase-1 admission (0 admitted yet → this 60 is let through).
     // 2nd call = Phase-3 completion re-clamp — by now another refund has ALREADY
     // succeeded for 60, so admitting this one too would total 120 > 100.
@@ -268,11 +237,7 @@ describe('RefundService.create — FND-026 admission and re-clamp', () => {
     payments.findOne.mockResolvedValue(paidPayment());
     refunds.create.mockImplementation((data: any) => ({ id: 'rf-1', ...data }));
     refunds.save.mockImplementation(async (r: any) => r);
-<<<<<<< HEAD
-    (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', status: 'PENDING' });
-=======
     (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', amount: 60, status: 'PENDING' });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     sumQueue = ['0.00', '0.00', '60.00']; // admission, re-clamp (0 succeeded so far), ledger (after save)
 
     const result = await service.create(TENANT, { paymentId: 'pay-1', amount: 60 } as any);
@@ -283,11 +248,7 @@ describe('RefundService.create — FND-026 admission and re-clamp', () => {
     payments.findOne.mockResolvedValue(paidPayment());
     refunds.create.mockImplementation((data: any) => ({ id: 'rf-1', ...data }));
     refunds.save.mockImplementation(async (r: any) => r);
-<<<<<<< HEAD
-    (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', status: 'PENDING' });
-=======
     (refunds as any).findOneByOrFail.mockResolvedValue({ id: 'rf-1', amount: 60, status: 'PENDING' });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     sumQueue = ['0.00'];
 
     await service.create(TENANT, { paymentId: 'pay-1', amount: 10 } as any);
@@ -297,8 +258,6 @@ describe('RefundService.create — FND-026 admission and re-clamp', () => {
     );
     expect(lockedCalls.length).toBe(2); // persistIntent + the completion phase
   });
-<<<<<<< HEAD
-=======
 
   // REL-005 — the entitlement reversal rides in the SAME transaction as the
   // refund, so a crash after the commit cannot leave a refunded add-on granted.
@@ -492,5 +451,4 @@ describe('RefundService.create — FND-026 admission and re-clamp', () => {
       );
     });
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

@@ -29,13 +29,9 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
     AiSessionModule,
   ],
   controllers: [AiOrchestratorController],
-<<<<<<< HEAD
-  providers: [AiOrchestratorService, AgentRouterService],
-=======
   // AiWsRateLimitService: RL-11 — the REST turn endpoint shares the socket's
   // per-user turn budget (same Redis keys), as WhatsappModule already does.
   providers: [AiOrchestratorService, AgentRouterService, AiWsRateLimitService],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // Re-export AiSessionModule so importers keep resolving
   // ConversationSessionService from this module, unchanged.
   exports: [AiOrchestratorService, AiSessionModule, AgentRouterService],

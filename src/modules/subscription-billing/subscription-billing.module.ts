@@ -43,10 +43,7 @@ import { FeatureCatalogBootstrap } from './feature-catalog.bootstrap';
 import { BillingModeService } from './billing-mode.service';
 import { FreeAccessOverrideService } from './free-access-override.service';
 import { AccessControlService } from './access-control.service';
-<<<<<<< HEAD
-=======
 import { TenantTrialService } from './tenant-trial.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AccessCacheService } from './access-cache.service';
 import { AccessPolicyModeService } from './access-policy-mode.service';
 import { PlanAdminService } from './plan-admin.service';
@@ -133,12 +130,9 @@ export function resolveSubscriptionPaymentProvider(
     // `FileUploadService` applies the plan's `max_storage_bytes` /
     // `max_uploaded_files` caps via `UsageService`.
     forwardRef(() => PlatformModule),
-<<<<<<< HEAD
-=======
     // PaymentsConfig + the single TapApiClient. A module of its own because
     // PaymentsModule imports THIS module (it settles invoices from webhooks).
     PaymentsCoreModule,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ],
   controllers: [
     SubscriptionController,
@@ -180,17 +174,11 @@ export function resolveSubscriptionPaymentProvider(
     FreeAccessOverrideService,
     AccessCacheService,
     AccessPolicyModeService,
-<<<<<<< HEAD
-    AccessControlService,
-    PlanAdminService,
-    PlanLimitStatusService,
-=======
     TenantTrialService,
     AccessControlService,
     PlanAdminService,
     PlanLimitStatusService,
     PublicPlansService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // Phase 1.3 (Pricing Catalog plan) — standalone raw-SQL primitives over
     // tenant_entitlement_ledger / tenant_metric_credits. No entity, no
     // TypeOrmModule.forFeature() registration needed (same reasoning as
@@ -211,20 +199,8 @@ export function resolveSubscriptionPaymentProvider(
     // other configuration able to bind the stub in production.
     {
       provide: PAYMENT_PROVIDER,
-<<<<<<< HEAD
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => {
-        const live =
-          config.get<string>('NODE_ENV') === 'production' &&
-          (config.get<string>('PAYMENT_PROVIDER') ?? 'moyasar') !== 'noop';
-        return live
-          ? new RecurringUnavailableProvider()
-          : new StubPaymentProvider();
-      },
-=======
       inject: [ConfigService, TapSubscriptionProvider],
       useFactory: resolveSubscriptionPaymentProvider,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     },
   ],
   exports: [

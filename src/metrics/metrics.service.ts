@@ -2,15 +2,12 @@ import { Injectable } from '@nestjs/common';
 import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from 'prom-client';
 
 import type { AuthAbuseLimiterScope } from '../modules/auth/auth-abuse.constants';
-<<<<<<< HEAD
-=======
 import { setLogMetricsSink } from '../common/logging/structured-logger';
 import { setJobMetricsSink, type JobOutcome } from '../common/logging/job-instrumentation';
 import {
   setProviderMetricsSink,
   type ProviderOutcome,
 } from '../common/logging/provider-instrumentation';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * Minimum-viable observability (gap-closure — see
@@ -84,8 +81,6 @@ export class MetricsService {
    * indefinite loss of cross-replica rate-limit consistency — same rationale
    * as `loginProtectionEvents`' `store_unavailable` label above.
    */
-<<<<<<< HEAD
-=======
   /**
    * SEC-06 — rejected API-key authentications by reason. The only signal for an
    * UNKNOWN key (no tenant to attribute a log row to), so credential-guessing or a
@@ -99,7 +94,6 @@ export class MetricsService {
     registers: [this.registry],
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   private readonly throttlerStorageEvents = new Counter({
     name: 'throttler_storage_events_total',
     help: 'Global throttler storage outcomes by event, e.g. degraded fallback to in-memory limiting when Redis is unavailable.',
@@ -174,8 +168,6 @@ export class MetricsService {
     registers: [this.registry],
   });
 
-<<<<<<< HEAD
-=======
   /**
    * 015-db-api-efficiency-audit — P10/T062 (spec §21.2 gap). Before this,
    * NOTHING counted database statements per request; every "N queries per
@@ -370,14 +362,11 @@ export class MetricsService {
     registers: [this.registry],
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   constructor() {
     // Standard Node/process metrics (event-loop lag, heap, CPU, handles) —
     // present in §14's gap table under "Workers: CPU, memory, event-loop
     // lag" (❌ before this pass), free to collect via prom-client itself.
     collectDefaultMetrics({ register: this.registry });
-<<<<<<< HEAD
-=======
 
     // The logging instrumentation runs outside Nest DI (logger, undici
     // channel, BullMQ processor wrapper); hand it this registry's recorders.
@@ -400,7 +389,6 @@ export class MetricsService {
   observeProviderRequest(provider: string, outcome: ProviderOutcome, durationSeconds: number): void {
     this.externalRequests.inc({ provider, outcome });
     this.externalRequestDuration.observe({ provider, outcome }, durationSeconds);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   recordJobEvent(
@@ -431,13 +419,10 @@ export class MetricsService {
     this.loginProtectionEvents.inc({ event });
   }
 
-<<<<<<< HEAD
-=======
   recordApiKeyAuthFailure(reason: 'missing' | 'unknown' | 'inactive' | 'expired'): void {
     this.apiKeyAuthFailures.inc({ reason });
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   recordThrottlerStorageEvent(
     event: 'redis_unavailable' | 'degraded_entered' | 'recovered',
   ): void {
@@ -462,13 +447,6 @@ export class MetricsService {
    * `retry_served`: a client whose response was lost resumed from the recorded
    * successor inside the bounded window (benign, but a sustained rate means
    * clients are losing responses).
-<<<<<<< HEAD
-   */
-  recordRefreshRotationEvent(event: 'reuse_detected' | 'retry_served'): void {
-    this.refreshRotationEvents.inc({ event });
-  }
-
-=======
    * `concurrent_refused`: a request lost the atomic rotation gate to another
    * request presenting the same token — the winner's session is intact and
    * nothing was revoked. Benign in itself, but it was previously the ONE
@@ -544,13 +522,10 @@ export class MetricsService {
     this.trialMessages.inc({ stage, channel, outcome });
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   recordHttpRequest(method: string, statusCode: number, durationSeconds: number): void {
     this.httpRequestDuration.observe({ method, status_code: String(statusCode) }, durationSeconds);
   }
 
-<<<<<<< HEAD
-=======
   /** `route` must already be a matched pattern (or `'unknown'`) — see `dbQueries`' docstring. */
   recordDbQuery(route: string): void {
     this.dbQueries.inc({ route });
@@ -594,7 +569,6 @@ export class MetricsService {
     this.dbPoolWaiting.set(stats.waiting);
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   get contentType(): string {
     return this.registry.contentType;
   }

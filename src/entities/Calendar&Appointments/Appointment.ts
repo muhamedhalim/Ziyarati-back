@@ -60,8 +60,6 @@ import { decimalTransformer } from '../../common/transformers/decimal.transforme
   'appointments_total_nonneg',
   '"total_amount" IS NULL OR "total_amount" >= 0',
 )
-<<<<<<< HEAD
-=======
 /**
  * P0.1 — the race-proof double-booking guard, declared here so that TypeORM
  * KNOWS ABOUT IT.
@@ -97,7 +95,6 @@ import { decimalTransformer } from '../../common/transformers/decimal.transforme
   `USING gist ("staffId" WITH =, tstzrange("start_at", "end_at", '[)') WITH &&) ` +
     `WHERE (status NOT IN ('CANCELLED','NO_SHOW') AND deleted_at IS NULL)`,
 )
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 export class Appointment {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -137,17 +134,6 @@ export class Appointment {
     default: AppointmentStatus.PENDING_PAYMENT,
   })
   status!: AppointmentStatus;
-
-  /**
-   * When the consultation actually ENDED — set once, the moment status
-   * transitions to COMPLETED (`AppointmentsService.changeStatus`). This, not
-   * `created_at` and not the scheduled `end_at`, is the anchor the
-   * post-visit review-request delays (`TenantSetting.review_request_delay_minutes`)
-   * are computed from. `COMPLETED` is a terminal status (see
-   * `TERMINAL_STATUSES`), so once set this never changes.
-   */
-  @Column({ type: 'timestamptz', nullable: true })
-  completed_at?: Date | null;
 
   /** Payment axis (separate from scheduling) — authoritative "is it paid?". */
   @Column({
@@ -195,8 +181,6 @@ export class Appointment {
   })
   booked_by?: User;
 
-<<<<<<< HEAD
-=======
   /** Calendar date (no time, no zone) a clinician asked the patient to return by.
    *  Set only by a person, only on a COMPLETED appointment; drives the follow-up rule. */
   @Column({ type: 'date', nullable: true })
@@ -209,7 +193,6 @@ export class Appointment {
   @Column({ type: 'timestamptz', nullable: true })
   follow_up_set_at?: Date | null;
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @OneToMany(() => AppointmentService, (service) => service.appointment)
   services!: AppointmentService[];
 

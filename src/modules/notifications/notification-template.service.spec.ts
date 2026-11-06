@@ -88,11 +88,7 @@ describe('NotificationTemplateService', () => {
   // new Arabic-variant link that makes locale-based selection possible.
   describe('[T157] provider_template_id / provider_template_id_ar', () => {
     it('validates and persists providerTemplateId (tenant-owned WhatsApp template)', async () => {
-<<<<<<< HEAD
-      whatsappTemplates.findOne.mockResolvedValueOnce({ id: 'wa-1', language: 'en' });
-=======
       whatsappTemplates.findOne.mockResolvedValueOnce(approvedTemplate({ id: 'wa-1', language: 'en' }));
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       templates.save.mockImplementationOnce(async (t: any) => t);
       const res = await service.create(TENANT, {
         name: 'Reminder',
@@ -104,11 +100,7 @@ describe('NotificationTemplateService', () => {
     });
 
     it('validates and persists providerTemplateIdAr when its WhatsApp template is Arabic', async () => {
-<<<<<<< HEAD
-      whatsappTemplates.findOne.mockResolvedValueOnce({ id: 'wa-2', language: 'ar' });
-=======
       whatsappTemplates.findOne.mockResolvedValueOnce(approvedTemplate({ id: 'wa-2', language: 'ar' }));
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       templates.save.mockImplementationOnce(async (t: any) => t);
       const res = await service.create(TENANT, {
         name: 'Reminder',
@@ -145,13 +137,8 @@ describe('NotificationTemplateService', () => {
     it('updates providerTemplateId/providerTemplateIdAr on an existing template', async () => {
       templates.findOne.mockResolvedValueOnce({ id: 'tpl1' });
       whatsappTemplates.findOne
-<<<<<<< HEAD
-        .mockResolvedValueOnce({ id: 'wa-1', language: 'en' })
-        .mockResolvedValueOnce({ id: 'wa-2', language: 'ar' });
-=======
         .mockResolvedValueOnce(approvedTemplate({ id: 'wa-1', language: 'en' }))
         .mockResolvedValueOnce(approvedTemplate({ id: 'wa-2', language: 'ar' }));
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       templates.save.mockImplementationOnce(async (t: any) => t);
       const res = await service.update(TENANT, 'tpl1', {
         providerTemplateId: 'wa-1',
@@ -161,8 +148,6 @@ describe('NotificationTemplateService', () => {
         expect.objectContaining({ provider_template_id: 'wa-1', provider_template_id_ar: 'wa-2' }),
       );
     });
-<<<<<<< HEAD
-=======
 
     // ── Readiness: the link is the clinic's explicit "this event uses this
     // template", so it must point at something that can actually be sent.
@@ -242,6 +227,5 @@ describe('NotificationTemplateService', () => {
         ).rejects.toMatchObject({ publicContext: { reason: 'TEMPLATE_NOT_APPROVED' } });
       });
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 });

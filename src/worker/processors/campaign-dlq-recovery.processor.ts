@@ -64,12 +64,8 @@ export class CampaignDlqRecoveryProcessor extends WorkerHost {
 
   @OnWorkerEvent('failed')
   onFailed(job: Job, err: Error) {
-<<<<<<< HEAD
-    this.logger.error(
-=======
     // Logged at error by the job wrapper (common/logging/job-instrumentation.ts).
     this.logger.debug(
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       `${job?.name} job=${job?.id} FAILED (attempt ${job?.attemptsMade}): ${err?.message}`,
     );
   }

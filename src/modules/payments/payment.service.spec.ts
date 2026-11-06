@@ -348,56 +348,6 @@ describe('PaymentService.create (booking payments)', () => {
     });
   });
 
-  // Phase 1.5 (plan §12) — `platformRevenue` is a service-only option, never
-  // a DTO field: `payment.controller.ts` calls `create(tenantId, dto)` with
-  // exactly two arguments, so nothing over HTTP can ever reach this branch.
-  describe('platformRevenue option (Phase 1.5 — plan §12)', () => {
-    it('platformRevenue: true bypasses the marketplace entirely — no merchant gate, no split', async () => {
-      // Splits ARE contractually enabled — proves the bypass is deliberate,
-      // not just "nothing to split anyway".
-      merchants.splitContext.mockResolvedValueOnce({ recipientId: 'rcp_1' });
-
-      const res = await service.create(
-        TENANT,
-        { amount: 50 } as any,
-        { platformRevenue: true },
-      );
-
-      expect(merchants.assertChargeable).not.toHaveBeenCalled();
-      expect(merchants.splitContext).not.toHaveBeenCalled();
-      expect(gateway.createPayment).toHaveBeenCalledWith(
-        expect.objectContaining({ splits: undefined }),
-      );
-      expect(res.payment.sub_merchant_id).toBeUndefined();
-    });
-
-    it('WITHOUT the flag (default), the merchant gate runs and splits ARE populated when enabled — the negative case', async () => {
-      merchants.splitContext.mockResolvedValueOnce({ recipientId: 'rcp_1' });
-
-      const res = await service.create(TENANT, { amount: 50 } as any);
-
-      expect(merchants.assertChargeable).toHaveBeenCalledWith(TENANT);
-      expect(merchants.splitContext).toHaveBeenCalledWith(TENANT);
-      expect(gateway.createPayment).toHaveBeenCalledWith(
-        expect.objectContaining({
-          splits: [expect.objectContaining({ recipientId: 'rcp_1' })],
-        }),
-      );
-      expect(res.payment.sub_merchant_id).toBe('rcp_1');
-    });
-
-    it('platformRevenue: true still proceeds even when the clinic\'s OWN merchant account would fail the gate', async () => {
-      merchants.assertChargeable.mockRejectedValueOnce(
-        Object.assign(new Error('not eligible'), { code: ErrorCode.UNPROCESSABLE_ENTITY }),
-      );
-
-      await expect(
-        service.create(TENANT, { amount: 50 } as any, { platformRevenue: true }),
-      ).resolves.toMatchObject({ status: expect.any(String) });
-      expect(gateway.createPayment).toHaveBeenCalled();
-    });
-  });
-
   it('lost one-PENDING-per-appointment race → returns the winner, no second charge', async () => {
     appointments.findOne.mockResolvedValueOnce(bookedAppointment());
     // pre-check saw nothing (find → [] default); the unique index fires on save
@@ -475,11 +425,7 @@ describe('PaymentService.create (booking payments)', () => {
 
     it('lost the derived-key race (concurrent manual double-submit) → returns the winner, no second charge', async () => {
       payments.save.mockRejectedValueOnce({ code: '23505' });
-<<<<<<< HEAD
-      const winner = { id: 'pay-2', status: PaymentStatus.PENDING, metadata: {} };
-=======
       const winner = { id: 'pay-2', status: PaymentStatus.PENDING, amount: 75, currency: 'SAR', metadata: {} };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       payments.findOne.mockResolvedValueOnce(winner);
 
       const res = await service.create(TENANT, { amount: 75, customerId: 'cust-1' } as any);
@@ -534,8 +480,6 @@ describe('PaymentService.create (booking payments)', () => {
   // — never a status — so the client structurally cannot supply the
   // resulting state; every transition here is driven by
   // `gateways.resolve().verifyPayment()`, a real server-to-server call.
-<<<<<<< HEAD
-=======
   describe('FIN-006 — customer / branch must belong to the tenant', () => {
     const notOwned = () => {
       const r = createMockRepository();
@@ -569,16 +513,11 @@ describe('PaymentService.create (booking payments)', () => {
     });
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   describe('confirm (VER-011 — server-side status verification, FR-B012)', () => {
     function pendingPayment(overrides: Record<string, unknown> = {}) {
       return {
         id: 'pay-1', status: PaymentStatus.PENDING, amount: 100, currency: 'SAR',
-<<<<<<< HEAD
-        gateway: 'moyasar', gateway_payment_id: 'gw-1', ...overrides,
-=======
         gateway: 'tap', gateway_payment_id: 'gw-1', ...overrides,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       };
     }
 
@@ -606,8 +545,6 @@ describe('PaymentService.create (booking payments)', () => {
       expect(paymentRepo.save).not.toHaveBeenCalledWith(expect.objectContaining({ status: PaymentStatus.PAID }));
     });
 
-<<<<<<< HEAD
-=======
     it('PAY-001: a paid charge that belongs to a DIFFERENT merchant than the clinic we routed to is rejected, never booked PAID', async () => {
       const paymentRepo = manager.getRepository(Payment) as MockRepository;
       paymentRepo.findOne.mockResolvedValue(pendingPayment({ sub_merchant_id: 'merchant_CLINIC' }));
@@ -631,7 +568,6 @@ describe('PaymentService.create (booking payments)', () => {
       expect((await service.confirm(TENANT, 'pay-1', {})).status).toBe(PaymentStatus.PAID);
     });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it('ANTI-TAMPERING: a mismatched captured CURRENCY is also rejected', async () => {
       const paymentRepo = manager.getRepository(Payment) as MockRepository;
       paymentRepo.findOne.mockResolvedValue(pendingPayment({ currency: 'SAR' }));
@@ -642,8 +578,6 @@ describe('PaymentService.create (booking payments)', () => {
       });
     });
 
-<<<<<<< HEAD
-=======
     it('FIN-008: a REAL gateway that reports no captured amount is rejected, never booked PAID', async () => {
       gateway.name = 'tap';
       gateway.reportsCapturedAmount = true;
@@ -687,7 +621,6 @@ describe('PaymentService.create (booking payments)', () => {
       expect(gateway.verifyPayment).toHaveBeenCalledWith('sim-1');
     });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it('PENDING → FAILED: books FAILED when the gateway verifies failure', async () => {
       const paymentRepo = manager.getRepository(Payment) as MockRepository;
       paymentRepo.findOne.mockResolvedValue(pendingPayment());
@@ -792,8 +725,6 @@ describe('PaymentService.create (booking payments)', () => {
       expect(result.status).toBe(PaymentStatus.PENDING);
     });
   });
-<<<<<<< HEAD
-=======
 
   // ── Tap Phase 2 — finance classification + durable outcomes ──────────────
   describe('finance classification (purpose / settlement_mode — Tap Phase 2)', () => {
@@ -1144,5 +1075,4 @@ describe('PaymentService.create (booking payments)', () => {
       });
     });
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

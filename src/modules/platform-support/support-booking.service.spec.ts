@@ -208,11 +208,7 @@ describe('SupportBookingService', () => {
       id: 'pay-1',
       appointment_id: APPT_ID,
       status: 'PENDING',
-<<<<<<< HEAD
-      gateway: 'moyasar',
-=======
       gateway: 'tap',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       amount: '250.00',
       currency: 'SAR',
       payment_method: 'creditcard',
@@ -301,11 +297,7 @@ describe('SupportBookingService', () => {
                 ...paymentRow,
                 status: 'FAILED',
                 failure_reason:
-<<<<<<< HEAD
-                  'declined; see https://api.moyasar.com/v1/payments/abc?secret=sk_live_1 card 4111111111111111',
-=======
                   'declined; see https://api.gateway.example/v1/payments/abc?secret=sk_live_1 card 4111111111111111',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
               },
             ],
       );
@@ -314,11 +306,7 @@ describe('SupportBookingService', () => {
 
       expect(data[0].failureReason).not.toContain('sk_live_1');
       expect(data[0].failureReason).not.toContain('4111111111111111');
-<<<<<<< HEAD
-      expect(data[0].failureReason).not.toContain('moyasar.com');
-=======
       expect(data[0].failureReason).not.toContain('gateway.example');
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('reports the live payment-link state so "can the patient still pay?" is answerable', async () => {

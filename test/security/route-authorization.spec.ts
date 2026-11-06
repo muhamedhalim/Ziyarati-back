@@ -23,14 +23,11 @@ const publicRoutesAllowlist: AllowlistEntry[] = JSON.parse(
   readFileSync(join(__dirname, 'public-routes.allowlist.json'), 'utf8'),
 );
 
-<<<<<<< HEAD
-=======
 // Authenticated routes that deliberately declare NO role/permission (self-service, scope-keyed, ...).
 const authenticatedNoPermissionAllowlist: AllowlistEntry[] = JSON.parse(
   readFileSync(join(__dirname, 'authenticated-no-permission.allowlist.json'), 'utf8'),
 );
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 const ALLOWLIST_TIMEOUT = 30_000;
 
 function routeLabel(r: RouteEntry): string {
@@ -175,8 +172,6 @@ describe('Route-authorization invariants (FR-029…FR-034)', () => {
       expectNoViolations('FR-031 tenant-enforcement-missing', violations);
     });
   });
-<<<<<<< HEAD
-=======
 
   describe('FR-035 — every authenticated route declares who may call it', () => {
     /**
@@ -239,5 +234,4 @@ describe('Route-authorization invariants (FR-029…FR-034)', () => {
       });
     }
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

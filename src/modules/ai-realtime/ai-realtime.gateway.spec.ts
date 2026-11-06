@@ -1,14 +1,10 @@
 import { Socket } from 'socket.io';
 
-<<<<<<< HEAD
-import { AiRealtimeGateway } from './ai-realtime.gateway';
-=======
 import {
   AiRealtimeGateway,
   invalidMessageField,
   WS_REVALIDATE_INTERVAL_MS,
 } from './ai-realtime.gateway';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AiOrchestratorService } from '../ai-orchestrator/ai-orchestrator.service';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { HandoverRequestService } from '../ai/handover-request.service';
@@ -25,10 +21,7 @@ import {
 } from '../subscription-billing/tenant-access-decision';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { AiWsRateLimitService } from './ai-ws-rate-limit.service';
-<<<<<<< HEAD
-=======
 import { AI_MESSAGE_MAX_CHARS } from '../ai/ai.constants';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { ErrorCode } from '../../common/errors/error-code';
 import { AppError } from '../../common/errors/app-error';
 import { QueryFailedError } from 'typeorm';
@@ -47,15 +40,11 @@ const TENANT = 't1';
 describe('AiRealtimeGateway — AI entitlement on executing events', () => {
   let gateway: AiRealtimeGateway;
   let orchestrator: { handleStream: jest.Mock };
-<<<<<<< HEAD
-  let handovers: { create: jest.Mock };
-=======
   let handovers: {
     create: jest.Mock;
     requestForCustomer: jest.Mock;
     canAgentAccess: jest.Mock;
   };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let handoverChat: { sendAgentReply: jest.Mock };
   let conversationAccess: { canAccess: jest.Mock };
   let entitlements: { resolve: jest.Mock; shouldBlock: jest.Mock };
@@ -117,25 +106,17 @@ describe('AiRealtimeGateway — AI entitlement on executing events', () => {
   beforeEach(() => {
     orchestrator = {
       handleStream: jest.fn().mockResolvedValue({
-<<<<<<< HEAD
-        aiConversationId: 'conv-1',
-=======
         aiConversationId: '00000000-0000-4000-8000-00000000c0a1',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         reply: { content: 'hi' },
         usage: {},
         streamed: false,
       }),
     };
-<<<<<<< HEAD
-    handovers = { create: jest.fn().mockResolvedValue({ id: 'h1' }) };
-=======
     handovers = {
       create: jest.fn().mockResolvedValue({ id: 'h1' }),
       requestForCustomer: jest.fn().mockResolvedValue({ id: 'h1' }),
       canAgentAccess: jest.fn().mockResolvedValue(false),
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     handoverChat = {
       sendAgentReply: jest
         .fn()
@@ -377,8 +358,6 @@ describe('AiRealtimeGateway — AI entitlement on executing events', () => {
       });
     });
 
-<<<<<<< HEAD
-=======
     describe('F-14 — message size', () => {
       const errors = (client: Socket) =>
         (client.emit as jest.Mock).mock.calls.filter(
@@ -595,7 +574,6 @@ describe('AiRealtimeGateway — AI entitlement on executing events', () => {
       });
     });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     describe('AI-015/AI-028 — realtime rate limiting (FR-051, FR-053, D5)', () => {
       it('checks the rate limiter with the authenticated user id and tier, after entitlement + permission, before the turn runs', async () => {
         const client = socket([PERMISSION.AI_CONVERSATIONS_MANAGE]);
@@ -719,19 +697,11 @@ describe('AiRealtimeGateway — AI entitlement on executing events', () => {
       entitlements.resolve.mockResolvedValueOnce(denied);
 
       const res = await gateway.onHandover(socket(), {
-<<<<<<< HEAD
-        aiConversationId: 'conv-1',
-      });
-
-      expect(res).toEqual({ ok: false });
-      expect(handovers.create).not.toHaveBeenCalled();
-=======
         aiConversationId: '00000000-0000-4000-8000-00000000c0a1',
       });
 
       expect(res).toEqual({ ok: false });
       expect(handovers.requestForCustomer).not.toHaveBeenCalled();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('refuses ai:agent:reply when AI is denied', async () => {
@@ -739,14 +709,10 @@ describe('AiRealtimeGateway — AI entitlement on executing events', () => {
 
       const res = await gateway.onAgentReply(
         socket([PERMISSION.AI_HANDOVER_MANAGE]),
-<<<<<<< HEAD
-        { aiConversationId: 'conv-1', content: 'hi' },
-=======
         {
           aiConversationId: '00000000-0000-4000-8000-00000000c0a1',
           content: 'hi',
         },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
 
       expect(res).toEqual({ ok: false });
@@ -756,14 +722,10 @@ describe('AiRealtimeGateway — AI entitlement on executing events', () => {
     it('allows ai:agent:reply for an entitled clinic with the permission', async () => {
       const res = await gateway.onAgentReply(
         socket([PERMISSION.AI_HANDOVER_MANAGE]),
-<<<<<<< HEAD
-        { aiConversationId: 'conv-1', content: 'hi' },
-=======
         {
           aiConversationId: '00000000-0000-4000-8000-00000000c0a1',
           content: 'hi',
         },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
 
       expect(res).toMatchObject({ ok: true });
@@ -776,11 +738,7 @@ describe('AiRealtimeGateway — AI entitlement on executing events', () => {
      */
     it('still refuses ai:agent:reply without the permission, entitlement notwithstanding', async () => {
       const res = await gateway.onAgentReply(socket(), {
-<<<<<<< HEAD
-        aiConversationId: 'conv-1',
-=======
         aiConversationId: '00000000-0000-4000-8000-00000000c0a1',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         content: 'hi',
       });
 
@@ -799,14 +757,6 @@ describe('AiRealtimeGateway — AI entitlement on executing events', () => {
    * `aiConversationId` sit unnoticed until the next `ai:message` also failed.
    */
   describe('unified {code, message} error contract for conversation lookups', () => {
-<<<<<<< HEAD
-    it('ai:join emits a coded NOT_FOUND — not silence — when the conversation cannot be accessed', async () => {
-      conversationAccess.canAccess.mockResolvedValueOnce(false);
-      const client = socket();
-
-      const res = await gateway.onJoin(client, {
-        aiConversationId: 'stale-conv',
-=======
     // F-6: `ai:join` now requires an AI conversation/handover permission for
     // staff, so these ownership-contract cases hold one. (The permission gate
     // itself is covered in "F-6 — ai:join / presence permission gates" below.)
@@ -816,7 +766,6 @@ describe('AiRealtimeGateway — AI entitlement on executing events', () => {
 
       const res = await gateway.onJoin(client, {
         aiConversationId: '00000000-0000-4000-8000-00000000c0a3',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
 
       expect(res).toEqual({ joined: null });
@@ -827,13 +776,6 @@ describe('AiRealtimeGateway — AI entitlement on executing events', () => {
     });
 
     it('ai:join emits no error on success', async () => {
-<<<<<<< HEAD
-      const client = socket();
-
-      const res = await gateway.onJoin(client, { aiConversationId: 'conv-1' });
-
-      expect(res).toEqual({ joined: 'conv-1' });
-=======
       const client = socket([PERMISSION.AI_CONVERSATIONS_MANAGE]);
 
       const res = await gateway.onJoin(client, {
@@ -841,7 +783,6 @@ describe('AiRealtimeGateway — AI entitlement on executing events', () => {
       });
 
       expect(res).toEqual({ joined: '00000000-0000-4000-8000-00000000c0a1' });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(client.emit).not.toHaveBeenCalledWith(
         AI_EVENT.ERROR,
         expect.anything(),
@@ -852,13 +793,9 @@ describe('AiRealtimeGateway — AI entitlement on executing events', () => {
       conversationAccess.canAccess.mockResolvedValueOnce(false);
       const client = socket();
 
-<<<<<<< HEAD
-      await gateway.onHandover(client, { aiConversationId: 'stale-conv' });
-=======
       await gateway.onHandover(client, {
         aiConversationId: '00000000-0000-4000-8000-00000000c0a3',
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       expect(client.emit).toHaveBeenCalledWith(AI_EVENT.ERROR, {
         code: ErrorCode.NOT_FOUND,
@@ -871,11 +808,7 @@ describe('AiRealtimeGateway — AI entitlement on executing events', () => {
       const client = socket([PERMISSION.AI_HANDOVER_MANAGE]);
 
       await gateway.onAgentReply(client, {
-<<<<<<< HEAD
-        aiConversationId: 'stale-conv',
-=======
         aiConversationId: '00000000-0000-4000-8000-00000000c0a3',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         content: 'hi',
       });
 
@@ -907,15 +840,11 @@ describe('AiRealtimeGateway — ai:tool progress', () => {
       {} as unknown as WsAuthService,
       orchestrator as unknown as AiOrchestratorService,
       tenantContext,
-<<<<<<< HEAD
-      { create: jest.fn() } as unknown as HandoverRequestService,
-=======
       {
         create: jest.fn(),
         requestForCustomer: jest.fn(),
         canAgentAccess: jest.fn().mockResolvedValue(false),
       } as unknown as HandoverRequestService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       { sendAgentReply: jest.fn() } as unknown as HandoverChatService,
       {} as unknown as AgentPresenceService,
       {
@@ -963,11 +892,7 @@ describe('AiRealtimeGateway — ai:tool progress', () => {
       onToolEvent?.({ name: 'search_public_availability', phase: 'start' });
       onToolEvent?.({ name: 'search_public_availability', phase: 'end' });
       return {
-<<<<<<< HEAD
-        aiConversationId: 'conv-1',
-=======
         aiConversationId: '00000000-0000-4000-8000-00000000c0a1',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         reply: { content: 'here are the times' },
         usage: {},
         streamed: true,
@@ -1006,11 +931,7 @@ describe('AiRealtimeGateway — ai:tool progress', () => {
     const stream = jest.fn(async (_tenantId, _input, _onToken, onToolEvent) => {
       onToolEvent?.({ name: 'list_cities', phase: 'start' });
       return {
-<<<<<<< HEAD
-        aiConversationId: 'conv-1',
-=======
         aiConversationId: '00000000-0000-4000-8000-00000000c0a1',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         reply: { content: 'ok' },
         usage: {},
         streamed: true,
@@ -1029,11 +950,7 @@ describe('AiRealtimeGateway — ai:tool progress', () => {
 
   it('a turn that calls no tool emits no ai:tool at all', async () => {
     const stream = jest.fn(async () => ({
-<<<<<<< HEAD
-      aiConversationId: 'conv-1',
-=======
       aiConversationId: '00000000-0000-4000-8000-00000000c0a1',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       reply: { content: 'we open at 9' },
       usage: {},
       streamed: true,
@@ -1050,36 +967,6 @@ describe('AiRealtimeGateway — ai:tool progress', () => {
 });
 
 /**
-<<<<<<< HEAD
- * Attachment ids on a socket frame.
- *
- * Socket.IO frames never pass through the global `ValidationPipe`, so whatever
- * a client emits arrives here as-is. This is not the authorization boundary —
- * redemption is scoped to the socket's own verified subject, so a foreign id
- * resolves to nothing — but a malformed frame must be dropped at the edge
- * rather than carried three layers deeper before something notices.
- */
-describe('AiRealtimeGateway — ai:message attachmentIds', () => {
-  const TENANT_ID = 't1';
-  const VALID_A = '11111111-1111-4111-8111-111111111111';
-  const VALID_B = '22222222-2222-4222-8222-222222222222';
-
-  function build() {
-    const handleStream = jest.fn().mockResolvedValue({
-      aiConversationId: 'conv-1',
-      reply: { content: 'ok' },
-      usage: {},
-      streamed: true,
-    });
-    const gateway = new AiRealtimeGateway(
-      {} as unknown as WsAuthService,
-      { handleStream } as unknown as AiOrchestratorService,
-      new TenantContextService(),
-      { create: jest.fn() } as unknown as HandoverRequestService,
-      { sendAgentReply: jest.fn() } as unknown as HandoverChatService,
-      {} as unknown as AgentPresenceService,
-      { canAccess: jest.fn().mockResolvedValue(true) } as unknown as AiConversationAccessService,
-=======
  * `ai:done`'s `bookingConfirmation` field — the ZiyaraTech Marketplace's
  * confirmation card needs the AI-booked appointment's structured data
  * (appointmentId, status, times, payment) without trusting anything the
@@ -1110,7 +997,6 @@ describe('AiRealtimeGateway — ai:done bookingConfirmation forwarding', () => {
       {
         canAccess: jest.fn().mockResolvedValue(true),
       } as unknown as AiConversationAccessService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       {
         resolve: jest.fn().mockResolvedValue({
           allowed: true,
@@ -1125,11 +1011,7 @@ describe('AiRealtimeGateway — ai:done bookingConfirmation forwarding', () => {
         checkAndRecord: jest.fn().mockResolvedValue({ allowed: true }),
       } as unknown as AiWsRateLimitService,
     );
-<<<<<<< HEAD
-    return { gateway, handleStream };
-=======
     return gateway;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   const guest = (): Socket =>
@@ -1138,9 +1020,6 @@ describe('AiRealtimeGateway — ai:done bookingConfirmation forwarding', () => {
       data: {
         tenantId: TENANT_ID,
         userId: 'guest-1',
-<<<<<<< HEAD
-        user: { id: 'guest-1', tenantId: TENANT_ID, roles: [], permissions: [], guest: true },
-=======
         user: {
           id: 'guest-1',
           tenantId: TENANT_ID,
@@ -1148,7 +1027,6 @@ describe('AiRealtimeGateway — ai:done bookingConfirmation forwarding', () => {
           permissions: [],
           guest: true,
         },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       },
       emit: jest.fn(),
       join: jest.fn(),
@@ -1156,9 +1034,6 @@ describe('AiRealtimeGateway — ai:done bookingConfirmation forwarding', () => {
       rooms: new Set<string>(),
     }) as unknown as Socket;
 
-<<<<<<< HEAD
-  async function forwarded(attachmentIds: unknown) {
-=======
   function doneEmit(client: Socket) {
     return (client.emit as jest.Mock).mock.calls.find(
       (c) => c[0] === AI_EVENT.DONE,
@@ -1383,44 +1258,11 @@ describe('AiRealtimeGateway — ai:message frame validation', () => {
     ['a path-traversal string', ['../../etc/passwd']],
     ['an object', { id: VALID_A }],
   ])('never forwards attachmentIds (%s)', async (_label, attachmentIds) => {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const { gateway, handleStream } = build();
     await gateway.onMessage(guest(), {
       content: 'what does this say?',
       attachmentIds,
     } as never);
-<<<<<<< HEAD
-    return handleStream.mock.calls[0][1].attachmentIds;
-  }
-
-  it('forwards well-formed uuid v4 ids', async () => {
-    expect(await forwarded([VALID_A, VALID_B])).toEqual([VALID_A, VALID_B]);
-  });
-
-  it('omits the field entirely when the client sent none', async () => {
-    expect(await forwarded(undefined)).toBeUndefined();
-  });
-
-  it.each([
-    ['a bare string instead of an array', 'not-an-array'],
-    ['an object', { id: VALID_A }],
-    ['an array of non-strings', [1, 2, 3]],
-    ['an array of malformed ids', ['../../etc/passwd', "'; DROP TABLE--"]],
-    ['an empty array', []],
-  ])('drops %s', async (_label, value) => {
-    expect(await forwarded(value)).toBeUndefined();
-  });
-
-  it('keeps only the well-formed entries from a mixed array', async () => {
-    expect(await forwarded([VALID_A, 'nonsense', 42, null])).toEqual([VALID_A]);
-  });
-
-  it('caps a flood at the same three the DTO allows', async () => {
-    // A thousand-element array is a denial-of-service that no single-id check
-    // would catch.
-    const flood = Array.from({ length: 1000 }, () => VALID_A);
-    expect(await forwarded(flood)).toHaveLength(3);
-=======
     expect(handleStream).toHaveBeenCalledTimes(1);
     expect(handleStream.mock.calls[0][1]).not.toHaveProperty('attachmentIds');
   });
@@ -2153,6 +1995,5 @@ describe('AiRealtimeGateway — CSWSH remediation (F-3 / F-4 / F-6)', () => {
       jest.advanceTimersByTime(WS_REVALIDATE_INTERVAL_MS * 2);
       expect(sweep).toHaveBeenCalledTimes(2);
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 });

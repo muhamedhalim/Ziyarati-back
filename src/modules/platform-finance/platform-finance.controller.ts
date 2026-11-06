@@ -16,10 +16,7 @@ import {
 } from '@nestjs/swagger';
 
 import { MarketplaceFinanceService } from './marketplace-finance.service';
-<<<<<<< HEAD
-=======
 import { SubscriptionFinanceService } from './subscription-finance.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   FinancialAuditService,
   FINANCIAL_AUDIT_ACTION,
@@ -134,8 +131,6 @@ export class PlatformFinanceController {
       undefined,
       { metric },
     );
-<<<<<<< HEAD
-=======
     return result;
   }
 
@@ -176,7 +171,6 @@ export class PlatformFinanceController {
         rows: result.content.split('\n').length - 1,
       },
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return result;
   }
 

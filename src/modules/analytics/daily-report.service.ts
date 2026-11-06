@@ -14,10 +14,7 @@ import { QueryDailyReportsDto } from './dto/query-daily-reports.dto';
 import { reportDateColumn } from './analytics.constants';
 import {
   BatchResult,
-<<<<<<< HEAD
-=======
   GenerateBatchOptions,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   logBatchFailures,
   mapBranchesSettled,
 } from './batch.util';

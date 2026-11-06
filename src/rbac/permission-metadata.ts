@@ -130,8 +130,6 @@ export const RISK_OVERRIDES: Partial<Record<PermissionSlug, RiskLevel>> = {
   [PERMISSION.PLATFORM_SUPPORT_NOTIFICATIONS_RETRY]: 'high',
   [PERMISSION.PLATFORM_SUPPORT_EMAIL_RESEND]: 'high',
   [PERMISSION.PLATFORM_SUPPORT_INTEGRATIONS_RECHECK]: 'medium',
-<<<<<<< HEAD
-=======
 
   // Clinical records — health data; read is high-risk here, not the derived
   // low, because it discloses medical history rather than operational data.
@@ -153,7 +151,6 @@ export const RISK_OVERRIDES: Partial<Record<PermissionSlug, RiskLevel>> = {
   // sensitive than an ordinary operational read but not identity/money
   // touching, so medium rather than the derived low or an escalation to high.
   [PERMISSION.AUDIT_READ]: 'medium',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 };
 
 // ---------------------------------------------------------------------------
@@ -187,54 +184,6 @@ export const DEPRECATED_SLUGS: ReadonlySet<PermissionSlug> =
 // so the "missing description" audit finding surfaces real gaps to fill).
 // ---------------------------------------------------------------------------
 
-<<<<<<< HEAD
-export const PERMISSION_DESCRIPTIONS: Partial<Record<PermissionSlug, string>> = {
-  [PERMISSION.DASHBOARD_ACCESS]:
-    'Entry to the clinic dashboard shell itself — grants no data access on its own; what a role can see/do once inside is governed by its other permissions.',
-  [PERMISSION.TENANTS_MANAGE]:
-    'Create, suspend and delete tenants (clinics). Platform-level control that spans every tenant.',
-  [PERMISSION.ROLES_MANAGE]:
-    'Create roles and assign permissions to them. Effectively confers the ability to grant any other permission.',
-  [PERMISSION.USERS_MANAGE]:
-    'Create, update and deactivate user accounts and their role assignments.',
-  [PERMISSION.PLATFORM_SETTINGS_MANAGE]:
-    'Change platform-wide system settings, including integration credentials and operational toggles.',
-  [PERMISSION.PLATFORM_SETTINGS_READ]:
-    'View platform-wide system settings (values may be redacted for secrets).',
-  [PERMISSION.REFUNDS_MANAGE]:
-    'Issue refunds against captured payments. Directly moves money out of the platform.',
-  [PERMISSION.PAYMENTS_MANAGE]:
-    'Capture, void and reconcile payments for a tenant.',
-  [PERMISSION.PAYMENTS_READ]: 'View payment records and their status.',
-  [PERMISSION.SETTLEMENTS_MANAGE]:
-    'Generate and manage settlement batches that pay tenants their net balance.',
-  [PERMISSION.INVOICES_MANAGE]: 'Create, edit and void customer invoices.',
-  [PERMISSION.BILLING_MANAGE]: 'Manage a tenant’s subscription billing and invoices.',
-  [PERMISSION.SUBSCRIPTION_MANAGE]: 'Change a tenant’s subscription plan and lifecycle.',
-  [PERMISSION.PLATFORM_API_KEYS_MANAGE]:
-    'Issue and revoke API keys used for programmatic platform access.',
-  [PERMISSION.PLATFORM_WEBHOOKS_MANAGE]: 'Configure outbound webhook endpoints and secrets.',
-  [PERMISSION.FEATUREFLAG_MANAGE]: 'Toggle feature flags that gate product capabilities.',
-  [PERMISSION.SERVICES_DELETE]: 'Permanently remove a bookable service from a tenant catalogue.',
-  [PERMISSION.APPOINTMENTS_MANAGE_ALL]:
-    'Full control over every appointment in the tenant, regardless of owner.',
-  [PERMISSION.STAFF_MANAGE]: 'Manage staff members, their profiles and employment status.',
-  [PERMISSION.CUSTOMERS_MANAGE]: 'Full control over customer records within the tenant.',
-  [PERMISSION.CRM_CUSTOMERS_MANAGE]: 'Manage CRM customer records, ownership and lifecycle.',
-  [PERMISSION.AI_MANAGE]: 'Configure the AI assistant, its agents, prompts and knowledge bases.',
-  [PERMISSION.REPORTS_READ]: 'View operational and financial reports.',
-  [PERMISSION.REPORTS_EXPORT]: 'Export reports to file — a potential data-exfiltration path.',
-  [PERMISSION.APPOINTMENTS_CREATE]: 'Book new appointments.',
-  [PERMISSION.APPOINTMENTS_READ]: 'View any appointment in the tenant.',
-  [PERMISSION.APPOINTMENTS_READ_OWN]:
-    'View only the appointments the current user owns (ownership enforced in the service layer).',
-  [PERMISSION.PROFILE_UPDATE_OWN]:
-    'Update the current user’s own profile (ownership enforced in the service layer).',
-  [PERMISSION.CUSTOMERS_READ]: 'View customer records.',
-  [PERMISSION.SERVICES_READ]: 'View the bookable service catalogue.',
-  [PERMISSION.STAFF_READ]: 'View staff members and their profiles.',
-};
-=======
 export const PERMISSION_DESCRIPTIONS: Partial<Record<PermissionSlug, string>> =
   {
     [PERMISSION.DASHBOARD_ACCESS]:
@@ -300,7 +249,6 @@ export const PERMISSION_DESCRIPTIONS: Partial<Record<PermissionSlug, string>> =
     [PERMISSION.CRM_CUSTOMERS_UPDATE_OWN]:
       'Edit the contact and demographic details of patients the current user has an appointment with (ownership enforced in the service layer). Cannot create, delete, import, change consent/status flags or identity keys.',
   };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 // ---------------------------------------------------------------------------
 // Derivation helpers

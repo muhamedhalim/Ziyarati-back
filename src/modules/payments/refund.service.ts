@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DataSource, EntityManager, FindOptionsWhere, Repository } from 'typeorm';
 
 import { Refund } from '../../entities/Payments/Refund';
@@ -9,7 +8,6 @@ import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { User } from '../../entities/Auth&RBAC/User';
 import { PaymentStatus } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
-import { RefundRecordedEvent } from '../../events/refund.events';
 
 import { PaymentGatewayFactory } from './providers/payment-gateway.factory';
 import type { GatewayRefundResult } from './providers/payment-gateway.provider.interface';
@@ -74,12 +72,7 @@ export class RefundService {
     private readonly dataSource: DataSource,
     private readonly gateways: PaymentGatewayFactory,
     private readonly transactions: TransactionService,
-<<<<<<< HEAD
-    private readonly adjustments: SettlementAdjustmentService,
-    private readonly emitter: EventEmitter2,
-=======
     private readonly completion: RefundCompletionService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   async create(
@@ -134,12 +127,7 @@ export class RefundService {
     const outcome = refundOutcomeOf(result);
 
     // ── Phase 3: short tx — finalize refund + payment status from SQL sum ──
-<<<<<<< HEAD
-    let recordedEvent: RefundRecordedEvent | undefined;
-    const refund = await this.dataSource.transaction(async (m) => {
-=======
     const finished = await this.dataSource.transaction(async (m) => {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const payment = await m.getRepository(Payment).findOne({
         where: { id: intent.paymentId },
         lock: { mode: 'pessimistic_write' },
@@ -150,37 +138,12 @@ export class RefundService {
       const refundRepo = m.getRepository(Refund);
       const refund = await refundRepo.findOneByOrFail({ id: intent.refundId });
 
-<<<<<<< HEAD
-      // FND-026 / T018: re-clamp before trusting the gateway's `ok`. Phase 1's
-      // admission check is the primary guarantee, but this is the last point
-      // before a refund becomes irrevocably SUCCEEDED — recompute the ACTUAL
-      // succeeded total fresh, under this same lock, and refuse rather than
-      // admit past the payment amount. In the ordinary path this never
-      // triggers (admission already reserved the room); it exists for
-      // whatever the admission check didn't anticipate.
-      if (ok && payment) {
-        const succeededSoFarC = await this.sumSucceededCents(m, payment.id);
-        if (succeededSoFarC + intent.amountC > toCents(payment.amount)) {
-          ok = false;
-          failureReason =
-            failureReason ??
-            'Refund would exceed the remaining refundable balance at completion';
-        }
-      }
-
-      refund.status = ok ? REFUND_STATUS.SUCCEEDED : REFUND_STATUS.FAILED;
-      // Persist the provider refund id for traceability + cross-checking against
-      // refund webhooks (H2 reconciliation).
-      if (gatewayRefundId) refund.gateway_refund_id = gatewayRefundId;
-      await refundRepo.save(refund);
-=======
       // A webhook or the reaper may have finished this refund while the gateway
       // call was in flight (Tap can answer the webhook before the response is
       // handled). Never apply it twice.
       if (refund.status !== REFUND_STATUS.PENDING) {
         return { refund, completion: undefined as RefundCompletion | undefined };
       }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       if (outcome === 'succeeded' || outcome === 'failed') {
         const completion = await this.completion.complete(m, {
@@ -215,60 +178,6 @@ export class RefundService {
         },
         m,
       );
-<<<<<<< HEAD
-
-      if (!ok) {
-        throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-          message: 'Refund was declined by the gateway',
-          // Raw gateway decline text — a provider-response detail, not
-          // something we've curated as client-safe. Logs only.
-          internalContext: { reason: failureReason },
-        });
-      }
-
-      if (payment) {
-        // R1 clawback: if this payment was already claimed/settled, the refund
-        // can't mutate that batch — record an adjustment to net out of the next.
-        await this.adjustments.recordClawbackIfSettled(
-          m,
-          tenantId,
-          payment.id,
-          payment.settlement_status,
-          intent.amountC,
-          refund.id,
-        );
-
-        const refundedC = await this.sumSucceededCents(m, payment.id);
-        const fullyRefunded = refundedC >= toCents(payment.amount);
-        payment.status = fullyRefunded
-          ? PaymentStatus.REFUNDED
-          : PaymentStatus.PARTIALLY_REFUNDED;
-        // Denormalise refund aggregates for the admin financial dashboard.
-        payment.refunded_amount = fromCents(refundedC);
-        payment.refund_status = fullyRefunded ? 'FULL' : 'PARTIAL';
-        payment.refunded_at = new Date();
-        await m.getRepository(Payment).save(payment);
-
-        // Phase 1.6 (plan §14) — captured for POST-commit emission below;
-        // never emitted from inside the transaction (mirrors
-        // payment-reconciliation.service.ts's own pattern).
-        recordedEvent = new RefundRecordedEvent(
-          tenantId,
-          payment.id,
-          refund.id,
-          refundedC,
-          toCents(payment.amount),
-        );
-      }
-
-      return refund;
-    });
-
-    if (recordedEvent) {
-      this.emitter.emit(RefundRecordedEvent.eventName, recordedEvent);
-    }
-    return refund;
-=======
       return { refund, completion: undefined as RefundCompletion | undefined };
     });
 
@@ -290,7 +199,6 @@ export class RefundService {
       });
     }
     return finished.refund;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   async list(tenantId: string, query: QueryRefundsDto) {
@@ -415,41 +323,6 @@ export class RefundService {
       currency: payment.currency,
       amountC,
     };
-  }
-
-  /**
-<<<<<<< HEAD
-   * Exact sum (SQL `numeric`) of SUCCEEDED refunds for a payment, in integer
-   * cents. This is the actually-completed ledger total — used to derive
-   * `payment.refunded_amount`/`status` and, at completion, to re-clamp before
-   * trusting a gateway `ok` (T018). Deliberately excludes `PENDING`: a
-   * still-in-flight refund has not actually moved money yet.
-   */
-  private async sumSucceededCents(
-=======
-   * FND-026 / AD-01 — the ADMISSION sum: `PENDING` **and** `SUCCEEDED`, in
-   * integer cents. Used only to decide whether a NEW refund fits the
-   * remaining balance (`persistIntent`). A concurrent refund that already
-   * reserved money by going PENDING must count against the balance even
-   * before its own gateway call resolves — otherwise two concurrent refunds
-   * can each see "nothing admitted yet" and both be let through. `FAILED` is
-   * excluded: a failed refund releases the capacity it had reserved.
-   */
-  private async sumAdmittedCents(
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
-    m: EntityManager,
-    paymentId: string,
-  ): Promise<number> {
-    const row = await m
-      .createQueryBuilder(Refund, 'r')
-      .innerJoin('r.payment', 'p')
-      .select('COALESCE(SUM(r.amount), 0)', 'sum')
-      .where('p.id = :pid', { pid: paymentId })
-      .andWhere('r.status IN (:...statuses)', {
-        statuses: [REFUND_STATUS.PENDING, REFUND_STATUS.SUCCEEDED],
-      })
-      .getRawOne<{ sum: string }>();
-    return toCents(row?.sum ?? 0);
   }
 
   /**

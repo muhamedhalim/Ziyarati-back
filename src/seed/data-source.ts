@@ -2,11 +2,8 @@ import 'reflect-metadata';
 import { join } from 'path';
 import * as dotenv from 'dotenv';
 import { DataSource, DataSourceOptions } from 'typeorm';
-<<<<<<< HEAD
-=======
 
 import { SafeTypeOrmLogger } from '../common/logging/typeorm-safe-logger';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 // Load .env before reading any connection settings.
 dotenv.config();

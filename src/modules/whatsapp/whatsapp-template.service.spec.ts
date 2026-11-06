@@ -4,15 +4,10 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { WhatsappTemplateService } from './whatsapp-template.service';
 import { WhatsappTemplate } from '../../entities/WhatsApp/WhatsappTemplate';
 import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
-<<<<<<< HEAD
-import { MetaGraphClient } from './meta/meta-graph.client';
-import { WhatsappAccountResolver } from './routing/whatsapp-account.resolver';
-=======
 import { NotificationTemplate } from '../../entities/Notifications/NotificationTemplate';
 import { MetaGraphClient } from './meta/meta-graph.client';
 import { WhatsappAccountResolver } from './routing/whatsapp-account.resolver';
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { WHATSAPP_TEMPLATE_STATUS } from './whatsapp.constants';
 import { AppError, ErrorCode } from '../../common/errors';
 import {
@@ -24,16 +19,12 @@ import {
 const TENANT = 't1';
 
 /** A minimal valid create payload: one BODY, no placeholders. */
-<<<<<<< HEAD
-const SIMPLE_BODY = [{ type: 'BODY', text: 'Your appointment is confirmed.' }];
-=======
 const SIMPLE_BODY = [
   {
     type: 'BODY',
     text: 'Your appointment has been confirmed. We look forward to seeing you soon.',
   },
 ];
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /** The App Review demo template: BODY with two placeholders + examples. */
 const REVIEW_BODY = [
@@ -44,8 +35,6 @@ const REVIEW_BODY = [
   },
 ];
 
-<<<<<<< HEAD
-=======
 /** A Meta-originated failure shaped exactly like MetaGraphClient throws. */
 function metaError(
   meta: Record<string, unknown>,
@@ -62,14 +51,10 @@ function metaError(
   });
 }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 describe('WhatsappTemplateService', () => {
   let service: WhatsappTemplateService;
   let templates: MockRepository;
   let accounts: MockRepository;
-<<<<<<< HEAD
-  let graph: { createTemplate: jest.Mock };
-=======
   let notificationTemplates: MockRepository;
   let graph: {
     createTemplate: jest.Mock;
@@ -77,20 +62,16 @@ describe('WhatsappTemplateService', () => {
     findTemplatesByName: jest.Mock;
     deleteTemplate: jest.Mock;
   };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let resolver: { byId: jest.Mock; forTenant: jest.Mock };
 
   beforeEach(async () => {
     templates = createMockRepository();
     accounts = createMockRepository();
     accounts.exists.mockResolvedValue(true);
-<<<<<<< HEAD
-=======
     notificationTemplates = createMockRepository();
     const nqb = createMockQueryBuilder();
     nqb.getCount.mockResolvedValue(0);
     notificationTemplates.createQueryBuilder.mockReturnValue(nqb);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     graph = {
       createTemplate: jest.fn().mockResolvedValue({
@@ -98,12 +79,9 @@ describe('WhatsappTemplateService', () => {
         status: 'PENDING',
         category: 'UTILITY',
       }),
-<<<<<<< HEAD
-=======
       getTemplate: jest.fn(),
       findTemplatesByName: jest.fn(),
       deleteTemplate: jest.fn().mockResolvedValue(undefined),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     };
     // A connected account with a WABA + decrypted token, exactly as the real
     // resolver returns it.
@@ -125,10 +103,6 @@ describe('WhatsappTemplateService', () => {
         WhatsappTemplateService,
         { provide: getRepositoryToken(WhatsappTemplate), useValue: templates },
         { provide: getRepositoryToken(WhatsappAccount), useValue: accounts },
-<<<<<<< HEAD
-        { provide: MetaGraphClient, useValue: graph },
-        { provide: WhatsappAccountResolver, useValue: resolver },
-=======
         {
           provide: getRepositoryToken(NotificationTemplate),
           useValue: notificationTemplates,
@@ -139,7 +113,6 @@ describe('WhatsappTemplateService', () => {
           provide: ActivityAuditService,
           useValue: { record: jest.fn().mockResolvedValue(undefined) },
         },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ],
     }).compile();
     service = moduleRef.get(WhatsappTemplateService);
@@ -147,22 +120,6 @@ describe('WhatsappTemplateService', () => {
 
   afterEach(() => jest.clearAllMocks());
 
-<<<<<<< HEAD
-  // ───────────────────────── create → Meta → mirror ─────────────────────────
-
-  describe('create submits to Meta before persisting anything', () => {
-    it('creates on Meta and mirrors the response', async () => {
-      templates.findOne.mockResolvedValueOnce(null); // no duplicate
-      templates.create.mockImplementationOnce((t: any) => t);
-      templates.save.mockImplementationOnce(async (t: any) => ({ ...t, id: 'tpl1' }));
-
-      const res = await service.create(TENANT, {
-        name: 'appointment_reminder_review_test',
-        language: 'en_US',
-        category: 'UTILITY',
-        components: REVIEW_BODY,
-      } as any);
-=======
   const baseDto = (over: Record<string, unknown> = {}) =>
     ({
       name: 'x_template',
@@ -211,7 +168,6 @@ describe('WhatsappTemplateService', () => {
           components: REVIEW_BODY,
         }),
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       expect(graph.createTemplate).toHaveBeenCalledWith('waba-1', 'tok-1', {
         name: 'appointment_reminder_review_test',
@@ -225,32 +181,6 @@ describe('WhatsappTemplateService', () => {
           },
         ],
       });
-<<<<<<< HEAD
-      expect(res).toMatchObject({
-        provider_template_id: 'meta-tpl-1',
-        waba_id: 'waba-1',
-        status: WHATSAPP_TEMPLATE_STATUS.PENDING_REVIEW,
-      });
-    });
-
-    it('persists NOTHING when Meta rejects the template', async () => {
-      templates.findOne.mockResolvedValueOnce(null);
-      graph.createTemplate.mockRejectedValueOnce(
-        Object.assign(new Error('Meta rejected the request'), {
-          code: ErrorCode.UNPROCESSABLE_ENTITY,
-        }),
-      );
-
-      await expect(
-        service.create(TENANT, {
-          name: 'bad_template',
-          language: 'en_US',
-          category: 'UTILITY',
-          components: SIMPLE_BODY,
-        } as any),
-      ).rejects.toThrow();
-
-=======
       expect(res.components).toMatchObject({ parameter_format: 'POSITIONAL' });
     });
 
@@ -269,25 +199,12 @@ describe('WhatsappTemplateService', () => {
       const err = await service.create(TENANT, baseDto()).catch((e) => e);
       expect(err).toBeInstanceOf(AppError);
       expect(err.publicContext.meta.metaDetail).toMatch(/too many variables/);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // The whole point of calling Meta first: no misleading local draft.
       expect(templates.save).not.toHaveBeenCalled();
     });
 
     it('refuses to create when the tenant has no connected WABA', async () => {
       templates.findOne.mockResolvedValueOnce(null);
-<<<<<<< HEAD
-      resolver.forTenant.mockResolvedValueOnce({ id: 'acc-1', wabaId: undefined, accessToken: undefined });
-
-      await expect(
-        service.create(TENANT, {
-          name: 'x_template',
-          language: 'en_US',
-          category: 'UTILITY',
-          components: SIMPLE_BODY,
-        } as any),
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-=======
       resolver.forTenant.mockResolvedValueOnce({
         id: 'acc-1',
         wabaId: undefined,
@@ -297,7 +214,6 @@ describe('WhatsappTemplateService', () => {
       await expect(service.create(TENANT, baseDto())).rejects.toMatchObject({
         code: ErrorCode.UNPROCESSABLE_ENTITY,
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(graph.createTemplate).not.toHaveBeenCalled();
       expect(templates.save).not.toHaveBeenCalled();
     });
@@ -305,29 +221,6 @@ describe('WhatsappTemplateService', () => {
     it('rejects a duplicate name+language before calling Meta', async () => {
       templates.findOne.mockResolvedValueOnce({ id: 'existing' });
       await expect(
-<<<<<<< HEAD
-        service.create(TENANT, {
-          name: 'welcome',
-          language: 'en_US',
-          category: 'UTILITY',
-          components: SIMPLE_BODY,
-        } as any),
-      ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
-      expect(graph.createTemplate).not.toHaveBeenCalled();
-    });
-
-    it('rejects an account not in the tenant with 422, before calling Meta', async () => {
-      accounts.exists.mockResolvedValueOnce(false);
-      await expect(
-        service.create(TENANT, {
-          name: 'x_template',
-          language: 'en_US',
-          category: 'UTILITY',
-          accountId: 'bad',
-          components: SIMPLE_BODY,
-        } as any),
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-=======
         service.create(TENANT, baseDto({ name: 'welcome' })),
       ).rejects.toMatchObject({
         code: ErrorCode.CONFLICT,
@@ -360,7 +253,6 @@ describe('WhatsappTemplateService', () => {
       ).rejects.toMatchObject({
         code: ErrorCode.UNPROCESSABLE_ENTITY,
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(graph.createTemplate).not.toHaveBeenCalled();
     });
 
@@ -369,20 +261,10 @@ describe('WhatsappTemplateService', () => {
       templates.create.mockImplementationOnce((t: any) => t);
       templates.save.mockImplementationOnce(async (t: any) => t);
 
-<<<<<<< HEAD
-      await service.create(TENANT, {
-        name: 'x_template',
-        language: 'ar',
-        category: 'UTILITY',
-        accountId: 'acc-9',
-        components: SIMPLE_BODY,
-      } as any);
-=======
       await service.create(
         TENANT,
         baseDto({ language: 'ar', accountId: 'acc-9' }),
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       // Tenant id is always the first argument — a caller cannot reach another
       // tenant's account by naming its id.
@@ -391,127 +273,21 @@ describe('WhatsappTemplateService', () => {
     });
 
     it("prefers Meta's category when Meta re-categorises the template", async () => {
-<<<<<<< HEAD
-      templates.findOne.mockResolvedValueOnce(null);
-      templates.create.mockImplementationOnce((t: any) => t);
-      templates.save.mockImplementationOnce(async (t: any) => t);
-=======
       happyPersistence();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       graph.createTemplate.mockResolvedValueOnce({
         id: 'meta-tpl-2',
         status: 'PENDING',
         category: 'MARKETING',
       });
 
-<<<<<<< HEAD
-      const res = await service.create(TENANT, {
-        name: 'promo_template',
-        language: 'en_US',
-        category: 'UTILITY',
-        components: SIMPLE_BODY,
-      } as any);
-
-=======
       const res = await service.create(
         TENANT,
         baseDto({ name: 'promo_template' }),
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(res.category).toBe('MARKETING');
     });
   });
 
-<<<<<<< HEAD
-  // ──────────────────────── component structure rules ───────────────────────
-
-  describe('component validation (the rules Meta would otherwise reject opaquely)', () => {
-    const create = (components: unknown) =>
-      service.create(TENANT, {
-        name: 'x_template',
-        language: 'en_US',
-        category: 'UTILITY',
-        components,
-      } as any);
-
-    beforeEach(() => templates.findOne.mockResolvedValue(null));
-
-    it('requires exactly one BODY', async () => {
-      await expect(create([{ type: 'FOOTER', text: 'Bye' }])).rejects.toMatchObject({
-        code: ErrorCode.UNPROCESSABLE_ENTITY,
-      });
-      await expect(
-        create([
-          { type: 'BODY', text: 'a' },
-          { type: 'BODY', text: 'b' },
-        ]),
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-      expect(graph.createTemplate).not.toHaveBeenCalled();
-    });
-
-    it('rejects placeholders with no example values', async () => {
-      await expect(
-        create([{ type: 'BODY', text: 'Hello {{1}}, see you on {{2}}.' }]),
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-      expect(graph.createTemplate).not.toHaveBeenCalled();
-    });
-
-    it('rejects an example count that does not match the placeholder count', async () => {
-      await expect(
-        create([
-          { type: 'BODY', text: 'Hello {{1}}, see you on {{2}}.', example: ['Mohamed'] },
-        ]),
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-      expect(graph.createTemplate).not.toHaveBeenCalled();
-    });
-
-    it('rejects a component text that is blank', async () => {
-      await expect(create([{ type: 'BODY', text: '   ' }])).rejects.toMatchObject({
-        code: ErrorCode.UNPROCESSABLE_ENTITY,
-      });
-    });
-
-    it('rejects a URL button with no url', async () => {
-      await expect(
-        create([
-          ...SIMPLE_BODY,
-          { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Open' }] },
-        ]),
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-    });
-
-    it('maps a HEADER example to Meta\'s flat header_text shape', async () => {
-      templates.create.mockImplementationOnce((t: any) => t);
-      templates.save.mockImplementationOnce(async (t: any) => t);
-
-      await create([
-        { type: 'HEADER', text: 'Reminder for {{1}}', example: ['Mohamed'] },
-        ...SIMPLE_BODY,
-      ]);
-
-      const sent = graph.createTemplate.mock.calls[0][2];
-      expect(sent.components[0]).toMatchObject({
-        type: 'HEADER',
-        format: 'TEXT',
-        example: { header_text: ['Mohamed'] },
-      });
-    });
-
-    it('passes quick-reply buttons through unchanged', async () => {
-      templates.create.mockImplementationOnce((t: any) => t);
-      templates.save.mockImplementationOnce(async (t: any) => t);
-
-      await create([
-        ...SIMPLE_BODY,
-        { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Confirm' }] },
-      ]);
-
-      const sent = graph.createTemplate.mock.calls[0][2];
-      expect(sent.components[1]).toEqual({
-        type: 'BUTTONS',
-        buttons: [{ type: 'QUICK_REPLY', text: 'Confirm' }],
-      });
-=======
   // ─────────────────── pre-submission validation (the bug) ──────────────────
 
   describe('pre-submission validation', () => {
@@ -538,7 +314,6 @@ describe('WhatsappTemplateService', () => {
         err.publicContext.validation.issues.map((i: any) => i.code),
       ).toContain('VARIABLE_ORDER');
       expect(graph.createTemplate).not.toHaveBeenCalled();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('blocks a body that starts/ends with a placeholder, naming the field', async () => {
@@ -1281,101 +1056,10 @@ describe('WhatsappTemplateService', () => {
     expect(res.status).toBe(WHATSAPP_TEMPLATE_STATUS.DISABLED);
   });
 
-<<<<<<< HEAD
-  // ─────────────────── GAP-002: centralized transition guard ────────────────
-
-  describe('GAP-002 — `approved` is reachable only from Meta', () => {
-    it('setStatus refuses to set APPROVED directly', async () => {
-      templates.findOne.mockResolvedValueOnce({ id: 'tpl1', status: 'PENDING_REVIEW' });
-      await expect(
-        service.setStatus(TENANT, 'tpl1', WHATSAPP_TEMPLATE_STATUS.APPROVED),
-      ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
-      expect(templates.save).not.toHaveBeenCalled();
-    });
-
-    it('update() refuses to set APPROVED directly', async () => {
-      templates.findOne.mockResolvedValueOnce({ id: 'tpl1', status: 'PENDING_REVIEW' });
-      await expect(
-        service.update(TENANT, 'tpl1', { status: WHATSAPP_TEMPLATE_STATUS.APPROVED } as any),
-      ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
-      expect(templates.save).not.toHaveBeenCalled();
-    });
-
-    it('create() ignores a smuggled `status` — the stored status is Meta\'s', async () => {
-      templates.findOne.mockResolvedValueOnce(null);
-      templates.create.mockImplementationOnce((t: any) => t);
-      templates.save.mockImplementationOnce(async (t: any) => t);
-
-      // `status` is not on CreateWhatsappTemplateDto at all (the global
-      // ValidationPipe's forbidNonWhitelisted would already 400 it over HTTP).
-      // Even reaching the service directly with it, it cannot influence the row.
-      const res = await service.create(TENANT, {
-        name: 'sneaky_template',
-        language: 'en_US',
-        category: 'UTILITY',
-        components: SIMPLE_BODY,
-        status: WHATSAPP_TEMPLATE_STATUS.APPROVED,
-      } as any);
-
-      expect(res.status).toBe(WHATSAPP_TEMPLATE_STATUS.PENDING_REVIEW);
-    });
-
-    it('an APPROVED template from Meta IS stored as approved', async () => {
-      templates.findOne.mockResolvedValueOnce(null);
-      templates.create.mockImplementationOnce((t: any) => t);
-      templates.save.mockImplementationOnce(async (t: any) => t);
-      graph.createTemplate.mockResolvedValueOnce({ id: 'm2', status: 'APPROVED' });
-
-      const res = await service.create(TENANT, {
-        name: 'auto_approved',
-        language: 'en_US',
-        category: 'UTILITY',
-        components: SIMPLE_BODY,
-      } as any);
-
-      expect(res.status).toBe(WHATSAPP_TEMPLATE_STATUS.APPROVED);
-    });
-
-    it('an UNKNOWN Meta status is never treated as sendable', async () => {
-      templates.findOne.mockResolvedValueOnce(null);
-      templates.create.mockImplementationOnce((t: any) => t);
-      templates.save.mockImplementationOnce(async (t: any) => t);
-      graph.createTemplate.mockResolvedValueOnce({ id: 'm3', status: 'SOME_NEW_META_STATUS' });
-
-      const res = await service.create(TENANT, {
-        name: 'unknown_status',
-        language: 'en_US',
-        category: 'UTILITY',
-        components: SIMPLE_BODY,
-      } as any);
-
-      expect(res.status).toBe(WHATSAPP_TEMPLATE_STATUS.PENDING_REVIEW);
-    });
-  });
-
-  it('getSendableTemplate requires APPROVED status', async () => {
-    templates.findOne.mockResolvedValueOnce({ id: 'tpl1', status: WHATSAPP_TEMPLATE_STATUS.DRAFT });
-    await expect(service.getSendableTemplate(TENANT, 'tpl1')).rejects.toMatchObject({
-      code: ErrorCode.UNPROCESSABLE_ENTITY,
-=======
   it('setStatus rejects an invalid status', async () => {
     await expect(
       service.setStatus(TENANT, 'tpl1', 'bogus'),
     ).rejects.toMatchObject({
-      code: ErrorCode.BAD_REQUEST,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
-    });
-  });
-
-  it('setStatus applies a valid, tenant-settable status', async () => {
-    templates.findOne.mockResolvedValueOnce({ id: 'tpl1', status: 'DRAFT' });
-    templates.save.mockImplementationOnce(async (t: any) => t);
-    const res = await service.setStatus(TENANT, 'tpl1', WHATSAPP_TEMPLATE_STATUS.DISABLED);
-    expect(res.status).toBe(WHATSAPP_TEMPLATE_STATUS.DISABLED);
-  });
-
-  it('setStatus rejects an invalid status', async () => {
-    await expect(service.setStatus(TENANT, 'tpl1', 'bogus')).rejects.toMatchObject({
       code: ErrorCode.BAD_REQUEST,
     });
   });

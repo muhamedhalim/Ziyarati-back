@@ -18,11 +18,8 @@ export const AUTH_ABUSE_LIMITER_SCOPE = {
   RESET_ACCOUNT: 'reset_account',
   RESET_INVALID: 'reset_invalid',
   REGISTER_IDENTITY: 'register_identity',
-<<<<<<< HEAD
-=======
   // RL-07: per resolved client address, opt-in (AUTH_REGISTER_OWNER_MAX_PER_CLIENT).
   REGISTER_CLIENT: 'register_client',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   REGISTER_ENDPOINT: 'register_endpoint',
 } as const;
 

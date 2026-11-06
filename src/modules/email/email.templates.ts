@@ -35,11 +35,8 @@ export type EmailTemplateKey =
   | 'subscription_expiring_soon'
   | 'subscription_entered_grace'
   | 'subscription_grace_ending_soon'
-<<<<<<< HEAD
-=======
   | 'free_access_started'
   | 'free_access_expiring'
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   | 'staff_invitation'
   | 'staff_credentials'
   | 'security_alert'
@@ -87,19 +84,6 @@ const esc = (v: unknown): string =>
 const isArabic = (ctx: RenderContext): boolean => ctx.locale === 'ar';
 
 /** Picks English or Arabic copy for the active locale — the ONE place this decision is made. */
-<<<<<<< HEAD
-const t = (ctx: RenderContext, en: string, ar: string): string => (isArabic(ctx) ? ar : en);
-
-function layout(title: string, body: string, ctx: RenderContext): string {
-  const brand = esc(ctx.brand ?? 'Ziyarati');
-  const dir = isArabic(ctx) ? 'rtl' : 'ltr';
-  const lang = isArabic(ctx) ? 'ar' : 'en';
-  const footer = t(
-    ctx,
-    `You are receiving this email from ${brand}. If this wasn't you, you can ignore it.`,
-    `تصلك هذه الرسالة من ${brand}. إذا لم يكن هذا أنت، يمكنك تجاهلها.`,
-  );
-=======
 const t = (ctx: RenderContext, en: string, ar: string): string =>
   isArabic(ctx) ? ar : en;
 
@@ -124,7 +108,6 @@ function layout(
       `You are receiving this email from ${brand}. If this wasn't you, you can ignore it.`,
       `تصلك هذه الرسالة من ${brand}. إذا لم يكن هذا أنت، يمكنك تجاهلها.`,
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   return `<!doctype html><html dir="${dir}" lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;background:#f5f7fa;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#1f2a37" dir="${dir}">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:24px 0"><tr><td align="center">
@@ -138,21 +121,14 @@ ${footer}
 
 const btn = (label: string, url: string): string =>
   `<a href="${esc(url)}" style="display:inline-block;background:#0f766e;color:#fff;text-decoration:none;padding:11px 22px;border-radius:8px;font-weight:600">${esc(label)}</a>`;
-<<<<<<< HEAD
-const p = (html: string): string => `<p style="margin:0 0 14px;line-height:1.6">${html}</p>`;
-const h = (t: string): string => `<h1 style="margin:0 0 16px;font-size:20px">${esc(t)}</h1>`;
-=======
 const p = (html: string): string =>
   `<p style="margin:0 0 14px;line-height:1.6">${html}</p>`;
 const h = (t: string): string =>
   `<h1 style="margin:0 0 16px;font-size:20px">${esc(t)}</h1>`;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /** One labeled row inside a credentials box (e.g. email / temporary password). */
 const credRow = (label: string, value: string): string =>
   `<tr><td style="padding:6px 0 0;color:#5b6b7c;font-size:12px">${esc(label)}</td></tr>
    <tr><td style="padding:0 0 10px;font-family:ui-monospace,Consolas,monospace;font-size:15px;font-weight:600;word-break:break-all">${esc(value)}</td></tr>`;
-<<<<<<< HEAD
-=======
 
 /**
  * Table-based "N days left" card — large number, caption, optional sub-line.
@@ -207,7 +183,6 @@ const ratingRow = (
     `<td align="${rtl ? 'left' : 'right'}" style="font-size:12px;color:#8a97a8">${esc(highLabel)}</td></tr></table>`
   );
 };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /** Standard action email: heading + intro + button + fallback link. */
 function action(
@@ -223,17 +198,12 @@ function action(
     h(title) +
     p(esc(greeting)) +
     p(esc(intro)) +
-<<<<<<< HEAD
-    (cta ? `<p style="margin:20px 0">${btn(cta.label, cta.url)}</p>` +
-      p(`<span style="color:#8a97a8;font-size:13px">${linkNote} ${esc(cta.url)}</span>`) : '') +
-=======
     (cta
       ? `<p style="margin:20px 0">${btn(cta.label, cta.url)}</p>` +
         p(
           `<span style="color:#8a97a8;font-size:13px">${linkNote} ${esc(cta.url)}</span>`,
         )
       : '') +
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     (outro ? p(esc(outro)) : '');
   const text = [
     title,
@@ -248,12 +218,8 @@ function action(
   return { subject: title, html: layout(title, body, ctx), text };
 }
 
-<<<<<<< HEAD
-const name = (v: EmailVars, ctx: RenderContext): string => s(v.name, t(ctx, 'there', 'عزيزي العميل'));
-=======
 const name = (v: EmailVars, ctx: RenderContext): string =>
   s(v.name, t(ctx, 'there', 'عزيزي العميل'));
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /** Arabic greeting reads naturally as "مرحبًا NAME،" (comma-equivalent), matching "Hi NAME," in structure. */
 const greet = (v: EmailVars, ctx: RenderContext): string =>
   t(ctx, `Hi ${name(v, ctx)},`, `مرحبًا ${name(v, ctx)}،`);
@@ -266,29 +232,21 @@ export const EMAIL_TEMPLATES: Record<
 > = {
   welcome: (v, ctx) =>
     action(
-<<<<<<< HEAD
-      t(ctx, 'Welcome to ' + s(ctx.brand ?? 'Ziyarati'), 'مرحبًا بك في ' + s(ctx.brand ?? 'Ziyarati')),
-=======
       t(
         ctx,
         'Welcome to ' + s(ctx.brand ?? EMAIL_BRAND_NAME),
         'مرحبًا بك في ' + s(ctx.brand ?? EMAIL_BRAND_NAME),
       ),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       greet(v, ctx),
       t(
         ctx,
         `Your clinic "${s(v.clinicName, 'account')}" is set up. Let's get you started.`,
         `تم إعداد عيادتك "${s(v.clinicName, 'الحساب')}". لنبدأ معًا.`,
       ),
-<<<<<<< HEAD
-      { label: t(ctx, 'Open dashboard', 'فتح لوحة التحكم'), url: `${ctx.appUrl}/app/dashboard` },
-=======
       {
         label: t(ctx, 'Open dashboard', 'فتح لوحة التحكم'),
         url: `${ctx.appUrl}/app/dashboard`,
       },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       t(ctx, "We're glad to have you on board.", 'يسعدنا انضمامك إلينا.'),
       ctx,
     ),
@@ -297,10 +255,6 @@ export const EMAIL_TEMPLATES: Record<
     action(
       t(ctx, 'Verify your email', 'تأكيد بريدك الإلكتروني'),
       greet(v, ctx),
-<<<<<<< HEAD
-      t(ctx, 'Please confirm your email address to activate your account.', 'يرجى تأكيد بريدك الإلكتروني لتفعيل حسابك.'),
-      { label: t(ctx, 'Verify email', 'تأكيد البريد الإلكتروني'), url: s(v.verifyUrl) },
-=======
       t(
         ctx,
         'Please confirm your email address to activate your account.',
@@ -310,7 +264,6 @@ export const EMAIL_TEMPLATES: Record<
         label: t(ctx, 'Verify email', 'تأكيد البريد الإلكتروني'),
         url: s(v.verifyUrl),
       },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       t(ctx, 'This link expires soon.', 'ستنتهي صلاحية هذا الرابط قريبًا.'),
       ctx,
     ),
@@ -324,14 +277,10 @@ export const EMAIL_TEMPLATES: Record<
         'We received a request to reset your password. If you made this request, click below.',
         'تلقينا طلبًا لإعادة تعيين كلمة المرور الخاصة بك. إذا كنت من قدّم هذا الطلب، انقر أدناه.',
       ),
-<<<<<<< HEAD
-      { label: t(ctx, 'Reset password', 'إعادة تعيين كلمة المرور'), url: s(v.resetUrl) },
-=======
       {
         label: t(ctx, 'Reset password', 'إعادة تعيين كلمة المرور'),
         url: s(v.resetUrl),
       },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       t(
         ctx,
         "If you didn't request this, no action is needed — your password is unchanged.",
@@ -349,10 +298,6 @@ export const EMAIL_TEMPLATES: Record<
         `Your appointment${v.service ? ` for ${s(v.service)}` : ''} is confirmed for ${s(v.dateTime)}${v.clinicName ? ` at ${s(v.clinicName)}` : ''}.`,
         `تم تأكيد موعدك${v.service ? ` لخدمة ${s(v.service)}` : ''} بتاريخ ${s(v.dateTime)}${v.clinicName ? ` في ${s(v.clinicName)}` : ''}.`,
       ),
-<<<<<<< HEAD
-      v.detailsUrl ? { label: t(ctx, 'View appointment', 'عرض الموعد'), url: s(v.detailsUrl) } : null,
-      t(ctx, 'Please arrive a few minutes early.', 'يرجى الحضور قبل الموعد بدقائق قليلة.'),
-=======
       v.detailsUrl
         ? {
             label: t(ctx, 'View appointment', 'عرض الموعد'),
@@ -364,7 +309,6 @@ export const EMAIL_TEMPLATES: Record<
         'Please arrive a few minutes early.',
         'يرجى الحضور قبل الموعد بدقائق قليلة.',
       ),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ctx,
     ),
 
@@ -377,16 +321,12 @@ export const EMAIL_TEMPLATES: Record<
         `This is a reminder of your appointment${v.service ? ` for ${s(v.service)}` : ''} on ${s(v.dateTime)}${v.clinicName ? ` at ${s(v.clinicName)}` : ''}.`,
         `هذا تذكير بموعدك${v.service ? ` لخدمة ${s(v.service)}` : ''} بتاريخ ${s(v.dateTime)}${v.clinicName ? ` في ${s(v.clinicName)}` : ''}.`,
       ),
-<<<<<<< HEAD
-      v.detailsUrl ? { label: t(ctx, 'View appointment', 'عرض الموعد'), url: s(v.detailsUrl) } : null,
-=======
       v.detailsUrl
         ? {
             label: t(ctx, 'View appointment', 'عرض الموعد'),
             url: s(v.detailsUrl),
           }
         : null,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       '',
       ctx,
     ),
@@ -400,13 +340,9 @@ export const EMAIL_TEMPLATES: Record<
         `Your appointment on ${s(v.dateTime)} has been cancelled${v.reason ? `: ${s(v.reason)}` : '.'}`,
         `تم إلغاء موعدك بتاريخ ${s(v.dateTime)}${v.reason ? `: ${s(v.reason)}` : '.'}`,
       ),
-<<<<<<< HEAD
-      v.rebookUrl ? { label: t(ctx, 'Book again', 'حجز موعد جديد'), url: s(v.rebookUrl) } : null,
-=======
       v.rebookUrl
         ? { label: t(ctx, 'Book again', 'حجز موعد جديد'), url: s(v.rebookUrl) }
         : null,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       '',
       ctx,
     ),
@@ -415,10 +351,6 @@ export const EMAIL_TEMPLATES: Record<
     action(
       t(ctx, 'Appointment rescheduled', 'تم تغيير موعد الحجز'),
       greet(v, ctx),
-<<<<<<< HEAD
-      t(ctx, `Your appointment has been moved to ${s(v.dateTime)}.`, `تم نقل موعدك إلى ${s(v.dateTime)}.`),
-      v.detailsUrl ? { label: t(ctx, 'View appointment', 'عرض الموعد'), url: s(v.detailsUrl) } : null,
-=======
       t(
         ctx,
         `Your appointment has been moved to ${s(v.dateTime)}.`,
@@ -430,7 +362,6 @@ export const EMAIL_TEMPLATES: Record<
             url: s(v.detailsUrl),
           }
         : null,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       '',
       ctx,
     ),
@@ -445,10 +376,6 @@ export const EMAIL_TEMPLATES: Record<
         `فاتورة ${s(v.invoiceNumber, '')} بمبلغ ${s(v.amount)} متاحة الآن لباقة ${s(v.planName, 'اشتراكك')}.`,
       ),
       v.invoiceUrl
-<<<<<<< HEAD
-        ? { label: t(ctx, 'View invoice', 'عرض الفاتورة'), url: s(v.invoiceUrl) }
-        : { label: t(ctx, 'View billing', 'عرض الفوترة'), url: `${ctx.appUrl}/app/billing` },
-=======
         ? {
             label: t(ctx, 'View invoice', 'عرض الفاتورة'),
             url: s(v.invoiceUrl),
@@ -457,7 +384,6 @@ export const EMAIL_TEMPLATES: Record<
             label: t(ctx, 'View billing', 'عرض الفوترة'),
             url: `${ctx.appUrl}/app/billing`,
           },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       '',
       ctx,
     ),
@@ -466,10 +392,6 @@ export const EMAIL_TEMPLATES: Record<
     action(
       t(ctx, 'Payment received', 'تم استلام الدفعة'),
       greet(v, ctx),
-<<<<<<< HEAD
-      t(ctx, `We received your payment of ${s(v.amount)}. Thank you!`, `تم استلام دفعتك بمبلغ ${s(v.amount)}. شكرًا لك!`),
-      v.receiptUrl ? { label: t(ctx, 'View receipt', 'عرض الإيصال'), url: s(v.receiptUrl) } : null,
-=======
       t(
         ctx,
         `We received your payment of ${s(v.amount)}. Thank you!`,
@@ -478,7 +400,6 @@ export const EMAIL_TEMPLATES: Record<
       v.receiptUrl
         ? { label: t(ctx, 'View receipt', 'عرض الإيصال'), url: s(v.receiptUrl) }
         : null,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       '',
       ctx,
     ),
@@ -492,33 +413,14 @@ export const EMAIL_TEMPLATES: Record<
         `We couldn't process your payment of ${s(v.amount)}${v.reason ? ` (${s(v.reason)})` : ''}. Please update your payment method to avoid interruption.`,
         `تعذّر معالجة دفعتك بمبلغ ${s(v.amount)}${v.reason ? ` (${s(v.reason)})` : ''}. يرجى تحديث وسيلة الدفع لتجنّب انقطاع الخدمة.`,
       ),
-<<<<<<< HEAD
-      { label: t(ctx, 'Update payment', 'تحديث وسيلة الدفع'), url: `${ctx.appUrl}/app/billing` },
-=======
       {
         label: t(ctx, 'Update payment', 'تحديث وسيلة الدفع'),
         url: `${ctx.appUrl}/app/billing`,
       },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       '',
       ctx,
     ),
 
-<<<<<<< HEAD
-  trial_ending: (v, ctx) =>
-    action(
-      t(ctx, 'Your trial is ending', 'فترتك التجريبية على وشك الانتهاء'),
-      greet(v, ctx),
-      t(
-        ctx,
-        `Your free trial ends in ${s(v.daysLeft, 'a few')} day(s). Upgrade now to keep access to all features.`,
-        `تنتهي فترتك التجريبية المجانية خلال ${s(v.daysLeft, 'أيام قليلة')} يوم. قم بالترقية الآن للاحتفاظ بجميع الميزات.`,
-      ),
-      { label: t(ctx, 'Choose a plan', 'اختر باقة'), url: `${ctx.appUrl}/app/billing` },
-      '',
-      ctx,
-    ),
-=======
   /**
    * The free-trial family — ONE skeleton, three stages (`v.stage`): WELCOME,
    * FOLLOW_UP and FINAL, differing only in copy, the primary button and whether
@@ -689,16 +591,11 @@ export const EMAIL_TEMPLATES: Record<
       text,
     };
   },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   subscription_activated: (v, ctx) =>
     action(
       t(ctx, 'Subscription activated', 'تم تفعيل الاشتراك'),
       greet(v, ctx),
-<<<<<<< HEAD
-      t(ctx, `Your ${s(v.planName, '')} subscription is now active.`, `تم تفعيل اشتراكك في باقة ${s(v.planName, '')}.`),
-      { label: t(ctx, 'Go to dashboard', 'الذهاب إلى لوحة التحكم'), url: `${ctx.appUrl}/app/dashboard` },
-=======
       t(
         ctx,
         `Your ${s(v.planName, '')} subscription is now active.`,
@@ -708,7 +605,6 @@ export const EMAIL_TEMPLATES: Record<
         label: t(ctx, 'Go to dashboard', 'الذهاب إلى لوحة التحكم'),
         url: `${ctx.appUrl}/app/dashboard`,
       },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       '',
       ctx,
     ),
@@ -736,14 +632,10 @@ export const EMAIL_TEMPLATES: Record<
         `Your subscription has been cancelled${v.endsAt ? ` and access continues until ${s(v.endsAt)}` : ''}.`,
         `تم إلغاء اشتراكك${v.endsAt ? `، ويستمر الوصول حتى ${s(v.endsAt)}` : ''}.`,
       ),
-<<<<<<< HEAD
-      { label: t(ctx, 'Reactivate', 'إعادة التفعيل'), url: `${ctx.appUrl}/app/billing` },
-=======
       {
         label: t(ctx, 'Reactivate', 'إعادة التفعيل'),
         url: `${ctx.appUrl}/app/billing`,
       },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       '',
       ctx,
     ),
@@ -760,67 +652,48 @@ export const EMAIL_TEMPLATES: Record<
         `Your ${s(v.planName, '')} subscription ends on ${s(v.endsAt)}. Renew to avoid any interruption.`,
         `ينتهي اشتراكك في باقة ${s(v.planName, '')} بتاريخ ${s(v.endsAt)}. جدّده لتجنّب أي انقطاع في الخدمة.`,
       ),
-<<<<<<< HEAD
-      { label: t(ctx, 'Manage subscription', 'إدارة الاشتراك'), url: `${ctx.appUrl}/app/billing` },
-=======
       {
         label: t(ctx, 'Manage subscription', 'إدارة الاشتراك'),
         url: `${ctx.appUrl}/app/billing`,
       },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       '',
       ctx,
     ),
 
   subscription_entered_grace: (v, ctx) =>
     action(
-<<<<<<< HEAD
-      t(ctx, 'Your subscription has ended — grace period active', 'انتهى اشتراكك — فترة السماح سارية'),
-=======
       t(
         ctx,
         'Your subscription has ended — grace period active',
         'انتهى اشتراكك — فترة السماح سارية',
       ),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       greet(v, ctx),
       t(
         ctx,
         `Your ${s(v.planName, '')} subscription ended on ${s(v.endsAt)}. You keep full access until ${s(v.graceEndsAt)} while you renew — nothing has been charged automatically.`,
         `انتهى اشتراكك في باقة ${s(v.planName, '')} بتاريخ ${s(v.endsAt)}. ستحتفظ بالوصول الكامل حتى ${s(v.graceEndsAt)} ريثما تجدّد اشتراكك — لم يتم خصم أي مبلغ تلقائيًا.`,
       ),
-<<<<<<< HEAD
-      { label: t(ctx, 'Renew now', 'جدّد الآن'), url: `${ctx.appUrl}/app/billing` },
-=======
       {
         label: t(ctx, 'Renew now', 'جدّد الآن'),
         url: `${ctx.appUrl}/app/billing`,
       },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       '',
       ctx,
     ),
 
   subscription_grace_ending_soon: (v, ctx) =>
     action(
-<<<<<<< HEAD
-      t(ctx, 'Your grace period is ending soon', 'فترة السماح على وشك الانتهاء'),
-=======
       t(
         ctx,
         'Your grace period is ending soon',
         'فترة السماح على وشك الانتهاء',
       ),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       greet(v, ctx),
       t(
         ctx,
         `Your grace period ends on ${s(v.graceEndsAt)}. After that, new billable actions will be paused until you renew — your existing data stays fully accessible.`,
         `تنتهي فترة السماح بتاريخ ${s(v.graceEndsAt)}. بعد ذلك، ستُعلَّق الإجراءات القابلة للفوترة الجديدة حتى تجدّد اشتراكك — تظل بياناتك الحالية متاحة بالكامل.`,
       ),
-<<<<<<< HEAD
-      { label: t(ctx, 'Renew now', 'جدّد الآن'), url: `${ctx.appUrl}/app/billing` },
-=======
       {
         label: t(ctx, 'Renew now', 'جدّد الآن'),
         url: `${ctx.appUrl}/app/billing`,
@@ -863,7 +736,6 @@ export const EMAIL_TEMPLATES: Record<
         label: t(ctx, 'Subscribe now', 'اشترك الآن'),
         url: `${ctx.appUrl}/app/billing`,
       },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       '',
       ctx,
     ),
@@ -877,14 +749,10 @@ export const EMAIL_TEMPLATES: Record<
         `${s(v.inviterName, 'A clinic admin')} invited you to join ${s(v.clinicName, 'their clinic')}${v.role ? ` as ${s(v.role)}` : ''}.`,
         `دعاك ${s(v.inviterName, 'مسؤول العيادة')} للانضمام إلى ${s(v.clinicName, 'عيادتهم')}${v.role ? ` بصفة ${s(v.role)}` : ''}.`,
       ),
-<<<<<<< HEAD
-      { label: t(ctx, 'Accept invitation', 'قبول الدعوة'), url: s(v.invitationUrl) },
-=======
       {
         label: t(ctx, 'Accept invitation', 'قبول الدعوة'),
         url: s(v.invitationUrl),
       },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       t(ctx, 'This invitation may expire.', 'قد تنتهي صلاحية هذه الدعوة.'),
       ctx,
     ),
@@ -937,11 +805,6 @@ export const EMAIL_TEMPLATES: Record<
     action(
       t(ctx, 'Security alert', 'تنبيه أمني'),
       greet(v, ctx),
-<<<<<<< HEAD
-      s(v.message, t(ctx, 'We detected an important security event on your account.', 'رصدنا نشاطًا أمنيًا مهمًا على حسابك.')),
-      v.actionUrl ? { label: t(ctx, 'Review activity', 'مراجعة النشاط'), url: s(v.actionUrl) } : null,
-      t(ctx, 'If this was you, no action is needed.', 'إذا كان هذا أنت، فلا حاجة لاتخاذ أي إجراء.'),
-=======
       s(
         v.message,
         t(
@@ -961,7 +824,6 @@ export const EMAIL_TEMPLATES: Record<
         'If this was you, no action is needed.',
         'إذا كان هذا أنت، فلا حاجة لاتخاذ أي إجراء.',
       ),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ctx,
     ),
 
@@ -970,16 +832,12 @@ export const EMAIL_TEMPLATES: Record<
       s(v.title, t(ctx, 'Notification', 'إشعار')),
       greetDoctor(v, ctx),
       s(v.message),
-<<<<<<< HEAD
-      v.actionUrl ? { label: s(v.actionLabel, t(ctx, 'View', 'عرض')), url: s(v.actionUrl) } : null,
-=======
       v.actionUrl
         ? {
             label: s(v.actionLabel, t(ctx, 'View', 'عرض')),
             url: s(v.actionUrl),
           }
         : null,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       '',
       ctx,
     ),
@@ -989,16 +847,12 @@ export const EMAIL_TEMPLATES: Record<
       s(v.title, t(ctx, 'Notification', 'إشعار')),
       greet(v, ctx),
       s(v.message),
-<<<<<<< HEAD
-      v.actionUrl ? { label: s(v.actionLabel, t(ctx, 'View', 'عرض')), url: s(v.actionUrl) } : null,
-=======
       v.actionUrl
         ? {
             label: s(v.actionLabel, t(ctx, 'View', 'عرض')),
             url: s(v.actionUrl),
           }
         : null,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       '',
       ctx,
     ),
@@ -1008,12 +862,6 @@ export const EMAIL_TEMPLATES: Record<
       s(v.title, t(ctx, 'Notification', 'إشعار')),
       greet(v, ctx),
       s(v.message),
-<<<<<<< HEAD
-      v.actionUrl ? { label: s(v.actionLabel, t(ctx, 'Open', 'فتح')), url: s(v.actionUrl) } : null,
-      '',
-      ctx,
-    ),
-=======
       v.actionUrl
         ? {
             label: s(v.actionLabel, t(ctx, 'Open', 'فتح')),
@@ -1072,7 +920,6 @@ export const EMAIL_TEMPLATES: Record<
 
     return { subject, html: layout(subject, body, ctx), text };
   },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 };
 
 /** Variables that describe the care being given. Dropped from appointment notices unless the platform opts in. */

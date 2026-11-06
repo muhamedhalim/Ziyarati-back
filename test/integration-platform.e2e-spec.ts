@@ -62,17 +62,11 @@ import { QueueService } from '../src/queue/queue.service';
 
 const API = '/api/v1';
 
-<<<<<<< HEAD
-/** Signs exactly like the receiver verifies: HMAC over "{ts}.{rawBody}". */
-=======
 /** Signs exactly like the receiver verifies: HMAC over "{ts}.{rawBody}" (the legacy v1 scheme). */
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 function signInbound(secret: string, ts: string, rawBody: string): string {
   return `sha256=${createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex')}`;
 }
 
-<<<<<<< HEAD
-=======
 /** v2: HMAC over "{ts}\n{eventId}\n{eventType}\n{rawBody}" — the event id and type are SIGNED (SEC-01). */
 function signInboundV2(
   secret: string,
@@ -86,7 +80,6 @@ function signInboundV2(
     .digest('hex')}`;
 }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 function nowSeconds(): string {
   return String(Math.floor(Date.now() / 1000));
 }
@@ -160,8 +153,6 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
   const drainOutboxOnce = (): Promise<void> =>
     (relay as unknown as { drainBatch: () => Promise<void> }).drainBatch();
 
-<<<<<<< HEAD
-=======
   /**
    * Runs the real relay until THIS row has been published. One batch claims at most OUTBOX_BATCH (100)
    * rows, oldest first, and the e2e database is shared by every suite that ran before this one - each
@@ -178,7 +169,6 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
     }
   };
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   beforeAll(async () => {
     e2e = await createE2eApp();
     owner = await createOwnerFixture(e2e, 'intplat');
@@ -199,12 +189,9 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
         services.create({
           tenant: { id: owner.tenantId } as Tenant,
           name: `Consult ${randomUUID().slice(0, 6)}`,
-<<<<<<< HEAD
-=======
           // `services.public_slug` is NOT NULL (unique per tenant); direct inserts
           // bypass ServiceService, which is what normally generates it.
           public_slug: `consult-${randomUUID().slice(0, 8)}`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           duration_minutes: 30,
           is_active: true,
         }),
@@ -386,11 +373,6 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
           externalId,
           data: { title: 'Hygienist', matchEmail: `newstaff-${randomUUID().slice(0, 6)}@example.test`, fullName: 'New Staff' },
         })
-<<<<<<< HEAD
-        .expect(200);
-
-      expect(res.body.outcome).toBe('conflicted');
-=======
         // Audit remediation F01: a record that was NOT applied is an explicit 409,
         // never an ambiguous 200 (previously asserted 200 + outcome "conflicted").
         .expect(409);
@@ -398,7 +380,6 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
       expect(res.body.code).toBe('CONFLICT');
       expect(res.body.context).toMatchObject({ outcome: 'conflicted', reason: 'staff_requires_account', internalId: null });
       expect(res.body.message).toMatch(/queued for the clinic to review/);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       // A durable conflict WITH its reason code…
       const conflict = await e2e.dataSource.getRepository(IntegrationConflict).findOne({
@@ -687,11 +668,7 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
       expect(await queueService.queue(QUEUE.INTEGRATION_IMPORT).getJob(dedupeKey)).toBeFalsy();
 
       // The REAL relay claims the row and publishes it — no reimplementation.
-<<<<<<< HEAD
-      await drainOutboxOnce();
-=======
       await drainOutboxUntilPublished(dedupeKey);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       const published = await e2e.dataSource.getRepository(OutboxJob).findOne({ where: { dedupe_key: dedupeKey } });
       expect(published?.status).toBe(OutboxStatus.PUBLISHED);
@@ -757,11 +734,7 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
       expect(pending?.status).toBe(OutboxStatus.PENDING);
       expect(await queueService.queue(QUEUE.INTEGRATION_SYNC).getJob(dedupeKey)).toBeFalsy();
 
-<<<<<<< HEAD
-      await drainOutboxOnce();
-=======
       await drainOutboxUntilPublished(dedupeKey);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       const published = await e2e.dataSource.getRepository(OutboxJob).findOne({ where: { dedupe_key: dedupeKey } });
       expect(published?.status).toBe(OutboxStatus.PUBLISHED);
@@ -788,9 +761,6 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
       const res = await request(server())
         .post(`${API}/platform/integrations/webhooks/endpoints`)
         .set(...authHeader(owner.token))
-<<<<<<< HEAD
-        .send({ connectionId, allowedEvents: ['customer.upserted'] })
-=======
         // Pinned to the LEGACY scheme on purpose: new endpoints now default to v2
         // (see 'inbound webhooks — v2' below), and existing partners on
         // timestamp.body signing must keep working unchanged.
@@ -799,7 +769,6 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
           allowedEvents: ['customer.upserted'],
           signatureScheme: 'hmac_sha256_timestamped',
         })
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         .expect(201);
       endpointId = res.body.id;
       secret = res.body.secret;
@@ -898,11 +867,7 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
       expect(await queueService.queue(QUEUE.INTEGRATION_INBOUND).getJob(dedupeKey)).toBeFalsy();
 
       // The REAL relay claims + publishes — no reimplementation of its logic.
-<<<<<<< HEAD
-      await drainOutboxOnce();
-=======
       await drainOutboxUntilPublished(dedupeKey);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       const published = await e2e.dataSource.getRepository(OutboxJob).findOne({ where: { dedupe_key: dedupeKey } });
       expect(published?.status).toBe(OutboxStatus.PUBLISHED);
@@ -1079,8 +1044,6 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
     });
   });
 
-<<<<<<< HEAD
-=======
   // ── Inbound webhooks v2: event id + type are SIGNED (SEC-01) ──────────────
 
   describe('inbound webhooks — v2 (SEC-01)', () => {
@@ -1219,7 +1182,6 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
     });
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // ── Mapping lifecycle ─────────────────────────────────────────────────────
 
   describe('mapping lifecycle', () => {
@@ -1327,8 +1289,6 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
         .send({});
       expect([400, 422]).toContain(noCredential.status);
 
-<<<<<<< HEAD
-=======
       // No body at all is the same client mistake, not a server error (BUG-06: it 500'd).
       const noBody = await request(server())
         .post(`${API}/platform/integrations/connections/${tempId}/reconnect`)
@@ -1342,7 +1302,6 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
         .send({ credential: 'x', bogus: true })
         .expect(400);
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const reconnected = await request(server())
         .post(`${API}/platform/integrations/connections/${tempId}/reconnect`)
         .set(...authHeader(owner.token))
@@ -1380,19 +1339,11 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
       const externalId = `CF-${randomUUID().slice(0, 8)}`;
       const phone = `+9665${(Date.now() + 29) % 100000000}`;
       const conflictEmail = `conflict-${randomUUID().slice(0, 8)}@example.test`;
-<<<<<<< HEAD
-      await request(server())
-=======
       const created = await request(server())
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         .post(`${API}/integrations/customers/upsert`)
         .set('X-API-Key', apiKey)
         .send({ connectionId: strict.body.id, externalId, data: { full_name: 'Original Name', phone, email: conflictEmail } })
         .expect(200);
-<<<<<<< HEAD
-
-      // A diverging value under reject_and_report → conflicted, not applied.
-=======
       expect(created.body.outcome).toBe('created');
 
       // Audit remediation F01: while nobody at the clinic has touched the record, the
@@ -1409,15 +1360,10 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
       await e2e.dataSource.query(`UPDATE customers SET full_name = $1 WHERE id = $2`, ['Clinic Edit', created.body.internalId]);
 
       // …so a diverging value is now a genuine conflict: 409, not applied, queued for review.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const diverge = await request(server())
         .post(`${API}/integrations/customers/upsert`)
         .set('X-API-Key', apiKey)
         .send({ connectionId: strict.body.id, externalId, data: { full_name: 'Changed Externally', phone, email: conflictEmail } })
-<<<<<<< HEAD
-        .expect(200);
-      expect(diverge.body.outcome).toBe('conflicted');
-=======
         .expect(409);
       expect(diverge.body.code).toBe('CONFLICT');
       expect(diverge.body.context).toMatchObject({
@@ -1428,7 +1374,6 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
       });
       const row = await e2e.dataSource.query(`SELECT full_name FROM customers WHERE id = $1`, [created.body.internalId]);
       expect(row[0].full_name).toBe('Clinic Edit');
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       const list = await request(server())
         .get(`${API}/platform/integrations/conflicts?connectionId=${strict.body.id}`)

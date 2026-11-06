@@ -95,15 +95,6 @@ export class CustomerFileController {
     type: 'string',
     format: 'uuid',
   })
-<<<<<<< HEAD
-  @ApiParam({
-    name: 'customerId',
-    description: 'Customer UUID',
-    type: 'string',
-    format: 'uuid',
-  })
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {
@@ -235,19 +226,6 @@ export class CustomerFileController {
     @Param('customerId', ParseUUIDPipe) customerId: string,
     @Param('fileId', ParseUUIDPipe) fileId: string,
   ) {
-<<<<<<< HEAD
-    return this.files.getMetadata(
-      this.ctx.requireTenantId(),
-      customerId,
-      fileId,
-    );
-  }
-
-  @ApiOperation({
-    summary: 'Delete a file',
-    description:
-      '**Protected — `crm.files.manage`. Clinic active.** Removes the metadata record and best-effort deletes the underlying R2 object.',
-=======
     const tenantId = this.ctx.requireTenantId();
     const file = await this.files.getMetadata(tenantId, customerId, fileId);
     await this.auditRead(tenantId, customerId);
@@ -265,7 +243,6 @@ export class CustomerFileController {
     summary: 'Delete a file',
     description:
       '**Protected — `crm.files.manage`. Clinic active.** Removes the metadata record and best-effort deletes the underlying S3 object.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   })
   @ApiParam({
     name: 'customerId',

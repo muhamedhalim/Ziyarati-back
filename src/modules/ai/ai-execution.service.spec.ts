@@ -1,14 +1,9 @@
-<<<<<<< HEAD
-import { AiExecutionService } from './ai-execution.service';
-import { SettingKey } from '../platform/settings.registry';
-=======
 import { ConfigService } from '@nestjs/config';
 
 import { AiExecutionService } from './ai-execution.service';
 import { SettingKey } from '../platform/settings.registry';
 import { AiModelRouterService } from './routing/ai-model-router.service';
 import { AI_MODEL_IDS } from './routing/ai-model-registry';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * Focused coverage for `resolveTemperature` — the seam that used to leave a
@@ -47,10 +42,7 @@ describe('AiExecutionService — resolveTemperature', () => {
       { get: jest.fn().mockReturnValue(10) } as any, // config
       platformSettings as any,
       unused, // bookingContext
-<<<<<<< HEAD
-=======
       unused, // directives
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   });
 
@@ -74,8 +66,6 @@ describe('AiExecutionService — resolveTemperature', () => {
     await expect(resolveTemperature(undefined)).resolves.toBe(0.9);
   });
 });
-<<<<<<< HEAD
-=======
 
 /**
  * `/platform/system-settings` → `AiExecutionService` → `AiModelRouterService`.
@@ -237,4 +227,3 @@ describe('every AI execution path resolves to a permitted model', () => {
     ).toEqual([]);
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

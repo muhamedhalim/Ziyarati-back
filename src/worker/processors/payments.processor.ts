@@ -4,15 +4,6 @@ import { DataSource } from 'typeorm';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job, UnrecoverableError } from 'bullmq';
 
-<<<<<<< HEAD
-import { QUEUE, workerConcurrency } from '../../queue/queue.constants';
-import { PaymentsReconcileJob } from '../../queue/job-data.interface';
-import { DistributedLockService } from '../../queue/distributed-lock.service';
-import { PaymentReconciliationService } from '../../modules/payments/payment-reconciliation.service';
-import { MetricsService } from '../../metrics/metrics.service';
-
-const LOCK_KEY = 'lock:payments-reconcile';
-=======
 import { JOB, QUEUE, workerConcurrency } from '../../queue/queue.constants';
 import {
   PaymentsOutcomeJob,
@@ -41,7 +32,6 @@ const PROVIDER_LOCK_KEY = 'lock:payments-provider-reconcile';
  * lock must not block the next day's run.
  */
 const PROVIDER_LOCK_TTL_MS = 50 * 60 * 1000;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /**
  * Shorter than the repeatable job's own 10-minute cron interval (see
  * ScheduleRegistrarService) so a crashed holder's lock cannot outlive the
@@ -52,16 +42,6 @@ const PROVIDER_LOCK_TTL_MS = 50 * 60 * 1000;
 const LOCK_TTL_MS = 8 * 60 * 1000;
 
 /**
-<<<<<<< HEAD
- * Consumes the `payments` queue (`payments.reconcile`) — a platform-level
- * scheduled sweep that re-verifies stale PENDING payments against the gateway
- * (webhook-loss recovery). Correctness is already guaranteed at the DB layer
- * (every decision is applied under the payment row lock with a state
- * re-check), so a double-run cannot corrupt state — but it does mean a
- * duplicate gateway verification call per stale payment (cost + provider
- * rate limits) if this sweep and a stalled-and-redelivered instance of it
- * ever overlap. Lock-guarded to avoid that waste, not for correctness.
-=======
  * Consumes the `payments` queue. Three job names share it:
  *
  *  - `payments.outcome` (REL-005) — the durable consequences of one payment
@@ -85,7 +65,6 @@ const LOCK_TTL_MS = 8 * 60 * 1000;
  * Dispatch is by job NAME. It used to be implicit — the single job type on this
  * queue ran the sweep unconditionally — which is exactly why a second job type
  * must never be added without the explicit branch below.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  */
 @Processor(QUEUE.PAYMENTS, { concurrency: workerConcurrency() })
 export class PaymentsProcessor extends WorkerHost {
@@ -93,10 +72,6 @@ export class PaymentsProcessor extends WorkerHost {
 
   constructor(
     private readonly reconciliation: PaymentReconciliationService,
-<<<<<<< HEAD
-    private readonly lock: DistributedLockService,
-    private readonly metrics: MetricsService,
-=======
     private readonly providerReconciliation: ProviderReconciliationService,
     private readonly outcome: PaymentOutcomeService,
     private readonly lock: DistributedLockService,
@@ -107,14 +82,10 @@ export class PaymentsProcessor extends WorkerHost {
     // Decision D-2: the unpaid-booking expiry. Optional for the same reason.
     @Optional() private readonly appointments?: AppointmentsService,
     @Optional() private readonly appConfig?: ConfigService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {
     super();
   }
 
-<<<<<<< HEAD
-  async process(_job: Job<PaymentsReconcileJob>) {
-=======
   async process(
     job: Job<
       PaymentsReconcileJob | PaymentsOutcomeJob | PaymentsProviderReconcileJob
@@ -152,7 +123,6 @@ export class PaymentsProcessor extends WorkerHost {
       );
     }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const token = await this.lock.acquire(LOCK_KEY, LOCK_TTL_MS);
     if (!token) {
       this.logger.log(
@@ -162,15 +132,6 @@ export class PaymentsProcessor extends WorkerHost {
     }
     try {
       const result = await this.reconciliation.reconcileStalePending();
-<<<<<<< HEAD
-      // Last-successful-run signal (M9's own deferred half, folded into M14 —
-      // see docs/CACHING_QUEUES_AUDIT.md).
-      this.metrics.setWorkerHeartbeat('payments.reconcile');
-      return result;
-    } finally {
-      await this.lock.release(LOCK_KEY, token);
-    }
-=======
       // T084 (spec 014, US5) — the SAME sweep, extended to cover
       // subscription invoices too (a separate financial stream, its own
       // scan/apply pass, but one lock/one heartbeat/one job — not a second
@@ -211,16 +172,10 @@ export class PaymentsProcessor extends WorkerHost {
     } finally {
       await this.lock.release(PROVIDER_LOCK_KEY, token);
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   @OnWorkerEvent('failed')
   onFailed(job: Job, err: Error) {
-<<<<<<< HEAD
-    this.logger.error(
-      `${job?.name} job=${job?.id} FAILED (attempt ${job?.attemptsMade}): ${err?.message}`,
-    );
-=======
     // Logged at error by the job wrapper (common/logging/job-instrumentation.ts).
     this.logger.debug(
       `${job?.name} job=${job?.id} FAILED (attempt ${job?.attemptsMade}): ${err?.message}`,
@@ -273,6 +228,5 @@ export class PaymentsProcessor extends WorkerHost {
         `Could not queue the payments.outcome re-drive for payment ${data.paymentId}: ${(err as Error)?.message}`,
       );
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 }

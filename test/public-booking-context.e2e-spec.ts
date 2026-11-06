@@ -13,10 +13,6 @@
  * the whole public booking design rests on.
  */
 import { randomUUID } from 'node:crypto';
-<<<<<<< HEAD
-
-import { createE2eApp, cleanupTenant, type E2eApp } from './utils/whatsapp-e2e-app';
-=======
 import request from 'supertest';
 
 import {
@@ -24,7 +20,6 @@ import {
   cleanupTenant,
   type E2eApp,
 } from './utils/whatsapp-e2e-app';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { PublicBookingContextService } from '../src/modules/public-booking/public-booking-context.service';
 import { AiConversationService } from '../src/modules/ai/ai-conversation.service';
 import { ConversationSessionService } from '../src/modules/ai-orchestrator/conversation-session.service';
@@ -75,12 +70,8 @@ describe('PublicBookingContextService — real Postgres (Phase 2)', () => {
         name: `E2E ${label} ${SUITE}`,
         slug: `e2e-${label}-${SUITE}`,
         contact_email: `${label}-${SUITE}@example.test`,
-<<<<<<< HEAD
-        approval_status: overrides.approvalStatus ?? TenantApprovalStatus.APPROVED,
-=======
         approval_status:
           overrides.approvalStatus ?? TenantApprovalStatus.APPROVED,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         is_active: overrides.tenantActive ?? true,
       }),
     );
@@ -113,13 +104,9 @@ describe('PublicBookingContextService — real Postgres (Phase 2)', () => {
     conversations = e2e.app.get(AiConversationService);
     sessions = e2e.app.get(ConversationSessionService);
 
-<<<<<<< HEAD
-    discoveryTenantId = await e2e.app.get(GuestSessionService).ensureDiscoveryTenant();
-=======
     discoveryTenantId = await e2e.app
       .get(GuestSessionService)
       .ensureDiscoveryTenant();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     guest = {
       id: randomUUID(),
       tenantId: discoveryTenantId,
@@ -134,15 +121,6 @@ describe('PublicBookingContextService — real Postgres (Phase 2)', () => {
   }, 90_000);
 
   afterAll(async () => {
-<<<<<<< HEAD
-    await e2e.dataSource.query(`DELETE FROM ai_messages WHERE ai_conversation_id = $1`, [
-      convId,
-    ]).catch(() => undefined);
-    await e2e.dataSource.query(`DELETE FROM ai_conversations WHERE id = $1`, [convId]);
-    for (const tenantId of created) {
-      await e2e.dataSource.query(`DELETE FROM tenant_settings WHERE tenant_id = $1`, [tenantId]);
-      await e2e.dataSource.query(`DELETE FROM branches WHERE "tenantId" = $1`, [tenantId]);
-=======
     await e2e.dataSource
       .query(`DELETE FROM ai_messages WHERE ai_conversation_id = $1`, [convId])
       .catch(() => undefined);
@@ -157,7 +135,6 @@ describe('PublicBookingContextService — real Postgres (Phase 2)', () => {
       await e2e.dataSource.query(`DELETE FROM branches WHERE "tenantId" = $1`, [
         tenantId,
       ]);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await cleanupTenant(e2e, tenantId);
     }
     await e2e.app.close();
@@ -166,15 +143,6 @@ describe('PublicBookingContextService — real Postgres (Phase 2)', () => {
   describe('resolveTenantFromBranch — the only producer of a booking tenant', () => {
     it('resolves the owning clinic from a branch of a fully eligible clinic', async () => {
       const clinic = await makeClinic('ok');
-<<<<<<< HEAD
-      await expect(context.resolveTenantFromBranch(clinic.branchId)).resolves.toBe(
-        clinic.tenantId,
-      );
-    });
-
-    it('refuses a clinic that has NOT opted in to public booking', async () => {
-      const clinic = await makeClinic('optout', { publicBookingEnabled: false });
-=======
       await expect(
         context.resolveTenantFromBranch(clinic.branchId),
       ).resolves.toBe(clinic.tenantId);
@@ -184,7 +152,6 @@ describe('PublicBookingContextService — real Postgres (Phase 2)', () => {
       const clinic = await makeClinic('optout', {
         publicBookingEnabled: false,
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(
         context.resolveTenantFromBranch(clinic.branchId),
       ).rejects.toMatchObject({ statusCode: 404 });
@@ -192,26 +159,16 @@ describe('PublicBookingContextService — real Postgres (Phase 2)', () => {
 
     it('refuses a clinic with no tenant_settings row at all (COALESCE defaults to opted-out)', async () => {
       const clinic = await makeClinic('nosettings');
-<<<<<<< HEAD
-      await e2e.dataSource.query(`DELETE FROM tenant_settings WHERE tenant_id = $1`, [
-        clinic.tenantId,
-      ]);
-=======
       await e2e.dataSource.query(
         `DELETE FROM tenant_settings WHERE tenant_id = $1`,
         [clinic.tenantId],
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(
         context.resolveTenantFromBranch(clinic.branchId),
       ).rejects.toMatchObject({ statusCode: 404 });
     });
 
     it.each([
-<<<<<<< HEAD
-      ['a clinic pending approval', 'pending', { approvalStatus: TenantApprovalStatus.PENDING_APPROVAL }],
-      ['a suspended clinic', 'suspended', { approvalStatus: TenantApprovalStatus.SUSPENDED }],
-=======
       [
         'a clinic pending approval',
         'pending',
@@ -222,7 +179,6 @@ describe('PublicBookingContextService — real Postgres (Phase 2)', () => {
         'suspended',
         { approvalStatus: TenantApprovalStatus.SUSPENDED },
       ],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ['a deactivated clinic', 'inactivet', { tenantActive: false }],
       ['a soft-deleted clinic', 'deletedt', { tenantDeleted: true }],
       ['an inactive branch', 'inactiveb', { branchActive: false }],
@@ -235,13 +191,9 @@ describe('PublicBookingContextService — real Postgres (Phase 2)', () => {
     });
 
     it('refuses an unknown branch id', async () => {
-<<<<<<< HEAD
-      await expect(context.resolveTenantFromBranch(randomUUID())).rejects.toMatchObject({
-=======
       await expect(
         context.resolveTenantFromBranch(randomUUID()),
       ).rejects.toMatchObject({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         statusCode: 404,
       });
     });
@@ -253,22 +205,13 @@ describe('PublicBookingContextService — real Postgres (Phase 2)', () => {
     });
 
     it('gives the same message for every refusal — not a clinic-state oracle', async () => {
-<<<<<<< HEAD
-      const optedOut = await makeClinic('oracle1', { publicBookingEnabled: false });
-=======
       const optedOut = await makeClinic('oracle1', {
         publicBookingEnabled: false,
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const unapproved = await makeClinic('oracle2', {
         approvalStatus: TenantApprovalStatus.PENDING_APPROVAL,
       });
 
-<<<<<<< HEAD
-      const a = await context.resolveTenantFromBranch(optedOut.branchId).catch((e) => e);
-      const b = await context.resolveTenantFromBranch(unapproved.branchId).catch((e) => e);
-      const c = await context.resolveTenantFromBranch(randomUUID()).catch((e) => e);
-=======
       const a = await context
         .resolveTenantFromBranch(optedOut.branchId)
         .catch((e) => e);
@@ -278,7 +221,6 @@ describe('PublicBookingContextService — real Postgres (Phase 2)', () => {
       const c = await context
         .resolveTenantFromBranch(randomUUID())
         .catch((e) => e);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       expect(b.message).toBe(a.message);
       expect(c.message).toBe(a.message);
@@ -351,42 +293,30 @@ describe('PublicBookingContextService — real Postgres (Phase 2)', () => {
 
       await expect(
         context.requireContext(discoveryTenantId, convId, guest, 'service'),
-<<<<<<< HEAD
-      ).rejects.toMatchObject({ statusCode: 422, publicContext: { missingStep: 'service' } });
-=======
       ).rejects.toMatchObject({
         statusCode: 422,
         publicContext: { missingStep: 'service' },
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       await context.patchSelection(discoveryTenantId, convId, {
         selectedServiceIds: [randomUUID()],
       });
       await expect(
         context.requireContext(discoveryTenantId, convId, guest, 'doctor'),
-<<<<<<< HEAD
-      ).rejects.toMatchObject({ statusCode: 422, publicContext: { missingStep: 'doctor' } });
-=======
       ).rejects.toMatchObject({
         statusCode: 422,
         publicContext: { missingStep: 'doctor' },
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       await context.patchSelection(discoveryTenantId, convId, {
         selectedDoctorId: randomUUID(),
       });
       await expect(
         context.requireContext(discoveryTenantId, convId, guest, 'slot'),
-<<<<<<< HEAD
-      ).rejects.toMatchObject({ statusCode: 422, publicContext: { missingStep: 'slot' } });
-=======
       ).rejects.toMatchObject({
         statusCode: 422,
         publicContext: { missingStep: 'slot' },
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('refuses a guest that does not own the conversation, before reading any selection', async () => {
@@ -396,8 +326,6 @@ describe('PublicBookingContextService — real Postgres (Phase 2)', () => {
       ).rejects.toMatchObject({ statusCode: 404 });
     });
   });
-<<<<<<< HEAD
-=======
 
   /**
    * T064 (US4, FR-P004/FR-P014) — the same "no oracle" property `resolveTenantFromBranch`
@@ -495,5 +423,4 @@ describe('PublicBookingContextService — real Postgres (Phase 2)', () => {
       expect([...statuses][0]).toBe(200);
     });
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

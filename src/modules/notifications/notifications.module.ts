@@ -8,11 +8,6 @@ import { NotificationLog } from '../../entities/Notifications/NotificationLog';
 import { InAppNotification } from '../../entities/Notifications/InAppNotification';
 import { NotificationPreference } from '../../entities/Notifications/NotificationPreference';
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
-<<<<<<< HEAD
-import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
-import { Customer } from '../../entities/CRM/Customer';
-import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
-=======
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { NotificationVariableResolver } from './notification-variable-resolver.service';
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
@@ -24,7 +19,6 @@ import { ActivityLogModule } from '../activity-log/activity-log.module';
 import { NotificationRuleLibraryService } from './rule-library/rule-library.service';
 import { NotificationRulesSweepService } from './rule-library/notification-rules.sweep.service';
 import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { NotificationTemplateService } from './notification-template.service';
 import { NotificationRuleService } from './notification-rule.service';
@@ -33,10 +27,6 @@ import { NotificationLogService } from './notification-log.service';
 import { NotificationDispatchService } from './notification-dispatch.service';
 import { NotificationDeliveryModule } from './notification-delivery.module';
 import { NotificationEventListener } from './notification-event.listener';
-<<<<<<< HEAD
-import { ReviewRequestListener } from './review-request.listener';
-import { NotificationAuditService } from './notification-audit.service';
-=======
 import { NotificationAuditService } from './notification-audit.service';
 import { ReminderSchedulerService } from './reminder-scheduler.service';
 import { ReminderListener } from './reminder.listener';
@@ -51,7 +41,6 @@ import { InternalNotificationReadService } from './internal/internal-notificatio
 import { InternalNotificationPreferenceService } from './internal/internal-notification-preference.service';
 import { InternalNotificationListener } from './internal/internal-notification.listener';
 import { InternalNotificationController } from './internal/internal-notification.controller';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { NotificationTemplateController } from './notification-template.controller';
 import { NotificationRuleController } from './notification-rule.controller';
@@ -105,10 +94,6 @@ import { EmailChannelProvider } from './channels/email-channel.provider';
       NotificationPreference,
       Appointment,
       AuditLog,
-<<<<<<< HEAD
-      Customer,
-      TenantSetting,
-=======
       // Read-only here — the recipient resolver queries users (and the RBAC
       // join tables by name) to decide who receives an internal notification.
       User,
@@ -119,7 +104,6 @@ import { EmailChannelProvider } from './channels/email-channel.provider';
       Tenant,
       // READ-ONLY: upcoming scheduled campaigns shown on the promotion rule's card.
       Campaign,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ]),
     ActivityLogModule,
     // AccessControlService — the time-driven rules sweep applies the same
@@ -148,10 +132,6 @@ import { EmailChannelProvider } from './channels/email-channel.provider';
     NotificationDispatchService,
     NotificationVariableResolver,
     NotificationEventListener,
-<<<<<<< HEAD
-    ReviewRequestListener,
-    NotificationAuditService,
-=======
     NotificationAuditService,
     ReminderSchedulerService,
     ReminderListener,
@@ -177,7 +157,6 @@ import { EmailChannelProvider } from './channels/email-channel.provider';
       ) => [whatsapp, email],
       inject: [MetaWhatsAppCloudProvider, EmailChannelProvider],
     },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ],
   exports: [
     NotificationTemplateService,

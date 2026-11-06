@@ -5,20 +5,14 @@ import { createHash } from 'node:crypto';
 import { AppError, ErrorCode } from '../../../common/errors';
 import {
   AI_COMPLIANCE_ROUTE_UNAVAILABLE,
-<<<<<<< HEAD
-=======
   AI_MODEL_NOT_PERMITTED,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   AiExecutionMode,
 } from '../execution/ai-execution.constants';
 import {
   AI_MODEL_REGISTRY_GA,
   AiModelDefinition,
-<<<<<<< HEAD
-=======
   allowedModelId,
   defaultModelForTier,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   findModel,
   modelsForTier,
 } from './ai-model-registry';
@@ -38,8 +32,6 @@ export interface ModelRouteInput {
   route: string;
   complexity?: 'STANDARD' | 'HIGH';
   /**
-<<<<<<< HEAD
-=======
    * The PLATFORM default — `ai.default_model`, read by the caller through
    * `SystemSettingService`'s 30 s cache (see
    * `AiExecutionService.resolveDefaultModel()`), so no AI message adds a query.
@@ -55,7 +47,6 @@ export interface ModelRouteInput {
    */
   platformDefaultModel?: string;
   /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * Resolved INDEPENDENTLY of this router (see AiProcessingPolicyService) and
    * passed in so the model decision can be validated against it. Omitted ⇒ no
    * capability constraint is applied.
@@ -64,9 +55,6 @@ export interface ModelRouteInput {
 }
 
 export interface ModelRouteDecision {
-<<<<<<< HEAD
-  model: string | undefined;
-=======
   /**
    * ALWAYS an allowed, canonical model id — never `undefined`, and never a
    * string outside `AI_MODEL_REGISTRY`, on ANY branch including the flag-off
@@ -74,7 +62,6 @@ export interface ModelRouteDecision {
    * unfalsifiable rather than merely intended.
    */
   model: string;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   routed: boolean;
   reason: string;
   /**
@@ -94,12 +81,6 @@ export interface ModelRouteDecision {
  * change without touching a workload's processing policy, and vice versa.
  *
  * Rollback contract: with `AI_MODEL_ROUTING_ENABLED=false` (or a tenant outside
-<<<<<<< HEAD
- * the rollout percentage) this returns exactly what it returned before any of
- * the registry work existed — same three fields, same values, no registry
- * lookup, no capability check, no throw. Disabling the flag is a complete
- * revert with no deploy.
-=======
  * the rollout percentage) this returns the stored model unchanged — same three
  * fields, same values, no capability check, no throw. Disabling the flag is
  * still a complete revert with no deploy.
@@ -113,7 +94,6 @@ export interface ModelRouteDecision {
  * still legal comes back byte-identical; an illegal one is replaced by the
  * platform default instead of being forwarded. A feature flag is a rollout
  * control, not an authorization bypass.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  */
 @Injectable()
 export class AiModelRouterService {
@@ -123,12 +103,6 @@ export class AiModelRouterService {
 
   constructor(private readonly config: ConfigService) {}
 
-<<<<<<< HEAD
-  resolve(input: ModelRouteInput): ModelRouteDecision {
-    if (!this.enabled() || !this.inRollout(input)) {
-      return { model: input.legacyModel, routed: false, reason: 'legacy_flag' };
-    }
-=======
   /**
    * The public entry point. Delegates to `route()` and then re-checks the
    * answer against the registry.
@@ -182,7 +156,6 @@ export class AiModelRouterService {
           : 'legacy_flag',
       };
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const powerful =
       input.complexity === 'HIGH' ||
@@ -193,23 +166,6 @@ export class AiModelRouterService {
       powerful ? 'AI_POWERFUL_MODEL' : 'AI_ECONOMY_MODEL',
     );
 
-<<<<<<< HEAD
-    const preferred =
-      findModel(configured) ?? this.legacyDefinition(input) ?? undefined;
-    const baseReason = powerful ? 'powerful_route' : 'economy_route';
-
-    if (!preferred) {
-      // Nothing resolvable: neither the configured tier model nor the stored
-      // one is registered. Preserve the pre-registry fallback (hand back the
-      // legacy value and let the provider apply its own default) rather than
-      // failing a turn over a configuration gap.
-      return {
-        model: configured || input.legacyModel,
-        routed: (configured || input.legacyModel) !== input.legacyModel,
-        reason: `${baseReason}_unregistered`,
-      };
-    }
-=======
     const baseReason = powerful ? 'powerful_route' : 'economy_route';
     // Order: the operator's tier variable, then the model stored on the agent
     // row, then the platform setting, then the tier's own registry default.
@@ -222,7 +178,6 @@ export class AiModelRouterService {
       this.legacyDefinition(input) ??
       findModel(input.platformDefaultModel) ??
       findModel(this.policyDefault(tier, input))!;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const chosen = this.satisfyingProcessing(preferred, tier, input);
     return {
@@ -236,15 +191,6 @@ export class AiModelRouterService {
   }
 
   /**
-<<<<<<< HEAD
-   * The model stored on the agent row, resolved through the registry.
-   *
-   * Under `AI_MODEL_ROUTING_STRICT` (default) an unregistered value is IGNORED
-   * — it is a string a clinic admin could once type freely, and passing it to
-   * the provider produced either a hard error or an UNPRICED cost row. Logged
-   * once per distinct value so the gap is visible without flooding the log on a
-   * hot conversation.
-=======
    * The allowed model to land on when nothing configured resolves: the platform
    * setting if it is (still) allowed, else the tier's registry default.
    *
@@ -286,18 +232,12 @@ export class AiModelRouterService {
    * through unchanged. It no longer can: an operator variable must not be able
    * to re-open the platform's model policy. What the flag still controls is
    * whether the substitution is announced in the log.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
   private legacyDefinition(input: ModelRouteInput): AiModelDefinition | undefined {
     if (!input.legacyModel) return undefined;
     const found = findModel(input.legacyModel);
     if (found) return found;
-<<<<<<< HEAD
-    if (!this.strict()) return undefined;
-    if (!this.warnedModels.has(input.legacyModel)) {
-=======
     if (this.strict() && !this.warnedModels.has(input.legacyModel)) {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       this.warnedModels.add(input.legacyModel);
       this.logger.warn(
         `Ignoring unregistered model "${input.legacyModel}" stored on an agent ` +

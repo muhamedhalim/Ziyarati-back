@@ -105,14 +105,6 @@ export class GuestChatController {
       dto.customerId,
       this.tenantContext.getUser()?.id,
     );
-<<<<<<< HEAD
-  }
-
-  /** Reads the httpOnly `guest_token` cookie (mirrors WsAuthService's approach). */
-  private readGuestToken(req: Request): string | undefined {
-    return readGuestTokenCookie(req);
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /** Reads the httpOnly `guest_token` cookie (mirrors WsAuthService's approach). */
@@ -134,12 +126,6 @@ export class GuestChatController {
       httpOnly: true,
       secure: this.config.get<string>('NODE_ENV') === 'production',
       sameSite: this.config.get<string>(
-<<<<<<< HEAD
-        'COOKIE_SAMESITE',
-        'lax',
-      ) as CookieOptions['sameSite'],
-      domain: this.config.get<string>('COOKIE_DOMAIN') || undefined,
-=======
         'PUBLIC_COOKIE_SAMESITE',
         this.config.get<string>('COOKIE_SAMESITE', 'lax'),
       ) as CookieOptions['sameSite'],
@@ -147,7 +133,6 @@ export class GuestChatController {
         this.config.get<string>('PUBLIC_COOKIE_DOMAIN') ||
         this.config.get<string>('COOKIE_DOMAIN') ||
         undefined,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       path: '/',
     };
   }

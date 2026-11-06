@@ -40,11 +40,7 @@ function providerFor(model: AiModelDefinition): OpenAiChatProvider {
   return new OpenAiChatProvider(
     new ConfigService({
       OPENAI_API_KEY: process.env.OPENAI_API_KEY,
-<<<<<<< HEAD
-      OPENAI_CHAT_MODEL: model.id,
-=======
       AI_FALLBACK_MODEL: model.id,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Keep a failing model from stalling the whole sweep.
       OPENAI_REQUEST_TIMEOUT_MS: 60_000,
       OPENAI_PROVIDER_MAX_RETRIES: 1,

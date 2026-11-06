@@ -447,50 +447,6 @@ export class HandoverRequestController {
   @RequirePermissions(PERMISSION.AI_HANDOVER_READ)
   latestForConversation(
     @Param('conversationId', ParseUUIDPipe) conversationId: string,
-<<<<<<< HEAD
-  ) {
-    return this.handovers.findLatestForConversation(
-      this.ctx.requireTenantId(),
-      conversationId,
-    );
-  }
-
-  @ApiOperation({
-    summary: 'Send a reply as the assigned agent',
-    description: `**Protected — \`ai.handover.manage\`. Clinic active.** REST fallback for the realtime \`ai:agent:reply\` socket event — same persistence + WhatsApp/web delivery. Only the assigned agent may reply (Conversation Locking).`,
-  })
-  @ApiParam({
-    name: 'aiConversationId',
-    description: 'AI conversation UUID',
-    type: 'string',
-    format: 'uuid',
-  })
-  @ApiCreatedResponse({ description: 'Message sent.' })
-  @ApiConflictResponse({
-    description: 'Assigned to another agent.',
-    schema: S_ERROR,
-  })
-  @ApiUnprocessableEntityResponse({
-    description: 'Conversation is not handed over.',
-    schema: S_ERROR,
-  })
-  @Post('conversations/:aiConversationId/reply')
-  @RequirePermissions(PERMISSION.AI_HANDOVER_MANAGE)
-  async reply(
-    @Param('aiConversationId', ParseUUIDPipe) aiConversationId: string,
-    @Body() dto: SendHandoverReplyDto,
-    @CurrentUser('id') userId: string,
-  ) {
-    const { message } = await this.handovers.sendAgentReply(
-      this.ctx.requireTenantId(),
-      userId,
-      aiConversationId,
-      dto.content,
-    );
-    return message;
-  }
-
-=======
   ) {
     return this.handovers.findLatestForConversation(
       this.ctx.requireTenantId(),
@@ -502,7 +458,6 @@ export class HandoverRequestController {
   // `HandoverReplyController` (ai-realtime module): delivering it over WhatsApp
   // needs the WhatsApp module, which AiModule cannot import without a cycle.
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @ApiOperation({
     summary: 'Close a conversation',
     description: `**Protected — \`ai.handover.manage\`. Clinic active.** Sets the conversation CLOSED and resolves any open handover on it.`,

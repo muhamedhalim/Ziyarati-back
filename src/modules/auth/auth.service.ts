@@ -50,13 +50,10 @@ import {
   AUTH_ABUSE_LIMITER_SCOPE,
   AUTH_ABUSE_ENDPOINT_WIDE_SUBJECT,
 } from './auth-abuse.constants';
-<<<<<<< HEAD
-=======
 import { LOG_EVENT } from '../../common/logging/log-events';
 import { formatClientIp } from '../../common/logging/http-access-log';
 import { constantTimeEqual } from '../../common/utils/constant-time.util';
 import { seedServiceCategoryDirectoryBestEffort } from '../services/service-category-directory.seeder';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 const BCRYPT_ROUNDS = 12;
 
@@ -100,11 +97,8 @@ export class AuthService {
     private readonly loginProtection: LoginProtectionService,
     private readonly limiter: FixedWindowLimiterService,
     private readonly metrics: MetricsService,
-<<<<<<< HEAD
-=======
     @Optional() private readonly mfa?: MfaService,
     @Optional() private readonly principalCache?: PrincipalCacheService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   /** Base URL for links embedded in emails (APP_URL, else first FRONTEND_ORIGIN). */
@@ -158,8 +152,6 @@ export class AuthService {
         message: 'Too many requests. Please try again later.',
       });
     }
-<<<<<<< HEAD
-=======
     // RL-07: per-client layer, BEFORE the endpoint-wide ceiling so one
     // client's refused attempts never use up everybody's sign-up budget (the
     // ceiling counts every attempt, so without this a low ceiling is itself a
@@ -181,7 +173,6 @@ export class AuthService {
         });
       }
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const endpointDecision = await this.limiter.consume(
       AUTH_ABUSE_LIMITER_SCOPE.REGISTER_ENDPOINT,
       AUTH_ABUSE_ENDPOINT_WIDE_SUBJECT,
@@ -254,13 +245,9 @@ export class AuthService {
       to: email,
       name: dto.fullName,
       clinicName: dto.clinicName,
-<<<<<<< HEAD
-      userId,
-=======
       // Attributes the welcome's email_logs row to the new clinic (it was NULL).
       tenantId: owner.tenantId,
       userId: owner.userId,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       locale: dto.locale,
     });
 
@@ -412,12 +399,6 @@ export class AuthService {
    *     uniformly, exactly as it must.
    *  3. A successful login fully clears the failure state.
    */
-<<<<<<< HEAD
-  async login(dto: LoginDto, context?: TokenContext): Promise<AuthResult> {
-    const identity = this.normalizeEmail(dto.email);
-
-    if (await this.loginProtection.isLocked(identity)) {
-=======
   async login(
     dto: LoginDto,
     context?: TokenContext,
@@ -428,7 +409,6 @@ export class AuthService {
     const client = context?.ipAddress;
 
     if (await this.loginProtection.isLocked(identity, client)) {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       throw new AppError(ErrorCode.RATE_LIMITED, {
         message: 'Too many failed login attempts. Please try again later.',
       });
@@ -442,14 +422,10 @@ export class AuthService {
         dto.tenantSlug,
       );
     } catch (err) {
-<<<<<<< HEAD
-      const justEngaged = await this.loginProtection.recordFailure(identity);
-=======
       const justEngaged = await this.loginProtection.recordFailure(
         identity,
         client,
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       if (justEngaged) {
         await this.auditLoginProtectionEvent(
           'auth.login.protection_engaged',
@@ -460,11 +436,7 @@ export class AuthService {
       throw err;
     }
 
-<<<<<<< HEAD
-    const hadState = await this.loginProtection.clear(identity);
-=======
     const hadState = await this.loginProtection.clear(identity, client);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (hadState) {
       await this.auditLoginProtectionEvent(
         'auth.login.protection_cleared',
@@ -472,8 +444,6 @@ export class AuthService {
         context,
       );
     }
-<<<<<<< HEAD
-=======
 
     // P1.2 — a targeted UPDATE of the one column that actually changed,
     // instead of `save()`'ing the whole entity `validateCredentials` loaded
@@ -511,7 +481,6 @@ export class AuthService {
       this.config.get<string>('MFA_ENFORCE_CLINICAL_FROM')
     );
   }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   /**
    * Refresh must not outlive a newly enforced MFA policy: a session opened before
@@ -554,41 +523,6 @@ export class AuthService {
       client_ip: formatClientIp(context?.ipAddress, 'truncated'),
     });
     return result;
-  }
-
-  /**
-   * Safe audit record (FR-020a's counterpart in the durable trail — OB-001,
-   * OB-002). Mirrors Feature 002's `WhatsappDlqService.audit` helper:
-   * identifiers and outcome only, never a credential. `tenant`/`user` are
-   * left null — login is `@Public()`, so a failed attempt has no
-   * authenticated actor to attribute the row to; the identity is recorded
-   * ONLY as its hash, exactly as {@link LoginProtectionService} derives its
-   * Redis key, so the raw email never reaches `audit_logs` either. Wrapped
-   * so a write failure logs a warning and never blocks the security
-   * decision it records.
-   */
-  private async auditLoginProtectionEvent(
-    action: 'auth.login.protection_engaged' | 'auth.login.protection_cleared',
-    identity: string,
-    context?: TokenContext,
-  ): Promise<void> {
-    try {
-      const identityHash = createHash('sha256')
-        .update(identity.trim().toLowerCase())
-        .digest('hex');
-      await this.auditLogs.save(
-        this.auditLogs.create({
-          action,
-          entity_type: 'login_identity',
-          ip_address: context?.ipAddress,
-          new_values: { identityHash, result: action },
-        }),
-      );
-    } catch (err) {
-      this.logger.warn(
-        `Login-protection audit write failed: ${(err as Error).message}`,
-      );
-    }
   }
 
   /**
@@ -795,10 +729,7 @@ export class AuthService {
       tokenHash,
     );
     if (claimed) {
-<<<<<<< HEAD
-=======
       await this.assertRefreshAllowedByMfa(claimed.userId, claimed.familyId);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       return this.issueAuthResult(claimed.userId, context, {
         jti: childJti,
         familyId: claimed.familyId,
@@ -828,11 +759,7 @@ export class AuthService {
     // The row exists but the presented VALUE is not the one it was issued for.
     // The bearer never held this token, so this says nothing about the
     // legitimate holder's session — reject without touching it.
-<<<<<<< HEAD
-    if (stored.token_hash !== tokenHash) {
-=======
     if (!constantTimeEqual(stored.token_hash, tokenHash)) {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       throw new AppError(ErrorCode.INVALID_REFRESH_TOKEN);
     }
 
@@ -852,283 +779,6 @@ export class AuthService {
     }
     if (resolved.kind === 'reuse') {
       await this.handleRefreshReuse(stored, context);
-<<<<<<< HEAD
-    }
-    throw new AppError(ErrorCode.INVALID_REFRESH_TOKEN);
-  }
-
-  /**
-   * Classifies a presentation of an ALREADY-REVOKED refresh token. Getting this
-   * distinction right is the whole of AUTH-002/AUTH-003: the pre-fix code
-   * collapsed all of it into "revoke every session this user has".
-   *
-   *  - `concurrent` — the successor id is recorded but the successor ROW does
-   *    not exist yet, which happens only while the request that won the gate is
-   *    still minting its child. This request lost a race with itself (same
-   *    client, two in-flight refreshes); it is not evidence of anything.
-   *    401, revoke NOTHING. This is the branch that keeps a fixed AUTH-001
-   *    from turning every multi-tab client into a global logout.
-   *
-   *  - `rotated` — the successor exists and is still live, inside the bounded
-   *    retry window: a client whose response was lost. Resume from the
-   *    successor (see retryRotation).
-   *
-   *  - `reuse` — anything else: the successor was already consumed, or the
-   *    window/retry budget is spent, or the token was retired by logout and has
-   *    no successor at all. Genuine replay → revoke this family only.
-   */
-  private async resolveRevokedToken(
-    parent: RefreshToken,
-    childJti: string,
-    context?: TokenContext,
-  ): Promise<
-    | { kind: 'concurrent' }
-    | { kind: 'reuse' }
-    | { kind: 'rotated'; result: AuthResult }
-  > {
-    // No recorded successor at all — the token was retired by logout, or by a
-    // family revoke, not by a rotation. Nothing to resume from.
-    if (!parent.rotated_at || !parent.replaced_by_id) {
-      return { kind: 'reuse' };
-    }
-
-    const successor = await this.refreshTokens.findOne({
-      where: { id: parent.replaced_by_id },
-    });
-
-    // The successor ROW appears only once the winner has finished issuing,
-    // while `replaced_by_id` is written by the claim itself — so an absent row
-    // PROVES the winner is still in flight. This request raced it and lost.
-    if (!successor) {
-      return { kind: 'concurrent' };
-    }
-
-    // The successor has already been consumed (rotated away, logged out, or
-    // expired). That means the client demonstrably DID receive it and moved
-    // on, so presenting the parent again is unambiguous replay — no timing
-    // heuristic applies, and none is consulted.
-    const successorLive =
-      !successor.revoked_at && successor.expires_at.getTime() > Date.now();
-    if (!successorLive) {
-      return { kind: 'reuse' };
-    }
-
-    // The successor is still live: the client has NOT moved on. This is either
-    // a duplicate that raced the original, or a retry after a lost response.
-    // Only here is timing consulted, and the failure mode is deliberately
-    // asymmetric — misreading a retry as concurrent costs one extra round
-    // trip, whereas misreading a duplicate as a retry would admit a second
-    // rotation. Neither branch revokes anything, so neither can destroy a
-    // session.
-    //
-    // Accepted, bounded gap: a replay arriving within
-    // AUTH_REFRESH_RETRY_MIN_AGE_MS of the rotation, while the successor is
-    // still untouched, is refused (401) but NOT flagged as reuse. The attacker
-    // gains nothing from it, and any later replay — or any use of the
-    // successor by either party — lands in the `reuse` branch above.
-    const rotationAgeMs = Date.now() - parent.rotated_at.getTime();
-    if (
-      rotationAgeMs <
-      this.config.get<number>('AUTH_REFRESH_RETRY_MIN_AGE_MS', 500)
-    ) {
-      return { kind: 'concurrent' };
-    }
-
-    const retried = await this.retryRotation(parent, childJti, context);
-    return retried ? { kind: 'rotated', result: retried } : { kind: 'reuse' };
-  }
-
-  /** Matches a canonical UUID (any version) — the shape every `jti` we sign has. */
-  private static readonly UUID_PATTERN =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-  /**
-   * THE ATOMIC ROTATION GATE (AUTH-001).
-   *
-   * One statement does all four things that must not be separable: it checks
-   * the row is unrevoked, checks it is unexpired, checks the presented value
-   * hashes to the stored hash, and revokes it — returning the owner and family
-   * only if it actually won. `affected === 1` is the admission decision; there
-   * is no application-level check that can disagree with it.
-   *
-   * `replaced_by_id` is set HERE rather than after the child is inserted, so a
-   * concurrent loser can never read "revoked, but no successor recorded" and
-   * misclassify a race it lost as token reuse. (If the process dies between
-   * this statement and the child INSERT, `replaced_by_id` points at a row that
-   * never materialised — {@link retryRotation} treats that as "not a retry"
-   * and the caller simply re-authenticates.)
-   *
-   * `tokenHash` is NULL only for the retry path, which resumes from a
-   * successor id this service just read out of the parent row rather than from
-   * a value the caller presented — there is no raw token to hash in that case,
-   * and the caller's authority was already established by the parent's hash.
-   */
-  private async claimRefreshRow(
-    jti: string,
-    nextJti: string,
-    tokenHash: string | null,
-  ): Promise<{ userId: string; familyId: string } | null> {
-    const qb = this.refreshTokens
-      .createQueryBuilder()
-      .update(RefreshToken)
-      .set({
-        revoked_at: () => 'now()',
-        rotated_at: () => 'now()',
-        replaced_by_id: nextJti,
-      })
-      .where('id = :jti', { jti })
-      .andWhere('revoked_at IS NULL')
-      .andWhere('expires_at > now()');
-
-    // Omitted only on the retry path, which resumes from an id this service
-    // read out of the parent row rather than from a caller-supplied value.
-    if (tokenHash !== null) {
-      qb.andWhere('token_hash = :tokenHash', { tokenHash });
-    }
-
-    // Raw `RETURNING` list: the join column is literally `"userId"`, and
-    // passing the projection verbatim avoids depending on how the builder
-    // would otherwise quote a mixed-case column name.
-    const result = await qb.returning('"userId", family_id').execute();
-
-    const row = (result.raw as Array<{ userId: string; family_id: string }>)[0];
-    return row ? { userId: row.userId, familyId: row.family_id } : null;
-  }
-
-  /**
-   * BOUNDED RETRY WINDOW — the answer to "a client sent a refresh, the response
-   * was lost in the network, and it is now sending the same token again".
-   *
-   * Without this, fixing AUTH-001 would make that ordinary event look exactly
-   * like theft and (via reuse detection) kill the session. With it, the retry
-   * resumes from the successor the lost response had already created.
-   *
-   * It is NOT a grace period on the old token: the presented token stays
-   * revoked and is never honoured again. What is honoured is the SUCCESSOR,
-   * claimed through the same atomic gate. Three independent bounds keep this
-   * from becoming a replay window:
-   *   1. TIME — `AUTH_REFRESH_RETRY_WINDOW_SECONDS` (default 10s) after the
-   *      rotation, not after the token's issuance;
-   *   2. COUNT — `AUTH_REFRESH_MAX_RETRIES` (default 3) per row;
-   *   3. STATE — the successor must still be live. If the client already used
-   *      it, this is not a lost response, and the request falls through to
-   *      reuse detection.
-   *
-   * The successor id is chained forward so a second retry within the window
-   * resolves to the current head. At every instant the family still has
-   * exactly ONE live token.
-   */
-  private async retryRotation(
-    parent: RefreshToken,
-    childJti: string,
-    context?: TokenContext,
-  ): Promise<AuthResult | null> {
-    /* istanbul ignore next — resolveRevokedToken already established both. */
-    if (!parent.rotated_at || !parent.replaced_by_id) {
-      return null;
-    }
-
-    const windowMs =
-      this.config.get<number>('AUTH_REFRESH_RETRY_WINDOW_SECONDS', 10) * 1_000;
-    if (Date.now() - parent.rotated_at.getTime() > windowMs) {
-      return null;
-    }
-    if (
-      parent.retry_count >=
-      this.config.get<number>('AUTH_REFRESH_MAX_RETRIES', 3)
-    ) {
-      return null;
-    }
-
-    // Same gate as the primary path — a retry is not a privileged bypass.
-    const claimed = await this.claimRefreshRow(
-      parent.replaced_by_id,
-      childJti,
-      null,
-    );
-    if (!claimed) {
-      return null; // successor already consumed, revoked, expired or absent
-    }
-
-    await this.refreshTokens.update(
-      { id: parent.id },
-      { replaced_by_id: childJti, retry_count: parent.retry_count + 1 },
-    );
-    this.metrics.recordRefreshRotationEvent('retry_served');
-
-    return this.issueAuthResult(claimed.userId, context, {
-      jti: childJti,
-      familyId: claimed.familyId,
-      parentId: parent.replaced_by_id,
-    });
-  }
-
-  /**
-   * REUSE DETECTION RESPONSE (AUTH-002) — revokes the compromised FAMILY, and
-   * nothing else.
-   *
-   * Pre-fix this called `revokeAllForUser`, so one replay signed the user out
-   * of every device, including sessions with no relationship to the replayed
-   * token — and because `/auth/refresh` is public, anyone holding any stale
-   * token could trigger it repeatedly (AUTH-003). Scoping to `family_id`
-   * confines the response to the one device chain that actually leaked, which
-   * is the correct blast radius and leaves every other session untouched.
-   *
-   * Reuse is also now OBSERVABLE. Pre-fix it was completely silent — no metric,
-   * no audit row — even though replay of a rotated token is the single best
-   * theft signal the system has.
-   */
-  private async handleRefreshReuse(
-    stored: RefreshToken,
-    context?: TokenContext,
-  ): Promise<void> {
-    await this.revokeFamily(stored.family_id);
-    this.metrics.recordRefreshRotationEvent('reuse_detected');
-    await this.auditRefreshReuseEvent(stored, context);
-  }
-
-  /**
-   * Safe audit record for a detected replay — identifiers and outcome only,
-   * never a token or its hash. Mirrors {@link auditLoginProtectionEvent},
-   * including the wrapper that keeps a failed audit write from blocking the
-   * security decision it records.
-   */
-  private async auditRefreshReuseEvent(
-    stored: RefreshToken,
-    context?: TokenContext,
-  ): Promise<void> {
-    try {
-      await this.auditLogs.save(
-        this.auditLogs.create({
-          action: 'auth.refresh.reuse_detected',
-          entity_type: 'refresh_token_family',
-          entity_id: stored.family_id,
-          ip_address: context?.ipAddress,
-          new_values: {
-            familyId: stored.family_id,
-            result: 'family_revoked',
-          },
-        }),
-      );
-    } catch (err) {
-      this.logger.warn(
-        `Refresh-reuse audit write failed: ${(err as Error).message}`,
-      );
-    }
-  }
-
-  /**
-   * Revokes every live token in ONE rotation family — the reuse-detection
-   * response. Distinct from {@link revokeAllForUser}, which stays the correct
-   * behaviour for the places the user explicitly asks for it (logout-all,
-   * password change, password reset).
-   */
-  async revokeFamily(familyId: string): Promise<void> {
-    await this.refreshTokens.update(
-      { family_id: familyId, revoked_at: IsNull() },
-      { revoked_at: new Date() },
-    );
-=======
     } else {
       // Lost the gate to a concurrent rotation of the same token. Nothing is
       // revoked and the winner's session is untouched, but the caller still
@@ -1141,7 +791,6 @@ export class AuthService {
       this.metrics.recordRefreshRotationEvent('concurrent_refused');
     }
     throw new AppError(ErrorCode.INVALID_REFRESH_TOKEN);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
@@ -1538,15 +1187,12 @@ export class AuthService {
    * refuses to boot if the flag is left on (see env.validation.ts).
    */
   async forgotPassword(dto: ForgotPasswordDto): Promise<{ message: string }> {
-<<<<<<< HEAD
-=======
     // Uniform: no identity, no outcome — the log must not reveal whether an
     // account exists any more than the response does.
     this.logger.log({
       event: LOG_EVENT.AUTH_PASSWORD_RESET_REQUESTED,
       message: 'Password reset requested',
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // 009-auth-abuse-resistance (ZT-006) — enforced as the FIRST statement,
     // before tenant resolution, the account lookup, token generation, the
     // row write and dispatch (FR-061a). Subject is the normalized email plus
@@ -1582,14 +1228,10 @@ export class AuthService {
         // Degraded mode: silently suppress rather than refuse (FR-062,
         // FR-062a) — nothing in status, body, headers or wording may
         // distinguish this from an ordinary below-threshold success.
-<<<<<<< HEAD
-        this.metrics.recordAuthAbuseLimiterEvent(AUTH_ABUSE_LIMITER_SCOPE.FORGOT, 'suppressed');
-=======
         this.metrics.recordAuthAbuseLimiterEvent(
           AUTH_ABUSE_LIMITER_SCOPE.FORGOT,
           'suppressed',
         );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         return { message: AuthService.FORGOT_PASSWORD_MESSAGE };
       }
       throw new AppError(ErrorCode.RATE_LIMITED, {
@@ -1818,10 +1460,7 @@ export class AuthService {
       });
     }
 
-<<<<<<< HEAD
-=======
     const passwordHash = await bcrypt.hash(dto.newPassword, BCRYPT_ROUNDS);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     await this.dataSource.transaction(async (manager) => {
       // Claim the token FIRST, conditionally: of two simultaneous submissions of
       // the same token exactly one gets `affected = 1`; the other rolls back here
@@ -1896,39 +1535,6 @@ export class AuthService {
     const { principal } = await this.loadPrincipal(userId);
     return principal;
   }
-<<<<<<< HEAD
-
-  /**
-   * Same resolution as `buildAuthenticatedUser`, additionally returning the
-   * `Tenant` row this same lookup already loaded (PERF-BE-003). HTTP-only:
-   * `JwtStrategy` uses this to hand the already-loaded tenant to
-   * `ActiveTenantGuard`, which otherwise re-queries the identical tenant by
-   * id a second time (confirmed via live query-log capture, T146/T147). The
-   * tenant is returned as a second value, never merged into the
-   * `AuthenticatedUser` principal itself, so it can never leak through
-   * `GET /auth/me` or anywhere else that returns the principal as-is.
-   */
-  async buildAuthenticatedUserWithTenant(
-    userId: string,
-  ): Promise<{ principal: AuthenticatedUser; tenant: Tenant | null }> {
-    const { user, principal } = await this.loadPrincipal(userId);
-    return { principal, tenant: user.tenant ?? null };
-  }
-
-  private async loadPrincipal(
-    userId: string,
-  ): Promise<{ user: User; principal: AuthenticatedUser }> {
-    const user = await this.users.findOne({
-      where: { id: userId },
-      relations: {
-        tenant: true,
-        userRoles: {
-          role: { rolePermissions: { permission: true } },
-        },
-      },
-    });
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   /**
    * Same resolution as `buildAuthenticatedUser`, additionally returning the
@@ -2062,21 +1668,12 @@ export class AuthService {
       : null;
 
     return {
-<<<<<<< HEAD
-      user,
-      principal: {
-        id: user.id,
-        tenantId: user.tenant?.id ?? null,
-        email: user.email ?? null,
-        fullName: user.full_name ?? null,
-=======
       tenant,
       principal: {
         id: first.userId,
         tenantId: tenant?.id ?? null,
         email: first.userEmail ?? null,
         fullName: first.userFullName ?? null,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         roles: [...roleSlugs],
         permissions: [...permissionSlugs],
       },
@@ -2209,19 +1806,9 @@ export class AuthService {
     };
     const accessToken = await this.jwt.signAsync(accessPayload, {
       secret: this.config.getOrThrow<string>('JWT_ACCESS_SECRET'),
-<<<<<<< HEAD
-      expiresIn: accessTtl as JwtSignOptions['expiresIn'],
-    });
-
-    // Reserve the refresh-token row id so it can be embedded as the jti. On a
-    // rotation the id was already reserved by `refresh()` and written into the
-    // parent's `replaced_by_id` — reuse it rather than minting a second one.
-    const jti = lineage?.jti ?? randomUUID();
-=======
       expiresIn: accessTtlSeconds,
     });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const refreshPayload: RefreshTokenPayload = {
       sub: userId,
       tenantId,
@@ -2238,13 +1825,7 @@ export class AuthService {
         id: jti,
         user: { id: userId } as User,
         token_hash: this.hashToken(refreshToken),
-<<<<<<< HEAD
-        // A login roots its own family at its own id; a rotation continues its
-        // parent's. This is the whole basis of family-scoped revocation.
-        family_id: lineage?.familyId ?? jti,
-=======
         family_id: familyId,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         parent_id: lineage?.parentId ?? null,
         device_info: context?.deviceInfo,
         ip_address: context?.ipAddress,

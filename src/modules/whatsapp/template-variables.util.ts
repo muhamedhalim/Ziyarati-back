@@ -9,11 +9,8 @@
  * type that carries customer-facing variable substitutions in this codebase.
  */
 
-<<<<<<< HEAD
-=======
 import { WHATSAPP_BUTTON_PARAM_PREFIX } from './whatsapp.constants';
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 interface TemplateComponent {
   type?: string;
   text?: string;
@@ -45,16 +42,12 @@ export function missingVariables(
   components: unknown,
   variables: Record<string, unknown> | undefined,
 ): string[] {
-<<<<<<< HEAD
-  const required = extractRequiredVariables(components);
-=======
   // A dynamic URL button needs its own value too (`button_<index>`): a message
   // sent without it is refused by Meta with an opaque parameter-count error.
   const required = [
     ...extractRequiredVariables(components),
     ...urlButtonParameters(components).map((p) => p.key),
   ];
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   if (required.length === 0) return [];
   const supplied = variables ?? {};
   return required.filter((name) => {
@@ -62,8 +55,6 @@ export function missingVariables(
     return value === undefined || value === null || String(value).trim() === '';
   });
 }
-<<<<<<< HEAD
-=======
 
 /**
  * Renders the BODY component's text with every `{{name}}` placeholder
@@ -227,4 +218,3 @@ export function unsupportedTemplateShape(
   }
   return undefined;
 }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

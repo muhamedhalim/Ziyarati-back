@@ -7,10 +7,6 @@ import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 
 import { WorkerModule } from './worker.module';
-<<<<<<< HEAD
-import { MetricsService } from './metrics/metrics.service';
-import { startMetricsHttpServer } from './metrics/start-metrics-http-server';
-=======
 import { createRootLogger } from './common/logging/structured-logger';
 import { installJobInstrumentation } from './common/logging/job-instrumentation';
 import { installProviderInstrumentation } from './common/logging/provider-instrumentation';
@@ -28,7 +24,6 @@ import { startMetricsHttpServer } from './metrics/start-metrics-http-server';
 // provider; `main.ts` (API) and `migrate.ts` never set this, so it is
 // exactly the signal DocumentRendererService needs.
 process.env.PROCESS_ROLE = 'worker';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * Worker process entrypoint (deployed as a SEPARATE service —
@@ -66,10 +61,7 @@ async function bootstrap(): Promise<void> {
     app.get(MetricsService),
   );
 
-<<<<<<< HEAD
-=======
   // `app.shutdown.completed` is written only after the drain really finished.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let shuttingDown = false;
   closeApp = async (reason: string): Promise<void> => {
     if (shuttingDown) return;

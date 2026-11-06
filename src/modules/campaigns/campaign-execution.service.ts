@@ -414,13 +414,9 @@ export class CampaignExecutionService {
     const [account, template] = await Promise.all([
       this.whatsappRouter.resolveForSend(
         tenantId,
-<<<<<<< HEAD
-        campaign.whatsapp_account ? { accountId: campaign.whatsapp_account.id } : {},
-=======
         campaign.whatsapp_account
           ? { accountId: campaign.whatsapp_account.id }
           : {},
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ),
       this.templates.getSendableTemplate(tenantId, campaign.template.id),
     ]);

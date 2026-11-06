@@ -85,8 +85,6 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
     featureKey: FeatureKey.NOTIFICATIONS,
   },
   [JOB.NOTIFICATIONS_REAP]: SYSTEM,
-<<<<<<< HEAD
-=======
   // P1.5 (MS-007) — same queue, same capability as NOTIFICATIONS_DISPATCH
   // above: this job only writes the `ScheduledNotification` rows that
   // eventually flow through that exact dispatch path, so it is gated on the
@@ -95,7 +93,6 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
     tier: 'tenant',
     featureKey: FeatureKey.NOTIFICATIONS,
   },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   [JOB.WHATSAPP_SEND]: { tier: 'tenant', featureKey: FeatureKey.WHATSAPP },
   [JOB.WHATSAPP_RETRY]: { tier: 'tenant', featureKey: FeatureKey.WHATSAPP },
   // Own type declares `tenantId: string | null` — null is a legitimate,
@@ -115,8 +112,6 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
     tier: 'tenant',
     featureKey: FeatureKey.WHATSAPP,
   },
-<<<<<<< HEAD
-=======
   // NO `featureKey`, same reasoning as WHATSAPP_WEBHOOK_PROCESS immediately
   // above: this SYNCS the clinic's own message history/state from Meta — it
   // does not send anything or consume AI/messaging entitlement, and refusing
@@ -124,7 +119,6 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   // forever, not protect anything. Always carries a real tenantId (kicked off
   // by an authenticated onboarding call), so `tenant`, not `system-or-tenant`.
   [JOB.WHATSAPP_COEXISTENCE_SYNC]: TENANT,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   [JOB.CAMPAIGNS_LAUNCH]: { tier: 'tenant', featureKey: FeatureKey.CAMPAIGNS },
   [JOB.CAMPAIGNS_FANOUT_CHUNK]: {
     tier: 'tenant',
@@ -147,8 +141,6 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   [JOB.SUBSCRIPTIONS_RENEWAL_CHECK]: SYSTEM,
   [JOB.REFUNDS_REAP]: SYSTEM,
   [JOB.PAYMENTS_RECONCILE]: SYSTEM,
-<<<<<<< HEAD
-=======
   // Platform-wide, like the sweep above: it reads the gateway's reports for every
   // merchant and records discrepancies. No tenant can trigger it.
   [JOB.PAYMENTS_PROVIDER_RECONCILE]: SYSTEM,
@@ -164,7 +156,6 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   // row itself is the trust anchor: the consumer re-reads it and verifies the
   // tenant id in the payload matches.
   [JOB.PAYMENTS_OUTCOME]: SYSTEM,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   [JOB.PLATFORM_LOG_CLEANUP]: SYSTEM,
   // AUTH-005 retention sweep. SYSTEM, never tenant-scoped: `refresh_tokens`
   // has no tenant column (it hangs off `users`), and the sweep's predicate is
@@ -201,9 +192,6 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   },
   [JOB.INTEGRATION_INBOUND]: TENANT,
   [JOB.INTEGRATION_RECOVER_STALE]: SYSTEM,
-<<<<<<< HEAD
-  [JOB.CAMPAIGNS_RECOVER_DLQ]: SYSTEM,
-=======
   [JOB.INTEGRATION_PURGE_EXPIRED]: SYSTEM,
   [JOB.CAMPAIGNS_RECOVER_DLQ]: SYSTEM,
 
@@ -248,7 +236,6 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   [JOB.PLATFORM_TRIAL_MESSAGE]: SYSTEM,
   // Repeatable sweep — no per-invocation tenant identity.
   [JOB.PLATFORM_TRIAL_ENGAGEMENT_SWEEP]: SYSTEM,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 };
 
 /**
@@ -273,8 +260,6 @@ export function resolveJobAuthzPolicy(jobName: string): JobAuthzPolicy {
   }
   return policy;
 }
-<<<<<<< HEAD
-=======
 
 /**
  * Jobs that SEND something to a patient or spend provider budget on the
@@ -303,4 +288,3 @@ export const OUTBOUND_JOBS: ReadonlySet<JobName> = new Set<JobName>([
   JOB.WORKFLOW_RUN,
   JOB.WORKFLOW_ACTION,
 ]);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

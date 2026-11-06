@@ -40,29 +40,6 @@ function decodeVector(raw: string): number[] {
 }
 
 /**
- * Binary Float32 encoding for a cached embedding vector (M5 —
- * docs/CACHING_QUEUES_AUDIT.md): ~6KB base64 instead of ~30KB of JSON text
- * per 1536-dim vector, and no `JSON.parse`/`JSON.stringify` cost. Base64
- * (not a raw Buffer) because `QueueService.kvGet/kvSet/kvMget` are the
- * shared STRING-based KV path used by other call sites too (the reaper
- * heartbeat, etc.) — encoding to a string here avoids adding a
- * buffer-mode variant of those methods for this one caller.
- */
-function encodeVector(vector: number[]): string {
-  return Buffer.from(Float32Array.from(vector).buffer).toString('base64');
-}
-
-function decodeVector(raw: string): number[] {
-  const buf = Buffer.from(raw, 'base64');
-  const floats = new Float32Array(
-    buf.buffer,
-    buf.byteOffset,
-    buf.byteLength / Float32Array.BYTES_PER_ELEMENT,
-  );
-  return Array.from(floats);
-}
-
-/**
  * OpenAI embeddings provider (`text-embedding-3-small` by default, 1536 dims).
  *
  * Used only by the RAG + ingestion layers. `isConfigured()` lets callers degrade
@@ -166,13 +143,7 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
       { text: string; indexes: number[]; key: string }
     >();
     for (let i = 0; i < texts.length; i += 1) {
-<<<<<<< HEAD
-      const normalized = texts[i].normalize('NFKC').trim().replace(/\s+/g, ' ');
-      const hash = createHash('sha256').update(normalized).digest('hex');
-      const key = `${cacheKeyPrefix()}ai:emb:${tenantId}:openai:${this.model}:${this.version}:${hash}`;
-=======
       const { hash, key } = this.cacheKeyFor(tenantId, texts[i]);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const existing = byHash.get(hash);
       if (existing) existing.indexes.push(i);
       else byHash.set(hash, { text: texts[i], indexes: [i], key });
@@ -210,9 +181,6 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
         const attempt = await this.policy.execute(
           () =>
             client.embeddings.create(
-<<<<<<< HEAD
-              { model: this.model, input: uniqueMisses.map((m) => m.text) },
-=======
               {
                 model: this.model,
                 // QUERY and MEMORY text can carry what a patient typed; identifiers are
@@ -225,7 +193,6 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
                     : m.text,
                 ),
               },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
               context.signal ? { signal: context.signal } : undefined,
             ),
           'embeddings',
@@ -351,8 +318,6 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
     }
   }
 
-<<<<<<< HEAD
-=======
   private cacheKeyFor(tenantId: string, text: string): { hash: string; key: string } {
     const normalized = text.normalize('NFKC').trim().replace(/\s+/g, ' ');
     const hash = createHash('sha256').update(normalized).digest('hex');
@@ -376,7 +341,6 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
     }
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   private async cacheSet(
     key: string,
     vector: number[],

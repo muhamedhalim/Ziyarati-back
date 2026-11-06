@@ -50,12 +50,6 @@ const IS_TEST = process.env.NODE_ENV === 'test';
 
 // The GET handshake is only ever hit when someone registers the callback URL.
 const PUBLIC_WEBHOOK_THROTTLE = {
-<<<<<<< HEAD
-  default: {
-    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : 60,
-    ttl: 60_000,
-  },
-=======
   default: { limit: IS_TEST ? 1_000_000 : 60, ttl: 60_000 },
 };
 
@@ -86,7 +80,6 @@ export function eventsThrottleLimit(): number {
 
 const EVENTS_THROTTLE = {
   default: { limit: () => eventsThrottleLimit(), ttl: 60_000 },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 };
 
 const S_ERROR = {

@@ -2,10 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
-<<<<<<< HEAD
-=======
 import { UnrecoverableError } from 'bullmq';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { ILike } from 'typeorm';
 
@@ -23,15 +20,11 @@ const SENSITIVE = /token|url|password|secret|code|otp/i;
 /**
  * Renders a template, sends it through the active provider, and records the
  * attempt in `email_logs`. Callable directly (sync mode) or by the worker's
-<<<<<<< HEAD
- * EmailProcessor. Transient failures re-throw so BullMQ retries with backoff.
-=======
  * EmailProcessor. Transient failures re-throw so BullMQ retries with backoff;
  * permanent ones throw {@link UnrecoverableError} so the job lands in FAILED
  * with no further attempts. Returning normally on a permanent failure (the
  * previous behaviour) marked the job COMPLETED — a misconfigured sender then
  * failed every email while the queue reported 100% success.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  *
  * IDEMPOTENCY (gap-closure pass — see docs/CACHING_QUEUES_AUDIT.md §0.8.11 /
  * original audit H5): the PREVIOUS version checked-then-acted (`findOne`, then
@@ -160,11 +153,7 @@ export class EmailDeliveryService {
         });
       }
       log.to_address = toAddr;
-<<<<<<< HEAD
-      log.tenant_id = job.tenantId ?? log.tenant_id;
-=======
       if (job.tenantId) log.tenant = { id: job.tenantId } as Tenant;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       log.template = job.template;
       log.subject = subject;
       log.locale = locale;

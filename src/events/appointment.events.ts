@@ -74,13 +74,6 @@ export class AppointmentCompletedEvent {
     readonly tenantId: string,
     readonly appointmentId: string,
     readonly customerId: string,
-    /**
-     * When the consultation actually ended (`Appointment.completed_at`) —
-     * the anchor `ReviewRequestListener` computes review-request delays
-     * from. Optional (defaults to "now" at the listener) so existing
-     * call sites/tests that construct this event without it keep compiling.
-     */
-    readonly completedAt?: Date,
   ) {}
 }
 

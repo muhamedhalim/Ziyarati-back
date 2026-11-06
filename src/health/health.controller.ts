@@ -15,17 +15,9 @@ import { DataSource } from 'typeorm';
 import { Public } from '../modules/auth/decorators/public.decorator';
 import { QueueService } from '../queue/queue.service';
 import { withTimeout } from '../common/utils/with-timeout.util';
-<<<<<<< HEAD
-
-/** Bounds how long an orchestrator probe waits on a dependency (Phase 0 — see
- *  docs/CACHING_QUEUES_AUDIT.md §0.5 / original audit M6). Public, unauthenticated
- *  route: it must answer fast and cheaply even during a real outage. */
-const READINESS_TIMEOUT_MS = 1500;
-=======
 import { SchemaGuardRegistry } from '../config/schema-guard.registry';
 import { getAppRevision } from '../common/utils/app-revision.util';
 import { hasMetricsAccess } from '../metrics/metrics-auth.guard';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * The subset of `pg.Client` the readiness probe actually uses — an
@@ -144,17 +136,6 @@ export class HealthController implements OnModuleDestroy {
    * `PlatformMonitoringController`. Each dependency check is capped at
    * `READINESS_TIMEOUT_MS` so a Redis outage answers "degraded" fast instead of
    * hanging the probe (and, transitively, an orchestrator's restart decision).
-<<<<<<< HEAD
-   */
-  @ApiOperation({ summary: 'Readiness probe (DB + Redis reachable)' })
-  @ApiOkResponse({ description: 'DB and Redis reachable.' })
-  @Public()
-  @Get('readiness')
-  async readiness() {
-    const [db, redis] = await Promise.allSettled([
-      withTimeout(this.pingDb(), READINESS_TIMEOUT_MS, 'DB readiness check'),
-      withTimeout(this.queues.redisPing(), READINESS_TIMEOUT_MS, 'Redis readiness check'),
-=======
    *
    * ── P0.3 SCHEMA-004 / RULE 5: schema-integrity guards ─────────────────────
    *
@@ -242,7 +223,6 @@ export class HealthController implements OnModuleDestroy {
         READINESS_TIMEOUT_MS,
         'Redis readiness check',
       ),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ]);
     const schema = this.schemaGuards.summary();
 
@@ -261,13 +241,10 @@ export class HealthController implements OnModuleDestroy {
       };
     }
 
-<<<<<<< HEAD
-=======
     const poolWaiting = this.poolWaitingCount();
     const status: ReadinessStatus =
       schema.status !== 'ok' ? 'degraded' : poolWaiting > 0 ? 'busy' : 'ok';
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return {
       status,
       database: {
@@ -275,10 +252,7 @@ export class HealthController implements OnModuleDestroy {
         ...(poolWaiting > 0 ? { poolWaiting } : {}),
       },
       redis: { status: 'up', latencyMs: redis.value },
-<<<<<<< HEAD
-=======
       schemaGuards: schema,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     };
   }
 

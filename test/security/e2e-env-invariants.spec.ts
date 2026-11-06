@@ -15,11 +15,7 @@ import { join } from 'node:path';
  * real mechanism.
  *
  * WHY A DELIBERATELY HOSTILE PARENT ENVIRONMENT. Each child is spawned with
-<<<<<<< HEAD
- * `EMAIL_PROVIDER=resend` and a non-empty `RESEND_API_KEY` already set — the
-=======
  * `EMAIL_ENABLED=true`, an SES region and a non-empty legacy `RESEND_API_KEY` already set — the
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * exact condition that caused ZT-FINAL-002 (a developer or CI runner whose
  * `.env` carries a live key). An assertion that only held for an already-clean
  * environment would be vacuous. The child also loads the real `.env` via the
@@ -34,19 +30,11 @@ const BOOTSTRAP = join(BACKEND_ROOT, 'test', 'jest-e2e.env.js');
 
 /** Keys the bootstrap is responsible for; read back after it has run. */
 const PROBE = [
-<<<<<<< HEAD
-  'EMAIL_PROVIDER',
-=======
   'EMAIL_ENABLED',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   'RESEND_API_KEY',
   'QUEUE_ENV_PREFIX',
   'REDIS_URL',
   'TYPEORM_SYNCHRONIZE',
-<<<<<<< HEAD
-] as const;
-
-=======
   'OPENAI_API_KEY',
   'TAP_LIVE_SECRET_KEY',
   'TAP_TEST_SECRET_KEY',
@@ -63,7 +51,6 @@ const HOSTILE_PROVIDER_ENV = {
   AWS_ACCESS_KEY_ID: 'AKIAMUSTNEVERREACHATEST',
 } as const;
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 type ProbeResult = Record<(typeof PROBE)[number], string | undefined>;
 
 /**
@@ -83,16 +70,11 @@ process.stdout.write(JSON.stringify(${JSON.stringify(PROBE)}.reduce((acc, k) => 
     env: {
       ...process.env,
       // The hostile preconditions ZT-FINAL-002 describes.
-<<<<<<< HEAD
-      EMAIL_PROVIDER: 'resend',
-      RESEND_API_KEY: 're_live_key_that_must_never_be_used_by_e2e',
-=======
       EMAIL_ENABLED: 'true',
       AWS_REGION: 'eu-central-1',
       SES_REGION: 'eu-central-1',
       RESEND_API_KEY: 're_live_key_that_must_never_be_used_by_e2e',
       ...HOSTILE_PROVIDER_ENV,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Keep the child off any real service; the bootstrap only builds strings.
       DB_PASSWORD: process.env.DB_PASSWORD ?? 'postgres',
       ...extraEnv,
@@ -104,22 +86,12 @@ process.stdout.write(JSON.stringify(${JSON.stringify(PROBE)}.reduce((acc, k) => 
 
 describe('e2e environment bootstrap invariants (ZT-FINAL-001, ZT-FINAL-002)', () => {
   describe('ZT-FINAL-002 — the e2e suite can never reach a live email provider', () => {
-<<<<<<< HEAD
-    it('forces EMAIL_PROVIDER=noop even when the inherited environment selects resend', () => {
-      expect(runBootstrap().EMAIL_PROVIDER).toBe('noop');
-    });
-
-    it('clears RESEND_API_KEY, so no live provider can be resolved even if the provider default changes', () => {
-      // Empty string (not merely "not the injected value") is what makes
-      // ResendProvider.isConfigured() false in EmailProviderFactory.resolve().
-=======
     it('forces EMAIL_ENABLED=false even when the inherited environment enables SES', () => {
       expect(runBootstrap().EMAIL_ENABLED).toBe('false');
     });
 
     it('clears the retired RESEND_API_KEY, so no stale live secret reaches a test process', () => {
       // Empty string (not merely "not the injected value").
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(runBootstrap().RESEND_API_KEY).toBe('');
     });
 
@@ -163,11 +135,6 @@ describe('e2e environment bootstrap invariants (ZT-FINAL-001, ZT-FINAL-002)', ()
     });
   });
 
-<<<<<<< HEAD
-  describe('pre-existing overrides still hold (no regression from these two fixes)', () => {
-    it('still pins the disposable e2e Redis and disables synchronize', () => {
-      const result = runBootstrap();
-=======
   describe('CR-55 — the suites never inherit a live provider credential from a developer machine', () => {
     it.each(Object.keys(HOSTILE_PROVIDER_ENV))('blanks %s even when the inherited environment sets it', (key) => {
       const result = runBootstrap() as Record<string, string | undefined>;
@@ -189,7 +156,6 @@ describe('e2e environment bootstrap invariants (ZT-FINAL-001, ZT-FINAL-002)', ()
       // An operator may point the suite at another disposable Redis with ZT_E2E_REDIS_URL; clear it so
       // this asserts the DEFAULT regardless of the machine the spec runs on.
       const result = runBootstrap({ ZT_E2E_REDIS_URL: '' });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(result.REDIS_URL).toBe('redis://127.0.0.1:63790');
       expect(result.TYPEORM_SYNCHRONIZE).toBe('false');
     });

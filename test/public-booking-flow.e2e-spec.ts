@@ -13,11 +13,6 @@
  * from the branch they picked — never from an argument.
  */
 import { randomUUID } from 'node:crypto';
-<<<<<<< HEAD
-
-import { createE2eApp, cleanupTenant, type E2eApp } from './utils/whatsapp-e2e-app';
-import { AiToolDispatchService, type ToolContext } from '../src/modules/ai/tools/ai-tool-dispatch.service';
-=======
 import request from 'supertest';
 
 import {
@@ -29,7 +24,6 @@ import {
   AiToolDispatchService,
   type ToolContext,
 } from '../src/modules/ai/tools/ai-tool-dispatch.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AI_TOOL } from '../src/modules/ai/tools/ai-tools.constants';
 import { AI_PUBLIC_TOOL } from '../src/modules/ai/tools/ai-public-booking-tools.constants';
 import { AiConversationService } from '../src/modules/ai/ai-conversation.service';
@@ -57,8 +51,6 @@ import type { AuthenticatedUser } from '../src/modules/auth/interfaces/authentic
 
 const SUITE = `pbf-${randomUUID().slice(0, 8)}`;
 
-<<<<<<< HEAD
-=======
 /**
  * Phone-safe suffix. The public-booking DTO enforces the shared phone rule (CRM-PHONE-01: digits only after
  * the optional +), so a slice of the hex suite id (which carries a-f) was refused with 400 in most runs.
@@ -69,7 +61,6 @@ const phoneTail = (n: number): string =>
 const SUITE_PHONE_TAIL = phoneTail(7);
 const HTTP_PHONE_TAIL = phoneTail(7);
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /** 15:00 Asia/Riyadh, comfortably inside the 08:00–20:00 schedule below. */
 const SLOT_START = '2027-03-15T12:00:00.000Z';
 
@@ -100,15 +91,11 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
 
   /** Calls a tool exactly as the model would — through the real dispatcher. */
   const call = (name: string, args: Record<string, unknown> = {}) =>
-<<<<<<< HEAD
-    tools.execute(ctx, { id: randomUUID(), name, arguments: JSON.stringify(args) });
-=======
     tools.execute(ctx, {
       id: randomUUID(),
       name,
       arguments: JSON.stringify(args),
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   async function makeClinic(label: string, city: string): Promise<Clinic> {
     const ds = e2e.dataSource;
@@ -153,11 +140,8 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
       ds.getRepository(Service).create({
         tenant: { id: tenant.id } as Tenant,
         name: `${label} Consultation`,
-<<<<<<< HEAD
-=======
         // NOT NULL, unique per tenant (ServiceService assigns it in production).
         public_slug: `consultation-${randomUUID().slice(0, 8)}`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         duration_minutes: 30,
         base_price: 100,
         is_active: true,
@@ -186,12 +170,9 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
       ds.getRepository(StaffProfile).create({
         tenant: { id: tenant.id } as Tenant,
         user: { id: user.id } as User,
-<<<<<<< HEAD
-=======
         // `staff_profiles.public_slug` is NOT NULL + globally unique (StaffService
         // assigns it in production); a fixture inserting the row directly must too.
         public_slug: `dr-${randomUUID().slice(0, 12)}`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         title: 'Consultant',
         is_available_for_booking: true,
       }),
@@ -238,13 +219,9 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
     clinic = await makeClinic('alpha', cityId);
     otherClinic = await makeClinic('beta', cityId);
 
-<<<<<<< HEAD
-    discoveryTenantId = await e2e.app.get(GuestSessionService).ensureDiscoveryTenant();
-=======
     discoveryTenantId = await e2e.app
       .get(GuestSessionService)
       .ensureDiscoveryTenant();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     guest = {
       id: randomUUID(),
       tenantId: discoveryTenantId,
@@ -256,13 +233,9 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
 
     const conv = await conversations.start(discoveryTenantId, {});
     convIds.push(conv.id);
-<<<<<<< HEAD
-    await sessions.patch(discoveryTenantId, conv.id, { guestSubject: guest.id });
-=======
     await sessions.patch(discoveryTenantId, conv.id, {
       guestSubject: guest.id,
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     ctx = {
       tenantId: discoveryTenantId, // the CONVERSATION tenant — never the booking tenant
@@ -273,18 +246,6 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
   }, 120_000);
 
   afterAll(async () => {
-<<<<<<< HEAD
-    const q = (sql: string, p: unknown[]) => e2e.dataSource.query(sql, p).catch(() => undefined);
-    await q(`DELETE FROM ai_messages WHERE ai_conversation_id = ANY($1)`, [convIds]);
-    await q(`DELETE FROM ai_conversations WHERE id = ANY($1)`, [convIds]);
-    for (const tenantId of tenantIds) {
-      await q(`DELETE FROM ai_tool_calls WHERE tenant_id = $1`, [tenantId]);
-      await q(`DELETE FROM appointment_services WHERE "tenantId" = $1`, [tenantId]);
-      await q(`DELETE FROM appointment_status_logs WHERE "tenantId" = $1`, [tenantId]);
-      await q(`DELETE FROM appointment_history WHERE "tenantId" = $1`, [tenantId]);
-      await q(`DELETE FROM payment_links WHERE "tenantId" = $1`, [tenantId]);
-      await q(`DELETE FROM scheduled_notifications WHERE "tenantId" = $1`, [tenantId]);
-=======
     const q = (sql: string, p: unknown[]) =>
       e2e.dataSource.query(sql, p).catch(() => undefined);
     await q(`DELETE FROM ai_messages WHERE ai_conversation_id = ANY($1)`, [
@@ -306,7 +267,6 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
       await q(`DELETE FROM scheduled_notifications WHERE "tenantId" = $1`, [
         tenantId,
       ]);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await q(`DELETE FROM appointments WHERE "tenantId" = $1`, [tenantId]);
       await q(`DELETE FROM staff_schedules WHERE "tenantId" = $1`, [tenantId]);
       await q(`DELETE FROM staff_profiles WHERE "tenantId" = $1`, [tenantId]);
@@ -314,17 +274,12 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
       await q(`DELETE FROM services WHERE "tenantId" = $1`, [tenantId]);
       await q(`DELETE FROM branches WHERE "tenantId" = $1`, [tenantId]);
       await q(`DELETE FROM tenant_settings WHERE tenant_id = $1`, [tenantId]);
-<<<<<<< HEAD
-      await q(`DELETE FROM subscription_usage WHERE "tenantId" = $1`, [tenantId]);
-      await q(`DELETE FROM free_access_overrides WHERE "tenantId" = $1`, [tenantId]);
-=======
       await q(`DELETE FROM subscription_usage WHERE tenant_id = $1`, [
         tenantId,
       ]);
       await q(`DELETE FROM free_access_overrides WHERE tenant_id = $1`, [
         tenantId,
       ]);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Role provisioning writes an audit row that FKs the tenant.
       await q(`DELETE FROM audit_logs WHERE "tenantId" = $1`, [tenantId]);
       await q(
@@ -375,16 +330,6 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
     // 5. Branch-scoped doctor list
     const doctors = (await call(AI_PUBLIC_TOOL.LIST_BRANCH_DOCTORS)) as any;
     expect(doctors.success).toBe(true);
-<<<<<<< HEAD
-    expect(doctors.doctors).toEqual([expect.objectContaining({ id: clinic.staffId })]);
-
-    // 6. Selections
-    expect(
-      (await call(AI_PUBLIC_TOOL.SELECT_SERVICE, { serviceIds: [clinic.serviceId] })) as any,
-    ).toMatchObject({ success: true });
-    expect(
-      (await call(AI_PUBLIC_TOOL.SELECT_DOCTOR, { staffId: clinic.staffId })) as any,
-=======
     expect(doctors.doctors).toEqual([
       expect.objectContaining({ id: clinic.staffId }),
     ]);
@@ -399,7 +344,6 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
       (await call(AI_PUBLIC_TOOL.SELECT_DOCTOR, {
         staffId: clinic.staffId,
       })) as any,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ).toMatchObject({ success: true });
 
     // 7. Real availability, then a slot
@@ -417,25 +361,17 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
     // 8. Patient details + insurance → booking
     const booked = (await call(AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT, {
       fullName: 'Anonymous Patient',
-<<<<<<< HEAD
-      phone: `+96650${SUITE.slice(-7)}`,
-=======
       phone: `+96650${SUITE_PHONE_TAIL}`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       hasInsurance: false,
       notes: 'Booked by the public AI assistant',
     })) as any;
 
     // Assert on `error` first, so a failure reports WHY rather than just `false`.
     expect(booked.error).toBeUndefined();
-<<<<<<< HEAD
-    expect(booked).toMatchObject({ success: true, appointmentId: expect.any(String) });
-=======
     expect(booked).toMatchObject({
       success: true,
       appointmentId: expect.any(String),
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     // The appointment is real, and it belongs to the SELECTED clinic + branch.
     const row = await e2e.dataSource.query(
@@ -493,11 +429,7 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
 
     const retry = (await call(AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT, {
       fullName: 'Anonymous Patient',
-<<<<<<< HEAD
-      phone: `+96650${SUITE.slice(-7)}`,
-=======
       phone: `+96650${SUITE_PHONE_TAIL}`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       hasInsurance: false,
     })) as any;
     // Replayed from the ai_tool_calls ledger rather than executed again.
@@ -544,8 +476,6 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
     expect(String(res.error)).toMatch(/permission|Forbidden|no acting user/i);
   });
 });
-<<<<<<< HEAD
-=======
 
 /**
  * T063 (US4, FR-P003) — the DETERMINISTIC step-by-step HTTP path
@@ -910,4 +840,3 @@ describe('Public booking — deterministic HTTP path (T063, US4)', () => {
     expect(landed[0].c).toBe(1);
   }, 30_000);
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

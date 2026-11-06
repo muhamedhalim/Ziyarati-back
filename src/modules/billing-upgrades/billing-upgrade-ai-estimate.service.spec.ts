@@ -6,10 +6,7 @@ describe('BillingUpgradeAiEstimateService', () => {
   let config: { unitProviderCostMinor: jest.Mock; unitInfraCostMinor: jest.Mock; fallbackMarginMultiplier: number };
   let modelRouter: { resolve: jest.Mock };
   let costs: { quoteChat: jest.Mock; record: jest.Mock };
-<<<<<<< HEAD
-=======
   let platformSettings: { getTyped: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let service: BillingUpgradeAiEstimateService;
 
   const input = {
@@ -39,19 +36,13 @@ describe('BillingUpgradeAiEstimateService', () => {
       quoteChat: jest.fn().mockReturnValue({ status: 'PRICED', costMicrousd: 1n }),
       record: jest.fn().mockResolvedValue({ inserted: true, costMicrousd: 1n }),
     };
-<<<<<<< HEAD
-=======
     platformSettings = { getTyped: jest.fn().mockResolvedValue('gpt-5.6-luna') };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     service = new BillingUpgradeAiEstimateService(
       providers as any,
       config as any,
       modelRouter as any,
       costs as any,
-<<<<<<< HEAD
-=======
       platformSettings as any,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   });
 
@@ -112,8 +103,6 @@ describe('BillingUpgradeAiEstimateService', () => {
     expect(result.error).toBeUndefined();
   });
 
-<<<<<<< HEAD
-=======
   it('passes the routed model\'s capabilities, so a GPT-5.6 model is never sent a temperature', async () => {
     const complete = jest.fn().mockResolvedValue({ content: 'not json', fallback: false });
     providers.resolve.mockReturnValue({ complete });
@@ -130,7 +119,6 @@ describe('BillingUpgradeAiEstimateService', () => {
     );
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('clamps an out-of-range confidence score into [0, 1]', async () => {
     providers.resolve.mockReturnValue({
       complete: jest.fn().mockResolvedValue({
@@ -246,8 +234,6 @@ describe('BillingUpgradeAiEstimateService', () => {
     expect(result.recommendedPriceMinor).toBe(3);
   });
 });
-<<<<<<< HEAD
-=======
 
 describe('BillingUpgradeAiEstimateService — platform default model', () => {
   it('hands ai.default_model to the router so the setting governs this call', async () => {
@@ -275,4 +261,3 @@ describe('BillingUpgradeAiEstimateService — platform default model', () => {
     );
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

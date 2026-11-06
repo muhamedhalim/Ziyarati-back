@@ -5,10 +5,7 @@ import type { Request } from 'express';
 import { REQUIRE_FEATURE_KEY } from '../decorators/require-feature.decorator';
 import { AccessControlService } from '../access-control.service';
 import { FeatureKey } from '../feature-registry';
-<<<<<<< HEAD
-=======
 import { accessDeniedError } from '../access-denial';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AccessSource } from '../tenant-access-decision';
 import { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
 import { AppError, ErrorCode } from '../../../common/errors';
@@ -82,17 +79,10 @@ export class FeatureGuard implements CanActivate {
     if (decision.source === AccessSource.DENIED && !decision.grantedVia) {
       const base = await this.access.resolve(user.tenantId, null);
       if (!base.allowed) {
-<<<<<<< HEAD
-        throw new AppError(ErrorCode.NO_ACTIVE_SUBSCRIPTION, {
-          publicContext: { source: base.source, featureKey },
-          internalContext: { reason: decision.reason },
-        });
-=======
         throw accessDeniedError(
           { ...base, reason: decision.reason ?? base.reason },
           featureKey,
         );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       }
     }
 

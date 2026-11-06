@@ -173,12 +173,8 @@ other staff, no edits).
     schema: S_ERROR,
   })
   @ApiForbiddenResponse({
-<<<<<<< HEAD
-    description: 'Caller lacks `staff.read`, or clinic inactive.',
-=======
     description:
       'Caller lacks both `staff.read` and `staff.schedule.read`, or clinic inactive.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     schema: S_ERROR,
   })
   @ApiNotFoundResponse({

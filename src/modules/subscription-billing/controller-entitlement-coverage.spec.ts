@@ -19,8 +19,6 @@ const MODULES_DIR = path.join(__dirname, '..');
  * `@NoEntitlementRequired()` on the controller instead, so the decision lives
  * next to the code it governs.
  */
-<<<<<<< HEAD
-=======
 /**
  * Entitlement decision table for spec 014 "Clinic Platform Completion"
  * (T026A). Recorded here so every later controller task applies the same
@@ -44,7 +42,6 @@ const MODULES_DIR = path.join(__dirname, '..');
  * below by the task that creates that controller file, not here, since an
  * entry naming a file that does not yet exist fails the stale-entry check.
  */
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 const PLATFORM_AND_PUBLIC_SURFACES = new Set([
   // Super-admin / platform-operator consoles. Tenant billing state never gates
   // a platform operator — `SubscriptionAccessGuard` bypasses principals with
@@ -53,16 +50,6 @@ const PLATFORM_AND_PUBLIC_SURFACES = new Set([
   'billing-upgrades/platform-billing-upgrade.controller.ts',
   'email/email-log.controller.ts',
   'payments/merchant-account-admin.controller.ts',
-<<<<<<< HEAD
-  'payments/payment-gateway.controller.ts',
-  'payments/payments-ops.controller.ts',
-  'platform/system-setting.controller.ts',
-  'platform-ai-monitoring/platform-ai-monitoring.controller.ts',
-  'platform-dashboard/platform-dashboard.controller.ts',
-  'platform-finance/platform-finance.controller.ts',
-  'platform-monitoring/platform-monitoring.controller.ts',
-  'platform-staff/platform-staff.controller.ts',
-=======
   'payments/payments-ops.controller.ts',
   // Tap Phase 5: the reconciliation queue — super admin only (RolesGuard), platform-wide data.
   'payments/reconciliation/platform-reconciliation.controller.ts',
@@ -85,7 +72,6 @@ const PLATFORM_AND_PUBLIC_SURFACES = new Set([
   'platform-staff/platform-staff.controller.ts',
   // Super-admin directory of every platform user + email change (RolesGuard, SUPER_ADMIN only); no tenant principal.
   'platform-users/platform-users.controller.ts',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   'platform-support/platform-support-actions.controller.ts',
   'platform-support/platform-support-clinic.controller.ts',
   'platform-support/platform-support-jobs.controller.ts',
@@ -114,19 +100,6 @@ const PLATFORM_AND_PUBLIC_SURFACES = new Set([
   // token, with no tenant principal to resolve a decision against. The tenant's
   // entitlement is enforced downstream, at the execution seam these feed.
   'guest-chat/guest-chat.controller.ts',
-<<<<<<< HEAD
-  // Same reasoning: an anonymous visitor attaching a report to the public chat
-  // has no tenant principal to evaluate an entitlement against — no clinic has
-  // been chosen yet, and often never is. What the file eventually costs is
-  // metered at the execution seam it feeds, and abuse is bounded here by its
-  // own per-guest and per-IP limiters rather than by a subscription.
-  'guest-chat/attachments/guest-attachment.controller.ts',
-  'public-discovery/public-discovery.controller.ts',
-  'integration-platform/inbound/inbound-webhook.controller.ts',
-  'notifications/notification-webhook.controller.ts',
-  'payments/payment-webhook.controller.ts',
-  'whatsapp/whatsapp-webhook.controller.ts',
-=======
   // T026A/T031 (spec 014) — authorised by the action-link token itself
   // (constant-time digest match), with no tenant principal at all to
   // resolve an entitlement against. Abuse is bounded by the T025 per-route
@@ -164,7 +137,6 @@ const PLATFORM_AND_PUBLIC_SURFACES = new Set([
   // above). Bounce/complaint feedback no longer has an HTTP endpoint: it
   // arrives through the SES → SNS → SQS consumer on the worker.
   'email/unsubscribe.controller.ts',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 ]);
 
 function controllerFiles(dir: string, out: string[] = []): string[] {
@@ -313,13 +285,7 @@ describe('every controller has an explicit entitlement policy', () => {
       // assertion of where enforcement lives (see FeatureSpec.serviceEnforced)
       // — an unflagged key with no gating route is still an orphan.
       if (spec.serviceEnforced) return false;
-<<<<<<< HEAD
-      return spec.alwaysOn
-        ? !documentedAlwaysOn.has(key)
-        : !gated.has(key);
-=======
       return spec.alwaysOn ? !documentedAlwaysOn.has(key) : !gated.has(key);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     expect(orphans).toEqual([]);

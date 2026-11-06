@@ -29,8 +29,6 @@ import { AiBatchCompletedEvent } from '../../events/ai-batch.events';
 import { StorageService } from '../storage/storage.service';
 import { AI_TRAINING_UPLOAD_POLICY } from '../storage/storage.constants';
 import { UsageService } from '../subscription-billing/usage.service';
-<<<<<<< HEAD
-=======
 import { KnowledgeContentCipher } from './knowledge/knowledge-content-cipher.service';
 import { KnowledgeExtractionService } from './knowledge/knowledge-extraction.service';
 import {
@@ -69,7 +67,6 @@ const MIME_TO_TYPE: Record<string, ExtractableType> = {
 
 /** Hard cap on one manual-text source (characters). */
 export const MAX_KNOWLEDGE_TEXT_CHARS = 50_000;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * AI training files and their physical private-storage indexing lifecycle.
@@ -101,10 +98,6 @@ export class AiTrainingFileService {
     private readonly storage: StorageService,
     private readonly config: ConfigService,
     private readonly usage: UsageService,
-<<<<<<< HEAD
-  ) {}
-
-=======
     private readonly cipher: KnowledgeContentCipher,
     private readonly extraction: KnowledgeExtractionService,
     private readonly dataSource: DataSource,
@@ -128,7 +121,6 @@ export class AiTrainingFileService {
     });
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /**
    * `max_training_files` — a real plan cap on a deliberate clinic upload,
    * denominated in BYTES (Pricing Catalog: "AI training files" is priced per
@@ -149,17 +141,12 @@ export class AiTrainingFileService {
   }
 
   /** Sum of `file_size` across this tenant's training files — mirrors `FileUploadService.usedBytes`. */
-<<<<<<< HEAD
-  private async usedBytes(tenantId: string): Promise<number> {
-    const row = await this.files
-=======
   private async usedBytes(
     tenantId: string,
     manager?: EntityManager,
   ): Promise<number> {
     const repo = manager ? manager.getRepository(AiTrainingFile) : this.files;
     const row = await repo
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       .createQueryBuilder('f')
       .innerJoin('f.tenant', 't')
       .where('t.id = :tenantId', { tenantId })
@@ -173,10 +160,6 @@ export class AiTrainingFileService {
     dto: UploadTrainingFileDto,
   ): Promise<AiTrainingFile> {
     const size = dto.fileSize ?? 0;
-<<<<<<< HEAD
-    await this.assertTrainingFileQuota(tenantId, size);
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // Agents/models are Admin-managed platform config, invisible to the
     // clinic owner — the upload UI never sends an `agentId`. When one IS
     // supplied (e.g. a direct API caller), it is validated as before;
@@ -186,13 +169,9 @@ export class AiTrainingFileService {
     if (dto.agentId) await this.assertAgent(tenantId, dto.agentId);
     const agentId =
       dto.agentId ?? (await resolveDefaultAgentId(this.agents, tenantId));
-<<<<<<< HEAD
-    this.storage.assertKeyBelongsToTenant(dto.fileUrl, tenantId);
-=======
     // The key must be one the training-file upload produced (docType `ai_training`), not any other
     // object under the tenant prefix such as a patient document (CR-40).
     this.storage.assertKeyInDocType(dto.fileUrl, tenantId, 'ai_training');
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const file = this.files.create({
       tenant: { id: tenantId } as Tenant,
       agent: agentId ? ({ id: agentId } as AiAgent) : undefined,
@@ -255,14 +234,6 @@ export class AiTrainingFileService {
       },
       AI_TRAINING_UPLOAD_POLICY,
     );
-<<<<<<< HEAD
-    return this.upload(tenantId, {
-      fileName: stored.filename,
-      fileUrl: stored.storageKey,
-      fileType: file.mimetype === 'text/markdown' ? 'MD' : 'TXT',
-      fileSize: file.size,
-      agentId,
-=======
     let row: AiTrainingFile;
     try {
       row = await this.upload(tenantId, {
@@ -373,7 +344,6 @@ export class AiTrainingFileService {
         tenant: { id: tenantId },
         file_type: KNOWLEDGE_SOURCE_TYPE.TEMPLATE,
       },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   }
 
@@ -568,26 +538,6 @@ export class AiTrainingFileService {
 
   /** Physical PENDING/FAILED → PROCESSING → INDEXED/FAILED transition. */
   async process(tenantId: string, id: string): Promise<AiTrainingFile> {
-<<<<<<< HEAD
-    const file = await this.findOne(tenantId, id);
-    if (file.status === TRAINING_FILE_STATUS.PROCESSING) {
-      throw new AppError(ErrorCode.CONFLICT, {
-        message: 'Training file is already processing',
-      });
-    }
-    if (file.status === TRAINING_FILE_STATUS.INDEXED) return file;
-
-    file.status = TRAINING_FILE_STATUS.PROCESSING;
-    file.error_code = undefined;
-    file.processing_started_at = new Date();
-    file.indexed_at = undefined;
-    file.attempts = (file.attempts ?? 0) + 1;
-    await this.files.save(file);
-
-    try {
-      const type = this.detectType(file);
-      if (!['TXT', 'MD'].includes(type)) {
-=======
     let file = await this.findOne(tenantId, id);
     if (file.status === TRAINING_FILE_STATUS.INDEXED) return file;
     if (!(await this.claim(tenantId, id))) {
@@ -602,44 +552,12 @@ export class AiTrainingFileService {
     try {
       const type = this.detectType(file);
       if (!(type in KNOWLEDGE_SOURCE_TYPE)) {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         return this.fail(
           file,
           'UNSUPPORTED_EXTRACTOR',
           `No text extractor is configured for ${type}.`,
         );
       }
-<<<<<<< HEAD
-      if (/^https?:\/\//i.test(file.file_url)) {
-        return this.fail(
-          file,
-          'EXTERNAL_URL_REJECTED',
-          'Training files must use a tenant-owned private storage key.',
-        );
-      }
-      const maxBytes = Number(
-        this.config.get('AI_TRAINING_FILE_MAX_BYTES', 10 * 1024 * 1024),
-      );
-      const buffer = await this.storage.downloadObject(
-        file.file_url,
-        tenantId,
-        maxBytes,
-      );
-      const text = buffer
-        .toString('utf8')
-        .replace(/^\uFEFF/, '')
-        .trim();
-      if (!text || text.includes('\uFFFD')) {
-        return this.fail(
-          file,
-          'TEXT_EXTRACTION_FAILED',
-          'The file is empty or is not valid UTF-8 text.',
-        );
-      }
-      const contentHash = createHash('sha256')
-        .update(text.normalize('NFKC'))
-        .digest('hex');
-=======
       let raw: string | string[];
       try {
         raw = await this.loadSourceDocuments(tenantId, file, type);
@@ -649,7 +567,6 @@ export class AiTrainingFileService {
         }
         throw err;
       }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       // Clean + screen every document (template sections individually).
       let removedLines = 0;
@@ -689,17 +606,10 @@ export class AiTrainingFileService {
       // DISABLED the policy applies the per-feature safe behavior — it will NOT
       // silently fan a very large file out synchronously (that FAILS with a clear
       // error rather than risking a huge single request / unexpected cost).
-<<<<<<< HEAD
-      const chunkCount = splitIntoChunks(text, {
-        maxTokens: 500,
-        overlapTokens: 60,
-      }).length;
-=======
       const chunkCount = docs.reduce(
         (n, d) => n + splitIntoChunks(d, { maxTokens: 500, overlapTokens: 60 }).length,
         0,
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const canBatch =
         this.batch.isConfigured() && this.ingestion.canStoreEmbeddings();
       const decision = this.policy.resolveEmbeddingExecution(
@@ -720,22 +630,14 @@ export class AiTrainingFileService {
         const prepared = await this.ingestion.prepareBatchDocument(
           tenantId,
           file.agent?.id ?? null,
-<<<<<<< HEAD
-          text,
-=======
           input,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           file.id,
         );
         if (prepared.chunks <= 0) {
           return this.fail(
             file,
             'NO_INDEXABLE_CONTENT',
-<<<<<<< HEAD
-            'The file did not contain indexable text.',
-=======
             'The source did not contain indexable text.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           );
         }
         file.content_hash = contentHash;
@@ -770,19 +672,11 @@ export class AiTrainingFileService {
         return file;
       }
 
-<<<<<<< HEAD
-      // STANDARD synchronous indexing (small file, or batch unavailable & small).
-      const result = await this.ingestion.ingestDocument(
-        tenantId,
-        file.agent?.id ?? null,
-        text,
-=======
       // STANDARD synchronous indexing (small source, or batch unavailable & small).
       const result = await this.ingestion.ingestDocument(
         tenantId,
         file.agent?.id ?? null,
         input,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         file.id,
         { requireEmbedding: true },
       );
@@ -790,11 +684,7 @@ export class AiTrainingFileService {
         return this.fail(
           file,
           'NO_INDEXABLE_CONTENT',
-<<<<<<< HEAD
-          'The file did not contain indexable text.',
-=======
           'The source did not contain indexable text.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         );
       }
       file.status = TRAINING_FILE_STATUS.INDEXED;
@@ -812,10 +702,6 @@ export class AiTrainingFileService {
       await this.ingestion
         .cleanupSource(tenantId, file.id)
         .catch(() => undefined);
-<<<<<<< HEAD
-      const code =
-        (err as Error).message === 'AI_EMBEDDING_UNAVAILABLE'
-=======
       // A provider outage (auth, quota, network, timeout) is retryable and is
       // reported as such; the provider's own message is never stored or shown.
       const providerError =
@@ -825,15 +711,11 @@ export class AiTrainingFileService {
         );
       const code =
         (err as Error).message === 'AI_EMBEDDING_UNAVAILABLE' || providerError
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           ? 'EMBEDDING_UNAVAILABLE'
           : (err as Error).message === 'AI_EMBEDDING_INCOMPLETE'
             ? 'EMBEDDING_INCOMPLETE'
             : 'INDEXING_FAILED';
-<<<<<<< HEAD
-=======
       // The code only — never the source text or a provider payload.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       this.logger.warn(
         `Training indexing failed tenant=${tenantId} file=${file.id} code=${code}`,
       );
@@ -955,10 +837,7 @@ export class AiTrainingFileService {
       const tenantId = file.tenant?.id;
       if (!tenantId) continue;
       await this.finalizeIndexing(tenantId, file.id);
-<<<<<<< HEAD
-=======
       await this.failIfInterrupted(tenantId, file.id, staleMin);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const after = await this.files.findOne({
         where: { id: file.id },
         select: { id: true, status: true },
@@ -1010,15 +889,11 @@ export class AiTrainingFileService {
   async remove(tenantId: string, id: string): Promise<void> {
     const file = await this.findOne(tenantId, id);
     await this.ingestion.cleanupSource(tenantId, id);
-<<<<<<< HEAD
-    if (!/^https?:\/\//i.test(file.file_url)) {
-=======
     if (
       !this.isInline(file) &&
       file.file_url &&
       !/^https?:\/\//i.test(file.file_url)
     ) {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await this.storage.deleteObject(file.file_url, tenantId);
     }
     await this.files.remove(file);

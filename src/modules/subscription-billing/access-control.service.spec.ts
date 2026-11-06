@@ -12,11 +12,7 @@ import { Subscription } from '../../entities/SaaS-Core/Subscription';
 import { FeatureDefinition } from '../../entities/SaaS-Core/FeatureDefinition';
 import { FeaturePlan } from '../../entities/SaaS-Core/FeaturePlan';
 import { FeatureFlagSource } from '../../entities/SaaS-Core/FeatureFlag';
-<<<<<<< HEAD
-import { SubscriptionStatus } from '../../entities/enums';
-=======
 import { SubscriptionStatus, TenantApprovalStatus } from '../../entities/enums';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { ErrorCode } from '../../common/errors';
 import {
   createMockAccessCache,
@@ -26,10 +22,7 @@ import {
 } from '../../../test/utils/mock-factories';
 import { AccessCacheService } from './access-cache.service';
 import { AccessPolicyModeService } from './access-policy-mode.service';
-<<<<<<< HEAD
-=======
 import { TenantTrialService } from './tenant-trial.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /** An authoritative (super-admin) grant for `keys`. */
 function granted(...keys: FeatureKey[]): Map<string, FlagState> {
@@ -55,8 +48,6 @@ describe('AccessControlService', () => {
   let featureFlags: { getStates: jest.Mock };
   let accessCache: ReturnType<typeof createMockAccessCache>;
   let policyMode: ReturnType<typeof createMockAccessPolicyMode>;
-<<<<<<< HEAD
-=======
   let tenantTrial: { getActive: jest.Mock; getAccessState: jest.Mock };
   /** The clinic's standing, mutable per test (default: approved + active). */
   let standing: {
@@ -64,7 +55,6 @@ describe('AccessControlService', () => {
     approvalStatus: TenantApprovalStatus | null;
     isActive: boolean;
   };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   const future = new Date(Date.now() + 86_400_000);
   const past = new Date(Date.now() - 86_400_000);
@@ -87,8 +77,6 @@ describe('AccessControlService', () => {
     featureFlags = { getStates: jest.fn() };
     accessCache = createMockAccessCache();
     policyMode = createMockAccessPolicyMode();
-<<<<<<< HEAD
-=======
     // No clinic-level trial unless a test says so (see access-control.tenant-trial.spec.ts).
     standing = {
       exists: true,
@@ -103,7 +91,6 @@ describe('AccessControlService', () => {
         trial: await tenantTrial.getActive(...args),
       })),
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     // Defaults: nothing configured. Individual tests override.
     definitions.find.mockResolvedValue([]);
@@ -131,10 +118,7 @@ describe('AccessControlService', () => {
         },
         { provide: AccessCacheService, useValue: accessCache },
         { provide: AccessPolicyModeService, useValue: policyMode },
-<<<<<<< HEAD
-=======
         { provide: TenantTrialService, useValue: tenantTrial },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ],
     }).compile();
     service = moduleRef.get(AccessControlService);
@@ -216,8 +200,6 @@ describe('AccessControlService', () => {
       expect((await service.resolve('t1')).allowed).toBe(true);
     });
 
-<<<<<<< HEAD
-=======
     // Tap migration D2 — a paid subscription whose first payment has not been
     // captured is NOT usable. It is an ADDITION to the not-usable set; the
     // precedence chain around it is unchanged.
@@ -270,7 +252,6 @@ describe('AccessControlService', () => {
       });
     });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it('CANCELLED remains denied (terminal)', async () => {
       billingMode.isPaidMode.mockResolvedValue(true);
       subscriptions.findOne.mockResolvedValue({
@@ -548,12 +529,6 @@ describe('AccessControlService', () => {
       expect(await service.isBillableAllowed('t1')).toBe(true);
 
       billingMode.isPaidMode.mockResolvedValue(true);
-<<<<<<< HEAD
-      overrides.hasActive.mockResolvedValue(true);
-      expect(await service.isBillableAllowed('t1')).toBe(true);
-      expect(subscriptions.findOne).not.toHaveBeenCalled();
-    });
-=======
       overrides.getActive.mockResolvedValue({ ends_at: future });
       expect(await service.isBillableAllowed('t1')).toBe(true);
       expect(subscriptions.findOne).not.toHaveBeenCalled();
@@ -804,7 +779,6 @@ describe('AccessControlService', () => {
         service.meteringPlan('t1', undefined, FeatureKey.APPOINTMENTS, site),
       ).resolves.toBeNull();
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   // ──────────────────────────── assertAccess ─────────────────────────────
@@ -848,8 +822,6 @@ describe('AccessControlService', () => {
     });
   });
 
-<<<<<<< HEAD
-=======
   // ─────────────────────────── meteringPlan (BAO-03) ──────────────────────
 
   /**
@@ -954,7 +926,6 @@ describe('AccessControlService', () => {
     });
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // ───────────────────────────── isEnforced ──────────────────────────────
 
   describe('isEnforced', () => {

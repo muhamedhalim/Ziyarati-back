@@ -3,16 +3,15 @@ import {
   IsArray,
   IsBoolean,
   IsIn,
+  IsInt,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
-<<<<<<< HEAD
-/** The only review-request delays the frontend offers and the backend schedules. */
-export const SUPPORTED_REVIEW_REQUEST_DELAY_MINUTES = [30, 60, 120] as const;
-=======
 import {
   AI_ASSIGNMENT_MODE,
   AI_SCHEDULE_MODE,
@@ -23,7 +22,6 @@ const AI_ASSIGNMENT_MODE_VALUES = Object.values(AI_ASSIGNMENT_MODE);
 
 /** The only supported reminder lead times, in minutes: 1 day, 3 hours, 1 hour. */
 export const SUPPORTED_REMINDER_LEAD_MINUTES = [1440, 180, 60] as const;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 export class UpdateTenantSettingsDto {
   @ApiPropertyOptional({
@@ -47,21 +45,19 @@ export class UpdateTenantSettingsDto {
 
   @ApiPropertyOptional({
     description:
-      'Which delays (in minutes, after the consultation ENDS) to send a post-visit WhatsApp review/feedback request at. Any subset of 30/60/120; each selected value sends its own independent, idempotent request. Omit or send `[]` to never send one automatically.',
-    type: [Number],
-    enum: SUPPORTED_REVIEW_REQUEST_DELAY_MINUTES,
-    example: [30, 120],
+      'Number of hours before the appointment within which cancellation is blocked. 0 = always allowed. Maximum 720 hours (30 days).',
+    minimum: 0,
+    maximum: 720,
+    example: 24,
   })
   @IsOptional()
-  @IsArray()
-  @ArrayUnique()
-  @IsIn([...SUPPORTED_REVIEW_REQUEST_DELAY_MINUTES], { each: true })
-  reviewRequestDelayMinutes?: number[];
+  @IsInt()
+  @Min(0)
+  @Max(720) // up to 30 days
+  cancellationHours?: number;
 
   @ApiPropertyOptional({
     description:
-<<<<<<< HEAD
-=======
       'Minutes after an appointment before the post-visit feedback request is sent. Default 360 (6 hours). Maximum 10080 (7 days). Set to 0 to send immediately.',
     minimum: 0,
     maximum: 10080,
@@ -87,7 +83,6 @@ export class UpdateTenantSettingsDto {
 
   @ApiPropertyOptional({
     description:
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'Default currency code (ISO 4217) used for billing and invoices.',
     example: 'SAR',
     maxLength: 10,
@@ -108,8 +103,6 @@ export class UpdateTenantSettingsDto {
 
   @ApiPropertyOptional({
     description:
-<<<<<<< HEAD
-=======
       'How many minutes the WhatsApp AI stays silent on a conversation after a staff member replies to it (automatic human takeover). 0 — the default — turns automatic takeover off. Maximum 1440 (24 hours).',
     minimum: 0,
     maximum: 1440,
@@ -152,7 +145,6 @@ export class UpdateTenantSettingsDto {
 
   @ApiPropertyOptional({
     description:
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'Whether this clinic is listed by the PUBLIC (anonymous) booking assistant on the platform website. ' +
       'When false — the default — the clinic is invisible to `list_cities`, `search_clinics` and every public booking tool, ' +
       'and no anonymous visitor can book with it. Turn it on once branches, services and staff schedules are configured.\n\n' +
@@ -163,8 +155,6 @@ export class UpdateTenantSettingsDto {
   @IsOptional()
   @IsBoolean()
   publicBookingEnabled?: boolean;
-<<<<<<< HEAD
-=======
 
   @ApiPropertyOptional({
     description:
@@ -204,5 +194,4 @@ export class UpdateTenantSettingsDto {
   @ArrayUnique()
   @IsIn(SUPPORTED_REMINDER_LEAD_MINUTES, { each: true })
   reminderLeadMinutes?: number[];
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }

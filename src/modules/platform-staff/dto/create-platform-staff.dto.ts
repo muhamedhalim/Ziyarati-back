@@ -1,18 +1,12 @@
 import {
-<<<<<<< HEAD
-=======
   IsBoolean,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   IsEmail,
   IsIn,
   IsOptional,
   IsString,
   MaxLength,
 } from 'class-validator';
-<<<<<<< HEAD
-=======
 import { ValidOptionalPhone } from '../../../common/validators/phone';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 import { ROLE } from '../../../rbac/rbac.constants';
@@ -51,12 +45,7 @@ export class CreatePlatformStaffDto {
     maxLength: 20,
   })
   @IsOptional()
-<<<<<<< HEAD
-  @IsString()
-  @MaxLength(20)
-=======
   @ValidOptionalPhone()
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   phone?: string;
 
   @ApiProperty({
@@ -67,8 +56,6 @@ export class CreatePlatformStaffDto {
   })
   @IsIn(PLATFORM_ASSIGNABLE_ROLE_SLUGS)
   roleSlug!: RoleSlug;
-<<<<<<< HEAD
-=======
 
   @ApiPropertyOptional({
     description:
@@ -78,5 +65,4 @@ export class CreatePlatformStaffDto {
   @IsOptional()
   @IsBoolean()
   sendInvitation?: boolean;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }

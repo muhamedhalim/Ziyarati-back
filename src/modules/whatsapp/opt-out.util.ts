@@ -25,8 +25,6 @@ function normalizeForOptOutMatch(text: string): string {
     .trim();
 }
 
-<<<<<<< HEAD
-=======
 /**
  * Keyword separators: the Latin comma, the Arabic comma (`،` — what an Arabic
  * keyboard types) and line breaks. Without the Arabic comma, `stop،إلغاء`
@@ -34,25 +32,18 @@ function normalizeForOptOutMatch(text: string): string {
  */
 const KEYWORD_SEPARATOR = /[,،\r\n]+/;
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /** Parses the comma-separated setting value into a normalized, de-duplicated keyword list. */
 export function parseOptOutKeywords(keywordsCsv: string): string[] {
   return Array.from(
     new Set(
       keywordsCsv
-<<<<<<< HEAD
-        .split(',')
-=======
         .split(KEYWORD_SEPARATOR)
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         .map((k) => normalizeForOptOutMatch(k))
         .filter(Boolean),
     ),
   );
 }
 
-<<<<<<< HEAD
-=======
 /** Bounds enforced when the setting is WRITTEN (the matcher itself stays tolerant). */
 export const OPT_OUT_KEYWORD_LIMITS = {
   MAX_KEYWORDS: 50,
@@ -124,7 +115,6 @@ export function resolveOptOutKeywords(
   return { csv: fallbackCsv, usedFallback: true };
 }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /** True when `content` (an inbound message) exactly matches one of the configured opt-out keywords, after normalization. */
 export function isOptOutMessage(content: string, keywordsCsv: string): boolean {
   const normalized = normalizeForOptOutMatch(content);

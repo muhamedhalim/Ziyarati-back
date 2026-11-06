@@ -94,8 +94,6 @@ describe('WhatsappMessagingService.sendSession — entitlement + metering seam',
     expect(provider.sendSession).toHaveBeenCalled();
   });
 
-<<<<<<< HEAD
-=======
   // BAO-01: allowed is not billable. A grace-expired subscription keeps read
   // access, but nothing is sent on its behalf — returned as a RESULT, because
   // this seam's callers never expect a throw.
@@ -116,7 +114,6 @@ describe('WhatsappMessagingService.sendSession — entitlement + metering seam',
     expect(usage.incrementIfWithinLimit).not.toHaveBeenCalled();
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('never reaches the provider when the capability is denied', async () => {
     access.resolve.mockResolvedValueOnce(denied);
 
@@ -216,8 +213,6 @@ describe('WhatsappMessagingService.sendSession — entitlement + metering seam',
     expect(usage.incrementIfWithinLimit).not.toHaveBeenCalled();
   });
 });
-<<<<<<< HEAD
-=======
 
 describe('WhatsappMessagingService.sendSession — content policy (residency plan P5)', () => {
   let provider: { name: string; send: jest.Mock; sendSession: jest.Mock };
@@ -276,4 +271,3 @@ describe('WhatsappMessagingService.sendSession — content policy (residency pla
     expect(off.success).toBe(true);
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

@@ -53,11 +53,7 @@ describe('W3 — financial safety: server-derived amounts, zero AI-path payment 
 
     const services = harness.dataSource.getRepository(Service);
     const service = await services.save(
-<<<<<<< HEAD
-      services.create({ tenant: { id: seed.tenantA.id } as Tenant, name: 'T099 Priced Service', duration_minutes: 30, base_price: SERVICE_PRICE }),
-=======
       services.create({ public_slug: `svc-${Math.random().toString(36).slice(2, 10)}`, tenant: { id: seed.tenantA.id } as Tenant, name: 'T099 Priced Service', duration_minutes: 30, base_price: SERVICE_PRICE }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     serviceId = service.id;
     // `TenantService.getSettings` auto-creates a settings row defaulting
@@ -186,11 +182,6 @@ describe('W3 — financial safety: server-derived amounts, zero AI-path payment 
   it('structural: AiToolDispatchService injects PaymentLinkService.create only — no payment-VERIFICATION/capture/refund service is reachable from any of the 26 tools', () => {
     const fs = require('fs') as typeof import('fs');
     const path = require('path') as typeof import('path');
-<<<<<<< HEAD
-    const dispatchSourcePath = path.join(__dirname, '../../src/modules/ai/tools/ai-tool-dispatch.service.ts');
-    const source: string = fs.readFileSync(dispatchSourcePath, 'utf8');
-    expect(source).toMatch(/PaymentLinkService/);
-=======
     const toolsDir = path.join(__dirname, '../../src/modules/ai/tools');
     const dispatchSourcePath = path.join(toolsDir, 'ai-tool-dispatch.service.ts');
     expect(fs.readFileSync(dispatchSourcePath, 'utf8')).toMatch(/PaymentLinkService/);
@@ -201,17 +192,12 @@ describe('W3 — financial safety: server-derived amounts, zero AI-path payment 
       .filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts'))
       .map((f) => fs.readFileSync(path.join(toolsDir, f), 'utf8'))
       .join('\n');
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // The verify/capture/refund service is never imported. `PaymentService`
     // as a whole-word check (not merely absent as a substring of
     // `PaymentLinkService`, which DOES legitimately appear).
     expect(source).not.toMatch(/\bPaymentService\b/);
-<<<<<<< HEAD
-    expect(source).not.toMatch(/\.verify\(|\.capture\(|\.refund\(|\.markPaid\(/);
-=======
     // `AiToolConfirmationGate.verify` checks the patient's "yes" to a cancel/move proposal; it is a
     // conversation gate, not a payment verification, so it is the one `.verify(` allowed.
     expect(source.replace(/this\.gate\.verify\(/g, '')).not.toMatch(/\.verify\(|\.capture\(|\.refund\(|\.markPaid\(/);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 });

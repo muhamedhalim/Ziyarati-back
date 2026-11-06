@@ -19,15 +19,11 @@ function fakePermission(slug: string) {
  * map or any global built-in.
  */
 describe('seedRolePermissions — additive reconciliation (M-07)', () => {
-<<<<<<< HEAD
-  function buildManagerMock(allSlugs: string[], currentSlugs: string[]) {
-=======
   function buildManagerMock(
     allSlugs: string[],
     currentSlugs: string[],
     targetRole: string = ROLE.OWNER,
   ) {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const allPermissionRows = allSlugs.map(fakePermission);
     const permBySlug = new Map(allPermissionRows.map((p) => [p.slug, p]));
 
@@ -37,13 +33,9 @@ describe('seedRolePermissions — additive reconciliation (M-07)', () => {
 
     const roleRepo = {
       findOne: jest.fn(({ where }: { where: { slug: string } }) =>
-<<<<<<< HEAD
-        where.slug === ROLE.OWNER ? { id: 'role-owner', slug: ROLE.OWNER } : null,
-=======
         where.slug === targetRole
           ? { id: `role-${targetRole}`, slug: targetRole }
           : null,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ),
     };
     const permRepo = { find: jest.fn().mockResolvedValue(allPermissionRows) };
@@ -108,8 +100,6 @@ describe('seedRolePermissions — additive reconciliation (M-07)', () => {
     expect(removed).toHaveLength(1);
     expect(removed[0].permission.slug).toBe(PERMISSION.STAFF_MANAGE);
   });
-<<<<<<< HEAD
-=======
 
   it('reconciles a freshly-migrated NURSE role to exactly its 10 desired grants, adding all and removing none', async () => {
     const desired = ROLE_PERMISSIONS[ROLE.NURSE] as string[];
@@ -211,5 +201,4 @@ describe('seedRolePermissions — additive reconciliation (M-07)', () => {
       }
     });
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

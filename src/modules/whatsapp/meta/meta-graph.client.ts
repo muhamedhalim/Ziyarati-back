@@ -75,11 +75,6 @@ export interface MetaTemplateComponentInput {
     text: string;
     url?: string;
     phone_number?: string;
-<<<<<<< HEAD
-  }>;
-}
-
-=======
     /** Sample link(s) for a URL button whose `url` ends in `{{1}}`. */
     example?: string[];
   }>;
@@ -91,7 +86,6 @@ export interface MetaTemplateEditInput {
   components?: MetaTemplateComponentInput[];
 }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 export interface MetaTemplateCreateInput {
   name: string;
   language: string;
@@ -104,8 +98,6 @@ export interface MetaTemplateCreateResult {
   id: string;
   status?: string;
   category?: string;
-<<<<<<< HEAD
-=======
   rejectedReason?: string;
 }
 
@@ -158,7 +150,6 @@ export interface MetaErrorPublicContext {
   metaTitle?: string;
   /** Meta's `error_user_msg` / `error_data.details` — the actual reason. */
   metaDetail?: string;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 interface GraphErrorBody {
@@ -690,37 +681,6 @@ export class MetaGraphClient {
   }
 
   /**
-   * Create a message template ON the WABA — the write half of the template
-   * lifecycle (`listTemplates` above is the read half).
-   *
-   * Meta owns review: this only SUBMITS the template. The response carries
-   * Meta's own id and its initial status (normally `PENDING`), which is the
-   * only status the caller may persist — a locally-invented one would let a
-   * template appear sendable before Meta has approved anything.
-   *
-   * The tenant's token is passed in like every other method here, so this can
-   * only ever write to a WABA the caller already resolved for that tenant.
-   */
-  async createTemplate(
-    wabaId: string,
-    token: string,
-    input: MetaTemplateCreateInput,
-  ): Promise<MetaTemplateCreateResult> {
-    const json = await this.postJson<{ id?: string; status?: string; category?: string }>(
-      `${encodeURIComponent(wabaId)}/message_templates`,
-      token,
-      input,
-    );
-
-    if (!json.id) {
-      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-        message: 'Meta accepted the template but returned no template id.',
-      });
-    }
-    return { id: json.id, status: json.status, category: json.category };
-  }
-
-  /**
    * Resolve an inbound media id to a short-lived download URL. Meta expires
    * these in minutes, which is why media download is a queued job that
    * re-resolves rather than storing the URL.
@@ -799,24 +759,16 @@ export class MetaGraphClient {
   }
 
   /** POST with a JSON body. `post()` above sends none — Meta's edges differ. */
-<<<<<<< HEAD
-  private async postJson<T>(path: string, token: string, body: unknown): Promise<T> {
-=======
   private async postJson<T>(
     path: string,
     token: string,
     body: unknown,
   ): Promise<T> {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return this.request<T>('POST', path, token, body);
   }
 
   private async request<T>(
-<<<<<<< HEAD
-    method: 'GET' | 'POST',
-=======
     method: 'GET' | 'POST' | 'DELETE',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     path: string,
     token?: string,
     body?: unknown,
@@ -870,16 +822,12 @@ export class MetaGraphClient {
           : `Meta API error (HTTP ${res.status}).`,
         publicContext: { meta: pub },
         // Meta's own error code/subcode — provider-response detail, logs only.
-<<<<<<< HEAD
-        internalContext: { metaCode: err?.code, metaSubcode: err?.error_subcode, metaDetail: detail },
-=======
         internalContext: {
           httpStatus: res.status,
           metaCode: err?.code,
           metaSubcode: err?.error_subcode,
           metaDetail: detail,
         },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
     }
     return json;

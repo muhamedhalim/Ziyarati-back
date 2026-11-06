@@ -216,8 +216,6 @@ describe('OpenAiChatProvider — model capability handling', () => {
     expect(result.cacheWriteTokens).toBe(0);
   });
 });
-<<<<<<< HEAD
-=======
 
 /**
  * The provider used to answer `supports()` with `model.startsWith('gpt-')`,
@@ -511,4 +509,3 @@ describe('OpenAiChatProvider — capabilities come from the model actually sent'
     expect(body()).not.toHaveProperty('reasoning_effort');
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

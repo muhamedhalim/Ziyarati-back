@@ -12,13 +12,10 @@ import { KnowledgeBaseFilterDto } from './dto/knowledge-base-filter.dto';
 import { AiKnowledgeIngestionService } from './ingestion/ai-knowledge-ingestion.service';
 import { UsageService } from '../subscription-billing/usage.service';
 import { resolveDefaultAgentId } from './default-agent.util';
-<<<<<<< HEAD
-=======
 import { KnowledgeContentCipher } from './knowledge/knowledge-content-cipher.service';
 
 /** Upper bound of chunks scanned by an in-memory keyword search. */
 const SEARCH_SCAN_LIMIT = 5000;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * AI knowledge base.
@@ -34,13 +31,10 @@ const SEARCH_SCAN_LIMIT = 5000;
  * Tenant isolation: every query filters `tenant: { id: tenantId }` — this,
  * not `agent`, is the isolation boundary. A caller-supplied agent is
  * additionally validated against the tenant.
-<<<<<<< HEAD
-=======
  *
  * Encryption: `content` is stored sealed (see KnowledgeContentCipher), so it is
  * decrypted on every read here and keyword search runs over the decrypted
  * text in memory, after the tenant-scoped fetch — never as SQL over ciphertext.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  */
 @Injectable()
 export class AiKnowledgeBaseService {
@@ -50,10 +44,6 @@ export class AiKnowledgeBaseService {
     @InjectRepository(AiAgent) private readonly agents: Repository<AiAgent>,
     private readonly ingestion: AiKnowledgeIngestionService,
     private readonly usage: UsageService,
-<<<<<<< HEAD
-  ) {}
-
-=======
     private readonly cipher: KnowledgeContentCipher,
   ) {}
 
@@ -62,7 +52,6 @@ export class AiKnowledgeBaseService {
     return entry;
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   async create(
     tenantId: string,
     dto: CreateKnowledgeBaseDto,
@@ -133,11 +122,7 @@ export class AiKnowledgeBaseService {
       throw new AppError(ErrorCode.NOT_FOUND, {
         message: 'Knowledge base entry not found',
       });
-<<<<<<< HEAD
-    return entry;
-=======
     return this.reveal(entry);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   async update(
@@ -148,13 +133,9 @@ export class AiKnowledgeBaseService {
     const entry = await this.findOne(tenantId, id);
     const contentChanged =
       dto.content !== undefined && dto.content !== entry.content;
-<<<<<<< HEAD
-    if (dto.content !== undefined) entry.content = dto.content;
-=======
     const previousText = entry.content;
     const plaintext = dto.content ?? entry.content;
     entry.content = this.cipher.seal(plaintext);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (dto.sourceType !== undefined) entry.source_type = dto.sourceType;
     if (dto.sourceId !== undefined) entry.source_id = dto.sourceId;
     const saved = await this.kb.save(entry);
@@ -167,10 +148,7 @@ export class AiKnowledgeBaseService {
         saved.id,
         saved.content,
       );
-<<<<<<< HEAD
-=======
       await this.ingestion.evictTexts(tenantId, [previousText]);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
     return saved;
   }
@@ -189,10 +167,7 @@ export class AiKnowledgeBaseService {
    */
   async rebuildEmbeddings(tenantId: string, agentId?: string) {
     const resolvedAgentId = await this.resolveAgentId(tenantId, agentId);
-<<<<<<< HEAD
-=======
     const reencrypted = await this.sealLegacyRows(tenantId);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const { chunks, embedded } = await this.ingestion.reembedAgent(
       tenantId,
       resolvedAgentId,

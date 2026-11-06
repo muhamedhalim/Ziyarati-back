@@ -1,10 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-<<<<<<< HEAD
-import { DataSource, FindOptionsWhere, Not, Repository } from 'typeorm';
-=======
 import { DataSource, EntityManager, FindOptionsWhere, Not, Raw, Repository } from 'typeorm';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { ConfigService } from '@nestjs/config';
 
 import { WebhookDelivery } from '../../entities/System/WebhookDelivery';
@@ -82,33 +78,7 @@ export class WebhookDeliveryService {
 
     for (const endpoint of subscribers) {
       try {
-<<<<<<< HEAD
-        await this.dataSource.transaction(async (mgr) => {
-          const delivery = await mgr.save(
-            mgr.create(WebhookDelivery, {
-              tenant: { id: tenantId } as Tenant,
-              webhook_endpoint: { id: endpoint.id } as WebhookEndpoint,
-              // Immutable snapshot of the URL as of THIS dispatch instant — never
-              // re-derived from the (possibly since-edited) endpoint later.
-              webhook_endpoint_url_snapshot: endpoint.url,
-              event_type: eventType,
-              payload,
-              status: WEBHOOK_DELIVERY_STATUS.PENDING,
-            }),
-          );
-          await mgr.save(
-            mgr.create(OutboxJob, {
-              queue: QUEUE.WEBHOOKS_DELIVER,
-              job_name: JOB.WEBHOOKS_DELIVER,
-              dedupe_key: `webhook-delivery-${delivery.id}`,
-              payload: { tenantId, webhookDeliveryId: delivery.id },
-              opts: this.deliverJobOptions(),
-            }),
-          );
-        });
-=======
         await this.enqueueDelivery(tenantId, endpoint, eventType, payload);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       } catch (err) {
         // One bad endpoint must never suppress delivery to the others. A
         // failure here means the ROW WAS NEVER COMMITTED (the transaction

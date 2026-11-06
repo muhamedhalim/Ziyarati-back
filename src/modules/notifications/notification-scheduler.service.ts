@@ -19,14 +19,10 @@ import { AppError, ErrorCode } from '../../common/errors';
 
 import { NotificationDispatchService } from './notification-dispatch.service';
 import { QueueService } from '../../queue/queue.service';
-<<<<<<< HEAD
-import { NotificationAuditService, NOTIFICATION_AUDIT_ACTION } from './notification-audit.service';
-=======
 import {
   NotificationAuditService,
   NOTIFICATION_AUDIT_ACTION,
 } from './notification-audit.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ScheduleNotificationDto } from './dto/schedule-notification.dto';
 import { UpdateScheduledNotificationDto } from './dto/update-scheduled-notification.dto';
@@ -85,8 +81,6 @@ export class NotificationSchedulerService {
     tenantId: string,
     dto: ScheduleNotificationDto,
     sourceRef?: string,
-<<<<<<< HEAD
-=======
     // Spec 014 (Clinic Platform Completion) — T032. INTERNAL-only, same
     // reasoning as `sourceRef` above: deliberately not part of
     // `ScheduleNotificationDto`, so the public HTTP contract is unchanged.
@@ -98,7 +92,6 @@ export class NotificationSchedulerService {
     // INTERNAL-only, like `sourceRef`: the rule that produced this row, so a rule's
     // counts and execution list are exact. Never part of the public DTO.
     ruleId?: string,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ): Promise<ScheduledNotification> {
     if (dto.templateId) await this.assertTemplate(tenantId, dto.templateId);
     if (dto.appointmentId)
@@ -117,23 +110,16 @@ export class NotificationSchedulerService {
       scheduled_at: new Date(dto.scheduledAt),
       status: NOTIFICATION_STATUS.SCHEDULED,
       source_ref: sourceRef,
-<<<<<<< HEAD
-=======
       variables,
       notification_rule: ruleId
         ? ({ id: ruleId } as NotificationRule)
         : undefined,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     let saved: ScheduledNotification;
     try {
       saved = await this.scheduled.save(row);
     } catch (err) {
-<<<<<<< HEAD
-      if (sourceRef && (err as { code?: string })?.code === PG_UNIQUE_VIOLATION) {
-        const existing = await this.scheduled.findOne({ where: { source_ref: sourceRef } });
-=======
       if (
         sourceRef &&
         (err as { code?: string })?.code === PG_UNIQUE_VIOLATION
@@ -141,7 +127,6 @@ export class NotificationSchedulerService {
         const existing = await this.scheduled.findOne({
           where: { source_ref: sourceRef },
         });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         // Already scheduled by a prior attempt for this EXACT business
         // operation — return it as-is, WITHOUT enqueuing a second dispatch
         // job (the first `schedule()` call already did that).
@@ -350,14 +335,10 @@ export class NotificationSchedulerService {
       id,
       { previousStatus: row.status, previousSendAttempted: row.send_attempted },
     );
-<<<<<<< HEAD
-    const job = await this.queue.retryNotificationDispatch({ tenantId, notificationId: id });
-=======
     const job = await this.queue.retryNotificationDispatch({
       tenantId,
       notificationId: id,
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return { queued: true, notificationId: id, jobId: job.id };
   }
 

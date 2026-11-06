@@ -8,8 +8,6 @@ import { Subscription } from '../../entities/SaaS-Core/Subscription';
 import { User } from '../../entities/Auth&RBAC/User';
 import { SubscriptionStatus } from '../../entities/enums';
 import { EmailService } from '../../modules/email/email.service';
-<<<<<<< HEAD
-=======
 import { RenewalService } from '../../modules/subscription-billing/renewal.service';
 import { PendingPaymentExpiryService } from '../../modules/subscription-billing/pending-payment-expiry.service';
 import { ScheduledPlanChangeService } from '../../modules/subscription-billing/scheduled-plan-change.service';
@@ -17,7 +15,6 @@ import { BillingModeService } from '../../modules/subscription-billing/billing-m
 import { SystemSettingService } from '../../modules/platform/system-setting.service';
 import { DistributedLockService } from '../../queue/distributed-lock.service';
 import { MetricsService } from '../../metrics/metrics.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   PlatformAdminAuditService,
   PLATFORM_ADMIN_AUDIT_ACTION,
@@ -34,14 +31,11 @@ describe('SubscriptionsProcessor', () => {
   let users: MockRepository;
   let email: { sendSubscriptionNotification: jest.Mock };
   let audit: { record: jest.Mock };
-<<<<<<< HEAD
-=======
   let renewal: { processDueBills: jest.Mock };
   let pendingExpiry: { expireAbandoned: jest.Mock };
   let scheduledChanges: { applyDueDowngrades: jest.Mock };
   let lock: { acquire: jest.Mock; release: jest.Mock };
   let metrics: { setWorkerHeartbeat: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let qb: ReturnType<typeof createMockQueryBuilder>;
 
   const GRACE_DAYS = 14;
@@ -54,8 +48,6 @@ describe('SubscriptionsProcessor', () => {
     (users.createQueryBuilder as jest.Mock).mockReturnValue(qb);
     email = { sendSubscriptionNotification: jest.fn() };
     audit = { record: jest.fn().mockResolvedValue(undefined) };
-<<<<<<< HEAD
-=======
     renewal = {
       processDueBills: jest.fn().mockResolvedValue({
         due: 0,
@@ -80,7 +72,6 @@ describe('SubscriptionsProcessor', () => {
       release: jest.fn().mockResolvedValue(undefined),
     };
     metrics = { setWorkerHeartbeat: jest.fn() };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -91,9 +82,6 @@ describe('SubscriptionsProcessor', () => {
         { provide: getRepositoryToken(User), useValue: users },
         { provide: EmailService, useValue: email },
         { provide: PlatformAdminAuditService, useValue: audit },
-<<<<<<< HEAD
-        { provide: ConfigService, useValue: { get: jest.fn().mockReturnValue(GRACE_DAYS) } },
-=======
         {
           provide: ConfigService,
           useValue: { get: jest.fn().mockReturnValue(GRACE_DAYS) },
@@ -113,7 +101,6 @@ describe('SubscriptionsProcessor', () => {
           provide: BillingModeService,
           useValue: { isPaidMode: jest.fn().mockResolvedValue(true) },
         },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ],
     }).compile();
     processor = moduleRef.get(SubscriptionsProcessor);
@@ -122,11 +109,7 @@ describe('SubscriptionsProcessor', () => {
   afterEach(() => jest.clearAllMocks());
 
   // `subscriptions.find` is called by process()'s existing due-count sweep
-<<<<<<< HEAD
-  // FIRST, then by the 4 new sweeps (warnExpiringSoon, transitionToGrace,
-=======
   // FIRST, then by the 5 new sweeps (endNonRenewing, warnExpiringSoon, transitionToGrace,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // warnGraceEndingSoon, transitionGraceExpired) in order — default every
   // call to empty so a test only has to prime the ONE call it cares about.
   function primeEmptyExcept(overrides: Partial<Record<number, unknown[]>>) {
@@ -138,11 +121,6 @@ describe('SubscriptionsProcessor', () => {
     });
   }
 
-<<<<<<< HEAD
-  it('counts subscriptions due for renewal grouped by tenant (pre-existing behavior, unchanged)', async () => {
-    primeEmptyExcept({ 0: [{ tenant: { id: 't1' } }, { tenant: { id: 't1' } }, { tenant: { id: 't2' } }] });
-    const result = await processor.process({} as any);
-=======
   interface RenewalCheckResult {
     due: number;
     tenants: number;
@@ -171,30 +149,18 @@ describe('SubscriptionsProcessor', () => {
       ],
     });
     const result = await runCheck();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(result.due).toBe(3);
     expect(result.tenants).toBe(2);
   });
 
   it('returns zero when nothing is due', async () => {
     primeEmptyExcept({});
-<<<<<<< HEAD
-    const result = await processor.process({} as any);
-=======
     const result = await runCheck();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(result.due).toBe(0);
     expect(result.tenants).toBe(0);
   });
 
   it('pages through a full page followed by a partial page (L8)', async () => {
-<<<<<<< HEAD
-    const fullPage = Array.from({ length: 1000 }, (_, i) => ({ tenant: { id: `t${i % 3}` } }));
-    const lastPage = [{ tenant: { id: 't0' } }, { tenant: { id: 't3' } }];
-    primeEmptyExcept({ 0: fullPage, 1: lastPage });
-
-    const result = await processor.process({} as any);
-=======
     const fullPage = Array.from({ length: 1000 }, (_, i) => ({
       tenant: { id: `t${i % 3}` },
     }));
@@ -202,14 +168,11 @@ describe('SubscriptionsProcessor', () => {
     primeEmptyExcept({ 0: fullPage, 1: lastPage });
 
     const result = await runCheck();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     expect(result.due).toBe(1002);
     expect(result.tenants).toBe(4);
   });
 
-<<<<<<< HEAD
-=======
   describe('scheduled downgrades on non-renewing subscriptions', () => {
     it('are applied BEFORE the same tick moves an ended term to PAST_DUE', async () => {
       const order: string[] = [];
@@ -267,7 +230,6 @@ describe('SubscriptionsProcessor', () => {
     });
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   describe('FND-031 — grace state machine', () => {
     const TENANT = { id: 'tenant-1', contact_email: 'clinic@example.test' };
 
@@ -279,15 +241,6 @@ describe('SubscriptionsProcessor', () => {
         tenant: TENANT,
         plan: { name: 'Pro' },
       };
-<<<<<<< HEAD
-      // sweep order: due-count(0), expiring-soon(1), transitionToGrace(2), grace-ending-soon(3), grace-expired(4)
-      primeEmptyExcept({ 2: [sub] });
-
-      const result = await processor.process({} as any);
-
-      expect(subscriptions.save).toHaveBeenCalledWith(
-        expect.objectContaining({ status: SubscriptionStatus.PAST_DUE, grace_started_at: expect.any(Date) }),
-=======
       // sweep order: due-count(0), endNonRenewing(1), expiring-soon(2), transitionToGrace(3), grace-ending-soon(4), grace-expired(5)
       primeEmptyExcept({ 3: [sub] });
 
@@ -301,7 +254,6 @@ describe('SubscriptionsProcessor', () => {
           status: SubscriptionStatus.PAST_DUE,
           grace_started_at: expect.any(Date),
         }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       expect(audit.record).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -312,15 +264,11 @@ describe('SubscriptionsProcessor', () => {
         }),
       );
       expect(email.sendSubscriptionNotification).toHaveBeenCalledWith(
-<<<<<<< HEAD
-        expect.objectContaining({ to: 'clinic@example.test', event: 'entered_grace', tenantId: 'tenant-1' }),
-=======
         expect.objectContaining({
           to: 'clinic@example.test',
           event: 'entered_grace',
           tenantId: 'tenant-1',
         }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       expect(result.enteredGrace).toBe(1);
     });
@@ -332,17 +280,6 @@ describe('SubscriptionsProcessor', () => {
         grace_started_at: new Date(Date.now() - (GRACE_DAYS + 1) * 86_400_000),
         tenant: TENANT,
       };
-<<<<<<< HEAD
-      primeEmptyExcept({ 4: [sub] });
-
-      const result = await processor.process({} as any);
-
-      expect(subscriptions.save).toHaveBeenCalledWith(
-        expect.objectContaining({ status: SubscriptionStatus.GRACE_EXPIRED, grace_expired_at: expect.any(Date) }),
-      );
-      expect(audit.record).toHaveBeenCalledWith(
-        expect.objectContaining({ action: PLATFORM_ADMIN_AUDIT_ACTION.SUBSCRIPTION_GRACE_EXPIRED, entityId: 'sub-2' }),
-=======
       primeEmptyExcept({ 5: [sub] });
 
       const result = await runCheck();
@@ -360,13 +297,10 @@ describe('SubscriptionsProcessor', () => {
           action: PLATFORM_ADMIN_AUDIT_ACTION.SUBSCRIPTION_GRACE_EXPIRED,
           entityId: 'sub-2',
         }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       expect(result.graceExpired).toBe(1);
     });
 
-<<<<<<< HEAD
-=======
     it('CR-08: a renewal settled after the sweep read the row is NOT reverted to PAST_DUE (no audit, no email)', async () => {
       const sub = {
         id: 'sub-race',
@@ -404,7 +338,6 @@ describe('SubscriptionsProcessor', () => {
       expect(result.graceExpired).toBe(0);
     });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it('warns before expiry (point 1) for an ACTIVE subscription within the warning window', async () => {
       const sub = {
         id: 'sub-3',
@@ -413,14 +346,6 @@ describe('SubscriptionsProcessor', () => {
         tenant: TENANT,
         plan: { name: 'Pro' },
       };
-<<<<<<< HEAD
-      primeEmptyExcept({ 1: [sub] });
-
-      const result = await processor.process({} as any);
-
-      expect(email.sendSubscriptionNotification).toHaveBeenCalledWith(
-        expect.objectContaining({ event: 'expiring_soon', to: 'clinic@example.test' }),
-=======
       primeEmptyExcept({ 2: [sub] });
 
       const result = await runCheck();
@@ -430,7 +355,6 @@ describe('SubscriptionsProcessor', () => {
           event: 'expiring_soon',
           to: 'clinic@example.test',
         }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       expect(result.expiringSoonWarned).toBe(1);
     });
@@ -439,17 +363,6 @@ describe('SubscriptionsProcessor', () => {
       const sub = {
         id: 'sub-4',
         status: SubscriptionStatus.PAST_DUE,
-<<<<<<< HEAD
-        grace_started_at: new Date(Date.now() - (GRACE_DAYS - 1) * 86_400_000), // 1 day of grace left
-        tenant: TENANT,
-      };
-      primeEmptyExcept({ 3: [sub] });
-
-      const result = await processor.process({} as any);
-
-      expect(email.sendSubscriptionNotification).toHaveBeenCalledWith(
-        expect.objectContaining({ event: 'grace_ending_soon', to: 'clinic@example.test' }),
-=======
         ends_at: new Date(Date.now() - (GRACE_DAYS - 1) * 86_400_000),
         grace_started_at: new Date(Date.now() - (GRACE_DAYS - 1) * 86_400_000), // 1 day of grace left
         tenant: TENANT,
@@ -463,19 +376,14 @@ describe('SubscriptionsProcessor', () => {
           event: 'grace_ending_soon',
           to: 'clinic@example.test',
         }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       expect(result.graceEndingSoonWarned).toBe(1);
     });
 
     it('notifies platform operators in addition to the tenant', async () => {
-<<<<<<< HEAD
-      (qb.getRawMany as jest.Mock).mockResolvedValueOnce([{ email: 'admin@platform.test' }]);
-=======
       (qb.getRawMany as jest.Mock).mockResolvedValueOnce([
         { email: 'admin@platform.test' },
       ]);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const sub = {
         id: 'sub-5',
         status: SubscriptionStatus.ACTIVE,
@@ -483,14 +391,6 @@ describe('SubscriptionsProcessor', () => {
         tenant: TENANT,
         plan: {},
       };
-<<<<<<< HEAD
-      primeEmptyExcept({ 2: [sub] });
-
-      await processor.process({} as any);
-
-      const recipients = (email.sendSubscriptionNotification as jest.Mock).mock.calls.map((c) => c[0].to);
-      expect(recipients).toEqual(expect.arrayContaining(['clinic@example.test', 'admin@platform.test']));
-=======
       primeEmptyExcept({ 3: [sub] });
 
       await runCheck();
@@ -501,18 +401,13 @@ describe('SubscriptionsProcessor', () => {
       expect(recipients).toEqual(
         expect.arrayContaining(['clinic@example.test', 'admin@platform.test']),
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     // FR-H014/T156 gap-closure: an operator's own recorded locale (M-08) must
     // reach their copy of the notification; the tenant's raw contact_email
     // has no linked User row, so it has no locale signal (falls back to
     // EMAIL_DEFAULT_LOCALE) — pre-existing, unchanged behavior, not a gap.
-<<<<<<< HEAD
-    it('[T156] forwards each operator\'s own preferred_locale, leaving the tenant contact email\'s locale unset', async () => {
-=======
     it("[T156] forwards each operator's own preferred_locale, leaving the tenant contact email's locale unset", async () => {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       (qb.getRawMany as jest.Mock).mockResolvedValueOnce([
         { email: 'admin@platform.test', preferredLocale: 'ar' },
       ]);
@@ -523,17 +418,6 @@ describe('SubscriptionsProcessor', () => {
         tenant: TENANT,
         plan: {},
       };
-<<<<<<< HEAD
-      primeEmptyExcept({ 2: [sub] });
-
-      await processor.process({} as any);
-
-      const calls = (email.sendSubscriptionNotification as jest.Mock).mock.calls.map((c) => c[0]);
-      expect(calls).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ to: 'admin@platform.test', locale: 'ar' }),
-          expect.objectContaining({ to: 'clinic@example.test', locale: undefined }),
-=======
       primeEmptyExcept({ 3: [sub] });
 
       await runCheck();
@@ -548,22 +432,16 @@ describe('SubscriptionsProcessor', () => {
             to: 'clinic@example.test',
             locale: undefined,
           }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         ]),
       );
     });
 
-<<<<<<< HEAD
-    // FR-B007 — no automatic re-billing anywhere in this flow.
-    it('never calls anything resembling a charge/invoice on any transition', async () => {
-=======
     // FR-B007 pre-T080: the `renewalCheck` sweep never charges anything —
     // that capability was, and remains, entirely absent from THIS path. T080
     // (spec 014, US5) deliberately adds automatic re-billing, but on a
     // SEPARATE job (`renewalBill`, see the describe block below) — this
     // still proves `renewalCheck` itself never reaches RenewalService.
     it('never calls RenewalService (billing) from the renewalCheck sweep', async () => {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const sub = {
         id: 'sub-6',
         status: SubscriptionStatus.ACTIVE,
@@ -571,14 +449,6 @@ describe('SubscriptionsProcessor', () => {
         tenant: TENANT,
         plan: {},
       };
-<<<<<<< HEAD
-      primeEmptyExcept({ 2: [sub] });
-      await processor.process({} as any);
-      // The only DI surface capable of billing (BillingService) was never
-      // even injected into this processor — structurally impossible, not
-      // just untested.
-      expect(Object.getOwnPropertyNames(processor)).not.toContain('billing');
-=======
       primeEmptyExcept({ 3: [sub] });
       await runCheck();
       expect(renewal.processDueBills).not.toHaveBeenCalled();
@@ -684,7 +554,6 @@ describe('SubscriptionsProcessor', () => {
     it('never re-runs the grace-check sweep for a renewalBill job', async () => {
       await processor.process({ name: 'subscriptions.renewalBill' } as any);
       expect(subscriptions.find).not.toHaveBeenCalled();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   });
 });

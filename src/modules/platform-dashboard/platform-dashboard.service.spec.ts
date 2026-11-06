@@ -559,31 +559,6 @@ describe('PlatformDashboardService.activity — allowlisted projection', () => {
  * GRACE_EXPIRED). The dashboard adopts this one, so it must not become a fourth.
  */
 describe('effectiveStatusSql ≡ SubscriptionService.getEffectiveStatus', () => {
-<<<<<<< HEAD
-  function evaluateSql(
-    sub: Pick<Subscription, 'status' | 'ends_at' | 'grace_started_at'> | null,
-    now: Date,
-  ): string {
-    if (!sub) return DASHBOARD_SUBSCRIPTION_STATE.NONE;
-    if (
-      sub.status === SubscriptionStatus.CANCELLED ||
-      sub.status === SubscriptionStatus.SUSPENDED ||
-      sub.status === SubscriptionStatus.GRACE_EXPIRED
-    ) {
-      return sub.status;
-    }
-    if (sub.status === SubscriptionStatus.PAST_DUE) {
-      if (
-        sub.grace_started_at &&
-        sub.grace_started_at.getTime() + GRACE_DAYS * DAY < now.getTime()
-      ) {
-        return SubscriptionStatus.GRACE_EXPIRED;
-      }
-      return SubscriptionStatus.PAST_DUE;
-    }
-    if (sub.ends_at < now) return SubscriptionStatus.PAST_DUE;
-    return sub.status;
-=======
   type CaseSub = Pick<
     Subscription,
     'status' | 'ends_at' | 'grace_started_at'
@@ -625,7 +600,6 @@ describe('effectiveStatusSql ≡ SubscriptionService.getEffectiveStatus', () => 
     return sub.ends_at.getTime() + GRACE_DAYS * DAY < now.getTime()
       ? SubscriptionStatus.GRACE_EXPIRED
       : SubscriptionStatus.PAST_DUE;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   const now = new Date('2026-08-14T12:00:00.000Z');
@@ -641,11 +615,7 @@ describe('effectiveStatusSql ≡ SubscriptionService.getEffectiveStatus', () => 
 
   const cases: {
     name: string;
-<<<<<<< HEAD
-    sub: Pick<Subscription, 'status' | 'ends_at' | 'grace_started_at'> | null;
-=======
     sub: CaseSub | null;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expected: string;
   }[] = [
     {
@@ -664,11 +634,6 @@ describe('effectiveStatusSql ≡ SubscriptionService.getEffectiveStatus', () => 
       expected: SubscriptionStatus.PAST_DUE,
     },
     {
-<<<<<<< HEAD
-      name: 'TRIAL past ends_at → PAST_DUE',
-      sub: { status: SubscriptionStatus.TRIAL, ends_at: past, grace_started_at: null },
-      expected: SubscriptionStatus.PAST_DUE,
-=======
       name: 'TRIAL past ends_at → CANCELLED (a legacy plan trial ends, no grace)',
       sub: { status: SubscriptionStatus.TRIAL, ends_at: past, grace_started_at: null },
       expected: SubscriptionStatus.CANCELLED,
@@ -732,7 +697,6 @@ describe('effectiveStatusSql ≡ SubscriptionService.getEffectiveStatus', () => 
         auto_renew: true,
       },
       expected: SubscriptionStatus.GRACE_EXPIRED,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     },
     {
       name: 'PAST_DUE, grace window still open',
@@ -762,17 +726,11 @@ describe('effectiveStatusSql ≡ SubscriptionService.getEffectiveStatus', () => 
       expected: SubscriptionStatus.GRACE_EXPIRED,
     },
     {
-<<<<<<< HEAD
-      name: 'PAST_DUE with no grace_started_at never auto-expires',
-=======
       name: 'PAST_DUE with no grace_started_at counts grace from ends_at',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       sub: { status: SubscriptionStatus.PAST_DUE, ends_at: past, grace_started_at: null },
       expected: SubscriptionStatus.PAST_DUE,
     },
     {
-<<<<<<< HEAD
-=======
       name: 'PAST_DUE with no grace_started_at and ends_at long ago → GRACE_EXPIRED',
       sub: {
         status: SubscriptionStatus.PAST_DUE,
@@ -782,7 +740,6 @@ describe('effectiveStatusSql ≡ SubscriptionService.getEffectiveStatus', () => 
       expected: SubscriptionStatus.GRACE_EXPIRED,
     },
     {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       name: 'CANCELLED is terminal and passes through',
       sub: { status: SubscriptionStatus.CANCELLED, ends_at: future, grace_started_at: null },
       expected: SubscriptionStatus.CANCELLED,
@@ -793,8 +750,6 @@ describe('effectiveStatusSql ≡ SubscriptionService.getEffectiveStatus', () => 
       expected: SubscriptionStatus.SUSPENDED,
     },
     {
-<<<<<<< HEAD
-=======
       name: 'PENDING_PAYMENT passes through even with a past provisional end date (never PAST_DUE)',
       sub: {
         status: SubscriptionStatus.PENDING_PAYMENT,
@@ -813,7 +768,6 @@ describe('effectiveStatusSql ≡ SubscriptionService.getEffectiveStatus', () => 
       expected: SubscriptionStatus.PENDING_PAYMENT,
     },
     {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       name: 'already GRACE_EXPIRED passes through',
       sub: {
         status: SubscriptionStatus.GRACE_EXPIRED,
@@ -866,8 +820,6 @@ describe('tenant lifecycle vocabulary', () => {
     expect(new Set(counted)).toEqual(new Set(Object.values(TenantApprovalStatus)));
   });
 });
-<<<<<<< HEAD
-=======
 
 describe('PlatformDashboardService.summary — clinic money only', () => {
   it('scopes every payment aggregate to what patients paid clinics, never a clinic\'s platform purchases', async () => {
@@ -895,4 +847,3 @@ describe('PlatformDashboardService.summary — clinic money only', () => {
     }
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

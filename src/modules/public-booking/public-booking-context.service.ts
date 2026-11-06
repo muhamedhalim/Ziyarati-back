@@ -1,10 +1,6 @@
 import { Injectable } from '@nestjs/common';
-<<<<<<< HEAD
-import { DataSource } from 'typeorm';
-=======
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { AppError, ErrorCode } from '../../common/errors';
 import { AiConversationAccessService } from '../ai/ai-conversation-access.service';
@@ -13,9 +9,6 @@ import {
   SessionPatch,
 } from '../ai-orchestrator/conversation-session.service';
 import { AiSession } from '../ai-orchestrator/ai-channel.constants';
-<<<<<<< HEAD
-import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-=======
 import { AiConversation } from '../../entities/AI Agent/AiConversation';
 import { AI_CONVERSATION_STATUS } from '../ai/ai.constants';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
@@ -23,7 +16,6 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { describeToday } from '../ai/prompt/turn-clock';
 import { isIsoInstant, promptLine } from '../ai/prompt/untrusted-text';
 import { safeZone } from '../scheduling/timezone.util';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /** How far the caller needs the selection to have progressed. */
 export type BookingStep =
@@ -83,11 +75,6 @@ export class PublicBookingContextService {
     private readonly dataSource: DataSource,
     private readonly access: AiConversationAccessService,
     private readonly sessions: ConversationSessionService,
-<<<<<<< HEAD
-  ) {}
-
-  /**
-=======
     @InjectRepository(AiConversation)
     private readonly aiConversations: Repository<AiConversation>,
   ) {}
@@ -167,7 +154,6 @@ export class PublicBookingContextService {
   }
 
   /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * Resolves the owning clinic of a branch — the ONLY way a public booking
    * tenant is ever produced.
    *
@@ -199,8 +185,6 @@ export class PublicBookingContextService {
     return tenantId;
   }
 
-<<<<<<< HEAD
-=======
   /**
    * The clinic this guest has chosen to talk to — the ONLY way a guest's
    * "I want a human" is routed to a clinic (F-07).
@@ -241,7 +225,6 @@ export class PublicBookingContextService {
     return rows[0].id;
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** The conversation's persisted selections, after an ownership check. */
   async getSelection(
     conversationTenantId: string,
@@ -331,34 +314,17 @@ export class PublicBookingContextService {
       return null;
     }
 
-<<<<<<< HEAD
-    const lines: string[] = [this.today(session.timezone)];
-    const stale: string[] = [];
-
-    if (session.selectedCityId) {
-      const city = await this.cityName(session.selectedCityId);
-      if (city) lines.push(`city: ${city} (id ${session.selectedCityId})`);
-      else stale.push('city');
-    }
-
-    // The clinic is resolved from the BRANCH when one is recorded (the branch is
-    // authoritative — it is what the booking tenant is derived from), and from
-    // the recorded clinic id otherwise.
-=======
     const stale: string[] = [];
 
     // The clinic is resolved from the BRANCH when one is recorded (the branch is
     // authoritative — it is what the booking tenant is derived from), and from
     // the recorded clinic id otherwise. Resolved BEFORE the date line, because
     // the branch's timezone is what "today" has to mean once one is selected.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const branch = session.selectedBranchId
       ? await this.branchSnapshot(session.selectedBranchId)
       : null;
     if (session.selectedBranchId && !branch) stale.push('branch');
 
-<<<<<<< HEAD
-=======
     // The availability engine reads every `date` as the BRANCH's local calendar
     // date, so that is the clock the model must resolve "tomorrow" against.
     // Using the visitor's browser timezone here (the previous behaviour) puts
@@ -384,7 +350,6 @@ export class PublicBookingContextService {
       else stale.push('city');
     }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const clinicId = branch?.tenantId ?? session.selectedClinicId;
     if (clinicId) {
       // Cross-check: a recorded clinic that disagrees with the branch's real
@@ -399,11 +364,7 @@ export class PublicBookingContextService {
       }
       const clinic = await this.clinicName(clinicId);
       if (clinic) {
-<<<<<<< HEAD
-        lines.push(`clinic: ${clinic} (id ${clinicId})`);
-=======
         lines.push(`clinic: ${promptLine(clinic)} (id ${clinicId})`);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         lines.push(
           'clinic bookability: CONFIRMED by the database (approved, active, public booking enabled).',
         );
@@ -413,17 +374,11 @@ export class PublicBookingContextService {
     }
 
     if (branch) {
-<<<<<<< HEAD
-      const where = [branch.city, branch.address].filter(Boolean).join(' — ');
-      lines.push(
-        `branch: ${branch.name}${where ? ` (${where})` : ''} (id ${branch.id})`,
-=======
       const where = [promptLine(branch.city), promptLine(branch.address, 120)]
         .filter(Boolean)
         .join(' — ');
       lines.push(
         `branch: ${promptLine(branch.name)}${where ? ` (${where})` : ''} (id ${branch.id})`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
     }
 
@@ -432,12 +387,8 @@ export class PublicBookingContextService {
         branch.tenantId,
         session.selectedServiceIds,
       );
-<<<<<<< HEAD
-      if (names.length) lines.push(`services: ${names.join(', ')}`);
-=======
       if (names.length)
         lines.push(`services: ${names.map((n) => promptLine(n)).join(', ')}`);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       else stale.push('service');
     }
 
@@ -447,20 +398,13 @@ export class PublicBookingContextService {
         session.selectedDoctorId,
       );
       if (doctor)
-<<<<<<< HEAD
-        lines.push(`doctor: ${doctor} (id ${session.selectedDoctorId})`);
-=======
         lines.push(
           `doctor: ${promptLine(doctor)} (id ${session.selectedDoctorId})`,
         );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       else stale.push('doctor');
     }
 
     if (session.selectedStartAt) {
-<<<<<<< HEAD
-      lines.push(`slot: ${session.selectedStartAt}`);
-=======
       // Recorded by `select_slot` from a model-supplied argument. Shown only if
       // it is exactly a timestamp; anything else is reported as cleared.
       if (isIsoInstant(session.selectedStartAt)) {
@@ -468,7 +412,6 @@ export class PublicBookingContextService {
       } else {
         stale.push('slot');
       }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
 
     const next = branch
@@ -492,52 +435,6 @@ export class PublicBookingContextService {
     ].join('\n');
   }
 
-<<<<<<< HEAD
-  /**
-   * Today's date, in the visitor's timezone when the session recorded one.
-   *
-   * The model had no clock. Asked for "tomorrow", it produced a date from its
-   * training data — observed live as a `search_public_availability` call for
-   * `2023-10-29`, which of course returned no windows, and the assistant then
-   * told the visitor there was nothing available. The clinic, branch and doctor
-   * were all correct; only the day was invented.
-   *
-   * The server knows the date, so the server states it. Emitted on every public
-   * turn, including the first, because a relative date can be the very first
-   * thing a visitor says ("can I come tomorrow?").
-   */
-  private today(timezone?: string): string {
-    const now = new Date();
-    const zone = timezone?.trim() || 'UTC';
-    let date: string;
-    try {
-      date = new Intl.DateTimeFormat('en-CA', {
-        timeZone: zone,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(now);
-    } catch {
-      // An unrecognised IANA zone must not cost the whole block.
-      date = now.toISOString().slice(0, 10);
-    }
-    const weekday = (() => {
-      try {
-        return new Intl.DateTimeFormat('en-US', {
-          timeZone: zone,
-          weekday: 'long',
-        }).format(now);
-      } catch {
-        return new Intl.DateTimeFormat('en-US', { weekday: 'long' }).format(
-          now,
-        );
-      }
-    })();
-    return `today: ${date} (${weekday}, ${zone}). Resolve "today", "tomorrow" and every other relative date from THIS, never from memory, and pass the result as YYYY-MM-DD.`;
-  }
-
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** Branch + its clinic + city, through the public eligibility predicate. */
   private async branchSnapshot(branchId: string): Promise<{
     id: string;
@@ -545,16 +442,10 @@ export class PublicBookingContextService {
     address: string | null;
     city: string | null;
     tenantId: string;
-<<<<<<< HEAD
-  } | null> {
-    const rows = await this.dataSource.query(
-      `SELECT b.id, b.name, b.address, b."tenantId" AS tenant_id,
-=======
     timezone: string;
   } | null> {
     const rows = await this.dataSource.query(
       `SELECT b.id, b.name, b.address, b."tenantId" AS tenant_id, b.timezone,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
               COALESCE(c.name_ar, c.name_en) AS city
          FROM branches b
          JOIN tenants t ON t.id = b."tenantId"
@@ -578,10 +469,7 @@ export class PublicBookingContextService {
           address: (row.address as string) ?? null,
           city: (row.city as string) ?? null,
           tenantId: row.tenant_id as string,
-<<<<<<< HEAD
-=======
           timezone: (row.timezone as string) || 'UTC',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         }
       : null;
   }

@@ -16,11 +16,7 @@
  * and that primitive is defined exactly once.
  */
 import request from 'supertest';
-<<<<<<< HEAD
-import * as bcrypt from 'bcryptjs';
-=======
 import * as bcrypt from 'bcrypt';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
 

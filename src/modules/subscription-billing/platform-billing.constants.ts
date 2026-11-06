@@ -40,8 +40,6 @@ export enum OverrideStatus {
 }
 
 /**
-<<<<<<< HEAD
-=======
  * Bounds on a TIME-BOXED free-access grant, in days.
  *
  * The API is the authority on these, never the console: the slider on
@@ -85,7 +83,6 @@ export function freeAccessNoticesEnabled(config: ConfigService): boolean {
 }
 
 /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * `AccessSource` now lives with the rest of the decision shape in
  * `tenant-access-decision.ts` — re-exported here so the many existing
  * `from './platform-billing.constants'` imports keep working. The string

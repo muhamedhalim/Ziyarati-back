@@ -5,10 +5,6 @@ import { Repository } from 'typeorm';
 
 import { ScheduledNotification } from '../../entities/Notifications/ScheduledNotification';
 import { Customer } from '../../entities/CRM/Customer';
-<<<<<<< HEAD
-import { AppointmentStatus } from '../../entities/enums';
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AppError } from '../../common/errors';
 import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
 import { USAGE_METRIC } from '../subscription-billing/usage-metric';
@@ -21,7 +17,6 @@ import {
   NOTIFICATION_STATUS,
   PROCESSING_STALE_MS,
   RECIPIENT_TYPE,
-  REVIEW_REQUEST_TEMPLATE_TYPE,
 } from './notification.constants';
 import { TransientNotificationError } from './notification-dispatch.errors';
 import { QueueService } from '../../queue/queue.service';
@@ -90,8 +85,6 @@ export class NotificationDispatchService {
     private readonly rateLimiter: TenantRateLimiterService,
     private readonly whatsapp: WhatsappExecutionService,
     private readonly config: ConfigService,
-<<<<<<< HEAD
-=======
     private readonly channelFactory: NotificationChannelFactory,
     // Optional + last: a dispatcher built without them (older direct
     // constructions) simply skips template-variable binding.
@@ -99,7 +92,6 @@ export class NotificationDispatchService {
     private readonly whatsappTemplates?: WhatsappTemplateService,
     @Optional()
     private readonly variableResolver?: NotificationVariableResolver,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   async processScheduled(
@@ -125,16 +117,11 @@ export class NotificationDispatchService {
         dueBy: new Date(Date.now() + DUE_SKEW_MS),
       })
       .execute();
-<<<<<<< HEAD
-    if ((claim.affected ?? 0) === 0)
-      return { status: 'noop', reason: 'already-claimed-or-terminal' };
-=======
     if ((claim.affected ?? 0) === 0) {
       const early = await this.notYetDue(tenantId, id);
       if (early) return early;
       return { status: 'noop', reason: 'already-claimed-or-terminal' };
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const notification = await this.scheduled.findOne({
       where: { id, tenant: { id: tenantId } },
@@ -142,58 +129,6 @@ export class NotificationDispatchService {
     });
     if (!notification) return { status: 'noop', reason: 'vanished' };
 
-<<<<<<< HEAD
-    const channel =
-      notification.template?.channel ?? NOTIFICATION_CHANNEL.IN_APP;
-    if (channel !== NOTIFICATION_CHANNEL.WHATSAPP) {
-      return this.permanent(
-        tenantId,
-        notification,
-        channel,
-        `no provider for channel "${channel}"`,
-      );
-    }
-    if (
-      notification.recipient_type !== RECIPIENT_TYPE.CUSTOMER ||
-      !notification.recipient_id
-    ) {
-      return this.permanent(
-        tenantId,
-        notification,
-        channel,
-        'WhatsApp notifications require a CUSTOMER recipient',
-      );
-    }
-    const providerTemplateId = await this.resolveProviderTemplateId(
-      tenantId,
-      notification,
-    );
-    if (!providerTemplateId) {
-      return this.permanent(
-        tenantId,
-        notification,
-        channel,
-        'template not linked to an approved WhatsApp template',
-      );
-    }
-
-    // Review requests specifically must not go out for an appointment that
-    // is no longer eligible by the time the delayed job fires (e.g. a
-    // correction tool introduced later re-opens a COMPLETED appointment, or
-    // it was soft-deleted after scheduling). Scoped to this one template
-    // type deliberately — other notification kinds (reminders, confirmations)
-    // have no such requirement and this re-check costs an extra guard only
-    // where the spec demands it.
-    if (notification.template?.type === REVIEW_REQUEST_TEMPLATE_TYPE) {
-      const appt = notification.appointment;
-      if (!appt || appt.status !== AppointmentStatus.COMPLETED) {
-        return this.permanent(
-          tenantId,
-          notification,
-          channel,
-          'appointment no longer eligible for a review request',
-        );
-=======
     // A rule-scheduled row is re-checked against the appointment it was created
     // for: cancelled, completed early, marked no-show or moved since scheduling
     // means this message no longer applies. Skipped (CANCELLED), never sent.
@@ -210,7 +145,6 @@ export class NotificationDispatchService {
           },
         );
         return { status: 'noop', reason: 'appointment-changed' };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       }
     }
 
@@ -362,18 +296,6 @@ export class NotificationDispatchService {
       return { status: 'noop', reason: 'duplicate-send-prevented' };
     }
 
-<<<<<<< HEAD
-    // 4. DELEGATE to the WhatsApp send path (per-tenant account + template + quota).
-    const sendDto: SendTemplateMessageDto = {
-      customerId: notification.recipient_id,
-      variables: {
-        ...(notification.template?.variables ?? {}),
-        ...(notification.variables ?? {}),
-      },
-    };
-    let res;
-    try {
-=======
     // 6. DELEGATE + 7. CLASSIFY.
     if (resolvedChannel === NOTIFICATION_CHANNEL.WHATSAPP) {
       return this.sendViaWhatsapp(
@@ -443,21 +365,12 @@ export class NotificationDispatchService {
         customerId: notification.recipient_id,
         variables,
       };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       res = await this.whatsapp.sendTemplateMessage(
         tenantId,
         providerTemplateId,
         sendDto,
       );
     } catch (err) {
-<<<<<<< HEAD
-      // Validation / quota / account errors are PERMANENT (no retry).
-      const reason =
-        err instanceof AppError
-          ? err.message
-          : ((err as Error)?.message ?? 'send failed');
-      return this.permanent(tenantId, notification, channel, reason);
-=======
       // Scrubbed once, here: `reason` is stored on the notification, written to the
       // delivery log and returned in the outcome (residency plan P7).
       const reason = scrubFailureReason(
@@ -512,18 +425,13 @@ export class NotificationDispatchService {
       return this.permanent(tenantId, notification, originalChannel, reason, {
         attemptedChannel: NOTIFICATION_CHANNEL.WHATSAPP,
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
 
     if (res?.status === 'SENT' && res.providerMessageId) {
       return this.markSent(
         tenantId,
         notification,
-<<<<<<< HEAD
-        channel,
-=======
         NOTIFICATION_CHANNEL.WHATSAPP,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         res.providerMessageId,
       );
     }
@@ -735,14 +643,9 @@ export class NotificationDispatchService {
   async markDeadLettered(
     tenantId: string,
     id: string,
-<<<<<<< HEAD
-    reason: string,
-  ): Promise<void> {
-=======
     rawReason: string,
   ): Promise<void> {
     const reason = scrubFailureReason(rawReason);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const res = await this.scheduled
       .createQueryBuilder()
       .update(ScheduledNotification)
@@ -842,8 +745,6 @@ export class NotificationDispatchService {
   // ──────────────────────────── helpers ──────────────────────────── //
 
   /**
-<<<<<<< HEAD
-=======
    * The claim matched nothing. If the row is still waiting and simply not due
    * yet, report how long to wait (the processor re-delays the job) instead of
    * calling it handled.
@@ -922,36 +823,12 @@ export class NotificationDispatchService {
   }
 
   /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * T157/LG-8 — connects WhatsApp template LANGUAGE selection to the
    * recipient's locale CHOICE (FR-H015), using the existing template
    * language field (M-10's `provider_template_id_ar`, validated at
    * write-time in NotificationTemplateService to actually be an Arabic
    * WhatsappTemplate). Falls back to `provider_template_id` (the
    * pre-existing default) whenever the customer has no recorded preference,
-<<<<<<< HEAD
-   * prefers a language with no linked variant, or the customer row itself
-   * cannot be loaded — so a lookup failure never blocks a send that would
-   * otherwise have gone through.
-   */
-  private async resolveProviderTemplateId(
-    tenantId: string,
-    notification: ScheduledNotification,
-  ): Promise<string | undefined> {
-    const template = notification.template;
-    if (template?.provider_template_id_ar) {
-      const customer = await this.customers.findOne({
-        where: { id: notification.recipient_id, tenant: { id: tenantId } },
-        select: { id: true, preferred_locale: true },
-      });
-      const locale =
-        customer?.preferred_locale ?? this.config.get<string>('DEFAULT_LOCALE');
-      if (locale === 'ar') return template.provider_template_id_ar;
-    }
-    return template?.provider_template_id;
-  }
-
-=======
    * prefers a language with no linked variant, or the customer has no
    * recorded preference — so a missing preference never blocks a send that
    * would otherwise have gone through. `customer` is loaded ONCE by the
@@ -977,7 +854,6 @@ export class NotificationDispatchService {
    * (T014), so this is what both the ScheduledNotification row and the log
    * record. This is the one place `channel` means "used", not "requested".
    */
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   private async markSent(
     tenantId: string,
     notification: ScheduledNotification,
@@ -1009,10 +885,7 @@ export class NotificationDispatchService {
           delivery_status: DELIVERY_STATUS.ACCEPTED,
           sent_at: new Date(),
           processing_at: null,
-<<<<<<< HEAD
-=======
           channel,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         },
       );
     }
@@ -1049,13 +922,10 @@ export class NotificationDispatchService {
         status: NOTIFICATION_STATUS.FAILED,
         processing_at: null,
         failure_reason: reason,
-<<<<<<< HEAD
-=======
         channel: opts.attemptedChannel ?? null,
         skip_reason: opts.attemptedChannel
           ? null
           : (opts.skipReason ?? 'UNKNOWN'),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       },
     );
     await this.logs.record(tenantId, {

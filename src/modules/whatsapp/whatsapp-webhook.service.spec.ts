@@ -41,9 +41,6 @@ const inboundBody = (wamid = 'wamid.1', timestamp = freshTimestamp()) => ({
           value: {
             metadata: { phone_number_id: 'pid-1' },
             messages: [
-<<<<<<< HEAD
-              { id: wamid, from: '966500000000', type: 'text', text: { body: 'hi' }, timestamp },
-=======
               {
                 id: wamid,
                 from: '966500000000',
@@ -51,7 +48,6 @@ const inboundBody = (wamid = 'wamid.1', timestamp = freshTimestamp()) => ({
                 text: { body: 'hi' },
                 timestamp,
               },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
             ],
           },
         },
@@ -60,15 +56,11 @@ const inboundBody = (wamid = 'wamid.1', timestamp = freshTimestamp()) => ({
   ],
 });
 
-<<<<<<< HEAD
-const statusBody = (wamid = 'wamid.9', status = 'delivered', timestamp = freshTimestamp()) => ({
-=======
 const statusBody = (
   wamid = 'wamid.9',
   status = 'delivered',
   timestamp = freshTimestamp(),
 ) => ({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   entry: [
     {
       changes: [
@@ -78,8 +70,6 @@ const statusBody = (
             metadata: { phone_number_id: 'pid-1' },
             statuses: [{ id: wamid, status, timestamp }],
           },
-<<<<<<< HEAD
-=======
         },
       ],
     },
@@ -148,7 +138,6 @@ const templateStatusBody = (
             message_template_language: 'en-US',
             reason: over.reason ?? 'NONE',
           },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         },
       ],
     },
@@ -168,15 +157,11 @@ describe('WhatsappWebhookService', () => {
   let recipientDelivery: { recordDelivery: jest.Mock };
   let queue: { enqueueWhatsappWebhook: jest.Mock };
   let messages: MockRepository;
-<<<<<<< HEAD
-  let messageStatus: { markDelivered: jest.Mock; markRead: jest.Mock; markFailed: jest.Mock };
-=======
   let messageStatus: {
     markDelivered: jest.Mock;
     markRead: jest.Mock;
     markFailed: jest.Mock;
   };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   beforeEach(async () => {
     webhooks = createMockRepository();
@@ -202,13 +187,10 @@ describe('WhatsappWebhookService', () => {
         .mockResolvedValue({ updated: false, reason: 'recipient-not-found' }),
     };
     queue = { enqueueWhatsappWebhook: jest.fn().mockResolvedValue(undefined) };
-<<<<<<< HEAD
-=======
     templateSync = {
       tenantsForTemplate: jest.fn().mockResolvedValue([TENANT]),
       applyWebhookEvent: jest.fn().mockResolvedValue({ applied: true, rows: 1 }),
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     messages = createMockRepository();
     messages.findOne.mockResolvedValue(null); // default: no matching conversation message
     messageStatus = {
@@ -820,14 +802,10 @@ describe('WhatsappWebhookService', () => {
             where: { tenant: { id: TENANT }, wa_message_id: 'wamid.20' },
           }),
         );
-<<<<<<< HEAD
-        expect(messageStatus.markDelivered).toHaveBeenCalledWith(TENANT, 'msg-1');
-=======
         expect(messageStatus.markDelivered).toHaveBeenCalledWith(
           TENANT,
           'msg-1',
         );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         expect(messageStatus.markRead).not.toHaveBeenCalled();
       });
 

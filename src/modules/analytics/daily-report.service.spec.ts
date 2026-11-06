@@ -1,10 +1,7 @@
 import { DailyReportService } from './daily-report.service';
 import { AnalyticsAggregationService } from './analytics-aggregation.service';
 import { AnalyticsCacheService } from './analytics-cache.service';
-<<<<<<< HEAD
-=======
 import { ErrorCode } from '../../common/errors';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 function buildChainableQb(result: [unknown[], number] = [[], 0]) {
   const qb: Record<string, jest.Mock> = {};
@@ -94,8 +91,6 @@ describe('DailyReportService.list — cache eligibility gating (M13)', () => {
     });
   });
 });
-<<<<<<< HEAD
-=======
 
 describe('DailyReportService.generate — tenant with no active branches', () => {
   let service: DailyReportService;
@@ -131,4 +126,3 @@ describe('DailyReportService.generate — tenant with no active branches', () =>
     expect(cache.invalidate).not.toHaveBeenCalled();
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

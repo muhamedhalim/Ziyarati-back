@@ -3,10 +3,7 @@ import { UnauthorizedException } from '@nestjs/common';
 import type { Socket } from 'socket.io';
 
 import { WsAuthService } from './ws-auth.service';
-<<<<<<< HEAD
-=======
 import { AppError, ErrorCode } from '../../common/errors';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { createMockConfigService } from '../../../test/utils/mock-factories';
 
 /**
@@ -17,11 +14,7 @@ import { createMockConfigService } from '../../../test/utils/mock-factories';
  */
 describe('WsAuthService', () => {
   let jwt: JwtService;
-<<<<<<< HEAD
-  let auth: { buildAuthenticatedUser: jest.Mock };
-=======
   let auth: { buildAuthenticatedUser: jest.Mock; isSessionLive: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   const socketWith = (
     auth: Record<string, unknown>,
@@ -33,11 +26,7 @@ describe('WsAuthService', () => {
 
   beforeEach(() => {
     jwt = new JwtService({});
-<<<<<<< HEAD
-    auth = { buildAuthenticatedUser: jest.fn() };
-=======
     auth = { buildAuthenticatedUser: jest.fn(), isSessionLive: jest.fn() };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   describe('authenticate', () => {
@@ -86,11 +75,7 @@ describe('WsAuthService', () => {
         permissions: [],
       });
       const token = await jwt.signAsync(
-<<<<<<< HEAD
-        { sub: 'user-1', tenantId: 'tenant-1' },
-=======
         { sub: 'user-1', tenantId: 'tenant-1', type: 'access' },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         { secret: 'test-secret' },
       );
       const result = await service.authenticate(socketWith({ token }));
@@ -98,8 +83,6 @@ describe('WsAuthService', () => {
       expect(result).toMatchObject({ id: 'user-1', tenantId: 'tenant-1' });
     });
 
-<<<<<<< HEAD
-=======
     it('SEC-02: refuses an access token whose session was logged out, and admits a live one', async () => {
       const service = new WsAuthService(
         jwt,
@@ -176,7 +159,6 @@ describe('WsAuthService', () => {
       );
     });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it('rejects a token with no tenant (tenant-scoping required)', async () => {
       const service = new WsAuthService(
         jwt,
@@ -184,11 +166,7 @@ describe('WsAuthService', () => {
         auth as never,
       );
       const token = await jwt.signAsync(
-<<<<<<< HEAD
-        { sub: 'user-1' },
-=======
         { sub: 'user-1', type: 'access' },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         { secret: 'test-secret' },
       );
       await expect(service.authenticate(socketWith({ token }))).rejects.toThrow(
@@ -228,8 +206,6 @@ describe('WsAuthService', () => {
     });
   });
 
-<<<<<<< HEAD
-=======
   /**
    * A browser sends EVERY cookie scoped to the handshake path, so a visitor who
    * is signed in and also has an anonymous guest session carries both. Trying
@@ -374,7 +350,6 @@ describe('WsAuthService', () => {
     });
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // ZT-007: the verification path must fail loudly when its key is absent
   // from configuration, distinguishably from a merely-invalid token — not
   // collapse both into the same generic "Invalid access token".
@@ -394,8 +369,6 @@ describe('WsAuthService', () => {
       );
     });
   });
-<<<<<<< HEAD
-=======
 
   // F-5: a bearer credential in a URL is written to proxy / load-balancer /
   // access logs. `?token=` was accepted although no client used it.
@@ -602,5 +575,4 @@ describe('WsAuthService', () => {
       expect(auth.buildAuthenticatedUser).not.toHaveBeenCalled();
     });
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

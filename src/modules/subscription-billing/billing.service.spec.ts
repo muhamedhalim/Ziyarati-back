@@ -85,11 +85,8 @@ describe('BillingService', () => {
           provide: getRepositoryToken(SubscriptionInvoice),
           useValue: invoices,
         },
-<<<<<<< HEAD
-=======
         { provide: getRepositoryToken(Tenant), useValue: tenants },
         { provide: getRepositoryToken(Subscription), useValue: subscriptions },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         { provide: PAYMENT_PROVIDER, useValue: payment },
         { provide: DataSource, useValue: dataSource },
         { provide: InvoiceSettlementService, useValue: settlement },
@@ -184,13 +181,6 @@ describe('BillingService', () => {
   describe('payInvoice (atomic charge claim)', () => {
     const claimed = () =>
       claimQb.execute.mockResolvedValueOnce({ affected: 1, raw: [] });
-<<<<<<< HEAD
-      invoices.findOne.mockResolvedValueOnce({
-        id: 'inv1',
-        status: InvoiceStatus.OPEN,
-        amount: '100',
-      });
-=======
     const openInvoice = (over: Record<string, unknown> = {}) => ({
       id: 'inv1',
       status: InvoiceStatus.OPEN,
@@ -203,17 +193,10 @@ describe('BillingService', () => {
     it('claims the invoice, charges the provider, and books the capture through the single settle path', async () => {
       claimed();
       invoices.findOne.mockResolvedValueOnce(openInvoice());
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       payment.charge.mockResolvedValueOnce({
         success: true,
         reference: 'gw-ref-1',
       });
-<<<<<<< HEAD
-      lockedRepo().findOne.mockResolvedValueOnce({
-        id: 'inv1',
-        status: InvoiceStatus.OPEN,
-        amount: '100',
-=======
       const settledInvoice = {
         ...openInvoice(),
         status: InvoiceStatus.PAID,
@@ -222,7 +205,6 @@ describe('BillingService', () => {
       settlement.settleInvoicePaid.mockResolvedValueOnce({
         outcome: 'settled',
         invoice: settledInvoice,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
 
       const res = await service.payInvoice(TENANT, 'inv1');
@@ -359,59 +341,11 @@ describe('BillingService', () => {
       });
       await expect(service.payInvoice(TENANT, 'inv1')).rejects.toMatchObject({
         code: ErrorCode.CONFLICT,
-<<<<<<< HEAD
-=======
         message: expect.stringContaining('already in progress'),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
       expect(payment.charge).not.toHaveBeenCalled();
     });
 
-<<<<<<< HEAD
-    it('surfaces a provider decline as 422, records the reason, and releases the claim', async () => {
-      claimQb.execute.mockResolvedValueOnce({ affected: 1, raw: [] });
-      invoices.findOne.mockResolvedValueOnce({
-        id: 'inv1',
-        status: InvoiceStatus.OPEN,
-        amount: '100',
-      });
-      payment.charge.mockResolvedValueOnce({
-        success: false,
-        failureReason: 'card declined',
-      });
-      const locked: any = {
-        id: 'inv1',
-        status: InvoiceStatus.OPEN,
-        amount: '100',
-        charge_started_at: new Date(),
-      };
-      lockedRepo().findOne.mockResolvedValueOnce(locked);
-
-      await expect(service.payInvoice(TENANT, 'inv1')).rejects.toMatchObject({
-        code: ErrorCode.UNPROCESSABLE_ENTITY,
-      });
-      expect(locked.failure_reason).toBe('card declined');
-      expect(locked.charge_started_at).toBeNull();
-      expect(lockedRepo().save).toHaveBeenCalledWith(locked);
-    });
-
-    it('is idempotent: an invoice already PAID at finalize is returned untouched', async () => {
-      claimQb.execute.mockResolvedValueOnce({ affected: 1, raw: [] });
-      invoices.findOne.mockResolvedValueOnce({
-        id: 'inv1',
-        status: InvoiceStatus.OPEN,
-        amount: '100',
-      });
-      payment.charge.mockResolvedValueOnce({
-        success: true,
-        reference: 'gw-ref-2',
-      });
-      const alreadyPaid = {
-        id: 'inv1',
-        status: InvoiceStatus.PAID,
-        provider_reference: 'gw-ref-1',
-      };
-=======
     it('returns 409 — and says why — when the clinic has a hosted checkout open (never double-captured by the renewal job)', async () => {
       claimQb.execute.mockResolvedValueOnce({ affected: 0, raw: [] });
       invoices.findOne.mockResolvedValueOnce({
@@ -489,7 +423,6 @@ describe('BillingService', () => {
         failureReason: 'late',
       });
       const alreadyPaid = { id: 'inv1', status: InvoiceStatus.PAID };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       lockedRepo().findOne.mockResolvedValueOnce(alreadyPaid);
 
       expect(await service.payInvoice(TENANT, 'inv1')).toBe(alreadyPaid);

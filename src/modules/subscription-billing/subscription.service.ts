@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-import { Injectable } from '@nestjs/common';
-=======
 import { Injectable, Optional } from '@nestjs/common';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -13,15 +9,11 @@ import { Subscription } from '../../entities/SaaS-Core/Subscription';
 import { SubscriptionInvoice } from '../../entities/SaaS-Core/SubscriptionInvoice';
 import { SubscriptionPlan } from '../../entities/SaaS-Core/SubscriptionPlan';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
-<<<<<<< HEAD
-import { BillingCycle, CustomCycleUnit, SubscriptionStatus } from '../../entities/enums';
-=======
 import {
   InvoiceStatus,
   SubscriptionInvoiceKind,
   SubscriptionStatus,
 } from '../../entities/enums';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AppError, ErrorCode } from '../../common/errors';
 
 import { BillingService } from './billing.service';
@@ -65,19 +57,13 @@ export type EffectiveStatus = SubscriptionStatus;
 /**
  * FND-031/T086 — the three access states named in the finding/spec, additive
  * to (never replacing or translating) the underlying `status` enum (LG-10).
-<<<<<<< HEAD
-=======
  * `pending-payment` (Tap migration D2): a paid subscription whose first payment
  * has not been captured yet — NOT usable, and not a lapse.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  */
 export type AccessState =
   | 'active'
   | 'expired-in-grace'
   | 'grace-expired'
-<<<<<<< HEAD
-  | 'terminal';
-=======
   | 'terminal'
   | 'pending-payment';
 
@@ -89,7 +75,6 @@ export interface OpenInvoiceSummary {
   amount: string;
   currency: string;
 }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 export interface SubscriptionView {
   subscription: Subscription;
@@ -99,8 +84,6 @@ export interface SubscriptionView {
   accessState: AccessState;
   /** Additive — FND-031/T086. Null unless currently in `expired-in-grace` (PAST_DUE). */
   graceEndsAt: Date | null;
-<<<<<<< HEAD
-=======
   /** Tap D4 — the plan a scheduled downgrade will switch to at the next renewal. */
   pendingPlan?: SubscriptionPlan | null;
   /** Tap D2 — the OPEN invoice to pay (initial payment, upgrade, renewal), if any. */
@@ -153,7 +136,6 @@ export interface ChangePlanResult extends SubscriptionView {
   mode: PlanChangeMode;
   invoiceId?: string;
   effectiveAt?: Date;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 /**
@@ -191,13 +173,10 @@ export class SubscriptionService {
     private readonly platformSettings: SystemSettingService,
     private readonly emitter: EventEmitter2,
     private readonly config: ConfigService,
-<<<<<<< HEAD
-=======
     @Optional() private readonly billingMode?: BillingModeService,
     // Optional for the same reason as `billingMode`: provided by this module,
     // absent only in unit tests that build the service by hand.
     @Optional() private readonly tenantTrial?: TenantTrialService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   // ───────────────────────────── Plans ───────────────────────────────────── //
@@ -375,17 +354,12 @@ export class SubscriptionService {
       endsAt = new Date(startsAt.getTime() + trialDays * 86_400_000);
       status = SubscriptionStatus.TRIAL;
     } else {
-<<<<<<< HEAD
-      endsAt = this.computeEnds(startsAt, plan);
-      status = SubscriptionStatus.ACTIVE;
-=======
       // For PENDING_PAYMENT these dates are provisional: settling the invoice
       // restarts the period from the moment of payment.
       endsAt = computeNextPeriodEnd(startsAt, plan);
       status = awaitsPayment
         ? SubscriptionStatus.PENDING_PAYMENT
         : SubscriptionStatus.ACTIVE;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
 
     const subscription = await this.subscriptions.save(
@@ -401,17 +375,6 @@ export class SubscriptionService {
 
     // Issue the first invoice for paid (non-trial) subscriptions.
     if (status !== SubscriptionStatus.TRIAL) {
-<<<<<<< HEAD
-      await this.billing.generateInvoice(
-        tenantId,
-        subscription.id,
-        Number(plan.price),
-      );
-    }
-
-    // The tenant just moved from "no subscription" to ACTIVE_SUBSCRIPTION —
-    // every cached capability decision for it is now wrong in BOTH directions
-=======
       try {
         const currency = await this.platformSettings.getTyped<string>(
           SettingKey.DEFAULT_CURRENCY,
@@ -445,18 +408,12 @@ export class SubscriptionService {
 
     // The tenant just moved from "no subscription" to a subscription — every
     // cached capability decision for it is now wrong in BOTH directions
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // (previously-denied features open, and previously-unmetered ones become
     // PLAN_ENFORCED).
     this.access.invalidate(tenantId);
 
-<<<<<<< HEAD
-    const view = await this.view(
-      await this.loadWithPlan(tenantId, subscription.id),
-=======
     const view = await this.withBilling(
       this.view(await this.loadWithPlan(tenantId, subscription.id)),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
 
     if (status === SubscriptionStatus.TRIAL) {
@@ -540,34 +497,11 @@ export class SubscriptionService {
     }
     const newPlan = await this.getActivePlan(dto.planId);
 
-<<<<<<< HEAD
-    current.plan = { id: newPlan.id } as SubscriptionPlan;
-    current.status = SubscriptionStatus.ACTIVE;
-    await this.subscriptions.save(current);
-    // Plan entitlement (`feature_plans`) and every plan limit are keyed off the
-    // plan id that just changed.
-    this.access.invalidate(tenantId);
-
-    // Proration is abstracted: issue an invoice for the new plan price.
-    await this.billing.generateInvoice(
-      tenantId,
-      current.id,
-      Number(newPlan.price),
-    );
-
-    const view = await this.view(await this.loadWithPlan(tenantId, current.id));
-    this.emitter.emit(
-      SubscriptionPlanChangedEvent.eventName,
-      new SubscriptionPlanChangedEvent(tenantId, current.id, newPlan.id),
-    );
-    return view;
-=======
     if (!this.billing.supportsCheckout) {
       await this.assertPaidPlanChargeable(newPlan);
       return this.changePlanImmediately(tenantId, current, newPlan);
     }
     return this.changePlanWithPayment(tenantId, current, newPlan);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   async cancel(
@@ -587,10 +521,6 @@ export class SubscriptionService {
         this.view(await this.loadWithPlan(tenantId, current.id)),
       );
     }
-<<<<<<< HEAD
-    // If cancelAtPeriodEnd: keep status/access until ends_at; only auto-renew off.
-    await this.subscriptions.save(current);
-=======
     if (immediate) {
       // Immediate cancellation. A subscription that was never paid has no period
       // to keep, so "at period end" would only leave it stuck PENDING_PAYMENT.
@@ -645,7 +575,6 @@ export class SubscriptionService {
         'all',
       );
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // An immediate cancellation must stop access now, not at the next TTL.
     this.access.invalidate(tenantId);
 
@@ -657,11 +586,7 @@ export class SubscriptionService {
       new SubscriptionCancelledEvent(
         tenantId,
         current.id,
-<<<<<<< HEAD
-        dto.cancelAtPeriodEnd ?? false,
-=======
         neverPaid ? false : (dto.cancelAtPeriodEnd ?? false),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ),
     );
     return view;
@@ -1118,62 +1043,6 @@ export class SubscriptionService {
       SubscriptionReactivatedEvent.eventName,
       new SubscriptionReactivatedEvent(tenantId, subscription.id),
     );
-<<<<<<< HEAD
-    return this.view(subscription);
-  }
-
-  // ─────────────────── Cross-module access validation ────────────────────── //
-
-  /**
-   * Computes the effective status, live-deriving past the raw column when the
-   * background transition sweep (`subscriptions.processor.ts`) hasn't caught
-   * up yet: ACTIVE/TRIAL past `ends_at` reads as PAST_DUE; PAST_DUE whose
-   * grace window (from `grace_started_at` + `graceDurationDays`) has elapsed
-   * reads as GRACE_EXPIRED. CANCELLED/SUSPENDED (terminal) and an
-   * already-GRACE_EXPIRED row pass through unchanged.
-   */
-  getEffectiveStatus(
-    subscription: Subscription,
-    graceDurationDays: number = this.config.get<number>(
-      'SUBSCRIPTION_GRACE_DAYS',
-      14,
-    ),
-  ): EffectiveStatus {
-    const now = new Date();
-    if (
-      subscription.status === SubscriptionStatus.CANCELLED ||
-      subscription.status === SubscriptionStatus.SUSPENDED ||
-      subscription.status === SubscriptionStatus.GRACE_EXPIRED
-    ) {
-      return subscription.status;
-    }
-    if (subscription.status === SubscriptionStatus.PAST_DUE) {
-      if (subscription.grace_started_at) {
-        const graceEndsAt = new Date(
-          subscription.grace_started_at.getTime() +
-            graceDurationDays * 86_400_000,
-        );
-        if (graceEndsAt < now) return SubscriptionStatus.GRACE_EXPIRED;
-      }
-      return SubscriptionStatus.PAST_DUE;
-    }
-    // ACTIVE / TRIAL
-    if (subscription.ends_at < now) return SubscriptionStatus.PAST_DUE;
-    return subscription.status;
-  }
-
-  /**
-   * Read access is preserved in EVERY non-terminal state (FR-B007d) — only
-   * CANCELLED/SUSPENDED are not usable. Distinct from
-   * `assertBillableActionAllowed`, which is the narrower, write-specific gate.
-   */
-  isUsable(subscription: Subscription, graceDurationDays?: number): boolean {
-    const effective = this.getEffectiveStatus(subscription, graceDurationDays);
-    return (
-      effective !== SubscriptionStatus.CANCELLED &&
-      effective !== SubscriptionStatus.SUSPENDED
-    );
-=======
     return this.withBilling(this.view(subscription));
   }
 
@@ -1281,34 +1150,7 @@ export class SubscriptionService {
     );
     this.access.invalidate(tenantId);
     return reload();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
-
-  /**
-   * FND-031/FR-B007 — throws once a subscription is GRACE_EXPIRED. Callers
-   * are the same call sites FND-034 already gates (appointments, campaigns,
-   * WhatsApp sends, AI turns) plus any other billable/state-mutating action —
-   * read-only endpoints must NEVER call this.
-   */
-  async assertBillableActionAllowed(tenantId: string): Promise<void> {
-    const subscription = await this.subscriptions.findOne({
-      where: { tenant: { id: tenantId }, deleted_at: IsNull() },
-      order: { created_at: 'DESC' },
-    });
-    if (!subscription) return; // no subscription at all is AccessControlService's concern, not this gate's
-    if (
-      this.getEffectiveStatus(subscription) === SubscriptionStatus.GRACE_EXPIRED
-    ) {
-      throw new AppError(ErrorCode.SUBSCRIPTION_GRACE_EXPIRED);
-    }
-  }
-
-  // NOTE: a pass-through `assertUsable(tenantId)` used to live here, delegating
-  // to `AccessControlService`. It had no callers, and as a tenant-WIDE check it
-  // could never carry the capability a route was gating — so anything that did
-  // adopt it would have re-introduced exactly the split this work removed
-  // (admitted by the guard, refused here). Gate on `AccessControlService`
-  // directly, with the FeatureKey in hand.
 
   // ──────────────────────────── Private helpers ──────────────────────────── //
 
@@ -1437,14 +1279,7 @@ export class SubscriptionService {
   }
 
   private view(subscription: Subscription): SubscriptionView {
-<<<<<<< HEAD
-    const graceDurationDays = this.config.get<number>(
-      'SUBSCRIPTION_GRACE_DAYS',
-      14,
-    );
-=======
     const graceDurationDays = resolveGraceDays(this.config);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const effectiveStatus = this.getEffectiveStatus(
       subscription,
       graceDurationDays,
@@ -1458,31 +1293,19 @@ export class SubscriptionService {
       case SubscriptionStatus.SUSPENDED:
         accessState = 'terminal';
         break;
-<<<<<<< HEAD
-=======
       case SubscriptionStatus.PENDING_PAYMENT:
         accessState = 'pending-payment';
         break;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       case SubscriptionStatus.GRACE_EXPIRED:
         accessState = 'grace-expired';
         break;
       case SubscriptionStatus.PAST_DUE:
         accessState = 'expired-in-grace';
-<<<<<<< HEAD
-        if (subscription.grace_started_at) {
-          graceEndsAt = new Date(
-            subscription.grace_started_at.getTime() +
-              graceDurationDays * 86_400_000,
-          );
-        }
-=======
         // Counted from ends_at, like the status itself.
         graceEndsAt = graceEndsAtOf(
           graceStartOf(subscription),
           graceDurationDays,
         );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         break;
       default: // ACTIVE / TRIAL
         accessState = 'active';
@@ -1495,8 +1318,6 @@ export class SubscriptionService {
       accessState,
       graceEndsAt,
     };
-<<<<<<< HEAD
-=======
   }
 
   /**
@@ -1520,7 +1341,6 @@ export class SubscriptionService {
           }
         : null,
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   private async getActivePlan(planId: string): Promise<SubscriptionPlan> {
@@ -1570,42 +1390,6 @@ export class SubscriptionService {
     return subscription;
   }
 
-<<<<<<< HEAD
-  /**
-   * `plan` (not just its cycle) is needed because BillingCycle.CUSTOM has no
-   * fixed interval of its own — it defers to `plan.custom_cycle_value` +
-   * `plan.custom_cycle_unit` (e.g. 3 + MONTH = "every 3 months").
-   */
-  private computeEnds(start: Date, plan: SubscriptionPlan): Date {
-    const end = new Date(start);
-    switch (plan.billing_cycle) {
-      case BillingCycle.YEARLY:
-        end.setUTCFullYear(end.getUTCFullYear() + 1);
-        break;
-      case BillingCycle.CUSTOM: {
-        // Both columns are required together at the DTO level; a plan with
-        // billing_cycle CUSTOM but no duration is malformed data, not a
-        // normal case — fall back to monthly rather than a no-op end date.
-        const value = plan.custom_cycle_value ?? 1;
-        switch (plan.custom_cycle_unit) {
-          case CustomCycleUnit.DAY:
-            end.setUTCDate(end.getUTCDate() + value);
-            break;
-          case CustomCycleUnit.YEAR:
-            end.setUTCFullYear(end.getUTCFullYear() + value);
-            break;
-          case CustomCycleUnit.MONTH:
-          default:
-            end.setUTCMonth(end.getUTCMonth() + value);
-            break;
-        }
-        break;
-      }
-      case BillingCycle.MONTHLY:
-      default:
-        end.setUTCMonth(end.getUTCMonth() + 1);
-        break;
-=======
   /** Resolves `property`'s join-column database name from entity metadata —
    *  no entity exposes a relation's FK as a plain property (research.md
    *  R-11); the proven `DashboardSummaryService.fk()` pattern. */
@@ -1614,7 +1398,6 @@ export class SubscriptionService {
     const column = relation?.joinColumns[0]?.databaseName;
     if (!column) {
       throw new Error(`${repo.metadata.name}.${property} has no join column`);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
     return column;
   }

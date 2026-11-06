@@ -7,15 +7,10 @@ import {
 } from './customer.service';
 import { Customer } from '../../entities/CRM/Customer';
 import { ErrorCode } from '../../common/errors';
-<<<<<<< HEAD
-import {
-  createMockRepository,
-=======
 import { StaffScopeService } from '../../core/staff-scope/staff-scope.service';
 import {
   createMockRepository,
   createMockQueryBuilder,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   MockRepository,
 } from '../../../test/utils/mock-factories';
 import { UsageService } from '../subscription-billing/usage.service';
@@ -25,14 +20,6 @@ const TENANT = 't1';
 describe('CustomerService', () => {
   let service: CustomerService;
   let customers: MockRepository;
-<<<<<<< HEAD
-  let usage: { assertResourceWithinLimit: jest.Mock };
-
-  beforeEach(async () => {
-    customers = createMockRepository();
-    usage = {
-      assertResourceWithinLimit: jest.fn().mockResolvedValue(undefined),
-=======
   let usage: { withCountCap: jest.Mock };
   let staffScope: { hasAppointmentWithCustomer: jest.Mock };
 
@@ -78,17 +65,13 @@ describe('CustomerService', () => {
           return write(manager);
         },
       ),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     };
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         CustomerService,
         { provide: getRepositoryToken(Customer), useValue: customers },
         { provide: UsageService, useValue: usage },
-<<<<<<< HEAD
-=======
         { provide: StaffScopeService, useValue: staffScope },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ],
     }).compile();
     service = moduleRef.get(CustomerService);
@@ -100,40 +83,6 @@ describe('CustomerService', () => {
     // `max_customers` is a real plan cap and "add a patient" is the deliberate
     // action it should refuse. Scoped to CRM, so a tenant running on a
     // super-admin grant (no plan) passes rather than 404ing.
-<<<<<<< HEAD
-    it('checks the max_customers plan cap before writing', async () => {
-      customers.findOne.mockResolvedValueOnce(null);
-      customers.count.mockResolvedValueOnce(7);
-      await service.create(TENANT, {
-        phone: '+966500',
-        email: 'a@b.com',
-      } as any);
-      expect(usage.assertResourceWithinLimit).toHaveBeenCalledWith(
-        TENANT,
-        'customers',
-        7,
-      );
-    });
-
-    it('does not write when the plan cap refuses', async () => {
-      usage.assertResourceWithinLimit.mockRejectedValueOnce(
-        Object.assign(new Error('cap'), {
-          code: ErrorCode.UNPROCESSABLE_ENTITY,
-        }),
-      );
-      await expect(
-        service.create(TENANT, { phone: '+966500', email: 'a@b.com' } as any),
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-      expect(customers.save).not.toHaveBeenCalled();
-    });
-
-    it('creates a customer after a tenant-scoped phone-uniqueness check', async () => {
-      customers.findOne.mockResolvedValueOnce(null);
-      customers.save.mockResolvedValueOnce({ id: 'c1' });
-      await expect(
-        service.create(TENANT, { phone: '+966500', email: 'a@b.com' } as any),
-      ).resolves.toEqual({ id: 'c1' });
-=======
     it('checks the max_customers plan cap, atomically with the insert', async () => {
       customers.findOne.mockResolvedValueOnce(null);
       customers.count.mockResolvedValueOnce(7);
@@ -151,7 +100,6 @@ describe('CustomerService', () => {
       expect(customers.count).toHaveBeenCalledWith({
         where: { tenant: { id: TENANT } },
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('the insert and the same-patient check join the cap transaction instead of opening a nested one', async () => {
@@ -298,15 +246,11 @@ describe('CustomerService', () => {
     it('rejects a duplicate national_id within the tenant', async () => {
       customers.findOne.mockResolvedValueOnce({ id: 'existing' });
       await expect(
-<<<<<<< HEAD
-        service.create(TENANT, { phone: '+966500' } as any),
-=======
         service.create(TENANT, {
           phone: '+966500',
           email: 'a@b.com',
           national_id: 'ID-1',
         } as any),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ).rejects.toMatchObject({
         code: ErrorCode.CONFLICT,
       });
@@ -421,10 +365,7 @@ describe('CustomerService', () => {
       expect(res).toEqual(
         expect.objectContaining({ phone: '+966511', full_name: 'New' }),
       );
-<<<<<<< HEAD
-=======
       expect(customers.findOne).toHaveBeenCalledTimes(1);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('throws when the customer does not exist', async () => {
@@ -436,12 +377,6 @@ describe('CustomerService', () => {
 
     it('rejects an update to a national_id already used by another customer', async () => {
       customers.findOne
-<<<<<<< HEAD
-        .mockResolvedValueOnce({ id: 'c1', phone: '+966500' })
-        .mockResolvedValueOnce({ id: 'c2' }); // phone taken by another
-      await expect(
-        service.update(TENANT, 'c1', { phone: '+966511' } as any),
-=======
         .mockResolvedValueOnce({
           id: 'c1',
           phone: '+966500',
@@ -450,7 +385,6 @@ describe('CustomerService', () => {
         .mockResolvedValueOnce({ id: 'c2' }); // national_id taken by another
       await expect(
         service.update(TENANT, 'c1', { national_id: 'ID-1' } as any),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ).rejects.toMatchObject({
         code: ErrorCode.CONFLICT,
       });
@@ -510,8 +444,6 @@ describe('CustomerService', () => {
       } as any);
       expect(res.chronic_diseases).toBe('Asthma');
     });
-<<<<<<< HEAD
-=======
   });
 
   // Doctor's `crm.customers.update_own` path — ownership + a field allow-list.
@@ -679,7 +611,6 @@ describe('CustomerService', () => {
 
       expect(staffScope.hasAppointmentWithCustomer).not.toHaveBeenCalled();
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   describe('remove / getDetails / findOneOrThrow', () => {
@@ -692,11 +623,6 @@ describe('CustomerService', () => {
 
     it('getDetails throws NOT_FOUND for an unknown/cross-tenant id', async () => {
       customers.findOne.mockResolvedValueOnce(null);
-<<<<<<< HEAD
-      await expect(service.getDetails(TENANT, 'x')).rejects.toMatchObject({
-        code: ErrorCode.NOT_FOUND,
-      });
-=======
       await expect(
         service.getDetails(TENANT, 'x', false),
       ).rejects.toMatchObject({
@@ -765,7 +691,6 @@ describe('CustomerService', () => {
           service.getDetails(TENANT, 'c1', false),
         ).resolves.toMatchObject({ id: 'c1' });
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('findOneOrThrow returns the customer', async () => {
@@ -776,8 +701,6 @@ describe('CustomerService', () => {
     });
   });
 
-<<<<<<< HEAD
-=======
   // F-19 (Phase 2): a public booking is attached to an existing record only when the
   // phone AND the name match; anything else gets a record of its own.
   describe('findOrCreateForBooking — identity is not decided by the phone alone', () => {
@@ -983,7 +906,6 @@ describe('CustomerService', () => {
     });
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   describe('setInsuranceStatus', () => {
     it('writes has_health_insurance via a tenant-scoped targeted update', async () => {
       await service.setInsuranceStatus(TENANT, 'c1', true);
@@ -1007,11 +929,7 @@ describe('CustomerService', () => {
     }
 
     it('lists customers with an active filter and pagination', async () => {
-<<<<<<< HEAD
-      customers.findAndCount.mockResolvedValueOnce([[{ id: 'c1' }], 1]);
-=======
       mockList([{ id: 'c1' }], 1);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const res = await service.list(TENANT, {
         page: 1,
         limit: 10,

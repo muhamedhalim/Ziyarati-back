@@ -33,8 +33,6 @@ export enum SubscriptionStatus {
   SUSPENDED = 'SUSPENDED',
   /** FND-031/M-02 — grace window elapsed with no settlement. New billable/usage-increasing actions refused; read access preserved. */
   GRACE_EXPIRED = 'GRACE_EXPIRED',
-<<<<<<< HEAD
-=======
   /**
    * Tap migration D2 — a paid subscription exists but its first payment has not
    * been captured yet. NOT usable: access begins only when the invoice settles
@@ -59,7 +57,6 @@ export enum SubscriptionInvoiceKind {
   RENEWAL = 'RENEWAL',
   /** A lapsed/cancelled subscription coming back (PENDING_PAYMENT -> ACTIVE). */
   REACTIVATION = 'REACTIVATION',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 export enum InvoiceStatus {

@@ -26,11 +26,7 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 
-<<<<<<< HEAD
-import { AuthService, TokenContext } from './auth.service';
-=======
 import { AuthService, TokenContext, isMfaPending } from './auth.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { RegisterOwnerDto } from './dto/register-owner.dto';
 import { RegisterUserDto } from './dto/register-user.dto';
 import { LoginDto } from './dto/login.dto';
@@ -550,11 +546,6 @@ exceeded, further requests within the window are refused with \`429\`.
       'Too many requests. This can be either a per-account bound (repeated resets against one account) or a coarse endpoint-wide bound on invalid-token attempts — the response never indicates which.',
     schema: S_ERROR,
   })
-  @ApiTooManyRequestsResponse({
-    description:
-      'Too many requests. This can be either a per-account bound (repeated resets against one account) or a coarse endpoint-wide bound on invalid-token attempts — the response never indicates which.',
-    schema: S_ERROR,
-  })
   @Public()
   @SkipCsrf()
   @Post('reset-password')
@@ -594,13 +585,6 @@ super-admin).
     description: 'Missing or invalid access token.',
     schema: S_ERROR,
   })
-<<<<<<< HEAD
-  @ApiUnauthorizedResponse({
-    description: 'Missing or invalid access token.',
-    schema: S_ERROR,
-  })
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @Post('change-password')
   @HttpCode(HttpStatus.NO_CONTENT)
   changePassword(

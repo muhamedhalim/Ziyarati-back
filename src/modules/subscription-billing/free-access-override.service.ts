@@ -1,8 +1,5 @@
 import { Injectable } from '@nestjs/common';
-<<<<<<< HEAD
-=======
 import { ConfigService } from '@nestjs/config';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { DataSource, EntityManager } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 
@@ -12,10 +9,6 @@ import {
   PlatformAdminAuditService,
   PLATFORM_ADMIN_AUDIT_ACTION,
 } from '../platform/platform-admin-audit.service';
-<<<<<<< HEAD
-import { OverrideStatus } from './platform-billing.constants';
-import { AccessCacheService } from './access-cache.service';
-=======
 import {
   FREE_ACCESS_MAX_DURATION_DAYS,
   FREE_ACCESS_MIN_DURATION_DAYS,
@@ -145,7 +138,6 @@ function maxDate(a: Date | null, b: Date | null): Date | null {
   if (!b) return a;
   return a > b ? a : b;
 }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 export interface FreeAccessOverride {
   id: string;
@@ -305,10 +297,7 @@ export class FreeAccessOverrideService {
     private readonly audit: PlatformAdminAuditService,
     private readonly tenantContext: TenantContextService,
     private readonly cache: AccessCacheService,
-<<<<<<< HEAD
-=======
     private readonly config: ConfigService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   /** True when the tenant currently has an ACTIVE, time-valid override. */
@@ -331,15 +320,12 @@ export class FreeAccessOverrideService {
     manager?: EntityManager,
   ): Promise<FreeAccessOverride | null> {
     const runner = manager ?? this.dataSource;
-<<<<<<< HEAD
-=======
     // `clock_timestamp()`, NOT `now()`: `now()` is the START of the surrounding transaction. `grant()` takes
     // the per-tenant advisory lock inside a transaction that began BEFORE it won the lock, so a waiting
     // grant's `now()` predates the row the winner just committed (`starts_at = now()` of the winner's later
     // transaction) — the winner's override was invisible to it and a second ACTIVE row was inserted
     // ("admits exactly one of five simultaneous grants" failed on a 2-CPU Linux runner). The statement-time
     // clock is still the database clock, which is the single time source this service promises.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const rows = await runner.query(
       `SELECT * FROM free_access_overrides
        WHERE tenant_id = $1
@@ -559,9 +545,6 @@ export class FreeAccessOverrideService {
     tenantId: string,
     input: GrantOverrideInput,
   ): Promise<FreeAccessOverride> {
-<<<<<<< HEAD
-    if (await this.hasActive(tenantId)) {
-=======
     const durationDays = this.assertDuration(input.durationDays);
     // The length is added as HOURS (days x 24), never as `days`: `timestamptz +
     // 'N days'` follows the session TimeZone's DST rules and would make a grant
@@ -617,7 +600,6 @@ export class FreeAccessOverrideService {
     });
 
     if (!result) {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // FND-015 / AD-14: refusals are recorded too — a duplicate-grant attempt
       // on a tenant that already has free access is worth a support/incident
       // record even though it changes nothing.
@@ -637,24 +619,6 @@ export class FreeAccessOverrideService {
           'This tenant already has an active free-access override — extend or revoke it instead',
       });
     }
-<<<<<<< HEAD
-    const endsAt = this.endsFromDuration(input.durationDays, new Date());
-    const rows = await this.dataSource.query(
-      `INSERT INTO free_access_overrides
-         (id, tenant_id, granted_by, reason, starts_at, ends_at, status)
-       VALUES ($1, $2, $3, $4, now(), $5, 'ACTIVE')
-       RETURNING *`,
-      [
-        randomUUID(),
-        tenantId,
-        input.grantedBy ?? null,
-        input.reason ?? null,
-        endsAt,
-      ],
-    );
-    const result = this.map(rows[0]);
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // Tenant-wide grant — every capability's decision just changed.
     this.cache.invalidate(tenantId);
     await this.audit.record({
@@ -664,9 +628,6 @@ export class FreeAccessOverrideService {
       entityId: result.id,
       tenantId,
       before: null,
-<<<<<<< HEAD
-      after: { reason: result.reason, endsAt: result.ends_at },
-=======
       after: {
         reason: result.reason,
         startsAt: result.starts_at,
@@ -674,7 +635,6 @@ export class FreeAccessOverrideService {
         durationDays,
         notifyClinic,
       },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
     return result;
   }
@@ -719,27 +679,7 @@ export class FreeAccessOverrideService {
         message: 'No active free-access override to extend',
       });
     }
-<<<<<<< HEAD
-    let endsAt: Date | null;
-    if (durationDays == null) {
-      endsAt = null; // unlimited
-    } else {
-      const base =
-        active.ends_at && active.ends_at > new Date()
-          ? active.ends_at
-          : new Date();
-      endsAt = this.endsFromDuration(durationDays, base);
-    }
-    const rows = await this.dataSource.query(
-      `UPDATE free_access_overrides
-       SET ends_at = $2, updated_at = now()
-       WHERE id = $1 RETURNING *`,
-      [active.id, endsAt],
-    );
-    const result = this.map(rows[0]);
-=======
     const { before: active, after: result } = outcome;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     this.cache.invalidate(tenantId);
     await this.audit.record({
       action: PLATFORM_ADMIN_AUDIT_ACTION.OVERRIDE_EXTEND,
@@ -748,11 +688,7 @@ export class FreeAccessOverrideService {
       entityId: result.id,
       tenantId,
       before: { endsAt: active.ends_at },
-<<<<<<< HEAD
-      after: { endsAt: result.ends_at },
-=======
       after: { endsAt: result.ends_at, durationDays: days },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
     return result;
   }
@@ -795,9 +731,6 @@ export class FreeAccessOverrideService {
     return this.tenantContext.getUser()?.id;
   }
 
-<<<<<<< HEAD
-  private endsFromDuration(
-=======
   /**
    * Serializes every mutation for ONE tenant, without blocking any other.
    *
@@ -820,7 +753,6 @@ export class FreeAccessOverrideService {
    * explicit UNLIMITED grant, and passes through untouched.
    */
   private assertDuration(
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     durationDays: number | null | undefined,
   ): number | null {
     if (durationDays == null) return null; // unlimited — a deliberate choice

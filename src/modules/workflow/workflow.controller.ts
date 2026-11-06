@@ -101,12 +101,8 @@ export class WorkflowController {
   ) {}
 
   @ApiOperation({
-<<<<<<< HEAD
-    summary: 'List available triggers, action types and operators',
-=======
     summary:
       'List available triggers, action types, operators, recipient types and email templates',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   })
   @ApiOkResponse({
     description: 'Static engine metadata for building workflows.',
@@ -183,32 +179,19 @@ export class WorkflowController {
   }
 
   @ApiOperation({
-<<<<<<< HEAD
-    summary: 'Manually run a workflow now (test)',
-    description:
-      'Creates a run with the provided context and enqueues its actions — bypasses the trigger, not the conditions.',
-=======
     summary: 'Manually run a workflow now (Test Run — always a dry run)',
     description:
       'Creates a run and enqueues its actions for real — bypasses the trigger, not the conditions. ALWAYS a ' +
       "dry run: the run's context is seeded from one of the tenant's own existing customers/staff (never an " +
       'id the caller supplies), and its EMAIL/WHATSAPP actions resolve their recipient and render their ' +
       'content for real but never call the provider. Poll `GET /workflows/runs/:runId` for the result.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ description: 'Run enqueued (or not, with a reason).' })
   @ApiNotFoundResponse({ description: 'Workflow not found.', schema: S_ERROR })
   @Post(':id/run')
   @HttpCode(HttpStatus.OK)
-<<<<<<< HEAD
-  async run(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body() body: { context?: Record<string, unknown> },
-  ) {
-=======
   async run(@Param('id', ParseUUIDPipe) id: string) {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const tenantId = this.ctx.requireTenantId();
     const workflow = await this.workflows.findOne(tenantId, id);
     const sample = await this.recipients.pickSampleContext(tenantId);
@@ -221,10 +204,7 @@ export class WorkflowController {
       workflow,
       context,
       this.ctx.getCorrelationId() ?? undefined,
-<<<<<<< HEAD
-=======
       /* dryRun */ true,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     return { enqueued: true, runId: created.id };
   }

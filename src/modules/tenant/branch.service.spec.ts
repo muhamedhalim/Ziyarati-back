@@ -9,11 +9,6 @@ import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { BranchCityService } from './branch-city.service';
 import { UsageService } from '../subscription-billing/usage.service';
 import { AppRedisService } from '../../queue/app-redis.service';
-<<<<<<< HEAD
-import { ErrorCode } from '../../common/errors';
-import { PERMISSION } from '../../rbac/rbac.constants';
-import { createMockRepository, MockRepository } from '../../../test/utils/mock-factories';
-=======
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ErrorCode } from '../../common/errors';
@@ -22,7 +17,6 @@ import {
   createMockRepository,
   MockRepository,
 } from '../../../test/utils/mock-factories';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 const TENANT = 't1';
 
@@ -31,9 +25,6 @@ describe('BranchService', () => {
   let branches: MockRepository;
   let branchUsers: MockRepository;
   let appointments: MockRepository;
-<<<<<<< HEAD
-  let usage: { assertCountWithinLimit: jest.Mock };
-=======
   let tenants: MockRepository;
   let cities: {
     resolveByName: jest.Mock;
@@ -41,16 +32,12 @@ describe('BranchService', () => {
     loadByIds: jest.Mock;
   };
   let usage: { withCountCap: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let redis: { application: { get: jest.Mock; set: jest.Mock } };
 
   beforeEach(async () => {
     branches = createMockRepository();
     branchUsers = createMockRepository();
     appointments = createMockRepository();
-<<<<<<< HEAD
-    usage = { assertCountWithinLimit: jest.fn().mockResolvedValue(undefined) };
-=======
     tenants = createMockRepository();
     tenants.findOne.mockResolvedValue({
       id: TENANT,
@@ -78,7 +65,6 @@ describe('BranchService', () => {
         },
       ),
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     redis = {
       application: {
         get: jest.fn().mockResolvedValue(null),
@@ -102,10 +88,7 @@ describe('BranchService', () => {
         { provide: BranchCityService, useValue: cities },
         { provide: UsageService, useValue: usage },
         { provide: AppRedisService, useValue: redis },
-<<<<<<< HEAD
-=======
         { provide: TenantContextService, useValue: new TenantContextService() },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ],
     }).compile();
     service = moduleRef.get(BranchService);
@@ -419,10 +402,6 @@ describe('BranchService', () => {
   });
 
   describe('FND-017 — branches.update_own ABAC scoping', () => {
-<<<<<<< HEAD
-    const CALLER_WITH_FULL = { id: 'u1', permissions: [PERMISSION.BRANCHES_UPDATE] };
-    const CALLER_OWN_ONLY = { id: 'u2', permissions: [PERMISSION.BRANCHES_UPDATE_OWN] };
-=======
     const CALLER_WITH_FULL = {
       id: 'u1',
       permissions: [PERMISSION.BRANCHES_UPDATE],
@@ -431,7 +410,6 @@ describe('BranchService', () => {
       id: 'u2',
       permissions: [PERMISSION.BRANCHES_UPDATE_OWN],
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     beforeEach(() => {
       branches.findOne.mockResolvedValue({ id: 'b1', name: 'Old' });
@@ -439,32 +417,24 @@ describe('BranchService', () => {
     });
 
     it('a caller holding branches.update (tenant-wide) updates any branch with no membership check', async () => {
-<<<<<<< HEAD
-      const res = await service.update(TENANT, 'b1', { name: 'New' } as any, CALLER_WITH_FULL);
-=======
       const res = await service.update(
         TENANT,
         'b1',
         { name: 'New' } as any,
         CALLER_WITH_FULL,
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(res.name).toBe('New');
       expect(branchUsers.find).not.toHaveBeenCalled();
     });
 
     it('a caller holding only branches.update_own updates a branch they are assigned to', async () => {
       branchUsers.find.mockResolvedValueOnce([{ branch: { id: 'b1' } }]);
-<<<<<<< HEAD
-      const res = await service.update(TENANT, 'b1', { name: 'New' } as any, CALLER_OWN_ONLY);
-=======
       const res = await service.update(
         TENANT,
         'b1',
         { name: 'New' } as any,
         CALLER_OWN_ONLY,
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(res.name).toBe('New');
     });
 

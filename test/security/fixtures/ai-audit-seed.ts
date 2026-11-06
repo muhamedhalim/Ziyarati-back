@@ -36,11 +36,8 @@ import type { INestApplication } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
 import type { Socket } from 'socket.io';
 
-<<<<<<< HEAD
-=======
 import { teardownTenants } from '../../utils/tenant-teardown';
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { Tenant } from '../../../src/entities/SaaS-Core/Tenant';
 import { Branch } from '../../../src/entities/SaaS-Core/Branch';
 import { Customer } from '../../../src/entities/CRM/Customer';
@@ -217,12 +214,9 @@ async function seedTenant(dataSource: DataSource, label: 'a' | 'b'): Promise<AiA
       user: { id: staffUser.id } as User,
       tenant: { id: tenant.id } as Tenant,
       title: 'Synthetic Practitioner',
-<<<<<<< HEAD
-=======
       // NOT NULL and globally unique since the public doctor page shipped; the
       // fixture predates it, which left every spec that seeds through it red.
       public_slug: `${RUN}-${randomUUID().slice(0, 8)}`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }),
   );
 
@@ -292,19 +286,6 @@ export async function seedAiAudit(
 }
 
 /**
-<<<<<<< HEAD
- * FK-safe teardown, in reverse dependency order (children before parents).
- * Each statement is caught-and-continued individually — mirrors
- * `whatsapp-e2e-app.ts`'s `cleanupTenant` — so one unexpected failure (e.g. a
- * row a spec created outside this fixture) never hides the cleanup of
- * everything after it.
- *
- * The two guest principals and the shared `__guest_discovery__` tenant are
- * NOT touched here: `GuestSessionService.resolveSession()` only signs a JWT
- * (no DB row per guest), and the discovery tenant is a memoized singleton
- * shared across every suite in the process — deleting it would break
- * concurrently running specs.
-=======
  * FK-safe teardown of both synthetic tenants, in ONE transaction, in the order the database catalog
  * dictates (`teardownTenants` — the same planner production offboarding uses).
  *
@@ -320,78 +301,16 @@ export async function seedAiAudit(
  * tenant is a memoized singleton shared across every suite in the process — deleting it would break
  * concurrently running specs. Guest AI conversations that point at a clinic conversation are removed
  * by `teardownTenants` itself, because their foreign keys would otherwise block the clinic.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  */
 export async function teardownAiAuditSeed(
   dataSource: DataSource,
   seed: AiAuditSeed,
 ): Promise<void> {
-<<<<<<< HEAD
-  const q = async (sql: string, params: unknown[]) => {
-    try {
-      await dataSource.query(sql, params);
-    } catch {
-      // catch-and-continue — see docstring above.
-    }
-  };
-
-  for (const tenant of [seed.tenantA, seed.tenantB]) {
-    // Children of ai_conversations first (FK), then everything else any spec
-    // that actually drove a turn through this tenant may have created —
-    // discovered the hard way: ai_cost_logs' FK to tenants blocked the
-    // `DELETE FROM tenants` below the first time a smoke test drove a real
-    // turn (T017). Every table here is tenant-scoped per its own entity
-    // (`ManyToOne(() => Tenant)` in src/entities/AI Agent/*.ts) or, for
-    // ai_tool_calls, the raw-SQL ledger migrated by
-    // 1730000600000-AiToolCalls.ts (snake_case tenant_id, not the TypeORM
-    // camelCase "tenantId" quoting the entity tables use).
-    // ai_messages.ai_conversation_id is `character varying`; ai_conversations.id
-    // is `uuid` — Postgres refuses to compare the two types directly (verified:
-    // "operator does not exist: character varying = uuid"), so both sides are
-    // cast to text.
-    await q(
-      `DELETE FROM ai_messages WHERE ai_conversation_id::text IN (SELECT id::text FROM ai_conversations WHERE "tenantId" = $1)`,
-      [tenant.id],
-    );
-    await q(`DELETE FROM ai_tool_calls WHERE tenant_id = $1`, [tenant.id]);
-    // Raw-SQL ledger table from migration 1730003800000-AiFinopsHardening.ts —
-    // NOT the same as the ai_cost_logs TypeORM entity below; both are written
-    // to and both FK to tenants (verified: teardown failed on
-    // "ai_cost_entries_tenant_id_fkey" before this line was added).
-    await q(`DELETE FROM ai_cost_entries WHERE tenant_id = $1`, [tenant.id]);
-    await q(`DELETE FROM ai_request_executions WHERE tenant_id = $1`, [tenant.id]);
-    await q(`DELETE FROM ai_batch_items WHERE tenant_id = $1`, [tenant.id]);
-    await q(`DELETE FROM ai_batch_jobs WHERE tenant_id = $1`, [tenant.id]);
-    await q(`DELETE FROM ai_conversations WHERE "tenantId" = $1`, [tenant.id]);
-    await q(`DELETE FROM ai_cost_logs WHERE "tenantId" = $1`, [tenant.id]);
-    await q(`DELETE FROM ai_usage_logs WHERE "tenantId" = $1`, [tenant.id]);
-    await q(`DELETE FROM ai_execution_metrics WHERE "tenantId" = $1`, [tenant.id]);
-    await q(`DELETE FROM ai_memories WHERE "tenantId" = $1`, [tenant.id]);
-    await q(`DELETE FROM ai_prompts WHERE "tenantId" = $1`, [tenant.id]);
-    await q(`DELETE FROM ai_training_files WHERE "tenantId" = $1`, [tenant.id]);
-    await q(`DELETE FROM handover_requests WHERE "tenantId" = $1`, [tenant.id]);
-    await q(`DELETE FROM ai_kb_embeddings WHERE tenant_id = $1`, [tenant.id]); // pgvector sidecar (only present in pgvector-mode boots)
-    await q(`DELETE FROM tenant_settings WHERE tenant_id = $1`, [tenant.id]);
-    await q(`DELETE FROM ai_knowledge_bases WHERE "tenantId" = $1`, [tenant.id]);
-    await q(`DELETE FROM ai_agents WHERE "tenantId" = $1`, [tenant.id]);
-    await q(`DELETE FROM appointments WHERE "tenantId" = $1`, [tenant.id]);
-    await q(`DELETE FROM staff_profiles WHERE "tenantId" = $1`, [tenant.id]);
-    await q(
-      `DELETE FROM user_roles WHERE "userId" IN (SELECT id FROM users WHERE "tenantId" = $1)`,
-      [tenant.id],
-    );
-    await q(`DELETE FROM users WHERE "tenantId" = $1`, [tenant.id]);
-    await q(`DELETE FROM customers WHERE "tenantId" = $1`, [tenant.id]);
-    await q(`DELETE FROM branches WHERE "tenantId" = $1`, [tenant.id]);
-    await q(`DELETE FROM api_logs WHERE "tenantId" = $1`, [tenant.id]);
-    await q(`DELETE FROM tenants WHERE id = $1`, [tenant.id]);
-=======
   try {
     await teardownTenants(dataSource, [seed.tenantA.id, seed.tenantB.id]);
   } catch (error) {
     console.warn(
       `teardownAiAuditSeed: tenants ${seed.tenantA.id}, ${seed.tenantB.id} were NOT removed: ${(error as Error).message}`,
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 }

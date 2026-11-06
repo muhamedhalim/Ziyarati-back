@@ -49,27 +49,20 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { RequireAnyPermission } from '../auth/decorators/require-any-permission.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-<<<<<<< HEAD
-import { PERMISSION } from '../../rbac/rbac.constants';
-=======
 import {
   PERMISSION,
   canViewAppointmentFinancials,
 } from '../../rbac/rbac.constants';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
-<<<<<<< HEAD
-=======
 import { AppointmentActionOrigin } from '../../entities/enums';
 import {
   redactAppointmentFinancials,
   redactAppointmentListFinancials,
   redactTimelineFinancials,
 } from './appointment-financial-redaction';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 // ─── Reusable inline response schema fragments ────────────────────────────────
 
@@ -331,17 +324,11 @@ Returns a paginated list of the clinic's appointments. All filters
 **Ownership scoping:** a caller who holds only \`appointments.read_own\`
 (currently: \`doctor\`) is FORCED to their own StaffProfile's appointments —
 \`staffId\` in the query is ignored for them, never a way to widen the scope.
-<<<<<<< HEAD
-
-Ordered by \`start_at\` descending (most recent first).
-
-=======
 
 Ordered by \`start_at\` descending (most recent first) by default; pass
 \`order=ASC\` to walk forward from now instead (e.g. "today's schedule" /
 "next appointments" views).
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 **Who can call this:** Owner, Manager, Receptionist (\`appointments.read\`);
 Doctor, own appointments only (\`appointments.read_own\`).
 
@@ -365,16 +352,6 @@ Doctor, own appointments only (\`appointments.read_own\`).
     PERMISSION.APPOINTMENTS_READ,
     PERMISSION.APPOINTMENTS_READ_OWN,
   )
-<<<<<<< HEAD
-  findAll(
-    @Query() query: QueryAppointmentsDto,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    return this.appointments.findAll(this.ctx.requireTenantId(), query, {
-      id: user.id,
-      permissions: user.permissions,
-    });
-=======
   async findAll(
     @Query() query: QueryAppointmentsDto,
     @CurrentUser() user: AuthenticatedUser,
@@ -389,7 +366,6 @@ Doctor, own appointments only (\`appointments.read_own\`).
       canViewAppointmentFinancials(user.permissions),
     );
     return result;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   @ApiOperation({
@@ -435,16 +411,6 @@ yours".
     PERMISSION.APPOINTMENTS_READ,
     PERMISSION.APPOINTMENTS_READ_OWN,
   )
-<<<<<<< HEAD
-  findOne(
-    @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    return this.appointments.findOne(this.ctx.requireTenantId(), id, {
-      id: user.id,
-      permissions: user.permissions,
-    });
-=======
   async findOne(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -458,7 +424,6 @@ yours".
       appointment,
       canViewAppointmentFinancials(user.permissions),
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   // ───────────────────────────── Update ──────────────────────────────────── //
@@ -633,13 +598,6 @@ target is a 403, notably a manual \`CONFIRMED\`, which would bypass payment conf
     schema: S_ERROR,
   })
   @ApiForbiddenResponse({
-<<<<<<< HEAD
-    description: 'Caller lacks `appointments.update`, or clinic inactive.',
-    schema: S_ERROR,
-  })
-  @ApiNotFoundResponse({
-    description: 'Appointment not found in this clinic.',
-=======
     description:
       'Caller lacks `appointments.update` and `appointments.status.update`, or clinic inactive, or (a doctor) the target status is outside IN_PROGRESS/COMPLETED/NO_SHOW.',
     schema: S_ERROR,
@@ -647,7 +605,6 @@ target is a 403, notably a manual \`CONFIRMED\`, which would bypass payment conf
   @ApiNotFoundResponse({
     description:
       'Appointment not found in this clinic (or, for a doctor, not assigned to them).',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     schema: S_ERROR,
   })
   @ApiConflictResponse({
@@ -725,19 +682,11 @@ rule reads this date — it is never inferred.
     @Body() dto: SetFollowUpDto,
     @CurrentUser('id') userId: string,
   ) {
-<<<<<<< HEAD
-    return this.appointments.changeStatus(
-      this.ctx.requireTenantId(),
-      userId,
-      id,
-      dto,
-=======
     return this.appointments.setFollowUp(
       this.ctx.requireTenantId(),
       userId,
       id,
       dto.dueOn,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   }
 
@@ -798,10 +747,7 @@ belongs to the payments domain.
       userId,
       id,
       dto,
-<<<<<<< HEAD
-=======
       AppointmentActionOrigin.STAFF,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   }
 
@@ -867,10 +813,7 @@ Persists an \`appointment_reschedules\` audit row (reason + actor) and an
       userId,
       id,
       dto,
-<<<<<<< HEAD
-=======
       AppointmentActionOrigin.STAFF,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   }
 
@@ -1016,13 +959,6 @@ Ideal for rendering an activity feed on the appointment detail screen.
     PERMISSION.APPOINTMENTS_READ,
     PERMISSION.APPOINTMENTS_READ_OWN,
   )
-<<<<<<< HEAD
-  timeline(
-    @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
-    return this.appointments.getTimeline(this.ctx.requireTenantId(), id, {
-=======
   async timeline(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -1080,7 +1016,6 @@ reason, projected from \`scheduled_notifications\` (no separate storage).
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.appointments.listReminders(this.ctx.requireTenantId(), id, {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       id: user.id,
       permissions: user.permissions,
     });

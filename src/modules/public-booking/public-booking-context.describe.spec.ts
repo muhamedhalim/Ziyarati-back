@@ -38,10 +38,7 @@ function build(session: Record<string, unknown>, rows: Rows = {}) {
     { query } as never,
     { assertAccess: jest.fn().mockResolvedValue(undefined) } as never,
     { get: jest.fn().mockResolvedValue(session) } as never,
-<<<<<<< HEAD
-=======
     {} as never,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   );
   return {
     describe: () => service.describeSelection(CONV_TENANT, CONV, PRINCIPAL),
@@ -79,8 +76,6 @@ describe('PublicBookingContextService.describeSelection', () => {
     await expect(f.describe()).resolves.toContain('Asia/Riyadh');
   });
 
-<<<<<<< HEAD
-=======
   it("prefers the BRANCH's timezone over the visitor's once a branch is selected", async () => {
     // The availability engine reads every `date` as the BRANCH's local calendar
     // date. Resolving "tomorrow" against the visitor's browser zone instead put
@@ -107,7 +102,6 @@ describe('PublicBookingContextService.describeSelection', () => {
     await expect(f.describe()).resolves.toContain('America/New_York');
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('falls back to UTC rather than failing on an unusable timezone', async () => {
     const f = build({ timezone: 'Not/AZone' });
 
@@ -223,10 +217,7 @@ describe('PublicBookingContextService.describeSelection', () => {
       { query: jest.fn() } as never,
       { assertAccess: jest.fn().mockRejectedValue(new Error('nope')) } as never,
       { get: jest.fn() } as never,
-<<<<<<< HEAD
-=======
       {} as never,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
 
     await expect(

@@ -84,27 +84,6 @@ export interface CreatePaymentOptions {
 }
 
 /**
- * Options for {@link PaymentService.create} that are NEVER reachable from an
- * HTTP request body — deliberately a separate parameter, not a `CreatePaymentDto`
- * field. `payment.controller.ts` calls `create(tenantId, dto)` with exactly two
- * arguments; the global pipe's `whitelist: true, forbidNonWhitelisted: true`
- * would strip an extra DTO field anyway, but the real protection is that this
- * type does not exist on the wire at all. See plan §12.
- */
-export interface CreatePaymentOptions {
-  /**
-   * True when the PAYER is the platform's own tenant paying the platform
-   * directly (a resource add-on purchase, or the legacy billing-upgrade
-   * flow) — never a clinic's patient/customer. Skips the merchant-onboarding
-   * gate (the clinic's OWN onboarding status is irrelevant when it is the
-   * payer, not the recipient) and forces the marketplace split to `null`, so
-   * the whole charge settles to the platform account with no split leg.
-   * Defaults to `false` — every existing caller is unaffected.
-   */
-  platformRevenue?: boolean;
-}
-
-/**
  * Payment lifecycle: PENDING → PAID / FAILED → (REFUNDED via RefundService).
  *
  * Tenant isolation: `payments` is tenant-scoped via the `tenant` relation, so
@@ -154,10 +133,7 @@ export class PaymentService {
     if (idempotencyKey) {
       const existing = await this.payments.findOne({
         where: { tenant: { id: tenantId }, idempotency_key: idempotencyKey },
-<<<<<<< HEAD
-=======
         relations: { customer: true, appointment: true },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
       if (existing) {
         this.assertSameRequest(existing, dto);
@@ -178,11 +154,7 @@ export class PaymentService {
     // collect live money (no-op in the dev/test Noop flow). Skipped for
     // platform-revenue charges — the clinic is the PAYER here, not the
     // recipient, so its own merchant-onboarding status is irrelevant.
-<<<<<<< HEAD
-    if (!opts.platformRevenue) {
-=======
     if (!platformRevenue) {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await this.merchants.assertChargeable(tenantId);
     }
 
@@ -227,15 +199,6 @@ export class PaymentService {
       }
     }
 
-<<<<<<< HEAD
-    // Marketplace split context (null unless the feature is contractually
-    // enabled AND the clinic is approved with a gateway recipient id).
-    // Forced null for platform-revenue charges — never split money back to
-    // the payer when the payer IS the platform's own beneficiary.
-    const split = opts.platformRevenue
-      ? null
-      : await this.merchants.splitContext(tenantId);
-=======
     // The SERVER chooses the gateway (PAYMENT_PROVIDER). A client-supplied
     // `dto.gateway` is ignored: honoring it would let a caller steer a charge
     // onto a provider the platform did not intend.
@@ -261,7 +224,6 @@ export class PaymentService {
       platformRevenue,
       provider.settlesDirectlyToPayee === true,
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     let payment: Payment;
     try {
@@ -277,17 +239,12 @@ export class PaymentService {
           currency,
           status: PaymentStatus.PENDING,
           gateway: provider.name,
-<<<<<<< HEAD
-          idempotency_key: idempotencyKey,
-          sub_merchant_id: split?.recipientId,
-=======
           purpose,
           settlement_mode: settlementMode,
           // FIN-P4: where this charge was routed, kept so every later confirmation
           // (webhook, return, sweep) can check the gateway still says the same.
           sub_merchant_id: routing?.settlementMerchantId,
           idempotency_key: idempotencyKey,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         }),
       );
     } catch (err) {
@@ -318,15 +275,10 @@ export class PaymentService {
       if (idempotencyKey && isUniqueViolation) {
         const winner = await this.payments.findOne({
           where: { tenant: { id: tenantId }, idempotency_key: idempotencyKey },
-<<<<<<< HEAD
-        });
-        if (winner) {
-=======
           relations: { customer: true, appointment: true },
         });
         if (winner) {
           this.assertSameRequest(winner, dto);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           return {
             payment: winner,
             status: winner.status,
@@ -448,8 +400,6 @@ export class PaymentService {
   }
 
   /**
-<<<<<<< HEAD
-=======
    * Who moves this payment's money to the clinic.
    *
    *  - platform revenue → NONE: the money IS the platform's, nothing is owed on.
@@ -559,7 +509,6 @@ export class PaymentService {
   }
 
   /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * FND-027 / AD-02 — deterministic idempotency key for a manual (no-
    * appointment) payment when the client supplies none: tenant + customer +
    * amount + a 1-minute time bucket (same coarse-bucket pattern as
@@ -1032,17 +981,11 @@ export class PaymentService {
       take: query.limit,
     });
     return {
-<<<<<<< HEAD
-      data: data.map((p) => this.sanitizeForClient(p)),
-=======
       data: data.map((p) => this.forList(p)),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       total,
       page: query.page,
       limit: query.limit,
     };
-<<<<<<< HEAD
-=======
   }
 
   /**
@@ -1061,7 +1004,6 @@ export class PaymentService {
         full_name: c.full_name ?? c.whatsapp_name,
       } as Customer,
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   async findOne(tenantId: string, id: string): Promise<Payment> {

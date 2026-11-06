@@ -3,16 +3,11 @@ import { UsageReportSchedule } from '../../entities/System/UsageReportSchedule';
 import { PlatformUsageService } from './platform-usage.service';
 import { EmailService } from '../email/email.service';
 import { QueueService } from '../../queue/queue.service';
-<<<<<<< HEAD
-import { createMockRepository, createMockQueryBuilder, MockRepository, MockQueryBuilder } from '../../../test/utils/mock-factories';
-
-=======
 import { deliverWebhookRequest } from '../platform/webhook-http-client';
 import { createMockRepository, createMockQueryBuilder, MockRepository, MockQueryBuilder } from '../../../test/utils/mock-factories';
 
 jest.mock('../platform/webhook-http-client', () => ({ deliverWebhookRequest: jest.fn() }));
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 describe('UsageReportService.runSchedule — atomic claim, retry-after-failure (gap-closure pass, §0.8.6)', () => {
   let service: UsageReportService;
   let schedules: MockRepository;
@@ -177,8 +172,6 @@ describe('UsageReportService.deliver — per-recipient idempotency within a run 
     expect(schedules.update).not.toHaveBeenCalledWith('s1', { last_run_recipient_status: {} });
   });
 });
-<<<<<<< HEAD
-=======
 
 describe('UsageReportService — WEBHOOK delivery goes through the SSRF guard (D-01)', () => {
   let service: UsageReportService;
@@ -258,4 +251,3 @@ describe('UsageReportService — WEBHOOK delivery goes through the SSRF guard (D
     expect(res.status).toMatch(/^FAILED: Delivery blocked/);
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

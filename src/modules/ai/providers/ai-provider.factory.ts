@@ -1,16 +1,9 @@
-<<<<<<< HEAD
-import { Inject, Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-
-import { AppError, ErrorCode } from '../../../common/errors';
-=======
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { AppError, ErrorCode } from '../../../common/errors';
 import { AI_MODEL_NOT_PERMITTED } from '../execution/ai-execution.constants';
 import { allowedModelId } from '../routing/ai-model-registry';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   AI_COMPLETION_PROVIDERS,
   AiCompletionProvider,
@@ -28,8 +21,6 @@ import { NoopAiProvider } from './noop-ai.provider';
  * SIMULATES a real AI reply with a canned message, so in production a
  * fall-through to it fails CLOSED instead — a tenant paying for AI gets a loud
  * error, never a silently fake answer.
-<<<<<<< HEAD
-=======
  *
  * MODEL POLICY GATE. Because this is the ONLY seam through which anything in
  * the codebase reaches a completion provider, it is also where the platform's
@@ -39,7 +30,6 @@ import { NoopAiProvider } from './noop-ai.provider';
  * it may be SENT. A caller that skips routing entirely — as the guest
  * attachment vision pass once did, reading its model straight from an env var —
  * still cannot dispatch a model the platform does not permit.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  */
 @Injectable()
 export class AiProviderFactory {
@@ -57,9 +47,6 @@ export class AiProviderFactory {
     return this.config.get<string>('NODE_ENV') === 'production';
   }
 
-<<<<<<< HEAD
-  resolve(model?: string): AiCompletionProvider {
-=======
   /**
    * @param model The model to dispatch. Omitted ⇒ "any provider", used by call
    *   sites that let the provider apply its own default — itself allow-listed
@@ -87,7 +74,6 @@ export class AiProviderFactory {
       });
     }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const provider = this.providers.find((p) => p.supports(model)) ?? this.fallback;
 
     if (provider === this.fallback && this.aiLive) {

@@ -27,10 +27,7 @@ import { SupportActivityService } from './support-activity.service';
 import { SupportBookingService } from './support-booking.service';
 import { SupportAiService } from './support-ai.service';
 import { SupportJobsService } from './support-jobs.service';
-<<<<<<< HEAD
-=======
 import { SupportReadAuditInterceptor } from './support-read-audit.interceptor';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * ============================================================================
@@ -89,10 +86,7 @@ import { SupportReadAuditInterceptor } from './support-read-audit.interceptor';
     PlatformSupportActionsController,
   ],
   providers: [
-<<<<<<< HEAD
-=======
     SupportReadAuditInterceptor,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     SupportClinicResolver,
     SupportClinicDirectoryService,
     ClinicSupportProfileService,

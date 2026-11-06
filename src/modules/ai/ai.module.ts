@@ -70,10 +70,6 @@ import { AnalyticsModule } from '../analytics/analytics.module';
 import { StaffModule } from '../staff/staff.module';
 import { CrmModule } from '../crm/crm.module';
 import { StorageModule } from '../storage/storage.module';
-<<<<<<< HEAD
-import { AiAttachmentModule } from '../ai-attachment/ai-attachment.module';
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { TenantModule } from '../tenant/tenant.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { AiPriceCatalogService } from './cost/ai-price-catalog.service';
@@ -157,14 +153,6 @@ import { AiBatchService } from './batch/ai-batch.service';
     // bookings) for the AI booking flow's deterministic payment decision.
     TenantModule,
     PaymentsModule,
-<<<<<<< HEAD
-    // Redis custody of chat attachments uploaded before the turn that uses
-    // them. Read-only from here: the execution service redeems a staged
-    // descriptor into the conversation's session; nothing in AiModule writes
-    // one (that is the guest upload endpoint's job).
-    AiAttachmentModule,
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ],
   controllers: [
     AiAgentController,

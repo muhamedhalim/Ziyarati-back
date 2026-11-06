@@ -45,16 +45,11 @@ import { UpdateWhatsappWebhookDto } from './dto/update-whatsapp-webhook.dto';
 import { WhatsappWebhookFilterDto } from './dto/whatsapp-webhook-filter.dto';
 import { verifyTimestamp } from '../integration-platform/inbound/inbound-signature';
 import { WEBHOOK_SIGNATURE_SCHEME } from '../integration-platform/integration-platform.constants';
-<<<<<<< HEAD
-=======
 import { COEXISTENCE_SYNC_STATUS } from './whatsapp.constants';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 const PG_UNIQUE_VIOLATION = '23505';
 
 /**
-<<<<<<< HEAD
-=======
  * Prefix of the idempotency key of every event created through the
  * AUTHENTICATED admin API (`POST /whatsapp/webhooks`) rather than received,
  * signed, from Meta. Such a row is a diagnostic note: it is stored as already
@@ -83,7 +78,6 @@ const TEMPLATE_WEBHOOK_FIELDS = new Set([
 ]);
 
 /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * ZT-H02 — Meta webhook replay-freshness tolerance.
  *
  * Sourced from Meta's own documentation, not intuition (spec edge case: "a
@@ -200,8 +194,6 @@ export class WhatsappWebhookService {
     // the integration platform's own TIMESTAMPED scheme constructs its MAC.
     this.enforceEventFreshness(body);
 
-<<<<<<< HEAD
-=======
     // One stored event per (entry, change). Meta may batch several into one
     // POST — different WABAs (so different clinics) or several change fields —
     // and an event row carries ONE tenant and is processed as ONE change, so a
@@ -249,7 +241,6 @@ export class WhatsappWebhookService {
   private async persistUnit(
     body: WhatsappWebhookBody,
   ): Promise<{ id: string; deduplicated: boolean }> {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // Accept both the Meta-native body and the legacy `{ payload }` wrapper.
     const payload: Record<string, unknown> =
       body?.payload ?? (body as unknown as Record<string, unknown>);
@@ -344,14 +335,10 @@ export class WhatsappWebhookService {
    * reply never shows delivered/read ticks in the conversation UI, no matter
    * how many Meta status events arrive — both were real gaps this closes.
    */
-<<<<<<< HEAD
-  private async applyDeliveryStatuses(body: WhatsappWebhookBody, tenantId: string): Promise<void> {
-=======
   private async applyDeliveryStatuses(
     body: WhatsappWebhookBody,
     tenantId: string,
   ): Promise<void> {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const value = this.firstChangeValue(body);
     const statuses = (value?.statuses ?? []) as Array<{
       id?: string;
@@ -400,27 +387,18 @@ export class WhatsappWebhookService {
     waMessageId: string,
     status?: string,
   ): Promise<void> {
-<<<<<<< HEAD
-    if (status !== 'delivered' && status !== 'read' && status !== 'failed') return;
-=======
     if (status !== 'delivered' && status !== 'read' && status !== 'failed')
       return;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const message = await this.messages.findOne({
       where: { tenant: { id: tenantId }, wa_message_id: waMessageId },
     });
     if (!message) return;
 
-<<<<<<< HEAD
-    if (status === 'delivered') await this.messageStatus.markDelivered(tenantId, message.id);
-    else if (status === 'read') await this.messageStatus.markRead(tenantId, message.id);
-=======
     if (status === 'delivered')
       await this.messageStatus.markDelivered(tenantId, message.id);
     else if (status === 'read')
       await this.messageStatus.markRead(tenantId, message.id);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     else await this.messageStatus.markFailed(tenantId, message.id);
   }
 
@@ -858,8 +836,6 @@ export class WhatsappWebhookService {
     if (statusTimestamp) return statusTimestamp;
     const messageTimestamp = value?.messages?.[0]?.timestamp;
     if (messageTimestamp) return messageTimestamp;
-<<<<<<< HEAD
-=======
     // Coexistence — Meta documents `message_echoes` items as message objects
     // (same fields, including `timestamp`), so the same extraction applies.
     const echoTimestamp = value?.message_echoes?.[0]?.timestamp;
@@ -872,7 +848,6 @@ export class WhatsappWebhookService {
       const time = body?.entry?.[0]?.time;
       if (time !== undefined && time !== null) return String(time);
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return undefined;
   }
 
@@ -884,8 +859,6 @@ export class WhatsappWebhookService {
    */
   private enforceEventFreshness(body: WhatsappWebhookBody): void {
     const presented = this.extractEventTimestamp(body);
-<<<<<<< HEAD
-=======
 
     // Coexistence — `history`/`smb_app_state_sync` payload schemas are not
     // asserted anywhere in this codebase (see coexistence-webhook.adapter.ts
@@ -907,7 +880,6 @@ export class WhatsappWebhookService {
       }
     }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const verdict = verifyTimestamp(
       WEBHOOK_SIGNATURE_SCHEME.HMAC_SHA256_TIMESTAMPED,
       presented,
@@ -918,12 +890,8 @@ export class WhatsappWebhookService {
         return;
       case 'stale':
         throw new AppError(ErrorCode.UNAUTHORIZED, {
-<<<<<<< HEAD
-          message: 'Webhook event timestamp is outside the accepted freshness window',
-=======
           message:
             'Webhook event timestamp is outside the accepted freshness window',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         });
       case 'future':
         throw new AppError(ErrorCode.UNAUTHORIZED, {

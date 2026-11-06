@@ -79,11 +79,7 @@ export class CustomerController {
   @ApiOperation({
     summary: 'Create a customer',
     description:
-<<<<<<< HEAD
-      '**Protected — `crm.customers.manage`. Clinic active.** Phone and email are both unique per tenant (409 on conflict).',
-=======
       '**Protected — `crm.customers.manage`. Clinic active.** Email and ID number (when provided) are each unique per tenant among live customers (409 on conflict); phone may be shared across customers.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   })
   @ApiCreatedResponse({ description: 'Customer created.' })
   @ApiUnauthorizedResponse({
@@ -95,11 +91,7 @@ export class CustomerController {
     schema: S_ERROR,
   })
   @ApiConflictResponse({
-<<<<<<< HEAD
-    description: 'Duplicate phone or email.',
-=======
     description: 'Duplicate email or ID number.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     schema: S_ERROR,
   })
   @Post()
@@ -133,11 +125,7 @@ export class CustomerController {
   @ApiOperation({
     summary: 'Search customers',
     description:
-<<<<<<< HEAD
-      '**Protected — `crm.customers.read`. Clinic active.** Partial match on name/email/phone + optional tag filter, tenant-scoped.',
-=======
       '**Protected — `crm.customers.read`. Clinic active.** Partial match on name/email/phone/national ID + optional tag filter, tenant-scoped.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   })
   @ApiOkResponse({ description: 'Paginated search results.' })
   @ApiUnauthorizedResponse({
@@ -165,9 +153,6 @@ export class CustomerController {
     type: 'string',
     format: 'uuid',
   })
-<<<<<<< HEAD
-  @ApiOkResponse({ description: 'Customer details.' })
-=======
   @ApiOkResponse({
     description:
       "Customer details. T108 (spec 014, US6, FR-H010d) — the profile's clinical fields " +
@@ -175,7 +160,6 @@ export class CustomerController {
       'additionally holds `clinical.records.read`; contact, addresses, tags and the intake ' +
       'chronic-condition fields are unaffected.',
   })
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @ApiUnauthorizedResponse({
     description: 'Missing or invalid access token.',
     schema: S_ERROR,
@@ -215,13 +199,9 @@ export class CustomerController {
   @ApiOperation({
     summary: 'Update a customer',
     description:
-<<<<<<< HEAD
-      '**Protected — `crm.customers.manage`. Clinic active.** Partial update; phone uniqueness re-checked when changed.',
-=======
       '**Protected — `crm.customers.manage` OR `crm.customers.update_own`. Clinic active.** Partial update; ID number uniqueness re-checked when changed. ' +
       'A `crm.customers.update_own` holder (doctor) without `manage` may edit only a patient they have an appointment with (403 otherwise) and only contact/demographic fields ' +
       '(full_name, phone, email, gender, date_of_birth, preferred_locale, has_chronic_diseases, chronic_diseases) — any other field is refused with 403, never silently dropped.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   })
   @ApiParam({
     name: 'id',
@@ -235,12 +215,8 @@ export class CustomerController {
     schema: S_ERROR,
   })
   @ApiForbiddenResponse({
-<<<<<<< HEAD
-    description: 'Caller lacks `crm.customers.manage`, or clinic inactive.',
-=======
     description:
       'Caller lacks `crm.customers.manage` and `crm.customers.update_own`, or clinic inactive, or (update_own only) the patient is not theirs / a field outside their allow-list was supplied.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     schema: S_ERROR,
   })
   @ApiNotFoundResponse({
@@ -248,13 +224,6 @@ export class CustomerController {
     schema: S_ERROR,
   })
   @ApiConflictResponse({
-<<<<<<< HEAD
-    description: 'Duplicate phone or email.',
-    schema: S_ERROR,
-  })
-  @Patch(':id')
-  @RequirePermissions(PERMISSION.CRM_CUSTOMERS_MANAGE)
-=======
     description: 'Duplicate email or ID number.',
     schema: S_ERROR,
   })
@@ -263,17 +232,10 @@ export class CustomerController {
     PERMISSION.CRM_CUSTOMERS_MANAGE,
     PERMISSION.CRM_CUSTOMERS_UPDATE_OWN,
   )
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateCustomerDto,
   ) {
-<<<<<<< HEAD
-    return this.customers.update(this.ctx.requireTenantId(), id, dto);
-  }
-
-  @ApiOperation({
-=======
     const tenantId = this.ctx.requireTenantId();
     const user = this.ctx.getUser();
     if (!user) {
@@ -339,7 +301,6 @@ export class CustomerController {
   }
 
   @ApiOperation({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     summary: 'Delete a customer (soft)',
     description:
       '**Protected — `crm.customers.manage`. Clinic active.** Soft-deletes the customer (`deleted_at`).',

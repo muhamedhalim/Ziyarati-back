@@ -82,12 +82,9 @@ export class ConversationSessionService {
         ? { context: { ...(current.context ?? {}), ...cleaned.context } }
         : {}),
     } as AiSession;
-<<<<<<< HEAD
-=======
     // Re-asserting an unchanged value (the WhatsApp customer binding is applied
     // on every turn) must not cost a write.
     if (JSON.stringify(merged) === JSON.stringify(current)) return merged;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     conv.session = merged as Record<string, unknown>;
     await this.conversations.save(conv);
     return merged;

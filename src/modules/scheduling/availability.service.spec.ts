@@ -363,21 +363,13 @@ describe('AvailabilityService.assertBookable', () => {
     });
   });
 
-<<<<<<< HEAD
-  describe('staff working-hours enforcement (fixed system requirement, not a per-tenant toggle)', () => {
-=======
   describe('per-tenant working-hours enforcement', () => {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // No positive availability at all: no calendar slot, no staff schedule.
     const nothingConfigured = () => {
       slotService.findAvailableForDay.mockResolvedValue([]);
       staffSchedule.getAvailability.mockResolvedValue(null);
     };
 
-<<<<<<< HEAD
-    it('rejects an unconfigured day — "nothing configured" always means "not bookable"', async () => {
-      nothingConfigured();
-=======
     it('allows an unconfigured day when the clinic has not opted in (default)', async () => {
       nothingConfigured();
       enforceWorkingHours(false);
@@ -387,7 +379,6 @@ describe('AvailabilityService.assertBookable', () => {
     it('rejects an unconfigured day when the clinic HAS opted in', async () => {
       nothingConfigured();
       enforceWorkingHours(true);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(assert()).rejects.toMatchObject({
         code: ErrorCode.STAFF_NOT_AVAILABLE,
         publicContext: {
@@ -396,11 +387,7 @@ describe('AvailabilityService.assertBookable', () => {
       });
     });
 
-<<<<<<< HEAD
-    it('rejects a window outside a CONFIGURED schedule', async () => {
-=======
     it('still rejects a window outside a CONFIGURED schedule regardless of the flag', async () => {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       slotService.findAvailableForDay.mockResolvedValue([]);
       staffSchedule.getAvailability.mockResolvedValue({
         open: true,
@@ -408,18 +395,13 @@ describe('AvailabilityService.assertBookable', () => {
           { staffId: STAFF, windows: [{ start: '13:00', end: '17:00' }] },
         ],
       });
-<<<<<<< HEAD
-=======
       enforceWorkingHours(false); // opted OUT — the gate still applies here
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(assert()).rejects.toMatchObject({
         publicContext: {
           reasonCodes: [BookabilityReason.OUTSIDE_WORKING_HOURS],
         },
       });
     });
-<<<<<<< HEAD
-=======
 
     it("rejects a day OUTSIDE the employee's own working-days set, even with the tenant flag off", async () => {
       // The staff member has an explicit weekly schedule (e.g. Mon/Wed/Fri),
@@ -441,7 +423,6 @@ describe('AvailabilityService.assertBookable', () => {
       enforceWorkingHours(false);
       await expect(assert()).resolves.toBeUndefined();
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   describe('read endpoints', () => {

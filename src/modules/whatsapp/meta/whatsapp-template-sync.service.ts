@@ -9,17 +9,12 @@ import { AppError, ErrorCode } from '../../../common/errors';
 
 import { MetaGraphClient, MetaTemplate } from './meta-graph.client';
 import { WhatsappAccountResolver } from '../routing/whatsapp-account.resolver';
-<<<<<<< HEAD
-import { WhatsappTemplateStatus } from '../whatsapp.constants';
-import { mapMetaTemplateStatus } from '../template-status.util';
-=======
 import {
   TEMPLATE_EVENTS_WITHOUT_STATUS_CHANGE,
   mapMetaTemplateStatus,
   normalizeRejectionReason,
 } from '../template-status.util';
 import { applyRemoteTemplate } from '../template-mirror.util';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 export interface TemplateSyncResult {
   wabaId: string;
@@ -358,31 +353,6 @@ export class WhatsappTemplateSyncService {
   }
 
   /**
-<<<<<<< HEAD
-   * Meta's statuses → our local vocabulary. The mapping itself lives in
-   * `template-status.util.ts` because the create-on-Meta path learns a status
-   * from exactly the same source and must agree with this one; only the
-   * logging of an unrecognised value is this service's own concern.
-   */
-  private mapStatus(metaStatus: string): WhatsappTemplateStatus {
-    return mapMetaTemplateStatus(metaStatus, (unknown) =>
-      this.logger.warn(
-        `Unknown Meta template status "${unknown}" — treating as pending (not sendable)`,
-      ),
-    );
-  }
-
-  /**
-   * `components` is a jsonb column typed as an object, but Meta sends an array.
-   * Wrap it so the stored shape stays stable and readable rather than depending
-   * on how the driver serializes a bare array.
-   */
-  private normalizeComponents(components: unknown): Record<string, unknown> | undefined {
-    if (components === null || components === undefined) return undefined;
-    return Array.isArray(components)
-      ? { components }
-      : (components as Record<string, unknown>);
-=======
    * A template that Meta no longer lists does not exist: sending it would be
    * refused, and showing it "approved" is a lie. Rows are removed (soft) rather
    * than flagged — there is nothing left to refresh them from.
@@ -412,6 +382,5 @@ export class WhatsappTemplateSyncService {
     );
     for (const row of gone) await this.templates.softRemove(row);
     return gone.length;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 }

@@ -3,10 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 
 import { IntegrationModule } from '../modules/integration/integration.module';
-<<<<<<< HEAD
-=======
 import { INTEGRATION_API_GUIDE } from './integration-api-guide';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * Mounts the two API documentation surfaces, each gated by its own
@@ -21,9 +18,6 @@ import { INTEGRATION_API_GUIDE } from './integration-api-guide';
  * rendered page and the machine-readable `-json` document TOGETHER; a route
  * guard would leave the JSON reachable, which is the exact disclosure this
  * gate exists to close (research.md D7).
-<<<<<<< HEAD
- */
-=======
  *
  * Ordering (CR-35): `main.ts` mounts this BEFORE `registerSecurityHeaders` on purpose. The API tier's CSP
  * is `default-src 'none'` (a JSON-only policy); applied to Swagger UI it blanks the page, which needs inline
@@ -47,7 +41,6 @@ export function advertisedApiDocs(config: ConfigService): { docs?: string; integ
   return out;
 }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 export function mountApiDocs(
   app: INestApplication,
   config: ConfigService,
@@ -79,11 +72,7 @@ export function mountApiDocs(
     // @ApiBearerAuth('JWT-auth') send the token — the rest hit "No auth token".
     swaggerDocument.security = [{ 'JWT-auth': [] }];
 
-<<<<<<< HEAD
-    SwaggerModule.setup('docs', app, swaggerDocument, {
-=======
     SwaggerModule.setup(API_DOCS_PATH.slice(1), app, swaggerDocument, {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       swaggerOptions: {
         persistAuthorization: true,
       },
@@ -98,41 +87,10 @@ export function mountApiDocs(
   if (enableIntegrationDocs) {
     const integrationSwaggerConfig = new DocumentBuilder()
       .setTitle('Ziyarati Integration API')
-<<<<<<< HEAD
-      .setDescription(
-        `
-Read-only API for connecting an existing clinic system to Ziyarati.
-
-**Authentication** — every request needs an API key, created from the clinic's
-Developer Options page. Send it as either:
-- \`X-API-Key: zk_...\`, or
-- \`Authorization: ApiKey zk_...\`
-
-**Scopes** — a key only works for the scopes it was granted at creation
-(e.g. \`integration.services.read\`). A request to an endpoint the key wasn't
-granted the scope for returns 403.
-
-**Pagination** — list endpoints accept \`page\` (1-based) and \`limit\` (max 100)
-and return \`{ data, total, page, limit }\`.
-
-**Rate limits** — each key is limited per minute (429 \`RATE_LIMITED\` when
-exceeded, with a \`context.retryAfterMs\` hint). The limit is configured per
-deployment.
-
-**Errors** — every error response has the shape
-\`{ statusCode, code, error, message, path, timestamp, requestId, context? }\`.
-Clients should branch on \`code\`. Common codes: \`UNAUTHORIZED\`
-(missing/invalid/expired/revoked key, or the owning clinic is suspended),
-\`FORBIDDEN\` (missing scope), \`NOT_FOUND\` (unknown id, or the resource belongs
-to another clinic), \`VALIDATION_ERROR\` (bad query params), \`RATE_LIMITED\`.
-      `.trim(),
-      )
-=======
       // The full partner guide (auth, limits, errors, both webhook directions
       // and their signature schemes) lives in its own module so its claims can
       // be pinned to the runtime constants by a spec.
       .setDescription(INTEGRATION_API_GUIDE)
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       .setVersion('1.0')
       .addApiKey(
         { type: 'apiKey', name: 'X-API-Key', in: 'header' },
@@ -147,11 +105,7 @@ to another clinic), \`VALIDATION_ERROR\` (bad query params), \`RATE_LIMITED\`.
     );
     integrationSwaggerDocument.security = [{ 'ApiKey-auth': [] }];
 
-<<<<<<< HEAD
-    SwaggerModule.setup('docs/integrations', app, integrationSwaggerDocument, {
-=======
     SwaggerModule.setup(INTEGRATION_DOCS_PATH.slice(1), app, integrationSwaggerDocument, {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       swaggerOptions: {
         persistAuthorization: true,
       },

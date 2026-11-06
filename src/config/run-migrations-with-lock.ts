@@ -3,11 +3,8 @@ import { DataSource } from 'typeorm';
 import { join } from 'node:path';
 import type { TlsOptions } from 'node:tls';
 
-<<<<<<< HEAD
-=======
 import { SafeTypeOrmLogger } from '../common/logging/typeorm-safe-logger';
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /**
  * Fixed Postgres advisory-lock id serializing migration runs across every
  * process root (API + worker) and every replica of each (gap-closure — see
@@ -18,9 +15,6 @@ import { SafeTypeOrmLogger } from '../common/logging/typeorm-safe-logger';
  * app's migration lock (not shared with any other advisory-lock use in this
  * codebase — none exist today).
  */
-<<<<<<< HEAD
-const MIGRATION_LOCK_ID = 8_237_501_001;
-=======
 export const MIGRATION_LOCK_ID = 8_237_501_001;
 
 /**
@@ -50,7 +44,6 @@ export async function withMigrationAdvisoryLock<T>(
     await queryRunner.release();
   }
 }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * Runs pending migrations serialized behind `pg_advisory_lock`, using a
@@ -87,13 +80,9 @@ export async function runMigrationsWithAdvisoryLock(
     // connection that opens FIRST on any boot, before the runtime
     // DataSource exists, so it must never diverge from it.
     ssl,
-<<<<<<< HEAD
-    logging: ['error'],
-=======
     // LSA-01: TypeORM's default console logger prints failing statements
     // with every bound parameter; the safe logger writes SQLSTATE/table only.
     logger: new SafeTypeOrmLogger(['error']),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   await migrationDataSource.initialize();

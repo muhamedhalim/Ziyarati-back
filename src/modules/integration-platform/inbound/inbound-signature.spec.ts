@@ -1,8 +1,5 @@
-<<<<<<< HEAD
-=======
 import { createHmac } from 'node:crypto';
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   computeInboundSignature,
   header,
@@ -70,8 +67,6 @@ describe('inbound webhook signature verification', () => {
   });
 });
 
-<<<<<<< HEAD
-=======
 describe('v2 signature — event id and type are bound into the MAC (SEC-01)', () => {
   const V2 = WEBHOOK_SIGNATURE_SCHEME.HMAC_SHA256_TIMESTAMPED_V2;
   const raw = '{"externalId":"EXT-1","data":{"full_name":"Sara"}}';
@@ -142,7 +137,6 @@ describe('v2 signature — event id and type are bound into the MAC (SEC-01)', (
   });
 });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 describe('replay-window (timestamp) validation', () => {
   const now = 1_800_000_000_000; // fixed clock
   const nowSec = Math.floor(now / 1000);

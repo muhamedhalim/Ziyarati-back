@@ -63,8 +63,6 @@ describe('ScheduleRegistrarService', () => {
   it('does not throw when the queue is unreachable (fail-soft boot)', async () => {
     queue.addRepeatable.mockRejectedValue(new Error('ECONNREFUSED'));
     await expect(service.onApplicationBootstrap()).resolves.toBeUndefined();
-<<<<<<< HEAD
-=======
     service.onModuleDestroy(); // stop the retry timer
   });
 
@@ -215,7 +213,6 @@ describe('ScheduleRegistrarService', () => {
     const secondRound = [...queue.addRepeatable.mock.calls];
 
     expect(secondRound).toEqual(firstRound);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   /**

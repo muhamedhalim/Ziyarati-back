@@ -97,8 +97,6 @@ export class ScheduledNotification {
   @Column({ type: 'varchar', length: 255, nullable: true })
   source_ref?: string | null;
 
-<<<<<<< HEAD
-=======
   /**
    * Spec 014 (Clinic Platform Completion) — T015 (FR-G012, FR-M015). Which
    * channel actually carried a terminal (SENT or FAILED) outcome — may
@@ -119,7 +117,6 @@ export class ScheduledNotification {
   @JoinColumn({ name: 'notification_rule_id' })
   notification_rule?: NotificationRule | null;
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @CreateDateColumn()
   created_at!: Date;
 }

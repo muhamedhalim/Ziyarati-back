@@ -1,7 +1,3 @@
-<<<<<<< HEAD
-import { AppError, ErrorCode } from '../../../common/errors';
-import { IntegrationIdempotencyService } from './integration-idempotency.service';
-=======
 import { QueryFailedError } from 'typeorm';
 import { AppError, ErrorCode } from '../../../common/errors';
 import {
@@ -9,7 +5,6 @@ import {
   assertValidIdempotencyKey,
   IDEMPOTENCY_KEY_MAX_LENGTH,
 } from './integration-idempotency.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /** Minimal repo mock — only the methods `begin` touches. */
 function repoMock(overrides: Partial<Record<string, jest.Mock>> = {}) {
@@ -88,8 +83,6 @@ describe('IntegrationIdempotencyService', () => {
   it('surfaces AppError instances unchanged', () => {
     expect(new AppError(ErrorCode.CONFLICT)).toBeInstanceOf(AppError);
   });
-<<<<<<< HEAD
-=======
 
   // ── F08: expiry enforced at lookup, not only by the daily purge ──────────
   describe('expiry at lookup (F08)', () => {
@@ -187,5 +180,4 @@ describe('IntegrationIdempotencyService', () => {
       expect(() => assertValidIdempotencyKey(k)).toThrow(AppError);
     });
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

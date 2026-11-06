@@ -149,23 +149,6 @@ describe('FailsafeThrottlerStorage', () => {
     // shared timer array on every expiry — O(n²) across a burst. That
     // combination would make 100,000 distinct keys measurably slow (seconds
     // to tens of seconds) in addition to growing memory linearly with key
-<<<<<<< HEAD
-    // count. Completing quickly, on top of BoundedLocalCounter's own
-    // deterministic allocatedBytes proof (bounded-local-counter.spec.ts),
-    // is itself evidence neither defect survived the replacement.
-    const startedAt = Date.now();
-    for (let i = 0; i < 100_000; i++) {
-      await storage.increment(
-        `distinct-key-${i}`,
-        60_000,
-        300,
-        60_000,
-        'default',
-      );
-    }
-    const elapsedMs = Date.now() - startedAt;
-    expect(elapsedMs).toBeLessThan(5_000);
-=======
     // count. Completing in linear time, on top of BoundedLocalCounter's own
     // deterministic allocatedBytes proof (bounded-local-counter.spec.ts),
     // is itself evidence neither defect survived the replacement.
@@ -194,7 +177,6 @@ describe('FailsafeThrottlerStorage', () => {
     expect(largeMs).toBeLessThan(Math.max(smallMs, 50) * 30);
     // Safety net for an outright hang or blow-up on any machine.
     expect(largeMs).toBeLessThan(25_000);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }, 30_000);
 
   it('creates zero timers across a sustained outage, including many increments and distinct keys', async () => {

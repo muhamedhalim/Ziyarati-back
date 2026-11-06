@@ -2,21 +2,14 @@ import { Logger } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 
-<<<<<<< HEAD
-import { QUEUE, workerConcurrency } from '../../queue/queue.constants';
-=======
 import { JOB, QUEUE, workerConcurrency } from '../../queue/queue.constants';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { BaseJobData } from '../../queue/job-data.interface';
 import { DistributedLockService } from '../../queue/distributed-lock.service';
 import { IntegrationImportJobService } from '../../modules/integration-platform/imports/integration-import-job.service';
 import { IntegrationSyncService } from '../../modules/integration-platform/sync/integration-sync.service';
 import { IntegrationInboundService } from '../../modules/integration-platform/inbound/integration-inbound.service';
-<<<<<<< HEAD
-=======
 import { IntegrationIdempotencyService } from '../../modules/integration-platform/idempotency/integration-idempotency.service';
 import { IntegrationOAuthService } from '../../modules/integration-platform/oauth/integration-oauth.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { MetricsService } from '../../metrics/metrics.service';
 
 const LOCK_KEY = 'lock:integration-recover-stale';
@@ -28,10 +21,6 @@ const LOCK_KEY = 'lock:integration-recover-stale';
  */
 const LOCK_TTL_MS = 90_000;
 
-<<<<<<< HEAD
-/**
- * Consumes `integration.maintenance` (`integration.recoverStale`) — re-enqueues
-=======
 const PURGE_LOCK_KEY = 'lock:integration-purge-expired';
 /** A daily sweep, so a generous TTL: three expiry DELETEs, run one after another. */
 const PURGE_LOCK_TTL_MS = 600_000;
@@ -40,7 +29,6 @@ const PURGE_LOCK_TTL_MS = 600_000;
  * Consumes `integration.maintenance`: `integration.recoverStale` (every 2
  * minutes) and `integration.purgeExpired` (daily; see `purgeExpired()` below).
  * Recovery re-enqueues
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * import/sync/inbound rows left `running`/`processing` by a dead worker
  * (gap-closure pass — see docs/CACHING_QUEUES_AUDIT.md §0.8.8). The three
  * `recoverStale()` methods already exist and are already unit-tested; this
@@ -64,23 +52,16 @@ export class IntegrationRecoveryProcessor extends WorkerHost {
     private readonly syncs: IntegrationSyncService,
     private readonly inbound: IntegrationInboundService,
     private readonly metrics: MetricsService,
-<<<<<<< HEAD
-=======
     private readonly idempotency: IntegrationIdempotencyService,
     private readonly oauth: IntegrationOAuthService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {
     super();
   }
 
-<<<<<<< HEAD
-  async process(_job: Job<BaseJobData>) {
-=======
   async process(job: Job<BaseJobData>) {
     if (job?.name === JOB.INTEGRATION_PURGE_EXPIRED) {
       return this.purgeExpired();
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const token = await this.lock.acquire(LOCK_KEY, LOCK_TTL_MS);
     if (!token) {
       this.logger.log(
@@ -109,11 +90,6 @@ export class IntegrationRecoveryProcessor extends WorkerHost {
     }
   }
 
-<<<<<<< HEAD
-  @OnWorkerEvent('failed')
-  onFailed(job: Job, err: Error) {
-    this.logger.error(
-=======
   /**
    * Retention sweep: expired idempotency records (24h TTL), terminal inbound
    * events past their retention window (which also ends their replay-guard role
@@ -145,7 +121,6 @@ export class IntegrationRecoveryProcessor extends WorkerHost {
   onFailed(job: Job, err: Error) {
     // Logged at error by the job wrapper (common/logging/job-instrumentation.ts).
     this.logger.debug(
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       `${job?.name} job=${job?.id} FAILED (attempt ${job?.attemptsMade}): ${err?.message}`,
     );
   }

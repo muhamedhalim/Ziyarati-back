@@ -82,11 +82,7 @@ function provider(model: string): OpenAiChatProvider {
   return new OpenAiChatProvider(
     new ConfigService({
       OPENAI_API_KEY: process.env.OPENAI_API_KEY,
-<<<<<<< HEAD
-      OPENAI_CHAT_MODEL: model,
-=======
       AI_FALLBACK_MODEL: model,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       OPENAI_REQUEST_TIMEOUT_MS: 60_000,
       OPENAI_PROVIDER_MAX_RETRIES: 1,
     }),

@@ -13,8 +13,6 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 
 import { AI_MODEL_IDS } from '../routing/ai-model-registry';
 
-import { AI_MODEL_IDS } from '../routing/ai-model-registry';
-
 /**
  * Creates an AI agent for the caller's tenant. The tenant comes from the
  * authenticated principal — no tenantId field; the branch is validated against
@@ -35,11 +33,7 @@ export class CreateAiAgentDto {
    */
   @ApiPropertyOptional({
     description: 'Model identifier. Must be one of the platform-registered models.',
-<<<<<<< HEAD
-    example: 'gpt-4.1-mini',
-=======
     example: 'gpt-5.6-luna',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     enum: AI_MODEL_IDS,
     maxLength: 100,
   })

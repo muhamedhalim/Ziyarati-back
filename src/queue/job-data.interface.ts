@@ -291,14 +291,11 @@ export interface SettlementsProcessJob extends BaseJobData {
 
 // ── Subscriptions ──────────────────────────────────────────────────────────
 export type SubscriptionsRenewalCheckJob = BaseJobData;
-<<<<<<< HEAD
-=======
 /** T082 (spec 014, US5) — `subscriptions.renewalBill`, same queue, already
  *  scheduled by T024; no distinct payload of its own. */
 export type SubscriptionsRenewalBillJob = BaseJobData;
 /** `subscriptions.pendingPaymentExpiry`, same queue; no payload of its own. */
 export type SubscriptionsPendingPaymentExpiryJob = BaseJobData;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 // ── Workflow engine ─────────────────────────────────────────────────────────
 /** Kick off a workflow run: fan the run's actions out into delayed action jobs. */
@@ -361,8 +358,6 @@ export interface IntegrationSyncJobData extends BaseJobData {
  */
 export interface IntegrationInboundJobData extends BaseJobData {
   inboundEventId: string;
-<<<<<<< HEAD
-=======
 }
 
 // ── Waitlist (Spec 014 "Clinic Platform Completion" — US9) ──────────────────
@@ -421,5 +416,4 @@ export interface PlatformFreeAccessNoticeJob extends BaseJobData {
    * detected by comparing against the override's CURRENT `ends_at`.
    */
   endsAt?: string;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }

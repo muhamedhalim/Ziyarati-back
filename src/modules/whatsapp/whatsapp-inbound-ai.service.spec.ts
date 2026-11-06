@@ -2,11 +2,6 @@ import { Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
-<<<<<<< HEAD
-import { WhatsappInboundAiService } from './whatsapp-inbound-ai.service';
-import { WhatsappContact } from '../../entities/WhatsApp/WhatsappContact';
-import { Message } from '../../entities/Conversations/Message';
-=======
 import {
   ReplyDeliveryRetryError,
   WhatsappInboundAiService,
@@ -27,7 +22,6 @@ import {
 import { AppError, ErrorCode } from '../../common/errors';
 import { DistributedLockService } from '../../queue/distributed-lock.service';
 import { MessageStatusService } from '../conversations/message-status.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { WhatsappMediaService } from './meta/whatsapp-media.service';
 import { AiOrchestratorService } from '../ai-orchestrator/ai-orchestrator.service';
 import { ConversationExecutionService } from '../conversations/conversation-execution.service';
@@ -39,19 +33,13 @@ import { TenantContextService } from '../../core/tenant-context/tenant-context.s
 import { SystemSettingService } from '../platform/system-setting.service';
 import { SettingKey } from '../platform/settings.registry';
 import {
-<<<<<<< HEAD
-=======
   createMockQueryBuilder,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   createMockRepository,
   MockRepository,
 } from '../../../test/utils/mock-factories';
 import { AccessControlService } from '../subscription-billing/access-control.service';
-<<<<<<< HEAD
-=======
 import { MetricsService } from '../../metrics/metrics.service';
 import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { FeatureKey } from '../subscription-billing/feature-registry';
 import {
   AccessSource,
@@ -64,9 +52,6 @@ const KEYWORDS = 'stop,unsubscribe,إلغاء,توقف';
 describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
   let service: WhatsappInboundAiService;
   let contacts: MockRepository;
-<<<<<<< HEAD
-  let orchestrator: { handleStream: jest.Mock };
-=======
   let orchestrator: {
     handleStream: jest.Mock;
     hasRequestClaim: jest.Mock;
@@ -77,7 +62,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
   let conversationsRepo: MockRepository;
   let customersRepo: MockRepository;
   let lockService: ContactTurnLockService;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let customers: {
     recordOptOut: jest.Mock;
     search: jest.Mock;
@@ -85,10 +69,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
   };
   let settings: { getTyped: jest.Mock };
   let messaging: { sendSession: jest.Mock };
-<<<<<<< HEAD
-  let conversationExecution: { recordProviderMessageId: jest.Mock };
-  let access: { resolve: jest.Mock; shouldBlock: jest.Mock };
-=======
   let conversationExecution: {
     recordProviderMessageId: jest.Mock;
     resolveWhatsappThread: jest.Mock;
@@ -110,7 +90,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
   };
   let rateLimit: { checkAndRecord: jest.Mock };
   let router: { resolveForSend: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   const allowed = (featureKey: FeatureKey) => ({
     allowed: true,
@@ -128,14 +107,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
   };
 
   beforeEach(async () => {
-<<<<<<< HEAD
-    contacts = createMockRepository();
-    contacts.findOne.mockResolvedValue(EXISTING_CONTACT);
-    orchestrator = {
-      handleStream: jest
-        .fn()
-        .mockResolvedValue({ reply: { content: 'AI reply' } }),
-=======
     metrics = {
       recordWhatsappAiTurnFailure: jest.fn(),
       recordWhatsappAiDecision: jest.fn(),
@@ -176,7 +147,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
       recordInboundWithoutAnswer: jest
         .fn()
         .mockResolvedValue({ handedOver: true }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     };
     customers = {
       recordOptOut: jest.fn().mockResolvedValue(undefined),
@@ -187,9 +157,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     messaging = { sendSession: jest.fn().mockResolvedValue({ success: true }) };
     conversationExecution = {
       recordProviderMessageId: jest.fn().mockResolvedValue(undefined),
-<<<<<<< HEAD
-    };
-=======
       // The thread an inbound message is stored on, and the (idempotent) write.
       resolveWhatsappThread: jest.fn().mockResolvedValue({ id: 'thread-1' }),
       recordChannelMessageOnce: jest
@@ -212,7 +179,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     aiConversations = createMockRepository();
     aiConversations.findOne.mockResolvedValue(null);
     messageRepo = createMockRepository();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     access = {
       resolve: jest.fn(async (_t: string, key: FeatureKey) => allowed(key)),
       shouldBlock: jest.fn().mockReturnValue(true),
@@ -223,14 +189,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
         WhatsappInboundAiService,
         { provide: getRepositoryToken(WhatsappContact), useValue: contacts },
         {
-<<<<<<< HEAD
-          provide: getRepositoryToken(Message),
-          useValue: createMockRepository(),
-        },
-        {
-          provide: WhatsappMediaService,
-          useValue: { enqueueForMessage: jest.fn() },
-=======
           provide: getRepositoryToken(TenantSetting),
           useValue: tenantSettings,
         },
@@ -246,7 +204,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
         {
           provide: WhatsappMediaService,
           useValue: media,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         },
         { provide: AiOrchestratorService, useValue: orchestrator },
         {
@@ -256,41 +213,13 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
         { provide: WhatsappMessagingService, useValue: messaging },
         {
           provide: WhatsappMessageRouter,
-<<<<<<< HEAD
-          useValue: {
-            resolveForSend: jest.fn().mockResolvedValue({
-              id: 'acc-1',
-              phoneNumberId: 'p1',
-              mode: 'REAL',
-            }),
-          },
-        },
-        {
-          provide: WhatsappBotActorService,
-          useValue: {
-            ensureBotActor: jest.fn().mockResolvedValue({
-              id: 'bot-1',
-              tenantId: TENANT,
-              email: null,
-              roles: [],
-              permissions: [],
-            }),
-          },
-        },
-=======
           useValue: router,
         },
         { provide: WhatsappBotActorService, useValue: botActor },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         { provide: CustomerService, useValue: customers },
         { provide: TenantContextService, useValue: new TenantContextService() },
         { provide: SystemSettingService, useValue: settings },
         { provide: AccessControlService, useValue: access },
-<<<<<<< HEAD
-      ],
-    }).compile();
-    service = moduleRef.get(WhatsappInboundAiService);
-=======
         { provide: MetricsService, useValue: metrics },
         { provide: AiWsRateLimitService, useValue: rateLimit },
         // The REAL policy and lock, over mocked infrastructure: the assertions
@@ -322,7 +251,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     lockService = moduleRef.get(ContactTurnLockService);
     // Real timers, so keep the lock's waits short.
     lockService.timings = { ttlMs: 1000, renewMs: 500, waitMs: 30, pollMs: 5 };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   /**
@@ -401,8 +329,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     });
   });
 
-<<<<<<< HEAD
-=======
   /**
    * `tenant_settings.bot_enabled` (Settings → "AI assistant"). The clinic's own
    * kill-switch: distinct from the entitlement gate above, and it must actually
@@ -500,7 +426,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     });
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('[FND-024] records the opt-out and never calls the AI orchestrator when the inbound message matches a configured keyword', async () => {
     await service.handleInboundValue(TENANT, {
       messages: [
@@ -545,8 +470,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     expect(orchestrator.handleStream).not.toHaveBeenCalled();
   });
 
-<<<<<<< HEAD
-=======
   const inboundText = (id: string, body: string) =>
     ({
       messages: [{ id, from: '966500000000', type: 'text', text: { body } }],
@@ -577,7 +500,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     expect(orchestrator.handleStream).toHaveBeenCalled();
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('proceeds to the AI turn normally for an ordinary message (regression guard)', async () => {
     await service.handleInboundValue(TENANT, {
       messages: [
@@ -594,8 +516,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     expect(orchestrator.handleStream).toHaveBeenCalled();
   });
 
-<<<<<<< HEAD
-=======
   /**
    * Regression for the customer-impersonation gap this bridge used to have:
    * the WhatsApp contact's bound customer MUST reach the orchestrator via the
@@ -1139,7 +1059,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     });
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('[FND-023] records the provider message id onto the mirrored bot reply after a successful send', async () => {
     orchestrator.handleStream.mockResolvedValueOnce({
       reply: { content: 'We open at 9am' },
@@ -1219,8 +1138,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     expect(customers.recordOptOut).not.toHaveBeenCalled();
   });
 
-<<<<<<< HEAD
-=======
   /**
    * F-25 — a turn that throws used to leave one log line and a silent patient.
    */
@@ -2553,7 +2470,6 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     });
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   describe('logging (FND-016)', () => {
     it('never writes the customer phone number to any log level', async () => {
       const spies = [

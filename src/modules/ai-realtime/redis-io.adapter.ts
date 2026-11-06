@@ -35,19 +35,13 @@ import {
  * W and every subsequent frame flows over that same connection — no further
  * HTTP dispatch/routing occurs, so no worker affinity is required.
  *
-<<<<<<< HEAD
- * Rather than introduce sticky-session routing (Railway's ingress does not
-=======
  * Rather than introduce sticky-session routing (this deployment does not configure ALB stickiness and does not
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * provide it, and this project makes a point of never assuming external
  * infrastructure it hasn't verified — see cluster-bootstrap.ts), the smaller
  * and strictly safer fix is to stop offering the transport that needs
  * affinity, but ONLY once clustering is actually active: single-process
  * deployments (the default, `API_CLUSTER_WORKERS<=1`) keep full
  * polling+websocket compatibility, byte-identical to before this change.
-<<<<<<< HEAD
-=======
  *
  * CSWSH — handshake admission. `createIOServer` is the one place every gateway,
  * namespace and transport passes through (Nest's `IoAdapter.create` routes all
@@ -61,7 +55,6 @@ import {
  * The gateway's `cors` option is NOT that protection and is left as it was: it
  * only shapes the polling transport's response headers. See the policy file for
  * why cookie configuration alone must not be relied on.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  */
 export class RedisIoAdapter extends IoAdapter {
   private readonly logger = new Logger('RedisIoAdapter');
@@ -166,14 +159,6 @@ export class RedisIoAdapter extends IoAdapter {
   }
 
   createIOServer(port: number, options?: ServerOptions): unknown {
-<<<<<<< HEAD
-    let effectiveOptions = options;
-    if (this.isClustered()) {
-      effectiveOptions = {
-        ...options,
-        transports: ['websocket'],
-      } as ServerOptions;
-=======
     let effectiveOptions: Partial<ServerOptions> = { ...options };
     effectiveOptions.allowRequest = this.buildAllowRequest(
       effectiveOptions.allowRequest,
@@ -183,7 +168,6 @@ export class RedisIoAdapter extends IoAdapter {
         ...effectiveOptions,
         transports: ['websocket'],
       };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       this.logger.warn(
         'API_CLUSTER_WORKERS > 1 — restricting Socket.IO to the websocket ' +
           'transport only (HTTP long-polling requires per-worker session ' +
@@ -192,14 +176,10 @@ export class RedisIoAdapter extends IoAdapter {
           'connection error instead of a silent mid-session break.',
       );
     }
-<<<<<<< HEAD
-    const server = super.createIOServer(port, effectiveOptions);
-=======
     const server = super.createIOServer(
       port,
       effectiveOptions as ServerOptions,
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (this.adapterConstructor) server.adapter(this.adapterConstructor);
     return server;
   }

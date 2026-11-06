@@ -49,10 +49,6 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
    * of re-querying the identical tenant by id a second time (PERF-BE-003) —
    * see `preloaded-tenant.types.ts` for why this is request-scoped, not part
    * of the returned principal.
-<<<<<<< HEAD
-   */
-  async validate(req: Request, payload: JwtPayload): Promise<AuthenticatedUser> {
-=======
    *
    * Tokens carrying a `sid` are also refused once that session is logged out
    * (see `AuthService.isSessionLive`).
@@ -61,17 +57,11 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     req: Request,
     payload: JwtPayload,
   ): Promise<AuthenticatedUser> {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (payload.type !== 'access') {
       throw new AppError(ErrorCode.UNAUTHORIZED, {
         message: 'Invalid token type',
       });
     }
-<<<<<<< HEAD
-    const { principal, tenant } = await this.authService.buildAuthenticatedUserWithTenant(
-      payload.sub,
-    );
-=======
     // A signed, unexpired token is not enough: its session must not have been
     // logged out since it was issued (SEC-02). Run alongside the principal
     // lookup so the check adds no round trip of latency
@@ -86,7 +76,6 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
         message: 'Session has ended',
       });
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     (req as PreloadedTenantRequest).preloadedTenant = tenant;
     return principal;
   }

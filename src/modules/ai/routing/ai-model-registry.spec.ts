@@ -8,12 +8,9 @@ import {
   AI_MODEL_REGISTRY,
   AI_MODEL_REGISTRY_GA,
   AI_SELECTABLE_MODELS,
-<<<<<<< HEAD
-=======
   DEFAULT_AI_MODEL_ID,
   allowedModelId,
   defaultModelForTier,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   findModel,
   isKnownModel,
   modelsForTier,
@@ -97,23 +94,6 @@ describe('AI_MODEL_REGISTRY', () => {
     },
   );
 
-<<<<<<< HEAD
-  it('resolves ids and aliases case- and whitespace-insensitively', () => {
-    expect(findModel('  GPT-4O  ')?.id).toBe('gpt-4o');
-    expect(findModel('gpt-4.1-mini-2025-04-14')?.id).toBe('gpt-4.1-mini');
-    expect(findModel('gpt-does-not-exist')).toBeUndefined();
-    expect(findModel(undefined)).toBeUndefined();
-    expect(findModel(null)).toBeUndefined();
-    expect(isKnownModel('gpt-4o-2024-11-20')).toBe(true);
-    expect(isKnownModel('claude-3')).toBe(false);
-    // Verified against GET /v1/models on 2026-08-19: these are NOT real ids.
-    // 'gpt-4o-latest' was registered as an alias and does not exist.
-    expect(isKnownModel('gpt-4o-latest')).toBe(false);
-    // Real, but deliberately unaliased — it is priced at roughly double the
-    // current gpt-4o snapshots, so aliasing it would mis-price it. UNPRICED is
-    // the honest outcome.
-    expect(isKnownModel('gpt-4o-2024-05-13')).toBe(false);
-=======
   it('resolves ids case- and whitespace-insensitively', () => {
     expect(findModel('  GPT-5.6-LUNA  ')?.id).toBe('gpt-5.6-luna');
     expect(findModel(' Gpt-5.6-Terra')?.id).toBe('gpt-5.6-terra');
@@ -163,7 +143,6 @@ describe('AI_MODEL_REGISTRY', () => {
     for (const retired of ['gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini']) {
       expect(prices.quoteChat('openai', retired, 1_000, 1_000).status).toBe('PRICED');
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   it('offers at least one ECONOMY model — the routing default depends on it', () => {
@@ -205,32 +184,17 @@ describe('AI_MODEL_REGISTRY', () => {
  */
 describe('AI_MODEL_REGISTRY — the supported model set', () => {
   const EXPECTED = [
-<<<<<<< HEAD
-    { id: 'gpt-4o', displayName: 'GPT-4o' },
-    { id: 'gpt-4o-mini', displayName: 'GPT-4o Mini' },
-    { id: 'gpt-4.1', displayName: 'GPT-4.1' },
-    { id: 'gpt-4.1-mini', displayName: 'GPT-4.1 Mini' },
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     { id: 'gpt-5.6-luna', displayName: 'GPT-5.6 Luna' },
     { id: 'gpt-5.6-terra', displayName: 'GPT-5.6 Terra' },
   ];
 
-<<<<<<< HEAD
-  it('registers exactly the six supported models', () => {
-=======
   it('registers exactly two models — GPT-5.6 Luna and GPT-5.6 Terra', () => {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect([...AI_MODEL_IDS_ALL].sort()).toEqual(
       EXPECTED.map((m) => m.id).sort(),
     );
   });
 
-<<<<<<< HEAD
-  it('makes all six tenant-selectable', () => {
-=======
   it('makes both — and only both — tenant-selectable', () => {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // AI_MODEL_IDS backs the agent DTO, the ai.default_model platform setting
     // and GET /ai/agents/models. One list, three enforcement points.
     expect([...AI_MODEL_IDS].sort()).toEqual(EXPECTED.map((m) => m.id).sort());
@@ -258,8 +222,6 @@ describe('AI_MODEL_REGISTRY — the supported model set', () => {
     expect(names.every((n) => n.trim().length > 0)).toBe(true);
   });
 
-<<<<<<< HEAD
-=======
   /**
    * The picker the super admin actually sees at /platform/system-settings, and
    * the one a clinic sees at GET /ai/agents/models, are the same two rows —
@@ -295,7 +257,6 @@ describe('AI_MODEL_REGISTRY — the supported model set', () => {
     }
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('rejects the alias claims that were verified NOT to exist', () => {
     // All three were once written down here as real snapshots. They are not.
     // Re-adding any of them silently re-prices or mis-resolves a turn.
@@ -443,17 +404,6 @@ describe('AI_MODEL_REGISTRY — GPT-5.6 capability contract', () => {
     }
   });
 
-<<<<<<< HEAD
-  it('keeps GPT-5.6 out of the GPT-4.x behaviour it must not inherit', () => {
-    for (const model of AI_MODEL_REGISTRY.filter(
-      (m) => !m.id.startsWith('gpt-5.6'),
-    )) {
-      // Every GPT-4.x model still takes a temperature and sends no effort, so
-      // promoting GPT-5.6 changed nothing about how they are dispatched.
-      expect(model.supportsTemperature).toBe(true);
-      expect(model.reasoningEffort).toBeUndefined();
-      expect(model.cacheWriteMultiplier).toBeUndefined();
-=======
   /**
    * Every permitted model is now a reasoning model, so the provider's
    * temperature-omitting branch is not a special case any more — it is the ONLY
@@ -466,7 +416,6 @@ describe('AI_MODEL_REGISTRY — GPT-5.6 capability contract', () => {
       expect(model.supportsTemperature).toBe(false);
       expect(model.reasoningEffort).toBe('none');
       expect(model.id.startsWith('gpt-5.6')).toBe(true);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
   });
 });

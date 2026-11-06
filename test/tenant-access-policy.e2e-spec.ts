@@ -45,21 +45,15 @@ import {
 import { AccessControlService } from '../src/modules/subscription-billing/access-control.service';
 import { FeatureCatalogService } from '../src/modules/subscription-billing/feature-catalog.service';
 import { UsageService } from '../src/modules/subscription-billing/usage.service';
-<<<<<<< HEAD
-=======
 import { TenantService } from '../src/modules/tenant/tenant.service';
 import { FreeAccessOverrideService } from '../src/modules/subscription-billing/free-access-override.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { FeatureKey } from '../src/modules/subscription-billing/feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
 } from '../src/modules/subscription-billing/tenant-access-decision';
 import { USAGE_METRIC } from '../src/modules/subscription-billing/usage-metric';
-<<<<<<< HEAD
-=======
 import { SubscriptionLifecycleService } from '../src/modules/subscription-billing/subscription-lifecycle.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { WorkerAuthorizationService } from '../src/queue/worker-authorization.service';
 import { JOB } from '../src/queue/queue.constants';
 import { WhatsappMessagingService } from '../src/modules/whatsapp/whatsapp-messaging.service';
@@ -74,14 +68,10 @@ describe('Tenant access policy — real Postgres', () => {
   let access: AccessControlService;
   let catalog: FeatureCatalogService;
   let usage: UsageService;
-<<<<<<< HEAD
-  let workerAuth: WorkerAuthorizationService;
-=======
   let tenantSvc: TenantService;
   let freeAccess: FreeAccessOverrideService;
   let workerAuth: WorkerAuthorizationService;
   let lifecycle: SubscriptionLifecycleService;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let messaging: WhatsappMessagingService;
   let gateway: AiRealtimeGateway;
 
@@ -93,14 +83,10 @@ describe('Tenant access policy — real Postgres', () => {
     access = get(AccessControlService);
     catalog = get(FeatureCatalogService);
     usage = get(UsageService);
-<<<<<<< HEAD
-    workerAuth = get(WorkerAuthorizationService);
-=======
     tenantSvc = get(TenantService);
     freeAccess = get(FreeAccessOverrideService);
     workerAuth = get(WorkerAuthorizationService);
     lifecycle = get(SubscriptionLifecycleService);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     messaging = get(WhatsappMessagingService);
     gateway = get(AiRealtimeGateway);
   }, 90_000);
@@ -256,8 +242,6 @@ describe('Tenant access policy — real Postgres', () => {
     });
   });
 
-<<<<<<< HEAD
-=======
 
   // ═══════ 2b. BAO-03: metering follows the authority's subscription ═══════ //
 
@@ -717,7 +701,6 @@ describe('Tenant access policy — real Postgres', () => {
     });
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // ═════════════ 3. Feature override: no subscription, scoped grant ════════ //
 
   describe('feature override (no subscription)', () => {

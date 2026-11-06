@@ -9,15 +9,10 @@ import { OutboxJob } from '../../entities/Campaigns/OutboxJob';
 import { WhatsappTemplate } from '../../entities/WhatsApp/WhatsappTemplate';
 import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
 import { Customer } from '../../entities/CRM/Customer';
-<<<<<<< HEAD
-import { Tenant } from '../../entities/SaaS-Core/Tenant';
-import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
-=======
 import { CustomerSegment } from '../../entities/CRM/CustomerSegment';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
 import { EmailSuppression } from '../../entities/System/EmailSuppression';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
 import { WhatsappModule } from '../whatsapp/whatsapp.module';
@@ -75,11 +70,6 @@ import { CampaignAuditService } from './campaign-audit.service';
       // the tenant. Account lifecycle stays in WhatsappModule.
       WhatsappAccount,
       Customer,
-<<<<<<< HEAD
-      Tenant,
-      // DLQ admin actions write a safe audit record (FND-003, FR-013).
-      AuditLog,
-=======
       CustomerSegment,
       Tenant,
       // DLQ admin actions write a safe audit record (FND-003, FR-013).
@@ -87,7 +77,6 @@ import { CampaignAuditService } from './campaign-audit.service';
       // Phase 11 (US7) — read by ReputationGuardService (bounce/complaint
       // rate) and written by CampaignDispatchService's email-suppression gate.
       EmailSuppression,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ]),
     SubscriptionBillingModule,
     // Real WhatsApp delivery: WhatsappCampaignDeliveryProvider delegates to
@@ -124,23 +113,14 @@ import { CampaignAuditService } from './campaign-audit.service';
     // REAL providers registered into the strategy token. Previously this was
     // an empty array, which silently routed EVERY campaign send to the no-op
     // provider — runs completed "successfully" having sent nothing. The noop
-<<<<<<< HEAD
-    // now only serves channels with no real adapter yet (EMAIL/PUSH/IN_APP).
-=======
     // now only serves channels with no real adapter yet (PUSH/IN_APP).
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     {
       provide: CAMPAIGN_DELIVERY_PROVIDERS,
       useFactory: (
         whatsapp: WhatsappCampaignDeliveryProvider,
-<<<<<<< HEAD
-      ): CampaignDeliveryProvider[] => [whatsapp],
-      inject: [WhatsappCampaignDeliveryProvider],
-=======
         email: EmailCampaignDeliveryProvider,
       ): CampaignDeliveryProvider[] => [whatsapp, email],
       inject: [WhatsappCampaignDeliveryProvider, EmailCampaignDeliveryProvider],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     },
   ],
   exports: [

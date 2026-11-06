@@ -3,11 +3,7 @@ import { Logger } from '@nestjs/common';
 
 import { QueueMonitorService } from './queue-monitor.service';
 import { QueueService } from '../queue/queue.service';
-<<<<<<< HEAD
-import { ALL_QUEUES, QUEUE } from '../queue/queue.constants';
-=======
 import { ALL_QUEUES, DLQ_QUEUES, QUEUE } from '../queue/queue.constants';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 type Handler = (...args: unknown[]) => void;
 
@@ -86,11 +82,6 @@ describe('QueueMonitorService', () => {
     delete process.env.QUEUE_LOG_COMPLETED;
   });
 
-<<<<<<< HEAD
-  it('creates one QueueEvents per queue (all 25 — see queue.constants.ts)', () => {
-    service.onModuleInit();
-    expect(FakeQueueEvents.instances).toHaveLength(ALL_QUEUES.length);
-=======
   it('creates one QueueEvents per queue that a Worker processes - never for the four DLQ parks (P2-3)', () => {
     service.onModuleInit();
     const subscribed = FakeQueueEvents.instances.map((i) => i.name);
@@ -98,7 +89,6 @@ describe('QueueMonitorService', () => {
     for (const dlq of DLQ_QUEUES) expect(subscribed).not.toContain(dlq);
     for (const q of ALL_QUEUES.filter((x) => !DLQ_QUEUES.includes(x)))
       expect(subscribed).toContain(q);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   it('does NOT log a `completed` event by default (still counts it for metrics — M14)', () => {
@@ -127,25 +117,14 @@ describe('QueueMonitorService', () => {
     );
   });
 
-<<<<<<< HEAD
-  it('always logs `failed` and `stalled` events, regardless of QUEUE_LOG_COMPLETED', () => {
-=======
   it('leaves `failed` to the job wrapper (debug only here) and owns `stalled` as a structured warn', () => {
     const debugSpy = jest
       .spyOn(Logger.prototype, 'debug')
       .mockImplementation(() => undefined);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     service.onModuleInit();
     const qe = FakeQueueEvents.instances[0];
     qe.emit('failed', { jobId: 'j1', failedReason: 'boom' });
     qe.emit('stalled', { jobId: 'j2' });
-<<<<<<< HEAD
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringContaining('failed job=j1: boom'),
-    );
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('stalled job=j2'),
-=======
     // Every replica sees every failure through QueueEvents — logging it at
     // error here duplicated the wrapper's one-per-attempt line (LOGGING.md).
     expect(errorSpy).not.toHaveBeenCalled();
@@ -158,7 +137,6 @@ describe('QueueMonitorService', () => {
         message: expect.stringContaining('stalled job=j2'),
         job_id: 'j2',
       }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   });
 
@@ -219,9 +197,6 @@ describe('QueueMonitorService', () => {
       queue.dlqDepth.mockResolvedValue(200);
       service.onModuleInit();
       await jest.advanceTimersByTimeAsync(30_000);
-<<<<<<< HEAD
-      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('ALERT'));
-=======
       expect(errorSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           event: 'queue.dlq.depth_high',
@@ -229,7 +204,6 @@ describe('QueueMonitorService', () => {
           depth: 200,
         }),
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       jest.useRealTimers();
     });
   });

@@ -13,25 +13,13 @@ import {
 describe('OutboxRelayService', () => {
   let service: OutboxRelayService;
   let dataSource: MockDataSource;
-<<<<<<< HEAD
-  let queue: { publish: jest.Mock };
-=======
   let queue: { publish: jest.Mock; hasEnqueueHeadroom: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** The claim-phase query builder (SELECT ... FOR UPDATE SKIP LOCKED, then the PUBLISHING UPDATE) — built via `mgr.createQueryBuilder()` inside the short claim transaction. */
   let claimQb: MockQueryBuilder;
   /** The mark-phase query builder (PUBLISHED/PENDING/FAILED UPDATE) — built directly via `dataSource.createQueryBuilder()`, with NO transaction open. */
   let markQb: MockQueryBuilder;
 
   /** Invokes the private batch drainer directly (no interval/timer started). */
-<<<<<<< HEAD
-  const drain = () => (service as unknown as { drainBatch: () => Promise<void> }).drainBatch();
-  const recover = () => (service as unknown as { runRecovery: () => Promise<void> }).runRecovery();
-
-  beforeEach(() => {
-    dataSource = createMockDataSource();
-    queue = { publish: jest.fn().mockResolvedValue({ id: 'job-1' }) };
-=======
   const drain = () =>
     (service as unknown as { drainBatch: () => Promise<void> }).drainBatch();
   const recover = () =>
@@ -43,7 +31,6 @@ describe('OutboxRelayService', () => {
       publish: jest.fn().mockResolvedValue({ id: 'job-1' }),
       hasEnqueueHeadroom: jest.fn().mockResolvedValue(true),
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     claimQb = createMockQueryBuilder();
     markQb = createMockQueryBuilder();
     dataSource.manager.createQueryBuilder.mockReturnValue(claimQb);
@@ -138,10 +125,6 @@ describe('OutboxRelayService', () => {
       );
     });
 
-<<<<<<< HEAD
-    it('parks a row as FAILED once max publish attempts are exhausted', async () => {
-      const r = row({ publish_attempts: 9 }); // +1 → 10 === OUTBOX_MAX_ATTEMPTS default
-=======
     it('CR-09: a failed row waits out an exponential backoff instead of being re-claimed on the next tick', async () => {
       const r = row({ publish_attempts: 2 }); // this failure is attempt 3 -> 4 s
       claimQb.getMany.mockResolvedValueOnce([r]);
@@ -174,18 +157,12 @@ describe('OutboxRelayService', () => {
 
     it('parks a row as FAILED once max publish attempts are exhausted', async () => {
       const r = row({ publish_attempts: 19 }); // +1 → 10 === OUTBOX_MAX_ATTEMPTS default
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       claimQb.getMany.mockResolvedValueOnce([r]);
       queue.publish.mockRejectedValueOnce(new Error('still down'));
 
       await drain();
 
       expect(markQb.set).toHaveBeenCalledWith(
-<<<<<<< HEAD
-        expect.objectContaining({ status: OutboxStatus.FAILED, publish_attempts: 10 }),
-      );
-    });
-=======
         expect.objectContaining({ status: OutboxStatus.FAILED, publish_attempts: 20, next_attempt_at: null }),
       );
     });
@@ -207,7 +184,6 @@ describe('OutboxRelayService', () => {
       expect(outboxBackoffMs(50)).toBe(300_000);
       expect(outboxBackoffMs(0)).toBe(1000);
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   describe('stuck-PUBLISHING recovery sweep', () => {
@@ -239,8 +215,6 @@ describe('OutboxRelayService', () => {
       );
     });
 
-<<<<<<< HEAD
-=======
     it('CR-09: logs a stable OUTBOX_FAILED_ROWS token while parked rows remain', async () => {
       markQb.execute.mockResolvedValueOnce({ affected: 0, raw: [] });
       (dataSource.query as jest.Mock).mockResolvedValueOnce([{ c: 3 }]);
@@ -265,7 +239,6 @@ describe('OutboxRelayService', () => {
       expect(errSpy).not.toHaveBeenCalled();
     });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it('does not overlap with itself (recovering guard)', async () => {
       (service as unknown as { recovering: boolean }).recovering = true;
       await recover();

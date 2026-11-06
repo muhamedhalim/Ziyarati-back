@@ -1,13 +1,5 @@
 import { Logger } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
-<<<<<<< HEAD
-import { Job, UnrecoverableError } from 'bullmq';
-
-import { QUEUE, workerConcurrency } from '../../queue/queue.constants';
-import { WhatsappSendJob, WhatsappDlqJob } from '../../queue/job-data.interface';
-import { runInTenantContext } from '../../queue/tenant-context.runner';
-import { validateJobPayload } from '../../queue/job-payload-validator';
-=======
 import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
 import { Job, UnrecoverableError } from 'bullmq';
 
@@ -23,17 +15,13 @@ import {
   isMinimized,
   minimizeCompletedJob,
 } from '../../queue/job-pii-redaction';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { WorkerAuthorizationService } from '../../queue/worker-authorization.service';
 import { QueueService } from '../../queue/queue.service';
 import { WhatsappExecutionService } from '../../modules/whatsapp/whatsapp-execution.service';
 import { SendTemplateMessageDto } from '../../modules/whatsapp/dto/send-template-message.dto';
 import { WHATSAPP_DELIVERY_STATUS } from '../../modules/whatsapp/whatsapp.constants';
-<<<<<<< HEAD
-=======
 import { WhatsappCoexistenceSyncService } from '../../modules/whatsapp/meta/whatsapp-coexistence-sync.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * Consumes the `whatsapp` queue (`whatsapp.send` + `whatsapp.retry`). Reuses
@@ -62,10 +50,7 @@ export class WhatsappProcessor extends WorkerHost {
     private readonly ctx: TenantContextService,
     private readonly authz: WorkerAuthorizationService,
     private readonly queue: QueueService,
-<<<<<<< HEAD
-=======
     private readonly coexistenceSync: WhatsappCoexistenceSyncService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {
     super();
   }
@@ -73,8 +58,6 @@ export class WhatsappProcessor extends WorkerHost {
   async process(job: Job<WhatsappSendJob | WhatsappCoexistenceSyncJob>) {
     const data = job.data;
     validateJobPayload(job.name, data);
-<<<<<<< HEAD
-=======
 
     if (job.name === JOB.WHATSAPP_COEXISTENCE_SYNC) {
       const syncData = data as WhatsappCoexistenceSyncJob;
@@ -94,27 +77,9 @@ export class WhatsappProcessor extends WorkerHost {
     }
 
     const sendData = data as WhatsappSendJob;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     this.logger.log(
       `[cid=${sendData.correlationId ?? '-'}] ${job.name} tenant=${sendData.tenantId} template=${sendData.templateId} attempt=${job.attemptsMade + 1}`,
     );
-<<<<<<< HEAD
-    return runInTenantContext(this.ctx, this.authz, job.name, data, async () => {
-      const result = await this.exec.sendTemplateMessage(
-        data.tenantId,
-        data.templateId,
-        data.payload as SendTemplateMessageDto,
-        data.logId ? { logId: data.logId } : undefined,
-      );
-      if (result?.status === WHATSAPP_DELIVERY_STATUS.FAILED) {
-        // The execution service already recorded this outcome on the
-        // notification log — throwing here is purely what drives BullMQ's
-        // attempts/backoff; it does not duplicate that persistence.
-        throw new Error(result.error ?? 'WhatsApp provider send failed');
-      }
-      return result;
-    });
-=======
     return runInTenantContext(
       this.ctx,
       this.authz,
@@ -136,7 +101,6 @@ export class WhatsappProcessor extends WorkerHost {
         return result;
       },
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
@@ -152,12 +116,8 @@ export class WhatsappProcessor extends WorkerHost {
 
   @OnWorkerEvent('failed')
   async onFailed(job: Job, err: Error) {
-<<<<<<< HEAD
-    this.logger.error(
-=======
     // Logged at error by the job wrapper (common/logging/job-instrumentation.ts).
     this.logger.debug(
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       `${job?.name} job=${job?.id} FAILED (attempt ${job?.attemptsMade}): ${err?.message}`,
     );
 
@@ -179,13 +139,6 @@ export class WhatsappProcessor extends WorkerHost {
         sourceJobName: job.name,
         originalJobId: String(job?.id ?? ''),
         originalData: data as unknown as Record<string, unknown>,
-<<<<<<< HEAD
-        failedReason: err?.message ?? 'unknown',
-        attemptsMade: job?.attemptsMade ?? 0,
-        diedAt: new Date().toISOString(),
-      } satisfies WhatsappDlqJob)
-      .catch((e) => this.logger.error(`DLQ enqueue failed: ${(e as Error)?.message}`));
-=======
         failedReason: scrubFailureReason(err),
         attemptsMade: job?.attemptsMade ?? 0,
         diedAt: new Date().toISOString(),
@@ -193,6 +146,5 @@ export class WhatsappProcessor extends WorkerHost {
       .catch((e) =>
         this.logger.error(`DLQ enqueue failed: ${(e as Error)?.message}`),
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 }

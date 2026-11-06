@@ -1,19 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Job, JobsOptions, Queue } from 'bullmq';
-<<<<<<< HEAD
-=======
 import type { Redis } from 'ioredis';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { createHash } from 'node:crypto';
 
 import { TenantContextService } from '../core/tenant-context/tenant-context.service';
 import { ProducerQueues } from './producer-queues';
 import { AppRedisService } from './app-redis.service';
-<<<<<<< HEAD
-=======
 import { RedisHeadroomProbe } from './redis-headroom';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   ALL_QUEUES,
   BACKOFF_EXPO_JITTER,
@@ -56,10 +50,7 @@ import {
   IntegrationImportJobData,
   IntegrationSyncJobData,
   IntegrationInboundJobData,
-<<<<<<< HEAD
-=======
   PlatformWaitlistEvaluateJob,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 } from './job-data.interface';
 
 /**
@@ -677,8 +668,6 @@ export class QueueService {
     });
   }
 
-<<<<<<< HEAD
-=======
   // ── Waitlist (Spec 014 "Clinic Platform Completion" — US9) ──────────────
 
   /**
@@ -697,7 +686,6 @@ export class QueueService {
     });
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** Enqueue inbound-webhook processing. Deterministic jobId → duplicate-safe. */
   enqueueIntegrationInbound(
     data: IntegrationInboundJobData,
@@ -750,15 +738,12 @@ export class QueueService {
   async kvSet(key: string, value: string, ttlSec?: number): Promise<void> {
     if (ttlSec) await this.appRedis.application.set(key, value, 'EX', ttlSec);
     else await this.appRedis.application.set(key, value);
-<<<<<<< HEAD
-=======
   }
 
   /** Deletes keys (no-op for an empty list). Used for secure cache eviction. */
   async kvDel(keys: string[]): Promise<void> {
     if (keys.length === 0) return;
     await this.appRedis.application.del(...keys);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   async kvGet(key: string): Promise<string | null> {
@@ -774,8 +759,6 @@ export class QueueService {
   async kvMget(keys: string[]): Promise<(string | null)[]> {
     if (keys.length === 0) return [];
     return this.appRedis.application.mget(...keys);
-<<<<<<< HEAD
-=======
   }
 
   /**
@@ -793,7 +776,6 @@ export class QueueService {
       ),
     });
     return this.headroom.hasHeadroom();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   async redisPing(): Promise<number> {

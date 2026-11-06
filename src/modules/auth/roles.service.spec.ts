@@ -10,15 +10,11 @@ import { UserRole } from '../../entities/Auth&RBAC/UserRole';
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ErrorCode } from '../../common/errors';
-<<<<<<< HEAD
-import { CUSTOM_ROLE_SENTINEL, PERMISSION, ROLE } from '../../rbac/rbac.constants';
-=======
 import {
   CUSTOM_ROLE_SENTINEL,
   PERMISSION,
   ROLE,
 } from '../../rbac/rbac.constants';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   createMockEntityManager,
   createMockRepository,
@@ -34,10 +30,7 @@ describe('RolesService', () => {
   let users: MockRepository;
   let userRoles: MockRepository;
   let auditLogs: MockRepository;
-<<<<<<< HEAD
-=======
   let txManager: MockEntityManager;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let tenantContext: {
     getTenantId: jest.Mock;
     getUser: jest.Mock;
@@ -54,11 +47,6 @@ describe('RolesService', () => {
     users = createMockRepository();
     userRoles = createMockRepository();
     auditLogs = createMockRepository();
-<<<<<<< HEAD
-    tenantContext = {
-      getTenantId: jest.fn().mockReturnValue(TENANT),
-      getUser: jest.fn().mockReturnValue({ id: 'actor-1' }),
-=======
     txManager = createMockEntityManager(
       new Map<unknown, MockRepository>([
         [Role, roles],
@@ -77,7 +65,6 @@ describe('RolesService', () => {
     tenantContext = {
       getTenantId: jest.fn().mockReturnValue(TENANT),
       getUser: jest.fn().mockReturnValue({ id: ACTOR_ID }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       getCorrelationId: jest.fn().mockReturnValue('corr-1'),
     };
 
@@ -132,14 +119,10 @@ describe('RolesService', () => {
 
     it('rejects the reserved "other" slug without a DB lookup', async () => {
       await expect(
-<<<<<<< HEAD
-        service.create({ slug: CUSTOM_ROLE_SENTINEL, name: 'Other' } as any, TENANT),
-=======
         service.create(
           { slug: CUSTOM_ROLE_SENTINEL, name: 'Other' } as any,
           TENANT,
         ),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST });
       expect(roles.findOne).not.toHaveBeenCalled();
     });
@@ -324,10 +307,6 @@ describe('RolesService', () => {
 
     it('replaces the permission set when all ids exist and the caller holds every granted slug', async () => {
       roles.findOne
-<<<<<<< HEAD
-        .mockResolvedValueOnce({ id: 'r1', is_system: false, tenant: { id: TENANT }, rolePermissions: [] }) // assertMutable
-        .mockResolvedValueOnce({ id: 'r1', is_system: false, tenant: { id: TENANT } }); // findOne reload
-=======
         .mockResolvedValueOnce({
           id: 'r1',
           is_system: false,
@@ -339,21 +318,11 @@ describe('RolesService', () => {
           is_system: false,
           tenant: { id: TENANT },
         }); // findOne reload
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       permissions.find.mockResolvedValueOnce([
         { id: 'p1', slug: PERMISSION.APPOINTMENTS_READ },
         { id: 'p2', slug: PERMISSION.APPOINTMENTS_CREATE },
       ]);
 
-<<<<<<< HEAD
-      await (service as any).setPermissions(
-        'r1',
-        ['p1', 'p2'],
-        TENANT,
-        [PERMISSION.APPOINTMENTS_READ, PERMISSION.APPOINTMENTS_CREATE],
-      );
-      expect(rolePermissions.delete).toHaveBeenCalledWith({ role: { id: 'r1' } });
-=======
       await (service as any).setPermissions('r1', ['p1', 'p2'], TENANT, [
         PERMISSION.APPOINTMENTS_READ,
         PERMISSION.APPOINTMENTS_CREATE,
@@ -361,7 +330,6 @@ describe('RolesService', () => {
       expect(rolePermissions.delete).toHaveBeenCalledWith({
         role: { id: 'r1' },
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(rolePermissions.save).toHaveBeenCalled();
     });
   });
@@ -376,12 +344,6 @@ describe('RolesService', () => {
           tenant: { id: TENANT },
         }); // findOne reload
       roles.save.mockResolvedValueOnce({ id: 'r1' });
-<<<<<<< HEAD
-      permissions.find.mockResolvedValueOnce([{ id: 'p1', slug: PERMISSION.APPOINTMENTS_READ }]);
-
-      await (service as any).create(
-        { slug: 'role', name: 'Role', permissionSlugs: [PERMISSION.APPOINTMENTS_READ] },
-=======
       permissions.find.mockResolvedValueOnce([
         { id: 'p1', slug: PERMISSION.APPOINTMENTS_READ },
       ]);
@@ -392,7 +354,6 @@ describe('RolesService', () => {
           name: 'Role',
           permissionSlugs: [PERMISSION.APPOINTMENTS_READ],
         },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         TENANT,
         [PERMISSION.APPOINTMENTS_READ],
       );
@@ -515,14 +476,10 @@ describe('RolesService', () => {
         ],
       });
 
-<<<<<<< HEAD
-      const result = await service.findAssignableRolePermissions('role-doctor', TENANT);
-=======
       const result = await service.findAssignableRolePermissions(
         'role-doctor',
         TENANT,
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       expect(result.map((p) => p.slug)).toEqual([
         PERMISSION.APPOINTMENTS_READ_OWN,
@@ -580,11 +537,7 @@ describe('RolesService', () => {
       expect(permissions.find).not.toHaveBeenCalled();
     });
 
-<<<<<<< HEAD
-    it('looks up the catalogue rows matching the caller\'s permission slugs', async () => {
-=======
     it("looks up the catalogue rows matching the caller's permission slugs", async () => {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const found = [{ id: 'p1', slug: 'appointments.read' }];
       permissions.find.mockResolvedValueOnce(found);
 
@@ -613,14 +566,10 @@ describe('RolesService', () => {
 
     it('returns [] without a query when only reserved/implicit permissions are held', async () => {
       await expect(
-<<<<<<< HEAD
-        service.findGrantableForCaller([PERMISSION.DASHBOARD_ACCESS, PERMISSION.ROLES_MANAGE]),
-=======
         service.findGrantableForCaller([
           PERMISSION.DASHBOARD_ACCESS,
           PERMISSION.ROLES_MANAGE,
         ]),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ).resolves.toEqual([]);
       expect(permissions.find).not.toHaveBeenCalled();
     });
@@ -637,14 +586,10 @@ describe('RolesService', () => {
     });
 
     it('rejects a reserved permission (owner/super_admin-only) even if the caller holds it', async () => {
-<<<<<<< HEAD
-      const ownerLikeCaller = [PERMISSION.APPOINTMENTS_READ, PERMISSION.ROLES_MANAGE];
-=======
       const ownerLikeCaller = [
         PERMISSION.APPOINTMENTS_READ,
         PERMISSION.ROLES_MANAGE,
       ];
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(
         service.validateCustomPermissions(
           [PERMISSION.APPOINTMENTS_READ, PERMISSION.ROLES_MANAGE],
@@ -655,13 +600,9 @@ describe('RolesService', () => {
     });
 
     it('rejects an unknown permission slug', async () => {
-<<<<<<< HEAD
-      permissions.find.mockResolvedValueOnce([{ id: 'p1', slug: PERMISSION.APPOINTMENTS_READ }]); // only 1 of 2 found
-=======
       permissions.find.mockResolvedValueOnce([
         { id: 'p1', slug: PERMISSION.APPOINTMENTS_READ },
       ]); // only 1 of 2 found
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(
         service.validateCustomPermissions(
           [PERMISSION.APPOINTMENTS_READ, 'not.a.real.permission'],
@@ -688,11 +629,6 @@ describe('RolesService', () => {
       const found = [{ id: 'p1', slug: PERMISSION.APPOINTMENTS_READ }];
       permissions.find.mockResolvedValueOnce(found);
       await expect(
-<<<<<<< HEAD
-        service.validateCustomPermissions([PERMISSION.APPOINTMENTS_READ], CALLER),
-      ).resolves.toEqual(found);
-    });
-=======
         service.validateCustomPermissions(
           [PERMISSION.APPOINTMENTS_READ],
           CALLER,
@@ -730,7 +666,6 @@ describe('RolesService', () => {
       ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
       expect(permissions.find).not.toHaveBeenCalled();
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -750,15 +685,11 @@ describe('RolesService', () => {
 
       await expect(
         (service as any).create(
-<<<<<<< HEAD
-          { slug: 'escalate', name: 'Escalate', permissionSlugs: [PERMISSION.ROLES_MANAGE] },
-=======
           {
             slug: 'escalate',
             name: 'Escalate',
             permissionSlugs: [PERMISSION.ROLES_MANAGE],
           },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           TENANT,
           callerHoldsReserved,
         ),
@@ -772,15 +703,11 @@ describe('RolesService', () => {
 
       await expect(
         (service as any).create(
-<<<<<<< HEAD
-          { slug: 'over-reach', name: 'Over Reach', permissionSlugs: [PERMISSION.BILLING_MANAGE] },
-=======
           {
             slug: 'over-reach',
             name: 'Over Reach',
             permissionSlugs: [PERMISSION.BILLING_MANAGE],
           },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           TENANT,
           HELD, // does not include billing.manage
         ),
@@ -791,15 +718,6 @@ describe('RolesService', () => {
     it('succeeds when every requested permission is non-reserved and held by the caller', async () => {
       roles.findOne
         .mockResolvedValueOnce(null) // duplicate check
-<<<<<<< HEAD
-        .mockResolvedValueOnce({ id: 'r1', is_system: false, tenant: { id: TENANT }, rolePermissions: [] });
-      roles.save.mockResolvedValueOnce({ id: 'r1' });
-      permissions.find.mockResolvedValueOnce([{ id: 'p1', slug: PERMISSION.APPOINTMENTS_READ }]);
-
-      await expect(
-        (service as any).create(
-          { slug: 'front-desk-2', name: 'Front Desk 2', permissionSlugs: [PERMISSION.APPOINTMENTS_READ] },
-=======
         .mockResolvedValueOnce({
           id: 'r1',
           is_system: false,
@@ -818,7 +736,6 @@ describe('RolesService', () => {
             name: 'Front Desk 2',
             permissionSlugs: [PERMISSION.APPOINTMENTS_READ],
           },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           TENANT,
           HELD,
         ),
@@ -831,15 +748,11 @@ describe('RolesService', () => {
 
       await expect(
         (service as any).create(
-<<<<<<< HEAD
-          { slug: 'escalate-2', name: 'Escalate 2', permissionSlugs: [PERMISSION.USERS_MANAGE] },
-=======
           {
             slug: 'escalate-2',
             name: 'Escalate 2',
             permissionSlugs: [PERMISSION.USERS_MANAGE],
           },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           TENANT,
           HELD,
         ),
@@ -895,13 +808,9 @@ describe('RolesService', () => {
         .mockResolvedValueOnce({ ...mutableRole(), rolePermissions: [] });
 
       await (service as any).update('r1', { permissionSlugs: [] }, TENANT, []); // caller holds NOTHING
-<<<<<<< HEAD
-      expect(rolePermissions.delete).toHaveBeenCalledWith({ role: { id: 'r1' } });
-=======
       expect(rolePermissions.delete).toHaveBeenCalledWith({
         role: { id: 'r1' },
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(permissions.find).not.toHaveBeenCalled(); // no lookup needed for an empty set
     });
   });
@@ -948,13 +857,9 @@ describe('RolesService', () => {
 
       await (service as any).setPermissions('r1', [], TENANT, []);
       expect(permissions.find).not.toHaveBeenCalled();
-<<<<<<< HEAD
-      expect(rolePermissions.delete).toHaveBeenCalledWith({ role: { id: 'r1' } });
-=======
       expect(rolePermissions.delete).toHaveBeenCalledWith({
         role: { id: 'r1' },
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   });
 
@@ -962,15 +867,6 @@ describe('RolesService', () => {
     it('EXEMPTS a platform caller (tenantId=null) creating a GLOBAL role with a reserved permission', async () => {
       roles.findOne
         .mockResolvedValueOnce(null) // duplicate check
-<<<<<<< HEAD
-        .mockResolvedValueOnce({ id: 'sys-new', is_system: true, tenant: null, rolePermissions: [] });
-      roles.save.mockResolvedValueOnce({ id: 'sys-new' });
-      permissions.find.mockResolvedValueOnce([{ id: 'p1', slug: PERMISSION.ROLES_MANAGE }]);
-
-      await expect(
-        (service as any).create(
-          { slug: 'platform-role', name: 'Platform Role', permissionSlugs: [PERMISSION.ROLES_MANAGE] },
-=======
         .mockResolvedValueOnce({
           id: 'sys-new',
           is_system: true,
@@ -989,7 +885,6 @@ describe('RolesService', () => {
             name: 'Platform Role',
             permissionSlugs: [PERMISSION.ROLES_MANAGE],
           },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           null, // platform caller
           [], // caller holds nothing — irrelevant on the exempt path
         ),
@@ -997,16 +892,12 @@ describe('RolesService', () => {
     });
 
     it('a TENANT caller on a truly GLOBAL role (tenant=null) is refused by the EXISTING assertMutable — not the new reserved-permission error', async () => {
-<<<<<<< HEAD
-      roles.findOne.mockResolvedValueOnce({ id: 'sys', is_system: true, tenant: null, rolePermissions: [] });
-=======
       roles.findOne.mockResolvedValueOnce({
         id: 'sys',
         is_system: true,
         tenant: null,
         rolePermissions: [],
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       await expect(
         (service as any).update('sys', { name: 'x' }, TENANT, []),
@@ -1014,16 +905,12 @@ describe('RolesService', () => {
     });
 
     it('a PLATFORM caller (tenantId=null) on a TENANT-SCOPED role is refused by the EXISTING assertMutable — not the new reserved-permission error', async () => {
-<<<<<<< HEAD
-      roles.findOne.mockResolvedValueOnce({ id: 'r1', is_system: false, tenant: { id: TENANT }, rolePermissions: [] });
-=======
       roles.findOne.mockResolvedValueOnce({
         id: 'r1',
         is_system: false,
         tenant: { id: TENANT },
         rolePermissions: [],
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       await expect(
         (service as any).update('r1', { name: 'x' }, null, []),
@@ -1055,20 +942,13 @@ describe('RolesService', () => {
         slug: ROLE.RECEPTIONIST,
         is_system: false,
         tenant: { id: TENANT },
-<<<<<<< HEAD
-        rolePermissions: [{ permission: { slug: PERMISSION.APPOINTMENTS_READ } }],
-=======
         rolePermissions: [
           { permission: { slug: PERMISSION.APPOINTMENTS_READ } },
         ],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
       userRoles.findOne.mockResolvedValueOnce(null);
       userRoles.save.mockResolvedValueOnce({ id: 'ur1' });
 
-<<<<<<< HEAD
-      await expect(service.assignRoleToUser('u1', 'r-rec', TENANT)).resolves.toEqual({ id: 'ur1' });
-=======
       await expect(
         service.assignRoleToUser('u1', 'r-rec', TENANT),
       ).resolves.toEqual({ id: 'ur1' });
@@ -1091,7 +971,6 @@ describe('RolesService', () => {
         service.assignRoleToUser('u1', 'r-nurse', TENANT),
       ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
       expect(userRoles.save).not.toHaveBeenCalled();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   });
 
@@ -1165,13 +1044,9 @@ describe('RolesService', () => {
         slug: ROLE.CUSTOMER,
         is_system: true,
         tenant: null,
-<<<<<<< HEAD
-        rolePermissions: [{ permission: { slug: PERMISSION.PROFILE_UPDATE_OWN } }],
-=======
         rolePermissions: [
           { permission: { slug: PERMISSION.PROFILE_UPDATE_OWN } },
         ],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
 
       await expect(
@@ -1186,24 +1061,16 @@ describe('RolesService', () => {
         slug: ROLE.RECEPTIONIST,
         is_system: false,
         tenant: { id: TENANT },
-<<<<<<< HEAD
-        rolePermissions: [{ permission: { slug: PERMISSION.APPOINTMENTS_READ } }],
-=======
         rolePermissions: [
           { permission: { slug: PERMISSION.APPOINTMENTS_READ } },
         ],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
       userRoles.findOne.mockResolvedValueOnce(null);
       userRoles.save.mockResolvedValueOnce({ id: 'ur1' });
 
-<<<<<<< HEAD
-      await expect(service.assignRoleToUser('u1', 'r-rec', TENANT)).resolves.toEqual({ id: 'ur1' });
-=======
       await expect(
         service.assignRoleToUser('u1', 'r-rec', TENANT),
       ).resolves.toEqual({ id: 'ur1' });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   });
 
@@ -1218,32 +1085,23 @@ describe('RolesService', () => {
     beforeEach(() => {
       manager = createMockEntityManager();
       mRoles = manager.getRepository(Role) as unknown as MockRepository;
-<<<<<<< HEAD
-      mPermissions = manager.getRepository(Permission) as unknown as MockRepository;
-      mRolePermissions = manager.getRepository(RolePermission) as unknown as MockRepository;
-=======
       mPermissions = manager.getRepository(
         Permission,
       ) as unknown as MockRepository;
       mRolePermissions = manager.getRepository(
         RolePermission,
       ) as unknown as MockRepository;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       mUserRoles = manager.getRepository(UserRole) as unknown as MockRepository;
       mPermissions.findOne.mockResolvedValue(DASHBOARD_PERM); // implicit dashboard.access lookup
     });
 
     it('creates a fresh custom role scoped to the tenant when there is no user to reuse from', async () => {
       const perms = [{ id: 'p1', slug: PERMISSION.APPOINTMENTS_READ }] as any;
-<<<<<<< HEAD
-      mRoles.save.mockResolvedValueOnce({ id: 'role-new', is_system: false, tenant: { id: TENANT } });
-=======
       mRoles.save.mockResolvedValueOnce({
         id: 'role-new',
         is_system: false,
         tenant: { id: TENANT },
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       const result = await service.resolveCustomRole(
         TENANT,
@@ -1254,27 +1112,19 @@ describe('RolesService', () => {
       );
 
       expect(mRoles.save).toHaveBeenCalledWith(
-<<<<<<< HEAD
-        expect.objectContaining({ name: 'Custom — Sara Al-Amin', is_system: false }),
-=======
         expect.objectContaining({
           name: 'Custom — Sara Al-Amin',
           is_system: false,
         }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       // The implicit dashboard.access permission is always included alongside
       // whatever was explicitly granted.
       const savedPerms = mRolePermissions.save.mock.calls[0][0];
       expect(savedPerms.map((rp: any) => rp.permission.slug)).toEqual(
-<<<<<<< HEAD
-        expect.arrayContaining([PERMISSION.APPOINTMENTS_READ, PERMISSION.DASHBOARD_ACCESS]),
-=======
         expect.arrayContaining([
           PERMISSION.APPOINTMENTS_READ,
           PERMISSION.DASHBOARD_ACCESS,
         ]),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       expect(result).toEqual(expect.objectContaining({ id: 'role-new' }));
     });
@@ -1282,9 +1132,6 @@ describe('RolesService', () => {
     it('reuses (updates in place) the sole custom role already held only by this user', async () => {
       const perms = [{ id: 'p1', slug: PERMISSION.APPOINTMENTS_READ }] as any;
       mUserRoles.find.mockResolvedValueOnce([
-<<<<<<< HEAD
-        { role: { id: 'role-existing', is_system: false, tenant: { id: TENANT } } },
-=======
         {
           role: {
             id: 'role-existing',
@@ -1292,7 +1139,6 @@ describe('RolesService', () => {
             tenant: { id: TENANT },
           },
         },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ]);
       mUserRoles.count.mockResolvedValueOnce(1); // sole holder
 
@@ -1304,13 +1150,9 @@ describe('RolesService', () => {
         manager as any,
       );
 
-<<<<<<< HEAD
-      expect(mRolePermissions.delete).toHaveBeenCalledWith({ role: { id: 'role-existing' } });
-=======
       expect(mRolePermissions.delete).toHaveBeenCalledWith({
         role: { id: 'role-existing' },
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(mRoles.save).not.toHaveBeenCalled(); // no NEW role created
       expect(result).toEqual(expect.objectContaining({ id: 'role-existing' }));
     });
@@ -1318,14 +1160,6 @@ describe('RolesService', () => {
     it('creates a fresh role instead of mutating a custom role shared by another user', async () => {
       const perms = [{ id: 'p1', slug: PERMISSION.APPOINTMENTS_READ }] as any;
       mUserRoles.find.mockResolvedValueOnce([
-<<<<<<< HEAD
-        { role: { id: 'role-shared', is_system: false, tenant: { id: TENANT } } },
-      ]);
-      mUserRoles.count.mockResolvedValueOnce(2); // shared with another user
-      mRoles.save.mockResolvedValueOnce({ id: 'role-new-2', is_system: false, tenant: { id: TENANT } });
-
-      await service.resolveCustomRole(TENANT, perms, 'user-1', undefined, manager as any);
-=======
         {
           role: { id: 'role-shared', is_system: false, tenant: { id: TENANT } },
         },
@@ -1344,20 +1178,12 @@ describe('RolesService', () => {
         undefined,
         manager as any,
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       expect(mRoles.save).toHaveBeenCalled(); // a NEW role was created, not the shared one mutated
     });
 
     it('two employees given identical permission sets independently get two distinct roles (never reused by matching permissions)', async () => {
       const perms = [{ id: 'p1', slug: PERMISSION.APPOINTMENTS_READ }] as any;
-<<<<<<< HEAD
-      mRoles.save.mockResolvedValueOnce({ id: 'role-employee-a', is_system: false, tenant: { id: TENANT } });
-      const roleA = await service.resolveCustomRole(TENANT, perms, null, 'Employee A', manager as any);
-
-      mRoles.save.mockResolvedValueOnce({ id: 'role-employee-b', is_system: false, tenant: { id: TENANT } });
-      const roleB = await service.resolveCustomRole(TENANT, perms, null, 'Employee B', manager as any);
-=======
       mRoles.save.mockResolvedValueOnce({
         id: 'role-employee-a',
         is_system: false,
@@ -1383,7 +1209,6 @@ describe('RolesService', () => {
         'Employee B',
         manager as any,
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       expect(roleA.id).not.toEqual(roleB.id);
       expect(mRoles.save).toHaveBeenCalledTimes(2);
@@ -1399,13 +1224,6 @@ describe('RolesService', () => {
 
     it('soft-removes a tenant custom role with zero remaining holders', async () => {
       const role = { id: 'role-1', is_system: false } as any;
-<<<<<<< HEAD
-      (manager.getRepository(UserRole) as unknown as MockRepository).count.mockResolvedValueOnce(0);
-
-      await service.deleteIfOrphanedCustomRole(role, manager as any);
-
-      expect((manager.getRepository(Role) as unknown as MockRepository).softRemove).toHaveBeenCalledWith(role);
-=======
       (
         manager.getRepository(UserRole) as unknown as MockRepository
       ).count.mockResolvedValueOnce(0);
@@ -1415,18 +1233,10 @@ describe('RolesService', () => {
       expect(
         (manager.getRepository(Role) as unknown as MockRepository).softRemove,
       ).toHaveBeenCalledWith(role);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('leaves a custom role alone while it still has a holder', async () => {
       const role = { id: 'role-1', is_system: false } as any;
-<<<<<<< HEAD
-      (manager.getRepository(UserRole) as unknown as MockRepository).count.mockResolvedValueOnce(1);
-
-      await service.deleteIfOrphanedCustomRole(role, manager as any);
-
-      expect((manager.getRepository(Role) as unknown as MockRepository).softRemove).not.toHaveBeenCalled();
-=======
       (
         manager.getRepository(UserRole) as unknown as MockRepository
       ).count.mockResolvedValueOnce(1);
@@ -1436,7 +1246,6 @@ describe('RolesService', () => {
       expect(
         (manager.getRepository(Role) as unknown as MockRepository).softRemove,
       ).not.toHaveBeenCalled();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('never touches a system role, even with zero holders', async () => {
@@ -1444,10 +1253,6 @@ describe('RolesService', () => {
 
       await service.deleteIfOrphanedCustomRole(role, manager as any);
 
-<<<<<<< HEAD
-      expect((manager.getRepository(UserRole) as unknown as MockRepository).count).not.toHaveBeenCalled();
-      expect((manager.getRepository(Role) as unknown as MockRepository).softRemove).not.toHaveBeenCalled();
-=======
       expect(
         (manager.getRepository(UserRole) as unknown as MockRepository).count,
       ).not.toHaveBeenCalled();
@@ -1649,7 +1454,6 @@ describe('RolesService', () => {
       await expect(
         service.assignRoleToUser('u1', 'r-rec', TENANT),
       ).rejects.toMatchObject({ code: ErrorCode.ROLE_ASSIGNMENT_EXISTS });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   });
 });

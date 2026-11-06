@@ -30,11 +30,8 @@ import {
 
 export type PlatformStaffInvitationStatus =
   | 'no_access'
-<<<<<<< HEAD
-=======
   /** Created with `sendInvitation: false` and never invited since — no token has ever been issued. */
   | 'not_invited'
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   | 'invitation_pending'
   | 'invitation_expired'
   | 'invitation_failed'
@@ -56,14 +53,11 @@ export interface PlatformStaffSummary {
   createdAt: Date;
 }
 
-<<<<<<< HEAD
-=======
 /** A status change also reports how many clinics the account still owns, so a UI can prompt a hand-off. */
 export type PlatformStaffStatusResult = PlatformStaffSummary & {
   activeAssignments: number;
 };
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /**
  * Super Admin management of Platform Customer Service (and any future
  * platform-scope) staff — `users` rows with `tenantId = NULL`.
@@ -118,8 +112,6 @@ export class PlatformStaffService {
     if (query.isActive !== undefined) {
       qb.andWhere('u.is_active = :isActive', { isActive: query.isActive });
     }
-<<<<<<< HEAD
-=======
     if (query.role) {
       qb.andWhere(
         `EXISTS (
@@ -130,20 +122,15 @@ export class PlatformStaffService {
         { roleFilter: query.role },
       );
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (query.search) {
       const term = `%${query.search}%`;
       qb.andWhere('(u.email ILIKE :term OR u.full_name ILIKE :term)', { term });
     }
 
-<<<<<<< HEAD
-    qb.orderBy('u.created_at', 'DESC')
-=======
     // `id` tiebreaker: `created_at` alone is not unique, so rows sharing a
     // timestamp could repeat or vanish across pages under LIMIT/OFFSET.
     qb.orderBy('u.created_at', 'DESC')
       .addOrderBy('u.id', 'DESC')
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       .skip((query.page - 1) * query.limit)
       .take(query.limit);
 
@@ -214,9 +201,6 @@ export class PlatformStaffService {
       return user.id;
     });
 
-<<<<<<< HEAD
-    await this.sendInvitation(userId, email, dto.fullName, dto.roleSlug, null);
-=======
     // `sendInvitation: false` provisions the account WITHOUT issuing a token or
     // sending mail (a sales employee needs no login in v1). It is issued later
     // through the ordinary resend route. Default stays "invite now".
@@ -230,23 +214,18 @@ export class PlatformStaffService {
         null,
       );
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     await this.audit.record({
       action: PLATFORM_ADMIN_AUDIT_ACTION.STAFF_CREATE,
       userId: actorUserId,
       entityType: 'PlatformStaff',
       entityId: userId,
-<<<<<<< HEAD
-      after: { email, fullName: dto.fullName, roleSlug: dto.roleSlug },
-=======
       after: {
         email,
         fullName: dto.fullName,
         roleSlug: dto.roleSlug,
         invited,
       },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     return this.summaryFor(userId);
@@ -269,9 +248,6 @@ export class PlatformStaffService {
         message: 'This staff member has no email address',
       });
     }
-<<<<<<< HEAD
-
-=======
     if (!user.is_active) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: 'Reactivate this staff member before sending an invitation',
@@ -280,7 +256,6 @@ export class PlatformStaffService {
 
     // The new link replaces every earlier one: an older email must not stay valid.
     await this.authService.invalidatePasswordSetupTokens(user.id);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const roleSlug = await this.primaryRoleSlug(id);
     await this.sendInvitation(
       user.id,
@@ -344,11 +319,7 @@ export class PlatformStaffService {
     id: string,
     dto: SetPlatformStaffStatusDto,
     actorUserId: string,
-<<<<<<< HEAD
-  ): Promise<PlatformStaffSummary> {
-=======
   ): Promise<PlatformStaffStatusResult> {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (id === actorUserId) {
       throw new AppError(ErrorCode.FORBIDDEN, {
         message: 'You cannot change your own account status',
@@ -357,11 +328,7 @@ export class PlatformStaffService {
     const { user } = await this.loadTarget(id);
 
     if (user.is_active === dto.isActive) {
-<<<<<<< HEAD
-      return this.summaryFor(id); // idempotent — no side effect
-=======
       return this.withActiveAssignments(id); // idempotent — no side effect
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
 
     await this.users.update({ id }, { is_active: dto.isActive });
@@ -380,11 +347,7 @@ export class PlatformStaffService {
       after: { isActive: dto.isActive },
     });
 
-<<<<<<< HEAD
-    return this.summaryFor(id);
-=======
     return this.withActiveAssignments(id);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
@@ -425,8 +388,6 @@ export class PlatformStaffService {
 
     const previousSlugs = currentRoles.map((r) => r.slug);
 
-<<<<<<< HEAD
-=======
     // A sales employee who still owns clinics must not lose the sales role:
     // the assignments would be left owned by an account the sales module
     // refuses to recognise. The clinics are handed off first.
@@ -443,7 +404,6 @@ export class PlatformStaffService {
       }
     }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     await this.dataSource.transaction(async (manager) => {
       await manager.getRepository(UserRole).delete({ user: { id: user.id } });
       await manager
@@ -623,9 +583,6 @@ export class PlatformStaffService {
     // required, not that everything is fine and pending.
     if (input.lastInviteFailed) return 'invitation_failed';
     if (input.hasLiveInvite) return 'invitation_pending';
-<<<<<<< HEAD
-    return input.everInvited ? 'invitation_expired' : 'invitation_pending';
-=======
     // No token was EVER issued (created with `sendInvitation: false`). Every
     // other creation path issues a token, so this state is new-account-only.
     return input.everInvited ? 'invitation_expired' : 'not_invited';
@@ -665,7 +622,6 @@ export class PlatformStaffService {
       this.countActiveAssignments(userId),
     ]);
     return { ...summary, activeAssignments };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   private async summaryFor(userId: string): Promise<PlatformStaffSummary> {

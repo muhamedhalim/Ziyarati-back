@@ -95,19 +95,13 @@ describeIfDocker('Redis resilience (Testcontainers, real redis:7-alpine — gap-
       .withExposedPorts(6379)
       .withCommand(['redis-server', '--appendonly', 'yes', '--appendfsync', 'everysec', '--maxmemory-policy', 'noeviction'])
       .start();
-<<<<<<< HEAD
-    redisUrl = `redis://${container.getHost()}:${container.getMappedPort(6379)}`;
-=======
     redisUrl = liveRedisUrl();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }, 120_000);
 
   afterAll(async () => {
     await container?.stop().catch(() => undefined);
   });
 
-<<<<<<< HEAD
-=======
   /**
    * The CURRENT host:port of the container. Docker re-assigns the published host port every time
    * the container restarts (32769 → 32773 …), so a URL computed once in `beforeAll` is dead after
@@ -150,7 +144,6 @@ describeIfDocker('Redis resilience (Testcontainers, real redis:7-alpine — gap-
     await waitUntilRedisAnswers(15_000);
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   function fakeConfig(): ConfigService {
     return { get: (k: string) => (k === 'REDIS_URL' ? redisUrl : undefined) } as unknown as ConfigService;
   }
@@ -166,25 +159,6 @@ describeIfDocker('Redis resilience (Testcontainers, real redis:7-alpine — gap-
     async () => {
       const cfg = fakeConfig();
       const queue = new Queue('resilience-persist-test', { connection: blockingConnectionOptions(cfg) });
-<<<<<<< HEAD
-      await queue.add('delayed-job', { hello: 'world' }, { delay: 30_000, jobId: 'persist-me' });
-
-      const before = await queue.getJob('persist-me');
-      expect(before).toBeTruthy();
-      expect(await before!.isDelayed()).toBe(true);
-      await queue.close();
-
-      await container.restart();
-
-      // Fresh client after restart — proves the DATA survived, not just the process handle.
-      const queueAfter = new Queue('resilience-persist-test', { connection: blockingConnectionOptions(cfg) });
-      const after = await queueAfter.getJob('persist-me');
-      expect(after).toBeTruthy();
-      expect(after!.data).toEqual({ hello: 'world' });
-      expect(await after!.isDelayed()).toBe(true);
-      await queueAfter.obliterate({ force: true }).catch(() => undefined);
-      await queueAfter.close();
-=======
       try {
         await queue.add('delayed-job', { hello: 'world' }, { delay: 30_000, jobId: 'persist-me' });
 
@@ -208,7 +182,6 @@ describeIfDocker('Redis resilience (Testcontainers, real redis:7-alpine — gap-
         await queueAfter.obliterate({ force: true }).catch(() => undefined);
         await queueAfter.close();
       }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     },
     90_000,
   );
@@ -220,28 +193,6 @@ describeIfDocker('Redis resilience (Testcontainers, real redis:7-alpine — gap-
       const client = new Redis({ ...applicationConnectionOptions(cfg), lazyConnect: true });
       await client.connect();
 
-<<<<<<< HEAD
-      const pauseMs = 5000;
-      const pausePromise = pauseRedisCommands(pauseMs);
-
-      const started = Date.now();
-      let threw = false;
-      try {
-        await client.ping();
-      } catch {
-        threw = true;
-      }
-      const elapsedMs = Date.now() - started;
-
-      await pausePromise; // let the pause window elapse so the next test starts clean
-      expect(threw).toBe(true);
-      // commandTimeout is 2000ms — bounded by that plus generous scheduling
-      // margin, nowhere near the pause window (5000ms) or the unbounded
-      // pre-Phase-0 default (~60-80s).
-      expect(elapsedMs).toBeLessThan(4000);
-
-      await client.quit().catch(() => undefined);
-=======
       try {
         // The pause must be IN EFFECT before the ping is sent. `docker exec` takes far longer than a
         // PING round trip, so firing the exec and pinging straight away let the ping win the race and
@@ -267,7 +218,6 @@ describeIfDocker('Redis resilience (Testcontainers, real redis:7-alpine — gap-
       } finally {
         client.disconnect();
       }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     },
     30_000,
   );
@@ -284,33 +234,6 @@ describeIfDocker('Redis resilience (Testcontainers, real redis:7-alpine — gap-
       });
       const workerErrors: Error[] = [];
       worker.on('error', (err) => workerErrors.push(err));
-<<<<<<< HEAD
-      await worker.waitUntilReady();
-
-      // Same blackhole technique as the application-profile test above — a
-      // commandTimeout-bearing client would have thrown well before this
-      // elapses; the blocking Worker must not.
-      await pauseRedisCommands(3000);
-      await new Promise((resolve) => setTimeout(resolve, 3500));
-
-      // Still alive: a job enqueued now is picked up by the SAME worker instance.
-      const producerQueue = new Queue('resilience-worker-test', { connection: producerConnectionOptions(cfg) });
-      const completed = await new Promise<string>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('worker did not complete the post-blackhole job in time')), 10_000);
-        worker.once('completed', (job) => {
-          clearTimeout(timer);
-          resolve(job.id as string);
-        });
-        void producerQueue.add('after-blackhole', {}, { jobId: 'after-blackhole-1' });
-      });
-
-      expect(completed).toBe('after-blackhole-1');
-      expect(workerErrors).toHaveLength(0);
-
-      await producerQueue.obliterate({ force: true }).catch(() => undefined);
-      await producerQueue.close();
-      await worker.close();
-=======
       const producerQueue = new Queue('resilience-worker-test', { connection: producerConnectionOptions(cfg) });
       try {
         await worker.waitUntilReady();
@@ -338,7 +261,6 @@ describeIfDocker('Redis resilience (Testcontainers, real redis:7-alpine — gap-
         await producerQueue.close();
         await worker.close();
       }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     },
     30_000,
   );

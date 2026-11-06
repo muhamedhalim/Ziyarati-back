@@ -34,32 +34,19 @@ describe('PaymentsConfig — isProduction / paymentsLive / gatewayConfigured (HR
 
   describe('paymentsLive — production AND a non-noop provider selected (independent of whether credentials actually exist)', () => {
     it('is false outside production, even with a real provider selected', () => {
-<<<<<<< HEAD
-      expect(config({ NODE_ENV: 'development', PAYMENT_PROVIDER: 'moyasar' }).paymentsLive).toBe(false);
-=======
       expect(config({ NODE_ENV: 'development', PAYMENT_PROVIDER: 'tap' }).paymentsLive).toBe(false);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('is false in production when explicitly opted out (PAYMENT_PROVIDER=noop)', () => {
       expect(config({ NODE_ENV: 'production', PAYMENT_PROVIDER: 'noop' }).paymentsLive).toBe(false);
     });
 
-<<<<<<< HEAD
-    it('is true in production with the default provider (PAYMENT_PROVIDER unset — defaults to moyasar, never silently noop)', () => {
-      expect(config({ NODE_ENV: 'production' }).paymentsLive).toBe(true);
-    });
-
-    it('is true in production with moyasar explicitly selected', () => {
-      expect(config({ NODE_ENV: 'production', PAYMENT_PROVIDER: 'moyasar' }).paymentsLive).toBe(true);
-=======
     it('is true in production with the default provider (PAYMENT_PROVIDER unset — defaults to tap, never silently noop)', () => {
       expect(config({ NODE_ENV: 'production' }).paymentsLive).toBe(true);
     });
 
     it('is true in production with tap explicitly selected', () => {
       expect(config({ NODE_ENV: 'production', PAYMENT_PROVIDER: 'tap' }).paymentsLive).toBe(true);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     // The defining property that makes the factory's fail-fast possible at
@@ -67,11 +54,7 @@ describe('PaymentsConfig — isProduction / paymentsLive / gatewayConfigured (HR
     // presence — so it stays true (and the factory guard can catch the gap)
     // even when the secret key is missing.
     it('is true in production even when the provider has NO credentials configured — this is precisely the case the factory guard exists to catch', () => {
-<<<<<<< HEAD
-      const c = config({ NODE_ENV: 'production', PAYMENT_PROVIDER: 'moyasar' });
-=======
       const c = config({ NODE_ENV: 'production', PAYMENT_PROVIDER: 'tap' });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(c.paymentsLive).toBe(true);
       expect(c.gatewayConfigured).toBe(false);
     });
@@ -86,18 +69,6 @@ describe('PaymentsConfig — isProduction / paymentsLive / gatewayConfigured (HR
       expect(config({ PAYMENT_PROVIDER: 'noop' }).gatewayConfigured).toBe(true);
     });
 
-<<<<<<< HEAD
-    it('is false for moyasar with no secret key', () => {
-      expect(config({ PAYMENT_PROVIDER: 'moyasar' }).gatewayConfigured).toBe(false);
-    });
-
-    it('is true for moyasar once the secret key is set', () => {
-      expect(config({ PAYMENT_PROVIDER: 'moyasar', MOYASAR_SECRET_KEY: 'sk_live_x' }).gatewayConfigured).toBe(true);
-    });
-
-    it('is false for any unrecognized provider name', () => {
-      expect(config({ PAYMENT_PROVIDER: 'stripe', MOYASAR_SECRET_KEY: 'sk_live_x' }).gatewayConfigured).toBe(false);
-=======
     it('is false for tap with no secret key', () => {
       expect(config({ PAYMENT_PROVIDER: 'tap' }).gatewayConfigured).toBe(false);
     });
@@ -292,22 +263,10 @@ describe('PaymentsConfig — isProduction / paymentsLive / gatewayConfigured (HR
 
     it('tapOnboardingCallbackUrl is undefined while TAP_WEBHOOK_URL is unset — never a URL pointing nowhere', () => {
       expect(config().tapOnboardingCallbackUrl('tok_1')).toBeUndefined();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   });
 
   describe('secret accessors never fabricate a value', () => {
-<<<<<<< HEAD
-    it('moyasarSecretKey/moyasarWebhookSecret are undefined, never empty-string, when unset', () => {
-      const c = config();
-      expect(c.moyasarSecretKey).toBeUndefined();
-      expect(c.moyasarWebhookSecret).toBeUndefined();
-    });
-
-    it('a whitespace-only secret is treated as unset (matches gatewayConfigured\'s falsy check)', () => {
-      const c = config({ PAYMENT_PROVIDER: 'moyasar', MOYASAR_SECRET_KEY: '   ' });
-      expect(c.moyasarSecretKey).toBeUndefined();
-=======
     it('tapSecretKey/tapWebhookUrl are undefined, never empty-string, when unset', () => {
       const c = config();
       expect(c.tapSecretKey).toBeUndefined();
@@ -317,7 +276,6 @@ describe('PaymentsConfig — isProduction / paymentsLive / gatewayConfigured (HR
     it('a whitespace-only secret is treated as unset (matches gatewayConfigured\'s falsy check)', () => {
       const c = config({ PAYMENT_PROVIDER: 'tap', TAP_TEST_SECRET_KEY: '   ' });
       expect(c.tapSecretKey).toBeUndefined();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(c.gatewayConfigured).toBe(false);
     });
   });

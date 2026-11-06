@@ -1,10 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-<<<<<<< HEAD
-import { Repository } from 'typeorm';
-=======
 import { EntityManager, Repository } from 'typeorm';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
 import { User } from '../../entities/Auth&RBAC/User';
@@ -27,22 +23,15 @@ export const PLATFORM_ADMIN_AUDIT_ACTION = {
   SETTING_UPDATE: 'platform_admin.system_setting.update',
   SETTING_DELETE: 'platform_admin.system_setting.delete',
   SETTING_UPSERT: 'platform_admin.system_setting.upsert',
-<<<<<<< HEAD
-  GATEWAY_CREATE: 'platform_admin.payment_gateway.create',
-  GATEWAY_UPDATE: 'platform_admin.payment_gateway.update',
-=======
   // Marketplace BE-1 (T056) — specialty correction surface, contract C9.
   SPECIALTY_TENANT_ASSERT: 'platform_admin.specialty.tenant_assert',
   SPECIALTY_TENANT_REMOVE: 'platform_admin.specialty.tenant_remove',
   SPECIALTY_STAFF_ASSERT: 'platform_admin.specialty.staff_assert',
   SPECIALTY_STAFF_REMOVE: 'platform_admin.specialty.staff_remove',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // FND-031 — system-initiated (userId undefined) subscription grace-lifecycle
   // transitions, reusing this seam per T016/T085 rather than a parallel one.
   SUBSCRIPTION_ENTERED_GRACE: 'subscription.entered_grace',
   SUBSCRIPTION_GRACE_EXPIRED: 'subscription.grace_expired',
-<<<<<<< HEAD
-=======
   // A subscription that does not renew (cancel at period end, or a legacy plan
   // trial) reached its `ends_at` and was closed — no grace window.
   SUBSCRIPTION_ENDED_AT_TERM: 'subscription.ended_at_term',
@@ -64,7 +53,6 @@ export const PLATFORM_ADMIN_AUDIT_ACTION = {
   // because auto-renew was off (no renewal invoice would have applied it).
   SUBSCRIPTION_SCHEDULED_DOWNGRADE_APPLIED:
     'subscription.scheduled_downgrade_applied',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // Platform Customer Service staff provisioning (PlatformStaffService).
   STAFF_CREATE: 'platform_admin.staff.create',
   STAFF_UPDATE: 'platform_admin.staff.update',
@@ -81,10 +69,6 @@ export const PLATFORM_ADMIN_AUDIT_ACTION = {
   SUPPORT_EMAIL_RESENT: 'platform_support.email_resent',
   SUPPORT_EMAIL_RESEND_REJECTED: 'platform_support.email_resend_rejected',
   SUPPORT_NOTIFICATION_RETRIED: 'platform_support.notification_retried',
-<<<<<<< HEAD
-  SUPPORT_NOTIFICATION_RETRY_REJECTED: 'platform_support.notification_retry_rejected',
-  SUPPORT_INTEGRATION_RECHECKED: 'platform_support.integration_rechecked',
-=======
   SUPPORT_NOTIFICATION_RETRY_REJECTED:
     'platform_support.notification_retry_rejected',
   SUPPORT_INTEGRATION_RECHECKED: 'platform_support.integration_rechecked',
@@ -118,7 +102,6 @@ export const PLATFORM_ADMIN_AUDIT_ACTION = {
     'platform_admin.reconciliation.report_imported',
   // Super Admin user directory — correcting a user's login email.
   USER_EMAIL_CHANGED: 'platform_admin.user.email_changed',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 } as const;
 
 export type PlatformAdminAuditAction =
@@ -158,21 +141,6 @@ export class PlatformAdminAuditService {
     private readonly auditLogs: Repository<AuditLog>,
   ) {}
 
-<<<<<<< HEAD
-  async record(input: PlatformAdminAuditInput): Promise<void> {
-    try {
-      await this.auditLogs.save(
-        this.auditLogs.create({
-          tenant: input.tenantId ? ({ id: input.tenantId } as Tenant) : undefined,
-          user: input.userId ? ({ id: input.userId } as User) : undefined,
-          action: input.action,
-          entity_type: input.entityType,
-          entity_id: input.entityId ?? undefined,
-          old_values: input.before ?? undefined,
-          new_values: input.after ?? undefined,
-        }),
-      );
-=======
   /**
    * Best-effort by default. Pass `manager` to write the row INSIDE the
    * caller's transaction instead: it then commits or rolls back with the
@@ -190,15 +158,12 @@ export class PlatformAdminAuditService {
     }
     try {
       await this.auditLogs.save(this.auditLogs.create(this.toRow(input)));
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     } catch (err) {
       this.logger.warn(
         `Platform-admin audit write failed (${input.action}): ${(err as Error)?.message}`,
       );
     }
   }
-<<<<<<< HEAD
-=======
 
   private toRow(input: PlatformAdminAuditInput): Partial<AuditLog> {
     return {
@@ -211,5 +176,4 @@ export class PlatformAdminAuditService {
       new_values: input.after ?? undefined,
     };
   }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }

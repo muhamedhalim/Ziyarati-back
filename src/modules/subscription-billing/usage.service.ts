@@ -59,8 +59,6 @@ const COLUMN_TO_RESOURCE_METRIC: Record<CountLimitColumn, ResourceMetric> = {
   [COUNT_LIMIT.USERS]: 'employees',
 };
 
-<<<<<<< HEAD
-=======
 /** A count cap, named either by the resource it limits or by its plan column. */
 export type CountCap = { resource: ResourceMetric } | { column: CountLimitColumn };
 
@@ -69,7 +67,6 @@ interface ResolvedCountCap {
   limitColumn: string;
 }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /**
  * Usage tracking per tenant per billing month.
  *
@@ -131,11 +128,6 @@ export class UsageService {
     tenantId: string,
     metric: UsageMetric,
     amount = 1,
-<<<<<<< HEAD
-  ): Promise<void> {
-    if (amount <= 0) return;
-    await this.applyDelta(this.usage, tenantId, metric, amount, 'subtract');
-=======
     fundedBy: UsageFundedBy = 'plan',
   ): Promise<void> {
     if (amount <= 0) return;
@@ -161,7 +153,6 @@ export class UsageService {
   ): Promise<void> {
     if (remainder <= 0) return;
     await this.credits.settle(tenantId, metric, remainder);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
@@ -205,28 +196,6 @@ export class UsageService {
       ? manager.getRepository(SubscriptionUsage)
       : this.usage;
 
-<<<<<<< HEAD
-    if (
-      !(await this.access.isEnforced(
-        tenantId,
-        manager,
-        featuresForMetric(metric),
-      ))
-    ) {
-      await this.rawIncrement(repo, tenantId, metric, amount, manager);
-      return { applied: true, used: 0, limit: null, fundedBy: 'plan' };
-    }
-
-    const subscription = await this.requirePlanOrDeny(
-      tenantId,
-      metric,
-      manager,
-    );
-    if (!subscription) {
-      // Access is allowed but there is genuinely no plan to enforce against
-      // (shadow mode, or a grant that landed between the two reads). Record
-      // and admit — never invent a cap out of a missing subscription.
-=======
     const subscription = await this.enforcedPlan(
       tenantId,
       featuresForMetric(metric),
@@ -238,7 +207,6 @@ export class UsageService {
       // a denial that is only being observed in shadow mode). Record and admit
       // — never invent a cap out of a missing subscription. A DENIED tenant
       // never reaches here: `enforcedPlan` threw.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await this.rawIncrement(repo, tenantId, metric, amount, manager);
       return { applied: true, used: 0, limit: null, fundedBy: 'plan' };
     }
@@ -453,21 +421,6 @@ export class UsageService {
     metric: UsageMetric,
     amount = 1,
   ): Promise<void> {
-<<<<<<< HEAD
-    // Free platform mode, a free-access override, or a per-feature override
-    // grant unmetered access — plan quotas are not enforced against them.
-    if (
-      !(await this.access.isEnforced(
-        tenantId,
-        undefined,
-        featuresForMetric(metric),
-      ))
-    ) {
-      return;
-    }
-
-    const subscription = await this.requirePlanOrDeny(tenantId, metric);
-=======
     // Free platform mode, a trial, a free-access override, or a per-feature
     // override grant unmetered access — plan quotas are not enforced against
     // them. A denied tenant throws here.
@@ -476,7 +429,6 @@ export class UsageService {
       featuresForMetric(metric),
       `meter:${metric}`,
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (!subscription) return; // allowed, but no plan to compare against
     const { usageColumn, limitColumn } = USAGE_METRIC_MAP[metric];
 
@@ -533,23 +485,6 @@ export class UsageService {
     currentCount: number,
     amount = 1,
   ): Promise<void> {
-<<<<<<< HEAD
-    // Scoped by the capability this cap belongs to, exactly like the metered
-    // paths. Asking the UNSCOPED question here is what made branch creation
-    // and staff invites fail with a bare 404 for a tenant running on a
-    // super-admin grant: enforcement was reported as on, and the next line
-    // then demanded a subscription that by design does not exist.
-    if (
-      !(await this.access.isEnforced(tenantId, undefined, [
-        COUNT_LIMIT_FEATURE[limitColumn],
-      ]))
-    ) {
-      return;
-    }
-
-    const subscription = await this.findCurrentSubscriptionWithPlan(tenantId);
-    if (!subscription) return; // enforced but no plan to compare against
-=======
     const cap = await this.countCapLimit(tenantId, { column: limitColumn });
     if (cap) this.assertUnderCap(cap, currentCount, amount);
   }
@@ -686,22 +621,14 @@ export class UsageService {
       manager,
     );
     if (!subscription) return null; // no plan quota applies
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const limitRaw = (subscription.plan as unknown as Record<string, unknown>)[
       limitColumn
     ];
     if (limitRaw === null || limitRaw === undefined) return null; // unlimited
 
-<<<<<<< HEAD
-    const metric = COLUMN_TO_RESOURCE_METRIC[limitColumn];
-    const [override, capacityMap] = await Promise.all([
-      this.limitOverrides.getActive(tenantId, metric),
-      this.ledger.capacityMap(tenantId),
-=======
     const [override, capacityMap] = await Promise.all([
       this.limitOverrides.getActive(tenantId, metric, manager),
       this.ledger.capacityMap(tenantId, manager),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ]);
     const limit = Number(
       this.mergeLimit(
@@ -710,15 +637,6 @@ export class UsageService {
         capacityMap.get(metric) ?? 0,
       ),
     );
-<<<<<<< HEAD
-    if (currentCount + amount > limit) {
-      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-        message: `Plan limit reached for ${limitColumn} (${currentCount}/${limit})`,
-        publicContext: {
-          limit: limitColumn,
-          current: currentCount,
-          max: limit,
-=======
     return { limit, limitColumn };
   }
 
@@ -734,7 +652,6 @@ export class UsageService {
           limit: cap.limitColumn,
           current: currentCount,
           max: cap.limit,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           requested: amount,
         },
       });
@@ -742,90 +659,6 @@ export class UsageService {
   }
 
   /**
-<<<<<<< HEAD
-   * Throws (422) when creating `amount` more of a count-limited RESOURCE would
-   * exceed the plan's absolute cap — the generic form of
-   * {@link assertCountWithinLimit}, keyed by the metric rather than the plan
-   * column, so a call site names the thing it is creating ("customers") rather
-   * than a database column ("max_customers").
-   *
-   * Scoped by the capability the resource belongs to
-   * ({@link RESOURCE_LIMIT_FEATURE}), so the whole access model applies without
-   * restating it: a paid tenant is capped by its plan, a tenant on a
-   * super-admin feature grant is `UNMETERED_BY_PLAN` and passes, a tenant in
-   * FREE mode passes, and a DENIED tenant is refused by the centralized policy
-   * rather than by a subscription lookup.
-   *
-   * Refuses to enforce a metric that is not in {@link ENFORCED_RESOURCE_LIMITS}
-   * — a deliberate, reviewed list. A plan column existing is not a reason to
-   * start rejecting writes, and the failure mode of getting that wrong (e.g.
-   * refusing to record a payment that already cleared) is worse than the
-   * missing cap. This throws rather than silently passing so the mistake
-   * surfaces in tests, not in production.
-   */
-  async assertResourceWithinLimit(
-    tenantId: string,
-    metric: ResourceMetric,
-    currentCount: number,
-    amount = 1,
-    manager?: EntityManager,
-  ): Promise<void> {
-    if (!ENFORCED_RESOURCE_LIMITS.has(metric)) {
-      throw new Error(
-        `Resource limit "${metric}" is reporting-only and must not be enforced — see ` +
-          'ENFORCED_RESOURCE_LIMITS in feature-registry.ts for the reviewed rationale. ' +
-          'Add it there (with a reason) before enforcing it at a call site.',
-      );
-    }
-
-    if (
-      !(await this.access.isEnforced(tenantId, manager, [
-        RESOURCE_LIMIT_FEATURE[metric],
-      ]))
-    ) {
-      return;
-    }
-
-    const subscription = await this.findCurrentSubscriptionWithPlan(
-      tenantId,
-      manager,
-    );
-    if (!subscription) return; // enforced but no plan to compare against
-    const limitColumn = RESOURCE_LIMIT_MAP[metric];
-    const limitRaw = (subscription.plan as unknown as Record<string, unknown>)[
-      limitColumn
-    ];
-    if (limitRaw === null || limitRaw === undefined) return; // unlimited
-
-    // Phase 1.4 (closes G2): override + purchased capacity, same formula
-    // {@link assertCountWithinLimit} now uses.
-    const [override, capacityMap] = await Promise.all([
-      this.limitOverrides.getActive(tenantId, metric, manager),
-      this.ledger.capacityMap(tenantId, manager),
-    ]);
-    const limit = Number(
-      this.mergeLimit(
-        limitRaw,
-        override ? Number(override.override_limit) : undefined,
-        capacityMap.get(metric) ?? 0,
-      ),
-    );
-    if (currentCount + amount > limit) {
-      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-        message: `Plan limit reached for ${limitColumn} (${currentCount}/${limit})`,
-        publicContext: {
-          limit: limitColumn,
-          current: currentCount,
-          max: limit,
-          requested: amount,
-        },
-      });
-    }
-  }
-
-  /**
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * FND-007 — atomic seat-cap (`max_users`) check-and-admit. Unlike the
    * metered metrics above, there is no accumulator column for a live
    * COUNT-based cap — `assertCountWithinLimit` reads a caller-supplied count
@@ -848,15 +681,6 @@ export class UsageService {
     manager: EntityManager,
     amount = 1,
   ): Promise<void> {
-<<<<<<< HEAD
-    if (
-      !(await this.access.isEnforced(tenantId, manager, [
-        COUNT_LIMIT_FEATURE.max_users,
-      ]))
-    ) {
-      return;
-    }
-=======
     const planned = await this.access.meteringPlan(
       tenantId,
       manager,
@@ -866,29 +690,11 @@ export class UsageService {
     // No plan means no seat cap to enforce (free mode, trial, grants). A denied
     // tenant threw above.
     if (!planned) return;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     await manager.query('SELECT id FROM tenants WHERE id = $1 FOR UPDATE', [
       tenantId,
     ]);
 
-<<<<<<< HEAD
-    const subscription = await manager.getRepository(Subscription).findOne({
-      where: {
-        tenant: { id: tenantId },
-        status: Not(SubscriptionStatus.CANCELLED),
-        deleted_at: IsNull(),
-      },
-      relations: { plan: true },
-      order: { created_at: 'DESC' },
-    });
-    // No plan means no seat cap to enforce. This used to throw a bare 404
-    // ("No active subscription found for this tenant"), which surfaced to an
-    // operator inviting staff as a confusing not-found rather than anything to
-    // do with billing — and blocked tenants the platform had deliberately
-    // granted access to.
-    if (!subscription) return;
-=======
     // The row the access decision was made from — not "the newest
     // non-cancelled one", which is a different selection.
     const subscription = await this.loadPlanSubscription(
@@ -896,7 +702,6 @@ export class UsageService {
       manager,
     );
     if (!subscription) throw this.planVanished();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const limitRaw = (subscription.plan as unknown as Record<string, unknown>)
       .max_users;
     if (limitRaw === null || limitRaw === undefined) return; // unlimited
@@ -920,11 +725,7 @@ export class UsageService {
       .getRepository(User)
       .count({ where: { tenant: { id: tenantId } as Tenant } });
     if (currentUsers + amount > limit) {
-<<<<<<< HEAD
-      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-=======
       throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         message: `Plan limit reached for max_users (${currentUsers}/${limit})`,
         publicContext: {
           limit: 'max_users',
@@ -1247,9 +1048,6 @@ export class UsageService {
     };
   }
 
-<<<<<<< HEAD
-  /** Non-throwing current subscription WITH plan (for the unified breakdown). */
-=======
   /**
    * Non-throwing current subscription WITH plan (for the unified breakdown).
    *
@@ -1267,7 +1065,6 @@ export class UsageService {
    * so the query builder injects the identical predicate for the main alias
    * automatically — one fewer copy that could drift.
    */
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   private findCurrentSubscriptionWithPlan(
     tenantId: string,
     manager?: EntityManager,
@@ -1275,17 +1072,6 @@ export class UsageService {
     const repo = manager
       ? manager.getRepository(Subscription)
       : this.subscriptions;
-<<<<<<< HEAD
-    return repo.findOne({
-      where: {
-        tenant: { id: tenantId },
-        status: Not(SubscriptionStatus.CANCELLED),
-        deleted_at: IsNull(),
-      },
-      relations: { plan: true },
-      order: { created_at: 'DESC' },
-    });
-=======
     const tenantFk = this.fk(repo, 'tenant');
     return repo
       .createQueryBuilder('s')
@@ -1309,33 +1095,11 @@ export class UsageService {
       throw new Error(`${repo.metadata.name}.${property} has no join column`);
     }
     return column;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   // ──────────────────────────── Private helpers ──────────────────────────── //
 
   /**
-<<<<<<< HEAD
-   * The plan to enforce against — or a POLICY DENIAL when there is none.
-   *
-   * This replaces a `resolveSubscription()` that threw
-   * `404 No active subscription found for this tenant`, and it is the last
-   * place that message could still reach a client. The problem was not the
-   * absence of a subscription; it was WHO decided. `isEnforced` reports `true`
-   * for a DENIED tenant on purpose (fail closed on worker and bot paths that
-   * never meet a guard), so "enforced but no plan" arrived here meaning
-   * "refused", and the usage layer answered it with a bare not-found about the
-   * platform's own billing internals — on public booking and guest chat, to
-   * unauthenticated visitors.
-   *
-   * Now the question goes back to the authority. `assertAccess` raises the
-   * platform's standard access-denied error, whose public payload carries only
-   * the access source and the capability; the subscription state stays in
-   * `internalContext`. A `null` return means access IS allowed and there is
-   * simply no plan — possible in shadow mode, or when a grant lands between
-   * `isEnforced` and this read — and the caller records usage without a cap
-   * rather than inventing one.
-=======
    * The plan quotas apply against for this call, or `null` when none do,
    * decided by the access authority and never re-derived here.
    *
@@ -1349,36 +1113,11 @@ export class UsageService {
    * authority had just refused (newest row PENDING_PAYMENT, or an older ACTIVE
    * row masked by a newer CANCELLED one) was still metered and admitted on
    * every path with no route guard (public booking, waitlist accept, AI).
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    *
    * FND-047: `manager` is threaded through both reads so a call from inside an
    * open `dataSource.transaction()` reuses that transaction's own connection
    * instead of borrowing a second one from the pool.
    */
-<<<<<<< HEAD
-  private async requirePlanOrDeny(
-    tenantId: string,
-    metric: UsageMetric,
-    manager?: EntityManager,
-  ): Promise<Subscription | null> {
-    const subscription = await this.findCurrentSubscriptionWithPlan(
-      tenantId,
-      manager,
-    );
-    if (subscription) return subscription;
-
-    await this.access.assertAccess(
-      tenantId,
-      featuresForMetric(metric)[0] ?? null,
-      {
-        surface: 'service',
-        detail: `UsageService.meter:${metric}`,
-      },
-    );
-    return null;
-  }
-
-=======
   private async enforcedPlan(
     tenantId: string,
     featureKeys: readonly string[],
@@ -1427,7 +1166,6 @@ export class UsageService {
     });
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** Non-throwing variant for best-effort metering (returns null when none). Same FND-047 manager-threading rule as `resolveSubscription`. */
   private findCurrentSubscription(
     tenantId: string,

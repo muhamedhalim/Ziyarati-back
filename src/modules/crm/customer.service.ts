@@ -19,8 +19,6 @@ import { UpdateCustomerDto } from './dto/update-customer.dto';
 import { QueryCustomersDto } from './dto/query-customers.dto';
 import { SearchCustomersDto } from './dto/search-customers.dto';
 import { UsageService } from '../subscription-billing/usage.service';
-<<<<<<< HEAD
-=======
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
 
 /** How a consent change reached us — recorded with the date, never inferred later. */
@@ -81,7 +79,6 @@ function normalizePersonName(name: string | null | undefined): string {
     .trim()
     .toLowerCase();
 }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * Customers — the core CRM aggregate root.
@@ -90,16 +87,6 @@ function normalizePersonName(name: string | null | undefined): string {
  * query filters `where: { tenant: { id: tenantId } }` and the tenant always comes
  * from TenantContext (never from input). Supports soft delete (`deleted_at`).
  *
-<<<<<<< HEAD
- * Schema notes: `phone` and `email` are both NOT-NULL and unique PER TENANT
- * (FND-040/M-01 — email was globally unique before; two tenants can now
- * legitimately share a customer's email). Phone uniqueness is pre-checked
- * tenant-scoped for a friendly 409; email uniqueness is enforced by the DB
- * constraint alone (mapped to 409 by `typeorm-error.mapper.ts`, which
- * tolerates both the old global and new tenant-scoped constraint names
- * during the deploy window) — deliberately not pre-checked here, to avoid
- * any cross-tenant read.
-=======
  * Schema notes: `phone` and `email` are both NOT-NULL. `phone` is deliberately
  * NOT unique — multiple customers may legitimately share one (e.g. a shared
  * household line). `email` is unique PER TENANT among LIVE rows (FND-040/M-01 —
@@ -111,7 +98,6 @@ function normalizePersonName(name: string | null | undefined): string {
  * friendly 409. "Among LIVE rows" means a soft-deleted customer's email/
  * national_id is freed up for reuse — see
  * migration CrmCustomerSoftDeleteAwareUniqueness1730059000000.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  */
 @Injectable()
 export class CustomerService {
@@ -119,24 +105,6 @@ export class CustomerService {
     @InjectRepository(Customer)
     private readonly customers: Repository<Customer>,
     private readonly usage: UsageService,
-<<<<<<< HEAD
-  ) {}
-
-  async create(tenantId: string, dto: CreateCustomerDto): Promise<Customer> {
-    // `max_customers` is a real plan cap and this is the deliberate "add a
-    // patient" action, so it is the right place to refuse. Deliberately NOT
-    // applied to `findOrCreateForBooking` below: refusing there would abort a
-    // booking for a patient already mid-conversation with the clinic, turning a
-    // billing limit into a lost appointment. Scoped to CRM via
-    // `RESOURCE_LIMIT_FEATURE`, so a tenant running on a super-admin grant (no
-    // plan, `UNMETERED_BY_PLAN`) passes rather than 404ing.
-    await this.usage.assertResourceWithinLimit(
-      tenantId,
-      'customers',
-      await this.customers.count({ where: { tenant: { id: tenantId } } }),
-    );
-    await this.assertPhoneUnique(tenantId, dto.phone);
-=======
     private readonly staffScope: StaffScopeService,
     // Optional: records consent changes. Built without it, consent is still
     // stamped on the row, just not written to the activity trail.
@@ -155,7 +123,6 @@ export class CustomerService {
     // with the clinic, turning a billing limit into a lost appointment. Scoped to
     // CRM via `RESOURCE_LIMIT_FEATURE`, so a tenant running on a super-admin
     // grant (no plan, `UNMETERED_BY_PLAN`) passes rather than 404ing.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (dto.national_id) {
       await this.assertNationalIdUnique(tenantId, dto.national_id);
     }
@@ -180,9 +147,6 @@ export class CustomerService {
       has_health_insurance: dto.has_health_insurance,
     });
     this.applyChronicDiseasesRule(customer);
-<<<<<<< HEAD
-    return this.customers.save(customer);
-=======
     // Consent given at creation is stamped with when and how, like any later change.
     if (customer.marketing_opt_in) {
       customer.marketing_opt_in_at = new Date();
@@ -300,57 +264,6 @@ export class CustomerService {
       if (supplied) return createWith(undefined);
       throw err;
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
-  }
-
-  /**
-   * Find-or-create the patient for a bot-driven booking, INSIDE `tenantId`.
-   *
-   * Promoted here from `WhatsappInboundAiService.findOrCreateCustomer` so the
-   * public AI flow and the WhatsApp flow share one implementation instead of
-   * growing a second, subtly different one.
-   *
-   * Tenant isolation is structural rather than conventional: `customers` is
-   * uniquely indexed on `(tenantId, phone)` and `(tenantId, email)`, so the
-   * SAME person booking at two clinics necessarily gets two independent rows.
-   * Neither clinic can see the other's — including notes, chronic diseases and
-   * insurance status, which hang off the customer row.
-   *
-   * `email` is NOT NULL, so a synthetic tenant-unique address is minted when
-   * the patient doesn't give one — the same convention the WhatsApp bridge uses.
-   * The `23505` retry closes the race where two concurrent turns both miss the
-   * lookup and both insert.
-   */
-  async findOrCreateForBooking(
-    tenantId: string,
-    input: { fullName?: string; phone: string; email?: string },
-  ): Promise<Customer> {
-    const phone = input.phone.trim();
-
-    const existing = await this.customers.findOne({
-      where: { tenant: { id: tenantId }, phone },
-    });
-    if (existing) return existing;
-
-    try {
-      return await this.create(tenantId, {
-        full_name: input.fullName,
-        phone,
-        // Globally-unique synthetic address (the column is NOT NULL and unique
-        // per tenant); tenantId + phone guarantees no collision.
-        email:
-          input.email?.trim() ||
-          `patient+${tenantId}-${phone}@booking.internal`,
-        source: 'public_ai',
-      } as CreateCustomerDto);
-    } catch (err) {
-      // Concurrent insert won the race — re-read rather than failing the booking.
-      const raced = await this.customers.findOne({
-        where: { tenant: { id: tenantId }, phone },
-      });
-      if (raced) return raced;
-      throw err;
-    }
   }
 
   async update(
@@ -396,9 +309,6 @@ export class CustomerService {
       throw new AppError(ErrorCode.FORBIDDEN, {
         message: `Changing ${refused.join(', ')} requires crm.customers.manage`,
       });
-    }
-    if (dto.national_id && dto.national_id !== customer.national_id) {
-      await this.assertNationalIdUnique(tenantId, dto.national_id, id);
     }
 
     return this.applyUpdate(tenantId, id, customer, dto, {
@@ -471,8 +381,6 @@ export class CustomerService {
       customer.date_of_birth = date_of_birth
         ? new Date(date_of_birth)
         : undefined;
-<<<<<<< HEAD
-=======
     }
     this.applyChronicDiseasesRule(customer);
 
@@ -485,9 +393,7 @@ export class CustomerService {
     if (consentChanged && isOptedIn) {
       customer.marketing_opt_in_at = new Date();
       customer.marketing_opt_in_source = source;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
-    this.applyChronicDiseasesRule(customer);
 
     const saved = await this.customers.save(customer);
     if (consentChanged) {
@@ -503,8 +409,6 @@ export class CustomerService {
     return saved;
   }
 
-<<<<<<< HEAD
-=======
   /** Who changed whose consent, and how. Ids and booleans only — no contact details. */
   private async auditConsent(
     tenantId: string,
@@ -525,7 +429,6 @@ export class CustomerService {
     });
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /**
    * Authoritative (not just DTO-level) enforcement of the chronic-disease
    * cross-field rule — the frontend and `@ValidateIf` on the DTO both check
@@ -581,8 +484,6 @@ export class CustomerService {
       throw new AppError(ErrorCode.NOT_FOUND, {
         message: 'Customer not found',
       });
-<<<<<<< HEAD
-=======
     }
     if (!hasClinicalAccess && customer.profile) {
       const {
@@ -593,7 +494,6 @@ export class CustomerService {
         ...rest
       } = customer.profile;
       customer.profile = rest as typeof customer.profile;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
     return customer;
   }
@@ -694,12 +594,6 @@ export class CustomerService {
     customerId: string,
     source: string,
   ): Promise<void> {
-<<<<<<< HEAD
-    await this.customers.update(
-      { id: customerId, tenant: { id: tenantId } },
-      { opted_out_at: new Date(), opt_out_source: source },
-    );
-=======
     // An opt-out is also a withdrawal of marketing consent: leaving
     // `marketing_opt_in` true would keep the patient in every marketing audience
     // that only checks that flag. Read first so the audit row says what changed.
@@ -724,7 +618,6 @@ export class CustomerService {
         source === 'inbound_keyword' ? 'inbound_keyword' : 'staff',
       );
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
@@ -850,28 +743,6 @@ export class CustomerService {
       : this.customers.manager.transaction(run);
   }
 
-  private async assertNationalIdUnique(
-    tenantId: string,
-    nationalId: string,
-    excludeId?: string,
-  ): Promise<void> {
-    const existing = await this.customers.findOne({
-      where: { tenant: { id: tenantId }, national_id: nationalId },
-    });
-    if (existing && existing.id !== excludeId) {
-      throw new AppError(ErrorCode.CONFLICT, {
-        message: 'A customer with this ID number already exists',
-      });
-    }
-  }
-
-  /**
-   * Pre-check mirroring {@link assertPhoneUnique} — `national_id` is
-   * optional, so this is only ever called when a value is actually given.
-   * The partial unique index (`UQ_customers_tenant_national_id`) is the real
-   * backstop against a concurrent-insert race; this just gives the common
-   * case a friendly 409 instead of a raw constraint violation.
-   */
   private async assertNationalIdUnique(
     tenantId: string,
     nationalId: string,

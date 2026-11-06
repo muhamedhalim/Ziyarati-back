@@ -14,12 +14,8 @@ describe('MetaGraphClient.createTemplate', () => {
   const config = {
     graphVersion: 'v21.0',
     httpTimeoutMs: 10_000,
-<<<<<<< HEAD
-    graphUrl: (path: string) => `https://graph.facebook.com/v21.0/${path.replace(/^\//, '')}`,
-=======
     graphUrl: (path: string) =>
       `https://graph.facebook.com/v21.0/${path.replace(/^\//, '')}`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   } as unknown as MetaConfig;
 
   const ok = (body: unknown) => ({
@@ -45,13 +41,9 @@ describe('MetaGraphClient.createTemplate', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it('POSTs to the WABA message_templates edge with a JSON body and bearer token', async () => {
-<<<<<<< HEAD
-    fetchMock.mockResolvedValueOnce(ok({ id: '1234567890', status: 'PENDING', category: 'UTILITY' }));
-=======
     fetchMock.mockResolvedValueOnce(
       ok({ id: '1234567890', status: 'PENDING', category: 'UTILITY' }),
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const result = await client.createTemplate('waba-1', 'tok-1', {
       name: 'appointment_reminder_review_test',
@@ -66,12 +58,6 @@ describe('MetaGraphClient.createTemplate', () => {
       ],
     });
 
-<<<<<<< HEAD
-    expect(result).toEqual({ id: '1234567890', status: 'PENDING', category: 'UTILITY' });
-
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('https://graph.facebook.com/v21.0/waba-1/message_templates');
-=======
     expect(result).toEqual({
       id: '1234567890',
       status: 'PENDING',
@@ -82,7 +68,6 @@ describe('MetaGraphClient.createTemplate', () => {
     expect(url).toBe(
       'https://graph.facebook.com/v21.0/waba-1/message_templates',
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(init.method).toBe('POST');
     expect(init.headers.Authorization).toBe('Bearer tok-1');
     expect(init.headers['Content-Type']).toBe('application/json');
@@ -113,9 +98,6 @@ describe('MetaGraphClient.createTemplate', () => {
 
   it("surfaces Meta's rejection message as a 422 AppError", async () => {
     fetchMock.mockResolvedValueOnce(
-<<<<<<< HEAD
-      fail(400, { error: { message: 'Template name is invalid', code: 100, error_subcode: 2388042 } }),
-=======
       fail(400, {
         error: {
           message: 'Template name is invalid',
@@ -123,7 +105,6 @@ describe('MetaGraphClient.createTemplate', () => {
           error_subcode: 2388042,
         },
       }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
 
     await expect(
@@ -153,15 +134,11 @@ describe('MetaGraphClient.createTemplate', () => {
   });
 
   it('never puts the access token in the thrown error or the URL', async () => {
-<<<<<<< HEAD
-    fetchMock.mockResolvedValueOnce(fail(401, { error: { message: 'Invalid OAuth access token', code: 190 } }));
-=======
     fetchMock.mockResolvedValueOnce(
       fail(401, {
         error: { message: 'Invalid OAuth access token', code: 190 },
       }),
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const err = await client
       .createTemplate('waba-1', 'super-secret-token', {
@@ -186,8 +163,6 @@ describe('MetaGraphClient.createTemplate', () => {
     expect(init.headers['Content-Type']).toBeUndefined();
   });
 });
-<<<<<<< HEAD
-=======
 
 /**
  * Regression cover for the defect that broke Embedded Signup in production:
@@ -409,4 +384,3 @@ describe('MetaGraphClient — Coexistence', () => {
     });
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

@@ -17,9 +17,6 @@ import {
 } from '../../entities/enums';
 import { ErrorCode } from '../../common/errors';
 import {
-<<<<<<< HEAD
-  createMockRepository,
-=======
   SubscriptionActivatedEvent,
   SubscriptionCancelledEvent,
   SubscriptionPlanChangedEvent,
@@ -30,7 +27,6 @@ import {
   createMockRepository,
   createMockQueryBuilder,
   MockQueryBuilder,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   MockRepository,
 } from '../../../test/utils/mock-factories';
 
@@ -42,10 +38,6 @@ describe('SubscriptionService', () => {
   let service: SubscriptionService;
   let subscriptions: MockRepository;
   let plans: MockRepository;
-<<<<<<< HEAD
-  let billing: { generateInvoice: jest.Mock };
-  let access: { assertUsable: jest.Mock; invalidate: jest.Mock };
-=======
   let billing: {
     supportsCheckout: boolean;
     providerName: string;
@@ -62,7 +54,6 @@ describe('SubscriptionService', () => {
     isBillableAllowed: jest.Mock;
   };
   let emitter: { emit: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   const plan = (overrides = {}) => ({
     id: 'p1',
@@ -71,8 +62,6 @@ describe('SubscriptionService', () => {
     billing_cycle: BillingCycle.MONTHLY,
     ...overrides,
   });
-<<<<<<< HEAD
-=======
 
   /** The ONE in-memory subscription every `findOne` returns: the service mutates it in place. */
   const liveSub = (overrides: Record<string, unknown> = {}) => {
@@ -107,7 +96,6 @@ describe('SubscriptionService', () => {
     return sub;
   };
   let lastUpdate: MockQueryBuilder | undefined;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   beforeEach(async () => {
     subscriptions = createMockRepository();
@@ -122,11 +110,6 @@ describe('SubscriptionService', () => {
           : undefined,
     };
     plans = createMockRepository();
-<<<<<<< HEAD
-    billing = { generateInvoice: jest.fn().mockResolvedValue(undefined) };
-    access = {
-      assertUsable: jest.fn().mockResolvedValue(undefined),
-=======
     billing = {
       supportsCheckout: false, // the legacy world unless a test opts in
       providerName: 'tap',
@@ -140,15 +123,11 @@ describe('SubscriptionService', () => {
     access = {
       assertUsable: jest.fn().mockResolvedValue(undefined),
       isBillableAllowed: jest.fn().mockResolvedValue(true),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Every lifecycle transition busts the tenant's cached decisions — a plan
       // change alters both entitlement and quota policy.
       invalidate: jest.fn(),
     };
-<<<<<<< HEAD
-=======
     emitter = { emit: jest.fn() };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -174,14 +153,6 @@ describe('SubscriptionService', () => {
             get: jest.fn((k: string) => (k === 'NODE_ENV' ? 'test' : 14)),
           },
         },
-<<<<<<< HEAD
-        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
-        {
-          provide: ConfigService,
-          useValue: { get: jest.fn().mockReturnValue(14) },
-        },
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ],
     }).compile();
     service = moduleRef.get(SubscriptionService);
@@ -197,14 +168,6 @@ describe('SubscriptionService', () => {
   describe('create', () => {
     const created = (status: SubscriptionStatus) => {
       subscriptions.save.mockResolvedValueOnce({ id: 'sub1' });
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-        id: 'sub1',
-        status: SubscriptionStatus.ACTIVE,
-        ends_at: future,
-        plan: plan(),
-      });
-=======
       subscriptions.findOne
         .mockResolvedValueOnce(null) // no existing subscription
         .mockResolvedValueOnce({
@@ -218,7 +181,6 @@ describe('SubscriptionService', () => {
     it('creates a paid subscription ACTIVE and issues a legacy (kind-less) first invoice when no provider can check out', async () => {
       plans.findOne.mockResolvedValueOnce(plan());
       created(SubscriptionStatus.ACTIVE);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       const res = await service.create(TENANT, { planId: 'p1' } as any);
 
@@ -339,18 +301,7 @@ describe('SubscriptionService', () => {
 
     it('does not invoice a trial subscription', async () => {
       plans.findOne.mockResolvedValueOnce(plan());
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce(null);
-      subscriptions.save.mockResolvedValueOnce({ id: 'sub1' });
-      subscriptions.findOne.mockResolvedValueOnce({
-        id: 'sub1',
-        status: SubscriptionStatus.TRIAL,
-        ends_at: future,
-        plan: plan(),
-      });
-=======
       created(SubscriptionStatus.TRIAL);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await service.create(TENANT, { planId: 'p1', startTrial: true } as any);
       expect(billing.generateInvoice).not.toHaveBeenCalled();
     });
@@ -373,21 +324,6 @@ describe('SubscriptionService', () => {
     });
   });
 
-<<<<<<< HEAD
-  describe('changePlan', () => {
-    it('switches plans and invoices the new price', async () => {
-      subscriptions.findOne.mockResolvedValueOnce({
-        id: 'sub1',
-        plan: { id: 'p1' },
-      }); // getActiveSubscription
-      plans.findOne.mockResolvedValueOnce(plan({ id: 'p2', price: 200 }));
-      subscriptions.findOne.mockResolvedValueOnce({
-        id: 'sub1',
-        status: SubscriptionStatus.ACTIVE,
-        ends_at: future,
-        plan: plan({ id: 'p2' }),
-      });
-=======
   // ─────────────────────────────── changePlan ───────────────────────────── //
 
   describe('changePlan — no provider can check out (legacy)', () => {
@@ -416,7 +352,6 @@ describe('SubscriptionService', () => {
     it('an already-lapsed period gets a fresh invoice period rather than an end before its start', async () => {
       liveSub({ plan: plan({ id: 'p1' }), ends_at: past });
       plans.findOne.mockResolvedValueOnce(plan({ id: 'p2', price: 200 }));
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await service.changePlan(TENANT, { planId: 'p2' } as any);
       const [, , , start, end] = billing.generateInvoice.mock
         .calls[0] as Date[];
@@ -424,55 +359,6 @@ describe('SubscriptionService', () => {
     });
 
     it('rejects changing to the same plan', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-        id: 'sub1',
-        plan: { id: 'p1' },
-      });
-      await expect(
-        service.changePlan(TENANT, { planId: 'p1' } as any),
-      ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
-    });
-  });
-
-  describe('cancel / reactivate', () => {
-    it('cancels immediately when not at period end', async () => {
-      subscriptions.findOne
-        .mockResolvedValueOnce({
-          id: 'sub1',
-          plan: { id: 'p1' },
-          status: SubscriptionStatus.ACTIVE,
-        })
-        .mockResolvedValueOnce({
-          id: 'sub1',
-          status: SubscriptionStatus.CANCELLED,
-          ends_at: future,
-          plan: plan(),
-        });
-      await service.cancel(TENANT, { cancelAtPeriodEnd: false } as any);
-      expect(subscriptions.save).toHaveBeenCalledWith(
-        expect.objectContaining({ status: SubscriptionStatus.CANCELLED }),
-      );
-    });
-
-    it('reactivate rejects an already-active subscription', async () => {
-      subscriptions.findOne.mockResolvedValueOnce({
-        id: 'sub1',
-        status: SubscriptionStatus.ACTIVE,
-        plan: plan(),
-      });
-      await expect(service.reactivate(TENANT)).rejects.toMatchObject({
-        code: ErrorCode.CONFLICT,
-      });
-    });
-
-    it('reactivate renews an expired subscription window', async () => {
-      subscriptions.findOne.mockResolvedValueOnce({
-        id: 'sub1',
-        status: SubscriptionStatus.PAST_DUE,
-        ends_at: past,
-        plan: plan(),
-=======
       liveSub({ plan: plan({ id: 'p1' }) });
       await expect(
         service.changePlan(TENANT, { planId: 'p1' } as any),
@@ -1352,7 +1238,6 @@ describe('SubscriptionService', () => {
       const sub = liveSub({
         status: SubscriptionStatus.PAST_DUE,
         ends_at: past,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
       const res = await service.reactivate(TENANT);
       expect(res.subscription.status).toBe(SubscriptionStatus.ACTIVE);
@@ -1374,54 +1259,9 @@ describe('SubscriptionService', () => {
     });
   });
 
-<<<<<<< HEAD
-  describe('getEffectiveStatus / getCurrent', () => {
-    // FND-031: the OLD 'EXPIRED' derivation made an active-past-end-date
-    // subscription silently unusable forever — no grace, no notice, no path
-    // back (the exact "silent lapse" this finding fixes). It now LIVE-derives
-    // into PAST_DUE (== expired-in-grace, full capabilities preserved),
-    // matching the real "ACTIVE --ends_at reached--> PAST_DUE" transition
-    // instead of a separate limbo state.
-    it('derives PAST_DUE (not the old EXPIRED limbo) for an active subscription past its end date', () => {
-      expect(
-        service.getEffectiveStatus({
-          status: SubscriptionStatus.ACTIVE,
-          ends_at: past,
-        } as any),
-      ).toBe(SubscriptionStatus.PAST_DUE);
-    });
-
-    it('derives GRACE_EXPIRED for a PAST_DUE subscription whose grace window has elapsed', () => {
-      const longAgo = new Date(Date.now() - 30 * 86_400_000);
-      expect(
-        service.getEffectiveStatus(
-          {
-            status: SubscriptionStatus.PAST_DUE,
-            ends_at: past,
-            grace_started_at: longAgo,
-          } as any,
-          /* graceDurationDays */ 7,
-        ),
-      ).toBe(SubscriptionStatus.GRACE_EXPIRED);
-    });
-
-    it('stays PAST_DUE while still within the grace window', () => {
-      const justNow = new Date(Date.now() - 60_000);
-      expect(
-        service.getEffectiveStatus(
-          {
-            status: SubscriptionStatus.PAST_DUE,
-            ends_at: past,
-            grace_started_at: justNow,
-          } as any,
-          7,
-        ),
-      ).toBe(SubscriptionStatus.PAST_DUE);
-=======
   describe('reactivate — D2 (a provider that can check out is bound)', () => {
     beforeEach(() => {
       billing.supportsCheckout = true;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('PENDING_PAYMENT: nothing new is issued — the same open invoice is handed back', async () => {
@@ -1635,18 +1475,12 @@ describe('SubscriptionService', () => {
     }
 
     it('getCurrent throws when there is no subscription', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce(null);
-=======
       mockCurrentOnce(null);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(service.getCurrent(TENANT)).rejects.toMatchObject({
         code: ErrorCode.NOT_FOUND,
       });
     });
 
-<<<<<<< HEAD
-=======
     // T046 — the mandatory per-site assertion set (identical result, empty
     // for a foreign tenant, soft-delete exclusion left to TypeORM rather
     // than hand-written, statement count).
@@ -1741,7 +1575,6 @@ describe('SubscriptionService', () => {
       expect(qb.skip).not.toHaveBeenCalled();
     });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // The `assertUsable` pass-through this used to cover is gone: it had no
     // callers, and being tenant-WIDE it could never carry the capability a
     // route was gating, so adopting it would have re-created the split where a
@@ -1749,12 +1582,8 @@ describe('SubscriptionService', () => {
     // asserted through AccessControlService with a FeatureKey in hand.
 
     // FR-B007d: read access (isUsable) is preserved in EVERY non-terminal
-<<<<<<< HEAD
-    // state, including grace-expired — only CANCELLED/SUSPENDED are not usable.
-=======
     // state, including grace-expired — only CANCELLED/SUSPENDED, and a
     // subscription not paid for yet (PENDING_PAYMENT), are not usable.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it.each([
       [SubscriptionStatus.ACTIVE, true],
       [SubscriptionStatus.TRIAL, true],
@@ -1762,10 +1591,7 @@ describe('SubscriptionService', () => {
       [SubscriptionStatus.GRACE_EXPIRED, true],
       [SubscriptionStatus.CANCELLED, false],
       [SubscriptionStatus.SUSPENDED, false],
-<<<<<<< HEAD
-=======
       [SubscriptionStatus.PENDING_PAYMENT, false],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ])(
       'isUsable(%s) === %s (read access preserved through grace)',
       (status, expected) => {
@@ -1774,18 +1600,6 @@ describe('SubscriptionService', () => {
         );
       },
     );
-<<<<<<< HEAD
-  });
-
-  describe('assertBillableActionAllowed (FND-031/T082)', () => {
-    it('refuses a billable/usage-increasing action once grace-expired', async () => {
-      subscriptions.findOne.mockResolvedValueOnce({
-        id: 'sub1',
-        status: SubscriptionStatus.GRACE_EXPIRED,
-        ends_at: past,
-        plan: plan(),
-      });
-=======
 
     it.each([
       [SubscriptionStatus.PENDING_PAYMENT, 'pending-payment'],
@@ -1805,39 +1619,11 @@ describe('SubscriptionService', () => {
     // subscription table here.
     it('refuses a billable/usage-increasing action when the decision says billing-restricted', async () => {
       access.isBillableAllowed.mockResolvedValue(false);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(
         service.assertBillableActionAllowed(TENANT),
       ).rejects.toMatchObject({
         code: ErrorCode.SUBSCRIPTION_GRACE_EXPIRED,
       });
-<<<<<<< HEAD
-    });
-
-    it('allows a billable action during expired-in-grace (PAST_DUE) — full capabilities unchanged', async () => {
-      subscriptions.findOne.mockResolvedValueOnce({
-        id: 'sub1',
-        status: SubscriptionStatus.PAST_DUE,
-        ends_at: past,
-        grace_started_at: new Date(),
-        plan: plan(),
-      });
-      await expect(
-        service.assertBillableActionAllowed(TENANT),
-      ).resolves.toBeUndefined();
-    });
-
-    it('allows a billable action for an active subscription', async () => {
-      subscriptions.findOne.mockResolvedValueOnce({
-        id: 'sub1',
-        status: SubscriptionStatus.ACTIVE,
-        ends_at: future,
-        plan: plan(),
-      });
-      await expect(
-        service.assertBillableActionAllowed(TENANT),
-      ).resolves.toBeUndefined();
-=======
       expect(subscriptions.findOne).not.toHaveBeenCalled();
     });
 
@@ -1847,7 +1633,6 @@ describe('SubscriptionService', () => {
         service.assertBillableActionAllowed(TENANT),
       ).resolves.toBeUndefined();
       expect(subscriptions.findOne).not.toHaveBeenCalled();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   });
 });

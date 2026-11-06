@@ -29,12 +29,9 @@ describe('AiTrainingFileService physical indexing', () => {
         select: jest.fn().mockReturnThis(),
         getRawOne: jest.fn().mockResolvedValue({ bytes: '0' }),
       })),
-<<<<<<< HEAD
-=======
     };
     const dataSource = {
       query: jest.fn().mockResolvedValue([[{ id: 'claimed' }], 1]),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     };
     const ingestion = {
       ingestDocument: jest
@@ -47,10 +44,7 @@ describe('AiTrainingFileService physical indexing', () => {
         .fn()
         .mockResolvedValue(Buffer.from('Arabic العربية\nEnglish FAQ')),
       assertKeyBelongsToTenant: jest.fn(),
-<<<<<<< HEAD
-=======
       assertKeyInDocType: jest.fn(),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     };
     // Batch OFF + small file → the policy resolves to the synchronous STANDARD path.
     const batch = { isConfigured: jest.fn().mockReturnValue(false) };
@@ -80,15 +74,6 @@ describe('AiTrainingFileService physical indexing', () => {
       // lifecycle, so the cap is a satisfied no-op here.
       {
         assertResourceWithinLimit: jest.fn().mockResolvedValue(undefined),
-<<<<<<< HEAD
-      } as any,
-    );
-    return { service, file, files, statuses, ingestion, storage, agents };
-  }
-
-  it('does not become INDEXED until fetch, extraction, chunking, embedding, and persistence complete', async () => {
-    const { service, statuses, ingestion } = setup();
-=======
         // The authoritative, atomic check-and-insert (BAO-06): a satisfied
         // pass-through whose transaction manager serves the same mock repository.
         withCountCap: jest.fn(
@@ -114,7 +99,6 @@ describe('AiTrainingFileService physical indexing', () => {
 
   it('does not become INDEXED until fetch, extraction, chunking, embedding, and persistence complete', async () => {
     const { service, statuses, ingestion, dataSource } = setup();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     let resolve!: (value: {
       chunks: number;
       embedded: number;
@@ -141,14 +125,7 @@ describe('AiTrainingFileService physical indexing', () => {
     resolve({ chunks: 1, embedded: 1, deduplicated: 0 });
     const result = await processing;
     expect(result.status).toBe(TRAINING_FILE_STATUS.INDEXED);
-<<<<<<< HEAD
-    expect(statuses).toEqual([
-      TRAINING_FILE_STATUS.PROCESSING,
-      TRAINING_FILE_STATUS.INDEXED,
-    ]);
-=======
     expect(statuses).toEqual([TRAINING_FILE_STATUS.INDEXED]);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   it('cleans partial chunks and records a safe FAILED status when indexing fails', async () => {
@@ -179,8 +156,6 @@ describe('AiTrainingFileService physical indexing', () => {
     expect(uploaded.status).toBe(TRAINING_FILE_STATUS.PENDING);
   });
 
-<<<<<<< HEAD
-=======
   it('registers a training file only for a key bound to the ai_training docType (CR-40)', async () => {
     const { service, files, storage } = setup();
     storage.assertKeyInDocType.mockImplementationOnce(() => {
@@ -203,7 +178,6 @@ describe('AiTrainingFileService physical indexing', () => {
     expect(files.save).not.toHaveBeenCalled();
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('indexes a file with no agent (uploaded before the Admin provisioned one) — never blocked by AGENT_REQUIRED', async () => {
     const { service, statuses, ingestion } = setup('TXT', false);
     const result = await service.process('tenant-1', 'file-1');
@@ -219,15 +193,9 @@ describe('AiTrainingFileService physical indexing', () => {
   });
 
   it('fails unsupported extractor types honestly instead of reporting false success', async () => {
-<<<<<<< HEAD
-    const { service, storage, ingestion, file } = setup('PDF');
-    await expect(service.process('tenant-1', 'file-1')).rejects.toThrow(
-      'No text extractor is configured for PDF.',
-=======
     const { service, storage, ingestion, file } = setup('XLS');
     await expect(service.process('tenant-1', 'file-1')).rejects.toThrow(
       'No text extractor is configured for XLS.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     expect(storage.downloadObject).not.toHaveBeenCalled();
     expect(ingestion.ingestDocument).not.toHaveBeenCalled();

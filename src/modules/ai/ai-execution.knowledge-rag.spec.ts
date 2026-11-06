@@ -7,16 +7,11 @@ import { AiExecutionService } from './ai-execution.service';
 import { SendMessageDto } from './dto/send-message.dto';
 import { AiPromptBudgetService } from './prompt/ai-prompt-budget.service';
 import {
-<<<<<<< HEAD
-  DEFAULT_ASSISTANT_SYSTEM_PROMPT,
-  DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT,
-=======
   CLINIC_DIRECTIVES_HEADER,
   CLINIC_INSTRUCTIONS_HEADER,
   DEFAULT_ASSISTANT_SYSTEM_PROMPT,
   DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT,
   DEFAULT_WHATSAPP_SYSTEM_PROMPT,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 } from './prompt/default-system-prompt';
 import {
   AI_PUBLIC_BOOKING_TOOLS,
@@ -66,8 +61,6 @@ interface Options {
   bookingContext?: string | null;
   /** Per-call booking blocks, so a mid-loop refresh can be observed. */
   bookingContexts?: Array<string | null>;
-<<<<<<< HEAD
-=======
   /**
    * Directives (Prompts tab) the store holds, by tenant id, with the active flag
    * and the agent they are assigned to. The fake store filters the way the real
@@ -81,7 +74,6 @@ interface Options {
   }>;
   /** Make the directive read fail, to prove a turn still completes. */
   directivesFail?: boolean;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 function build(opts: Options = {}) {
@@ -158,21 +150,15 @@ function build(opts: Options = {}) {
    */
   const describeSelection = jest.fn().mockImplementation(async () => {
     const next = (opts.bookingContexts ?? [])[
-<<<<<<< HEAD
-      Math.min(describeSelection.mock.calls.length - 1, (opts.bookingContexts?.length ?? 1) - 1)
-=======
       Math.min(
         describeSelection.mock.calls.length - 1,
         (opts.bookingContexts?.length ?? 1) - 1,
       )
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ];
     return next ?? opts.bookingContext ?? null;
   });
   const bookingContext = { describeSelection };
 
-<<<<<<< HEAD
-=======
   const directiveRows = opts.directiveRows ?? [];
   const findActiveForTurn = jest
     .fn()
@@ -188,7 +174,6 @@ function build(opts: Options = {}) {
         .map((r) => r.content);
     });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   const service = new AiExecutionService(
     aiConversations as never,
     messages as never,
@@ -241,10 +226,7 @@ function build(opts: Options = {}) {
     config,
     { getTyped: jest.fn().mockResolvedValue(0.2) } as never,
     bookingContext as never,
-<<<<<<< HEAD
-=======
     { findActiveForTurn } as never,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   );
 
   const turn = () =>
@@ -295,11 +277,8 @@ function build(opts: Options = {}) {
     dataSource,
     manager,
     describeSelection,
-<<<<<<< HEAD
-=======
     findActiveForTurn,
     directiveRows,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     sentMessages,
     systemMessage,
     systemMessages,
@@ -478,11 +457,7 @@ describe('Default system prompt — agent-less turns are no longer instruction-f
     expect(f.systemMessage()).toBe(DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT);
   });
 
-<<<<<<< HEAD
-  it("an Admin-provisioned agent's own prompt still wins over the platform default", async () => {
-=======
   it("F-12: an agent's own prompt is added ON TOP of the platform default, never in place of it", async () => {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const f = build({
       agent: {
         id: 'agent-1',
@@ -492,9 +467,6 @@ describe('Default system prompt — agent-less turns are no longer instruction-f
 
     await f.turn();
 
-<<<<<<< HEAD
-    expect(f.systemMessage()).toBe("You are Dr. Nour's receptionist.");
-=======
     const sent = f.systemMessage() ?? '';
     // The core comes first, whole — the safety, scope and no-invention rules survive.
     expect(sent.startsWith(DEFAULT_ASSISTANT_SYSTEM_PROMPT)).toBe(true);
@@ -502,7 +474,6 @@ describe('Default system prompt — agent-less turns are no longer instruction-f
     // The clinic's text follows, framed as subordinate to it.
     expect(sent).toContain(CLINIC_INSTRUCTIONS_HEADER);
     expect(sent.endsWith("You are Dr. Nour's receptionist.")).toBe(true);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   it('falls back to the default when an agent exists but carries a blank prompt', async () => {
@@ -519,10 +490,6 @@ describe('Default system prompt — agent-less turns are no longer instruction-f
       DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT,
     ]) {
       expect(prompt).toContain('<knowledge>');
-<<<<<<< HEAD
-      expect(prompt).toMatch(/ANSWER FROM IT DIRECTLY/);
-      expect(prompt).toMatch(/Never invent facts/);
-=======
       expect(prompt).toMatch(/Answer from it directly/);
       expect(prompt).toMatch(/Never invent facts/);
       // The precedence rule, which <knowledge> alone could not give: a clinic's
@@ -531,7 +498,6 @@ describe('Default system prompt — agent-less turns are no longer instruction-f
       // could answer "what are your hours?" from a stale document while a
       // `get_branch_info` call sat unused.
       expect(prompt).toMatch(/LIVE FACTS COME FROM A TOOL/);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
   });
 
@@ -542,12 +508,6 @@ describe('Default system prompt — agent-less turns are no longer instruction-f
     // Same rule as before, now stated in both directions: an empty tool result
     // never erases <knowledge>, and <knowledge> never establishes bookability.
     expect(DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT).toMatch(
-<<<<<<< HEAD
-      /empty or failed tool result never erases what <knowledge> states/,
-    );
-    expect(DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT).toMatch(
-      /is NOT evidence that it can be booked/,
-=======
       /empty tool result never erases what <knowledge> says/,
     );
     expect(DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT).toMatch(
@@ -562,7 +522,6 @@ describe('Default system prompt — agent-less turns are no longer instruction-f
     );
     expect(DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT).toMatch(
       /when does Dr X work[\s\S]*-> get_doctor_schedule/,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     // Booking is still explicitly a tool job — the prompt must not talk the
     // model out of the booking flow it is there to run.
@@ -732,13 +691,9 @@ describe('Tool routing — a tool result never displaces the Knowledge', () => {
     )!;
 
     expect(searchClinics.parameters.properties).toHaveProperty('cityId');
-<<<<<<< HEAD
-    expect(searchClinics.description).toMatch(/NEVER put a city name in `query`/);
-=======
     expect(searchClinics.description).toMatch(
       /NEVER put a city name in `query`/,
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // Calling it bare is the documented answer to "whatever you have".
     expect(searchClinics.description).toMatch(/NO arguments/);
   });
@@ -946,8 +901,6 @@ describe('Model and agent selection remain platform-controlled', () => {
     expect(f.rag.retrieve.mock.calls[0][1]).toBeNull();
   });
 });
-<<<<<<< HEAD
-=======
 
 // ───────────────────── Clinic directives (Prompts tab of /app/ai) ────────────
 //
@@ -1260,4 +1213,3 @@ describe('Clinic directives — failure handling', () => {
     expect(f.systemMessage()).toBe(DEFAULT_ASSISTANT_SYSTEM_PROMPT);
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

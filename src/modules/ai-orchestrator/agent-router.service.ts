@@ -13,29 +13,6 @@ import { AGENT_ROLE, AgentRole, AiSession } from './ai-channel.constants';
 const ROLE_KEYWORDS: { role: AgentRole; patterns: RegExp }[] = [
   {
     role: AGENT_ROLE.BOOKING,
-<<<<<<< HEAD
-    patterns: /\b(book|appointment|reschedul|cancel|availab|slot|schedul)/i,
-  },
-  {
-    role: AGENT_ROLE.BILLING,
-    patterns: /\b(invoice|payment|refund|price|cost|bill|charge|pay)/i,
-  },
-  {
-    role: AGENT_ROLE.MEDICAL_FAQ,
-    patterns: /\b(symptom|pain|treatment|medic|doctor|diagnos|procedure)/i,
-  },
-  {
-    role: AGENT_ROLE.REVIEW,
-    patterns: /\b(review|rating|feedback|complain|satisf)/i,
-  },
-  {
-    role: AGENT_ROLE.SUPPORT,
-    patterns: /\b(help|support|issue|problem|error|not working)/i,
-  },
-  {
-    role: AGENT_ROLE.CRM,
-    patterns: /\b(profile|my (info|details)|update my|contact)/i,
-=======
     patterns:
       /\b(book|appointment|reschedul|cancel|availab|slot|schedul)|(?:حجز|احجز|أحجز|موعد|مواعيد|إلغاء|الغاء|الغي|ألغي|تأجيل|أجل|متاح|متوفر)/i,
   },
@@ -63,7 +40,6 @@ const ROLE_KEYWORDS: { role: AgentRole; patterns: RegExp }[] = [
     role: AGENT_ROLE.CRM,
     patterns:
       /\b(profile|my (info|details)|update my|contact)|(?:ملفي|بياناتي|معلوماتي|حدث\s+بياناتي|تواصل)/i,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   },
 ];
 

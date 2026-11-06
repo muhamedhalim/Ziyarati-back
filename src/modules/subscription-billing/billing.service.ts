@@ -346,23 +346,12 @@ export class BillingService {
    * invoice reference; a retry under the same idempotency key is only allowed
    * while the provider's 24h guarantee holds (`charge-claim.ts`).
    */
-<<<<<<< HEAD
-  async payInvoice(
-    tenantId: string,
-    id: string,
-    currency = 'USD',
-  ): Promise<SubscriptionInvoice> {
-    // ── Phase 1: atomic claim (UPDATE … WHERE claim free/stale) ──
-    const staleBefore = new Date(
-      Date.now() - BillingService.CHARGE_CLAIM_STALE_MS,
-=======
   async payInvoice(tenantId: string, id: string): Promise<SubscriptionInvoice> {
     // ── Phase 1: atomic claim (UPDATE … WHERE claim free/stale, no fresh checkout) ──
     const now = Date.now();
     const claimFree = chargeClaimFree(now);
     const checkoutStaleBefore = new Date(
       now - this.payment.checkoutWindowMinutes * 60_000,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     const claim = await this.invoices
       .createQueryBuilder()
@@ -378,18 +367,10 @@ export class BillingService {
           InvoiceStatus.UNCOLLECTIBLE,
         ],
       })
-<<<<<<< HEAD
-      .andWhere(
-        '(charge_started_at IS NULL OR charge_started_at < :staleBefore)',
-        {
-          staleBefore,
-        },
-=======
       .andWhere(claimFree.sql, claimFree.params)
       .andWhere(
         '(checkout_started_at IS NULL OR checkout_started_at < :checkoutStaleBefore)',
         { checkoutStaleBefore },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       )
       .execute();
 
@@ -507,21 +488,6 @@ export class BillingService {
       if (!locked) {
         throw new AppError(ErrorCode.NOT_FOUND, {
           message: 'Invoice not found',
-<<<<<<< HEAD
-        });
-      }
-      if (locked.status === InvoiceStatus.PAID) return locked;
-
-      if (!result.success) {
-        locked.failure_reason = result.failureReason ?? 'Payment was declined';
-        locked.charge_started_at = null; // release the claim for a future retry
-        await repo.save(locked);
-        throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-          message: 'Payment was declined by the provider',
-          // Raw gateway decline text — provider-response detail, logs only.
-          internalContext: { reason: result.failureReason },
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         });
       }
       if (locked.status === InvoiceStatus.PAID) {

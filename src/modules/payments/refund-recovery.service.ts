@@ -1,20 +1,10 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-<<<<<<< HEAD
-import { EventEmitter2 } from '@nestjs/event-emitter';
-import { DataSource, LessThanOrEqual, Repository } from 'typeorm';
-
-import { Refund } from '../../entities/Payments/Refund';
-import { Payment } from '../../entities/Payments/Payment';
-import { PaymentStatus } from '../../entities/enums';
-import { RefundRecordedEvent } from '../../events/refund.events';
-=======
 import { DataSource, EntityManager, LessThanOrEqual, Repository } from 'typeorm';
 
 import { Refund } from '../../entities/Payments/Refund';
 import { Payment } from '../../entities/Payments/Payment';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { PaymentGatewayFactory } from './providers/payment-gateway.factory';
 import type {
@@ -85,12 +75,8 @@ export class RefundRecoveryService {
     private readonly gateways: PaymentGatewayFactory,
     private readonly completion: RefundCompletionService,
     private readonly config: ConfigService,
-<<<<<<< HEAD
-    private readonly emitter: EventEmitter2,
-=======
     @Optional()
     private readonly exceptions?: ReconciliationExceptionService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   private staleMs(): number {
@@ -275,10 +261,6 @@ export class RefundRecoveryService {
       );
     }
 
-<<<<<<< HEAD
-    // Phase C: decide + apply under the payment row lock.
-    let recordedEvent: RefundRecordedEvent | undefined;
-=======
     return this.applyDecision(
       refund,
       payment,
@@ -301,7 +283,6 @@ export class RefundRecoveryService {
     },
   ): Promise<Outcome> {
     let completion: RefundCompletion | undefined;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const outcome = await this.dataSource.transaction(async (m) => {
       const locked = await m.getRepository(Payment).findOne({
         where: { id: payment.id },
@@ -333,69 +314,7 @@ export class RefundRecoveryService {
         }
       }
 
-<<<<<<< HEAD
-      // FND-026 / T018: defense-in-depth re-clamp, matching RefundService's
-      // completion phase. The gateway-headroom branch above is already
-      // clamped to `payment.amount` (`gatewayRefundedCents` is `Math.min`-ed
-      // against it), so this is redundant there by construction; the
-      // internal-refund branch (`!payment.gateway_payment_id`) has no such
-      // clamp of its own, so this is its only guard against ever finalizing
-      // past the payment amount.
-      if (succeed && succeededCents + thisCents > toCents(locked.amount)) {
-        succeed = false;
-      }
-
-      if (succeed) {
-        fresh.status = REFUND_STATUS.SUCCEEDED;
-        if (!fresh.gateway_refund_id) fresh.gateway_refund_id = `reaper:${fresh.id}`;
-        await m.getRepository(Refund).save(fresh);
-
-        await this.transactions.record(
-          tenantId,
-          payment.id,
-          {
-            type: TRANSACTION_TYPE.REFUND,
-            amount: thisCents / 100,
-            status: REFUND_STATUS.SUCCEEDED.toLowerCase(),
-            gatewayTransactionId: payment.gateway_payment_id,
-          },
-          m,
-        );
-
-        await this.adjustments.recordClawbackIfSettled(
-          m,
-          tenantId,
-          payment.id,
-          locked.settlement_status,
-          thisCents,
-          fresh.id,
-        );
-
-        const newSucceeded = await this.sumSucceededCents(m, payment.id);
-        locked.status =
-          newSucceeded >= toCents(locked.amount)
-            ? PaymentStatus.REFUNDED
-            : PaymentStatus.PARTIALLY_REFUNDED;
-        await m.getRepository(Payment).save(locked);
-
-        // Phase 1.6 (plan §14) — captured for POST-commit emission below.
-        recordedEvent = new RefundRecordedEvent(
-          tenantId,
-          payment.id,
-          fresh.id,
-          newSucceeded,
-          toCents(locked.amount),
-        );
-        return 'succeeded';
-      }
-
-      // Failed: record the terminal outcome; payment status untouched.
-      fresh.status = REFUND_STATUS.FAILED;
-      await m.getRepository(Refund).save(fresh);
-      await this.transactions.record(
-=======
       completion = await this.completion.complete(m, {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         tenantId,
         payment: locked,
         refund: fresh,
@@ -412,13 +331,7 @@ export class RefundRecoveryService {
       return completion.status === REFUND_STATUS.SUCCEEDED ? 'succeeded' : 'failed';
     });
 
-<<<<<<< HEAD
-    if (recordedEvent) {
-      this.emitter.emit(RefundRecordedEvent.eventName, recordedEvent);
-    }
-=======
     this.completion.emitAfterCommit(completion);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return outcome;
   }
 

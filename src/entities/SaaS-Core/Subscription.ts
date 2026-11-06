@@ -53,8 +53,6 @@ export class Subscription {
   @Column({ default: true })
   auto_renew!: boolean;
 
-<<<<<<< HEAD
-=======
   /**
    * Tap migration D4 — a downgrade chosen mid-period. It takes effect at the
    * next renewal (the renewal invoice is priced from it, and settling that
@@ -67,7 +65,6 @@ export class Subscription {
   })
   pending_plan?: SubscriptionPlan | null;
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** FND-031/M-03: when PAST_DUE was entered — the grace boundary is this plus the configured duration. NULL = never entered grace (still active, or terminal). */
   @Column({ type: 'timestamptz', nullable: true })
   grace_started_at?: Date | null;

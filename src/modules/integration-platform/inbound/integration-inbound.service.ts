@@ -24,15 +24,10 @@ import {
   IntegrationResource,
   MAX_WEBHOOK_BODY_BYTES,
   TERMINAL_INBOUND_STATUSES,
-<<<<<<< HEAD
-  UPSERT_OUTCOME,
-  WEBHOOK_ENDPOINT_STATUS,
-=======
   UPSERT_LIFECYCLE,
   UPSERT_OUTCOME,
   WEBHOOK_ENDPOINT_STATUS,
   WEBHOOK_SIGNATURE_SCHEME,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   WebhookSignatureScheme,
 } from '../integration-platform.constants';
 import { IntegrationAdmissionService } from '../admission/integration-admission.service';
@@ -55,10 +50,6 @@ import {
 /**
  * Read-only hints an inbound event may carry through to the shared pipeline.
  * These are NOT writable fields (the source-of-truth engine ignores them) — they
-<<<<<<< HEAD
- * only tell an adapter which existing record to match or which lifecycle action
- * to perform. Anything outside this list and the resource allowlist is dropped.
-=======
  * only tell an adapter which existing record to match. Anything outside this
  * list and the resource allowlist is dropped.
  *
@@ -67,19 +58,12 @@ import {
  * `process()`), never by a field in the body — otherwise an endpoint that only
  * allows `appointment.created` could still cancel or move appointments.
  * (`branchExternalId` is gone too: branches have no external-id mapping.)
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  */
 const SAFE_INBOUND_HINTS = [
   'matchEmail',
   'customerExternalId',
   'staffExternalId',
-<<<<<<< HEAD
-  'branchExternalId',
   'serviceExternalIds',
-  'action',
-=======
-  'serviceExternalIds',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   'reason',
 ] as const;
 
@@ -168,37 +152,6 @@ export class IntegrationInboundService {
     }
     const tenantId = (endpoint.tenant as Tenant)?.id;
 
-<<<<<<< HEAD
-    // 3. Admission — fail-closed. Runs before any persistence so a rejected
-    //    delivery leaves nothing behind.
-    await this.admission.admit(ADMISSION_OP.INBOUND_WEBHOOK, { tenantId, connectionId });
-
-    const h = readInboundHeaders(headers);
-    const scheme = endpoint.signature_scheme as WebhookSignatureScheme;
-
-    // 4. Signature — FIRST security gate. Everything after it is attributable to
-    //    a caller holding the shared secret.
-    if (!h.signature) {
-      return this.rejectUnauthenticated(endpoint, tenantId, INBOUND_REJECTION.MISSING_SIGNATURE, ip);
-    }
-    const secret = this.endpoints.secretOf(endpoint);
-    if (!secret || !this.verifySignature(endpoint, scheme, secret, h, rawBody, headers)) {
-      return this.rejectUnauthenticated(endpoint, tenantId, INBOUND_REJECTION.INVALID_SIGNATURE, ip);
-    }
-
-    // 5. Replay window — a stale or far-future timestamp is refused even with a
-    //    valid MAC, because the timestamp is bound INTO the MAC.
-    const verdict = verifyTimestamp(scheme, h.timestamp, endpoint.tolerance_seconds);
-    if (verdict !== 'ok') {
-      const reason =
-        verdict === 'stale'
-          ? INBOUND_REJECTION.STALE_TIMESTAMP
-          : verdict === 'future'
-            ? INBOUND_REJECTION.FUTURE_TIMESTAMP
-            : INBOUND_REJECTION.MISSING_TIMESTAMP;
-      return this.rejectUnauthenticated(endpoint, tenantId, reason, ip);
-    }
-=======
     const h = readInboundHeaders(headers);
     const scheme = endpoint.signature_scheme as WebhookSignatureScheme;
 
@@ -218,7 +171,6 @@ export class IntegrationInboundService {
 
     // 4. Admission for AUTHENTICATED traffic — fail-closed, before any persistence.
     await this.admission.admit(ADMISSION_OP.INBOUND_WEBHOOK, { tenantId, connectionId });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     // ── Authenticated from here: rejections get a history row ───────────────
 
@@ -232,10 +184,6 @@ export class IntegrationInboundService {
       return this.rejectAuthenticated(endpoint, tenantId, connectionId, null, null, INBOUND_REJECTION.MALFORMED, ip);
     }
 
-<<<<<<< HEAD
-    const eventId = h.eventId ?? asString(body.eventId) ?? asString(body.id);
-    const eventType = h.eventType ?? asString(body.event) ?? asString(body.type);
-=======
     // SEC-01: the body is covered by every scheme's MAC, the headers are not (under
     // the legacy schemes). If the body states its own event id/type, a header that
     // disagrees is a tampered or replayed delivery — refuse it rather than let the
@@ -253,7 +201,6 @@ export class IntegrationInboundService {
 
     const eventId = h.eventId ?? bodyEventId ?? asString(body.id);
     const eventType = h.eventType ?? bodyEventType ?? asString(body.type);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const externalId = asString(body.externalId);
 
     if (!eventId) {
@@ -292,8 +239,6 @@ export class IntegrationInboundService {
       return this.rejectAuthenticated(endpoint, tenantId, connectionId, eventId, eventType, INBOUND_REJECTION.PROTECTED_FIELDS, ip);
     }
 
-<<<<<<< HEAD
-=======
     // 9b. Replay pre-check. The unique index below stays the RACE guard (two
     //     concurrent deliveries can both pass a read), but it is not the only
     //     line of defence: a database missing that index (schema drift — see the
@@ -315,7 +260,6 @@ export class IntegrationInboundService {
       };
     }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // 10. Persist + enqueue-intent in ONE transaction via the transactional
     //     outbox (Phase 0 — see docs/CACHING_QUEUES_AUDIT.md §0.5 item 4 /
     //     original audit H6). The unique (tenant, endpoint, event id) index is
@@ -385,11 +329,7 @@ export class IntegrationInboundService {
   async process(inboundEventId: string): Promise<void> {
     const event = await this.events.findOne({
       where: { id: inboundEventId },
-<<<<<<< HEAD
-      relations: { tenant: true, connection: true },
-=======
       relations: { tenant: true, connection: true, endpoint: true },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
     if (!event) {
       this.logger.warn(`inbound event ${inboundEventId} not found — skipping`);
@@ -403,8 +343,6 @@ export class IntegrationInboundService {
     const tenantId = (event.tenant as Tenant).id;
     const connectionId = event.connection?.id ?? null;
 
-<<<<<<< HEAD
-=======
     // AUTHORITATIVE authorisation, at APPLY time. The receiver already checked
     // the allow-list, but this is the path that mutates data: it re-derives what
     // the event may do from its type alone and re-checks the endpoint as it is
@@ -431,7 +369,6 @@ export class IntegrationInboundService {
     const lifecycle =
       mapped.resource === 'appointment' ? (mapped.action ?? UPSERT_LIFECYCLE.CREATE) : undefined;
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     event.status = INBOUND_STATUS.PROCESSING;
     event.attempts += 1;
     await this.events.save(event);
@@ -476,15 +413,9 @@ export class IntegrationInboundService {
           connectionId,
           policy,
           event.external_id as string,
-<<<<<<< HEAD
-          (event.payload ?? {}) as Record<string, unknown>,
-          { userId },
-          { safe: false },
-=======
           applyPayload,
           { userId },
           { safe: false, lifecycle },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         );
       } catch (err) {
         await this.idempotency.fail(begin.recordId);
@@ -523,11 +454,7 @@ export class IntegrationInboundService {
    * `PROCESSING`, or `ACCEPTED` past the point the outbox relay should have
    * picked it up). NOTE (Phase 0): `receive()` no longer has an enqueue-failure
    * path — see the identical note on `IntegrationImportJobService.recoverStale`.
-<<<<<<< HEAD
-   * Not currently wired to a scheduled sweep.
-=======
    * Scheduled every 2 minutes by IntegrationRecoveryProcessor.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
   async recoverStale(olderThanMs = 60_000): Promise<number> {
     const cutoff = new Date(Date.now() - olderThanMs);
@@ -584,8 +511,6 @@ export class IntegrationInboundService {
 
   // ── Internals ─────────────────────────────────────────────────────────────
 
-<<<<<<< HEAD
-=======
   /**
    * Pure authentication verdict for one delivery: `null` when the signature and
    * timestamp are valid, otherwise the rejection code. No I/O.
@@ -620,7 +545,6 @@ export class IntegrationInboundService {
         : INBOUND_REJECTION.MISSING_TIMESTAMP;
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** Provider adapter verification when it defines one; otherwise the compiled scheme. */
   private verifySignature(
     endpoint: IntegrationWebhookEndpoint,
@@ -637,9 +561,6 @@ export class IntegrationInboundService {
     if (adapter?.verifyWebhook) {
       return adapter.verifyWebhook(headers, rawBody, secret);
     }
-<<<<<<< HEAD
-    return verifyInboundSignature(scheme, secret, h.timestamp, rawBody, h.signature as string);
-=======
     return verifyInboundSignature(scheme, secret, h.timestamp, rawBody, h.signature as string, {
       eventId: h.eventId,
       eventType: h.eventType,
@@ -650,7 +571,6 @@ export class IntegrationInboundService {
   private hasAdapterVerifier(endpoint: IntegrationWebhookEndpoint): boolean {
     const providerKey = (endpoint.connection as IntegrationConnection | undefined)?.provider;
     return !!(providerKey && resolveProviderAdapter(providerKey)?.verifyWebhook);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**

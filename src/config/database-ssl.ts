@@ -9,8 +9,6 @@ export interface DatabaseSslEnv {
 }
 
 /**
-<<<<<<< HEAD
-=======
  * The three values Joi accepts for `NODE_ENV` (`env.validation.ts`). Anything
  * else reaching {@link isProductionEnv} is a typo or an unvalidated code path,
  * and is treated as production.
@@ -49,7 +47,6 @@ export function isProductionEnv(nodeEnv: string | undefined): boolean {
 }
 
 /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * Single shared PostgreSQL TLS policy (ZT-012), sourced from ONE place and
  * called from all three production connection sites — the migration
  * `DataSource` (`run-migrations-with-lock.ts`, opens the FIRST connection of
@@ -79,11 +76,7 @@ export function isProductionEnv(nodeEnv: string | undefined): boolean {
  * it.
  */
 export function databaseSslOptions(env: DatabaseSslEnv): boolean | TlsOptions {
-<<<<<<< HEAD
-  const isProduction = env.NODE_ENV === 'production';
-=======
   const isProduction = isProductionEnv(env.NODE_ENV);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   if (!isProduction) return false;
 
   const inlineCert = String(env.DB_SSL_CA_CERT ?? '').trim();

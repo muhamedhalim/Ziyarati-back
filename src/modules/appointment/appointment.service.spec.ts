@@ -26,21 +26,14 @@ import { Service, PricingType } from '../../entities/Services/Service';
 import { AvailabilityService } from '../scheduling/availability.service';
 import { UsageService } from '../subscription-billing/usage.service';
 import { SubscriptionService } from '../subscription-billing/subscription.service';
-<<<<<<< HEAD
-=======
 import { OnlinePaymentCapabilityService } from '../payments/online-payment-capability.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   AppointmentStatus,
   AppointmentPaymentStatus,
 } from '../../entities/enums';
 import { ErrorCode } from '../../common/errors';
-<<<<<<< HEAD
-import { PERMISSION } from '../../rbac/rbac.constants';
-=======
 import { PERMISSION, ROLE } from '../../rbac/rbac.constants';
 import { UserRole } from '../../entities/Auth&RBAC/UserRole';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   createMockRepository,
   createMockEntityManager,
@@ -61,10 +54,6 @@ describe('AppointmentsService', () => {
   let dataSource: MockDataSource;
   let manager: MockEntityManager;
   let availability: { assertBookable: jest.Mock };
-<<<<<<< HEAD
-  let usage: { assertWithinLimit: jest.Mock; increment: jest.Mock; incrementIfWithinLimit: jest.Mock };
-  let subscriptions: { assertBillableActionAllowed: jest.Mock };
-=======
   let usage: {
     assertWithinLimit: jest.Mock;
     increment: jest.Mock;
@@ -72,18 +61,11 @@ describe('AppointmentsService', () => {
   };
   let subscriptions: { assertBillableActionAllowed: jest.Mock };
   let consultationSales: { recordConsultationStart: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let notesRepo: MockRepository;
   let historyRepo: MockRepository;
   let statusLogsRepo: MockRepository;
   let reschedulesRepo: MockRepository;
   let cancellationsRepo: MockRepository;
-<<<<<<< HEAD
-  let staffProfilesRepo: MockRepository;
-
-  /** Full tenant-wide access — the default caller for existing tests. */
-  const FULL_ACCESS_CALLER = { id: USER, permissions: [PERMISSION.APPOINTMENTS_READ] };
-=======
   let scheduledNotificationsRepo: MockRepository;
   let appointmentAudit: { record: jest.Mock };
   let staffScope: {
@@ -97,7 +79,6 @@ describe('AppointmentsService', () => {
     id: USER,
     permissions: [PERMISSION.APPOINTMENTS_READ],
   };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   /** A fully-hydrated appointment returned by the trailing `findOne` reload. */
   const reloaded = {
@@ -118,26 +99,18 @@ describe('AppointmentsService', () => {
     usage = {
       assertWithinLimit: jest.fn().mockResolvedValue(undefined),
       increment: jest.fn().mockResolvedValue(undefined),
-<<<<<<< HEAD
-      incrementIfWithinLimit: jest.fn().mockResolvedValue({ applied: true, used: 0, limit: 100 }),
-=======
       incrementIfWithinLimit: jest
         .fn()
         .mockResolvedValue({ applied: true, used: 0, limit: 100 }),
     };
     subscriptions = {
       assertBillableActionAllowed: jest.fn().mockResolvedValue(undefined),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     };
-    subscriptions = { assertBillableActionAllowed: jest.fn().mockResolvedValue(undefined) };
     notesRepo = createMockRepository();
     historyRepo = createMockRepository();
     statusLogsRepo = createMockRepository();
     reschedulesRepo = createMockRepository();
     cancellationsRepo = createMockRepository();
-<<<<<<< HEAD
-    staffProfilesRepo = createMockRepository();
-=======
     scheduledNotificationsRepo = createMockRepository();
     appointmentAudit = { record: jest.fn().mockResolvedValue(undefined) };
     // `assertMayDriveAppointment` resolves `false` = the caller is not confined
@@ -157,20 +130,12 @@ describe('AppointmentsService', () => {
     consultationSales = {
       recordConsultationStart: jest.fn().mockResolvedValue(true),
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         AppointmentsService,
         { provide: getRepositoryToken(Appointment), useValue: appointments },
         { provide: getRepositoryToken(AppointmentNote), useValue: notesRepo },
-<<<<<<< HEAD
-        { provide: getRepositoryToken(AppointmentHistory), useValue: historyRepo },
-        { provide: getRepositoryToken(AppointmentStatusLog), useValue: statusLogsRepo },
-        { provide: getRepositoryToken(AppointmentReschedule), useValue: reschedulesRepo },
-        { provide: getRepositoryToken(AppointmentCancellation), useValue: cancellationsRepo },
-        { provide: getRepositoryToken(StaffProfile), useValue: staffProfilesRepo },
-=======
         {
           provide: getRepositoryToken(AppointmentHistory),
           useValue: historyRepo,
@@ -191,14 +156,11 @@ describe('AppointmentsService', () => {
           provide: getRepositoryToken(ScheduledNotification),
           useValue: scheduledNotificationsRepo,
         },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         { provide: DataSource, useValue: dataSource },
         { provide: AvailabilityService, useValue: availability },
         { provide: UsageService, useValue: usage },
         { provide: EventEmitter2, useValue: { emit: jest.fn() } },
         { provide: SubscriptionService, useValue: subscriptions },
-<<<<<<< HEAD
-=======
         { provide: AppointmentAuditService, useValue: appointmentAudit },
         // Tenant-wide (branchIds: null) — every principal this suite models
         // predates branch scoping, so the service composes exactly the
@@ -216,7 +178,6 @@ describe('AppointmentsService', () => {
         { provide: StaffScopeService, useValue: staffScope },
         { provide: OnlinePaymentCapabilityService, useValue: onlinePayments },
         { provide: ConsultationSalesService, useValue: consultationSales },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ],
     }).compile();
     service = moduleRef.get(AppointmentsService);
@@ -271,9 +232,6 @@ describe('AppointmentsService', () => {
       // FND-034: the quota check-and-increment is now ONE atomic call, INSIDE
       // the transaction (manager passed through), after availability —
       // replacing the old assertWithinLimit-then-later-increment pair.
-<<<<<<< HEAD
-      expect(usage.incrementIfWithinLimit).toHaveBeenCalledWith(TENANT, 'APPOINTMENTS', 1, manager);
-=======
       expect(usage.incrementIfWithinLimit).toHaveBeenCalledWith(
         TENANT,
         'APPOINTMENTS',
@@ -292,7 +250,6 @@ describe('AppointmentsService', () => {
       // threaded through as `preloaded*`, so AvailabilityService doesn't
       // re-fetch the identical rows a second time (measured: 4 duplicate
       // statements per booking before this change).
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(availability.assertBookable).toHaveBeenCalledWith(
         TENANT,
         'b1',
@@ -311,8 +268,6 @@ describe('AppointmentsService', () => {
       expect(result).toBe(reloaded);
     });
 
-<<<<<<< HEAD
-=======
     describe('requireBookableStaff (dashboard POST /appointments)', () => {
       const staffWithUser = {
         id: 's1',
@@ -376,7 +331,6 @@ describe('AppointmentsService', () => {
       });
     });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it('[M-9] confirms an insured booking instead of stranding it in PENDING_PAYMENT', async () => {
       primeValidRefs();
 
@@ -429,8 +383,6 @@ describe('AppointmentsService', () => {
       );
     });
 
-<<<<<<< HEAD
-=======
     it('[Tap P4] confirms (pay at the clinic) when the clinic wants online payment but cannot take one', async () => {
       primeValidRefs();
       onlinePayments.resolve.mockResolvedValue({
@@ -473,7 +425,6 @@ describe('AppointmentsService', () => {
       expect(onlinePayments.resolve).not.toHaveBeenCalled();
     });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it('[F-5] prices the booking from service_prices at THIS branch, not base_price', async () => {
       primeValidRefs();
       manager.query.mockImplementation(async (sql: string) =>
@@ -486,13 +437,9 @@ describe('AppointmentsService', () => {
 
       // 250 (branch price), NOT 100 (clinic-wide base_price).
       expect(repo(Appointment).create.mock.calls[0][0].total_amount).toBe(250);
-<<<<<<< HEAD
-      expect(repo(AppointmentServiceEntity).create.mock.calls[0][0].price).toBe(250);
-=======
       expect(repo(AppointmentServiceEntity).create.mock.calls[0][0].price).toBe(
         250,
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('[F-5] rejects a service configured for OTHER branches but not this one', async () => {
@@ -511,13 +458,8 @@ describe('AppointmentsService', () => {
     it('[F-4] rejects a doctor who has schedules elsewhere but none at this branch', async () => {
       primeValidRefs();
       // Not at branch b1, but scheduled somewhere → explicit config says no.
-<<<<<<< HEAD
-      repo(StaffSchedule).exists
-        .mockResolvedValueOnce(false) // at b1?
-=======
       repo(StaffSchedule)
         .exists.mockResolvedValueOnce(false) // at b1?
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         .mockResolvedValueOnce(true); // anywhere?
 
       await expect(service.create(TENANT, USER, dto)).rejects.toMatchObject({
@@ -537,11 +479,6 @@ describe('AppointmentsService', () => {
     // rejection there rolls the transaction back, so nothing is created.
     it('rejects when the plan appointment quota is exceeded (transaction rolls back)', async () => {
       primeValidRefs();
-<<<<<<< HEAD
-      usage.incrementIfWithinLimit.mockResolvedValueOnce({ applied: false, used: 10, limit: 10 });
-      await expect(service.create(TENANT, USER, dto)).rejects.toMatchObject({
-        code: ErrorCode.UNPROCESSABLE_ENTITY,
-=======
       usage.incrementIfWithinLimit.mockResolvedValueOnce({
         applied: false,
         used: 10,
@@ -549,7 +486,6 @@ describe('AppointmentsService', () => {
       });
       await expect(service.create(TENANT, USER, dto)).rejects.toMatchObject({
         code: ErrorCode.USAGE_LIMIT_EXCEEDED,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
       expect(repo(Appointment).save).not.toHaveBeenCalled();
     });
@@ -558,13 +494,9 @@ describe('AppointmentsService', () => {
     // covered too, not just the HTTP path (SubscriptionAccessGuard).
     it('refuses to create once grace-expired (before any work)', async () => {
       subscriptions.assertBillableActionAllowed.mockRejectedValueOnce(
-<<<<<<< HEAD
-        Object.assign(new Error('grace expired'), { code: ErrorCode.SUBSCRIPTION_GRACE_EXPIRED }),
-=======
         Object.assign(new Error('grace expired'), {
           code: ErrorCode.SUBSCRIPTION_GRACE_EXPIRED,
         }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       await expect(service.create(TENANT, USER, dto)).rejects.toMatchObject({
         code: ErrorCode.SUBSCRIPTION_GRACE_EXPIRED,
@@ -601,8 +533,6 @@ describe('AppointmentsService', () => {
       });
       // Availability is checked BEFORE the quota gate — a conflict never reaches it.
       expect(usage.incrementIfWithinLimit).not.toHaveBeenCalled();
-<<<<<<< HEAD
-=======
       // ...and, since the P0 remediation, before any transaction is opened at
       // all, so a refused booking never occupies a pooled connection.
       expect(dataSource.transaction).not.toHaveBeenCalled();
@@ -665,7 +595,6 @@ describe('AppointmentsService', () => {
       expect(repo(Appointment).create.mock.calls[0][0].booked_timezone).toBe(
         'Asia/Riyadh',
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     // FND-012 — a VARIABLE-priced service currently books silently at price 0
@@ -675,9 +604,6 @@ describe('AppointmentsService', () => {
     it('refuses to book a VARIABLE-priced service (no booking-time pricing mechanism exists)', async () => {
       primeValidRefs();
       repo(Service).find.mockResolvedValue([
-<<<<<<< HEAD
-        { id: 'svc1', duration_minutes: 30, base_price: null, pricing_type: PricingType.VARIABLE, is_active: true },
-=======
         {
           id: 'svc1',
           duration_minutes: 30,
@@ -685,7 +611,6 @@ describe('AppointmentsService', () => {
           pricing_type: PricingType.VARIABLE,
           is_active: true,
         },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ]);
 
       await expect(service.create(TENANT, USER, dto)).rejects.toMatchObject({
@@ -697,12 +622,6 @@ describe('AppointmentsService', () => {
     it('still books normally when every service is FIXED-priced (regression guard)', async () => {
       primeValidRefs();
       repo(Service).find.mockResolvedValue([
-<<<<<<< HEAD
-        { id: 'svc1', duration_minutes: 30, base_price: 100, pricing_type: PricingType.FIXED, is_active: true },
-      ]);
-
-      await expect(service.create(TENANT, USER, dto)).resolves.toBeDefined();
-=======
         {
           id: 'svc1',
           duration_minutes: 30,
@@ -753,7 +672,6 @@ describe('AppointmentsService', () => {
         OutboxJob,
         expect.anything(),
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   });
 
@@ -1455,22 +1373,6 @@ describe('AppointmentsService', () => {
         FULL_ACCESS_CALLER,
       );
 
-<<<<<<< HEAD
-      expect(result).toEqual({ data: [{ id: 'a1' }], total: 1, page: 1, limit: 10 });
-      const arg = appointments.findAndCount.mock.calls[0][0];
-      expect(arg.where).toEqual(
-        expect.objectContaining({ tenant: { id: TENANT }, staff: { id: 's1' } }),
-      );
-    });
-  });
-
-  describe('ownership scoping (appointments.read_own)', () => {
-    const OWN_CALLER = { id: 'doctor-1', permissions: [PERMISSION.APPOINTMENTS_READ_OWN] };
-
-    describe('findAll', () => {
-      it('forces the staff filter to the caller\'s own StaffProfile, ignoring query.staffId', async () => {
-        staffProfilesRepo.findOne.mockResolvedValueOnce({ id: 'staff-doctor-1' });
-=======
       expect(result).toEqual({
         data: [{ id: 'a1' }],
         total: 1,
@@ -1559,7 +1461,6 @@ describe('AppointmentsService', () => {
     describe('findAll', () => {
       it("forces the staff filter to the caller's own StaffProfile, ignoring query.staffId", async () => {
         staffScope.resolveOwnStaffId.mockResolvedValueOnce('staff-doctor-1');
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         appointments.findAndCount.mockResolvedValueOnce([[{ id: 'a1' }], 1]);
 
         await service.findAll(
@@ -1568,55 +1469,27 @@ describe('AppointmentsService', () => {
           OWN_CALLER,
         );
 
-<<<<<<< HEAD
-        expect(staffProfilesRepo.findOne).toHaveBeenCalledWith(
-          expect.objectContaining({
-            where: { user: { id: 'doctor-1' }, tenant: { id: TENANT } },
-          }),
-=======
         expect(staffScope.resolveOwnStaffId).toHaveBeenCalledWith(
           TENANT,
           'doctor-1',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         );
         const arg = appointments.findAndCount.mock.calls[0][0];
         expect(arg.where.staff).toEqual({ id: 'staff-doctor-1' });
       });
 
       it('returns an empty page without querying when the caller has no StaffProfile', async () => {
-<<<<<<< HEAD
-        staffProfilesRepo.findOne.mockResolvedValueOnce(null);
-        const result = await service.findAll(TENANT, { page: 1, limit: 10 } as any, OWN_CALLER);
-=======
         staffScope.resolveOwnStaffId.mockResolvedValueOnce(null);
         const result = await service.findAll(
           TENANT,
           { page: 1, limit: 10 } as any,
           OWN_CALLER,
         );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         expect(result).toEqual({ data: [], total: 0, page: 1, limit: 10 });
         expect(appointments.findAndCount).not.toHaveBeenCalled();
       });
     });
 
     describe('findOne', () => {
-<<<<<<< HEAD
-      it('returns the appointment when it belongs to the caller\'s own StaffProfile', async () => {
-        appointments.findOne.mockResolvedValueOnce({ id: 'appt-1', staff: { id: 'staff-doctor-1' } });
-        staffProfilesRepo.findOne.mockResolvedValueOnce({ id: 'staff-doctor-1' });
-
-        await expect(service.findOne(TENANT, 'appt-1', OWN_CALLER)).resolves.toEqual(
-          expect.objectContaining({ id: 'appt-1' }),
-        );
-      });
-
-      it('returns NOT_FOUND (never a distinguishable forbidden) for another staff member\'s appointment', async () => {
-        appointments.findOne.mockResolvedValueOnce({ id: 'appt-1', staff: { id: 'someone-elses-staff-id' } });
-        staffProfilesRepo.findOne.mockResolvedValueOnce({ id: 'staff-doctor-1' });
-
-        await expect(service.findOne(TENANT, 'appt-1', OWN_CALLER)).rejects.toMatchObject({
-=======
       it("returns the appointment when it belongs to the caller's own StaffProfile", async () => {
         appointments.findOne.mockResolvedValueOnce({
           id: 'appt-1',
@@ -1639,18 +1512,11 @@ describe('AppointmentsService', () => {
         await expect(
           service.findOne(TENANT, 'appt-1', OWN_CALLER),
         ).rejects.toMatchObject({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           code: ErrorCode.NOT_FOUND,
         });
       });
 
       it('returns NOT_FOUND when the caller has no StaffProfile at all', async () => {
-<<<<<<< HEAD
-        appointments.findOne.mockResolvedValueOnce({ id: 'appt-1', staff: { id: 'staff-doctor-1' } });
-        staffProfilesRepo.findOne.mockResolvedValueOnce(null);
-
-        await expect(service.findOne(TENANT, 'appt-1', OWN_CALLER)).rejects.toMatchObject({
-=======
         appointments.findOne.mockResolvedValueOnce({
           id: 'appt-1',
           staff: { id: 'staff-doctor-1' },
@@ -1660,19 +1526,11 @@ describe('AppointmentsService', () => {
         await expect(
           service.findOne(TENANT, 'appt-1', OWN_CALLER),
         ).rejects.toMatchObject({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           code: ErrorCode.NOT_FOUND,
         });
       });
 
       it('is unrestricted when no caller is passed (internal call sites)', async () => {
-<<<<<<< HEAD
-        appointments.findOne.mockResolvedValueOnce({ id: 'appt-1', staff: { id: 'anyone' } });
-        await expect(service.findOne(TENANT, 'appt-1')).resolves.toEqual(
-          expect.objectContaining({ id: 'appt-1' }),
-        );
-        expect(staffProfilesRepo.findOne).not.toHaveBeenCalled();
-=======
         appointments.findOne.mockResolvedValueOnce({
           id: 'appt-1',
           staff: { id: 'anyone' },
@@ -1681,18 +1539,10 @@ describe('AppointmentsService', () => {
           expect.objectContaining({ id: 'appt-1' }),
         );
         expect(staffScope.resolveOwnStaffId).not.toHaveBeenCalled();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
     });
 
     describe('listNotes / getTimeline', () => {
-<<<<<<< HEAD
-      it('listNotes 404s for another staff member\'s appointment before touching notes', async () => {
-        appointments.findOne.mockResolvedValueOnce({ id: 'appt-1', staff: { id: 'someone-elses-staff-id' } });
-        staffProfilesRepo.findOne.mockResolvedValueOnce({ id: 'staff-doctor-1' });
-
-        await expect(service.listNotes(TENANT, 'appt-1', OWN_CALLER)).rejects.toMatchObject({
-=======
       it("listNotes 404s for another staff member's appointment before touching notes", async () => {
         appointments.findOne.mockResolvedValueOnce({
           id: 'appt-1',
@@ -1703,19 +1553,11 @@ describe('AppointmentsService', () => {
         await expect(
           service.listNotes(TENANT, 'appt-1', OWN_CALLER),
         ).rejects.toMatchObject({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           code: ErrorCode.NOT_FOUND,
         });
         expect(notesRepo.find).not.toHaveBeenCalled();
       });
 
-<<<<<<< HEAD
-      it('getTimeline 404s for another staff member\'s appointment', async () => {
-        appointments.findOne.mockResolvedValueOnce({ id: 'appt-1', staff: { id: 'someone-elses-staff-id' } });
-        staffProfilesRepo.findOne.mockResolvedValueOnce({ id: 'staff-doctor-1' });
-
-        await expect(service.getTimeline(TENANT, 'appt-1', OWN_CALLER)).rejects.toMatchObject({
-=======
       it("getTimeline 404s for another staff member's appointment", async () => {
         appointments.findOne.mockResolvedValueOnce({
           id: 'appt-1',
@@ -1726,7 +1568,6 @@ describe('AppointmentsService', () => {
         await expect(
           service.getTimeline(TENANT, 'appt-1', OWN_CALLER),
         ).rejects.toMatchObject({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           code: ErrorCode.NOT_FOUND,
         });
       });
@@ -1750,13 +1591,9 @@ describe('AppointmentsService', () => {
       repo(StaffProfile).findOne.mockResolvedValue({
         id: 's2',
         is_available_for_booking: true,
-<<<<<<< HEAD
-      });
-=======
         user: { id: 'u-s2' },
       });
       repo(UserRole).exists.mockResolvedValue(true);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Unconfigured legacy clinic — no schedules anywhere, so the branch rule
       // has no opinion and the reassignment proceeds as it always did.
       repo(StaffSchedule).exists.mockResolvedValue(false);
@@ -1853,13 +1690,9 @@ describe('AppointmentsService', () => {
         { id: 'svc2', duration_minutes: 90, base_price: 300, is_active: true },
       ]);
 
-<<<<<<< HEAD
-      await service.setServices(TENANT, USER, 'appt-1', { serviceIds: ['svc2'] } as any);
-=======
       await service.setServices(TENANT, USER, 'appt-1', {
         serviceIds: ['svc2'],
       } as any);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       expect(availability.assertBookable).toHaveBeenCalledWith(
         TENANT,
@@ -1877,13 +1710,6 @@ describe('AppointmentsService', () => {
         { id: 'svc2', duration_minutes: 90, base_price: 300, is_active: true },
       ]);
       availability.assertBookable.mockRejectedValueOnce(
-<<<<<<< HEAD
-        Object.assign(new Error('conflict'), { code: ErrorCode.STAFF_NOT_AVAILABLE }),
-      );
-
-      await expect(
-        service.setServices(TENANT, USER, 'appt-1', { serviceIds: ['svc2'] } as any),
-=======
         Object.assign(new Error('conflict'), {
           code: ErrorCode.STAFF_NOT_AVAILABLE,
         }),
@@ -1893,7 +1719,6 @@ describe('AppointmentsService', () => {
         service.setServices(TENANT, USER, 'appt-1', {
           serviceIds: ['svc2'],
         } as any),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ).rejects.toMatchObject({ code: ErrorCode.STAFF_NOT_AVAILABLE });
       expect(repo(Appointment).save).not.toHaveBeenCalled();
     });
@@ -1905,13 +1730,9 @@ describe('AppointmentsService', () => {
         { id: 'svc3', duration_minutes: 45, base_price: 999, is_active: true },
       ]);
 
-<<<<<<< HEAD
-      await service.setServices(TENANT, USER, 'appt-1', { serviceIds: ['svc3'] } as any);
-=======
       await service.setServices(TENANT, USER, 'appt-1', {
         serviceIds: ['svc3'],
       } as any);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       expect(availability.assertBookable).not.toHaveBeenCalled();
     });

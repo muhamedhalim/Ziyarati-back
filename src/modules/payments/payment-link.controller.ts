@@ -64,11 +64,7 @@ export class PaymentLinkController {
   @ApiOperation({
     summary: 'Generate a payment link',
     description:
-<<<<<<< HEAD
-      '**Protected — `payments.manage`. Clinic active.** Mints an unguessable, tenant-scoped link with an optional expiry (defaults to 72h).',
-=======
       '**Protected — `payments.manage`. Clinic active.** Mints an unguessable, tenant-scoped link with an optional expiry (defaults to 72h). The response carries `pay_url`: the public page a patient opens to pay.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   })
   @ApiOkResponse({ description: 'Payment link created.' })
   @ApiUnauthorizedResponse({

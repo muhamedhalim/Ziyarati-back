@@ -79,11 +79,7 @@ export class AiKnowledgeIngestionService {
   async prepareBatchDocument(
     tenantId: string,
     agentId: string | null,
-<<<<<<< HEAD
-    text: string,
-=======
     text: KnowledgeDocumentInput,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     sourceId: string,
   ): Promise<{ chunks: number; reused: number; pending: Array<{ kbId: string; content: string }> }> {
     const parts = splitDocuments(text);
@@ -221,19 +217,12 @@ export class AiKnowledgeIngestionService {
         this.kb.create({
           tenant: { id: tenantId } as Tenant,
           agent: agentId ? ({ id: agentId } as AiAgent) : undefined,
-<<<<<<< HEAD
-          content, content_hash: hash, embedding_version: version,
-          source_type: source?.type, source_id: source?.id,
-        }),
-      );
-=======
           content: this.cipher.seal(content), content_hash: hash, embedding_version: version,
           source_type: source?.type, source_id: source?.id,
         }),
       );
       // Callers (and the API response) get the plaintext, never the envelope.
       row.content = content;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     } catch (err) {
       if ((err as { code?: string }).code !== '23505') throw err;
       const raced = await this.kb.findOneOrFail({
@@ -264,11 +253,7 @@ export class AiKnowledgeIngestionService {
   async ingestDocument(
     tenantId: string,
     agentId: string | null,
-<<<<<<< HEAD
-    text: string,
-=======
     text: KnowledgeDocumentInput,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     sourceId: string,
     options: { requireEmbedding?: boolean } = {},
   ): Promise<{ chunks: number; embedded: number; deduplicated: number }> {

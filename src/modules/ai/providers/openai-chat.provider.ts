@@ -214,8 +214,6 @@ export class OpenAiChatProvider implements AiCompletionProvider {
   }
 
   /**
-<<<<<<< HEAD
-=======
    * The capability flags to build the body from, for the model ACTUALLY being sent.
    *
    * The caller resolves `supportsTemperature` / `reasoningEffort` for the model the
@@ -251,7 +249,6 @@ export class OpenAiChatProvider implements AiCompletionProvider {
   }
 
   /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * `temperature` is OMITTED — not defaulted — for a model whose registry entry
    * says it does not support one. The GPT-5.x family accepts only the default
    * value and returns 400 for any explicit temperature, so the previous
@@ -265,19 +262,11 @@ export class OpenAiChatProvider implements AiCompletionProvider {
     const { supportsTemperature, reasoningEffort } = this.capabilities(request, model);
     return {
       model,
-<<<<<<< HEAD
-      ...(request.supportsTemperature === false
-        ? {}
-        : { temperature: request.temperature ?? 0.2 }),
-      ...(request.reasoningEffort
-        ? { reasoning_effort: request.reasoningEffort }
-=======
       ...(supportsTemperature === false
         ? {}
         : { temperature: request.temperature ?? 0.2 }),
       ...(reasoningEffort
         ? { reasoning_effort: reasoningEffort }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         : {}),
       messages: this.toOpenAiMessages(request.messages),
       ...(request.maxOutputTokens ? { max_completion_tokens: request.maxOutputTokens } : {}),
@@ -346,26 +335,6 @@ export class OpenAiChatProvider implements AiCompletionProvider {
             function: { name: tc.name, arguments: tc.arguments },
           })),
         };
-      }
-      // Vision: a user turn carrying images becomes OpenAI's multi-part
-      // content array. Only this branch differs from the plain-text mapping —
-      // a message with no `imageParts` (every chat turn) takes exactly the
-      // same path it always did.
-      if (m.role === 'user' && m.imageParts?.length) {
-        return {
-          role: 'user',
-          content: [
-            ...(m.content ? [{ type: 'text' as const, text: m.content }] : []),
-            ...m.imageParts.map((url) => ({
-              type: 'image_url' as const,
-              // `low` detail is deliberate: the extractor asks for the text on
-              // a report, not a fine-grained visual analysis, and detail
-              // `high` multiplies the image's token cost several-fold on an
-              // endpoint an anonymous visitor can reach.
-              image_url: { url, detail: 'low' as const },
-            })),
-          ],
-        } satisfies OpenAI.Chat.ChatCompletionMessageParam;
       }
       return { role: m.role, content: m.content ?? '' } as OpenAI.Chat.ChatCompletionMessageParam;
     });

@@ -63,10 +63,6 @@ const SENSITIVE_KEY_EXACT = [
   'dateofbirth',
   // Sensitive patient data (chronic-disease intake) — never written to logs.
   'chronicdiseases',
-<<<<<<< HEAD
-];
-
-=======
   // Government identity number (`Customer.national_id`) — normalizes from
   // `national_id` / `nationalId`. Exact-match so unrelated keys stay readable.
   'nationalid',
@@ -150,7 +146,6 @@ const SENSITIVE_KEY_EXACT = [
  */
 const SENSITIVE_QUERY_PARAMS = ['q', 'search'];
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 const REDACTED = '[REDACTED]';
 const MAX_DEPTH = 6;
 
@@ -165,8 +160,6 @@ function isSensitiveKey(key: string): boolean {
     SENSITIVE_KEY_PATTERNS.some((p) => normalized.includes(p)) ||
     SENSITIVE_KEY_EXACT.includes(normalized)
   );
-<<<<<<< HEAD
-=======
 }
 
 const UUID_RE =
@@ -295,7 +288,6 @@ export function queryKeysForLog(url: string | undefined): string[] | undefined {
     if (names.size >= MAX_QUERY_KEYS) break;
   }
   return names.size ? [...names].sort() : undefined;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 /**

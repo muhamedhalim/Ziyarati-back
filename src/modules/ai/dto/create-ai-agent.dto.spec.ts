@@ -32,9 +32,6 @@ describe('CreateAiAgentDto — model allow-list', () => {
   });
 
   it.each([
-<<<<<<< HEAD
-    'gpt-4-turbo',
-=======
     // The retired GPT-4.x family — the models this platform no longer permits.
     'gpt-4o',
     'gpt-4o-mini',
@@ -43,20 +40,14 @@ describe('CreateAiAgentDto — model allow-list', () => {
     'gpt-4-turbo',
     // Never registered here at all.
     'gpt-5.6-sol',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     'claude-3-opus',
     'not-a-model',
     // Casing and whitespace are NOT normalised at the write boundary. `findModel`
     // is lenient so a value the provider echoes back still prices; a value being
     // PERSISTED has to be the canonical id exactly, or two rows mean the same
     // model and only one of them matches on a later exact comparison.
-<<<<<<< HEAD
-    'GPT-4O',
-    'gpt-4o ',
-=======
     'GPT-5.6-LUNA',
     'gpt-5.6-luna ',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ])('rejects unregistered model "%s"', async (model) => {
     const errors = propertyErrors(await errorsFor({ model }), 'model');
     expect(errors).toHaveLength(1);
@@ -65,12 +56,8 @@ describe('CreateAiAgentDto — model allow-list', () => {
 
   it('rejects a dated snapshot alias — only canonical ids may be persisted', async () => {
     // Aliases resolve for PRICING and capability lookup, but storing one would
-<<<<<<< HEAD
-    // pin an agent to a snapshot that silently ages out.
-=======
     // pin an agent to a snapshot that silently ages out. The permitted models
     // publish no snapshots at all, so a retired one is the realistic case.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const errors = propertyErrors(await errorsFor({ model: 'gpt-4o-2024-08-06' }), 'model');
     expect(errors).toHaveLength(1);
   });
@@ -99,13 +86,8 @@ describe('CreateAiAgentDto — model allow-list', () => {
   });
 
   /**
-<<<<<<< HEAD
-   * The point of the promotion: both GPT-5.6 models are now first-class stored
-   * agent configuration, not just operator-selectable by env.
-=======
    * The two permitted models, and the whole of the permitted set: both are
    * first-class stored agent configuration.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
   it.each(['gpt-5.6-luna', 'gpt-5.6-terra'])(
     'accepts %s as a persisted agent model',
@@ -149,16 +131,6 @@ describe('CreateAiAgentDto — model allow-list', () => {
     ).toHaveLength(1);
     expect(
       propertyErrors(await errorsFor({ model: 'gpt-4o' }, UpdateAiAgentDto), 'model'),
-<<<<<<< HEAD
-    ).toHaveLength(0);
-  });
-
-  it('leaves the other fields’ validation untouched', async () => {
-    const errors = await errorsFor({ model: 'gpt-4o', temperature: 5 });
-    expect(propertyErrors(errors, 'model')).toHaveLength(0);
-    expect(propertyErrors(errors, 'temperature')).toHaveLength(1);
-  });
-=======
     ).toHaveLength(1);
     expect(
       propertyErrors(await errorsFor({ model: 'gpt-5.6-luna' }, UpdateAiAgentDto), 'model'),
@@ -187,5 +159,4 @@ describe('CreateAiAgentDto — model allow-list', () => {
       );
     }
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

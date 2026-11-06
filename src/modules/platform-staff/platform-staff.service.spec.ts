@@ -43,10 +43,7 @@ describe('PlatformStaffService', () => {
   let authService: {
     createUserWithRole: jest.Mock;
     issuePasswordSetupToken: jest.Mock;
-<<<<<<< HEAD
-=======
     invalidatePasswordSetupTokens: jest.Mock;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     passwordSetupUrl: jest.Mock;
     revokeAllForUser: jest.Mock;
   };
@@ -63,10 +60,7 @@ describe('PlatformStaffService', () => {
     authService = {
       createUserWithRole: jest.fn().mockResolvedValue({ id: TARGET_ID }),
       issuePasswordSetupToken: jest.fn().mockResolvedValue('raw-token'),
-<<<<<<< HEAD
-=======
       invalidatePasswordSetupTokens: jest.fn().mockResolvedValue(undefined),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       passwordSetupUrl: jest.fn(
         (t: string) => `https://app.example/auth/reset-password?token=${t}`,
       ),
@@ -376,8 +370,6 @@ describe('PlatformStaffService', () => {
       expect(result.total).toBe(1);
       expect(result.data).toHaveLength(1);
     });
-<<<<<<< HEAD
-=======
 
     it('orders by created_at DESC with an id tiebreaker so paging is stable when timestamps tie', async () => {
       const qb = createMockQueryBuilder();
@@ -389,7 +381,6 @@ describe('PlatformStaffService', () => {
       expect(qb.orderBy).toHaveBeenCalledWith('u.created_at', 'DESC');
       expect(qb.addOrderBy).toHaveBeenCalledWith('u.id', 'DESC');
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   // ──────────────────────── invitation delivery status ───────────────────── //
@@ -485,8 +476,6 @@ describe('PlatformStaffService', () => {
 
       expect(result.data[0].invitationStatus).toBe('invitation_pending');
     });
-<<<<<<< HEAD
-=======
 
     it('is not_invited when no token was ever issued (created with sendInvitation: false)', async () => {
       mockListOf(baseUser);
@@ -696,6 +685,5 @@ describe('PlatformStaffService', () => {
       await expect(service.summarize([])).resolves.toEqual([]);
       expect(users.find).not.toHaveBeenCalled();
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 });

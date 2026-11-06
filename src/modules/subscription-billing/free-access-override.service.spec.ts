@@ -7,10 +7,7 @@ import { PlatformAdminAuditService } from '../platform/platform-admin-audit.serv
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { AccessCacheService } from './access-cache.service';
 import { createMockAccessCache } from '../../../test/utils/mock-factories';
-<<<<<<< HEAD
-=======
 import { OutboxJob } from '../../entities/Campaigns/OutboxJob';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 const row = (overrides: Record<string, unknown> = {}) => ({
   id: 'ov-1',
@@ -31,11 +28,8 @@ describe('FreeAccessOverrideService', () => {
   let audit: { record: jest.Mock };
   let tenantContext: { getUser: jest.Mock };
   let accessCache: ReturnType<typeof createMockAccessCache>;
-<<<<<<< HEAD
-=======
   let outboxSave: jest.Mock;
   let config: { get: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   beforeEach(() => {
     query = jest.fn();
@@ -44,13 +38,6 @@ describe('FreeAccessOverrideService', () => {
       getUser: jest.fn().mockReturnValue({ id: 'super-admin-1' }),
     };
     accessCache = createMockAccessCache();
-<<<<<<< HEAD
-    service = new FreeAccessOverrideService(
-      { query } as unknown as DataSource,
-      audit as unknown as PlatformAdminAuditService,
-      tenantContext as unknown as TenantContextService,
-      accessCache as unknown as AccessCacheService,
-=======
     outboxSave = jest.fn().mockResolvedValue(undefined);
     // Matches the real default (unset === enabled) unless a test overrides it.
     config = { get: jest.fn().mockReturnValue('true') };
@@ -79,7 +66,6 @@ describe('FreeAccessOverrideService', () => {
       tenantContext as unknown as TenantContextService,
       accessCache as unknown as AccessCacheService,
       config as unknown as ConfigService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   });
 
@@ -148,12 +134,8 @@ describe('FreeAccessOverrideService', () => {
   });
 
   it('grant rejects when an override is already active', async () => {
-<<<<<<< HEAD
-    query.mockResolvedValueOnce([row()]); // hasActive → active
-=======
     query.mockResolvedValueOnce([]); // pg_advisory_xact_lock
     query.mockResolvedValueOnce([row()]); // getActive → active
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     await expect(service.grant('t1', {})).rejects.toMatchObject({
       code: ErrorCode.CONFLICT,
     });
@@ -194,12 +176,8 @@ describe('FreeAccessOverrideService', () => {
    */
   describe('access-cache invalidation', () => {
     it('busts the tenant on grant', async () => {
-<<<<<<< HEAD
-      query.mockResolvedValueOnce([]); // hasActive → none
-=======
       query.mockResolvedValueOnce([]); // pg_advisory_xact_lock
       query.mockResolvedValueOnce([]); // getActive → none
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       query.mockResolvedValueOnce([row()]); // INSERT RETURNING
       await service.grant('t1', { durationDays: 30 });
       expect(accessCache.invalidate).toHaveBeenCalledWith('t1');
@@ -223,12 +201,8 @@ describe('FreeAccessOverrideService', () => {
   // FND-015 — grant/extend/revoke previously wrote NO audit entry.
   describe('FND-015 — audit trail', () => {
     it('audits a successful grant, tagged to the TARGET tenant (not the actor)', async () => {
-<<<<<<< HEAD
-      query.mockResolvedValueOnce([]); // hasActive → none
-=======
       query.mockResolvedValueOnce([]); // pg_advisory_xact_lock
       query.mockResolvedValueOnce([]); // getActive → none
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       query.mockResolvedValueOnce([row()]); // INSERT RETURNING
 
       await service.grant('t1', {
@@ -250,12 +224,8 @@ describe('FreeAccessOverrideService', () => {
     });
 
     it('audits a REJECTED grant (AD-14: refusals recorded too)', async () => {
-<<<<<<< HEAD
-      query.mockResolvedValueOnce([row()]); // hasActive → already active
-=======
       query.mockResolvedValueOnce([]); // pg_advisory_xact_lock
       query.mockResolvedValueOnce([row()]); // getActive → already active
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       await expect(service.grant('t1', {})).rejects.toMatchObject({
         code: ErrorCode.CONFLICT,
@@ -269,13 +239,6 @@ describe('FreeAccessOverrideService', () => {
           tenantId: 't1',
         }),
       );
-<<<<<<< HEAD
-      // The rejection never reaches an INSERT.
-      expect(query).toHaveBeenCalledTimes(1);
-    });
-
-    it('audits a successful extend with before/after ends_at', async () => {
-=======
       // The rejection never reaches an INSERT — only the lock and the check.
       expect(query).toHaveBeenCalledTimes(2);
     });
@@ -354,7 +317,6 @@ describe('FreeAccessOverrideService', () => {
   describe('FND-015 — audit trail (extend/revoke)', () => {
     it('audits a successful extend with before/after ends_at', async () => {
       query.mockResolvedValueOnce([]); // pg_advisory_xact_lock
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       query.mockResolvedValueOnce([row({ ends_at: '2026-06-30T00:00:00Z' })]); // getActive
       query.mockResolvedValueOnce([row({ ends_at: '2026-12-31T00:00:00Z' })]); // UPDATE RETURNING
 
@@ -368,11 +330,7 @@ describe('FreeAccessOverrideService', () => {
           entityId: 'ov-1',
           tenantId: 't1',
           before: { endsAt: new Date('2026-06-30T00:00:00Z') },
-<<<<<<< HEAD
-          after: { endsAt: new Date('2026-12-31T00:00:00Z') },
-=======
           after: { endsAt: new Date('2026-12-31T00:00:00Z'), durationDays: 30 },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         }),
       );
     });
@@ -394,8 +352,6 @@ describe('FreeAccessOverrideService', () => {
         }),
       );
     });
-<<<<<<< HEAD
-=======
   });
   /**
    * The duration contract, enforced HERE as well as in `GrantOverrideDto` —
@@ -531,6 +487,5 @@ describe('FreeAccessOverrideService', () => {
 
       expect(query.mock.calls[0][0]).toContain('pg_advisory_xact_lock');
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 });

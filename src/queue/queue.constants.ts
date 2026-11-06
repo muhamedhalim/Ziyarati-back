@@ -176,10 +176,6 @@ export const JOB = {
   INTEGRATION_INBOUND: 'integration.inbound',
   /** Repeatable maintenance sweep — see QUEUE.INTEGRATION_MAINTENANCE. */
   INTEGRATION_RECOVER_STALE: 'integration.recoverStale',
-<<<<<<< HEAD
-  /** Repeatable maintenance sweep — see QUEUE.CAMPAIGNS_MAINTENANCE. */
-  CAMPAIGNS_RECOVER_DLQ: 'campaigns.recoverDlq',
-=======
   /**
    * Daily retention sweep on QUEUE.INTEGRATION_MAINTENANCE: deletes expired
    * idempotency records, terminal inbound-event history past retention, and
@@ -254,7 +250,6 @@ export const JOB = {
    * `TrialEngagementService.sweep`. SYSTEM tier, same reasoning as the free-access sweep.
    */
   PLATFORM_TRIAL_ENGAGEMENT_SWEEP: 'platform.trialEngagementSweep',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 } as const;
 
 export type JobName = (typeof JOB)[keyof typeof JOB];

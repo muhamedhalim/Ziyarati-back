@@ -15,13 +15,8 @@ import { Service } from '../../entities/Services/Service';
 import { Branch } from '../../entities/SaaS-Core/Branch';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 
-<<<<<<< HEAD
-import { AppError, ErrorCode, isUniqueViolation } from '../../common/errors';
-import { CreateStaffDto } from './dto/create-staff.dto';
-=======
 import { AppError, ErrorCode } from '../../common/errors';
 import { slugify, uniqueSlug } from '../../common/utils/slugify.util';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { UpdateStaffDto } from './dto/update-staff.dto';
 import { QueryStaffDto } from './dto/query-staff.dto';
 import { AssignServicesDto } from './dto/assign-services.dto';
@@ -33,22 +28,15 @@ import { RolesService } from '../auth/roles.service';
 import { StorageService } from '../storage/storage.service';
 import { UsageService } from '../subscription-billing/usage.service';
 import { EmailService } from '../email/email.service';
-<<<<<<< HEAD
-import {
-=======
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import {
   APPOINTMENT_BOOKABLE_STAFF_ROLES,
   APPOINTMENT_EMPLOYEE_ROLES,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   CUSTOM_ROLE_SENTINEL,
   OWNERSHIP_SCOPED_PERMISSIONS,
   PERMISSION,
   PermissionSlug,
-<<<<<<< HEAD
-=======
   PUBLIC_BOOKING_EXCLUDED_ROLES,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ROLE,
   RoleSlug,
   isSynthesizedCustomRoleName,
@@ -126,10 +114,6 @@ export class StaffService {
     private readonly staffServices: Repository<StaffServiceEntity>,
     @InjectRepository(BranchUser)
     private readonly branchUsers: Repository<BranchUser>,
-<<<<<<< HEAD
-    @InjectRepository(User) private readonly users: Repository<User>,
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     @InjectRepository(UserRole)
     private readonly userRoles: Repository<UserRole>,
     @InjectRepository(AuditLog)
@@ -142,10 +126,7 @@ export class StaffService {
     private readonly storage: StorageService,
     private readonly usage: UsageService,
     private readonly email: EmailService,
-<<<<<<< HEAD
-=======
     private readonly branchScope: BranchScopeService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   /** Roles this tenant may assign to staff — backs the Add Staff role selector. */
@@ -262,98 +243,6 @@ export class StaffService {
   }
 
   /**
-   * Permissions the CALLER may grant to a staff member via the "Other" role
-   * option — always a subset of the caller's own permissions, never the full
-   * catalogue (see `RolesService.findGrantableForCaller`). This is what makes
-   * the selector inherently un-escalatable: an option that would 403 on
-   * submit is never even offered.
-   */
-  async findAssignablePermissions(
-    callerPermissions: string[],
-  ): Promise<AssignablePermissionView[]> {
-    const perms =
-      await this.rolesService.findGrantableForCaller(callerPermissions);
-    return perms.map(toAssignablePermissionView);
-  }
-
-  /**
-   * The FULL permission set a predefined or custom role grants — never
-   * filtered to what the caller holds (unlike `findAssignablePermissions`).
-   * Backs the read-only permissions preview shown under the role selector
-   * once Doctor/Manager/Receptionist/a tenant custom role is picked, so the
-   * clinic owner sees exactly what that role grants before creating the
-   * employee. Purely informational — see `RolesService.findAssignableRolePermissions`.
-   */
-  async findAssignableRolePermissions(
-    roleId: string,
-    tenantId: string,
-  ): Promise<AssignablePermissionView[]> {
-    const perms = await this.rolesService.findAssignableRolePermissions(
-      roleId,
-      tenantId,
-    );
-    return perms.map(toAssignablePermissionView);
-  }
-
-  /**
-   * Attaches each profile's currently held role — the receptionist/manager/
-   * doctor system role, or the synthesized custom ("Other") role, with its
-   * exact permission set — so the Edit Staff dialog can prefill the role
-   * selector without a second round-trip. Bulk (one query for the whole
-   * page), mirroring {@link withAccessState}. Assumes the established
-   * single-role-per-staff-account model (see StaffAccessService docblock);
-   * a user holding more than one role is defensively left with `role: null`
-   * here rather than guessing which one to show.
-   */
-  private async withRoleDetail<T extends StaffProfile>(
-    profiles: T[],
-  ): Promise<(T & { role?: StaffRoleDetail | null })[]> {
-    const userIds = profiles.map((p) => p.user?.id).filter(Boolean) as string[];
-    if (userIds.length === 0) return profiles;
-
-    const links = await this.userRoles.find({
-      where: { user: { id: In(userIds) } },
-      relations: {
-        user: true,
-        role: { rolePermissions: { permission: true } },
-      },
-    });
-
-    const byUser = new Map<string, UserRole[]>();
-    for (const link of links) {
-      if (!link.user) continue;
-      const list = byUser.get(link.user.id) ?? [];
-      list.push(link);
-      byUser.set(link.user.id, list);
-    }
-
-    return profiles.map((profile) => {
-      const decorated = profile as T & { role?: StaffRoleDetail | null };
-      const userLinks = profile.user?.id
-        ? byUser.get(profile.user.id)
-        : undefined;
-      decorated.role =
-        userLinks?.length === 1 ? this.toRoleDetail(userLinks[0].role) : null;
-      return decorated;
-    });
-  }
-
-  private toRoleDetail(role: Role): StaffRoleDetail {
-    const isCustom = !role.is_system;
-    return {
-      id: role.id,
-      slug: role.slug,
-      name: role.name,
-      isCustom,
-      permissionSlugs: isCustom
-        ? (role.rolePermissions ?? [])
-            .map((rp) => rp.permission?.slug)
-            .filter((s): s is string => Boolean(s))
-        : undefined,
-    };
-  }
-
-  /**
    * Resolves `avatar_storage_key` into a short-lived signed URL for the
    * response's `avatar_url` field (private bucket — never a stored/public
    * URL). Falls back to the legacy `avatar_url` column for rows created
@@ -395,20 +284,6 @@ export class StaffService {
     return uniqueSlug(base, (candidate) => taken.has(candidate));
   }
 
-<<<<<<< HEAD
-    // `user_id` is globally unique on staff_profiles. Include soft-deleted
-    // rows here: a deleted profile still owns that user_id in PostgreSQL, so
-    // treating it as eligible would only defer the conflict to INSERT.
-    const existing = await this.staff.findOne({
-      where: { user: { id: dto.userId } },
-      withDeleted: true,
-    });
-    if (existing) {
-      throw new AppError(ErrorCode.CONFLICT, {
-        message: 'This user already has a staff profile',
-      });
-    }
-=======
   /**
    * The write-time half of {@link PUBLIC_BOOKING_EXCLUDED_ROLES} (see its
    * own docblock in rbac.constants.ts): forces `is_available_for_booking`
@@ -430,7 +305,6 @@ export class StaffService {
     const excluded: readonly string[] = PUBLIC_BOOKING_EXCLUDED_ROLES;
     return !roleSlugs.some((slug) => excluded.includes(slug));
   }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   /**
    * Re-derives `is_available_for_booking` from the staff member's CURRENT
@@ -448,23 +322,6 @@ export class StaffService {
       where: { id: staffId, tenant: { id: tenantId } },
       relations: { user: true },
     });
-<<<<<<< HEAD
-    let saved: StaffProfile;
-    try {
-      saved = await this.staff.save(profile);
-    } catch (error) {
-      // The pre-insert existence check gives a clear response for ordinary
-      // duplicate requests. The unique index remains the race-safe backstop
-      // when two requests pass that check concurrently.
-      if (isUniqueViolation(error)) {
-        throw new AppError(ErrorCode.CONFLICT, {
-          message: 'This user already has a staff profile',
-        });
-      }
-      throw error;
-    }
-    return this.findOne(tenantId, saved.id);
-=======
     if (!profile?.user || !profile.is_available_for_booking) return;
     const roles = await this.rolesService.listUserRoles(
       profile.user.id,
@@ -477,7 +334,6 @@ export class StaffService {
         { is_available_for_booking: false },
       );
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
@@ -593,8 +449,6 @@ export class StaffService {
           tenantId,
         );
 
-<<<<<<< HEAD
-=======
         // Marketplace BE-2 (T060): this insert lives inside the same
         // transaction as the new User row, so it cannot retry-on-conflict
         // the way `create()`'s standalone insert does (a failed statement
@@ -611,7 +465,6 @@ export class StaffService {
           [assignedRole.slug],
           dto.isAvailableForBooking ?? true,
         );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         const profile = await manager.save(
           manager.getRepository(StaffProfile).create({
             tenant: { id: tenantId } as Tenant,
@@ -619,16 +472,11 @@ export class StaffService {
             title: dto.title,
             bio: dto.bio,
             avatar_storage_key: dto.avatarStorageKey,
-<<<<<<< HEAD
-            booking_buffer_minutes: dto.bookingBufferMinutes ?? 0,
-            is_available_for_booking: dto.isAvailableForBooking ?? true,
-=======
             employee_number: dto.employeeNumber?.trim() || null,
             national_id: dto.nationalId?.trim() || null,
             booking_buffer_minutes: dto.bookingBufferMinutes ?? 0,
             is_available_for_booking: bookable,
             public_slug: publicSlug,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           }),
         );
 
@@ -752,9 +600,6 @@ export class StaffService {
     }
   }
 
-<<<<<<< HEAD
-  async findAll(tenantId: string, query: QueryStaffDto) {
-=======
   /**
    * `caller` is optional so internal, non-HTTP callers (seeders, jobs) keep
    * working unchanged; omitting it resolves to tenant-wide, exactly as
@@ -765,7 +610,6 @@ export class StaffService {
     query: QueryStaffDto,
     caller?: { id: string; permissions: string[] },
   ) {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const where: Record<string, unknown> = { tenant: { id: tenantId } };
 
     if (query.search) where.title = ILike(`%${query.search}%`);
@@ -777,9 +621,6 @@ export class StaffService {
     // when both are given, the staff member must satisfy both (intersection).
     let allowedUserIds: string[] | null = null;
 
-<<<<<<< HEAD
-    // Branch filter resolves through the branch_users join.
-=======
     // The caller's branch AUTHORIZATION, resolved server-side. Distinct from
     // `query.branchId` below, which is a client-supplied convenience filter:
     // a requested branch outside the scope is refused rather than applied, so
@@ -789,7 +630,6 @@ export class StaffService {
       tenantId,
       caller ?? null,
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (query.branchId) {
       this.branchScope.assertBranchAllowed(branchScope, query.branchId);
     }
@@ -809,13 +649,9 @@ export class StaffService {
         },
         relations: { user: true },
       });
-<<<<<<< HEAD
-      allowedUserIds = links.map((l) => l.user.id);
-=======
       // De-duplicated: a staff member assigned to two of the caller's
       // branches would otherwise appear twice in the id list.
       allowedUserIds = [...new Set(links.map((l) => l.user.id))];
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
 
     // Role filter (e.g. `doctor`) resolves through the user_roles join,
@@ -823,27 +659,6 @@ export class StaffService {
     // column) — combined with `where.tenant` on staff_profiles below, a role
     // slug shared by other tenants can never leak a staff member across
     // tenants.
-<<<<<<< HEAD
-    if (query.role) {
-      const roleLinks = await this.userRoles.find({
-        where: {
-          role: { slug: query.role },
-          user: { tenant: { id: tenantId } },
-        },
-        relations: { user: true },
-      });
-      const roleUserIds = roleLinks.map((l) => l.user.id);
-      allowedUserIds =
-        allowedUserIds === null
-          ? roleUserIds
-          : allowedUserIds.filter((id) => roleUserIds.includes(id));
-    }
-
-    if (allowedUserIds !== null) {
-      if (allowedUserIds.length === 0) {
-        return { data: [], total: 0, page: query.page, limit: query.limit };
-      }
-=======
     //
     // `bookable=true` narrows the role filter to the roles that may be booked
     // as an appointment's provider (APPOINTMENT_EMPLOYEE_ROLES). It is
@@ -879,7 +694,6 @@ export class StaffService {
       if (allowedUserIds.length === 0) {
         return { data: [], total: 0, page: query.page, limit: query.limit };
       }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       where.user = { id: In(allowedUserIds) };
     }
 
@@ -895,68 +709,7 @@ export class StaffService {
       data.map((profile) => this.withResolvedAvatar(profile, tenantId)),
     );
     return {
-<<<<<<< HEAD
-      data: await this.withRoleDetail(await this.withAccessState(data)),
-      total,
-      page: query.page,
-      limit: query.limit,
-    };
-  }
-
-  /**
-   * Users this tenant can turn into staff via "Link existing user": active,
-   * belong to the tenant, and don't already have a staff profile (including a
-   * soft-deleted one, because the one-to-one database constraint still retains
-   * that user ID). Two bulk queries rather than per-user staff lookups, so
-   * this stays free of N+1 queries while retaining typed repository access.
-   */
-  async findEligibleUsers(tenantId: string, query: EligibleUsersQueryDto) {
-    // This deliberately has no tenant condition: the database relationship is
-    // one-to-one globally, so a corrupted cross-tenant row must still prevent
-    // this picker from advertising a user that cannot be linked.
-    const linked = await this.staff.find({
-      relations: { user: true },
-      select: { id: true, user: { id: true } },
-      withDeleted: true,
-    });
-    const linkedIds = linked.map((sp) => sp.user.id);
-
-    const base: Record<string, unknown> = {
-      tenant: { id: tenantId },
-      is_active: true,
-      ...(linkedIds.length ? { id: Not(In(linkedIds)) } : {}),
-    };
-
-    const where = query.search
-      ? [
-          { ...base, full_name: ILike(`%${query.search}%`) },
-          { ...base, email: ILike(`%${query.search}%`) },
-        ]
-      : base;
-
-    const [data, total] = await this.users.findAndCount({
-      where,
-      relations: { userRoles: { role: true } },
-      order: { full_name: 'ASC' },
-      skip: (query.page - 1) * query.limit,
-      take: query.limit,
-    });
-
-    return {
-      data: data.map((user) => ({
-        id: user.id,
-        fullName: user.full_name ?? null,
-        email: user.email ?? null,
-        role: user.userRoles?.[0]?.role
-          ? {
-              slug: user.userRoles[0].role.slug,
-              name: user.userRoles[0].role.name,
-            }
-          : null,
-      })),
-=======
       data: await this.withRoleDetail(data),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       total,
       page: query.page,
       limit: query.limit,
@@ -993,12 +746,7 @@ export class StaffService {
   async findOne(tenantId: string, id: string): Promise<StaffProfile> {
     const profile = await this.loadProfile(tenantId, id);
     await this.withResolvedAvatar(profile, tenantId);
-<<<<<<< HEAD
-    const [withAccess] = await this.withAccessState([profile]);
-    const [decorated] = await this.withRoleDetail([withAccess]);
-=======
     const [decorated] = await this.withRoleDetail([profile]);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return decorated;
   }
 
@@ -1080,8 +828,6 @@ export class StaffService {
       );
     }
 
-<<<<<<< HEAD
-=======
     // Public-booking exclusion (write-time invariant) — run AFTER any role
     // change above, so "switch this profile TO nurse" always wins even when
     // `dto.isAvailableForBooking` was left untouched (the flag it saved
@@ -1092,7 +838,6 @@ export class StaffService {
       await this.enforceBookableFlagInvariant(tenantId, id);
     }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return this.findOne(tenantId, id);
   }
 

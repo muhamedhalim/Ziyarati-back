@@ -26,8 +26,6 @@ describe('AnalyticsProcessor', () => {
     enqueueAnalyticsReportBulk: jest.Mock;
     enqueueAnalyticsReportMonthlyBulk: jest.Mock;
   };
-<<<<<<< HEAD
-=======
   let invoiceDocuments: {
     buildDocumentData: jest.Mock;
     localeFor: jest.Mock;
@@ -36,7 +34,6 @@ describe('AnalyticsProcessor', () => {
   let renderer: { render: jest.Mock };
   let storage: { upload: jest.Mock };
   let reportExport: { generateExport: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   beforeEach(() => {
     dashboard = { refresh: jest.fn().mockResolvedValue({ ok: true }) };
@@ -55,8 +52,6 @@ describe('AnalyticsProcessor', () => {
       enqueueAnalyticsAggregateBulk: jest.fn().mockResolvedValue(undefined),
       enqueueAnalyticsReportBulk: jest.fn().mockResolvedValue(undefined),
       enqueueAnalyticsReportMonthlyBulk: jest.fn().mockResolvedValue(undefined),
-<<<<<<< HEAD
-=======
     };
     invoiceDocuments = {
       buildDocumentData: jest
@@ -73,7 +68,6 @@ describe('AnalyticsProcessor', () => {
     };
     reportExport = {
       generateExport: jest.fn().mockResolvedValue(undefined),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     };
     processor = new AnalyticsProcessor(
       dashboard as unknown as DashboardMetricService,
@@ -84,13 +78,10 @@ describe('AnalyticsProcessor', () => {
       queue as unknown as QueueService,
       new TenantContextService(),
       { assertAuthorized: jest.fn().mockResolvedValue(undefined) } as any,
-<<<<<<< HEAD
-=======
       invoiceDocuments as unknown as InvoiceDocumentService,
       renderer as unknown as DocumentRendererService,
       storage as unknown as StorageService,
       reportExport as unknown as ReportExportService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   });
 
@@ -166,16 +157,11 @@ describe('AnalyticsProcessor', () => {
     expect(monthly.generate).toHaveBeenCalledWith(
       't1',
       expect.objectContaining({ month: '2026-07' }),
-<<<<<<< HEAD
-=======
       { skipWhenNoActiveBranches: true },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   });
 
   /**
-<<<<<<< HEAD
-=======
    * Root cause of the permanent red "failed" count on /platform/monitoring:
    * the nightly sweep fans out to a tenant with no active branch, generate()
    * threw a 422, BullMQ retried it 5x and parked it in `failed` every night
@@ -219,7 +205,6 @@ describe('AnalyticsProcessor', () => {
   });
 
   /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * FND-014 — before the fix, a `kind: 'monthly'` sweep (tenantId null) fell
    * through to the DAILY sweep unconditionally (it never inspected `kind`),
    * silently fanning out `kind: 'daily'` per-tenant jobs for "yesterday"
@@ -258,8 +243,6 @@ describe('AnalyticsProcessor', () => {
     } finally {
       jest.useRealTimers();
     }
-<<<<<<< HEAD
-=======
   });
 
   describe('T183 — analytics.exportGenerate job routing', () => {
@@ -344,6 +327,5 @@ describe('AnalyticsProcessor', () => {
         { skipWhenNoActiveBranches: true },
       );
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 });

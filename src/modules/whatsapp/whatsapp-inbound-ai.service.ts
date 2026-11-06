@@ -19,12 +19,6 @@ import { WhatsappMessagingService } from './whatsapp-messaging.service';
 import { WhatsappMessageRouter } from './routing/whatsapp-message.router';
 import { WhatsappMediaService } from './meta/whatsapp-media.service';
 import { SystemSettingService } from '../platform/system-setting.service';
-<<<<<<< HEAD
-import { SettingKey } from '../platform/settings.registry';
-import { AccessControlService } from '../subscription-billing/access-control.service';
-import { FeatureKey } from '../subscription-billing/feature-registry';
-import { isOptOutMessage } from './opt-out.util';
-=======
 import { SETTINGS_REGISTRY, SettingKey } from '../platform/settings.registry';
 import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
 import { MetricsService } from '../../metrics/metrics.service';
@@ -41,7 +35,6 @@ import {
   ContactTurnBusyError,
   ContactTurnLockService,
 } from './contact-turn-lock.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import type {
   WhatsappListSection,
   WhatsappSessionPayload,
@@ -181,9 +174,6 @@ export class WhatsappInboundAiService {
     private readonly customers: CustomerService,
     private readonly ctx: TenantContextService,
     private readonly settings: SystemSettingService,
-<<<<<<< HEAD
-    private readonly access: AccessControlService,
-=======
     private readonly metrics: MetricsService,
     /** The single decision on whether the AI may answer — see its docblock. */
     private readonly policy: WhatsappAiPolicyService,
@@ -197,23 +187,11 @@ export class WhatsappInboundAiService {
      * cycle — it imports this one).
      */
     private readonly rateLimit: AiWsRateLimitService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   /**
    * Process the inbound messages in a resolved Meta change value.
    *
-<<<<<<< HEAD
-   * INGEST vs EXECUTE. The webhook job itself (`whatsapp.webhookProcess`) is
-   * deliberately NOT entitlement-gated — inbound events must keep being
-   * accepted and persisted while a clinic is blocked, or a suspension would
-   * silently destroy customer messages the clinic never gets to read. What is
-   * gated is what this bridge DOES with them: driving an AI turn and sending a
-   * reply. Checked once here rather than per message so a blocked tenant's
-   * batch produces one log line instead of one error per inbound message —
-   * `AiExecutionService` and `WhatsappMessagingService.sendSession` still
-   * refuse independently, so this is an early-out, not the enforcement.
-=======
    * STORE FIRST, DECIDE AFTER. Every inbound message is stored on the unified
    * timeline (and its media queued, and a STOP honoured) BEFORE any decision
    * about the AI is taken. Before, the timeline copy was written only as part
@@ -230,7 +208,6 @@ export class WhatsappInboundAiService {
    * webhook job itself (`whatsapp.webhookProcess`) is deliberately NOT
    * entitlement-gated for the same reason: a blocked clinic must keep
    * receiving what its patients send.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
   async handleInboundValue(
     tenantId: string,
@@ -238,12 +215,8 @@ export class WhatsappInboundAiService {
   ): Promise<void> {
     const messages = value?.messages ?? [];
     if (messages.length === 0) return;
-<<<<<<< HEAD
-    if (!(await this.mayAutoReply(tenantId))) return;
-=======
 
     const ingested: IngestedMessage[] = [];
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     for (const message of messages) {
       ingested.push(await this.ingestOne(tenantId, value, message));
     }
@@ -666,60 +639,12 @@ export class WhatsappInboundAiService {
     }
   }
 
-<<<<<<< HEAD
-  /**
-   * Both capabilities this bridge exercises: the AI turn and the WhatsApp
-   * reply. Fails CLOSED — a webhook path that cannot read the decision must not
-   * proceed to run AI and send messages on the clinic's behalf.
-   */
-  private async mayAutoReply(tenantId: string): Promise<boolean> {
-    for (const key of [FeatureKey.AI_ASSISTANT, FeatureKey.WHATSAPP]) {
-      let decision;
-      try {
-        decision = await this.access.resolve(tenantId, key);
-      } catch (err) {
-        this.logger.error(
-          `Access check failed for inbound WhatsApp AI (tenant=${tenantId}, feature=${key}) — ` +
-            `skipping the auto-reply (fail closed): ${(err as Error)?.message}`,
-        );
-        return false;
-      }
-      if (decision.allowed) continue;
-      if (
-        !this.access.shouldBlock(decision, {
-          surface: 'webhook',
-          detail: 'whatsapp.inbound.aiReply',
-        })
-      ) {
-        continue; // ACCESS_POLICY_MODE=shadow — recorded, not enforced
-      }
-      this.logger.warn(
-        `Skipping inbound WhatsApp AI auto-reply for tenant ${tenantId}: not entitled to "${key}" ` +
-          `(source=${decision.source}). The inbound message itself is still stored.`,
-      );
-      return false;
-    }
-    return true;
-  }
-
-  private async handleOne(
-=======
   private async processTurn(
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     tenantId: string,
     item: Extract<IngestedMessage, { kind: 'ready' }>,
   ): Promise<void> {
     const { waId } = item;
 
-<<<<<<< HEAD
-    const content = this.extractContent(message);
-    if (!content) {
-      this.logger.debug(
-        `inbound ${message.type ?? 'unknown'} had no actionable content (tenant=${tenantId})`,
-      );
-      return;
-    }
-=======
     // One AI turn per contact at a time, so a second message sees the first
     // turn's reply in its history and replies leave in order.
     await this.turnLock.run(tenantId, waId, async ({ waited }) => {
@@ -728,7 +653,6 @@ export class WhatsappInboundAiService {
       // up. Every read below (policy, history, the session the model resumes)
       // must see the binding as it is now, not as it was at ingest.
       await this.refreshAiBinding(tenantId, item.contact);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       // A turn that queued behind another may now be looking at a different
       // world: staff can have paused the AI or taken the chat while it waited.
@@ -772,39 +696,8 @@ export class WhatsappInboundAiService {
     tenantId: string,
     item: Extract<IngestedMessage, { kind: 'ready' }>,
   ): Promise<void> {
-<<<<<<< HEAD
-    const displayName = value?.contacts?.find((c) => c.wa_id === message.from)
-      ?.profile?.name;
-    const contact = await this.findOrCreateContact(tenantId, waId, displayName);
-=======
     const { message, waId, content, contact, conversationId } = item;
     const turnStarted = Date.now();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
-
-    // FND-024: an inbound opt-out is recorded and the turn stops HERE — no AI
-    // reply, no booking turn. Checked before the orchestrator call so a
-    // customer who just said "STOP" never gets a chatbot response back
-    // (confusing at best, a compliance problem at worst). Keyword set is data
-    // (whatsapp.opt_out_keywords), never hardcoded — extensible without a
-    // deploy (AD-05-adjacent: exact-message match only, not substring, so an
-    // unrelated sentence containing a keyword-shaped word is never mistaken
-    // for an opt-out).
-    if (contact.customer?.id) {
-      const keywordsCsv = await this.settings.getTyped<string>(
-        SettingKey.WHATSAPP_OPT_OUT_KEYWORDS,
-      );
-      if (isOptOutMessage(content, keywordsCsv)) {
-        await this.customers.recordOptOut(
-          tenantId,
-          contact.customer.id,
-          'inbound_keyword',
-        );
-        this.logger.log(
-          `Customer ${contact.customer.id} opted out via inbound WhatsApp keyword`,
-        );
-        return;
-      }
-    }
 
     // Continue the contact's single conversation (shared history/session/memory/
     // agent). First inbound turn has none → the orchestrator creates + routes one,
@@ -827,9 +720,6 @@ export class WhatsappInboundAiService {
         conversationId: conversationId ?? undefined,
         autoRoute: Boolean(contact.ai_conversation_id),
         useMemory: true,
-<<<<<<< HEAD
-        sessionPatch: contact.customer?.id
-=======
         // TRUSTED, not `sessionPatch`: this bridge is trusted server code
         // restoring the bot actor's own principal (see `handleOne` above),
         // and `context.customerId` is the server-bound booking subject every
@@ -840,7 +730,6 @@ export class WhatsappInboundAiService {
         // silently never took effect, and every WhatsApp booking's
         // `customerId` argument came from the model instead of this binding.
         trustedSessionPatch: contact.customer?.id
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           ? { context: { customerId: contact.customer.id } }
           : undefined,
         // Record the provider facts on the mirrored timeline message: the
@@ -870,15 +759,6 @@ export class WhatsappInboundAiService {
     const reply = result.reply?.content?.trim();
     if (!reply) return;
     const interactive = this.buildInteractive(result.lastTool);
-<<<<<<< HEAD
-    await this.sendReply(
-      tenantId,
-      waId,
-      reply,
-      interactive,
-      result.mirroredMessageId,
-    );
-=======
     const sent = await this.sendReply(
       tenantId,
       waId,
@@ -997,7 +877,6 @@ export class WhatsappInboundAiService {
       return false;
     }
     return true;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
@@ -1010,10 +889,7 @@ export class WhatsappInboundAiService {
   private async attachMedia(
     tenantId: string,
     message: MetaWebhookMessage,
-<<<<<<< HEAD
-=======
     inboundAccountId?: string,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ): Promise<void> {
     if (!WhatsappMediaService.isMediaMessage(message) || !message.id) return;
 
@@ -1069,9 +945,6 @@ export class WhatsappInboundAiService {
     subject: AiPolicySubject,
     interactive?: WhatsappSessionPayload['interactive'],
     mirroredMessageId?: string | null,
-<<<<<<< HEAD
-  ): Promise<void> {
-=======
     accountId?: string | null,
     /** The AI's answer itself: a transient provider failure fails the job so it is retried. */
     retryTransient = false,
@@ -1093,7 +966,6 @@ export class WhatsappInboundAiService {
       return true;
     }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // A reply can only go out from THIS clinic's own connected number — there is
     // no shared platform number to fall back to. If the tenant has no usable
     // account, abort loudly rather than attempting a send that cannot succeed.
@@ -1118,10 +990,6 @@ export class WhatsappInboundAiService {
       interactive,
     });
     if (!res.success) {
-<<<<<<< HEAD
-      this.logger.warn(`WhatsApp reply send failed: ${res.error}`);
-      return;
-=======
       this.logger.warn(
         `${this.cid()} WhatsApp reply send failed: ${res.error}`,
       );
@@ -1130,7 +998,6 @@ export class WhatsappInboundAiService {
         throw new ReplyDeliveryRetryError(res.error ?? 'unknown');
       }
       return false;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
     if (mirroredMessageId && res.providerMessageId) {
       // FND-023 — lets a later delivery/read webhook (matched by wamid) find
@@ -1143,12 +1010,6 @@ export class WhatsappInboundAiService {
         )
         .catch((err) =>
           this.logger.warn(
-<<<<<<< HEAD
-            `could not record provider message id: ${(err as Error)?.message}`,
-          ),
-        );
-    }
-=======
             `${this.cid()} could not record provider message id: ${(err as Error)?.message}`,
           ),
         );
@@ -1217,7 +1078,6 @@ export class WhatsappInboundAiService {
         `${this.cid()} could not mark a suppressed bot reply as failed (tenant=${tenantId}): ${(err as Error)?.message}`,
       );
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
@@ -1307,30 +1167,10 @@ export class WhatsappInboundAiService {
       }
       case 'search_public_availability':
       case 'check_availability': {
-<<<<<<< HEAD
-        const windows = Array.isArray(lastTool.result.windows)
-          ? lastTool.result.windows
-          : [];
-        const rows = windows
-          .slice(0, 10)
-          .map((w: Record<string, unknown>) => {
-            const start = String(w.startTime ?? '');
-            const label = start
-              ? new Date(start).toLocaleString('en-GB', {
-                  weekday: 'short',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })
-              : 'Slot';
-            return { id: start, title: this.clip(label, 24) };
-          })
-          .filter((r) => r.id);
-=======
         // Shape from `availabilityPayload`: days[].slots[] for the asked day,
         // nextAvailable[] only when that day was empty. `localTime` is already
         // in the branch's zone; `startAt` is the ISO instant booking takes.
         const rows = this.slotRows(lastTool.result).slice(0, 10);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         return this.list('Choose a time', rows, 'Available slots');
       }
       default:
@@ -1481,13 +1321,7 @@ export class WhatsappInboundAiService {
       page: 1,
       limit: 5,
     } as never);
-<<<<<<< HEAD
-    const match = search.data.find(
-      (c) => c.phone === waId || c.whatsapp_id === waId,
-    );
-=======
     const match = search.data.find(matchesWaId(waId));
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (match) return match;
 
     try {

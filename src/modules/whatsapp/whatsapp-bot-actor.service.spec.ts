@@ -21,14 +21,6 @@ function rolesMock(over: Partial<Record<string, jest.Mock>> = {}) {
     // Pre-seeded so `ensureBotRole` finds it and never has to call `create`
     // (matching real behaviour once the bot role exists, and matching
     // `ROLE.AI_BOT`'s real slug — 'ai-bot', not an invented placeholder).
-<<<<<<< HEAD
-    findAll: jest
-      .fn()
-      .mockImplementation((tenantId: string) =>
-        Promise.resolve([
-          { id: 'role-1', slug: 'ai-bot', tenant: { id: tenantId } },
-        ]),
-=======
     findTenantRoleBySlug: jest
       .fn()
       .mockImplementation((_tenantId: string, slug: string) =>
@@ -42,7 +34,6 @@ function rolesMock(over: Partial<Record<string, jest.Mock>> = {}) {
       .fn()
       .mockImplementation(() =>
         Promise.resolve([{ id: 'role-1', slug: 'ai-bot' }]),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ),
     create: jest.fn(),
     assignRoleToUser: jest.fn().mockResolvedValue(undefined),
@@ -192,8 +183,6 @@ describe('WhatsappBotActorService — tenant-qualified bot email (AI-001)', () =
     expect(new Set(emails).size).toBe(2); // distinct — this is exactly what AI-001's fix must guarantee
   });
 });
-<<<<<<< HEAD
-=======
 
 /**
  * F-25 — after the 60 s cache expired, `ensureBotRole` re-looked the role up by
@@ -272,4 +261,3 @@ describe('WhatsappBotActorService — role re-provisioning (F-25)', () => {
     });
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

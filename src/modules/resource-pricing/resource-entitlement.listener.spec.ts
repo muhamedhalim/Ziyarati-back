@@ -246,8 +246,6 @@ describe('ResourceEntitlementListener (Phase 2.3, plan §14/§20)', () => {
       await expect(listener.onRefundRecorded(event)).resolves.toBeUndefined();
     });
   });
-<<<<<<< HEAD
-=======
 
   // REL-005 — the durable `payments.outcome` consumer calls these directly.
   // Same implementation as the event handlers; unlike them they must THROW, so a
@@ -348,5 +346,4 @@ describe('ResourceEntitlementListener (Phase 2.3, plan §14/§20)', () => {
       ).resolves.toBeUndefined();
     });
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

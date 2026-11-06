@@ -80,11 +80,7 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
   private idleWaitMs = this.intervalMs;
   private nextDueAt = 0;
   private readonly batchSize = Number(process.env.OUTBOX_BATCH ?? '100');
-<<<<<<< HEAD
-  private readonly maxAttempts = Number(process.env.OUTBOX_MAX_ATTEMPTS ?? '10');
-=======
   private readonly maxAttempts = Number(process.env.OUTBOX_MAX_ATTEMPTS ?? '20');
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** How often the stuck-PUBLISHING recovery sweep runs — deliberately slower than the main poll (that loop is cheap; this one is a safety net, not the hot path). */
   private readonly recoveryPollMs = Number(process.env.OUTBOX_RECOVERY_POLL_MS ?? '30000');
   /** A claim (phase 1 -> phase 3) normally completes in well under a second; this long in PUBLISHING means the relay that claimed it is gone. */
@@ -139,9 +135,6 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
     }
   }
 
-<<<<<<< HEAD
-  private async drainBatch(): Promise<void> {
-=======
   /** One warning when a pause starts, then at most one a minute while it lasts. */
   private logPaused(): void {
     const now = Date.now();
@@ -157,15 +150,11 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
 
   /** Returns how many rows were claimed, so `tick` can tell an idle poll from a busy one. */
   private async drainBatch(): Promise<number> {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const claimed = await this.claimBatch();
     for (const row of claimed) {
       await this.publishAndMark(row);
     }
-<<<<<<< HEAD
-=======
     return claimed.length;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /** Phase 1 — short transaction: atomically claim a batch (PENDING → PUBLISHING). */
@@ -208,11 +197,7 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
       await this.dataSource
         .createQueryBuilder()
         .update(OutboxJob)
-<<<<<<< HEAD
-        .set({ status: OutboxStatus.PUBLISHED, published_at: new Date(), last_error: undefined })
-=======
         .set({ status: OutboxStatus.PUBLISHED, published_at: new Date(), last_error: undefined, next_attempt_at: null })
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         .where('id = :id', { id: row.id })
         .execute();
     } catch (err) {
@@ -220,13 +205,9 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
       const message = (err as Error)?.message ?? 'publish error';
       const exhausted = attempts >= this.maxAttempts;
       if (exhausted) {
-<<<<<<< HEAD
-        this.logger.error(`outbox row ${row.id} permanently FAILED: ${message}`);
-=======
         // OUTBOX_ROW_FAILED is a stable token for log-based alarms; the row stays visible in
         // platform monitoring and can be re-driven from there.
         this.logger.error(`OUTBOX_ROW_FAILED row ${row.id} queue=${row.queue} job=${row.job_name} attempts=${attempts}: ${message}`);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       }
       await this.dataSource
         .createQueryBuilder()
@@ -238,12 +219,9 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
           status: exhausted ? OutboxStatus.FAILED : OutboxStatus.PENDING,
           publish_attempts: attempts,
           last_error: message,
-<<<<<<< HEAD
-=======
           next_attempt_at: exhausted
             ? null
             : new Date(Date.now() + outboxBackoffMs(attempts)),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         })
         .where('id = :id', { id: row.id })
         .execute();
@@ -251,8 +229,6 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
   }
 
   /**
-<<<<<<< HEAD
-=======
    * Parked (FAILED) rows are work that was promised and never delivered - payment outcomes,
    * reminders, webhooks. Say so on every recovery sweep, with a stable token, for as long as any
    * remain (CR-09). Never throws: it must not take the recovery sweep down with it.
@@ -275,7 +251,6 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
   }
 
   /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * Recovery sweep: a row left PUBLISHING past `stuckAfterMs` means the relay
    * that claimed it crashed (or was killed) between claiming and marking the
    * outcome. Reset to PENDING so the next `tick()` retries it. Safe under
@@ -308,10 +283,7 @@ export class OutboxRelayService implements OnApplicationBootstrap, OnModuleDestr
       if (recovered > 0) {
         this.logger.warn(`Recovered ${recovered} outbox row(s) stuck in PUBLISHING (relay crash recovery)`);
       }
-<<<<<<< HEAD
-=======
       await this.reportFailedRows();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     } catch (err) {
       this.logger.error(`outbox recovery sweep error: ${(err as Error)?.message}`);
     } finally {

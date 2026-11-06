@@ -29,10 +29,6 @@ const PROD_DB_SSL_CA = '/etc/ssl/certs/db-ca.pem';
 // prodBase-derived object with this field explicitly omitted to exercise the
 // missing-value fail-fast itself.
 const PROD_REGISTER_OWNER_CEILING = 1000;
-<<<<<<< HEAD
-const prodBase = {
-  ...base,
-=======
 // A live SES sender (email defaults ON in production) — same "boot cleanly
 // past this check" role as the constants above, for every production-mode
 // test that is not itself about the email sender fail-fast.
@@ -43,13 +39,10 @@ const PROD_EMAIL = {
 const prodBase = {
   ...base,
   ...PROD_EMAIL,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   NODE_ENV: 'production',
   FRONTEND_ORIGIN: PROD_FRONTEND_ORIGIN,
   DB_SSL_CA: PROD_DB_SSL_CA,
   AUTH_REGISTER_OWNER_ENDPOINT_CEILING: PROD_REGISTER_OWNER_CEILING,
-<<<<<<< HEAD
-=======
   // Production wants two different secrets of at least 32 characters (CR-28).
   JWT_ACCESS_SECRET: 'prod-access-secret-0123456789abcdef0123456789',
   JWT_REFRESH_SECRET: 'prod-refresh-secret-0123456789abcdef012345678',
@@ -57,7 +50,6 @@ const prodBase = {
   // without credentials; tests about OTHER concerns opt out explicitly.
   PAYMENT_PROVIDER: 'noop',
   ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 };
 
 describe('env.validation', () => {
@@ -94,8 +86,6 @@ describe('env.validation', () => {
         JWT_REFRESH_SECRET: 'refresh-secret',
       }),
     ).toThrow(/Env validation error/);
-<<<<<<< HEAD
-=======
   });
 
   describe('FIN-S12 — the simulated gateway must not sit behind a public https URL', () => {
@@ -141,7 +131,6 @@ describe('env.validation', () => {
         validate({ ...base, NODE_ENV: 'test', APP_URL: 'https://app.example-clinic.com' }),
       ).not.toThrow();
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   it('rejects an invalid NODE_ENV enum', () => {
@@ -175,10 +164,7 @@ describe('env.validation', () => {
       const value = validate({
         ...prodBase,
         PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
         ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
       });
       expect(value.ENABLE_API_DOCS).toBe('false');
@@ -195,10 +181,7 @@ describe('env.validation', () => {
       const prod = validate({
         ...prodBase,
         PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
         ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
         ENABLE_INTEGRATION_DOCS: 'true',
       });
@@ -259,7 +242,6 @@ describe('env.validation', () => {
     it('rejects a non-URI value', () => {
       expect(() => validate({ ...base, FRONTEND_ORIGIN: 'not a url' })).toThrow(
         /FRONTEND_ORIGIN/,
-<<<<<<< HEAD
       );
     });
 
@@ -267,262 +249,6 @@ describe('env.validation', () => {
       expect(() => validate({ ...base, FRONTEND_ORIGIN: '' })).toThrow(
         /FRONTEND_ORIGIN/,
       );
-    });
-
-    it('is optional outside production', () => {
-      const value = validate({ ...base });
-      expect(value.FRONTEND_ORIGIN).toBeUndefined();
-    });
-
-    it('FAILS the boot in production when unset — no silent fallback to a dev origin', () => {
-      expect(() =>
-        validate({
-          ...base,
-          NODE_ENV: 'production',
-          PAYMENT_PROVIDER: 'noop',
-          CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
-        }),
-      ).toThrow(/FRONTEND_ORIGIN/);
-    });
-
-    it('boots in production once a valid FRONTEND_ORIGIN is set', () => {
-      const value = validate({
-        ...prodBase,
-        PAYMENT_PROVIDER: 'noop',
-        CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
-      });
-      expect(value.FRONTEND_ORIGIN).toBe('https://app.example.com');
-    });
-  });
-
-  describe('COOKIE_SAMESITE / COOKIE_DOMAIN (ZT-005)', () => {
-    it('accepts each permitted SameSite value', () => {
-      expect(
-        validate({ ...base, COOKIE_SAMESITE: 'lax' }).COOKIE_SAMESITE,
-      ).toBe('lax');
-      expect(
-        validate({ ...base, COOKIE_SAMESITE: 'strict' }).COOKIE_SAMESITE,
-      ).toBe('strict');
-    });
-
-    it('rejects a SameSite value outside the permitted set', () => {
-      expect(() => validate({ ...base, COOKIE_SAMESITE: 'invalid' })).toThrow(
-        /COOKIE_SAMESITE/,
-      );
-    });
-
-    it('is unset (no schema default) when absent — the service keeps its own "lax" fallback', () => {
-      const value = validate({ ...base });
-      expect(value.COOKIE_SAMESITE).toBeUndefined();
-    });
-
-    it('FAILS the boot when SameSite=none is set outside production (browsers reject None without Secure)', () => {
-      expect(() => validate({ ...base, COOKIE_SAMESITE: 'none' })).toThrow(
-        /COOKIE_SAMESITE/,
-      );
-    });
-
-    it('accepts SameSite=none in production, where Secure is always true', () => {
-      const value = validate({
-        ...prodBase,
-        PAYMENT_PROVIDER: 'noop',
-        CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
-        COOKIE_SAMESITE: 'none',
-      });
-      expect(value.COOKIE_SAMESITE).toBe('none');
-    });
-
-    it('accepts a valid hostname for COOKIE_DOMAIN', () => {
-      const value = validate({ ...base, COOKIE_DOMAIN: 'example.com' });
-      expect(value.COOKIE_DOMAIN).toBe('example.com');
-    });
-
-    it('rejects a non-hostname value for COOKIE_DOMAIN', () => {
-      expect(() =>
-        validate({ ...base, COOKIE_DOMAIN: 'not a hostname!' }),
-      ).toThrow(/COOKIE_DOMAIN/);
-    });
-
-    it('COOKIE_DOMAIN is optional', () => {
-      expect(validate({ ...base }).COOKIE_DOMAIN).toBeUndefined();
-    });
-  });
-
-  describe('PASSWORD_RESET_TTL_MIN (ZT-005)', () => {
-    it('defaults to 30 when unset', () => {
-      expect(validate({ ...base }).PASSWORD_RESET_TTL_MIN).toBe(30);
-    });
-
-    it('accepts a value within the sane bound', () => {
-      expect(
-        validate({ ...base, PASSWORD_RESET_TTL_MIN: 60 })
-          .PASSWORD_RESET_TTL_MIN,
-      ).toBe(60);
-    });
-
-    it('rejects a value below the minimum', () => {
-      expect(() => validate({ ...base, PASSWORD_RESET_TTL_MIN: 1 })).toThrow(
-        /PASSWORD_RESET_TTL_MIN/,
-      );
-    });
-
-    it('rejects a value above the maximum', () => {
-      expect(() =>
-        validate({ ...base, PASSWORD_RESET_TTL_MIN: 99999 }),
-      ).toThrow(/PASSWORD_RESET_TTL_MIN/);
-    });
-
-    it('rejects a non-integer value', () => {
-      expect(() => validate({ ...base, PASSWORD_RESET_TTL_MIN: 30.5 })).toThrow(
-        /PASSWORD_RESET_TTL_MIN/,
-      );
-    });
-  });
-
-  describe('SEED_ON_STARTUP (ZT-005)', () => {
-    it('accepts true/false', () => {
-      expect(
-        validate({ ...base, SEED_ON_STARTUP: 'true' }).SEED_ON_STARTUP,
-      ).toBe('true');
-      expect(
-        validate({ ...base, SEED_ON_STARTUP: 'false' }).SEED_ON_STARTUP,
-      ).toBe('false');
-    });
-
-    it('rejects a non-boolean-string value', () => {
-      expect(() => validate({ ...base, SEED_ON_STARTUP: 'yes' })).toThrow(
-        /SEED_ON_STARTUP/,
-      );
-    });
-
-    it('is unset (no schema default) when absent — the seeder keeps its own "true" fallback', () => {
-      expect(validate({ ...base }).SEED_ON_STARTUP).toBeUndefined();
-    });
-  });
-
-  describe('ZT-005 error messages name only the variable, never a value', () => {
-    it('for FRONTEND_ORIGIN', () => {
-      try {
-        validate({
-          ...base,
-          FRONTEND_ORIGIN: 'super-secret-internal-hostname-value',
-        });
-        fail('expected validation to throw');
-      } catch (err) {
-        expect((err as Error).message).toContain('FRONTEND_ORIGIN');
-        expect((err as Error).message).not.toContain(
-          'super-secret-internal-hostname-value',
-        );
-      }
-    });
-  });
-
-  // ZT-012: production database TLS trust anchor. Content is never asserted
-  // against here — presence/shape only, per Constitution XXIX. Builds its
-  // own production base WITHOUT `prodBase`'s default `DB_SSL_CA` — these
-  // tests need to control that variable precisely (including its absence).
-  describe('DB_SSL_CA / DB_SSL_CA_CERT (ZT-012)', () => {
-    const prodWithoutDbSsl = {
-      ...base,
-      NODE_ENV: 'production',
-      FRONTEND_ORIGIN: PROD_FRONTEND_ORIGIN,
-      PAYMENT_PROVIDER: 'noop',
-      CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
-      AUTH_REGISTER_OWNER_ENDPOINT_CEILING: PROD_REGISTER_OWNER_CEILING,
-    };
-
-    it('both are optional outside production', () => {
-      const value = validate({ ...base });
-      expect(value.DB_SSL_CA).toBeUndefined();
-      expect(value.DB_SSL_CA_CERT).toBeUndefined();
-    });
-
-    it('production refuses to boot when neither is set — never silently accepting any certificate', () => {
-      expect(() => validate({ ...prodWithoutDbSsl })).toThrow(/DB_SSL_CA/);
-    });
-
-    it('production boots with DB_SSL_CA alone', () => {
-      const value = validate({
-        ...prodWithoutDbSsl,
-        DB_SSL_CA: '/etc/ssl/certs/db-ca.pem',
-      });
-      expect(value.DB_SSL_CA).toBe('/etc/ssl/certs/db-ca.pem');
-    });
-
-    it('production boots with DB_SSL_CA_CERT alone', () => {
-      const value = validate({
-        ...prodWithoutDbSsl,
-        DB_SSL_CA_CERT:
-          '-----BEGIN CERTIFICATE-----\nMIIB...\n-----END CERTIFICATE-----',
-      });
-      expect(value.DB_SSL_CA_CERT).toContain('BEGIN CERTIFICATE');
-    });
-
-    it('production refuses to boot when BOTH are set — alternatives, not a pair', () => {
-      expect(() =>
-        validate({
-          ...prodWithoutDbSsl,
-          DB_SSL_CA: '/etc/ssl/certs/db-ca.pem',
-          DB_SSL_CA_CERT:
-            '-----BEGIN CERTIFICATE-----\nMIIB...\n-----END CERTIFICATE-----',
-        }),
-      ).toThrow(/DB_SSL_CA/);
-    });
-
-    it('rejects an empty-string value for either (shape check, not content)', () => {
-      expect(() => validate({ ...base, DB_SSL_CA: '' })).toThrow(/DB_SSL_CA/);
-      expect(() => validate({ ...base, DB_SSL_CA_CERT: '' })).toThrow(
-        /DB_SSL_CA_CERT/,
-      );
-    });
-  });
-
-  describe('DEFAULT_LOCALE (T159 / CAP-I18N / FR-H002)', () => {
-    it('defaults to "en" when unset', () => {
-      const value = validate({ ...base });
-      expect(value.DEFAULT_LOCALE).toBe('en');
-    });
-
-    it('accepts every locale in the supported set', () => {
-      expect(validate({ ...base, DEFAULT_LOCALE: 'en' }).DEFAULT_LOCALE).toBe(
-        'en',
-      );
-      expect(validate({ ...base, DEFAULT_LOCALE: 'ar' }).DEFAULT_LOCALE).toBe(
-        'ar',
-      );
-    });
-
-    it('rejects a locale outside the supported set — constrained, not a free-form string', () => {
-      expect(() => validate({ ...base, DEFAULT_LOCALE: 'fr' })).toThrow(
-        /Env validation error/,
-      );
-    });
-  });
-
-  describe('payments fail-fast (production)', () => {
-    it('FAILS the boot in production when the real provider has no credentials', () => {
-      expect(() => validate({ ...prodBase })).toThrow(
-        /MOYASAR_SECRET_KEY.*MOYASAR_WEBHOOK_SECRET|MOYASAR_SECRET_KEY, MOYASAR_WEBHOOK_SECRET/,
-      );
-    });
-
-    it('names ONLY the missing variables, never values', () => {
-      try {
-        validate({ ...prodBase, MOYASAR_SECRET_KEY: 'sk_live_secret' });
-        fail('expected validation to throw');
-      } catch (err) {
-        expect((err as Error).message).toContain('MOYASAR_WEBHOOK_SECRET');
-        expect((err as Error).message).not.toContain('sk_live_secret');
-      }
-=======
-      );
-    });
-
-    it('rejects an empty string (no usable origin)', () => {
-      expect(() => validate({ ...base, FRONTEND_ORIGIN: '' })).toThrow(
-        /FRONTEND_ORIGIN/,
-      );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('is optional outside production', () => {
@@ -545,11 +271,6 @@ describe('env.validation', () => {
     it('boots in production once a valid FRONTEND_ORIGIN is set', () => {
       const value = validate({
         ...prodBase,
-<<<<<<< HEAD
-        MOYASAR_SECRET_KEY: 'sk',
-        MOYASAR_WEBHOOK_SECRET: 'whs',
-        CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
-=======
         PAYMENT_PROVIDER: 'noop',
         ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
         CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
@@ -1225,7 +946,6 @@ describe('env.validation', () => {
         expect(() => validate({ ...base, TAP_ENV: 'sandbox', TAP_SEGMENT_SECRET_KEY: 'sk_test_ok' })).not.toThrow();
         expect(() => validate({ ...base, TAP_ENV: 'live', TAP_SEGMENT_SECRET_KEY: 'sk_live_ok' })).not.toThrow();
         expect(() => validate({ ...base, TAP_SEGMENT_SECRET_KEY: '' })).not.toThrow();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
     });
 
@@ -1233,10 +953,7 @@ describe('env.validation', () => {
       const value = validate({
         ...prodBase,
         PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
         ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
       });
       expect(value.PAYMENT_PROVIDER).toBe('noop');
@@ -1269,11 +986,6 @@ describe('env.validation', () => {
     it('boots in production with NO Meta config at all (legitimately optional — not every deployment uses WhatsApp)', () => {
       const value = validate({
         ...prodBase,
-<<<<<<< HEAD
-        MOYASAR_SECRET_KEY: 'sk',
-        MOYASAR_WEBHOOK_SECRET: 'whs',
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
       });
       expect(value.META_APP_ID).toBeUndefined();
@@ -1283,11 +995,6 @@ describe('env.validation', () => {
       expect(() =>
         validate({
           ...prodBase,
-<<<<<<< HEAD
-          MOYASAR_SECRET_KEY: 'sk',
-          MOYASAR_WEBHOOK_SECRET: 'whs',
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
           META_APP_ID: 'app-123',
         }),
@@ -1301,11 +1008,6 @@ describe('env.validation', () => {
       try {
         validate({
           ...prodBase,
-<<<<<<< HEAD
-          MOYASAR_SECRET_KEY: 'sk',
-          MOYASAR_WEBHOOK_SECRET: 'whs',
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
           META_APP_ID: 'app-123',
           META_APP_SECRET: 'top-secret-value',
@@ -1324,11 +1026,6 @@ describe('env.validation', () => {
     it('boots in production once all four Meta variables are set', () => {
       const value = validate({
         ...prodBase,
-<<<<<<< HEAD
-        MOYASAR_SECRET_KEY: 'sk',
-        MOYASAR_WEBHOOK_SECRET: 'whs',
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
         META_APP_ID: 'app-123',
         META_APP_SECRET: 'top-secret-value',
@@ -1341,11 +1038,6 @@ describe('env.validation', () => {
     it('the legacy WHATSAPP_APP_SECRET/WHATSAPP_VERIFY_TOKEN aliases also count as configured (MetaConfig honours them as a fallback — this check must not force a premature migration)', () => {
       const value = validate({
         ...prodBase,
-<<<<<<< HEAD
-        MOYASAR_SECRET_KEY: 'sk',
-        MOYASAR_WEBHOOK_SECRET: 'whs',
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
         META_APP_ID: 'app-123',
         META_EMBEDDED_SIGNUP_CONFIG_ID: 'config-123',
@@ -1370,10 +1062,7 @@ describe('env.validation', () => {
         validate({
           ...prodBase,
           PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
           ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
           AUTH_EXPOSE_RESET_TOKEN: 'true',
         }),
@@ -1385,10 +1074,7 @@ describe('env.validation', () => {
         validate({
           ...prodBase,
           PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
           ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
           AUTH_EXPOSE_RESET_TOKEN: 'true',
         });
@@ -1405,10 +1091,7 @@ describe('env.validation', () => {
       const value = validate({
         ...prodBase,
         PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
         ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
       });
       expect(value.AUTH_EXPOSE_RESET_TOKEN).toBe('false');
@@ -1441,10 +1124,7 @@ describe('env.validation', () => {
         validate({
           ...prodBase,
           PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
           ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           CREDENTIALS_ENCRYPTION_KEY: '',
         }),
       ).toThrow(/CREDENTIALS_ENCRYPTION_KEY/);
@@ -1455,10 +1135,7 @@ describe('env.validation', () => {
         validate({
           ...prodBase,
           PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
           ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           CREDENTIALS_ENCRYPTION_KEY:
             Buffer.from('too-short').toString('base64'),
         }),
@@ -1471,10 +1148,7 @@ describe('env.validation', () => {
         validate({
           ...prodBase,
           PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
           ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           CREDENTIALS_ENCRYPTION_KEY: 'sk',
         });
         fail('expected validation to throw');
@@ -1489,10 +1163,7 @@ describe('env.validation', () => {
       const value = validate({
         ...prodBase,
         PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
         ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         CREDENTIALS_ENCRYPTION_KEY: key,
       });
       expect(value.CREDENTIALS_ENCRYPTION_KEY).toBe(key);
@@ -1503,10 +1174,7 @@ describe('env.validation', () => {
       const value = validate({
         ...prodBase,
         PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
         ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         CREDENTIALS_ENCRYPTION_KEY: key,
       });
       expect(value.CREDENTIALS_ENCRYPTION_KEY).toBe(key);
@@ -1720,10 +1388,7 @@ describe('env.validation', () => {
           validate({
             ...prodBaseNoCeiling,
             PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
             ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
             CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
           }),
         ).toThrow(/AUTH_REGISTER_OWNER_ENDPOINT_CEILING/);
@@ -1734,10 +1399,7 @@ describe('env.validation', () => {
           validate({
             ...prodBaseNoCeiling,
             PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
             ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
             CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
           });
           fail('expected validation to throw');
@@ -1751,10 +1413,7 @@ describe('env.validation', () => {
         const value = validate({
           ...prodBase,
           PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
           ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
           AUTH_REGISTER_OWNER_ENDPOINT_CEILING: 250,
         });
@@ -1783,10 +1442,7 @@ describe('env.validation', () => {
         validate({
           ...prodBase,
           PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
           ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
           TYPEORM_LOGGING: 'true',
         }),
@@ -1798,10 +1454,7 @@ describe('env.validation', () => {
         validate({
           ...prodBase,
           PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
           ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
           TYPEORM_LOGGING: 'true',
         });
@@ -1815,10 +1468,7 @@ describe('env.validation', () => {
       const value = validate({
         ...prodBase,
         PAYMENT_PROVIDER: 'noop',
-<<<<<<< HEAD
-=======
         ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
       });
       expect(value.TYPEORM_LOGGING).toBe('false');
@@ -1921,8 +1571,6 @@ describe('env.validation', () => {
           validate({ ...base, AI_QUEUE_ENQUEUE_TIMEOUT_MS: 50 }),
         ).toThrow(/Env validation error/);
       });
-<<<<<<< HEAD
-=======
     });
   });
 
@@ -2075,7 +1723,6 @@ describe('env.validation', () => {
       expect(
         validate({ ...base, SES_HTTP_TIMEOUT_MS: 10000 }).SES_HTTP_TIMEOUT_MS,
       ).toBe(10000);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   });
 });

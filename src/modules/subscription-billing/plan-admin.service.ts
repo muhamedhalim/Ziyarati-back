@@ -17,11 +17,7 @@ import { CreatePlanDto, UpdatePlanDto } from './dto/upsert-plan.dto';
 
 /** DTO keys carrying a plain numeric limit — the only keys the map below may name. */
 type NumericPlanDtoKey = {
-<<<<<<< HEAD
-  [K in keyof CreatePlanDto]-?: CreatePlanDto[K] extends number | undefined
-=======
   [K in keyof CreatePlanDto]-?: CreatePlanDto[K] extends number | null | undefined
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ? K
     : never;
 }[keyof CreatePlanDto];
@@ -66,14 +62,6 @@ export const PLAN_LIMIT_FIELDS = [
   bigint?: boolean;
 }>;
 
-<<<<<<< HEAD
-/** A limit value as it must be written to the entity (bigint columns are strings). */
-function limitValue(
-  isBigInt: boolean,
-  raw: number | undefined,
-): string | number | undefined {
-  if (raw == null) return undefined;
-=======
 /**
  * A limit value as it must be written to the entity (bigint columns are
  * strings). `undefined` ("field omitted") and `null` ("field explicitly
@@ -89,7 +77,6 @@ function limitValue(
 ): string | number | null | undefined {
   if (raw === undefined) return undefined;
   if (raw === null) return null;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   return isBigInt ? String(raw) : raw;
 }
 
@@ -177,10 +164,6 @@ export class PlanAdminService {
     return plan;
   }
 
-<<<<<<< HEAD
-  async create(dto: CreatePlanDto): Promise<SubscriptionPlan> {
-    const limits: Record<string, string | number | undefined> = {};
-=======
   /** Single-plan admin view, `is_in_use`-enriched like {@link listAll}. */
   async getAdminView(id: string): Promise<SubscriptionPlan & { is_in_use: boolean }> {
     const [withFlag] = await this.withUsageFlag([await this.get(id)]);
@@ -235,7 +218,6 @@ export class PlanAdminService {
 
   async create(dto: CreatePlanDto): Promise<SubscriptionPlan> {
     const limits: Record<string, string | number | null | undefined> = {};
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     for (const field of PLAN_LIMIT_FIELDS) {
       limits[field.column] = limitValue(isBigIntColumn(field), dto[field.dto]);
     }

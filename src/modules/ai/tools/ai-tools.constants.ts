@@ -59,10 +59,7 @@ export const AI_TOOL_PERMISSION: Partial<Record<string, PermissionSlug>> = {
   [AI_TOOL.BOOK_APPOINTMENT]: PERMISSION.APPOINTMENTS_CREATE,
   [AI_TOOL.RESCHEDULE_APPOINTMENT]: PERMISSION.APPOINTMENTS_RESCHEDULE,
   [AI_TOOL.CANCEL_APPOINTMENT]: PERMISSION.APPOINTMENTS_CANCEL,
-<<<<<<< HEAD
-=======
   [AI_TOOL.LIST_MY_APPOINTMENTS]: PERMISSION.APPOINTMENTS_READ,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 };
 
 /**
@@ -132,22 +129,8 @@ export const AI_TOOLS: AiToolDefinition[] = [
       properties: {
         branchId: {
           type: 'string',
-<<<<<<< HEAD
-          description: 'Branch UUID from get_clinic_details.',
-        },
-        staffId: {
-          type: 'string',
-          description: 'Doctor UUID from get_clinic_details.',
-        },
-        date: { type: 'string', description: 'Target day in YYYY-MM-DD.' },
-        slotMinutes: {
-          type: 'integer',
-          description:
-            'Optional: chunk free time into fixed slots of N minutes.',
-=======
           description:
             'Branch UUID. On the public website widget, OMIT this — the branch already selected in this conversation is used automatically.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         },
       },
       required: [],
@@ -236,11 +219,7 @@ export const AI_TOOLS: AiToolDefinition[] = [
         slotMinutes: {
           type: 'integer',
           description:
-<<<<<<< HEAD
-            'Optional: chunk free time into fixed slots of N minutes.',
-=======
             'Optional: chunk free time into fixed slots of N minutes. Pass the service duration so every slot returned actually fits the appointment.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         },
       },
       required: ['branchId', 'staffId'],
@@ -264,37 +243,13 @@ export const AI_TOOLS: AiToolDefinition[] = [
     },
   },
   {
-    name: AI_TOOL.GET_CUSTOMER_INSURANCE_STATUS,
-    description:
-      'Check whether this patient\'s health-insurance status is already on file, before asking. Call this once, early in a booking flow, right after the customer is identified. Returns hasInsurance: true, false, or null (never asked before). If a value comes back (true or false), briefly CONFIRM it with the patient (e.g. "I have you down as having health insurance — is that still correct?") instead of asking cold. If null, ask the question fresh (see book_appointment for the exact wording).',
-    parameters: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        customerId: {
-          type: 'string',
-          description:
-            'Customer UUID. Omit to use the customer already bound to this conversation.',
-        },
-      },
-      required: [],
-    },
-  },
-  {
     name: AI_TOOL.BOOK_APPOINTMENT,
     description:
       'Book a new appointment for a customer. Only call after confirming an available slot via check_availability. ' +
       "Before booking, you must know the patient's health-insurance status: call get_customer_insurance_status first. " +
-<<<<<<< HEAD
-      'If it returns a known value, confirm it with the patient rather than asking again. If it returns null (unknown), ask exactly — ' +
-      'Arabic: "هل لديك تأمين صحي؟" / English: "Do you have health insurance?" — with Yes/No options, then pass the confirmed answer as hasInsurance. ' +
-      'Insured patients are never charged online: no payment link is generated for them, regardless of what you say. ' +
-      "Uninsured patients may get a payment link in this tool's result when the clinic requires online payment for this booking — if `paymentLink` is present in the result, share its details with the patient so they can complete payment; the decision to include it is made by the backend, not by you. " +
-=======
       'If it returns a known value, confirm it with the patient rather than asking again. If it returns null (unknown), ask a plain yes/no question, IN THE LANGUAGE THE PATIENT HAS BEEN USING (never a fixed script and never switch language for this one question), then pass the answer as hasInsurance. ' +
       'Insured patients are never charged online: no payment link is generated for them, regardless of what you say. ' +
       "Uninsured patients may get a payment link in this tool's result when the clinic requires online payment for this booking — if `paymentLink` is present in the result, share its `payUrl` and amount with the patient so they can complete payment; the decision to include it is made by the backend, not by you. " +
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'The booking itself is validated for real availability and fails if the slot is taken.',
     parameters: {
       type: 'object',
@@ -320,11 +275,7 @@ export const AI_TOOLS: AiToolDefinition[] = [
         hasInsurance: {
           type: 'boolean',
           description:
-<<<<<<< HEAD
-            'The patient\'s confirmed health-insurance answer for this turn (from get_customer_insurance_status confirmation, or a fresh answer). Omit only if you truly could not obtain one — the backend then falls back to the on-file value, defaulting to "no insurance" if it was never asked.',
-=======
             'The patient\'s health-insurance answer for this turn (from get_customer_insurance_status confirmation, or a fresh answer). Omit only if you truly could not obtain one — the backend then falls back to the on-file value, defaulting to "no insurance" if it was never asked.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         },
       },
       required: ['branchId', 'customerId', 'staffId', 'startAt'],
@@ -333,26 +284,18 @@ export const AI_TOOLS: AiToolDefinition[] = [
   {
     name: AI_TOOL.RESCHEDULE_APPOINTMENT,
     description:
-<<<<<<< HEAD
-      'Move an existing appointment to a new start time. The new window is availability-checked.',
-=======
       'Move an existing appointment to a new start time. The new window is availability-checked. ' +
       'The first call only asks for confirmation (it changes nothing): put the exact change to the patient, wait for their reply, ' +
       'then call again with the SAME appointmentId and newStartAt.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
-<<<<<<< HEAD
-        appointmentId: { type: 'string', description: 'Appointment UUID.' },
-=======
         appointmentId: {
           type: 'string',
           description:
             'Appointment UUID, exactly as returned by list_my_appointments.',
         },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         newStartAt: {
           type: 'string',
           description: 'New start time, ISO-8601 with offset.',
@@ -361,18 +304,6 @@ export const AI_TOOLS: AiToolDefinition[] = [
           type: 'string',
           description: 'Optional reason (stored in the audit trail).',
         },
-<<<<<<< HEAD
-        // AI-019/PD-1/F1: irreversible — the FIRST call (no token, or an
-        // invalid/expired one) is refused and returns a fresh
-        // application-issued confirmationToken instead of executing; the
-        // model relays it back to confirm. The application independently
-        // verifies this token server-side — it is never trusted merely
-        // because the model supplied it (FR-073).
-        confirmationToken: {
-          type: 'string',
-          description:
-            'Application-issued confirmation token from a prior refused call to this same tool for this same appointment. Omit on the first attempt.',
-=======
         // AI-019/PD-1/F1: irreversible — the FIRST call is refused and the
         // application records what is being confirmed, server-side. The
         // change executes only when the SAME call arrives in a LATER user turn
@@ -384,7 +315,6 @@ export const AI_TOOLS: AiToolDefinition[] = [
           type: 'string',
           description:
             'Optional. The token the confirmation request returned, if you still have it; the confirming call works without it.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         },
       },
       required: ['appointmentId', 'newStartAt'],
@@ -399,15 +329,11 @@ export const AI_TOOLS: AiToolDefinition[] = [
       type: 'object',
       additionalProperties: false,
       properties: {
-<<<<<<< HEAD
-        appointmentId: { type: 'string', description: 'Appointment UUID.' },
-=======
         appointmentId: {
           type: 'string',
           description:
             'Appointment UUID, exactly as returned by list_my_appointments.',
         },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         reason: {
           type: 'string',
           description:
@@ -417,11 +343,7 @@ export const AI_TOOLS: AiToolDefinition[] = [
         confirmationToken: {
           type: 'string',
           description:
-<<<<<<< HEAD
-            'Application-issued confirmation token from a prior refused call to this same tool for this same appointment. Omit on the first attempt.',
-=======
             'Optional. The token the confirmation request returned, if you still have it; the confirming call works without it.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         },
       },
       required: ['appointmentId'],

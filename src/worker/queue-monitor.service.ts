@@ -7,12 +7,6 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { QueueEvents } from 'bullmq';
 
-<<<<<<< HEAD
-import { ALL_QUEUES, bullPrefix, DLQ_QUEUES } from '../queue/queue.constants';
-import { eventsConnectionOptions } from '../queue/redis.config';
-import { QueueService } from '../queue/queue.service';
-import { MetricsService } from '../metrics/metrics.service';
-=======
 import {
   ALL_QUEUES,
   bullPrefix,
@@ -23,7 +17,6 @@ import { eventsConnectionOptions } from '../queue/redis.config';
 import { QueueService } from '../queue/queue.service';
 import { MetricsService } from '../metrics/metrics.service';
 import { LOG_EVENT } from '../common/logging/log-events';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * Centralized queue observability via BullMQ QueueEvents. One listener per queue
@@ -44,8 +37,6 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
   /** Bounded scan per DLQ per sweep (FND-037) — never an unbounded queue walk. */
   private static readonly DLQ_SWEEP_SCAN_CAP = 500;
 
-<<<<<<< HEAD
-=======
   /**
    * Queues that get a `QueueEvents` subscription (perf/cost audit P2-3). Each subscription holds one
    * blocking Redis connection per worker replica. The four DLQ parks are excluded: no Worker ever
@@ -56,7 +47,6 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
     (q) => !DLQ_QUEUES.includes(q),
   );
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   private readonly logger = new Logger('QueueMonitor');
   private readonly events: QueueEvents[] = [];
   private dlqTimer?: NodeJS.Timeout;
@@ -79,11 +69,7 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     const connection = eventsConnectionOptions(this.config); // dedicated events profile
-<<<<<<< HEAD
-    for (const name of ALL_QUEUES) {
-=======
     for (const name of QueueMonitorService.EVENT_QUEUES) {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const qe = new QueueEvents(name, { connection, prefix: bullPrefix() });
       // Counting is unconditional (M14 — docs/CACHING_QUEUES_AUDIT.md): unlike
       // the per-job LOG line (deliberately gated behind QUEUE_LOG_COMPLETED,
@@ -94,18 +80,6 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
         if (this.logCompleted)
           this.logger.log(`[${name}] ✓ completed job=${jobId}`);
       });
-<<<<<<< HEAD
-      qe.on('failed', ({ jobId, failedReason }) => {
-        this.metrics.recordJobEvent(name, 'failed');
-        this.logger.error(`[${name}] ✗ failed job=${jobId}: ${failedReason}`);
-      });
-      qe.on('stalled', ({ jobId }) => {
-        this.metrics.recordJobEvent(name, 'stalled');
-        this.logger.warn(`[${name}] ⚠ stalled job=${jobId}`);
-      });
-      qe.on('error', (err) =>
-        this.logger.error(`[${name}] queue-events error: ${err?.message}`),
-=======
       // Failure ownership (LOGGING.md): the processor wrapper
       // (common/logging/job-instrumentation.ts) logs each failed attempt
       // ONCE, from the replica that ran it, with attempt/duration/tenant.
@@ -134,16 +108,11 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
           queue: name,
           error: err,
         }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       this.events.push(qe);
     }
     this.logger.log(
-<<<<<<< HEAD
-      `QueueEvents monitoring ${ALL_QUEUES.length} queues (completed-job logging ${this.logCompleted ? 'ON' : 'off'})`,
-=======
       `QueueEvents monitoring ${QueueMonitorService.EVENT_QUEUES.length} queues (completed-job logging ${this.logCompleted ? 'ON' : 'off'})`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
 
     this.dlqTimer = setInterval(() => {
@@ -178,11 +147,6 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
       try {
         const depth = await this.queue.dlqDepth(dlq);
         if (depth >= this.dlqWarnAt) {
-<<<<<<< HEAD
-          this.logger.error(
-            `[${dlq}] depth=${depth} ≥ threshold ${this.dlqWarnAt} — ALERT`,
-          );
-=======
           this.logger.error({
             event: LOG_EVENT.QUEUE_DLQ_DEPTH_HIGH,
             message: `[${dlq}] depth=${depth} ≥ threshold ${this.dlqWarnAt} — ALERT`,
@@ -190,7 +154,6 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
             depth,
             threshold: this.dlqWarnAt,
           });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         } else if (depth > 0) {
           this.logger.warn(`[${dlq}] depth=${depth}`);
         }

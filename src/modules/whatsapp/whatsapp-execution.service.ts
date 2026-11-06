@@ -24,10 +24,6 @@ import {
   WHATSAPP_DELIVERY_STATUS,
   WHATSAPP_RECIPIENT_TYPE,
   WHATSAPP_SENDING_STALE_MS,
-<<<<<<< HEAD
-} from './whatsapp.constants';
-import { missingVariables } from './template-variables.util';
-=======
   SEND_REFUSAL_REASON,
   WHATSAPP_CONNECTION_STATUS,
 } from './whatsapp.constants';
@@ -42,7 +38,6 @@ import {
   describeViolations,
   resolveContentPolicyMode,
 } from './whatsapp-content-policy';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 interface ResolvedRecipient {
   to: string;
@@ -50,21 +45,16 @@ interface ResolvedRecipient {
   recipientId?: string;
   /** FND-024: set only when the recipient resolved to a known CRM customer who has opted out. */
   optedOutAt?: Date | null;
-<<<<<<< HEAD
-=======
   /**
    * Residency plan P5: the CRM customer's recorded marketing consent. Only a
    * customer recipient carries one; a contact or a raw number has NO consent
    * record, which the marketing gate below treats as "not consented".
    */
   marketingOptIn?: boolean;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 const PG_UNIQUE_VIOLATION = '23505';
 
-<<<<<<< HEAD
-=======
 /** Meta Graph `OAuthException`: token expired, revoked or invalidated. */
 const META_INVALID_TOKEN_CODE = 190;
 
@@ -75,7 +65,6 @@ const META_INVALID_TOKEN_CODE = 190;
  */
 const TEMPLATE_STATE_ERROR_CODES = new Set([132001, 132015, 132016]);
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /**
  * Orchestrates WhatsApp sends: validates the account (active) + template
  * (approved) + recipient, delegates delivery to the provider abstraction, and
@@ -103,10 +92,6 @@ export class WhatsappExecutionService {
     private readonly usage: UsageService,
     private readonly ctx: TenantContextService,
     private readonly subscriptions: SubscriptionService,
-<<<<<<< HEAD
-  ) {}
-
-=======
     // Optional so direct-construction tests keep working; Nest injects it.
     @Optional() private readonly config?: ConfigService,
     // Optional + last so direct-construction tests keep working; Nest injects it.
@@ -125,7 +110,6 @@ export class WhatsappExecutionService {
     );
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /**
    * Sends a template message immediately and records the outcome.
    *
@@ -172,13 +156,9 @@ export class WhatsappExecutionService {
     if (claim) {
       const claimResult = await this.claimQueuedLog(tenantId, claim.logId);
       if (!claimResult.claimed) {
-<<<<<<< HEAD
-        this.logger.warn(`whatsapp send job for log ${claim.logId} was already claimed/handled — skipping duplicate delivery`);
-=======
         this.logger.warn(
           `whatsapp send job for log ${claim.logId} was already claimed/handled — skipping duplicate delivery`,
         );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         return {
           status: WHATSAPP_DELIVERY_STATUS.SENDING,
           providerMessageId: undefined,
@@ -221,12 +201,6 @@ export class WhatsappExecutionService {
           `provider_ref=${priorProviderRef} — a prior attempt reached the provider before crashing. Reconciling ` +
           'to SENT WITHOUT resending, to avoid a guaranteed duplicate delivery.',
       );
-<<<<<<< HEAD
-      const log = await this.updateClaimedLog(claim.logId, template.id, recipient, WHATSAPP_DELIVERY_STATUS.SENT, {
-        sentAt: new Date(),
-        providerRef: priorProviderRef,
-      });
-=======
       const log = await this.updateClaimedLog(
         claim.logId,
         template.id,
@@ -237,20 +211,15 @@ export class WhatsappExecutionService {
           providerRef: priorProviderRef,
         },
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       return {
         status: WHATSAPP_DELIVERY_STATUS.SENT,
         providerMessageId: priorProviderRef,
         error: undefined,
-<<<<<<< HEAD
-        recipient: { type: recipient.recipientType, id: recipient.recipientId, to: recipient.to },
-=======
         recipient: {
           type: recipient.recipientType,
           id: recipient.recipientId,
           to: recipient.to,
         },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         logId: log.id,
         reconciled: true,
       };
@@ -282,11 +251,6 @@ export class WhatsappExecutionService {
     if (recipient.optedOutAt) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: 'This customer has opted out of WhatsApp messages',
-<<<<<<< HEAD
-      });
-    }
-
-=======
         // Machine-readable, so a caller can refuse to reroute (e.g. to email).
         publicContext: { reason: SEND_REFUSAL_REASON.OPTED_OUT },
       });
@@ -349,7 +313,6 @@ export class WhatsappExecutionService {
       }
     }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // Quota: WhatsApp messages are usage-limited. This is the single send seam
     // (immediate, scheduled-via-worker, and campaign sends all reuse it), so the
     // check/meter here covers every path — including background jobs. No-op under
@@ -367,11 +330,7 @@ export class WhatsappExecutionService {
       1,
     );
     if (!admission.applied) {
-<<<<<<< HEAD
-      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-=======
       throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         message: `Usage limit reached for ${USAGE_METRIC.WHATSAPP_MESSAGES} (${admission.used}/${admission.limit})`,
         publicContext: {
           metric: USAGE_METRIC.WHATSAPP_MESSAGES,
@@ -421,14 +380,6 @@ export class WhatsappExecutionService {
       ? WHATSAPP_DELIVERY_STATUS.SENT
       : WHATSAPP_DELIVERY_STATUS.FAILED;
 
-<<<<<<< HEAD
-    // Only successful sends actually cost quota (unchanged, pre-existing
-    // behavior) — a failure releases the reservation taken above.
-    if (!result.success) {
-      await this.usage.release(tenantId, USAGE_METRIC.WHATSAPP_MESSAGES, 1);
-    }
-
-=======
     // Meta refused because of the TEMPLATE's own state (paused / disabled /
     // not found in that language). Our mirror is evidently behind — a webhook
     // was late or missed. Re-read the real verdict so the next attempt (and the
@@ -480,19 +431,11 @@ export class WhatsappExecutionService {
       await this.usage.release(tenantId, USAGE_METRIC.WHATSAPP_MESSAGES, 1);
     }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // provider_ref is written REGARDLESS of what happens after this point —
     // narrows (does not eliminate — see RECONCILIATION above) the crash
     // window in which Meta has accepted the message but we have no durable
     // record of it, and is what a stale reclaim checks on its next attempt.
     const log = claim
-<<<<<<< HEAD
-      ? await this.updateClaimedLog(claim.logId, template.id, recipient, status, {
-          error: result.success ? undefined : result.error,
-          sentAt: result.success ? new Date() : undefined,
-          providerRef: result.success ? result.providerMessageId : undefined,
-        })
-=======
       ? await this.updateClaimedLog(
           claim.logId,
           template.id,
@@ -504,7 +447,6 @@ export class WhatsappExecutionService {
             providerRef: result.success ? result.providerMessageId : undefined,
           },
         )
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       : await this.recordLog(tenantId, template.id, recipient, status, {
           error: result.success ? undefined : result.error,
           sentAt: result.success ? new Date() : undefined,
@@ -553,25 +495,17 @@ export class WhatsappExecutionService {
     tenantId: string,
     logId: string,
   ): Promise<{ claimed: boolean; priorProviderRef?: string | null }> {
-<<<<<<< HEAD
-    const existing = await this.logs.findOne({ where: { id: logId, tenant: { id: tenantId } } });
-=======
     const existing = await this.logs.findOne({
       where: { id: logId, tenant: { id: tenantId } },
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const staleCutoff = new Date(Date.now() - WHATSAPP_SENDING_STALE_MS);
     const result = await this.logs
       .createQueryBuilder()
       .update(NotificationLog)
-<<<<<<< HEAD
-      .set({ status: WHATSAPP_DELIVERY_STATUS.SENDING, claimed_at: () => 'NOW()' })
-=======
       .set({
         status: WHATSAPP_DELIVERY_STATUS.SENDING,
         claimed_at: () => 'NOW()',
       })
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       .where(
         'id = :logId AND "tenantId" = :tenantId AND (status = :queued OR (status = :sending AND (claimed_at IS NULL OR claimed_at < :staleCutoff)))',
         {
@@ -584,14 +518,10 @@ export class WhatsappExecutionService {
       )
       .execute();
     const claimed = (result.affected ?? 0) > 0;
-<<<<<<< HEAD
-    return { claimed, priorProviderRef: claimed ? existing?.provider_ref : undefined };
-=======
     return {
       claimed,
       priorProviderRef: claimed ? existing?.provider_ref : undefined,
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
@@ -640,16 +570,12 @@ export class WhatsappExecutionService {
   ): Promise<void> {
     await this.logs.update(
       { id: logId },
-<<<<<<< HEAD
-      { status, provider_ref: opts.providerRef, error_message: opts.error, sent_at: opts.sentAt },
-=======
       {
         status,
         provider_ref: opts.providerRef,
         error_message: opts.error,
         sent_at: opts.sentAt,
       },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   }
 
@@ -801,10 +727,7 @@ export class WhatsappExecutionService {
         recipientType: WHATSAPP_RECIPIENT_TYPE.CUSTOMER,
         recipientId: customer.id,
         optedOutAt: customer.opted_out_at,
-<<<<<<< HEAD
-=======
         marketingOptIn: customer.marketing_opt_in === true,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       };
     }
 
@@ -865,14 +788,10 @@ export class WhatsappExecutionService {
       },
     );
     const updated = await this.logs.findOneBy({ id: logId });
-<<<<<<< HEAD
-    if (!updated) throw new AppError(ErrorCode.NOT_FOUND, { message: 'Claimed notification log vanished mid-send' });
-=======
     if (!updated)
       throw new AppError(ErrorCode.NOT_FOUND, {
         message: 'Claimed notification log vanished mid-send',
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return updated;
   }
 }

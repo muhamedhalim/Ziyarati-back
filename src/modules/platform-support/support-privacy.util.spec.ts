@@ -86,11 +86,7 @@ describe('support privacy helpers', () => {
 
     it('collapses a whole URL, since query strings carry tokens and identifiers', () => {
       expect(
-<<<<<<< HEAD
-        sanitizeFailureReason('see https://api.moyasar.com/v1/payments/x?secret=sk_live_1'),
-=======
         sanitizeFailureReason('see https://api.gateway.example/v1/payments/x?secret=sk_live_1'),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ).toBe('see [url]');
     });
 

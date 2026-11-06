@@ -4,12 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { AiProviderFactory } from '../ai/providers/ai-provider.factory';
 import { AiCostLedgerService } from '../ai/cost/ai-cost-ledger.service';
 import { AiModelRouterService } from '../ai/routing/ai-model-router.service';
-<<<<<<< HEAD
-=======
 import { findModel } from '../ai/routing/ai-model-registry';
 import { SystemSettingService } from '../platform/system-setting.service';
 import { SettingKey } from '../platform/settings.registry';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { BillingUpgradeConfig } from './billing-upgrade.config';
 import { BillingUpgradeType } from './billing-upgrade.constants';
 
@@ -79,12 +76,9 @@ export class BillingUpgradeAiEstimateService {
     // reporting, and permanently pinned to the provider's default model.
     private readonly modelRouter: AiModelRouterService,
     private readonly costs: AiCostLedgerService,
-<<<<<<< HEAD
-=======
     // `ai.default_model` from /platform/system-settings: without it this call
     // always landed on the tier default and ignored the platform setting.
     private readonly platformSettings: SystemSettingService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   async estimate(input: AiEstimateInput): Promise<AiEstimateResult> {
@@ -102,10 +96,6 @@ export class BillingUpgradeAiEstimateService {
         conversationId: input.requestId,
         feature: ESTIMATE_FEATURE,
         route: ESTIMATE_ROUTE,
-<<<<<<< HEAD
-      });
-      const provider = this.providers.resolve(routed.model);
-=======
         platformDefaultModel: await this.platformSettings.getTyped<string>(
           SettingKey.AI_DEFAULT_MODEL,
         ),
@@ -115,7 +105,6 @@ export class BillingUpgradeAiEstimateService {
       // GPT-5.6 models reject an explicit temperature, and this call used to send
       // `0.2` with no flags, which the provider read as "supported".
       const modelDefinition = routed.definition ?? findModel(routed.model);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const result = await provider.complete({
         // Deliberately the 'platform' sentinel, NOT `input.tenantId`: this is a
         // platform-internal analysis and the existing data-safety test pins this
@@ -128,11 +117,8 @@ export class BillingUpgradeAiEstimateService {
         route: ESTIMATE_ROUTE,
         channel: 'internal',
         temperature: 0.2,
-<<<<<<< HEAD
-=======
         supportsTemperature: modelDefinition?.supportsTemperature,
         reasoningEffort: modelDefinition?.reasoningEffort,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         messages: [
           {
             role: 'system',

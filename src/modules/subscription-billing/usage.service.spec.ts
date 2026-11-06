@@ -23,17 +23,10 @@ describe('UsageService', () => {
   let service: UsageService;
   let subscriptions: MockRepository;
   let usageRepo: MockRepository;
-<<<<<<< HEAD
-  let access: { isEnforced: jest.Mock; assertAccess: jest.Mock };
-  let limitOverrides: { getActive: jest.Mock; getActiveMap: jest.Mock };
-  let ledger: { capacityMap: jest.Mock };
-  let credits: { tryDebit: jest.Mock; balanceMap: jest.Mock };
-=======
   let access: { isEnforced: jest.Mock; assertAccess: jest.Mock; meteringPlan: jest.Mock };
   let limitOverrides: { getActive: jest.Mock; getActiveMap: jest.Mock };
   let ledger: { capacityMap: jest.Mock };
   let credits: { tryDebit: jest.Mock; balanceMap: jest.Mock; settle: jest.Mock; refundReservation: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let platformSettings: { getTyped: jest.Mock };
 
   /** The platform's standard access-denied error, as `assertAccess` raises it. */
@@ -60,12 +53,9 @@ describe('UsageService', () => {
       isEnforced: jest.fn().mockResolvedValue(true),
       // Default: access IS allowed. A denial is programmed per-test.
       assertAccess: jest.fn().mockResolvedValue({ allowed: true }),
-<<<<<<< HEAD
-=======
       // Default: a plan-enforced decision made from `sub-1`. Unmetered grants
       // return null; a denial rejects (programmed per test).
       meteringPlan: jest.fn().mockResolvedValue({ subscriptionId: 'sub-1' }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     };
     // No active override in any existing scenario — preserves prior behavior.
     limitOverrides = {
@@ -77,11 +67,8 @@ describe('UsageService', () => {
     // `?? 0`), so every pre-existing test's expected numbers are unchanged.
     ledger = { capacityMap: jest.fn().mockResolvedValue(new Map()) };
     credits = {
-<<<<<<< HEAD
-=======
       settle: jest.fn().mockResolvedValue({ debitedUnits: 0, overshootUnits: 0 }),
       refundReservation: jest.fn().mockResolvedValue(0),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       tryDebit: jest.fn().mockResolvedValue(false),
       balanceMap: jest.fn().mockResolvedValue(new Map()),
     };
@@ -143,24 +130,6 @@ describe('UsageService', () => {
       // billing — the operator's usage view read zero for every clinic running
       // on a super-admin grant. `incrementIfWithinLimit` already recorded on
       // this branch; the two now agree.
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValueOnce(false);
-      subscriptions.findOne.mockResolvedValueOnce(null);
-      await service.increment('t1', USAGE_METRIC.APPOINTMENTS, 1);
-      // insert(orIgnore) + update => two query builders
-      expect(usageRepo.createQueryBuilder).toHaveBeenCalledTimes(2);
-    });
-
-    it('still records usage when the tenant has no subscription', async () => {
-      // Previously this returned early, so a clinic running on a super-admin
-      // feature grant produced no usage rows at all and the platform was blind
-      // to what it consumed. There is no plan to CAP it against, but that is a
-      // reason not to enforce — not a reason not to count.
-      subscriptions.findOne.mockResolvedValueOnce(null);
-      await service.increment('t1', USAGE_METRIC.APPOINTMENTS, 1);
-      // insert(orIgnore) + update => two query builders
-      expect(usageRepo.createQueryBuilder).toHaveBeenCalledTimes(2);
-=======
       access.meteringPlan.mockResolvedValueOnce(null);
       mockCurrentSubscriptionOnce(null);
       await service.increment('t1', USAGE_METRIC.APPOINTMENTS, 1);
@@ -177,7 +146,6 @@ describe('UsageService', () => {
       await service.increment('t1', USAGE_METRIC.APPOINTMENTS, 1);
       // insert(orIgnore) + update => two query builders
       expect(usageRepo.createQueryBuilder).toHaveBeenCalledTimes(2);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('upserts then atomically increments the metric', async () => {
@@ -190,11 +158,7 @@ describe('UsageService', () => {
 
   describe('assertWithinLimit', () => {
     it('is a no-op when enforcement is off', async () => {
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValueOnce(false);
-=======
       access.meteringPlan.mockResolvedValueOnce(null);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(
         service.assertWithinLimit('t1', USAGE_METRIC.APPOINTMENTS),
       ).resolves.toBeUndefined();
@@ -202,11 +166,7 @@ describe('UsageService', () => {
     });
 
     it('allows unlimited metrics (null plan limit)', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_appointments: null },
       });
@@ -216,11 +176,7 @@ describe('UsageService', () => {
     });
 
     it('allows when usage stays within the plan limit', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_appointments: 100 },
       });
@@ -231,21 +187,9 @@ describe('UsageService', () => {
     });
 
     it('throws 422 when the increment would exceed the limit', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-        id: 'sub-1',
-        plan: { max_appointments: 100 },
-      });
-      usageRepo.findOne.mockResolvedValueOnce({ appointments_used: 100 });
-      await expect(
-        service.assertWithinLimit('t1', USAGE_METRIC.APPOINTMENTS, 1),
-      ).rejects.toMatchObject({
-        code: ErrorCode.UNPROCESSABLE_ENTITY,
-=======
       mockCurrentSubscriptionOnce({
         id: 'sub-1',
         plan: { max_appointments: 100 },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
       usageRepo.findOne.mockResolvedValueOnce({ appointments_used: 100 });
       await expect(
@@ -402,31 +346,19 @@ describe('UsageService', () => {
 
   describe('assertCountWithinLimit', () => {
     it('throws 422 when adding would exceed the absolute cap', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_users: 5 },
       });
       await expect(
         service.assertCountWithinLimit('t1', COUNT_LIMIT.USERS, 5),
       ).rejects.toMatchObject({
-<<<<<<< HEAD
-        code: ErrorCode.UNPROCESSABLE_ENTITY,
-=======
         code: ErrorCode.USAGE_LIMIT_EXCEEDED,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
     });
 
     it('allows an unlimited count cap (null)', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_users: null },
       });
@@ -439,11 +371,7 @@ describe('UsageService', () => {
     // column, so a paid "+1 branch" add-on displayed correctly in the usage
     // view but still 422'd here.
     it('honors purchased CAPACITY on top of the plan limit', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValue({
-=======
       mockCurrentSubscriptionAlways({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_branches: 5 },
       });
@@ -455,19 +383,11 @@ describe('UsageService', () => {
       // At 7 existing, +1 more would be the 8th — over the effective limit.
       await expect(
         service.assertCountWithinLimit('t1', COUNT_LIMIT.BRANCHES, 7),
-<<<<<<< HEAD
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-    });
-
-    it('honors an active OVERRIDE on top of the plan limit', async () => {
-      subscriptions.findOne.mockResolvedValue({
-=======
       ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
     });
 
     it('honors an active OVERRIDE on top of the plan limit', async () => {
       mockCurrentSubscriptionAlways({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_branches: 5 },
       });
@@ -478,19 +398,11 @@ describe('UsageService', () => {
     });
 
     it('asks the ledger for the correct capacity METRIC derived from the column', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_branches: 5 },
       });
       await service.assertCountWithinLimit('t1', COUNT_LIMIT.BRANCHES, 1);
-<<<<<<< HEAD
-      expect(limitOverrides.getActive).toHaveBeenCalledWith('t1', 'branches');
-      expect(ledger.capacityMap).toHaveBeenCalledWith('t1');
-=======
       expect(limitOverrides.getActive).toHaveBeenCalledWith(
         't1',
         'branches',
@@ -550,7 +462,6 @@ describe('UsageService', () => {
       expect(qb.limit).toHaveBeenCalledWith(1);
       expect(qb.take).not.toHaveBeenCalled();
       expect(qb.skip).not.toHaveBeenCalled();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   });
 
@@ -596,11 +507,7 @@ describe('UsageService', () => {
     // prepaid credit balance, so reporting agrees with what
     // incrementIfWithinLimit would actually admit.
     it('extends the limit by the prepaid CREDIT balance once the plan allowance is exhausted', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValue({
-=======
       mockCurrentSubscriptionAlways({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_appointments: 100 },
       });
@@ -621,11 +528,7 @@ describe('UsageService', () => {
     });
 
     it('exposes creditBalance as 0 (not undefined) when the tenant has never bought credit for a metric', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValue({
-=======
       mockCurrentSubscriptionAlways({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_appointments: 100 },
       });
@@ -640,11 +543,7 @@ describe('UsageService', () => {
 
   describe('getUnifiedBreakdown', () => {
     it('extends a metered metric line by the credit balance', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValue({
-=======
       mockCurrentSubscriptionAlways({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_ai_tokens: '1000' },
       });
@@ -663,11 +562,7 @@ describe('UsageService', () => {
     });
 
     it('extends a count-based resource line by purchased capacity', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValue({
-=======
       mockCurrentSubscriptionAlways({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_customers: 50 },
       });
@@ -684,11 +579,7 @@ describe('UsageService', () => {
     });
 
     it('with no credits/capacity purchased, behaves exactly as before Phase 1.4 (backward compatibility)', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValue({
-=======
       mockCurrentSubscriptionAlways({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_ai_tokens: '1000', max_customers: 50 },
       });
@@ -706,11 +597,7 @@ describe('UsageService', () => {
   // tested standalone here.
   describe('effectiveStorageLimit', () => {
     it('is the plan bytes when it is lower than the platform ceiling', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_storage_bytes: '1000000' }, // 1 MB, well under the 5 GB default ceiling
       });
@@ -719,11 +606,7 @@ describe('UsageService', () => {
     });
 
     it('is the platform ceiling when the plan bytes (+ addon) would exceed it', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_storage_bytes: String(100 * 1024 * 1024 * 1024) }, // 100 GB plan
       });
@@ -733,11 +616,7 @@ describe('UsageService', () => {
     });
 
     it('adds purchased storageBytes capacity to the plan bytes before comparing to the ceiling', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_storage_bytes: '1000000' },
       });
@@ -747,11 +626,7 @@ describe('UsageService', () => {
     });
 
     it('is unlimited-commercial (platform ceiling binds alone) when the plan column is null', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_storage_bytes: null },
       });
@@ -761,11 +636,7 @@ describe('UsageService', () => {
     });
 
     it('falls back to the platform ceiling alone when the tenant has no subscription', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce(null);
-=======
       mockCurrentSubscriptionOnce(null);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       platformSettings.getTyped.mockResolvedValueOnce(5);
       const limit = await service.effectiveStorageLimit('t1');
       expect(limit).toBe(5 * 1024 * 1024 * 1024);
@@ -807,14 +678,11 @@ describe('UsageService', () => {
      */
     function newManager() {
       const managerSubscriptions = createMockRepository();
-<<<<<<< HEAD
-=======
       (managerSubscriptions as unknown as { metadata: unknown }).metadata = {
         name: 'Subscription',
         findRelationWithPropertyPath: (path: string) =>
           path === 'tenant' ? { joinColumns: [{ databaseName: 'tenantId' }] } : undefined,
       };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const managerUsage = createMockRepository();
       const manager = createMockEntityManager(
         new Map<unknown, MockRepository>([
@@ -825,11 +693,6 @@ describe('UsageService', () => {
       return { manager, managerSubscriptions, managerUsage };
     }
 
-<<<<<<< HEAD
-    it('passes the manager through to access.isEnforced', async () => {
-      const { manager, managerSubscriptions, managerUsage } = newManager();
-      managerSubscriptions.findOne.mockResolvedValueOnce({
-=======
     /**
      * T045: primes `repo.createQueryBuilder().getOne()` for exactly the next
      * call — `findCurrentSubscriptionWithPlan`'s mechanism, not `findOne`.
@@ -844,7 +707,6 @@ describe('UsageService', () => {
     it('passes the manager through to access.meteringPlan', async () => {
       const { manager, managerSubscriptions, managerUsage } = newManager();
       mockSubscriptionWithPlanOnce(managerSubscriptions, {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-mgr',
         plan: { max_campaigns: 100 },
       });
@@ -854,24 +716,14 @@ describe('UsageService', () => {
 
       await service.incrementIfWithinLimit('t1', metric, 1, manager as any);
 
-<<<<<<< HEAD
-      expect(access.isEnforced).toHaveBeenCalledWith('t1', manager, [
-        'campaigns',
-      ]);
-=======
       expect(access.meteringPlan).toHaveBeenCalledWith('t1', manager, [
         'campaigns',
       ], expect.anything());
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('resolves the subscription via manager.getRepository(Subscription), never the injected non-transactional repo', async () => {
       const { manager, managerSubscriptions, managerUsage } = newManager();
-<<<<<<< HEAD
-      managerSubscriptions.findOne.mockResolvedValueOnce({
-=======
       mockSubscriptionWithPlanOnce(managerSubscriptions, {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-mgr',
         plan: { max_campaigns: 100 },
       });
@@ -886,23 +738,14 @@ describe('UsageService', () => {
         manager as any,
       );
 
-<<<<<<< HEAD
-      expect(managerSubscriptions.findOne).toHaveBeenCalledTimes(1);
-      expect(subscriptions.findOne).not.toHaveBeenCalled();
-=======
       expect(managerSubscriptions.createQueryBuilder).toHaveBeenCalledTimes(1);
       expect(subscriptions.createQueryBuilder).not.toHaveBeenCalled();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(result).toEqual({ applied: true, used: 0, limit: 100, fundedBy: 'plan' });
     });
 
     it('performs the atomic insert+update against manager.getRepository(SubscriptionUsage), never the injected repo', async () => {
       const { manager, managerSubscriptions, managerUsage } = newManager();
-<<<<<<< HEAD
-      managerSubscriptions.findOne.mockResolvedValueOnce({
-=======
       mockSubscriptionWithPlanOnce(managerSubscriptions, {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-mgr',
         plan: { max_campaigns: 100 },
       });
@@ -918,11 +761,7 @@ describe('UsageService', () => {
 
     it('passes the manager through to limitOverrides.getActive', async () => {
       const { manager, managerSubscriptions, managerUsage } = newManager();
-<<<<<<< HEAD
-      managerSubscriptions.findOne.mockResolvedValueOnce({
-=======
       mockSubscriptionWithPlanOnce(managerSubscriptions, {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-mgr',
         plan: { max_campaigns: 100 },
       });
@@ -940,14 +779,10 @@ describe('UsageService', () => {
     });
 
     it('free-mode short-circuit: the raw increment subscription lookup also uses the manager', async () => {
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValueOnce(false);
-=======
       // an unmetered decision skips the plan load (loadPlanSubscription)
       // entirely — only rawIncrement's plain findCurrentSubscription (still
       // findOne-based) runs, so this mock is unaffected by T045.
       access.meteringPlan.mockResolvedValueOnce(null);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const { manager, managerSubscriptions, managerUsage } = newManager();
       managerSubscriptions.findOne.mockResolvedValueOnce({ id: 'sub-mgr' });
       managerUsage.createQueryBuilder.mockImplementation(() =>
@@ -968,11 +803,6 @@ describe('UsageService', () => {
 
     it('unlimited-plan short-circuit: the raw increment subscription lookup also uses the manager', async () => {
       const { manager, managerSubscriptions, managerUsage } = newManager();
-<<<<<<< HEAD
-      managerSubscriptions.findOne
-        .mockResolvedValueOnce({ id: 'sub-mgr', plan: { max_campaigns: null } }) // resolveSubscription
-        .mockResolvedValueOnce({ id: 'sub-mgr' }); // rawIncrement's findCurrentSubscription
-=======
       // Two DIFFERENT downstream calls in sequence: requirePlanOrDeny's
       // findCurrentSubscriptionWithPlan (createQueryBuilder, T045) resolves
       // the plan (unlimited), then rawIncrement's findCurrentSubscription
@@ -982,7 +812,6 @@ describe('UsageService', () => {
         plan: { max_campaigns: null },
       });
       managerSubscriptions.findOne.mockResolvedValueOnce({ id: 'sub-mgr' }); // rawIncrement's findCurrentSubscription
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       managerUsage.createQueryBuilder.mockImplementation(() =>
         createMockQueryBuilder(),
       );
@@ -995,19 +824,12 @@ describe('UsageService', () => {
       );
 
       expect(subscriptions.findOne).not.toHaveBeenCalled();
-<<<<<<< HEAD
-=======
       expect(subscriptions.createQueryBuilder).not.toHaveBeenCalled();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(result).toEqual({ applied: true, used: 0, limit: null, fundedBy: 'plan' });
     });
 
     it('omits the manager for standalone callers (AI/WhatsApp execution — unchanged)', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_campaigns: 100 },
       });
@@ -1015,27 +837,14 @@ describe('UsageService', () => {
 
       await service.incrementIfWithinLimit('t1', metric, 1);
 
-<<<<<<< HEAD
-      expect(access.isEnforced).toHaveBeenCalledWith('t1', undefined, [
-        'campaigns',
-      ]);
-=======
       expect(access.meteringPlan).toHaveBeenCalledWith('t1', undefined, [
         'campaigns',
       ], expect.anything());
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(limitOverrides.getActive).toHaveBeenCalledWith(
         't1',
         metric,
         undefined,
       );
-<<<<<<< HEAD
-      expect(subscriptions.findOne).toHaveBeenCalledTimes(1);
-    });
-
-    it('admits when the atomic UPDATE affects a row (one below the limit)', async () => {
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       // T045: findCurrentSubscriptionWithPlan reads via createQueryBuilder
       // now, not findOne — this still proves the call went through
       // `this.subscriptions` directly (no manager threaded through).
@@ -1044,7 +853,6 @@ describe('UsageService', () => {
 
     it('admits when the atomic UPDATE affects a row (one below the limit)', async () => {
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_campaigns: 100 },
       });
@@ -1060,11 +868,7 @@ describe('UsageService', () => {
     });
 
     it('refuses (applied: false, fundedBy: none) when the atomic UPDATE affects zero rows and no credit covers it', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_campaigns: 100 },
       });
@@ -1078,11 +882,7 @@ describe('UsageService', () => {
     });
 
     it('falls back to a prepaid credit when the plan allowance is exhausted (plan §9 spillover)', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_campaigns: 100 },
       });
@@ -1109,11 +909,7 @@ describe('UsageService', () => {
     });
 
     it('a tenant-specific override raises the effective limit used in the atomic UPDATE', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_campaigns: 100 },
       });
@@ -1141,13 +937,8 @@ describe('UsageService', () => {
    */
   describe('incrementIfWithinLimit — free-access tenants (no subscription)', () => {
     it('does NOT throw "No active subscription found" when enforcement is off and no subscription exists', async () => {
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValueOnce(false);
-      subscriptions.findOne.mockResolvedValue(null); // free-access tenant: no subscription
-=======
       access.meteringPlan.mockResolvedValueOnce(null);
       mockCurrentSubscriptionAlways(null); // free-access tenant: no subscription
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       const result = await service.incrementIfWithinLimit(
         't1',
@@ -1170,26 +961,13 @@ describe('UsageService', () => {
      * is simply an access denial.
      */
     it('refuses through the centralized policy, never with a bare NOT_FOUND', async () => {
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValueOnce(true);
-      subscriptions.findOne.mockResolvedValueOnce(null);
-      access.assertAccess.mockRejectedValueOnce(denied());
-=======
       access.meteringPlan.mockRejectedValueOnce(denied());
       mockCurrentSubscriptionOnce(null);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       await expect(
         service.incrementIfWithinLimit('t1', USAGE_METRIC.WHATSAPP_MESSAGES, 1),
       ).rejects.toMatchObject({ code: ErrorCode.NO_ACTIVE_SUBSCRIPTION });
 
-<<<<<<< HEAD
-      expect(access.assertAccess).toHaveBeenCalledWith(
-        't1',
-        'whatsapp',
-        expect.objectContaining({ surface: 'service' }),
-      );
-=======
       expect(access.meteringPlan).toHaveBeenCalledWith(
         't1',
         undefined,
@@ -1227,7 +1005,6 @@ describe('UsageService', () => {
         service.incrementIfWithinLimit('t1', USAGE_METRIC.APPOINTMENTS, 1),
       ).rejects.toMatchObject({ code: ErrorCode.NO_ACTIVE_SUBSCRIPTION });
       expect(usageRepo.createQueryBuilder).not.toHaveBeenCalled();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     /**
@@ -1236,16 +1013,9 @@ describe('UsageService', () => {
      * that landed between the two reads. Recording the usage and admitting is
      * correct — inventing a cap out of a missing subscription is not.
      */
-<<<<<<< HEAD
-    it('records and admits when access is allowed but no plan exists', async () => {
-      access.isEnforced.mockResolvedValueOnce(true);
-      subscriptions.findOne.mockResolvedValue(null);
-      access.assertAccess.mockResolvedValueOnce({ allowed: false });
-=======
     it('records and admits when a denial is only observed (shadow mode) and no plan exists', async () => {
       access.meteringPlan.mockResolvedValueOnce(null);
       mockCurrentSubscriptionAlways(null);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       await expect(
         service.incrementIfWithinLimit('t1', USAGE_METRIC.WHATSAPP_MESSAGES, 1),
@@ -1253,30 +1023,14 @@ describe('UsageService', () => {
     });
 
     it('asks about the feature the metric belongs to — scoped, never a blanket bypass', async () => {
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValueOnce(false);
-      subscriptions.findOne.mockResolvedValue(null);
-=======
       access.meteringPlan.mockResolvedValueOnce(null);
       mockCurrentSubscriptionAlways(null);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       await service.incrementIfWithinLimit(
         't1',
         USAGE_METRIC.WHATSAPP_MESSAGES,
         1,
       );
-<<<<<<< HEAD
-      expect(access.isEnforced).toHaveBeenCalledWith('t1', undefined, [
-        'whatsapp',
-      ]);
-
-      access.isEnforced.mockResolvedValueOnce(false);
-      await service.incrementIfWithinLimit('t1', USAGE_METRIC.APPOINTMENTS, 1);
-      expect(access.isEnforced).toHaveBeenCalledWith('t1', undefined, [
-        'appointments',
-      ]);
-=======
       expect(access.meteringPlan).toHaveBeenCalledWith('t1', undefined, [
         'whatsapp',
       ], expect.anything());
@@ -1286,7 +1040,6 @@ describe('UsageService', () => {
       expect(access.meteringPlan).toHaveBeenCalledWith('t1', undefined, [
         'appointments',
       ], expect.anything());
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     // The `ai` half of the old `['ai', 'ai.assistant']` alias is gone: the
@@ -1300,17 +1053,10 @@ describe('UsageService', () => {
         [USAGE_METRIC.APPOINTMENTS, ['appointments']],
         [USAGE_METRIC.CAMPAIGNS, ['campaigns']],
       ] as const) {
-<<<<<<< HEAD
-        access.isEnforced.mockResolvedValueOnce(false);
-        subscriptions.findOne.mockResolvedValue(null);
-        await service.incrementIfWithinLimit('t1', metric, 1);
-        expect(access.isEnforced).toHaveBeenCalledWith('t1', undefined, keys);
-=======
         access.meteringPlan.mockResolvedValueOnce(null);
         mockCurrentSubscriptionAlways(null);
         await service.incrementIfWithinLimit('t1', metric, 1);
         expect(access.meteringPlan).toHaveBeenCalledWith('t1', undefined, keys, expect.anything());
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       }
     });
   });
@@ -1326,33 +1072,15 @@ describe('UsageService', () => {
    */
   describe('count caps and breakdowns for tenants with no plan', () => {
     it('asks the capability-scoped question for a branch cap', async () => {
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValueOnce(false);
-      await service.assertCountWithinLimit('t1', COUNT_LIMIT.BRANCHES, 5);
-      expect(access.isEnforced).toHaveBeenCalledWith('t1', undefined, [
-        'branches',
-      ]);
-=======
       access.meteringPlan.mockResolvedValueOnce(null);
       await service.assertCountWithinLimit('t1', COUNT_LIMIT.BRANCHES, 5);
       expect(access.meteringPlan).toHaveBeenCalledWith('t1', undefined, [
         'branches',
       ], expect.anything());
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('asks the capability-scoped question for a seat cap', async () => {
       const manager = createMockEntityManager();
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValueOnce(false);
-      await service.assertUserSeatWithinLimit('t1', manager as never);
-      expect(access.isEnforced).toHaveBeenCalledWith('t1', manager, ['staff']);
-    });
-
-    it('does not refuse a branch when there is no plan to cap against', async () => {
-      access.isEnforced.mockResolvedValue(true); // denied tenants stay enforced
-      subscriptions.findOne.mockResolvedValue(null);
-=======
       access.meteringPlan.mockResolvedValueOnce(null);
       await service.assertUserSeatWithinLimit('t1', manager as never);
       expect(access.meteringPlan).toHaveBeenCalledWith('t1', manager, ['staff'], expect.anything());
@@ -1361,7 +1089,6 @@ describe('UsageService', () => {
     it('does not refuse a branch when there is no plan to cap against', async () => {
       access.meteringPlan.mockResolvedValue(null); // a grant with no plan behind it
       mockCurrentSubscriptionAlways(null);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(
         service.assertCountWithinLimit('t1', COUNT_LIMIT.BRANCHES, 5),
       ).resolves.toBeUndefined();
@@ -1369,11 +1096,7 @@ describe('UsageService', () => {
 
     it('does not refuse a seat when there is no plan to cap against', async () => {
       const manager = createMockEntityManager();
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValue(true);
-=======
       access.meteringPlan.mockResolvedValue(null);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(
         service.assertUserSeatWithinLimit('t1', manager as never),
       ).resolves.toBeUndefined();
@@ -1383,12 +1106,6 @@ describe('UsageService', () => {
     it('honors purchased CAPACITY on top of the seat cap', async () => {
       const managerSubscriptions = createMockRepository();
       const managerUsers = createMockRepository();
-<<<<<<< HEAD
-      managerSubscriptions.findOne.mockResolvedValueOnce({
-        id: 'sub-1',
-        plan: { max_users: 5 },
-      });
-=======
       // The seat cap loads the subscription the access decision named, by id
       // (BAO-03), through the same query-builder path as every other cap.
       const subQb = createMockQueryBuilder();
@@ -1397,7 +1114,6 @@ describe('UsageService', () => {
         plan: { max_users: 5 },
       });
       managerSubscriptions.createQueryBuilder.mockReturnValueOnce(subQb);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       managerUsers.count.mockResolvedValueOnce(6); // 6 existing seats
       const manager = createMockEntityManager(
         new Map<unknown, MockRepository>([
@@ -1405,11 +1121,7 @@ describe('UsageService', () => {
           [User, managerUsers],
         ]),
       );
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValueOnce(true);
-=======
       access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-1' });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ledger.capacityMap.mockResolvedValueOnce(new Map([['employees', 2]]));
 
       // effective = 5 (plan) + 2 (capacity) = 7; 6 existing + 1 fits.
@@ -1425,11 +1137,7 @@ describe('UsageService', () => {
     });
 
     it('reports an all-unlimited breakdown instead of throwing NOT_FOUND', async () => {
-<<<<<<< HEAD
-      subscriptions.findOne.mockResolvedValue(null);
-=======
       mockCurrentSubscriptionAlways(null);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       usageRepo.findOne.mockResolvedValue({
         ai_tokens_used: '12',
         whatsapp_messages_used: 3,
@@ -1454,34 +1162,20 @@ describe('UsageService', () => {
 
   describe('assertResourceWithinLimit', () => {
     it('enforces the plan column when the tenant is metered', async () => {
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValueOnce(true);
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-1' });
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_customers: 100 },
       });
 
       await expect(
         service.assertResourceWithinLimit('t1', 'customers', 100),
-<<<<<<< HEAD
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-    });
-
-    it('admits below the cap', async () => {
-      access.isEnforced.mockResolvedValueOnce(true);
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
     });
 
     it('admits below the cap', async () => {
       access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-1' });
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_customers: 100 },
       });
@@ -1497,26 +1191,15 @@ describe('UsageService', () => {
      * that by design does not exist.
      */
     it('asks about the CAPABILITY the resource belongs to, not a blanket question', async () => {
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValueOnce(false);
-      await service.assertResourceWithinLimit('t1', 'customers', 999_999);
-      expect(access.isEnforced).toHaveBeenCalledWith('t1', undefined, ['crm']);
-=======
       access.meteringPlan.mockResolvedValueOnce(null);
       await service.assertResourceWithinLimit('t1', 'customers', 999_999);
       expect(access.meteringPlan).toHaveBeenCalledWith('t1', undefined, ['crm'], expect.anything());
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(subscriptions.findOne).not.toHaveBeenCalled();
     });
 
     it('treats a null plan column as unlimited', async () => {
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValueOnce(true);
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-1' });
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_knowledge_base_files: null },
       });
@@ -1529,13 +1212,8 @@ describe('UsageService', () => {
     // Phase 1.4 (closes G2) — same fix as assertCountWithinLimit, generalized
     // to every ENFORCED_RESOURCE_LIMITS metric.
     it('honors purchased CAPACITY on top of the plan limit', async () => {
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValueOnce(true);
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-1' });
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_customers: 100 },
       });
@@ -1547,13 +1225,8 @@ describe('UsageService', () => {
     });
 
     it('honors an active OVERRIDE on top of the plan limit', async () => {
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValueOnce(true);
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-1' });
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_customers: 100 },
       });
@@ -1564,13 +1237,8 @@ describe('UsageService', () => {
     });
 
     it('still refuses once override + capacity are exhausted too', async () => {
-<<<<<<< HEAD
-      access.isEnforced.mockResolvedValueOnce(true);
-      subscriptions.findOne.mockResolvedValueOnce({
-=======
       access.meteringPlan.mockResolvedValueOnce({ subscriptionId: 'sub-1' });
       mockCurrentSubscriptionOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sub-1',
         plan: { max_customers: 100 },
       });
@@ -1579,11 +1247,7 @@ describe('UsageService', () => {
       // effective = max(100, 110) + 5 = 115; at 115 existing, +1 exceeds it.
       await expect(
         service.assertResourceWithinLimit('t1', 'customers', 115),
-<<<<<<< HEAD
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-=======
       ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     /**
@@ -1610,8 +1274,6 @@ describe('UsageService', () => {
         ).rejects.toThrow(/reporting-only/);
       },
     );
-<<<<<<< HEAD
-=======
   });
 
   describe('FIN-011 — credit-funded reservations', () => {
@@ -1634,6 +1296,5 @@ describe('UsageService', () => {
       await service.release('t1', USAGE_METRIC.AI_TOKENS, 1);
       expect(credits.refundReservation).not.toHaveBeenCalled();
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 });

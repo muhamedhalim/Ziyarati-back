@@ -39,11 +39,8 @@ describe('CampaignDispatchService.dispatch', () => {
   let send: jest.Mock;
   let rateLimiter: { consume: jest.Mock };
   let queue: { enqueueCampaignDlq: jest.Mock };
-<<<<<<< HEAD
-=======
   let emailSuppression: { isSuppressed: jest.Mock };
   let reputationGuard: { assertNotSuspended: jest.Mock };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   /** Make the atomic CLAIM update affect `n` rows. */
   const claimAffects = (n: number) => {
@@ -62,13 +59,10 @@ describe('CampaignDispatchService.dispatch', () => {
     delivery = { resolve: jest.fn().mockReturnValue({ send }) };
     rateLimiter = { consume: jest.fn().mockResolvedValue({ allowed: true }) };
     queue = { enqueueCampaignDlq: jest.fn().mockResolvedValue(undefined) };
-<<<<<<< HEAD
-=======
     emailSuppression = { isSuppressed: jest.fn().mockResolvedValue(false) };
     reputationGuard = {
       assertNotSuspended: jest.fn().mockResolvedValue(undefined),
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     claimAffects(1); // default: claim succeeds
     runs.findOne.mockResolvedValue({
@@ -330,14 +324,10 @@ describe('CampaignDispatchService.dispatch', () => {
       // Stubbed so that, absent the fix, the call reaches a clean "sent"
       // outcome instead of crashing on an unrelated unstubbed mock — the
       // assertion below is what must fail, not an incidental TypeError.
-<<<<<<< HEAD
-      send.mockResolvedValueOnce({ success: true, providerRef: 'wamid-should-never-be-sent' });
-=======
       send.mockResolvedValueOnce({
         success: true,
         providerRef: 'wamid-should-never-be-sent',
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       const res = await service.dispatch(TENANT, RUN, RECIPIENT);
 
@@ -431,13 +421,9 @@ describe('CampaignDispatchService.dispatch', () => {
     it('a DLQ enqueue failure is swallowed (logged), never thrown back to the caller', async () => {
       queue.enqueueCampaignDlq.mockRejectedValueOnce(new Error('redis down'));
       await expect(
-<<<<<<< HEAD
-        service.markDeadLettered(RUN, RECIPIENT, 'exhausted', { tenantId: TENANT }),
-=======
         service.markDeadLettered(RUN, RECIPIENT, 'exhausted', {
           tenantId: TENANT,
         }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ).resolves.toBeUndefined();
       expect(recipients.update).not.toHaveBeenCalledWith(
         RECIPIENT,
@@ -466,15 +452,6 @@ describe('CampaignDispatchService.dispatch', () => {
 
         expect(queue.enqueueCampaignDlq).toHaveBeenCalledTimes(2);
         expect(queue.enqueueCampaignDlq).toHaveBeenCalledWith(
-<<<<<<< HEAD
-          expect.objectContaining({ tenantId: 'tenant-a', originalJobId: 'rec-a', failedReason: 'boom-a' }),
-        );
-        expect(queue.enqueueCampaignDlq).toHaveBeenCalledWith(
-          expect.objectContaining({ tenantId: 'tenant-b', originalJobId: 'rec-b', failedReason: 'boom-b' }),
-        );
-        expect(recipients.update).toHaveBeenCalledWith('rec-a', expect.objectContaining({ dlq_recorded_at: expect.any(Date) }));
-        expect(recipients.update).toHaveBeenCalledWith('rec-b', expect.objectContaining({ dlq_recorded_at: expect.any(Date) }));
-=======
           expect.objectContaining({
             tenantId: 'tenant-a',
             originalJobId: 'rec-a',
@@ -496,7 +473,6 @@ describe('CampaignDispatchService.dispatch', () => {
           'rec-b',
           expect.objectContaining({ dlq_recorded_at: expect.any(Date) }),
         );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         expect(result).toEqual({ recovered: 2, attempted: 2 });
       });
 
@@ -515,10 +491,6 @@ describe('CampaignDispatchService.dispatch', () => {
 
       it('reports a partial recovery count when some re-attempts still fail', async () => {
         recipients.find.mockResolvedValueOnce([
-<<<<<<< HEAD
-          { id: 'rec-a', failure_reason: 'x', attempts: 1, run: { id: 'run-a', tenant: { id: 't-a' } } },
-          { id: 'rec-b', failure_reason: 'x', attempts: 1, run: { id: 'run-b', tenant: { id: 't-b' } } },
-=======
           {
             id: 'rec-a',
             failure_reason: 'x',
@@ -531,7 +503,6 @@ describe('CampaignDispatchService.dispatch', () => {
             attempts: 1,
             run: { id: 'run-b', tenant: { id: 't-b' } },
           },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         ]);
         queue.enqueueCampaignDlq
           .mockResolvedValueOnce(undefined)
@@ -543,12 +514,6 @@ describe('CampaignDispatchService.dispatch', () => {
 
       it('is a harmless no-op when nothing is stranded', async () => {
         recipients.find.mockResolvedValueOnce([]);
-<<<<<<< HEAD
-        await expect(service.recoverDeadLetters()).resolves.toEqual({ recovered: 0, attempted: 0 });
-      });
-    });
-  });
-=======
         await expect(service.recoverDeadLetters()).resolves.toEqual({
           recovered: 0,
           attempted: 0,
@@ -746,5 +711,4 @@ describe('CampaignDispatchService.dispatch', () => {
       );
     });
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

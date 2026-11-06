@@ -81,11 +81,8 @@ function buildService(overrides: BuildOverrides = {}) {
         amount: 200,
         expires_at: new Date('2026-08-13T00:00:00Z'),
       }),
-<<<<<<< HEAD
-=======
     // The payments module builds the patient-facing URL; the AI layer never does.
     payUrlFor: jest.fn((token: string) => `https://app.test/pay/${token}`),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   };
   const dataSource = buildDataSourceMock();
   // AI-016/AI-017 (T072/T073): writeAttemptRow/run() now call
@@ -112,10 +109,7 @@ function buildService(overrides: BuildOverrides = {}) {
     {} as any,
     tenantContext as any,
     {} as any,
-<<<<<<< HEAD
-=======
     {} as any,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   );
 
   return {
@@ -156,8 +150,6 @@ describe('AiToolDispatchService — insurance-aware booking', () => {
     );
   });
 
-<<<<<<< HEAD
-=======
   it('hands the model the durable pay page URL (built by the payments module) so the patient can actually pay — WhatsApp / AI path', async () => {
     const { service, paymentLinks } = buildService();
 
@@ -177,7 +169,6 @@ describe('AiToolDispatchService — insurance-aware booking', () => {
     });
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('books without a payment link when insured, even though the clinic requires payment', async () => {
     const { service, appointments, paymentLinks } = buildService();
 
@@ -362,15 +353,11 @@ describe('AiToolDispatchService — get_customer_insurance_status', () => {
   // tenant's whole insurance-status roster.
   it('refuses an unbound customerId supplied only in args when the principal lacks customers.read', async () => {
     const { service, customers } = buildService();
-<<<<<<< HEAD
-    const unboundCtx = { ...ctx, customerId: undefined, permissions: ['dashboard.access'] };
-=======
     const unboundCtx = {
       ...ctx,
       customerId: undefined,
       permissions: ['dashboard.access'],
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const result: any = await service.execute(unboundCtx as any, {
       id: 'call-1',
@@ -388,15 +375,11 @@ describe('AiToolDispatchService — get_customer_insurance_status', () => {
         .fn()
         .mockResolvedValue({ id: 'cust-2', has_health_insurance: true }),
     });
-<<<<<<< HEAD
-    const unboundCtx = { ...ctx, customerId: undefined, permissions: ['customers.read'] };
-=======
     const unboundCtx = {
       ...ctx,
       customerId: undefined,
       permissions: ['customers.read'],
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const result: any = await service.execute(unboundCtx as any, {
       id: 'call-1',
@@ -405,15 +388,11 @@ describe('AiToolDispatchService — get_customer_insurance_status', () => {
     });
 
     expect(result).toEqual(
-<<<<<<< HEAD
-      expect.objectContaining({ success: true, hasInsurance: true, known: true }),
-=======
       expect.objectContaining({
         success: true,
         hasInsurance: true,
         known: true,
       }),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     expect(customers.findOneOrThrow).toHaveBeenCalledWith(TENANT, 'cust-2');
   });

@@ -29,10 +29,7 @@ describe('AiToolDispatchService side-effect idempotency', () => {
       {} as any,
       {} as any,
       {} as any,
-<<<<<<< HEAD
-=======
       {} as any,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     const executor = jest.fn();
     const result = await (service as any).run(
@@ -75,10 +72,7 @@ describe('AiToolDispatchService side-effect idempotency', () => {
       {} as any,
       tenantContext as any,
       {} as any,
-<<<<<<< HEAD
-=======
       {} as any,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
 
     await (service as any).recordAttempt(
@@ -107,8 +101,6 @@ describe('AiToolDispatchService side-effect idempotency', () => {
     expect(params[5]).toBe('DENIED');
     expect(params[6]).toMatch(/Forbidden/);
   });
-<<<<<<< HEAD
-=======
 
   describe('a replayed call whose first attempt was refused (Step 11)', () => {
     const build = (row: Record<string, unknown>) => {
@@ -153,5 +145,4 @@ describe('AiToolDispatchService side-effect idempotency', () => {
       expect(result.error).toContain('manual verification');
     });
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

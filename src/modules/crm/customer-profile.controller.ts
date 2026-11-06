@@ -62,42 +62,6 @@ export class CustomerProfileController {
     private readonly accessLog: ClinicalAccessLogService,
   ) {}
 
-<<<<<<< HEAD
-  @ApiOperation({
-    summary: 'Get customer profile',
-    description:
-      '**Protected — `crm.customers.read`. Clinic active.** 404 if not set yet.',
-  })
-  @ApiParam({
-    name: 'customerId',
-    description: 'Customer UUID',
-    type: 'string',
-    format: 'uuid',
-  })
-  @ApiOkResponse({ description: 'Customer profile.' })
-  @ApiUnauthorizedResponse({
-    description: 'Missing or invalid access token.',
-    schema: S_ERROR,
-  })
-  @ApiForbiddenResponse({
-    description: 'Caller lacks `crm.customers.read`, or clinic inactive.',
-    schema: S_ERROR,
-  })
-  @ApiNotFoundResponse({
-    description: 'Customer or profile not found.',
-    schema: S_ERROR,
-  })
-  @Get()
-  @RequirePermissions(PERMISSION.CRM_CUSTOMERS_READ)
-  get(@Param('customerId', ParseUUIDPipe) customerId: string) {
-    return this.profiles.get(this.ctx.requireTenantId(), customerId);
-  }
-
-  @ApiOperation({
-    summary: 'Create or update customer profile',
-    description:
-      '**Protected — `crm.customers.manage`. Clinic active.** Upserts the 1:1 profile.',
-=======
   /** Mirrors PermissionsGuard's own super_admin role bypass (not a literal '*' in `permissions`). */
   private hasClinical(permission: string): boolean {
     const user = this.ctx.getUser();
@@ -165,7 +129,6 @@ export class CustomerProfileController {
       'T108 (spec 014, US6, FR-H010a) — submitting any of the 4 clinical fields ' +
       '(medical_history, allergies, blood_type, notes) additionally requires ' +
       '`clinical.records.manage`, or the request is refused (403), never silently dropped.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   })
   @ApiParam({
     name: 'customerId',
@@ -179,12 +142,8 @@ export class CustomerProfileController {
     schema: S_ERROR,
   })
   @ApiForbiddenResponse({
-<<<<<<< HEAD
-    description: 'Caller lacks `crm.customers.manage`, or clinic inactive.',
-=======
     description:
       'Caller lacks `crm.customers.manage` and `crm.customers.update_own`, or clinic inactive, or (update_own only) the patient is not theirs, or attempted a clinical field without `clinical.records.manage`.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     schema: S_ERROR,
   })
   @ApiNotFoundResponse({

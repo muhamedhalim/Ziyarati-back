@@ -142,17 +142,10 @@ export class EmailService {
     return this.send({
       to: p.to,
       template: 'email_verification',
-<<<<<<< HEAD
-      variables: p,
-      tenantId: p.tenantId,
-      locale: p.locale,
-      idempotencyKey: p.token ? `verify:${p.token}` : undefined,
-=======
       variables: withoutToken(p),
       tenantId: p.tenantId,
       locale: p.locale,
       idempotencyKey: p.token ? tokenKey('verify', p.token) : undefined,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   }
 
@@ -167,17 +160,10 @@ export class EmailService {
     return this.send({
       to: p.to,
       template: 'password_reset',
-<<<<<<< HEAD
-      variables: p,
-      tenantId: p.tenantId,
-      locale: p.locale,
-      idempotencyKey: p.token ? `reset:${p.token}` : undefined,
-=======
       variables: withoutToken(p),
       tenantId: p.tenantId,
       locale: p.locale,
       idempotencyKey: p.token ? tokenKey('reset', p.token) : undefined,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   }
 
@@ -269,24 +255,6 @@ export class EmailService {
     });
   }
 
-<<<<<<< HEAD
-  sendTrialEnding(p: {
-    to: string;
-    name?: string;
-    daysLeft?: number;
-    tenantId?: string;
-    locale?: string;
-  }) {
-    return this.send({
-      to: p.to,
-      template: 'trial_ending',
-      variables: p,
-      tenantId: p.tenantId,
-      locale: p.locale,
-      idempotencyKey: p.tenantId
-        ? `trial-end:${p.tenantId}:${p.daysLeft ?? ''}`
-        : undefined,
-=======
   /**
    * One free-trial message (`stage`: WELCOME | FOLLOW_UP | FINAL — see the
    * `trial_engagement` template). Returns whether the email was handed to the
@@ -316,7 +284,6 @@ export class EmailService {
       tenantId: p.tenantId,
       locale: p.locale,
       idempotencyKey: p.idempotencyKey,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   }
 
@@ -334,17 +301,10 @@ export class EmailService {
     return this.send({
       to: p.to,
       template: 'staff_invitation',
-<<<<<<< HEAD
-      variables: p,
-      tenantId: p.tenantId,
-      locale: p.locale,
-      idempotencyKey: p.token ? `invite:${p.token}` : undefined,
-=======
       variables: withoutToken(p),
       tenantId: p.tenantId,
       locale: p.locale,
       idempotencyKey: p.token ? tokenKey('invite', p.token) : undefined,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   }
 
@@ -415,22 +375,6 @@ export class EmailService {
     });
   }
 
-<<<<<<< HEAD
-  sendDoctorNotification(p: {
-    to: string;
-    name?: string;
-    title?: string;
-    message: string;
-    actionUrl?: string;
-    actionLabel?: string;
-    tenantId?: string;
-    idempotencyKey?: string;
-    locale?: string;
-  }) {
-    return this.send({
-      to: p.to,
-      template: 'doctor_notification',
-=======
   /**
    * Free-access lifecycle mail (start + 48h expiry warning). Idempotency is
    * always caller-supplied — see `free-access-notice-keys.ts` — because the
@@ -459,7 +403,6 @@ export class EmailService {
     return this.send({
       to: p.to,
       template,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       variables: p,
       tenantId: p.tenantId,
       locale: p.locale,
@@ -467,11 +410,7 @@ export class EmailService {
     });
   }
 
-<<<<<<< HEAD
-  sendPatientNotification(p: {
-=======
   sendDoctorNotification(p: {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     to: string;
     name?: string;
     title?: string;
@@ -484,11 +423,7 @@ export class EmailService {
   }) {
     return this.send({
       to: p.to,
-<<<<<<< HEAD
-      template: 'patient_notification',
-=======
       template: 'doctor_notification',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       variables: p,
       tenantId: p.tenantId,
       locale: p.locale,
@@ -496,8 +431,6 @@ export class EmailService {
     });
   }
 
-<<<<<<< HEAD
-=======
   sendPatientNotification(p: {
     to: string;
     name?: string;
@@ -519,7 +452,6 @@ export class EmailService {
     });
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   sendSecurityAlert(p: {
     to: string;
     name?: string;

@@ -8,21 +8,13 @@ import { NotificationTemplate } from '../../entities/Notifications/NotificationT
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
 
-<<<<<<< HEAD
-import { CreateWhatsappTemplateDto, WhatsappTemplateComponentDto } from './dto/create-whatsapp-template.dto';
-=======
 import {
   CreateWhatsappTemplateDto,
   WhatsappTemplateComponentDto,
 } from './dto/create-whatsapp-template.dto';
 import { ValidateWhatsappTemplateDto } from './dto/validate-whatsapp-template.dto';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { UpdateWhatsappTemplateDto } from './dto/update-whatsapp-template.dto';
 import { WhatsappTemplateFilterDto } from './dto/whatsapp-template-filter.dto';
-import { MetaGraphClient, MetaTemplateComponentInput } from './meta/meta-graph.client';
-import { WhatsappAccountResolver } from './routing/whatsapp-account.resolver';
-import { mapMetaTemplateStatus } from './template-status.util';
-import { extractRequiredVariables } from './template-variables.util';
 import {
   MetaErrorPublicContext,
   MetaGraphClient,
@@ -119,8 +111,6 @@ export type WhatsappTemplateView = Omit<
 export class WhatsappTemplateService {
   private readonly logger = new Logger('WhatsappTemplateService');
 
-<<<<<<< HEAD
-=======
   /**
    * In-flight creates, keyed tenant|name|language. A double click (or a client
    * retry racing its own first attempt) arrives while the first request is
@@ -133,18 +123,11 @@ export class WhatsappTemplateService {
     Promise<WhatsappTemplate>
   >();
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   constructor(
     @InjectRepository(WhatsappTemplate)
     private readonly templates: Repository<WhatsappTemplate>,
     @InjectRepository(WhatsappAccount)
     private readonly accounts: Repository<WhatsappAccount>,
-<<<<<<< HEAD
-    private readonly graph: MetaGraphClient,
-    private readonly resolver: WhatsappAccountResolver,
-  ) {}
-
-=======
     @InjectRepository(NotificationTemplate)
     private readonly notificationTemplates: Repository<NotificationTemplate>,
     private readonly graph: MetaGraphClient,
@@ -162,7 +145,6 @@ export class WhatsappTemplateService {
     });
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /**
    * Creates the template ON META, then mirrors it locally.
    *
@@ -172,9 +154,6 @@ export class WhatsappTemplateService {
    * orphan state is what made the previous local-only create misleading (the
    * row could never become sendable, because only Meta may write `approved`).
    */
-<<<<<<< HEAD
-  async create(tenantId: string, dto: CreateWhatsappTemplateDto): Promise<WhatsappTemplate> {
-=======
   async create(
     tenantId: string,
     dto: CreateWhatsappTemplateDto,
@@ -194,7 +173,6 @@ export class WhatsappTemplateService {
     tenantId: string,
     dto: CreateWhatsappTemplateDto,
   ): Promise<WhatsappTemplate> {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (dto.accountId) await this.assertAccount(tenantId, dto.accountId);
 
     this.assertValidOrThrow(
@@ -221,8 +199,6 @@ export class WhatsappTemplateService {
     }
 
     const components = this.toMetaComponents(dto.components);
-<<<<<<< HEAD
-=======
     // Checked BEFORE Meta is called: a bad binding must not leave a template
     // on the WABA that we then refuse to mirror.
     if (dto.variableMapping) {
@@ -231,7 +207,6 @@ export class WhatsappTemplateService {
         dto.variableMapping,
       );
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     // Resolve the tenant's own connected account. This is the ONLY source of a
     // WABA id and an access token — both are read from the tenant's row and
@@ -248,37 +223,6 @@ export class WhatsappTemplateService {
       });
     }
 
-<<<<<<< HEAD
-    const created = await this.graph.createTemplate(account.wabaId, account.accessToken, {
-      name: dto.name,
-      language: dto.language,
-      category: dto.category,
-      components,
-    });
-
-    const template = this.templates.create({
-      tenant: { id: tenantId } as Tenant,
-      whatsapp_account: { id: account.id } as WhatsappAccount,
-      name: dto.name,
-      language: dto.language,
-      // Meta may RE-CATEGORISE on submission (a "utility" template that reads
-      // as marketing comes back MARKETING). Its answer wins over the request.
-      category: created.category ?? dto.category,
-      components: { components },
-      provider_template_id: created.id,
-      waba_id: account.wabaId,
-      // Meta's own verdict — normally PENDING. Never the client's, never a
-      // local default: `getSendableTemplate` trusts `approved` unconditionally.
-      status: mapMetaTemplateStatus(created.status, (unknown) =>
-        this.logger.warn(
-          `Unknown Meta template status "${unknown}" on create — treating as pending (not sendable)`,
-        ),
-      ),
-      last_synced_at: new Date(),
-    });
-
-    const saved = await this.templates.save(template);
-=======
     const created = await this.submitToMeta(account, dto, components);
 
     const row =
@@ -325,7 +269,6 @@ export class WhatsappTemplateService {
       }
       throw err;
     }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     this.logger.log(
       `Tenant ${tenantId} created template "${dto.name}" (${dto.language}) on waba=${account.wabaId} — meta id ${created.id}, status ${saved.status}`,
     );
@@ -896,29 +839,21 @@ export class WhatsappTemplateService {
     // the send path's variable check and the UI's component viewer both
     // depend on it.
     if (dto.components !== undefined) {
-<<<<<<< HEAD
-      template.components = { components: this.toMetaComponents(dto.components) };
-=======
       template.components = {
         components: this.toMetaComponents(dto.components),
         parameter_format: 'POSITIONAL',
       };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
     if (dto.status !== undefined) template.status = dto.status;
     return this.templates.save(template);
   }
 
   /** Updates the review status (draft/pending_review/rejected/disabled — never approved, see assertNotSettingApproved). */
-<<<<<<< HEAD
-  async setStatus(tenantId: string, id: string, status: string): Promise<WhatsappTemplate> {
-=======
   async setStatus(
     tenantId: string,
     id: string,
     status: string,
   ): Promise<WhatsappTemplate> {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (!WHATSAPP_TEMPLATE_STATUSES.includes(status as never)) {
       throw new AppError(ErrorCode.BAD_REQUEST, {
         message: 'Invalid template status',
@@ -1127,17 +1062,6 @@ export class WhatsappTemplateService {
   }
 
   /**
-<<<<<<< HEAD
-   * GAP-002 — `approved` may only ever be reached via the Meta callback
-   * (`WhatsappTemplateSyncService`, which mirrors Meta's own review verdict
-   * onto `Repository<WhatsappTemplate>` DIRECTLY — a structurally separate
-   * path with no client input, never routed through this service). Every
-   * client-facing entry point that can write `status` (create/update/
-   * setStatus) funnels through this ONE guard, so a tenant can never
-   * self-approve a template Meta never actually reviewed and make it
-   * sendable (`getSendableTemplate` above trusts `status === APPROVED`
-   * unconditionally, which is exactly what made this exploitable).
-=======
    * GAP-002 — `approved` may only ever be reached via Meta itself (the pull
    * sync, the single-template refresh, or the status webhook — all in
    * `WhatsappTemplateSyncService`, which mirrors Meta's own review verdict onto
@@ -1148,32 +1072,16 @@ export class WhatsappTemplateService {
    * reviewed and make it sendable (`getSendableTemplate` trusts
    * `status === APPROVED` unconditionally, which is exactly what made this
    * exploitable).
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
   private assertNotSettingApproved(status: string | undefined): void {
     if (status === WHATSAPP_TEMPLATE_STATUS.APPROVED) {
       throw new AppError(ErrorCode.FORBIDDEN, {
         message:
-<<<<<<< HEAD
-          'Templates can only be approved through WhatsApp/Meta\'s review process, not set directly.',
-=======
           "Templates can only be approved through WhatsApp/Meta's review process, not set directly.",
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
     }
   }
 
-<<<<<<< HEAD
-  /**
-   * Translates the validated DTO into the exact payload Meta accepts, and
-   * enforces the cross-field rules class-validator cannot express per-property.
-   *
-   * The placeholder/example check is the one that matters in practice: Meta
-   * rejects a template whose BODY declares `{{1}}` without a matching sample,
-   * and its error text is generic enough that the user would be left guessing.
-   * `extractRequiredVariables` is reused rather than re-parsed so authoring and
-   * the send-time completeness check agree on what a placeholder is.
-=======
   // ─────────────────────────────── Internals ─────────────────────────────── //
 
   /**
@@ -1211,7 +1119,6 @@ export class WhatsappTemplateService {
    * Translates the validated DTO into the exact payload Meta accepts. Cross-
    * field rules live in `validateTemplateAuthoring` (run first); the checks
    * here are the structural backstop for callers that bypass it (`update`).
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
   private toMetaComponents(
     components: WhatsappTemplateComponentDto[],
@@ -1236,13 +1143,9 @@ export class WhatsappTemplateService {
     return components.map((c) => this.toMetaComponent(c));
   }
 
-<<<<<<< HEAD
-  private toMetaComponent(c: WhatsappTemplateComponentDto): MetaTemplateComponentInput {
-=======
   private toMetaComponent(
     c: WhatsappTemplateComponentDto,
   ): MetaTemplateComponentInput {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (c.type === 'BUTTONS') {
       if (!c.buttons || c.buttons.length === 0) {
         throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
@@ -1262,27 +1165,20 @@ export class WhatsappTemplateService {
               message: `Button "${b.text}" is a phone button but has no phone number.`,
             });
           }
-<<<<<<< HEAD
-=======
           // A link that ends in `{{1}}` needs a complete sample link; without
           // it Meta refuses the template.
           const dynamicExample =
             b.type === 'URL' && isFillableDynamicUrl(b.url) && b.example?.trim()
               ? [b.example.trim()]
               : undefined;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           return {
             type: b.type as 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER',
             text: b.text,
             ...(b.type === 'URL' ? { url: b.url } : {}),
-<<<<<<< HEAD
-            ...(b.type === 'PHONE_NUMBER' ? { phone_number: b.phoneNumber } : {}),
-=======
             ...(b.type === 'PHONE_NUMBER'
               ? { phone_number: b.phoneNumber }
               : {}),
             ...(dynamicExample ? { example: dynamicExample } : {}),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           };
         }),
       };
@@ -1295,12 +1191,6 @@ export class WhatsappTemplateService {
       });
     }
 
-<<<<<<< HEAD
-    // Reuse the send path's definition of "a placeholder" by handing it the
-    // same `{ components: [...] }` envelope the column stores.
-    const placeholders = extractRequiredVariables({ components: [{ type: 'BODY', text }] });
-    const examples = (c.example ?? []).map((e) => e.trim()).filter((e) => e.length > 0);
-=======
     // Placeholders in first-seen order == ascending `{{n}}` order once the
     // authoring validator has run (it rejects any other order), so the sample
     // list the author supplied lines up index-for-index with `{{1}}…{{n}}`.
@@ -1310,7 +1200,6 @@ export class WhatsappTemplateService {
     const examples = (c.example ?? [])
       .map((e) => e.trim())
       .filter((e) => e.length > 0);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     if (placeholders.length > 0 && examples.length !== placeholders.length) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
@@ -1318,15 +1207,11 @@ export class WhatsappTemplateService {
           `The ${c.type} component declares ${placeholders.length} placeholder(s) ` +
           `(${placeholders.map((p) => `{{${p}}}`).join(', ')}) but supplied ${examples.length} example value(s). ` +
           'Meta rejects a template whose placeholders have no sample values.',
-<<<<<<< HEAD
-        publicContext: { component: c.type, placeholders, suppliedExamples: examples.length },
-=======
         publicContext: {
           component: c.type,
           placeholders,
           suppliedExamples: examples.length,
         },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
     }
 
@@ -1353,14 +1238,10 @@ export class WhatsappTemplateService {
     };
   }
 
-<<<<<<< HEAD
-  private async assertAccount(tenantId: string, accountId: string): Promise<void> {
-=======
   private async assertAccount(
     tenantId: string,
     accountId: string,
   ): Promise<void> {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const ok = await this.accounts.exists({
       where: { id: accountId, tenant: { id: tenantId } },
     });

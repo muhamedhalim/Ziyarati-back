@@ -72,11 +72,6 @@ export class AiRagService {
 
     if (this.embedder.isConfigured() && this.pgvector.isAvailable()) {
       try {
-<<<<<<< HEAD
-        const chunks = await this.vectorSearch(tenantId, agentId, query, topK, timing, attribution);
-        if (timing) timing.retrievalMode = 'vector';
-        return chunks;
-=======
         const { chunks, hadCandidates } = await this.vectorSearch(tenantId, agentId, query, topK, timing, attribution);
         if (chunks.length > 0) {
           if (timing) timing.retrievalMode = 'vector';
@@ -101,22 +96,15 @@ export class AiRagService {
         }
         if (timing) timing.retrievalMode = 'vector';
         return [];
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       } catch (err) {
         this.logger.warn(
           `Vector search failed (${(err as Error).message}) — using keyword fallback`,
         );
       }
     }
-<<<<<<< HEAD
-    // Reached both on a pure keyword-only deployment AND when the vector
-    // path above was attempted and threw — the recorded value matches the
-    // path actually taken, never the path merely attempted (FR-067).
-=======
     // Reached on a pure keyword-only deployment, and when the vector path threw
     // — the recorded value matches the path actually taken, never the path
     // merely attempted (FR-067).
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (timing) timing.retrievalMode = 'keyword';
     return this.keywordSearch(tenantId, agentId, query, topK);
   }
@@ -180,14 +168,10 @@ export class AiRagService {
                k.source_id AS "sourceId",
                1 - (e.embedding <=> $1::vector) AS score
         FROM ${AI_KB_EMBEDDINGS_TABLE} e
-<<<<<<< HEAD
-        JOIN ai_knowledge_bases k ON k.id = e.kb_id
-=======
         JOIN ai_knowledge_bases k ON k.id = e.kb_id AND k."tenantId" = $2
         -- Tenant filter on BOTH sides (defence in depth): the sidecar row's
         -- tenant_id AND the owning chunk's tenant must be the caller's, so a
         -- mis-owned sidecar row can never surface another clinic's text.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         WHERE e.tenant_id = $2 AND (e.agent_id = $3 OR e.agent_id IS NULL)
         ORDER BY e.embedding <=> $1::vector
         LIMIT $4

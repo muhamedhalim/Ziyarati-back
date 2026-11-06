@@ -1,11 +1,7 @@
-<<<<<<< HEAD
-import { ConfigService } from '@nestjs/config';
-=======
 import { createServer } from 'node:http';
 import { ConfigService } from '@nestjs/config';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { Adapter } from 'socket.io-adapter';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 type Handler = (...args: unknown[]) => void;
 
@@ -78,8 +74,6 @@ describe('RedisIoAdapter', () => {
     expect(FakeRedis.instances).toHaveLength(0);
   });
 });
-<<<<<<< HEAD
-=======
 
 /**
  * CSWSH: `createIOServer` is where every gateway's Socket.IO server is built
@@ -301,4 +295,3 @@ describe('RedisIoAdapter.createIOServer — handshake admission', () => {
     });
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

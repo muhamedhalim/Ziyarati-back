@@ -6,10 +6,7 @@ import {
   createMockDataSource,
   createMockEntityManager,
   createMockRepository,
-<<<<<<< HEAD
-=======
   createMockQueryBuilder,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   MockDataSource,
   MockRepository,
 } from '../../../test/utils/mock-factories';
@@ -27,8 +24,6 @@ describe('BillingUpgradeService', () => {
 
   beforeEach(() => {
     requests = createMockRepository();
-<<<<<<< HEAD
-=======
     // T047 (015-db-api-efficiency-audit, P7-2/ORM-001): list() now reads the
     // tenant FK column via entity metadata (R-11 — BillingUpgradeRequest
     // exposes no plain `tenantId` property), the same
@@ -40,7 +35,6 @@ describe('BillingUpgradeService', () => {
       findRelationWithPropertyPath: (path: string) =>
         path === 'tenant' ? { joinColumns: [{ databaseName: 'tenantId' }] } : undefined,
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     featureDefinitions = createMockRepository();
     repoMap.set(BillingUpgradeRequest, requests);
     dataSource = createMockDataSource(createMockEntityManager(repoMap));
@@ -147,14 +141,6 @@ describe('BillingUpgradeService', () => {
   });
 
   describe('tenant isolation', () => {
-<<<<<<< HEAD
-    it('list() always filters by the caller tenant', async () => {
-      requests.findAndCount.mockResolvedValueOnce([[], 0]);
-      await service.list('tenant-a', { page: 1, limit: 20 } as any);
-      expect(requests.findAndCount).toHaveBeenCalledWith(
-        expect.objectContaining({ where: expect.objectContaining({ tenant: { id: 'tenant-a' } }) }),
-      );
-=======
     /** Wires `requests.createQueryBuilder()` to return `getManyAndCount()`
      *  resolving to `[rows, total]` for exactly the next call — list()'s
      *  real mechanism (T047), replacing the old `findAndCount` mock. */
@@ -208,7 +194,6 @@ describe('BillingUpgradeService', () => {
       expect(qb.offset).toHaveBeenCalledWith(20); // (page 2 - 1) * limit 20
       expect(qb.skip).not.toHaveBeenCalled();
       expect(qb.take).not.toHaveBeenCalled();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('get() 404s for a request belonging to another tenant', async () => {
@@ -296,11 +281,7 @@ describe('BillingUpgradeService', () => {
         // Phase 1.5 (plan §12) — this charge is the clinic paying the
         // platform, not a patient payment: must bypass the merchant gate
         // and never carry a marketplace split.
-<<<<<<< HEAD
-        { platformRevenue: true },
-=======
         { purpose: 'BILLING_UPGRADE' },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       expect(result.redirectUrl).toBe('https://pay.example/checkout/1');
     });

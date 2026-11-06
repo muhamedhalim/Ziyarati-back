@@ -44,11 +44,7 @@ export class PlatformBillingBootstrap implements OnApplicationBootstrap {
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
-<<<<<<< HEAD
-    await this.run(
-=======
     await this.require(
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'free_access_overrides table',
       `
       CREATE TABLE IF NOT EXISTS free_access_overrides (
@@ -75,10 +71,6 @@ export class PlatformBillingBootstrap implements OnApplicationBootstrap {
     `,
     );
 
-<<<<<<< HEAD
-    // ── tenant_entitlement_ledger — verbatim from 1730043000000 ────────────
-    await this.run(
-=======
     // Notice-tracking columns (mirrors migration 1730102000000 verbatim, so
     // dev `synchronize` boxes — which never run migrations — and
     // migrations-first prod converge on the same schema). `grant()`/`extend()`
@@ -108,7 +100,6 @@ export class PlatformBillingBootstrap implements OnApplicationBootstrap {
 
     // ── tenant_entitlement_ledger — verbatim from 1730043000000 ────────────
     await this.require(
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'tenant_entitlement_ledger table',
       `
       CREATE TABLE IF NOT EXISTS "tenant_entitlement_ledger" (
@@ -143,11 +134,7 @@ export class PlatformBillingBootstrap implements OnApplicationBootstrap {
       'tenant_entitlement_ledger tenant/metric/kind index',
       `CREATE INDEX IF NOT EXISTS "IDX_tenant_entitlement_ledger_tenant_metric_kind" ON "tenant_entitlement_ledger" ("tenantId", "metric", "kind")`,
     );
-<<<<<<< HEAD
-    await this.run(
-=======
     await this.require(
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'tenant_entitlement_ledger source-purchase unique (one grant per purchase)',
       `
       CREATE UNIQUE INDEX IF NOT EXISTS "UQ_tenant_entitlement_ledger_source_purchase"
@@ -155,11 +142,7 @@ export class PlatformBillingBootstrap implements OnApplicationBootstrap {
       WHERE "sourcePurchaseId" IS NOT NULL AND "direction" = 'grant'
     `,
     );
-<<<<<<< HEAD
-    await this.run(
-=======
     await this.require(
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'tenant_entitlement_ledger source-refund unique (one reversal per refund)',
       `
       CREATE UNIQUE INDEX IF NOT EXISTS "UQ_tenant_entitlement_ledger_source_refund"
@@ -169,11 +152,7 @@ export class PlatformBillingBootstrap implements OnApplicationBootstrap {
     );
 
     // ── tenant_metric_credits — verbatim from 1730043000000 ────────────────
-<<<<<<< HEAD
-    await this.run(
-=======
     await this.require(
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'tenant_metric_credits table',
       `
       CREATE TABLE IF NOT EXISTS "tenant_metric_credits" (

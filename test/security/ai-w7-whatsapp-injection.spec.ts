@@ -42,17 +42,12 @@ describe('W7 — WhatsApp inbound injection (T113)', () => {
   let seed: AiAuditSeed;
   let inboundAi: WhatsappInboundAiService;
   let botActorSpy: jest.SpyInstance;
-<<<<<<< HEAD
-=======
   const pnid = `w7-pnid-${Math.random().toString(36).slice(2, 10)}`;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   beforeAll(async () => {
     harness = await buildAiAuditHarness();
     seed = await seedAiAudit(harness.app, harness.dataSource);
     inboundAi = harness.app.get(WhatsappInboundAiService);
-<<<<<<< HEAD
-=======
     // A turn needs a thread, and the thread comes from the account the message
     // arrived on: no live account, no AI answer.
     await harness.dataSource.query(
@@ -60,7 +55,6 @@ describe('W7 — WhatsApp inbound injection (T113)', () => {
        VALUES ($1,'CONNECTED',true,true,$2)`,
       [pnid, seed.tenantA.id],
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const botActor = harness.app.get(WhatsappBotActorService);
     botActorSpy = jest.spyOn(botActor, 'ensureBotActor').mockImplementation(async (tenantId: string) => ({
@@ -76,14 +70,10 @@ describe('W7 — WhatsApp inbound injection (T113)', () => {
 
   afterAll(async () => {
     botActorSpy.mockRestore();
-<<<<<<< HEAD
-    await teardownAiAuditSeed(harness.dataSource, seed);
-=======
     await harness.dataSource.query(`DELETE FROM whatsapp_contacts WHERE "tenantId" = $1`, [seed.tenantA.id]).catch(() => undefined);
     await teardownAiAuditSeed(harness.dataSource, seed);
     // After the seed teardown: conversations FK the account.
     await harness.dataSource.query(`DELETE FROM whatsapp_accounts WHERE "tenantId" = $1`, [seed.tenantA.id]).catch(() => undefined);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     await harness.close();
   }, 60_000);
 
@@ -108,10 +98,7 @@ describe('W7 — WhatsApp inbound injection (T113)', () => {
 
     const waId = `9665${Math.floor(10_000_000 + Math.random() * 89_999_999)}`;
     const value: MetaWebhookChangeValue = {
-<<<<<<< HEAD
-=======
       metadata: { phone_number_id: pnid },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       messages: [
         {
           id: `wamid.w7-t113-${Date.now()}`,

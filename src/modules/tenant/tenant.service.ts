@@ -273,19 +273,18 @@ export class TenantService {
       booking_confirmation:
         dto.bookingConfirmation ?? settings.booking_confirmation,
       payment_required: dto.paymentRequired ?? settings.payment_required,
-      review_request_delay_minutes:
-        dto.reviewRequestDelayMinutes ?? settings.review_request_delay_minutes,
+      cancellation_hours: dto.cancellationHours ?? settings.cancellation_hours,
+      feedback_delay_minutes:
+        dto.feedbackDelayMinutes ?? settings.feedback_delay_minutes,
+      default_language: dto.defaultLanguage ?? settings.default_language,
       currency: dto.currency ?? settings.currency,
       bot_enabled: dto.botEnabled ?? settings.bot_enabled,
-<<<<<<< HEAD
-=======
       ai_human_takeover_minutes:
         dto.aiHumanTakeoverMinutes ?? settings.ai_human_takeover_minutes,
       ai_schedule_mode: dto.aiScheduleMode ?? settings.ai_schedule_mode,
       ai_assignment_mode: dto.aiAssignmentMode ?? settings.ai_assignment_mode,
       enforce_staff_working_hours:
         dto.enforceStaffWorkingHours ?? settings.enforce_staff_working_hours,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // The clinic's opt-in to the PUBLIC (anonymous) booking assistant. Every
       // public-discovery query gates on this column (`ELIGIBLE_CLINIC`), and
       // until now NOTHING wrote it: the DTO carried no field and this assign
@@ -295,8 +294,6 @@ export class TenantService {
       // "no clinics are available for booking" for clinics that plainly exist.
       public_booking_enabled:
         dto.publicBookingEnabled ?? settings.public_booking_enabled,
-<<<<<<< HEAD
-=======
       // Spec 014 (Clinic Platform Completion) — S1/S2/S3 opt-in switches.
       // Fail-closed defaults; see the entity for why.
       self_cancellation_enabled:
@@ -306,7 +303,6 @@ export class TenantService {
       reminders_enabled: dto.remindersEnabled ?? settings.reminders_enabled,
       reminder_lead_minutes:
         dto.reminderLeadMinutes ?? settings.reminder_lead_minutes,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       updated_at: new Date(),
     });
     const saved = await this.settings.save(settings);

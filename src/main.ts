@@ -1,12 +1,8 @@
-<<<<<<< HEAD
-import { Logger, ValidationPipe } from '@nestjs/common';
-=======
 // MUST stay the first import: optional OpenTelemetry has to patch http/pg/
 // ioredis before anything loads them (no-op unless OTEL_ENABLED=true).
 import './common/logging/tracing-api';
 // Second: JSON logging for module-load-time Logger calls too.
 import './common/logging/logger-api';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
@@ -29,10 +25,6 @@ import cookieParser from 'cookie-parser';
 import compression from 'compression';
 import { RedisIoAdapter } from './modules/ai-realtime/redis-io.adapter';
 import { runClustered } from './cluster-bootstrap';
-<<<<<<< HEAD
-import { mountApiDocs } from './config/api-docs';
-import { registerSecurityHeaders } from './config/security-headers';
-=======
 import { advertisedApiDocs, mountApiDocs } from './config/api-docs';
 import { getAppRevision } from './common/utils/app-revision.util';
 import { registerSecurityHeaders } from './config/security-headers';
@@ -42,7 +34,6 @@ import {
   createClientAddressMiddleware,
 } from './config/trust-proxy';
 import { applyHttpTimeouts, resolveHttpTimeouts } from './config/http-timeouts';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 async function bootstrap() {
   // Every Logger call in the process goes through the structured logger: one
@@ -110,34 +101,6 @@ async function bootstrap() {
   // Keeps attacker bytes away from the Brotli decoder body-parser would run
   // pre-auth. Must precede the body parsers Nest installs at init.
   app.use(rejectBrotliRequestBody);
-
-  // ---------------- HTTP request duration (PERF-BE-002) ----------------
-  // Registered before every other middleware/guard so it observes 100% of
-  // requests, including the ones the 6 global guards reject (429/401/403/503)
-  // — T025's empirically-confirmed gap: ApiLoggingInterceptor sits AFTER the
-  // guard chain and never sees these. Pure timing + a status-code counter,
-  // no body/header access, no auth/tenant/rate-limit decision touched.
-  const metrics = app.get(MetricsService);
-  app.use((req, res, next) => {
-    const startedAt = process.hrtime.bigint();
-    res.on('finish', () => {
-      const durationSeconds = Number(process.hrtime.bigint() - startedAt) / 1e9;
-      metrics.recordHttpRequest(req.method, res.statusCode, durationSeconds);
-    });
-    next();
-  });
-
-  // ---------------- Response compression (PERF-BE-001) ----------------
-  // Response-side only — wraps res.write/res.end, runs after guards/handlers
-  // have already decided the body, so it cannot affect auth, tenant scoping,
-  // rate limiting or CSRF (all request-side / Nest-guard concerns). Registered
-  // first purely by convention (compress every downstream response); order
-  // relative to the other middleware below does not matter since none of them
-  // read or transform the outgoing body. Default 1024-byte threshold and the
-  // default `compressible`-mimetype filter both apply — the whole app returns
-  // JSON or `text/plain` (T146: no streaming/SSE/binary-download response
-  // exists anywhere in this codebase), so nothing needs an explicit filter.
-  app.use(compression());
 
   // ---------------- Request correlation id ----------------
   // Registered first so every downstream layer (guards, routes, filter) sees it.
@@ -255,25 +218,6 @@ async function bootstrap() {
   // leaking its Redis producer connections on every single restart rather than
   // closing them — the exact gap this closes. Mirrors `worker.ts`'s identical
   // manual SIGTERM/SIGINT handling for consistency across both processes.
-<<<<<<< HEAD
-  const logger = new Logger('Bootstrap');
-  let shuttingDown = false;
-  const shutdown = async (signal: string): Promise<void> => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    logger.log(`Received ${signal} — closing HTTP server and cleaning up…`);
-    try {
-      await app.close(); // runs onModuleDestroy on every module, incl. ProducerQueues
-      logger.log('API shut down cleanly.');
-      process.exit(0);
-    } catch (err) {
-      logger.error(`Error during shutdown: ${(err as Error)?.message}`);
-      process.exit(1);
-    }
-  };
-  process.on('SIGTERM', () => void shutdown('SIGTERM'));
-  process.on('SIGINT', () => void shutdown('SIGINT'));
-=======
   //
   // `app.shutdown.completed` is written only AFTER app.close() resolved, so a
   // "clean shutdown" line in the logs means the cleanup really finished.
@@ -303,7 +247,6 @@ async function bootstrap() {
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   // ---------------- Start Server ----------------
   const port = process.env.PORT ?? 3000;
@@ -332,8 +275,6 @@ async function bootstrap() {
   });
 }
 
-<<<<<<< HEAD
-=======
 function safeStatus(read: () => string): string {
   try {
     return read();
@@ -342,7 +283,6 @@ function safeStatus(read: () => string): string {
   }
 }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 // PERF-INFRA-003 — process-level scaling. Default (API_CLUSTER_WORKERS unset
 // or 1) runs bootstrap() directly in this process, unchanged from before this
 // finding. See cluster-bootstrap.ts's own docstring for the full safety case.

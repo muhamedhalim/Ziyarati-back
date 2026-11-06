@@ -1,12 +1,6 @@
-<<<<<<< HEAD
-import { Injectable, Logger } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, FindOptionsWhere, In, Repository } from 'typeorm';
-=======
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { randomUUID } from 'node:crypto';
 
 import { BillingUpgradeRequest } from '../../entities/BillingUpgrades/BillingUpgradeRequest';
@@ -19,15 +13,10 @@ import { UsageService } from '../subscription-billing/usage.service';
 import { FeatureFlagService } from '../subscription-billing/feature-flag.service';
 import { UsageMetric } from '../subscription-billing/usage-metric';
 import { PaymentService } from '../payments/payment.service';
-<<<<<<< HEAD
-
-import { BillingUpgradeEventService } from './billing-upgrade-event.service';
-=======
 import { PAYMENT_PURPOSE } from '../payments/payments.constants';
 
 import { BillingUpgradeEventService } from './billing-upgrade-event.service';
 import { lockRequest } from './billing-upgrade-lock.util';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { CreateBillingUpgradeRequestDto } from './dto/create-billing-upgrade-request.dto';
 import { QueryBillingUpgradeRequestsDto } from './dto/query-billing-upgrade-requests.dto';
 import {
@@ -73,10 +62,6 @@ type AcceptPhaseResult =
  */
 @Injectable()
 export class BillingUpgradeService {
-<<<<<<< HEAD
-  private readonly logger = new Logger('BillingUpgradeService');
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   constructor(
     @InjectRepository(BillingUpgradeRequest)
@@ -177,21 +162,6 @@ export class BillingUpgradeService {
     return saved;
   }
 
-<<<<<<< HEAD
-  async list(tenantId: string, query: QueryBillingUpgradeRequestsDto) {
-    const where: FindOptionsWhere<BillingUpgradeRequest> = { tenant: { id: tenantId } };
-    if (query.status) where.status = query.status;
-
-    const [data, total] = await this.requests.findAndCount({
-      where,
-      order: { created_at: 'DESC' },
-      skip: (query.page - 1) * query.limit,
-      take: query.limit,
-    });
-    return { data, total, page: query.page, limit: query.limit };
-  }
-
-=======
   /**
    * T047 (015-db-api-efficiency-audit, P7-2/ORM-001): a relation-shaped
    * `where: { tenant: { id } }` creates the same join a `relations:` option
@@ -231,7 +201,6 @@ export class BillingUpgradeService {
     return column;
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   async get(tenantId: string, id: string) {
     const request = await this.findOwned(tenantId, id);
     const events = await this.history.listVisible(id);
@@ -243,12 +212,8 @@ export class BillingUpgradeService {
       const repo = manager.getRepository(BillingUpgradeRequest);
       const request = await repo.findOne({
         where: { id, tenant: { id: tenantId } },
-<<<<<<< HEAD
-        lock: { mode: 'pessimistic_write' },
-=======
         // CR-47: lock the request row only, not the joined tenant row.
         lock: { mode: 'pessimistic_write', tables: ['billing_upgrade_requests'] },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
       if (!request) {
         throw new AppError(ErrorCode.NOT_FOUND, { message: 'Request not found' });
@@ -288,17 +253,9 @@ export class BillingUpgradeService {
   async accept(tenantId: string, id: string, actor: BillingUpgradeActor): Promise<AcceptBillingUpgradeResult> {
     const phase = await this.dataSource.transaction<AcceptPhaseResult>(async (manager) => {
       const repo = manager.getRepository(BillingUpgradeRequest);
-<<<<<<< HEAD
-      const request = await repo.findOne({
-        where: { id, tenant: { id: tenantId } },
-        relations: { payment: true },
-        lock: { mode: 'pessimistic_write' },
-      });
-=======
       // Lock first, join after: FOR UPDATE + a LEFT JOINed `payment` is refused by
       // Postgres. The payment is only needed on the resume branch below.
       const request = await lockRequest(manager, { id, tenant: { id: tenantId } });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       if (!request) {
         throw new AppError(ErrorCode.NOT_FOUND, { message: 'Request not found' });
       }
@@ -313,14 +270,11 @@ export class BillingUpgradeService {
         // Already accepted and in flight — repeated-approval / double-click
         // guard. If a prior attempt crashed before linking a payment, resume
         // it (charge) instead of rejecting the owner outright.
-<<<<<<< HEAD
-=======
         const withPayment = await repo.findOne({
           where: { id: request.id },
           relations: { payment: true },
         });
         if (withPayment?.payment) request.payment = withPayment.payment;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         return request.payment ? { action: 'resume', request } : { action: 'charge', request };
       }
 
@@ -375,14 +329,6 @@ export class BillingUpgradeService {
     }
 
     // action === 'charge': create the payment OUTSIDE any lock (network call).
-<<<<<<< HEAD
-    // `platformRevenue: true` (Phase 1.5, plan §12) — this charge is the
-    // clinic paying the PLATFORM for a plan/feature upgrade, not a
-    // patient/customer payment, so it must never require the clinic's own
-    // merchant-onboarding approval and must never carry a marketplace split
-    // (which would incorrectly route platform revenue back to the clinic's
-    // own gateway recipient).
-=======
     // `purpose: BILLING_UPGRADE` (Phase 1.5 plan §12; Tap Phase 2) — this
     // charge is the clinic paying the PLATFORM for a plan/feature upgrade, not
     // a patient/customer payment, so it must never require the clinic's own
@@ -390,7 +336,6 @@ export class BillingUpgradeService {
     // (which would incorrectly route platform revenue back to the clinic's
     // own gateway recipient), and is recorded as platform revenue so no clinic
     // settlement can ever claim it.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const { payment, redirectUrl } = await this.payments.create(
       tenantId,
       {
@@ -399,11 +344,7 @@ export class BillingUpgradeService {
         description: this.paymentDescription(phase.request),
         idempotencyKey: randomUUID(),
       },
-<<<<<<< HEAD
-      { platformRevenue: true },
-=======
       { purpose: PAYMENT_PURPOSE.BILLING_UPGRADE },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
 
     // Race-safe link: only the first concurrent "charge" attempt (e.g. a

@@ -76,9 +76,6 @@ const S_TEMPLATE = {
     category: { type: 'string', nullable: true, example: 'UTILITY' },
     status: {
       type: 'string',
-<<<<<<< HEAD
-      enum: ['draft', 'pending_review', 'approved', 'rejected', 'disabled'],
-=======
       enum: [
         'draft',
         'pending_review',
@@ -87,7 +84,6 @@ const S_TEMPLATE = {
         'paused',
         'disabled',
       ],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       example: 'approved',
     },
     components: { type: 'object', nullable: true, additionalProperties: true },
@@ -98,9 +94,6 @@ const S_TEMPLATE = {
       example: '1234567890123456',
     },
     waba_id: { type: 'string', nullable: true, example: '102290129340398' },
-<<<<<<< HEAD
-    last_synced_at: { type: 'string', format: 'date-time', nullable: true },
-=======
     rejected_reason: {
       type: 'string',
       nullable: true,
@@ -120,7 +113,6 @@ const S_TEMPLATE = {
       description:
         'True when the status is older than the freshness window (or never reconciled): show "needs refresh", not the status as current.',
     },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     created_at: { type: 'string', format: 'date-time' },
   },
 };
@@ -398,8 +390,6 @@ instead). The clinic's phone / offer link and data-source choices are kept.
   }
 
   @ApiOperation({
-<<<<<<< HEAD
-=======
     summary: 'Submit a draft template to Meta for review',
     description: `
 **Protected, requires \`whatsapp.templates.manage\`.**
@@ -529,7 +519,6 @@ customer, never from the request. An empty \`mapping\` clears the binding.
   }
 
   @ApiOperation({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     summary: 'Update a template',
     description: `**Protected — \`whatsapp.templates.manage\`. Clinic active.** Partial update.`,
   })

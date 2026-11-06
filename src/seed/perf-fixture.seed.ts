@@ -1,9 +1,5 @@
 import { randomUUID } from 'node:crypto';
-<<<<<<< HEAD
-import * as bcrypt from 'bcryptjs';
-=======
 import * as bcrypt from 'bcrypt';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { DataSource } from 'typeorm';
 import { SeedDataSource } from './data-source';
 import { logger } from './seed.logger';
@@ -362,11 +358,7 @@ export async function seedPerfFixture(ds: DataSource, tier: Tier): Promise<void>
       const appt = pick(appointments, i);
       const cust = pick(customers, i);
       const amount = 200 + (i % 30) * 15;
-<<<<<<< HEAD
-      invoiceRows.push([invoiceId, `PERF-${tier}-${t}-${String(i + 1).padStart(6, '0')}`, amount, pick(INVOICE_STATUSES, i), now, tenantIds[t], appt, cust]);
-=======
       invoiceRows.push([invoiceId, `PERF-${tier}-${t}-${String(i + 1).padStart(6, '0')}`, amount, pick(INVOICE_STATUSES, i), 'SAR', now, tenantIds[t], appt, cust]);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       paymentRows.push([
         randomUUID(),
@@ -385,11 +377,7 @@ export async function seedPerfFixture(ds: DataSource, tier: Tier): Promise<void>
       ]);
     }
   }
-<<<<<<< HEAD
-  await bulkInsert(ds, 'invoices', ['id', 'invoice_number', 'total_amount', 'status', 'created_at', 'tenantId', 'appointmentId', 'customerId'], invoiceRows);
-=======
   await bulkInsert(ds, 'invoices', ['id', 'invoice_number', 'total_amount', 'status', 'currency', 'created_at', 'tenantId', 'appointmentId', 'customerId'], invoiceRows);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   await bulkInsert(
     ds,
     'payments',

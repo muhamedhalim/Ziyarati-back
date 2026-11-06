@@ -6,12 +6,8 @@ import { AI_EXECUTION_MODE, AiExecutionMode } from '../execution/ai-execution.co
  * Before this existed, four subsystems each guessed model facts independently:
  *  - `OpenAiChatProvider.supports()` assumed any `gpt-*` id works and that every
  *    model accepts a custom `temperature` (false for the GPT-5.x family, which
-<<<<<<< HEAD
- *    rejects any non-default value and would 400 on every request).
-=======
  *    rejects any non-default value and would 400 on every request). It now asks
  *    this registry instead, so `gpt-*` is no longer a wildcard.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  *  - `AiPromptBudgetService` assumed ONE global context window
  *    (`AI_MODEL_CONTEXT_WINDOW_TOKENS`, 16384) for every model.
  *  - `AiPriceCatalogService` holds rates but no capabilities.
@@ -122,94 +118,6 @@ const BOTH_MODES: readonly AiExecutionMode[] = [
  * eligible for regional processing, never that any legal guarantee applies (see
  * TenantAiDeployment's own docblock).
  */
-<<<<<<< HEAD
-const US_EU: readonly string[] = ['us', 'eu'];
-/** The GPT-5.6 family's regional-processing list also covers the UAE. */
-const US_EU_AE: readonly string[] = ['us', 'eu', 'ae'];
-
-/**
- * Stage 1 model set: non-reasoning, `temperature`-accepting, Chat Completions
- * models that are drop-in for the current provider request shape. The GPT-5.x
- * family is deliberately absent until the provider learns to omit `temperature`
- * and send `reasoning_effort` (plan Phase 7).
- */
-export const AI_MODEL_REGISTRY: readonly AiModelDefinition[] = [
-  {
-    id: 'gpt-4.1-mini',
-    displayName: 'GPT-4.1 Mini',
-    provider: 'openai',
-    releaseStage: 'GA',
-    tier: 'ECONOMY',
-    aliases: ['gpt-4.1-mini-2025-04-14'],
-    contextWindowTokens: 1_047_576,
-    maxOutputTokens: 32_768,
-    supportsTools: true,
-    supportsStreaming: true,
-    supportsStructuredOutputs: true,
-    supportsTemperature: true,
-    supportedExecutionModes: BOTH_MODES,
-    supportedResidencyRegions: US_EU,
-  },
-  {
-    id: 'gpt-4o-mini',
-    displayName: 'GPT-4o Mini',
-    provider: 'openai',
-    releaseStage: 'GA',
-    tier: 'ECONOMY',
-    aliases: ['gpt-4o-mini-2024-07-18'],
-    contextWindowTokens: 128_000,
-    maxOutputTokens: 16_384,
-    supportsTools: true,
-    supportsStreaming: true,
-    supportsStructuredOutputs: true,
-    supportsTemperature: true,
-    supportedExecutionModes: BOTH_MODES,
-    // Not on the published regional-processing model list — deliberately omitted
-    // so a residency-required turn can never select it.
-  },
-  {
-    id: 'gpt-4.1',
-    displayName: 'GPT-4.1',
-    provider: 'openai',
-    releaseStage: 'GA',
-    tier: 'STANDARD',
-    aliases: ['gpt-4.1-2025-04-14'],
-    contextWindowTokens: 1_047_576,
-    maxOutputTokens: 32_768,
-    supportsTools: true,
-    supportsStreaming: true,
-    supportsStructuredOutputs: true,
-    supportsTemperature: true,
-    supportedExecutionModes: BOTH_MODES,
-    supportedResidencyRegions: US_EU,
-  },
-  {
-    id: 'gpt-4o',
-    displayName: 'GPT-4o',
-    provider: 'openai',
-    releaseStage: 'GA',
-    tier: 'POWERFUL',
-    // Verified against GET /v1/models on 2026-08-19. 'gpt-4o-latest' was listed
-    // here and does NOT exist; a snapshot the API can never return is a claim of
-    // coverage this table does not actually have. 'gpt-4o-2024-05-13' is real but
-    // deliberately EXCLUDED — it is priced at $5/$10 per M, double the current
-    // snapshots, so aliasing it here would mis-price it. Absent, it is UNPRICED,
-    // which is the honest outcome.
-    aliases: ['gpt-4o-2024-08-06', 'gpt-4o-2024-11-20'],
-    contextWindowTokens: 128_000,
-    maxOutputTokens: 16_384,
-    supportsTools: true,
-    supportsStreaming: true,
-    supportsStructuredOutputs: true,
-    supportsTemperature: true,
-    supportedExecutionModes: BOTH_MODES,
-    supportedResidencyRegions: US_EU,
-  },
-
-  // ── GPT-5.6 family ─────────────────────────────────────────────────────────
-  // Reasoning models. Three facts make them different in kind from everything
-  // above, and all are encoded here rather than discovered at runtime:
-=======
 /** The GPT-5.6 family's regional-processing list covers the UAE as well as US/EU. */
 const US_EU_AE: readonly string[] = ['us', 'eu', 'ae'];
 
@@ -239,7 +147,6 @@ export const AI_MODEL_REGISTRY: readonly AiModelDefinition[] = [
   // Reasoning models. Two facts make them different in kind from the GPT-4.x
   // family this list used to also carry, and both are encoded here rather than
   // discovered at runtime:
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   //
   //  1. `supportsTemperature: false` — the family rejects ANY non-default
   //     temperature. `OpenAiChatProvider` always sent `temperature: 0.2`, so
@@ -381,8 +288,6 @@ export const AI_MODEL_REGISTRY_GA: readonly AiModelDefinition[] =
 export function modelsForTier(tier: AiModelDefinition['tier']): AiModelDefinition[] {
   return AI_MODEL_REGISTRY_GA.filter((m) => m.tier === tier);
 }
-<<<<<<< HEAD
-=======
 
 // ───────────────────────────── Model policy ─────────────────────────────── //
 
@@ -421,4 +326,3 @@ export const DEFAULT_AI_MODEL_ID: string = (
 export function defaultModelForTier(tier: AiModelDefinition['tier']): string {
   return (modelsForTier(tier)[0] ?? findModel(DEFAULT_AI_MODEL_ID)!).id;
 }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

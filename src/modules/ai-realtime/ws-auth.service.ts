@@ -49,10 +49,6 @@ export class WsAuthService {
 
   /** The principal alone — see {@link authenticateHandshake} for the credential's expiry too. */
   async authenticate(client: Socket): Promise<AuthenticatedUser> {
-<<<<<<< HEAD
-    const token = this.extractToken(client);
-    if (!token) throw new UnauthorizedException('Missing access token');
-=======
     return (await this.authenticateHandshake(client)).user;
   }
 
@@ -60,14 +56,10 @@ export class WsAuthService {
     const candidates = this.extractTokens(client);
     if (candidates.length === 0)
       throw new UnauthorizedException('Missing access token');
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // Resolved BEFORE the try/catch (ZT-007) so a missing configuration
     // value fails loudly instead of surfacing as an indistinguishable
     // "Invalid access token".
     const accessSecret = this.config.getOrThrow<string>('JWT_ACCESS_SECRET');
-<<<<<<< HEAD
-    let payload: { sub?: string; tenantId?: string | null; guest?: boolean };
-=======
 
     // Candidates are already in privilege order (see `extractTokens`), so the
     // first one that authenticates wins and a lower-privilege fallback is only
@@ -96,7 +88,6 @@ export class WsAuthService {
       exp?: number;
       sid?: string;
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     try {
       payload = await this.jwt.verifyAsync(token, { secret: accessSecret });
     } catch {
@@ -123,15 +114,6 @@ export class WsAuthService {
     // permissions, scoped to the data-less discovery tenant.
     if (payload.guest) {
       return {
-<<<<<<< HEAD
-        id: payload.sub,
-        tenantId: payload.tenantId,
-        email: null,
-        roles: [],
-        permissions: [],
-        guest: true,
-      };
-=======
         user: {
           id: payload.sub,
           tenantId: payload.tenantId,
@@ -151,7 +133,6 @@ export class WsAuthService {
       !(await this.auth.isSessionLive(payload.sid))
     ) {
       throw new UnauthorizedException('Session has ended');
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
 
     // Real principal: reuse the EXACT same lookup JwtStrategy uses for REST, so
@@ -238,17 +219,10 @@ export class WsAuthService {
     // visitors use a `guest_token` cookie (path `/` so it reaches the handshake).
     // Both are the browser's own cookies, sent when the client uses withCredentials.
     const cookie = client.handshake.headers?.cookie;
-<<<<<<< HEAD
-    return (
-      this.readCookie(cookie, 'access_token') ??
-      this.readCookie(cookie, 'guest_token')
-    );
-=======
     push(this.readCookie(cookie, 'access_token'));
     push(this.readCookie(cookie, 'guest_token'));
 
     return tokens;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   private readCookie(header: string | undefined, name: string): string | null {

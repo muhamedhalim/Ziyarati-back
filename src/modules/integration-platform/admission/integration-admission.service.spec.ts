@@ -37,8 +37,6 @@ describe('IntegrationAdmissionService', () => {
       });
     });
 
-<<<<<<< HEAD
-=======
     it('carries the limiter\'s own retry hint so the response can advertise Retry-After', async () => {
       const limiter = { consume: jest.fn().mockResolvedValue({ allowed: false, reason: 'RATE', retryAfterMs: 4200 }) };
       await expect(make(limiter).admit(ADMISSION_OP.WRITE, { tenantId: 't1', keyId: 'k1' })).rejects.toMatchObject({
@@ -53,7 +51,6 @@ describe('IntegrationAdmissionService', () => {
       });
     });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it('FAILS CLOSED (503, retryable) when the limiter is unavailable — never fail-open like the read API', async () => {
       const limiter = { consume: jest.fn().mockRejectedValue(new Error('redis down')) };
       const svc = make(limiter);

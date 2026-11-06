@@ -230,8 +230,6 @@ describe('LoginProtectionService', () => {
     expect(logged).toContain('ECONNREFUSED'); // the real store error IS present — useful, not silent
     warnSpy.mockRestore();
   });
-<<<<<<< HEAD
-=======
   // ─────────────── RL-05: per-(email + client) lock with a backstop ───────────────
   describe('with a client address (RL-05)', () => {
     const BACKSTOP = 20;
@@ -342,5 +340,4 @@ describe('LoginProtectionService', () => {
       ).resolves.toBe(false);
     });
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

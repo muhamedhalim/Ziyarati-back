@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-import { Injectable, Logger } from '@nestjs/common';
-=======
 import { Injectable } from '@nestjs/common';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { EncryptionService } from '../../../common/crypto/encryption.service';
 import { IntegrationConnection } from '../../../entities/Integration/IntegrationConnection';
@@ -29,10 +25,6 @@ import {
  */
 @Injectable()
 export class IntegrationProviderService {
-<<<<<<< HEAD
-  private readonly logger = new Logger(IntegrationProviderService.name);
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   constructor(private readonly encryption: EncryptionService) {}
 

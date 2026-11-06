@@ -19,18 +19,6 @@ import { CustomerFile } from '../CRM/CustomerFile';
 import { CustomerTagRelation } from '../CRM/CustomerTagRelation';
 
 @Entity('customers')
-<<<<<<< HEAD
-@Index(['tenant', 'phone'], { unique: true })
-// FND-040/M-01: tenant-scoped, matching the sibling phone index above — was
-// UNIQUE (email) globally (migration CustomerTenantScopedEmail1730019000000).
-@Index(['tenant', 'email'], { unique: true })
-// `national_id` is OPTIONAL (not every clinic collects it), so this is a
-// partial unique index — only enforced once a value is actually set. See
-// migration CustomerNationalId1730053000000.
-@Index(['tenant', 'national_id'], {
-  unique: true,
-  where: '"national_id" IS NOT NULL',
-=======
 // `phone` is deliberately NOT unique — multiple customers (e.g. a shared
 // household/family line, a walk-in without their own number) may legitimately
 // share one. This is a plain lookup index only, for search and booking-match
@@ -51,7 +39,6 @@ import { CustomerTagRelation } from '../CRM/CustomerTagRelation';
 @Index(['tenant', 'national_id'], {
   unique: true,
   where: '"national_id" IS NOT NULL AND "deleted_at" IS NULL',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 })
 export class Customer {
   @PrimaryGeneratedColumn('uuid')
@@ -72,15 +59,6 @@ export class Customer {
   @Column({ nullable: true })
   whatsapp_name?: string;
 
-<<<<<<< HEAD
-  // NOT NULL at the DB level (verified live, D-1) — tightened from the
-  // previous `email?: string` so application code cannot attempt an insert
-  // the column would reject. Uniqueness is expressed by the tenant-scoped
-  // class-level @Index above, not `unique: true` here (that would be a
-  // GLOBAL constraint, which is exactly the defect FND-040 fixes).
-  @Column()
-  email!: string;
-=======
   // OPTIONAL — nullable at the DB level (migration CustomerEmailNullable1730112000000).
   // Uniqueness is expressed by the tenant-scoped class-level @Index above, not
   // `unique: true` here (that would be a GLOBAL constraint, which is exactly
@@ -88,7 +66,6 @@ export class Customer {
   // indexes, so any number of email-less customers may coexist per tenant.
   @Column({ type: 'varchar', length: 255, nullable: true })
   email?: string | null;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   @Column({ nullable: true })
   gender?: string;
@@ -111,8 +88,6 @@ export class Customer {
   @Column({ default: false })
   marketing_opt_in!: boolean;
 
-<<<<<<< HEAD
-=======
   /** When `marketing_opt_in` last became true. NULL = legacy row, provenance unknown. */
   @Column({ type: 'timestamptz', nullable: true })
   marketing_opt_in_at?: Date | null;
@@ -121,7 +96,6 @@ export class Customer {
   @Column({ type: 'varchar', length: 32, nullable: true })
   marketing_opt_in_source?: string | null;
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /**
    * FND-024/M-05: when an inbound opt-out (e.g. "STOP") was detected. `NULL`
    * means never opted out — no backfill on migration. Additive to, not a
@@ -171,8 +145,6 @@ export class Customer {
   @Column({ type: 'boolean', nullable: true })
   has_health_insurance?: boolean | null;
 
-<<<<<<< HEAD
-=======
   /**
    * Patient-level exclusion from the WhatsApp AI. When `true` the AI never
    * answers this patient — on any conversation, and for any number linked to
@@ -188,7 +160,6 @@ export class Customer {
   @Column({ type: 'timestamptz', nullable: true })
   ai_replies_disabled_at?: Date | null;
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @OneToOne(() => CustomerProfile, (profile) => profile.customer)
   profile?: CustomerProfile;
 

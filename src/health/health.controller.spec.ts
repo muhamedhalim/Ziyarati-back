@@ -1,10 +1,4 @@
 import { ServiceUnavailableException } from '@nestjs/common';
-<<<<<<< HEAD
-
-import { HealthController } from './health.controller';
-import { QueueService } from '../queue/queue.service';
-import { DataSource } from 'typeorm';
-=======
 import { ConfigService } from '@nestjs/config';
 
 import {
@@ -14,21 +8,10 @@ import {
 import { QueueService } from '../queue/queue.service';
 import { DataSource } from 'typeorm';
 import { SchemaGuardRegistry } from '../config/schema-guard.registry';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 describe('HealthController', () => {
   let controller: HealthController;
   let queues: { redisPing: jest.Mock; queueCounts: jest.Mock };
-<<<<<<< HEAD
-  let dataSource: { query: jest.Mock };
-
-  beforeEach(() => {
-    queues = { redisPing: jest.fn(), queueCounts: jest.fn() };
-    dataSource = { query: jest.fn() };
-    controller = new HealthController(
-      queues as unknown as QueueService,
-      dataSource as unknown as DataSource,
-=======
   let dataSource: { driver: { master: { waitingCount: number } } };
   let schemaGuards: SchemaGuardRegistry;
   let config: { get: jest.Mock };
@@ -74,7 +57,6 @@ describe('HealthController', () => {
       schemaGuards,
       config as unknown as ConfigService,
       createReadinessClient as unknown as ReadinessDbClientFactory,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   });
 
@@ -83,20 +65,12 @@ describe('HealthController', () => {
   it('liveness always returns ok with no dependency checks', () => {
     const res = controller.liveness();
     expect(res.status).toBe('ok');
-<<<<<<< HEAD
-    expect(dataSource.query).not.toHaveBeenCalled();
-=======
     expect(createReadinessClient).not.toHaveBeenCalled();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(queues.redisPing).not.toHaveBeenCalled();
   });
 
   describe('readiness', () => {
     it('returns ok with DB + Redis status when both are reachable', async () => {
-<<<<<<< HEAD
-      dataSource.query.mockResolvedValueOnce([{ '?column?': 1 }]);
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       queues.redisPing.mockResolvedValueOnce(5);
 
       const res = await controller.readiness();
@@ -105,21 +79,14 @@ describe('HealthController', () => {
         status: 'ok',
         database: { status: 'up' },
         redis: { status: 'up', latencyMs: 5 },
-<<<<<<< HEAD
-=======
         // P0.3 SCHEMA-004: counts only, never an object or table name — this
         // route is @Public() and naming a missing uniqueness guard would tell
         // an anonymous caller exactly which duplicate to attempt.
         schemaGuards: { status: 'ok', requiredChecked: 0, requiredFailed: 0 },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
     });
 
     it('never includes per-queue job counts (Phase 0 — see original audit M6: this was a public amplification/disclosure vector)', async () => {
-<<<<<<< HEAD
-      dataSource.query.mockResolvedValueOnce([{ '?column?': 1 }]);
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       queues.redisPing.mockResolvedValueOnce(5);
 
       const res = await controller.readiness();
@@ -129,19 +96,6 @@ describe('HealthController', () => {
     });
 
     it('returns 503 when the DB is down but Redis is up', async () => {
-<<<<<<< HEAD
-      dataSource.query.mockRejectedValueOnce(new Error('connection refused'));
-      queues.redisPing.mockResolvedValueOnce(5);
-
-      await expect(controller.readiness()).rejects.toBeInstanceOf(ServiceUnavailableException);
-    });
-
-    it('returns 503 when Redis is down but the DB is up', async () => {
-      dataSource.query.mockResolvedValueOnce([{ '?column?': 1 }]);
-      queues.redisPing.mockRejectedValueOnce(new Error('redis down'));
-
-      await expect(controller.readiness()).rejects.toBeInstanceOf(ServiceUnavailableException);
-=======
       readinessClient.connect.mockRejectedValueOnce(
         new Error('connection refused'),
       );
@@ -158,15 +112,10 @@ describe('HealthController', () => {
       await expect(controller.readiness()).rejects.toBeInstanceOf(
         ServiceUnavailableException,
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('answers within the fixed timeout instead of hanging when Redis is slow/unresponsive (Phase 0 — see original audit M6/C2)', async () => {
       jest.useFakeTimers();
-<<<<<<< HEAD
-      dataSource.query.mockResolvedValueOnce([{ '?column?': 1 }]);
-=======
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Redis "hangs" far longer than the readiness timeout.
       queues.redisPing.mockImplementationOnce(
         () => new Promise((resolve) => setTimeout(() => resolve(5), 30_000)),
@@ -185,8 +134,6 @@ describe('HealthController', () => {
       await assertion;
       jest.useRealTimers();
     });
-<<<<<<< HEAD
-=======
 
     // ── P0.4 P04-003 / P0.5 ─────────────────────────────────────────────
     // The raw driver messages P0.4 measured against `pg` directly
@@ -444,6 +391,5 @@ describe('HealthController', () => {
         status: 'ok',
       });
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 });

@@ -31,26 +31,17 @@ import {
   authHeader,
   type E2eApp,
   type OwnerFixture,
-<<<<<<< HEAD
-} from './utils/whatsapp-e2e-app';
-
-import { Appointment } from '../src/entities/Calendar&Appointments/Appointment';
-=======
   grantSystemRole,
 } from './utils/whatsapp-e2e-app';
 
 import { Appointment } from '../src/entities/Calendar&Appointments/Appointment';
 import { OutboxJob } from '../src/entities/Campaigns/OutboxJob';
 import { QUEUE, JOB } from '../src/queue/queue.constants';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { BlockedSlot } from '../src/entities/Calendar&Appointments/BlockedSlot';
 import { Holiday } from '../src/entities/Calendar&Appointments/Holiday';
 import { Branch } from '../src/entities/SaaS-Core/Branch';
 import { Tenant } from '../src/entities/SaaS-Core/Tenant';
-<<<<<<< HEAD
-=======
 import { TenantSetting } from '../src/entities/SaaS-Core/TenantSetting';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { Customer } from '../src/entities/CRM/Customer';
 import { Service } from '../src/entities/Services/Service';
 import { StaffProfile } from '../src/entities/Staff/StaffProfile';
@@ -132,16 +123,11 @@ describe('Appointment staff-availability enforcement (container-backed) — real
         is_active: true,
       }),
     );
-<<<<<<< HEAD
-    const staff = await ds.getRepository(StaffProfile).save(
-      ds.getRepository(StaffProfile).create({
-=======
     // A staff member is only bookable when the account holds a doctor/nurse/branch-manager role.
     await grantSystemRole(e2e, staffUser.id, 'doctor');
     const staff = await ds.getRepository(StaffProfile).save(
       ds.getRepository(StaffProfile).create({
         public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         tenant: { id: owner.tenantId } as Tenant,
         user: { id: staffUser.id } as User,
         title: `Dr ${suffix}`,
@@ -175,10 +161,7 @@ describe('Appointment staff-availability enforcement (container-backed) — real
 
     const service = await ds.getRepository(Service).save(
       ds.getRepository(Service).create({
-<<<<<<< HEAD
-=======
         public_slug: `svc-${Math.random().toString(36).slice(2, 10)}`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         tenant: { id: owner.tenantId } as Tenant,
         name: `Consultation ${suffix}`,
         duration_minutes: 60,
@@ -188,10 +171,7 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     );
     const shortService = await ds.getRepository(Service).save(
       ds.getRepository(Service).create({
-<<<<<<< HEAD
-=======
         public_slug: `svc-${Math.random().toString(36).slice(2, 10)}`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         tenant: { id: owner.tenantId } as Tenant,
         name: `Follow-up ${suffix}`,
         duration_minutes: 30,
@@ -252,8 +232,6 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     );
   }
 
-<<<<<<< HEAD
-=======
   const setEnforceWorkingHours = async (
     tenantId: string,
     on: boolean,
@@ -270,7 +248,6 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     );
   };
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   beforeAll(async () => {
     e2e = await createE2eApp();
     clinic = await createClinic('availability');
@@ -295,10 +272,7 @@ describe('Appointment staff-availability enforcement (container-backed) — real
       `DELETE FROM staff_time_off WHERE "tenantId" = $1`,
       [clinic.owner.tenantId],
     );
-<<<<<<< HEAD
-=======
     await setEnforceWorkingHours(clinic.owner.tenantId, false);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   afterAll(async () => {
@@ -324,12 +298,6 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     expect(res.body.data?.start_at ?? res.body.start_at).toBeDefined();
   });
 
-<<<<<<< HEAD
-  // ─────────────────────── Working-hours enforcement ───────────────────── //
-
-  it('rejects a window outside the configured working hours', async () => {
-    // 03:00 is outside the 09:00–17:00 schedule that IS configured.
-=======
   // P1.5 (MS-007) — real Postgres, real HTTP: the durability fix itself is
   // that this row exists the instant the booking transaction commits, not
   // that a listener eventually gets around to reading it back. Mirrors the
@@ -358,7 +326,6 @@ describe('Appointment staff-availability enforcement (container-backed) — real
   it('rejects a window outside the configured working hours', async () => {
     // 03:00 is outside the 09:00–17:00 schedule that IS configured, so this is
     // refused regardless of the per-clinic strictness flag.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const res = await book(clinic, at('03:00'));
     expect(res.status).toBe(409);
     expect(res.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
@@ -367,13 +334,6 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     );
   });
 
-<<<<<<< HEAD
-  it('rejects any hour on a day with NO schedule configured — a fixed system requirement, not a per-clinic opt-in', async () => {
-    // Thursday: no WorkingHour, no StaffSchedule, nothing configured at all.
-    // Staff working-hours enforcement is unconditional (AvailabilityService),
-    // so "nothing configured" always means "not bookable" — there is no
-    // tenant setting left to opt out of this.
-=======
   /**
    * A bookable doctor with NO recurring schedule at all. The clinic's own doctor has a Wednesday
    * schedule, and a staff member with ANY schedule is restricted to it regardless of the clinic-wide
@@ -426,7 +386,6 @@ describe('Appointment staff-availability enforcement (container-backed) — real
 
   it('rejects the same unconfigured day once the clinic opts into strict working hours', async () => {
     await setEnforceWorkingHours(clinic.owner.tenantId, true);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const res = await book(clinic, '2031-05-15T03:00:00.000Z');
     expect(res.status).toBe(409);
     expect(res.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
@@ -462,16 +421,7 @@ describe('Appointment staff-availability enforcement (container-backed) — real
   });
 
   it('does not block on a CANCELLED appointment — cancelling frees the slot immediately', async () => {
-<<<<<<< HEAD
-    await seedAppointment(
-      clinic,
-      '10:00',
-      '11:00',
-      AppointmentStatus.CANCELLED,
-    );
-=======
     await seedAppointment(clinic, '10:00', '11:00', AppointmentStatus.CANCELLED);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const res = await book(clinic, at('10:00'));
     expect(res.status).toBe(201);
   });
@@ -576,13 +526,7 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     const second = await book(clinic, at('10:00'));
     expect(second.status).toBe(409);
     expect(second.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
-<<<<<<< HEAD
-    expect(second.body.context.reasonCodes).toContain(
-      BookabilityReason.OCCUPIED,
-    );
-=======
     expect(second.body.context.reasonCodes).toContain(BookabilityReason.OCCUPIED);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   it('reception books first, then the AI is rejected for the same slot', async () => {
@@ -627,8 +571,6 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     expect(rows).toHaveLength(1);
   });
 
-<<<<<<< HEAD
-=======
   // P2 (Phase 6): threading the already-validated branch/staff rows through
   // to AvailabilityService (instead of it re-fetching them) touches nothing
   // about the race itself — same predicate, same rows, same transaction
@@ -662,7 +604,6 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     expect(rows).toHaveLength(1);
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('two simultaneous bookings for DIFFERENT staff at the same time both succeed', async () => {
     const other = await createClinic('availability-other-staff');
     // Same wall-clock window, different people — nothing to arbitrate.

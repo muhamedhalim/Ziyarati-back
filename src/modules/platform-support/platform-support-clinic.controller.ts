@@ -5,10 +5,7 @@ import {
   ParseUUIDPipe,
   Query,
   UseGuards,
-<<<<<<< HEAD
-=======
   UseInterceptors,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -35,10 +32,7 @@ import {
   QuerySupportDiagnosticsDto,
 } from './dto/query-support-diagnostics.dto';
 import { QuerySupportClinicsDto } from './dto/query-support-clinics.dto';
-<<<<<<< HEAD
-=======
 import { SupportReadAuditInterceptor } from './support-read-audit.interceptor';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * ============================================================================
@@ -71,10 +65,7 @@ import { SupportReadAuditInterceptor } from './support-read-audit.interceptor';
 @ApiBearerAuth('JWT-auth')
 @Controller('platform/support/clinics')
 @UseGuards(PermissionsGuard)
-<<<<<<< HEAD
-=======
 @UseInterceptors(SupportReadAuditInterceptor)
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 export class PlatformSupportClinicController {
   constructor(
     private readonly directory: SupportClinicDirectoryService,

@@ -11,22 +11,16 @@
  * surface (OpenAI-backed) is covered by its own existing suite; the NEW
  * mechanism here is the credit ledger, not the chat pipeline on top of it.
  */
-<<<<<<< HEAD
-=======
 import './utils/tap-e2e-env.setup';
 import { TEST_META_ENV } from './utils/whatsapp-meta-env-configured.setup';
 void TEST_META_ENV;
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 
 import { createE2eApp, authHeader, type E2eApp } from './utils/whatsapp-e2e-app';
-<<<<<<< HEAD
-=======
 import { TapSandbox, settle } from './utils/tap-e2e';
 import { TapApiClient } from '../src/modules/payments/providers/tap/tap-api.client';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   createSubscribedOwnerFixture,
   setPaidMode,
@@ -40,10 +34,7 @@ import { TenantMetricCreditsService } from '../src/modules/subscription-billing/
 import { SubscriptionPlan } from '../src/entities/SaaS-Core/SubscriptionPlan';
 import { Subscription } from '../src/entities/SaaS-Core/Subscription';
 import { BillingCycle } from '../src/entities/enums';
-<<<<<<< HEAD
-=======
 import { FeatureKey } from '../src/modules/subscription-billing/feature-registry';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 const API = '/api/v1';
 
@@ -59,31 +50,12 @@ async function activateCatalogItem(
   await catalog.save(item);
 }
 
-<<<<<<< HEAD
-async function postWebhook(
-  e2e: E2eApp,
-  gatewayPaymentId: string,
-  amountCents: number,
-  currency: string,
-): Promise<void> {
-  await request(e2e.app.getHttpServer())
-    .post(`${API}/payments/webhooks/moyasar`)
-    .send({
-      id: randomUUID(),
-      type: 'payment_paid',
-      created_at: new Date().toISOString(),
-      data: { id: gatewayPaymentId, status: 'paid', amount: amountCents, currency },
-    })
-    .expect(200);
-  await new Promise((r) => setTimeout(r, 300));
-=======
 const tap = new TapSandbox();
 
 /** Confirms the payment the way Tap does: a signed webhook for the captured charge. */
 async function postWebhook(e2e: E2eApp, gatewayPaymentId: string): Promise<void> {
   await tap.deliver(e2e.app, tap.capture(gatewayPaymentId)).expect(200);
   await settle();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 describe('Add-on credit purchase — AI tokens (plan §9/§24) — real Postgres', () => {
@@ -92,13 +64,9 @@ describe('Add-on credit purchase — AI tokens (plan §9/§24) — real Postgres
   let credits: TenantMetricCreditsService;
 
   beforeAll(async () => {
-<<<<<<< HEAD
-    e2e = await createE2eApp();
-=======
     e2e = await createE2eApp((b) =>
       b.overrideProvider(TapApiClient).useValue(tap.asClient()),
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     await setPaidMode(e2e);
     await activateCatalogItem(e2e, 'AI_TOKENS', '2000'); // priced per 1,000 tokens
     usage = e2e.moduleRef.get(UsageService, { strict: false });
@@ -111,11 +79,6 @@ describe('Add-on credit purchase — AI tokens (plan §9/§24) — real Postgres
   }, 30_000);
 
   it('a purchased credit balance funds the next turn once the plan allowance is exhausted, survives a settle, a period rollover, and a plan change', async () => {
-<<<<<<< HEAD
-    const owner = await createSubscribedOwnerFixture(e2e, 'ai-credit', {
-      max_ai_tokens: '2000',
-    });
-=======
     const owner = await createSubscribedOwnerFixture(
       e2e,
       'ai-credit',
@@ -124,7 +87,6 @@ describe('Add-on credit purchase — AI tokens (plan §9/§24) — real Postgres
       // metering follows the access authority (BAO-03), so it is granted.
       [FeatureKey.AI_ASSISTANT],
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     await seedUsage(e2e, owner.tenantId, owner.subscriptionId, 'ai_tokens_used', 2000);
 
     // 1. Plan allowance exhausted — admission refused, no credit yet.
@@ -146,16 +108,7 @@ describe('Add-on credit purchase — AI tokens (plan §9/§24) — real Postgres
     });
     expect(purchase.delta_units).toBe('1000');
 
-<<<<<<< HEAD
-    await postWebhook(
-      e2e,
-      purchase.payment!.gateway_payment_id!,
-      Number(purchase.total_minor),
-      purchase.currency,
-    );
-=======
     await postWebhook(e2e, purchase.payment!.gateway_payment_id!);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const settledPurchase = await purchases.findOneOrFail({ where: { id: purchase.id } });
     expect(settledPurchase.status).toBe('completed');

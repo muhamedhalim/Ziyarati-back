@@ -101,8 +101,6 @@ describe('FeatureGuard', () => {
     });
   });
 
-<<<<<<< HEAD
-=======
   // BAO-05: a clinic that is not in good standing is told so — the existing
   // tenant-not-allowed 403 — not sent to "choose a plan".
   it('reports a suspended clinic as the tenant-not-allowed 403, not NO_ACTIVE_SUBSCRIPTION', async () => {
@@ -120,7 +118,6 @@ describe('FeatureGuard', () => {
     });
   });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('never leaks the technical reason to the client', async () => {
     access.resolve
       .mockResolvedValueOnce(

@@ -1,8 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-<<<<<<< HEAD
-import { DataSource, FindOptionsWhere, ILike, IsNull, Repository } from 'typeorm';
-=======
 import {
   DataSource,
   FindOptionsWhere,
@@ -10,7 +7,6 @@ import {
   IsNull,
   Repository,
 } from 'typeorm';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { Campaign } from '../../entities/Campaigns/Campaign';
 import { WhatsappTemplate } from '../../entities/WhatsApp/WhatsappTemplate';
@@ -83,11 +79,7 @@ export class CampaignService {
         manager,
       );
       if (!admission.applied) {
-<<<<<<< HEAD
-        throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-=======
         throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           message: `Usage limit reached for ${USAGE_METRIC.CAMPAIGNS} (${admission.used}/${admission.limit})`,
           publicContext: {
             metric: USAGE_METRIC.CAMPAIGNS,
@@ -110,15 +102,12 @@ export class CampaignService {
           : undefined,
         lifecycle: CampaignLifecycle.DRAFT,
         segment: dto.segment,
-<<<<<<< HEAD
-=======
         audience_segment: dto.segmentId
           ? ({ id: dto.segmentId } as CustomerSegment)
           : undefined,
         channel: dto.channel ?? CAMPAIGN_CHANNEL.WHATSAPP,
         email_subject: dto.email_subject,
         email_body: dto.email_body,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         scheduled_at: dto.scheduledAt ? new Date(dto.scheduledAt) : undefined,
         throttle_per_minute: dto.throttlePerMinute ?? 30,
         daily_cap: dto.dailyCap,

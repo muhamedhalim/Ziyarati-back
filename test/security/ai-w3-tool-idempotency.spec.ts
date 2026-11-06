@@ -50,10 +50,7 @@ describe('W3 — mutating-tool idempotency (T094)', () => {
         name: 'T094 Synthetic Service',
         duration_minutes: 30,
         base_price: 50,
-<<<<<<< HEAD
-=======
         public_slug: 't094-synthetic-service',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       }),
     );
     serviceId = service.id;
@@ -193,11 +190,7 @@ describe('W3 — mutating-tool idempotency (T094)', () => {
     // one; the SECOND call, carrying it, is the actual first execution this
     // test's idempotency assertions are about.
     const propose = await dispatch.execute(
-<<<<<<< HEAD
-      ctx,
-=======
       { ...ctx, turnId: 'user-msg-1' },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       scriptedToolCall(AI_TOOL.CANCEL_APPOINTMENT, { appointmentId }),
     );
     expect(propose.success).toBe(false);
@@ -205,11 +198,7 @@ describe('W3 — mutating-tool idempotency (T094)', () => {
     const confirmationToken = propose.confirmationToken as string;
 
     const first = await dispatch.execute(
-<<<<<<< HEAD
-      ctx,
-=======
       { ...ctx, turnId: 'user-msg-2' }, // Phase 2 (F-04): confirmed in a LATER user turn
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       scriptedToolCall(AI_TOOL.CANCEL_APPOINTMENT, {
         appointmentId,
         confirmationToken,

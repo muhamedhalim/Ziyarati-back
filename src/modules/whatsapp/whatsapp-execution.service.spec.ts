@@ -39,20 +39,14 @@ import {
 } from '../../../test/utils/mock-factories';
 import { AccessCacheService } from '../subscription-billing/access-cache.service';
 import { AccessPolicyModeService } from '../subscription-billing/access-policy-mode.service';
-<<<<<<< HEAD
-=======
 import { TenantTrialService } from '../subscription-billing/tenant-trial.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 const TENANT = 't1';
 const ACCOUNT = {
   id: 'acc-1',
   mode: 'REAL',
   phoneNumberId: 'pid-1',
-<<<<<<< HEAD
-=======
   wabaId: 'waba-1',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   source: 'TENANT' as const,
 };
 const TEMPLATE = { id: 'tpl-1', name: 'welcome', language: 'en' };
@@ -82,14 +76,10 @@ describe('WhatsappExecutionService', () => {
     logs.save.mockImplementation(async (v: object) => ({ id: 'log-1', ...v }));
 
     router = { resolveForSend: jest.fn().mockResolvedValue(ACCOUNT) };
-<<<<<<< HEAD
-    templates = { getSendableTemplate: jest.fn().mockResolvedValue(TEMPLATE) };
-=======
     templates = {
       getSendableTemplate: jest.fn().mockResolvedValue(TEMPLATE),
       refresh: jest.fn().mockResolvedValue(undefined),
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     messaging = {
       send: jest
         .fn()
@@ -129,13 +119,6 @@ describe('WhatsappExecutionService', () => {
   afterEach(() => jest.clearAllMocks());
 
   describe('sendTemplateMessage', () => {
-<<<<<<< HEAD
-    it('resolves account/template/recipient, reserves quota atomically, sends, and records a SENT log', async () => {
-      const res = await service.sendTemplateMessage(TENANT, 'tpl-1', {
-        toWaId: '966500000000',
-      } as any);
-
-=======
     describe('outbound content policy and marketing consent (residency plan P5)', () => {
       const BODY = (text: string) => ({ components: [{ type: 'BODY', text }] });
 
@@ -404,7 +387,6 @@ describe('WhatsappExecutionService', () => {
         toWaId: '966500000000',
       } as any);
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // FND-034: reserved atomically BEFORE the provider call (no separate
       // later increment() — see UsageService.incrementIfWithinLimit).
       expect(usage.incrementIfWithinLimit).toHaveBeenCalledWith(
@@ -504,11 +486,7 @@ describe('WhatsappExecutionService', () => {
         service.sendTemplateMessage(TENANT, 'tpl-1', {
           toWaId: '966500000000',
         } as any),
-<<<<<<< HEAD
-      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-=======
       ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(messaging.send).not.toHaveBeenCalled();
     });
 
@@ -621,8 +599,6 @@ describe('WhatsappExecutionService', () => {
         expect(res).toMatchObject({ status: WHATSAPP_DELIVERY_STATUS.SENT });
       });
 
-<<<<<<< HEAD
-=======
       it('sends parameters in the TEMPLATE order, not the caller map order, and drops extras', async () => {
         templates.getSendableTemplate.mockResolvedValueOnce(TEMPLATE_WITH_VARS);
 
@@ -763,7 +739,6 @@ describe('WhatsappExecutionService', () => {
         expect(templates.refresh).not.toHaveBeenCalled();
       });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       it('a template with no recorded components imposes no variable requirement (regression guard — pre-existing/not-yet-synced templates)', async () => {
         // TEMPLATE (the default fixture) has no `components` at all.
         const res = await service.sendTemplateMessage(TENANT, 'tpl-1', {
@@ -1024,10 +999,7 @@ describe('WhatsappExecutionService', () => {
       expect(templates.getSendableTemplate).toHaveBeenCalledWith(
         TENANT,
         'tpl-1',
-<<<<<<< HEAD
-=======
         'waba-1',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       expect(queue.enqueueWhatsappSend).toHaveBeenCalledWith(
         expect.objectContaining({ tenantId: TENANT, templateId: 'tpl-1' }),
@@ -1092,8 +1064,6 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
     logs.save.mockImplementation(async (v: object) => ({ id: 'log-1', ...v }));
 
     subscriptionRepo = createMockRepository();
-<<<<<<< HEAD
-=======
     // T045 (015-db-api-efficiency-audit, P7-2/ORM-001): UsageService's
     // findCurrentSubscriptionWithPlan now reads the tenant FK column via
     // entity metadata (R-11) instead of `findOne({ relations })`.
@@ -1104,7 +1074,6 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
           ? { joinColumns: [{ databaseName: 'tenantId' }] }
           : undefined,
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     usageRepo = createMockRepository();
     usageRepo.createQueryBuilder.mockImplementation(() =>
       createMockQueryBuilder(),
@@ -1142,8 +1111,6 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
           provide: AccessPolicyModeService,
           useValue: createMockAccessPolicyMode(),
         },
-<<<<<<< HEAD
-=======
         // No clinic-level free trial: these cases are about admin grants.
         {
           provide: TenantTrialService,
@@ -1158,7 +1125,6 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
             }),
           },
         },
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         { provide: getRepositoryToken(NotificationLog), useValue: logs },
         { provide: getRepositoryToken(WhatsappContact), useValue: contacts },
         { provide: getRepositoryToken(Customer), useValue: customers },
@@ -1229,10 +1195,6 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
   beforeEach(build);
   afterEach(() => jest.clearAllMocks());
 
-<<<<<<< HEAD
-  it('[1] sends successfully with NO subscription when the whatsapp feature is granted', async () => {
-    subscriptionRepo.findOne.mockResolvedValue(null); // free-access tenant: no subscription
-=======
   /**
    * T045 (015-db-api-efficiency-audit, P7-2): `UsageService
    * .findCurrentSubscriptionWithPlan` reads via `createQueryBuilder()
@@ -1250,7 +1212,6 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
 
   it('[1] sends successfully with NO subscription when the whatsapp feature is granted', async () => {
     mockSubscription(null); // free-access tenant: no subscription
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     featureFlags.getStates.mockResolvedValue(grantOf(FeatureKey.WHATSAPP));
 
     const res = await service.sendTemplateMessage(TENANT, 'tpl-1', {
@@ -1265,11 +1226,7 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
   });
 
   it('[5] never surfaces "No active subscription found" on that path', async () => {
-<<<<<<< HEAD
-    subscriptionRepo.findOne.mockResolvedValue(null);
-=======
     mockSubscription(null);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     featureFlags.getStates.mockResolvedValue(grantOf(FeatureKey.WHATSAPP));
 
     await expect(
@@ -1287,11 +1244,7 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
    * on public booking and guest chat it reached unauthenticated visitors.
    */
   it('[2] is DENIED with no subscription and no grant of any kind', async () => {
-<<<<<<< HEAD
-    subscriptionRepo.findOne.mockResolvedValue(null);
-=======
     mockSubscription(null);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     featureFlags.getStates.mockResolvedValue(new Map()); // nothing granted
 
     await expect(
@@ -1303,11 +1256,7 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
   });
 
   it('[4] a grant for an unrelated feature does not unlock WhatsApp', async () => {
-<<<<<<< HEAD
-    subscriptionRepo.findOne.mockResolvedValue(null);
-=======
     mockSubscription(null);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // Only Payments is granted. Deliberately NOT Campaigns: campaigns DECLARE
     // whatsapp as a dependency, so granting campaigns is meant to open
     // whatsapp — a campaign that cannot send is not a granted campaign.
@@ -1322,11 +1271,7 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
   });
 
   it('[3] a paid tenant keeps plan quota enforcement even with the feature flag on', async () => {
-<<<<<<< HEAD
-    subscriptionRepo.findOne.mockResolvedValue({
-=======
     mockSubscription({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       id: 'sub-1',
       status: 'ACTIVE',
       ends_at: new Date(Date.now() + 86_400_000),
@@ -1347,12 +1292,6 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
       service.sendTemplateMessage(TENANT, 'tpl-1', {
         toWaId: '966500000000',
       } as any),
-<<<<<<< HEAD
-    ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-    expect(messaging.send).not.toHaveBeenCalled();
-  });
-});
-=======
     ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
     expect(messaging.send).not.toHaveBeenCalled();
   });
@@ -1417,4 +1356,3 @@ describe('WhatsappExecutionService — messaging audit 2026-11-06 (MSG-04 / MSG-
     expect(res).toMatchObject({ status: 'FAILED', ambiguous: true });
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

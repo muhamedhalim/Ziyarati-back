@@ -285,8 +285,6 @@ export class WebhookEndpointController {
       userId,
       ip,
     });
-<<<<<<< HEAD
-=======
   }
 
   @Post(':id/test')
@@ -307,6 +305,5 @@ export class WebhookEndpointController {
     @Ip() ip: string,
   ) {
     return this.deliveries.sendTest(this.ctx.requireTenantId(), id, { userId, ip });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 }

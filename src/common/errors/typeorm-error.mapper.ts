@@ -55,14 +55,6 @@ const CONSTRAINT_MESSAGES: Record<string, string> = {
   // the migration → backend deploy window — the new constraint
   // (UQ_customers_tenant_email) once the migration has run, or the old
   // global one (its literal name — a TypeORM-generated hash, not a
-<<<<<<< HEAD
-  // hand-written identifier) beforehand.
-  UQ_customers_tenant_email: 'A customer with this email already exists',
-  UQ_8536b8b85c06969f84f0c098b03: 'A customer with this email already exists',
-  // CustomerNationalId1730053000000 — partial unique index (national_id is
-  // optional, only enforced once a value is set).
-  UQ_customers_tenant_national_id: 'A customer with this ID number already exists',
-=======
   // hand-written identifier) beforehand. Its definition was later
   // tightened by CrmCustomerSoftDeleteAwareUniqueness1730059000000 (now
   // scoped to live rows only, `WHERE "deleted_at" IS NULL`) but the NAME —
@@ -76,13 +68,10 @@ const CONSTRAINT_MESSAGES: Record<string, string> = {
   // reuse) — again, same name, so this mapping is unchanged.
   UQ_customers_tenant_national_id:
     'A customer with this ID number already exists',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // FND-032/M-04: a second concurrent request lost the race to open a new
   // invoice for a subscription that already has one OPEN.
   UQ_sub_invoice_open_per_subscription:
     'This subscription already has an open invoice. Pay or resolve it before requesting another.',
-<<<<<<< HEAD
-=======
   // Spec 014 (Clinic Platform Completion) — T155/T156 (US9, FR-W013). A
   // patient may hold at most one ACTIVE (WAITING or OFFERED) waitlist entry
   // per service — refused by the database (partial unique index), not an
@@ -96,7 +85,6 @@ const CONSTRAINT_MESSAGES: Record<string, string> = {
   // application pre-check, since a pre-check would race two concurrent
   // check-ins for the same appointment.
   UQ_queue_entries_appointment_live: 'This appointment is already checked in.',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 };
 
 /**

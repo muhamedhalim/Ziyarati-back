@@ -3,12 +3,6 @@ import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 
 import { JOB, QUEUE, workerConcurrency } from '../../queue/queue.constants';
-<<<<<<< HEAD
-import { PlatformMaintenanceService } from '../../modules/platform/platform-maintenance.service';
-import { AuthTokenMaintenanceService } from '../../modules/auth/auth-token-maintenance.service';
-
-/**
-=======
 import {
   PlatformWaitlistEvaluateJob,
   PlatformFreeAccessNoticeJob,
@@ -76,16 +70,10 @@ const TRIAL_ENGAGEMENT_SWEEP_LOCK_KEY = 'lock:trial-engagement-sweep';
 const TRIAL_ENGAGEMENT_SWEEP_LOCK_TTL_MS = 120_000;
 
 /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * Consumes the `platform` queue — the retention sweeps:
  *  - `platform.logCleanup`        purges aged api_logs / webhook_logs;
  *  - `platform.authTokenCleanup`  purges expired refresh_tokens / password_resets
  *                                 (AUTH-005 — see AuthTokenMaintenanceService).
-<<<<<<< HEAD
- *
- * Now branches on the job NAME. It previously ignored it entirely and always
- * ran the log purge, which was harmless while one job existed and would have
-=======
  *  - `platform.waitlistEvaluate`  matches one freed slot against waiting
  *                                 entries and issues offers (S9, T157/T158).
  *  - `platform.waitlistExpiry`    expires offers past `responds_by` and
@@ -146,7 +134,6 @@ const TRIAL_ENGAGEMENT_SWEEP_LOCK_TTL_MS = 120_000;
  *
  * Branches on the job NAME. It previously ignored it entirely and always ran
  * the log purge, which was harmless while one job existed and would have
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * silently mis-run the wrong sweep the moment a second one was added.
  */
 @Processor(QUEUE.PLATFORM, { concurrency: workerConcurrency() })
@@ -156,8 +143,6 @@ export class PlatformProcessor extends WorkerHost {
   constructor(
     private readonly maintenance: PlatformMaintenanceService,
     private readonly authTokens: AuthTokenMaintenanceService,
-<<<<<<< HEAD
-=======
     private readonly ctx: TenantContextService,
     private readonly authz: WorkerAuthorizationService,
     private readonly lock: DistributedLockService,
@@ -174,7 +159,6 @@ export class PlatformProcessor extends WorkerHost {
     @Optional() private readonly rulesSweep?: NotificationRulesSweepService,
     @Optional()
     private readonly scheduledLaunch?: CampaignScheduledLaunchService,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {
     super();
   }
@@ -183,8 +167,6 @@ export class PlatformProcessor extends WorkerHost {
     switch (job.name) {
       case JOB.PLATFORM_AUTH_TOKEN_CLEANUP:
         return this.authTokens.purgeExpiredTokens();
-<<<<<<< HEAD
-=======
       case JOB.PLATFORM_WAITLIST_EVALUATE:
         return this.processWaitlistEvaluate(job);
       case JOB.PLATFORM_WAITLIST_EXPIRY:
@@ -207,15 +189,12 @@ export class PlatformProcessor extends WorkerHost {
         return this.processTrialEngagementSweep();
       case JOB.PLATFORM_TRIAL_MESSAGE:
         return this.processTrialMessage(job);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       case JOB.PLATFORM_LOG_CLEANUP:
       default:
         // Default preserves the pre-existing behaviour for any job enqueued
         // onto this queue without a recognised name.
         return this.maintenance.purgeOldLogs();
     }
-<<<<<<< HEAD
-=======
   }
 
   /**
@@ -497,7 +476,6 @@ export class PlatformProcessor extends WorkerHost {
       return { skipped: true };
     }
     return outcome.value;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   @OnWorkerEvent('failed')

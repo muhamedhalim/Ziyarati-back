@@ -72,26 +72,6 @@ export function runClustered(runWorker: () => void | Promise<void>): void {
     return;
   }
 
-<<<<<<< HEAD
-  const poolMaxHint = Number(
-    process.env.API_DB_POOL_MAX ?? process.env.DB_POOL_MAX ?? 15,
-  );
-  logger.log(
-    `Primary pid=${process.pid} starting ${numWorkers} API worker process(es) ` +
-      `(API_CLUSTER_WORKERS=${numWorkers}). Estimated DB connections: ` +
-      `${numWorkers} × ${poolMaxHint} (per-worker pool) = ${numWorkers * poolMaxHint}. ` +
-      `Verify this fits Postgres's own max_connections alongside the worker ` +
-      `process and any other deployment.`,
-  );
-  if (numWorkers * poolMaxHint > 50) {
-    logger.warn(
-      `Estimated API DB connections (${numWorkers * poolMaxHint}) is high — ` +
-        `consider lowering API_DB_POOL_MAX to keep the total comfortable ` +
-        `under Postgres's max_connections once the worker process and any ` +
-        `other consumer are also counted.`,
-    );
-  }
-=======
   const estimate = estimateDbConnections({
     numWorkers,
     apiPoolMaxEnv: process.env.API_DB_POOL_MAX,
@@ -105,7 +85,6 @@ export function runClustered(runWorker: () => void | Promise<void>): void {
       `(API_CLUSTER_WORKERS=${numWorkers}). ${estimate.summary}`,
   );
   if (estimate.warning) logger.warn(estimate.warning);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   let shuttingDown = false;
   let expectedExits = 0;
@@ -185,8 +164,6 @@ export function runClustered(runWorker: () => void | Promise<void>): void {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
 }
-<<<<<<< HEAD
-=======
 
 export interface DbConnectionEstimateInput {
   numWorkers: number;
@@ -270,4 +247,3 @@ export function estimateDbConnections(
 
   return { estimatedConnections, summary, warning };
 }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

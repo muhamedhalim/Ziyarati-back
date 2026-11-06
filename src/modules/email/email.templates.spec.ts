@@ -1,13 +1,9 @@
-<<<<<<< HEAD
-import { EMAIL_TEMPLATES, renderEmail, type EmailTemplateKey, type RenderContext } from './email.templates';
-=======
 import {
   EMAIL_TEMPLATES,
   renderEmail,
   type EmailTemplateKey,
   type RenderContext,
 } from './email.templates';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * T155 / LR-003 — Arabic email variants reuse the EXISTING `RenderContext.locale`
@@ -23,20 +19,6 @@ const ALL_KEYS = Object.keys(EMAIL_TEMPLATES) as EmailTemplateKey[];
 const enCtx: RenderContext = { appUrl: 'https://app.test', locale: 'en' };
 const arCtx: RenderContext = { appUrl: 'https://app.test', locale: 'ar' };
 
-<<<<<<< HEAD
-const VARS_BY_KEY: Partial<Record<EmailTemplateKey, Record<string, unknown>>> = {
-  password_reset: { name: 'Sara', resetUrl: 'https://app.test/reset?token=abc' },
-  email_verification: { name: 'Sara', verifyUrl: 'https://app.test/verify?token=abc' },
-  staff_invitation: { name: 'Sara', invitationUrl: 'https://app.test/invite?token=abc' },
-  staff_credentials: {
-    name: 'Sara',
-    role: 'Receptionist',
-    to: 'sara@clinic.com',
-    temporaryPassword: 'Ab3xQ9zK2mNp',
-    loginUrl: 'https://app.test/auth/login',
-  },
-};
-=======
 const VARS_BY_KEY: Partial<Record<EmailTemplateKey, Record<string, unknown>>> =
   {
     password_reset: {
@@ -59,7 +41,6 @@ const VARS_BY_KEY: Partial<Record<EmailTemplateKey, Record<string, unknown>>> =
       loginUrl: 'https://app.test/auth/login',
     },
   };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 function varsFor(key: EmailTemplateKey): Record<string, unknown> {
   return VARS_BY_KEY[key] ?? { name: 'Sara' };
@@ -109,15 +90,11 @@ describe('EMAIL_TEMPLATES — Arabic variants (T155)', () => {
   });
 
   it('an unknown locale falls back to the configured default (English) rather than throwing or rendering blank', () => {
-<<<<<<< HEAD
-    const rendered = renderEmail('welcome', { name: 'Sara' }, { appUrl: 'https://app.test', locale: 'fr' });
-=======
     const rendered = renderEmail(
       'welcome',
       { name: 'Sara' },
       { appUrl: 'https://app.test', locale: 'fr' },
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(rendered.subject.length).toBeGreaterThan(0);
   });
 });
@@ -162,8 +139,6 @@ describe('EMAIL_TEMPLATES — staff_credentials', () => {
     expect(rendered.html).toContain('Ab3xQ9zK2mNp');
   });
 });
-<<<<<<< HEAD
-=======
 
 /**
  * Phase 11 (US7, T132/FR-E009) — the marketing family (`campaign_marketing`)
@@ -507,4 +482,3 @@ describe('EMAIL_TEMPLATES — trial_engagement: client safety, RTL, escaping, re
     expect(Object.keys(EMAIL_TEMPLATES)).toContain('trial_engagement');
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

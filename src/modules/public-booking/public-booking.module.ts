@@ -1,9 +1,3 @@
-<<<<<<< HEAD
-import { Module } from '@nestjs/common';
-
-import { AiSessionModule } from '../ai-session/ai-session.module';
-import { PublicBookingContextService } from './public-booking-context.service';
-=======
 import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
@@ -20,33 +14,10 @@ import { AiBotActorModule } from '../ai-bot-actor/ai-bot-actor.module';
 import { PublicBookingContextService } from './public-booking-context.service';
 import { PublicBookingFlowService } from './public-booking-flow.service';
 import { PublicBookingController } from './public-booking.controller';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * Public AI booking — the seam that lets an ANONYMOUS visitor create a real
  * appointment inside the clinic they selected, without ever holding that
-<<<<<<< HEAD
- * clinic's tenant or permissions.
- *
- * Owns exactly one thing: resolving the booking context (which clinic, which
- * branch, which selections) from persisted session state plus a live database
- * check. It deliberately owns NO booking, availability, pricing, customer,
- * payment or notification logic — those stay in `AppointmentsService`,
- * `AvailabilityService`, `CustomerService`, `PaymentLinkService` and the
- * notification pipeline, and are called, never reimplemented.
- *
- * Imports only `AiSessionModule` — the conversation ownership check
- * (`AiConversationAccessService`) and the session store
- * (`ConversationSessionService`). Those are the same session rows the rest of
- * the AI stack reads, so the selections a tool records are the selections the
- * next turn sees. Depending on that narrow module rather than on `AiModule` is
- * what lets `AiModule` import THIS module (the dispatcher needs it) without
- * closing a dependency cycle.
- */
-@Module({
-  imports: [AiSessionModule],
-  providers: [PublicBookingContextService],
-=======
  * clinic's tenant or permissions. Now serves BOTH the AI conversational flow
  * (`PublicBookingContextService`, consumed by `AiModule`) and the
  * deterministic step-by-step HTTP flow (T063-T075:
@@ -82,7 +53,6 @@ import { PublicBookingController } from './public-booking.controller';
   ],
   controllers: [PublicBookingController],
   providers: [PublicBookingContextService, PublicBookingFlowService],
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   exports: [PublicBookingContextService],
 })
 export class PublicBookingModule {}

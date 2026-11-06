@@ -41,16 +41,10 @@ export class CreateWebhookEndpointDto {
   allowedEvents!: string[];
 
   @ApiPropertyOptional({
-<<<<<<< HEAD
-    description: 'Compiled signature scheme to verify with.',
-    enum: WEBHOOK_SIGNATURE_SCHEMES,
-    default: 'hmac_sha256_timestamped',
-=======
     description:
       'Compiled signature scheme to verify with. Defaults to hmac_sha256_timestamped_v2 (signs timestamp, event id, event type and body). The two legacy schemes remain selectable for existing partners but are deprecated.',
     enum: WEBHOOK_SIGNATURE_SCHEMES,
     default: 'hmac_sha256_timestamped_v2',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   })
   @IsOptional()
   @IsString()
@@ -82,15 +76,11 @@ export class UpdateWebhookEndpointDto {
   @IsIn(INBOUND_EVENTS, { each: true })
   allowedEvents?: string[];
 
-<<<<<<< HEAD
-  @ApiPropertyOptional({ enum: WEBHOOK_SIGNATURE_SCHEMES })
-=======
   @ApiPropertyOptional({
     enum: WEBHOOK_SIGNATURE_SCHEMES,
     description:
       'Moving a legacy endpoint to hmac_sha256_timestamped_v2 is allowed; moving a v2 endpoint back to a legacy scheme is refused (400).',
   })
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @IsOptional()
   @IsString()
   @IsIn(WEBHOOK_SIGNATURE_SCHEMES)

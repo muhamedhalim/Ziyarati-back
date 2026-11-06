@@ -187,8 +187,6 @@ describe('sanitizeForLog', () => {
       expect(out.emailDefaultLocale).toBe('en');
     });
 
-<<<<<<< HEAD
-=======
     it('redacts national_id — naming variants, nested objects — without touching lookalike keys', () => {
       const out = sanitizeForLog({
         national_id: '29801011234567',
@@ -210,7 +208,6 @@ describe('sanitizeForLog', () => {
       expect(out.nationality).toBe('EG');
     });
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it('redacts chronic_diseases (sensitive patient data) — naming variants, nested objects', () => {
       const out = sanitizeForLog({
         chronic_diseases: 'Type 2 diabetes',
@@ -226,8 +223,6 @@ describe('sanitizeForLog', () => {
       expect(out.nested.chronic_diseases).toBe('[REDACTED]');
     });
   });
-<<<<<<< HEAD
-=======
 });
 
 // ── Residency plan P7 — free text and capability tokens ───────────────────── //
@@ -316,5 +311,4 @@ describe('sanitizeUrlForLog — capability tokens in the path', () => {
       sanitizeUrlForLog('/api/v1/public/unsubscribe/Xk3PqR9vTn2LmB7wYz4HdC8s?q=abc&page=1'),
     ).toBe('/api/v1/public/unsubscribe/:token?q=[REDACTED]&page=1');
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

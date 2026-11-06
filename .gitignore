@@ -111,8 +111,4 @@ ziyaratech.backup
 scripts/perf/load/*.txt
 
 # Local run markers written by dev scripts
-<<<<<<< HEAD
 .*-start-time.txt
-=======
-.*-start-time.txt
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

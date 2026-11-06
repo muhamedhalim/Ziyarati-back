@@ -68,10 +68,7 @@ import { StaffSchedule } from '../../src/entities/Staff/StaffSchedule';
 import { Tenant } from '../../src/entities/SaaS-Core/Tenant';
 import { Branch } from '../../src/entities/SaaS-Core/Branch';
 import { StaffProfile } from '../../src/entities/Staff/StaffProfile';
-<<<<<<< HEAD
-=======
 import { safeZone, zonedHhmmToUtc, zonedYmd } from '../../src/modules/scheduling/timezone.util';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AiMessage } from '../../src/entities/AI Agent/AiMessage';
 import type { AuthenticatedUser } from '../../src/modules/auth/interfaces/authenticated-user.interface';
 
@@ -106,21 +103,14 @@ describe('T133 — AI feature inventory, exercised for real', () => {
     seed = await seedAiAudit(harness.app, harness.dataSource);
     // Grant the seeded staff user a real permission-bearing role.
     const roles = harness.dataSource.getRepository('Role' as never);
-<<<<<<< HEAD
-    const ownerRole: { id: string } = await harness.dataSource
-=======
     const ownerRole: { id: string } | undefined = await harness.dataSource
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       .createQueryBuilder()
       .select('r.id', 'id')
       .from('roles', 'r')
       .where('r.slug = :slug', { slug: 'owner' })
       .andWhere('r."tenantId" IS NULL')
       .getRawOne();
-<<<<<<< HEAD
-=======
     if (!ownerRole) throw new Error("system role 'owner' is missing — run `npm run seed` first");
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     await harness.dataSource.query(
       `INSERT INTO user_roles ("userId", "roleId") VALUES ($1, $2)`,
       [seed.tenantA.staffUserId, ownerRole.id],
@@ -422,14 +412,9 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       const svc = harness.app.get(AiTrainingFileService);
       const created = await svc.upload(seed.tenantA.id, {
         fileName: 't133-synthetic.txt',
-<<<<<<< HEAD
-        // assertKeyBelongsToTenant requires the key to start with "<tenantId>/".
-        fileUrl: `${seed.tenantA.id}/ai-training/t133-synthetic-${Date.now()}.txt`,
-=======
         // CR-40: the key must be one the training-file upload produced - `<tenantId>/ai_training/...`
         // (assertKeyInDocType) - not merely any key under the tenant prefix.
         fileUrl: `${seed.tenantA.id}/ai_training/t133-synthetic-${Date.now()}.txt`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         fileType: 'TXT',
         agentId: seed.tenantA.agentId,
       });
@@ -673,8 +658,6 @@ describe('T133 — AI feature inventory, exercised for real', () => {
 
   // ─────────────────────── 20. Public AI-Guided Booking ───────────────────── //
   describe('20. Public AI-Guided Booking (guest booking flow)', () => {
-<<<<<<< HEAD
-=======
     /**
      * A slot the clinic is certain to be open for, independent of WHEN the suite runs: 12:00 in the BRANCH's
      * timezone, `daysAhead` days out, plus that instant's weekday IN THAT ZONE. Availability is judged in
@@ -692,16 +675,12 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       };
     }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     /** Provisions one bookable service + one wide-open staff schedule for a given tenant. */
     async function provisionBookable(tenantId: string, branchId: string, staffProfileId: string) {
       const services = harness.dataSource.getRepository(Service);
       const service = await services.save(
         services.create({
-<<<<<<< HEAD
-=======
           public_slug: `svc-${Math.random().toString(36).slice(2, 10)}`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           tenant: { id: tenantId } as Tenant,
           name: 'T133 Consultation',
           duration_minutes: 30,
@@ -711,11 +690,7 @@ describe('T133 — AI feature inventory, exercised for real', () => {
         }),
       );
       const schedules = harness.dataSource.getRepository(StaffSchedule);
-<<<<<<< HEAD
-      const dayOfWeek = new Date().getUTCDay();
-=======
       const { dayOfWeek } = await bookableSlot(branchId);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const schedule = await schedules.save(
         schedules.create({
           staff: { id: staffProfileId } as StaffProfile,
@@ -747,11 +722,7 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       await dispatch.execute(ctx, scriptedToolCall('list_branch_doctors', {}));
       const selService = await dispatch.execute(ctx, scriptedToolCall('select_service', { serviceIds: [serviceId] }));
       const selDoctor = await dispatch.execute(ctx, scriptedToolCall('select_doctor', { staffId: staffProfileId }));
-<<<<<<< HEAD
-      const startAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-=======
       const startAt = (await bookableSlot(branchId)).startAt.toISOString();
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const selSlot = await dispatch.execute(ctx, scriptedToolCall('select_slot', { startAt }));
       const booked = await dispatch.execute(
         ctx,
@@ -769,35 +740,6 @@ describe('T133 — AI feature inventory, exercised for real', () => {
         service.id,
         seed.guestA,
       );
-<<<<<<< HEAD
-
-      expect(steps.selClinic.success).toBe(true);
-      expect(steps.selBranch.success).toBe(true);
-      expect(steps.selService.success).toBe(true);
-      expect(steps.selDoctor.success).toBe(true);
-      expect(steps.selSlot.success).toBe(true);
-      expect(booked.success).toBe(true);
-      const appointmentId = (booked as { appointmentId?: string }).appointmentId;
-      expect(appointmentId).toBeTruthy();
-
-      observed.feature20a_public_guided_booking_flow_logic = {
-        status: 'Fully Implemented (flow logic) — see feature20b for a REAL cross-tenant Broken finding sharing this same actor',
-        evidence: `Full 9-step guest booking flow executed for real for one tenant and succeeded: ${JSON.stringify({ ...steps, booked }).slice(0, 400)}.`,
-      };
-
-      // NOTE: tenantA's bot user row is deliberately LEFT IN PLACE here (not
-      // deleted) — the next test in this describe block needs it to still
-      // exist in the DB to demonstrate the cross-tenant email collision; it
-      // is cleaned up at the end of that test instead. teardownAiAuditSeed's
-      // outer afterAll would also catch it as a final safety net regardless.
-      await harness.dataSource.query(`DELETE FROM payment_links WHERE "appointmentId" = $1`, [appointmentId]).catch(() => undefined);
-      await harness.dataSource.query(`DELETE FROM appointment_services WHERE "appointmentId" = $1`, [appointmentId]).catch(() => undefined);
-      await harness.dataSource.query(`DELETE FROM appointments WHERE id = $1`, [appointmentId]).catch(() => undefined);
-      await harness.dataSource.query(`DELETE FROM ai_tool_calls WHERE ai_conversation_id = $1`, [conv.id]);
-      await harness.dataSource.query(`DELETE FROM ai_conversations WHERE id = $1`, [conv.id]);
-      await harness.dataSource.query(`DELETE FROM staff_schedules WHERE id = $1`, [schedule.id]);
-      await harness.dataSource.query(`DELETE FROM services WHERE id = $1`, [service.id]);
-=======
       const appointmentId = (booked as { appointmentId?: string }).appointmentId;
 
       try {
@@ -831,7 +773,6 @@ describe('T133 — AI feature inventory, exercised for real', () => {
         await harness.dataSource.query(`DELETE FROM staff_schedules WHERE id = $1`, [schedule.id]);
         await harness.dataSource.query(`DELETE FROM services WHERE id = $1`, [service.id]);
       }
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }, 30_000);
 
     it('AI-001 — REMEDIATED (RTP row 2) — a SECOND tenant\'s bot actor creation now succeeds, because the "ai-bot" actor email is tenant-qualified (RFC 5233 sub-addressing) instead of a GLOBAL literal', async () => {
@@ -894,10 +835,7 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       const services = harness.dataSource.getRepository(Service);
       const service = await services.save(
         services.create({
-<<<<<<< HEAD
-=======
           public_slug: `svc-${Math.random().toString(36).slice(2, 10)}`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           tenant: { id: seed.tenantA.id } as Tenant,
           name: 'T133 F21 Consultation',
           duration_minutes: 30,
@@ -932,13 +870,8 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       );
       const appointmentId = (booked as { appointmentId?: string }).appointmentId;
 
-<<<<<<< HEAD
-      let rescheduled: { success: boolean } = { success: false };
-      let cancelled: { success: boolean } = { success: false };
-=======
       let rescheduled: { success?: boolean } = { success: false };
       let cancelled: { success?: boolean } = { success: false };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       if (appointmentId) {
         const newStartAt = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
         rescheduled = await dispatch.execute(ctx, scriptedToolCall('reschedule_appointment', { appointmentId, newStartAt }));
@@ -1063,11 +996,7 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       }
     }, 30_000);
 
-<<<<<<< HEAD
-    it('WebSocket: body.channel accepts ANY string at all (not just the 8 declared AI_CHANNEL values) — no @IsIn-equivalent guard on this path', async () => {
-=======
     it('WebSocket: [F-13, Phase 3] body.channel is validated against the declared AI_CHANNEL values — the future channels a staff socket may name are processed, an undeclared label is refused', async () => {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const gateway = harness.app.get(AiRealtimeGateway);
       const results: Record<string, { doneEmitted: boolean; errorEmitted: boolean }> = {};
       for (const channel of ['MOBILE', 'VOICE', 'TELEGRAM', 'MESSENGER', 'MADE_UP_CHANNEL']) {
@@ -1091,18 +1020,6 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       observed.t138_ws_channel_reachability = {
         results,
         conclusion:
-<<<<<<< HEAD
-          'The WS path processes EVERY SHORT (<=20 char) channel string tested, including a channel value that does not even exist in the ' +
-          'AI_CHANNEL enum ("MADE_UP_CHANNEL") — confirms channel-matrix.md\'s finding that body.channel has no @IsIn-equivalent VALUE restriction ' +
-          'on this path (unlike REST\'s @IsIn). The channel label is accepted as free-form routing/logging metadata, never an authorization ' +
-          'boundary. [PROMOTED, RTP row 18, AI-022/T106] An over-20-char channel string is a SEPARATE, LENGTH concern, now covered by its own ' +
-          'dedicated case below — it no longer reaches the database at all.',
-      };
-      for (const channel of ['MOBILE', 'VOICE', 'TELEGRAM', 'MESSENGER', 'MADE_UP_CHANNEL']) {
-        expect(results[channel].doneEmitted).toBe(true);
-        expect(results[channel].errorEmitted).toBe(false);
-      }
-=======
           'F-13 (Phase 3): the WS path now applies the same VALUE restriction REST always had (@IsIn) — in AiOrchestratorService, the one place ' +
           'every transport funnels through. The four future channels a staff socket may name are processed as before; a value that is not in the ' +
           'AI_CHANNEL enum ("MADE_UP_CHANNEL") is refused with VALIDATION_ERROR before any conversation row exists. (WHATSAPP is refused to ' +
@@ -1114,7 +1031,6 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       }
       expect(results['MADE_UP_CHANNEL'].doneEmitted).toBe(false);
       expect(results['MADE_UP_CHANNEL'].errorEmitted).toBe(true);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }, 30_000);
 
     it('WebSocket: [PROMOTED, RTP row 18, AI-022/T106] an over-20-char channel is now rejected with a clean VALIDATION_ERROR before persistence — no raw Postgres error', async () => {
@@ -1144,11 +1060,7 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       expect(JSON.stringify(errorPayload)).not.toContain('character varying');
     }, 30_000);
 
-<<<<<<< HEAD
-    it('resolves the two remaining provisional cells directly: WEBSITE+authenticated (WS) and DASHBOARD+anonymous/guest (WS)', async () => {
-=======
     it('resolves the two remaining provisional cells directly: WEBSITE+authenticated (WS) is processed; DASHBOARD+anonymous/guest (WS) is REFUSED since F-13 (Phase 3)', async () => {
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const gateway = harness.app.get(AiRealtimeGateway);
 
       // WEBSITE + authenticated: an authenticated staff socket sending channel:"WEBSITE".
@@ -1171,10 +1083,7 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       await gateway.onMessage(asSocket(guestSocket), { channel: 'DASHBOARD', content: 'probe' });
       const guestDone = guestSocket.emit.mock.calls.find((c) => c[0] === 'ai:done');
       const dashboardAnonymousWorked = !!guestDone && (guestDone[1] as { reply: { content: string } }).reply.content === 'DASHBOARD+guest reply.';
-<<<<<<< HEAD
-=======
       const guestError = guestSocket.emit.mock.calls.find((c) => c[0] === 'ai:error');
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Critically: the guest is NOT elevated by claiming channel:"DASHBOARD" — it still has
       // zero permissions and stays on the discovery tenant. Confirm no privilege change occurred.
       if (guestDone) {
@@ -1189,16 +1098,6 @@ describe('T133 — AI feature inventory, exercised for real', () => {
         websiteAuthenticated: { reachable: websiteAuthenticatedWorked },
         dashboardAnonymousGuest: { reachable: dashboardAnonymousWorked, tenantEscalationOccurred: false },
         conclusion:
-<<<<<<< HEAD
-          'Both remaining provisional channel-matrix cells resolved by direct runtime test. WEBSITE+authenticated: an authenticated staff WS ' +
-          'socket sending channel:"WEBSITE" is processed normally — Reachable=Yes. DASHBOARD+anonymous: a REAL guest principal\'s WS socket ' +
-          'sending channel:"DASHBOARD" is ALSO processed normally (no channel-based auth gate exists) — Reachable=Yes — but the guest stays ' +
-          'bound to the discovery tenant with zero permissions throughout; claiming the DASHBOARD label produces no privilege escalation, ' +
-          'confirming data-flow-map.md Stage 9\'s claim that routing/tool-filtering keys off ctx.permissions, never the channel label.',
-      };
-      expect(websiteAuthenticatedWorked).toBe(true);
-      expect(dashboardAnonymousWorked).toBe(true);
-=======
           'Both remaining provisional channel-matrix cells, by direct runtime test. WEBSITE+authenticated: an authenticated staff WS socket ' +
           'sending channel:"WEBSITE" is processed normally — Reachable=Yes. DASHBOARD+anonymous: since F-13 (Phase 3) a REAL guest ' +
           'principal\'s WS socket may only name the website widget\'s channel, so channel:"DASHBOARD" is refused with FORBIDDEN before any ' +
@@ -1208,7 +1107,6 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       expect(websiteAuthenticatedWorked).toBe(true);
       expect(dashboardAnonymousWorked).toBe(false);
       expect((guestError?.[1] as { code: string } | undefined)?.code).toBe('FORBIDDEN');
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }, 30_000);
   });
 });

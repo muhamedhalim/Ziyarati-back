@@ -8,10 +8,7 @@ import { ErrorCode } from '../../common/errors';
 import {
   createMockAccessCache,
   createMockRepository,
-<<<<<<< HEAD
-=======
   createMockQueryBuilder,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   MockRepository,
 } from '../../../test/utils/mock-factories';
 import { PlatformAdminAuditService } from '../platform/platform-admin-audit.service';
@@ -41,8 +38,6 @@ describe('PlanAdminService', () => {
   beforeEach(async () => {
     plans = createMockRepository();
     subscriptions = createMockRepository();
-<<<<<<< HEAD
-=======
     // P7-1 (015-db-api-efficiency-audit, NPLUS-001): withUsageFlag now reads
     // the plan FK column via entity metadata (R-11 — Subscription exposes no
     // plain `planId` property), the same `.metadata.findRelationWithPropertyPath`
@@ -54,7 +49,6 @@ describe('PlanAdminService', () => {
       findRelationWithPropertyPath: (path: string) =>
         path === 'plan' ? { joinColumns: [{ databaseName: 'planId' }] } : undefined,
     };
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     audit = { record: jest.fn().mockResolvedValue(undefined) };
     tenantContext = {
       getUser: jest.fn().mockReturnValue({ id: 'super-admin-1' }),
@@ -227,12 +221,6 @@ describe('PlanAdminService', () => {
       await service.isInUse('plan-1');
       expect(subscriptions.count).toHaveBeenCalledWith(
         expect.objectContaining({
-<<<<<<< HEAD
-          where: expect.objectContaining({ plan: { id: 'plan-1' } }),
-        }),
-      );
-    });
-=======
           where: expect.arrayContaining([
             expect.objectContaining({ plan: { id: 'plan-1' } }),
           ]),
@@ -402,7 +390,6 @@ describe('PlanAdminService', () => {
       const whereCalls = [...qb.where.mock.calls, ...qb.andWhere.mock.calls];
       expect(whereCalls.some(([sql]) => /deleted_at/i.test(String(sql)))).toBe(false);
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   // Phase 0.2 — limitDeclarations (plan §8)

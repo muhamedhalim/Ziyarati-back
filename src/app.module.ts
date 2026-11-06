@@ -3,12 +3,8 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { TypeOrmModule } from '@nestjs/typeorm';
-<<<<<<< HEAD
-import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
-=======
 import { ThrottlerModule } from '@nestjs/throttler';
 import { MarketplaceThrottlerGuard } from './common/throttler/marketplace-throttler.guard';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 
 import { AppRedisService } from './queue/app-redis.service';
@@ -18,11 +14,8 @@ import { typeOrmFactory } from './config/typeorm.config';
 import { QueueModule } from './queue/queue.module';
 import { HealthModule } from './health/health.module';
 import { MetricsModule } from './metrics/metrics.module';
-<<<<<<< HEAD
-=======
 import { ObservabilityEventsModule } from './common/logging/observability-events.listener';
 import { SchemaGuardModule } from './config/schema-guard.module';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { MetricsHttpModule } from './metrics/metrics-http.module';
 import { MetricsService } from './metrics/metrics.service';
 
@@ -49,10 +42,7 @@ import { PlatformAiMonitoringModule } from './modules/platform-ai-monitoring/pla
 import { PublicDiscoveryModule } from './modules/public-discovery/public-discovery.module';
 import { GuestChatModule } from './modules/guest-chat/guest-chat.module';
 import { PublicBookingModule } from './modules/public-booking/public-booking.module';
-<<<<<<< HEAD
-=======
 import { PublicContactModule } from './modules/public-contact/public-contact.module';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { WorkflowModule } from './modules/workflow/workflow.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { CrmModule } from './modules/crm/crm.module';
@@ -62,11 +52,8 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { ClinicDashboardModule } from './modules/clinic-dashboard/clinic-dashboard.module';
 import { PlatformModule } from './modules/platform/platform.module';
 import { PlatformStaffModule } from './modules/platform-staff/platform-staff.module';
-<<<<<<< HEAD
-=======
 import { PlatformUsersModule } from './modules/platform-users/platform-users.module';
 import { PlatformSalesModule } from './modules/platform-sales/platform-sales.module';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { PlatformSupportModule } from './modules/platform-support/platform-support.module';
 import { MaintenanceGuard } from './modules/platform/guards/maintenance.guard';
 import { IntegrationModule } from './modules/integration/integration.module';
@@ -141,22 +128,15 @@ import { validate } from './config/env.validation';
     // fail-open-vs-fail-closed rationale).
     ThrottlerModule.forRootAsync({
       inject: [AppRedisService, MetricsService, ConfigService],
-<<<<<<< HEAD
-      useFactory: (appRedis: AppRedisService, metrics: MetricsService, config: ConfigService) => ({
-=======
       useFactory: (
         appRedis: AppRedisService,
         metrics: MetricsService,
         config: ConfigService,
       ) => ({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         throttlers: [
           {
             name: 'default',
             ttl: 60_000,
-<<<<<<< HEAD
-            limit: process.env.NODE_ENV === 'test' ? 1_000_000 : 300,
-=======
             // Test env: effectively unlimited, unless a spec lowers it on purpose
             // via E2E_THROTTLE_LIMIT (read ONLY when NODE_ENV=test — it can never
             // change the production ceiling).
@@ -166,7 +146,6 @@ import { validate } from './config/env.validation';
                   ? Number(process.env.E2E_THROTTLE_LIMIT)
                   : 1_000_000
                 : 300,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           },
         ],
         storage: new FailsafeThrottlerStorage(
@@ -178,14 +157,9 @@ import { validate } from './config/env.validation';
     }),
 
     TypeOrmModule.forRootAsync({
-<<<<<<< HEAD
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => typeOrmFactory(config, 'api'),
-=======
       inject: [ConfigService, MetricsService],
       useFactory: (config: ConfigService, metrics: MetricsService) =>
         typeOrmFactory(config, 'api', metrics),
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }),
 
     TenantContextModule,
@@ -205,13 +179,10 @@ import { validate } from './config/env.validation';
     StaffScopeModule,
     HealthModule,
     MetricsModule,
-<<<<<<< HEAD
-=======
     // Operational log lines for committed business transitions (LOGGING.md).
     ObservabilityEventsModule,
 
     SchemaGuardModule,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     MetricsHttpModule,
     AuthModule,
     TenantModule,
@@ -232,10 +203,7 @@ import { validate } from './config/env.validation';
     PublicDiscoveryModule,
     GuestChatModule,
     PublicBookingModule,
-<<<<<<< HEAD
-=======
     PublicContactModule,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     WorkflowModule,
     PaymentsModule,
     CrmModule,
@@ -245,11 +213,8 @@ import { validate } from './config/env.validation';
     ClinicDashboardModule,
     PlatformModule,
     PlatformStaffModule,
-<<<<<<< HEAD
-=======
     PlatformUsersModule,
     PlatformSalesModule,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     PlatformSupportModule,
     IntegrationModule,
     IntegrationPlatformModule,

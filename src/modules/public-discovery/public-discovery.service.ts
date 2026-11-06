@@ -108,43 +108,6 @@ const SAMPLE_SERVICES_PER_CATEGORY = 3;
 const SAMPLE_CATEGORY_IDS_PER_GROUP = 4;
 
 /**
- * The eligibility predicate every public query shares: an APPROVED, active,
- * non-deleted clinic that has explicitly opted in to public booking.
- *
- * `COALESCE(ts.public_booking_enabled, false)` makes a MISSING settings row mean
- * "not opted in" rather than "unset, therefore allowed" — the same fail-closed
- * posture the rest of this feature uses. Requires the caller to alias `tenants`
- * as `t` and LEFT JOIN `tenant_settings` as `ts`.
- */
-const ELIGIBLE_CLINIC = `t.approval_status = 'APPROVED'
-   AND t.is_active = true
-   AND t.deleted_at IS NULL
-   AND COALESCE(ts.public_booking_enabled, false) = true`;
-
-/**
- * "Explicit configuration wins" — the branch-scoped service rule (D1).
- *
- * `service_prices (serviceId, branchId, price, is_active)` already existed with
- * `UNIQUE(serviceId, branchId)`; nothing read it. Now:
- *
- *  - a service with AT LEAST ONE active `service_prices` row is offered ONLY at
- *    the branches that have one, at that row's price; and
- *  - a service with NO rows at all is unconfigured legacy data — offered
- *    everywhere at `services.base_price`.
- *
- * So a clinic that never touches branch pricing keeps working exactly as before,
- * while a clinic that does configure it gets real per-branch restriction and
- * per-branch pricing. Requires `sp` to be the LEFT JOIN for THIS branch.
- */
-const BRANCH_OFFERS_SERVICE = `(
-     sp.id IS NOT NULL
-     OR NOT EXISTS (
-       SELECT 1 FROM service_prices sp2
-        WHERE sp2."serviceId" = s.id AND sp2.is_active = true
-     )
-   )`;
-
-/**
  * Public (anonymous) clinic discovery for the website chat widget.
  *
  * READ-ONLY, cross-tenant, and STRICTLY limited to public marketing fields of
@@ -174,7 +137,6 @@ export class PublicDiscoveryService {
   async listCities(): Promise<
     { id: string; nameAr: string | null; nameEn: string | null }[]
   > {
-<<<<<<< HEAD
     const rows = await this.dataSource.query(
       `SELECT DISTINCT c.id, c.name_ar, c.name_en
          FROM cities c
@@ -184,131 +146,6 @@ export class PublicDiscoveryService {
         WHERE ${ELIGIBLE_CLINIC}
         ORDER BY c.name_en NULLS LAST
         LIMIT 200`,
-    );
-    return rows.map((r: Record<string, unknown>) => ({
-      id: r.id as string,
-      nameAr: (r.name_ar as string) ?? null,
-      nameEn: (r.name_en as string) ?? null,
-    }));
-  }
-
-  /**
-   * `listCities()` plus the two counts that stop an empty city list from being
-   * mistaken for an empty PLATFORM.
-   *
-   * The city taxonomy is optional data: `branches.city_id` is nullable, and a
-   * clinic that never picked a city is still perfectly bookable. `listCities()`
-   * INNER JOINs `cities`, so those clinics contribute no city — and a caller
-   * that saw `[]` had no way to tell "nobody has opted in" from "opted-in
-   * clinics exist, none of them recorded a city". The public assistant reported
-   * both as "no clinics are available", which is only true of the first.
-   *
-   * Returning the counts alongside makes the difference explicit and lets the
-   * booking flow fall back to a city-less clinic search instead of dead-ending.
-   */
-  async cityCoverage(): Promise<{
-    cities: { id: string; nameAr: string | null; nameEn: string | null }[];
-    bookableClinics: number;
-    clinicsWithoutCity: number;
-  }> {
-    const [cities, counts] = await Promise.all([
-      this.listCities(),
-      this.dataSource.query(
-        `SELECT
-            COUNT(DISTINCT t.id)::int AS bookable,
-            COUNT(DISTINCT t.id) FILTER (WHERE b.city_id IS NULL)::int AS without_city
-           FROM tenants t
-           LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
-           JOIN branches b
-             ON b."tenantId" = t.id AND b.is_active = true AND b.deleted_at IS NULL
-          WHERE ${ELIGIBLE_CLINIC}`,
-      ),
-    ]);
-    return {
-      cities,
-      bookableClinics: n(counts[0]?.bookable),
-      clinicsWithoutCity: n(counts[0]?.without_city),
-    };
-  }
-
-  /**
-   * Resolves a city id to its names, or `null` when it does not exist.
-   *
-   * Used to VALIDATE a model-proposed `cityId` before it is recorded on the
-   * session: the booking context only ever holds ids the database confirmed.
-   */
-  async findCity(cityId: string): Promise<{
-    id: string;
-    nameAr: string | null;
-    nameEn: string | null;
-  } | null> {
-    // Fails closed on a malformed id rather than letting the `::uuid` cast
-    // raise: callers treat `null` as "no such city", and a driver-level error
-    // would instead surface as a tool failure.
-    if (
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-        cityId?.trim() ?? '',
-      )
-    ) {
-      return null;
-    }
-    const rows = await this.dataSource.query(
-      `SELECT id, name_ar, name_en FROM cities WHERE id = $1::uuid LIMIT 1`,
-      [cityId.trim()],
-    );
-    const row = rows[0];
-    return row
-      ? {
-          id: row.id as string,
-          nameAr: (row.name_ar as string) ?? null,
-          nameEn: (row.name_en as string) ?? null,
-        }
-      : null;
-  }
-
-  /**
-   * Search public clinics by name/slug or an offered service (e.g. "dentist"),
-   * optionally narrowed to a city.
-   */
-  async searchClinics(query: string | undefined, limit = 12, cityId?: string) {
-    const like = query?.trim() ? `%${query.trim()}%` : null;
-    const city = cityId?.trim() || null;
-
-    const rows = await this.dataSource.query(
-      `SELECT t.id, t.name, t.slug, t.logo_url,
-              (SELECT COUNT(*)::int FROM branches b
-                WHERE b."tenantId" = t.id AND b.is_active = true AND b.deleted_at IS NULL) AS branches,
-              (SELECT string_agg(x.name, ', ') FROM (
-                 SELECT name FROM services
-                  WHERE "tenantId" = t.id AND is_active = true AND deleted_at IS NULL
-                  ORDER BY name LIMIT 4
-               ) x) AS services
-         FROM tenants t
-         LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
-        WHERE ${ELIGIBLE_CLINIC}
-          AND ($1::text IS NULL
-               OR t.name ILIKE $1 OR t.slug ILIKE $1
-               OR EXISTS (SELECT 1 FROM services sv
-                           WHERE sv."tenantId" = t.id AND sv.is_active = true
-                             AND sv.deleted_at IS NULL AND sv.name ILIKE $1))
-          AND ($3::uuid IS NULL
-               OR EXISTS (SELECT 1 FROM branches cb
-                           WHERE cb."tenantId" = t.id AND cb.is_active = true
-                             AND cb.deleted_at IS NULL AND cb.city_id = $3::uuid))
-        ORDER BY t.name ASC
-        LIMIT $2`,
-      [like, Math.min(limit, 24), city],
-=======
-    const rows = await this.dataSource.query(
-      `SELECT DISTINCT c.id, c.name_ar, c.name_en
-         FROM cities c
-         JOIN branches b ON b.city_id = c.id AND b.is_active = true AND b.deleted_at IS NULL
-         JOIN tenants t ON t.id = b."tenantId"
-         LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
-        WHERE ${ELIGIBLE_CLINIC}
-        ORDER BY c.name_en NULLS LAST
-        LIMIT 200`,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     return rows.map((r: Record<string, unknown>) => ({
       id: r.id as string,
@@ -484,8 +321,6 @@ export class PublicDiscoveryService {
    *
    * The clinic-level lists are a PREVIEW only — booking must use
    * `listBranchServices` / `listBranchDoctors`, which apply the branch rules.
-<<<<<<< HEAD
-=======
    *
    * **AI-facing (+ legacy widget) — FROZEN, including `LIMIT 50` and `base_price`**
    * (contract C2 method-ownership table). A Marketplace requirement must be
@@ -497,21 +332,10 @@ export class PublicDiscoveryService {
    * are byte-identical to before this change. An identifier that is neither a
    * valid UUID nor a matching slug 404s — never a 400 that would reveal which
    * format was expected.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
   async clinicDetail(clinicId: string) {
     const trimmed = clinicId.trim();
     const tenant = await this.dataSource.query(
-<<<<<<< HEAD
-      `SELECT t.id, t.name, t.slug, t.logo_url
-         FROM tenants t
-         LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
-        WHERE t.id = $1 AND ${ELIGIBLE_CLINIC}`,
-      [clinicId],
-    );
-    if (!tenant[0])
-      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Clinic not found' });
-=======
       isUuid(trimmed)
         ? `SELECT t.id, t.name, t.slug, t.logo_url
              FROM tenants t
@@ -530,7 +354,6 @@ export class PublicDiscoveryService {
     // the caller-supplied identifier — a slug lookup must not leak into the
     // branch/service/doctor queries below, which are typed as ::uuid-shaped ids.
     clinicId = tenant[0].id as string;
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const [branches, services, doctors] = await Promise.all([
       // M-3: `address` and the resolved city name are now RETURNED. `city_id`
@@ -598,8 +421,6 @@ export class PublicDiscoveryService {
   }
 
   /**
-<<<<<<< HEAD
-=======
    * Contract C2b — the Marketplace-facing clinic projection. A SEPARATE route
    * backed by a SEPARATE method (P3 remediation): `clinicDetail()` above is
    * frozen and AI-facing; nothing here changes what the assistant sees or
@@ -823,17 +644,10 @@ export class PublicDiscoveryService {
   }
 
   /**
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * Services actually offered AT a branch, at that branch's price.
    *
    * `tenantId` is the caller's already-resolved clinic (from
    * `PublicBookingContextService`), never a caller-supplied value.
-<<<<<<< HEAD
-   */
-  async listBranchServices(tenantId: string, branchId: string) {
-    const rows = await this.dataSource.query(
-      `SELECT s.id, s.name, s.duration_minutes,
-=======
    *
    * F-09: `description` is now selected and returned — previously the column
    * existed (used by the Marketplace projections) but no AI-reachable tool
@@ -843,7 +657,6 @@ export class PublicDiscoveryService {
   async listBranchServices(tenantId: string, branchId: string) {
     const rows = await this.dataSource.query(
       `SELECT s.id, s.name, s.description, s.duration_minutes,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
               COALESCE(sp.price, s.base_price) AS price,
               s.pricing_type
          FROM services s
@@ -859,10 +672,7 @@ export class PublicDiscoveryService {
     return rows.map((r: Record<string, unknown>) => ({
       id: r.id as string,
       name: r.name as string,
-<<<<<<< HEAD
-=======
       description: (r.description as string) ?? null,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       durationMinutes: n(r.duration_minutes),
       price: r.price == null ? null : n(r.price),
       pricingType: r.pricing_type as string,
@@ -875,12 +685,6 @@ export class PublicDiscoveryService {
    * already carried `branchId`; it was consulted only deep inside availability
    * computation, where it failed OPEN — so a doctor from another branch (or one
    * with no schedule at all) was bookable anywhere in the clinic.
-<<<<<<< HEAD
-   */
-  async listBranchDoctors(tenantId: string, branchId: string) {
-    const rows = await this.dataSource.query(
-      `SELECT DISTINCT sp.id, COALESCE(u.full_name, sp.title, 'Doctor') AS name, sp.title
-=======
    *
    * F-09: `bio` and `specialties` are now selected and returned — the columns
    * already exist (used by the Marketplace `doctorDetail()`/`searchDoctors()`
@@ -890,7 +694,6 @@ export class PublicDiscoveryService {
   async listBranchDoctors(tenantId: string, branchId: string) {
     const rows = await this.dataSource.query(
       `SELECT DISTINCT sp.id, COALESCE(u.full_name, sp.title, 'Doctor') AS name, sp.title, sp.bio
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
          FROM staff_profiles sp
          JOIN staff_schedules ss
            ON ss."staffId" = sp.id AND ss."branchId" = $2 AND ss.is_active = true
@@ -901,18 +704,13 @@ export class PublicDiscoveryService {
         ORDER BY name LIMIT 50`,
       [tenantId, branchId],
     );
-<<<<<<< HEAD
-=======
     const specialtiesByStaff = await this.specialtiesForStaff(
       rows.map((r: Record<string, unknown>) => r.id as string),
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return rows.map((r: Record<string, unknown>) => ({
       id: r.id as string,
       name: r.name as string,
       title: (r.title as string) ?? null,
-<<<<<<< HEAD
-=======
       bio: (r.bio as string) ?? null,
       specialties: specialtiesByStaff.get(r.id as string) ?? [],
     }));
@@ -978,7 +776,6 @@ export class PublicDiscoveryService {
       durationMinutes: n(r.duration_minutes),
       price: r.base_price == null ? null : n(r.base_price),
       pricingType: r.pricing_type as string,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }));
   }
 
@@ -995,22 +792,7 @@ export class PublicDiscoveryService {
     date: string,
     slotMinutes?: number,
   ) {
-<<<<<<< HEAD
-    const rows = await this.dataSource.query(
-      `SELECT b."tenantId" AS tenant_id
-         FROM branches b
-         JOIN tenants t ON t.id = b."tenantId"
-         LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
-        WHERE b.id = $1 AND b.is_active = true AND b.deleted_at IS NULL
-          AND ${ELIGIBLE_CLINIC}`,
-      [branchId],
-    );
-    const tenantId: string | undefined = rows[0]?.tenant_id;
-    if (!tenantId)
-      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Branch not found' });
-=======
     const tenantId = await this.tenantOfPublicBranch(branchId);
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     // N-4: `staffId` used to be forwarded completely unchecked, so the F-4
     // branch/doctor mismatch was reachable ANONYMOUSLY — a visitor could ask
@@ -1026,8 +808,6 @@ export class PublicDiscoveryService {
     } as never);
   }
 
-<<<<<<< HEAD
-=======
   /**
    * Public MULTI-DAY free-slot lookup — the same per-day computation as
    * {@link publicAvailability}, run across a range so a caller can answer "when
@@ -2199,7 +1979,6 @@ export class PublicDiscoveryService {
     return tenantId;
   }
 
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** Public-side branch/doctor pairing check. Fails closed. */
   private async assertDoctorAtBranch(
     tenantId: string,

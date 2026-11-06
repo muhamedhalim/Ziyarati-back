@@ -1,9 +1,5 @@
 import { EntityManager, IsNull } from 'typeorm';
-<<<<<<< HEAD
-import * as bcrypt from 'bcryptjs';
-=======
 import * as bcrypt from 'bcrypt';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { Tenant } from '../entities/SaaS-Core/Tenant';
 import { Branch } from '../entities/SaaS-Core/Branch';
@@ -121,13 +117,9 @@ async function ensureFreeAccessOverride(
     [tenantId],
   );
   if (existingOverride.length > 0) {
-<<<<<<< HEAD
-    logger.info('RTL fixture tenant already has an active free-access override — skipping');
-=======
     logger.info(
       'RTL fixture tenant already has an active free-access override — skipping',
     );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return;
   }
   await manager.query(
@@ -280,13 +272,10 @@ export async function seedRtlFixture(manager: EntityManager): Promise<void> {
       user: clinicAdmin,
       title: 'Clinic Admin',
       is_available_for_booking: true,
-<<<<<<< HEAD
-=======
       // public_slug became NOT NULL + UNIQUE (StaffPublicSlug migration) after
       // this fixture was written; set a deterministic value so the test-only
       // seed matches the current schema.
       public_slug: 'rtl-staff-admin',
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }),
   );
   logger.success('created clinic admin, receptionist, and staff profile');
@@ -346,10 +335,7 @@ export async function seedRtlFixture(manager: EntityManager): Promise<void> {
         total_amount: 200 + i * 15,
         status: invoiceStatuses[i % invoiceStatuses.length],
         issued_at: new Date(Date.UTC(2026, 0, 1 + i)),
-<<<<<<< HEAD
-=======
         currency: 'SAR', // matches the paired Payment rows below
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       }),
     ),
   );

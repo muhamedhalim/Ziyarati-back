@@ -5,11 +5,7 @@ import request from 'supertest';
 import type { Server } from 'http';
 import type { AddressInfo } from 'node:net';
 
-<<<<<<< HEAD
-import { mountApiDocs } from './api-docs';
-=======
 import { advertisedApiDocs, mountApiDocs } from './api-docs';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * ZT-001 boot-mode coverage — the five combinations from
@@ -107,8 +103,6 @@ describe('mountApiDocs — ZT-001 boot-mode combinations (contracts/api-document
     }
   });
 });
-<<<<<<< HEAD
-=======
 
 describe('advertisedApiDocs — CR-35 root payload tells the truth', () => {
   it('lists nothing when both surfaces are off (the production default)', () => {
@@ -134,4 +128,3 @@ describe('advertisedApiDocs — CR-35 root payload tells the truth', () => {
     }
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

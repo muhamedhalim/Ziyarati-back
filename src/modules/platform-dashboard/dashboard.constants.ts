@@ -58,10 +58,7 @@ export const DASHBOARD_SUBSCRIPTION_STATE = {
   GRACE_EXPIRED: SubscriptionStatus.GRACE_EXPIRED,
   CANCELLED: SubscriptionStatus.CANCELLED,
   SUSPENDED: SubscriptionStatus.SUSPENDED,
-<<<<<<< HEAD
-=======
   PENDING_PAYMENT: SubscriptionStatus.PENDING_PAYMENT,
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** No non-deleted `subscriptions` row for this tenant. */
   NONE: 'NONE',
 } as const;
@@ -79,14 +76,11 @@ export const DASHBOARD_SUBSCRIPTION_STATES: DashboardSubscriptionState[] =
  * TypeScript method — `platform-dashboard.service.spec.ts` asserts the two agree
  * over a table of cases, including both grace boundaries.
  *
-<<<<<<< HEAD
-=======
  * Two rules beyond the plain status: a row that does not renew (a legacy TRIAL,
  * or auto_renew = false) ends CANCELLED at ends_at instead of entering grace, and
  * grace is measured from ends_at (`LEAST(grace_started_at, ends_at)`), never from
  * a later sweep stamp.
  *
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * @param sub    alias of the latest-subscription row (nullable — LEFT JOIN)
  * @param grace  bound-parameter placeholder holding `SUBSCRIPTION_GRACE_DAYS`
  */
@@ -94,19 +88,6 @@ export function effectiveStatusSql(sub: string, grace: string): string {
   return `
     CASE
       WHEN ${sub}.id IS NULL THEN '${DASHBOARD_SUBSCRIPTION_STATE.NONE}'
-<<<<<<< HEAD
-      WHEN ${sub}.status IN ('${SubscriptionStatus.CANCELLED}','${SubscriptionStatus.SUSPENDED}','${SubscriptionStatus.GRACE_EXPIRED}')
-        THEN ${sub}.status::text
-      WHEN ${sub}.status = '${SubscriptionStatus.PAST_DUE}'
-           AND ${sub}.grace_started_at IS NOT NULL
-           AND ${sub}.grace_started_at + (${grace} * interval '1 day') < now()
-        THEN '${SubscriptionStatus.GRACE_EXPIRED}'
-      WHEN ${sub}.status = '${SubscriptionStatus.PAST_DUE}'
-        THEN '${SubscriptionStatus.PAST_DUE}'
-      WHEN ${sub}.ends_at < now()
-        THEN '${SubscriptionStatus.PAST_DUE}'
-      ELSE ${sub}.status::text
-=======
       WHEN ${sub}.status IN ('${SubscriptionStatus.CANCELLED}','${SubscriptionStatus.SUSPENDED}','${SubscriptionStatus.PENDING_PAYMENT}')
         THEN ${sub}.status::text
       WHEN ${sub}.status = '${SubscriptionStatus.GRACE_EXPIRED}'
@@ -129,7 +110,6 @@ export function effectiveStatusSql(sub: string, grace: string): string {
       WHEN ${sub}.ends_at + (${grace} * interval '1 day') < now()
         THEN '${SubscriptionStatus.GRACE_EXPIRED}'
       ELSE '${SubscriptionStatus.PAST_DUE}'
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     END`;
 }
 

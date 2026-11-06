@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-import { DistributedLockService } from './distributed-lock.service';
-=======
 import { DistributedLockService, withLock } from './distributed-lock.service';
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AppRedisService } from './app-redis.service';
 
 describe('DistributedLockService', () => {
@@ -124,8 +120,6 @@ describe('DistributedLockService', () => {
     );
   });
 });
-<<<<<<< HEAD
-=======
 
 describe('withLock', () => {
   const makeLock = (token: string | null) => ({
@@ -178,4 +172,3 @@ describe('withLock', () => {
     expect(lock.renew).toHaveBeenCalledWith('k', 'tok', 1000);
   });
 });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

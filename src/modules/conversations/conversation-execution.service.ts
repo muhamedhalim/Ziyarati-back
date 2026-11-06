@@ -163,14 +163,6 @@ export class ConversationExecutionService {
   }
 
   /**
-<<<<<<< HEAD
-   * Persist a non-agent channel message (CUSTOMER inbound, BOT/AI reply, or
-   * SYSTEM note) into the unified Conversation/Message timeline — the seam used
-   * by the AI engine to MIRROR each turn so agents, inbox, search and analytics
-   * all read one store. Reuses the same transactional pattern as `sendMessage`
-   * (message + initial SENT status + `last_message_at` bump). For a CUSTOMER
-   * message the conversation's customer is attached as the sender.
-=======
    * Persist a non-interactive-send channel message (CUSTOMER inbound, BOT/AI
    * reply, SYSTEM note, or an AGENT message that arrived from OUTSIDE
    * ZiyaraTech's own send path — see `senderType` note below) into the
@@ -179,7 +171,6 @@ export class ConversationExecutionService {
    * store. Reuses the same transactional pattern as `sendMessage` (message +
    * initial SENT status + `last_message_at` bump). For a CUSTOMER message the
    * conversation's customer is attached as the sender.
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    *
    * Returns `null` (no-op) when the conversation isn't found for the tenant, so
    * an AI session with no linked Conversation simply isn't mirrored. Accepts an

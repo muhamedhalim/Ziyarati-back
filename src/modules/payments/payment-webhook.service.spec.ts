@@ -40,12 +40,6 @@ describe('PaymentWebhookService.process', () => {
   let emitter: { emit: jest.Mock };
   let settlement: { settleInvoicePaid: jest.Mock };
 
-<<<<<<< HEAD
-  /** ZT-H02 — a fresh ISO-8601 timestamp, well inside the freshness window. */
-  const freshCreatedAt = () => new Date().toISOString();
-
-  const ownerPayment = () => ({ id: 'pay-1', status: PaymentStatus.PENDING, tenant: { id: 't1' } });
-=======
   /**
    * Terse test input -> the provider-neutral event `process()` consumes. The
    * gateway adapter (authentication + wire parsing) is covered by its own spec
@@ -93,7 +87,6 @@ describe('PaymentWebhookService.process', () => {
     status: PaymentStatus.PENDING,
     tenant: { id: 't1' },
   });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   const lockedPayment = () => ({
     id: 'pay-1',
     amount: 100,
@@ -141,35 +134,6 @@ describe('PaymentWebhookService.process', () => {
 
   afterEach(() => jest.clearAllMocks());
 
-<<<<<<< HEAD
-  const paymentRepo = () => manager.getRepository(Payment) as unknown as MockRepository;
-
-  it('rejects a webhook with an invalid signature', async () => {
-    verifier.verify.mockReturnValueOnce(false);
-    await expect(
-      service.handleMoyasar({ id: 'e1', type: 'payment_paid', data: { id: 'gw1' } } as any, 'bad'),
-    ).rejects.toMatchObject({ code: ErrorCode.UNAUTHORIZED });
-  });
-
-  it('accepts-but-ignores a webhook with no gateway payment id', async () => {
-    const res = await service.handleMoyasar({
-      id: 'e1',
-      type: 'x',
-      created_at: freshCreatedAt(),
-      data: {},
-    } as any);
-    expect(res).toEqual({ accepted: true, matched: false });
-  });
-
-  it('accepts-but-ignores a webhook for an unknown gateway payment', async () => {
-    payments.findOne.mockResolvedValueOnce(null);
-    const res = await service.handleMoyasar({
-      id: 'e1',
-      type: 'x',
-      created_at: freshCreatedAt(),
-      data: { id: 'gw-unknown' },
-    } as any);
-=======
   const paymentRepo = () =>
     manager.getRepository(Payment) as unknown as MockRepository;
 
@@ -179,7 +143,6 @@ describe('PaymentWebhookService.process', () => {
       id: 'e1',
       type: 'x',      data: { id: 'gw-unknown' },
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(res).toEqual({ accepted: true, matched: false });
   });
 
@@ -190,15 +153,8 @@ describe('PaymentWebhookService.process', () => {
 
     const res = await handle({
       id: 'e1',
-<<<<<<< HEAD
-      type: 'payment_paid',
-      created_at: freshCreatedAt(),
-      data: { id: 'gw1', status: 'paid', amount: 10000, currency: 'SAR' },
-    } as any);
-=======
       type: 'payment_paid',      data: { id: 'gw1', status: 'paid', amount: 10000, currency: 'SAR' },
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     expect(res.deduplicated).toBe(true);
     expect(paymentRepo().save).not.toHaveBeenCalled();
@@ -211,15 +167,8 @@ describe('PaymentWebhookService.process', () => {
 
     const res = await handle({
       id: 'e1',
-<<<<<<< HEAD
-      type: 'payment_paid',
-      created_at: freshCreatedAt(),
-      data: { id: 'gw1', status: 'paid', amount: 10000, currency: 'SAR' },
-    } as any);
-=======
       type: 'payment_paid',      data: { id: 'gw1', status: 'paid', amount: 10000, currency: 'SAR' },
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     expect(payment.status).toBe(PaymentStatus.PAID);
     expect(res.status).toBe(PaymentStatus.PAID);
@@ -233,15 +182,8 @@ describe('PaymentWebhookService.process', () => {
 
     const res = await handle({
       id: 'e1',
-<<<<<<< HEAD
-      type: 'payment_paid',
-      created_at: freshCreatedAt(),
-      data: { id: 'gw1', status: 'paid', amount: 9999, currency: 'SAR' }, // wrong amount
-    } as any);
-=======
       type: 'payment_paid',      data: { id: 'gw1', status: 'paid', amount: 9999, currency: 'SAR' }, // wrong amount
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     expect(payment.status).toBe(PaymentStatus.PENDING); // untouched
     expect(res.status).toBe(PaymentStatus.PENDING);
@@ -255,15 +197,8 @@ describe('PaymentWebhookService.process', () => {
 
     const res = await handle({
       id: 'e1',
-<<<<<<< HEAD
-      type: 'payment_failed',
-      created_at: freshCreatedAt(),
-      data: { id: 'gw1', status: 'failed' },
-    } as any);
-=======
       type: 'payment_failed',      data: { id: 'gw1', status: 'failed' },
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     expect(res.status).toBe(PaymentStatus.FAILED);
   });
@@ -282,15 +217,8 @@ describe('PaymentWebhookService.process', () => {
 
     const res = await handle({
       id: 'e1',
-<<<<<<< HEAD
-      type: 'payment_refunded',
-      created_at: freshCreatedAt(),
-      data: { id: 'gw1', refunded: 10000 },
-    } as any);
-=======
       type: 'payment_refunded',      data: { id: 'gw1', refunded: 10000 },
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     // A reconciling Refund row is appended for the delta and clawback is checked.
     expect(manager.getRepository(Refund).save).toHaveBeenCalled();
@@ -304,13 +232,9 @@ describe('PaymentWebhookService.process', () => {
       payments.findOne.mockResolvedValueOnce(ownerPayment());
       const payment = lockedPayment();
       paymentRepo().findOne.mockResolvedValueOnce(payment);
-<<<<<<< HEAD
-      (manager.getRepository(Refund) as unknown as MockRepository).save.mockResolvedValueOnce({
-=======
       (
         manager.getRepository(Refund) as unknown as MockRepository
       ).save.mockResolvedValueOnce({
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'recon-1',
       });
 
@@ -320,19 +244,10 @@ describe('PaymentWebhookService.process', () => {
         .mockResolvedValueOnce({ sum: '100' }); // succeeded total = 10000 cents = full
       manager.createQueryBuilder.mockReturnValue(refundQb);
 
-<<<<<<< HEAD
-      await service.handleMoyasar({
-        id: 'e1',
-        type: 'payment_refunded',
-        created_at: freshCreatedAt(),
-        data: { id: 'gw1', refunded: 10000 },
-      } as any);
-=======
       await handle({
         id: 'e1',
         type: 'payment_refunded',        data: { id: 'gw1', refunded: 10000 },
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       expect(emitter.emit).toHaveBeenCalledWith(
         'refund.recorded',
@@ -348,14 +263,10 @@ describe('PaymentWebhookService.process', () => {
 
     it('does NOT emit on a redelivery where the gateway total already matches the ledger (no new refund created)', async () => {
       payments.findOne.mockResolvedValueOnce(ownerPayment());
-<<<<<<< HEAD
-      paymentRepo().findOne.mockResolvedValueOnce({ ...lockedPayment(), status: PaymentStatus.REFUNDED });
-=======
       paymentRepo().findOne.mockResolvedValueOnce({
         ...lockedPayment(),
         status: PaymentStatus.REFUNDED,
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       const refundQb = createMockQueryBuilder();
       refundQb.getRawOne
@@ -363,16 +274,6 @@ describe('PaymentWebhookService.process', () => {
         .mockResolvedValueOnce({ sum: '100' });
       manager.createQueryBuilder.mockReturnValue(refundQb);
 
-<<<<<<< HEAD
-      await service.handleMoyasar({
-        id: 'e1',
-        type: 'payment_refunded',
-        created_at: freshCreatedAt(),
-        data: { id: 'gw1', refunded: 10000 },
-      } as any);
-
-      expect(emitter.emit).not.toHaveBeenCalledWith('refund.recorded', expect.anything());
-=======
       await handle({
         id: 'e1',
         type: 'payment_refunded',        data: { id: 'gw1', refunded: 10000 },
@@ -382,7 +283,6 @@ describe('PaymentWebhookService.process', () => {
         'refund.recorded',
         expect.anything(),
       );
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('does NOT emit for a de-duplicated (replayed) webhook event', async () => {
@@ -390,19 +290,10 @@ describe('PaymentWebhookService.process', () => {
       payments.findOne.mockResolvedValueOnce(ownerPayment());
       paymentRepo().findOne.mockResolvedValueOnce(lockedPayment());
 
-<<<<<<< HEAD
-      const res = await service.handleMoyasar({
-        id: 'e1',
-        type: 'payment_refunded',
-        created_at: freshCreatedAt(),
-        data: { id: 'gw1', refunded: 10000 },
-      } as any);
-=======
       const res = await handle({
         id: 'e1',
         type: 'payment_refunded',        data: { id: 'gw1', refunded: 10000 },
       });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       expect(res.deduplicated).toBe(true);
       expect(emitter.emit).not.toHaveBeenCalled();
@@ -424,15 +315,8 @@ describe('PaymentWebhookService.process', () => {
 
     await handle({
       id: 'e1',
-<<<<<<< HEAD
-      type: 'payment_refunded',
-      created_at: freshCreatedAt(),
-      data: { id: 'gw1', refunded: 10000 },
-    } as any);
-=======
       type: 'payment_refunded',      data: { id: 'gw1', refunded: 10000 },
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     expect(manager.getRepository(Refund).save).not.toHaveBeenCalled();
     expect(adjustments.recordClawbackIfSettled).not.toHaveBeenCalled();
@@ -443,17 +327,9 @@ describe('PaymentWebhookService.process', () => {
     const payment = lockedPayment();
     paymentRepo().findOne.mockResolvedValueOnce(payment);
 
-<<<<<<< HEAD
-    const res = await service.handleMoyasar({
-      type: 'payment_paid',
-      created_at: freshCreatedAt(),
-      data: { id: 'gw1', status: 'paid', amount: 10000, currency: 'SAR' },
-    } as any);
-=======
     const res = await handle({
       type: 'payment_paid',      data: { id: 'gw1', status: 'paid', amount: 10000, currency: 'SAR' },
     });
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     expect(transactions.record).toHaveBeenCalled();
     expect(transactions.recordWebhookOnce).not.toHaveBeenCalled();

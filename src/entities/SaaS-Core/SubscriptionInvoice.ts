@@ -7,8 +7,6 @@ import { InvoiceStatus } from '../enums';
 // the full rationale (no period column exists on this table — data-model.md
 // D-4 — so this is deliberately not "tenant + period").
 @Entity('subscription_invoices')
-<<<<<<< HEAD
-=======
 // One provider charge settles at most one invoice (migration SubscriptionBillingIntegrityIndexes).
 @Index('UQ_sub_invoice_provider_reference', ['provider_reference'], {
   unique: true,
@@ -20,20 +18,16 @@ import { InvoiceStatus } from '../enums';
   unique: true,
   where: `"status" <> 'VOID'`,
 })
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 @Index('UQ_sub_invoice_open_per_subscription', ['subscription_id'], {
   unique: true,
   where: `"status" = 'OPEN'`,
 })
-<<<<<<< HEAD
-=======
 // Sales Staff Management: revenue / conversion attribution filters PAID
 // invoices by tenant and `paid_at` window. Partial, so it stays small and
 // costs nothing on the OPEN/VOID/RETRY write path.
 @Index('IX_subscription_invoices_tenant_paid', ['tenant_id', 'paid_at'], {
   where: `"status" = 'PAID'`,
 })
->>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 export class SubscriptionInvoice {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
