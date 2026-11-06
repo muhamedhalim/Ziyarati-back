@@ -80,11 +80,21 @@ export function resolveRange(q: QueryDashboardRangeDto, now = new Date()): Resol
   const span = to.getTime() - from.getTime();
   const spanDays = span / DAY_MS;
 
+  // "Today so far" compares with "yesterday up to the same time of day", not
+  // with the slice of yesterday that ends at midnight. Taking the span
+  // immediately before `from` (the rolling rule below) would compare 00:00–10:00
+  // today with 14:00–24:00 yesterday — two different parts of the business day.
+  const isTodayPreset = !(q.from && q.to) && q.range === 'today';
+  const previousFrom = isTodayPreset
+    ? new Date(from.getTime() - DAY_MS)
+    : new Date(from.getTime() - span);
+  const previousTo = isTodayPreset ? new Date(to.getTime() - DAY_MS) : from;
+
   return {
     from,
     to,
-    previousFrom: new Date(from.getTime() - span),
-    previousTo: from,
+    previousFrom,
+    previousTo,
     // Keeps a 366-day range from returning 366 points. Bucket choice is about
     // legibility, not cost: a year of daily bars is unreadable long before it
     // is slow.

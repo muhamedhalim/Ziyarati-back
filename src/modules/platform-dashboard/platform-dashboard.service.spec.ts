@@ -835,15 +835,25 @@ describe('PlatformDashboardService.summary — clinic money only', () => {
     await service.summary({ range: '7d' } as never);
 
     const calls = query.mock.calls as Array<[string, unknown[]]>;
-    const money = calls.filter(
-      ([sql]) =>
-        /FROM payments/.test(sql) || /JOIN payments/.test(sql),
-    );
-    // the period metrics, the refunds join, the currency set and the revenue series
-    expect(money).toHaveLength(4);
-    for (const [sql, params] of money) {
+    const touchesPayments = ([sql]: [string, unknown[]]) =>
+      /FROM payments/.test(sql) || /JOIN payments/.test(sql);
+    // Collected platform revenue is the one aggregate that reads payments for
+    // the PLATFORM's purposes — it is identified by its invoice half.
+    const collected = calls.filter(([sql]) => /subscription_invoices/.test(sql));
+    const marketplace = calls.filter((c) => touchesPayments(c) && !collected.includes(c));
+
+    // the period metrics, the refunds join, the currency set and the commission series
+    expect(marketplace).toHaveLength(4);
+    for (const [sql, params] of marketplace) {
       expect(sql).toMatch(/purpose = ANY\(\$\d\)/);
       expect(params).toContainEqual(['BOOKING', 'MANUAL']);
+    }
+    // the collected-revenue metric and its series — never a patient payment
+    expect(collected).toHaveLength(2);
+    for (const [sql, params] of collected) {
+      expect(sql).toMatch(/purpose = ANY\(\$\d\)/);
+      expect(params).toContainEqual(['ADDON', 'BILLING_UPGRADE']);
+      expect(params).not.toContainEqual(['BOOKING', 'MANUAL']);
     }
   });
 });

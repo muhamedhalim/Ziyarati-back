@@ -153,7 +153,9 @@ export type MetricDirection = 'higher-is-better' | 'lower-is-better';
 export const METRIC_DIRECTION: Record<string, MetricDirection> = {
   newTenants: 'higher-is-better',
   platformRevenue: 'higher-is-better',
+  collectedRevenue: 'higher-is-better',
   grossVolume: 'higher-is-better',
+  netVolume: 'higher-is-better',
   payingTenants: 'higher-is-better',
   failedPayments: 'lower-is-better',
   refunds: 'lower-is-better',

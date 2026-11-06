@@ -160,11 +160,12 @@ describe('Platform Control Center (HTTP e2e)', () => {
   // ───────────────────────────── Authorization ──────────────────────────── //
 
   describe('authorization', () => {
-    it.each(ROUTES)('super_admin may read %s', async (route) => {
-      await request(e2e.app.getHttpServer())
+    it.each(ROUTES)('super_admin may read %s, and it is never stored by a cache', async (route) => {
+      const res = await request(e2e.app.getHttpServer())
         .get(route)
         .set(...authHeader(superAdmin.token))
         .expect(200);
+      expect(res.headers['cache-control']).toBe('private, no-store');
     });
 
     it.each(ROUTES)('a clinic owner is refused %s', async (route) => {
@@ -241,6 +242,30 @@ describe('Platform Control Center (HTTP e2e)', () => {
       expect(prevSpan).toBe(span);
       // No overlap and no gap between the windows.
       expect(Date.parse(r.previousTo)).toBe(Date.parse(r.from));
+    });
+
+    it('today compares with yesterday up to the same time, not the tail of yesterday', async () => {
+      const res = await request(e2e.app.getHttpServer())
+        .get(`${BASE}/summary?range=today`)
+        .set(...authHeader(superAdmin.token))
+        .expect(200);
+      const r = res.body.range;
+      const DAY = 86_400_000;
+      expect(Date.parse(r.previousFrom)).toBe(Date.parse(r.from) - DAY);
+      expect(Date.parse(r.previousTo)).toBe(Date.parse(r.to) - DAY);
+    });
+
+    it('carries collected platform revenue per currency alongside the commission', async () => {
+      const res = await request(e2e.app.getHttpServer())
+        .get(`${BASE}/summary?range=30d`)
+        .set(...authHeader(superAdmin.token))
+        .expect(200);
+      expect(Array.isArray(res.body.collectedCurrencies)).toBe(true);
+      expect(Array.isArray(res.body.collectedRevenueByCurrency)).toBe(true);
+      expect(res.body.metrics.collectedRevenue).toBeDefined();
+      expect(res.body.metrics.platformRevenue).toBeDefined();
+      expect(res.body.metrics.netVolume).toBeDefined();
+      expect(res.body.series.collectedRevenue.length).toBe(res.body.series.revenue.length);
     });
 
     it('never fabricates a percentage against a zero denominator', async () => {

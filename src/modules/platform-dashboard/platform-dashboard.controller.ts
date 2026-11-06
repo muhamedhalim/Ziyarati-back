@@ -1,4 +1,4 @@
-import { Controller, Get, Headers, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Header, Headers, Query, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiForbiddenResponse,
@@ -15,6 +15,13 @@ import { QueryDashboardRangeDto } from './dto/query-dashboard-range.dto';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { ROLE } from '../../rbac/rbac.constants';
+
+/**
+ * Cross-tenant aggregates plus clinic names: never stored by a browser, proxy
+ * or CDN. These responses previously carried no `Cache-Control` at all. The
+ * server-side snapshot cache is the only cache this page uses, on purpose.
+ */
+const PRIVATE_NO_STORE = 'private, no-store';
 
 const S_ERROR = {
   type: 'object',
@@ -68,6 +75,7 @@ export class PlatformDashboardController {
   @ApiOkResponse({ description: 'Platform snapshot.' })
   @ApiUnauthorizedResponse({ description: 'Missing or invalid access token.', schema: S_ERROR })
   @ApiForbiddenResponse({ description: 'Caller is not `super_admin`.', schema: S_ERROR })
+  @Header('Cache-Control', PRIVATE_NO_STORE)
   @Get('snapshot')
   snapshot(@Headers('cache-control') cacheControl?: string) {
     // The dashboard's Refresh button sends `Cache-Control: no-cache`; honouring
@@ -80,12 +88,13 @@ export class PlatformDashboardController {
   @ApiOperation({
     summary: 'Period metrics with comparison + trends (super-admin)',
     description:
-      'New clinics, marketplace platform revenue (`payments.platform_fee`), gross volume, failed payments, refunds and paying clinics for the selected window, each with the immediately preceding same-length window. ' +
+      'New clinics, collected platform revenue (paid subscription invoices + add-on/upgrade payments net of refunds, per currency), marketplace commission (`payments.platform_fee`), gross and net booking volume, failed payments, refunds and paying clinics for the selected window, each with the immediately preceding same-length window (for `today`: yesterday up to the same time). ' +
       'A zero denominator is reported as `new` or `none`, never as a fabricated percentage. All boundaries are UTC and half-open. `currencies` names the currencies the money figures were summed over, so a mixed total is never stamped with one symbol.',
   })
   @ApiOkResponse({ description: 'Period summary.' })
   @ApiUnauthorizedResponse({ description: 'Missing or invalid access token.', schema: S_ERROR })
   @ApiForbiddenResponse({ description: 'Caller is not `super_admin`.', schema: S_ERROR })
+  @Header('Cache-Control', PRIVATE_NO_STORE)
   @Get('summary')
   summary(@Query() query: QueryDashboardRangeDto) {
     return this.dashboard.summary(query);
@@ -100,6 +109,7 @@ export class PlatformDashboardController {
   @ApiOkResponse({ description: 'Alert feed.' })
   @ApiUnauthorizedResponse({ description: 'Missing or invalid access token.', schema: S_ERROR })
   @ApiForbiddenResponse({ description: 'Caller is not `super_admin`.', schema: S_ERROR })
+  @Header('Cache-Control', PRIVATE_NO_STORE)
   @Get('alerts')
   alerts() {
     return this.alertsService.alerts();
@@ -114,6 +124,7 @@ export class PlatformDashboardController {
   @ApiOkResponse({ description: 'Activity feed.' })
   @ApiUnauthorizedResponse({ description: 'Missing or invalid access token.', schema: S_ERROR })
   @ApiForbiddenResponse({ description: 'Caller is not `super_admin`.', schema: S_ERROR })
+  @Header('Cache-Control', PRIVATE_NO_STORE)
   @Get('activity')
   activity(@Query() query: QueryDashboardRangeDto) {
     return this.dashboard.activity(query, query.limit ?? 10);

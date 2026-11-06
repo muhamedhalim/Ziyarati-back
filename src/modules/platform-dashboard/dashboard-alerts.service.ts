@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 
 import { TenantApprovalStatus } from '../../entities/enums';
-import { round2 } from '../payments/payments.constants';
+import { CLINIC_REVENUE_PURPOSES } from '../payments/payments.constants';
 import { MonitoringService } from '../platform-monitoring/monitoring.service';
 import { SupportTicketService } from '../support-tickets/support-ticket.service';
 import { PlatformUsageService } from '../platform-usage/platform-usage.service';
@@ -277,20 +277,29 @@ export class DashboardAlertsService {
     return out;
   }
 
-  /** Failed payments in the last 24h — the window an operator can still act in. */
+  /**
+   * Failed payments in the last 24h — the window an operator can still act in.
+   *
+   * Scoped to the same purposes as the `failedPayments` KPI and the page the CTA
+   * opens (/platform/finance/transactions lists CLINIC_REVENUE_PURPOSES only).
+   * Unscoped, a failed add-on charge raised an alert whose destination page
+   * then showed nothing. No `amount` param: the sum would add unlike currencies,
+   * and no template renders it.
+   */
   private async paymentAlerts(now: Date): Promise<DashboardAlert[]> {
     const since = new Date(now.getTime() - DAY_MS);
     const [row] = await this.dataSource.query(
-      `SELECT COUNT(*)::int AS failed, COALESCE(SUM(amount),0) AS amount
-         FROM payments WHERE status = 'FAILED' AND created_at >= $1`,
-      [since],
+      `SELECT COUNT(*)::int AS failed
+         FROM payments
+        WHERE status = 'FAILED' AND purpose = ANY($2) AND created_at >= $1`,
+      [since, [...CLINIC_REVENUE_PURPOSES]],
     );
     if (n(row?.failed) === 0) return [];
     return [
       {
         code: ALERT_CODE.PAYMENT_FAILED,
         severity: 'warning',
-        params: { count: n(row.failed), amount: round2(n(row.amount)), hours: 24 },
+        params: { count: n(row.failed), hours: 24 },
         cta: { route: '/platform/finance/transactions', query: { status: 'FAILED' } },
       },
     ];
