@@ -228,3 +228,9 @@ variable "enable_security_event_rules" {
   type        = bool
   default     = true
 }
+
+variable "enable_backup_freshness_alarm" {
+  description = "P2-01: alarm when AWS Backup completes no job for 26 hours. Default off until `aws cloudwatch list-metrics --namespace AWS/Backup --metric-name NumberOfBackupJobsCompleted` shows the metric exists for this account (a missing metric would alarm permanently)."
+  type        = bool
+  default     = false
+}

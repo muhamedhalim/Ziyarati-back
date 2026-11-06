@@ -1,0 +1,106 @@
+# Alarm/alerting rules that must not silently disappear.
+#   terraform -chdir=infra/terraform/modules/monitoring init -backend=false
+#   terraform -chdir=infra/terraform/modules/monitoring test
+
+mock_provider "aws" {
+  source = "../../testing/aws"
+}
+
+variables {
+  name                     = "zt-test"
+  environment              = "production"
+  region                   = "eu-central-1"
+  alert_emails             = ["ops@example.test"]
+  kms_key_arn              = "arn:aws:kms:eu-central-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+  alb_arn_suffix           = "app/zt-test/abc"
+  target_group_arn_suffix  = "targetgroup/zt-test/abc"
+  cluster_name             = "zt-test"
+  api_service_name         = "zt-test-api"
+  worker_service_name      = "zt-test-worker"
+  api_min_count            = 2
+  api_log_group_name       = "/ziyaratech/test/api"
+  worker_log_group_name    = "/ziyaratech/test/worker"
+  rds_identifier           = "zt-test-pg"
+  rds_max_connections      = 300
+  rds_allocated_storage_gb = 50
+  redis_replication_group_id = "zt-test-valkey"
+  redis_num_cache_clusters = 2
+  ses_feedback_dlq_name    = "zt-test-ses-feedback-dlq"
+  api_domain               = "api.example.test"
+}
+
+run "backup_failures_are_alerted" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for k in ["backup-job-failed", "backup-copy-failed", "backup-restore-failed"] :
+      contains(keys(aws_cloudwatch_event_rule.infra), k)
+    ])
+    error_message = "A failed backup, copy or restore must raise an alert (P2-01)"
+  }
+
+  assert {
+    condition     = contains(jsondecode(aws_cloudwatch_event_rule.infra["backup-job-failed"].event_pattern).detail.state, "FAILED") && contains(jsondecode(aws_cloudwatch_event_rule.infra["backup-job-failed"].event_pattern).detail.state, "EXPIRED")
+    error_message = "backup-job-failed must match FAILED and EXPIRED states"
+  }
+}
+
+run "backup_freshness_alarm_is_opt_in" {
+  command = plan
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.backup_freshness) == 0
+    error_message = "The freshness alarm must stay off until the metric is verified (it would alarm permanently otherwise)"
+  }
+}
+
+run "backup_freshness_alarm_covers_26_hours_and_breaches_on_silence" {
+  command = plan
+
+  variables {
+    enable_backup_freshness_alarm = true
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.backup_freshness[0].evaluation_periods == 26 &&
+      aws_cloudwatch_metric_alarm.backup_freshness[0].datapoints_to_alarm == 26 &&
+      aws_cloudwatch_metric_alarm.backup_freshness[0].treat_missing_data == "breaching"
+    )
+    error_message = "Silence (no completed backup for 26 h) must alarm"
+  }
+}
+
+run "security_event_rules_exist_and_are_regional" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for k in ["kms-key-disable-or-delete", "audit-trail-tamper", "backup-destruction", "rds-destruction", "rds-deletion-protection-off"] :
+      contains(keys(aws_cloudwatch_event_rule.security), k)
+    ])
+    error_message = "Destructive-action alarms (P1-04) must exist"
+  }
+
+  assert {
+    condition = alltrue([
+      for k, r in aws_cloudwatch_event_rule.security :
+      !strcontains(r.event_pattern, "iam.amazonaws.com") && !strcontains(r.event_pattern, "signin.amazonaws.com")
+    ])
+    error_message = "Global IAM/sign-in events never reach this Region's EventBridge; those alarms live in account-baseline (security-log-alarms.tf), not here"
+  }
+}
+
+run "security_event_rules_can_be_switched_off" {
+  command = plan
+
+  variables {
+    enable_security_event_rules = false
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_event_rule.security) == 0
+    error_message = "enable_security_event_rules=false must remove the rules"
+  }
+}

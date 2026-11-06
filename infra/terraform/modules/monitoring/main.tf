@@ -654,6 +654,33 @@ locals {
         }
       }
     }
+    # P2-01. Until now a failing backup was silent: nothing alarmed on AWS Backup at all. These are state-change
+    # events from the service itself (no log ingestion, ~$0). They say a job FAILED; they cannot say "no job ran
+    # at all" - that is the freshness alarm (aws_cloudwatch_metric_alarm.backup_freshness, opt-in).
+    backup-job-failed = {
+      description = "AWS Backup job FAILED / ABORTED / EXPIRED / PARTIAL (RDS daily plan or a pre-deploy recovery point). RB: re-run start-backup-job, check the RDS state (a stopped instance cannot be backed up)"
+      pattern = {
+        source        = ["aws.backup"]
+        "detail-type" = ["Backup Job State Change"]
+        detail        = { state = ["FAILED", "ABORTED", "EXPIRED", "PARTIAL"] }
+      }
+    }
+    backup-copy-failed = {
+      description = "AWS Backup copy job FAILED (cross-account / cross-region copy of a recovery point). The primary vault still holds the point, but the isolated copy is missing"
+      pattern = {
+        source        = ["aws.backup"]
+        "detail-type" = ["Copy Job State Change"]
+        detail        = { state = ["FAILED", "ABORTED"] }
+      }
+    }
+    backup-restore-failed = {
+      description = "AWS Backup restore job FAILED (restore testing or a real restore)"
+      pattern = {
+        source        = ["aws.backup"]
+        "detail-type" = ["Restore Job State Change"]
+        detail        = { status = ["FAILED", "ABORTED"] }
+      }
+    }
   }
 }
 
@@ -671,4 +698,27 @@ resource "aws_cloudwatch_event_target" "infra" {
   arn      = aws_sns_topic.infra_events.arn
 
   depends_on = [aws_sns_topic_policy.infra_events]
+}
+
+# P2-01 freshness: "no backup COMPLETED in 26 hours". An EventBridge rule cannot see an absence, so this is a
+# metric alarm on the AWS Backup service metric. OPT-IN (default off) because the exact metric/dimension set
+# AWS publishes for this account is unverified here: with treat_missing_data = breaching, a metric that does
+# not exist would sit in ALARM forever. Verify first:
+#   aws cloudwatch list-metrics --namespace AWS/Backup --metric-name NumberOfBackupJobsCompleted
+# then set enable_backup_freshness_alarm = true. 26 hourly periods, all must be empty to fire.
+resource "aws_cloudwatch_metric_alarm" "backup_freshness" {
+  count               = var.enable_backup_freshness_alarm ? 1 : 0
+  alarm_name          = "${var.name}-backup-no-completed-job-26h"
+  alarm_description   = "HIGH: AWS Backup has completed no backup job for 26 hours (the plan runs daily). Check start-backup-job history, the RDS state, and the backup role."
+  namespace           = "AWS/Backup"
+  metric_name         = "NumberOfBackupJobsCompleted"
+  statistic           = "Sum"
+  period              = 3600
+  evaluation_periods  = 26
+  datapoints_to_alarm = 26
+  threshold           = 1
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "breaching"
+  alarm_actions       = [aws_sns_topic.infra_events.arn]
+  tags                = local.tags
 }

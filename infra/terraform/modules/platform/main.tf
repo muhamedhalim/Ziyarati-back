@@ -299,6 +299,7 @@ module "monitoring" {
   enable_external_health_check    = var.enable_external_health_check
   external_health_check_regions   = var.external_health_check_regions
   waf_mode                        = var.waf_rate_rules_block ? var.waf_mode : "count" # alarms track the rate rules
+  enable_backup_freshness_alarm   = var.enable_backup_freshness_alarm
   tags                            = local.tags
 }
 

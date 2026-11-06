@@ -302,6 +302,12 @@ variable "restrict_api_version_purge" {
   default     = false
 }
 
+variable "enable_backup_freshness_alarm" {
+  description = "P2-01: alarm when AWS Backup completes no job for 26 hours. Default off until `aws cloudwatch list-metrics --namespace AWS/Backup --metric-name NumberOfBackupJobsCompleted` confirms the metric exists in this account."
+  type        = bool
+  default     = false
+}
+
 variable "enable_security_log_alarms" {
   description = "Root-login / IAM-change / console-without-MFA alarms via a management-only CloudTrail trail -> CloudWatch Logs in the platform region (no us-east-1 resources). See modules/account-baseline/security-log-alarms.tf for cost and coverage limits. Default off until approved."
   type        = bool
