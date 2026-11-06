@@ -10,6 +10,15 @@ locals {
   tags       = merge(var.tags, { Component = "account-baseline" })
   account_id = data.aws_caller_identity.current.account_id
   trail_name = "${var.name}-trail"
+
+  # Second, management-only trail used purely to feed CloudWatch Logs (security-log-alarms.tf).
+  # Both trails may write to / encrypt with the resources below; the second is listed only when enabled,
+  # so the policies are byte-identical to before while enable_security_log_alarms = false.
+  security_trail_name = "${var.name}-security-trail"
+  trail_arns = concat(
+    ["arn:${data.aws_partition.current.partition}:cloudtrail:${var.region}:${local.account_id}:trail/${local.trail_name}"],
+    var.enable_security_log_alarms ? ["arn:${data.aws_partition.current.partition}:cloudtrail:${var.region}:${local.account_id}:trail/${local.security_trail_name}"] : [],
+  )
 }
 
 # ── CloudTrail (multi-region, management events, tamper-evident) ────────────
@@ -80,13 +89,16 @@ data "aws_iam_policy_document" "trail_bucket" {
     condition {
       test     = "StringEquals"
       variable = "aws:SourceArn"
-      values   = ["arn:${data.aws_partition.current.partition}:cloudtrail:${var.region}:${local.account_id}:trail/${local.trail_name}"]
+      values   = local.trail_arns
     }
   }
   statement {
-    sid       = "CloudTrailWrite"
-    actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.trail.arn}/AWSLogs/${local.account_id}/*"]
+    sid     = "CloudTrailWrite"
+    actions = ["s3:PutObject"]
+    resources = concat(
+      ["${aws_s3_bucket.trail.arn}/AWSLogs/${local.account_id}/*"],
+      var.enable_security_log_alarms ? ["${aws_s3_bucket.trail.arn}/security/AWSLogs/${local.account_id}/*"] : [],
+    )
     principals {
       type        = "Service"
       identifiers = ["cloudtrail.amazonaws.com"]
@@ -94,7 +106,7 @@ data "aws_iam_policy_document" "trail_bucket" {
     condition {
       test     = "StringEquals"
       variable = "aws:SourceArn"
-      values   = ["arn:${data.aws_partition.current.partition}:cloudtrail:${var.region}:${local.account_id}:trail/${local.trail_name}"]
+      values   = local.trail_arns
     }
   }
   # Data boundary: nobody (console, CLI or a stolen role) may turn on replication
@@ -153,7 +165,26 @@ data "aws_iam_policy_document" "trail_key" {
     condition {
       test     = "StringEquals"
       variable = "aws:SourceArn"
-      values   = ["arn:${data.aws_partition.current.partition}:cloudtrail:${var.region}:${local.account_id}:trail/${local.trail_name}"]
+      values   = local.trail_arns
+    }
+  }
+
+  # CloudWatch Logs encrypts the security log group with this key (security-log-alarms.tf).
+  dynamic "statement" {
+    for_each = var.enable_security_log_alarms ? [1] : []
+    content {
+      sid       = "CloudWatchLogsEncryptSecurityLogGroup"
+      actions   = ["kms:Encrypt*", "kms:Decrypt*", "kms:ReEncrypt*", "kms:GenerateDataKey*", "kms:Describe*"]
+      resources = ["*"]
+      principals {
+        type        = "Service"
+        identifiers = ["logs.${var.region}.amazonaws.com"]
+      }
+      condition {
+        test     = "ArnEquals"
+        variable = "kms:EncryptionContext:aws:logs:arn"
+        values   = ["arn:${data.aws_partition.current.partition}:logs:${var.region}:${local.account_id}:log-group:${local.security_log_group_name}"]
+      }
     }
   }
 }

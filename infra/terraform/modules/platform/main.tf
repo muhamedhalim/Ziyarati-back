@@ -312,7 +312,10 @@ module "account_baseline" {
 
   # Patient documents: record object-level access in CloudTrail.
   audited_bucket_arns = [module.s3_uploads.bucket_arn]
-  tags                = local.tags
+
+  # Root-login / IAM-change alarms from CloudTrail -> CloudWatch Logs in THIS region (no us-east-1).
+  enable_security_log_alarms = var.enable_security_log_alarms
+  tags                       = local.tags
 }
 
 # In-region AWS Backup vault + daily plan whenever backups are on. The cross-Region

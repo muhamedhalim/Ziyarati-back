@@ -8,9 +8,11 @@
 # REGION LIMIT (deliberate, not an oversight): IAM, STS and console-login events
 # are GLOBAL and are delivered to EventBridge in us-east-1 only. This module keeps
 # every alert resource in the platform region (infra/docs/DATA-RESIDENCY.md A.2b),
-# so root-login and IAM-change detection are NOT covered here. They need either a
-# us-east-1 rule (residency decision) or a CloudTrail -> CloudWatch Logs metric
-# filter in this region (log-ingestion cost). See the plan, P1-04 follow-up.
+# so root-login and IAM-change detection are NOT covered by these rules. They are
+# covered, in this region, by modules/account-baseline/security-log-alarms.tf
+# (second management-only trail -> CloudWatch Logs -> metric filters). That
+# module is opt-in (enable_security_log_alarms); until it is applied, root and
+# IAM events are NOT alarmed anywhere.
 #
 # Expect noise during an approved `terraform apply`: these fire on ANY principal,
 # including the apply role. That is intended - a change to these resources should

@@ -85,3 +85,56 @@ run "budget_tracks_gross_usage_and_alerts_early" {
     error_message = "Anomaly threshold should default to $5 (daily spend is ~$14)"
   }
 }
+
+# Root-login / IAM-change alarms must stay in the platform Region (no us-east-1 resources) and cost nothing
+# until opted in.
+run "security_log_alarms_are_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_cloudtrail.security) == 0 && length(aws_cloudwatch_log_group.security) == 0 && length(aws_cloudwatch_metric_alarm.security) == 0
+    error_message = "enable_security_log_alarms defaults to false: no second trail, log group or alarms"
+  }
+}
+
+run "security_log_alarms_cover_root_and_iam_in_region" {
+  command = plan
+
+  variables {
+    enable_security_log_alarms = true
+  }
+
+  assert {
+    condition = (
+      aws_cloudtrail.security[0].is_multi_region_trail == true &&
+      aws_cloudtrail.security[0].include_global_service_events == true &&
+      aws_cloudtrail.security[0].enable_log_file_validation == true
+    )
+    error_message = "The security trail must be multi-Region with global events (that is how IAM/root events reach the home-Region log group)"
+  }
+
+  assert {
+    condition     = length(aws_cloudtrail.security[0].event_selector) == 0 && length(aws_cloudtrail.security[0].advanced_event_selector) == 1
+    error_message = "The security trail must carry management events only (advanced selector), never S3 data events"
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_group.security[0].retention_in_days == 90 && startswith(aws_cloudwatch_log_group.security[0].name, "/aws/cloudtrail/zt-test")
+    error_message = "The security log group must have bounded retention (90 d default) and live under the trail log-group prefix"
+  }
+
+  assert {
+    condition = (
+      contains(keys(aws_cloudwatch_metric_alarm.security), "root-usage") &&
+      contains(keys(aws_cloudwatch_metric_alarm.security), "iam-policy-change") &&
+      contains(keys(aws_cloudwatch_metric_alarm.security), "iam-identity-or-credential-change") &&
+      contains(keys(aws_cloudwatch_metric_alarm.security), "console-login-without-mfa")
+    )
+    error_message = "Root usage, IAM policy/identity changes and MFA-less console login must each have an alarm"
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.security_heartbeat[0].treat_missing_data == "breaching"
+    error_message = "A stalled log feed must alarm, otherwise a silent trail looks like a quiet account"
+  }
+}
