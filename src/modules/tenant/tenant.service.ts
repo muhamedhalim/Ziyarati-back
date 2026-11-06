@@ -276,6 +276,8 @@ export class TenantService {
       cancellation_hours: dto.cancellationHours ?? settings.cancellation_hours,
       feedback_delay_minutes:
         dto.feedbackDelayMinutes ?? settings.feedback_delay_minutes,
+      review_request_delay_minutes:
+        dto.reviewRequestDelayMinutes ?? settings.review_request_delay_minutes,
       default_language: dto.defaultLanguage ?? settings.default_language,
       currency: dto.currency ?? settings.currency,
       bot_enabled: dto.botEnabled ?? settings.bot_enabled,

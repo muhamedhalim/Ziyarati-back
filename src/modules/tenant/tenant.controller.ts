@@ -108,6 +108,13 @@ const S_SETTINGS = {
       description:
         'Minutes after appointment before the feedback request is sent.',
     },
+    reviewRequestDelayMinutes: {
+      type: 'array',
+      items: { type: 'number', enum: [30, 60, 120] },
+      example: [30, 120],
+      description:
+        'Which delays (minutes after the consultation ENDS) send a post-visit WhatsApp review request. Any subset of 30/60/120; [] = never sent automatically.',
+    },
     defaultLanguage: { type: 'string', example: 'ar' },
     currency: { type: 'string', example: 'SAR' },
     botEnabled: { type: 'boolean', example: true },

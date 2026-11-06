@@ -268,6 +268,34 @@ describe('TenantService', () => {
         }),
       );
     });
+
+    it('persists the review-request delay selection', async () => {
+      settings.findOne.mockResolvedValueOnce({
+        id: 'set-1',
+        review_request_delay_minutes: [],
+      });
+      settings.save.mockImplementationOnce(async (s: any) => s);
+      const result = await service.updateSettings('ten-1', {
+        reviewRequestDelayMinutes: [30, 120],
+      } as any);
+      expect(result).toEqual(
+        expect.objectContaining({ review_request_delay_minutes: [30, 120] }),
+      );
+    });
+
+    it('preserves the existing review-request delay selection when omitted', async () => {
+      settings.findOne.mockResolvedValueOnce({
+        id: 'set-1',
+        review_request_delay_minutes: [60],
+      });
+      settings.save.mockImplementationOnce(async (s: any) => s);
+      const result = await service.updateSettings('ten-1', {
+        paymentRequired: false,
+      } as any);
+      expect(result).toEqual(
+        expect.objectContaining({ review_request_delay_minutes: [60] }),
+      );
+    });
   });
 
   describe('queries', () => {

@@ -10,7 +10,12 @@ import { QueueService } from '../../queue/queue.service';
 import { TenantRateLimiterService } from '../../queue/tenant-rate-limiter.service';
 import { WhatsappExecutionService } from '../whatsapp/whatsapp-execution.service';
 import { TransientNotificationError } from './notification-dispatch.errors';
-import { NOTIFICATION_CHANNEL, RECIPIENT_TYPE } from './notification.constants';
+import {
+  NOTIFICATION_CHANNEL,
+  RECIPIENT_TYPE,
+  REVIEW_REQUEST_TEMPLATE_TYPE,
+} from './notification.constants';
+import { AppointmentStatus } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
 import { USAGE_METRIC } from '../subscription-billing/usage-metric';
 import { NotificationChannelFactory } from './channels/notification-channel.factory';
@@ -442,6 +447,77 @@ describe('NotificationDispatchService.processScheduled', () => {
       const res = await service.processScheduled(TENANT, ID);
       expect(res).toMatchObject({ status: 'failed_permanent' });
       expect(whatsapp.sendTemplateMessage).not.toHaveBeenCalled();
+    });
+  });
+
+  // ── Review-request eligibility re-check at SEND time (not just at schedule time) ──
+  describe('review-request eligibility re-check', () => {
+    const reviewTemplate = {
+      id: 'tmpl-rr',
+      channel: NOTIFICATION_CHANNEL.WHATSAPP,
+      type: REVIEW_REQUEST_TEMPLATE_TYPE,
+      provider_template_id: 'ptid',
+      variables: {},
+      content_en: 'hello',
+    };
+
+    it('marks PERMANENT (does not send) when the appointment is no longer COMPLETED', async () => {
+      scheduled.findOne.mockResolvedValueOnce(
+        whatsappNotification({
+          template: reviewTemplate,
+          appointment: { id: 'appt-1', status: AppointmentStatus.CANCELLED },
+        }),
+      );
+      const res = await service.processScheduled(TENANT, ID);
+      expect(res).toMatchObject({
+        status: 'failed_permanent',
+        reason: 'appointment no longer eligible for a review request',
+      });
+      expect(whatsapp.sendTemplateMessage).not.toHaveBeenCalled();
+    });
+
+    it('marks PERMANENT (does not send) when the appointment is missing (vanished/soft-deleted)', async () => {
+      scheduled.findOne.mockResolvedValueOnce(
+        whatsappNotification({
+          template: reviewTemplate,
+          appointment: undefined,
+        }),
+      );
+      const res = await service.processScheduled(TENANT, ID);
+      expect(res).toMatchObject({
+        status: 'failed_permanent',
+        reason: 'appointment no longer eligible for a review request',
+      });
+      expect(whatsapp.sendTemplateMessage).not.toHaveBeenCalled();
+    });
+
+    it('sends normally when the appointment is still COMPLETED', async () => {
+      scheduled.findOne.mockResolvedValueOnce(
+        whatsappNotification({
+          template: reviewTemplate,
+          appointment: { id: 'appt-1', status: AppointmentStatus.COMPLETED },
+        }),
+      );
+      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
+        status: 'SENT',
+        providerMessageId: 'w1',
+      });
+      const res = await service.processScheduled(TENANT, ID);
+      expect(res).toEqual({ status: 'sent', providerRef: 'w1' });
+    });
+
+    it('does not apply this re-check to non-review-request templates', async () => {
+      scheduled.findOne.mockResolvedValueOnce(
+        whatsappNotification({
+          appointment: { id: 'appt-1', status: AppointmentStatus.CANCELLED },
+        }),
+      );
+      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
+        status: 'SENT',
+        providerMessageId: 'w1',
+      });
+      const res = await service.processScheduled(TENANT, ID);
+      expect(res).toEqual({ status: 'sent', providerRef: 'w1' });
     });
   });
 

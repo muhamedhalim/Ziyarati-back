@@ -42,6 +42,18 @@ export class TenantSetting {
   @Column({ default: 360 })
   feedback_delay_minutes!: number;
 
+  /**
+   * Which delays (in minutes, after the consultation ENDS — i.e.
+   * `Appointment.completed_at`, not `created_at`) to send a WhatsApp
+   * post-visit feedback/review request at. Each selected value schedules its
+   * own independent, idempotent `ScheduledNotification`
+   * (`ReviewRequestListener`, sourceRef `review-request:{appointmentId}:{minutes}`).
+   * Only 30/60/120 are accepted (`UpdateTenantSettingsDto`); `[]` (the
+   * default) means no automatic review request is ever sent.
+   */
+  @Column({ type: 'int', array: true, default: () => "'{}'" })
+  review_request_delay_minutes!: number[];
+
   @Column({ default: 'ar' })
   default_language!: string;
 

@@ -27,6 +27,7 @@ import { NotificationLogService } from './notification-log.service';
 import { NotificationDispatchService } from './notification-dispatch.service';
 import { NotificationDeliveryModule } from './notification-delivery.module';
 import { NotificationEventListener } from './notification-event.listener';
+import { ReviewRequestListener } from './review-request.listener';
 import { NotificationAuditService } from './notification-audit.service';
 import { ReminderSchedulerService } from './reminder-scheduler.service';
 import { ReminderListener } from './reminder.listener';
@@ -132,6 +133,7 @@ import { EmailChannelProvider } from './channels/email-channel.provider';
     NotificationDispatchService,
     NotificationVariableResolver,
     NotificationEventListener,
+    ReviewRequestListener,
     NotificationAuditService,
     ReminderSchedulerService,
     ReminderListener,

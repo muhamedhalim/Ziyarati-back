@@ -915,6 +915,13 @@ export class AppointmentsService {
       const previous = appointment.status;
       previousStatus = previous;
       appointment.status = dto.status;
+      // The anchor `ReviewRequestListener` computes post-visit review-request
+      // delays from — the actual end of the consultation, not `created_at`.
+      // Set once: COMPLETED is terminal (see TERMINAL_STATUSES), so this
+      // never changes after today.
+      if (dto.status === AppointmentStatus.COMPLETED) {
+        appointment.completed_at = new Date();
+      }
       await manager.getRepository(Appointment).save(appointment);
 
       await this.writeStatusLog(
@@ -2151,7 +2158,12 @@ export class AppointmentsService {
       case AppointmentStatus.COMPLETED:
         this.emitter.emit(
           AppointmentCompletedEvent.eventName,
-          new AppointmentCompletedEvent(tenantId, id, customerId),
+          new AppointmentCompletedEvent(
+            tenantId,
+            id,
+            customerId,
+            appointment.completed_at ?? undefined,
+          ),
         );
         break;
       case AppointmentStatus.NO_SHOW:

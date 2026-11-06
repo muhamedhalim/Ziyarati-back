@@ -135,6 +135,17 @@ export class Appointment {
   })
   status!: AppointmentStatus;
 
+  /**
+   * When the consultation actually ENDED — set once, the moment status
+   * transitions to COMPLETED (`AppointmentsService.changeStatus`). This, not
+   * `created_at` and not the scheduled `end_at`, is the anchor the
+   * post-visit review-request delays (`TenantSetting.review_request_delay_minutes`)
+   * are computed from. `COMPLETED` is a terminal status (see
+   * `TERMINAL_STATUSES`), so once set this never changes.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  completed_at?: Date | null;
+
   /** Payment axis (separate from scheduling) — authoritative "is it paid?". */
   @Column({
     type: 'enum',

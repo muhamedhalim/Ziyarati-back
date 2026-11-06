@@ -20,6 +20,9 @@ import {
 const AI_SCHEDULE_MODE_VALUES = Object.values(AI_SCHEDULE_MODE);
 const AI_ASSIGNMENT_MODE_VALUES = Object.values(AI_ASSIGNMENT_MODE);
 
+/** The only review-request delays the frontend offers and the backend schedules. */
+export const SUPPORTED_REVIEW_REQUEST_DELAY_MINUTES = [30, 60, 120] as const;
+
 /** The only supported reminder lead times, in minutes: 1 day, 3 hours, 1 hour. */
 export const SUPPORTED_REMINDER_LEAD_MINUTES = [1440, 180, 60] as const;
 
@@ -69,6 +72,19 @@ export class UpdateTenantSettingsDto {
   @Min(0)
   @Max(10080) // up to 7 days
   feedbackDelayMinutes?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Which delays (in minutes, after the consultation ENDS) to send a post-visit WhatsApp review/feedback request at. Any subset of 30/60/120; each selected value sends its own independent, idempotent request. Omit or send `[]` to never send one automatically.',
+    type: [Number],
+    enum: SUPPORTED_REVIEW_REQUEST_DELAY_MINUTES,
+    example: [30, 120],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsIn([...SUPPORTED_REVIEW_REQUEST_DELAY_MINUTES], { each: true })
+  reviewRequestDelayMinutes?: number[];
 
   @ApiPropertyOptional({
     description:

@@ -118,3 +118,12 @@ export type RecipientType =
   (typeof RECIPIENT_TYPE)[keyof typeof RECIPIENT_TYPE];
 
 export const RECIPIENT_TYPES: RecipientType[] = Object.values(RECIPIENT_TYPE);
+
+/**
+ * `NotificationTemplate.type` is a free-form admin-set string (so new logical
+ * kinds never need a migration); this is the one value `ReviewRequestListener`
+ * and `NotificationDispatchService` agree on for the post-visit review/feedback
+ * request. Matches the example already documented on
+ * `CreateNotificationTemplateDto.type`.
+ */
+export const REVIEW_REQUEST_TEMPLATE_TYPE = 'review_request';

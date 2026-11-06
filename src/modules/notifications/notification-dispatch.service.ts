@@ -17,6 +17,7 @@ import {
   NOTIFICATION_STATUS,
   PROCESSING_STALE_MS,
   RECIPIENT_TYPE,
+  REVIEW_REQUEST_TEMPLATE_TYPE,
 } from './notification.constants';
 import { TransientNotificationError } from './notification-dispatch.errors';
 import { QueueService } from '../../queue/queue.service';
@@ -227,6 +228,24 @@ export class NotificationDispatchService {
           skipReason: 'INVALID_RECIPIENT',
         },
       );
+    }
+
+    // Review requests specifically must not go out for an appointment that is
+    // no longer eligible by the time the delayed job fires (e.g. a correction
+    // tool re-opens a COMPLETED appointment, or it was soft-deleted after
+    // scheduling). Scoped to this one template type deliberately — other
+    // notification kinds have no such requirement.
+    if (notification.template?.type === REVIEW_REQUEST_TEMPLATE_TYPE) {
+      const appt = notification.appointment;
+      if (!appt || appt.status !== AppointmentStatus.COMPLETED) {
+        return this.permanent(
+          tenantId,
+          notification,
+          channel,
+          'appointment no longer eligible for a review request',
+          { skipReason: 'APPOINTMENT_CHANGED' },
+        );
+      }
     }
 
     const customer = await this.customers.findOne({
