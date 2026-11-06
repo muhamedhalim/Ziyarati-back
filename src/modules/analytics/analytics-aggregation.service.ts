@@ -912,6 +912,36 @@ export class AnalyticsAggregationService {
       .sort((a, b) => b.total_appointments - a.total_appointments);
   }
 
+  /**
+   * Per-staff goal actuals over an explicit instant range — the SAME two
+   * queries the staff-performance report uses, so a goal can never disagree
+   * with that report: completed appointments (by `start_at`, cancelled /
+   * no-show / open ones never count; one row per appointment) and net
+   * collected revenue (PAID + PARTIALLY_REFUNDED payments, minus refunds, in
+   * `currency`, by `paid_at`) attributed to the staff member who OWNS the
+   * appointment the payment settles — not whoever booked or collected it.
+   */
+  async computeStaffGoalActuals(
+    tenantId: string,
+    currency: string,
+    start: Date,
+    end: Date,
+  ): Promise<Map<string, { completed: number; revenue: number }>> {
+    const [counts, revenue] = await Promise.all([
+      this.countStaffAppointments(tenantId, undefined, start, end),
+      this.sumStaffRevenue(tenantId, undefined, currency, start, end),
+    ]);
+    const out = new Map<string, { completed: number; revenue: number }>();
+    for (const c of counts)
+      out.set(c.staffId, { completed: c.completed_appointments, revenue: 0 });
+    for (const r of revenue) {
+      const e = out.get(r.staffId) ?? { completed: 0, revenue: 0 };
+      e.revenue = r.revenue;
+      out.set(r.staffId, e);
+    }
+    return out;
+  }
+
   private async countStaffAppointments(
     tenantId: string,
     branchId: string | undefined,

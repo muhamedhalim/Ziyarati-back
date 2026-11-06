@@ -14,6 +14,10 @@ import { TenantTargetHistory } from '../../entities/SaaS-Core/TenantTargetHistor
 import { BranchScopeModule } from '../../core/branch-scope/branch-scope.module';
 import { TenantService } from './tenant.service';
 import { TenantTargetsService } from './tenant-targets.service';
+import { StaffTargetsService } from './staff-targets.service';
+import { StaffTargetsController } from './staff-targets.controller';
+import { StaffTarget } from '../../entities/Staff/StaffTarget';
+import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { BranchService } from './branch.service';
 import { BranchCityService } from './branch-city.service';
 import { TenantVerificationService } from './tenant-verification.service';
@@ -45,6 +49,8 @@ import { ActivityLogModule } from '../activity-log/activity-log.module';
       TenantApprovalEvent,
       TenantTarget,
       TenantTargetHistory,
+      StaffTarget,
+      StaffProfile,
       Branch,
       // Read-only here: BranchService only counts these to enforce safe
       // deletion (staff assignments / upcoming appointments), it never
@@ -71,10 +77,12 @@ import { ActivityLogModule } from '../activity-log/activity-log.module';
     TenantController,
     BranchController,
     TenantVerificationController,
+    StaffTargetsController,
   ],
   providers: [
     TenantService,
     TenantTargetsService,
+    StaffTargetsService,
     BranchService,
     BranchCityService,
     TenantVerificationService,
