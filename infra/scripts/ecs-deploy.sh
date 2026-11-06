@@ -78,13 +78,22 @@ TASK_ARN="$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$MIGRATE_TD
   --query 'tasks[0].taskArn' --output text)"
 log "migrate task ${TASK_ARN##*/} started"
 
-aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK_ARN"
-EXIT_CODE="$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK_ARN" \
-  --query 'tasks[0].containers[0].exitCode' --output text)"
-if [[ "$EXIT_CODE" != "0" ]]; then
+# Bounded wait (P3-03): MIGRATE_TIMEOUT_SECONDS, default 30 min. The AWS waiter this replaced gave up after
+# ~10 min and aborted the deploy while the migration was still running. A timeout is a FAILED deploy (the
+# old version keeps serving) but the task is never stopped by us - killing a migration part-way can leave
+# half-applied DDL. Re-run the deploy once it has finished: migrations are idempotent and lock-protected.
+MIGRATE_RC=0
+bash "$(dirname "$0")/wait-ecs-task.sh" "$CLUSTER" "$TASK_ARN" || MIGRATE_RC=$?
+if [[ "$MIGRATE_RC" == "12" ]]; then
+  log "MIGRATION STILL RUNNING after ${MIGRATE_TIMEOUT_SECONDS:-1800}s - the deploy stops here; services were NOT rolled and the task was NOT stopped."
+  log "watch: aws logs tail /ziyaratech/${ENV}/migrate --since 30m --follow ; when it has finished, re-run this deploy"
+  exit 1
+elif [[ "$MIGRATE_RC" != "0" ]]; then
+  EXIT_CODE="$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK_ARN" \
+    --query 'tasks[0].containers[0].exitCode' --output text 2>/dev/null || echo unknown)"
   REASON="$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK_ARN" \
-    --query 'tasks[0].[stoppedReason, containers[0].reason]' --output text)"
-  log "MIGRATION FAILED (exit ${EXIT_CODE}): ${REASON}"
+    --query 'tasks[0].[stoppedReason, containers[0].reason]' --output text 2>/dev/null || echo unknown)"
+  log "MIGRATION FAILED (wait exit ${MIGRATE_RC}, container exit ${EXIT_CODE}): ${REASON}"
   log "logs: aws logs tail /ziyaratech/${ENV}/migrate --since 30m"
   exit 1
 fi

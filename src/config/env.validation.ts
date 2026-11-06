@@ -23,6 +23,10 @@ export const validate = (config: Record<string, unknown>) => {
     DATABASE_URL: Joi.string().required(),
 
     TYPEORM_SYNCHRONIZE: Joi.string().valid('true', 'false').default('false'),
+    // P3-03. 'false' = do not run migrations when an API/worker task boots (the deploy migrate task does).
+    MIGRATIONS_ON_BOOT: Joi.string().valid('true', 'false').default('true'),
+    // P3-03. How long a process waits for the migration advisory lock before failing with a clear error.
+    MIGRATION_LOCK_TIMEOUT_MS: Joi.number().integer().min(1000).max(7200000),
 
     // P0.3 RULE 3 / RULE 11.7, scoped P0.6 (SCHEMA-011). Waives the guard
     // that refuses to boot with synchronize on against a database the

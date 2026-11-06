@@ -4,14 +4,41 @@ import { MetricsService } from '../metrics/metrics.service';
 import { TenantContextService } from '../core/tenant-context/tenant-context.service';
 
 jest.mock('./run-migrations-with-lock', () => ({
+  // Keep the real pure helpers (migrationsOnBoot); only the DB-touching runner is faked.
+  ...jest.requireActual('./run-migrations-with-lock'),
   runMigrationsWithAdvisoryLock: jest.fn().mockResolvedValue(undefined),
 }));
+
+import { runMigrationsWithAdvisoryLock } from './run-migrations-with-lock';
 
 describe('typeOrmFactory', () => {
   const baseEnv = {
     DATABASE_URL: 'postgres://user:pass@localhost:5432/db',
     NODE_ENV: 'development',
   };
+
+  describe('MIGRATIONS_ON_BOOT (P3-03)', () => {
+    beforeEach(() => (runMigrationsWithAdvisoryLock as jest.Mock).mockClear());
+
+    it('runs migrations at boot by default - behaviour unchanged', async () => {
+      await typeOrmFactory(createMockConfigService(baseEnv) as any);
+      expect(runMigrationsWithAdvisoryLock).toHaveBeenCalledTimes(1);
+    });
+
+    it('MIGRATIONS_ON_BOOT=false skips the boot run (the deploy migrate task owns schema changes)', async () => {
+      await typeOrmFactory(
+        createMockConfigService({ ...baseEnv, MIGRATIONS_ON_BOOT: 'false' }) as any,
+      );
+      expect(runMigrationsWithAdvisoryLock).not.toHaveBeenCalled();
+    });
+
+    it('any other value keeps migrations on - only the exact word "false" turns them off', async () => {
+      await typeOrmFactory(
+        createMockConfigService({ ...baseEnv, MIGRATIONS_ON_BOOT: 'no' }) as any,
+      );
+      expect(runMigrationsWithAdvisoryLock).toHaveBeenCalledTimes(1);
+    });
+  });
 
   // FND-047: node-postgres's own default `connectionTimeoutMillis` is 0 (wait
   // forever). Without an explicit bound here, ANY pool-oversubscription path —

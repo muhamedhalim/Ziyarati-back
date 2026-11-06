@@ -9,7 +9,10 @@ import {
 import { join } from 'node:path';
 import type { TlsOptions } from 'node:tls';
 
-import { runMigrationsWithAdvisoryLock } from './run-migrations-with-lock';
+import {
+  migrationsOnBoot,
+  runMigrationsWithAdvisoryLock,
+} from './run-migrations-with-lock';
 import { databaseSslOptions, isProductionEnv } from './database-ssl';
 import { MetricsService } from '../metrics/metrics.service';
 import { getCurrentRequestRoute } from '../core/tenant-context/tenant-context.service';
@@ -197,8 +200,18 @@ export async function typeOrmFactory(
   // (gap-closure — see docs/CACHING_QUEUES_AUDIT.md M11). Wrapping it in a
   // Postgres advisory lock here serializes every booting process without
   // changing WHEN migrations complete relative to the rest of app startup.
+  //
+  // P3-03: `MIGRATIONS_ON_BOOT=false` skips this and leaves schema changes to the deploy's one-off migrate
+  // task (`ecs-deploy.sh` runs it, with a bounded wait, before any service rolls). Default true = unchanged.
+  // The lock wait itself is bounded either way (`MIGRATION_LOCK_TIMEOUT_MS`).
   if (!synchronize) {
-    await runMigrationsWithAdvisoryLock(databaseUrl, ssl);
+    if (migrationsOnBoot(config.get<string>('MIGRATIONS_ON_BOOT'))) {
+      await runMigrationsWithAdvisoryLock(databaseUrl, ssl);
+    } else {
+      logger.log(
+        'MIGRATIONS_ON_BOOT=false - not running migrations at boot (the deploy migrate task owns schema changes)',
+      );
+    }
   }
 
   return {

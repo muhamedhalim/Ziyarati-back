@@ -84,6 +84,8 @@ jobs:
 
       - name: ECS rollout wait (offline test of success / in-progress / failed / rolled back / superseded / timeout / AWS-error outcomes)
         run: bash infra/scripts/tests/wait-ecs-rollout.test.sh
+      - name: Offline test - bounded migration wait (wait-ecs-task.sh)
+        run: bash infra/scripts/tests/wait-ecs-task.test.sh
 
       - name: ECR scan gate (offline test of scan polling, failure reporting and the CRITICAL policy)
         run: bash infra/scripts/tests/ecr-scan-gate.test.sh
