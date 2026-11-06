@@ -3,7 +3,6 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { AvailabilityService } from './availability.service';
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
-import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { SchedulingRefService } from './scheduling-ref.service';
 import { CalendarSlotService } from './calendar-slot.service';
 import { BlockedSlotService } from './blocked-slot.service';
@@ -26,7 +25,6 @@ const END = new Date('2026-07-01T10:30:00.000Z');
 describe('AvailabilityService.assertBookable', () => {
   let service: AvailabilityService;
   let appointments: MockRepository;
-  let tenantSettings: MockRepository;
   let refs: { getBranch: jest.Mock; getStaff: jest.Mock };
   let slotService: { findAvailableForDay: jest.Mock };
   let blockedService: { findOverlapping: jest.Mock };
@@ -43,17 +41,8 @@ describe('AvailabilityService.assertBookable', () => {
       },
     ]);
 
-  /** Turn the per-clinic strict working-hours rule on for this test. */
-  const enforceWorkingHours = (on: boolean) =>
-    tenantSettings.findOne.mockResolvedValue(
-      on ? { id: 'ts1', enforce_staff_working_hours: true } : null,
-    );
-
   beforeEach(async () => {
     appointments = createMockRepository();
-    // No settings row by default → falls back to the migration-safe default
-    // (working-hours gate skipped when nothing is configured).
-    tenantSettings = createMockRepository();
     refs = {
       getBranch: jest.fn().mockResolvedValue({ id: BRANCH, timezone: 'UTC' }),
       getStaff: jest
@@ -70,10 +59,6 @@ describe('AvailabilityService.assertBookable', () => {
       providers: [
         AvailabilityService,
         { provide: getRepositoryToken(Appointment), useValue: appointments },
-        {
-          provide: getRepositoryToken(TenantSetting),
-          useValue: tenantSettings,
-        },
         { provide: SchedulingRefService, useValue: refs },
         { provide: CalendarSlotService, useValue: slotService },
         { provide: BlockedSlotService, useValue: blockedService },
@@ -307,22 +292,15 @@ describe('AvailabilityService.assertBookable', () => {
     });
   });
 
-  describe('per-tenant working-hours enforcement', () => {
+  describe('staff working-hours enforcement (fixed system requirement, not a per-tenant toggle)', () => {
     // No positive availability at all: no calendar slot, no staff schedule.
     const nothingConfigured = () => {
       slotService.findAvailableForDay.mockResolvedValue([]);
       staffSchedule.getAvailability.mockResolvedValue(null);
     };
 
-    it('allows an unconfigured day when the clinic has not opted in (default)', async () => {
+    it('rejects an unconfigured day — "nothing configured" always means "not bookable"', async () => {
       nothingConfigured();
-      enforceWorkingHours(false);
-      await expect(assert()).resolves.toBeUndefined();
-    });
-
-    it('rejects an unconfigured day when the clinic HAS opted in', async () => {
-      nothingConfigured();
-      enforceWorkingHours(true);
       await expect(assert()).rejects.toMatchObject({
         code: ErrorCode.STAFF_NOT_AVAILABLE,
         publicContext: {
@@ -331,7 +309,7 @@ describe('AvailabilityService.assertBookable', () => {
       });
     });
 
-    it('still rejects a window outside a CONFIGURED schedule regardless of the flag', async () => {
+    it('rejects a window outside a CONFIGURED schedule', async () => {
       slotService.findAvailableForDay.mockResolvedValue([]);
       staffSchedule.getAvailability.mockResolvedValue({
         open: true,
@@ -339,7 +317,6 @@ describe('AvailabilityService.assertBookable', () => {
           { staffId: STAFF, windows: [{ start: '13:00', end: '17:00' }] },
         ],
       });
-      enforceWorkingHours(false); // opted OUT — the gate still applies here
       await expect(assert()).rejects.toMatchObject({
         publicContext: {
           reasonCodes: [BookabilityReason.OUTSIDE_WORKING_HOURS],

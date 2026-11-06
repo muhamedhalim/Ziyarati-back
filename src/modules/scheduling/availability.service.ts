@@ -11,7 +11,6 @@ import {
 } from 'typeorm';
 
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
-import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { AppError, ErrorCode } from '../../common/errors';
 
 import { SchedulingRefService } from './scheduling-ref.service';
@@ -23,7 +22,6 @@ import { StaffTimeOffService } from '../staff/staff-time-off.service';
 import { AvailabilityQueryDto } from './dto/availability-query.dto';
 import {
   BookabilityReason,
-  ENFORCE_AVAILABILITY_WHEN_UNDEFINED,
   Interval,
   OCCUPYING_APPOINTMENT_STATUSES,
   chunkIntervals,
@@ -102,11 +100,10 @@ interface OccupancyOptions {
  *   (the window is covered by the POSITIVE availability set — recurring windows
  *   ∪ calendar slots — when that set is defined).
  *
- * Positive-availability gating is conditional and PER-TENANT
- * (`tenant_settings.enforce_staff_working_hours`, default false — see
- * `enforceWorkingHours`): if a staff member has no schedule and no calendar slot
- * for the day, the "within working hours" gate is skipped unless the clinic has
- * opted into strict enforcement. Every HARD exclusion above is always enforced.
+ * Positive-availability gating is a FIXED system requirement, not a per-tenant
+ * opt-in (see `enforceWorkingHours`): if a staff member has no schedule and no
+ * calendar slot for the day, the window is NOT bookable. Every HARD exclusion
+ * above is, as always, unconditionally enforced.
  *
  * Tenant isolation: branch + staff are tenant-validated; every composed query is
  * tenant-scoped.
@@ -122,9 +119,6 @@ export class AvailabilityService {
   constructor(
     @InjectRepository(Appointment)
     private readonly appointments: Repository<Appointment>,
-    /** Read-only: the per-clinic working-hours enforcement decision. */
-    @InjectRepository(TenantSetting)
-    private readonly tenantSettings: Repository<TenantSetting>,
     private readonly refs: SchedulingRefService,
     private readonly slotService: CalendarSlotService,
     private readonly blockedService: BlockedSlotService,
@@ -405,55 +399,46 @@ export class AvailabilityService {
     const dateStr = zonedYmd(start, zone);
     const { dayStart, dayEnd } = zonedDayBoundsUtc(dateStr, zone);
 
-    const [
-      holidays,
-      blocked,
-      timeOff,
-      occupying,
-      positive,
-      enforceWhenUndefined,
-    ] = await Promise.all([
-      this.holidayService.findForDate(tenantId, branchId, dateStr),
-      this.blockedService.findOverlapping(
-        tenantId,
-        branchId,
-        start,
-        end,
-        staffId,
-      ),
-      this.staffTimeOff.isOffOn(tenantId, staffId, dateStr),
-      this.findOccupying(tenantId, branchId, start, end, {
-        staffId,
-        excludeAppointmentId: opts.excludeAppointmentId,
-        manager: opts.manager,
-        bufferMinutes: staff.booking_buffer_minutes,
-      }),
-      this.computePositiveWindows(
-        tenantId,
-        branchId,
-        staffId,
-        dateStr,
-        dayStart,
-        dayEnd,
-        zone,
-      ),
-      this.enforceWorkingHours(tenantId, opts.manager),
-    ]);
+    const [holidays, blocked, timeOff, occupying, positive] = await Promise.all(
+      [
+        this.holidayService.findForDate(tenantId, branchId, dateStr),
+        this.blockedService.findOverlapping(
+          tenantId,
+          branchId,
+          start,
+          end,
+          staffId,
+        ),
+        this.staffTimeOff.isOffOn(tenantId, staffId, dateStr),
+        this.findOccupying(tenantId, branchId, start, end, {
+          staffId,
+          excludeAppointmentId: opts.excludeAppointmentId,
+          manager: opts.manager,
+          bufferMinutes: staff.booking_buffer_minutes,
+        }),
+        this.computePositiveWindows(
+          tenantId,
+          branchId,
+          staffId,
+          dateStr,
+          dayStart,
+          dayEnd,
+          zone,
+        ),
+      ],
+    );
 
     const holiday = holidays.length > 0;
     const isBlocked = blocked.length > 0;
     const occupied = occupying.length > 0;
 
-    let outsideAvailability = false;
-    if (positive.length > 0) {
-      outsideAvailability =
-        subtractIntervals({ start, end }, positive).length > 0;
-    } else if (enforceWhenUndefined) {
-      // Nothing configured for this staff member on this day. Whether that
-      // means "unrestricted" or "unavailable" is the clinic's own decision —
-      // see `enforceWorkingHours`.
-      outsideAvailability = true;
-    }
+    // Nothing configured for this staff member on this day means NOT
+    // bookable — a fixed system rule (see the class docstring), not a
+    // per-clinic choice.
+    const outsideAvailability =
+      positive.length > 0
+        ? subtractIntervals({ start, end }, positive).length > 0
+        : true;
 
     // Prose and codes are built together so they can never drift apart: the
     // prose is what a human (or the AI assistant) reads, the code is what a
@@ -503,36 +488,6 @@ export class AvailabilityService {
       },
       occupyingAppointmentIds: occupying.map((a) => a.id),
     };
-  }
-
-  /**
-   * Does THIS clinic require an explicitly configured working window before a
-   * staff member can be booked?
-   *
-   * `tenant_settings.enforce_staff_working_hours` — default `false`, so every
-   * existing clinic keeps booking exactly as it did. A clinic that maintains
-   * `StaffSchedule` / `WorkingHour` rows turns it on and "no schedule that day"
-   * starts meaning "not bookable that day" instead of "no constraint".
-   *
-   * Read through the caller's `manager` when there is one, so the booking
-   * transaction decides on the same snapshot as the rest of its validation. A
-   * missing settings row falls back to ENFORCE_AVAILABILITY_WHEN_UNDEFINED
-   * rather than inventing an answer.
-   */
-  private async enforceWorkingHours(
-    tenantId: string,
-    manager?: EntityManager,
-  ): Promise<boolean> {
-    const repo = manager
-      ? manager.getRepository(TenantSetting)
-      : this.tenantSettings;
-    const row = await repo.findOne({
-      where: { tenant: { id: tenantId } },
-      select: { id: true, enforce_staff_working_hours: true },
-    });
-    return (
-      row?.enforce_staff_working_hours ?? ENFORCE_AVAILABILITY_WHEN_UNDEFINED
-    );
   }
 
   // ──────────────────────────── Private helpers ──────────────────────────── //

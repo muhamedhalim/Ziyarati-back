@@ -86,19 +86,13 @@ const S_SETTINGS = {
         'Whether bookings are auto-confirmed or require staff approval.',
     },
     paymentRequired: { type: 'boolean', example: false },
-    cancellationHours: {
-      type: 'number',
-      example: 24,
+    reviewRequestDelayMinutes: {
+      type: 'array',
+      items: { type: 'number', enum: [30, 60, 120] },
+      example: [30, 120],
       description:
-        'Hours before appointment within which cancellation is blocked.',
+        'Which delays (minutes after the consultation ENDS) send a post-visit WhatsApp review request. Any subset of 30/60/120; [] = never sent automatically.',
     },
-    feedbackDelayMinutes: {
-      type: 'number',
-      example: 360,
-      description:
-        'Minutes after appointment before the feedback request is sent.',
-    },
-    defaultLanguage: { type: 'string', example: 'ar' },
     currency: { type: 'string', example: 'SAR' },
     botEnabled: { type: 'boolean', example: true },
   },
@@ -394,10 +388,14 @@ current values.
 **Key settings:**
 - \`bookingConfirmation\`: \`AUTO\` (instant confirmation) or \`MANUAL\`
   (staff must approve each booking).
-- \`cancellationHours\`: How many hours before the appointment
-  cancellation is blocked (0 = always allowed).
+- \`reviewRequestDelayMinutes\`: Which delays (any subset of 30/60/120
+  minutes after the consultation ENDS) send a post-visit WhatsApp review
+  request. \`[]\` = never sent automatically.
 - \`botEnabled\`: Enables/disables the WhatsApp AI chatbot for this
   clinic.
+
+Staff working-hours enforcement is a fixed system requirement, not a
+setting on this endpoint — see \`AvailabilityService\`.
 
 **Who can call this:** Clinic Owner or Manager.
 
@@ -406,7 +404,8 @@ current values.
   })
   @ApiOkResponse({ description: 'Settings updated.', schema: S_SETTINGS })
   @ApiBadRequestResponse({
-    description: 'Validation failed (e.g. cancellationHours > 720).',
+    description:
+      'Validation failed (e.g. an unsupported reviewRequestDelayMinutes value).',
     schema: S_ERROR,
   })
   @ApiUnauthorizedResponse({

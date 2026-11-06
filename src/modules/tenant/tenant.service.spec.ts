@@ -38,7 +38,10 @@ describe('TenantService', () => {
         TenantService,
         { provide: getRepositoryToken(Tenant), useValue: tenants },
         { provide: getRepositoryToken(TenantSetting), useValue: settings },
-        { provide: getRepositoryToken(TenantApprovalEvent), useValue: approvalEvents },
+        {
+          provide: getRepositoryToken(TenantApprovalEvent),
+          useValue: approvalEvents,
+        },
         { provide: DataSource, useValue: dataSource },
       ],
     }).compile();
@@ -48,7 +51,11 @@ describe('TenantService', () => {
   afterEach(() => jest.clearAllMocks());
 
   describe('create', () => {
-    const dto = { name: 'Clinic', slug: 'clinic', contactEmail: 'c@x.com' } as any;
+    const dto = {
+      name: 'Clinic',
+      slug: 'clinic',
+      contactEmail: 'c@x.com',
+    } as any;
 
     it('creates a tenant with default settings and a CREATED audit event', async () => {
       tenants.findOne.mockResolvedValueOnce(null); // slug free
@@ -56,8 +63,14 @@ describe('TenantService', () => {
 
       await service.create(dto, 'admin-1');
 
-      expect(manager.create).toHaveBeenCalledWith(Tenant, expect.objectContaining({ slug: 'clinic' }));
-      expect(manager.create).toHaveBeenCalledWith(TenantSetting, expect.any(Object));
+      expect(manager.create).toHaveBeenCalledWith(
+        Tenant,
+        expect.objectContaining({ slug: 'clinic' }),
+      );
+      expect(manager.create).toHaveBeenCalledWith(
+        TenantSetting,
+        expect.any(Object),
+      );
       expect(manager.create).toHaveBeenCalledWith(
         TenantApprovalEvent,
         expect.objectContaining({ action: 'CREATED', acted_by: 'admin-1' }),
@@ -66,13 +79,17 @@ describe('TenantService', () => {
 
     it('rejects a taken slug', async () => {
       tenants.findOne.mockResolvedValueOnce({ id: 'existing' });
-      await expect(service.create(dto, 'admin-1')).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+      await expect(service.create(dto, 'admin-1')).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+      });
     });
 
     it('rejects a contact email already in use', async () => {
       tenants.findOne.mockResolvedValueOnce(null); // slug free
       tenants.findOne.mockResolvedValueOnce({ id: 'existing' }); // email taken
-      await expect(service.create(dto, 'admin-1')).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+      await expect(service.create(dto, 'admin-1')).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+      });
     });
   });
 
@@ -158,7 +175,10 @@ describe('TenantService', () => {
 
       await service.approve('ten-1', 'admin-1');
 
-      expect(manager.create).not.toHaveBeenCalledWith(Branch, expect.anything());
+      expect(manager.create).not.toHaveBeenCalledWith(
+        Branch,
+        expect.anything(),
+      );
     });
   });
 
@@ -173,18 +193,63 @@ describe('TenantService', () => {
     });
 
     it('updates existing settings', async () => {
-      settings.findOne.mockResolvedValueOnce({ id: 'set-1', payment_required: true });
+      settings.findOne.mockResolvedValueOnce({
+        id: 'set-1',
+        payment_required: true,
+      });
       settings.save.mockImplementationOnce(async (s: any) => s);
-      const result = await service.updateSettings('ten-1', { paymentRequired: false } as any);
-      expect(result).toEqual(expect.objectContaining({ payment_required: false }));
+      const result = await service.updateSettings('ten-1', {
+        paymentRequired: false,
+      } as any);
+      expect(result).toEqual(
+        expect.objectContaining({ payment_required: false }),
+      );
+    });
+
+    it('persists the review-request delay selection', async () => {
+      settings.findOne.mockResolvedValueOnce({
+        id: 'set-1',
+        review_request_delay_minutes: [],
+      });
+      settings.save.mockImplementationOnce(async (s: any) => s);
+      const result = await service.updateSettings('ten-1', {
+        reviewRequestDelayMinutes: [30, 120],
+      } as any);
+      expect(result).toEqual(
+        expect.objectContaining({ review_request_delay_minutes: [30, 120] }),
+      );
+    });
+
+    it('preserves the existing review-request delay selection when omitted', async () => {
+      settings.findOne.mockResolvedValueOnce({
+        id: 'set-1',
+        review_request_delay_minutes: [60],
+      });
+      settings.save.mockImplementationOnce(async (s: any) => s);
+      const result = await service.updateSettings('ten-1', {
+        paymentRequired: false,
+      } as any);
+      expect(result).toEqual(
+        expect.objectContaining({ review_request_delay_minutes: [60] }),
+      );
     });
   });
 
   describe('queries', () => {
     it('lists tenants with status filter, search and pagination', async () => {
       tenants.findAndCount.mockResolvedValueOnce([[{ id: 'ten-1' }], 1]);
-      const res = await service.findAll({ page: 1, limit: 20, status: TenantApprovalStatus.APPROVED, search: 'clin' } as any);
-      expect(res).toEqual({ data: [{ id: 'ten-1' }], total: 1, page: 1, limit: 20 });
+      const res = await service.findAll({
+        page: 1,
+        limit: 20,
+        status: TenantApprovalStatus.APPROVED,
+        search: 'clin',
+      } as any);
+      expect(res).toEqual({
+        data: [{ id: 'ten-1' }],
+        total: 1,
+        page: 1,
+        limit: 20,
+      });
     });
 
     it('returns a tenant by id', async () => {
@@ -194,11 +259,17 @@ describe('TenantService', () => {
 
     it('throws when a tenant is not found', async () => {
       tenants.findOne.mockResolvedValueOnce(null);
-      await expect(service.findById('nope')).rejects.toMatchObject({ code: ErrorCode.TENANT_NOT_FOUND });
+      await expect(service.findById('nope')).rejects.toMatchObject({
+        code: ErrorCode.TENANT_NOT_FOUND,
+      });
     });
 
     it('updates the tenant profile', async () => {
-      tenants.findOne.mockResolvedValueOnce({ id: 'ten-1', name: 'Old', contact_email: 'a@x.com' });
+      tenants.findOne.mockResolvedValueOnce({
+        id: 'ten-1',
+        name: 'Old',
+        contact_email: 'a@x.com',
+      });
       tenants.save.mockImplementationOnce(async (t: any) => t);
       const res = await service.updateProfile('ten-1', { name: 'New' } as any);
       expect(res).toEqual(expect.objectContaining({ name: 'New' }));
@@ -206,8 +277,12 @@ describe('TenantService', () => {
 
     it('returns the approval-event history', async () => {
       tenants.findOne.mockResolvedValueOnce({ id: 'ten-1', settings: null });
-      approvalEvents.find.mockResolvedValueOnce([{ id: 'ev-1', action: 'APPROVED' }]);
-      await expect(service.getApprovalEvents('ten-1')).resolves.toEqual([{ id: 'ev-1', action: 'APPROVED' }]);
+      approvalEvents.find.mockResolvedValueOnce([
+        { id: 'ev-1', action: 'APPROVED' },
+      ]);
+      await expect(service.getApprovalEvents('ten-1')).resolves.toEqual([
+        { id: 'ev-1', action: 'APPROVED' },
+      ]);
     });
   });
 });

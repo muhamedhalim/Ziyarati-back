@@ -24,7 +24,11 @@ import { AppointmentService } from './AppointmentService';
 import { AppointmentHistory } from './AppointmentHistory';
 import { AppointmentStatusLog } from './AppointmentStatusLog';
 import { AppointmentNote } from './AppointmentNote';
-import { AppointmentSource, AppointmentStatus, AppointmentPaymentStatus } from '../enums';
+import {
+  AppointmentSource,
+  AppointmentStatus,
+  AppointmentPaymentStatus,
+} from '../enums';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
 
 @Entity('appointments')
@@ -33,7 +37,10 @@ import { decimalTransformer } from '../../common/transformers/decimal.transforme
 @Index(['customer', 'start_at'])
 @Index(['branch', 'status', 'start_at']) // status-filtered calendar queries
 @Check('appointments_end_after_start', '"end_at" > "start_at"')
-@Check('appointments_total_nonneg', '"total_amount" IS NULL OR "total_amount" >= 0')
+@Check(
+  'appointments_total_nonneg',
+  '"total_amount" IS NULL OR "total_amount" >= 0',
+)
 export class Appointment {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -73,6 +80,17 @@ export class Appointment {
     default: AppointmentStatus.PENDING_PAYMENT,
   })
   status!: AppointmentStatus;
+
+  /**
+   * When the consultation actually ENDED — set once, the moment status
+   * transitions to COMPLETED (`AppointmentsService.changeStatus`). This, not
+   * `created_at` and not the scheduled `end_at`, is the anchor the
+   * post-visit review-request delays (`TenantSetting.review_request_delay_minutes`)
+   * are computed from. `COMPLETED` is a terminal status (see
+   * `TERMINAL_STATUSES`), so once set this never changes.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  completed_at?: Date | null;
 
   /** Payment axis (separate from scheduling) — authoritative "is it paid?". */
   @Column({
@@ -120,28 +138,16 @@ export class Appointment {
   })
   booked_by?: User;
 
-  @OneToMany(
-    () => AppointmentService,
-    (service) => service.appointment,
-  )
+  @OneToMany(() => AppointmentService, (service) => service.appointment)
   services!: AppointmentService[];
 
-  @OneToMany(
-    () => AppointmentHistory,
-    (history) => history.appointment,
-  )
+  @OneToMany(() => AppointmentHistory, (history) => history.appointment)
   history!: AppointmentHistory[];
 
-  @OneToMany(
-    () => AppointmentStatusLog,
-    (log) => log.appointment,
-  )
+  @OneToMany(() => AppointmentStatusLog, (log) => log.appointment)
   statusLogs!: AppointmentStatusLog[];
 
-  @OneToMany(
-    () => AppointmentNote,
-    (note) => note.appointment,
-  )
+  @OneToMany(() => AppointmentNote, (note) => note.appointment)
   appointmentNotes!: AppointmentNote[];
 
   /** Optimistic-locking guard — concurrent edits to the same appointment fail

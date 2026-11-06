@@ -1,14 +1,16 @@
 import {
+  ArrayUnique,
+  IsArray,
   IsBoolean,
   IsIn,
-  IsInt,
   IsOptional,
   IsString,
-  Max,
   MaxLength,
-  Min,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+
+/** The only review-request delays the frontend offers and the backend schedules. */
+export const SUPPORTED_REVIEW_REQUEST_DELAY_MINUTES = [30, 60, 120] as const;
 
 export class UpdateTenantSettingsDto {
   @ApiPropertyOptional({
@@ -32,43 +34,20 @@ export class UpdateTenantSettingsDto {
 
   @ApiPropertyOptional({
     description:
-      'Number of hours before the appointment within which cancellation is blocked. 0 = always allowed. Maximum 720 hours (30 days).',
-    minimum: 0,
-    maximum: 720,
-    example: 24,
+      'Which delays (in minutes, after the consultation ENDS) to send a post-visit WhatsApp review/feedback request at. Any subset of 30/60/120; each selected value sends its own independent, idempotent request. Omit or send `[]` to never send one automatically.',
+    type: [Number],
+    enum: SUPPORTED_REVIEW_REQUEST_DELAY_MINUTES,
+    example: [30, 120],
   })
   @IsOptional()
-  @IsInt()
-  @Min(0)
-  @Max(720) // up to 30 days
-  cancellationHours?: number;
+  @IsArray()
+  @ArrayUnique()
+  @IsIn([...SUPPORTED_REVIEW_REQUEST_DELAY_MINUTES], { each: true })
+  reviewRequestDelayMinutes?: number[];
 
   @ApiPropertyOptional({
     description:
-      'Minutes after an appointment before the post-visit feedback request is sent. Default 360 (6 hours). Maximum 10080 (7 days). Set to 0 to send immediately.',
-    minimum: 0,
-    maximum: 10080,
-    example: 360,
-  })
-  /** Delay before the post-appointment feedback request (default 360 = 6h). */
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  @Max(10080) // up to 7 days
-  feedbackDelayMinutes?: number;
-
-  @ApiPropertyOptional({
-    description: 'Default display language for the clinic\'s patient-facing interfaces (BCP 47 language tag).',
-    example: 'ar',
-    maxLength: 10,
-  })
-  @IsOptional()
-  @IsString()
-  @MaxLength(10)
-  defaultLanguage?: string;
-
-  @ApiPropertyOptional({
-    description: 'Default currency code (ISO 4217) used for billing and invoices.',
+      'Default currency code (ISO 4217) used for billing and invoices.',
     example: 'SAR',
     maxLength: 10,
   })
@@ -85,15 +64,6 @@ export class UpdateTenantSettingsDto {
   @IsOptional()
   @IsBoolean()
   botEnabled?: boolean;
-
-  @ApiPropertyOptional({
-    description:
-      'Whether a staff member must have a configured working window (staff schedule ∩ branch working hours, or a calendar slot) before they can be booked at a given time. When false (the default), a staff member with nothing configured for that day has no working-hours constraint — holidays, time off, blocked periods and double-booking are still enforced. Turn this on once the clinic maintains its schedules.',
-    example: false,
-  })
-  @IsOptional()
-  @IsBoolean()
-  enforceStaffWorkingHours?: boolean;
 
   @ApiPropertyOptional({
     description:

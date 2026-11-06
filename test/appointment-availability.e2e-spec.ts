@@ -38,7 +38,6 @@ import { BlockedSlot } from '../src/entities/Calendar&Appointments/BlockedSlot';
 import { Holiday } from '../src/entities/Calendar&Appointments/Holiday';
 import { Branch } from '../src/entities/SaaS-Core/Branch';
 import { Tenant } from '../src/entities/SaaS-Core/Tenant';
-import { TenantSetting } from '../src/entities/SaaS-Core/TenantSetting';
 import { Customer } from '../src/entities/CRM/Customer';
 import { Service } from '../src/entities/Services/Service';
 import { StaffProfile } from '../src/entities/Staff/StaffProfile';
@@ -224,22 +223,6 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     );
   }
 
-  const setEnforceWorkingHours = async (
-    tenantId: string,
-    on: boolean,
-  ): Promise<void> => {
-    const repo = e2e.dataSource.getRepository(TenantSetting);
-    const existing = await repo.findOne({ where: { tenant: { id: tenantId } } });
-    await repo.save(
-      existing
-        ? { ...existing, enforce_staff_working_hours: on }
-        : repo.create({
-            tenant: { id: tenantId } as Tenant,
-            enforce_staff_working_hours: on,
-          }),
-    );
-  };
-
   beforeAll(async () => {
     e2e = await createE2eApp();
     clinic = await createClinic('availability');
@@ -264,7 +247,6 @@ describe('Appointment staff-availability enforcement (container-backed) — real
       `DELETE FROM staff_time_off WHERE "tenantId" = $1`,
       [clinic.owner.tenantId],
     );
-    await setEnforceWorkingHours(clinic.owner.tenantId, false);
   });
 
   afterAll(async () => {
@@ -293,8 +275,7 @@ describe('Appointment staff-availability enforcement (container-backed) — real
   // ─────────────────────── Working-hours enforcement ───────────────────── //
 
   it('rejects a window outside the configured working hours', async () => {
-    // 03:00 is outside the 09:00–17:00 schedule that IS configured, so this is
-    // refused regardless of the per-clinic strictness flag.
+    // 03:00 is outside the 09:00–17:00 schedule that IS configured.
     const res = await book(clinic, at('03:00'));
     expect(res.status).toBe(409);
     expect(res.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
@@ -303,17 +284,11 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     );
   });
 
-  it('allows any hour on a day with NO schedule configured while the clinic has not opted in', async () => {
+  it('rejects any hour on a day with NO schedule configured — a fixed system requirement, not a per-clinic opt-in', async () => {
     // Thursday: no WorkingHour, no StaffSchedule, nothing configured at all.
-    // Default behaviour is permissive so clinics that never maintain schedules
-    // are not locked out of their own calendar.
-    await setEnforceWorkingHours(clinic.owner.tenantId, false);
-    const res = await book(clinic, '2031-05-15T03:00:00.000Z');
-    expect(res.status).toBe(201);
-  });
-
-  it('rejects the same unconfigured day once the clinic opts into strict working hours', async () => {
-    await setEnforceWorkingHours(clinic.owner.tenantId, true);
+    // Staff working-hours enforcement is unconditional (AvailabilityService),
+    // so "nothing configured" always means "not bookable" — there is no
+    // tenant setting left to opt out of this.
     const res = await book(clinic, '2031-05-15T03:00:00.000Z');
     expect(res.status).toBe(409);
     expect(res.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
@@ -349,7 +324,12 @@ describe('Appointment staff-availability enforcement (container-backed) — real
   });
 
   it('does not block on a CANCELLED appointment — cancelling frees the slot immediately', async () => {
-    await seedAppointment(clinic, '10:00', '11:00', AppointmentStatus.CANCELLED);
+    await seedAppointment(
+      clinic,
+      '10:00',
+      '11:00',
+      AppointmentStatus.CANCELLED,
+    );
     const res = await book(clinic, at('10:00'));
     expect(res.status).toBe(201);
   });
@@ -454,7 +434,9 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     const second = await book(clinic, at('10:00'));
     expect(second.status).toBe(409);
     expect(second.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
-    expect(second.body.context.reasonCodes).toContain(BookabilityReason.OCCUPIED);
+    expect(second.body.context.reasonCodes).toContain(
+      BookabilityReason.OCCUPIED,
+    );
   });
 
   it('reception books first, then the AI is rejected for the same slot', async () => {

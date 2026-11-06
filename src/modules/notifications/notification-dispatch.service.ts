@@ -5,6 +5,7 @@ import { Repository } from 'typeorm';
 
 import { ScheduledNotification } from '../../entities/Notifications/ScheduledNotification';
 import { Customer } from '../../entities/CRM/Customer';
+import { AppointmentStatus } from '../../entities/enums';
 import { AppError } from '../../common/errors';
 
 import { NotificationLogService } from './notification-log.service';
@@ -15,6 +16,7 @@ import {
   NOTIFICATION_STATUS,
   PROCESSING_STALE_MS,
   RECIPIENT_TYPE,
+  REVIEW_REQUEST_TEMPLATE_TYPE,
 } from './notification.constants';
 import { TransientNotificationError } from './notification-dispatch.errors';
 import { QueueService } from '../../queue/queue.service';
@@ -65,17 +67,25 @@ export class NotificationDispatchService {
     private readonly config: ConfigService,
   ) {}
 
-  async processScheduled(tenantId: string, id: string): Promise<DispatchOutcome> {
+  async processScheduled(
+    tenantId: string,
+    id: string,
+  ): Promise<DispatchOutcome> {
     // 1. CLAIM
     const claim = await this.scheduled
       .createQueryBuilder()
       .update(ScheduledNotification)
-      .set({ status: NOTIFICATION_STATUS.PROCESSING, attempts: () => 'attempts + 1', processing_at: () => 'now()' })
+      .set({
+        status: NOTIFICATION_STATUS.PROCESSING,
+        attempts: () => 'attempts + 1',
+        processing_at: () => 'now()',
+      })
       .where('id = :id', { id })
       .andWhere('"tenantId" = :tenantId', { tenantId })
       .andWhere('status IN (:...claimable)', { claimable: CLAIMABLE_STATUSES })
       .execute();
-    if ((claim.affected ?? 0) === 0) return { status: 'noop', reason: 'already-claimed-or-terminal' };
+    if ((claim.affected ?? 0) === 0)
+      return { status: 'noop', reason: 'already-claimed-or-terminal' };
 
     const notification = await this.scheduled.findOne({
       where: { id, tenant: { id: tenantId } },
@@ -83,16 +93,57 @@ export class NotificationDispatchService {
     });
     if (!notification) return { status: 'noop', reason: 'vanished' };
 
-    const channel = notification.template?.channel ?? NOTIFICATION_CHANNEL.IN_APP;
+    const channel =
+      notification.template?.channel ?? NOTIFICATION_CHANNEL.IN_APP;
     if (channel !== NOTIFICATION_CHANNEL.WHATSAPP) {
-      return this.permanent(tenantId, notification, channel, `no provider for channel "${channel}"`);
+      return this.permanent(
+        tenantId,
+        notification,
+        channel,
+        `no provider for channel "${channel}"`,
+      );
     }
-    if (notification.recipient_type !== RECIPIENT_TYPE.CUSTOMER || !notification.recipient_id) {
-      return this.permanent(tenantId, notification, channel, 'WhatsApp notifications require a CUSTOMER recipient');
+    if (
+      notification.recipient_type !== RECIPIENT_TYPE.CUSTOMER ||
+      !notification.recipient_id
+    ) {
+      return this.permanent(
+        tenantId,
+        notification,
+        channel,
+        'WhatsApp notifications require a CUSTOMER recipient',
+      );
     }
-    const providerTemplateId = await this.resolveProviderTemplateId(tenantId, notification);
+    const providerTemplateId = await this.resolveProviderTemplateId(
+      tenantId,
+      notification,
+    );
     if (!providerTemplateId) {
-      return this.permanent(tenantId, notification, channel, 'template not linked to an approved WhatsApp template');
+      return this.permanent(
+        tenantId,
+        notification,
+        channel,
+        'template not linked to an approved WhatsApp template',
+      );
+    }
+
+    // Review requests specifically must not go out for an appointment that
+    // is no longer eligible by the time the delayed job fires (e.g. a
+    // correction tool introduced later re-opens a COMPLETED appointment, or
+    // it was soft-deleted after scheduling). Scoped to this one template
+    // type deliberately — other notification kinds (reminders, confirmations)
+    // have no such requirement and this re-check costs an extra guard only
+    // where the spec demands it.
+    if (notification.template?.type === REVIEW_REQUEST_TEMPLATE_TYPE) {
+      const appt = notification.appointment;
+      if (!appt || appt.status !== AppointmentStatus.COMPLETED) {
+        return this.permanent(
+          tenantId,
+          notification,
+          channel,
+          'appointment no longer eligible for a review request',
+        );
+      }
     }
 
     // 2. RATE LIMIT (per tenant).
@@ -100,8 +151,12 @@ export class NotificationDispatchService {
       ratePerMinute: NOTIF_RATE_PER_MIN,
     });
     if (!decision.allowed) {
-      await this.scheduled.update({ id }, { status: NOTIFICATION_STATUS.SCHEDULED, processing_at: null });
-      const retryAfterMs = decision.reason === 'RATE' ? decision.retryAfterMs : 60_000;
+      await this.scheduled.update(
+        { id },
+        { status: NOTIFICATION_STATUS.SCHEDULED, processing_at: null },
+      );
+      const retryAfterMs =
+        decision.reason === 'RATE' ? decision.retryAfterMs : 60_000;
       return { status: 'rate_limited', retryAfterMs };
     }
 
@@ -115,7 +170,11 @@ export class NotificationDispatchService {
       // re-send; settle terminal and let the delivery webhook reflect reality.
       await this.scheduled.update(
         { id },
-        { status: NOTIFICATION_STATUS.FAILED, processing_at: null, failure_reason: 'duplicate-send-prevented' },
+        {
+          status: NOTIFICATION_STATUS.FAILED,
+          processing_at: null,
+          failure_reason: 'duplicate-send-prevented',
+        },
       );
       return { status: 'noop', reason: 'duplicate-send-prevented' };
     }
@@ -123,27 +182,47 @@ export class NotificationDispatchService {
     // 4. DELEGATE to the WhatsApp send path (per-tenant account + template + quota).
     const sendDto: SendTemplateMessageDto = {
       customerId: notification.recipient_id,
-      variables: { ...(notification.template?.variables ?? {}), ...(notification.variables ?? {}) },
+      variables: {
+        ...(notification.template?.variables ?? {}),
+        ...(notification.variables ?? {}),
+      },
     };
     let res;
     try {
-      res = await this.whatsapp.sendTemplateMessage(tenantId, providerTemplateId, sendDto);
+      res = await this.whatsapp.sendTemplateMessage(
+        tenantId,
+        providerTemplateId,
+        sendDto,
+      );
     } catch (err) {
       // Validation / quota / account errors are PERMANENT (no retry).
-      const reason = err instanceof AppError ? err.message : (err as Error)?.message ?? 'send failed';
+      const reason =
+        err instanceof AppError
+          ? err.message
+          : ((err as Error)?.message ?? 'send failed');
       return this.permanent(tenantId, notification, channel, reason);
     }
 
     // 5. CLASSIFY.
     if (res?.status === 'SENT' && res.providerMessageId) {
-      return this.markSent(tenantId, notification, channel, res.providerMessageId);
+      return this.markSent(
+        tenantId,
+        notification,
+        channel,
+        res.providerMessageId,
+      );
     }
 
     // Returned FAILED = provider send failure → TRANSIENT: re-schedule + retry.
     const reason = 'whatsapp provider send failed';
     await this.scheduled.update(
       { id },
-      { status: NOTIFICATION_STATUS.SCHEDULED, processing_at: null, send_attempted: false, failure_reason: reason },
+      {
+        status: NOTIFICATION_STATUS.SCHEDULED,
+        processing_at: null,
+        send_attempted: false,
+        failure_reason: reason,
+      },
     );
     await this.logs.record(tenantId, {
       templateId: notification.template?.id,
@@ -157,19 +236,33 @@ export class NotificationDispatchService {
   }
 
   /** DLQ reconcile: terminal FAILED so the sweep stops re-queuing it. */
-  async markDeadLettered(tenantId: string, id: string, reason: string): Promise<void> {
+  async markDeadLettered(
+    tenantId: string,
+    id: string,
+    reason: string,
+  ): Promise<void> {
     const res = await this.scheduled
       .createQueryBuilder()
       .update(ScheduledNotification)
-      .set({ status: NOTIFICATION_STATUS.FAILED, processing_at: null, failure_reason: reason })
+      .set({
+        status: NOTIFICATION_STATUS.FAILED,
+        processing_at: null,
+        failure_reason: reason,
+      })
       .where('id = :id', { id })
       .andWhere('"tenantId" = :tenantId', { tenantId })
       .andWhere('status IN (:...notTerminal)', {
-        notTerminal: [NOTIFICATION_STATUS.PROCESSING, NOTIFICATION_STATUS.SCHEDULED],
+        notTerminal: [
+          NOTIFICATION_STATUS.PROCESSING,
+          NOTIFICATION_STATUS.SCHEDULED,
+        ],
       })
       .execute();
     if ((res.affected ?? 0) > 0) {
-      await this.logs.record(tenantId, { status: NOTIFICATION_STATUS.FAILED, errorMessage: `dead-lettered: ${reason}` });
+      await this.logs.record(tenantId, {
+        status: NOTIFICATION_STATUS.FAILED,
+        errorMessage: `dead-lettered: ${reason}`,
+      });
     }
   }
 
@@ -188,9 +281,12 @@ export class NotificationDispatchService {
    * a distinct terminal state an operator can inspect and, if the provider
    * console confirms no send occurred, force via the audited retry() override.
    */
-  async reapAndRequeue(
-    batch = 1000,
-  ): Promise<{ reclaimed: number; strandedForReview: number; requeued: number; purgedLogs: number }> {
+  async reapAndRequeue(batch = 1000): Promise<{
+    reclaimed: number;
+    strandedForReview: number;
+    requeued: number;
+    purgedLogs: number;
+  }> {
     const staleBefore = new Date(Date.now() - PROCESSING_STALE_MS);
     const reclaim = await this.scheduled
       .createQueryBuilder()
@@ -207,7 +303,8 @@ export class NotificationDispatchService {
       .set({
         status: NOTIFICATION_STATUS.SEND_UNCERTAIN,
         processing_at: null,
-        failure_reason: 'stale-processing-after-send-attempt: verify with the provider before retrying',
+        failure_reason:
+          'stale-processing-after-send-attempt: verify with the provider before retrying',
       })
       .where('status = :proc', { proc: NOTIFICATION_STATUS.PROCESSING })
       .andWhere('processing_at < :staleBefore', { staleBefore })
@@ -225,7 +322,9 @@ export class NotificationDispatchService {
       .getRawMany<{ id: string; tenantId: string }>();
     if (due.length > 0) {
       await this.queue.enqueueNotificationDispatchBulk(
-        due.filter((r) => r.tenantId).map((r) => ({ tenantId: r.tenantId, notificationId: r.id })),
+        due
+          .filter((r) => r.tenantId)
+          .map((r) => ({ tenantId: r.tenantId, notificationId: r.id })),
       );
     }
 
@@ -261,7 +360,8 @@ export class NotificationDispatchService {
         where: { id: notification.recipient_id, tenant: { id: tenantId } },
         select: { id: true, preferred_locale: true },
       });
-      const locale = customer?.preferred_locale ?? this.config.get<string>('DEFAULT_LOCALE');
+      const locale =
+        customer?.preferred_locale ?? this.config.get<string>('DEFAULT_LOCALE');
       if (locale === 'ar') return template.provider_template_id_ar;
     }
     return template?.provider_template_id;
@@ -286,10 +386,17 @@ export class NotificationDispatchService {
         },
       );
     } catch (err) {
-      this.logger.warn(`provider_ref collision for notification=${notification.id} (reconciling): ${(err as Error)?.message}`);
+      this.logger.warn(
+        `provider_ref collision for notification=${notification.id} (reconciling): ${(err as Error)?.message}`,
+      );
       await this.scheduled.update(
         { id: notification.id, status: NOTIFICATION_STATUS.PROCESSING },
-        { status: NOTIFICATION_STATUS.SENT, delivery_status: DELIVERY_STATUS.ACCEPTED, sent_at: new Date(), processing_at: null },
+        {
+          status: NOTIFICATION_STATUS.SENT,
+          delivery_status: DELIVERY_STATUS.ACCEPTED,
+          sent_at: new Date(),
+          processing_at: null,
+        },
       );
     }
     await this.logs.record(tenantId, {
@@ -312,7 +419,11 @@ export class NotificationDispatchService {
   ): Promise<DispatchOutcome> {
     await this.scheduled.update(
       { id: notification.id },
-      { status: NOTIFICATION_STATUS.FAILED, processing_at: null, failure_reason: reason },
+      {
+        status: NOTIFICATION_STATUS.FAILED,
+        processing_at: null,
+        failure_reason: reason,
+      },
     );
     await this.logs.record(tenantId, {
       templateId: notification.template?.id,

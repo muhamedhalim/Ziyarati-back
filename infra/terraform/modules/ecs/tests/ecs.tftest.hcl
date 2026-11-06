@@ -1,0 +1,208 @@
+mock_provider "aws" {
+  source = "../../testing/aws"
+}
+
+variables {
+  name                     = "zt-test"
+  environment              = "production"
+  region                   = "me-central-1"
+  repository_url           = "123456789012.dkr.ecr.me-central-1.amazonaws.com/ziyaratech/backend"
+  image_tag                = "abc123"
+  app_subnet_ids           = ["subnet-a", "subnet-b"]
+  api_security_group_id    = "sg-api"
+  worker_security_group_id = "sg-worker"
+  target_group_arn         = "arn:aws:elasticloadbalancing:me-central-1:123456789012:targetgroup/zt/abc"
+  api = {
+    cpu = 1024, memory = 2048, desired_count = 2, min_count = 2, max_count = 6, cpu_target = 60
+  }
+  worker = {
+    cpu = 512, memory = 1024, desired_count = 1, min_count = 1, max_count = 3, cpu_target = 70
+  }
+  common_environment        = { NODE_ENV = "production" }
+  worker_environment        = { WORKER_ROLE = "all" }
+  database_url_secret_arn   = "arn:aws:secretsmanager:me-central-1:123456789012:secret:zt/production/database-url-AbCdEf"
+  redis_url_secret_arn      = "arn:aws:secretsmanager:me-central-1:123456789012:secret:zt/production/redis-url-AbCdEf"
+  app_secret_arn            = "arn:aws:secretsmanager:me-central-1:123456789012:secret:zt/production/app-AbCdEf"
+  api_app_secret_keys       = ["JWT_ACCESS_SECRET"]
+  worker_app_secret_keys    = ["JWT_ACCESS_SECRET"]
+  migrate_app_secret_keys   = []
+  kms_key_arn               = "arn:aws:kms:me-central-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+  uploads_bucket_arn        = "arn:aws:s3:::zt-test-uploads-123456789012"
+  ses_identity_arn          = "arn:aws:ses:me-central-1:123456789012:identity/ziyaratech.com"
+  ses_configuration_set_arn = "arn:aws:ses:me-central-1:123456789012:configuration-set/zt-test"
+  ses_feedback_queue_arn    = "arn:aws:sqs:me-central-1:123456789012:zt-test-ses-feedback"
+  rds_endpoint              = "zt-test-pg.abc.me-central-1.rds.amazonaws.com"
+  rds_database_name         = "ziyarati"
+  rds_master_username       = "ziyarati_admin"
+  rds_master_secret_arn     = "arn:aws:secretsmanager:me-central-1:123456789012:secret:rds!db-mock-AbCdEf"
+}
+
+run "secrets_are_injected_never_in_plain_env" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for c in ["api", "worker"] : !anytrue([
+        for e in jsondecode(c == "api" ? aws_ecs_task_definition.api.container_definitions : aws_ecs_task_definition.worker.container_definitions)[0].environment :
+        contains(["DATABASE_URL", "REDIS_URL", "JWT_ACCESS_SECRET"], e.name)
+      ])
+    ])
+    error_message = "Secrets must come from Secrets Manager, never plain environment"
+  }
+
+  assert {
+    condition = (
+      contains([for s in jsondecode(aws_ecs_task_definition.api.container_definitions)[0].secrets : s.valueFrom], var.database_url_secret_arn) &&
+      contains([for s in jsondecode(aws_ecs_task_definition.api.container_definitions)[0].secrets : s.valueFrom], "${var.app_secret_arn}:JWT_ACCESS_SECRET::")
+    )
+    error_message = "API must receive DATABASE_URL and JSON-key app secrets via valueFrom"
+  }
+
+  assert {
+    condition     = !contains([for s in jsondecode(aws_ecs_task_definition.migrate.container_definitions)[0].secrets : s.name], "REDIS_URL")
+    error_message = "The migrate task needs no Redis credentials"
+  }
+}
+
+run "tasks_are_private_and_hardened" {
+  command = plan
+
+  assert {
+    condition = (
+      aws_ecs_service.api.network_configuration[0].assign_public_ip == false &&
+      aws_ecs_service.worker.network_configuration[0].assign_public_ip == false
+    )
+    error_message = "Tasks must not get public IPs"
+  }
+
+  assert {
+    condition     = jsondecode(aws_ecs_task_definition.api.container_definitions)[0].readonlyRootFilesystem == true
+    error_message = "Read-only root filesystem is on when ECS Exec is off"
+  }
+
+  assert {
+    condition = (
+      aws_ecs_service.api.deployment_circuit_breaker[0].enable &&
+      aws_ecs_service.api.deployment_circuit_breaker[0].rollback
+    )
+    error_message = "Circuit breaker with rollback is the automatic bad-deploy recovery"
+  }
+
+  assert {
+    condition     = jsondecode(aws_ecs_task_definition.worker.container_definitions)[0].command == ["node", "dist/src/worker.js"]
+    error_message = "Worker must run the worker root"
+  }
+}
+
+run "runtime_iam_has_no_wildcard_actions" {
+  command = plan
+
+  assert {
+    condition = alltrue(flatten([
+      for doc in [data.aws_iam_policy_document.storage_and_email, data.aws_iam_policy_document.worker_feedback, data.aws_iam_policy_document.execution_secrets] : [
+        for s in doc.statement : [for a in s.actions : a != "*" && !endswith(a, ":*")]
+      ]
+    ]))
+    error_message = "Task/execution role policies must not grant wildcard actions"
+  }
+}
+
+run "exec_forces_writable_root" {
+  command = plan
+
+  variables {
+    enable_execute_command = true
+  }
+
+  assert {
+    condition     = jsondecode(aws_ecs_task_definition.api.container_definitions)[0].readonlyRootFilesystem == false
+    error_message = "ECS Exec's agent needs a writable root filesystem"
+  }
+}
+
+# WELL-ARCHITECTED-REVIEW.md REL-02: the worker has no ALB, so without its own
+# container health check ECS only notices a process exit, never a wedged loop.
+run "worker_has_a_container_health_check" {
+  command = plan
+
+  assert {
+    condition = (
+      jsondecode(aws_ecs_task_definition.worker.container_definitions)[0].healthCheck.retries == 3 &&
+      jsondecode(aws_ecs_task_definition.worker.container_definitions)[0].healthCheck.startPeriod >= 60
+    )
+    error_message = "Worker container needs a health check with a generous startPeriod"
+  }
+
+  assert {
+    condition     = !can(jsondecode(aws_ecs_task_definition.api.container_definitions)[0].healthCheck)
+    error_message = "The API is health-checked by the ALB; do not double up in the task definition"
+  }
+}
+
+# Application logs may hold personal data if scrubbing misses something:
+# every group has a finite retention and the env CMK.
+run "log_groups_are_retained_and_encrypted" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for g in aws_cloudwatch_log_group.this : g.retention_in_days > 0 && g.kms_key_id == var.kms_key_arn
+    ])
+    error_message = "ECS log groups need a finite retention and the env CMK"
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_log_group.this) == 4
+    error_message = "api, worker, migrate and ops log groups are expected"
+  }
+}
+
+# Perf/cost audit P1-1: Container Insights (~$18-20/month) is off by default and opt-in.
+run "container_insights_is_off_by_default_and_opt_in" {
+  command = plan
+
+  assert {
+    condition     = one([for s in aws_ecs_cluster.this.setting : s.value if s.name == "containerInsights"]) == "disabled"
+    error_message = "Container Insights must be disabled unless asked for"
+  }
+}
+
+run "container_insights_can_be_enabled" {
+  command = plan
+
+  variables {
+    container_insights = "enabled"
+  }
+
+  assert {
+    condition     = one([for s in aws_ecs_cluster.this.setting : s.value if s.name == "containerInsights"]) == "enabled"
+    error_message = "container_insights = enabled must reach the cluster setting"
+  }
+}
+
+# RL-03: the request-count policy is opt-in — off unless a target is given.
+run "request_count_scaling_is_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_appautoscaling_policy.api_requests) == 0
+    error_message = "No request-count policy may exist unless api_requests_per_target_per_min is set"
+  }
+}
+
+run "request_count_scaling_tracks_alb_requests_when_enabled" {
+  command = plan
+
+  variables {
+    api_requests_per_target_per_min  = 1200
+    alb_request_count_resource_label = "app/zt-test/abc/targetgroup/zt/abc"
+  }
+
+  assert {
+    condition = (
+      aws_appautoscaling_policy.api_requests[0].target_tracking_scaling_policy_configuration[0].predefined_metric_specification[0].predefined_metric_type == "ALBRequestCountPerTarget" &&
+      aws_appautoscaling_policy.api_requests[0].target_tracking_scaling_policy_configuration[0].target_value == 1200
+    )
+    error_message = "Enabled request-count scaling must track ALBRequestCountPerTarget at the given target"
+  }
+}
