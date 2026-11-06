@@ -222,3 +222,9 @@ variable "enable_provider_reconcile_alarm" {
   type        = bool
   default     = false
 }
+
+variable "enable_security_event_rules" {
+  description = "P1-04: EventBridge rules that alert on destructive/tamper API calls (KMS, CloudTrail/GuardDuty, Backup, RDS, S3, Secrets Manager, security groups). Regional events only; IAM/root events are global (us-east-1) and not covered."
+  type        = bool
+  default     = true
+}
