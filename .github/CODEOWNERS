@@ -1,0 +1,18 @@
+# P4-02 - who must review changes to the paths where a mistake is hardest to undo.
+#
+# This file does nothing by itself. It takes effect only when branch protection for `master` enables
+# "Require review from Code Owners" - a GitHub setting (Settings > Branches), not code. With a single
+# maintainer that rule cannot be satisfied by the author, so add a second reviewer before enabling it.
+#
+# The last matching pattern wins. Replace/extend the owner list as the team grows.
+
+# CI/CD and everything that can deploy or change cloud infrastructure
+/.github/            @muhamedhalim
+/infra/              @muhamedhalim
+/scripts/ci/         @muhamedhalim
+
+# Schema changes are applied to production by the deploy; they are not rolled back with the image
+/src/migrations/     @muhamedhalim
+
+# Legal / production-gate evidence and the compliance register
+/compliance/         @muhamedhalim

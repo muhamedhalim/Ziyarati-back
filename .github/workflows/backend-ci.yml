@@ -56,6 +56,16 @@ jobs:
           bash scripts/ci/check-merge-markers.sh --self-test
           bash scripts/ci/check-merge-markers.sh
 
+      # P4-03. Judges only migrations ADDED/CHANGED by this change: no destructive statement in up() without a
+      # "// contract-phase: <reason>" opt-in, and a new migration must sort after everything already on the base.
+      # Pull requests only (a push to master has no base to compare against). The checkout above is full-depth.
+      - name: Migration safety (new/changed migrations are additive and correctly ordered)
+        run: |
+          node scripts/ci/check-migration-safety.cjs --self-test
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            node scripts/ci/check-migration-safety.cjs --base "origin/${{ github.base_ref }}"
+          fi
+
       - name: No credential-bearing files are tracked (state files, saved plans, keys, .env)
         run: |
           bash scripts/ci/check-tracked-secrets.sh --self-test
