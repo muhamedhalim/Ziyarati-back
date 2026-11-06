@@ -384,4 +384,85 @@ describe('CampaignFanoutService — segment-aware fan-out (T125, FR-S007)', () =
       expect(segments.resolveAudience).not.toHaveBeenCalled();
     });
   });
+
+  describe('dynamic audience on a RETRY run - nobody an earlier run already handled is messaged again', () => {
+    const TAG_A = '11111111-1111-4111-8111-111111111111';
+    const tagged = {
+      id: CAMPAIGN,
+      audience_tag_ids: [TAG_A],
+      audience_tag_match: 'ANY',
+    };
+
+    it('skips customers an earlier run DISPATCHED / SKIPPED, enqueues the rest', async () => {
+      campaigns.findOne.mockResolvedValueOnce(tagged);
+      segments.resolveAudience.mockResolvedValueOnce({
+        customerIds: ['cust-sent', 'cust-failed-before', 'cust-new'],
+        nextCursor: null,
+      });
+      recipients.find.mockResolvedValueOnce([
+        { customer: { id: 'cust-sent' } },
+      ]);
+      const insertQb = createMockQueryBuilder();
+      const selectQb = createMockQueryBuilder();
+      selectQb.getRawMany.mockResolvedValueOnce([
+        { id: 'rec-a' },
+        { id: 'rec-b' },
+      ]);
+      recipients.createQueryBuilder
+        .mockReturnValueOnce(insertQb)
+        .mockReturnValueOnce(selectQb);
+
+      await service.handleChunk(TENANT, CAMPAIGN, RUN, null);
+
+      // the exclusion is looked up in OTHER runs of this campaign, settled statuses only
+      const where = recipients.find.mock.calls[0][0].where;
+      expect(where.campaign).toEqual({ id: CAMPAIGN });
+      expect(JSON.stringify(where.processing)).toContain('DISPATCHED');
+      expect(JSON.stringify(where.processing)).toContain('SKIPPED');
+      expect(JSON.stringify(where.processing)).not.toContain('FAILED');
+      expect(insertQb.values).toHaveBeenCalledWith([
+        expect.objectContaining({ customer: { id: 'cust-failed-before' } }),
+        expect.objectContaining({ customer: { id: 'cust-new' } }),
+      ]);
+    });
+
+    it('everyone already handled + last window => the run completes (no stuck PROCESSING run)', async () => {
+      campaigns.findOne.mockResolvedValueOnce(tagged);
+      segments.resolveAudience.mockResolvedValueOnce({
+        customerIds: ['cust-sent'],
+        nextCursor: null,
+      });
+      recipients.find.mockResolvedValueOnce([
+        { customer: { id: 'cust-sent' } },
+      ]);
+      const completeQb = createMockQueryBuilder();
+      runs.createQueryBuilder.mockReturnValueOnce(completeQb);
+
+      const result = await service.handleChunk(TENANT, CAMPAIGN, RUN, null);
+
+      expect(result.enqueued).toBe(0);
+      expect(completeQb.execute).toHaveBeenCalled();
+      expect(recipients.createQueryBuilder).not.toHaveBeenCalled();
+      expect(queue.enqueueCampaignRecipientsBulk).not.toHaveBeenCalled();
+    });
+
+    it('everyone already handled + more windows => moves on to the next chunk', async () => {
+      campaigns.findOne.mockResolvedValueOnce(tagged);
+      segments.resolveAudience.mockResolvedValueOnce({
+        customerIds: ['cust-sent'],
+        nextCursor: 'cust-sent',
+      });
+      recipients.find.mockResolvedValueOnce([
+        { customer: { id: 'cust-sent' } },
+      ]);
+
+      await service.handleChunk(TENANT, CAMPAIGN, RUN, null);
+
+      expect(queue.enqueueCampaignFanoutChunk).toHaveBeenCalledWith(
+        expect.objectContaining({ cursor: 'cust-sent' }),
+      );
+      expect(queue.enqueueCampaignRecipientsBulk).not.toHaveBeenCalled();
+      expect(runs.createQueryBuilder).not.toHaveBeenCalled();
+    });
+  });
 });

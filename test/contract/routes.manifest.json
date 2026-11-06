@@ -632,6 +632,7 @@
     "POST /campaigns/:param/resume",
     "POST /campaigns/:param/retry",
     "POST /campaigns/:param/schedule",
+    "POST /campaigns/audience/preview",
     "POST /campaigns/delivery/receipts",
     "POST /clinical/appointments/:param/visit",
     "POST /clinical/encounters/:param/entries",

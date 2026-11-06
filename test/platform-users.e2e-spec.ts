@@ -119,11 +119,6 @@ describe('Platform users directory + email change (HTTP e2e)', () => {
     await ds.query(`DELETE FROM user_roles WHERE "userId" = ANY($1::uuid[])`, [
       platformUserIds,
     ]);
-    await ds
-      .query(`DELETE FROM api_logs WHERE "userId" = ANY($1::uuid[])`, [
-        platformUserIds,
-      ])
-      .catch(() => undefined);
     await ds.query(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [
       platformUserIds,
     ]);

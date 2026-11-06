@@ -23,6 +23,8 @@ import { seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/a
 import { AiConversationService } from '../../src/modules/ai/ai-conversation.service';
 import { AiExecutionService } from '../../src/modules/ai/ai-execution.service';
 import { AiKnowledgeIngestionService } from '../../src/modules/ai/ingestion/ai-knowledge-ingestion.service';
+import { KnowledgeContentCipher } from '../../src/modules/ai/knowledge/knowledge-content-cipher.service';
+import { embeddingRowsOf, kbRowsContaining } from './fixtures/kb-plaintext';
 
 describe('W8 — embedding egress vs chat egress parity, same source record (T123)', () => {
   let harness: AiAuditHarness;
@@ -105,11 +107,15 @@ describe('W8 — embedding egress vs chat egress parity, same source record (T12
   }, 60_000);
 
   it('derived vectors retain tenant scope: the stored ai_kb_embeddings row for this document is stamped with tenant A only', async () => {
-    const rows = await harness.dataSource.query(
-      `SELECT DISTINCT e.tenant_id, e.agent_id FROM ai_kb_embeddings e
-         JOIN ai_knowledge_bases k ON k.id = e.kb_id
-        WHERE k.content LIKE $1`,
-      [`%${SENSITIVE_SHAPED_VALUE}%`],
+    // Stored content is sealed at rest, so the document is found by its plaintext, not by SQL LIKE.
+    const kbRows = await kbRowsContaining(
+      harness.dataSource,
+      harness.app.get(KnowledgeContentCipher),
+      SENSITIVE_SHAPED_VALUE,
+    );
+    const rows = await embeddingRowsOf(
+      harness.dataSource,
+      kbRows.map((r) => r.id),
     );
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
