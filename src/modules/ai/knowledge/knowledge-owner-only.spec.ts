@@ -26,7 +26,7 @@ describe('clinic knowledge — owner-only writes (server-side)', () => {
     Object.getOwnPropertyNames(ctrl.prototype)
       .filter((m) => m !== 'constructor')
       .map((m) => {
-        const handler = (ctrl.prototype as Record<string, unknown>)[m] as object;
+        const handler = (ctrl.prototype as unknown as Record<string, unknown>)[m] as object;
         const perms = (Reflect.getMetadata(PERMISSIONS_KEY, handler) ?? []) as string[];
         return { ctrl: ctrl.name, method: m, handler, perms };
       })

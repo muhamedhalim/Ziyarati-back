@@ -30,12 +30,12 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 165. A table counts under every class it can hold.
+Tables classified: 166. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
 | D0 | 6 |
-| D1 | 58 |
+| D1 | 59 |
 | D2 | 55 |
 | D3 | 1 |
 | D4 | 19 |
@@ -77,6 +77,7 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `appointment_services` | D2 | patient | Services on a booking |
 | `appointment_cancellations` | D2, D4 | patient | Cancellation record; reason is free text |
 | `appointment_history` | D2 | patient | Booking change history |
+| `consultation_sales` | D1 | - | Sales ledger: one amount/currency/branch/staff-id row per started consultation; holds no patient identifier, only the appointment id |
 | `appointment_notes` | D4 | patient | Staff free-text notes on a booking |
 | `appointment_reschedules` | D2 | patient | Reschedule record |
 | `appointment_status_logs` | D2 | patient | Booking status transitions |

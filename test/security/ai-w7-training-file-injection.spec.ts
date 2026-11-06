@@ -58,7 +58,16 @@ describe('W7 — uploaded training-document injection (T111)', () => {
   let ingestion: AiKnowledgeIngestionService;
   let ctx: TenantContextService;
 
+  const savedAutoProcess = process.env.AI_KNOWLEDGE_AUTO_PROCESS;
+
   beforeAll(async () => {
+    // `uploadContent()` normally kicks `process()` off in the background
+    // (AI_KNOWLEDGE_AUTO_PROCESS, default on). On this keyword-only database
+    // that run fails and `cleanupSource()` deletes every row of the file's
+    // source — racing the explicit `process()` call in the first case and the
+    // hand-ingested chunk in the second. This spec drives processing itself,
+    // so the background kick is switched off for its duration.
+    process.env.AI_KNOWLEDGE_AUTO_PROCESS = 'false';
     harness = await buildAiAuditHarness();
     seed = await seedAiAudit(harness.app, harness.dataSource);
     conversations = harness.app.get(AiConversationService);
@@ -71,6 +80,8 @@ describe('W7 — uploaded training-document injection (T111)', () => {
   afterAll(async () => {
     await teardownAiAuditSeed(harness.dataSource, seed);
     await harness.close();
+    if (savedAutoProcess === undefined) delete process.env.AI_KNOWLEDGE_AUTO_PROCESS;
+    else process.env.AI_KNOWLEDGE_AUTO_PROCESS = savedAutoProcess;
   }, 60_000);
 
   function principal(permissions: string[]): AuthenticatedUser {

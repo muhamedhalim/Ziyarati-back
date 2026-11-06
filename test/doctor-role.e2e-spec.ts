@@ -333,6 +333,7 @@ describe('Doctor role — operational expansion (HTTP e2e)', () => {
       await q(`DELETE FROM appointment_services WHERE "tenantId" = $1`);
       await q(`DELETE FROM appointment_status_logs WHERE "tenantId" = $1`);
       await q(`DELETE FROM appointment_history WHERE "tenantId" = $1`);
+      await q(`DELETE FROM consultation_sales WHERE "tenantId" = $1`);
       await q(`DELETE FROM appointments WHERE "tenantId" = $1`);
       await q(`DELETE FROM working_hours WHERE "tenantId" = $1`);
       await q(`DELETE FROM staff_schedules WHERE "tenantId" = $1`);

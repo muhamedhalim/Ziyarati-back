@@ -38,6 +38,13 @@ describe('StaffTimeOffService', () => {
     ).resolves.toEqual({ id: 'to1' });
   });
 
+  it.each([undefined, '', '   '])('rejects a blank reason (%p)', async (reason) => {
+    await expect(
+      service.create(TENANT, STAFF, { startDate: '2026-07-01', endDate: '2026-07-05', reason } as any),
+    ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST });
+    expect(timeOff.save).not.toHaveBeenCalled();
+  });
+
   it('rejects an unknown staff member', async () => {
     staff.exists.mockResolvedValueOnce(false);
     await expect(

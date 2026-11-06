@@ -70,6 +70,8 @@ const PLATFORM_AND_PUBLIC_SURFACES = new Set([
   'platform-sales/sales-self.controller.ts',
   'platform-sales/sales-targets.controller.ts',
   'platform-staff/platform-staff.controller.ts',
+  // Super-admin directory of every platform user + email change (RolesGuard, SUPER_ADMIN only); no tenant principal.
+  'platform-users/platform-users.controller.ts',
   'platform-support/platform-support-actions.controller.ts',
   'platform-support/platform-support-clinic.controller.ts',
   'platform-support/platform-support-jobs.controller.ts',

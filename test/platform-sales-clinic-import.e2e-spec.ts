@@ -180,6 +180,8 @@ describe('Platform clinic import (HTTP e2e)', () => {
     await ds.query(`DELETE FROM refresh_tokens WHERE "userId" = ANY($1::uuid[])`, [allUsers]);
     await ds.query(`DELETE FROM user_roles WHERE "userId" = ANY($1::uuid[])`, [allUsers]);
     await ds.query(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [allUsers]);
+    // Imported clinics are seeded with the service-category directory (NO ACTION FK to tenants).
+    await ds.query(`DELETE FROM service_categories WHERE "tenantId" = ANY($1::uuid[])`, [ids]);
     await ds.query(`DELETE FROM tenants WHERE id = ANY($1::uuid[])`, [ids]);
     await cleanupTenant(e2e, owner.tenantId);
     await e2e.app.close();

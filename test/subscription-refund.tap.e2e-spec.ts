@@ -310,7 +310,8 @@ describe('Subscription invoice refunds over Tap (Phase 5) — real Postgres + Re
 
       const res = await refundInvoice(invoiceId).expect(422);
 
-      expect(JSON.stringify(res.body)).not.toMatch(/issuer|505/);
+      // Client-facing text only: the whole body carries random UUIDs that can contain "505" by chance.
+      expect(`${res.body.message} ${res.body.code}`).not.toMatch(/issuer|505/);
       const row = await inv(invoiceId);
       expect(row.status).toBe(InvoiceStatus.PAID);
       expect(inFlight(row)).toBe(false);

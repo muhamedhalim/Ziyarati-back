@@ -48,6 +48,13 @@ export class StaffTimeOffService {
   ): Promise<StaffTimeOff> {
     await this.assertStaff(tenantId, staffId);
 
+    // Defence in depth: the DTO already enforces this, but service callers
+    // that bypass the ValidationPipe must not be able to store a blank reason.
+    const reason = typeof dto.reason === 'string' ? dto.reason.trim() : '';
+    if (!reason) {
+      throw new AppError(ErrorCode.BAD_REQUEST, { message: 'reason is required' });
+    }
+
     if (dto.endDate < dto.startDate) {
       throw new AppError(ErrorCode.BAD_REQUEST, {
         message: 'endDate must be on or after startDate',
@@ -59,7 +66,7 @@ export class StaffTimeOffService {
       tenant: { id: tenantId } as Tenant,
       start_date: new Date(dto.startDate),
       end_date: new Date(dto.endDate),
-      reason: dto.reason,
+      reason,
     });
     return this.timeOff.save(row);
   }

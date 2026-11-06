@@ -192,7 +192,8 @@ describe('PeopleAnalyticsService — staff + customer figures against hand-count
       users.save(
         users.create({
           tenant: T,
-          email: `${name}-${suffix}@example.test`,
+          // users.email is CHECK-constrained to lowercase (ck_user_email_lowercase); `name` is mixed-case with spaces
+          email: `${name.replace(/\s+/g, '-')}-${suffix}@example.test`.toLowerCase(),
           full_name: name,
           is_active: true,
           ...over,

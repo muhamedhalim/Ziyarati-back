@@ -60,14 +60,14 @@ export async function buildAdvancedReportSheets(
     });
   /** Walks a paginated table to the end (aggregates are cached across pages). */
   const allRows = async <T>(
-    fetch: (dto: QueryAdvancedAnalyticsPageDto) => Promise<{
+    loadPage: (dto: QueryAdvancedAnalyticsPageDto) => Promise<{
       data: T[];
       total: number;
     }>,
   ): Promise<T[]> => {
     const out: T[] = [];
     for (let page = 1; ; page++) {
-      const res = await fetch(pageDto(page));
+      const res = await loadPage(pageDto(page));
       out.push(...res.data);
       if (res.data.length === 0 || out.length >= res.total) return out;
     }

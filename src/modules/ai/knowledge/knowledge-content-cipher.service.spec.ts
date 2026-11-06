@@ -4,12 +4,25 @@ import { randomBytes } from 'node:crypto';
 import { EncryptionService } from '../../../common/crypto/encryption.service';
 import { KnowledgeContentCipher } from './knowledge-content-cipher.service';
 
+/**
+ * `ConfigService` reads `process.env` BEFORE the object it is given, so a key
+ * exported by the environment (CI sets CREDENTIALS_ENCRYPTION_KEY) would win
+ * over the one a case passes in — and the "no key configured" case would
+ * silently get encryption. Each case therefore pins the variable for the
+ * duration of construction (the key is read once, at `onModuleInit`).
+ */
 function cipher(key?: string): KnowledgeContentCipher {
-  const enc = new EncryptionService(
-    new ConfigService(key ? { CREDENTIALS_ENCRYPTION_KEY: key } : {}),
-  );
-  enc.onModuleInit();
-  return new KnowledgeContentCipher(enc);
+  const saved = process.env.CREDENTIALS_ENCRYPTION_KEY;
+  if (key) process.env.CREDENTIALS_ENCRYPTION_KEY = key;
+  else delete process.env.CREDENTIALS_ENCRYPTION_KEY;
+  try {
+    const enc = new EncryptionService(new ConfigService({}));
+    enc.onModuleInit();
+    return new KnowledgeContentCipher(enc);
+  } finally {
+    if (saved === undefined) delete process.env.CREDENTIALS_ENCRYPTION_KEY;
+    else process.env.CREDENTIALS_ENCRYPTION_KEY = saved;
+  }
 }
 
 describe('KnowledgeContentCipher', () => {

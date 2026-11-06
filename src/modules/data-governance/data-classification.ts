@@ -76,6 +76,7 @@ const ROWS: Row[] = [
   ['appointment_services', 'D2', P, 'Services on a booking'],
   ['appointment_cancellations', 'D2,D4', P, 'Cancellation record; reason is free text'],
   ['appointment_history', 'D2', P, 'Booking change history'],
+  ['consultation_sales', 'D1', '', 'Sales ledger: one amount/currency/branch/staff-id row per started consultation; holds no patient identifier, only the appointment id'],
   ['appointment_notes', 'D4', P, 'Staff free-text notes on a booking'],
   ['appointment_reschedules', 'D2', P, 'Reschedule record'],
   ['appointment_status_logs', 'D2', P, 'Booking status transitions'],
