@@ -122,6 +122,48 @@ data "aws_iam_policy_document" "deploy" {
     actions   = ["logs:GetLogEvents", "logs:FilterLogEvents"]
     resources = ["${var.migrate_log_group_arn}:*"]
   }
+
+  # P2-08 (opt-in): start an on-demand recovery point before a migration. Deliberately NO delete/restore
+  # action: the deploy role can create a point but never remove one, and the vault is the locked primary.
+  dynamic "statement" {
+    for_each = var.predeploy_backup_vault_arn != "" && var.predeploy_backup_role_arn != "" ? [1] : []
+    content {
+      sid       = "StartPreDeployRecoveryPoint"
+      actions   = ["backup:StartBackupJob"]
+      resources = [var.predeploy_backup_vault_arn]
+    }
+  }
+  dynamic "statement" {
+    for_each = var.predeploy_backup_vault_arn != "" && var.predeploy_backup_role_arn != "" ? [1] : []
+    content {
+      sid       = "DescribePreDeployRecoveryPoint"
+      actions   = ["backup:DescribeBackupJob"]
+      resources = ["*"] # DescribeBackupJob has no resource-level scoping
+    }
+  }
+  dynamic "statement" {
+    for_each = var.predeploy_backup_vault_arn != "" && var.predeploy_backup_role_arn != "" ? [1] : []
+    content {
+      sid       = "PassBackupRoleToBackupOnly"
+      actions   = ["iam:PassRole"]
+      resources = [var.predeploy_backup_role_arn]
+      condition {
+        test     = "StringEquals"
+        variable = "iam:PassedToService"
+        values   = ["backup.amazonaws.com"]
+      }
+    }
+  }
+
+  # P4-04c (opt-in): record the last verified image tag.
+  dynamic "statement" {
+    for_each = var.last_good_sha_parameter_arn != "" ? [1] : []
+    content {
+      sid       = "RecordLastGoodTag"
+      actions   = ["ssm:PutParameter"]
+      resources = [var.last_good_sha_parameter_arn]
+    }
+  }
 }
 
 resource "aws_iam_role_policy" "deploy" {

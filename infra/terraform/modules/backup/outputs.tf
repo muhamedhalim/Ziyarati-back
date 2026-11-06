@@ -22,3 +22,8 @@ output "vault_locked" {
 output "plan_id" {
   value = aws_backup_plan.this.id
 }
+
+output "backup_role_arn" {
+  description = "AWS Backup service role (the pre-deploy recovery point passes it to start-backup-job)"
+  value       = aws_iam_role.backup.arn
+}

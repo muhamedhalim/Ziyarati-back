@@ -433,3 +433,15 @@ variable "db_access_operator_arns" {
   type        = list(string)
   default     = []
 }
+
+variable "enable_predeploy_recovery_point" {
+  description = "P2-08: give the CI deploy role the narrow permission to START (never delete) an AWS Backup recovery point before a migration. Also set the PREDEPLOY_* repository variables to use it. Default off."
+  type        = bool
+  default     = false
+}
+
+variable "enable_last_good_sha_parameter" {
+  description = "P4-04c: give the CI deploy role ssm:PutParameter on the single last-good-sha parameter. Also set the LAST_GOOD_SHA_PARAM repository variable. Default off."
+  type        = bool
+  default     = false
+}

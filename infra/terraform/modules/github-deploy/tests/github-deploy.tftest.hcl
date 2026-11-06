@@ -100,3 +100,76 @@ run "deploy_path_actions_are_all_granted" {
     error_message = "Service/task actions must stay pinned to the production cluster"
   }
 }
+
+# P2-08 / P4-04c: backup and SSM permissions are opt-in and as narrow as they can be.
+run "deploy_role_has_no_backup_or_ssm_permission_by_default" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for s in data.aws_iam_policy_document.deploy.statement :
+      !anytrue([for a in s.actions : startswith(a, "backup:") || startswith(a, "ssm:")])
+    ])
+    error_message = "Without the opt-in variables the deploy role must not hold any backup or ssm action"
+  }
+}
+
+run "predeploy_recovery_point_permissions_when_enabled" {
+  command = plan
+
+  variables {
+    predeploy_backup_vault_arn = "arn:aws:backup:eu-central-1:123456789012:backup-vault:zt-production-primary"
+    predeploy_backup_role_arn  = "arn:aws:iam::123456789012:role/zt-production-backup"
+  }
+
+  assert {
+    condition = length([
+      for s in data.aws_iam_policy_document.deploy.statement : s if contains(s.actions, "backup:StartBackupJob")
+    ]) == 1
+    error_message = "Exactly one statement may start backup jobs"
+  }
+
+  assert {
+    condition = alltrue([
+      for s in data.aws_iam_policy_document.deploy.statement :
+      length(s.resources) == 1 && contains(s.resources, "arn:aws:backup:eu-central-1:123456789012:backup-vault:zt-production-primary")
+      if contains(s.actions, "backup:StartBackupJob")
+    ])
+    error_message = "StartBackupJob must be limited to the one vault"
+  }
+
+  assert {
+    condition = !anytrue(flatten([
+      for s in data.aws_iam_policy_document.deploy.statement :
+      [for a in s.actions : strcontains(a, "Delete") || strcontains(a, "Restore") || strcontains(a, "Lock") || a == "backup:*"]
+      if anytrue([for x in s.actions : startswith(x, "backup:")])
+    ]))
+    error_message = "The deploy role may create a recovery point but never delete, restore or re-lock anything"
+  }
+
+  assert {
+    condition = alltrue([
+      for s in data.aws_iam_policy_document.deploy.statement :
+      length(s.resources) == 1 && contains(s.resources, "arn:aws:iam::123456789012:role/zt-production-backup")
+      if s.sid == "PassBackupRoleToBackupOnly"
+    ])
+    error_message = "iam:PassRole must be limited to the backup role"
+  }
+}
+
+run "last_good_tag_parameter_is_one_parameter" {
+  command = plan
+
+  variables {
+    last_good_sha_parameter_arn = "arn:aws:ssm:eu-central-1:123456789012:parameter/ziyaratech/production/last-good-sha"
+  }
+
+  assert {
+    condition = alltrue([
+      for s in data.aws_iam_policy_document.deploy.statement :
+      length(s.resources) == 1 && !anytrue([for r in s.resources : endswith(r, "*")])
+      if contains(s.actions, "ssm:PutParameter")
+    ])
+    error_message = "ssm:PutParameter must be limited to the single last-good parameter, never a wildcard"
+  }
+}

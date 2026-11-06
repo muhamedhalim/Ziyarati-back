@@ -10,6 +10,9 @@ locals {
   # ── Fixed runtime contract (DEPLOYMENT.md §4). tfvars cannot override these:
   #    they encode decisions (TLS CA, IaC-verified Redis policy, S3/SES
   #    providers, logging posture) rather than tuning.
+  # P4-04c: where ecs-deploy.sh records the last tag that passed verification + smoke (opt-in).
+  last_good_sha_parameter_name = "/ziyaratech/${var.environment}/last-good-sha"
+
   fixed_common_env = {
     NODE_ENV                             = "production"
     PORT                                 = tostring(var.container_port)
@@ -339,6 +342,8 @@ module "backup" {
   tags           = local.tags
 }
 
+data "aws_caller_identity" "current" {}
+
 module "github_deploy" {
   source                = "../github-deploy"
   name                  = local.name
@@ -349,7 +354,12 @@ module "github_deploy" {
   cluster_arn           = module.ecs.cluster_arn
   passable_role_arns    = values(module.ecs.role_arns)
   migrate_log_group_arn = module.ecs.log_group_arns.migrate
-  tags                  = local.tags
+
+  # Opt-in deploy-time permissions (off unless the platform variables are set; see ecs-deploy.sh).
+  predeploy_backup_vault_arn  = var.enable_predeploy_recovery_point && var.db.backup_enabled ? module.backup[0].primary_vault_arn : ""
+  predeploy_backup_role_arn   = var.enable_predeploy_recovery_point && var.db.backup_enabled ? module.backup[0].backup_role_arn : ""
+  last_good_sha_parameter_arn = var.enable_last_good_sha_parameter ? "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter${local.last_good_sha_parameter_name}" : ""
+  tags                        = local.tags
 }
 
 # Residency plan T16. One policy document on every log group this stack owns.

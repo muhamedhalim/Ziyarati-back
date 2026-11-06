@@ -69,6 +69,22 @@ API_TD="$(register_with_image "${CLUSTER}-api")"
 WORKER_TD="$(register_with_image "${CLUSTER}-worker")"
 log "registered: ${MIGRATE_TD##*/} ${API_TD##*/} ${WORKER_TD##*/}"
 
+# ── Pre-migration recovery point (P2-08; opt-in) ────────────────────────────
+# PREDEPLOY_RECOVERY_POINT=on takes an on-demand AWS Backup recovery point of the database BEFORE the
+# migrate task runs and waits (bounded) for it. If it does not complete the deploy STOPS here, before any
+# schema change. Default off: it needs the deploy role's backup permissions (Terraform:
+# predeploy_backup_vault_arn / predeploy_backup_role_arn) and three repository variables.
+if [[ "${PREDEPLOY_RECOVERY_POINT:-off}" == "on" ]]; then
+  : "${PREDEPLOY_BACKUP_VAULT:?PREDEPLOY_BACKUP_VAULT (e.g. zt-production-primary)}"
+  : "${PREDEPLOY_BACKUP_RDS_ARN:?PREDEPLOY_BACKUP_RDS_ARN}"
+  : "${PREDEPLOY_BACKUP_ROLE_ARN:?PREDEPLOY_BACKUP_ROLE_ARN}"
+  log "taking a pre-migration recovery point (AWS Backup)"
+  if ! bash "$(dirname "$0")/predeploy-recovery-point.sh" "$PREDEPLOY_BACKUP_VAULT" "$PREDEPLOY_BACKUP_RDS_ARN" "$PREDEPLOY_BACKUP_ROLE_ARN"; then
+    log "PRE-DEPLOY RECOVERY POINT FAILED - stopping before the migration; nothing was changed."
+    exit 1
+  fi
+fi
+
 # ── Migrations (one-off task in the worker's private network) ───────────────
 NETWORK="$(aws ecs describe-services --cluster "$CLUSTER" --services "${CLUSTER}-worker" \
   --query 'services[0].networkConfiguration' --output json)"
@@ -144,3 +160,15 @@ if [[ "$STATUS" != "ok" && "$STATUS" != "busy" ]]; then
   exit 1
 fi
 log "deployed ${TAG} — readiness ${STATUS}"
+
+# ── Record the last known-good SHA (P4-04c; opt-in) ─────────────────────────
+# LAST_GOOD_SHA_PARAM=/ziyaratech/production/last-good-sha writes the tag that just passed verification and
+# the smoke test, so a rollback (or a rebuild) always has a recorded target. Failure to record is a warning:
+# the deploy itself already succeeded.
+if [[ -n "${LAST_GOOD_SHA_PARAM:-}" ]]; then
+  if aws ssm put-parameter --name "$LAST_GOOD_SHA_PARAM" --type String --overwrite --value "$TAG" >/dev/null 2>&1; then
+    log "recorded last-good tag ${TAG} in ${LAST_GOOD_SHA_PARAM}"
+  else
+    log "WARNING: could not record the last-good tag in ${LAST_GOOD_SHA_PARAM} (deploy itself succeeded)"
+  fi
+fi

@@ -7,26 +7,26 @@ mock_provider "aws" {
 }
 
 variables {
-  name                     = "zt-test"
-  environment              = "production"
-  region                   = "eu-central-1"
-  alert_emails             = ["ops@example.test"]
-  kms_key_arn              = "arn:aws:kms:eu-central-1:123456789012:key/11111111-2222-3333-4444-555555555555"
-  alb_arn_suffix           = "app/zt-test/abc"
-  target_group_arn_suffix  = "targetgroup/zt-test/abc"
-  cluster_name             = "zt-test"
-  api_service_name         = "zt-test-api"
-  worker_service_name      = "zt-test-worker"
-  api_min_count            = 2
-  api_log_group_name       = "/ziyaratech/test/api"
-  worker_log_group_name    = "/ziyaratech/test/worker"
-  rds_identifier           = "zt-test-pg"
-  rds_max_connections      = 300
-  rds_allocated_storage_gb = 50
+  name                       = "zt-test"
+  environment                = "production"
+  region                     = "eu-central-1"
+  alert_emails               = ["ops@example.test"]
+  kms_key_arn                = "arn:aws:kms:eu-central-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+  alb_arn_suffix             = "app/zt-test/abc"
+  target_group_arn_suffix    = "targetgroup/zt-test/abc"
+  cluster_name               = "zt-test"
+  api_service_name           = "zt-test-api"
+  worker_service_name        = "zt-test-worker"
+  api_min_count              = 2
+  api_log_group_name         = "/ziyaratech/test/api"
+  worker_log_group_name      = "/ziyaratech/test/worker"
+  rds_identifier             = "zt-test-pg"
+  rds_max_connections        = 300
+  rds_allocated_storage_gb   = 50
   redis_replication_group_id = "zt-test-valkey"
-  redis_num_cache_clusters = 2
-  ses_feedback_dlq_name    = "zt-test-ses-feedback-dlq"
-  api_domain               = "api.example.test"
+  redis_num_cache_clusters   = 2
+  ses_feedback_dlq_name      = "zt-test-ses-feedback-dlq"
+  api_domain                 = "api.example.test"
 }
 
 run "backup_failures_are_alerted" {

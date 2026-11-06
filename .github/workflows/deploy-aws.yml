@@ -280,4 +280,14 @@ jobs:
           # `aws ecs wait` budget was 600s. Override with a repository variable only after reading a
           # real rollout duration from the [rollout] log lines; the job timeout is 45 min.
           ROLLOUT_TIMEOUT_SECONDS: ${{ vars.ECS_ROLLOUT_TIMEOUT_SECONDS || '900' }}
+          # Migration wait deadline (wait-ecs-task.sh); the task is never stopped on timeout.
+          MIGRATE_TIMEOUT_SECONDS: ${{ vars.MIGRATE_TIMEOUT_SECONDS || '1800' }}
+          # P2-08, OPT-IN (all off unless the repository variables are set): an AWS Backup recovery point of the
+          # database before the migration. Needs predeploy_backup_* in Terraform first.
+          PREDEPLOY_RECOVERY_POINT: ${{ vars.PREDEPLOY_RECOVERY_POINT || 'off' }}
+          PREDEPLOY_BACKUP_VAULT: ${{ vars.PREDEPLOY_BACKUP_VAULT }}
+          PREDEPLOY_BACKUP_RDS_ARN: ${{ vars.PREDEPLOY_BACKUP_RDS_ARN }}
+          PREDEPLOY_BACKUP_ROLE_ARN: ${{ vars.PREDEPLOY_BACKUP_ROLE_ARN }}
+          # P4-04c, OPT-IN: SSM parameter that records the last tag that passed verification + smoke.
+          LAST_GOOD_SHA_PARAM: ${{ vars.LAST_GOOD_SHA_PARAM }}
         run: bash infra/scripts/ecs-deploy.sh production "${{ steps.tag.outputs.tag }}" "${{ vars.API_URL_PRODUCTION }}"

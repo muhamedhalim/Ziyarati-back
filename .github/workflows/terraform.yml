@@ -87,6 +87,9 @@ jobs:
       - name: Offline test - bounded migration wait (wait-ecs-task.sh)
         run: bash infra/scripts/tests/wait-ecs-task.test.sh
 
+      - name: Offline test - pre-migration recovery point (predeploy-recovery-point.sh)
+        run: bash infra/scripts/tests/predeploy-recovery-point.test.sh
+
       - name: ECR scan gate (offline test of scan polling, failure reporting and the CRITICAL policy)
         run: bash infra/scripts/tests/ecr-scan-gate.test.sh
 
