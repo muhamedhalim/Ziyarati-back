@@ -93,16 +93,18 @@ resource "aws_iam_role_policy" "ops_execution_secrets" {
 data "aws_iam_policy_document" "storage_and_email" {
   statement {
     sid = "UploadsObjects"
-    # DeleteObjectVersion: StorageService.purgeObject/purgeTenantPrefix permanently remove EVERY
-    # version of a patient document (versioned bucket; residency plan P11). Without it the purge
-    # fails, the API logs a warning and still answers 200, and the document stays in S3.
-    actions   = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:DeleteObjectVersion"]
+    # Version purge (P2-05). `s3:DeleteObjectVersion` permanently destroys a document's HISTORY, so only
+    # the worker (StoragePurgeProcessor, aws_iam_role_policy.worker_version_purge below) is meant to hold
+    # it. With restrict_api_version_purge = false (default, the pre-P2-05 state) the shared document still
+    # grants it to the API too, because the API-side code change has not been verified in production yet.
+    # Flip the variable ONLY after the checklist in infra/docs/STORAGE-PURGE-ROLLOUT.md passes.
+    actions   = concat(["s3:PutObject", "s3:GetObject", "s3:DeleteObject"], var.restrict_api_version_purge ? [] : ["s3:DeleteObjectVersion"])
     resources = ["${var.uploads_bucket_arn}/*"]
   }
   statement {
     # Lets HeadObject return 404 (not 403) for a missing key.
     sid       = "UploadsList"
-    actions   = ["s3:ListBucket", "s3:ListBucketVersions"] # ListBucketVersions: enumerate versions to purge
+    actions   = concat(["s3:ListBucket"], var.restrict_api_version_purge ? [] : ["s3:ListBucketVersions"])
     resources = [var.uploads_bucket_arn]
   }
   statement {
@@ -119,6 +121,21 @@ data "aws_iam_policy_document" "storage_and_email" {
     sid       = "SendEmailViaConfigurationSet"
     actions   = ["ses:SendEmail"]
     resources = [var.ses_identity_arn, var.ses_configuration_set_arn]
+  }
+}
+
+# Permanent version purge: worker only (P2-05). Always attached to the worker role, so turning the API
+# restriction on never removes the worker's ability to complete a patient erasure.
+data "aws_iam_policy_document" "worker_version_purge" {
+  statement {
+    sid       = "PurgeObjectVersions"
+    actions   = ["s3:DeleteObjectVersion"]
+    resources = ["${var.uploads_bucket_arn}/*"]
+  }
+  statement {
+    sid       = "ListObjectVersions"
+    actions   = ["s3:ListBucketVersions"]
+    resources = [var.uploads_bucket_arn]
   }
 }
 
@@ -183,6 +200,12 @@ resource "aws_iam_role_policy" "worker_runtime" {
   name   = "storage-email"
   role   = aws_iam_role.worker.id
   policy = data.aws_iam_policy_document.storage_and_email.json
+}
+
+resource "aws_iam_role_policy" "worker_version_purge" {
+  name   = "storage-version-purge"
+  role   = aws_iam_role.worker.id
+  policy = data.aws_iam_policy_document.worker_version_purge.json
 }
 
 data "aws_iam_policy_document" "worker_feedback" {

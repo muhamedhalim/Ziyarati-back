@@ -99,7 +99,7 @@ run "runtime_iam_has_no_wildcard_actions" {
 
   assert {
     condition = alltrue(flatten([
-      for doc in [data.aws_iam_policy_document.storage_and_email, data.aws_iam_policy_document.worker_feedback, data.aws_iam_policy_document.execution_secrets] : [
+      for doc in [data.aws_iam_policy_document.storage_and_email, data.aws_iam_policy_document.worker_version_purge, data.aws_iam_policy_document.worker_feedback, data.aws_iam_policy_document.execution_secrets] : [
         for s in doc.statement : [for a in s.actions : a != "*" && !endswith(a, ":*")]
       ]
     ]))
@@ -204,5 +204,47 @@ run "request_count_scaling_tracks_alb_requests_when_enabled" {
       aws_appautoscaling_policy.api_requests[0].target_tracking_scaling_policy_configuration[0].target_value == 1200
     )
     error_message = "Enabled request-count scaling must track ALBRequestCountPerTarget at the given target"
+  }
+}
+
+# P2-05: permanent version purge belongs to the worker. Default keeps today's behaviour; the flag removes it from the API.
+run "version_purge_is_shared_by_default_until_the_rollout_is_verified" {
+  command = plan
+
+  assert {
+    condition = (
+      contains(flatten([for s in data.aws_iam_policy_document.storage_and_email.statement : s.actions]), "s3:DeleteObjectVersion") &&
+      contains(flatten([for s in data.aws_iam_policy_document.storage_and_email.statement : s.actions]), "s3:ListBucketVersions")
+    )
+    error_message = "With restrict_api_version_purge=false the shared runtime policy must still allow the old synchronous purge"
+  }
+}
+
+run "restricting_api_version_purge_leaves_it_on_the_worker_only" {
+  command = plan
+
+  variables {
+    restrict_api_version_purge = true
+  }
+
+  assert {
+    condition = (
+      !contains(flatten([for s in data.aws_iam_policy_document.storage_and_email.statement : s.actions]), "s3:DeleteObjectVersion") &&
+      !contains(flatten([for s in data.aws_iam_policy_document.storage_and_email.statement : s.actions]), "s3:ListBucketVersions")
+    )
+    error_message = "The shared policy (attached to the API role) must not grant version purge when restricted"
+  }
+
+  assert {
+    condition = (
+      contains(flatten([for s in data.aws_iam_policy_document.worker_version_purge.statement : s.actions]), "s3:DeleteObjectVersion") &&
+      contains(flatten([for s in data.aws_iam_policy_document.worker_version_purge.statement : s.actions]), "s3:ListBucketVersions")
+    )
+    error_message = "The worker must keep version purge so patient erasure can complete"
+  }
+
+  assert {
+    condition     = contains(flatten([for s in data.aws_iam_policy_document.storage_and_email.statement : s.actions]), "s3:DeleteObject")
+    error_message = "The API must keep plain DeleteObject (delete marker) - only version purge is withdrawn"
   }
 }

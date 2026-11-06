@@ -159,6 +159,17 @@ variable "kms_key_arn" {
   type        = string
 }
 
+variable "restrict_api_version_purge" {
+  description = <<-EOT
+    P2-05. true = the API task role loses s3:DeleteObjectVersion and s3:ListBucketVersions (only the worker
+    keeps them), so a compromised API task cannot destroy the version history of patient documents.
+    Default false because turning it on BEFORE every purge path runs through the worker queue makes the
+    old synchronous purges fail. Flip after the rollout checklist in infra/docs/STORAGE-PURGE-ROLLOUT.md.
+  EOT
+  type        = bool
+  default     = false
+}
+
 variable "uploads_bucket_arn" {
   description = "Uploads bucket"
   type        = string

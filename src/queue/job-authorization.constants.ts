@@ -140,6 +140,13 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   [JOB.SETTLEMENTS_PROCESS]: SYSTEM_OR_TENANT,
   [JOB.SUBSCRIPTIONS_RENEWAL_CHECK]: SYSTEM,
   [JOB.REFUNDS_REAP]: SYSTEM,
+  // P2-05. SYSTEM tier on purpose: a purge must still run for a tenant that was suspended or offboarded after
+  // the request was written (data-protection erasure may not be blocked by billing/approval state). Safety
+  // comes from where the job can originate - only an outbox row written in the same transaction as the
+  // authorised deletion - and from the processor re-checking that every key sits under the job's own
+  // tenant prefix (StoragePurgeProcessor), not from the tenant-active check.
+  [JOB.STORAGE_PURGE_OBJECT]: SYSTEM,
+  [JOB.STORAGE_PURGE_ERASURE]: SYSTEM,
   [JOB.PAYMENTS_RECONCILE]: SYSTEM,
   // Platform-wide, like the sweep above: it reads the gateway's reports for every
   // merchant and records discrepancies. No tenant can trigger it.

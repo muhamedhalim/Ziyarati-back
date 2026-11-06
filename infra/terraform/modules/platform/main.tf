@@ -215,18 +215,19 @@ module "secrets" {
 }
 
 module "ecs" {
-  source                   = "../ecs"
-  name                     = local.name
-  environment              = var.environment
-  region                   = var.aws_region
-  repository_url           = module.ecr.repository_url
-  image_tag                = var.image_tag
-  cpu_architecture         = var.cpu_architecture
-  container_port           = var.container_port
-  app_subnet_ids           = module.network.app_subnet_ids
-  api_security_group_id    = module.network.security_group_ids.api
-  worker_security_group_id = module.network.security_group_ids.worker
-  target_group_arn         = module.alb.target_group_arn
+  source                     = "../ecs"
+  restrict_api_version_purge = var.restrict_api_version_purge
+  name                       = local.name
+  environment                = var.environment
+  region                     = var.aws_region
+  repository_url             = module.ecr.repository_url
+  image_tag                  = var.image_tag
+  cpu_architecture           = var.cpu_architecture
+  container_port             = var.container_port
+  app_subnet_ids             = module.network.app_subnet_ids
+  api_security_group_id      = module.network.security_group_ids.api
+  worker_security_group_id   = module.network.security_group_ids.worker
+  target_group_arn           = module.alb.target_group_arn
   # RL-03: scale the API on ALB requests per target as well as CPU.
   alb_request_count_resource_label = "${module.alb.alb_arn_suffix}/${module.alb.target_group_arn_suffix}"
   api_requests_per_target_per_min  = var.api_requests_per_target_per_min

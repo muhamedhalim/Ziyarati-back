@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
@@ -10,6 +10,7 @@ import { AppError, ErrorCode } from '../../common/errors';
 
 import { CustomerService } from './customer.service';
 import { PaginationQueryDto } from './dto/pagination-query.dto';
+import { StoragePurgeService } from '../storage/storage-purge.service';
 import { StorageService } from '../storage/storage.service';
 
 /** Path segment under the tenant's S3 prefix — see `StorageService.upload`. */
@@ -36,13 +37,12 @@ export interface UploadCustomerFileInput {
  */
 @Injectable()
 export class CustomerFileService {
-  private readonly logger = new Logger(CustomerFileService.name);
-
   constructor(
     @InjectRepository(CustomerFile)
     private readonly files: Repository<CustomerFile>,
     private readonly customers: CustomerService,
     private readonly storage: StorageService,
+    private readonly purge: StoragePurgeService,
   ) {}
 
   async upload(
@@ -82,25 +82,42 @@ export class CustomerFileService {
     return this.withResolvedUrl(file, tenantId);
   }
 
-  async remove(tenantId: string, customerId: string, fileId: string) {
+  /**
+   * Removes the file from the app and queues the permanent S3 purge.
+   *
+   * The database row and the purge REQUEST commit in one transaction: either the file is gone from the
+   * app AND its purge is durably queued, or nothing changed (the caller can simply retry). The S3 work
+   * itself is done by the worker (`StoragePurgeProcessor`, every version + delete marker), so the API
+   * role needs no `s3:DeleteObjectVersion` - P2-05. Once this returns the document can no longer be
+   * reached through the app (no row, no signed URL); the bytes disappear when the worker confirms,
+   * normally within seconds, and a stuck purge is logged as `ORPHANED_OBJECT` by the worker.
+   */
+  async remove(
+    tenantId: string,
+    customerId: string,
+    fileId: string,
+    actorId?: string,
+  ) {
     const file = await this.findOwned(tenantId, customerId, fileId);
-    await this.files.remove(file);
-
-    if (file.storage_key) {
-      try {
-        // A patient document is D4 data: remove it PERMANENTLY, every stored version.
-        // `deleteObject` on a versioned bucket only writes a delete marker and leaves the
-        // document readable by version id (residency plan P11).
-        await this.storage.purgeObject(file.storage_key, tenantId);
-      } catch (err) {
-        // The row is already gone, so this object can no longer be reached from the app:
-        // log at error level with a greppable marker so the leak is alertable.
-        this.logger.error(
-          `ORPHANED_OBJECT ${file.storage_key}: S3 purge failed after the row was removed: ${(err as Error)?.message}`,
+    await this.files.manager.transaction(async (m) => {
+      await m.remove(file);
+      if (file.storage_key) {
+        await this.purge.requestObjectPurge(
+          {
+            key: file.storage_key,
+            tenantId,
+            reason: 'customer_file_delete',
+            actorId,
+          },
+          m,
         );
       }
-    }
-    return { id: fileId, deleted: true };
+    });
+    return {
+      id: fileId,
+      deleted: true,
+      storage: file.storage_key ? 'purge_queued' : 'none',
+    };
   }
 
   async list(

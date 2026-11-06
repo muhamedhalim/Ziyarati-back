@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   S3Client,
@@ -15,6 +15,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'node:crypto';
 
 import { AppError, ErrorCode } from '../../common/errors';
+import { StoragePurgeService } from './storage-purge.service';
 import {
   DEFAULT_SIGNED_URL_TTL_SECONDS,
   DOCUMENT_UPLOAD_POLICY,
@@ -69,7 +70,14 @@ export class StorageService {
   private readonly region: string;
   private readonly signedUrlTtl: number;
 
-  constructor(config: ConfigService) {
+  constructor(
+    config: ConfigService,
+    /**
+     * Where purge REQUESTS go (P2-05). Optional so the many call sites that only sign/read/upload need no
+     * database; without it `discardOrphan` can only log the leak.
+     */
+    @Optional() private readonly purgeQueue?: StoragePurgeService,
+  ) {
     this.bucket = config.get<string>('S3_BUCKET') ?? '';
     this.region =
       config.get<string>('S3_REGION') || config.get<string>('AWS_REGION') || '';
@@ -304,18 +312,29 @@ export class StorageService {
   }
 
   /**
-   * Compensation for "object written, then the database write failed": removes the
-   * object this request just created (every version) so it is not left behind with
-   * nothing referencing it. Best effort by design — it runs on an error path, so it
-   * never throws and never replaces the original error; a failure is logged loudly
-   * (key only) so the leak is visible.
+   * Compensation for "object written, then the database write failed": asks for the object this
+   * request just created (every version) to be removed so it is not left behind with nothing referencing
+   * it. Best effort by design - it runs on an error path, so it never throws and never replaces the
+   * original error.
+   *
+   * P2-05: this no longer deletes anything itself. The API task role is not meant to hold
+   * `s3:DeleteObjectVersion`, so the request is written to the outbox and the WORKER purges it
+   * (`StoragePurgeProcessor`). If the request cannot be recorded (e.g. the database that just failed is
+   * still down) the leak is logged loudly with a greppable marker (key only).
    */
   async discardOrphan(key: string, tenantId: string): Promise<void> {
     try {
-      await this.purgeObject(key, tenantId);
+      if (!this.purgeQueue) {
+        throw new Error('no purge queue is configured');
+      }
+      await this.purgeQueue.requestObjectPurge({
+        key,
+        tenantId,
+        reason: 'orphan_upload',
+      });
     } catch (err) {
       this.logger.error(
-        `ORPHANED_OBJECT ${key}: compensating delete failed: ${(err as Error)?.message}`,
+        `ORPHANED_OBJECT ${key}: could not queue the compensating purge: ${(err as Error)?.message}`,
       );
     }
   }
@@ -362,6 +381,10 @@ export class StorageService {
   }
 
   /**
+   * WORKER / OPERATOR ONLY (P2-05). Needs `s3:ListBucketVersions` + `s3:DeleteObjectVersion`, which the API
+   * task role should not hold. Request-path code must call `StoragePurgeService.requestObjectPurge`
+   * instead; `storage-purge.boundary.spec.ts` fails the build if anything else calls this.
+   *
    * Erases an object PERMANENTLY, including every stored version and delete
    * marker (residency plan P11).
    *
@@ -391,6 +414,8 @@ export class StorageService {
   }
 
   /**
+   * WORKER / OPERATOR ONLY (P2-05) - called by the operator-run offboarding CLI, never by the API.
+   *
    * Erases EVERY object (all versions and delete markers) under a tenant's
    * `<tenantId>/` prefix — the storage leg of tenant offboarding. Returns the
    * number of versions removed. Throws on any batch failure so a partial purge is

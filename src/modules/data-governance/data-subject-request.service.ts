@@ -205,8 +205,14 @@ export class DataSubjectRequestService {
 
   /**
    * DELETION: runs the erasure plan. A dry run returns the report and leaves the
-   * request open; a real run closes it only when the erasure was COMPLETE — a
-   * PARTIAL result (e.g. a stored object could not be purged) keeps it IN_PROGRESS.
+   * request open. A real run closes the request (COMPLETED) only when nothing is outstanding.
+   *
+   * When the patient has stored files, the database part commits first and the files are purged by the
+   * worker afterwards (P2-05: the API may not remove object versions). The result is then PARTIAL and the
+   * request is IN_PROGRESS - set INSIDE the erasure transaction, so it is recorded atomically with the
+   * deletion and cannot race the worker. The worker moves it to COMPLETED only after every object has
+   * been purged and a COMPLETED evidence record has been appended. This method never reports
+   * "COMPLETED" for work that has not finished.
    */
   async fulfilDeletion(
     tenantId: string,
@@ -220,19 +226,40 @@ export class DataSubjectRequestService {
       dryRun: options.dryRun,
       requestId: req.id,
       performedByUserId: userId,
+      onStoragePending: async (manager, { evidenceId }) => {
+        await manager.update(
+          DataSubjectRequest,
+          { id: req.id, tenant_id: tenantId },
+          {
+            status: 'IN_PROGRESS',
+            handled_by_user_id: userId,
+            completed_at: null,
+            evidence_id: evidenceId,
+            outcome: {
+              clinical: options.clinical,
+              erasure: 'PARTIAL',
+              storage: 'purge_queued',
+            },
+          },
+        );
+      },
     });
     if (result.dryRun) return { request: req, result };
 
     await this.accessLog.record(tenantId, req.customer_id, userId, 'erasure');
-    const complete = result.status === 'COMPLETED';
-    const request = await this.finish(
-      req,
-      userId,
-      complete ? 'COMPLETED' : 'IN_PROGRESS',
-      { clinical: options.clinical, erasure: result.status },
-      { evidence_id: result.evidenceId ?? null },
-    );
-    return { request, result };
+    if (result.status === 'COMPLETED') {
+      const request = await this.finish(
+        req,
+        userId,
+        'COMPLETED',
+        { clinical: options.clinical, erasure: result.status },
+        { evidence_id: result.evidenceId ?? null },
+      );
+      return { request, result };
+    }
+    // Storage purge outstanding: the transaction hook already recorded IN_PROGRESS. Re-read rather than
+    // save the stale in-memory row, which could overwrite a completion the worker has already written.
+    return { request: await this.get(tenantId, id), result };
   }
 
   /** RESTRICTION: records the request and applies the marketing opt-out — nothing more is claimed. */

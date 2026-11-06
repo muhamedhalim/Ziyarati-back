@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 
+import { StoragePurgeService } from './storage-purge.service';
 import { StorageService } from './storage.service';
 import { UploadsController } from './uploads.controller';
 import { VerificationAuditModule } from '../verification-audit/verification-audit.module';
@@ -15,7 +16,7 @@ import { VerificationAuditModule } from '../verification-audit/verification-audi
 @Module({
   imports: [VerificationAuditModule],
   controllers: [UploadsController],
-  providers: [StorageService],
-  exports: [StorageService],
+  providers: [StoragePurgeService, StorageService],
+  exports: [StorageService, StoragePurgeService],
 })
 export class StorageModule {}

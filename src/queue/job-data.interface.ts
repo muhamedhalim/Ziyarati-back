@@ -51,6 +51,32 @@ export interface PaymentsOutcomeJob extends BaseJobData {
   redrive?: number;
 }
 
+// ── Storage purge (P2-05; worker-only S3 version deletion) ─────────────────
+export type StoragePurgeReason = 'customer_file_delete' | 'orphan_upload';
+
+/** Purge ONE object (every version). The key must sit under `tenantId/`. */
+export interface StoragePurgeObjectJob extends BaseJobData {
+  tenantId: string;
+  key: string;
+  reason: StoragePurgeReason;
+}
+
+/**
+ * Purge every object of one patient-erasure request, then record completion. The keys are opaque
+ * `<tenant>/<docType>/<uuid>.<ext>` strings - no patient name, no file name.
+ */
+export interface StoragePurgeErasureJob extends BaseJobData {
+  tenantId: string;
+  customerId: string;
+  /** Pre-generated id of the evidence record written by the API for the database part. */
+  evidenceId: string;
+  /** The data-subject request to complete, when the erasure was started from one. */
+  requestId?: string;
+  keys: string[];
+  clinical: 'retain' | 'erase';
+  startedAt: string;
+}
+
 // ── Email (transactional send) ─────────────────────────────────────────────
 export interface EmailSendJob extends BaseJobData {
   /** Recipient address(es). */

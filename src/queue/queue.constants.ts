@@ -67,6 +67,13 @@ export const QUEUE = {
    * null), lock-guarded — see CampaignDlqRecoveryProcessor.
    */
   CAMPAIGNS_MAINTENANCE: 'campaigns.maintenance',
+  /**
+   * Permanent S3 object purges (every version + delete marker) - P2-05. Consumed by the WORKER only:
+   * the API task role does not need (and, once `restrict_api_version_purge` is switched on in Terraform,
+   * does not have) `s3:DeleteObjectVersion`. Jobs reach it through the transactional outbox, so a purge
+   * request commits or rolls back with the row deletion that caused it.
+   */
+  STORAGE_PURGE: 'storage-purge',
 } as const;
 
 export type QueueName = (typeof QUEUE)[keyof typeof QUEUE];
@@ -131,6 +138,10 @@ export const JOB = {
   SETTLEMENTS_PROCESS: 'settlements.process',
   SUBSCRIPTIONS_RENEWAL_CHECK: 'subscriptions.renewalCheck',
   REFUNDS_REAP: 'refunds.reap',
+  /** P2-05: permanently purge ONE stored object (all versions) - customer-file delete, failed-upload cleanup. */
+  STORAGE_PURGE_OBJECT: 'storage.purgeObject',
+  /** P2-05: purge every stored object of one patient-erasure request, then complete the request. */
+  STORAGE_PURGE_ERASURE: 'storage.purgeErasure',
   PAYMENTS_RECONCILE: 'payments.reconcile',
   /**
    * REL-005 — durable post-payment effects. Written to `outbox_jobs` in the SAME

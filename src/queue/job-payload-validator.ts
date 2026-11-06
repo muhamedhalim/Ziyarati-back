@@ -51,6 +51,10 @@ const REQUIRED_FIELDS: Partial<Record<string, RequiredFields>> = {
     strings: ['aiConversationId', 'content', 'idempotencyKey'],
   },
   [JOB.PAYMENTS_OUTCOME]: { strings: ['tenantId', 'paymentId', 'outcome'] },
+  [JOB.STORAGE_PURGE_OBJECT]: { strings: ['tenantId', 'key', 'reason'] },
+  [JOB.STORAGE_PURGE_ERASURE]: {
+    strings: ['tenantId', 'customerId', 'evidenceId'],
+  },
   [JOB.WORKFLOW_RUN]: { strings: ['runId'] },
   [JOB.WORKFLOW_ACTION]: { strings: ['runId'], numbers: ['actionIndex'] },
   [JOB.WEBHOOKS_DELIVER]: { strings: ['webhookDeliveryId'] },

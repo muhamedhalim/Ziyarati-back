@@ -290,6 +290,12 @@ variable "enable_account_baseline" {
   default     = true
 }
 
+variable "restrict_api_version_purge" {
+  description = "P2-05: take s3:DeleteObjectVersion / ListBucketVersions away from the API task role (the worker keeps them). Default false; flip only after infra/docs/STORAGE-PURGE-ROLLOUT.md is satisfied."
+  type        = bool
+  default     = false
+}
+
 variable "enable_security_log_alarms" {
   description = "Root-login / IAM-change / console-without-MFA alarms via a management-only CloudTrail trail -> CloudWatch Logs in the platform region (no us-east-1 resources). See modules/account-baseline/security-log-alarms.tf for cost and coverage limits. Default off until approved."
   type        = bool

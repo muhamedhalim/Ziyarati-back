@@ -201,6 +201,7 @@ describe('DataSubjectRequestService lifecycle', () => {
         dryRun: undefined,
         requestId: req.id,
         performedByUserId: USER,
+        onStoragePending: expect.any(Function),
       });
       expect(out.request).toMatchObject({
         status: 'COMPLETED',
@@ -232,25 +233,79 @@ describe('DataSubjectRequestService lifecycle', () => {
       expect(accessLog.record).not.toHaveBeenCalled();
     });
 
-    it('a PARTIAL erasure keeps the request IN_PROGRESS — it is not reported as done', async () => {
-      const { svc, eraser } = build();
-      eraser.erase.mockResolvedValue(erased({ status: 'PARTIAL' }));
+    /**
+     * Stands in for SubjectErasureService when files are queued: it runs the hook the way the real one does
+     * (inside its transaction) against a manager whose `update` writes to the request rows.
+     */
+    const pendingErasure = (
+      rows: Map<string, DataSubjectRequest>,
+      afterHook?: (id: string) => void,
+    ) =>
+      jest.fn(
+        async (
+          _tenant: string,
+          _customer: string,
+          opts: {
+            requestId: string;
+            onStoragePending: (m: unknown, c: { evidenceId: string }) => Promise<void>;
+          },
+        ) => {
+          const manager = {
+            update: jest.fn(
+              async (_e: unknown, where: { id: string }, patch: object) => {
+                Object.assign(rows.get(where.id)!, patch);
+              },
+            ),
+          };
+          await opts.onStoragePending(manager, { evidenceId: 'ev-1' });
+          afterHook?.(opts.requestId);
+          return erased({ status: 'PARTIAL' });
+        },
+      );
+
+    it('files still queued for purge: the request is IN_PROGRESS (set in the erasure transaction), never COMPLETED', async () => {
+      const { svc, eraser, rows } = build();
+      eraser.erase = pendingErasure(rows);
       const req = await svc.create(TENANT, USER, input({ type: 'DELETION' }));
       const out = await svc.fulfilDeletion(TENANT, USER, req.id, {
         clinical: 'erase',
       });
+      expect(out.result.status).toBe('PARTIAL');
       expect(out.request.status).toBe('IN_PROGRESS');
       expect(out.request.completed_at).toBeNull();
       expect(out.request.evidence_id).toBe('ev-1');
+      expect(out.request.handled_by_user_id).toBe(USER);
+      expect(out.request.outcome).toEqual({
+        clinical: 'erase',
+        erasure: 'PARTIAL',
+        storage: 'purge_queued',
+      });
     });
 
-    it('a PARTIAL request can be retried and then closed', async () => {
-      const { svc, eraser } = build();
-      eraser.erase
-        .mockResolvedValueOnce(erased({ status: 'PARTIAL' }))
-        .mockResolvedValueOnce(erased({ evidenceId: 'ev-2' }));
+    it('does not overwrite a completion the worker already wrote (no completion race)', async () => {
+      const { svc, eraser, rows } = build();
+      // The worker finishes the purge between the erasure commit and the API returning.
+      eraser.erase = pendingErasure(rows, (id) => {
+        Object.assign(rows.get(id)!, {
+          status: 'COMPLETED',
+          completed_at: new Date(),
+          outcome: { erasure: 'COMPLETED', storage: 'purged' },
+        });
+      });
+      const req = await svc.create(TENANT, USER, input({ type: 'DELETION' }));
+      const out = await svc.fulfilDeletion(TENANT, USER, req.id, {
+        clinical: 'erase',
+      });
+      expect(out.request.status).toBe('COMPLETED');
+      expect(out.request.outcome).toMatchObject({ storage: 'purged' });
+    });
+
+    it('a request left IN_PROGRESS can be fulfilled again and then closed', async () => {
+      const { svc, eraser, rows } = build();
+      eraser.erase = pendingErasure(rows);
       const req = await svc.create(TENANT, USER, input({ type: 'DELETION' }));
       await svc.fulfilDeletion(TENANT, USER, req.id, { clinical: 'erase' });
+      eraser.erase = jest.fn().mockResolvedValue(erased({ evidenceId: 'ev-2' }));
       const second = await svc.fulfilDeletion(TENANT, USER, req.id, {
         clinical: 'erase',
       });

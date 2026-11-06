@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { randomUUID } from 'node:crypto';
+import { DataSource, EntityManager } from 'typeorm';
 
 import { AppError, ErrorCode } from '../../common/errors';
 import {
@@ -9,7 +10,7 @@ import {
   type DeletionStatus,
   type DeletionStoreResult,
 } from '../../entities/Governance/DeletionEvidence';
-import { StorageService } from '../storage/storage.service';
+import { StoragePurgeService } from '../storage/storage-purge.service';
 import {
   ERASURE_STEPS,
   KNOWN_GAPS,
@@ -32,6 +33,15 @@ export interface EraseOptions {
   dryRun?: boolean;
   requestId?: string;
   performedByUserId?: string;
+  /**
+   * Runs INSIDE the erasure transaction, right before it commits, only when stored files were queued
+   * for purge. The data-subject request uses it to move to IN_PROGRESS atomically with the deletion, so
+   * the worker can never finish a request the API has not yet recorded (no completion race).
+   */
+  onStoragePending?: (
+    manager: EntityManager,
+    ctx: { evidenceId: string },
+  ) => Promise<void>;
 }
 
 export interface EraseResult {
@@ -62,9 +72,12 @@ function likePattern(term: string): string {
  *
  *  - ATOMIC for the database: any failure rolls everything back.
  *  - DRY RUN is the real thing rolled back, so the counts are exact.
- *  - STORAGE objects cannot be rolled back, so they are removed AFTER the commit
- *    (every version — see `StorageService.purgeObject`), and a failure there is
- *    reported as PARTIAL rather than hidden.
+ *  - STORAGE objects cannot be rolled back, and the API role is not allowed to remove object versions
+ *    (P2-05). So the purge is REQUESTED in the same transaction (outbox row) and carried out by the
+ *    worker (every version - see `StorageService.purgeObject`). This method therefore reports PARTIAL
+ *    with a "queued" storage entry, NEVER COMPLETED, while files are outstanding: the erasure is
+ *    complete only when the worker has purged every key and appended a second COMPLETED evidence
+ *    record (`StoragePurgeProcessor`). A purge that fails for good appends a FAILED record.
  *  - The evidence record holds counts and table names only, never a value.
  */
 @Injectable()
@@ -76,7 +89,7 @@ export class SubjectErasureService {
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
-    private readonly storage: StorageService,
+    private readonly purge: StoragePurgeService,
   ) {}
 
   async erase(
@@ -94,6 +107,8 @@ export class SubjectErasureService {
     const startedAt = new Date();
     const stores: DeletionStoreResult[] = [];
     let storageKeys: string[] = [];
+    /** Generated up front: the queued purge job must reference the evidence record written after commit. */
+    const evidenceId = randomUUID();
 
     const qr = this.dataSource.createQueryRunner();
     await qr.connect();
@@ -174,6 +189,24 @@ export class SubjectErasureService {
           });
         }
 
+        // Same transaction as the deletion: the purge request exists if and only if the rows are gone.
+        if (!dryRun && storageKeys.length > 0) {
+          await this.purge.requestErasurePurge(
+            {
+              tenantId,
+              customerId,
+              evidenceId,
+              requestId: options.requestId,
+              keys: storageKeys,
+              clinical: options.clinical,
+              startedAt: startedAt.toISOString(),
+              actorId: options.performedByUserId,
+            },
+            qr.manager,
+          );
+          await options.onStoragePending?.(qr.manager, { evidenceId });
+        }
+
         if (dryRun) await qr.rollbackTransaction();
         else await qr.commitTransaction();
       } catch (err) {
@@ -184,9 +217,9 @@ export class SubjectErasureService {
       await qr.release();
     }
 
-    // Storage cannot be rolled back, so it only happens once the database has
-    // committed — and never in a dry run.
-    let failed = false;
+    // Storage cannot be rolled back, and the purge itself is the worker's job (P2-05): all that is known
+    // here is that it was requested. Nothing below may claim the files are gone.
+    let pendingStorage = false;
     if (storageKeys.length > 0) {
       if (dryRun) {
         stores.push({
@@ -197,34 +230,15 @@ export class SubjectErasureService {
           reason: 'Dry run — not purged.',
         });
       } else {
-        let removed = 0;
-        let failures = 0;
-        let firstError = '';
-        for (const key of storageKeys) {
-          try {
-            removed += (await this.storage.purgeObject(key, tenantId))
-              .versionsRemoved;
-          } catch (err) {
-            failures += 1;
-            firstError ||= (err as Error)?.name || 'Error';
-          }
-        }
+        pendingStorage = true;
         stores.push({
           store: 'storage',
           target: 'customer_files objects (all versions)',
-          action: 'deleted',
-          affected: removed,
+          action: 'queued',
+          affected: storageKeys.length,
+          reason:
+            'Queued for permanent deletion by the worker. The erasure is complete only when a later COMPLETED evidence record confirms it.',
         });
-        if (failures > 0) {
-          failed = true;
-          stores.push({
-            store: 'storage',
-            target: 'customer_files objects',
-            action: 'failed',
-            affected: failures,
-            reason: `${failures} object(s) could not be purged (${firstError}); retry the purge — the database rows are already gone.`,
-          });
-        }
       }
     }
 
@@ -242,11 +256,12 @@ export class SubjectErasureService {
       stores,
       options: { clinical: options.clinical },
     };
-    const status: DeletionStatus = failed ? 'PARTIAL' : 'COMPLETED';
+    const status: DeletionStatus = pendingStorage ? 'PARTIAL' : 'COMPLETED';
 
     if (dryRun) return { dryRun: true, status, report };
 
     const evidence = await this.persistEvidence({
+      id: evidenceId,
       tenantId,
       customerId,
       status,
@@ -259,6 +274,7 @@ export class SubjectErasureService {
   }
 
   private async persistEvidence(args: {
+    id: string;
     tenantId: string;
     customerId: string;
     status: DeletionStatus;
@@ -271,6 +287,7 @@ export class SubjectErasureService {
     try {
       return await repo.save(
         repo.create({
+          id: args.id,
           scope: 'SUBJECT',
           tenant_id: args.tenantId,
           subject_id: args.customerId,

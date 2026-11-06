@@ -191,31 +191,51 @@ describe('StorageService.objectExists — only a 404 means "missing"', () => {
   });
 });
 
-describe('StorageService.discardOrphan — best-effort compensation', () => {
-  it('removes the object through the permanent purge path', async () => {
-    respond = (name) =>
-      name === 'ListVersions' ? { Versions: [], DeleteMarkers: [] } : {};
-    await makeService().discardOrphan(`${TENANT}/x/y.pdf`, TENANT);
-    expect(sent.length).toBeGreaterThan(0);
-    expect(sent.every((c) => c.input.Bucket === 'test-bucket')).toBe(true);
-  });
-
-  it('never throws, so it cannot mask the error that triggered it', async () => {
-    respond = () => {
-      throw new Error('s3 unreachable');
+describe('StorageService.discardOrphan — best-effort compensation (P2-05: queued, not deleted)', () => {
+  function makeWithQueue(requestObjectPurge: jest.Mock) {
+    const values: Record<string, string> = {
+      S3_BUCKET: 'test-bucket',
+      S3_REGION: 'eu-central-1',
     };
-    await expect(
-      makeService().discardOrphan(`${TENANT}/x/y.pdf`, TENANT),
-    ).resolves.toBeUndefined();
+    const svc = new StorageService(
+      { get: (n: string) => values[n] } as unknown as ConfigService,
+      { requestObjectPurge } as never,
+    );
+    const errors: string[] = [];
+    jest.spyOn((svc as any).logger, 'error').mockImplementation((m: unknown) => {
+      errors.push(String(m));
+    });
+    return { svc, errors };
+  }
+
+  it('asks for the object to be purged by the worker and makes NO S3 call itself', async () => {
+    const request = jest.fn().mockResolvedValue(undefined);
+    const { svc } = makeWithQueue(request);
+    await svc.discardOrphan(`${TENANT}/x/y.pdf`, TENANT);
+    expect(request).toHaveBeenCalledWith({
+      key: `${TENANT}/x/y.pdf`,
+      tenantId: TENANT,
+      reason: 'orphan_upload',
+    });
+    // The API role must not need s3:DeleteObjectVersion / ListBucketVersions for this.
+    expect(sent).toHaveLength(0);
   });
 
-  it('refuses a key outside the tenant prefix without calling S3', async () => {
-    await expect(
-      makeService().discardOrphan(
-        'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/x/y.pdf',
-        TENANT,
-      ),
-    ).resolves.toBeUndefined();
+  it('never throws, so it cannot mask the error that triggered it, and logs ORPHANED_OBJECT', async () => {
+    const { svc, errors } = makeWithQueue(jest.fn().mockRejectedValue(new Error('db down')));
+    await expect(svc.discardOrphan(`${TENANT}/x/y.pdf`, TENANT)).resolves.toBeUndefined();
+    expect(errors.some((e) => e.startsWith(`ORPHANED_OBJECT ${TENANT}/x/y.pdf`))).toBe(true);
+    expect(sent).toHaveLength(0);
+  });
+
+  it('without a purge queue it can only log the leak, still without throwing', async () => {
+    const svc = makeService();
+    const errors: string[] = [];
+    jest.spyOn((svc as any).logger, 'error').mockImplementation((m: unknown) => {
+      errors.push(String(m));
+    });
+    await expect(svc.discardOrphan(`${TENANT}/x/y.pdf`, TENANT)).resolves.toBeUndefined();
+    expect(errors.some((e) => e.includes('ORPHANED_OBJECT'))).toBe(true);
     expect(sent).toHaveLength(0);
   });
 });

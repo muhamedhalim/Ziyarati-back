@@ -27,6 +27,8 @@ import { DataSource } from 'typeorm';
 
 import { DeletionEvidence } from '../../src/entities/Governance/DeletionEvidence';
 import { SubjectErasureService } from '../../src/modules/data-governance/subject-erasure.service';
+import { StoragePurgeService } from '../../src/modules/storage/storage-purge.service';
+import { StoragePurgeProcessor } from '../../src/worker/processors/storage-purge.processor';
 import {
   ERASURE_STEPS,
   type ErasureStep,
@@ -403,7 +405,36 @@ const runIf = (name: string, fn: () => Promise<void>, timeout = 120_000) =>
     timeout,
   );
 
-const service = () => new SubjectErasureService(ds!, storageFake as never);
+const service = () =>
+  new SubjectErasureService(ds!, new StoragePurgeService(ds!));
+
+/**
+ * Plays the worker: reads the storage-purge outbox rows this tenant's erasure queued and hands each to the
+ * REAL processor (fake S3, real database) - the same payload the outbox relay would publish.
+ */
+async function runQueuedPurges(tenantId: string): Promise<number> {
+  const rows: Array<{ id: string; job_name: string; payload: any }> = await ds!.query(
+    `SELECT "id","job_name","payload" FROM "outbox_jobs"
+      WHERE "queue" = 'storage-purge' AND "status" = 'PENDING' AND "payload"->>'tenantId' = $1`,
+    [tenantId],
+  );
+  const proc = new StoragePurgeProcessor(
+    storageFake as never,
+    ds!,
+    { assertAuthorized: async () => undefined } as never,
+  );
+  for (const r of rows) {
+    await proc.process({
+      name: r.job_name,
+      id: r.id,
+      attemptsMade: 0,
+      opts: { attempts: 10 },
+      data: r.payload,
+    } as never);
+    await ds!.query(`UPDATE "outbox_jobs" SET "status" = 'PUBLISHED' WHERE "id" = $1`, [r.id]);
+  }
+  return rows.length;
+}
 
 beforeEach(() => {
   purged.length = 0;
@@ -579,7 +610,17 @@ describe('SubjectErasureService against real PostgreSQL', () => {
       const result = await service().erase(s.tenantA, s.target, {
         clinical: 'erase',
       });
-      expect(result.status).toBe('COMPLETED');
+      // P2-05: the API only QUEUES the purge, so it must not claim completion yet.
+      expect(result.status).toBe('PARTIAL');
+      expect(purged).toEqual([]);
+      const queued = await ds!.query(
+        `SELECT "job_name","payload" FROM "outbox_jobs"
+          WHERE "queue" = 'storage-purge' AND "payload"->>'tenantId' = $1`,
+        [s.tenantA],
+      );
+      expect(queued).toHaveLength(1);
+      expect(queued[0].job_name).toBe('storage.purgeErasure');
+      expect(queued[0].payload.keys).toEqual([s.fileKey]);
 
       expect(await count('customer_notes', `"customerId" = $1`, s.target)).toBe(
         0,
@@ -695,11 +736,28 @@ describe('SubjectErasureService against real PostgreSQL', () => {
         )[0].session,
       ).toBeNull();
 
-      // The stored object was purged (all versions), once, under this tenant.
-      expect(purged).toEqual([s.fileKey]);
       expect(
         result.report.stores.find(
-          (x) => x.store === 'storage' && x.action === 'deleted',
+          (x) => x.store === 'storage' && x.action === 'queued',
+        )?.affected,
+      ).toBe(1);
+
+      // The worker then purges the object (all versions), once, under this tenant, and appends the proof.
+      expect(await runQueuedPurges(s.tenantA)).toBe(1);
+      expect(purged).toEqual([s.fileKey]);
+      const evidence = await ds!.query(
+        `SELECT "status","report" FROM "deletion_evidence"
+          WHERE "subject_id" = $1 ORDER BY "created_at"`,
+        [s.target],
+      );
+      expect(evidence.map((e: { status: string }) => e.status)).toEqual([
+        'PARTIAL',
+        'COMPLETED',
+      ]);
+      expect(
+        evidence[1].report.stores.find(
+          (x: { store: string; action: string }) =>
+            x.store === 'storage' && x.action === 'deleted',
         )?.affected,
       ).toBe(2);
 
@@ -773,6 +831,15 @@ describe('SubjectErasureService against real PostgreSQL', () => {
       await count('deletion_evidence', `"subject_id" = $1`, s.target),
     ).toBe(0);
     expect(purged).toEqual([]);
+    // The purge request is written in the same transaction, so it rolled back with it.
+    expect(
+      (
+        await ds!.query(
+          `SELECT 1 FROM "outbox_jobs" WHERE "queue" = 'storage-purge' AND "payload"->>'tenantId' = $1`,
+          [s.tenantA],
+        )
+      ).length,
+    ).toBe(0);
   });
 
   runIf(
@@ -797,8 +864,8 @@ describe('SubjectErasureService against real PostgreSQL', () => {
       const again = await service().erase(s.tenantA, s.target, {
         clinical: 'erase',
       });
-      expect(again.status).toBe('COMPLETED');
-      expect(purged).toEqual([s.fileKey]); // the second run found no files to purge
+      expect(again.status).toBe('COMPLETED'); // the second run found no files left to queue
+      expect(purged).toEqual([]); // and the API never purges anything itself
     },
   );
 

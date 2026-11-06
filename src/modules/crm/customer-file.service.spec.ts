@@ -3,6 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { CustomerFileService } from './customer-file.service';
 import { CustomerService } from './customer.service';
+import { StoragePurgeService } from '../storage/storage-purge.service';
 import { StorageService } from '../storage/storage.service';
 import { CustomerFile } from '../../entities/CRM/CustomerFile';
 import { ErrorCode } from '../../common/errors';
@@ -21,6 +22,10 @@ describe('CustomerFileService', () => {
     purgeObject: jest.Mock;
     discardOrphan: jest.Mock;
   };
+  let purge: { requestObjectPurge: jest.Mock };
+  /** The transaction manager handed to the callback; `remove` records what was done inside it. */
+  let txManager: { remove: jest.Mock };
+  let txOrder: string[];
 
   const uploadInput = {
     originalName: 'lab-result.pdf',
@@ -31,6 +36,12 @@ describe('CustomerFileService', () => {
 
   beforeEach(async () => {
     files = createMockRepository();
+    txOrder = [];
+    txManager = { remove: jest.fn(async () => { txOrder.push('row-removed'); }) };
+    purge = { requestObjectPurge: jest.fn(async () => { txOrder.push('purge-requested'); }) };
+    (files as any).manager = {
+      transaction: jest.fn(async (cb: (m: unknown) => Promise<unknown>) => cb(txManager)),
+    };
     customers = { findOneOrThrow: jest.fn().mockResolvedValue({ id: CUSTOMER }) };
     storage = {
       upload: jest.fn().mockResolvedValue({
@@ -50,6 +61,7 @@ describe('CustomerFileService', () => {
         { provide: getRepositoryToken(CustomerFile), useValue: files },
         { provide: CustomerService, useValue: customers },
         { provide: StorageService, useValue: storage },
+        { provide: StoragePurgeService, useValue: purge },
       ],
     }).compile();
     service = moduleRef.get(CustomerFileService);
@@ -149,10 +161,23 @@ describe('CustomerFileService', () => {
   });
 
   describe('remove', () => {
-    it('removes the row and best-effort deletes the R2 object', async () => {
-      files.findOne.mockResolvedValueOnce({ id: 'f1', storage_key: 'k1' });
-      await expect(service.remove(TENANT, CUSTOMER, 'f1')).resolves.toEqual({ id: 'f1', deleted: true });
-      expect(storage.purgeObject).toHaveBeenCalledWith('k1', TENANT);
+    it('removes the row and QUEUES the purge in the same transaction - it never touches S3', async () => {
+      const row = { id: 'f1', storage_key: 'k1' };
+      files.findOne.mockResolvedValueOnce(row);
+      await expect(service.remove(TENANT, CUSTOMER, 'f1', 'user-1')).resolves.toEqual({
+        id: 'f1',
+        deleted: true,
+        storage: 'purge_queued',
+      });
+      expect((files as any).manager.transaction).toHaveBeenCalledTimes(1);
+      expect(txManager.remove).toHaveBeenCalledWith(row);
+      expect(purge.requestObjectPurge).toHaveBeenCalledWith(
+        { key: 'k1', tenantId: TENANT, reason: 'customer_file_delete', actorId: 'user-1' },
+        txManager,
+      );
+      expect(txOrder).toEqual(['row-removed', 'purge-requested']);
+      // The API role must not need version-delete rights for this flow.
+      expect(storage.purgeObject).not.toHaveBeenCalled();
     });
 
     it('does not call storage.getSignedDownloadUrl while removing (raw load only)', async () => {
@@ -161,16 +186,26 @@ describe('CustomerFileService', () => {
       expect(storage.getSignedDownloadUrl).not.toHaveBeenCalled();
     });
 
-    it('does not fail the request when R2 deletion errors', async () => {
+    it('fails the whole delete when the purge request cannot be recorded, so nothing is half-removed', async () => {
       files.findOne.mockResolvedValueOnce({ id: 'f1', storage_key: 'k1' });
-      storage.purgeObject.mockRejectedValueOnce(new Error('network error'));
-      await expect(service.remove(TENANT, CUSTOMER, 'f1')).resolves.toEqual({ id: 'f1', deleted: true });
+      purge.requestObjectPurge.mockRejectedValueOnce(new Error('db down'));
+      // The transaction callback rejects -> the real manager rolls the row removal back.
+      await expect(service.remove(TENANT, CUSTOMER, 'f1')).rejects.toThrow('db down');
     });
 
-    it('skips R2 deletion for legacy rows with no storage_key', async () => {
+    it('skips the purge request for legacy rows with no storage_key', async () => {
       files.findOne.mockResolvedValueOnce({ id: 'f1', storage_key: null });
-      await service.remove(TENANT, CUSTOMER, 'f1');
-      expect(storage.purgeObject).not.toHaveBeenCalled();
+      await expect(service.remove(TENANT, CUSTOMER, 'f1')).resolves.toMatchObject({ storage: 'none' });
+      expect(purge.requestObjectPurge).not.toHaveBeenCalled();
+    });
+
+    it('is tenant-scoped: a file of another tenant is not found and nothing is queued', async () => {
+      files.findOne.mockResolvedValueOnce(null);
+      await expect(service.remove('other-tenant', CUSTOMER, 'f1')).rejects.toMatchObject({
+        code: ErrorCode.NOT_FOUND,
+      });
+      expect(purge.requestObjectPurge).not.toHaveBeenCalled();
+      expect(txManager.remove).not.toHaveBeenCalled();
     });
   });
 

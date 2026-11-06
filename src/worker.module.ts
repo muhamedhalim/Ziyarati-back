@@ -80,6 +80,7 @@ import { AnalyticsProcessor } from './worker/processors/analytics.processor';
 import { SettlementsProcessor } from './worker/processors/settlements.processor';
 import { SubscriptionsProcessor } from './worker/processors/subscriptions.processor';
 import { RefundsProcessor } from './worker/processors/refunds.processor';
+import { StoragePurgeProcessor } from './worker/processors/storage-purge.processor';
 import { PaymentsProcessor } from './worker/processors/payments.processor';
 import { PlatformProcessor } from './worker/processors/platform.processor';
 import { EmailProcessor } from './worker/processors/email.processor';
@@ -194,6 +195,8 @@ const CRITICAL_PROCESSORS = [
   SettlementsProcessor,
   SubscriptionsProcessor,
   RefundsProcessor,
+  // P2-05: the only consumer allowed to remove S3 object versions (API role has no such right).
+  StoragePurgeProcessor,
   PaymentsProcessor,
   PlatformProcessor,
   EmailProcessor,

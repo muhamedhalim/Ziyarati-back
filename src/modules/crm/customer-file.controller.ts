@@ -276,6 +276,11 @@ export class CustomerFileController {
     @Param('customerId', ParseUUIDPipe) customerId: string,
     @Param('fileId', ParseUUIDPipe) fileId: string,
   ) {
-    return this.files.remove(this.ctx.requireTenantId(), customerId, fileId);
+    return this.files.remove(
+      this.ctx.requireTenantId(),
+      customerId,
+      fileId,
+      this.ctx.getUser()?.id,
+    );
   }
 }
