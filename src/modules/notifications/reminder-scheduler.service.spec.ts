@@ -124,12 +124,11 @@ describe('ReminderSchedulerService (T049, S3)', () => {
           recipientId: 'cust-1',
         }),
         `appointment-reminder:appt-1:${lead}`,
-        expect.anything(),
       );
     }
   });
 
-  it('T054 (FR-M017): every reminder carries the cancel/reschedule links, issued once per call', async () => {
+  it('T054 / messaging audit 2026-11-06: no link is issued or stored at scheduling — the dispatcher issues fresh ones at send time', async () => {
     tenantSettings.findOne.mockResolvedValueOnce({
       reminders_enabled: true,
       reminder_lead_minutes: [1440, 60],
@@ -138,16 +137,11 @@ describe('ReminderSchedulerService (T049, S3)', () => {
 
     await service.scheduleFor(TENANT, 'appt-1');
 
-    expect(linkVariables.buildLinkVariables).toHaveBeenCalledTimes(1);
-    expect(linkVariables.buildLinkVariables).toHaveBeenCalledWith(
-      TENANT,
-      expect.objectContaining({ id: 'appt-1' }),
-    );
+    expect(linkVariables.buildLinkVariables).not.toHaveBeenCalled();
+    expect(scheduler.schedule).toHaveBeenCalledTimes(2);
     for (const call of scheduler.schedule.mock.calls) {
-      expect(call[3]).toEqual({
-        cancelUrl: 'https://app.test/appointment-action/c',
-        rescheduleUrl: 'https://app.test/appointment-action/r',
-      });
+      // No per-row variables: a link secret is never persisted on the row.
+      expect(call[3]).toBeUndefined();
     }
   });
 

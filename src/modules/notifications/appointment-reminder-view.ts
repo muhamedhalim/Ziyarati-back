@@ -35,6 +35,9 @@ export async function listAppointmentReminders(
   const rows = await scheduledNotifications.find({
     where: {
       tenant: { id: tenantId },
+      // The FK carries the index (IX_scheduled_notifications_appointment); the
+      // LIKE alone (a reminder's key) can use none and scanned the clinic's rows.
+      appointment: { id: appointmentId },
       source_ref: Like(`appointment-reminder:${appointmentId}:%`),
     },
     order: { scheduled_at: 'ASC' },

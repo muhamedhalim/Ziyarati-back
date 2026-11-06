@@ -15,6 +15,7 @@ import { TransientNotificationError } from './notification-dispatch.errors';
 import { NOTIFICATION_CHANNEL, RECIPIENT_TYPE } from './notification.constants';
 import { AppError, ErrorCode } from '../../common/errors';
 import { NotificationChannelFactory } from './channels/notification-channel.factory';
+import { PatientActionLinkVariablesService } from './patient-action-link-variables.service';
 import {
   createMockQueryBuilder,
   createMockRepository,
@@ -37,6 +38,12 @@ describe('NotificationDispatchService — template variable binding', () => {
   let waTemplates: { findOne: jest.Mock };
   let resolver: { resolve: jest.Mock; renderText: jest.Mock };
   let emailProvider: { send: jest.Mock };
+  let linkIssuer: { issueForMessage: jest.Mock };
+  let logs: {
+    record: jest.Mock;
+    completeAttempt: jest.Mock;
+    purgeOlderThan: jest.Mock;
+  };
 
   const notification = (over: Record<string, unknown> = {}) => ({
     id: ID,
@@ -94,6 +101,21 @@ describe('NotificationDispatchService — template variable binding', () => {
         .fn()
         .mockResolvedValue({ success: true, providerRef: 'email-1' }),
     };
+    linkIssuer = {
+      issueForMessage: jest.fn(
+        async (_t: string, input: { needed: Set<string> }) => ({
+          ok: true,
+          variables: Object.fromEntries(
+            [...input.needed].map((n) => [n, `https://app/a/FRESH-${n}`]),
+          ),
+        }),
+      ),
+    };
+    logs = {
+      record: jest.fn().mockResolvedValue(undefined),
+      completeAttempt: jest.fn().mockResolvedValue(true),
+      purgeOlderThan: jest.fn(),
+    };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -103,13 +125,7 @@ describe('NotificationDispatchService — template variable binding', () => {
           useValue: scheduled,
         },
         { provide: getRepositoryToken(Customer), useValue: customers },
-        {
-          provide: NotificationLogService,
-          useValue: {
-            record: jest.fn().mockResolvedValue(undefined),
-            purgeOlderThan: jest.fn(),
-          },
-        },
+        { provide: NotificationLogService, useValue: logs },
         {
           provide: QueueService,
           useValue: { enqueueNotificationDispatchBulk: jest.fn() },
@@ -135,6 +151,7 @@ describe('NotificationDispatchService — template variable binding', () => {
         },
         { provide: WhatsappTemplateService, useValue: waTemplates },
         { provide: NotificationVariableResolver, useValue: resolver },
+        { provide: PatientActionLinkVariablesService, useValue: linkIssuer },
       ],
     }).compile();
     service = moduleRef.get(NotificationDispatchService);
@@ -168,11 +185,9 @@ describe('NotificationDispatchService — template variable binding', () => {
       expect.objectContaining({
         appointmentId: 'appt-1',
         customer: expect.objectContaining({ id: 'cust-1' }),
-        // defaults + per-notification values are handed over, not dropped
-        supplied: {
-          fromTemplate: 'default',
-          cancelUrl: 'https://app/a/SECRET',
-        },
+        // defaults + per-notification values are handed over — EXCEPT a link
+        // stored on the row (possibly expired): links are issued at send time.
+        supplied: { fromTemplate: 'default' },
       }),
     );
     expect(whatsapp.sendTemplateMessage).toHaveBeenCalledWith(TENANT, 'wa-1', {
@@ -300,28 +315,54 @@ describe('NotificationDispatchService — template variable binding', () => {
         },
       });
 
-    it('sends the RENDERED body, with the per-message link variables supplied', async () => {
+    it('sends the RENDERED body, with a FRESH link issued at send time (the stored one is never used)', async () => {
       claim();
       scheduled.findOne.mockResolvedValueOnce(emailOnly());
       scheduled.update.mockResolvedValue({ affected: 1 });
-      resolver.renderText.mockImplementation(async (_t: string, text: string) => ({
-        text: text.replace('{{customerName}}', 'Sara').replace('{cancelUrl}', 'https://app/a/SECRET'),
-        unresolved: [],
-      }));
+      resolver.renderText.mockImplementation(
+        async (
+          _t: string,
+          text: string,
+          input: { supplied: Record<string, string> },
+        ) => ({
+          text: text
+            .replace('{{customerName}}', 'Sara')
+            .replace('{cancelUrl}', input.supplied.cancelUrl),
+          unresolved: [],
+        }),
+      );
       const res = await service.processScheduled(TENANT, ID);
       expect(res).toEqual({ status: 'sent', providerRef: 'email-1' });
+      // Only the link the body uses, for this recipient and appointment.
+      expect(linkIssuer.issueForMessage).toHaveBeenCalledWith(TENANT, {
+        trigger: null,
+        appointmentId: 'appt-1',
+        recipientCustomerId: 'cust-1',
+        needed: new Set(['cancelUrl']),
+      });
       expect(resolver.renderText).toHaveBeenCalledWith(
         TENANT,
         'Hi {{customerName}}, cancel here: {cancelUrl}',
         expect.objectContaining({
           appointmentId: 'appt-1',
-          supplied: { cancelUrl: 'https://app/a/SECRET' },
+          supplied: { cancelUrl: 'https://app/a/FRESH-cancelUrl' },
           language: 'en',
         }),
       );
       expect(emailProvider.send).toHaveBeenCalledWith(
         expect.objectContaining({
-          contentEn: 'Hi Sara, cancel here: https://app/a/SECRET',
+          contentEn: 'Hi Sara, cancel here: https://app/a/FRESH-cancelUrl',
+        }),
+      );
+      // One attempt -> one log row, linked to its notification.
+      expect(logs.record).toHaveBeenCalledTimes(1);
+      expect(logs.record).toHaveBeenCalledWith(
+        TENANT,
+        expect.objectContaining({
+          status: 'SENT',
+          channel: NOTIFICATION_CHANNEL.EMAIL,
+          scheduledNotificationId: ID,
+          notificationTemplateId: 'nt-2',
         }),
       );
     });
@@ -330,7 +371,11 @@ describe('NotificationDispatchService — template variable binding', () => {
       claim();
       scheduled.findOne.mockResolvedValueOnce(emailOnly());
       scheduled.update.mockResolvedValue({ affected: 1 });
-      resolver.renderText.mockResolvedValue({ text: 'x', unresolved: ['customerName'] });
+      resolver.renderText.mockResolvedValue({
+        text: 'x',
+        unresolved: ['customerName'],
+      });
+      // The link itself is available; only the name placeholder is not.
       const res = await service.processScheduled(TENANT, ID);
       expect(res).toMatchObject({ status: 'failed_permanent' });
       expect((res as { reason: string }).reason).toContain('{{customerName}}');
@@ -338,6 +383,227 @@ describe('NotificationDispatchService — template variable binding', () => {
       expect(scheduled.update).toHaveBeenCalledWith(
         { id: ID },
         expect.objectContaining({ skip_reason: 'UNRESOLVED_VARIABLE' }),
+      );
+    });
+  });
+  // Messaging audit 2026-11-06 (round 2) — links per trigger, at send time.
+  describe('cancel / reschedule links', () => {
+    const linkBound = () =>
+      waTemplates.findOne.mockResolvedValue({
+        id: 'wa-1',
+        status: 'approved',
+        components: {
+          components: [
+            { type: 'BODY', text: 'Hi {{1}}, change it here {{2}}' },
+          ],
+        },
+        variable_mapping: { '1': 'patient_name', '2': 'reschedule_url' },
+      });
+
+    it('a WhatsApp template bound to a link gets a FRESH one for its own trigger', async () => {
+      claim();
+      linkBound();
+      scheduled.findOne.mockResolvedValueOnce(
+        (() => {
+          const start = new Date(Date.now() + 25 * 3600_000);
+          return notification({
+            source_ref: 'appointment-reminder:appt-1:1440',
+            notification_rule: null,
+            appointment: { id: 'appt-1', status: 'CONFIRMED', start_at: start },
+            scheduled_at: new Date(start.getTime() - 1440 * 60_000),
+          });
+        })(),
+      );
+      scheduled.update.mockResolvedValue({ affected: 1 });
+      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
+        status: 'SENT',
+        providerMessageId: 'wamid.L',
+        logId: 'log-seam',
+      });
+      await expect(service.processScheduled(TENANT, ID)).resolves.toEqual({
+        status: 'sent',
+        providerRef: 'wamid.L',
+      });
+      expect(linkIssuer.issueForMessage).toHaveBeenCalledWith(TENANT, {
+        trigger: 'appointment.reminder',
+        appointmentId: 'appt-1',
+        recipientCustomerId: 'cust-1',
+        needed: new Set(['rescheduleUrl']),
+      });
+      expect(resolver.resolve).toHaveBeenCalledWith(
+        TENANT,
+        expect.anything(),
+        expect.objectContaining({
+          supplied: {
+            fromTemplate: 'default',
+            rescheduleUrl: 'https://app/a/FRESH-rescheduleUrl',
+          },
+        }),
+      );
+    });
+
+    it('a template with no link issues none (no credential minted for nothing)', async () => {
+      claim();
+      scheduled.findOne.mockResolvedValueOnce(notification());
+      scheduled.update.mockResolvedValue({ affected: 1 });
+      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
+        status: 'SENT',
+        providerMessageId: 'wamid.N',
+      });
+      await service.processScheduled(TENANT, ID);
+      expect(linkIssuer.issueForMessage).not.toHaveBeenCalled();
+    });
+
+    it('a link the trigger cannot carry blocks the message: LINK_UNAVAILABLE, nothing sent, no email fallback', async () => {
+      claim();
+      linkBound();
+      scheduled.findOne.mockResolvedValueOnce(
+        notification({
+          notification_rule: { trigger_event: 'appointment.cancelled' },
+        }),
+      );
+      scheduled.update.mockResolvedValue({ affected: 1 });
+      linkIssuer.issueForMessage.mockResolvedValueOnce({
+        ok: false,
+        refusal: 'TRIGGER_UNSUPPORTED',
+      });
+      const res = await service.processScheduled(TENANT, ID);
+      expect(res).toMatchObject({ status: 'failed_permanent' });
+      expect((res as { reason: string }).reason).toContain(
+        'TRIGGER_UNSUPPORTED',
+      );
+      expect(whatsapp.sendTemplateMessage).not.toHaveBeenCalled();
+      expect(emailProvider.send).not.toHaveBeenCalled();
+      expect(scheduled.update).toHaveBeenCalledWith(
+        { id: ID },
+        expect.objectContaining({ skip_reason: 'LINK_UNAVAILABLE' }),
+      );
+    });
+
+    it('a link that could not be WRITTEN is retried (transient), the send phase released', async () => {
+      claim();
+      linkBound();
+      scheduled.findOne.mockResolvedValueOnce(notification());
+      scheduled.update.mockResolvedValue({ affected: 1 });
+      linkIssuer.issueForMessage.mockResolvedValueOnce({
+        ok: false,
+        refusal: 'ISSUE_FAILED',
+      });
+      await expect(service.processScheduled(TENANT, ID)).rejects.toBeInstanceOf(
+        TransientNotificationError,
+      );
+      expect(whatsapp.sendTemplateMessage).not.toHaveBeenCalled();
+      expect(scheduled.update).toHaveBeenCalledWith(
+        { id: ID },
+        expect.objectContaining({ status: 'SCHEDULED', send_attempted: false }),
+      );
+    });
+  });
+
+  // MSG-11 — one notification_logs row per delivery attempt.
+  describe('delivery attempt log (MSG-11)', () => {
+    const sendWith = (result: Record<string, unknown>) => {
+      claim();
+      scheduled.findOne.mockResolvedValueOnce(notification());
+      scheduled.update.mockResolvedValue({ affected: 1 });
+      whatsapp.sendTemplateMessage.mockResolvedValueOnce(result);
+    };
+
+    it('SENT: completes the send seam row instead of adding a second one', async () => {
+      sendWith({
+        status: 'SENT',
+        providerMessageId: 'wamid.1',
+        logId: 'log-seam',
+      });
+      await service.processScheduled(TENANT, ID);
+      expect(logs.completeAttempt).toHaveBeenCalledWith(TENANT, 'log-seam', {
+        scheduledNotificationId: ID,
+        notificationTemplateId: 'nt-1',
+      });
+      expect(logs.record).not.toHaveBeenCalled();
+    });
+
+    it('timeout (SEND_UNCERTAIN): the seam row takes the final verdict', async () => {
+      sendWith({
+        status: 'FAILED',
+        ambiguous: true,
+        error: 'timeout',
+        logId: 'log-seam',
+      });
+      await service.processScheduled(TENANT, ID);
+      expect(logs.completeAttempt).toHaveBeenCalledWith(
+        TENANT,
+        'log-seam',
+        expect.objectContaining({
+          status: 'SEND_UNCERTAIN',
+          errorMessage: expect.stringContaining('META_OUTCOME_UNKNOWN'),
+          scheduledNotificationId: ID,
+        }),
+      );
+      expect(logs.record).not.toHaveBeenCalled();
+    });
+
+    it("transient FAILED: the seam row keeps Meta's own error, no duplicate row", async () => {
+      sendWith({
+        status: 'FAILED',
+        errorCode: 130429,
+        error: 'throttled',
+        logId: 'log-seam',
+      });
+      await expect(service.processScheduled(TENANT, ID)).rejects.toBeInstanceOf(
+        TransientNotificationError,
+      );
+      expect(logs.completeAttempt).toHaveBeenCalledWith(TENANT, 'log-seam', {
+        scheduledNotificationId: ID,
+        notificationTemplateId: 'nt-1',
+      });
+      expect(logs.record).not.toHaveBeenCalled();
+    });
+
+    it("permanent WhatsApp failure + email fallback: TWO attempts, TWO rows (WhatsApp keeps Meta's code)", async () => {
+      sendWith({
+        status: 'FAILED',
+        errorCode: 131026,
+        error: 'undeliverable',
+        logId: 'log-seam',
+      });
+      const res = await service.processScheduled(TENANT, ID);
+      expect(res).toEqual({ status: 'sent', providerRef: 'email-1' });
+      expect(logs.completeAttempt).toHaveBeenCalledWith(
+        TENANT,
+        'log-seam',
+        expect.objectContaining({
+          status: 'FAILED',
+          errorMessage: expect.stringContaining('131026'),
+        }),
+      );
+      expect(logs.record).toHaveBeenCalledTimes(1);
+      expect(logs.record).toHaveBeenCalledWith(
+        TENANT,
+        expect.objectContaining({
+          channel: 'EMAIL',
+          status: 'SENT',
+          scheduledNotificationId: ID,
+        }),
+      );
+    });
+
+    it('the seam row cannot be found: the attempt is still logged (inserted), never lost', async () => {
+      logs.completeAttempt.mockResolvedValueOnce(false);
+      sendWith({
+        status: 'SENT',
+        providerMessageId: 'wamid.2',
+        logId: 'log-gone',
+      });
+      await service.processScheduled(TENANT, ID);
+      expect(logs.record).toHaveBeenCalledTimes(1);
+      expect(logs.record).toHaveBeenCalledWith(
+        TENANT,
+        expect.objectContaining({
+          status: 'SENT',
+          providerRef: 'wamid.2',
+          scheduledNotificationId: ID,
+        }),
       );
     });
   });

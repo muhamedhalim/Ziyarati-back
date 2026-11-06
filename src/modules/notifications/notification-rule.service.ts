@@ -7,6 +7,7 @@ import { NotificationTemplate } from '../../entities/Notifications/NotificationT
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
 import { NotificationRuleLibraryService } from './rule-library/rule-library.service';
+import { NotificationTemplateService } from './notification-template.service';
 
 import { CreateNotificationRuleDto } from './dto/create-notification-rule.dto';
 import { UpdateNotificationRuleDto } from './dto/update-notification-rule.dto';
@@ -30,13 +31,23 @@ export class NotificationRuleService {
     // Optional: judges a ready-made rule before it can be switched on. A rule
     // service built without it (older direct constructions) skips that guard.
     @Optional() private readonly library?: NotificationRuleLibraryService,
+    // Optional: refuses a template whose cancel / reschedule links the rule's
+    // trigger cannot supply. Built without it, the send-time guard still holds.
+    @Optional() private readonly templateService?: NotificationTemplateService,
   ) {}
 
   async create(
     tenantId: string,
     dto: CreateNotificationRuleDto,
   ): Promise<NotificationRule> {
-    if (dto.templateId) await this.assertTemplate(tenantId, dto.templateId);
+    if (dto.templateId) {
+      await this.assertTemplate(tenantId, dto.templateId);
+      await this.templateService?.assertTriggerCanCarry(
+        tenantId,
+        dto.triggerEvent,
+        dto.templateId,
+      );
+    }
 
     const rule = this.rules.create({
       tenant: { id: tenantId } as Tenant,
@@ -120,6 +131,18 @@ export class NotificationRuleService {
     if (dto.delayMinutes !== undefined) rule.delay_minutes = dto.delayMinutes;
     if (dto.isActive !== undefined) rule.is_active = dto.isActive;
     if (dto.anchor !== undefined) rule.anchor = dto.anchor;
+
+    // The trigger or the template changed: the pair must still be sendable.
+    if (
+      rule.template?.id &&
+      (dto.templateId !== undefined || dto.triggerEvent !== undefined)
+    ) {
+      await this.templateService?.assertTriggerCanCarry(
+        tenantId,
+        rule.trigger_event,
+        rule.template.id,
+      );
+    }
 
     return this.rules.save(rule);
   }

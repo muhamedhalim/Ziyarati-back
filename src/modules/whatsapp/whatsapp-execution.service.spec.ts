@@ -429,6 +429,21 @@ describe('WhatsappExecutionService', () => {
       });
     });
 
+    it('messaging audit 2026-11-06: a provider error is scrubbed before it is written to the log row', async () => {
+      messaging.send.mockResolvedValueOnce({
+        success: false,
+        error: '(#131026) Message undeliverable to +966500000777',
+      });
+      await service.sendTemplateMessage(TENANT, 'tpl-1', {
+        toWaId: '966500000777',
+      } as any);
+      const written = logs.create.mock.calls.at(-1)?.[0] as {
+        error_message?: string;
+      };
+      expect(written.error_message).toContain('131026');
+      expect(written.error_message).not.toContain('966500000777');
+    });
+
     it('catches a provider throw, releases the reservation, and records it as a failed send rather than propagating', async () => {
       messaging.send.mockRejectedValueOnce(new Error('ECONNRESET'));
 
@@ -1303,40 +1318,67 @@ describe('WhatsappExecutionService — messaging audit 2026-11-06 (MSG-04 / MSG-
     logs.create.mockImplementation((v: object) => ({ ...v }));
     logs.save.mockImplementation(async (v: object) => ({ id: 'log-1', ...v }));
     const customers = createMockRepository();
-    customers.findOne.mockResolvedValue({ id: 'c1', phone: '+966500000001', marketing_opt_in: true });
+    customers.findOne.mockResolvedValue({
+      id: 'c1',
+      phone: '+966500000001',
+      marketing_opt_in: true,
+    });
     const accounts = createMockRepository();
     accounts.update.mockResolvedValue({ affected: 1 });
     const moduleRef = await Test.createTestingModule({
       providers: [
         WhatsappExecutionService,
         { provide: getRepositoryToken(NotificationLog), useValue: logs },
-        { provide: getRepositoryToken(WhatsappContact), useValue: createMockRepository() },
+        {
+          provide: getRepositoryToken(WhatsappContact),
+          useValue: createMockRepository(),
+        },
         { provide: getRepositoryToken(Customer), useValue: customers },
         { provide: getRepositoryToken(WhatsappAccount), useValue: accounts },
-        { provide: WhatsappMessageRouter, useValue: { resolveForSend: jest.fn().mockResolvedValue(ACCOUNT) } },
+        {
+          provide: WhatsappMessageRouter,
+          useValue: { resolveForSend: jest.fn().mockResolvedValue(ACCOUNT) },
+        },
         {
           provide: WhatsappTemplateService,
-          useValue: { getSendableTemplate: jest.fn().mockResolvedValue(TEMPLATE), refresh: jest.fn() },
+          useValue: {
+            getSendableTemplate: jest.fn().mockResolvedValue(TEMPLATE),
+            refresh: jest.fn(),
+          },
         },
-        { provide: WhatsappMessagingService, useValue: { send: jest.fn().mockResolvedValue(sendResult) } },
+        {
+          provide: WhatsappMessagingService,
+          useValue: { send: jest.fn().mockResolvedValue(sendResult) },
+        },
         { provide: QueueService, useValue: {} },
         {
           provide: UsageService,
           useValue: {
-            incrementIfWithinLimit: jest.fn().mockResolvedValue({ applied: true, used: 0, limit: 9 }),
+            incrementIfWithinLimit: jest
+              .fn()
+              .mockResolvedValue({ applied: true, used: 0, limit: 9 }),
             release: jest.fn(),
           },
         },
         { provide: TenantContextService, useValue: new TenantContextService() },
-        { provide: SubscriptionService, useValue: { assertBillableActionAllowed: jest.fn() } },
+        {
+          provide: SubscriptionService,
+          useValue: { assertBillableActionAllowed: jest.fn() },
+        },
       ],
     }).compile();
     return { service: moduleRef.get(WhatsappExecutionService), accounts };
   };
 
   it('Meta 190 (token expired/revoked) marks a CONNECTED account EXPIRED so sends stop', async () => {
-    const { service, accounts } = await build({ success: false, error: '401: token', errorCode: 190 });
-    const res = await service.sendTemplateMessage(TENANT, 'tpl-1', { customerId: 'c1' } as any);
+    const { service, accounts } = await build({
+      success: false,
+      error: '401: token',
+      errorCode: 190,
+    });
+    const res = await service.sendTemplateMessage(TENANT, 'tpl-1', {
+      customerId: 'c1',
+    } as any);
     expect(res.status).toBe('FAILED');
     expect(accounts.update).toHaveBeenCalledWith(
       { id: 'acc-1', tenant: { id: TENANT }, connection_status: 'CONNECTED' },
@@ -1345,14 +1387,26 @@ describe('WhatsappExecutionService — messaging audit 2026-11-06 (MSG-04 / MSG-
   });
 
   it('any other failure leaves the account alone', async () => {
-    const { service, accounts } = await build({ success: false, error: 'x', errorCode: 131026 });
-    await service.sendTemplateMessage(TENANT, 'tpl-1', { customerId: 'c1' } as any);
+    const { service, accounts } = await build({
+      success: false,
+      error: 'x',
+      errorCode: 131026,
+    });
+    await service.sendTemplateMessage(TENANT, 'tpl-1', {
+      customerId: 'c1',
+    } as any);
     expect(accounts.update).not.toHaveBeenCalled();
   });
 
   it('passes an ambiguous provider outcome through to the caller', async () => {
-    const { service } = await build({ success: false, error: 'Meta API timeout', ambiguous: true });
-    const res = await service.sendTemplateMessage(TENANT, 'tpl-1', { customerId: 'c1' } as any);
+    const { service } = await build({
+      success: false,
+      error: 'Meta API timeout',
+      ambiguous: true,
+    });
+    const res = await service.sendTemplateMessage(TENANT, 'tpl-1', {
+      customerId: 'c1',
+    } as any);
     expect(res).toMatchObject({ status: 'FAILED', ambiguous: true });
   });
 });

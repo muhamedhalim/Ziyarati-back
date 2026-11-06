@@ -146,10 +146,17 @@ export class NotificationSchedulerService {
    * touched; a row already PROCESSING is left to the dispatcher's own re-check.
    * Tenant-scoped.
    */
-  async cancelRuleRows(tenantId: string, likePattern: string): Promise<number> {
+  async cancelRuleRows(
+    tenantId: string,
+    likePattern: string,
+    appointmentId?: string,
+  ): Promise<number> {
     const rows = await this.scheduled.find({
       where: {
         tenant: { id: tenantId },
+        // `rule:%:before:{id}:%` starts with a wildcard: no index can serve
+        // it. The appointment's FK can (IX_scheduled_notifications_appointment).
+        ...(appointmentId ? { appointment: { id: appointmentId } } : {}),
         source_ref: Like(likePattern),
         status: In([
           NOTIFICATION_STATUS.PENDING,

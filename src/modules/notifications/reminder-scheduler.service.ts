@@ -9,7 +9,6 @@ import { ScheduledNotification } from '../../entities/Notifications/ScheduledNot
 import { NotificationRuleService } from './notification-rule.service';
 import { NotificationSchedulerService } from './notification-scheduler.service';
 import { RECIPIENT_TYPE, TERMINAL_STATUSES } from './notification.constants';
-import { PatientActionLinkVariablesService } from './patient-action-link-variables.service';
 
 /** The reminder `source_ref` convention now lives in `reminder-source-ref.ts`
  *  (dependency-free, so the dispatcher can read it without an import cycle);
@@ -58,7 +57,6 @@ export class ReminderSchedulerService {
     private readonly scheduledNotifications: Repository<ScheduledNotification>,
     private readonly rules: NotificationRuleService,
     private readonly scheduler: NotificationSchedulerService,
-    private readonly linkVariables: PatientActionLinkVariablesService,
   ) {}
 
   /**
@@ -73,6 +71,8 @@ export class ReminderSchedulerService {
     return this.scheduledNotifications.find({
       where: {
         tenant: { id: tenantId },
+        // Indexed lookup; the LIKE keeps it to Settings reminders.
+        appointment: { id: appointmentId },
         source_ref: Like(`appointment-reminder:${appointmentId}:%`),
         status: Not(In(TERMINAL_STATUSES)),
       },
@@ -112,14 +112,9 @@ export class ReminderSchedulerService {
     )?.template?.id;
     if (!templateId) return; // FR-M010 — no clinic-configured template, nothing to send
 
-    // T054 (FR-M017) — the same links the confirmation carries, so a
-    // reminder never leaves the patient without a way to act on it. Issued
-    // once per call (not once per lead time) — every lead time's reminder
-    // for this appointment carries the same pair of fresh links.
-    const linkVariables = await this.linkVariables.buildLinkVariables(
-      tenantId,
-      appointment,
-    );
+    // T054 (FR-M017) — a reminder carries the same cancel / reschedule links
+    // as the confirmation. They are issued by the dispatcher when the reminder
+    // is SENT (fresh, so never past their lifetime), not stored here.
 
     for (const leadMinutes of leadMinutesList) {
       // FR-M004 — `start_at` is a `timestamptz` (an absolute instant)
@@ -144,7 +139,6 @@ export class ReminderSchedulerService {
             scheduledAt: scheduledAt.toISOString(),
           },
           reminderSourceRef(appointment.id, leadMinutes),
-          linkVariables,
         );
       } catch (err) {
         // Log and continue — one lead time's failure must not suppress the

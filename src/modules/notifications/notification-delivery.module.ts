@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
+import { NotificationLog } from '../../entities/Notifications/NotificationLog';
 import { ScheduledNotification } from '../../entities/Notifications/ScheduledNotification';
 import { NotificationDeliveryService } from './notification-delivery.service';
 
@@ -15,7 +16,8 @@ import { NotificationDeliveryService } from './notification-delivery.service';
  * both depend on it in one direction: Notifications → WhatsApp → this.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([ScheduledNotification])],
+  // NotificationLog: each attempt's own row records its receipts too (MSG-11).
+  imports: [TypeOrmModule.forFeature([ScheduledNotification, NotificationLog])],
   providers: [NotificationDeliveryService],
   exports: [NotificationDeliveryService],
 })

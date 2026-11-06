@@ -16,6 +16,12 @@ import { CreateNotificationTemplateDto } from './dto/create-notification-templat
 import { UpdateNotificationTemplateDto } from './dto/update-notification-template.dto';
 import { NotificationTemplateFilterDto } from './dto/notification-template-filter.dto';
 import { NOTIFICATION_STATUS } from './notification.constants';
+import {
+  assertTriggerCanCarryLinks,
+  LinkVariable,
+  linksInText,
+  linksInWhatsappTemplate,
+} from './notification-link-policy';
 
 /**
  * Reusable notification templates.
@@ -214,7 +220,70 @@ export class NotificationTemplateService {
           )
         : null;
     }
+    // A template already used by rules must stay sendable by every one of them:
+    // a cancel / reschedule link added to the message of a rule whose trigger
+    // cannot carry one is refused here, not silently blocked at send time.
+    const links = await this.linksUsedBy(tenantId, template);
+    if (links.size > 0) {
+      const users = await this.rules.find({
+        where: { template: { id }, tenant: { id: tenantId } },
+        select: { id: true, trigger_event: true },
+      });
+      for (const rule of users)
+        assertTriggerCanCarryLinks(rule.trigger_event, links);
+    }
     return this.templates.save(template);
+  }
+
+  /**
+   * The cancel / reschedule links a message template asks for: placeholders in
+   * its email text plus link-bound placeholders of the WhatsApp templates it
+   * sends. A WhatsApp template that can no longer be read adds nothing (the
+   * send path re-checks it anyway).
+   */
+  async linksUsedBy(
+    tenantId: string,
+    template: Pick<
+      NotificationTemplate,
+      | 'content_ar'
+      | 'content_en'
+      | 'provider_template_id'
+      | 'provider_template_id_ar'
+    >,
+  ): Promise<Set<LinkVariable>> {
+    const out = new Set<LinkVariable>([
+      ...linksInText(template.content_en),
+      ...linksInText(template.content_ar),
+    ]);
+    for (const waId of [
+      template.provider_template_id,
+      template.provider_template_id_ar,
+    ]) {
+      if (!waId) continue;
+      try {
+        const wa = await this.whatsappTemplates.findOne(tenantId, waId);
+        for (const l of linksInWhatsappTemplate(wa)) out.add(l);
+      } catch {
+        /* gone or not readable — nothing to add */
+      }
+    }
+    return out;
+  }
+
+  /** Refuses linking `templateId` to a rule whose trigger cannot carry its links. */
+  async assertTriggerCanCarry(
+    tenantId: string,
+    trigger: string,
+    templateId: string,
+  ): Promise<void> {
+    const template = await this.templates.findOne({
+      where: { id: templateId, tenant: { id: tenantId } },
+    });
+    if (!template) return; // the caller reports "not found" itself
+    assertTriggerCanCarryLinks(
+      trigger,
+      await this.linksUsedBy(tenantId, template),
+    );
   }
 
   async setActive(

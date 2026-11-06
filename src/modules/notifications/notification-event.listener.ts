@@ -1,12 +1,10 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ConfigService } from '@nestjs/config';
 import { Repository } from 'typeorm';
 
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
-import { AppointmentStatus, PatientActionPurpose } from '../../entities/enums';
-import { PatientActionLinkService } from '../patient-actions/patient-action-link.service';
+import { AppointmentStatus } from '../../entities/enums';
 
 import {
   APPOINTMENT_EVENT,
@@ -78,23 +76,10 @@ export class NotificationEventListener {
     private readonly scheduler: NotificationSchedulerService,
     @InjectRepository(Appointment)
     private readonly appointments: Repository<Appointment>,
-    private readonly patientActionLinks: PatientActionLinkService,
-    private readonly config: ConfigService,
     // Optional: lets rules record their last run and read the clinic's timezone.
     // A listener built without it (older direct constructions) just skips both.
     @Optional() private readonly library?: NotificationRuleLibraryService,
   ) {}
-
-  /** Base URL for links embedded in outbound messages (APP_URL, else first
-   *  FRONTEND_ORIGIN) — same pattern as `AuthService.appUrl`. */
-  private appUrl(): string {
-    return (
-      this.config.get<string>('APP_URL') ??
-      (this.config.get<string>('FRONTEND_ORIGIN') ?? 'http://localhost:3000')
-        .split(',')[0]
-        .trim()
-    );
-  }
 
   // ─────────────────────────── Appointment events ─────────────────────────── //
 
@@ -161,65 +146,16 @@ export class NotificationEventListener {
     customerId: string,
     opts: { onlyBefore?: boolean } = {},
   ): Promise<void> {
-    const event = { tenantId, appointmentId, customerId };
-    const [cancelVars, rescheduleVars] = await Promise.all([
-      this.buildActionLinkVariables(
-        event.tenantId,
-        event.appointmentId,
-        PatientActionPurpose.CANCEL,
-        'cancelUrl',
-      ),
-      this.buildActionLinkVariables(
-        event.tenantId,
-        event.appointmentId,
-        PatientActionPurpose.RESCHEDULE,
-        'rescheduleUrl',
-      ),
-    ]);
+    // Cancel / reschedule links are NOT issued here: the dispatcher issues
+    // fresh ones when the message is sent, and only for a template that uses
+    // them (see notification-link-policy.ts).
     await this.dispatch(
-      event.tenantId,
+      tenantId,
       APPOINTMENT_EVENT.CONFIRMED,
-      { customerId: event.customerId, appointmentId: event.appointmentId },
-      { ...cancelVars, ...rescheduleVars },
+      { customerId, appointmentId },
+      undefined,
       opts,
     );
-  }
-
-  /**
-   * T032/T044 (S1/S2, FR-C002/FR-R014) — issues a patient-action link
-   * (`CANCEL` or `RESCHEDULE`) and returns its URL as a template variable
-   * so the confirmation notification can carry it (`{cancelUrl}` /
-   * `{rescheduleUrl}` in the template body). Never blocks the confirmation
-   * notification itself: a failure here is logged and swallowed, returning
-   * no variable, so the notification still sends without a broken link
-   * rather than not sending at all.
-   */
-  private async buildActionLinkVariables(
-    tenantId: string,
-    appointmentId: string,
-    purpose: PatientActionPurpose,
-    variableName: string,
-  ): Promise<Record<string, unknown> | undefined> {
-    try {
-      const appointment = await this.appointments.findOne({
-        where: { id: appointmentId, tenant: { id: tenantId } },
-        select: { id: true, start_at: true },
-      });
-      if (!appointment) return undefined;
-      const secret = await this.patientActionLinks.issue(
-        tenantId,
-        appointment,
-        purpose,
-      );
-      return {
-        [variableName]: `${this.appUrl()}/appointment-action/${secret}`,
-      };
-    } catch (err) {
-      this.logger.error(
-        `Failed to issue a ${purpose} link for appointment ${appointmentId}: ${(err as Error)?.message}`,
-      );
-      return undefined;
-    }
   }
 
   @OnEvent(APPOINTMENT_EVENT.CANCELLED)
@@ -423,6 +359,7 @@ export class NotificationEventListener {
       await this.scheduler.cancelRuleRows(
         tenantId,
         beforeRowsPattern(appointmentId),
+        appointmentId,
       );
     } catch (err) {
       this.logger.error(

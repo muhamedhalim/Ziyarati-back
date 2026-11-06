@@ -63,6 +63,39 @@ export class NotificationLog {
   @Column({ type: 'varchar', length: 255, nullable: true })
   source_ref?: string | null;
 
+  /**
+   * The scheduled notification this attempt was for (messaging audit MSG-11,
+   * migration `NotificationLogAttemptHistory1730159000000`). NULL for ad-hoc
+   * sends (manual, campaign, workflow) and rows written before the column. Every
+   * attempt of one notification — retries, a WhatsApp try and its email
+   * fallback — shares it, which makes them that notification's history.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  scheduled_notification_id?: string | null;
+
+  /** The clinic's message template; `template_id` is the template actually sent. */
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  notification_template_id?: string | null;
+
+  /**
+   * Provider delivery receipts for this attempt, forward-only
+   * (ACCEPTED < DELIVERED < READ; FAILED), matched by `provider_ref`. `status`
+   * stays the SEND outcome; each receipt keeps its own time, so a later READ
+   * never erases when it was DELIVERED.
+   */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  delivery_status?: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  delivered_at?: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  read_at?: Date | null;
+
+  /** Meta's reason for an asynchronous failure (scrubbed); `error_message` stays the send-time error. */
+  @Column({ type: 'text', nullable: true })
+  delivery_error?: string | null;
+
   @CreateDateColumn()
   created_at!: Date;
 }

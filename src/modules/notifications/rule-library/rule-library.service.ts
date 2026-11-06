@@ -15,6 +15,10 @@ import { WhatsappTemplateService } from '../../whatsapp/whatsapp-template.servic
 import { NotificationTemplateService } from '../notification-template.service';
 import { NOTIFICATION_STATUS } from '../notification.constants';
 import { REMINDER_TRIGGER_EVENT } from '../reminder-scheduler.service';
+import {
+  assertTriggerCanCarryLinks,
+  linksInWhatsappTemplate,
+} from '../notification-link-policy';
 import { assertDelay, normalizeConditions } from './rule-conditions';
 import {
   findRuleDef,
@@ -517,6 +521,9 @@ export class NotificationRuleLibraryService {
       tenantId,
       whatsappTemplateId,
     );
+    // A follow-up / post-visit rule has no appointment the patient can still
+    // change: a template bound to a cancel or reschedule link cannot serve it.
+    assertTriggerCanCarryLinks(def.trigger, linksInWhatsappTemplate(wa));
     if (existing) {
       this.templateService.assertLinkable(wa);
       return existing.id;

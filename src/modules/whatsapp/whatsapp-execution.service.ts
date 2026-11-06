@@ -9,6 +9,7 @@ import { Customer } from '../../entities/CRM/Customer';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
 import { AppError, ErrorCode } from '../../common/errors';
+import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
 
 import { QueueService } from '../../queue/queue.service';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
@@ -754,7 +755,10 @@ export class WhatsappExecutionService {
       recipient_id: recipient.recipientId,
       channel: WHATSAPP_CHANNEL,
       status,
-      error_message: opts.error,
+      // A provider error can echo the recipient's number or a token: scrubbed
+      // at this write like at NotificationLogService.record (residency P7).
+      error_message:
+        opts.error === undefined ? undefined : scrubFailureReason(opts.error),
       sent_at: opts.sentAt,
       provider_ref: opts.providerRef,
     });
@@ -782,7 +786,8 @@ export class WhatsappExecutionService {
         recipient_type: recipient.recipientType,
         recipient_id: recipient.recipientId,
         status,
-        error_message: opts.error,
+        error_message:
+          opts.error === undefined ? undefined : scrubFailureReason(opts.error),
         sent_at: opts.sentAt,
         provider_ref: opts.providerRef,
       },

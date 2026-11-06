@@ -35,6 +35,19 @@ import {
 import { leadMinutesFromReminderSourceRef } from './reminder-source-ref';
 import { AppointmentStatus } from '../../entities/enums';
 import { AppError as AppErr, ErrorCode } from '../../common/errors';
+import { RecordLogInput } from './notification-log.service';
+import {
+  describeLinks,
+  LINK_VARIABLE,
+  LinkVariable,
+  linksInText,
+  linksInWhatsappTemplate,
+  triggerOfRow,
+} from './notification-link-policy';
+import {
+  LinkRefusal,
+  PatientActionLinkVariablesService,
+} from './patient-action-link-variables.service';
 
 export type DispatchOutcome =
   | { status: 'sent'; providerRef: string }
@@ -45,6 +58,16 @@ export type DispatchOutcome =
   /** The provider may have accepted it but never said so: parked, never resent. */
   | { status: 'uncertain'; reason: string }
   | { status: 'noop'; reason: string };
+
+/** A message needs a link that cannot be issued (see `linkUnavailable`). */
+class LinkRefused extends Error {
+  constructor(
+    readonly refusal: LinkRefusal,
+    readonly needed: Set<LinkVariable>,
+  ) {
+    super(`link refused: ${refusal}`);
+  }
+}
 
 /** Clock skew tolerated between the scheduler and a worker (and BullMQ timers). */
 const DUE_SKEW_MS = 30_000;
@@ -92,6 +115,10 @@ export class NotificationDispatchService {
     private readonly whatsappTemplates?: WhatsappTemplateService,
     @Optional()
     private readonly variableResolver?: NotificationVariableResolver,
+    // Optional: issues cancel / reschedule links at send time. Without it a
+    // template that needs a link is refused (LINK_UNAVAILABLE), never sent bare.
+    @Optional()
+    private readonly linkIssuer?: PatientActionLinkVariablesService,
   ) {}
 
   async processScheduled(
@@ -125,7 +152,9 @@ export class NotificationDispatchService {
 
     const notification = await this.scheduled.findOne({
       where: { id, tenant: { id: tenantId } },
-      relations: { template: true, appointment: true },
+      // The rule tells which trigger produced the row: it decides whether the
+      // message may carry a cancel / reschedule link.
+      relations: { template: true, appointment: true, notification_rule: true },
     });
     if (!notification) return { status: 'noop', reason: 'vanished' };
 
@@ -331,15 +360,22 @@ export class NotificationDispatchService {
       // against trusted rows — see NotificationVariableResolver. An approved
       // template with `{{1}}`/`{{2}}` and no value for one of them is refused
       // HERE, with the placeholder named, instead of reaching Meta.
-      let variables: Record<string, unknown> = {
-        ...(notification.template?.variables ?? {}),
-        ...(notification.variables ?? {}),
-      };
+      let variables = this.suppliedVariables(notification);
       if (this.whatsappTemplates && this.variableResolver) {
         const waTemplate = await this.whatsappTemplates.findOne(
           tenantId,
           providerTemplateId,
         );
+        const links = await this.issueLinks(
+          tenantId,
+          notification,
+          customer,
+          linksInWhatsappTemplate(waTemplate),
+        );
+        // Thrown, not returned: handled first in the catch below, so it is
+        // never mistaken for a provider error (and never routed to email).
+        if (!links.ok) throw new LinkRefused(links.refusal, links.needed);
+        variables = { ...variables, ...links.variables };
         const resolved = await this.variableResolver.resolve(
           tenantId,
           waTemplate,
@@ -371,6 +407,14 @@ export class NotificationDispatchService {
         sendDto,
       );
     } catch (err) {
+      if (err instanceof LinkRefused)
+        return this.linkUnavailable(
+          tenantId,
+          notification,
+          originalChannel,
+          err.refusal,
+          err.needed,
+        );
       // Scrubbed once, here: `reason` is stored on the notification, written to the
       // delivery log and returned in the outcome (residency plan P7).
       const reason = scrubFailureReason(
@@ -427,12 +471,18 @@ export class NotificationDispatchService {
       });
     }
 
+    // The send seam already wrote this attempt's log row (recipient, provider
+    // id, Meta's error): the dispatcher completes THAT row instead of adding a
+    // second one for the same attempt (MSG-11).
+    const seamLogId = (res as { logId?: string } | undefined)?.logId;
+
     if (res?.status === 'SENT' && res.providerMessageId) {
       return this.markSent(
         tenantId,
         notification,
         NOTIFICATION_CHANNEL.WHATSAPP,
         res.providerMessageId,
+        seamLogId,
       );
     }
 
@@ -454,14 +504,17 @@ export class NotificationDispatchService {
           channel: NOTIFICATION_CHANNEL.WHATSAPP,
         },
       );
-      await this.logs.record(tenantId, {
-        templateId: notification.template?.id,
-        recipientType: notification.recipient_type,
-        recipientId: notification.recipient_id,
-        channel: originalChannel,
-        status: NOTIFICATION_STATUS.SEND_UNCERTAIN,
-        errorMessage: reason,
-      });
+      await this.recordAttempt(
+        tenantId,
+        notification,
+        {
+          channel: originalChannel,
+          status: NOTIFICATION_STATUS.SEND_UNCERTAIN,
+          errorMessage: reason,
+        },
+        seamLogId,
+        { overrideStatus: true },
+      );
       return { status: 'uncertain', reason };
     }
 
@@ -476,6 +529,19 @@ export class NotificationDispatchService {
         `META_PERMANENT${metaCode !== undefined ? ` ${metaCode}` : ''}: ${res?.error ?? 'whatsapp provider refused the message'}`,
       );
       if (customer.email && this.hasEmailContent(notification)) {
+        // The WhatsApp attempt keeps its own row (with Meta's reason); the
+        // email attempt that follows gets its own.
+        await this.recordAttempt(
+          tenantId,
+          notification,
+          {
+            channel: NOTIFICATION_CHANNEL.WHATSAPP,
+            status: NOTIFICATION_STATUS.FAILED,
+            errorMessage: permanentReason,
+          },
+          seamLogId,
+          { overrideStatus: true },
+        );
         return this.sendViaEmail(
           tenantId,
           id,
@@ -491,6 +557,7 @@ export class NotificationDispatchService {
         permanentReason,
         {
           attemptedChannel: NOTIFICATION_CHANNEL.WHATSAPP,
+          seamLogId,
         },
       );
     }
@@ -504,14 +571,18 @@ export class NotificationDispatchService {
         failure_reason: reason,
       },
     );
-    await this.logs.record(tenantId, {
-      templateId: notification.template?.id,
-      recipientType: notification.recipient_type,
-      recipientId: notification.recipient_id,
-      channel: originalChannel,
-      status: NOTIFICATION_STATUS.FAILED,
-      errorMessage: reason,
-    });
+    // The seam's row already says FAILED with the provider's own error text,
+    // which is more useful than this generic reason: it is kept as written.
+    await this.recordAttempt(
+      tenantId,
+      notification,
+      {
+        channel: originalChannel,
+        status: NOTIFICATION_STATUS.FAILED,
+        errorMessage: reason,
+      },
+      seamLogId,
+    );
     throw new TransientNotificationError(reason);
   }
 
@@ -536,9 +607,26 @@ export class NotificationDispatchService {
     // the patient read "{{customerName}}" and never got the cancel link. A
     // placeholder that cannot be filled blocks the email: a blank is never sent.
     if (this.variableResolver) {
+      // Links are issued for the body the provider will actually send.
+      const chosenRaw =
+        (locale === 'en' ? content.en : content.ar) ?? content.en ?? content.ar;
+      const links = await this.issueLinks(
+        tenantId,
+        notification,
+        customer,
+        linksInText(chosenRaw),
+      );
+      if (!links.ok)
+        return this.linkUnavailable(
+          tenantId,
+          notification,
+          originalChannel,
+          links.refusal,
+          links.needed,
+        );
       const supplied = {
-        ...(notification.template?.variables ?? {}),
-        ...(notification.variables ?? {}),
+        ...this.suppliedVariables(notification),
+        ...links.variables,
       };
       const render = (text: string | undefined, lang: string) =>
         text
@@ -605,11 +693,8 @@ export class NotificationDispatchService {
           failure_reason: reason,
         },
       );
-      await this.logs.record(tenantId, {
-        templateId: notification.template?.id,
-        recipientType: notification.recipient_type,
-        recipientId: notification.recipient_id,
-        channel: originalChannel,
+      await this.recordAttempt(tenantId, notification, {
+        channel: NOTIFICATION_CHANNEL.EMAIL,
         status: NOTIFICATION_STATUS.FAILED,
         errorMessage: reason,
       });
@@ -667,6 +752,7 @@ export class NotificationDispatchService {
       await this.logs.record(tenantId, {
         status: NOTIFICATION_STATUS.FAILED,
         errorMessage: `dead-lettered: ${reason}`,
+        scheduledNotificationId: id,
       });
     }
   }
@@ -859,6 +945,7 @@ export class NotificationDispatchService {
     notification: ScheduledNotification,
     channel: string,
     providerRef: string,
+    seamLogId?: string,
   ): Promise<DispatchOutcome> {
     try {
       await this.scheduled.update(
@@ -889,15 +976,17 @@ export class NotificationDispatchService {
         },
       );
     }
-    await this.logs.record(tenantId, {
-      templateId: notification.template?.id,
-      recipientType: notification.recipient_type,
-      recipientId: notification.recipient_id,
-      channel,
-      status: NOTIFICATION_STATUS.SENT,
-      providerRef,
-      sentAt: new Date(),
-    });
+    await this.recordAttempt(
+      tenantId,
+      notification,
+      {
+        channel,
+        status: NOTIFICATION_STATUS.SENT,
+        providerRef,
+        sentAt: new Date(),
+      },
+      seamLogId,
+    );
     return { status: 'sent', providerRef };
   }
 
@@ -914,7 +1003,12 @@ export class NotificationDispatchService {
     notification: ScheduledNotification,
     channel: string,
     reason: string,
-    opts: { attemptedChannel?: string; skipReason?: string } = {},
+    opts: {
+      attemptedChannel?: string;
+      skipReason?: string;
+      /** The send seam's row for this attempt, completed instead of duplicated. */
+      seamLogId?: string;
+    } = {},
   ): Promise<DispatchOutcome> {
     await this.scheduled.update(
       { id: notification.id },
@@ -928,14 +1022,134 @@ export class NotificationDispatchService {
           : (opts.skipReason ?? 'UNKNOWN'),
       },
     );
+    await this.recordAttempt(
+      tenantId,
+      notification,
+      { channel, status: NOTIFICATION_STATUS.FAILED, errorMessage: reason },
+      opts.seamLogId,
+      { overrideStatus: true },
+    );
+    return { status: 'failed_permanent', reason };
+  }
+
+  /**
+   * ONE `notification_logs` row per delivery attempt (MSG-11). A WhatsApp
+   * attempt is written by the send seam (`WhatsappExecutionService`), which
+   * alone knows the recipient address, Meta's message id and Meta's error; the
+   * dispatcher used to add a second row for the same attempt, so the Logs tab
+   * and every count over it showed each WhatsApp message twice. Now:
+   *  - `seamLogId` given -> that row is completed with the notification it
+   *    belongs to (and, with `overrideStatus`, the dispatcher's final verdict:
+   *    SEND_UNCERTAIN / permanent FAILED with Meta's code);
+   *  - no seam row (email, or a refusal before any provider call) -> one row
+   *    is inserted here.
+   * Every row carries `scheduled_notification_id`, so all attempts of one
+   * message (retries, the WhatsApp try and its email fallback) read as its
+   * history. Nothing the seam alone knows (provider id, recipient) is
+   * overwritten; if the seam row cannot be found, a row is inserted instead,
+   * so no attempt is ever left unlogged.
+   */
+  private async recordAttempt(
+    tenantId: string,
+    notification: ScheduledNotification,
+    entry: Omit<RecordLogInput, 'scheduledNotificationId'>,
+    seamLogId?: string,
+    opts: { overrideStatus?: boolean } = {},
+  ): Promise<void> {
+    const link = {
+      scheduledNotificationId: notification.id,
+      notificationTemplateId: notification.template?.id,
+    };
+    if (seamLogId) {
+      const attached = await this.logs.completeAttempt(tenantId, seamLogId, {
+        ...link,
+        ...(opts.overrideStatus
+          ? { status: entry.status, errorMessage: entry.errorMessage }
+          : {}),
+      });
+      if (attached) return;
+    }
     await this.logs.record(tenantId, {
       templateId: notification.template?.id,
       recipientType: notification.recipient_type,
       recipientId: notification.recipient_id,
-      channel,
-      status: NOTIFICATION_STATUS.FAILED,
-      errorMessage: reason,
+      ...entry,
+      ...link,
     });
-    return { status: 'failed_permanent', reason };
+  }
+
+  /**
+   * Template defaults + the row's own values, WITHOUT any cancel / reschedule
+   * link stored on the row: rows scheduled before links moved to send time
+   * still hold one, possibly expired or invalidated since. Links come only
+   * from `issueLinks`.
+   */
+  private suppliedVariables(
+    notification: ScheduledNotification,
+  ): Record<string, unknown> {
+    const out: Record<string, unknown> = {
+      ...(notification.template?.variables ?? {}),
+      ...(notification.variables ?? {}),
+    };
+    delete out[LINK_VARIABLE.CANCEL];
+    delete out[LINK_VARIABLE.RESCHEDULE];
+    return out;
+  }
+
+  /** Fresh links for exactly what the message uses; see notification-link-policy.ts. */
+  private async issueLinks(
+    tenantId: string,
+    notification: ScheduledNotification,
+    customer: Customer,
+    needed: Set<LinkVariable>,
+  ): Promise<
+    | { ok: true; variables: Record<string, string> }
+    | { ok: false; refusal: LinkRefusal; needed: Set<LinkVariable> }
+  > {
+    if (needed.size === 0) return { ok: true, variables: {} };
+    if (!this.linkIssuer) return { ok: false, refusal: 'ISSUE_FAILED', needed };
+    const res = await this.linkIssuer.issueForMessage(tenantId, {
+      trigger: triggerOfRow(notification),
+      appointmentId: notification.appointment?.id,
+      recipientCustomerId: customer.id,
+      needed,
+    });
+    return res.ok ? res : { ...res, needed };
+  }
+
+  /**
+   * The message needs a link that cannot be given. Never sent without it: a
+   * "tap here to cancel" with no working link misleads the patient. A failure
+   * to WRITE the link (database) is transient and retried; every other reason
+   * (wrong trigger, no / someone else's / finished appointment) is permanent.
+   */
+  private async linkUnavailable(
+    tenantId: string,
+    notification: ScheduledNotification,
+    channel: string,
+    refusal: LinkRefusal,
+    needed: Set<LinkVariable>,
+  ): Promise<DispatchOutcome> {
+    const reason = `LINK_UNAVAILABLE (${refusal}): the message needs a ${describeLinks(needed)}`;
+    if (refusal === 'ISSUE_FAILED' && this.linkIssuer) {
+      await this.scheduled.update(
+        { id: notification.id },
+        {
+          status: NOTIFICATION_STATUS.SCHEDULED,
+          processing_at: null,
+          send_attempted: false,
+          failure_reason: reason,
+        },
+      );
+      await this.recordAttempt(tenantId, notification, {
+        channel,
+        status: NOTIFICATION_STATUS.FAILED,
+        errorMessage: reason,
+      });
+      throw new TransientNotificationError(reason);
+    }
+    return this.permanent(tenantId, notification, channel, reason, {
+      skipReason: 'LINK_UNAVAILABLE',
+    });
   }
 }

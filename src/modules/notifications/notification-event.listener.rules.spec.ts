@@ -107,11 +107,11 @@ describe('NotificationEventListener — rule scheduling', () => {
       await listener.onAppointmentCreated(created);
 
       expect(scheduler.schedule).toHaveBeenCalledTimes(1);
-      expect(scheduler.schedule.mock.calls[0][3]).toEqual(
-        expect.objectContaining({
-          rescheduleUrl: 'https://app.test/appointment-action/tok',
-        }),
+      expect(scheduler.schedule.mock.calls[0][2]).toBe(
+        'rule:rule-1:confirmed:appt-1',
       );
+      // Links are issued at send time, never stored on the row (audit 2026-11-06).
+      expect(scheduler.schedule.mock.calls[0][3]).toBeUndefined();
     });
 
     it('uses the status carried on the event — no extra read straight after the booking transaction', async () => {
@@ -298,6 +298,8 @@ describe('NotificationEventListener — rule scheduling', () => {
         expect(scheduler.cancelRuleRows).toHaveBeenCalledWith(
           TENANT,
           'rule:%:before:appt-1:%',
+          // The indexed appointment filter (IX_scheduled_notifications_appointment).
+          'appt-1',
         );
       },
     );
@@ -343,6 +345,7 @@ describe('NotificationEventListener — rule scheduling', () => {
       expect(scheduler.cancelRuleRows).toHaveBeenCalledWith(
         TENANT,
         'rule:%:before:appt-1:%',
+        'appt-1',
       );
       const refs = scheduler.schedule.mock.calls.map((c) => c[2]);
       expect(refs).toContain(

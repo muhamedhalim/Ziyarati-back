@@ -236,33 +236,19 @@ describe('NotificationEventListener — T032 (S1, FR-C002): cancel link on confi
 
   afterEach(() => jest.clearAllMocks());
 
-  it('issues both a CANCEL and a RESCHEDULE link, passing their URLs as template variables', async () => {
+  it('messaging audit 2026-11-06: the confirmation is scheduled WITHOUT issuing or storing a link (the dispatcher issues fresh ones at send time)', async () => {
     await listener.onAppointmentConfirmed({
       tenantId: TENANT,
       customerId: 'cust-1',
       appointmentId: 'appt-1',
     } as never);
 
-    expect(patientActionLinks.issue).toHaveBeenCalledWith(
-      TENANT,
-      expect.objectContaining({ id: 'appt-1' }),
-      'CANCEL',
-    );
-    expect(patientActionLinks.issue).toHaveBeenCalledWith(
-      TENANT,
-      expect.objectContaining({ id: 'appt-1' }),
-      'RESCHEDULE',
-    );
+    expect(patientActionLinks.issue).not.toHaveBeenCalled();
     expect(scheduler.schedule).toHaveBeenCalledWith(
       TENANT,
-      expect.anything(),
+      expect.objectContaining({ appointmentId: 'appt-1' }),
       'rule:rule-1:confirmed:appt-1',
-      {
-        cancelUrl:
-          'https://app.example.test/appointment-action/plaintext-secret',
-        rescheduleUrl:
-          'https://app.example.test/appointment-action/plaintext-secret',
-      },
+      undefined,
       'rule-1',
     );
   });
@@ -275,48 +261,5 @@ describe('NotificationEventListener — T032 (S1, FR-C002): cancel link on confi
       appointmentId: 'appt-1',
     } as never);
     expect(errorSpy).not.toHaveBeenCalled();
-  });
-
-  it('T044: a failure issuing ONE link is logged and swallowed — the other link still reaches the notification', async () => {
-    patientActionLinks.issue.mockImplementation((_t, _a, purpose) =>
-      purpose === 'CANCEL'
-        ? Promise.reject(new Error('db down'))
-        : Promise.resolve('plaintext-secret'),
-    );
-    await expect(
-      listener.onAppointmentConfirmed({
-        tenantId: TENANT,
-        customerId: 'cust-1',
-        appointmentId: 'appt-1',
-      } as never),
-    ).resolves.toBeUndefined();
-    expect(scheduler.schedule).toHaveBeenCalledWith(
-      TENANT,
-      expect.anything(),
-      'rule:rule-1:confirmed:appt-1',
-      {
-        rescheduleUrl:
-          'https://app.example.test/appointment-action/plaintext-secret',
-      },
-      'rule-1',
-    );
-  });
-
-  it('a failure issuing BOTH links is logged and swallowed — the confirmation notification still sends', async () => {
-    patientActionLinks.issue.mockRejectedValue(new Error('db down'));
-    await expect(
-      listener.onAppointmentConfirmed({
-        tenantId: TENANT,
-        customerId: 'cust-1',
-        appointmentId: 'appt-1',
-      } as never),
-    ).resolves.toBeUndefined();
-    expect(scheduler.schedule).toHaveBeenCalledWith(
-      TENANT,
-      expect.anything(),
-      'rule:rule-1:confirmed:appt-1',
-      {},
-      'rule-1',
-    );
   });
 });

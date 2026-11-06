@@ -23,6 +23,18 @@ export interface RecordLogInput {
   providerRef?: string;
   errorMessage?: string;
   sentAt?: Date;
+  /** The scheduled notification this attempt belongs to (MSG-11). */
+  scheduledNotificationId?: string;
+  /** The clinic's message template (`template_id` holds the template actually sent). */
+  notificationTemplateId?: string;
+}
+
+export interface CompleteAttemptInput {
+  scheduledNotificationId?: string;
+  notificationTemplateId?: string;
+  /** Final verdict, when the caller knows better than the seam (SEND_UNCERTAIN, permanent). */
+  status?: string;
+  errorMessage?: string;
 }
 
 /**
@@ -57,8 +69,36 @@ export class NotificationLogService {
           ? undefined
           : scrubFailureReason(input.errorMessage),
       sent_at: input.sentAt,
+      scheduled_notification_id: input.scheduledNotificationId,
+      notification_template_id: input.notificationTemplateId,
     });
     return this.logs.save(log);
+  }
+
+  /**
+   * Completes the row the WhatsApp send seam already wrote for an attempt
+   * (tenant-scoped), instead of inserting a second row for it (MSG-11).
+   * Returns false when no such row exists, so the caller can insert one.
+   */
+  async completeAttempt(
+    tenantId: string,
+    logId: string,
+    input: CompleteAttemptInput,
+  ): Promise<boolean> {
+    const set: Partial<NotificationLog> = {};
+    if (input.scheduledNotificationId)
+      set.scheduled_notification_id = input.scheduledNotificationId;
+    if (input.notificationTemplateId)
+      set.notification_template_id = input.notificationTemplateId;
+    if (input.status) set.status = input.status;
+    if (input.errorMessage !== undefined)
+      set.error_message = scrubFailureReason(input.errorMessage);
+    if (Object.keys(set).length === 0) return true;
+    const res = await this.logs.update(
+      { id: logId, tenant: { id: tenantId } },
+      set,
+    );
+    return (res.affected ?? 0) > 0;
   }
 
   /**
@@ -71,19 +111,24 @@ export class NotificationLogService {
       .createQueryBuilder()
       .delete()
       .from(NotificationLog)
-      .where('id IN (SELECT id FROM notification_logs WHERE created_at < :cutoff ORDER BY created_at ASC LIMIT :batch)')
+      .where(
+        'id IN (SELECT id FROM notification_logs WHERE created_at < :cutoff ORDER BY created_at ASC LIMIT :batch)',
+      )
       .setParameters({ cutoff, batch })
       .execute();
     return res.affected ?? 0;
   }
 
   async findAll(tenantId: string, filter: NotificationLogFilterDto) {
-    const where: FindOptionsWhere<NotificationLog> = { tenant: { id: tenantId } };
+    const where: FindOptionsWhere<NotificationLog> = {
+      tenant: { id: tenantId },
+    };
     if (filter.status) where.status = filter.status;
     if (filter.channel) where.channel = filter.channel;
-    if (filter.templateId) where.template_id = filter.templateId;
     if (filter.recipientType) where.recipient_type = filter.recipientType;
     if (filter.recipientId) where.recipient_id = filter.recipientId;
+    if (filter.scheduledNotificationId)
+      where.scheduled_notification_id = filter.scheduledNotificationId;
     if (filter.from && filter.to) {
       where.created_at = Between(new Date(filter.from), new Date(filter.to));
     } else if (filter.from) {
@@ -92,8 +137,16 @@ export class NotificationLogService {
       where.created_at = LessThan(new Date(filter.to));
     }
 
+    // A WhatsApp attempt's row names the WhatsApp template in `template_id` and
+    // the clinic's message template in `notification_template_id`: a filter by
+    // either id finds it (before MSG-11 each lived on its own duplicate row).
     const [data, total] = await this.logs.findAndCount({
-      where,
+      where: filter.templateId
+        ? [
+            { ...where, template_id: filter.templateId },
+            { ...where, notification_template_id: filter.templateId },
+          ]
+        : where,
       order: { created_at: 'DESC' },
       skip: (filter.page - 1) * filter.limit,
       take: filter.limit,
@@ -106,7 +159,9 @@ export class NotificationLogService {
       where: { id, tenant: { id: tenantId } },
     });
     if (!log) {
-      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Log entry not found' });
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Log entry not found',
+      });
     }
     return log;
   }
