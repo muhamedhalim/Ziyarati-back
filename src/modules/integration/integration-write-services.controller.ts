@@ -16,6 +16,10 @@ import { IntegrationWriteService } from '../integration-platform/write/integrati
 import { INTEGRATION_RESOURCE } from '../integration-platform/integration-platform.constants';
 import { UpsertRecordDto } from '../integration-platform/dto/upsert-record.dto';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
+<<<<<<< HEAD
+=======
+import { ApiIntegrationWriteErrors } from './integration-api-docs';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { FeatureKey } from '../subscription-billing/feature-registry';
 
 /**
@@ -25,6 +29,10 @@ import { FeatureKey } from '../subscription-billing/feature-registry';
 @ApiTags('Integration API')
 @ApiSecurity('ApiKey-auth')
 @RequireFeature(FeatureKey.INTEGRATIONS)
+<<<<<<< HEAD
+=======
+@ApiIntegrationWriteErrors()
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 @Controller('integrations/services')
 export class IntegrationWriteServicesController {
   constructor(
@@ -40,7 +48,11 @@ export class IntegrationWriteServicesController {
   @ApiHeader({
     name: 'Idempotency-Key',
     required: false,
+<<<<<<< HEAD
     description: 'Retry-safe write key (unique per tenant).',
+=======
+    description: 'Retry-safe write key (unique per clinic, 1-255 printable ASCII characters, honoured for 24 hours).',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   })
   @ApiKeyProtected(INTEGRATION_SCOPE.SERVICES_WRITE)
   @Post('upsert')

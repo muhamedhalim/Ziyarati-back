@@ -17,7 +17,11 @@ import { CreatePlanDto, UpdatePlanDto } from './dto/upsert-plan.dto';
 
 /** DTO keys carrying a plain numeric limit — the only keys the map below may name. */
 type NumericPlanDtoKey = {
+<<<<<<< HEAD
   [K in keyof CreatePlanDto]-?: CreatePlanDto[K] extends number | undefined
+=======
+  [K in keyof CreatePlanDto]-?: CreatePlanDto[K] extends number | null | undefined
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ? K
     : never;
 }[keyof CreatePlanDto];
@@ -62,12 +66,30 @@ export const PLAN_LIMIT_FIELDS = [
   bigint?: boolean;
 }>;
 
+<<<<<<< HEAD
 /** A limit value as it must be written to the entity (bigint columns are strings). */
 function limitValue(
   isBigInt: boolean,
   raw: number | undefined,
 ): string | number | undefined {
   if (raw == null) return undefined;
+=======
+/**
+ * A limit value as it must be written to the entity (bigint columns are
+ * strings). `undefined` ("field omitted") and `null` ("field explicitly
+ * cleared") are kept distinct — collapsing them (as `raw == null` used to)
+ * made it impossible to reset a previously-finite limit back to unlimited:
+ * an explicit `null` from the client would silently turn into "leave
+ * unchanged" once assigned to the entity, since TypeORM's `save()` skips
+ * `undefined` properties but persists `null` ones.
+ */
+function limitValue(
+  isBigInt: boolean,
+  raw: number | null | undefined,
+): string | number | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   return isBigInt ? String(raw) : raw;
 }
 
@@ -137,9 +159,14 @@ export class PlanAdminService {
     private readonly accessCache: AccessCacheService,
   ) {}
 
-  /** Full catalogue including inactive plans (admin view). */
-  listAll(): Promise<SubscriptionPlan[]> {
-    return this.plans.find({ order: { price: 'ASC' } });
+  /**
+   * Full catalogue including inactive plans (admin view), each carrying
+   * `is_in_use` so the admin UI knows, before the user even opens Edit,
+   * whether price/cycle/limits will be editable or frozen for that row.
+   */
+  async listAll(): Promise<Array<SubscriptionPlan & { is_in_use: boolean }>> {
+    const plans = await this.plans.find({ order: { price: 'ASC' } });
+    return this.withUsageFlag(plans);
   }
 
   async get(id: string): Promise<SubscriptionPlan> {
@@ -150,8 +177,65 @@ export class PlanAdminService {
     return plan;
   }
 
+<<<<<<< HEAD
   async create(dto: CreatePlanDto): Promise<SubscriptionPlan> {
     const limits: Record<string, string | number | undefined> = {};
+=======
+  /** Single-plan admin view, `is_in_use`-enriched like {@link listAll}. */
+  async getAdminView(id: string): Promise<SubscriptionPlan & { is_in_use: boolean }> {
+    const [withFlag] = await this.withUsageFlag([await this.get(id)]);
+    return withFlag;
+  }
+
+  /**
+   * P7-1 (015-db-api-efficiency-audit, NPLUS-001): one grouped read instead
+   * of `Promise.all(plans.map(isInUse))` — 1+N round trips down to 1 (2
+   * counting the `listAll`/`getAdminView` caller's own plan read). Built
+   * through the query builder (not hand-written SQL) so the `deleted_at IS
+   * NULL` soft-delete predicate is the same one TypeORM would inject for any
+   * other read of this entity, not a copy that could drift.
+   *
+   * R-03: `subscriptions` has no index on `planId`, so this is one table
+   * scan, not an index lookup — a strict improvement over 1+N scans, but not
+   * an index win. `getAdminView(id)` still calls this with a one-element
+   * array; the grouped query itself is not scoped to specific plan ids
+   * (there is no index to seek on regardless), so a single-plan call costs
+   * the same one scan a multi-plan call does.
+   */
+  private async withUsageFlag(
+    plans: SubscriptionPlan[],
+  ): Promise<Array<SubscriptionPlan & { is_in_use: boolean }>> {
+    if (plans.length === 0) return [];
+
+    const planFk = this.fk(this.subscriptions, 'plan');
+    const rows = await this.subscriptions
+      .createQueryBuilder('s')
+      .select(`s."${planFk}"`, 'planId')
+      .where('s.status != :cancelled', {
+        cancelled: SubscriptionStatus.CANCELLED,
+      })
+      .groupBy(`s."${planFk}"`)
+      .getRawMany<{ planId: string }>();
+
+    const inUse = new Set(rows.map((r) => r.planId));
+    return plans.map((plan) => ({ ...plan, is_in_use: inUse.has(plan.id) }));
+  }
+
+  /** Resolves `property`'s join-column database name from entity metadata —
+   *  no entity exposes a relation's FK as a plain property (research.md
+   *  R-11); the proven `DashboardSummaryService.fk()` pattern. */
+  private fk(repo: Repository<Subscription>, property: string): string {
+    const relation = repo.metadata.findRelationWithPropertyPath(property);
+    const column = relation?.joinColumns[0]?.databaseName;
+    if (!column) {
+      throw new Error(`${repo.metadata.name}.${property} has no join column`);
+    }
+    return column;
+  }
+
+  async create(dto: CreatePlanDto): Promise<SubscriptionPlan> {
+    const limits: Record<string, string | number | null | undefined> = {};
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     for (const field of PLAN_LIMIT_FIELDS) {
       limits[field.column] = limitValue(isBigIntColumn(field), dto[field.dto]);
     }
@@ -287,11 +371,20 @@ export class PlanAdminService {
   /** How many non-cancelled subscriptions reference this plan (compat check). */
   async isInUse(planId: string): Promise<boolean> {
     const count = await this.subscriptions.count({
-      where: {
-        plan: { id: planId },
-        status: Not(SubscriptionStatus.CANCELLED),
-        deleted_at: IsNull(),
-      },
+      where: [
+        {
+          plan: { id: planId },
+          status: Not(SubscriptionStatus.CANCELLED),
+          deleted_at: IsNull(),
+        },
+        // FIN-S7: a scheduled downgrade is a promise made at this plan's current
+        // terms; editing them would silently change what that clinic gets billed.
+        {
+          pending_plan: { id: planId },
+          status: Not(SubscriptionStatus.CANCELLED),
+          deleted_at: IsNull(),
+        },
+      ],
     });
     return count > 0;
   }

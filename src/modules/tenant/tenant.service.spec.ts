@@ -3,6 +3,9 @@ import { DataSource } from 'typeorm';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { TenantService } from './tenant.service';
+import { AccessControlService } from '../subscription-billing/access-control.service';
+import { ActivityAuditService } from '../activity-log/activity-audit.service';
+import { TenantTrialService } from '../subscription-billing/tenant-trial.service';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { TenantApprovalEvent } from '../../entities/SaaS-Core/TenantApprovalEvent';
@@ -25,14 +28,17 @@ describe('TenantService', () => {
   let approvalEvents: MockRepository;
   let dataSource: MockDataSource;
   let manager: MockEntityManager;
+  let tenantTrial: { startOnFirstApproval: jest.Mock };
+  let access: { assertAccess: jest.Mock; invalidate: jest.Mock };
 
   beforeEach(async () => {
+    tenantTrial = { startOnFirstApproval: jest.fn().mockResolvedValue(true) };
+    access = { assertAccess: jest.fn(), invalidate: jest.fn() };
     tenants = createMockRepository();
     settings = createMockRepository();
     approvalEvents = createMockRepository();
     manager = createMockEntityManager();
     dataSource = createMockDataSource(manager);
-
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         TenantService,
@@ -43,6 +49,9 @@ describe('TenantService', () => {
           useValue: approvalEvents,
         },
         { provide: DataSource, useValue: dataSource },
+        { provide: AccessControlService, useValue: access },
+        { provide: ActivityAuditService, useValue: { record: jest.fn() } },
+        { provide: TenantTrialService, useValue: tenantTrial },
       ],
     }).compile();
     service = moduleRef.get(TenantService);
@@ -75,6 +84,8 @@ describe('TenantService', () => {
         TenantApprovalEvent,
         expect.objectContaining({ action: 'CREATED', acted_by: 'admin-1' }),
       );
+      // A new clinic is pending: its trial starts at approval, not now.
+      expect(tenantTrial.startOnFirstApproval).not.toHaveBeenCalled();
     });
 
     it('rejects a taken slug', async () => {
@@ -106,6 +117,61 @@ describe('TenantService', () => {
       const saved = manager.save.mock.calls[0][0];
       expect(saved.approval_status).toBe(TenantApprovalStatus.APPROVED);
       expect(saved.is_active).toBe(true);
+      // The automatic trial starts on THIS transaction, told the prior state.
+      expect(tenantTrial.startOnFirstApproval).toHaveBeenCalledWith(
+        manager,
+        'ten-1',
+        TenantApprovalStatus.PENDING_VERIFICATION,
+      );
+    });
+
+    it('drops the cached access decision only after the transition has committed', async () => {
+      manager.findOne.mockResolvedValueOnce({
+        id: 'ten-1',
+        approval_status: TenantApprovalStatus.PENDING_APPROVAL,
+        is_active: false,
+      });
+      let committed = false;
+      dataSource.transaction.mockImplementationOnce(async (work: any) => {
+        const out = await work(manager);
+        committed = true;
+        return out;
+      });
+      access.invalidate.mockImplementation(() => {
+        expect(committed).toBe(true);
+      });
+      await service.approve('ten-1', 'admin-1');
+      expect(access.invalidate).toHaveBeenCalledWith('ten-1');
+    });
+
+    it('a re-approval after SUSPENDED passes SUSPENDED (the trial service starts nothing for it)', async () => {
+      manager.findOne.mockResolvedValueOnce({
+        id: 'ten-1',
+        approval_status: TenantApprovalStatus.SUSPENDED,
+        is_active: false,
+      });
+      await service.approve('ten-1', 'admin-1');
+      expect(tenantTrial.startOnFirstApproval).toHaveBeenCalledWith(
+        manager,
+        'ten-1',
+        TenantApprovalStatus.SUSPENDED,
+      );
+    });
+
+    it('never touches the trial on suspend or reject', async () => {
+      manager.findOne.mockResolvedValueOnce({
+        id: 'ten-1',
+        approval_status: TenantApprovalStatus.APPROVED,
+        is_active: true,
+      });
+      await service.suspend('ten-1', 'admin-1');
+      manager.findOne.mockResolvedValueOnce({
+        id: 'ten-2',
+        approval_status: TenantApprovalStatus.PENDING_APPROVAL,
+        is_active: false,
+      });
+      await service.reject('ten-2', 'admin-1');
+      expect(tenantTrial.startOnFirstApproval).not.toHaveBeenCalled();
     });
 
     it('suspends an APPROVED tenant and deactivates it', async () => {
@@ -233,6 +299,30 @@ describe('TenantService', () => {
         expect.objectContaining({ review_request_delay_minutes: [60] }),
       );
     });
+
+    it('merges the T011 self-service/reminder switches, leaving unspecified fields unchanged', async () => {
+      settings.findOne.mockResolvedValueOnce({
+        id: 'set-1',
+        self_cancellation_enabled: false,
+        self_reschedule_enabled: false,
+        reminders_enabled: false,
+        reminder_lead_minutes: [],
+      });
+      settings.save.mockImplementationOnce(async (s: any) => s);
+      const result = await service.updateSettings('ten-1', {
+        selfCancellationEnabled: true,
+        remindersEnabled: true,
+        reminderLeadMinutes: [1440, 60],
+      } as any);
+      expect(result).toEqual(
+        expect.objectContaining({
+          self_cancellation_enabled: true,
+          self_reschedule_enabled: false, // untouched by this call
+          reminders_enabled: true,
+          reminder_lead_minutes: [1440, 60],
+        }),
+      );
+    });
   });
 
   describe('queries', () => {
@@ -255,6 +345,36 @@ describe('TenantService', () => {
     it('returns a tenant by id', async () => {
       tenants.findOne.mockResolvedValueOnce({ id: 'ten-1' });
       await expect(service.findById('ten-1')).resolves.toEqual({ id: 'ten-1' });
+    });
+
+    // P4-1 (015-db-api-efficiency-audit, R-09): T028's consumer analysis
+    // found no consumer of the `settings` sub-object this used to join, so
+    // T029 dropped the relation — plain-column `where`, one round trip
+    // instead of two. This is the regression guard for that: the join must
+    // never come back.
+    it('loads by plain-column where — no relations, one repository call', async () => {
+      tenants.findOne.mockResolvedValueOnce({ id: 'ten-1', name: 'Al-Noor' });
+
+      const result = await service.findById('ten-1');
+
+      expect(tenants.findOne).toHaveBeenCalledTimes(1);
+      expect(tenants.findOne).toHaveBeenCalledWith({ where: { id: 'ten-1' } });
+      const call = tenants.findOne.mock.calls[0][0];
+      expect(call).not.toHaveProperty('relations');
+      expect(result).toEqual({ id: 'ten-1', name: 'Al-Noor' });
+    });
+
+    it('returned tenant shape carries no settings key when the repository omits it', async () => {
+      tenants.findOne.mockResolvedValueOnce({
+        id: 'ten-1',
+        name: 'Al-Noor',
+        approval_status: TenantApprovalStatus.APPROVED,
+        is_active: true,
+      });
+
+      const result = await service.findById('ten-1');
+
+      expect(result).not.toHaveProperty('settings');
     });
 
     it('throws when a tenant is not found', async () => {

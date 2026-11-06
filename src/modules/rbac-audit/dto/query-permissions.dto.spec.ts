@@ -50,6 +50,16 @@ describe('QueryPermissionsDto', () => {
     expect(errorsFor({ risk: 'catastrophic' }).some((e) => e.property === 'risk')).toBe(true);
   });
 
+  it('accepts a comma-separated risk list (the High-risk KPI is high + critical)', () => {
+    expect(errorsFor({ risk: 'high,critical' })).toHaveLength(0);
+  });
+
+  it('rejects a risk list containing an unknown level or stray separators', () => {
+    for (const risk of ['high,galaxy', 'high,', ',high', 'high,,critical', 'high; DROP TABLE x']) {
+      expect(errorsFor({ risk }).some((e) => e.property === 'risk')).toBe(true);
+    }
+  });
+
   it('rejects an invalid scope', () => {
     expect(errorsFor({ scope: 'galaxy' }).some((e) => e.property === 'scope')).toBe(true);
   });

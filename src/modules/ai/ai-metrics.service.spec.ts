@@ -18,6 +18,11 @@ const baseInput: RecordMetricInput = {
   toolCallsCount: 0,
   toolSuccessCount: 0,
   toolFailureCount: 0,
+<<<<<<< HEAD
+=======
+  toolCallsTruncated: 0,
+  promptDisclosureBlocked: false,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   toolExecMs: 0,
   totalLatencyMs: 50,
 };

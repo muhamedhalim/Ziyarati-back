@@ -1,15 +1,12 @@
-import { createHmac } from 'node:crypto';
-
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { WorkflowActionSpec } from '../../entities/Workflows/Workflow';
 import { EmailService } from '../email/email.service';
 import { EmailTemplateKey } from '../email/email.templates';
-import { NotificationSchedulerService } from '../notifications/notification-scheduler.service';
-import { RECIPIENT_TYPE } from '../notifications/notification.constants';
 import { WhatsappMessagingService } from '../whatsapp/whatsapp-messaging.service';
 import { WhatsappMessageRouter } from '../whatsapp/routing/whatsapp-message.router';
 import { WhatsappExecutionService } from '../whatsapp/whatsapp-execution.service';
+<<<<<<< HEAD
 import { WHATSAPP_CHANNEL, WHATSAPP_DELIVERY_STATUS } from '../whatsapp/whatsapp.constants';
 import type {
   WhatsappReplyButton,
@@ -18,20 +15,56 @@ import type {
 import { AiOrchestratorService } from '../ai-orchestrator/ai-orchestrator.service';
 import { AI_CHANNEL } from '../ai-orchestrator/ai-channel.constants';
 import { WORKFLOW_ACTION_TYPE } from './workflow.constants';
+=======
+import { WhatsappTemplateService } from '../whatsapp/whatsapp-template.service';
+import {
+  WHATSAPP_CHANNEL,
+  WHATSAPP_DELIVERY_STATUS,
+} from '../whatsapp/whatsapp.constants';
+import {
+  missingVariables,
+  renderTemplateBody,
+} from '../whatsapp/template-variables.util';
+import {
+  WORKFLOW_ACTION_TYPE,
+  WORKFLOW_RECIPIENT_TYPE,
+  WORKFLOW_RECIPIENT_TYPES,
+} from './workflow.constants';
+import { WorkflowRecipientResolver } from './workflow-recipient.resolver';
+import {
+  hasWorkflowPlaceholder,
+  renderWorkflowMessage,
+} from './workflow-message-placeholders';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 export interface ActionOutcome {
-  status: 'SUCCEEDED' | 'FAILED';
+  /**
+   * `SKIPPED` = a deliberate, expected non-send (e.g. the patient opted out). It
+   * is recorded on the run like any result but is NOT a failure: the processor
+   * neither retries it nor marks the run FAILED.
+   */
+  status: 'SUCCEEDED' | 'FAILED' | 'SKIPPED';
   detail?: string;
 }
 
 /**
  * Executes ONE workflow action by delegating to the EXISTING domain services —
  * the engine adds no business logic of its own:
- *   EMAIL        → EmailService (queued, idempotent, template-rendered)
- *   WHATSAPP     → WhatsappMessagingService.sendSession (Cloud API session msg)
- *   NOTIFICATION → NotificationSchedulerService (scheduled-notification pipeline)
- *   WEBHOOK      → signed outbound HTTP POST
- *   AI           → AiOrchestratorService.handle (single AI execution path)
+ *   EMAIL    → EmailService (queued, idempotent, template-rendered)
+ *   WHATSAPP → WhatsappMessagingService.sendSession (Cloud API session msg),
+ *              optionally sourcing its text from an approved WhatsappTemplate
+ *
+ * Both action types resolve their recipient the SAME way, via
+ * `WorkflowRecipientResolver` — `recipientType` (CUSTOMER | STAFF) plus the
+ * run's `context.customerId`/`context.staffId`, never a raw address typed
+ * into the builder.
+ *
+ * `dryRun` (the manual "Test Run" button) performs every real step EXCEPT
+ * the actual provider send — recipient resolution, template lookup/
+ * rendering, and content-completeness validation all still run for real, so
+ * a dry run genuinely proves the action would work, without ever contacting
+ * WhatsApp/Email. Its outcome detail is deliberately non-PII (recipient
+ * TYPE, not the resolved address).
  *
  * Never throws for expected failures — returns a typed outcome the processor
  * records on the run (so a failed action retries at the queue, and the audit
@@ -39,16 +72,19 @@ export interface ActionOutcome {
  */
 @Injectable()
 export class WorkflowActionExecutor {
-  private readonly logger = new Logger('WorkflowActionExecutor');
-  private readonly webhookTimeoutMs = Number(process.env.WORKFLOW_WEBHOOK_TIMEOUT_MS ?? '8000');
 
   constructor(
     private readonly email: EmailService,
     private readonly whatsappMessaging: WhatsappMessagingService,
     private readonly whatsappRouter: WhatsappMessageRouter,
     private readonly whatsappExecution: WhatsappExecutionService,
+<<<<<<< HEAD
     private readonly notifications: NotificationSchedulerService,
     private readonly orchestrator: AiOrchestratorService,
+=======
+    private readonly whatsappTemplates: WhatsappTemplateService,
+    private readonly recipients: WorkflowRecipientResolver,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   /**
@@ -61,8 +97,13 @@ export class WorkflowActionExecutor {
    * result is recorded (see that method's docstring) from being reclaimed
    * later and re-executed. Each handler closes that specific residual window
    * using whatever mechanism fits its own operation type — a business key
+<<<<<<< HEAD
    * (EMAIL/AI, which already have content-addressed logs) or a database
    * unique constraint (WHATSAPP/NOTIFICATION, which do not).
+=======
+   * (EMAIL, which already has a content-addressed log) or a database unique
+   * constraint (WHATSAPP, which does not).
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
   async execute(
     tenantId: string,
@@ -70,9 +111,11 @@ export class WorkflowActionExecutor {
     actionIndex: number,
     action: WorkflowActionSpec,
     context: Record<string, unknown>,
+    dryRun = false,
   ): Promise<ActionOutcome> {
     const cfg = action.config ?? {};
     const idempotencyKey = `workflow-action:${runId}:${actionIndex}`;
+<<<<<<< HEAD
     try {
       switch (action.type) {
         case WORKFLOW_ACTION_TYPE.EMAIL:
@@ -85,11 +128,46 @@ export class WorkflowActionExecutor {
           return await this.webhook_(tenantId, runId, cfg, context, idempotencyKey);
         case WORKFLOW_ACTION_TYPE.AI:
           return await this.ai_(tenantId, cfg, idempotencyKey);
+=======
+    const recipientType = this.str(action.recipientType);
+    if (!recipientType || !WORKFLOW_RECIPIENT_TYPES.includes(recipientType)) {
+      return {
+        status: 'FAILED',
+        detail: 'Action requires a valid recipientType ("CUSTOMER" or "STAFF")',
+      };
+    }
+    try {
+      switch (action.type) {
+        case WORKFLOW_ACTION_TYPE.EMAIL:
+          return await this.email_(
+            tenantId,
+            recipientType,
+            cfg,
+            context,
+            idempotencyKey,
+            dryRun,
+          );
+        case WORKFLOW_ACTION_TYPE.WHATSAPP:
+          return await this.whatsapp_(
+            tenantId,
+            recipientType,
+            cfg,
+            context,
+            idempotencyKey,
+            dryRun,
+          );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         default:
-          return { status: 'FAILED', detail: `Unknown action type "${action.type}"` };
+          return {
+            status: 'FAILED',
+            detail: `Unknown action type "${action.type}"`,
+          };
       }
     } catch (err) {
-      return { status: 'FAILED', detail: (err as Error)?.message ?? 'action error' };
+      return {
+        status: 'FAILED',
+        detail: (err as Error)?.message ?? 'action error',
+      };
     }
   }
 
@@ -97,24 +175,63 @@ export class WorkflowActionExecutor {
 
   private async email_(
     tenantId: string,
+    recipientType: string,
     cfg: Record<string, unknown>,
     context: Record<string, unknown>,
     idempotencyKey: string,
+<<<<<<< HEAD
+=======
+    dryRun: boolean,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ): Promise<ActionOutcome> {
-    const to = this.recipients(cfg.to);
-    if (!to) return { status: 'FAILED', detail: 'EMAIL action requires `to`' };
-    const template = (this.str(cfg.template) ?? 'generic') as EmailTemplateKey;
+    const contact = await this.recipients.resolve(
+      tenantId,
+      recipientType,
+      context,
+    );
+    if (!contact?.email) {
+      return {
+        status: 'FAILED',
+        detail: `Could not resolve an email address for recipientType "${recipientType}"`,
+      };
+    }
+    const template = (this.str(cfg.templateKey) ??
+      'generic') as EmailTemplateKey;
+
+    if (dryRun) {
+      return {
+        status: 'SUCCEEDED',
+        detail: `[dry run] EMAIL ("${template}") would be sent to ${recipientType.toLowerCase()}`,
+      };
+    }
+
     const variables: Record<string, unknown> = {
       ...(this.obj(cfg.variables) ?? {}),
       ...(this.str(cfg.subject) ? { subject: this.str(cfg.subject) } : {}),
-      ...(this.str(cfg.body) ? { body: this.str(cfg.body), message: this.str(cfg.body) } : {}),
+      ...(this.str(cfg.body)
+        ? { body: this.str(cfg.body), message: this.str(cfg.body) }
+        : {}),
       context,
     };
     // Business key, NOT the content-hash fallback — a stale-reclaimed retry of
     // THIS action must dedupe on being the SAME action, even if `context`
     // (and therefore the rendered content) has since drifted.
+<<<<<<< HEAD
     await this.email.send({ to, template, variables, tenantId, idempotencyKey });
     return { status: 'SUCCEEDED', detail: `email "${template}" queued to ${Array.isArray(to) ? to.length + ' recipients' : to}` };
+=======
+    await this.email.send({
+      to: contact.email,
+      template,
+      variables,
+      tenantId,
+      idempotencyKey,
+    });
+    return {
+      status: 'SUCCEEDED',
+      detail: `email "${template}" queued to ${recipientType.toLowerCase()}`,
+    };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   // ── WHATSAPP ──────────────────────────────────────────────────────────────
@@ -125,18 +242,107 @@ export class WorkflowActionExecutor {
    * `WhatsappMessagingService` — "holds no persistence"). A stale-reclaimed
    * retry of this action would otherwise send the WhatsApp message a second
    * time with NOTHING stopping it. `WhatsappExecutionService.claimBySourceRef`
+<<<<<<< HEAD
    * gives it the same DB-unique-constraint floor NOTIFICATION gets below —
+=======
+   * gives it the same DB-unique-constraint floor NOTIFICATION used to get —
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * see migration `WorkflowActionSourceRef1730016000000`.
    */
   private async whatsapp_(
     tenantId: string,
+    recipientType: string,
     cfg: Record<string, unknown>,
     context: Record<string, unknown>,
     idempotencyKey: string,
+<<<<<<< HEAD
+=======
+    dryRun: boolean,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ): Promise<ActionOutcome> {
-    const to = this.str(cfg.to) ?? this.str(context.waId);
-    const text = this.str(cfg.text);
-    if (!to || !text) return { status: 'FAILED', detail: 'WHATSAPP action requires `to` and `text`' };
+    const contact = await this.recipients.resolve(
+      tenantId,
+      recipientType,
+      context,
+    );
+    if (!contact?.phone) {
+      return {
+        status: 'FAILED',
+        detail: `Could not resolve a WhatsApp number for recipientType "${recipientType}"`,
+      };
+    }
+    const to = contact.phone;
+
+    let text = this.str(cfg.text);
+    const templateId = this.str(cfg.templateId);
+    if (templateId) {
+      // Throws NOT_FOUND / UNPROCESSABLE_ENTITY (not-approved) — caught by
+      // `execute()`'s try/catch and turned into a FAILED outcome, same as
+      // every other expected failure here.
+      const template = await this.whatsappTemplates.getSendableTemplate(
+        tenantId,
+        templateId,
+      );
+      const variables = this.obj(cfg.variables);
+      const missing = missingVariables(template.components, variables);
+      if (missing.length) {
+        return {
+          status: 'FAILED',
+          detail: `WhatsApp template is missing variable(s): ${missing.join(', ')}`,
+        };
+      }
+      text = renderTemplateBody(template.components, variables);
+    }
+    if (!text) {
+      return {
+        status: 'FAILED',
+        detail: 'WHATSAPP action requires `text` or an approved `templateId`',
+      };
+    }
+    // Plain-text messages may address the patient/clinic by placeholder. An
+    // approved template's text has already been fully rendered above.
+    if (!templateId && hasWorkflowPlaceholder(text)) {
+      text = renderWorkflowMessage(
+        text,
+        await this.recipients.placeholderValues(tenantId, context),
+      );
+    }
+
+    // A workflow message is business-INITIATED, so a patient who said STOP (or
+    // unsubscribed, or asked to be erased) must not receive it. Checked BEFORE the
+    // dry-run return and BEFORE the claim: a dry run reports the same decision,
+    // and nothing is claimed, so no log row is left dangling in SENDING.
+    // `sendSession` itself cannot enforce this — it is also the reply channel for
+    // a patient's own message and only sees a phone number, never a customer.
+    // A STAFF recipient carries no opt-out and is never blocked here.
+    if (
+      recipientType === WORKFLOW_RECIPIENT_TYPE.CUSTOMER &&
+      contact.optedOutAt
+    ) {
+      return {
+        status: 'SKIPPED',
+        detail: `${dryRun ? '[dry run] ' : ''}WhatsApp not sent: the patient has opted out of messages`,
+      };
+    }
+
+    if (dryRun) {
+      return {
+        status: 'SUCCEEDED',
+        detail: `[dry run] WHATSAPP would be sent to ${recipientType.toLowerCase()}`,
+      };
+    }
+
+    const claim = await this.whatsappExecution.claimBySourceRef(
+      tenantId,
+      WHATSAPP_CHANNEL,
+      idempotencyKey,
+    );
+    if (!claim.claimed) {
+      return {
+        status: 'SUCCEEDED',
+        detail: `whatsapp already sent for this action (dedup via ${idempotencyKey})`,
+      };
+    }
 
     const claim = await this.whatsappExecution.claimBySourceRef(tenantId, WHATSAPP_CHANNEL, idempotencyKey);
     if (!claim.claimed) {
@@ -151,12 +357,18 @@ export class WorkflowActionExecutor {
       account = await this.whatsappRouter.resolveForSend(tenantId, {});
     } catch (err) {
       const detail = (err as Error)?.message ?? 'no usable WhatsApp account';
+<<<<<<< HEAD
       await this.whatsappExecution.finalizeBySourceRef(claim.log.id, WHATSAPP_DELIVERY_STATUS.FAILED, { error: detail });
+=======
+      await this.whatsappExecution.finalizeBySourceRef(
+        claim.log.id,
+        WHATSAPP_DELIVERY_STATUS.FAILED,
+        { error: detail },
+      );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       return { status: 'FAILED', detail };
     }
 
-    const buttons = this.buttons(cfg.buttons);
-    const list = this.list(cfg.list);
     const res = await this.whatsappMessaging.sendSession({
       tenantId,
       accountId: account.id,
@@ -164,7 +376,6 @@ export class WorkflowActionExecutor {
       mode: account.mode,
       to,
       text,
-      ...(buttons || list ? { interactive: { ...(buttons ? { buttons } : {}), ...(list ? { list } : {}) } } : {}),
     });
     // provider_ref is written REGARDLESS of outcome — narrows (does not
     // eliminate; see WhatsappExecutionService.sendTemplateMessage's
@@ -173,14 +384,29 @@ export class WorkflowActionExecutor {
     // recording that fact.
     await this.whatsappExecution.finalizeBySourceRef(
       claim.log.id,
+<<<<<<< HEAD
       res.success ? WHATSAPP_DELIVERY_STATUS.SENT : WHATSAPP_DELIVERY_STATUS.FAILED,
       { providerRef: res.providerMessageId, error: res.success ? undefined : res.error, sentAt: res.success ? new Date() : undefined },
+=======
+      res.success
+        ? WHATSAPP_DELIVERY_STATUS.SENT
+        : WHATSAPP_DELIVERY_STATUS.FAILED,
+      {
+        providerRef: res.providerMessageId,
+        error: res.success ? undefined : res.error,
+        sentAt: res.success ? new Date() : undefined,
+      },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     return res.success
-      ? { status: 'SUCCEEDED', detail: `whatsapp sent (${res.providerMessageId ?? 'ok'})` }
+      ? {
+          status: 'SUCCEEDED',
+          detail: `whatsapp sent to ${recipientType.toLowerCase()} (${res.providerMessageId ?? 'ok'})`,
+        }
       : { status: 'FAILED', detail: res.error ?? 'whatsapp send failed' };
   }
 
+<<<<<<< HEAD
   // ── NOTIFICATION ────────────────────────────────────────────────────────
 
   private async notification_(
@@ -271,49 +497,17 @@ export class WorkflowActionExecutor {
     return { status: 'SUCCEEDED', detail: `ai replied (conv ${result.aiConversationId})` };
   }
 
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // ── helpers ───────────────────────────────────────────────────────────────
-
-  private recipients(v: unknown): string | string[] | undefined {
-    if (typeof v === 'string' && v.trim()) return v;
-    if (Array.isArray(v)) {
-      const list = v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
-      return list.length ? list : undefined;
-    }
-    return undefined;
-  }
-
-  private buttons(v: unknown): WhatsappReplyButton[] | undefined {
-    if (!Array.isArray(v)) return undefined;
-    const out = v
-      .filter((b): b is Record<string, unknown> => !!b && typeof b === 'object')
-      .map((b) => ({ id: this.str(b.id) ?? '', title: this.str(b.title) ?? '' }))
-      .filter((b) => b.id && b.title);
-    return out.length ? out : undefined;
-  }
-
-  private list(v: unknown): { buttonText: string; sections: WhatsappListSection[] } | undefined {
-    if (!v || typeof v !== 'object') return undefined;
-    const obj = v as Record<string, unknown>;
-    const sectionsRaw = Array.isArray(obj.sections) ? obj.sections : [];
-    const sections: WhatsappListSection[] = sectionsRaw
-      .filter((s): s is Record<string, unknown> => !!s && typeof s === 'object')
-      .map((s) => ({
-        title: this.str(s.title),
-        rows: (Array.isArray(s.rows) ? s.rows : [])
-          .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object')
-          .map((r) => ({ id: this.str(r.id) ?? '', title: this.str(r.title) ?? '', description: this.str(r.description) }))
-          .filter((r) => r.id && r.title),
-      }))
-      .filter((s) => s.rows.length > 0);
-    if (!sections.length) return undefined;
-    return { buttonText: this.str(obj.buttonText) ?? 'Select', sections };
-  }
 
   private str(v: unknown): string | undefined {
     return typeof v === 'string' && v.trim() ? v : undefined;
   }
 
   private obj(v: unknown): Record<string, unknown> | undefined {
-    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+    return v && typeof v === 'object' && !Array.isArray(v)
+      ? (v as Record<string, unknown>)
+      : undefined;
   }
 }

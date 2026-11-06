@@ -22,6 +22,10 @@ import { UserRole } from '../../entities/Auth&RBAC/UserRole';
 import { AiAgentService } from './ai-agent.service';
 import { AiKnowledgeBaseService } from './ai-knowledge-base.service';
 import { AiTrainingFileService } from './ai-training-file.service';
+import { AiKnowledgeController } from './knowledge/ai-knowledge.controller';
+import { AiKnowledgeService } from './knowledge/ai-knowledge.service';
+import { KnowledgeContentCipher } from './knowledge/knowledge-content-cipher.service';
+import { KnowledgeExtractionService } from './knowledge/knowledge-extraction.service';
 import { AiPromptService } from './ai-prompt.service';
 import { AiConversationService } from './ai-conversation.service';
 import { AiMessageService } from './ai-message.service';
@@ -37,7 +41,6 @@ import { AiTrainingFileController } from './ai-training-file.controller';
 import { AiPromptController } from './ai-prompt.controller';
 import { AiConversationController } from './ai-conversation.controller';
 import { AiAnalyticsController } from './ai-analytics.controller';
-import { AiMetricsController } from './ai-metrics.controller';
 import { AiToolCatalogController } from './ai-tool-catalog.controller';
 import { HandoverRequestController } from './handover-request.controller';
 
@@ -67,7 +70,10 @@ import { AnalyticsModule } from '../analytics/analytics.module';
 import { StaffModule } from '../staff/staff.module';
 import { CrmModule } from '../crm/crm.module';
 import { StorageModule } from '../storage/storage.module';
+<<<<<<< HEAD
 import { AiAttachmentModule } from '../ai-attachment/ai-attachment.module';
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { TenantModule } from '../tenant/tenant.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { AiPriceCatalogService } from './cost/ai-price-catalog.service';
@@ -151,20 +157,23 @@ import { AiBatchService } from './batch/ai-batch.service';
     // bookings) for the AI booking flow's deterministic payment decision.
     TenantModule,
     PaymentsModule,
+<<<<<<< HEAD
     // Redis custody of chat attachments uploaded before the turn that uses
     // them. Read-only from here: the execution service redeems a staged
     // descriptor into the conversation's session; nothing in AiModule writes
     // one (that is the guest upload endpoint's job).
     AiAttachmentModule,
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ],
   controllers: [
     AiAgentController,
     AiKnowledgeBaseController,
     AiTrainingFileController,
+    AiKnowledgeController,
     AiPromptController,
     AiConversationController,
     AiAnalyticsController,
-    AiMetricsController,
     AiToolCatalogController,
     HandoverRequestController,
   ],
@@ -172,6 +181,11 @@ import { AiBatchService } from './batch/ai-batch.service';
     AiAgentService,
     AiKnowledgeBaseService,
     AiTrainingFileService,
+    // Clinic knowledge: encryption-at-rest seam, isolated file extraction,
+    // and the overview/template/retrieval-preview orchestration.
+    KnowledgeContentCipher,
+    KnowledgeExtractionService,
+    AiKnowledgeService,
     AiPromptService,
     AiConversationService,
     AiMessageService,

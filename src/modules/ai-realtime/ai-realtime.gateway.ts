@@ -1,4 +1,14 @@
+<<<<<<< HEAD
 import { Logger } from '@nestjs/common';
+=======
+import {
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { randomUUID } from 'node:crypto';
 import {
   ConnectedSocket,
@@ -26,6 +36,7 @@ import { AccessControlService } from '../subscription-billing/access-control.ser
 import { FeatureKey } from '../subscription-billing/feature-registry';
 import { normalizeException } from '../../common/errors/error-normalizer';
 import { ErrorCode } from '../../common/errors/error-code';
+<<<<<<< HEAD
 import { AiWsRateLimitService } from './ai-ws-rate-limit.service';
 
 /** UUID v4, the only shape `POST /public/guest/attachments` ever mints. */
@@ -53,6 +64,119 @@ function sanitizeAttachmentIds(value: unknown): string[] | undefined {
     .slice(0, MAX_ATTACHMENT_IDS);
   return ids.length > 0 ? ids : undefined;
 }
+=======
+import {
+  AiWsRateLimitService,
+  type AiWsRateLimitDecision,
+  type AiWsRateLimitTier,
+} from './ai-ws-rate-limit.service';
+import { parseAllowedOrigins } from '../../config/cors-origins';
+import { resolveHandshakeClientAddress } from '../../config/trust-proxy';
+import { AI_PUBLIC_TOOL } from '../ai/tools/ai-public-booking-tools.constants';
+import { AI_MESSAGE_MAX_CHARS } from '../ai/ai.constants';
+
+/**
+ * Wire shape of `book_public_appointment`'s successful `toolResult` (see
+ * `AiToolDispatchService.bookPublicAppointment`), forwarded on `ai:done` so a
+ * booking-capable client can render a confirmation without trusting anything
+ * the model said in its text reply. `paymentLink` carries the fields the
+ * payment-link service returns (`token`, `amount`, `currency`, `expiresAt`)
+ * plus `payUrl`, the durable public page a patient opens to pay — a client
+ * links to it as-is and never builds a payment URL itself.
+ */
+export interface PublicBookingConfirmationPayload {
+  appointmentId: string;
+  status: string;
+  paymentStatus: string;
+  startAt: string;
+  endAt: string;
+  totalAmount: number | null;
+  currency: string;
+  hasInsurance: boolean;
+  /** The booked branch's own IANA timezone — never the visitor's browser guess. */
+  timezone: string;
+  paymentLink?: {
+    token: string;
+    amount: number;
+    currency: string;
+    expiresAt?: string;
+    payUrl?: string;
+  };
+}
+
+/** Any RFC-4122 UUID — the shape of every conversation and agent id. */
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** Mirrors `OrchestrateMessageDto.language` (`@MaxLength(12)`) and the column. */
+const LANGUAGE_PATTERN = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
+
+/** Mirrors `SendMessageDto.idempotencyKey` (8–120), with a bounded charset. */
+const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,120}$/;
+
+/**
+ * Shape-checks the optional fields of an `ai:message` frame.
+ *
+ * A Socket.IO frame never reaches the global `ValidationPipe`, so anything
+ * arriving here is whatever the client felt like sending. REST bounds every one
+ * of these in its DTO; this transport — the only one an anonymous visitor has —
+ * bounded `content` and `channel` and nothing else, so an oversized
+ * `language` reached the `varchar(12)` column as a raw Postgres error and a
+ * non-UUID id reached a uuid comparison the same way. Returns the name of the
+ * first malformed field, or null. Not an authorization boundary: ownership of
+ * a conversation is still proven by `AiConversationAccessService`.
+ */
+export function invalidMessageField(body: {
+  aiConversationId?: unknown;
+  agentId?: unknown;
+  language?: unknown;
+  idempotencyKey?: unknown;
+  useMemory?: unknown;
+  autoRoute?: unknown;
+}): string | null {
+  const present = (v: unknown) => v !== undefined && v !== null;
+  const matches = (v: unknown, pattern: RegExp) =>
+    typeof v === 'string' && pattern.test(v);
+  if (
+    present(body.aiConversationId) &&
+    !matches(body.aiConversationId, UUID_PATTERN)
+  )
+    return 'aiConversationId';
+  if (present(body.agentId) && !matches(body.agentId, UUID_PATTERN))
+    return 'agentId';
+  if (present(body.language) && !matches(body.language, LANGUAGE_PATTERN))
+    return 'language';
+  if (
+    present(body.idempotencyKey) &&
+    !matches(body.idempotencyKey, IDEMPOTENCY_KEY_PATTERN)
+  )
+    return 'idempotencyKey';
+  if (present(body.useMemory) && typeof body.useMemory !== 'boolean')
+    return 'useMemory';
+  if (present(body.autoRoute) && typeof body.autoRoute !== 'boolean')
+    return 'autoRoute';
+  return null;
+}
+
+/**
+ * Bounds for the events that are NOT an AI turn (join, typing, seen, handover,
+ * presence, agent reply). `ai:message` has its own Redis-backed limits; these
+ * had none at all, and each one costs a database lookup to authorise — so one
+ * anonymous socket could drive unlimited queries by looping `ai:join` over
+ * random ids. Counted per socket, in memory: the point is to cap what a single
+ * connection can make the server do, and a per-event Redis round trip would
+ * cost more than the thing it protects.
+ */
+export const WS_AUX_EVENT_LIMIT = 60;
+export const WS_AUX_EVENT_WINDOW_MS = 10_000;
+
+/** Mirrors `CreateHandoverRequestDto.reason` and `SendHandoverReplyDto.content`. */
+const HANDOVER_REASON_MAX_CHARS = 2000;
+const AGENT_REPLY_MAX_CHARS = 4000;
+
+const isUuid = (v: unknown): v is string =>
+  typeof v === 'string' && UUID_PATTERN.test(v);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 interface MessagePayload {
   content: string;
@@ -64,6 +188,7 @@ interface MessagePayload {
   useMemory?: boolean;
   autoRoute?: boolean;
   /**
+<<<<<<< HEAD
    * Files this turn should consider, by the ids `POST
    * /public/guest/attachments` returned.
    *
@@ -75,6 +200,8 @@ interface MessagePayload {
    */
   attachmentIds?: string[];
   /**
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * AI-016/C2 (FR-031, FR-082): an OPTIONAL client-supplied correlation
    * hint for this turn — never an authorization, tenancy, or identity
    * input. Adopted only if well-formed (see `resolveCorrelationId`);
@@ -116,6 +243,60 @@ function resolveCorrelationId(clientSupplied: string | undefined): string {
 }
 
 /**
+<<<<<<< HEAD
+=======
+ * How often a connected staff principal is re-resolved from the database (and a
+ * lapsed credential is noticed on an idle socket). Bounds how long a socket can
+ * outlive a deactivation or a role/permission change: REST re-resolves the
+ * principal on EVERY request, a socket resolves it once at connect, so without a
+ * bound a revoked agent kept both the privileges and the live broadcasts until
+ * the tab closed.
+ *
+ * A sweep costs one indexed single-row query per DISTINCT connected staff user —
+ * never per socket and never per event — and none for guests. That is the reason
+ * it is a sweep and not a lookup on each event: a busy inbox would otherwise
+ * turn every keystroke's `ai:typing` into a database round trip.
+ */
+export const WS_REVALIDATE_INTERVAL_MS = 60_000;
+
+/**
+ * Who is part of the Agent Inbox audience: the staff the handover REST routes
+ * (`ai.handover.read`) already treat as agents, and the same permission that
+ * already decides whether a socket registers presence. Only these sockets join
+ * the `tenant:<id>` room, so only they receive its broadcasts.
+ */
+const INBOX_PERMISSION = PERMISSION.AI_HANDOVER_READ;
+
+/**
+ * Any one of these lets staff read or act on AI conversations over REST, which
+ * is what makes it legitimate for the same staff to hold a conversation room
+ * over the socket: that room delivers a human agent's replies and the
+ * conversation's lifecycle events, i.e. conversation content in transit.
+ * `ai.conversations.*` covers the Dashboard Assistant, `ai.handover.*` the
+ * Agent Inbox. A guest is never checked against this — its access to a room is
+ * its own conversation, proven by `AiConversationAccessService`.
+ */
+const CONVERSATION_ROOM_PERMISSIONS: readonly string[] = [
+  PERMISSION.AI_HANDOVER_READ,
+  PERMISSION.AI_HANDOVER_MANAGE,
+  PERMISSION.AI_CONVERSATIONS_READ,
+  PERMISSION.AI_CONVERSATIONS_MANAGE,
+];
+
+const holds = (user: AuthenticatedUser | undefined, permission: string) =>
+  !!user?.permissions?.includes(permission);
+
+/** Staff who may hold the tenant broadcast room and use presence. Never a guest. */
+const isInboxStaff = (user: AuthenticatedUser | undefined) =>
+  !!user && !user.guest && holds(user, INBOX_PERMISSION);
+
+/** May this principal be in a conversation room at all (ownership is checked separately). */
+const mayHoldConversationRooms = (user: AuthenticatedUser | undefined) =>
+  !!user &&
+  (!!user.guest || CONVERSATION_ROOM_PERMISSIONS.some((p) => holds(user, p)));
+
+/**
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * The same origin allow-list `main.ts` applies to REST, applied to the socket.
  *
  * The gateway used to declare `origin: true`, which reflects whatever `Origin`
@@ -125,10 +306,18 @@ function resolveCorrelationId(clientSupplied: string | undefined): string {
  * work landed; this closes the same hole on the transport the public widget
  * actually uses.
  *
+<<<<<<< HEAD
  * Read from the identical env var and parsed identically, so the two can never
  * drift into disagreeing about which origins are legitimate. Evaluated at class
  * definition time, exactly as the decorator requires — same lifecycle as the
  * `app.enableCors` call it mirrors.
+=======
+ * Read from the identical env var and parsed by the identical helper
+ * (`parseAllowedOrigins`), so the two can never drift into disagreeing about
+ * which origins are legitimate — including about how an entry is normalized.
+ * Evaluated at class definition time, exactly as the decorator requires — same
+ * lifecycle as the `app.enableCors` call it mirrors.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  *
  * NOTE FOR TEST/DEPLOY CONFIG: `http://localhost:3000` and
  * `http://127.0.0.1:3000` are DIFFERENT origin strings for the same host. Any
@@ -136,12 +325,16 @@ function resolveCorrelationId(clientSupplied: string | undefined): string {
  * the socket is refused while REST appears fine (REST is same-origin through
  * the Next rewrite; the socket is not). Both Playwright configs set it.
  */
+<<<<<<< HEAD
 const WS_ALLOWED_ORIGINS = (
   process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000'
 )
   .split(',')
   .map((origin) => origin.trim())
   .filter(Boolean);
+=======
+const WS_ALLOWED_ORIGINS = parseAllowedOrigins(process.env.FRONTEND_ORIGIN);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * Realtime AI Gateway (Feature 1, extended for Live Agent Handover). Socket.IO,
@@ -164,13 +357,29 @@ const WS_ALLOWED_ORIGINS = (
   cors: { origin: WS_ALLOWED_ORIGINS, credentials: true },
 })
 export class AiRealtimeGateway
+<<<<<<< HEAD
   implements OnGatewayConnection, OnGatewayDisconnect
 {
   private readonly logger = new Logger('AiRealtimeGateway');
   private readonly isProduction = process.env.NODE_ENV === 'production';
+=======
+  implements
+    OnGatewayConnection,
+    OnGatewayDisconnect,
+    OnModuleInit,
+    OnModuleDestroy
+{
+  private readonly logger = new Logger('AiRealtimeGateway');
+  private readonly isProduction = process.env.NODE_ENV === 'production';
+  private revalidationTimer?: NodeJS.Timeout;
+  private revalidating = false;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   @WebSocketServer()
   server!: Server;
+
+  private readonly trustProxyHops: number;
+  private readonly edgeToken: string | undefined;
 
   constructor(
     private readonly wsAuth: WsAuthService,
@@ -182,7 +391,347 @@ export class AiRealtimeGateway
     private readonly access: AiConversationAccessService,
     private readonly entitlements: AccessControlService,
     private readonly wsRateLimit: AiWsRateLimitService,
+<<<<<<< HEAD
   ) {}
+=======
+    @Optional() config?: ConfigService,
+  ) {
+    // RL-04: the guest per-source bound must key on the same client address
+    // the HTTP throttler trusts, not the TCP peer (the ALB). Read once — both
+    // are boot-time settings.
+    this.trustProxyHops = Number(config?.get('TRUST_PROXY_HOPS') ?? 0);
+    this.edgeToken = config?.get<string>('EDGE_PROXY_TOKEN') || undefined;
+  }
+
+  /**
+   * Capability gate for the events that actually EXECUTE something.
+   *
+   * A socket never passes through `SubscriptionAccessGuard`/`FeatureGuard` —
+   * those are HTTP guards — so before this check the `ai:message` event reached
+   * `AiOrchestratorService` with no entitlement evaluation whatsoever. A clinic
+   * whose AI capability was never granted, or was administratively suspended
+   * mid-incident, kept running AI turns for as long as a browser tab stayed
+   * open. `AiExecutionService` now refuses those turns at the execution seam
+   * too (defence in depth, and the only cover for non-socket transports); this
+   * gate exists so the socket client gets a clean `ai:error` instead of a
+   * generic failure, and so nothing downstream is touched at all.
+   *
+   * Never throws — a rejected `@SubscribeMessage` handler would surface as an
+   * unhandled exception on the wire. Fails CLOSED on an unreadable decision.
+   */
+  private async mayUseAi(client: Socket, event: string): Promise<boolean> {
+    const tenantId = client.data.tenantId as string | undefined;
+    if (!tenantId) return false;
+    try {
+      const decision = await this.entitlements.resolve(
+        tenantId,
+        FeatureKey.AI_ASSISTANT,
+      );
+      if (decision.allowed) return true;
+      if (
+        !this.entitlements.shouldBlock(decision, {
+          surface: 'websocket',
+          detail: event,
+        })
+      ) {
+        return true; // ACCESS_POLICY_MODE=shadow — recorded, not enforced
+      }
+      this.logger.warn(
+        `Refusing "${event}" for tenant ${tenantId}: not entitled to "${FeatureKey.AI_ASSISTANT}" ` +
+          `(source=${decision.source})`,
+      );
+    } catch (err) {
+      this.logger.error(
+        `AI entitlement check failed for "${event}" (tenant=${tenantId}) — refusing (fail closed): ` +
+          `${(err as Error)?.message}`,
+      );
+    }
+    client.emit(AI_EVENT.ERROR, {
+      code: ErrorCode.FORBIDDEN,
+      message: 'The AI assistant is not available for this clinic',
+    });
+    return false;
+  }
+
+  /**
+   * F-2: every handler below takes an `aiConversationId` straight off the wire.
+   * `room.conversation(id)` embeds no tenant, so without this check any
+   * authenticated socket — including a zero-permission guest — could join or
+   * emit into ANY conversation's room, cross-tenant, and receive the
+   * `ai:agent:message` a human agent sends (see HandoverRealtimeListener).
+   *
+   * Returns the socket's own principal alongside the verdict so callers don't
+   * re-read `client.data`. Never throws: a socket handler must not reject
+   * across the wire with a stack.
+   */
+  private async mayAccess(
+    client: Socket,
+    aiConversationId: string | undefined,
+    /**
+     * Room / reply events only: a STAFF socket may also take part in a web
+     * guest's AI conversation (discovery tenant) when its own clinic holds a
+     * handover request on it (F-07). Never for `ai:handover` itself, which is the
+     * customer's own action, and never for a guest socket.
+     */
+    opts: { asHandoverAgent?: boolean } = {},
+  ): Promise<boolean> {
+    const tenantId = client.data.tenantId as string | undefined;
+    if (!tenantId || !aiConversationId) return false;
+    const user = client.data.user as AuthenticatedUser | undefined;
+    if (await this.access.canAccess(tenantId, aiConversationId, user)) {
+      return true;
+    }
+    if (opts.asHandoverAgent && user && !user.guest) {
+      return this.handovers.canAgentAccess(tenantId, aiConversationId);
+    }
+    return false;
+  }
+
+  /**
+   * Per-socket budget for the non-turn events (see {@link WS_AUX_EVENT_LIMIT}).
+   * Says so once when the budget is first exceeded, then drops quietly until
+   * the window rolls over — an error per dropped event would itself be a flood.
+   */
+  private withinEventBudget(client: Socket): boolean {
+    const now = Date.now();
+    const current = client.data.auxEvents as
+      | { since: number; count: number }
+      | undefined;
+    const window =
+      current && now - current.since < WS_AUX_EVENT_WINDOW_MS
+        ? current
+        : { since: now, count: 0 };
+    window.count += 1;
+    client.data.auxEvents = window;
+    if (window.count <= WS_AUX_EVENT_LIMIT) return true;
+    if (window.count === WS_AUX_EVENT_LIMIT + 1) {
+      client.emit(AI_EVENT.ERROR, {
+        code: ErrorCode.RATE_LIMITED,
+        message: 'Too many requests. Please slow down.',
+      });
+    }
+    return false;
+  }
+
+  /**
+   * Takes a clinic's staff OUT of a conversation room they were in only because
+   * of a handover that has now ended.
+   *
+   * A web guest's AI conversation lives in the shared discovery tenant; a
+   * clinic's agents may join its room while they hold a handover request on it.
+   * Nothing removed them when the conversation was returned to the AI, so an
+   * agent who stayed connected kept receiving that visitor's conversation
+   * events — by then possibly about a booking at a different clinic. Staff whose
+   * OWN tenant owns the conversation (WhatsApp, dashboard) are entitled to the
+   * room by permission and are left in it.
+   *
+   * `fetchSockets` goes through the adapter, so this reaches sockets held by
+   * other API instances too. Never throws: it runs from an event listener.
+   */
+  async evictHandoverAgents(
+    tenantId: string,
+    aiConversationId: string | undefined,
+  ): Promise<void> {
+    if (!tenantId || !aiConversationId) return;
+    try {
+      // A non-guest principal's access is decided by tenant alone, so one
+      // lookup answers it for every staff socket of this clinic.
+      if (
+        await this.access.canAccess(tenantId, aiConversationId, {
+          guest: false,
+        } as AuthenticatedUser)
+      ) {
+        return;
+      }
+      const target = room.conversation(aiConversationId);
+      const sockets = await this.server.in(target).fetchSockets();
+      for (const socket of sockets) {
+        const data = socket.data as {
+          tenantId?: string;
+          user?: AuthenticatedUser;
+        };
+        if (data.user?.guest || data.tenantId !== tenantId) continue;
+        socket.leave(target);
+      }
+    } catch (err) {
+      this.logger.warn(
+        `could not remove handover agents from conversation ${aiConversationId}: ${(err as Error)?.message}`,
+      );
+    }
+  }
+
+  /**
+   * Exact expiry check for the credential that admitted this socket.
+   *
+   * A token is verified once, at the handshake, and a socket can live for hours.
+   * REST re-verifies on every request, so a lapsed token stopped working there
+   * immediately while an open socket kept working — and kept receiving room
+   * broadcasts — indefinitely. This closes that for events; the sweep closes it
+   * for a socket that is only listening.
+   *
+   * No recorded expiry (a socket that never went through `handleConnection`, or
+   * a token minted without `exp` — production tokens always carry one) means
+   * there is nothing to enforce, not that the socket is expired.
+   *
+   * A lapsed credential ENDS the socket rather than answering each later event
+   * with an error: it will not become valid again on this connection, and the
+   * client re-dials with the cookie it refreshes over REST.
+   */
+  private assertLive(client: Socket): boolean {
+    const expiresAt = client.data.tokenExpiresAt as number | null | undefined;
+    if (typeof expiresAt === 'number' && Date.now() >= expiresAt) {
+      this.endSession(client, 'Session expired');
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * `UNAUTHORIZED` is the code the clients already treat as "this connection is
+   * not authenticated" (the widget's `TERMINAL_AUTH_CODES`), so an ended session
+   * lands in the same handling as a refused handshake instead of a spinner.
+   */
+  private endSession(client: Socket, message: string): void {
+    client.emit(AI_EVENT.ERROR, { code: ErrorCode.UNAUTHORIZED, message });
+    client.disconnect(true);
+  }
+
+  /**
+   * F-4 — bounds how long an open socket can outlive its handshake. Runs every
+   * {@link WS_REVALIDATE_INTERVAL_MS} over the sockets connected to THIS
+   * instance (each API instance sweeps its own; nothing needs to coordinate, and
+   * no Redis traffic is added):
+   *
+   *  1. a socket whose credential has expired is ended — including an idle one
+   *     that never sends an event for `assertLive` to catch;
+   *  2. each DISTINCT staff user is re-resolved once, however many sockets and
+   *     tabs they hold, through the same lookup REST uses. A deactivated or
+   *     removed user, or one who moved tenant, has every socket ended; otherwise
+   *     the fresh roles/permissions replace the ones captured at connect, so
+   *     every later event is authorized against the current principal.
+   *
+   * Users are resolved one at a time on purpose. This is housekeeping and must
+   * never compete with request traffic for the connection pool — a burst of
+   * parallel lookups is exactly how a background task starves the API.
+   *
+   * A lookup that FAILS (as opposed to answering "inactive") keeps the current
+   * principal until the next sweep: a database blip must not mass-disconnect
+   * every agent, and it is retried, not cached.
+   *
+   * Public so the tick can be driven directly by tests without timers.
+   */
+  async revalidateSockets(): Promise<void> {
+    if (this.revalidating) return;
+    // `@WebSocketServer()` is the `/ai` NAMESPACE at runtime (Nest decorates the
+    // Server with it) although it is typed `Server`; its `sockets` is the Map of
+    // sockets connected to this instance.
+    const sockets = (
+      this.server as unknown as { sockets?: Map<string, Socket> } | undefined
+    )?.sockets;
+    if (!sockets) return;
+
+    this.revalidating = true;
+    try {
+      const now = Date.now();
+      const lapsed: Socket[] = [];
+      const staffByUser = new Map<string, Socket[]>();
+      for (const client of sockets.values()) {
+        const expiresAt = client.data.tokenExpiresAt as
+          | number
+          | null
+          | undefined;
+        if (typeof expiresAt === 'number' && now >= expiresAt) {
+          // Let a turn that is already streaming finish; the next sweep ends
+          // the socket. Nothing new can start meanwhile (`assertLive`).
+          if (!client.data.turnsInFlight) lapsed.push(client);
+          continue;
+        }
+        const user = client.data.user as AuthenticatedUser | undefined;
+        if (!user || user.guest) continue;
+        const group = staffByUser.get(user.id);
+        if (group) group.push(client);
+        else staffByUser.set(user.id, [client]);
+      }
+      // Ended after the scan, never while iterating the live socket map.
+      for (const client of lapsed) this.endSession(client, 'Session expired');
+      for (const [userId, clients] of staffByUser) {
+        await this.revalidateUser(userId, clients);
+      }
+    } finally {
+      this.revalidating = false;
+    }
+  }
+
+  private async revalidateUser(
+    userId: string,
+    clients: Socket[],
+  ): Promise<void> {
+    let fresh: AuthenticatedUser | null;
+    try {
+      fresh = await this.wsAuth.revalidate(
+        clients[0].data.user as AuthenticatedUser,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Principal revalidation failed for user ${userId}; keeping the current principal until the next sweep: ${(err as Error)?.message}`,
+      );
+      return;
+    }
+    for (const client of clients) {
+      // Gone, deactivated, or in another tenant now. Rooms are tenant-scoped, so
+      // a socket cannot follow a user across that boundary — it has to re-dial
+      // and be authenticated into the new one.
+      if (!fresh || fresh.tenantId !== client.data.tenantId) {
+        this.endSession(client, 'Session is no longer valid');
+        continue;
+      }
+      client.data.user = fresh;
+      await this.reconcileRooms(client, fresh);
+    }
+  }
+
+  /**
+   * Takes a still-connected socket OUT of what a reduced principal is no longer
+   * entitled to. Only ever removes: a permission gained mid-session takes effect
+   * at the next connect, which is the safe direction to be conservative in.
+   */
+  private async reconcileRooms(
+    client: Socket,
+    user: AuthenticatedUser,
+  ): Promise<void> {
+    const tenantId = client.data.tenantId as string;
+    if (!isInboxStaff(user)) {
+      client.leave(room.tenant(tenantId));
+      if (client.data.presenceRegistered) {
+        // Balances the `presence.connect` made at handshake — the count is per
+        // socket, and `handleDisconnect` no longer will (the flag is cleared).
+        client.data.presenceRegistered = false;
+        const p = await this.presence.disconnect(tenantId, user.id);
+        if (p) client.to(room.tenant(tenantId)).emit(AI_EVENT.PRESENCE, p);
+      }
+    }
+    if (!mayHoldConversationRooms(user)) {
+      const prefix = room.conversation('');
+      for (const joined of [...client.rooms]) {
+        if (joined.startsWith(prefix)) client.leave(joined);
+      }
+    }
+  }
+
+  onModuleInit(): void {
+    this.revalidationTimer = setInterval(
+      () => void this.revalidateSockets(),
+      WS_REVALIDATE_INTERVAL_MS,
+    );
+    // A housekeeping timer must never be the thing that keeps a process (or a
+    // test runner) alive.
+    this.revalidationTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.revalidationTimer) clearInterval(this.revalidationTimer);
+  }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   /**
    * Capability gate for the events that actually EXECUTE something.
@@ -260,14 +809,30 @@ export class AiRealtimeGateway
 
   async handleConnection(client: Socket): Promise<void> {
     try {
-      const user = await this.wsAuth.authenticate(client);
+      const { user, expiresAt } =
+        await this.wsAuth.authenticateHandshake(client);
       // Keep the flat ids for the existing room-naming code, but also stash the
       // FULL principal so `onMessage` can restore a real TenantContextService
       // scope (roles/permissions) for the AI turn — see WsAuthService docblock.
       client.data.userId = user.id;
       client.data.tenantId = user.tenantId;
       client.data.user = user;
+<<<<<<< HEAD
       client.join(room.tenant(user.tenantId!));
+=======
+      // The credential's own expiry, enforced for the life of the socket (see
+      // `assertLive` / `revalidateSockets`) instead of only at this handshake.
+      client.data.tokenExpiresAt = expiresAt;
+
+      // The tenant room carries the Agent Inbox's signals — handover lifecycle
+      // (with the customer's free-text reason), conversation ids, presence.
+      // Every anonymous visitor is minted into ONE shared discovery tenant, so
+      // joining it unconditionally made this room a broadcast channel between
+      // strangers: guest A received guest B's conversation id and handover
+      // reason. Only inbox staff, who are entitled to those, join it.
+      const inbox = isInboxStaff(user);
+      if (inbox) client.join(room.tenant(user.tenantId!));
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       client.emit(AI_EVENT.CONNECTED, {
         userId: user.id,
         tenantId: user.tenantId,
@@ -275,7 +840,17 @@ export class AiRealtimeGateway
 
       // Presence: only meaningful for real staff users (guests/patients aren't
       // "agents"), gated on the same permission the Agent Inbox itself needs.
+<<<<<<< HEAD
       if (user.permissions?.includes(PERMISSION.AI_HANDOVER_READ)) {
+=======
+      // Recorded on the socket so the matching `disconnect` (the presence
+      // count is per socket) does not have to re-derive it from permissions
+      // that may have changed since. Set BEFORE the await, not after: a socket
+      // that disconnects while its own `connect` is still in flight must still
+      // release, or the count it is about to add is never taken back.
+      if (inbox) {
+        client.data.presenceRegistered = true;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         const p = await this.presence.connect(user.tenantId!, user.id);
         client.to(room.tenant(user.tenantId!)).emit(AI_EVENT.PRESENCE, p);
       }
@@ -290,6 +865,7 @@ export class AiRealtimeGateway
   }
 
   async handleDisconnect(client: Socket): Promise<void> {
+<<<<<<< HEAD
     const { tenantId, userId, user } = client.data as {
       tenantId?: string;
       userId?: string;
@@ -300,6 +876,17 @@ export class AiRealtimeGateway
       const p = await this.presence.disconnect(tenantId, userId);
       if (p) client.to(room.tenant(tenantId)).emit(AI_EVENT.PRESENCE, p);
     }
+=======
+    const { tenantId, userId, presenceRegistered } = client.data as {
+      tenantId?: string;
+      userId?: string;
+      presenceRegistered?: boolean;
+    };
+    if (!tenantId || !userId || !presenceRegistered) return;
+    client.data.presenceRegistered = false;
+    const p = await this.presence.disconnect(tenantId, userId);
+    if (p) client.to(room.tenant(tenantId)).emit(AI_EVENT.PRESENCE, p);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   @SubscribeMessage(AI_EVENT.JOIN)
@@ -307,7 +894,32 @@ export class AiRealtimeGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() body: { aiConversationId: string },
   ) {
+<<<<<<< HEAD
     if (!(await this.mayAccess(client, body?.aiConversationId))) {
+=======
+    if (!this.assertLive(client)) return { joined: null };
+    if (!this.withinEventBudget(client)) return { joined: null };
+    // F-6: a conversation room delivers a human agent's replies and lifecycle
+    // events, and `mayAccess` below is tenant-scoped for staff — so without a
+    // permission check ANY staff member (a doctor with no AI role at all) could
+    // join any conversation in the clinic and read it live. Checked before the
+    // ownership lookup so an unpermitted socket costs no query.
+    if (!mayHoldConversationRooms(client.data.user as AuthenticatedUser)) {
+      client.emit(AI_EVENT.ERROR, {
+        code: ErrorCode.FORBIDDEN,
+        message: 'Forbidden',
+      });
+      return { joined: null };
+    }
+    if (
+      // Shape first: a value that is not a UUID cannot name a conversation, and
+      // must not reach a uuid comparison in the database to find that out.
+      !isUuid(body?.aiConversationId) ||
+      !(await this.mayAccess(client, body.aiConversationId, {
+        asHandoverAgent: true,
+      }))
+    ) {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Unified error contract (`{code, message}` on every conversation-
       // related failure — join/message/handover/agent-reply alike): this used
       // to fail silently (no `ai:error` at all), so a client whose restored
@@ -343,11 +955,26 @@ export class AiRealtimeGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() body: { aiConversationId: string; typing: boolean },
   ) {
+<<<<<<< HEAD
+=======
+    if (!this.assertLive(client)) return;
+    if (!this.withinEventBudget(client)) return;
+    if (!isUuid(body?.aiConversationId)) return;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // N-2: this used to emit into an arbitrary room WITHOUT joining it — a
     // cross-tenant event-injection primitive that needed no membership at all.
     // Ownership first, then membership (a socket that never joined has no
     // business relaying presence into the room).
+<<<<<<< HEAD
     if (!(await this.mayAccess(client, body?.aiConversationId))) return;
+=======
+    if (
+      !(await this.mayAccess(client, body?.aiConversationId, {
+        asHandoverAgent: true,
+      }))
+    )
+      return;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const target = room.conversation(body.aiConversationId);
     if (!client.rooms.has(target)) return;
 
@@ -362,7 +989,21 @@ export class AiRealtimeGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() body: { aiConversationId: string; messageId: string },
   ) {
+<<<<<<< HEAD
     if (!(await this.mayAccess(client, body?.aiConversationId))) return;
+=======
+    if (!this.assertLive(client)) return;
+    if (!this.withinEventBudget(client)) return;
+    // `messageId` is relayed to the other party's client as-is, so it is held
+    // to the shape of a message id rather than forwarded as whatever was sent.
+    if (!isUuid(body?.aiConversationId) || !isUuid(body?.messageId)) return;
+    if (
+      !(await this.mayAccess(client, body?.aiConversationId, {
+        asHandoverAgent: true,
+      }))
+    )
+      return;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const target = room.conversation(body.aiConversationId);
     if (!client.rooms.has(target)) return;
 
@@ -378,9 +1019,29 @@ export class AiRealtimeGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() body: { status: 'ONLINE' | 'BUSY' | 'AWAY' },
   ) {
+<<<<<<< HEAD
     const tenantId = client.data.tenantId as string | undefined;
     const userId = client.data.userId as string | undefined;
     if (!tenantId || !userId || !body?.status) return { ok: false };
+=======
+    if (!this.assertLive(client)) return { ok: false };
+    if (!this.withinEventBudget(client)) return { ok: false };
+    const tenantId = client.data.tenantId as string | undefined;
+    const userId = client.data.userId as string | undefined;
+    if (!tenantId || !userId || !body?.status) return { ok: false };
+    if (!['ONLINE', 'BUSY', 'AWAY'].includes(body.status)) return { ok: false };
+    // F-6: presence describes AGENTS. A socket only registers it at connect if
+    // the principal holds `ai.handover.read`; this event let any authenticated
+    // socket write itself into the tenant's presence map (which the queue's
+    // "who is available" view reads) and broadcast that to the inbox anyway.
+    if (!isInboxStaff(client.data.user as AuthenticatedUser)) {
+      client.emit(AI_EVENT.ERROR, {
+        code: ErrorCode.FORBIDDEN,
+        message: 'Forbidden',
+      });
+      return { ok: false };
+    }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const p = await this.presence.setStatus(
       tenantId,
       userId,
@@ -393,8 +1054,24 @@ export class AiRealtimeGateway
   /** Returns the full tenant presence snapshot on demand (Inbox initial load). */
   @SubscribeMessage(AI_EVENT.PRESENCE_SNAPSHOT)
   async onPresenceSnapshot(@ConnectedSocket() client: Socket) {
+<<<<<<< HEAD
+=======
+    if (!this.assertLive(client)) return [];
+    if (!this.withinEventBudget(client)) return [];
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const tenantId = client.data.tenantId as string | undefined;
-    return tenantId ? this.presence.snapshot(tenantId) : [];
+    if (!tenantId) return [];
+    // F-6: the snapshot is the tenant's staff roster with their status — inbox
+    // data, not something every authenticated socket (including a guest, whose
+    // "tenant" is the shared discovery tenant) is entitled to pull.
+    if (!isInboxStaff(client.data.user as AuthenticatedUser)) {
+      client.emit(AI_EVENT.ERROR, {
+        code: ErrorCode.FORBIDDEN,
+        message: 'Forbidden',
+      });
+      return [];
+    }
+    return this.presence.snapshot(tenantId);
   }
 
   /**
@@ -409,14 +1086,22 @@ export class AiRealtimeGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() body: { aiConversationId: string; reason?: string },
   ) {
+<<<<<<< HEAD
     const tenantId = client.data.tenantId as string | undefined;
     if (!tenantId || !body?.aiConversationId) {
+=======
+    if (!this.assertLive(client)) return { ok: false };
+    if (!this.withinEventBudget(client)) return { ok: false };
+    const tenantId = client.data.tenantId as string | undefined;
+    if (!tenantId || !isUuid(body?.aiConversationId)) {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       client.emit(AI_EVENT.ERROR, {
         code: ErrorCode.VALIDATION_ERROR,
         message: 'Missing aiConversationId',
       });
       return { ok: false };
     }
+<<<<<<< HEAD
     // No permission is required (a customer escalating their OWN chat), but
     // "own" has to mean something: without this, any socket could pause the AI
     // on a stranger's conversation and pull a human into it.
@@ -435,7 +1120,47 @@ export class AiRealtimeGateway
       const handover = await this.handovers.create(tenantId, {
         aiConversationId: body.aiConversationId,
         reason: body.reason,
+=======
+    // The reason is stored, shown in the clinic's inbox and broadcast to its
+    // agents. REST bounds it in `CreateHandoverRequestDto`; this transport did not.
+    if (
+      body.reason !== undefined &&
+      body.reason !== null &&
+      (typeof body.reason !== 'string' ||
+        body.reason.length > HANDOVER_REASON_MAX_CHARS)
+    ) {
+      client.emit(AI_EVENT.ERROR, {
+        code: ErrorCode.VALIDATION_ERROR,
+        message: `reason must be text of at most ${HANDOVER_REASON_MAX_CHARS} characters`,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
+      return { ok: false };
+    }
+    // No permission is required (a customer escalating their OWN chat), but
+    // "own" has to mean something: without this, any socket could pause the AI
+    // on a stranger's conversation and pull a human into it.
+    if (!(await this.mayAccess(client, body.aiConversationId))) {
+      client.emit(AI_EVENT.ERROR, {
+        code: ErrorCode.NOT_FOUND,
+        message: 'AI conversation not found',
+      });
+      return { ok: false };
+    }
+    // Escalating to a human is part of the AI assistant capability — it pauses
+    // an AI conversation and pulls staff into it. A clinic that may not run AI
+    // may not drive its handover lifecycle either.
+    if (!(await this.mayUseAi(client, AI_EVENT.HANDOVER))) return { ok: false };
+    try {
+      // A web guest's request is filed under the clinic it selected (F-07);
+      // staff / other principals escalate within their own tenant, as before.
+      const handover = await this.handovers.requestForCustomer(
+        tenantId,
+        client.data.user as AuthenticatedUser | undefined,
+        {
+          aiConversationId: body.aiConversationId,
+          reason: body.reason ?? undefined,
+        },
+      );
       return { ok: true, handoverId: handover.id };
     } catch (err) {
       this.logger.warn(`onHandover failed: ${(err as Error)?.message}`);
@@ -454,14 +1179,23 @@ export class AiRealtimeGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() body: { aiConversationId: string; content: string },
   ) {
+    if (!this.assertLive(client)) return { ok: false };
+    if (!this.withinEventBudget(client)) return { ok: false };
     const tenantId = client.data.tenantId as string | undefined;
     const userId = client.data.userId as string | undefined;
     const user = client.data.user as AuthenticatedUser | undefined;
     if (
       !tenantId ||
       !userId ||
+<<<<<<< HEAD
       !body?.aiConversationId ||
       !body?.content?.trim()
+=======
+      !isUuid(body?.aiConversationId) ||
+      typeof body?.content !== 'string' ||
+      !body.content.trim() ||
+      body.content.length > AGENT_REPLY_MAX_CHARS
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ) {
       client.emit(AI_EVENT.ERROR, {
         code: ErrorCode.VALIDATION_ERROR,
@@ -476,7 +1210,15 @@ export class AiRealtimeGateway
       });
       return { ok: false };
     }
+<<<<<<< HEAD
     if (!(await this.mayAccess(client, body.aiConversationId))) {
+=======
+    if (
+      !(await this.mayAccess(client, body.aiConversationId, {
+        asHandoverAgent: true,
+      }))
+    ) {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       client.emit(AI_EVENT.ERROR, {
         code: ErrorCode.NOT_FOUND,
         message: 'AI conversation not found',
@@ -511,14 +1253,40 @@ export class AiRealtimeGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() body: MessagePayload,
   ) {
+<<<<<<< HEAD
     const tenantId = client.data.tenantId as string;
     if (!tenantId || !body?.content?.trim()) {
+=======
+    if (!this.assertLive(client)) return;
+    const tenantId = client.data.tenantId as string;
+    if (
+      !tenantId ||
+      typeof body?.content !== 'string' ||
+      !body.content.trim()
+    ) {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       client.emit(AI_EVENT.ERROR, {
         code: ErrorCode.VALIDATION_ERROR,
         message: 'Empty message or unauthenticated socket',
       });
       return;
     }
+<<<<<<< HEAD
+=======
+    // F-14: the same bound the REST DTOs enforce. Socket.IO frames never pass
+    // through the global ValidationPipe, so this transport — the one the public
+    // widget and the dashboard actually use — accepted a 20,000-character message
+    // that REST refuses, and paid to persist, embed and answer it. Refused before
+    // any entitlement, rate-limit or database work: an oversize frame costs the
+    // server one length comparison.
+    if (body.content.length > AI_MESSAGE_MAX_CHARS) {
+      client.emit(AI_EVENT.ERROR, {
+        code: ErrorCode.VALIDATION_ERROR,
+        message: `Message must be at most ${AI_MESSAGE_MAX_CHARS} characters`,
+      });
+      return;
+    }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // AI-022 (FR-046, FR-047): validated BEFORE persistence — the un-bounded
     // `channel` used to reach the DB write as a raw, unhandled Postgres
     // "value too long for type character varying(20)" error. `code` is
@@ -532,6 +1300,20 @@ export class AiRealtimeGateway
       });
       return;
     }
+<<<<<<< HEAD
+=======
+    // Every other client-supplied field, bounded as REST's DTOs bound them.
+    // Like the two checks above this costs nothing and runs before any
+    // entitlement, rate-limit or database work.
+    const invalidField = invalidMessageField(body);
+    if (invalidField) {
+      client.emit(AI_EVENT.ERROR, {
+        code: ErrorCode.VALIDATION_ERROR,
+        message: `${invalidField} is malformed`,
+      });
+      return;
+    }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // The gate that closes the WebSocket bypass: before this, `ai:message`
     // reached the orchestrator with no entitlement evaluation at all.
     if (!(await this.mayUseAi(client, AI_EVENT.MESSAGE))) return;
@@ -570,11 +1352,25 @@ export class AiRealtimeGateway
     // guest's `id` AS the token subject — the same value), or, only absent
     // both, the Socket.IO connection id.
     const identity = user?.id ?? client.id;
+<<<<<<< HEAD
+=======
+    const refuse = (decision: AiWsRateLimitDecision) =>
+      client.emit(AI_EVENT.ERROR, {
+        code: decision.code,
+        message:
+          decision.code === ErrorCode.SERVICE_UNAVAILABLE
+            ? 'The AI assistant is temporarily unavailable. Please try again shortly.'
+            : decision.tier === 'guest-day'
+              ? 'The assistant has reached its limit for anonymous visitors today. Please contact the clinic directly, or try again tomorrow.'
+              : 'Too many messages sent too quickly. Please slow down.',
+      });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const rateLimit = await this.wsRateLimit.checkAndRecord(
       identity,
       user?.guest ? 'guest' : 'authenticated',
     );
     if (!rateLimit.allowed) {
+<<<<<<< HEAD
       client.emit(AI_EVENT.ERROR, {
         code: rateLimit.code,
         message:
@@ -596,6 +1392,61 @@ export class AiRealtimeGateway
       this.ctx.setCorrelationId(resolveCorrelationId(body?.correlationId));
       return this.runMessage(client, body, tenantId);
     });
+=======
+      refuse(rateLimit);
+      return;
+    }
+    // F-16: the per-guest limit above is keyed to a cookie subject that one
+    // unauthenticated POST replaces, so it bounded a session, not a visitor.
+    // Two more bounds apply to anonymous turns only, both AFTER the per-guest
+    // check so a caller already refused there consumes nothing further:
+    //  - the network address (when the transport reports one) — one machine
+    //    minting identities shares one allowance;
+    //  - a platform-wide daily ceiling, which holds whatever the address shows
+    //    (a botnet, or a proxy that hides it) and so caps the spend.
+    if (user?.guest) {
+      const source = resolveHandshakeClientAddress(
+        client.handshake,
+        this.trustProxyHops,
+        this.edgeToken,
+      );
+      const bounds: [AiWsRateLimitTier, string][] = [
+        ...(source
+          ? [['guest-source', source] as [AiWsRateLimitTier, string]]
+          : []),
+        ['guest-day', 'all'],
+      ];
+      for (const [tier, key] of bounds) {
+        const decision = await this.wsRateLimit.checkAndRecord(key, tier);
+        if (!decision.allowed) {
+          refuse(decision);
+          return;
+        }
+      }
+    }
+    // Restore the authenticated principal for this turn — every downstream
+    // service (booking tools, admin tools, usage metering) reads it via
+    // TenantContextService exactly as it would under an HTTP request.
+    //
+    // The turn is counted while it runs so the credential-expiry sweep does not
+    // cut a legitimate answer off mid-stream (see `revalidateSockets`). It only
+    // defers the END of the socket: a NEW event after expiry is still refused
+    // at once by `assertLive`, so this cannot be used to extend a session.
+    client.data.turnsInFlight = (client.data.turnsInFlight ?? 0) + 1;
+    try {
+      return await this.ctx.run(() => {
+        if (user) this.ctx.setPrincipal(user);
+        // AI-016/C2: Socket.IO frames never traverse the REST correlation
+        // middleware (I-3) — without this, every realtime turn's ledger rows
+        // carry a null correlation_id. Adopt a well-formed client hint or
+        // generate one, same posture as REST's own request-id handling.
+        this.ctx.setCorrelationId(resolveCorrelationId(body?.correlationId));
+        return this.runMessage(client, body, tenantId);
+      });
+    } finally {
+      client.data.turnsInFlight -= 1;
+    }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   private async runMessage(
@@ -642,6 +1493,35 @@ export class AiRealtimeGateway
 
       // Ensure the sender is in the (possibly new) conversation room for future turns.
       client.join(room.conversation(result.aiConversationId));
+      // Forward `book_public_appointment`'s result — computed server-side
+      // either way — so a booking-capable client can render a real
+      // confirmation instead of relying on whatever the model paraphrased in
+      // its text reply. Guarded on BOTH the tool name and its own `success`
+      // flag: `lastTool` is genuinely the LAST tool call of the turn, which is
+      // only ever the booking call when nothing else ran afterward, and a
+      // failed attempt (validation error, slot taken) carries no booking
+      // fields to forward at all.
+      const lastToolResult = result.lastTool?.result as
+        | ({ success?: boolean } & Partial<PublicBookingConfirmationPayload>)
+        | undefined;
+      const bookingConfirmation: PublicBookingConfirmationPayload | undefined =
+        result.lastTool?.name === AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT &&
+        lastToolResult?.success === true
+          ? {
+              appointmentId: lastToolResult.appointmentId!,
+              status: lastToolResult.status!,
+              paymentStatus: lastToolResult.paymentStatus!,
+              startAt: lastToolResult.startAt!,
+              endAt: lastToolResult.endAt!,
+              totalAmount: lastToolResult.totalAmount ?? null,
+              currency: lastToolResult.currency!,
+              hasInsurance: lastToolResult.hasInsurance ?? false,
+              timezone: lastToolResult.timezone!,
+              ...(lastToolResult.paymentLink
+                ? { paymentLink: lastToolResult.paymentLink }
+                : {}),
+            }
+          : undefined;
       const done = {
         aiConversationId: result.aiConversationId,
         agentRole: result.agentRole,
@@ -653,16 +1533,41 @@ export class AiRealtimeGateway
         // should show a "waiting for a human agent" state instead of an empty
         // assistant bubble, and switch to listening for AI_EVENT.AGENT_MESSAGE.
         handedOver: result.handedOver ?? false,
+        ...(bookingConfirmation ? { bookingConfirmation } : {}),
       };
       client.emit(AI_EVENT.DONE, done);
       // Notify other viewers of this conversation + the tenant's dashboards
       // (the Agent Inbox refreshes on this signal even while HANDED_OVER).
+<<<<<<< HEAD
       client
         .to(room.conversation(result.aiConversationId))
         .emit(AI_EVENT.CONVERSATION_UPDATE, done);
       client.to(room.tenant(tenantId)).emit(AI_EVENT.CONVERSATION_UPDATE, {
         aiConversationId: result.aiConversationId,
       });
+=======
+      //
+      // A SIGNAL, not the reply. This used to send the whole `done` payload —
+      // the assistant's text and, after a booking, the confirmation with its
+      // payment link — to everyone in the room. The room can hold another
+      // clinic's agent (a guest handover), and no listener reads anything but
+      // the fact that something changed: they refetch through REST, where the
+      // caller's own permissions decide what comes back.
+      client
+        .to(room.conversation(result.aiConversationId))
+        .emit(AI_EVENT.CONVERSATION_UPDATE, {
+          aiConversationId: result.aiConversationId,
+          handedOver: done.handedOver,
+        });
+      // A guest's conversation id goes to its own conversation room (above) and
+      // nowhere else: the tenant room is the Agent Inbox's, and a guest's
+      // "tenant" is the one every visitor shares.
+      if (!client.data.user?.guest) {
+        client.to(room.tenant(tenantId)).emit(AI_EVENT.CONVERSATION_UPDATE, {
+          aiConversationId: result.aiConversationId,
+        });
+      }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     } catch (err) {
       this.logger.warn(`onMessage failed: ${(err as Error)?.message}`);
       const normalized = normalizeException(err, this.isProduction);

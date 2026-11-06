@@ -2,14 +2,20 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
+<<<<<<< HEAD
+=======
+import { UnrecoverableError } from 'bullmq';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { ILike } from 'typeorm';
 
 import { EmailLog } from '../../entities/System/EmailLog';
+import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { EmailSendJob } from '../../queue/job-data.interface';
 import { EmailProviderFactory } from './providers/email-provider.factory';
-import { resolveEmailConfig } from './email.config';
+import { EMAIL_BRAND_NAME, resolveEmailConfig } from './email.config';
 import { renderEmail } from './email.templates';
+import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
 
 /** Keys stripped from stored metadata (never persist tokens/links/PII). */
 const SENSITIVE = /token|url|password|secret|code|otp/i;
@@ -17,7 +23,15 @@ const SENSITIVE = /token|url|password|secret|code|otp/i;
 /**
  * Renders a template, sends it through the active provider, and records the
  * attempt in `email_logs`. Callable directly (sync mode) or by the worker's
+<<<<<<< HEAD
  * EmailProcessor. Transient failures re-throw so BullMQ retries with backoff.
+=======
+ * EmailProcessor. Transient failures re-throw so BullMQ retries with backoff;
+ * permanent ones throw {@link UnrecoverableError} so the job lands in FAILED
+ * with no further attempts. Returning normally on a permanent failure (the
+ * previous behaviour) marked the job COMPLETED — a misconfigured sender then
+ * failed every email while the queue reported 100% success.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  *
  * IDEMPOTENCY (gap-closure pass — see docs/CACHING_QUEUES_AUDIT.md §0.8.11 /
  * original audit H5): the PREVIOUS version checked-then-acted (`findOne`, then
@@ -85,7 +99,10 @@ export class EmailDeliveryService {
     const ctx = {
       appUrl: cfg.appUrl,
       locale: job.locale ?? cfg.defaultLocale,
-      brand: 'Ziyarati',
+      brand: EMAIL_BRAND_NAME,
+      // Appointment notices are minimal unless the platform opts in (residency plan P8).
+      includeHealthDetail:
+        String(this.config.get('EMAIL_INCLUDE_HEALTH_DETAIL', 'false')) === 'true',
     };
     const rendered = renderEmail(job.template, job.variables ?? {}, ctx);
     const provider = this.factory.resolve();
@@ -99,13 +116,23 @@ export class EmailDeliveryService {
       from: cfg.from,
       replyTo: job.replyTo ?? cfg.replyTo,
       tags: [{ name: 'template', value: job.template }],
+      idempotencyKey: claimedKey ?? undefined,
     });
 
     await this.record(job, rendered.subject, provider.name, ctx.locale, toAddr, result, claimedKey);
 
-    if (!result.success && result.transient) {
-      // Re-throw so BullMQ retries with the configured backoff.
-      throw new Error(result.error ?? 'Transient email delivery failure');
+    if (!result.success) {
+      // A provider error can echo the recipient address; this reason ends up in
+      // BullMQ's failedReason (Redis) and the logs, so it is scrubbed first.
+      const reason = scrubFailureReason(result.error ?? 'unknown provider error', 300);
+      if (result.transient) {
+        // Re-throw so BullMQ retries with the configured backoff.
+        throw new Error(scrubFailureReason(result.error ?? 'Transient email delivery failure'));
+      }
+      // Permanent (bad sender/recipient/credentials): retrying cannot succeed.
+      throw new UnrecoverableError(
+        `Permanent email delivery failure (template=${job.template}, provider=${provider.name}): ${reason}`,
+      );
     }
   }
 
@@ -127,11 +154,17 @@ export class EmailDeliveryService {
         log = this.logs.create({
           idempotency_key: job.idempotencyKey,
           to_address: toAddr,
-          tenant_id: job.tenantId ?? undefined,
+          // P0.7: tenant_id is now the join column of a relation (see
+          // EmailLog.ts), not a plain scalar.
+          tenant: job.tenantId ? ({ id: job.tenantId } as Tenant) : undefined,
         });
       }
       log.to_address = toAddr;
+<<<<<<< HEAD
       log.tenant_id = job.tenantId ?? log.tenant_id;
+=======
+      if (job.tenantId) log.tenant = { id: job.tenantId } as Tenant;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       log.template = job.template;
       log.subject = subject;
       log.locale = locale;
@@ -145,7 +178,7 @@ export class EmailDeliveryService {
         log.sent_at = new Date();
       } else {
         log.status = 'FAILED';
-        log.error = result.error?.slice(0, 1000);
+        log.error = result.error ? scrubFailureReason(result.error, 1000) : undefined;
       }
       await this.logs.save(log);
     } catch (err) {

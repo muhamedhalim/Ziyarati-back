@@ -36,6 +36,11 @@ import type { INestApplication } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
 import type { Socket } from 'socket.io';
 
+<<<<<<< HEAD
+=======
+import { teardownTenants } from '../../utils/tenant-teardown';
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { Tenant } from '../../../src/entities/SaaS-Core/Tenant';
 import { Branch } from '../../../src/entities/SaaS-Core/Branch';
 import { Customer } from '../../../src/entities/CRM/Customer';
@@ -212,6 +217,12 @@ async function seedTenant(dataSource: DataSource, label: 'a' | 'b'): Promise<AiA
       user: { id: staffUser.id } as User,
       tenant: { id: tenant.id } as Tenant,
       title: 'Synthetic Practitioner',
+<<<<<<< HEAD
+=======
+      // NOT NULL and globally unique since the public doctor page shipped; the
+      // fixture predates it, which left every spec that seeds through it red.
+      public_slug: `${RUN}-${randomUUID().slice(0, 8)}`,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }),
   );
 
@@ -281,6 +292,7 @@ export async function seedAiAudit(
 }
 
 /**
+<<<<<<< HEAD
  * FK-safe teardown, in reverse dependency order (children before parents).
  * Each statement is caught-and-continued individually — mirrors
  * `whatsapp-e2e-app.ts`'s `cleanupTenant` — so one unexpected failure (e.g. a
@@ -292,11 +304,29 @@ export async function seedAiAudit(
  * (no DB row per guest), and the discovery tenant is a memoized singleton
  * shared across every suite in the process — deleting it would break
  * concurrently running specs.
+=======
+ * FK-safe teardown of both synthetic tenants, in ONE transaction, in the order the database catalog
+ * dictates (`teardownTenants` — the same planner production offboarding uses).
+ *
+ * This used to be a hand-ordered list of `DELETE`s, each caught-and-continued. Every table a spec
+ * touched that the list did not know (`conversations`, `whatsapp_accounts`, `payment_links`,
+ * `audit_logs`, ...) then blocked `customers`/`branches`/`users`/`tenants` — visible only as foreign-key
+ * errors in the Postgres log, with the tenant left behind. A failure is still reported here WITHOUT
+ * throwing (a teardown problem must not mask the test's own result), but it is no longer silent: the
+ * blocking constraint is printed.
+ *
+ * The two guest principals and the shared `__guest_discovery__` tenant are NOT touched:
+ * `GuestSessionService.resolveSession()` only signs a JWT (no DB row per guest), and the discovery
+ * tenant is a memoized singleton shared across every suite in the process — deleting it would break
+ * concurrently running specs. Guest AI conversations that point at a clinic conversation are removed
+ * by `teardownTenants` itself, because their foreign keys would otherwise block the clinic.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  */
 export async function teardownAiAuditSeed(
   dataSource: DataSource,
   seed: AiAuditSeed,
 ): Promise<void> {
+<<<<<<< HEAD
   const q = async (sql: string, params: unknown[]) => {
     try {
       await dataSource.query(sql, params);
@@ -355,5 +385,13 @@ export async function teardownAiAuditSeed(
     await q(`DELETE FROM branches WHERE "tenantId" = $1`, [tenant.id]);
     await q(`DELETE FROM api_logs WHERE "tenantId" = $1`, [tenant.id]);
     await q(`DELETE FROM tenants WHERE id = $1`, [tenant.id]);
+=======
+  try {
+    await teardownTenants(dataSource, [seed.tenantA.id, seed.tenantB.id]);
+  } catch (error) {
+    console.warn(
+      `teardownAiAuditSeed: tenants ${seed.tenantA.id}, ${seed.tenantB.id} were NOT removed: ${(error as Error).message}`,
+    );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 }

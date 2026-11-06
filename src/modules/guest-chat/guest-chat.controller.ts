@@ -105,6 +105,14 @@ export class GuestChatController {
       dto.customerId,
       this.tenantContext.getUser()?.id,
     );
+<<<<<<< HEAD
+  }
+
+  /** Reads the httpOnly `guest_token` cookie (mirrors WsAuthService's approach). */
+  private readGuestToken(req: Request): string | undefined {
+    return readGuestTokenCookie(req);
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /** Reads the httpOnly `guest_token` cookie (mirrors WsAuthService's approach). */
@@ -112,16 +120,34 @@ export class GuestChatController {
     return readGuestTokenCookie(req);
   }
 
-  /** httpOnly cookie at path `/` so the same-origin WS handshake receives it. */
+  /**
+   * httpOnly cookie at path `/` so the same-origin WS handshake receives it.
+   *
+   * Contract C10 — `guest_token` is one of the two anonymous patient cookies
+   * `PUBLIC_COOKIE_SAMESITE`/`PUBLIC_COOKIE_DOMAIN` scope independently from the
+   * staff session cookies. Each defaults to the existing global
+   * `COOKIE_SAMESITE`/`COOKIE_DOMAIN` value, so no current deployment changes
+   * behaviour until the public-specific vars are explicitly set.
+   */
   private cookieOptions(): CookieOptions {
     return {
       httpOnly: true,
       secure: this.config.get<string>('NODE_ENV') === 'production',
       sameSite: this.config.get<string>(
+<<<<<<< HEAD
         'COOKIE_SAMESITE',
         'lax',
       ) as CookieOptions['sameSite'],
       domain: this.config.get<string>('COOKIE_DOMAIN') || undefined,
+=======
+        'PUBLIC_COOKIE_SAMESITE',
+        this.config.get<string>('COOKIE_SAMESITE', 'lax'),
+      ) as CookieOptions['sameSite'],
+      domain:
+        this.config.get<string>('PUBLIC_COOKIE_DOMAIN') ||
+        this.config.get<string>('COOKIE_DOMAIN') ||
+        undefined,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       path: '/',
     };
   }

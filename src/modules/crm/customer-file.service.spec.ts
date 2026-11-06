@@ -18,7 +18,8 @@ describe('CustomerFileService', () => {
   let storage: {
     upload: jest.Mock;
     getSignedDownloadUrl: jest.Mock;
-    deleteObject: jest.Mock;
+    purgeObject: jest.Mock;
+    discardOrphan: jest.Mock;
   };
 
   const uploadInput = {
@@ -40,7 +41,8 @@ describe('CustomerFileService', () => {
         sha256: 'deadbeef',
       }),
       getSignedDownloadUrl: jest.fn().mockResolvedValue('https://signed.example.com/file'),
-      deleteObject: jest.fn().mockResolvedValue(undefined),
+      purgeObject: jest.fn().mockResolvedValue({ versionsRemoved: 1 }),
+      discardOrphan: jest.fn().mockResolvedValue(undefined),
     };
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -76,6 +78,23 @@ describe('CustomerFileService', () => {
       expect(created.uploaded_by).toEqual({ id: 'user-1' });
       expect(created.storage_key).toBe(`${TENANT}/customer-file/x.pdf`);
       expect(created.file_name).toBe('lab-result.pdf');
+    });
+
+    it('removes the just-written object when the row cannot be saved, and keeps the original error', async () => {
+      files.save.mockRejectedValueOnce(new Error('db down'));
+
+      await expect(service.upload(TENANT, CUSTOMER, uploadInput, 'user-1')).rejects.toThrow('db down');
+
+      expect(storage.discardOrphan).toHaveBeenCalledWith(`${TENANT}/customer-file/x.pdf`, TENANT);
+    });
+
+    it('does not touch storage when the upload itself is refused', async () => {
+      storage.upload.mockRejectedValueOnce(new Error('s3 down'));
+
+      await expect(service.upload(TENANT, CUSTOMER, uploadInput, 'user-1')).rejects.toThrow('s3 down');
+
+      expect(files.save).not.toHaveBeenCalled();
+      expect(storage.discardOrphan).not.toHaveBeenCalled();
     });
 
     it('uses the provided fileName override instead of the original filename', async () => {
@@ -133,7 +152,11 @@ describe('CustomerFileService', () => {
     it('removes the row and best-effort deletes the R2 object', async () => {
       files.findOne.mockResolvedValueOnce({ id: 'f1', storage_key: 'k1' });
       await expect(service.remove(TENANT, CUSTOMER, 'f1')).resolves.toEqual({ id: 'f1', deleted: true });
+<<<<<<< HEAD
       expect(storage.deleteObject).toHaveBeenCalledWith('k1', TENANT);
+=======
+      expect(storage.purgeObject).toHaveBeenCalledWith('k1', TENANT);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('does not call storage.getSignedDownloadUrl while removing (raw load only)', async () => {
@@ -144,14 +167,14 @@ describe('CustomerFileService', () => {
 
     it('does not fail the request when R2 deletion errors', async () => {
       files.findOne.mockResolvedValueOnce({ id: 'f1', storage_key: 'k1' });
-      storage.deleteObject.mockRejectedValueOnce(new Error('network error'));
+      storage.purgeObject.mockRejectedValueOnce(new Error('network error'));
       await expect(service.remove(TENANT, CUSTOMER, 'f1')).resolves.toEqual({ id: 'f1', deleted: true });
     });
 
     it('skips R2 deletion for legacy rows with no storage_key', async () => {
       files.findOne.mockResolvedValueOnce({ id: 'f1', storage_key: null });
       await service.remove(TENANT, CUSTOMER, 'f1');
-      expect(storage.deleteObject).not.toHaveBeenCalled();
+      expect(storage.purgeObject).not.toHaveBeenCalled();
     });
   });
 

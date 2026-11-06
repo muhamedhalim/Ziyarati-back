@@ -1,5 +1,9 @@
 import { DLQ_QUEUES, JOB, JobName } from './queue.constants';
+<<<<<<< HEAD
 import { JOB_AUTHZ_POLICY } from './job-authorization.constants';
+=======
+import { JOB_AUTHZ_POLICY, OUTBOUND_JOBS } from './job-authorization.constants';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   FEATURE_KEYS,
   FEATURE_REGISTRY,
@@ -30,6 +34,17 @@ const TENANT_JOBS_WITHOUT_A_CAPABILITY: ReadonlySet<JobName> = new Set<JobName>(
     // never gets to see once access is restored. What the ingested data goes on
     // to DO is gated at the execution seam instead.
     JOB.INTEGRATION_INBOUND,
+<<<<<<< HEAD
+=======
+    // SYNC, same reasoning as WHATSAPP_WEBHOOK_PROCESS/INTEGRATION_INBOUND
+    // above: this pulls the clinic's OWN WhatsApp Business App message
+    // history/state from Meta. Refusing it for a suspended/unentitled tenant
+    // does not protect anything (no send, no AI/messaging spend) — it only
+    // leaves the number permanently unsynced once access is restored, and
+    // Meta's docs are explicit that a sync cannot simply be re-run later
+    // without re-onboarding.
+    JOB.WHATSAPP_COEXISTENCE_SYNC,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ],
 );
 
@@ -81,6 +96,22 @@ describe('background job entitlement coverage', () => {
   });
 
   /**
+<<<<<<< HEAD
+=======
+   * The grace-expired refusal reads the restriction off the decision the gate
+   * already resolves for the job's capability — so an outbound job with no
+   * `featureKey` would silently never be refused. Pin the pairing.
+   */
+  it('every outbound job is a registered tenant-tier job that declares a capability', () => {
+    for (const name of OUTBOUND_JOBS) {
+      const policy = JOB_AUTHZ_POLICY[name];
+      expect(policy?.tier).toBe('tenant');
+      expect(policy?.featureKey).toBeDefined();
+    }
+  });
+
+  /**
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * `resolveJobAuthzPolicy` fails closed on an unregistered name, and
    * `WorkerAuthorizationService` turns that into a permanent rejection. That is
    * only protective if the registry actually covers the job names the codebase

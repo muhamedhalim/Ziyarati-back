@@ -14,6 +14,10 @@ import { TenantContextService } from '../../core/tenant-context/tenant-context.s
 import { toIntegrationAppointment } from './integration.mappers';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
+<<<<<<< HEAD
+=======
+import { ApiIntegrationReadErrors } from './integration-api-docs';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { FeatureKey } from '../subscription-billing/feature-registry';
 
 /**
@@ -38,6 +42,10 @@ const INTEGRATION_CALLER = {
 @ApiTags('Integration API')
 @ApiSecurity('ApiKey-auth')
 @RequireFeature(FeatureKey.INTEGRATIONS)
+<<<<<<< HEAD
+=======
+@ApiIntegrationReadErrors()
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 @Controller('integrations/appointments')
 export class IntegrationAppointmentsController {
   constructor(

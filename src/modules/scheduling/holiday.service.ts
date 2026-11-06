@@ -13,6 +13,16 @@ import { UpdateHolidayDto } from './dto/update-holiday.dto';
 import { HolidayFilterDto } from './dto/holiday-filter.dto';
 import { toYmd } from './scheduling.constants';
 
+/** Does `h` fall on `ymd` — an exact date, or a recurring one on the same month/day? */
+export function holidayAppliesOn(
+  h: { date: Date | string; is_recurring?: boolean },
+  ymd: string,
+): boolean {
+  const hYmd = toYmd(h.date);
+  if (hYmd === ymd) return true;
+  return !!h.is_recurring && hYmd.slice(5) === ymd.slice(5);
+}
+
 /**
  * Holidays (`holidays`). Tenant-scoped via the `tenant` relation; `branch` is
  * nullable (NULL = company-wide, set = branch-specific). `is_recurring` makes a
@@ -101,21 +111,24 @@ export class HolidayService {
     date: Date | string,
   ): Promise<Holiday[]> {
     const ymd = toYmd(date);
-    const monthDay = ymd.slice(5);
+    const candidates = await this.findCandidates(tenantId, branchId);
+    return candidates.filter((h) => holidayAppliesOn(h, ymd));
+  }
 
-    const candidates = await this.holidays
+  /**
+   * Every holiday that COULD apply at `branch` on some day (company-wide plus
+   * that branch's own). The query does not depend on the date — `findForDate`
+   * always filtered the result in memory — so a caller evaluating many days
+   * loads this once and filters each day with {@link holidayAppliesOn}.
+   */
+  findCandidates(tenantId: string, branchId: string): Promise<Holiday[]> {
+    return this.holidays
       .createQueryBuilder('h')
       .innerJoin('h.tenant', 't')
       .leftJoin('h.branch', 'br')
       .where('t.id = :tenantId', { tenantId })
       .andWhere('(br.id IS NULL OR br.id = :branchId)', { branchId })
       .getMany();
-
-    return candidates.filter((h) => {
-      const hYmd = toYmd(h.date);
-      if (hYmd === ymd) return true;
-      return h.is_recurring && hYmd.slice(5) === monthDay;
-    });
   }
 
   private async findOneOrThrow(

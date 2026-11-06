@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Job } from 'bullmq';
+import { Job, UnrecoverableError } from 'bullmq';
 
 import {
   JOB,
@@ -10,8 +10,14 @@ import {
 } from '../../queue/queue.constants';
 import {
   AnalyticsAggregateJob,
+  AnalyticsExportGenerateJob,
   AnalyticsGenerateReportJob,
+  AnalyticsInvoiceDocumentJob,
 } from '../../queue/job-data.interface';
+<<<<<<< HEAD
+=======
+import { validateJobPayload } from '../../queue/job-payload-validator';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { previousMonthUtc } from '../../modules/analytics/analytics.constants';
 import { runInTenantContext } from '../../queue/tenant-context.runner';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
@@ -22,6 +28,12 @@ import { DashboardMetricService } from '../../modules/analytics/dashboard-metric
 import { DailyReportService } from '../../modules/analytics/daily-report.service';
 import { MonthlyReportService } from '../../modules/analytics/monthly-report.service';
 import { AnalyticsRetentionService } from '../../modules/analytics/analytics-retention.service';
+import { BatchResult } from '../../modules/analytics/batch.util';
+import { InvoiceDocumentService } from '../../modules/payments/invoice-document.service';
+import { DocumentRendererService } from '../../modules/documents/document-renderer.service';
+import { InvoiceTemplate } from '../../modules/documents/templates/invoice.template';
+import { StorageService } from '../../modules/storage/storage.service';
+import { ReportExportService } from '../../modules/report-export/report-export.service';
 
 /**
  * Consumes the `analytics` queue. Each job is either a scheduled SWEEP
@@ -41,6 +53,13 @@ export class AnalyticsProcessor extends WorkerHost {
     private readonly queue: QueueService,
     private readonly ctx: TenantContextService,
     private readonly authz: WorkerAuthorizationService,
+<<<<<<< HEAD
+=======
+    private readonly invoiceDocuments: InvoiceDocumentService,
+    private readonly renderer: DocumentRendererService,
+    private readonly storage: StorageService,
+    private readonly reportExport: ReportExportService,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {
     super();
   }
@@ -59,7 +78,35 @@ export class AnalyticsProcessor extends WorkerHost {
       return this.retention.purgeExpiredEvents();
     }
 
-    // analytics.generateReport
+    if (job.name === JOB.ANALYTICS_INVOICE_DOCUMENT) {
+      const data = job.data as AnalyticsInvoiceDocumentJob;
+      return runInTenantContext(this.ctx, this.authz, job.name, data, () =>
+        this.renderInvoiceDocument(data),
+      );
+    }
+
+    // T183 (spec 014, US13) — explicit branch ahead of T095's unknown-job
+    // guard below, exactly as that task's own trap note requires: a job
+    // name that reaches this processor MUST name its own branch or be
+    // rejected loudly, never silently fall through to report generation.
+    if (job.name === JOB.ANALYTICS_EXPORT_GENERATE) {
+      const data = job.data as AnalyticsExportGenerateJob;
+      validateJobPayload(job.name, data);
+      return runInTenantContext(this.ctx, this.authz, job.name, data, () =>
+        this.reportExport.generateExport(data.tenantId, data.exportJobId),
+      );
+    }
+
+    // T095 — every branch above names its own job; anything else is treated
+    // as `analytics.generateReport` below by DEFAULT. A future job name
+    // added without its own branch must fail loudly here instead of
+    // silently running report generation against a mismatched payload.
+    if (job.name !== JOB.ANALYTICS_GENERATE_REPORT) {
+      throw new UnrecoverableError(
+        `AnalyticsProcessor: unknown job name "${job.name}" — refusing to fall through to report generation`,
+      );
+    }
+
     const data = job.data as AnalyticsGenerateReportJob;
     if (!data.tenantId) {
       return data.kind === 'monthly'
@@ -72,6 +119,7 @@ export class AnalyticsProcessor extends WorkerHost {
       job.name,
       data,
       async () => {
+<<<<<<< HEAD
         if (data.kind === 'monthly') {
           return this.monthly.generate(data.tenantId!, {
             month: data.month!,
@@ -82,11 +130,78 @@ export class AnalyticsProcessor extends WorkerHost {
           date: data.date!,
           branchId: data.branchId,
         });
+=======
+        // Per-tenant report jobs only come from the scheduled sweeps, which
+        // fan out to every active tenant — a clinic with no active branch has
+        // nothing to report, so that is a recorded skip, not a failure.
+        const options = { skipWhenNoActiveBranches: true };
+        const result =
+          data.kind === 'monthly'
+            ? await this.monthly.generate(
+                data.tenantId!,
+                { month: data.month!, branchId: data.branchId },
+                options,
+              )
+            : await this.daily.generate(
+                data.tenantId!,
+                { date: data.date!, branchId: data.branchId },
+                options,
+              );
+        if ((result as BatchResult<unknown>).skipped) {
+          this.logger.log(
+            `analytics.generateReport ${data.kind ?? 'daily'} tenant=${data.tenantId} skipped: no active branches`,
+          );
+        }
+        return result;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       },
     );
   }
 
   /**
+<<<<<<< HEAD
+=======
+   * T095 (spec 014, US12, R2, FR-I012, FR-I013) — the ONE place PDF
+   * rendering is allowed to run (`DocumentRendererService` throws if
+   * constructed outside the worker process). Idempotent on `(invoiceId,
+   * documentVersion)`: `enqueueAnalyticsInvoiceDocument`'s deterministic
+   * jobId already collapses a redelivered job for the SAME version into one
+   * BullMQ job; `markRendered`'s version guard additionally stops a late
+   * redelivery of an OLD version from regressing a newer already-rendered
+   * one.
+   */
+  private async renderInvoiceDocument(
+    data: AnalyticsInvoiceDocumentJob,
+  ): Promise<{ documentKey: string }> {
+    const documentData = await this.invoiceDocuments.buildDocumentData(
+      data.tenantId,
+      data.invoiceId,
+    );
+    const locale = await this.invoiceDocuments.localeFor(data.tenantId);
+    const buffer = await this.renderer.render(
+      new InvoiceTemplate(),
+      documentData,
+      locale,
+    );
+    const stored = await this.storage.upload({
+      tenantId: data.tenantId,
+      docType: 'invoices',
+      originalName: `${documentData.invoiceNumber}.pdf`,
+      mimeType: 'application/pdf',
+      size: buffer.length,
+      buffer,
+    });
+    await this.invoiceDocuments.markRendered(
+      data.tenantId,
+      data.invoiceId,
+      data.documentVersion,
+      stored.storageKey,
+    );
+    return { documentKey: stored.storageKey };
+  }
+
+  /**
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * Pages through active tenants (M7 — docs/CACHING_QUEUES_AUDIT.md) instead
    * of loading all of them in one unbounded query, and `addBulk`s each page
    * in one round trip instead of one `add()` per tenant — bounded DB reads
@@ -113,6 +228,15 @@ export class AnalyticsProcessor extends WorkerHost {
   }
 
   private async sweepReports(template: AnalyticsGenerateReportJob) {
+<<<<<<< HEAD
+=======
+    // The report DAY is the clinic's local calendar day (generation measures
+    // it in the clinic's reporting timezone). The tick fires at 00:30 UTC, when
+    // "yesterday in UTC" has fully ended for every clinic at or ahead of UTC
+    // (all current clinics: UTC / Asia/Riyadh). A clinic BEHIND UTC would have
+    // its day still open at this tick and need a later tick or a manual
+    // regenerate — documented, not handled, since none exists today.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const date =
       template.date ??
       new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
@@ -171,7 +295,12 @@ export class AnalyticsProcessor extends WorkerHost {
 
   @OnWorkerEvent('failed')
   onFailed(job: Job, err: Error) {
+<<<<<<< HEAD
     this.logger.error(
+=======
+    // Logged at error by the job wrapper (common/logging/job-instrumentation.ts).
+    this.logger.debug(
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       `${job?.name} job=${job?.id} FAILED (attempt ${job?.attemptsMade}): ${err?.message}`,
     );
   }

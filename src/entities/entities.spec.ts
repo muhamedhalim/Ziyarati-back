@@ -16,7 +16,7 @@ const ENTITY_PATHS: string[] = [
   'Auth&RBAC/User', 'Auth&RBAC/Role', 'Auth&RBAC/Permission', 'Auth&RBAC/UserRole',
   'Auth&RBAC/RolePermission', 'Auth&RBAC/RefreshToken', 'Auth&RBAC/PasswordReset', 'Auth&RBAC/AuditLog',
   // Payments
-  'Payments/Payment', 'Payments/PaymentGateway', 'Payments/PaymentLink', 'Payments/Transaction',
+  'Payments/Payment', 'Payments/PaymentLink', 'Payments/Transaction',
   'Payments/Refund', 'Payments/Invoice', 'Payments/InvoiceItem', 'Payments/Settlement', 'Payments/SettlementItem',
   // Conversations
   'Conversations/Conversation', 'Conversations/ConversationParticipant', 'Conversations/Message',
@@ -28,6 +28,7 @@ const ENTITY_PATHS: string[] = [
   'SaaS-Core/Tenant', 'SaaS-Core/TenantSetting', 'SaaS-Core/TenantApprovalEvent',
   'SaaS-Core/TenantVerificationDocument', 'SaaS-Core/Branch', 'SaaS-Core/FeatureFlag',
   'SaaS-Core/Subscription', 'SaaS-Core/SubscriptionInvoice', 'SaaS-Core/SubscriptionPlan', 'SaaS-Core/SubscriptionUsage',
+  'SaaS-Core/TrialEngagementMessage', 'SaaS-Core/TrialFeedback',
   // AI Agent
   'AI Agent/AiAgent', 'AI Agent/AiConversation', 'AI Agent/AiCostLog', 'AI Agent/AiMessage',
   'AI Agent/AiPrompt', 'AI Agent/AiTrainingFile', 'AI Agent/AiUsageLog', 'AI Agent/HandoverRequest',
@@ -58,6 +59,9 @@ const ENTITY_PATHS: string[] = [
   'Patients/Patient',
   // Campaigns
   'Campaigns/Campaign', 'Campaigns/CampaignRun', 'Campaigns/CampaignRecipient', 'Campaigns/OutboxJob',
+  // Sales Staff Management
+  'Sales/SalesClinicAssignment', 'Sales/SalesTarget', 'Sales/SalesTargetRevision',
+  'Sales/SalesBonusRecord', 'Sales/SalesActivity', 'Sales/ContactLead',
 ];
 
 describe('Entity layer (construction smoke test)', () => {

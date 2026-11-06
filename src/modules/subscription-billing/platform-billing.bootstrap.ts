@@ -1,5 +1,7 @@
-import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+
+import { SchemaGuardRegistry } from '../../config/schema-guard.registry';
 
 /**
  * Idempotently ensures the free-access-override ledger, and the Pricing
@@ -36,12 +38,17 @@ import { DataSource } from 'typeorm';
  */
 @Injectable()
 export class PlatformBillingBootstrap implements OnApplicationBootstrap {
-  private readonly logger = new Logger('PlatformBillingBootstrap');
-
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly guards: SchemaGuardRegistry,
+  ) {}
 
   async onApplicationBootstrap(): Promise<void> {
+<<<<<<< HEAD
     await this.run(
+=======
+    await this.require(
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'free_access_overrides table',
       `
       CREATE TABLE IF NOT EXISTS free_access_overrides (
@@ -68,8 +75,40 @@ export class PlatformBillingBootstrap implements OnApplicationBootstrap {
     `,
     );
 
+<<<<<<< HEAD
     // ── tenant_entitlement_ledger — verbatim from 1730043000000 ────────────
     await this.run(
+=======
+    // Notice-tracking columns (mirrors migration 1730102000000 verbatim, so
+    // dev `synchronize` boxes — which never run migrations — and
+    // migrations-first prod converge on the same schema). `grant()`/`extend()`
+    // and the free-access notice sweep read/write these; without them on a
+    // dev box those statements would fail outright, so this is `require`d
+    // exactly like the base table above.
+    await this.require(
+      'free_access_overrides notice-tracking columns',
+      `
+      ALTER TABLE free_access_overrides
+      ADD COLUMN IF NOT EXISTS start_notice_at timestamptz,
+      ADD COLUMN IF NOT EXISTS expiry_warning_at timestamptz,
+      ADD COLUMN IF NOT EXISTS expiry_warning_ends_at timestamptz
+    `,
+    );
+
+    // Hourly expiry-sweep's hot path — see migration 1730102000000 for why
+    // this predicate (no `now()`) is safely indexable.
+    await this.run(
+      'free_access_overrides expiry-due index',
+      `
+      CREATE INDEX IF NOT EXISTS idx_free_override_expiry_due
+      ON free_access_overrides (ends_at)
+      WHERE status = 'ACTIVE' AND ends_at IS NOT NULL
+    `,
+    );
+
+    // ── tenant_entitlement_ledger — verbatim from 1730043000000 ────────────
+    await this.require(
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'tenant_entitlement_ledger table',
       `
       CREATE TABLE IF NOT EXISTS "tenant_entitlement_ledger" (
@@ -104,7 +143,11 @@ export class PlatformBillingBootstrap implements OnApplicationBootstrap {
       'tenant_entitlement_ledger tenant/metric/kind index',
       `CREATE INDEX IF NOT EXISTS "IDX_tenant_entitlement_ledger_tenant_metric_kind" ON "tenant_entitlement_ledger" ("tenantId", "metric", "kind")`,
     );
+<<<<<<< HEAD
     await this.run(
+=======
+    await this.require(
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'tenant_entitlement_ledger source-purchase unique (one grant per purchase)',
       `
       CREATE UNIQUE INDEX IF NOT EXISTS "UQ_tenant_entitlement_ledger_source_purchase"
@@ -112,7 +155,11 @@ export class PlatformBillingBootstrap implements OnApplicationBootstrap {
       WHERE "sourcePurchaseId" IS NOT NULL AND "direction" = 'grant'
     `,
     );
+<<<<<<< HEAD
     await this.run(
+=======
+    await this.require(
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'tenant_entitlement_ledger source-refund unique (one reversal per refund)',
       `
       CREATE UNIQUE INDEX IF NOT EXISTS "UQ_tenant_entitlement_ledger_source_refund"
@@ -122,7 +169,11 @@ export class PlatformBillingBootstrap implements OnApplicationBootstrap {
     );
 
     // ── tenant_metric_credits — verbatim from 1730043000000 ────────────────
+<<<<<<< HEAD
     await this.run(
+=======
+    await this.require(
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'tenant_metric_credits table',
       `
       CREATE TABLE IF NOT EXISTS "tenant_metric_credits" (
@@ -141,11 +192,26 @@ export class PlatformBillingBootstrap implements OnApplicationBootstrap {
     );
   }
 
+  /**
+   * A DB-enforced integrity guard. Failure is an ERROR and degrades readiness
+   * (`SchemaGuardRegistry`) — never a `warn` that scrolls past.
+   */
+  private async require(label: string, sql: string): Promise<void> {
+    await this.guards.ensure({
+      owner: 'PlatformBillingBootstrap',
+      label,
+      criticality: 'required',
+      run: () => this.dataSource.query(sql),
+    });
+  }
+
+  /** A performance index. Losing one costs latency, not correctness. */
   private async run(label: string, sql: string): Promise<void> {
-    try {
-      await this.dataSource.query(sql);
-    } catch (err) {
-      this.logger.warn(`Skipped "${label}": ${(err as Error).message}`);
-    }
+    await this.guards.ensure({
+      owner: 'PlatformBillingBootstrap',
+      label,
+      criticality: 'optional',
+      run: () => this.dataSource.query(sql),
+    });
   }
 }

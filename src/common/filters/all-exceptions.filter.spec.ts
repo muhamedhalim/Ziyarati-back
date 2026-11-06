@@ -13,6 +13,8 @@ describe('AllExceptionsFilter', () => {
   let filter: AllExceptionsFilter;
   let json: jest.Mock;
   let status: jest.Mock;
+  let setHeader: jest.Mock;
+  let getHeader: jest.Mock;
   let host: any;
   let request: any;
 
@@ -20,6 +22,8 @@ describe('AllExceptionsFilter', () => {
     filter = new AllExceptionsFilter();
     json = jest.fn();
     status = jest.fn().mockReturnValue({ json });
+    setHeader = jest.fn();
+    getHeader = jest.fn().mockReturnValue(undefined);
     request = {
       requestId: 'req-1',
       method: 'POST',
@@ -30,7 +34,7 @@ describe('AllExceptionsFilter', () => {
     host = {
       switchToHttp: () => ({
         getRequest: () => request,
-        getResponse: () => ({ status }),
+        getResponse: () => ({ status, setHeader, getHeader }),
       }),
     };
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -45,6 +49,63 @@ describe('AllExceptionsFilter', () => {
     filter.catch(new AppError(ErrorCode.FORBIDDEN, { message: 'no' }), host);
     expect(status).toHaveBeenCalledWith(HttpStatus.FORBIDDEN);
     expect(bodySent()).toMatchObject({ code: ErrorCode.FORBIDDEN, requestId: 'req-1', path: '/api/v1/x' });
+  });
+
+  describe('Retry-After', () => {
+    it('sets it (rounded UP to whole seconds) from a 429\'s own retryAfterMs hint', () => {
+      filter.catch(
+        new AppError(ErrorCode.RATE_LIMITED, { publicContext: { retryAfterMs: 2_300 } }),
+        host,
+      );
+      expect(status).toHaveBeenCalledWith(HttpStatus.TOO_MANY_REQUESTS);
+      expect(setHeader).toHaveBeenCalledWith('Retry-After', '3');
+    });
+
+    it('falls back to a full 60 s window for a 429 with no hint', () => {
+      filter.catch(new AppError(ErrorCode.RATE_LIMITED, { message: 'slow down' }), host);
+      expect(setHeader).toHaveBeenCalledWith('Retry-After', '60');
+    });
+
+    it('sets it on a 503 that carries a hint', () => {
+      filter.catch(
+        new AppError(ErrorCode.SERVICE_UNAVAILABLE, { publicContext: { retryAfterMs: 5_000 } }),
+        host,
+      );
+      expect(setHeader).toHaveBeenCalledWith('Retry-After', '5');
+    });
+
+    it('sets NOTHING for a 503 without a hint (no honest estimate, e.g. maintenance)', () => {
+      filter.catch(new AppError(ErrorCode.SERVICE_UNAVAILABLE, { message: 'maintenance' }), host);
+      expect(setHeader).not.toHaveBeenCalled();
+    });
+
+    it('clamps an absurd or tiny hint into [1, 3600] seconds', () => {
+      filter.catch(new AppError(ErrorCode.RATE_LIMITED, { publicContext: { retryAfterMs: 50 } }), host);
+      filter.catch(new AppError(ErrorCode.RATE_LIMITED, { publicContext: { retryAfterMs: 9_999_999_999 } }), host);
+      expect(setHeader.mock.calls.map((c) => c[1])).toEqual(['1', '3600']);
+    });
+
+    it.each([0, -5, Number.NaN, 'soon'])('ignores an invalid hint (%p) and uses the 429 default', (bad) => {
+      filter.catch(new AppError(ErrorCode.RATE_LIMITED, { publicContext: { retryAfterMs: bad as never } }), host);
+      expect(setHeader).toHaveBeenCalledWith('Retry-After', '60');
+    });
+
+    it('never overrides a Retry-After that something upstream already set', () => {
+      getHeader.mockReturnValue('42');
+      filter.catch(new AppError(ErrorCode.RATE_LIMITED, { publicContext: { retryAfterMs: 2_000 } }), host);
+      expect(setHeader).not.toHaveBeenCalled();
+    });
+
+    it('is never set for other statuses', () => {
+      filter.catch(new AppError(ErrorCode.FORBIDDEN, { publicContext: { retryAfterMs: 2_000 } }), host);
+      filter.catch(new AppError(ErrorCode.CONFLICT, { message: 'x' }), host);
+      expect(setHeader).not.toHaveBeenCalled();
+    });
+
+    it('the hint still reaches the JSON body\'s context (unchanged behaviour)', () => {
+      filter.catch(new AppError(ErrorCode.RATE_LIMITED, { publicContext: { retryAfterMs: 2_000 } }), host);
+      expect(bodySent().context).toMatchObject({ retryAfterMs: 2_000 });
+    });
   });
 
   it('maps a QueryFailedError (unique violation) to a 409', () => {
@@ -203,7 +264,7 @@ describe('AllExceptionsFilter', () => {
           const prodFilter = new AllExceptionsFilter();
           prodFilter.catch(new Error('leaked internal db connection string'), host);
         });
-        const logged = errorSpy.mock.calls[0]?.[0] as string;
+        const logged = JSON.stringify(errorSpy.mock.calls[0]?.[0]);
         expect(logged).toContain('leaked internal db connection string');
         errorSpy.mockRestore();
       });
@@ -220,7 +281,7 @@ describe('AllExceptionsFilter', () => {
           );
           prodFilter.catch(err, host);
         });
-        const logged = warnSpy.mock.calls[0]?.[0] as string;
+        const logged = JSON.stringify(warnSpy.mock.calls[0]?.[0]);
         expect(logged).toContain('duplicate key value violates unique constraint');
         // The client, meanwhile, only ever saw the friendly mapped message.
         expect(bodySent().message).toBe('This email is already in use');
@@ -233,9 +294,34 @@ describe('AllExceptionsFilter', () => {
           const prodFilter = new AllExceptionsFilter();
           prodFilter.catch(new Error('boom'), host);
         });
-        const logged = errorSpy.mock.calls[0]?.[0] as string;
+        const logged = JSON.stringify(errorSpy.mock.calls[0]?.[0]);
         expect(logged).toContain('[REDACTED]');
         expect(logged).not.toContain('"password":"secret"');
+        errorSpy.mockRestore();
+      });
+
+      it('never logs a customer search term (e.g. a national ID) carried in the query string', () => {
+        const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+        request.method = 'GET';
+        request.originalUrl = '/api/v1/crm/customers/search?q=29801011234567&page=2&limit=20';
+        request.body = {};
+        filter.catch(new Error('boom'), host);
+
+        const logged = JSON.stringify(errorSpy.mock.calls[0]?.[0]);
+        expect(logged).not.toContain('29801011234567');
+        // Operator can still see WHICH filters were used — names only (LSA-06).
+        expect((errorSpy.mock.calls[0]?.[0] as any).query_keys).toEqual(['limit', 'page', 'q']);
+        expect((errorSpy.mock.calls[0]?.[0] as any).path).toBeUndefined();
+        errorSpy.mockRestore();
+      });
+
+      it('never logs a national_id sent in a request body', () => {
+        const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+        request.body = { full_name: 'Sara', national_id: '29801011234567' };
+        filter.catch(new Error('boom'), host);
+
+        const logged = JSON.stringify(errorSpy.mock.calls[0]?.[0]);
+        expect(logged).not.toContain('29801011234567');
         errorSpy.mockRestore();
       });
     });
@@ -302,8 +388,8 @@ describe('AllExceptionsFilter', () => {
             const f = new AllExceptionsFilter();
             f.catch(buildError(), host);
           });
-          const loggedJson = errorSpy.mock.calls[0]?.[0] as string;
-          const loggedTrace = errorSpy.mock.calls[0]?.[1] as string;
+          const loggedJson = JSON.stringify(errorSpy.mock.calls[0]?.[0]);
+          const loggedTrace = (errorSpy.mock.calls[0]?.[0] as any)?.error?.stack as string;
           expect(loggedJson).toContain('gatewayReason');
           expect(loggedJson).toContain('insufficient_funds_raw_provider_text');
           expect(loggedTrace).toContain('gateway.example');
@@ -311,5 +397,92 @@ describe('AllExceptionsFilter', () => {
         }
       });
     });
+  });
+});
+
+// ── Residency plan P7 — what the error log may contain ────────────────────── //
+describe('AllExceptionsFilter — log content (residency plan P7)', () => {
+  let filter: AllExceptionsFilter;
+  let request: any;
+  let host: any;
+
+  beforeEach(() => {
+    filter = new AllExceptionsFilter();
+    request = {
+      requestId: 'req-p7',
+      method: 'POST',
+      originalUrl: '/api/v1/appointments',
+      user: { id: 'u1', tenantId: 't1' },
+      body: {},
+    };
+    const json = jest.fn();
+    host = {
+      switchToHttp: () => ({
+        getRequest: () => request,
+        getResponse: () => ({
+          status: jest.fn().mockReturnValue({ json }),
+          setHeader: jest.fn(),
+          getHeader: jest.fn().mockReturnValue(undefined),
+        }),
+      }),
+    };
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  const logged = (spy: jest.SpyInstance) => JSON.stringify(spy.mock.calls[0]?.[0]);
+
+  it('never logs the text of a request body, only its shape', () => {
+    const spy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    request.body = {
+      reason: 'chest pain since Tuesday',
+      visitNotes: 'patient is allergic to penicillin',
+      branchId: 'br-1',
+      urgent: true,
+    };
+    filter.catch(new Error('boom'), host);
+
+    const line = logged(spy);
+    expect(line).not.toContain('chest pain');
+    expect(line).not.toContain('penicillin');
+    expect(line).toContain('"reason":"[string:24]"');
+    expect(line).toContain('"urgent":true');
+  });
+
+  it('scrubs row values out of a raw driver message', () => {
+    const spy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    filter.catch(
+      new Error('invalid input syntax for type uuid: "Sara Ahmed 0501234567"'),
+      host,
+    );
+
+    const line = logged(spy);
+    expect(line).not.toContain('Sara Ahmed');
+    expect(line).not.toContain('0501234567');
+    expect(line).toContain('invalid input syntax for type uuid');
+  });
+
+  it('scrubs the stack and the cause that are logged on a 5xx', () => {
+    const spy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const cause = new Error('mailbox sara@example.com unavailable');
+    const err = new AppError(ErrorCode.INTERNAL_ERROR, {
+      message: 'send failed',
+      status: HttpStatus.INTERNAL_SERVER_ERROR,
+      cause,
+    });
+    filter.catch(err, host);
+
+    const line = logged(spy);
+    const stack = String((spy.mock.calls[0]?.[0] as any)?.error?.stack);
+    expect(line).not.toContain('sara@example.com');
+    expect(stack).not.toContain('sara@example.com');
+    expect(stack).toContain('Caused by');
+  });
+
+  it('does not log a capability token carried in the URL path', () => {
+    const spy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    request.originalUrl = '/api/v1/public/payments/Xk3PqR9vTn2LmB7wYz4HdC8s';
+    filter.catch(new Error('boom'), host);
+    expect(logged(spy)).not.toContain('Xk3PqR9vTn2LmB7wYz4HdC8s');
   });
 });

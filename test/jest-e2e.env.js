@@ -100,6 +100,7 @@ process.env.QUEUE_ENV_PREFIX =
 /**
  * ZT-FINAL-002 — the e2e suite must never reach a live email provider.
  *
+<<<<<<< HEAD
  * ROOT CAUSE this closes: `resolveEmailConfig` defaults `EMAIL_PROVIDER` to
  * `'resend'` (email.config.ts:34), and `EmailProviderFactory.resolve()`
  * returns the real ResendProvider whenever that provider is selected AND
@@ -120,10 +121,62 @@ process.env.QUEUE_ENV_PREFIX =
  *   2. `RESEND_API_KEY=''` — even if the provider default or selection logic
  *      changes, `ResendProvider.isConfigured()` is false, so the factory
  *      cannot resolve a live provider at all.
+=======
+ * ROOT CAUSE this closes: a developer or CI runner whose `.env` carries
+ * live email settings made REAL outbound calls during e2e (observed as a
+ * provider quota error for synthetic `@example.test` recipients). If those
+ * credentials are shared with production, an e2e run can exhaust the real
+ * password-reset delivery quota and silently degrade account recovery.
+ *
+ * Amazon SES is the only provider and is selected purely by
+ * `EMAIL_ENABLED`, so:
+ *   1. `EMAIL_ENABLED=false` — `EmailProviderFactory.resolve()` returns the
+ *      NoopEmailProvider no matter which region/credentials are inherited.
+ *   2. `RESEND_API_KEY=''` — the retired provider's key is never carried into
+ *      a test process (nothing reads it any more; this keeps a stale live
+ *      secret out of the environment).
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  *
  * Production and development behaviour are untouched: this file is loaded
  * ONLY by `test/jest-e2e.json` / `jest-e2e-integration-platform.json`.
  * `test/security/e2e-env-invariants.spec.ts` asserts both of these.
  */
+<<<<<<< HEAD
 process.env.EMAIL_PROVIDER = 'noop';
 process.env.RESEND_API_KEY = '';
+=======
+process.env.EMAIL_ENABLED = 'false';
+process.env.RESEND_API_KEY = '';
+
+/**
+ * CR-55 — the e2e / security / AI-audit suites must never reach a live provider.
+ *
+ * ROOT CAUSE this closes: only email was blanked (above). A developer's `.env` also carries a live
+ * OPENAI_API_KEY, Tap secret keys, an S3 bucket and AWS credentials, and the suites inherited all of
+ * them: specs wrote to a REAL S3 bucket, and the CI run (no `.env`) failed the same specs because
+ * they silently depended on those values. Blank them HERE so a local run and CI see the same,
+ * credential-free environment, and anything that genuinely needs a provider uses a scripted fake.
+ *
+ * Empty string, not `delete`: dotenv only fills keys that are NOT set, so a deleted key would be
+ * re-populated from `.env` when ConfigModule loads it; an empty value stays and every consumer
+ * treats it as "not configured" (the Joi schema allows '' for all of these).
+ *
+ * Deliberately NOT blanked: META_APP_ID / META_APP_SECRET / CREDENTIALS_ENCRYPTION_KEY. Specs that
+ * build the Meta config or store encrypted provider credentials need a value to exist; CI supplies
+ * inert placeholders and no Meta host is reachable with them.
+ */
+for (const key of [
+  'OPENAI_API_KEY',
+  'AZURE_OPENAI_API_KEY',
+  'TAP_TEST_SECRET_KEY',
+  'TAP_LIVE_SECRET_KEY',
+  'S3_BUCKET',
+  'S3_REGION',
+  'AWS_ACCESS_KEY_ID',
+  'AWS_SECRET_ACCESS_KEY',
+  'AWS_SESSION_TOKEN',
+  'AWS_PROFILE',
+]) {
+  process.env[key] = '';
+}
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

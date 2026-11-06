@@ -1,5 +1,7 @@
-import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+
+import { SchemaGuardRegistry } from '../../../config/schema-guard.registry';
 
 /**
  * Idempotently ensures the `ai_tool_calls` table — the audit + idempotency ledger
@@ -35,9 +37,10 @@ import { DataSource } from 'typeorm';
  */
 @Injectable()
 export class AiToolCallsBootstrap implements OnApplicationBootstrap {
-  private readonly logger = new Logger('AiToolCallsBootstrap');
-
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly guards: SchemaGuardRegistry,
+  ) {}
 
   async onApplicationBootstrap(): Promise<void> {
     const runner = this.dataSource.createQueryRunner();
@@ -67,7 +70,19 @@ export class AiToolCallsBootstrap implements OnApplicationBootstrap {
         )
       `,
       );
+<<<<<<< HEAD
       await this.run(
+=======
+      // P0.5 / P04-001 correction: this is a P0 guard in the curated
+      // contract (`critical-schema-guards.json`) — it is the ONLY thing
+      // preventing a retried/duplicated AI-executed booking action from
+      // running twice (see the class docstring). It was previously created
+      // via `this.run` (`criticality: 'optional'`), which meant its absence
+      // never degraded readiness. `this.require` makes its absence an ERROR
+      // that readiness surfaces, matching every other idempotency guard in
+      // this codebase (`uq_refund_idem`, `uq_txn_webhook_event`, ...).
+      await this.require(
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         runner,
         'ai_tool_calls idempotency unique',
         `
@@ -144,15 +159,45 @@ export class AiToolCallsBootstrap implements OnApplicationBootstrap {
     }
   }
 
+<<<<<<< HEAD
+=======
+  /**
+   * A DB-enforced integrity guard. Failure is an ERROR and degrades readiness
+   * (`SchemaGuardRegistry`) — never a `warn` that scrolls past.
+   */
+  private async require(
+    runner: { query(sql: string): Promise<unknown> },
+    label: string,
+    sql: string,
+  ): Promise<void> {
+    await this.guards.ensure({
+      owner: 'AiToolCallsBootstrap',
+      label,
+      criticality: 'required',
+      run: () => runner.query(sql),
+    });
+  }
+
+  /** A performance index. Losing one costs latency, not correctness. */
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   private async run(
     runner: { query(sql: string): Promise<unknown> },
     label: string,
     sql: string,
   ): Promise<void> {
+<<<<<<< HEAD
     try {
       await runner.query(sql);
     } catch (err) {
       this.logger.warn(`Skipped "${label}": ${(err as Error).message}`);
     }
+=======
+    await this.guards.ensure({
+      owner: 'AiToolCallsBootstrap',
+      label,
+      criticality: 'optional',
+      run: () => runner.query(sql),
+    });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 }

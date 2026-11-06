@@ -45,12 +45,21 @@ import {
 import { AccessControlService } from '../src/modules/subscription-billing/access-control.service';
 import { FeatureCatalogService } from '../src/modules/subscription-billing/feature-catalog.service';
 import { UsageService } from '../src/modules/subscription-billing/usage.service';
+<<<<<<< HEAD
+=======
+import { TenantService } from '../src/modules/tenant/tenant.service';
+import { FreeAccessOverrideService } from '../src/modules/subscription-billing/free-access-override.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { FeatureKey } from '../src/modules/subscription-billing/feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
 } from '../src/modules/subscription-billing/tenant-access-decision';
 import { USAGE_METRIC } from '../src/modules/subscription-billing/usage-metric';
+<<<<<<< HEAD
+=======
+import { SubscriptionLifecycleService } from '../src/modules/subscription-billing/subscription-lifecycle.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { WorkerAuthorizationService } from '../src/queue/worker-authorization.service';
 import { JOB } from '../src/queue/queue.constants';
 import { WhatsappMessagingService } from '../src/modules/whatsapp/whatsapp-messaging.service';
@@ -65,7 +74,14 @@ describe('Tenant access policy — real Postgres', () => {
   let access: AccessControlService;
   let catalog: FeatureCatalogService;
   let usage: UsageService;
+<<<<<<< HEAD
   let workerAuth: WorkerAuthorizationService;
+=======
+  let tenantSvc: TenantService;
+  let freeAccess: FreeAccessOverrideService;
+  let workerAuth: WorkerAuthorizationService;
+  let lifecycle: SubscriptionLifecycleService;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let messaging: WhatsappMessagingService;
   let gateway: AiRealtimeGateway;
 
@@ -77,7 +93,14 @@ describe('Tenant access policy — real Postgres', () => {
     access = get(AccessControlService);
     catalog = get(FeatureCatalogService);
     usage = get(UsageService);
+<<<<<<< HEAD
     workerAuth = get(WorkerAuthorizationService);
+=======
+    tenantSvc = get(TenantService);
+    freeAccess = get(FreeAccessOverrideService);
+    workerAuth = get(WorkerAuthorizationService);
+    lifecycle = get(SubscriptionLifecycleService);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     messaging = get(WhatsappMessagingService);
     gateway = get(AiRealtimeGateway);
   }, 90_000);
@@ -233,6 +256,468 @@ describe('Tenant access policy — real Postgres', () => {
     });
   });
 
+<<<<<<< HEAD
+=======
+
+  // ═══════ 2b. BAO-03: metering follows the authority's subscription ═══════ //
+
+  /**
+   * The usage layer used to pick "the newest NON-cancelled subscription" on its
+   * own while the authority reads the newest row (cancelled included). For a
+   * tenant the authority had just REFUSED — newest row PENDING_PAYMENT, or an
+   * older ACTIVE row masked by a newer CANCELLED one — metering still found a
+   * row, enforced the plan against it and ADMITTED the unit, on every route with
+   * no guard (public booking, waitlist accept, AI).
+   */
+  describe('metering follows the authority (BAO-03)', () => {
+    let owner: SubscribedOwnerFixture;
+
+    beforeAll(async () => {
+      owner = await createSubscribedOwnerFixture(
+        e2e,
+        'access-bao03',
+        { max_appointments: 100 },
+        [], // no explicit grant: the PLAN is the only path to access
+      );
+    });
+    afterAll(async () => {
+      await cleanupSubscriptionFixture(e2e, owner.tenantId, owner.planId);
+      await cleanupTenant(e2e, owner.tenantId);
+    });
+
+    const usageRows = async (): Promise<number> => {
+      const rows = (await e2e.dataSource.query(
+        `SELECT COALESCE(SUM(appointments_used), 0)::int AS n
+           FROM subscription_usage WHERE tenant_id = $1`,
+        [owner.tenantId],
+      )) as Array<{ n: number }>;
+      return rows[0].n;
+    };
+
+    it('admits while the subscription is ACTIVE (control)', async () => {
+      const r = await usage.incrementIfWithinLimit(
+        owner.tenantId,
+        USAGE_METRIC.APPOINTMENTS,
+        1,
+      );
+      expect(r.applied).toBe(true);
+      expect(await usageRows()).toBe(1);
+    });
+
+    it('REFUSES a tenant whose only subscription is PENDING_PAYMENT — and records nothing', async () => {
+      await e2e.dataSource.query(
+        `UPDATE subscriptions SET status = 'PENDING_PAYMENT' WHERE id = $1`,
+        [owner.subscriptionId],
+      );
+      access.invalidate(owner.tenantId);
+
+      const d = await access.resolve(owner.tenantId, FeatureKey.APPOINTMENTS);
+      expect(d.allowed).toBe(false);
+
+      const before = await usageRows();
+      await expect(
+        usage.incrementIfWithinLimit(
+          owner.tenantId,
+          USAGE_METRIC.APPOINTMENTS,
+          1,
+        ),
+      ).rejects.toMatchObject({ code: 'NO_ACTIVE_SUBSCRIPTION' });
+      expect(await usageRows()).toBe(before);
+    });
+
+    it('REFUSES when a newer CANCELLED row masks an older ACTIVE one', async () => {
+      await e2e.dataSource.query(
+        `UPDATE subscriptions SET status = 'ACTIVE' WHERE id = $1`,
+        [owner.subscriptionId],
+      );
+      await e2e.dataSource.query(
+        `INSERT INTO subscriptions (id, "tenantId", "planId", status, starts_at, ends_at, auto_renew, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, 'CANCELLED', now(), now() + interval '30 days', false, now() + interval '1 minute', now())`,
+        [owner.tenantId, owner.planId],
+      );
+      access.invalidate(owner.tenantId);
+
+      const d = await access.resolve(owner.tenantId, FeatureKey.APPOINTMENTS);
+      expect(d.allowed).toBe(false);
+
+      const before = await usageRows();
+      await expect(
+        usage.incrementIfWithinLimit(
+          owner.tenantId,
+          USAGE_METRIC.APPOINTMENTS,
+          1,
+        ),
+      ).rejects.toMatchObject({ code: 'NO_ACTIVE_SUBSCRIPTION' });
+      expect(await usageRows()).toBe(before);
+      await expect(
+        usage.assertWithinLimit(owner.tenantId, USAGE_METRIC.APPOINTMENTS),
+      ).rejects.toMatchObject({ code: 'NO_ACTIVE_SUBSCRIPTION' });
+    });
+  });
+
+  // ══════════ 2d. BAO-05: a clinic not in good standing has no access ═════ //
+
+  /**
+   * Suspension used to live only in the opt-in `ActiveTenantGuard`. A
+   * suspended clinic that held a paid plan, an admin free-access grant AND a
+   * feature grant resolved straight through on every surface that never meets
+   * that guard. The decision itself now refuses it; billing stays reachable.
+   */
+  describe('clinic standing (BAO-05)', () => {
+    let owner: SubscribedOwnerFixture;
+
+    beforeAll(async () => {
+      owner = await createSubscribedOwnerFixture(
+        e2e,
+        'access-bao05',
+        { max_appointments: 100 },
+        [FeatureKey.WHATSAPP],
+      );
+      // Everything a clinic can hold at once: paid plan (above), a feature grant
+      // (above), and an admin free-access override.
+      await freeAccess.grant(owner.tenantId, {
+        durationDays: 30,
+        reason: 'e2e BAO-05',
+      } as never);
+    });
+    afterAll(async () => {
+      await cleanupSubscriptionFixture(e2e, owner.tenantId, owner.planId);
+      await cleanupTenant(e2e, owner.tenantId);
+    });
+
+    const usedRows = async (): Promise<number> => {
+      const rows = (await e2e.dataSource.query(
+        `SELECT COALESCE(SUM(appointments_used), 0)::int AS n
+           FROM subscription_usage WHERE tenant_id = $1`,
+        [owner.tenantId],
+      )) as Array<{ n: number }>;
+      return rows[0].n;
+    };
+
+    it('control: an approved clinic holding all of that is allowed, and the guarded route answers', async () => {
+      const d = await access.resolve(owner.tenantId, FeatureKey.APPOINTMENTS);
+      expect(d.allowed).toBe(true);
+      expect(d.tenantBlock).toBeUndefined();
+      await request(e2e.app.getHttpServer())
+        .get(`${API}/resource-purchases`)
+        .set(...authHeader(owner.token))
+        .expect(200);
+    });
+
+    it('SUSPENDED: refused on every surface despite plan + admin free access + feature grant', async () => {
+      await tenantSvc.suspend(owner.tenantId, owner.userId, 'e2e BAO-05');
+
+      for (const key of [FeatureKey.APPOINTMENTS, FeatureKey.WHATSAPP]) {
+        const d = await access.resolve(owner.tenantId, key);
+        expect(d.allowed).toBe(false);
+        expect(d.tenantBlock).toMatchObject({
+          approvalStatus: 'SUSPENDED',
+          isActive: false,
+        });
+      }
+      const wide = await access.resolve(owner.tenantId);
+      expect(wide.allowed).toBe(false);
+
+      // Metering (public booking, waitlist accept, AI all land here): refused
+      // with the tenant-not-allowed 403, and nothing is recorded.
+      const before = await usedRows();
+      await expect(
+        usage.incrementIfWithinLimit(
+          owner.tenantId,
+          USAGE_METRIC.APPOINTMENTS,
+          1,
+        ),
+      ).rejects.toMatchObject({
+        code: 'FORBIDDEN',
+        publicContext: { tenantStatus: 'SUSPENDED', isActive: false },
+      });
+      expect(await usedRows()).toBe(before);
+
+      // The worker gate (its own tenant check agrees)
+      await expect(
+        workerAuth.assertAuthorized(JOB.WHATSAPP_SEND, {
+          tenantId: owner.tenantId,
+        }),
+      ).rejects.toBeInstanceOf(UnrecoverableError);
+    });
+
+    it('SUSPENDED: billing stays reachable (the clinic can still reach a plan), but add-on purchase is blocked', async () => {
+      const billing = await access.resolve(owner.tenantId, FeatureKey.BILLING);
+      expect(billing.allowed).toBe(true);
+
+      await request(e2e.app.getHttpServer())
+        .get(`${API}/resource-purchases`)
+        .set(...authHeader(owner.token))
+        .expect(403);
+    });
+
+    it('REINSTATED: access returns at once (cache invalidated by the transition)', async () => {
+      await tenantSvc.approve(owner.tenantId, owner.userId, 'e2e BAO-05');
+      const d = await access.resolve(owner.tenantId, FeatureKey.APPOINTMENTS);
+      expect(d.allowed).toBe(true);
+      expect(d.tenantBlock).toBeUndefined();
+      await expect(
+        usage.incrementIfWithinLimit(
+          owner.tenantId,
+          USAGE_METRIC.APPOINTMENTS,
+          1,
+        ),
+      ).resolves.toMatchObject({ applied: true });
+    });
+
+    it('NEVER APPROVED: a pending clinic with a feature grant is still refused', async () => {
+      await e2e.dataSource.query(
+        `UPDATE tenants SET approval_status = 'PENDING_APPROVAL', is_active = false WHERE id = $1`,
+        [owner.tenantId],
+      );
+      access.invalidate(owner.tenantId);
+      const d = await access.resolve(owner.tenantId, FeatureKey.WHATSAPP);
+      expect(d.allowed).toBe(false);
+      expect(d.tenantBlock).toMatchObject({ approvalStatus: 'PENDING_APPROVAL' });
+    });
+  });
+
+  // ═════════ 2c. BAO-01: a grace-expired subscription sends nothing ═══════ //
+
+  /**
+   * GRACE_EXPIRED keeps READ access (FR-B007d) but nothing billable or outbound
+   * may run. HTTP writes were already refused; this proves the same tenant is
+   * refused at the metering seam and by the worker gate, while ingest and the
+   * still-in-grace PAST_DUE state keep working.
+   */
+  describe('grace-expired subscription (BAO-01)', () => {
+    let owner: SubscribedOwnerFixture;
+
+    beforeAll(async () => {
+      owner = await createSubscribedOwnerFixture(
+        e2e,
+        'access-bao01',
+        { max_appointments: 100, max_whatsapp_messages: 100 },
+        [FeatureKey.WHATSAPP],
+      );
+    });
+    afterAll(async () => {
+      await cleanupSubscriptionFixture(e2e, owner.tenantId, owner.planId);
+      await cleanupTenant(e2e, owner.tenantId);
+    });
+
+    // The grace window runs from ends_at (BAO-07), so a row is placed by when
+    // its paid term ENDED; the sweep's own stamp is only a (possibly late) record.
+    const setSub = async (
+      status: string,
+      endedDaysAgo = 40,
+      graceStartedDaysAgo?: number,
+    ) => {
+      await e2e.dataSource.query(
+        `UPDATE subscriptions
+            SET status = $2,
+                auto_renew = true,
+                ends_at = now() - make_interval(days => $4::int),
+                grace_started_at = CASE WHEN $3::int IS NULL THEN NULL
+                                        ELSE now() - make_interval(days => $3::int) END
+          WHERE id = $1`,
+        [owner.subscriptionId, status, graceStartedDaysAgo ?? null, endedDaysAgo],
+      );
+      access.invalidate(owner.tenantId);
+    };
+    const used = async (): Promise<number> => {
+      const rows = (await e2e.dataSource.query(
+        `SELECT COALESCE(SUM(appointments_used + whatsapp_messages_used), 0)::int AS n
+           FROM subscription_usage WHERE tenant_id = $1`,
+        [owner.tenantId],
+      )) as Array<{ n: number }>;
+      return rows[0].n;
+    };
+
+    it('still ALLOWS access (read) but marks the decision billing-restricted', async () => {
+      await setSub('GRACE_EXPIRED');
+      const d = await access.resolve(owner.tenantId, FeatureKey.WHATSAPP);
+      expect(d.allowed).toBe(true);
+      expect(d.source).toBe(AccessSource.ACTIVE_SUBSCRIPTION);
+      expect(d.graceExpired).toBe(true);
+      expect(await access.isBillableAllowed(owner.tenantId)).toBe(false);
+    });
+
+    it('refuses metered admission and records NOTHING', async () => {
+      const before = await used();
+      for (const metric of [
+        USAGE_METRIC.APPOINTMENTS,
+        USAGE_METRIC.WHATSAPP_MESSAGES,
+      ]) {
+        await expect(
+          usage.incrementIfWithinLimit(owner.tenantId, metric, 1),
+        ).rejects.toMatchObject({ code: 'SUBSCRIPTION_GRACE_EXPIRED' });
+      }
+      expect(await used()).toBe(before);
+    });
+
+    it('is refused by the worker for outbound jobs, and still serves ingest/exports', async () => {
+      await expect(
+        workerAuth.assertAuthorized(JOB.WHATSAPP_SEND, {
+          tenantId: owner.tenantId,
+        }),
+      ).rejects.toBeInstanceOf(UnrecoverableError);
+      await expect(
+        workerAuth.assertAuthorized(JOB.WHATSAPP_MEDIA_DOWNLOAD, {
+          tenantId: owner.tenantId,
+        }),
+      ).resolves.toBeUndefined();
+    });
+
+    it('a PAST_DUE subscription still inside its grace window is NOT restricted (regression)', async () => {
+      await setSub('PAST_DUE', 2, 1);
+      const d = await access.resolve(owner.tenantId, FeatureKey.WHATSAPP);
+      expect(d.allowed).toBe(true);
+      expect(d.graceExpired).toBe(false);
+      const r = await usage.incrementIfWithinLimit(
+        owner.tenantId,
+        USAGE_METRIC.APPOINTMENTS,
+        1,
+      );
+      expect(r.applied).toBe(true);
+      await expect(
+        workerAuth.assertAuthorized(JOB.WHATSAPP_SEND, {
+          tenantId: owner.tenantId,
+        }),
+      ).resolves.toBeUndefined();
+    });
+
+    it('a PAST_DUE row whose window has elapsed is restricted LIVE, without waiting for the sweep', async () => {
+      await setSub('PAST_DUE', 40, 30);
+      const d = await access.resolve(owner.tenantId, FeatureKey.WHATSAPP);
+      expect(d.graceExpired).toBe(true);
+    });
+
+    // BAO-07: the window is counted from ends_at, so a worker that was down (or
+    // an unswept row) can neither extend it nor delay the restriction.
+    it('a late sweep stamp does not stretch the grace window (BAO-07)', async () => {
+      await setSub('PAST_DUE', 20, 2); // term ended 20d ago; the sweep only stamped 2d ago
+      const d = await access.resolve(owner.tenantId, FeatureKey.WHATSAPP);
+      expect(d.graceExpired).toBe(true);
+    });
+
+    it('an ACTIVE row nobody has swept reaches GRACE_EXPIRED on its own (BAO-07)', async () => {
+      await setSub('ACTIVE', 15);
+      expect((await access.resolve(owner.tenantId)).graceExpired).toBe(true);
+      await setSub('ACTIVE', 10);
+      const d = await access.resolve(owner.tenantId);
+      expect(d.allowed).toBe(true);
+      expect(d.graceExpired).toBe(false);
+    });
+  });
+
+  // ═════ 2c. Subscriptions that end at ends_at (BAO-02 / decision D-2) ═════ //
+
+  /**
+   * Cancel-at-period-end and a legacy plan trial must stop at `ends_at` — not 14
+   * days later, and not "restricted" for ever after. Proven on the real rows:
+   * the live derivation denies the instant the term is over, and the sweep then
+   * only writes the same answer into the column.
+   */
+  describe('subscriptions that end at ends_at (BAO-02)', () => {
+    let owner: SubscribedOwnerFixture;
+
+    beforeAll(async () => {
+      owner = await createSubscribedOwnerFixture(
+        e2e,
+        'access-bao02',
+        { max_appointments: 100 },
+        [], // no feature grant: only the subscription can admit this clinic
+      );
+    });
+    afterAll(async () => {
+      await cleanupSubscriptionFixture(e2e, owner.tenantId, owner.planId);
+      await cleanupTenant(e2e, owner.tenantId);
+    });
+
+    const setSub = async (
+      status: string,
+      autoRenew: boolean,
+      endsInSeconds: number,
+    ) => {
+      await e2e.dataSource.query(
+        `UPDATE subscriptions
+            SET status = $2, auto_renew = $3,
+                ends_at = now() + make_interval(secs => $4::int),
+                grace_started_at = NULL, grace_expired_at = NULL
+          WHERE id = $1`,
+        [owner.subscriptionId, status, autoRenew, endsInSeconds],
+      );
+      access.invalidate(owner.tenantId);
+    };
+    const stored = async (): Promise<string> =>
+      (
+        (await e2e.dataSource.query(
+          `SELECT status FROM subscriptions WHERE id = $1`,
+          [owner.subscriptionId],
+        )) as Array<{ status: string }>
+      )[0].status;
+
+    it('cancel-at-period-end keeps full access for the whole paid term', async () => {
+      await setSub('ACTIVE', false, 3600);
+      const d = await access.resolve(owner.tenantId);
+      expect(d.allowed).toBe(true);
+      expect(d.graceExpired).toBe(false);
+      await lifecycle.endNonRenewing(); // global sweep: other fixtures may be due
+      expect(await stored()).toBe('ACTIVE');
+    });
+
+    it('the instant the term is over it is DENIED — no grace day, with the sweep never having run', async () => {
+      await setSub('ACTIVE', false, -1);
+      const d = await access.resolve(owner.tenantId);
+      expect(d.allowed).toBe(false);
+      expect(d.source).toBe(AccessSource.DENIED);
+      expect(await stored()).toBe('ACTIVE'); // column not yet caught up…
+      await expect(
+        usage.incrementIfWithinLimit(owner.tenantId, USAGE_METRIC.APPOINTMENTS, 1),
+      ).rejects.toMatchObject({ code: 'NO_ACTIVE_SUBSCRIPTION' });
+    });
+
+    it('the sweep writes CANCELLED (audited) and never routes it through PAST_DUE', async () => {
+      await setSub('ACTIVE', false, -1);
+      await lifecycle.transitionToGrace(); // must not pick a non-renewing row
+      expect(await stored()).toBe('ACTIVE');
+      expect(await lifecycle.endNonRenewing()).toBeGreaterThanOrEqual(1);
+      expect(await stored()).toBe('CANCELLED');
+      const audit = (await e2e.dataSource.query(
+        `SELECT action FROM audit_logs
+          WHERE entity_id = $1 AND action = 'subscription.ended_at_term'`,
+        [owner.subscriptionId],
+      )) as unknown[];
+      expect(audit.length).toBeGreaterThanOrEqual(1);
+      const d = await access.resolve(owner.tenantId);
+      expect(d.allowed).toBe(false);
+    });
+
+    it('a legacy plan TRIAL ends the same way', async () => {
+      await setSub('TRIAL', true, -1);
+      expect((await access.resolve(owner.tenantId)).allowed).toBe(false);
+      expect(await lifecycle.endNonRenewing()).toBeGreaterThanOrEqual(1);
+      expect(await stored()).toBe('CANCELLED');
+    });
+
+    it('a stale PAST_DUE / GRACE_EXPIRED row left by the old sweep with auto-renew off is closed too', async () => {
+      for (const status of ['PAST_DUE', 'GRACE_EXPIRED']) {
+        await setSub(status, false, -5);
+        expect((await access.resolve(owner.tenantId)).allowed).toBe(false);
+        expect(await lifecycle.endNonRenewing()).toBeGreaterThanOrEqual(1);
+        expect(await stored()).toBe('CANCELLED');
+      }
+    });
+
+    it('an AUTO-RENEWING subscription still gets its grace window (regression)', async () => {
+      await setSub('ACTIVE', true, -1);
+      const d = await access.resolve(owner.tenantId);
+      expect(d.allowed).toBe(true);
+      expect(d.graceExpired).toBe(false);
+      await lifecycle.endNonRenewing();
+      expect(await stored()).toBe('ACTIVE');
+      expect(await lifecycle.transitionToGrace()).toBeGreaterThanOrEqual(1);
+      expect(await stored()).toBe('PAST_DUE');
+    });
+  });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // ═════════════ 3. Feature override: no subscription, scoped grant ════════ //
 
   describe('feature override (no subscription)', () => {

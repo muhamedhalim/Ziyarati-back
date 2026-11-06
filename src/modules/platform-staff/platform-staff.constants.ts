@@ -8,6 +8,10 @@ import { ROLE, RoleSlug } from '../../rbac/rbac.constants';
  */
 export const PLATFORM_ASSIGNABLE_ROLE_SLUGS: readonly RoleSlug[] = [
   ROLE.PLATFORM_SUPPORT,
+<<<<<<< HEAD
+=======
+  ROLE.PLATFORM_SALES,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 ];
 
 export function isPlatformAssignableRole(slug: string): slug is RoleSlug {

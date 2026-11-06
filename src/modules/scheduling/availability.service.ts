@@ -11,17 +11,31 @@ import {
 } from 'typeorm';
 
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
+import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
+import { Branch } from '../../entities/SaaS-Core/Branch';
+import { StaffProfile } from '../../entities/Staff/StaffProfile';
+import { StaffTimeOff } from '../../entities/Staff/StaffTimeOff';
+import { Holiday } from '../../entities/Calendar&Appointments/Holiday';
+import { BlockedSlot } from '../../entities/Calendar&Appointments/BlockedSlot';
+import { CalendarSlot } from '../../entities/Calendar&Appointments/CalendarSlot';
 import { AppError, ErrorCode } from '../../common/errors';
 
 import { SchedulingRefService } from './scheduling-ref.service';
 import { CalendarSlotService } from './calendar-slot.service';
 import { BlockedSlotService } from './blocked-slot.service';
-import { HolidayService } from './holiday.service';
+import { HolidayService, holidayAppliesOn } from './holiday.service';
 import { StaffScheduleService } from '../staff/staff-schedule.service';
-import { StaffTimeOffService } from '../staff/staff-time-off.service';
+import {
+  StaffTimeOffService,
+  timeOffCovers,
+} from '../staff/staff-time-off.service';
 import { AvailabilityQueryDto } from './dto/availability-query.dto';
 import {
   BookabilityReason,
+<<<<<<< HEAD
+=======
+  ENFORCE_AVAILABILITY_WHEN_UNDEFINED,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   Interval,
   OCCUPYING_APPOINTMENT_STATUSES,
   chunkIntervals,
@@ -37,6 +51,35 @@ import {
   zonedHhmmToUtc,
   zonedYmd,
 } from './timezone.util';
+
+/** S8 abuse control — see {@link AvailabilityService.publicWindows}. */
+export const PUBLIC_AVAILABILITY_HORIZON_DAYS = 14;
+
+/** The ENTIRE anonymous-safe shape — nothing else may ever be added here. */
+export interface PublicAvailabilityWindow {
+  startAt: string;
+  endAt: string;
+}
+
+/**
+ * One branch-local day's availability result.
+ *
+ * `reason` is present on EVERY unavailable day, not only the two cases that
+ * used to carry one. It is the difference between an assistant that can say
+ * "Dr. Halim does not work Tuesdays, but he is free Wednesday at 14:00" and one
+ * that can only ever say "unavailable" — see `windows()`'s own note.
+ */
+export interface DayWindows {
+  date: string;
+  branchId: string;
+  staffId?: string;
+  /** The BRANCH's IANA zone — the zone `date` and every window is expressed in. */
+  timezone: string;
+  available: boolean;
+  reason?: string;
+  reasonCode?: BookabilityReason;
+  windows: { startTime: string; endTime: string }[];
+}
 
 export interface BookabilityConflicts {
   staffInactive: boolean;
@@ -62,6 +105,33 @@ export interface AssertBookableOptions {
   excludeAppointmentId?: string;
   /** Run the occupancy (double-booking) check inside the caller's transaction. */
   manager?: EntityManager;
+  /**
+   * P2 (Phase 6) — skip `SchedulingRefService.getBranch`/`getStaff` when the
+   * caller already loaded these exact tenant-owned rows a moment ago
+   * (`AppointmentsService.create`'s own `assertBranch`/`assertStaffAtBranch`
+   * validate the SAME ids against the SAME tenant immediately before calling
+   * here). Optional and additive: a caller that doesn't pass these keeps
+   * today's behaviour exactly — `evaluate` loads them itself, as before.
+   * Only `branch.timezone` / `staff.is_available_for_booking` /
+   * `staff.booking_buffer_minutes` are read from these, so any fetch shape
+   * that includes those three fields is sufficient.
+   */
+  preloadedBranch?: Pick<Branch, 'timezone'>;
+  preloadedStaff?: Pick<
+    StaffProfile,
+    'is_available_for_booking' | 'booking_buffer_minutes'
+  >;
+}
+
+/** Everything {@link AvailabilityService.rangeWindows} reads once per range. */
+interface RangePreload {
+  holidays: Holiday[];
+  timeOff: StaffTimeOff[];
+  blocked: BlockedSlot[];
+  calendarSlots: CalendarSlot[];
+  occupying: Appointment[];
+  /** weekday (0=Sun…6) → that weekday's roster, memoised as a promise. */
+  rosterByWeekday: Map<number, Promise<{ start: string; end: string }[]>>;
 }
 
 interface OccupancyOptions {
@@ -100,10 +170,23 @@ interface OccupancyOptions {
  *   (the window is covered by the POSITIVE availability set — recurring windows
  *   ∪ calendar slots — when that set is defined).
  *
+<<<<<<< HEAD
  * Positive-availability gating is a FIXED system requirement, not a per-tenant
  * opt-in (see `enforceWorkingHours`): if a staff member has no schedule and no
  * calendar slot for the day, the window is NOT bookable. Every HARD exclusion
  * above is, as always, unconditionally enforced.
+=======
+ * Positive-availability gating for a day with NO schedule/calendar-slot
+ * coverage is skipped (day is treated as unrestricted) UNLESS either (a) the
+ * clinic opted into tenant-wide strict enforcement
+ * (`tenant_settings.enforce_staff_working_hours`, default false — see
+ * `enforceWorkingHours`), or (b) this specific staff member has an explicit
+ * working-days schedule configured at all (`StaffScheduleService.hasAnySchedule`)
+ * — in which case a day outside that set is always a violation, so a
+ * per-employee working-days assignment is enforced from the moment it exists,
+ * independent of the tenant toggle. Every HARD exclusion above is always
+ * enforced.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  *
  * Tenant isolation: branch + staff are tenant-validated; every composed query is
  * tenant-scoped.
@@ -119,6 +202,9 @@ export class AvailabilityService {
   constructor(
     @InjectRepository(Appointment)
     private readonly appointments: Repository<Appointment>,
+    /** Read-only: the per-clinic working-hours enforcement decision. */
+    @InjectRepository(TenantSetting)
+    private readonly tenantSettings: Repository<TenantSetting>,
     private readonly refs: SchedulingRefService,
     private readonly slotService: CalendarSlotService,
     private readonly blockedService: BlockedSlotService,
@@ -222,15 +308,52 @@ export class AvailabilityService {
     };
   }
 
-  async windows(tenantId: string, q: AvailabilityQueryDto) {
+  /**
+   * Free windows for one staff member on one branch-local calendar day.
+   *
+   * `opts.notBefore` is an OPT-IN floor: free time entirely before that instant
+   * is dropped. Nothing passes it today except the AI/public callers, so every
+   * pre-existing caller (the dashboard grid, which legitimately renders a whole
+   * past day) keeps its exact current output. Without it, "do you have anything
+   * today?" at 15:00 answers with this morning's 10:00.
+   */
+  async windows(
+    tenantId: string,
+    q: AvailabilityQueryDto,
+    opts: { notBefore?: Date } = {},
+  ): Promise<DayWindows> {
     this.requireFields(q, ['staffId', 'date']);
     const branch = await this.refs.getBranch(tenantId, q.branchId);
     const zone = safeZone(branch.timezone);
     const staff = await this.refs.getStaff(tenantId, q.staffId!);
+<<<<<<< HEAD
+=======
+    return this.computeDay(tenantId, q, opts, zone, staff);
+  }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
+  /**
+   * The ONE per-day computation behind both {@link windows} and
+   * {@link rangeWindows}. `pre` is supplied only by the range path, which has
+   * already read everything that does not depend on a single day; without it
+   * every lookup is the original per-day query, so single-day callers are
+   * unchanged. Either way the same rules run on the same facts.
+   */
+  private async computeDay(
+    tenantId: string,
+    q: AvailabilityQueryDto,
+    opts: { notBefore?: Date },
+    zone: string,
+    staff: Pick<
+      StaffProfile,
+      'is_available_for_booking' | 'booking_buffer_minutes'
+    >,
+    pre?: RangePreload,
+  ): Promise<DayWindows> {
     const dateStr = q.date!; // interpreted as the branch's LOCAL calendar date
     const { dayStart, dayEnd } = zonedDayBoundsUtc(dateStr, zone);
 
+<<<<<<< HEAD
     const [holidays, offToday] = await Promise.all([
       this.holidayService.findForDate(tenantId, q.branchId, dateStr),
       this.staffTimeOff.isOffOn(tenantId, q.staffId!, dateStr),
@@ -275,17 +398,314 @@ export class AvailabilityService {
       positive.flatMap((p) => subtractIntervals(p, busy)),
     );
     if (q.slotMinutes) free = chunkIntervals(free, q.slotMinutes);
+=======
+    const empty = (
+      reason: string,
+      reasonCode?: BookabilityReason,
+    ): DayWindows => ({
+      date: dateStr,
+      branchId: q.branchId,
+      staffId: q.staffId,
+      timezone: zone,
+      available: false,
+      reason,
+      ...(reasonCode ? { reasonCode } : {}),
+      windows: [],
+    });
+
+    // A staff member who is not bookable at all is not "fully booked" — say so,
+    // or the caller reports a permanent state as a scheduling accident.
+    if (!staff.is_available_for_booking) {
+      return empty('staff_inactive', BookabilityReason.STAFF_INACTIVE);
+    }
+
+    const [holidays, offToday] = pre
+      ? [
+          pre.holidays.filter((h) => holidayAppliesOn(h, dateStr)),
+          pre.timeOff.some((t) => timeOffCovers(t, dateStr)),
+        ]
+      : await Promise.all([
+          this.holidayService.findForDate(tenantId, q.branchId, dateStr),
+          this.staffTimeOff.isOffOn(tenantId, q.staffId!, dateStr),
+        ]);
+    if (holidays.length > 0 || offToday) {
+      // `reason` is the pre-existing lowercase string, kept for back-compat;
+      // `reasonCode` is the stable enum a client should branch on.
+      return holidays.length > 0
+        ? empty('holiday', BookabilityReason.HOLIDAY)
+        : empty('time_off', BookabilityReason.TIME_OFF);
+    }
+
+    const [positive, busy] = pre
+      ? [
+          await this.positiveFromPreload(
+            tenantId,
+            q.branchId,
+            q.staffId!,
+            dateStr,
+            dayStart,
+            dayEnd,
+            zone,
+            pre,
+          ),
+          this.busyFromPreload(dayStart, dayEnd, staff.booking_buffer_minutes, pre),
+        ]
+      : await Promise.all([
+          this.computePositiveWindows(
+            tenantId,
+            q.branchId,
+            q.staffId!,
+            dateStr,
+            dayStart,
+            dayEnd,
+            zone,
+          ),
+          this.busyIntervals(
+            tenantId,
+            q.branchId,
+            q.staffId!,
+            dayStart,
+            dayEnd,
+            staff.booking_buffer_minutes,
+          ),
+        ]);
+
+    // WHY THE OUTCOMES ARE NAMED. Until now every one of the cases below
+    // returned an identical `windows: []`, so a caller — the AI assistant most
+    // of all — could not tell "the doctor does not work Tuesdays" from "the
+    // doctor is fully booked" from "your 45-minute service does not fit in the
+    // 20 minutes that are still free". It said "unavailable" to all three and
+    // had nothing else to offer, which is exactly how the same sentence gets
+    // repeated at a patient turn after turn.
+    if (positive.length === 0) {
+      return empty(
+        'not_working_that_day',
+        BookabilityReason.OUTSIDE_WORKING_HOURS,
+      );
+    }
+
+    let free = mergeIntervals(
+      positive.flatMap((p) => subtractIntervals(p, busy)),
+    );
+    if (free.length === 0)
+      return empty('fully_booked', BookabilityReason.OCCUPIED);
+
+    if (q.slotMinutes) {
+      // CHUNK FIRST, THEN drop the past ones. Clamping the raw window to `now`
+      // before chunking would slide the whole grid onto whatever second the
+      // request happened to arrive on — a request at 17:15:49 produced slots at
+      // 17:15:49, 18:00:49, … which is both an odd thing to offer a patient and
+      // an odd instant to write into `appointments.start_at`. Chunking from the
+      // window's own start keeps every slot on the clinic's natural grid
+      // (10:00, 10:45, 11:30 …); the filter then simply removes the ones that
+      // have already begun.
+      const chunked = chunkIntervals(free, q.slotMinutes);
+      // Free time existed but no CONTIGUOUS block was long enough for the
+      // requested duration. A distinct outcome from "fully booked": a shorter
+      // service would still fit, and saying so is actionable.
+      if (chunked.length === 0) return empty('no_gap_long_enough');
+
+      const upcoming = opts.notBefore
+        ? chunked.filter((w) => w.start >= opts.notBefore!)
+        : chunked;
+      if (upcoming.length === 0) return empty('day_already_past');
+      free = upcoming;
+    } else if (opts.notBefore) {
+      // No fixed slot size: report the remainder of each window, starting at
+      // the next whole minute rather than at a stray second.
+      const floor = new Date(
+        Math.ceil(opts.notBefore.getTime() / 60_000) * 60_000,
+      );
+      free = free
+        .map((w) => ({ start: maxDate(w.start, floor), end: w.end }))
+        .filter((w) => w.end > w.start);
+      if (free.length === 0) return empty('day_already_past');
+    }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     return {
       date: dateStr,
       branchId: q.branchId,
       staffId: q.staffId,
-      available: free.length > 0,
+      timezone: zone,
+      available: true,
       windows: free.map((w) => ({
         startTime: w.start.toISOString(),
         endTime: w.end.toISOString(),
       })),
     };
+  }
+
+  /**
+   * The SAME per-day computation as {@link windows}, run across a bounded range
+   * of branch-local dates and grouped by day — the shape a caller needs to
+   * answer "when is this doctor next free?" rather than only "is he free on
+   * this one date?".
+   *
+   * There is no second availability implementation here: this loops over the
+   * same `computeDay()` that `windows()` uses, so every rule (schedule ∩ branch
+   * hours, holidays, time off, blocked periods, occupancy, per-staff buffer,
+   * service duration) applies identically and cannot drift. The only
+   * difference is WHERE the facts come from: one read per source for the whole
+   * range (see `preloadRange`) instead of one per day.
+   *
+   * COST IS BOUNDED TWICE. The range is capped at
+   * `PUBLIC_AVAILABILITY_HORIZON_DAYS` (the pre-existing abuse control), and
+   * `maxDaysWithSlots` stops the scan as soon as enough days have been found —
+   * so the common case ("is Tuesday free?" → yes) costs exactly one day's
+   * queries, and only a genuinely booked-out doctor pays for the full horizon.
+   */
+  async rangeWindows(
+    tenantId: string,
+    params: {
+      branchId: string;
+      staffId: string;
+      fromDate: string;
+      toDate: string;
+      slotMinutes?: number;
+      /** Stop once this many days have at least one slot. Omit to scan all. */
+      maxDaysWithSlots?: number;
+      /** Drop free time before this instant (typically "now"). */
+      notBefore?: Date;
+    },
+  ): Promise<{ timezone: string; days: DayWindows[] }> {
+    if (
+      !params.branchId ||
+      !params.staffId ||
+      !params.fromDate ||
+      !params.toDate
+    ) {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, {
+        message: 'branchId, staffId, fromDate and toDate are all required',
+      });
+    }
+    const branch = await this.refs.getBranch(tenantId, params.branchId);
+    const zone = safeZone(branch.timezone);
+    const staff = await this.refs.getStaff(tenantId, params.staffId);
+
+    const dates = this.cappedDateRange(params.fromDate, params.toDate);
+
+    // P2-2 — read everything that does not depend on a single day ONCE for the
+    // whole range instead of once per day (≈ 11 statements × up to 14 days).
+    // An inactive doctor is answered per day without touching the database, so
+    // nothing is preloaded for one.
+    const pre = staff.is_available_for_booking
+      ? await this.preloadRange(
+          tenantId,
+          params.branchId,
+          params.staffId,
+          dates[0],
+          dates[dates.length - 1],
+          zone,
+          staff.booking_buffer_minutes,
+        )
+      : undefined;
+
+    const days: DayWindows[] = [];
+    let found = 0;
+    for (const dateStr of dates) {
+      const day = await this.computeDay(
+        tenantId,
+        {
+          branchId: params.branchId,
+          staffId: params.staffId,
+          date: dateStr,
+          slotMinutes: params.slotMinutes,
+        } as AvailabilityQueryDto,
+        { notBefore: params.notBefore },
+        zone,
+        staff,
+        pre,
+      );
+      days.push(day);
+      if (day.available) {
+        found += 1;
+        if (params.maxDaysWithSlots && found >= params.maxDaysWithSlots) break;
+      }
+    }
+    return { timezone: zone, days };
+  }
+
+  /**
+   * Spec 014 (Clinic Platform Completion) — S8. Anonymous-safe projection:
+   * an unauthenticated caller (the public booking widget) may read WHEN a
+   * staff member is free, and NOTHING else. Returns only `{ startAt, endAt }`
+   * plus the branch timezone — no appointment ids, customer data, staff
+   * contact details, or blocked-slot reasons ever reach this return shape.
+   *
+   * Delegates entirely to {@link windows} (day-by-day) — the SAME
+   * availability computation the authenticated surface uses — so this is
+   * provably a subset of its output, never a second implementation of any
+   * rule. The horizon cap (`PUBLIC_AVAILABILITY_HORIZON_DAYS`) is an abuse
+   * control (bounds how much compute an anonymous request can trigger), not
+   * a UX choice — a caller wanting a wider search must ask again.
+   */
+  async publicWindows(
+    tenantId: string,
+    params: {
+      branchId: string;
+      staffId: string;
+      fromDate: string;
+      toDate: string;
+      slotMinutes?: number;
+      /**
+       * Drop free time before this instant. Both callers are patient-facing
+       * (public booking, patient self-reschedule) and pass "now": a slot that
+       * has already started can never be booked (`AppointmentsService.create`
+       * rejects a past start), so offering one only fails the patient later.
+       */
+      notBefore?: Date;
+    },
+  ): Promise<{ timezone: string; windows: PublicAvailabilityWindow[] }> {
+    if (
+      !params.branchId ||
+      !params.staffId ||
+      !params.fromDate ||
+      !params.toDate
+    ) {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, {
+        message: 'branchId, staffId, fromDate and toDate are all required',
+      });
+    }
+
+    // Delegates to `rangeWindows` (which owns the day loop and the horizon cap)
+    // and flattens — so the two range-shaped callers share ONE loop and cannot
+    // drift apart. `notBefore` is the caller's choice (see the param above).
+    const { timezone, days } = await this.rangeWindows(tenantId, params);
+    return {
+      timezone,
+      windows: days.flatMap((d) =>
+        d.windows.map((w) => ({ startAt: w.startTime, endAt: w.endTime })),
+      ),
+    };
+  }
+
+  /** Inclusive YYYY-MM-DD date strings from `from`, capped at
+   *  `PUBLIC_AVAILABILITY_HORIZON_DAYS` days — never `to` alone, which an
+   *  anonymous caller fully controls. */
+  private cappedDateRange(from: string, to: string): string[] {
+    const start = new Date(`${from}T00:00:00.000Z`);
+    const requestedEnd = new Date(`${to}T00:00:00.000Z`);
+    if (
+      Number.isNaN(start.getTime()) ||
+      Number.isNaN(requestedEnd.getTime()) ||
+      requestedEnd < start
+    ) {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, {
+        message: 'toDate must be a valid date on or after fromDate',
+      });
+    }
+    const maxEnd = new Date(start);
+    maxEnd.setUTCDate(
+      maxEnd.getUTCDate() + PUBLIC_AVAILABILITY_HORIZON_DAYS - 1,
+    );
+    const end = requestedEnd < maxEnd ? requestedEnd : maxEnd;
+
+    const dates: string[] = [];
+    for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
+      dates.push(d.toISOString().slice(0, 10));
+    }
+    return dates;
   }
 
   async summary(tenantId: string, q: AvailabilityQueryDto) {
@@ -387,9 +807,25 @@ export class AvailabilityService {
     end: Date,
     opts: AssertBookableOptions = {},
   ): Promise<BookabilityResult> {
+<<<<<<< HEAD
     const [branch, staff] = await Promise.all([
       this.refs.getBranch(tenantId, branchId),
       this.refs.getStaff(tenantId, staffId),
+=======
+    // P2 (Phase 6) — `create()`'s own Phase-1 validation already loaded these
+    // exact tenant-owned rows moments ago; re-fetching them here (as this
+    // used to, unconditionally) was measured as 4 duplicate SQL statements
+    // per booking (2 DISTINCT-then-hydrate pairs). Every other caller
+    // (reschedule, the availability-check/validate read endpoints) doesn't
+    // pass these and gets the exact original behaviour.
+    const [branch, staff] = await Promise.all([
+      opts.preloadedBranch
+        ? Promise.resolve(opts.preloadedBranch)
+        : this.refs.getBranch(tenantId, branchId),
+      opts.preloadedStaff
+        ? Promise.resolve(opts.preloadedStaff)
+        : this.refs.getStaff(tenantId, staffId),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ]);
     const zone = safeZone(branch.timezone);
     const staffInactive = !staff.is_available_for_booking;
@@ -399,6 +835,7 @@ export class AvailabilityService {
     const dateStr = zonedYmd(start, zone);
     const { dayStart, dayEnd } = zonedDayBoundsUtc(dateStr, zone);
 
+<<<<<<< HEAD
     const [holidays, blocked, timeOff, occupying, positive] = await Promise.all(
       [
         this.holidayService.findForDate(tenantId, branchId, dateStr),
@@ -427,11 +864,50 @@ export class AvailabilityService {
         ),
       ],
     );
+=======
+    const [
+      holidays,
+      blocked,
+      timeOff,
+      occupying,
+      positive,
+      enforceWhenUndefined,
+      staffHasSchedule,
+    ] = await Promise.all([
+      this.holidayService.findForDate(tenantId, branchId, dateStr),
+      this.blockedService.findOverlapping(
+        tenantId,
+        branchId,
+        start,
+        end,
+        staffId,
+      ),
+      this.staffTimeOff.isOffOn(tenantId, staffId, dateStr),
+      this.findOccupying(tenantId, branchId, start, end, {
+        staffId,
+        excludeAppointmentId: opts.excludeAppointmentId,
+        manager: opts.manager,
+        bufferMinutes: staff.booking_buffer_minutes,
+      }),
+      this.computePositiveWindows(
+        tenantId,
+        branchId,
+        staffId,
+        dateStr,
+        dayStart,
+        dayEnd,
+        zone,
+      ),
+      this.enforceWorkingHours(tenantId, opts.manager),
+      this.staffSchedule.hasAnySchedule(tenantId, staffId),
+    ]);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const holiday = holidays.length > 0;
     const isBlocked = blocked.length > 0;
     const occupied = occupying.length > 0;
 
+<<<<<<< HEAD
     // Nothing configured for this staff member on this day means NOT
     // bookable — a fixed system rule (see the class docstring), not a
     // per-clinic choice.
@@ -439,6 +915,21 @@ export class AvailabilityService {
       positive.length > 0
         ? subtractIntervals({ start, end }, positive).length > 0
         : true;
+=======
+    let outsideAvailability = false;
+    if (positive.length > 0) {
+      outsideAvailability =
+        subtractIntervals({ start, end }, positive).length > 0;
+    } else if (enforceWhenUndefined || staffHasSchedule) {
+      // Nothing configured for THIS day. If the clinic enforces working hours
+      // tenant-wide, or if this specific staff member has an explicit
+      // working-days schedule configured (on other days), an uncovered day is
+      // a working-days violation, not an unconfigured/unrestricted staff
+      // member — see `hasAnySchedule`. A staff member with no schedule at all
+      // keeps the original unrestricted default.
+      outsideAvailability = true;
+    }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     // Prose and codes are built together so they can never drift apart: the
     // prose is what a human (or the AI assistant) reads, the code is what a
@@ -490,6 +981,36 @@ export class AvailabilityService {
     };
   }
 
+  /**
+   * Does THIS clinic require an explicitly configured working window before a
+   * staff member can be booked?
+   *
+   * `tenant_settings.enforce_staff_working_hours` — default `false`, so every
+   * existing clinic keeps booking exactly as it did. A clinic that maintains
+   * `StaffSchedule` / `WorkingHour` rows turns it on and "no schedule that day"
+   * starts meaning "not bookable that day" instead of "no constraint".
+   *
+   * Read through the caller's `manager` when there is one, so the booking
+   * transaction decides on the same snapshot as the rest of its validation. A
+   * missing settings row falls back to ENFORCE_AVAILABILITY_WHEN_UNDEFINED
+   * rather than inventing an answer.
+   */
+  private async enforceWorkingHours(
+    tenantId: string,
+    manager?: EntityManager,
+  ): Promise<boolean> {
+    const repo = manager
+      ? manager.getRepository(TenantSetting)
+      : this.tenantSettings;
+    const row = await repo.findOne({
+      where: { tenant: { id: tenantId } },
+      select: { id: true, enforce_staff_working_hours: true },
+    });
+    return (
+      row?.enforce_staff_working_hours ?? ENFORCE_AVAILABILITY_WHEN_UNDEFINED
+    );
+  }
+
   // ──────────────────────────── Private helpers ──────────────────────────── //
 
   /** POSITIVE availability = recurring (StaffSchedule ∩ WorkingHour) ∪ CalendarSlots. */
@@ -531,6 +1052,23 @@ export class AvailabilityService {
     dateStr: string,
     zone: string,
   ): Promise<Interval[]> {
+<<<<<<< HEAD
+=======
+    return this.rosterToIntervals(
+      await this.rosterHhmm(tenantId, branchId, staffId, dateStr),
+      dateStr,
+      zone,
+    );
+  }
+
+  /** The staff member's local 'HH:MM' windows on `dateStr`, as the Staff module reports them. */
+  private async rosterHhmm(
+    tenantId: string,
+    branchId: string,
+    staffId: string,
+    dateStr: string,
+  ): Promise<{ start: string; end: string }[]> {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const avail: any = await this.staffSchedule.getAvailability(
       tenantId,
       branchId,
@@ -538,13 +1076,129 @@ export class AvailabilityService {
     );
     if (!avail?.open || !Array.isArray(avail.staff)) return [];
     const mine = avail.staff.find((s: any) => s.staffId === staffId);
-    if (!mine) return [];
-    // Working-hours 'HH:MM' are LOCAL wall-clock for the branch; convert each to
-    // an absolute UTC instant on the local date (DST-correct).
-    return mine.windows.map((w: { start: string; end: string }) => ({
+    return mine?.windows ?? [];
+  }
+
+  /**
+   * Working-hours 'HH:MM' are LOCAL wall-clock for the branch; convert each to
+   * an absolute UTC instant on the local date (DST-correct).
+   */
+  private rosterToIntervals(
+    roster: { start: string; end: string }[],
+    dateStr: string,
+    zone: string,
+  ): Interval[] {
+    return roster.map((w) => ({
       start: zonedHhmmToUtc(dateStr, w.start, zone),
       end: zonedHhmmToUtc(dateStr, w.end, zone),
     }));
+  }
+
+  // ─────────────── Range preload (P2-2) — same rules, fewer reads ─────────── //
+
+  /**
+   * One read of each source for a whole date range. The per-day filters below
+   * reproduce each source query's own predicate exactly, so a day computed
+   * from this data equals the day computed from per-day queries.
+   */
+  private async preloadRange(
+    tenantId: string,
+    branchId: string,
+    staffId: string,
+    fromYmd: string,
+    toYmd: string,
+    zone: string,
+    bufferMinutes?: number,
+  ): Promise<RangePreload> {
+    const rangeStart = zonedDayBoundsUtc(fromYmd, zone).dayStart;
+    const rangeEnd = zonedDayBoundsUtc(toYmd, zone).dayEnd;
+    const [holidays, timeOff, blocked, calendarSlots, occupying] =
+      await Promise.all([
+        this.holidayService.findCandidates(tenantId, branchId),
+        this.staffTimeOff.findOverlappingRange(
+          tenantId,
+          staffId,
+          fromYmd,
+          toYmd,
+        ),
+        this.blockedService.findOverlapping(
+          tenantId,
+          branchId,
+          rangeStart,
+          rangeEnd,
+          staffId,
+        ),
+        this.slotService.findAvailableForDay(
+          tenantId,
+          branchId,
+          rangeStart,
+          rangeEnd,
+          staffId,
+        ),
+        this.findOccupying(tenantId, branchId, rangeStart, rangeEnd, {
+          staffId,
+          bufferMinutes,
+        }),
+      ]);
+    return {
+      holidays,
+      timeOff,
+      blocked,
+      calendarSlots,
+      occupying,
+      rosterByWeekday: new Map(),
+    };
+  }
+
+  /** Same result as {@link computePositiveWindows}, from the preloaded range. */
+  private async positiveFromPreload(
+    tenantId: string,
+    branchId: string,
+    staffId: string,
+    dateStr: string,
+    dayStart: Date,
+    dayEnd: Date,
+    zone: string,
+    pre: RangePreload,
+  ): Promise<Interval[]> {
+    // The roster depends on the weekday only (a day this staff member is on
+    // leave never reaches here), so one lookup serves every date sharing it.
+    const weekday = new Date(`${dateStr}T00:00:00.000Z`).getUTCDay();
+    let roster = pre.rosterByWeekday.get(weekday);
+    if (!roster) {
+      roster = this.rosterHhmm(tenantId, branchId, staffId, dateStr);
+      pre.rosterByWeekday.set(weekday, roster);
+    }
+    const recurring = this.rosterToIntervals(await roster, dateStr, zone);
+    const slotWindows = pre.calendarSlots
+      .filter((s) => s.start_time < dayEnd && s.end_time > dayStart)
+      .map((s) => ({
+        start: maxDate(s.start_time, dayStart),
+        end: minDate(s.end_time, dayEnd),
+      }));
+    return mergeIntervals([...recurring, ...slotWindows]);
+  }
+
+  /** Same result as {@link busyIntervals}, from the preloaded range. */
+  private busyFromPreload(
+    dayStart: Date,
+    dayEnd: Date,
+    bufferMinutes: number | undefined,
+    pre: RangePreload,
+  ): Interval[] {
+    const bufferMs = (bufferMinutes ?? 0) * 60_000;
+    return [
+      ...pre.blocked
+        .filter((b) => b.start_time < dayEnd && b.end_time > dayStart)
+        .map((b) => ({ start: b.start_time, end: b.end_time })),
+      ...pre.occupying
+        .filter(
+          (a) =>
+            a.start_at.getTime() < dayEnd.getTime() + bufferMs &&
+            a.end_at.getTime() > dayStart.getTime() - bufferMs,
+        )
+        .map((a) => ({ start: a.start_at, end: a.end_at })),
+    ];
   }
 
   private async busyIntervals(

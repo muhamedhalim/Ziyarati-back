@@ -1,3 +1,5 @@
+import { ConfigService } from '@nestjs/config';
+
 /**
  * Platform-level billing constants.
  *
@@ -38,6 +40,52 @@ export enum OverrideStatus {
 }
 
 /**
+<<<<<<< HEAD
+=======
+ * Bounds on a TIME-BOXED free-access grant, in days.
+ *
+ * The API is the authority on these, never the console: the slider on
+ * `/platform/feature-flags` merely mirrors them, and a caller that bypasses
+ * the UI is refused by `GrantOverrideDto`/`ExtendOverrideDto` and again by
+ * `FreeAccessOverrideService` — which seeds and other in-process callers reach
+ * without passing through a DTO at all.
+ *
+ * MIN is 1: a zero-day grant is indistinguishable from not granting, and a
+ * negative one back-dates `ends_at` into the past — a grant already expired
+ * the instant it is written. MAX is 365: a comp longer than a year is a
+ * commercial decision that should be re-made deliberately rather than reached
+ * by dragging a slider. Omitting `durationDays` remains the explicit,
+ * unbounded UNLIMITED grant; that is a separate and visible choice, and these
+ * bounds deliberately do not constrain it.
+ */
+export const FREE_ACCESS_MIN_DURATION_DAYS = 1;
+export const FREE_ACCESS_MAX_DURATION_DAYS = 365;
+
+/**
+ * The `/platform/billing/overview` "expiring" filter bucket boundary — an
+ * ADMIN-VISIBILITY grouping only ("show me clinics losing free access soon"),
+ * independent of the 48h server-side expiry-warning notice window
+ * (`FreeAccessNoticeService`'s sweep). An ACTIVE, time-boxed override with
+ * `daysRemaining <= this` is "expiring"; otherwise "active".
+ */
+export const FREE_ACCESS_OVERVIEW_EXPIRING_SOON_DAYS = 7;
+
+/**
+ * Rollout kill switch for the free-access notice pipeline (start notice +
+ * 48h expiry warning). Checked by BOTH `FreeAccessOverrideService.grant`
+ * (whether to write the start-notice outbox row at all) and
+ * `FreeAccessNoticeService.sweepExpiring` (whether to claim anything) — one
+ * function so the two can never read the flag differently. Defaults ON;
+ * flip to 'false' only for the brief window between deploying the schema/API
+ * and deploying the worker that knows the job name (see the plan's
+ * Deployment Plan §19).
+ */
+export function freeAccessNoticesEnabled(config: ConfigService): boolean {
+  return config.get<string>('FREE_ACCESS_NOTICES_ENABLED', 'true') !== 'false';
+}
+
+/**
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * `AccessSource` now lives with the rest of the decision shape in
  * `tenant-access-decision.ts` — re-exported here so the many existing
  * `from './platform-billing.constants'` imports keep working. The string

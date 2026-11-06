@@ -115,11 +115,21 @@ describe('ConversationSessionService', () => {
         session: { context: { recalledMemories: [{ content: 'real' }] } },
       });
 
+<<<<<<< HEAD
       await service.patchFromClient(TENANT, CONV, {
         context: { recalledMemories: [{ content: 'injected' }] },
       });
 
       expect(persisted().context).toEqual({
+=======
+      const merged = await service.patchFromClient(TENANT, CONV, {
+        context: { recalledMemories: [{ content: 'injected' }] },
+      });
+
+      // Nothing changed, so (Step 11) nothing is written: judge the result.
+      expect(conversations.save).not.toHaveBeenCalled();
+      expect(merged.context).toEqual({
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         recalledMemories: [{ content: 'real' }],
       });
     });
@@ -127,10 +137,18 @@ describe('ConversationSessionService', () => {
     it('drops unknown keys silently rather than rejecting (no probe signal)', async () => {
       conversations.findOne.mockResolvedValueOnce({ id: CONV, session: {} });
 
+<<<<<<< HEAD
       await expect(
         service.patchFromClient(TENANT, CONV, { notARealKey: 'x' } as never),
       ).resolves.toBeDefined();
       expect(persisted()).not.toHaveProperty('notARealKey');
+=======
+      const merged = await service.patchFromClient(TENANT, CONV, {
+        notARealKey: 'x',
+      } as never);
+      expect(merged).not.toHaveProperty('notARealKey');
+      expect(conversations.save).not.toHaveBeenCalled();
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('applies every client-owned key', async () => {
@@ -179,9 +197,17 @@ describe('ConversationSessionService', () => {
         session: { language: 'ar' },
       });
 
+<<<<<<< HEAD
       await service.patch(TENANT, CONV, { language: undefined });
 
       expect(persisted()).toMatchObject({ language: 'ar' });
+=======
+      const merged = await service.patch(TENANT, CONV, {
+        language: undefined,
+      });
+
+      expect(merged).toMatchObject({ language: 'ar' });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     // AI-006: unlike `undefined` (preserves the value, above), SESSION_UNSET
@@ -227,4 +253,65 @@ describe('ConversationSessionService', () => {
       expect(stored).toBeFalsy(); // any `if (session.selectedDoctorId)` reader already treats this as unset
     });
   });
+<<<<<<< HEAD
+=======
+
+  describe('no write when nothing changed (Step 11)', () => {
+    const seed = (session: Record<string, unknown>, extra = {}) =>
+      conversations.findOne.mockResolvedValue({
+        id: CONV,
+        channel: 'WHATSAPP',
+        language: 'ar',
+        session,
+        ...extra,
+      });
+
+    it('patch skips the save when the merge changes nothing', async () => {
+      seed({ context: { customerId: 'c1' } });
+      await service.patch(TENANT, CONV, { context: { customerId: 'c1' } });
+      expect(conversations.save).not.toHaveBeenCalled();
+    });
+
+    it('patch still saves a real change', async () => {
+      seed({ context: { customerId: 'c1' } });
+      await service.patch(TENANT, CONV, { context: { customerId: 'c2' } });
+      expect(conversations.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('touchChannel skips the save on a repeat turn from the same channel', async () => {
+      seed({
+        activeChannel: 'WHATSAPP',
+        channelHistory: [{ channel: 'WHATSAPP', at: '2026-01-01T00:00:00Z' }],
+        language: 'ar',
+      });
+      await service.touchChannel(TENANT, CONV, {
+        channel: 'WHATSAPP',
+        language: 'ar',
+      });
+      expect(conversations.save).not.toHaveBeenCalled();
+    });
+
+    it('touchChannel saves when the channel switches', async () => {
+      seed({
+        activeChannel: 'WHATSAPP',
+        channelHistory: [{ channel: 'WHATSAPP', at: '2026-01-01T00:00:00Z' }],
+      });
+      await service.touchChannel(TENANT, CONV, { channel: 'WEB' as never });
+      expect(conversations.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('touchChannel saves when the language changes', async () => {
+      seed({
+        activeChannel: 'WHATSAPP',
+        channelHistory: [{ channel: 'WHATSAPP', at: '2026-01-01T00:00:00Z' }],
+        language: 'ar',
+      });
+      await service.touchChannel(TENANT, CONV, {
+        channel: 'WHATSAPP',
+        language: 'en',
+      });
+      expect(conversations.save).toHaveBeenCalledTimes(1);
+    });
+  });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

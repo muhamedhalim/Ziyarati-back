@@ -4,6 +4,7 @@ import {
   Column,
   ManyToOne,
   CreateDateColumn,
+  Check,
 } from 'typeorm';
 
 import { Tenant } from '../SaaS-Core/Tenant';
@@ -12,6 +13,7 @@ import { User } from '../Auth&RBAC/User';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
 
 @Entity('refunds')
+@Check('CHK_refunds_amount_positive', '"amount" > 0')
 export class Refund {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -53,7 +55,7 @@ export class Refund {
   /**
    * Gateway-side refund identifier. For refunds we initiate, this is the
    * provider's refund id; for refunds reconciled from a webhook (e.g. a refund
-   * issued in the Moyasar dashboard), it is `recon:<eventId>`. A partial UNIQUE
+   * issued in the gateway dashboard), it is `recon:<eventId>`. A partial UNIQUE
    * index (created by PaymentsSchemaBootstrap / migration) makes reconciliation
    * idempotent at the DB level.
    */
@@ -65,6 +67,6 @@ export class Refund {
   })
   processed_by?: User;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ type: 'timestamptz' })
   created_at!: Date;
 }

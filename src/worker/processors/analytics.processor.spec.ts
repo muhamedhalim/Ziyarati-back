@@ -1,3 +1,5 @@
+import { UnrecoverableError } from 'bullmq';
+
 import { AnalyticsProcessor } from './analytics.processor';
 import { DashboardMetricService } from '../../modules/analytics/dashboard-metric.service';
 import { DailyReportService } from '../../modules/analytics/daily-report.service';
@@ -7,6 +9,10 @@ import { WorkerTenantsService } from '../worker-tenants.service';
 import { QueueService } from '../../queue/queue.service';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { JOB } from '../../queue/queue.constants';
+import { InvoiceDocumentService } from '../../modules/payments/invoice-document.service';
+import { DocumentRendererService } from '../../modules/documents/document-renderer.service';
+import { StorageService } from '../../modules/storage/storage.service';
+import { ReportExportService } from '../../modules/report-export/report-export.service';
 
 describe('AnalyticsProcessor', () => {
   let processor: AnalyticsProcessor;
@@ -20,6 +26,17 @@ describe('AnalyticsProcessor', () => {
     enqueueAnalyticsReportBulk: jest.Mock;
     enqueueAnalyticsReportMonthlyBulk: jest.Mock;
   };
+<<<<<<< HEAD
+=======
+  let invoiceDocuments: {
+    buildDocumentData: jest.Mock;
+    localeFor: jest.Mock;
+    markRendered: jest.Mock;
+  };
+  let renderer: { render: jest.Mock };
+  let storage: { upload: jest.Mock };
+  let reportExport: { generateExport: jest.Mock };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   beforeEach(() => {
     dashboard = { refresh: jest.fn().mockResolvedValue({ ok: true }) };
@@ -38,6 +55,25 @@ describe('AnalyticsProcessor', () => {
       enqueueAnalyticsAggregateBulk: jest.fn().mockResolvedValue(undefined),
       enqueueAnalyticsReportBulk: jest.fn().mockResolvedValue(undefined),
       enqueueAnalyticsReportMonthlyBulk: jest.fn().mockResolvedValue(undefined),
+<<<<<<< HEAD
+=======
+    };
+    invoiceDocuments = {
+      buildDocumentData: jest
+        .fn()
+        .mockResolvedValue({ invoiceNumber: 'INV-1' }),
+      localeFor: jest.fn().mockResolvedValue('en'),
+      markRendered: jest.fn().mockResolvedValue(undefined),
+    };
+    renderer = {
+      render: jest.fn().mockResolvedValue(Buffer.from('pdf-bytes')),
+    };
+    storage = {
+      upload: jest.fn().mockResolvedValue({ storageKey: 't1/invoices/x.pdf' }),
+    };
+    reportExport = {
+      generateExport: jest.fn().mockResolvedValue(undefined),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     };
     processor = new AnalyticsProcessor(
       dashboard as unknown as DashboardMetricService,
@@ -48,6 +84,13 @@ describe('AnalyticsProcessor', () => {
       queue as unknown as QueueService,
       new TenantContextService(),
       { assertAuthorized: jest.fn().mockResolvedValue(undefined) } as any,
+<<<<<<< HEAD
+=======
+      invoiceDocuments as unknown as InvoiceDocumentService,
+      renderer as unknown as DocumentRendererService,
+      storage as unknown as StorageService,
+      reportExport as unknown as ReportExportService,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   });
 
@@ -123,10 +166,60 @@ describe('AnalyticsProcessor', () => {
     expect(monthly.generate).toHaveBeenCalledWith(
       't1',
       expect.objectContaining({ month: '2026-07' }),
+<<<<<<< HEAD
+=======
+      { skipWhenNoActiveBranches: true },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   });
 
   /**
+<<<<<<< HEAD
+=======
+   * Root cause of the permanent red "failed" count on /platform/monitoring:
+   * the nightly sweep fans out to a tenant with no active branch, generate()
+   * threw a 422, BullMQ retried it 5x and parked it in `failed` every night
+   * (prod job ids analytics-daily-<tenant>-<date>, 2026-10-14 … 2026-10-21).
+   */
+  it('generateReport per-tenant daily for a tenant with no active branch completes as a recorded skip', async () => {
+    const skipped = { generated: [], failed: [], skipped: 'no_active_branches' };
+    daily.generate.mockResolvedValueOnce(skipped);
+    await expect(
+      processor.process({
+        name: JOB.ANALYTICS_GENERATE_REPORT,
+        data: { tenantId: 't1', kind: 'daily', date: '2026-10-21' },
+      } as any),
+    ).resolves.toEqual(skipped);
+    expect(daily.generate).toHaveBeenCalledWith(
+      't1',
+      { date: '2026-10-21', branchId: undefined },
+      { skipWhenNoActiveBranches: true },
+    );
+  });
+
+  it('generateReport per-tenant monthly for a tenant with no active branch completes as a recorded skip', async () => {
+    const skipped = { generated: [], failed: [], skipped: 'no_active_branches' };
+    monthly.generate.mockResolvedValueOnce(skipped);
+    await expect(
+      processor.process({
+        name: JOB.ANALYTICS_GENERATE_REPORT,
+        data: { tenantId: 't1', kind: 'monthly', month: '2026-10' },
+      } as any),
+    ).resolves.toEqual(skipped);
+  });
+
+  it('generateReport still throws a real (transient) error so BullMQ retries and, if exhausted, records it as failed', async () => {
+    daily.generate.mockRejectedValueOnce(new Error('connect ECONNREFUSED 10.0.0.1:5432'));
+    await expect(
+      processor.process({
+        name: JOB.ANALYTICS_GENERATE_REPORT,
+        data: { tenantId: 't1', kind: 'daily', date: '2026-10-21' },
+      } as any),
+    ).rejects.toThrow('ECONNREFUSED');
+  });
+
+  /**
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * FND-014 — before the fix, a `kind: 'monthly'` sweep (tenantId null) fell
    * through to the DAILY sweep unconditionally (it never inspected `kind`),
    * silently fanning out `kind: 'daily'` per-tenant jobs for "yesterday"
@@ -165,5 +258,92 @@ describe('AnalyticsProcessor', () => {
     } finally {
       jest.useRealTimers();
     }
+<<<<<<< HEAD
+=======
+  });
+
+  describe('T183 — analytics.exportGenerate job routing', () => {
+    it('delegates to ReportExportService.generateExport, never touching report generation', async () => {
+      await processor.process({
+        name: JOB.ANALYTICS_EXPORT_GENERATE,
+        data: { tenantId: 't1', exportJobId: 'job-1' },
+      } as any);
+
+      expect(reportExport.generateExport).toHaveBeenCalledWith('t1', 'job-1');
+      expect(daily.generate).not.toHaveBeenCalled();
+      expect(monthly.generate).not.toHaveBeenCalled();
+    });
+
+    it('throws (payload guard) when exportJobId is missing, never reaching the service', async () => {
+      await expect(
+        processor.process({
+          name: JOB.ANALYTICS_EXPORT_GENERATE,
+          data: { tenantId: 't1' },
+        } as any),
+      ).rejects.toThrow();
+      expect(reportExport.generateExport).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('T095 — analytics.invoiceDocument job routing', () => {
+    it('renders, uploads and persists the document key/version, never touching report generation', async () => {
+      const res = await processor.process({
+        name: JOB.ANALYTICS_INVOICE_DOCUMENT,
+        data: { tenantId: 't1', invoiceId: 'inv-1', documentVersion: 2 },
+      } as any);
+
+      expect(invoiceDocuments.buildDocumentData).toHaveBeenCalledWith(
+        't1',
+        'inv-1',
+      );
+      expect(invoiceDocuments.localeFor).toHaveBeenCalledWith('t1');
+      expect(renderer.render).toHaveBeenCalled();
+      expect(storage.upload).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: 't1',
+          mimeType: 'application/pdf',
+        }),
+      );
+      expect(invoiceDocuments.markRendered).toHaveBeenCalledWith(
+        't1',
+        'inv-1',
+        2,
+        't1/invoices/x.pdf',
+      );
+      expect(res).toEqual({ documentKey: 't1/invoices/x.pdf' });
+      expect(daily.generate).not.toHaveBeenCalled();
+      expect(monthly.generate).not.toHaveBeenCalled();
+    });
+
+    /**
+     * T095's own regression guard: `AnalyticsProcessor.process` used to be
+     * an if-chain whose final fall-through treated ANY unmatched job name
+     * as `analytics.generateReport`. A new job name added without its own
+     * branch must fail loudly (UnrecoverableError), never silently execute
+     * report generation against a mismatched payload.
+     */
+    it('an unknown job name throws UnrecoverableError instead of falling through to report generation', async () => {
+      await expect(
+        processor.process({
+          name: 'analytics.someFutureJobNobodyBranchedOn',
+          data: { tenantId: 't1' },
+        } as any),
+      ).rejects.toBeInstanceOf(UnrecoverableError);
+      expect(daily.generate).not.toHaveBeenCalled();
+      expect(monthly.generate).not.toHaveBeenCalled();
+    });
+
+    it('analytics.generateReport itself still routes correctly alongside the new branch', async () => {
+      await processor.process({
+        name: JOB.ANALYTICS_GENERATE_REPORT,
+        data: { tenantId: 't1', date: '2026-07-01' },
+      } as any);
+      expect(daily.generate).toHaveBeenCalledWith(
+        't1',
+        expect.objectContaining({ date: '2026-07-01' }),
+        { skipWhenNoActiveBranches: true },
+      );
+    });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 });

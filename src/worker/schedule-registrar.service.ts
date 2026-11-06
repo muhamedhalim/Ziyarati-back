@@ -1,21 +1,39 @@
-import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnApplicationBootstrap,
+  OnModuleDestroy,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { JOB, QUEUE } from '../queue/queue.constants';
 import { QueueService } from '../queue/queue.service';
+<<<<<<< HEAD
 import { AnalyticsGenerateReportJob } from '../queue/job-data.interface';
+=======
+import {
+  AnalyticsGenerateReportJob,
+  PaymentsProviderReconcileJob,
+} from '../queue/job-data.interface';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * Registers the platform's REPEATABLE (cron) jobs on worker startup, using
  * BullMQ's native repeatable jobs — no separate scheduling framework. Each is a
  * global sweep (tenantId null) whose processor fans out per-tenant work.
  * Registration is idempotent (BullMQ dedups by repeat key), so running multiple
- * worker replicas does not create duplicate schedules. Wrapped in try/catch so a
- * transient Redis outage at boot doesn't crash the worker.
+ * worker replicas does not create duplicate schedules. A transient Redis outage at boot
+ * doesn't crash the worker - and (CR-29) doesn't leave it without schedules either: a failed
+ * registration is retried with backoff until it succeeds. Because registration is idempotent a
+ * retry that re-registers jobs the first attempt already added is harmless.
  */
 @Injectable()
-export class ScheduleRegistrarService implements OnApplicationBootstrap {
+export class ScheduleRegistrarService
+  implements OnApplicationBootstrap, OnModuleDestroy
+{
   private readonly logger = new Logger('ScheduleRegistrar');
+  private retryTimer?: NodeJS.Timeout;
+  private stopped = false;
 
   constructor(
     private readonly queue: QueueService,
@@ -23,44 +41,221 @@ export class ScheduleRegistrarService implements OnApplicationBootstrap {
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
+    if (!(await this.tryRegister())) this.scheduleRetry(1);
+  }
+
+  onModuleDestroy(): void {
+    this.stopped = true;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+  }
+
+  /** 5 s, 10 s, 20 s, 40 s, then every 60 s - for as long as Redis stays unreachable. */
+  private scheduleRetry(attempt: number): void {
+    if (this.stopped) return;
+    const delayMs = Math.min(5_000 * 2 ** (attempt - 1), 60_000);
+    this.retryTimer = setTimeout(() => {
+      void (async () => {
+        if (this.stopped) return;
+        if (!(await this.tryRegister())) this.scheduleRetry(attempt + 1);
+        else
+          this.logger.log(
+            `Repeatable jobs registered after ${attempt} retr${attempt === 1 ? 'y' : 'ies'}`,
+          );
+      })();
+    }, delayMs);
+    this.retryTimer.unref?.();
+  }
+
+  private async tryRegister(): Promise<boolean> {
     try {
+      await this.registerAll();
+      return true;
+    } catch (err) {
+      this.logger.error(
+        `Could not register repeatable jobs (is Redis reachable?) - will retry: ${(err as Error)?.message}`,
+      );
+      return false;
+    }
+  }
+
+  private async registerAll(): Promise<void> {
+    {
       // Daily report generation sweep — 00:30 UTC.
+<<<<<<< HEAD
       await this.queue.addRepeatable(QUEUE.ANALYTICS, JOB.ANALYTICS_GENERATE_REPORT, { tenantId: null }, '30 0 * * *');
+=======
+      await this.queue.addRepeatable(
+        QUEUE.ANALYTICS,
+        JOB.ANALYTICS_GENERATE_REPORT,
+        { tenantId: null },
+        '30 0 * * *',
+      );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Monthly report generation sweep (FND-014 — previously manual-only) —
       // 00:35 UTC on the 1st of each month: offset 5 minutes after the daily
       // tick above so the two sweeps don't contend for the same instant, and
       // scheduled for the 1st so it reports on the month that just completed.
+<<<<<<< HEAD
       const monthlyReportTick: AnalyticsGenerateReportJob = { tenantId: null, kind: 'monthly' };
       await this.queue.addRepeatable(QUEUE.ANALYTICS, JOB.ANALYTICS_GENERATE_REPORT, monthlyReportTick, '35 0 1 * *');
+=======
+      const monthlyReportTick: AnalyticsGenerateReportJob = {
+        tenantId: null,
+        kind: 'monthly',
+      };
+      await this.queue.addRepeatable(
+        QUEUE.ANALYTICS,
+        JOB.ANALYTICS_GENERATE_REPORT,
+        monthlyReportTick,
+        '35 0 1 * *',
+      );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Dashboard metric aggregation sweep — hourly.
-      await this.queue.addRepeatable(QUEUE.ANALYTICS, JOB.ANALYTICS_AGGREGATE, { tenantId: null }, '0 * * * *');
+      await this.queue.addRepeatable(
+        QUEUE.ANALYTICS,
+        JOB.ANALYTICS_AGGREGATE,
+        { tenantId: null },
+        '0 * * * *',
+      );
       // Analytics event retention purge — 03:15 UTC daily.
-      await this.queue.addRepeatable(QUEUE.ANALYTICS, JOB.ANALYTICS_CLEANUP, { tenantId: null }, '15 3 * * *');
+      await this.queue.addRepeatable(
+        QUEUE.ANALYTICS,
+        JOB.ANALYTICS_CLEANUP,
+        { tenantId: null },
+        '15 3 * * *',
+      );
       // Settlement batching sweep — 01:00 UTC.
-      await this.queue.addRepeatable(QUEUE.SETTLEMENTS, JOB.SETTLEMENTS_PROCESS, { tenantId: null }, '0 1 * * *');
+      await this.queue.addRepeatable(
+        QUEUE.SETTLEMENTS,
+        JOB.SETTLEMENTS_PROCESS,
+        { tenantId: null },
+        '0 1 * * *',
+      );
       // Subscription renewal/expiry check — 02:00 UTC.
-      await this.queue.addRepeatable(QUEUE.SUBSCRIPTIONS, JOB.SUBSCRIPTIONS_RENEWAL_CHECK, { tenantId: null }, '0 2 * * *');
+      await this.queue.addRepeatable(
+        QUEUE.SUBSCRIPTIONS,
+        JOB.SUBSCRIPTIONS_RENEWAL_CHECK,
+        { tenantId: null },
+        '0 2 * * *',
+      );
+      // Spec 014 (Clinic Platform Completion) S5 — recurring billing sweep,
+      // bills subscriptions due for renewal. 02:15 UTC, offset 15 minutes
+      // after the renewal/expiry check above so the two never contend for
+      // the same instant on the shared `subscriptions` queue.
+      await this.queue.addRepeatable(
+        QUEUE.SUBSCRIPTIONS,
+        JOB.SUBSCRIPTIONS_RENEWAL_BILL,
+        { tenantId: null },
+        '15 2 * * *',
+      );
+      // Cancels subscriptions that never got paid (PENDING_PAYMENT past its TTL). 02:30 UTC,
+      // after the renewal check (02:00) and bill (02:15) on the same queue.
+      await this.queue.addRepeatable(
+        QUEUE.SUBSCRIPTIONS,
+        JOB.SUBSCRIPTIONS_PENDING_PAYMENT_EXPIRY,
+        { tenantId: null },
+        '30 2 * * *',
+      );
       // Refund recovery / reaper sweep — every 5 minutes (R2).
-      await this.queue.addRepeatable(QUEUE.REFUNDS, JOB.REFUNDS_REAP, { tenantId: null }, '*/5 * * * *');
+      await this.queue.addRepeatable(
+        QUEUE.REFUNDS,
+        JOB.REFUNDS_REAP,
+        { tenantId: null },
+        '*/5 * * * *',
+      );
       // Payment reconciliation sweep — every 10 minutes (webhook-loss recovery).
-      await this.queue.addRepeatable(QUEUE.PAYMENTS, JOB.PAYMENTS_RECONCILE, { tenantId: null }, '*/10 * * * *');
+      await this.queue.addRepeatable(
+        QUEUE.PAYMENTS,
+        JOB.PAYMENTS_RECONCILE,
+        { tenantId: null },
+        '*/10 * * * *',
+      );
+      // Releases the slot of a booking that was never paid (default 15 minutes) — every 2 minutes.
+      await this.queue.addRepeatable(
+        QUEUE.PAYMENTS,
+        JOB.PAYMENTS_EXPIRE_UNPAID_BOOKINGS,
+        { tenantId: null },
+        '*/2 * * * *',
+      );
+      // Provider reconciliation (Tap Phase 5): fees, payouts, discrepancies, from the
+      // gateway's own reports. Daily over a 3-day look-back (a late charge or payout is
+      // still caught) at 03:00 UTC, and weekly over Tap's whole 30-day window. Does
+      // nothing unless PAYMENT_PROVIDER=tap with a key. Read-only toward Tap.
+      await this.queue.addRepeatable(
+        QUEUE.PAYMENTS,
+        JOB.PAYMENTS_PROVIDER_RECONCILE,
+        { tenantId: null, lookbackDays: 3 } as PaymentsProviderReconcileJob,
+        '0 3 * * *',
+      );
+      await this.queue.addRepeatable(
+        QUEUE.PAYMENTS,
+        JOB.PAYMENTS_PROVIDER_RECONCILE,
+        { tenantId: null, lookbackDays: 30 } as PaymentsProviderReconcileJob,
+        '0 4 * * 0',
+      );
       // Notification durability sweep — every minute (reclaim stale PROCESSING +
       // re-enqueue due-but-unsent rows). Idempotent via deterministic jobId.
-      await this.queue.addRepeatable(QUEUE.NOTIFICATIONS, JOB.NOTIFICATIONS_REAP, { tenantId: null }, '* * * * *');
+      await this.queue.addRepeatable(
+        QUEUE.NOTIFICATIONS,
+        JOB.NOTIFICATIONS_REAP,
+        { tenantId: null },
+        '* * * * *',
+      );
       // Platform log retention purge — 03:30 UTC daily.
+<<<<<<< HEAD
       await this.queue.addRepeatable(QUEUE.PLATFORM, JOB.PLATFORM_LOG_CLEANUP, { tenantId: null }, '30 3 * * *');
       // AUTH-005: expired refresh_tokens / password_resets retention purge —
       // 03:45 UTC daily, offset 15 minutes after the log purge above so the two
       // sweeps on this same queue never contend for the same instant.
       await this.queue.addRepeatable(QUEUE.PLATFORM, JOB.PLATFORM_AUTH_TOKEN_CLEANUP, { tenantId: null }, '45 3 * * *');
+=======
+      await this.queue.addRepeatable(
+        QUEUE.PLATFORM,
+        JOB.PLATFORM_LOG_CLEANUP,
+        { tenantId: null },
+        '30 3 * * *',
+      );
+      // AUTH-005: expired refresh_tokens / password_resets retention purge —
+      // 03:45 UTC daily, offset 15 minutes after the log purge above so the two
+      // sweeps on this same queue never contend for the same instant.
+      await this.queue.addRepeatable(
+        QUEUE.PLATFORM,
+        JOB.PLATFORM_AUTH_TOKEN_CLEANUP,
+        { tenantId: null },
+        '45 3 * * *',
+      );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Scheduled usage-report tick — hourly (runs schedules that are due).
-      await this.queue.addRepeatable(QUEUE.USAGE_REPORT, JOB.USAGE_REPORT_TICK, { tenantId: null }, '5 * * * *');
+      await this.queue.addRepeatable(
+        QUEUE.USAGE_REPORT,
+        JOB.USAGE_REPORT_TICK,
+        { tenantId: null },
+        '5 * * * *',
+      );
       // Long-term AI memory expiry purge — 04:00 UTC daily.
+<<<<<<< HEAD
       await this.queue.addRepeatable(QUEUE.AI, JOB.AI_MEMORY_CLEANUP, { tenantId: null }, '0 4 * * *');
       // AI-008 (FR-029c): attempt-only ai_tool_calls retention purge — 04:30
       // UTC daily, offset from AI_MEMORY_CLEANUP (04:00) and
       // ANALYTICS_CLEANUP (03:15) so the three sweeps do not contend.
       await this.queue.addRepeatable(QUEUE.AI, JOB.AI_TOOL_CALL_RETENTION, { tenantId: null }, '30 4 * * *');
+=======
+      await this.queue.addRepeatable(
+        QUEUE.AI,
+        JOB.AI_MEMORY_CLEANUP,
+        { tenantId: null },
+        '0 4 * * *',
+      );
+      // AI-008 (FR-029c): attempt-only ai_tool_calls retention purge — 04:30
+      // UTC daily, offset from AI_MEMORY_CLEANUP (04:00) and
+      // ANALYTICS_CLEANUP (03:15) so the three sweeps do not contend.
+      await this.queue.addRepeatable(
+        QUEUE.AI,
+        JOB.AI_TOOL_CALL_RETENTION,
+        { tenantId: null },
+        '30 4 * * *',
+      );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // AI batch poll sweep — polls live OpenAI batches and processes terminal
       // ones. Cheap no-op when batch is unconfigured. Cadence is env-tunable.
       await this.queue.addRepeatable(
@@ -73,16 +268,126 @@ export class ScheduleRegistrarService implements OnApplicationBootstrap {
       // (gap-closure pass — see docs/CACHING_QUEUES_AUDIT.md §0.8.8). Lock-
       // guarded in IntegrationRecoveryProcessor so a stalled-job redelivery
       // can't run the sweep twice concurrently.
+<<<<<<< HEAD
       await this.queue.addRepeatable(QUEUE.INTEGRATION_MAINTENANCE, JOB.INTEGRATION_RECOVER_STALE, { tenantId: null }, '*/2 * * * *');
+=======
+      await this.queue.addRepeatable(
+        QUEUE.INTEGRATION_MAINTENANCE,
+        JOB.INTEGRATION_RECOVER_STALE,
+        { tenantId: null },
+        '*/2 * * * *',
+      );
+      // Integration retention purge — 03:50 UTC daily, offset 5 minutes after
+      // the auth-token purge (03:45) and clear of the other daily sweeps.
+      // Bounds integration_idempotency_keys / integration_inbound_events /
+      // integration_oauth_states, which previously grew without limit (their
+      // purge methods existed but nothing scheduled them). Lock-guarded in
+      // IntegrationRecoveryProcessor.
+      await this.queue.addRepeatable(
+        QUEUE.INTEGRATION_MAINTENANCE,
+        JOB.INTEGRATION_PURGE_EXPIRED,
+        { tenantId: null },
+        '50 3 * * *',
+      );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Campaign dead-letter recovery sweep (FND-020) — every 5 minutes.
       // Lock-guarded in CampaignDlqRecoveryProcessor, mirrors the integration
       // recovery sweep above exactly. A dead-lettered recipient whose DLQ
       // write failed sits for at most DLQ_RECOVERY_GRACE_MS (60s) before the
       // NEXT tick picks it up.
+<<<<<<< HEAD
       await this.queue.addRepeatable(QUEUE.CAMPAIGNS_MAINTENANCE, JOB.CAMPAIGNS_RECOVER_DLQ, { tenantId: null }, '*/5 * * * *');
       this.logger.log('Repeatable jobs registered (analytics ×4, settlements, subscriptions, refunds-reaper, notifications-reaper, platform-log-cleanup, usage-report-tick, ai-batch-poll, integration-recover-stale, campaigns-recover-dlq)');
     } catch (err) {
       this.logger.error(`Could not register repeatable jobs (is Redis reachable?): ${(err as Error)?.message}`);
+=======
+      await this.queue.addRepeatable(
+        QUEUE.CAMPAIGNS_MAINTENANCE,
+        JOB.CAMPAIGNS_RECOVER_DLQ,
+        { tenantId: null },
+        '*/5 * * * *',
+      );
+
+      // Spec 014 (Clinic Platform Completion) — S9. Expires waitlist offers
+      // past their deadline — every 5 minutes, mirroring the other short-
+      // interval recovery sweeps above.
+      await this.queue.addRepeatable(
+        QUEUE.PLATFORM,
+        JOB.PLATFORM_WAITLIST_EXPIRY,
+        { tenantId: null },
+        '*/5 * * * *',
+      );
+      // S10 — closes out each branch's patient queue after ITS OWN local
+      // midnight. Hourly because the sweep judges every entry against its
+      // branch timezone (`closeUnresolvedEntries`); an hour with nothing past
+      // midnight is a cheap no-op, and re-running is idempotent.
+      await this.queue.addRepeatable(
+        QUEUE.PLATFORM,
+        JOB.PLATFORM_QUEUE_DAY_CLOSE,
+        { tenantId: null },
+        '50 * * * *',
+      );
+      // S13 — expires stale report-export downloads. 04:45 UTC, offset after
+      // AI_TOOL_CALL_RETENTION (04:30) so the two `platform`/`ai`-queue daily
+      // sweeps around that hour don't contend.
+      await this.queue.addRepeatable(
+        QUEUE.PLATFORM,
+        JOB.PLATFORM_EXPORT_EXPIRY,
+        { tenantId: null },
+        '45 4 * * *',
+      );
+      // Birthday greetings — hourly at :10 (off the :00/:05 hourly ticks of the
+      // analytics/usage-report sweeps). Hourly rather than daily because each
+      // clinic is greeted at ITS OWN local 09:00; the sweep no-ops for every
+      // tenant not currently in that hour.
+      await this.queue.addRepeatable(
+        QUEUE.PLATFORM,
+        JOB.PLATFORM_BIRTHDAY_GREETINGS,
+        { tenantId: null },
+        '10 * * * *',
+      );
+      // Free-access expiry-warning sweep (plan §7) — hourly at :20, offset
+      // from birthday-greetings (:10) and the analytics/usage-report hourly
+      // ticks (:00/:05) so none of the platform-queue sweeps contend for the
+      // same instant.
+      await this.queue.addRepeatable(
+        QUEUE.PLATFORM,
+        JOB.PLATFORM_FREE_ACCESS_EXPIRY_SWEEP,
+        { tenantId: null },
+        '20 * * * *',
+      );
+      // Free-trial messaging sweep — every 10 minutes (a welcome should reach a
+      // new trial promptly, and the sweep is cheap: it reads live trials only).
+      // Minute offset 7 keeps it off the :00/:10/:20/:30 ticks above and the
+      // every-5-minute sweeps. A no-op while `billing.trial_messages_enabled`
+      // is off.
+      await this.queue.addRepeatable(
+        QUEUE.PLATFORM,
+        JOB.PLATFORM_TRIAL_ENGAGEMENT_SWEEP,
+        { tenantId: null },
+        '7,17,27,37,47,57 * * * *',
+      );
+      // Ready-made notification rules driven by the calendar (re-engagement):
+      // hourly at :30 — each clinic acts at its own local hour. Off the :00/:05,
+      // :10 and :20 ticks above.
+      await this.queue.addRepeatable(
+        QUEUE.PLATFORM,
+        JOB.PLATFORM_NOTIFICATION_RULES_SWEEP,
+        { tenantId: null },
+        '30 * * * *',
+      );
+      // Scheduled campaigns come due to the minute, so this one ticks every minute.
+      await this.queue.addRepeatable(
+        QUEUE.PLATFORM,
+        JOB.PLATFORM_CAMPAIGNS_SCHEDULED_LAUNCH,
+        { tenantId: null },
+        '* * * * *',
+      );
+
+      this.logger.log(
+        'Repeatable jobs registered (analytics ×4, settlements, subscriptions ×2, refunds-reaper, notifications-reaper, platform-log-cleanup, usage-report-tick, ai-batch-poll, integration-recover-stale, integration-purge-expired, campaigns-recover-dlq, waitlist-expiry, queue-day-close, export-expiry, birthday-greetings, free-access-expiry-sweep, notification-rules-sweep, campaigns-scheduled-launch)',
+      );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
   }
 }

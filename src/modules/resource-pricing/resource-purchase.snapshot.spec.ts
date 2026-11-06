@@ -129,7 +129,11 @@ describe('ResourcePurchaseService — price snapshot (Phase 2.2, plan §17)', ()
     expect(paymentService.create).toHaveBeenCalledWith(
       TENANT(),
       expect.objectContaining({ amount: 200, currency: 'SAR' }),
+<<<<<<< HEAD
       { platformRevenue: true },
+=======
+      { purpose: 'ADDON' },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   });
 

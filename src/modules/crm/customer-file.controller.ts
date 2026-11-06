@@ -29,6 +29,7 @@ import {
 } from '@nestjs/swagger';
 
 import { CustomerFileService } from './customer-file.service';
+import { ClinicalAccessLogService } from '../medical-records/clinical-access-log.service';
 import { UploadCustomerFileDto } from './dto/upload-customer-file.dto';
 import { PaginationQueryDto } from './dto/pagination-query.dto';
 
@@ -79,12 +80,14 @@ export class CustomerFileController {
   constructor(
     private readonly files: CustomerFileService,
     private readonly ctx: TenantContextService,
+    // Residency plan P14 — reads of D4 data are accounted for (who, which patient, when).
+    private readonly accessLog: ClinicalAccessLogService,
   ) {}
 
   @ApiOperation({
     summary: 'Upload a file for a customer',
     description:
-      '**Protected — `crm.files.manage`. Clinic active.** Streams a `multipart/form-data` file to private R2 storage (same allow-list/magic-byte validation as staff avatars and verification documents: PDF, PNG, JPEG, WEBP, 10 MB max) and stores its metadata against the customer. The binary is never stored locally or in the database.',
+      '**Protected — `crm.files.manage`. Clinic active.** Streams a `multipart/form-data` file to private S3 storage (same allow-list/magic-byte validation as staff avatars and verification documents: PDF, PNG, JPEG, WEBP, 10 MB max) and stores its metadata against the customer. The binary is never stored locally or in the database.',
   })
   @ApiParam({
     name: 'customerId',
@@ -92,6 +95,15 @@ export class CustomerFileController {
     type: 'string',
     format: 'uuid',
   })
+<<<<<<< HEAD
+  @ApiParam({
+    name: 'customerId',
+    description: 'Customer UUID',
+    type: 'string',
+    format: 'uuid',
+  })
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {
@@ -177,11 +189,14 @@ export class CustomerFileController {
   })
   @Get()
   @RequirePermissions(PERMISSION.CRM_FILES_READ)
-  list(
+  async list(
     @Param('customerId', ParseUUIDPipe) customerId: string,
     @Query() query: PaginationQueryDto,
   ) {
-    return this.files.list(this.ctx.requireTenantId(), customerId, query);
+    const tenantId = this.ctx.requireTenantId();
+    const page = await this.files.list(tenantId, customerId, query);
+    await this.auditRead(tenantId, customerId);
+    return page;
   }
 
   @ApiOperation({
@@ -216,10 +231,11 @@ export class CustomerFileController {
   })
   @Get(':fileId')
   @RequirePermissions(PERMISSION.CRM_FILES_READ)
-  getMetadata(
+  async getMetadata(
     @Param('customerId', ParseUUIDPipe) customerId: string,
     @Param('fileId', ParseUUIDPipe) fileId: string,
   ) {
+<<<<<<< HEAD
     return this.files.getMetadata(
       this.ctx.requireTenantId(),
       customerId,
@@ -231,6 +247,25 @@ export class CustomerFileController {
     summary: 'Delete a file',
     description:
       '**Protected — `crm.files.manage`. Clinic active.** Removes the metadata record and best-effort deletes the underlying R2 object.',
+=======
+    const tenantId = this.ctx.requireTenantId();
+    const file = await this.files.getMetadata(tenantId, customerId, fileId);
+    await this.auditRead(tenantId, customerId);
+    return file;
+  }
+
+  /** Best-effort by design (a logging failure never blocks the read) — see ClinicalAccessLogService. */
+  private async auditRead(tenantId: string, customerId: string): Promise<void> {
+    const userId = this.ctx.getUser()?.id;
+    if (userId)
+      await this.accessLog.record(tenantId, customerId, userId, 'files');
+  }
+
+  @ApiOperation({
+    summary: 'Delete a file',
+    description:
+      '**Protected — `crm.files.manage`. Clinic active.** Removes the metadata record and best-effort deletes the underlying S3 object.',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   })
   @ApiParam({
     name: 'customerId',

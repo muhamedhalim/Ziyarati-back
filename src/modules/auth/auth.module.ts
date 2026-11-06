@@ -14,6 +14,13 @@ import { PasswordReset } from '../../entities/Auth&RBAC/PasswordReset';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { Patient } from '../../entities/Patients/Patient';
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
+<<<<<<< HEAD
+=======
+import { UserMfa } from '../../entities/Auth&RBAC/UserMfa';
+import { UserMfaRecoveryCode } from '../../entities/Auth&RBAC/UserMfaRecoveryCode';
+import { MfaService } from './mfa/mfa.service';
+import { MfaController } from './mfa/mfa.controller';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { AuthService } from './auth.service';
 import { RolesService } from './roles.service';
@@ -21,6 +28,10 @@ import { PermissionsService } from './permissions.service';
 import { PatientService } from './patient.service';
 import { CookieService } from './cookie.service';
 import { LoginProtectionService } from './login-protection.service';
+<<<<<<< HEAD
+=======
+import { PrincipalCacheService } from './principal-cache.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { AuthController } from './auth.controller';
 import { RolesController } from './roles.controller';
@@ -47,6 +58,11 @@ import { PlatformModule } from '../platform/platform.module';
       Tenant,
       Patient,
       AuditLog,
+<<<<<<< HEAD
+=======
+      UserMfa,
+      UserMfaRecoveryCode,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ]),
     PassportModule,
     // Per-operation secrets/TTLs are passed explicitly when signing (access vs
@@ -61,9 +77,11 @@ import { PlatformModule } from '../platform/platform.module';
     // Provides SystemSettingService for registration gate (allow_tenant_registration).
     PlatformModule,
   ],
-  controllers: [AuthController, RolesController, PermissionsController],
+  controllers: [AuthController, MfaController, RolesController, PermissionsController],
   providers: [
     AuthService,
+    PrincipalCacheService,
+    MfaService,
     RolesService,
     PermissionsService,
     PatientService,

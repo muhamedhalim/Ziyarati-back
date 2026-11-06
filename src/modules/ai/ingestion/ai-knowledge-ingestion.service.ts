@@ -12,6 +12,17 @@ import type { AiEmbeddingProvider } from '../providers/ai-provider.interface';
 import { PgVectorBootstrapService } from '../rag/pgvector-bootstrap.service';
 import { AI_KB_EMBEDDINGS_TABLE, toSqlVector } from '../rag/pgvector.util';
 import { splitIntoChunks } from './text-splitter';
+import { KnowledgeContentCipher } from '../knowledge/knowledge-content-cipher.service';
+
+/** A source's text, or its pre-sectioned documents (each chunked on its own). */
+export type KnowledgeDocumentInput = string | string[];
+
+function splitDocuments(input: KnowledgeDocumentInput): string[] {
+  const docs = Array.isArray(input) ? input : [input];
+  return docs.flatMap((doc) =>
+    splitIntoChunks(doc, { maxTokens: 500, overlapTokens: 60 }),
+  );
+}
 
 /**
  * Knowledge-base ingestion: create chunk rows AND store their embeddings in the
@@ -20,6 +31,10 @@ import { splitIntoChunks } from './text-splitter';
  * Degrades gracefully: when embeddings/pgvector are unavailable, chunk rows are
  * still created (so the keyword fallback works) and embedding is skipped. Safe to
  * re-run (`upsertEmbedding` is ON CONFLICT). pgvector confined to RAG + here.
+ *
+ * Chunk text is ENCRYPTED at rest: every write seals `content` through
+ * `KnowledgeContentCipher`, every read here opens it. The embedding input and
+ * `content_hash` use the plaintext; neither is ever logged.
  */
 @Injectable()
 export class AiKnowledgeIngestionService {
@@ -33,6 +48,7 @@ export class AiKnowledgeIngestionService {
     private readonly pgvector: PgVectorBootstrapService,
     private readonly dataSource: DataSource,
     private readonly config: ConfigService,
+    private readonly cipher: KnowledgeContentCipher,
   ) {}
 
   private canEmbed(): boolean {
@@ -63,10 +79,14 @@ export class AiKnowledgeIngestionService {
   async prepareBatchDocument(
     tenantId: string,
     agentId: string | null,
+<<<<<<< HEAD
     text: string,
+=======
+    text: KnowledgeDocumentInput,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     sourceId: string,
   ): Promise<{ chunks: number; reused: number; pending: Array<{ kbId: string; content: string }> }> {
-    const parts = splitIntoChunks(text, { maxTokens: 500, overlapTokens: 60 });
+    const parts = splitDocuments(text);
     if (parts.length === 0) return { chunks: 0, reused: 0, pending: [] };
 
     const unique = [...new Map(parts.map((content) => {
@@ -88,7 +108,8 @@ export class AiKnowledgeIngestionService {
     ) as Array<{ content_hash: string; id: string }>;
     for (const row of rows) reusable.set(row.content_hash, row.id);
 
-    return this.dataSource.transaction(async (m) => {
+    const previous = await this.sourceContents(tenantId, sourceId);
+    const result = await this.dataSource.transaction(async (m) => {
       await m.query(`DELETE FROM ai_kb_embeddings WHERE kb_id IN (SELECT id FROM ai_knowledge_bases WHERE "tenantId"=$1 AND source_id=$2)`, [tenantId, sourceId]);
       await m.query(`DELETE FROM ai_knowledge_bases WHERE "tenantId"=$1 AND source_id=$2`, [tenantId, sourceId]);
       let inserted = 0;
@@ -99,7 +120,7 @@ export class AiKnowledgeIngestionService {
           `INSERT INTO ai_knowledge_bases ("tenantId","agentId",content,content_hash,embedding_version,source_type,source_id)
            VALUES ($1,$2,$3,$4,$5,'training_file',$6)
            ON CONFLICT DO NOTHING RETURNING id`,
-          [tenantId, agentId, unique[i].content, unique[i].hash, unique[i].version, sourceId],
+          [tenantId, agentId, this.cipher.seal(unique[i].content), unique[i].hash, unique[i].version, sourceId],
         );
         if (!insertedRows[0]?.id) continue;
         inserted += 1;
@@ -117,6 +138,8 @@ export class AiKnowledgeIngestionService {
       }
       return { chunks: inserted, reused, pending };
     });
+    await this.evictReplaced(tenantId, previous, unique.map((u) => u.content));
+    return result;
   }
 
   /**
@@ -168,7 +191,7 @@ export class AiKnowledgeIngestionService {
       `SELECT id, content FROM ai_knowledge_bases WHERE "tenantId"=$1 AND id = ANY($2::uuid[])`,
       [tenantId, ids],
     ) as Array<{ id: string; content: string }>;
-    return new Map(rows.map((r) => [r.id, r.content]));
+    return new Map(rows.map((r) => [r.id, this.cipher.open(r.content)]));
   }
 
   /** Create one chunk and (best-effort) embed it. `agentId` is null when the tenant has no Admin-provisioned agent yet. */
@@ -187,7 +210,10 @@ export class AiKnowledgeIngestionService {
         content_hash: hash,
       },
     });
-    if (existing) return existing;
+    if (existing) {
+      existing.content = this.cipher.open(existing.content);
+      return existing;
+    }
 
     let row: AiKnowledgeBase;
     try {
@@ -195,10 +221,19 @@ export class AiKnowledgeIngestionService {
         this.kb.create({
           tenant: { id: tenantId } as Tenant,
           agent: agentId ? ({ id: agentId } as AiAgent) : undefined,
+<<<<<<< HEAD
           content, content_hash: hash, embedding_version: version,
           source_type: source?.type, source_id: source?.id,
         }),
       );
+=======
+          content: this.cipher.seal(content), content_hash: hash, embedding_version: version,
+          source_type: source?.type, source_id: source?.id,
+        }),
+      );
+      // Callers (and the API response) get the plaintext, never the envelope.
+      row.content = content;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     } catch (err) {
       if ((err as { code?: string }).code !== '23505') throw err;
       const raced = await this.kb.findOneOrFail({
@@ -208,6 +243,7 @@ export class AiKnowledgeIngestionService {
           content_hash: hash,
         },
       });
+      raced.content = this.cipher.open(raced.content);
       return raced;
     }
     if (this.canEmbed()) {
@@ -228,11 +264,15 @@ export class AiKnowledgeIngestionService {
   async ingestDocument(
     tenantId: string,
     agentId: string | null,
+<<<<<<< HEAD
     text: string,
+=======
+    text: KnowledgeDocumentInput,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     sourceId: string,
     options: { requireEmbedding?: boolean } = {},
   ): Promise<{ chunks: number; embedded: number; deduplicated: number }> {
-    const parts = splitIntoChunks(text, { maxTokens: 500, overlapTokens: 60 });
+    const parts = splitDocuments(text);
     if (parts.length === 0) return { chunks: 0, embedded: 0, deduplicated: 0 };
 
     const unique = [...new Map(parts.map((content) => {
@@ -263,12 +303,13 @@ export class AiKnowledgeIngestionService {
     const freshVectors = this.canEmbed() && toEmbed.length
       ? (await this.embedder.embed(tenantId, toEmbed.map((p) => p.content), {
           kind: 'CONTENT', feature: 'training_index', route: 'ai.training.process',
-          idempotencyKey: `training:${tenantId}:${sourceId}:${createHash('sha256').update(text).digest('hex')}`,
+          idempotencyKey: `training:${tenantId}:${sourceId}:${createHash('sha256').update(typeof text === 'string' ? text : JSON.stringify(text)).digest('hex')}`,
         })).vectors
       : [];
     const vectorByHash = new Map(toEmbed.map((part, index) => [part.hash, freshVectors[index]]));
 
-    return this.dataSource.transaction(async (m) => {
+    const previous = await this.sourceContents(tenantId, sourceId);
+    const result = await this.dataSource.transaction(async (m) => {
       // Reprocessing is a replace, never an append. The transaction guarantees
       // a failed insert/vector write leaves the previous complete index intact.
       await m.query(`DELETE FROM ai_kb_embeddings WHERE kb_id IN (SELECT id FROM ai_knowledge_bases WHERE "tenantId"=$1 AND source_id=$2)`, [tenantId, sourceId]);
@@ -280,7 +321,7 @@ export class AiKnowledgeIngestionService {
           `INSERT INTO ai_knowledge_bases ("tenantId","agentId",content,content_hash,embedding_version,source_type,source_id)
            VALUES ($1,$2,$3,$4,$5,'training_file',$6)
            ON CONFLICT DO NOTHING RETURNING id`,
-          [tenantId, agentId, unique[i].content, unique[i].hash, unique[i].version, sourceId],
+          [tenantId, agentId, this.cipher.seal(unique[i].content), unique[i].hash, unique[i].version, sourceId],
         );
         if (!rows[0]?.id) continue;
         inserted += 1;
@@ -301,6 +342,8 @@ export class AiKnowledgeIngestionService {
       if (options.requireEmbedding && embedded !== inserted) throw new Error('AI_EMBEDDING_INCOMPLETE');
       return { chunks: inserted, embedded, deduplicated: parts.length - inserted };
     });
+    await this.evictReplaced(tenantId, previous, unique.map((u) => u.content));
+    return result;
   }
 
   /** Re-embed all of an agent's chunks (rebuild). `agentId` null rebuilds the tenant's unbound chunks. Returns counts. */
@@ -317,7 +360,7 @@ export class AiKnowledgeIngestionService {
     if (!this.canEmbed() || chunks.length === 0) {
       return { chunks: chunks.length, embedded: 0 };
     }
-    const { vectors } = await this.embedder.embed(tenantId, chunks.map((c) => c.content), {
+    const { vectors } = await this.embedder.embed(tenantId, chunks.map((c) => this.cipher.open(c.content)), {
       kind: 'CONTENT', feature: 'knowledge_reindex', route: 'ai.knowledge.rebuild',
       idempotencyKey: `reembed:${tenantId}:${agentId}:${this.embeddingVersion()}`,
     });
@@ -355,6 +398,7 @@ export class AiKnowledgeIngestionService {
   }
 
   async cleanupSource(tenantId: string, sourceId: string): Promise<void> {
+    const previous = await this.sourceContents(tenantId, sourceId);
     await this.dataSource.transaction(async (m) => {
       // AI-012: the sidecar table only exists when pgvector is available —
       // on a non-vector deployment this DELETE hit a table that was never
@@ -370,6 +414,30 @@ export class AiKnowledgeIngestionService {
       }
       await m.query(`DELETE FROM ai_knowledge_bases WHERE "tenantId"=$1 AND source_id=$2`, [tenantId, sourceId]);
     });
+    await this.evictTexts(tenantId, previous);
+  }
+
+  /**
+   * Secure deletion of derived copies: drops cached embedding vectors for chunk
+   * texts that no longer exist. Best-effort (the cache also expires on TTL).
+   */
+  async evictTexts(tenantId: string, texts: string[]): Promise<void> {
+    if (!texts.length || !this.embedder.evict) return;
+    await this.embedder.evict(tenantId, texts).catch(() => undefined);
+  }
+
+  private async evictReplaced(tenantId: string, previous: string[], next: string[]): Promise<void> {
+    const keep = new Set(next.map((t) => this.hashContent(t).hash));
+    await this.evictTexts(tenantId, previous.filter((t) => !keep.has(this.hashContent(t).hash)));
+  }
+
+  /** Decrypted chunk texts currently stored for one source (tenant-scoped). */
+  private async sourceContents(tenantId: string, sourceId: string): Promise<string[]> {
+    const rows = await this.dataSource.query(
+      `SELECT content FROM ai_knowledge_bases WHERE "tenantId"=$1 AND source_id=$2`,
+      [tenantId, sourceId],
+    ) as Array<{ content: string }>;
+    return rows.map((r) => this.cipher.open(r.content));
   }
 
   hashContent(content: string): { hash: string; version: string } {

@@ -4,7 +4,13 @@ import { Repository } from 'typeorm';
 
 import { Permission } from '../../entities/Auth&RBAC/Permission';
 import { Role } from '../../entities/Auth&RBAC/Role';
-import { ALL_PERMISSION_SLUGS, PERMISSION, PermissionSlug } from '../../rbac/rbac.constants';
+import {
+  ALL_PERMISSION_SLUGS,
+  PERMISSION,
+  PermissionSlug,
+  RESERVED_PERMISSION_SLUGS,
+} from '../../rbac/rbac.constants';
+import { UNCATEGORIZED_MODULE } from './dto/query-permissions.dto';
 import { getPermissionMetadata } from '../../rbac/permission-metadata';
 import { AuditFindingCode, AuditSeverity, QueryAuditDto } from './dto/query-audit.dto';
 
@@ -82,12 +88,18 @@ export class RbacAuditService {
     const rows = await this.roles
       .createQueryBuilder('r')
       .leftJoin('user_roles', 'ur', 'ur."roleId" = r.id')
+      // Only users who can actually exercise the role (not deleted, active).
+      .leftJoin(
+        'users',
+        'u',
+        'u.id = ur."userId" AND u.deleted_at IS NULL AND u.is_active = true',
+      )
       .select('r.id', 'id')
       .addSelect('r.name', 'name')
       .addSelect('r.slug', 'slug')
       .addSelect('r.is_system', 'is_system')
       .addSelect('r."tenantId"', 'tenantId')
-      .addSelect('COUNT(DISTINCT ur."userId")', 'userCount')
+      .addSelect('COUNT(DISTINCT u.id)', 'userCount')
       .where('r.deleted_at IS NULL')
       .groupBy('r.id')
       .getRawMany<{
@@ -284,6 +296,26 @@ export class RbacAuditService {
           });
         }
 
+        // The roles API refuses to grant these to a tenant role (FND-009), so
+        // a stored one means someone bypassed the API (SQL/migration/seed
+        // drift) — a self-escalation path that must never go unreported.
+        if (isTenantScoped && RESERVED_PERMISSION_SLUGS.has(rp.slug as PermissionSlug)) {
+          findings.push({
+            code: 'RESERVED_PERMISSION_ON_TENANT_ROLE',
+            severity: 'critical',
+            title: 'Platform-reserved permission on a tenant role',
+            description: `Tenant role "${role.name}" holds the reserved permission "${rp.slug}", which the roles API never lets a tenant grant.`,
+            permissionId: rp.permId,
+            permissionSlug: rp.slug,
+            roleId: role.id,
+            roleName: role.name,
+            module: rp.module,
+            remediation:
+              'Remove the grant through a reviewed migration and investigate how it was written (the roles API rejects it).',
+            autoFixable: false,
+          });
+        }
+
         if (rp.risk === 'critical' && isTenantScoped) {
           findings.push({
             code: 'CRITICAL_ON_TENANT_ROLE',
@@ -396,7 +428,15 @@ export class RbacAuditService {
     let data = all;
     if (query.severity) data = data.filter((f) => f.severity === query.severity);
     if (query.code) data = data.filter((f) => f.code === query.code);
-    if (query.module) data = data.filter((f) => f.module === query.module);
+    if (query.module) {
+      // Permission-bound findings with no module are reported under the same
+      // "uncategorized" label the modules endpoint uses.
+      data = data.filter(
+        (f) =>
+          (f.module ?? (f.permissionId ? UNCATEGORIZED_MODULE : null)) ===
+          query.module,
+      );
+    }
 
     data = [...data].sort(
       (a, b) =>

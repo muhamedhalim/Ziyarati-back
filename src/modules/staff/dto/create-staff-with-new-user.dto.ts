@@ -7,29 +7,32 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
 } from 'class-validator';
+import { ValidOptionalPhone } from '../../../common/validators/phone';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 import { CUSTOM_ROLE_SENTINEL, ROLE } from '../../../rbac/rbac.constants';
 
 /**
- * "Create new staff user" — the second Add Staff Member path. Creates the
+ * "Create new staff user" — the Add Staff Member path. Creates the
  * User account, its role, and the StaffProfile in one atomic step (see
  * `StaffService.createWithNewUser`). No password field: the account is
  * provisioned with a system-generated temporary password, returned once in
  * the response — the admin never types or sees it beforehand.
  *
  * Tenant scoping: no `tenantId`. The tenant comes from the authenticated
- * principal, exactly like `CreateStaffDto`.
+ * principal.
  */
 export class CreateStaffWithNewUserDto {
   // ── Account ──────────────────────────────────────────────────────────── //
 
   @ApiProperty({
-    description: 'Email address for the new staff member. Must be unique within the clinic.',
+    description:
+      'Email address for the new staff member. Must be unique within the clinic.',
     example: 'receptionist@al-noor.com',
     format: 'email',
     maxLength: 255,
@@ -53,8 +56,7 @@ export class CreateStaffWithNewUserDto {
     maxLength: 20,
   })
   @IsOptional()
-  @IsString()
-  @MaxLength(20)
+  @ValidOptionalPhone()
   phone?: string;
 
   @ApiPropertyOptional({
@@ -68,8 +70,12 @@ export class CreateStaffWithNewUserDto {
   roleSlug?: string;
 
   @ApiPropertyOptional({
+<<<<<<< HEAD
     description:
       `Permission slugs to grant, used ONLY when \`roleSlug\` is \`"${CUSTOM_ROLE_SENTINEL}"\`. A tenant-scoped custom role carrying exactly this set is created and assigned. Every slug must already be a permission the CALLER holds — requesting one they don't hold is rejected (privilege-escalation guard). Must be non-empty when \`roleSlug\` is \`"${CUSTOM_ROLE_SENTINEL}"\`. Discover selectable slugs via \`GET /staff/assignable-permissions\` (already scoped to what the caller may grant).`,
+=======
+    description: `Permission slugs to grant, used ONLY when \`roleSlug\` is \`"${CUSTOM_ROLE_SENTINEL}"\`. A tenant-scoped custom role carrying exactly this set is created and assigned. Every slug must already be a permission the CALLER holds — requesting one they don't hold is rejected (privilege-escalation guard). Must be non-empty when \`roleSlug\` is \`"${CUSTOM_ROLE_SENTINEL}"\`. Discover selectable slugs via \`GET /staff/assignable-permissions\` (already scoped to what the caller may grant).`,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     example: ['appointments.read', 'customers.read'],
     type: [String],
   })
@@ -109,10 +115,31 @@ export class CreateStaffWithNewUserDto {
   @MaxLength(1024)
   avatarStorageKey?: string;
 
+  @ApiPropertyOptional({
+    description: 'Optional employee number.',
+    example: 'EMP-0042',
+    maxLength: 50,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  employeeNumber?: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional national ID.',
+    example: '1012345678',
+    maxLength: 50,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  nationalId?: string;
+
   // ── Booking settings ─────────────────────────────────────────────────── //
 
   @ApiPropertyOptional({
-    description: 'Whether the staff member is bookable immediately. Defaults to true.',
+    description:
+      'Whether the staff member is bookable immediately. Defaults to true.',
     example: true,
     default: true,
   })
@@ -135,7 +162,8 @@ export class CreateStaffWithNewUserDto {
   bookingBufferMinutes?: number;
 
   @ApiPropertyOptional({
-    description: 'Branches (same clinic) to assign the staff member to. Omit on single-branch clinics.',
+    description:
+      'Branches (same clinic) to assign the staff member to. Omit on single-branch clinics.',
     type: [String],
     format: 'uuid',
   })

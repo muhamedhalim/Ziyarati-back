@@ -42,6 +42,7 @@ require('dotenv/config');
 const { Client } = require('pg');
 const { execFileSync } = require('node:child_process');
 
+<<<<<<< HEAD
 // ── Source server (existing compose Postgres, port 5433) — RBAC catalogue lives here.
 const SRC_HOST = process.env.DB_HOST || '127.0.0.1';
 const SRC_PORT = Number(process.env.DB_PORT || 5433);
@@ -49,6 +50,8 @@ const SRC_USER = process.env.DB_USERNAME || 'postgres';
 const SRC_PASSWORD = process.env.DB_PASSWORD;
 const SOURCE_DB = process.env.E2E_RBAC_SOURCE_DB || 'ziyarati';
 
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 // ── Target server (pgvector-capable container, port 5434) — see environment-record.md §pgvector.
 const TGT_HOST = process.env.PGVECTOR_DB_HOST || '127.0.0.1';
 const TGT_PORT = Number(process.env.PGVECTOR_DB_PORT || 5434);
@@ -126,6 +129,7 @@ async function main() {
   }
   await verify.end();
 
+<<<<<<< HEAD
   // ── 4. Copy the system RBAC catalogue — CROSS-HOST (source 5433, target 5434). ──
   // Logic identical to setup-e2e-db.js's copyPermissions/copyRoles/copyRolePermissions,
   // just against two independently-connected clients instead of one shared-host pair.
@@ -195,13 +199,50 @@ async function main() {
   const doctorRole = await dst.query(`SELECT 1 FROM roles WHERE slug = 'doctor' AND "tenantId" IS NULL`);
   if (doctorRole.rowCount === 0) {
     throw new Error('seedAiAudit requires the "doctor" system role — RBAC copy did not land it. Check SOURCE_DB has it.');
+=======
+  // ── 4. Seed the system RBAC catalogue (CR-13). ───────────────────────────
+  // This used to copy the catalogue out of a SECOND Postgres server (a developer's `ziyarati` database
+  // on 5433), which made the harness impossible on a clean machine or in CI. The seed is the
+  // catalogue's single source of truth and is what production is provisioned with, so run exactly that
+  // against the target. No other database is read.
+  execFileSync(
+    process.execPath,
+    [require.resolve('ts-node/dist/bin.js'), '--project', 'tsconfig.seed.json', 'src/seed/seed.ts'],
+    {
+      stdio: ['ignore', 'ignore', 'inherit'],
+      env: {
+        ...process.env,
+        DB_HOST: TGT_HOST,
+        DB_PORT: String(TGT_PORT),
+        DB_USERNAME: TGT_USER,
+        DB_PASSWORD: TGT_PASSWORD,
+        DB_NAME: TARGET_DB,
+        DATABASE_URL: targetUrl,
+        TYPEORM_SYNCHRONIZE: 'false',
+        OPENAI_EMBEDDING_DIM: EMBEDDING_DIM,
+        AI_PGVECTOR_ENABLED: 'true',
+      },
+    },
+  );
+  console.log('✓ seed applied (RBAC catalogue + platform admin)');
+
+  const dst = new Client({ host: TGT_HOST, port: TGT_PORT, user: TGT_USER, password: TGT_PASSWORD, database: TARGET_DB });
+  await dst.connect();
+
+  const doctorRole = await dst.query(`SELECT 1 FROM roles WHERE slug = 'doctor' AND "tenantId" IS NULL`);
+  if (doctorRole.rowCount === 0) {
+    throw new Error('seedAiAudit requires the "doctor" system role — the seed did not create it.');
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
   console.log('✓ seeded "doctor" system role confirmed present (seedAiAudit dependency)');
 
   const idx = await dst.query(`SELECT indexname FROM pg_indexes WHERE indexname LIKE 'UQ_integration%' ORDER BY 1`);
   console.log(`✓ integration unique indexes present: ${idx.rows.length}`);
 
+<<<<<<< HEAD
   await src.end();
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   await dst.end();
 }
 

@@ -384,6 +384,10 @@ export class FeatureResolverService {
   private sourceStatus(source: AccessSource | string): string {
     if (source === AccessSource.PLATFORM_FREE_MODE) return 'FREE';
     if (source === AccessSource.ADMIN_FREE_ACCESS) return 'OVERRIDE';
+<<<<<<< HEAD
+=======
+    if (source === AccessSource.TENANT_TRIAL) return 'TRIAL';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (source === AccessSource.FEATURE_OVERRIDE) return 'FEATURE_OVERRIDE';
     return 'NONE';
   }

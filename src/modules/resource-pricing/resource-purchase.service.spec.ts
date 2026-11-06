@@ -189,7 +189,11 @@ describe('ResourcePurchaseService (Phase 2.2 — plan §16/§17/§20)', () => {
   });
 
   describe('create', () => {
+<<<<<<< HEAD
     it('creates the purchase, charges via platformRevenue, and links the payment', async () => {
+=======
+    it('creates the purchase, charges it as ADDON platform revenue, and links the payment', async () => {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const result = await service.create(
         TENANT,
         { itemKey: 'branches', quantity: 2, idempotencyKey: 'idem-1' },
@@ -214,7 +218,11 @@ describe('ResourcePurchaseService (Phase 2.2 — plan §16/§17/§20)', () => {
           currency: 'SAR',
           idempotencyKey: 'rp:purchase-1',
         }),
+<<<<<<< HEAD
         { platformRevenue: true },
+=======
+        { purpose: 'ADDON' },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       expect(dataSource.query).toHaveBeenCalledWith(
         expect.stringContaining('UPDATE "resource_purchases"'),

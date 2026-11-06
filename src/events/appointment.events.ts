@@ -37,6 +37,14 @@ export class AppointmentCreatedEvent {
     readonly staffId: string,
     readonly branchId: string,
     readonly startAt: Date,
+    /**
+     * The status the appointment was saved with. Lets a listener tell "created
+     * already CONFIRMED" (no `confirmed` event will ever follow) from "waiting
+     * for payment" WITHOUT another database read straight after the booking
+     * transaction, when the pool is at its busiest. Optional so older emitters
+     * and tests are unaffected; a listener falls back to reading it.
+     */
+    readonly status?: string,
   ) {}
 }
 
@@ -83,6 +91,19 @@ export class AppointmentRescheduledEvent {
     readonly appointmentId: string,
     readonly customerId: string,
     readonly newStartAt: Date,
+    /**
+     * Spec 014 (Clinic Platform Completion) — T159 (US9, FR-W005). The
+     * appointment row's own `start_at`/`end_at` now hold the NEW time, so
+     * they can no longer answer "what time was just freed?" — these four
+     * fields carry that snapshot, captured at the reschedule call site
+     * before the row was updated, for `WaitlistListener` to enqueue
+     * matching against. Optional (trailing) so the existing single-emit-site
+     * contract widens without breaking any other constructor call.
+     */
+    readonly oldStartAt?: Date,
+    readonly oldEndAt?: Date,
+    readonly branchId?: string,
+    readonly staffId?: string,
   ) {}
 }
 

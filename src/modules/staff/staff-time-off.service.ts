@@ -9,6 +9,16 @@ import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
 import { CreateTimeOffDto } from './dto/create-time-off.dto';
 
+/** `start_date`/`end_date` are inclusive `date` columns (string at runtime). */
+export function timeOffCovers(
+  row: Pick<StaffTimeOff, 'start_date' | 'end_date'>,
+  ymd: string,
+): boolean {
+  const day = (v: Date | string) =>
+    typeof v === 'string' ? v.slice(0, 10) : v.toISOString().slice(0, 10);
+  return day(row.start_date) <= ymd && ymd <= day(row.end_date);
+}
+
 /**
  * Staff time-off records.
  *
@@ -38,6 +48,13 @@ export class StaffTimeOffService {
   ): Promise<StaffTimeOff> {
     await this.assertStaff(tenantId, staffId);
 
+    // Defence in depth: the DTO already enforces this, but service callers
+    // that bypass the ValidationPipe must not be able to store a blank reason.
+    const reason = typeof dto.reason === 'string' ? dto.reason.trim() : '';
+    if (!reason) {
+      throw new AppError(ErrorCode.BAD_REQUEST, { message: 'reason is required' });
+    }
+
     if (dto.endDate < dto.startDate) {
       throw new AppError(ErrorCode.BAD_REQUEST, {
         message: 'endDate must be on or after startDate',
@@ -49,7 +66,7 @@ export class StaffTimeOffService {
       tenant: { id: tenantId } as Tenant,
       start_date: new Date(dto.startDate),
       end_date: new Date(dto.endDate),
-      reason: dto.reason,
+      reason,
     });
     return this.timeOff.save(row);
   }
@@ -66,6 +83,27 @@ export class StaffTimeOffService {
         tenant: { id: tenantId },
         start_date: LessThanOrEqual(dateStr as unknown as Date),
         end_date: MoreThanOrEqual(dateStr as unknown as Date),
+      },
+    });
+  }
+
+  /**
+   * Time-off records touching [fromYmd, toYmd] (inclusive). One query for a
+   * whole range, where `isOffOn` costs one per day; callers decide each day
+   * with {@link timeOffCovers}.
+   */
+  findOverlappingRange(
+    tenantId: string,
+    staffId: string,
+    fromYmd: string,
+    toYmd: string,
+  ): Promise<StaffTimeOff[]> {
+    return this.timeOff.find({
+      where: {
+        staff: { id: staffId },
+        tenant: { id: tenantId },
+        start_date: LessThanOrEqual(toYmd as unknown as Date),
+        end_date: MoreThanOrEqual(fromYmd as unknown as Date),
       },
     });
   }

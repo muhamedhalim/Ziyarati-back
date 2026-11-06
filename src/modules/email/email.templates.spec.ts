@@ -1,4 +1,13 @@
+<<<<<<< HEAD
 import { EMAIL_TEMPLATES, renderEmail, type EmailTemplateKey, type RenderContext } from './email.templates';
+=======
+import {
+  EMAIL_TEMPLATES,
+  renderEmail,
+  type EmailTemplateKey,
+  type RenderContext,
+} from './email.templates';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * T155 / LR-003 — Arabic email variants reuse the EXISTING `RenderContext.locale`
@@ -14,6 +23,7 @@ const ALL_KEYS = Object.keys(EMAIL_TEMPLATES) as EmailTemplateKey[];
 const enCtx: RenderContext = { appUrl: 'https://app.test', locale: 'en' };
 const arCtx: RenderContext = { appUrl: 'https://app.test', locale: 'ar' };
 
+<<<<<<< HEAD
 const VARS_BY_KEY: Partial<Record<EmailTemplateKey, Record<string, unknown>>> = {
   password_reset: { name: 'Sara', resetUrl: 'https://app.test/reset?token=abc' },
   email_verification: { name: 'Sara', verifyUrl: 'https://app.test/verify?token=abc' },
@@ -26,6 +36,30 @@ const VARS_BY_KEY: Partial<Record<EmailTemplateKey, Record<string, unknown>>> = 
     loginUrl: 'https://app.test/auth/login',
   },
 };
+=======
+const VARS_BY_KEY: Partial<Record<EmailTemplateKey, Record<string, unknown>>> =
+  {
+    password_reset: {
+      name: 'Sara',
+      resetUrl: 'https://app.test/reset?token=abc',
+    },
+    email_verification: {
+      name: 'Sara',
+      verifyUrl: 'https://app.test/verify?token=abc',
+    },
+    staff_invitation: {
+      name: 'Sara',
+      invitationUrl: 'https://app.test/invite?token=abc',
+    },
+    staff_credentials: {
+      name: 'Sara',
+      role: 'Receptionist',
+      to: 'sara@clinic.com',
+      temporaryPassword: 'Ab3xQ9zK2mNp',
+      loginUrl: 'https://app.test/auth/login',
+    },
+  };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 function varsFor(key: EmailTemplateKey): Record<string, unknown> {
   return VARS_BY_KEY[key] ?? { name: 'Sara' };
@@ -75,7 +109,15 @@ describe('EMAIL_TEMPLATES — Arabic variants (T155)', () => {
   });
 
   it('an unknown locale falls back to the configured default (English) rather than throwing or rendering blank', () => {
+<<<<<<< HEAD
     const rendered = renderEmail('welcome', { name: 'Sara' }, { appUrl: 'https://app.test', locale: 'fr' });
+=======
+    const rendered = renderEmail(
+      'welcome',
+      { name: 'Sara' },
+      { appUrl: 'https://app.test', locale: 'fr' },
+    );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(rendered.subject.length).toBeGreaterThan(0);
   });
 });
@@ -120,3 +162,349 @@ describe('EMAIL_TEMPLATES — staff_credentials', () => {
     expect(rendered.html).toContain('Ab3xQ9zK2mNp');
   });
 });
+<<<<<<< HEAD
+=======
+
+/**
+ * Phase 11 (US7, T132/FR-E009) — the marketing family (`campaign_marketing`)
+ * must be provably SEPARATE from every transactional template: no
+ * transactional key gains unsubscribe semantics, and rendering the marketing
+ * template does not perturb any transactional key's output. FR-E009's
+ * hard requirement (a marketing unsubscribe must never block a reminder or
+ * receipt) starts here — if a transactional template ever grew an
+ * unsubscribe link, an email client or a future refactor could plausibly wire
+ * it to the same suppression path, which is exactly the regression this
+ * pins against.
+ */
+describe('EMAIL_TEMPLATES — marketing vs transactional separation (T132)', () => {
+  const TRANSACTIONAL_KEYS = ALL_KEYS.filter((k) => k !== 'campaign_marketing');
+
+  it('no transactional template renders an "unsubscribe" footer (en or ar)', () => {
+    for (const key of TRANSACTIONAL_KEYS) {
+      const en = renderEmail(key, varsFor(key), enCtx);
+      const ar = renderEmail(key, varsFor(key), arCtx);
+      expect([key, /unsubscribe/i.test(en.html)]).toEqual([key, false]);
+      expect([
+        key,
+        /إلغاء الاشتراك في الرسائل التسويقية/.test(ar.html),
+      ]).toEqual([key, false]);
+    }
+  });
+
+  it("rendering campaign_marketing does not change any transactional template's output (pure functions, no shared mutable state)", () => {
+    const before = TRANSACTIONAL_KEYS.map((key) =>
+      renderEmail(key, varsFor(key), enCtx),
+    );
+    renderEmail(
+      'campaign_marketing',
+      {
+        subject: 'Sale',
+        body: 'Big news',
+        unsubscribeUrl: 'https://app.test/unsubscribe/tok',
+      },
+      enCtx,
+    );
+    const after = TRANSACTIONAL_KEYS.map((key) =>
+      renderEmail(key, varsFor(key), enCtx),
+    );
+    expect(after).toEqual(before);
+  });
+
+  it('campaign_marketing carries an unsubscribe link when one is supplied, and escapes clinic-authored body content', () => {
+    const rendered = renderEmail(
+      'campaign_marketing',
+      {
+        name: 'Sara',
+        subject: '20% off this month',
+        body: 'Hi <script>alert(1)</script>\nSecond line',
+        unsubscribeUrl: 'https://app.test/unsubscribe/tok',
+      },
+      enCtx,
+    );
+    expect(rendered.html).toContain('unsubscribe/tok');
+    expect(/unsubscribe/i.test(rendered.html)).toBe(true);
+    expect(rendered.html).not.toContain('<script>alert(1)</script>');
+    expect(rendered.html).toContain('Second line');
+  });
+
+  it('campaign_marketing renders with no unsubscribe link at all when none is supplied (never throws, never fabricates one)', () => {
+    const rendered = renderEmail(
+      'campaign_marketing',
+      { name: 'Sara', subject: 'Hello', body: 'Just checking in' },
+      enCtx,
+    );
+    expect(/unsubscribe/i.test(rendered.html)).toBe(false);
+  });
+});
+
+describe('EMAIL_TEMPLATES — minimal appointment notices (residency plan P8)', () => {
+  const appt = {
+    name: 'Sara',
+    service: 'Fertility consultation',
+    doctor: 'Dr Omar',
+    doctorName: 'Dr Omar',
+    specialty: 'Oncology',
+    reason: 'patient reported chest pain',
+    dateTime: '2026-10-07 09:30',
+    clinicName: 'Noor Clinic',
+  };
+  const detail = ['Fertility', 'Omar', 'Oncology', 'chest pain'];
+
+  it.each([
+    'appointment_confirmation',
+    'appointment_reminder',
+    'appointment_cancelled',
+    'appointment_rescheduled',
+  ] as const)('%s carries date and clinic but no care detail by default, in both languages', (key) => {
+    for (const ctx of [enCtx, arCtx]) {
+      const out = renderEmail(key, appt, ctx);
+      const everything = `${out.subject}${out.html}${out.text}`;
+      for (const word of detail) expect(everything).not.toContain(word);
+    }
+    const en = renderEmail(key, appt, enCtx);
+    if (key !== 'appointment_rescheduled' && key !== 'appointment_cancelled') {
+      expect(en.text).toContain('Noor Clinic');
+    }
+    expect(en.text).toContain('2026-10-07 09:30');
+  });
+
+  it('restores the detail only when the platform opts in', () => {
+    const out = renderEmail('appointment_confirmation', appt, {
+      ...enCtx,
+      includeHealthDetail: true,
+    });
+    expect(out.text).toContain('Fertility consultation');
+    const cancelled = renderEmail('appointment_cancelled', appt, {
+      ...enCtx,
+      includeHealthDetail: true,
+    });
+    expect(cancelled.text).toContain('chest pain');
+  });
+
+  it('does not mutate the caller’s variables', () => {
+    const copy = JSON.stringify(appt);
+    renderEmail('appointment_confirmation', appt, enCtx);
+    expect(JSON.stringify(appt)).toBe(copy);
+  });
+
+  it('strips identifiers from caller-supplied notice text but leaves the sentence readable', () => {
+    for (const key of ['patient_notification', 'doctor_notification', 'security_alert', 'generic']) {
+      const out = renderEmail(
+        key,
+        { title: 'Update', message: 'Your ID 1012345678 and card 4111111111111111 changed.' },
+        enCtx,
+      );
+      const everything = `${out.subject}${out.html}${out.text}`;
+      expect(everything).not.toContain('1012345678');
+      expect(everything).not.toContain('4111111111111111');
+      expect(everything).toContain('changed.');
+    }
+  });
+
+  it('does not touch templates that are not appointment or free-text notices', () => {
+    const out = renderEmail('payment_failed', { name: 'Sara', amount: 'SAR 250', reason: 'card declined' }, enCtx);
+    expect(out.text).toContain('card declined');
+  });
+});
+
+describe('EMAIL_TEMPLATES — brand name', () => {
+  const noBrandCtx: RenderContext = { appUrl: 'https://app.test', locale: 'en' };
+
+  it.each(ALL_KEYS)(
+    '%s shows ZiyaraTech and never "Ziyarati" (en + ar)',
+    (key) => {
+      for (const ctx of [noBrandCtx, arCtx]) {
+        const r = renderEmail(key, varsFor(key), ctx);
+        const all = `${r.subject}\n${r.html}\n${r.text}`;
+        expect(all).not.toMatch(/Ziyarati/i);
+        expect(r.html).toContain('ZiyaraTech');
+      }
+    },
+  );
+
+  it('keeps activation and reset links intact', () => {
+    const reset = renderEmail('password_reset', varsFor('password_reset'), enCtx);
+    expect(reset.html).toContain('https://app.test/reset?token=abc');
+    expect(reset.text).toContain('https://app.test/reset?token=abc');
+    const verify = renderEmail(
+      'email_verification',
+      varsFor('email_verification'),
+      enCtx,
+    );
+    expect(verify.text).toContain('https://app.test/verify?token=abc');
+  });
+});
+
+describe('EMAIL_TEMPLATES — trial_engagement (free-trial welcome / follow-up / final)', () => {
+  type Stage = 'WELCOME' | 'FOLLOW_UP' | 'FINAL';
+  const vars = (stage: Stage, over: Record<string, unknown> = {}) => ({
+    stage,
+    name: 'Sara',
+    clinicName: 'Noor Clinic',
+    daysRemaining: 10,
+    durationDays: 14,
+    progressPercent: 29,
+    endsOn: '2026-06-15',
+    ...over,
+  });
+  const render = (stage: Stage, ctx: RenderContext, over: Record<string, unknown> = {}) =>
+    renderEmail('trial_engagement', vars(stage, over), ctx);
+  const STAGES: Stage[] = ['WELCOME', 'FOLLOW_UP', 'FINAL'];
+
+  it.each(STAGES)('%s: a distinct subject in each language, and the clinic + owner are named', (stage) => {
+    const en = render(stage, enCtx);
+    const ar = render(stage, arCtx);
+    expect(en.subject).not.toBe(ar.subject);
+    expect(en.html).toContain('Hi Sara,');
+    expect(en.html).toContain('Noor Clinic');
+    expect(ar.html).toContain('مرحبًا Sara،');
+    expect(ar.html).toContain('Noor Clinic');
+    expect(ar.subject).toMatch(/[؀-ۿ]/);
+  });
+
+  it('shows the server-computed countdown and the trial end date, formatted for the language', () => {
+    const en = render('FOLLOW_UP', enCtx);
+    expect(en.subject).toBe('10 days left in your free trial');
+    expect(en.html).toContain('>10<');
+    expect(en.html).toContain('days left');
+    expect(en.html).toContain('15 June 2026');
+    const ar = render('FOLLOW_UP', arCtx);
+    expect(ar.subject).toBe('متبقٍ 10 أيام في فترتك التجريبية');
+    expect(ar.html).toContain('2026');
+  });
+
+  it('uses the right singular/plural for one day left (en) and Arabic number agreement', () => {
+    expect(render('FINAL', enCtx, { daysRemaining: 1 }).subject).toBe('Your free trial ends in 1 day');
+    expect(render('FINAL', arCtx, { daysRemaining: 1 }).subject).toContain('يوم واحد');
+    expect(render('FINAL', arCtx, { daysRemaining: 2 }).subject).toContain('يومان');
+    expect(render('FINAL', arCtx, { daysRemaining: 14 }).subject).toContain('14 يومًا');
+  });
+
+  it('WELCOME has no satisfaction question; FOLLOW_UP and FINAL ask it with five rating links', () => {
+    const welcome = render('WELCOME', enCtx);
+    expect(welcome.html).not.toContain('?rating=');
+    expect(welcome.html).not.toContain('How satisfied');
+    for (const stage of ['FOLLOW_UP', 'FINAL'] as Stage[]) {
+      const out = render(stage, enCtx);
+      expect(out.html).toContain('How satisfied are you');
+      for (let n = 1; n <= 5; n++) {
+        expect(out.html).toContain(`href="https://app.test/app/trial-feedback?rating=${n}"`);
+      }
+      expect(out.html).toContain('Share your feedback');
+      expect(out.text).toContain('https://app.test/app/trial-feedback');
+    }
+  });
+
+  it('the primary button matches the stage: dashboard for welcome/follow-up, billing for the final notice', () => {
+    expect(render('WELCOME', enCtx).html).toContain('href="https://app.test/app/dashboard"');
+    expect(render('FOLLOW_UP', enCtx).html).toContain('href="https://app.test/app/dashboard"');
+    const final = render('FINAL', enCtx);
+    expect(final.html).toContain('href="https://app.test/app/billing"');
+    expect(final.html).toContain('Choose a plan');
+  });
+
+  it('the footer links to notification settings, and nothing marketing is added (no unsubscribe)', () => {
+    for (const ctx of [enCtx, arCtx]) {
+      const out = render('FOLLOW_UP', ctx);
+      expect(out.html).toContain('href="https://app.test/app/notifications-inbox?prefs=1"');
+      expect(out.html.toLowerCase()).not.toContain('unsubscribe');
+      expect(out.text).toContain('https://app.test/app/notifications-inbox?prefs=1');
+    }
+  });
+});
+
+describe('EMAIL_TEMPLATES — trial_engagement: client safety, RTL, escaping, resilience', () => {
+  type Stage = 'WELCOME' | 'FOLLOW_UP' | 'FINAL';
+  const STAGES: Stage[] = ['WELCOME', 'FOLLOW_UP', 'FINAL'];
+  const base = (stage: Stage, over: Record<string, unknown> = {}) => ({
+    stage,
+    name: 'Sara',
+    clinicName: 'Noor Clinic',
+    daysRemaining: 10,
+    durationDays: 14,
+    progressPercent: 29,
+    endsOn: '2026-06-15',
+    ...over,
+  });
+  const render = (stage: Stage, ctx: RenderContext, over: Record<string, unknown> = {}) =>
+    renderEmail('trial_engagement', base(stage, over), ctx);
+
+  it('is a self-contained, client-safe document: tables + inline CSS, no script, no external assets', () => {
+    for (const stage of STAGES) {
+      const { html } = render(stage, enCtx);
+      expect(html).not.toMatch(/<script/i);
+      expect(html).not.toMatch(/<link|<style|@import|javascript:/i);
+      expect(html).not.toMatch(/<img|url\(/i);
+      expect(html).toContain('<table role="presentation"');
+      expect(html).toContain('max-width:560px'); // responsive container
+    }
+  });
+
+  it('Arabic renders right-to-left, with the low/high rating captions on the matching sides', () => {
+    const ar = render('FOLLOW_UP', arCtx).html;
+    expect(ar).toContain('dir="rtl"');
+    // the first cell of an RTL table sits on the right, so the "low" caption aligns right
+    expect(ar).toMatch(/<td align="right"[^>]*>غير راضٍ<\/td><td align="left"[^>]*>راضٍ جدًا<\/td>/);
+    const en = render('FOLLOW_UP', enCtx).html;
+    expect(en).toMatch(/<td align="left"[^>]*>Not satisfied<\/td><td align="right"[^>]*>Very satisfied<\/td>/);
+  });
+
+  it('draws the progress bar from the server percentage, clamped, with no empty cells at the ends', () => {
+    const bar = (pct: unknown) => render('FOLLOW_UP', enCtx, { progressPercent: pct }).html;
+    const FILLED = 'style="background:#0f766e;height:8px';
+    const REST = 'style="background:#e5e9f0;height:8px';
+    expect(bar(29)).toContain('width="29%"');
+    expect(bar(29)).toContain('width="71%"');
+    expect(bar(0)).not.toContain(FILLED);
+    expect(bar(0)).toContain('width="100%"');
+    expect(bar(100)).not.toContain(REST);
+    expect(bar(250)).not.toContain(REST); // clamped to 100
+    expect(bar(-40)).not.toContain(FILLED); // clamped to 0
+    expect(bar('not a number')).not.toContain(FILLED);
+  });
+
+  it('escapes every caller-supplied value — clinic name, owner name and date text cannot inject markup', () => {
+    for (const ctx of [enCtx, arCtx]) {
+      const out = render('FOLLOW_UP', ctx, {
+        clinicName: '<script>alert(1)</script>"><img src=x onerror=alert(2)>',
+        name: '<b onmouseover=alert(3)>Sara</b>',
+        endsOn: '"><script>alert(4)</script>',
+      });
+      expect(out.html).not.toContain('<script>alert');
+      expect(out.html).not.toContain('<img src=x');
+      expect(out.html).not.toContain('<b onmouseover');
+      expect(out.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    }
+  });
+
+  it('degrades gracefully with only a stage: no "undefined", no "NaN"', () => {
+    for (const stage of STAGES) {
+      for (const ctx of [enCtx, arCtx]) {
+        const out = renderEmail('trial_engagement', { stage }, ctx);
+        for (const part of [out.subject, out.html, out.text]) {
+          expect(part).not.toContain('undefined');
+          expect(part).not.toContain('NaN');
+        }
+        expect(out.html.length).toBeGreaterThan(500);
+      }
+    }
+  });
+
+  it('treats an unknown stage as a follow-up rather than failing', () => {
+    expect(render('FOLLOW_UP', enCtx, { stage: 'WHAT' }).html).toContain('How is your free trial going?');
+  });
+
+  it('the plain-text alternative carries the headline facts', () => {
+    const { text } = render('FINAL', enCtx);
+    expect(text).toContain('Your free trial ends soon');
+    expect(text).toContain('Hi Sara,');
+    expect(text).toContain('10 days left');
+    expect(text).toContain('https://app.test/app/billing');
+  });
+
+  it('the retired trial_ending template is gone and trial_engagement replaces it', () => {
+    expect(Object.keys(EMAIL_TEMPLATES)).not.toContain('trial_ending');
+    expect(Object.keys(EMAIL_TEMPLATES)).toContain('trial_engagement');
+  });
+});
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

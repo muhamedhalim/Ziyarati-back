@@ -20,7 +20,11 @@ import { Request } from 'express';
  * CLOSED — an unauthenticated-by-omission infra endpoint is not acceptable
  * in production); outside production, every request is allowed (dev
  * convenience, matching this repo's existing pattern for e.g.
+<<<<<<< HEAD
  * `MOYASAR_WEBHOOK_SECRET` — an unconfigured secret warns, it does not lock
+=======
+ * `TAP_TEST_SECRET_KEY` — an unconfigured secret warns, it does not lock
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * developers out of their own dev environment).
  */
 @Injectable()
@@ -55,6 +59,26 @@ export class MetricsAuthGuard implements CanActivate {
   }
 }
 
+<<<<<<< HEAD
+=======
+/**
+ * The same decision as {@link MetricsAuthGuard}, as a boolean, for routes that
+ * stay public but reveal more to an operator (RL-17: readiness details).
+ */
+export function hasMetricsAccess(
+  config: ConfigService,
+  authorization: string | undefined,
+): boolean {
+  const token = config.get<string>('METRICS_TOKEN');
+  if (!token) return config.get<string>('NODE_ENV') !== 'production';
+  const header = authorization ?? '';
+  const presented = header.startsWith('Bearer ')
+    ? header.slice('Bearer '.length)
+    : '';
+  return !!presented && constantTimeEquals(presented, token);
+}
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /** Constant-time string comparison — avoids a timing side-channel on the token check. */
 function constantTimeEquals(a: string, b: string): boolean {
   const bufA = Buffer.from(a);

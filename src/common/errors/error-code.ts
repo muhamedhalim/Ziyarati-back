@@ -22,6 +22,16 @@ export enum ErrorCode {
    * retryable — the client should back off and retry.
    */
   SERVICE_UNAVAILABLE = 'SERVICE_UNAVAILABLE',
+<<<<<<< HEAD
+=======
+  /**
+   * The platform is in maintenance mode (`platform.maintenance_mode`). Distinct from
+   * `SERVICE_UNAVAILABLE` on purpose: the web client sends the user to the maintenance page for
+   * THIS code only, so an unrelated 503 (checkout unavailable, AI provider down, export
+   * backpressure) is shown as the error it is instead of as "maintenance" (CR-04).
+   */
+  MAINTENANCE_MODE = 'MAINTENANCE_MODE',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   // ── File uploads ─────────────────────────────────────────────────────
   /**
@@ -31,16 +41,24 @@ export enum ErrorCode {
    * prose, while the frontend's `app/lib/api-error.ts` has long DECLARED file
    * codes the backend never actually emitted.
    *
+<<<<<<< HEAD
    * Deliberately thrown ONLY from the guest chat-attachment path. The older
    * `/uploads` routes keep emitting `BAD_REQUEST` — retrofitting them would
    * change a shipped contract for no caller that reads it yet.
+=======
+   * Thrown by the spreadsheet import paths (`xlsx-row-parser.ts`). The older
+   * `/uploads` routes keep emitting `BAD_REQUEST`.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
   FILE_TOO_LARGE = 'FILE_TOO_LARGE',
   UNSUPPORTED_FILE_TYPE = 'UNSUPPORTED_FILE_TYPE',
   /** Declared type and actual bytes disagree (magic bytes), or the file is corrupt. */
   FILE_CONTENT_MISMATCH = 'FILE_CONTENT_MISMATCH',
+<<<<<<< HEAD
   /** This conversation already holds as many attachments as it may. */
   ATTACHMENT_LIMIT_REACHED = 'ATTACHMENT_LIMIT_REACHED',
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   // ── Authentication ───────────────────────────────────────────────────
   INVALID_CREDENTIALS = 'INVALID_CREDENTIALS',
@@ -78,6 +96,18 @@ export enum ErrorCode {
   // ── Subscription grace lifecycle (FND-031) ────────────────────────────
   /** The subscription's grace window has elapsed with no settlement — new billable/usage-increasing actions are refused; read access is unaffected. */
   SUBSCRIPTION_GRACE_EXPIRED = 'SUBSCRIPTION_GRACE_EXPIRED',
+<<<<<<< HEAD
+=======
+  /**
+   * A plan allowance is used up: a metered monthly quota (appointments, WhatsApp
+   * messages, AI requests, campaigns) or an absolute count cap (branches, staff
+   * seats, patients, files…). 422, like the generic error it replaces, but with a
+   * code a client can recognise and localise. `publicContext` carries only public
+   * figures — metered: `{ metric, used, limit, requested }`; count cap:
+   * `{ limit: <plan column>, current, max, requested }`.
+   */
+  USAGE_LIMIT_EXCEEDED = 'USAGE_LIMIT_EXCEEDED',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** Tenant has no usable access path at all (no paid subscription, no free-access override, platform not in free mode) — the broad gate, blocking the whole workspace rather than just billable actions. */
   NO_ACTIVE_SUBSCRIPTION = 'NO_ACTIVE_SUBSCRIPTION',
 
@@ -105,6 +135,54 @@ export enum ErrorCode {
    * client should refresh the available slots and re-pick.
    */
   SLOT_ALREADY_BOOKED = 'SLOT_ALREADY_BOOKED',
+<<<<<<< HEAD
+=======
+
+  // ── Patient queue (Spec 014, US10) ─────────────────────────────────────
+  /**
+   * A queue entry's `start` action was refused because the underlying
+   * appointment is still `PENDING_PAYMENT` (FR-Q007a/FR-Q007c). The queue
+   * never confirms an appointment implicitly — confirm it through the
+   * existing `POST /appointments/:id/status` route, then retry `start`.
+   * `context.requires` is always `'CONFIRM_APPOINTMENT'`.
+   */
+  AWAITING_CONFIRMATION = 'AWAITING_CONFIRMATION',
+
+  // ── Sales Staff Management (platform) ──────────────────────────────────
+  /** The id is not a live platform user holding `platform_sales`. Also returned for a tenant user, a super admin or a deleted user — existence is never leaked. */
+  SALES_EMPLOYEE_NOT_FOUND = 'SALES_EMPLOYEE_NOT_FOUND',
+  /** The employee exists but is deactivated — nothing new may be assigned to them. */
+  SALES_EMPLOYEE_INACTIVE = 'SALES_EMPLOYEE_INACTIVE',
+  /** The clinic already has an active sales owner (`UQ_sales_assignment_active_tenant`). */
+  SALES_CLINIC_ALREADY_ASSIGNED = 'SALES_CLINIC_ALREADY_ASSIGNED',
+  /** The assignment id does not exist (or does not belong to the employee in the route). */
+  SALES_ASSIGNMENT_NOT_FOUND = 'SALES_ASSIGNMENT_NOT_FOUND',
+  /** No target exists for that employee / month / metric. */
+  SALES_TARGET_NOT_FOUND = 'SALES_TARGET_NOT_FOUND',
+  /** Someone else changed the target since the caller loaded it (`expectedVersion` mismatch, or a concurrent create). */
+  SALES_TARGET_VERSION_CONFLICT = 'SALES_TARGET_VERSION_CONFLICT',
+  /** The target's bonus is approved (or the month is closed and the request tries to delete it) — it can no longer be changed. */
+  SALES_TARGET_LOCKED = 'SALES_TARGET_LOCKED',
+  /** Writing to a closed month needs a written reason. */
+  SALES_REASON_REQUIRED = 'SALES_REASON_REQUIRED',
+  /** A live (approved or paid) bonus already exists for this target — approving twice, or approving a locked target. */
+  SALES_BONUS_EXISTS = 'SALES_BONUS_EXISTS',
+  /** A bonus can only be approved once its month has closed. */
+  SALES_PERIOD_NOT_CLOSED = 'SALES_PERIOD_NOT_CLOSED',
+  /** The target has no bonus rule, so there is nothing to approve. */
+  SALES_BONUS_NO_RULE = 'SALES_BONUS_NO_RULE',
+  /** The bonus id does not exist (or belongs to a different employee than the one in the route). */
+  SALES_BONUS_NOT_FOUND = 'SALES_BONUS_NOT_FOUND',
+  /** The bonus is not in the state the action needs (e.g. marking a void or already-paid bonus as paid). */
+  SALES_BONUS_STATE_CONFLICT = 'SALES_BONUS_STATE_CONFLICT',
+  /** The activity id does not exist, was deleted, or belongs to a different employee than the one in the route. */
+  SALES_ACTIVITY_NOT_FOUND = 'SALES_ACTIVITY_NOT_FOUND',
+  /**
+   * CRM-DUP-01 — a live patient in this clinic already has the same phone
+   * number AND the same name. `context.existingCustomerId` names that record.
+   */
+  DUPLICATE_PATIENT = 'DUPLICATE_PATIENT',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 export interface ErrorCodeMeta {
@@ -159,6 +237,14 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
     status: HttpStatus.SERVICE_UNAVAILABLE,
     message: 'Service temporarily unavailable — please retry',
   },
+<<<<<<< HEAD
+=======
+  [ErrorCode.MAINTENANCE_MODE]: {
+    status: HttpStatus.SERVICE_UNAVAILABLE,
+    message:
+      'The platform is currently under maintenance. Please try again later.',
+  },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   [ErrorCode.FILE_TOO_LARGE]: {
     status: HttpStatus.PAYLOAD_TOO_LARGE,
@@ -173,10 +259,13 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
     message:
       'File content does not match its declared type, or the file is corrupted',
   },
+<<<<<<< HEAD
   [ErrorCode.ATTACHMENT_LIMIT_REACHED]: {
     status: HttpStatus.CONFLICT,
     message: 'No more files can be attached to this conversation',
   },
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   [ErrorCode.INVALID_CREDENTIALS]: {
     status: HttpStatus.UNAUTHORIZED,
@@ -259,7 +348,12 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
 
   [ErrorCode.DUPLICATE_ACTIVE_REQUEST]: {
     status: HttpStatus.CONFLICT,
+<<<<<<< HEAD
     message: 'An active upgrade request already exists for this feature or usage limit',
+=======
+    message:
+      'An active upgrade request already exists for this feature or usage limit',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   },
   [ErrorCode.INVALID_UPGRADE_METRIC]: {
     status: HttpStatus.UNPROCESSABLE_ENTITY,
@@ -275,12 +369,28 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
   },
   [ErrorCode.QUOTE_EXPIRED]: {
     status: HttpStatus.CONFLICT,
+<<<<<<< HEAD
     message: 'This quote has expired — ask the platform to re-quote the request',
   },
 
   [ErrorCode.SUBSCRIPTION_GRACE_EXPIRED]: {
     status: HttpStatus.UNPROCESSABLE_ENTITY,
     message: 'Your subscription grace period has ended. Renew or contact support to continue this action — your existing data remains fully accessible.',
+=======
+    message:
+      'This quote has expired — ask the platform to re-quote the request',
+  },
+
+  [ErrorCode.USAGE_LIMIT_EXCEEDED]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message:
+      'You have reached the limit of your plan for this resource. Upgrade your plan or add capacity to continue.',
+  },
+  [ErrorCode.SUBSCRIPTION_GRACE_EXPIRED]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message:
+      'Your subscription grace period has ended. Renew or contact support to continue this action — your existing data remains fully accessible.',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   },
   [ErrorCode.NO_ACTIVE_SUBSCRIPTION]: {
     status: HttpStatus.FORBIDDEN,
@@ -290,7 +400,12 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
 
   [ErrorCode.VARIABLE_PRICING_UNSUPPORTED]: {
     status: HttpStatus.UNPROCESSABLE_ENTITY,
+<<<<<<< HEAD
     message: 'This service uses variable pricing, which cannot be booked online yet. Please arrange this booking directly with the clinic.',
+=======
+    message:
+      'This service uses variable pricing, which cannot be booked online yet. Please arrange this booking directly with the clinic.',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   },
 
   [ErrorCode.STAFF_NOT_AVAILABLE]: {
@@ -302,4 +417,75 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
     message:
       'This time slot was just booked for the selected staff member. Please choose another time.',
   },
+<<<<<<< HEAD
+=======
+
+  [ErrorCode.AWAITING_CONFIRMATION]: {
+    status: HttpStatus.CONFLICT,
+    message:
+      'This appointment is still awaiting payment confirmation and cannot be started yet.',
+  },
+
+  [ErrorCode.SALES_EMPLOYEE_NOT_FOUND]: {
+    status: HttpStatus.NOT_FOUND,
+    message: 'Sales employee not found',
+  },
+  [ErrorCode.SALES_EMPLOYEE_INACTIVE]: {
+    status: HttpStatus.CONFLICT,
+    message: 'This sales employee is deactivated',
+  },
+  [ErrorCode.SALES_CLINIC_ALREADY_ASSIGNED]: {
+    status: HttpStatus.CONFLICT,
+    message: 'This clinic is already assigned to a sales employee',
+  },
+  [ErrorCode.SALES_ASSIGNMENT_NOT_FOUND]: {
+    status: HttpStatus.NOT_FOUND,
+    message: 'Sales assignment not found',
+  },
+  [ErrorCode.SALES_TARGET_NOT_FOUND]: {
+    status: HttpStatus.NOT_FOUND,
+    message: 'Sales target not found',
+  },
+  [ErrorCode.SALES_TARGET_VERSION_CONFLICT]: {
+    status: HttpStatus.CONFLICT,
+    message:
+      'This target was changed by someone else. Reload it and try again.',
+  },
+  [ErrorCode.SALES_TARGET_LOCKED]: {
+    status: HttpStatus.CONFLICT,
+    message: 'This target is locked and can no longer be changed',
+  },
+  [ErrorCode.SALES_REASON_REQUIRED]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message: 'A reason is required for this change',
+  },
+  [ErrorCode.SALES_BONUS_EXISTS]: {
+    status: HttpStatus.CONFLICT,
+    message: 'A bonus has already been approved for this target',
+  },
+  [ErrorCode.SALES_PERIOD_NOT_CLOSED]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message: 'A bonus can only be approved after its month has closed',
+  },
+  [ErrorCode.SALES_BONUS_NO_RULE]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message: 'This target has no bonus rule, so there is nothing to approve',
+  },
+  [ErrorCode.SALES_BONUS_NOT_FOUND]: {
+    status: HttpStatus.NOT_FOUND,
+    message: 'Bonus not found',
+  },
+  [ErrorCode.SALES_BONUS_STATE_CONFLICT]: {
+    status: HttpStatus.CONFLICT,
+    message: 'This bonus is no longer in a state that allows this action',
+  },
+  [ErrorCode.SALES_ACTIVITY_NOT_FOUND]: {
+    status: HttpStatus.NOT_FOUND,
+    message: 'Sales activity not found',
+  },
+  [ErrorCode.DUPLICATE_PATIENT]: {
+    status: HttpStatus.CONFLICT,
+    message: 'A patient with this phone number and name already exists',
+  },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 };

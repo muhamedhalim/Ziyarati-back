@@ -119,13 +119,20 @@ export const DOCUMENT_UPLOAD_POLICY: UploadPolicy = {
 };
 
 export const AI_TRAINING_UPLOAD_POLICY: UploadPolicy = {
-  name: 'AI training text',
+  name: 'AI knowledge file',
   allowedTypes: [
     { mime: 'text/plain', extensions: ['txt'] },
     { mime: 'text/markdown', extensions: ['md', 'markdown'] },
+    { mime: 'application/pdf', extensions: ['pdf'] },
+    {
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      extensions: ['docx'],
+    },
   ],
   // Plain text has no reliable magic bytes; strict MIME + extension + UTF-8
-  // extraction validation is performed before indexing.
+  // extraction validation is performed before indexing. PDF ("%PDF") and DOCX
+  // (ZIP container) ARE signature-checked here (`hasSignature`), and deeply
+  // validated again by the isolated extractor (knowledge-extraction.ts).
   requireMagicBytes: false,
   requireExtensionMatch: true,
 };
@@ -207,6 +214,29 @@ export const WHATSAPP_MEDIA_UPLOAD_POLICY: UploadPolicy = {
   requireExtensionMatch: false,
 };
 
+/**
+ * Spec 014 (Clinic Platform Completion) — T182/T183 (US13). Files a
+ * report-export job writes itself (`XlsxWriterService`'s own output, and —
+ * per FR-X003 — a future PDF-format export via the SAME renderer T095 uses
+ * for invoices). The bucket never receives these bytes from a client
+ * upload: they are generated server-side from the export's own registry
+ * entry, so `requireMagicBytes`/`requireExtensionMatch` stay `true` anyway
+ * (defence in depth — a bug that fed the wrong buffer in is still caught),
+ * matching `DOCUMENT_UPLOAD_POLICY`'s strictness rather than loosening it.
+ */
+export const REPORT_EXPORT_UPLOAD_POLICY: UploadPolicy = {
+  name: 'report export',
+  allowedTypes: [
+    {
+      mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      extensions: ['xlsx'],
+    },
+    { mime: 'application/pdf', extensions: ['pdf'] },
+  ],
+  requireMagicBytes: true,
+  requireExtensionMatch: true,
+};
+
 export function policyAllowsMime(policy: UploadPolicy, mime: string): boolean {
   return policy.allowedTypes.some((t) => t.mime === mime);
 }
@@ -255,6 +285,8 @@ const SIGNED_MIMES = new Set([
   'image/jpeg',
   'image/webp',
   'image/gif',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 ]);
 
 export function normalizeExtension(ext: string): string {
@@ -356,6 +388,14 @@ function matchesSignature(buf: Buffer, mime: string): boolean {
         buf[3] === 0x38 &&
         (buf[4] === 0x37 || buf[4] === 0x39) &&
         buf[5] === 0x61
+      );
+    case 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':
+    case 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
+      // .xlsx / .docx is a ZIP (OOXML) container — "PK\x03\x04" local-file-header
+      // signature. Same check any ZIP-based Office format would use; there is
+      // no format-specific magic number deeper than "this is a ZIP".
+      return (
+        buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04
       );
     default:
       return false;

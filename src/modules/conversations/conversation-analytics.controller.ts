@@ -181,6 +181,7 @@ export class ConversationAnalyticsController {
     return this.analytics.responseTime(this.ctx.requireTenantId(), filter);
   }
 
+<<<<<<< HEAD
   @ApiOperation({
     summary: 'Live Agent Handover metrics',
     description: `**Protected — requires \`analytics.read\`. Clinic must be active.** Average wait/first-response time, average handling/resolution time, AI→Human and Human→AI transition counts, and per-agent utilization — all computed from real HandoverRequest/Conversation timestamps.`,
@@ -224,4 +225,6 @@ export class ConversationAnalyticsController {
   handover(@Query() filter: ConversationAnalyticsFilterDto) {
     return this.analytics.handoverMetrics(this.ctx.requireTenantId(), filter);
   }
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }

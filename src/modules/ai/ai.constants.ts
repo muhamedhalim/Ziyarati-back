@@ -13,6 +13,22 @@
  *    `handover_requests.status` are free varchars → app-defined below.
  */
 
+/**
+ * Clinic directives (`ai_prompts` rows). They are sent to the model on every
+ * turn, so the bounds are what keep a clinic's standing rules from growing into
+ * an unbounded per-turn token cost. 10 x 400 chars is about 1500 tokens by the
+ * prompt budget's estimator, which is what the default
+ * `AI_PROMPT_DIRECTIVES_TOKENS` is sized to hold.
+ */
+export const AI_DIRECTIVE_LIMITS = {
+  /** Longest single directive (create/update validation and runtime clip). */
+  MAX_CONTENT_CHARS: 400,
+  /** Active directives per clinic that reach the model. */
+  MAX_ACTIVE: 10,
+  /** Stored directives per clinic, active or not. */
+  MAX_TOTAL: 50,
+} as const;
+
 /** Training-file ingestion status (free varchar; default replaced from 'PENDING'). */
 export const TRAINING_FILE_STATUS = {
   PENDING: 'PENDING',
@@ -45,6 +61,17 @@ export type AiConversationStatus =
   (typeof AI_CONVERSATION_STATUS)[keyof typeof AI_CONVERSATION_STATUS];
 export const AI_CONVERSATION_STATUSES: AiConversationStatus[] =
   Object.values(AI_CONVERSATION_STATUS);
+
+/**
+ * F-14: the longest user message any AI transport accepts, in characters.
+ *
+ * ONE number for every door. The REST DTOs capped `content` at 8000 while the
+ * WebSocket — the transport the public widget and the dashboard actually use —
+ * checked only that it was non-empty, so the same text a REST call refused was
+ * accepted, persisted, embedded for retrieval and billed on the socket. The DTOs
+ * and the gateway both read this so the two cannot drift apart again.
+ */
+export const AI_MESSAGE_MAX_CHARS = 8000;
 
 /** AI message roles (free varchar). */
 export const AI_MESSAGE_ROLE = {

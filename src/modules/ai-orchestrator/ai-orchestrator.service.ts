@@ -9,10 +9,16 @@ import {
 import { ConversationSessionService } from './conversation-session.service';
 import { AgentRouterService } from './agent-router.service';
 import { AiMemoryService } from '../ai-memory/ai-memory.service';
-import { AiChannel, AiSession } from './ai-channel.constants';
+import { AI_CHANNEL, AI_CHANNELS, AiChannel, AiSession } from './ai-channel.constants';
+import { AppError, ErrorCode } from '../../common/errors';
 import { AI_CONVERSATION_STATUS } from '../ai/ai.constants';
 import { ConfigService } from '@nestjs/config';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
+<<<<<<< HEAD
+=======
+import { HandoverRequestService } from '../ai/handover-request.service';
+import { promisesHumanContact } from './human-contact-promise.util';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 export interface OrchestrateInput {
   channel: AiChannel;
@@ -47,9 +53,58 @@ export interface OrchestrateInput {
    * is not part of any HTTP-bound DTO, because `waMessageId` is a uniqueness /
    * de-duplication key that a client must not be able to assert.
    */
-  origin?: { waMessageId?: string; messageType?: string };
+  origin?: {
+    waMessageId?: string;
+    messageType?: string;
+    /** Epoch ms after which no further tool round starts (WhatsApp turns). */
+    deadlineAt?: number;
+  };
+  /**
+   * Session updates from a TRUSTED SERVER-SIDE CALLER, applied UNFILTERED —
+   * unlike `sessionPatch`, which always passes through
+   * `ConversationSessionService.patchFromClient` and therefore has
+   * `SESSION_CONTEXT_SERVER_ONLY_KEYS` (e.g. `context.customerId`) stripped
+   * out before it ever reaches the session.
+   *
+   * Set ONLY by trusted server-side bridges (the WhatsApp webhook worker,
+   * binding the WhatsApp contact's own linked Customer) — same trust model
+   * and same reason as `origin` above: it is not part of any HTTP-bound DTO,
+   * because `context.customerId` is the server-bound booking subject
+   * (`AiExecutionService.sessionCustomerId`) that every write tool prefers
+   * over a model-supplied id. A client-writable path here would let a
+   * WhatsApp turn's `sessionPatch` silently rebind the conversation's
+   * booking subject to an arbitrary customer id — exactly the customer-
+   * impersonation gap this field exists to close (the WhatsApp bridge is the
+   * only caller today; it previously bound the customer through the ordinary
+   * `sessionPatch`, where `patchFromClient` discarded it before it could
+   * ever reach the session).
+   */
+  trustedSessionPatch?: Partial<AiSession>;
+  /**
+   * F-13. Set ONLY by a trusted server-side bridge that genuinely IS the channel
+   * it names (today: the WhatsApp webhook worker) — never bound from a DTO or a
+   * socket frame, same trust model as `origin` and `trustedSessionPatch` above.
+   *
+   * `channel` is the one field a client fills in for itself, and it chooses the
+   * prompt, the toolset, the metering route and (through routing) the model
+   * tier. Without this, any dashboard user could send `channel: 'WHATSAPP'` and
+   * be handed the WhatsApp assistant. A channel a bridge owns is now accepted
+   * only from that bridge.
+   */
+  trustedChannel?: boolean;
   idempotencyKey?: string;
 }
+
+/**
+ * F-13. Channels a client may NAME for itself, by who it is.
+ *
+ * An anonymous visitor reaches the AI from exactly one place — the public
+ * website widget — so that is the only channel it may claim. Everything else in
+ * `AI_CHANNELS` is open to a signed-in staff principal except the channels a
+ * bridge owns (`BRIDGE_OWNED_CHANNELS`).
+ */
+const GUEST_CHANNELS: readonly AiChannel[] = ['WEBSITE'];
+const BRIDGE_OWNED_CHANNELS: readonly AiChannel[] = ['WHATSAPP'];
 
 /**
  * AI Orchestrator (Phase 2) — the SINGLE cross-channel entry point for AI
@@ -78,11 +133,51 @@ export class AiOrchestratorService {
     private readonly config: ConfigService,
     private readonly tenantContext: TenantContextService,
     private readonly access: AiConversationAccessService,
+<<<<<<< HEAD
+=======
+    private readonly handovers: HandoverRequestService,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
+
+  /**
+   * F-13: the server, not the client, decides which channel a caller may run as.
+   *
+   * Checked here — the one place the REST controller, the WebSocket gateway and
+   * the WhatsApp bridge all funnel through — so a fourth transport inherits it.
+   * Throws before any conversation, message or metering row is written.
+   */
+  private assertChannelAllowed(input: OrchestrateInput): void {
+    if (!AI_CHANNELS.includes(input.channel)) {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, {
+        message: 'Unknown channel',
+      });
+    }
+    const forbidden = () =>
+      new AppError(ErrorCode.FORBIDDEN, {
+        message: 'This channel is not available to the caller',
+      });
+    if (
+      BRIDGE_OWNED_CHANNELS.includes(input.channel) &&
+      input.trustedChannel !== true
+    ) {
+      throw forbidden();
+    }
+    if (
+      this.tenantContext.getUser()?.guest &&
+      !GUEST_CHANNELS.includes(input.channel)
+    ) {
+      throw forbidden();
+    }
+  }
 
   /** Synchronous turn (REST). Delegates to the engine's sendMessage. */
   async handle(tenantId: string, input: OrchestrateInput) {
+<<<<<<< HEAD
     const transport = input.channel === 'WHATSAPP' ? 'WHATSAPP' : 'REST';
+=======
+    this.assertChannelAllowed(input);
+    const transport = input.channel === AI_CHANNEL.WHATSAPP ? 'WHATSAPP' : 'REST';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const { conversationId, session, routedRole, handedOver, memoryLoader } =
       await this.prepare(tenantId, input, transport);
     if (handedOver) {
@@ -90,6 +185,10 @@ export class AiOrchestratorService {
         tenantId,
         conversationId,
         input.content,
+<<<<<<< HEAD
+=======
+        input.origin,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       return this.handedOverEnvelope(
         input.channel,
@@ -104,11 +203,22 @@ export class AiOrchestratorService {
       {
         content: input.content,
         idempotencyKey: input.idempotencyKey,
+<<<<<<< HEAD
         attachmentIds: input.attachmentIds,
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       },
       transport,
       memoryLoader,
     );
+<<<<<<< HEAD
+=======
+    await this.maybeEscalateOnPromisedContact(
+      tenantId,
+      conversationId,
+      result.message.content,
+    );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return {
       channel: input.channel,
       aiConversationId: conversationId,
@@ -126,6 +236,11 @@ export class AiOrchestratorService {
       lastTool: result.lastTool,
       handedOver: false as const,
     };
+  }
+
+  /** Whether a turn keyed `key` (a WhatsApp wamid) already started: a replay. */
+  hasRequestClaim(tenantId: string, key: string): Promise<boolean> {
+    return this.execution.hasRequestClaim(tenantId, key);
   }
 
   /**
@@ -151,7 +266,12 @@ export class AiOrchestratorService {
      */
     onToolEvent?: AiToolProgressListener,
   ) {
+<<<<<<< HEAD
     const transport = input.channel === 'WHATSAPP' ? 'WHATSAPP' : 'WEBSOCKET';
+=======
+    this.assertChannelAllowed(input);
+    const transport = input.channel === AI_CHANNEL.WHATSAPP ? 'WHATSAPP' : 'WEBSOCKET';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const { conversationId, session, routedRole, handedOver, memoryLoader } =
       await this.prepare(tenantId, input, transport);
     if (handedOver) {
@@ -159,6 +279,10 @@ export class AiOrchestratorService {
         tenantId,
         conversationId,
         input.content,
+<<<<<<< HEAD
+=======
+        input.origin,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       return this.handedOverEnvelope(
         input.channel,
@@ -173,13 +297,24 @@ export class AiOrchestratorService {
       {
         content: input.content,
         idempotencyKey: input.idempotencyKey ?? input.origin?.waMessageId,
+<<<<<<< HEAD
         attachmentIds: input.attachmentIds,
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       },
       onToken,
       input.origin,
       transport,
       memoryLoader,
       onToolEvent,
+<<<<<<< HEAD
+=======
+    );
+    await this.maybeEscalateOnPromisedContact(
+      tenantId,
+      conversationId,
+      result.message.content,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     return {
       channel: input.channel,
@@ -203,6 +338,74 @@ export class AiOrchestratorService {
       mirroredMessageId: result.mirroredMessageId,
       handedOver: false as const,
     };
+  }
+
+  /**
+   * Persists an inbound message the assistant must NOT answer, without calling
+   * the model: into the AI's own history (so nothing is missing if the
+   * conversation is later returned to the AI) and, when a person is assigned, a
+   * "customer replied" notification for them.
+   *
+   * For a caller that has already decided — through its own policy check — that
+   * a person owns the conversation. It is the same persistence a HANDED_OVER
+   * turn performs inside `handle`/`handleStream`, reached before the turn
+   * instead of from within it; no parallel path.
+   */
+  recordInboundWithoutAnswer(
+    tenantId: string,
+    aiConversationId: string,
+    content: string,
+    origin?: OrchestrateInput['origin'],
+  ) {
+    return this.execution.recordInboundWhileHandedOver(
+      tenantId,
+      aiConversationId,
+      content,
+      origin,
+    );
+  }
+
+  /**
+   * Live Agent Handover's SECOND trigger: the assistant told the patient a
+   * clinic person will contact them, without calling `request_human_handover`
+   * itself. Runs on the FINAL reply of every turn, for both `handle` and
+   * `handleStream` — the one place both channels converge.
+   *
+   * Deliberately reuses `HandoverRequestService.requestForCustomer` — the
+   * EXACT method the tool (`AiToolDispatchService.requestHumanHandover`) and
+   * the socket's `ai:handover` event already call. That keeps this a second
+   * TRIGGER for the same one escalation path, not a second notification
+   * mechanism: the same domain event, the same realtime broadcast, and the
+   * same persisted internal notification fire either way.
+   *
+   * Guarded on the conversation's CURRENT status (re-read fresh, not the
+   * turn's own `handedOver: false` envelope constant) so this never fires
+   * twice for one escalation: if `request_human_handover` already ran earlier
+   * in this same turn, the conversation is already HANDED_OVER by the time
+   * this runs, and `create()`'s own idempotency guard covers everything else
+   * (a retried/duplicated turn, a double-tap on the same message).
+   *
+   * Never allowed to fail the turn: the reply was already sent to the patient.
+   */
+  private async maybeEscalateOnPromisedContact(
+    tenantId: string,
+    aiConversationId: string | undefined,
+    replyContent: string | null | undefined,
+  ): Promise<void> {
+    if (!aiConversationId || !promisesHumanContact(replyContent)) return;
+    try {
+      const aiConv = await this.conversations.findOne(tenantId, aiConversationId);
+      if (aiConv.status === AI_CONVERSATION_STATUS.HANDED_OVER) return;
+      await this.handovers.requestForCustomer(tenantId, this.tenantContext.getUser(), {
+        aiConversationId,
+        reason:
+          'Auto-detected: the assistant told the patient the clinic would contact them.',
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Auto-escalation on a promised human callback failed (aiConversationId=${aiConversationId}): ${(err as Error)?.message}`,
+      );
+    }
   }
 
   /** Shared envelope for a turn that was persisted but NOT answered (handed over). */
@@ -253,6 +456,27 @@ export class AiOrchestratorService {
         input.aiConversationId,
         this.tenantContext.getUser(),
       );
+<<<<<<< HEAD
+=======
+      // A trusted bridge that owns the unified-timeline thread binds a resumed
+      // session to it the first time it knows the thread (a WhatsApp session
+      // that predates timeline storage has none). `trustedChannel` is the same
+      // server-only flag that gates BRIDGE_OWNED_CHANNELS — `conversationId` is
+      // client-fillable on the HTTP/WS DTOs, so an untrusted caller can never
+      // re-bind a session through here. Compare-and-set: an already-linked
+      // session (e.g. to a handover thread) is left alone.
+      if (
+        input.trustedChannel === true &&
+        input.conversationId &&
+        !conv.conversation
+      ) {
+        await this.conversations.linkTimelineConversation(
+          tenantId,
+          conv.id,
+          input.conversationId,
+        );
+      }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     } else {
       let agentId = input.agentId;
       if (!agentId) {
@@ -300,6 +524,19 @@ export class AiOrchestratorService {
         conv.id,
         input.sessionPatch,
       );
+<<<<<<< HEAD
+=======
+
+    // Applied AFTER (and therefore winning over) any client-controlled
+    // `sessionPatch` above, and UNFILTERED (`patch`, not `patchFromClient`) —
+    // see `trustedSessionPatch`'s own docblock on OrchestrateInput. Re-applied
+    // on every turn, not only when a conversation is first created: a
+    // WhatsApp contact's `ai_conversation_id` is resumed on every later
+    // inbound message, and re-asserting the binding each turn is a cheap,
+    // idempotent merge that also self-heals if anything else ever cleared it.
+    if (input.trustedSessionPatch)
+      await this.sessions.patch(tenantId, conv.id, input.trustedSessionPatch);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     if (input.autoRoute && input.aiConversationId) {
       const current = await this.sessions.get(tenantId, conv.id);

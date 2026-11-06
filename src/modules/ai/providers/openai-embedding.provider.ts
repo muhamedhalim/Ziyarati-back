@@ -14,6 +14,30 @@ import { QueueService } from '../../../queue/queue.service';
 import { cacheKeyPrefix } from '../../../queue/queue.constants';
 import { MetricsService } from '../../../metrics/metrics.service';
 import { AiCostLedgerService } from '../cost/ai-cost-ledger.service';
+import { scrubForEmbedding } from '../minimization/ai-minimizer';
+
+/**
+ * Binary Float32 encoding for a cached embedding vector (M5 —
+ * docs/CACHING_QUEUES_AUDIT.md): ~6KB base64 instead of ~30KB of JSON text
+ * per 1536-dim vector, and no `JSON.parse`/`JSON.stringify` cost. Base64
+ * (not a raw Buffer) because `QueueService.kvGet/kvSet/kvMget` are the
+ * shared STRING-based KV path used by other call sites too (the reaper
+ * heartbeat, etc.) — encoding to a string here avoids adding a
+ * buffer-mode variant of those methods for this one caller.
+ */
+function encodeVector(vector: number[]): string {
+  return Buffer.from(Float32Array.from(vector).buffer).toString('base64');
+}
+
+function decodeVector(raw: string): number[] {
+  const buf = Buffer.from(raw, 'base64');
+  const floats = new Float32Array(
+    buf.buffer,
+    buf.byteOffset,
+    buf.byteLength / Float32Array.BYTES_PER_ELEMENT,
+  );
+  return Array.from(floats);
+}
 
 /**
  * Binary Float32 encoding for a cached embedding vector (M5 —
@@ -142,9 +166,13 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
       { text: string; indexes: number[]; key: string }
     >();
     for (let i = 0; i < texts.length; i += 1) {
+<<<<<<< HEAD
       const normalized = texts[i].normalize('NFKC').trim().replace(/\s+/g, ' ');
       const hash = createHash('sha256').update(normalized).digest('hex');
       const key = `${cacheKeyPrefix()}ai:emb:${tenantId}:openai:${this.model}:${this.version}:${hash}`;
+=======
+      const { hash, key } = this.cacheKeyFor(tenantId, texts[i]);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const existing = byHash.get(hash);
       if (existing) existing.indexes.push(i);
       else byHash.set(hash, { text: texts[i], indexes: [i], key });
@@ -182,7 +210,22 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
         const attempt = await this.policy.execute(
           () =>
             client.embeddings.create(
+<<<<<<< HEAD
               { model: this.model, input: uniqueMisses.map((m) => m.text) },
+=======
+              {
+                model: this.model,
+                // QUERY and MEMORY text can carry what a patient typed; identifiers are
+                // removed before it leaves the process (residency plan P2). Anything
+                // else (the clinic's own knowledge content) is embedded as written. The
+                // cache key above is derived from the ORIGINAL text, unchanged.
+                input: uniqueMisses.map((m) =>
+                  context.kind === 'QUERY' || context.kind === 'MEMORY'
+                    ? scrubForEmbedding(m.text)
+                    : m.text,
+                ),
+              },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
               context.signal ? { signal: context.signal } : undefined,
             ),
           'embeddings',
@@ -308,6 +351,32 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
     }
   }
 
+<<<<<<< HEAD
+=======
+  private cacheKeyFor(tenantId: string, text: string): { hash: string; key: string } {
+    const normalized = text.normalize('NFKC').trim().replace(/\s+/g, ' ');
+    const hash = createHash('sha256').update(normalized).digest('hex');
+    return {
+      hash,
+      key: `${cacheKeyPrefix()}ai:emb:${tenantId}:openai:${this.model}:${this.version}:${hash}`,
+    };
+  }
+
+  /** Secure deletion: drop cached vectors derived from deleted knowledge text. */
+  async evict(tenantId: string, texts: string[]): Promise<void> {
+    if (!this.cacheEnabled || texts.length === 0) return;
+    try {
+      await this.queue.kvDel([
+        ...new Set(texts.map((t) => this.cacheKeyFor(tenantId, t).key)),
+      ]);
+    } catch (err) {
+      this.logger.warn(
+        `Embedding cache eviction unavailable: ${(err as Error).message}`,
+      );
+    }
+  }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   private async cacheSet(
     key: string,
     vector: number[],

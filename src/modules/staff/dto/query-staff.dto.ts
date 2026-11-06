@@ -52,6 +52,18 @@ export class QueryStaffDto {
   role?: string;
 
   @ApiPropertyOptional({
+<<<<<<< HEAD
+=======
+    description:
+      'Pass `true` to list only staff who may be booked as the provider of a NEW appointment — accounts holding the `branch_manager`, `doctor` or `nurse` role. The clinic owner, receptionists and all other roles are excluded. Combines with `role` and `branchId` as an AND. The role set is defined server-side; it is not client-configurable.',
+    example: 'true',
+  })
+  @IsOptional()
+  @IsBooleanString()
+  bookable?: string;
+
+  @ApiPropertyOptional({
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     description: 'Page number (1-based).',
     example: 1,
     minimum: 1,

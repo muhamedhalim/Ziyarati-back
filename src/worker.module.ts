@@ -14,11 +14,28 @@ import { User } from './entities/Auth&RBAC/User';
 import { RefreshToken } from './entities/Auth&RBAC/RefreshToken';
 import { PasswordReset } from './entities/Auth&RBAC/PasswordReset';
 import { AuthTokenMaintenanceService } from './modules/auth/auth-token-maintenance.service';
+<<<<<<< HEAD
+=======
+// Provided directly here (not exported by SubscriptionBillingModule) so
+// that module never has to import NotificationsModule/EmailModule just to
+// satisfy this worker-only service's constructor — see the plan's rationale
+// on FreeAccessNoticeService's own docblock.
+import { FreeAccessNoticeService } from './modules/subscription-billing/free-access-notice.service';
+import { TrialEngagementService } from './modules/subscription-billing/trial-engagement.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { TenantContextModule } from './core/tenant-context/tenant-context.module';
+import { BranchScopeModule } from './core/branch-scope/branch-scope.module';
+import { StaffScopeModule } from './core/staff-scope/staff-scope.module';
 import { CryptoModule } from './common/crypto/crypto.module';
 import { QueueModule } from './queue/queue.module';
 import { MetricsModule } from './metrics/metrics.module';
+<<<<<<< HEAD
+=======
+import { ObservabilityEventsModule } from './common/logging/observability-events.listener';
+import { SchemaGuardModule } from './config/schema-guard.module';
+import { MetricsService } from './metrics/metrics.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   bullPrefix,
   resolveWorkerRole,
@@ -34,12 +51,25 @@ import { AiModule } from './modules/ai/ai.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { PlatformModule } from './modules/platform/platform.module';
+import { SubscriptionBillingModule } from './modules/subscription-billing/subscription-billing.module';
 import { EmailModule } from './modules/email/email.module';
+// REL-005 — `PaymentOutcomeService` (below) applies the idempotent post-payment
+// consumers directly. A provider in THIS module only sees what a module it
+// imports DIRECTLY exports, so each owner is imported here by name. The first is
+// already in the worker's tree transitively; the other two were API-only until now.
+import { AppointmentModule } from './modules/appointment/appointment.module';
+import { BillingUpgradeModule } from './modules/billing-upgrades/billing-upgrade.module';
+import { ResourcePricingModule } from './modules/resource-pricing/resource-pricing.module';
+import { PaymentOutcomeService } from './worker/payment-outcome.service';
+// T183 (spec 014, US13) — AnalyticsProcessor's `analytics.exportGenerate`
+// branch and PlatformProcessor's `platform.exportExpiry` branch.
+import { ReportExportModule } from './modules/report-export/report-export.module';
 
 import { WorkerTenantsService } from './worker/worker-tenants.service';
 import { QueueMonitorService } from './worker/queue-monitor.service';
 import { ScheduleRegistrarService } from './worker/schedule-registrar.service';
 import { OutboxRelayService } from './worker/outbox-relay.service';
+import { SesFeedbackConsumer } from './modules/email/feedback/ses-feedback.consumer';
 
 import { NotificationsProcessor } from './worker/processors/notifications.processor';
 import { WhatsappProcessor } from './worker/processors/whatsapp.processor';
@@ -66,10 +96,31 @@ import { WorkflowModule } from './modules/workflow/workflow.module';
 import { WorkflowProcessor } from './worker/processors/workflow.processor';
 import { WebhookDeliveryProcessor } from './worker/processors/webhook-delivery.processor';
 import { IntegrationPlatformModule } from './modules/integration-platform/integration-platform.module';
+<<<<<<< HEAD
+=======
+// Spec 014 (Clinic Platform Completion) — T021. WORKER ROLE ONLY: this
+// module's one provider (DocumentRendererService) refuses to construct
+// anywhere `PROCESS_ROLE !== 'worker'`, so it must NEVER be imported into
+// AppModule (the API root) — only here.
+import { DocumentsModule } from './modules/documents/documents.module';
+import { StorageModule } from './modules/storage/storage.module';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { IntegrationImportProcessor } from './worker/processors/integration-import.processor';
 import { IntegrationSyncProcessor } from './worker/processors/integration-sync.processor';
 import { IntegrationInboundProcessor } from './worker/processors/integration-inbound.processor';
 import { IntegrationRecoveryProcessor } from './worker/processors/integration-recovery.processor';
+<<<<<<< HEAD
+=======
+// Spec 014 (Clinic Platform Completion) — T160. PlatformProcessor's
+// waitlistEvaluate/waitlistExpiry branches reuse WaitlistService/
+// WaitlistOfferService — same "processors reuse existing domain modules"
+// shape as every other import in this list.
+import { WaitlistModule } from './modules/waitlist/waitlist.module';
+// T174 (spec 014, US10) — PlatformProcessor's queueDayClose branch reuses
+// PatientQueueService.closeUnresolvedEntries — same shape as WaitlistModule
+// immediately above.
+import { PatientQueueModule } from './modules/patient-queue/patient-queue.module';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * Which processors/infra services this process instantiates, resolved ONCE at
@@ -172,6 +223,12 @@ const CRITICAL_INFRA = [
   QueueMonitorService,
   ScheduleRegistrarService,
   OutboxRelayService,
+<<<<<<< HEAD
+=======
+  // SES bounce/complaint (SQS long-poll). Idle unless SES_FEEDBACK_QUEUE_URL is
+  // set; never in a dispatch-only deployment.
+  SesFeedbackConsumer,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 ];
 
 const WORKER_PROVIDERS =
@@ -210,8 +267,14 @@ const WORKER_PROVIDERS =
     // boot — discovered by actually starting the worker process, not `tsc`.
     EventEmitterModule.forRoot({ global: true, wildcard: false }),
     TypeOrmModule.forRootAsync({
+<<<<<<< HEAD
       inject: [ConfigService],
       useFactory: (config: ConfigService) => typeOrmFactory(config, 'worker'),
+=======
+      inject: [ConfigService, MetricsService],
+      useFactory: (config: ConfigService, metrics: MetricsService) =>
+        typeOrmFactory(config, 'worker', metrics),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }),
     // RefreshToken + PasswordReset back AuthTokenMaintenanceService (AUTH-005),
     // the retention sweep PlatformProcessor runs. Registered here rather than
@@ -228,11 +291,31 @@ const WORKER_PROVIDERS =
       PasswordReset,
     ]),
     TenantContextModule,
+    // `@Global()` in AppModule, same as TenantContextModule above — but that
+    // only makes it ambient within AppModule's own tree. WorkerModule is a
+    // separate application root (bootstrapped via `createApplicationContext`,
+    // not AppModule), so it must import this explicitly too, or any consumer
+    // reached from here (e.g. AdvancedAnalyticsService via AnalyticsModule)
+    // fails to resolve BranchScopeService at boot.
+    BranchScopeModule,
+    // Sibling scope authority, same reasoning as BranchScopeModule immediately
+    // above: `@Global()` in AppModule only makes it ambient there. Needed here
+    // because AppointmentsService and PatientQueueService (reached via
+    // PatientQueueModule/AppointmentModule below) both inject StaffScopeService
+    // directly — without this, the worker root fails to resolve it at boot.
+    StaffScopeModule,
     // Workers decrypt tenant provider credentials on the send path, so the
     // worker root needs this exactly as much as the API root does.
     CryptoModule,
     QueueModule,
     MetricsModule,
+<<<<<<< HEAD
+=======
+    // Operational log lines for committed business transitions (LOGGING.md).
+    ObservabilityEventsModule,
+
+    SchemaGuardModule,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // `QueueModule` only calls `BullModule.forRootAsync` (shared config, no
     // per-queue registration — see its docstring). That alone never activates
     // `@nestjs/bullmq`'s `BullRegistrar`/`BullExplorer`: those are provided by
@@ -271,13 +354,50 @@ const WORKER_PROVIDERS =
     AnalyticsModule,
     PaymentsModule,
     PlatformModule,
+    // T082 (spec 014, US5) — SubscriptionsProcessor's `renewalBill` branch
+    // needs RenewalService (and, transitively, the SAME `PAYMENT_PROVIDER`
+    // production-safety binding BillingService already depends on — the
+    // real charge happens in THIS process, so the worker must resolve the
+    // identical factory, not a re-declared copy of it).
+    SubscriptionBillingModule,
     EmailModule,
     PlatformUsageModule,
     AiMemoryModule,
     WorkflowModule,
     // Phase 4 — async import + sync processors reuse the shared write pipeline.
     IntegrationPlatformModule,
+<<<<<<< HEAD
   ],
   providers: [AuthTokenMaintenanceService, ...WORKER_PROVIDERS],
+=======
+    DocumentsModule,
+    // T095 (spec 014, US12) — AnalyticsProcessor uploads rendered invoice PDFs.
+    StorageModule,
+    // T160 (spec 014, US9) — PlatformProcessor's waitlistEvaluate/
+    // waitlistExpiry branches.
+    WaitlistModule,
+    // T174 (spec 014, US10) — PlatformProcessor's queueDayClose branch.
+    PatientQueueModule,
+    // T183 (spec 014, US13) — AnalyticsProcessor's exportGenerate branch and
+    // PlatformProcessor's exportExpiry branch.
+    ReportExportModule,
+    // REL-005 — PaymentOutcomeService. Importing these two also registers their
+    // `@OnEvent` entitlement listeners in the worker, which closes a gap that
+    // predates the outbox: `payments.reconcile` runs HERE and emits
+    // `payment.succeeded` for a payment it recovers, but neither listener was
+    // loaded in this process, so a reconciled add-on / billing-upgrade payment
+    // never granted its entitlement.
+    AppointmentModule,
+    BillingUpgradeModule,
+    ResourcePricingModule,
+  ],
+  providers: [
+    AuthTokenMaintenanceService,
+    FreeAccessNoticeService,
+    TrialEngagementService,
+    PaymentOutcomeService,
+    ...WORKER_PROVIDERS,
+  ],
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 })
 export class WorkerModule {}

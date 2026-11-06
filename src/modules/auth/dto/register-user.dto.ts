@@ -4,20 +4,21 @@ import {
   IsOptional,
   IsString,
   MaxLength,
-  MinLength,
 } from 'class-validator';
+import { ValidOptionalPhone } from '../../../common/validators/phone';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsPolicyPassword } from '../../../common/validators/password-policy';
 import { ROLE } from '../../../rbac/rbac.constants';
 import type { RoleSlug } from '../../../rbac/rbac.constants';
 
 /**
  * Roles a tenant admin may assign to staff. Privileged roles (`super_admin`,
  * `owner`) are intentionally excluded and can never be set through this DTO.
+ * `manager` ("Operations Manager") was retired from this list — it is no
+ * longer offered for new staff, superseded by `branch_manager` on the
+ * current staff-creation flow; existing `manager` accounts are unaffected.
  */
-export const ASSIGNABLE_STAFF_ROLES: RoleSlug[] = [
-  ROLE.MANAGER,
-  ROLE.RECEPTIONIST,
-];
+export const ASSIGNABLE_STAFF_ROLES: RoleSlug[] = [ROLE.RECEPTIONIST];
 
 /**
  * Payload for creating a staff member inside an EXISTING tenant. The tenant is
@@ -35,14 +36,14 @@ export class RegisterUserDto {
   email!: string;
 
   @ApiProperty({
-    description: 'Initial password for the account. Minimum 8 characters, maximum 72.',
+    description: 'Initial password for the account. Minimum 12 characters with an uppercase letter, a lowercase letter, a number and a special character; no spaces; at most 72 bytes (bcrypt limit).',
     example: 'TempPass123!',
-    minLength: 8,
+    minLength: 12,
     maxLength: 72,
     format: 'password',
   })
   @IsString()
-  @MinLength(8)
+  @IsPolicyPassword()
   @MaxLength(72)
   password!: string;
 
@@ -61,13 +62,12 @@ export class RegisterUserDto {
     maxLength: 20,
   })
   @IsOptional()
-  @IsString()
-  @MaxLength(20)
+  @ValidOptionalPhone()
   phone?: string;
 
   @ApiPropertyOptional({
     description:
-      'Role to assign to the new user. Only `manager` and `receptionist` are allowed — privileged roles (`owner`, `super_admin`) are blocked. Defaults to `receptionist` when omitted.',
+      'Role to assign to the new user. Only `receptionist` is allowed — privileged roles (`owner`, `super_admin`) are blocked, and `manager` is retired from this endpoint. Defaults to `receptionist` when omitted.',
     enum: ASSIGNABLE_STAFF_ROLES,
     example: ROLE.RECEPTIONIST,
   })

@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 import { Injectable, Logger } from '@nestjs/common';
+=======
+import { Injectable } from '@nestjs/common';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { AppError, ErrorCode } from '../../../common/errors';
 
@@ -61,7 +65,10 @@ interface StaleCheckable {
  */
 @Injectable()
 export class IntegrationConflictResolutionService {
+<<<<<<< HEAD
   private readonly logger = new Logger(IntegrationConflictResolutionService.name);
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   constructor(
     private readonly conflicts: IntegrationConflictService,

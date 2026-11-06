@@ -8,12 +8,14 @@ import {
   UpdateDateColumn,
   DeleteDateColumn,
   Index,
+  Unique,
 } from 'typeorm';
 
 import { Tenant } from '../SaaS-Core/Tenant';
 import { ServiceCategory } from './ServiceCategory';
 import { ServicePrice } from './ServicePrice';
 import { ServiceResource } from './ServiceResource';
+import { Specialty } from '../System&Lookup/Specialty';
 
 export enum PricingType {
   FIXED = 'FIXED',
@@ -22,6 +24,7 @@ export enum PricingType {
 
 @Entity('services')
 @Index(['tenant', 'is_active'])
+@Unique('UQ_services_tenant_public_slug', ['tenant', 'public_slug'])
 export class Service {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -31,13 +34,19 @@ export class Service {
   })
   tenant!: Tenant;
 
-  @ManyToOne(
-    () => ServiceCategory,
-    (category) => category.services,
-    {
-      nullable: true,
-    },
-  )
+  /**
+   * Marketplace BE-4 (T065) — stable clinic-scoped slug for the
+   * `/clinics/[clinicSlug]/services/[serviceSlug]` route. Per-tenant unique
+   * (not global) because the detail URL is already clinic-scoped. Assigned
+   * once by `ServiceService.create()` or the backfill migration; a later
+   * name change does NOT repoint it.
+   */
+  @Column({ type: 'varchar', length: 160 })
+  public_slug!: string;
+
+  @ManyToOne(() => ServiceCategory, (category) => category.services, {
+    nullable: true,
+  })
   category?: ServiceCategory;
 
   @Column()
@@ -51,6 +60,14 @@ export class Service {
 
   @Column()
   duration_minutes!: number;
+
+  /** Marketplace BE-1: which specialty this service belongs to (at most one). Nullable so unclassified services keep working. */
+  @ManyToOne(() => Specialty, {
+    nullable: true,
+    onDelete: 'SET NULL',
+  })
+  @Index()
+  specialty?: Specialty | null;
 
   @Column({
     type: 'enum',
@@ -72,16 +89,10 @@ export class Service {
   })
   is_active!: boolean;
 
-  @OneToMany(
-    () => ServicePrice,
-    (price) => price.service,
-  )
+  @OneToMany(() => ServicePrice, (price) => price.service)
   prices!: ServicePrice[];
 
-  @OneToMany(
-    () => ServiceResource,
-    (resource) => resource.service,
-  )
+  @OneToMany(() => ServiceResource, (resource) => resource.service)
   resources!: ServiceResource[];
 
   @CreateDateColumn()

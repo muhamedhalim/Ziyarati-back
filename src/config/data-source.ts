@@ -1,6 +1,10 @@
 import { DataSource } from 'typeorm';
 import { join } from 'node:path';
 import { databaseSslOptions } from './database-ssl';
+<<<<<<< HEAD
+=======
+import { SafeTypeOrmLogger } from '../common/logging/typeorm-safe-logger';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 // Invoke the migration CLI with env preloaded, e.g.
 //   node -r dotenv/config ./node_modules/typeorm/cli.js migration:run -d dist/config/data-source.js
@@ -30,4 +34,10 @@ export default new DataSource({
   // defensive "exactly one CA source" check rather than merely duplicating
   // the Joi schema's.
   ssl: databaseSslOptions(process.env),
+<<<<<<< HEAD
+=======
+  // LSA-01: a failed statement is reported as SQLSTATE/table only — never
+  // TypeORM's `-- PARAMETERS: [...]` console output.
+  logger: new SafeTypeOrmLogger(['error']),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

@@ -21,7 +21,7 @@
  */
 import { ConfigService } from '@nestjs/config';
 import { INestApplication } from '@nestjs/common';
-import { Test, TestingModule } from '@nestjs/testing';
+import { Test, TestingModule, TestingModuleBuilder } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import { DataSource } from 'typeorm';
 import { randomUUID, createHmac } from 'node:crypto';
@@ -29,9 +29,13 @@ import cookieParser from 'cookie-parser';
 
 import { AppModule } from '../../src/app.module';
 import { AllExceptionsFilter } from '../../src/common/filters/all-exceptions.filter';
+import { GlobalValidationPipe } from '../../src/common/pipes/global-validation.pipe';
 import { requestContext } from '../../src/common/middleware/request-context.middleware';
 import { TenantContextService } from '../../src/core/tenant-context/tenant-context.service';
+<<<<<<< HEAD
 import { ValidationPipe } from '@nestjs/common';
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { registerSecurityHeaders } from '../../src/config/security-headers';
 
 import { MetaGraphClient } from '../../src/modules/whatsapp/meta/meta-graph.client';
@@ -150,19 +154,25 @@ export interface E2eApp {
  * Boots the app with the SAME middleware/pipe stack as `main.ts` (minus
  * Swagger, the health/root shims, and the Socket.IO Redis adapter — none of
  * which the HTTP/webhook scenarios below exercise).
+ *
+ * `customize` (optional) lets a spec add its OWN provider overrides — e.g. a
+ * gateway client stubbed at its network boundary — on top of the standard Meta
+ * mocks, without duplicating this whole bootstrap. Omitted = unchanged behaviour.
  */
-export async function createE2eApp(): Promise<E2eApp> {
+export async function createE2eApp(
+  customize?: (builder: TestingModuleBuilder) => TestingModuleBuilder,
+): Promise<E2eApp> {
   const metaGraph = createMetaGraphMock();
   const whatsappProvider = createWhatsappProviderMock();
 
-  const moduleRef = await Test.createTestingModule({
+  const builder = Test.createTestingModule({
     imports: [AppModule],
   })
     .overrideProvider(MetaGraphClient)
     .useValue(metaGraph)
     .overrideProvider(MetaWhatsappProvider)
-    .useValue(whatsappProvider)
-    .compile();
+    .useValue(whatsappProvider);
+  const moduleRef = await (customize ? customize(builder) : builder).compile();
 
   const app = moduleRef.createNestApplication({ rawBody: true });
 
@@ -182,16 +192,15 @@ export async function createE2eApp(): Promise<E2eApp> {
   app.useGlobalFilters(new AllExceptionsFilter());
   app.use(cookieParser());
   app.setGlobalPrefix('api/v1');
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      transformOptions: { enableImplicitConversion: true },
-    }),
-  );
+  app.useGlobalPipes(new GlobalValidationPipe());
 
   await app.init();
+  // Listen BEFORE any spec fires requests. `supertest(server)` on a server that is not listening opens its own
+  // listener for the first request and CLOSES it when that request finishes — under a concurrent burst
+  // (`Promise.all` of N requests) the first finisher tears the listener down under the others, which then fail
+  // with `read ECONNRESET`. That is timing-dependent: 0/1000 on a fast desktop, 3/1000 on a 2-CPU Linux box
+  // (public-discovery-throttle, public-booking-context). A listening server is shared and never closed per request.
+  await app.listen(0, '127.0.0.1');
 
   return {
     app,
@@ -276,19 +285,61 @@ export async function createOwnerFixture(
   return { tenantId: tenant.id, userId: user.id, token, email: user.email! };
 }
 
+/**
+ * Grants a user the pre-seeded SYSTEM role `slug` (tenant IS NULL — never a tenant's own custom role
+ * of the same slug).
+ *
+ * Why fixtures need this: `AppointmentsService.assertStaffBookableForAppointments` only accepts a
+ * staff member whose linked account holds a branch-manager, doctor or nurse role. A `StaffProfile`
+ * saved on its own is therefore not bookable, and `POST /appointments` answers 422. A fixture that
+ * models "a bookable doctor" must give the account the doctor role, as production does.
+ */
+export async function grantSystemRole(
+  e2e: Pick<E2eApp, 'dataSource'>,
+  userId: string,
+  slug: string,
+): Promise<void> {
+  const role = await e2e.dataSource
+    .getRepository(Role)
+    .createQueryBuilder('r')
+    .where('r.slug = :slug', { slug })
+    .andWhere('r."tenantId" IS NULL')
+    .getOne();
+  if (!role) {
+    throw new Error(
+      `Seeded system role "${slug}" not found — run the RBAC seed (src/seed) against the test database first.`,
+    );
+  }
+  const userRoles = e2e.dataSource.getRepository(UserRole);
+  await userRoles.save(
+    userRoles.create({ user: { id: userId } as User, role: { id: role.id } as Role }),
+  );
+}
+
+
 export function authHeader(token: string): [string, string] {
   return ['Authorization', `Bearer ${token}`];
 }
 
 /**
- * Deletes every row this suite could have created under `tenantId`, in
- * FK-safe order (children before parents). Never touches another tenant's
- * data — every query is scoped by tenantId (directly or via a join).
+ * Deletes every row a suite could have created under `tenantId`, then the tenant. Never touches
+ * another tenant's data: every statement is scoped by this tenant id (directly, or through the
+ * tenant-owned parent row for join tables that carry no tenant column).
+ *
+ * WHY A SWEEP AND NOT A TABLE LIST. This helper used to be a hand-ordered list of `DELETE`s. Every
+ * new table with a foreign key into `tenants`/`customers`/`users` then broke the teardown of every
+ * suite that touched it (CR-13: `email_logs`, `appointments` and `clinical_entry_revisions` all did),
+ * and the failure surfaced as "Test suite failed to run" far from its cause. Instead the helper
+ * discovers every table with a `tenantId` / `tenant_id` column and deletes from all of them, retrying
+ * the ones a foreign key still blocks until a pass makes them all succeed. FK order is then the
+ * database's business, not this file's. A genuine leftover still fails loudly on the final tenant
+ * delete, naming the constraint.
  */
 export async function cleanupTenant(
   e2e: E2eApp,
   tenantId: string,
 ): Promise<void> {
+<<<<<<< HEAD
   const q = (sql: string) => e2e.dataSource.query(sql, [tenantId]);
   // Every HTTP request the tests made against this tenant left a request-log
   // row with an FK to it — delete those first or the final tenant DELETE 409s.
@@ -326,6 +377,67 @@ export async function cleanupTenant(
   // — delete again immediately before the tenant row it FKs to.
   await q(`DELETE FROM api_logs WHERE "tenantId" = $1`);
   await q(`DELETE FROM tenants WHERE id = $1`);
+=======
+  const ds = e2e.dataSource;
+
+  /**
+   * Runs a delete; returns false (instead of throwing) when it cannot complete YET — typically a
+   * foreign key from a table that has not been swept this pass. Any other error is remembered and
+   * reported only if the final tenant delete then fails, so an unrelated trigger or permission on a
+   * table this suite never touched cannot break a teardown that would otherwise succeed.
+   */
+  let lastError: unknown;
+  const tryDelete = async (sql: string): Promise<boolean> => {
+    try {
+      await ds.query(sql, [tenantId]);
+      return true;
+    } catch (error) {
+      lastError = error;
+      return false;
+    }
+  };
+
+  const columns: { table_name: string; column_name: string }[] = await ds.query(
+    `SELECT c.table_name, c.column_name
+       FROM information_schema.columns c
+       JOIN information_schema.tables t
+         ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'
+      WHERE c.table_schema = current_schema()
+        AND c.column_name IN ('tenantId', 'tenant_id')
+        AND c.table_name <> 'tenants'`,
+  );
+
+  // Join / child tables that carry no tenant column of their own.
+  const viaParent = [
+    `DELETE FROM campaign_recipients WHERE "runId" IN (SELECT id FROM campaign_runs WHERE "tenantId" = $1)`,
+    `DELETE FROM role_permissions WHERE "roleId" IN (SELECT id FROM roles WHERE "tenantId" = $1)`,
+    `DELETE FROM user_roles WHERE "userId" IN (SELECT id FROM users WHERE "tenantId" = $1)`,
+  ];
+  const perTable = columns.map(
+    (c) => `DELETE FROM "${c.table_name}" WHERE "${c.column_name}" = $1`,
+  );
+
+  const MAX_PASSES = 8;
+  for (let pass = 0; pass < MAX_PASSES; pass++) {
+    let blocked = 0;
+    for (const sql of [...viaParent, ...perTable]) {
+      if (!(await tryDelete(sql))) blocked++;
+    }
+    if (blocked === 0) break;
+  }
+
+  // Request logging is async (fire-and-forget), so a row for the very last HTTP call of a test can
+  // still land after the sweep — delete again immediately before the tenant row it points at.
+  await ds.query(`DELETE FROM api_logs WHERE "tenantId" = $1`, [tenantId]);
+  try {
+    await ds.query(`DELETE FROM tenants WHERE id = $1`, [tenantId]);
+  } catch (error) {
+    if (lastError) {
+      console.error('cleanupTenant: last blocked statement was:', (lastError as Error).message);
+    }
+    throw error;
+  }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 /**

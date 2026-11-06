@@ -1,25 +1,34 @@
 import { randomUUID } from 'node:crypto';
-
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+<<<<<<< HEAD
 
 import { AppError } from '../../../common/errors';
 import { constantTimeEqual } from '../../../common/utils/constant-time.util';
 import { Appointment } from '../../../entities/Calendar&Appointments/Appointment';
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AppointmentSource } from '../../../entities/enums';
 import { AppointmentsService } from '../../appointment/appointment.service';
 import { PublicDiscoveryService } from '../../public-discovery/public-discovery.service';
-import { AvailabilityService } from '../../scheduling/availability.service';
+import { AvailabilityService, DayWindows, PUBLIC_AVAILABILITY_HORIZON_DAYS } from '../../scheduling/availability.service';
+import { safeZone, zonedYmd } from '../../scheduling/timezone.util';
+import { promptLine } from '../prompt/untrusted-text';
 import { DashboardMetricService } from '../../analytics/dashboard-metric.service';
 import { SubscriptionService } from '../../subscription-billing/subscription.service';
 import { UsageService } from '../../subscription-billing/usage.service';
 import { CustomerService } from '../../crm/customer.service';
 import { StaffService } from '../../staff/staff.service';
 import { TenantService } from '../../tenant/tenant.service';
+<<<<<<< HEAD
+=======
+import { BranchService } from '../../tenant/branch.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { PaymentLinkService } from '../../payments/payment-link.service';
 import { AiToolCall } from '../providers/ai-provider.interface';
 import { AiAnalyticsService } from '../ai-analytics.service';
 import { HandoverRequestService } from '../handover-request.service';
+<<<<<<< HEAD
 import { AI_TOOL } from './ai-tools.constants';
 import { AI_PUBLIC_TOOL } from './ai-public-booking-tools.constants';
 import { PublicBookingContextService } from '../../public-booking/public-booking-context.service';
@@ -35,7 +44,80 @@ import {
   AI_ADMIN_TOOL_PERMISSION,
   AiAdminToolName,
 } from './ai-admin-tools.constants';
+=======
+import { AI_CHANNEL } from '../../ai-orchestrator/ai-channel.constants';
+import { AI_TOOL, AI_TOOL_PERMISSION } from './ai-tools.constants';
+import {
+  toolActorUserId,
+  toolBadId,
+  toolErrorMessage,
+  toolStr,
+  toolUuid,
+  type ToolResult,
+} from './ai-tool-args';
+import { AiToolCallLedger } from './ai-tool-call-ledger';
+import { AiToolConfirmationGate } from './ai-tool-confirmation-gate';
+import { AppointmentChangeToolHandler } from './ai-tool-appointment-change.handler';
+import type { AiToolHandlerDeps } from './ai-tool-handler.base';
+import { OwnClinicToolHandler } from './ai-tool-own-clinic.handler';
+import { PublicBookingToolHandler } from './ai-tool-public-booking.handler';
+import { AI_PUBLIC_TOOL } from './ai-public-booking-tools.constants';
+import { PublicBookingContextService } from '../../public-booking/public-booking-context.service';
+import { ConversationSessionService } from '../../ai-orchestrator/conversation-session.service';
+import { WhatsappBotActorService } from '../../whatsapp/whatsapp-bot-actor.service';
+import { TenantContextService } from '../../../core/tenant-context/tenant-context.service';
+import type { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
+import { AI_ADMIN_TOOL, AI_ADMIN_TOOL_PERMISSION, AiAdminToolName } from './ai-admin-tools.constants';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { PERMISSION } from '../../../rbac/rbac.constants';
+
+/** Days searched when the model gives no `daysAhead` — a week reads naturally. */
+const DEFAULT_AVAILABILITY_DAYS = 7;
+
+/**
+ * How many days WITH slots to collect before stopping.
+ *
+ * Three is enough to give a patient a real choice and short enough that a
+ * booked-out doctor does not cost the full 14-day horizon on every question.
+ */
+const MAX_ALTERNATIVE_DAYS = 3;
+
+/**
+ * Plain-language explanation of each `DayWindows.reason`.
+ *
+ * These exist so the model states the ACTUAL cause instead of collapsing every
+ * empty day into "the doctor is unavailable" — the single behaviour that made
+ * the assistant repeat itself for four turns straight. Deliberately English:
+ * the model translates into the patient's language, and non-ASCII text costs
+ * roughly 1.5x in the prompt budget for no gain.
+ */
+const AVAILABILITY_REASON_TEXT: Record<string, string> = {
+  not_working_that_day: 'The doctor is not rostered to work that day.',
+  fully_booked: 'The doctor works that day but every slot is already taken.',
+  holiday: 'The clinic is closed that day for a holiday.',
+  time_off: 'The doctor is on leave that day.',
+  staff_inactive: 'This doctor is not currently taking bookings at all.',
+  no_gap_long_enough:
+    'The doctor has free time that day, but no single gap long enough for the selected service.',
+  day_already_past: "That day's working hours have already finished.",
+  no_availability: 'There are no bookable times on that day.',
+};
+
+/** What an availability tool hands back to the model. */
+interface AvailabilityAnswer {
+  timezone: string;
+  requestedDate?: string;
+  appointmentMinutes?: number;
+  days: { date: string; slots: { startAt: string; localTime: string }[] }[];
+  nextAvailable: {
+    date: string;
+    slots: { startAt: string; localTime: string }[];
+  }[];
+  slotCount: number;
+  requestedDayReason?: string;
+  requestedDayExplanation?: string;
+  guidance: string;
+}
 
 /** Context for a tool execution, all bound server-side (never from the model). */
 export interface ToolContext {
@@ -67,10 +149,48 @@ export interface ToolContext {
    * discovery tenant.
    */
   principal?: AuthenticatedUser;
+<<<<<<< HEAD
+=======
+  /**
+   * The transport this turn runs on ('WHATSAPP', 'WEBSOCKET', …), set by
+   * `AiExecutionService`. Only used to decide whether a successful discovery call
+   * is remembered for the next turn (see `remembered`) — never for authorisation.
+   */
+  channel?: string;
+  /**
+   * The persisted user message this turn is answering — set by `AiExecutionService`
+   * from the row it just saved, never from the model or the client. Every tool
+   * call in one turn shares it, so it is what lets the confirmation gate tell
+   * "the patient replied" from "the model called the tool a second time" (F-04).
+   * Absent means the caller cannot prove a later turn, so nothing is confirmable.
+   */
+  turnId?: string;
+  /**
+   * The names of the tools this turn actually OFFERED the model — set by
+   * `AiExecutionService` from the list it sent to the provider.
+   *
+   * Which tools a principal is offered is a security decision (a guest gets the
+   * public booking set, a WhatsApp patient the own-clinic set and never the
+   * cross-clinic discovery tools), but until this was enforced here it was only
+   * a decision about what to ADVERTISE: a model can emit a call for any name,
+   * and one steered by injected text will. A call for a tool that was not
+   * offered is refused and recorded as a denial (see `notOffered`). Absent (direct callers and
+   * tests that build their own context) means no restriction, as before.
+   */
+  allowedTools?: readonly string[];
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
-/** The structured result handed back to the model as the `tool` message. */
-type ToolResult = Record<string, unknown>;
+/** Every tool the dispatcher can execute (an unknown name keeps its own answer). */
+const KNOWN_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
+  ...Object.values(AI_TOOL),
+  ...Object.values(AI_PUBLIC_TOOL),
+  ...Object.values(AI_ADMIN_TOOL),
+]);
+
+
+
+
 
 /**
  * Executes the model's tool calls against the EXISTING domain services — the
@@ -99,6 +219,14 @@ type ToolResult = Record<string, unknown>;
 @Injectable()
 export class AiToolDispatchService {
   private readonly logger = new Logger('AiToolDispatchService');
+  private readonly ledger: AiToolCallLedger;
+  private readonly gate: AiToolConfirmationGate;
+  /** Public guest booking tools (`select_*`, `book_public_appointment`, ...). */
+  private readonly publicBooking: PublicBookingToolHandler;
+  /** `reschedule_appointment`, `cancel_appointment`, `list_my_appointments`. */
+  private readonly appointmentChange: AppointmentChangeToolHandler;
+  /** WhatsApp own-clinic discovery and its working-set memory. */
+  private readonly ownClinic: OwnClinicToolHandler;
 
   constructor(
     private readonly appointments: AppointmentsService,
@@ -124,7 +252,54 @@ export class AiToolDispatchService {
     private readonly tenantContext: TenantContextService,
     /** AI-019/F1: backs the application-issued confirmation gate on irreversible actions. */
     private readonly sessions: ConversationSessionService,
+<<<<<<< HEAD
   ) {}
+=======
+    /** Own-clinic branch discovery for the WhatsApp channel toolset. */
+    private readonly branches: BranchService,
+  ) {
+    this.ledger = new AiToolCallLedger(
+      this.dataSource,
+      this.tenantContext,
+      this.logger,
+    );
+    this.gate = new AiToolConfirmationGate(this.sessions);
+    const deps: AiToolHandlerDeps = {
+      appointments: this.appointments,
+      availability: this.availability,
+      discovery: this.discovery,
+      customers: this.customers,
+      staff: this.staff,
+      dataSource: this.dataSource,
+      handovers: this.handovers,
+      tenants: this.tenants,
+      paymentLinks: this.paymentLinks,
+      bookingContext: this.bookingContext,
+      botActor: this.botActor,
+      tenantContext: this.tenantContext,
+      sessions: this.sessions,
+      branches: this.branches,
+      ledger: this.ledger,
+      gate: this.gate,
+      logger: this.logger,
+    };
+    this.publicBooking = new PublicBookingToolHandler(deps);
+    this.appointmentChange = new AppointmentChangeToolHandler(deps);
+    this.ownClinic = new OwnClinicToolHandler(deps);
+  }
+
+  /**
+   * The ESTABLISHED BOOKING CONTEXT block for a WHATSAPP turn — see
+   * `OwnClinicToolHandler.describeOwnClinicContext`. Public because
+   * `AiExecutionService` builds the prompt with it.
+   */
+  describeOwnClinicContext(
+    tenantId: string,
+    aiConversationId: string,
+  ): Promise<string> {
+    return this.ownClinic.describeOwnClinicContext(tenantId, aiConversationId);
+  }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   /** Parse + route one tool call. Never throws — returns a result for the model. */
   async execute(ctx: ToolContext, call: AiToolCall): Promise<ToolResult> {
@@ -136,6 +311,21 @@ export class AiToolDispatchService {
         success: false,
         error: 'Invalid tool arguments (not valid JSON).',
       };
+<<<<<<< HEAD
+=======
+    }
+
+    if (this.notOffered(ctx, call.name)) {
+      const reason = `Forbidden: "${call.name}" is not available in this conversation.`;
+      this.logger.warn(
+        `refused tool "${call.name}": not offered on this turn (conversation=${ctx.aiConversationId})`,
+      );
+      // Recorded like every other denial, so an injected attempt leaves a trace.
+      await this.recordAttempt(ctx, call.name, args, 'DENIED', reason).catch(
+        () => undefined,
+      );
+      return { success: false, error: reason };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
 
     try {
@@ -146,16 +336,61 @@ export class AiToolDispatchService {
           return await this.getClinicDetails(ctx, args);
         case AI_TOOL.SEARCH_PUBLIC_AVAILABILITY:
           return await this.searchPublicAvailability(ctx, args);
+        case AI_TOOL.GET_BRANCH_INFO:
+          return await this.ownClinic.remembered(
+            ctx,
+            args,
+            await this.getBranchInfo(ctx, args),
+          );
+        case AI_TOOL.GET_DOCTOR_SCHEDULE:
+          return await this.ownClinic.remembered(
+            ctx,
+            args,
+            await this.getDoctorSchedule(ctx, args),
+          );
+        case AI_TOOL.LIST_CLINIC_BRANCHES: {
+          const branchList = await this.ownClinic.listClinicBranches(ctx);
+          // A clinic with ONE branch has no choice to make: that branch is the
+          // working branch from the first call on.
+          const only =
+            Array.isArray(branchList.branches) &&
+            branchList.branches.length === 1
+              ? (branchList.branches[0] as { id?: string }).id
+              : undefined;
+          return await this.ownClinic.remembered(ctx, { branchId: only }, branchList);
+        }
+        case AI_TOOL.LIST_CLINIC_DOCTORS:
+          return await this.ownClinic.remembered(
+            ctx,
+            args,
+            await this.ownClinic.listClinicDoctors(ctx, args),
+          );
+        case AI_TOOL.LIST_CLINIC_SERVICES:
+          return await this.ownClinic.remembered(
+            ctx,
+            args,
+            await this.ownClinic.listClinicServices(ctx, args),
+          );
         case AI_TOOL.CHECK_AVAILABILITY:
+<<<<<<< HEAD
           return await this.checkAvailability(ctx, args);
+=======
+          return await this.ownClinic.remembered(
+            ctx,
+            args,
+            await this.checkAvailability(ctx, args),
+          );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         case AI_TOOL.GET_CUSTOMER_INSURANCE_STATUS:
           return await this.getCustomerInsuranceStatus(ctx, args);
         case AI_TOOL.BOOK_APPOINTMENT:
           return await this.bookAppointment(ctx, args);
         case AI_TOOL.RESCHEDULE_APPOINTMENT:
-          return await this.rescheduleAppointment(ctx, args);
+          return await this.appointmentChange.rescheduleAppointment(ctx, args);
         case AI_TOOL.CANCEL_APPOINTMENT:
-          return await this.cancelAppointment(ctx, args);
+          return await this.appointmentChange.cancelAppointment(ctx, args);
+        case AI_TOOL.LIST_MY_APPOINTMENTS:
+          return await this.appointmentChange.listMyAppointments(ctx);
         case AI_TOOL.REQUEST_HUMAN_HANDOVER:
           return await this.requestHumanHandover(ctx, args);
         // ── Public booking (anonymous visitors) ────────────────────────────
@@ -165,13 +400,18 @@ export class AiToolDispatchService {
         // monitoring surfaces.
         case AI_PUBLIC_TOOL.LIST_CITIES:
           return await this.recordSessionAttempt(ctx, call.name, args, () =>
+<<<<<<< HEAD
             this.listCities(),
+=======
+            this.publicBooking.listCities(),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           );
         // AI-008/C1 (FR-026): these 7 session-state tools never call
         // run() — recordSessionAttempt records one attempt-only row per
         // call, on the same terms as a denial, regardless of outcome.
         case AI_PUBLIC_TOOL.SELECT_CLINIC:
           return await this.recordSessionAttempt(ctx, call.name, args, () =>
+<<<<<<< HEAD
             this.selectClinic(ctx, args),
           );
         case AI_PUBLIC_TOOL.SELECT_BRANCH:
@@ -200,6 +440,36 @@ export class AiToolDispatchService {
           );
         case AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT:
           return await this.bookPublicAppointment(ctx, args);
+=======
+            this.publicBooking.selectClinic(ctx, args),
+          );
+        case AI_PUBLIC_TOOL.SELECT_BRANCH:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.publicBooking.selectBranch(ctx, args),
+          );
+        case AI_PUBLIC_TOOL.LIST_BRANCH_SERVICES:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.publicBooking.listBranchServices(ctx),
+          );
+        case AI_PUBLIC_TOOL.LIST_BRANCH_DOCTORS:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.publicBooking.listBranchDoctors(ctx),
+          );
+        case AI_PUBLIC_TOOL.SELECT_SERVICE:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.publicBooking.selectService(ctx, args),
+          );
+        case AI_PUBLIC_TOOL.SELECT_DOCTOR:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.publicBooking.selectDoctor(ctx, args),
+          );
+        case AI_PUBLIC_TOOL.SELECT_SLOT:
+          return await this.recordSessionAttempt(ctx, call.name, args, () =>
+            this.publicBooking.selectSlot(ctx, args),
+          );
+        case AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT:
+          return await this.publicBooking.bookPublicAppointment(ctx, args);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         case AI_ADMIN_TOOL.GET_DASHBOARD_KPIS:
         case AI_ADMIN_TOOL.GET_SUBSCRIPTION_STATUS:
         case AI_ADMIN_TOOL.GET_USAGE_QUOTA:
@@ -216,6 +486,25 @@ export class AiToolDispatchService {
       // Defensive: business errors are handled per-tool; this catches the rest.
       return { success: false, error: this.msg(err) };
     }
+  }
+
+  /**
+   * Is this a call for a real tool that this turn did NOT offer the model?
+   *
+   * Tools that carry their own permission requirement (the staff booking tools
+   * and the admin tools) are left to that check: it is the stricter one, it
+   * names the missing permission, and it already records the denial. What this
+   * closes is everything WITHOUT such a requirement, where "not offered" was
+   * the only control: the cross-clinic discovery tools on WhatsApp, the public
+   * booking tools for anyone who is not an anonymous visitor, and the
+   * own-clinic tools outside WhatsApp.
+   */
+  private notOffered(ctx: ToolContext, name: string): boolean {
+    if (!ctx.allowedTools || ctx.allowedTools.includes(name)) return false;
+    if (name in AI_TOOL_PERMISSION || name in AI_ADMIN_TOOL_PERMISSION) {
+      return false;
+    }
+    return KNOWN_TOOL_NAMES.has(name);
   }
 
   // ───────────────────────── Dashboard Assistant tools ────────────────────── //
@@ -443,11 +732,36 @@ export class AiToolDispatchService {
     );
   }
 
+<<<<<<< HEAD
   /** Free slots for a publicly-discovered clinic's branch + doctor on a day. */
+=======
+  /**
+   * REAL bookable times for a publicly-discovered clinic's branch + doctor,
+   * over a DATE RANGE rather than a single day.
+   *
+   * THE BUG THIS FIXES. This tool used to take one mandatory `date` and return
+   * a bare `windows: []` when that day had nothing — no reason, no alternative.
+   * The assistant could only translate that into "the doctor is unavailable",
+   * and since every follow-up question hit the same dead end it repeated the
+   * same sentence turn after turn. Three changes close that:
+   *
+   *  1. `date` is now OPTIONAL — omitted, it answers the open-ended "when is
+   *     the doctor free?" from today onward, in the BRANCH's timezone.
+   *  2. When the requested day is empty, the search CONTINUES forward and the
+   *     result carries `nextAvailable`. The model cannot fail to offer
+   *     alternatives, because they are already in its hand.
+   *  3. Slot length comes from the SELECTED SERVICE, resolved server-side —
+   *     never from the model, and never absent. Previously `slotMinutes` was
+   *     an optional model argument that in practice was never sent, so the
+   *     tool returned raw 10:00–20:00 windows and the model invented times
+   *     inside them, including ones too short for the actual appointment.
+   */
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   private async searchPublicAvailability(
     ctx: ToolContext,
     args: Record<string, unknown>,
   ): Promise<ToolResult> {
+<<<<<<< HEAD
     const branchId = this.uuid(args.branchId);
     const staffId = this.uuid(args.staffId);
     const date = this.str(args.date);
@@ -460,12 +774,32 @@ export class AiToolDispatchService {
     if (!date) {
       return { success: false, error: 'date is required (YYYY-MM-DD).' };
     }
+=======
+    // Ids are OPTIONAL now: on the public widget the branch and doctor already
+    // live on the server-side booking session, so the model has nothing to get
+    // wrong (and nothing an injection could redirect). An explicitly supplied
+    // id is still honoured and still fully validated downstream.
+    const resolved = await this.resolveBranchAndStaff(ctx, args);
+    if ('error' in resolved) return resolved.error;
+    const { branchId, staffId, serviceMinutes } = resolved;
+
+    const date = this.str(args.date);
+    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return {
+        success: false,
+        error:
+          'date must be YYYY-MM-DD, resolved from the date in the context block.',
+      };
+    }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return this.run(
       ctx,
       AI_TOOL.SEARCH_PUBLIC_AVAILABILITY,
       `pub_avail:${randomUUID()}`,
       args,
       async () => {
+<<<<<<< HEAD
         const result = await this.discovery.publicAvailability(
           branchId,
           staffId,
@@ -473,11 +807,440 @@ export class AiToolDispatchService {
           typeof args.slotMinutes === 'number' ? args.slotMinutes : undefined,
         );
         return { toolResult: { success: true, ...result }, resultJson: result };
+=======
+        const result = await this.availabilityAnswer(
+          (from, to, slotMinutes, maxDays) =>
+            this.discovery.publicRangeAvailability(branchId, staffId, {
+              fromDate: from,
+              toDate: to,
+              slotMinutes,
+              maxDaysWithSlots: maxDays,
+              notBefore: new Date(),
+            }),
+          {
+            branchId,
+            requestedDate: date,
+            daysAhead: args.daysAhead,
+            slotMinutes: serviceMinutes,
+          },
+        );
+        return {
+          toolResult: { success: true, ...result },
+          resultJson: {
+            branchId,
+            staffId,
+            requestedDate: result.requestedDate ?? null,
+            slotCount: result.slotCount,
+          },
+        };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       },
     );
   }
 
-  // ─────────────────────────────── Tools ─────────────────────────────────── //
+  /**
+   * The shared "answer an availability question" routine behind both
+   * `search_public_availability` and `check_availability`.
+   *
+   * It exists so the two channels cannot drift on the part that actually
+   * matters — the FALLBACK. `search` is the only thing that differs between
+   * them (public tenant-from-branch resolution vs. tenant-from-context), and
+   * it is injected; every rule about what to search, how far, and what to say
+   * when a day is empty lives here, once.
+   *
+   * COST. The first pass asks only for the requested day. A second pass runs
+   * ONLY if that day came back empty, and stops as soon as
+   * `MAX_ALTERNATIVE_DAYS` days with slots are found — so the normal
+   * "yes, Tuesday works" path costs exactly one day's queries.
+   */
+  private async availabilityAnswer(
+    search: (
+      fromDate: string,
+      toDate: string,
+      slotMinutes: number | undefined,
+      maxDaysWithSlots: number | undefined,
+    ) => Promise<{ timezone: string; days: DayWindows[] }>,
+    opts: {
+      branchId: string;
+      requestedDate?: string;
+      daysAhead?: unknown;
+      slotMinutes?: number;
+    },
+  ): Promise<AvailabilityAnswer> {
+    const horizon = Math.min(
+      Math.max(
+        typeof opts.daysAhead === 'number' && Number.isFinite(opts.daysAhead)
+          ? Math.trunc(opts.daysAhead)
+          : DEFAULT_AVAILABILITY_DAYS,
+        1,
+      ),
+      PUBLIC_AVAILABILITY_HORIZON_DAYS,
+    );
+
+    // The branch's own timezone decides what "today" is — not the server's and
+    // not the visitor's. A branch in Asia/Riyadh is already on tomorrow while a
+    // visitor in Europe is still on today, and the availability engine reads
+    // `date` as the BRANCH's local calendar date.
+    const zone = await this.branchZone(opts.branchId);
+    const today = zonedYmd(new Date(), zone);
+    const from =
+      opts.requestedDate && opts.requestedDate > today
+        ? opts.requestedDate
+        : today;
+
+    // Pass 1 — exactly the day asked about (or today when open-ended).
+    const first = await search(
+      from,
+      opts.requestedDate ? from : this.addDays(from, horizon - 1),
+      opts.slotMinutes,
+      opts.requestedDate ? undefined : MAX_ALTERNATIVE_DAYS,
+    );
+    const withSlots = first.days.filter((d) => d.available);
+    if (withSlots.length > 0) {
+      return this.availabilityPayload(first.timezone, withSlots, [], {
+        requestedDate: opts.requestedDate,
+        requestedDayReason: undefined,
+        slotMinutes: opts.slotMinutes,
+      });
+    }
+
+    // Pass 2 — nothing on the requested day. Keep looking instead of reporting
+    // a dead end; THIS is what the old single-day tool could never do.
+    const requestedDayReason = first.days[0]?.reason ?? 'no_availability';
+    const alt = await search(
+      this.addDays(from, 1),
+      this.addDays(from, horizon),
+      opts.slotMinutes,
+      MAX_ALTERNATIVE_DAYS,
+    );
+    return this.availabilityPayload(
+      alt.timezone,
+      [],
+      alt.days.filter((d) => d.available),
+      {
+        requestedDate: opts.requestedDate,
+        requestedDayReason,
+        slotMinutes: opts.slotMinutes,
+      },
+    );
+  }
+
+  /** Model-facing shape: local times, an explicit reason, and explicit guidance. */
+  private availabilityPayload(
+    timezone: string,
+    days: DayWindows[],
+    nextAvailable: DayWindows[],
+    meta: {
+      requestedDate?: string;
+      requestedDayReason?: string;
+      slotMinutes?: number;
+    },
+  ): AvailabilityAnswer {
+    const render = (list: DayWindows[]) =>
+      list.map((d) => ({
+        date: d.date,
+        // Times are rendered in the BRANCH's zone as well as ISO. The model
+        // was previously handed only UTC instants and had to convert them
+        // itself to tell a patient "2 PM" — a step it got wrong.
+        slots: d.windows.map((w) => ({
+          startAt: w.startTime,
+          localTime: this.localHhmm(w.startTime, timezone),
+        })),
+      }));
+
+    const slotCount =
+      days.reduce((s, d) => s + d.windows.length, 0) +
+      nextAvailable.reduce((s, d) => s + d.windows.length, 0);
+
+    return {
+      timezone,
+      ...(meta.requestedDate ? { requestedDate: meta.requestedDate } : {}),
+      ...(meta.slotMinutes ? { appointmentMinutes: meta.slotMinutes } : {}),
+      days: render(days),
+      nextAvailable: render(nextAvailable),
+      slotCount,
+      ...(meta.requestedDayReason
+        ? {
+            requestedDayReason: meta.requestedDayReason,
+            requestedDayExplanation:
+              AVAILABILITY_REASON_TEXT[meta.requestedDayReason] ??
+              'There are no bookable times on that day.',
+          }
+        : {}),
+      guidance:
+        slotCount > 0
+          ? meta.requestedDayReason
+            ? 'The requested day has nothing — say why (requestedDayExplanation), then offer the times in `nextAvailable` with their dates. Do NOT stop at "unavailable".'
+            : 'Offer these times using `localTime`, grouped by date. Never invent a time that is not listed.'
+          : 'Nothing is bookable in the searched window. Say so plainly, give the reason, and offer to connect the visitor with the clinic team — do not repeat the same refusal if they ask again.',
+    };
+  }
+
+  /**
+   * WHERE a branch is and WHEN it is open.
+   *
+   * On the public widget it takes NO arguments — the branch comes from the
+   * server-side booking session, so there is no id for a prompt injection to
+   * point at another clinic. On an authenticated channel (WhatsApp / staff)
+   * `branchId` is required and is scoped to `ctx.tenantId`, so it can only
+   * ever resolve a branch this clinic owns.
+   */
+  private async getBranchInfo(
+    ctx: ToolContext,
+    args: Record<string, unknown>,
+  ): Promise<ToolResult> {
+    const guest = this.isGuest(ctx);
+    let branchId = this.uuid(args.branchId);
+    if (guest) {
+      const fromSession = await this.sessionBranch(ctx);
+      if ('error' in fromSession) return fromSession.error;
+      branchId = fromSession.branchId;
+    } else if (!branchId) {
+      return this.badId('branchId', 'list_clinic_branches');
+    }
+
+    return this.run(
+      ctx,
+      AI_TOOL.GET_BRANCH_INFO,
+      `branch_info:${randomUUID()}`,
+      args,
+      async () => {
+        const info = await this.discovery.branchInfo(branchId!, {
+          // Guests have no tenant of their own; the public eligibility
+          // predicate applies instead. Staff/WhatsApp turns are scoped to
+          // their own clinic and nothing else.
+          tenantId: guest ? undefined : ctx.tenantId,
+        });
+        const published = info.workingHours.filter((d) => d.status === 'OPEN');
+        return {
+          toolResult: {
+            success: true,
+            ...info,
+            guidance: info.workingHoursConfigured
+              ? `Report only the days listed. ${published.length} day(s) are OPEN; a day marked CLOSED is a closure the clinic set, and NOT_PUBLISHED means the clinic never entered hours for it — say that, never "we are closed" and never a guessed time.`
+              : 'This clinic has NOT published any working hours. Say exactly that and offer to connect the visitor with the clinic team. Never invent hours.',
+          },
+          resultJson: {
+            branchId,
+            workingHoursConfigured: info.workingHoursConfigured,
+            openDays: published.length,
+          },
+        };
+      },
+    );
+  }
+
+  /**
+   * A doctor's recurring weekly roster — "when does Dr. X work?", which the
+   * assistant previously answered by running an availability check for one
+   * arbitrary day and reporting its failure.
+   *
+   * Same id posture as `getBranchInfo`: session-resolved for a guest,
+   * tenant-scoped for an authenticated turn.
+   */
+  private async getDoctorSchedule(
+    ctx: ToolContext,
+    args: Record<string, unknown>,
+  ): Promise<ToolResult> {
+    const guest = this.isGuest(ctx);
+    let tenantId = ctx.tenantId;
+    let branchId = this.uuid(args.branchId);
+    let staffId = this.uuid(args.staffId);
+
+    if (guest) {
+      const booking = await this.publicBooking.requirePublicContext(ctx, 'doctor');
+      tenantId = booking.tenantId;
+      branchId = booking.branchId;
+      staffId = booking.staffId!;
+    } else if (!branchId || !staffId) {
+      return this.badId(
+        'branchId and staffId',
+        'list_clinic_branches / list_clinic_doctors',
+      );
+    }
+
+    return this.run(
+      ctx,
+      AI_TOOL.GET_DOCTOR_SCHEDULE,
+      `doctor_schedule:${randomUUID()}`,
+      args,
+      async () => {
+        const schedule = await this.discovery.doctorSchedule(
+          tenantId,
+          branchId!,
+          staffId!,
+        );
+        return {
+          toolResult: {
+            success: true,
+            ...schedule,
+            guidance: schedule.weekly.length
+              ? "These are the doctor's working days. If the visitor wants to BOOK, follow this with the availability tool — a rostered day can still be fully booked."
+              : 'This doctor has no working days configured at this branch. Say so and offer another doctor or the clinic team; do not present it as a temporary shortage.',
+          },
+          resultJson: {
+            branchId,
+            staffId,
+            workingDays: schedule.weekly.length,
+          },
+        };
+      },
+    );
+  }
+
+  // ─────────────────── Availability resolution helpers ───────────────────── //
+
+  /**
+   * Branch + doctor for an availability query, and the SERVICE DURATION the
+   * slots must be sized to.
+   *
+   * On the public widget all three come from the server-side booking session —
+   * the same source the booking itself uses — so the slot length offered to the
+   * visitor is by construction the length that will actually be booked. The
+   * deterministic REST flow (`PublicBookingFlowService.availability`) already
+   * derived it this way; the AI path did not, which is why it offered raw
+   * open-hours windows instead of bookable slots.
+   */
+  private async resolveBranchAndStaff(
+    ctx: ToolContext,
+    args: Record<string, unknown>,
+  ): Promise<
+    | { branchId: string; staffId: string; serviceMinutes?: number }
+    | { error: ToolResult }
+  > {
+    if (this.isGuest(ctx)) {
+      let booking;
+      try {
+        booking = await this.publicBooking.requirePublicContext(ctx, 'doctor');
+      } catch (err) {
+        return {
+          error: {
+            success: false,
+            error: this.msg(err),
+          },
+        };
+      }
+      return {
+        branchId: booking.branchId,
+        staffId: booking.staffId!,
+        serviceMinutes: await this.selectedServiceMinutes(
+          booking.tenantId,
+          booking.branchId,
+          booking.serviceIds,
+        ),
+      };
+    }
+
+    const branchId = this.uuid(args.branchId);
+    const staffId = this.uuid(args.staffId);
+    if (!branchId || !staffId) {
+      return {
+        error: this.badId(
+          'branchId and staffId',
+          'get_clinic_details / list_branch_doctors',
+        ),
+      };
+    }
+    return { branchId, staffId };
+  }
+
+  /** Branch resolved from the public booking session, as a tool-shaped result. */
+  private async sessionBranch(
+    ctx: ToolContext,
+  ): Promise<{ branchId: string } | { error: ToolResult }> {
+    try {
+      const booking = await this.publicBooking.requirePublicContext(ctx, 'branch');
+      return { branchId: booking.branchId };
+    } catch (err) {
+      return { error: { success: false, error: this.msg(err) } };
+    }
+  }
+
+  /**
+   * Total duration of the services this conversation selected — the real length
+   * of the appointment being booked, so a 45-minute service never gets offered
+   * a 30-minute gap. Zero selected services returns `undefined`, which leaves
+   * the engine returning whole free windows exactly as before.
+   */
+  private async selectedServiceMinutes(
+    tenantId: string,
+    branchId: string,
+    serviceIds: string[],
+  ): Promise<number | undefined> {
+    if (!serviceIds?.length) return undefined;
+    const offered = await this.discovery.listBranchServices(tenantId, branchId);
+    const byId = new Map<string, number>(
+      offered.map((s) => [s.id, Number(s.durationMinutes) || 0]),
+    );
+    const total = serviceIds.reduce((sum, id) => sum + (byId.get(id) ?? 0), 0);
+    return total > 0 ? total : undefined;
+  }
+
+  /** The branch's IANA zone — what "today" and every local time mean here. */
+  private async branchZone(branchId: string): Promise<string> {
+    const rows = await this.dataSource.query(
+      `SELECT timezone FROM branches WHERE id = $1::uuid LIMIT 1`,
+      [branchId],
+    );
+    return safeZone(rows[0]?.timezone as string | undefined);
+  }
+
+  /** 'HH:MM' of an ISO instant in `zone` — what the patient is actually told. */
+  private localHhmm(iso: string, zone: string): string {
+    try {
+      return new Intl.DateTimeFormat('en-GB', {
+        timeZone: zone,
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }).format(new Date(iso));
+    } catch {
+      return iso.slice(11, 16);
+    }
+  }
+
+  /** `days` calendar days after a YYYY-MM-DD, as YYYY-MM-DD. */
+  private addDays(dateStr: string, days: number): string {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+  }
+
+  // ───────────────── WhatsApp booking working set (F-28) ───────────────── //
+  //
+  // Tool results live for one turn: only user and assistant messages are replayed,
+  // so on the patient's next message the model had no branch id, no doctor id and
+  // no price, and re-ran discovery from the top — five calls before it could book,
+  // against a loop that allowed four. The public widget solved this with a pinned,
+  // server-verified block built from `selected*` session keys; this is the same
+  // mechanism for the own-clinic toolset.
+  //
+  // What is stored is ONLY two ids (the branch and the doctor a successful call
+  // last used), in the existing server-write-only `selectedBranchId` /
+  // `selectedDoctorId` keys. Everything the model is shown is re-read from the
+  // database each turn (`describeOwnClinicContext`), so a branch closed or a
+  // doctor removed since simply drops out instead of being pinned stale.
+
+  /**
+   * Clinic-owned text (a branch, service or doctor name) placed in a SYSTEM
+   * message: collapsed to one short line so a name can neither break the block's
+   * structure nor carry a paragraph of instructions into it.
+   */
+  private oneLine(text: string | null | undefined): string {
+    return promptLine(text, 60);
+  }
+
+  // ───────────────────────── Own-clinic discovery (WhatsApp) ─────────────── //
+  //
+  // Tenant-bound equivalent of the guest discovery tools above, for a channel
+  // (WhatsApp) whose turns are AUTHENTICATED (the tenant's own bot actor,
+  // never a guest) and therefore have no public booking session to resolve a
+  // branch from, and no `clinicId` to pass get_clinic_details — the acting
+  // principal already represents exactly one clinic: `ctx.tenantId`.
+  //
+  // Every method below takes its tenant ONLY from `ctx.tenantId`. `branchId`
+  // is re-validated for ownership before any doctor/service lookup — a
+  // branch belonging to another tenant must produce a plain refusal, never
+  // data (matches `badId`'s existing non-oracle posture for a malformed id).
 
   /** Read-only — no idempotency dedup, but still audited. */
   private async checkAvailability(
@@ -491,6 +1254,7 @@ export class AiToolDispatchService {
     // narrowly, on the same "no acting user" precondition already used by
     // the core write tools (bookAppointment et al.), rather than widening
     // what guests are advertised.
+<<<<<<< HEAD
     if (!ctx.actorUserId) {
       return {
         success: false,
@@ -507,12 +1271,33 @@ export class AiToolDispatchService {
         error: 'branchId, staffId and date are required.',
       };
     }
+=======
+    if (this.isGuest(ctx)) {
+      return {
+        success: false,
+        error: 'This tool is not available in this context (no acting user).',
+      };
+    }
+    const branchId = this.uuid(args.branchId);
+    const staffId = this.uuid(args.staffId);
+    const date = this.str(args.date);
+    if (!branchId || !staffId) {
+      return {
+        success: false,
+        error: 'branchId and staffId are required.',
+      };
+    }
+    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return { success: false, error: 'date must be YYYY-MM-DD.' };
+    }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return this.run(
       ctx,
       AI_TOOL.CHECK_AVAILABILITY,
       `check:${randomUUID()}`,
       args,
       async () => {
+<<<<<<< HEAD
         const result = await this.availability.windows(ctx.tenantId, {
           branchId,
           staffId,
@@ -521,6 +1306,41 @@ export class AiToolDispatchService {
             typeof args.slotMinutes === 'number' ? args.slotMinutes : undefined,
         } as never);
         return { toolResult: { success: true, ...result }, resultJson: result };
+=======
+        // Same fallback contract as the public tool — one shared routine, so
+        // the WhatsApp/staff channel can never regress to "unavailable, full
+        // stop" while the widget offers alternatives.
+        const result = await this.availabilityAnswer(
+          (from, to, slotMinutes, maxDays) =>
+            this.availability.rangeWindows(ctx.tenantId, {
+              branchId,
+              staffId,
+              fromDate: from,
+              toDate: to,
+              slotMinutes,
+              maxDaysWithSlots: maxDays,
+              notBefore: new Date(),
+            }),
+          {
+            branchId,
+            requestedDate: date,
+            daysAhead: args.daysAhead,
+            slotMinutes:
+              typeof args.slotMinutes === 'number'
+                ? args.slotMinutes
+                : undefined,
+          },
+        );
+        return {
+          toolResult: { success: true, ...result },
+          resultJson: {
+            branchId,
+            staffId,
+            requestedDate: result.requestedDate ?? null,
+            slotCount: result.slotCount,
+          },
+        };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       },
     );
   }
@@ -548,7 +1368,11 @@ export class AiToolDispatchService {
     // AI-003 gate below already uses (AI-008/T055) — a guest hitting this
     // tool at all is itself a foreign-id/no-context probe worth auditing,
     // not a silent drop.
+<<<<<<< HEAD
     if (!ctx.actorUserId) {
+=======
+    if (this.isGuest(ctx)) {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const reason =
         'This tool is not available in this context (no acting user).';
       await this.recordAttempt(
@@ -559,6 +1383,7 @@ export class AiToolDispatchService {
         reason,
       );
       return { success: false, error: reason };
+<<<<<<< HEAD
     }
     // F-8 (second site): same inversion, and it matters more here — this tool
     // is NOT permission-gated, and `resolveInsurance` WRITES through
@@ -625,7 +1450,87 @@ export class AiToolDispatchService {
         success: false,
         error: 'Booking is not available in this context (no acting user).',
       };
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
+    // F-8 (second site): same inversion, and it matters more here — this tool
+    // is NOT permission-gated, and `resolveInsurance` WRITES through
+    // `setInsuranceStatus`. With the model's id winning, a prompt injection
+    // could read and then overwrite a stranger's health-insurance flag.
+    const unbound = await this.refuseUnboundWhatsapp(
+      ctx,
+      AI_TOOL.GET_CUSTOMER_INSURANCE_STATUS,
+      args,
+    );
+    if (unbound) return unbound;
+    const boundCustomerId = ctx.customerId;
+    const customerId = boundCustomerId ?? this.str(args.customerId);
+    if (!customerId) {
+      return {
+        success: false,
+        error: 'No customer is bound to this conversation yet.',
+      };
+    }
+    // AI-003: an id the model supplied (not the server-bound identity) needs
+    // a real customer-read permission — checked here, before any lookup, so
+    // the refusal never doubles as an existence oracle (FR-011, FR-083).
+    if (
+      !boundCustomerId &&
+      !(ctx.permissions ?? []).includes(PERMISSION.CUSTOMERS_READ)
+    ) {
+      const reason = `Forbidden: reading another customer's insurance status requires the "${PERMISSION.CUSTOMERS_READ}" permission.`;
+      // AI-008/T067: this permission gate was added by this same feature
+      // (T038) — recorded on the same terms as the finding's original 11
+      // gated tools, so it does not reintroduce the exact gap AI-008 exists
+      // to close.
+      await this.recordAttempt(
+        ctx,
+        AI_TOOL.GET_CUSTOMER_INSURANCE_STATUS,
+        args,
+        'DENIED',
+        reason,
+      );
+      return { success: false, error: reason };
+    }
+    return this.run(
+      ctx,
+      AI_TOOL.GET_CUSTOMER_INSURANCE_STATUS,
+      `insurance_status:${randomUUID()}`,
+      args,
+      async () => {
+        const customer = await this.customers.findOneOrThrow(
+          ctx.tenantId,
+          customerId,
+        );
+        const hasInsurance = customer.has_health_insurance ?? null;
+        return {
+          toolResult: {
+            success: true,
+            hasInsurance,
+            known: hasInsurance !== null,
+          },
+          resultJson: { customerId, hasInsurance },
+        };
+      },
+    );
+  }
+
+  private async bookAppointment(
+    ctx: ToolContext,
+    args: Record<string, unknown>,
+  ): Promise<ToolResult> {
+    if (this.isGuest(ctx)) {
+      return {
+        success: false,
+        error: 'Booking is not available in this context (no acting user).',
+      };
+    }
+    const unbound = await this.refuseUnboundWhatsapp(
+      ctx,
+      AI_TOOL.BOOK_APPOINTMENT,
+      args,
+    );
+    if (unbound) return unbound;
     if (!(ctx.permissions ?? []).includes(PERMISSION.APPOINTMENTS_CREATE)) {
       const reason = `Forbidden: booking requires the "${PERMISSION.APPOINTMENTS_CREATE}" permission.`;
       await this.recordAttempt(
@@ -696,7 +1601,11 @@ export class AiToolDispatchService {
       // (not just left to maybeCreatePaymentLink) so the intent reads clearly.
       const paymentLink = hasInsurance
         ? undefined
+<<<<<<< HEAD
         : await this.maybeCreatePaymentLink(ctx.tenantId, appt);
+=======
+        : await this.publicBooking.maybeCreatePaymentLink(ctx.tenantId, appt);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       return {
         appointmentId: appt.id,
@@ -746,6 +1655,7 @@ export class AiToolDispatchService {
       // An invalid customerId surfaces properly from AppointmentsService's own
       // assertCustomer check right after this — nothing to do here but fall
       // through with "unknown".
+<<<<<<< HEAD
     }
 
     if (arg === undefined) return stored === true;
@@ -1408,6 +2318,46 @@ export class AiToolDispatchService {
         },
       };
     });
+=======
+    }
+
+    if (arg === undefined) return stored === true;
+
+    if (arg !== stored) {
+      await this.customers
+        .setInsuranceStatus(tenantId, customerId, arg)
+        .catch((err) =>
+          this.logger.warn(
+            `could not persist insurance status for customer ${customerId}: ${this.msg(err)}`,
+          ),
+        );
+    }
+    return arg;
+  }
+
+  /**
+   * A WhatsApp turn acts for exactly one patient: the customer the bridge bound
+   * to the session. The bot actor holds tenant-wide `appointments.create` and
+   * `customers.read`, so "no bound patient" must never fall back to a
+   * customerId the model supplied (a hallucinated or prompt-injected id would
+   * book or read against a stranger in the same clinic). Today the bridge always
+   * binds one; this keeps that invariant in the dispatcher instead of in the
+   * caller. Other channels are untouched — it can only turn a call into a
+   * refusal on WhatsApp, never into an allowance.
+   */
+  private async refuseUnboundWhatsapp(
+    ctx: ToolContext,
+    tool: string,
+    args: Record<string, unknown>,
+  ): Promise<ToolResult | undefined> {
+    if (ctx.channel !== AI_CHANNEL.WHATSAPP || ctx.customerId) return undefined;
+    const reason = 'No patient is identified for this conversation.';
+    await this.recordAttempt(ctx, tool, args, 'DENIED', reason);
+    return {
+      success: false,
+      error: `${reason} Offer to connect the person with the clinic team (request_human_handover).`,
+    };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
@@ -1433,10 +2383,23 @@ export class AiToolDispatchService {
       key,
       args,
       async () => {
+<<<<<<< HEAD
         const handover = await this.handovers.create(ctx.tenantId, {
           aiConversationId: ctx.aiConversationId,
           reason,
         });
+=======
+        // A web guest's request is filed under the clinic it selected (F-07);
+        // every other principal escalates within its own tenant, as before.
+        const handover = await this.handovers.requestForCustomer(
+          ctx.tenantId,
+          ctx.principal,
+          {
+            aiConversationId: ctx.aiConversationId,
+            reason,
+          },
+        );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         return {
           toolResult: {
             success: true,
@@ -1451,8 +2414,30 @@ export class AiToolDispatchService {
   }
 
   // ───────────────── Idempotent execution + audit ledger ──────────────────── //
+  // The ledger itself lives in `AiToolCallLedger`; these keep the call sites (and
+  // the specs that reach them) unchanged.
+
+  private recordAttempt(
+    ctx: ToolContext,
+    toolName: string,
+    args: Record<string, unknown>,
+    status: 'DENIED' | 'REFUSED',
+    reason: string,
+  ): Promise<void> {
+    return this.ledger.recordAttempt(ctx, toolName, args, status, reason);
+  }
+
+  private recordSessionAttempt(
+    ctx: ToolContext,
+    toolName: string,
+    args: Record<string, unknown>,
+    fn: () => Promise<ToolResult>,
+  ): Promise<ToolResult> {
+    return this.ledger.recordSessionAttempt(ctx, toolName, args, fn);
+  }
 
   /**
+<<<<<<< HEAD
    * AI-008/C1 (FR-023): recording that a call was ATTEMPTED and claiming an
    * idempotency key for a business-action WRITE are separable concerns —
    * this is the record step. Used for a `DENIED` or `REFUSED` outcome,
@@ -1571,12 +2556,39 @@ export class AiToolDispatchService {
    * prior SUCCEEDED call and reports in-flight or terminal/unknown outcomes
    * without replaying a potentially completed side effect. The claim step
    * (FR-023) — byte-for-byte unchanged by the record/claim split above.
+=======
+   * Is this turn a public guest (or otherwise has no acting user)?
+   *
+   * `!ctx.actorUserId` alone answers a different question. `AiExecutionService`
+   * fills `actorUserId` from `getUser().id`, and a guest principal's id is
+   * its session subject — so for every guest turn `actorUserId` is set, the
+   * "no acting user" gates never fired, and the guest branches of
+   * `get_branch_info` / `get_doctor_schedule` / availability were unreachable
+   * from the real widget (F-01). `principal.guest` is the authoritative signal
+   * (see `actorUserId()` below, which already relies on it for the audit rows);
+   * a missing `actorUserId` is kept as guest too, so no turn that has no user
+   * at all is ever treated as authenticated.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
-  private async run(
+  private isGuest(ctx: ToolContext): boolean {
+    return !ctx.actorUserId || ctx.principal?.guest === true;
+  }
+
+  /** The acting STAFF principal, explicit null for guests (see `toolActorUserId`). */
+  private actorUserId(ctx: ToolContext): string | null {
+    return toolActorUserId(ctx);
+  }
+
+  private findByKey(tenantId: string, key: string) {
+    return this.ledger.findByKey(tenantId, key);
+  }
+
+  private run(
     ctx: ToolContext,
     toolName: string,
     key: string,
     args: Record<string, unknown>,
+<<<<<<< HEAD
     executor: () => Promise<{
       toolResult: ToolResult;
       resultJson: unknown;
@@ -1689,16 +2701,26 @@ export class AiToolDispatchService {
       return { success: false, error: message };
     }
   }
+=======
+    executor: Parameters<AiToolCallLedger['run']>[4],
+    resourceTenantId?: string,
+  ): Promise<ToolResult> {
+    return this.ledger.run(ctx, toolName, key, args, executor, resourceTenantId);
+  }
 
-  private async findByKey(
-    tenantId: string,
+  // ──────────── AI-019/F1/PD-1: application-issued confirmation gate ─────── //
+  // Implemented by `AiToolConfirmationGate`.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
+
+  private verifyConfirmation(
+    ctx: ToolContext,
     key: string,
-  ): Promise<{ id: string; status: string; result: unknown } | null> {
-    const rows = await this.dataSource.query(
-      `SELECT id, status, result FROM ai_tool_calls WHERE tenant_id=$1 AND idempotency_key=$2`,
-      [tenantId, key],
-    );
-    return rows[0] ?? null;
+  ): Promise<'confirmed' | 'same_turn' | 'none'> {
+    return this.gate.verify(ctx, key);
+  }
+
+  private issueConfirmation(ctx: ToolContext, key: string): Promise<string> {
+    return this.gate.issue(ctx, key);
   }
 
   // ──────────── AI-019/F1/PD-1: application-issued confirmation gate ─────── //
@@ -1765,9 +2787,18 @@ export class AiToolDispatchService {
   }
 
   // ──────────────────────────── small helpers ────────────────────────────── //
+  // Pure helpers live in `ai-tool-args.ts`.
 
   private str(v: unknown): string | undefined {
-    return typeof v === 'string' && v.trim() ? v : undefined;
+    return toolStr(v);
+  }
+
+  private uuid(v: unknown): string | undefined {
+    return toolUuid(v);
+  }
+
+  private badId(field: string, source: string): ToolResult {
+    return toolBadId(field, source);
   }
 
   /**
@@ -1802,7 +2833,6 @@ export class AiToolDispatchService {
   }
 
   private msg(err: unknown): string {
-    if (err instanceof AppError) return err.message;
-    return err instanceof Error ? err.message : 'Tool execution failed.';
+    return toolErrorMessage(err, this.logger);
   }
 }

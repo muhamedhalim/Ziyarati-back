@@ -1,31 +1,40 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { HandoverRequestService } from '../ai/handover-request.service';
+<<<<<<< HEAD
 import { WhatsappMessagingService } from '../whatsapp/whatsapp-messaging.service';
 import { WhatsappMessageRouter } from '../whatsapp/routing/whatsapp-message.router';
 import { ConversationExecutionService } from '../conversations/conversation-execution.service';
+=======
+import { ConversationAiTakeoverService } from '../conversations/conversation-ai-takeover.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { Message } from '../../entities/Conversations/Message';
+import { AgentWhatsappDispatcher } from './agent-whatsapp-dispatcher.service';
 
 /**
  * Live Agent Handover — the one place an agent's reply is actually SENT.
  * Persistence (both the AI's own history and the unified timeline) stays in
  * `HandoverRequestService.sendAgentReply` (AiModule) — this service only adds
- * the cross-cutting concern only the ai-realtime module can safely reach:
- * dispatching the reply over WhatsApp when the conversation originated there.
- * The web widget / dashboard realtime chat is notified by the gateway emitting
- * `AI_EVENT.AGENT_MESSAGE` to the conversation room — same channel-agnostic
- * delivery model as the AI's own replies (Requirement #14: one implementation,
- * no per-channel duplication).
+ * the cross-cutting concerns only the ai-realtime module can safely reach:
+ * recording that a person has taken over, and dispatching the reply over
+ * WhatsApp when the conversation originated there. The web widget / dashboard
+ * realtime chat is notified by the gateway emitting `AI_EVENT.AGENT_MESSAGE`
+ * to the conversation room — same channel-agnostic delivery model as the AI's
+ * own replies (Requirement #14: one implementation, no per-channel
+ * duplication).
  */
 @Injectable()
 export class HandoverChatService {
-  private readonly logger = new Logger('HandoverChatService');
-
   constructor(
     private readonly handovers: HandoverRequestService,
+<<<<<<< HEAD
     private readonly messaging: WhatsappMessagingService,
     private readonly router: WhatsappMessageRouter,
     private readonly conversationExecution: ConversationExecutionService,
+=======
+    private readonly dispatcher: AgentWhatsappDispatcher,
+    private readonly takeover: ConversationAiTakeoverService,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   async sendAgentReply(
@@ -45,6 +54,7 @@ export class HandoverChatService {
       content,
     );
 
+<<<<<<< HEAD
     let dispatchedToWhatsapp = false;
     const to =
       conversation.customer?.whatsapp_id || conversation.customer?.phone;
@@ -85,6 +95,19 @@ export class HandoverChatService {
         );
       }
     }
+=======
+    // Before delivery, so an AI turn already in flight sees it at its pre-send
+    // check. While the conversation is handed over the AI is silent anyway; this
+    // is what keeps it silent for the clinic's window once it is returned.
+    await this.takeover.stampStaffReply(tenantId, conversation.id);
+
+    const dispatchedToWhatsapp = await this.dispatcher.dispatch(
+      tenantId,
+      conversation,
+      message.id,
+      content,
+    );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     return { message, conversationId: conversation.id, dispatchedToWhatsapp };
   }

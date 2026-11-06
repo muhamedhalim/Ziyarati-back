@@ -3,6 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { AvailabilityService } from './availability.service';
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
+import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { SchedulingRefService } from './scheduling-ref.service';
 import { CalendarSlotService } from './calendar-slot.service';
 import { BlockedSlotService } from './blocked-slot.service';
@@ -25,12 +26,13 @@ const END = new Date('2026-07-01T10:30:00.000Z');
 describe('AvailabilityService.assertBookable', () => {
   let service: AvailabilityService;
   let appointments: MockRepository;
+  let tenantSettings: MockRepository;
   let refs: { getBranch: jest.Mock; getStaff: jest.Mock };
   let slotService: { findAvailableForDay: jest.Mock };
   let blockedService: { findOverlapping: jest.Mock };
-  let holidayService: { findForDate: jest.Mock };
-  let staffSchedule: { getAvailability: jest.Mock };
-  let staffTimeOff: { isOffOn: jest.Mock };
+  let holidayService: { findForDate: jest.Mock; findCandidates: jest.Mock };
+  let staffSchedule: { getAvailability: jest.Mock; hasAnySchedule: jest.Mock };
+  let staffTimeOff: { isOffOn: jest.Mock; findOverlappingRange: jest.Mock };
 
   /** A calendar slot covering the whole day → positive availability covers the booking. */
   const fullDaySlot = () =>
@@ -41,8 +43,17 @@ describe('AvailabilityService.assertBookable', () => {
       },
     ]);
 
+  /** Turn the per-clinic strict working-hours rule on for this test. */
+  const enforceWorkingHours = (on: boolean) =>
+    tenantSettings.findOne.mockResolvedValue(
+      on ? { id: 'ts1', enforce_staff_working_hours: true } : null,
+    );
+
   beforeEach(async () => {
     appointments = createMockRepository();
+    // No settings row by default → falls back to the migration-safe default
+    // (working-hours gate skipped when nothing is configured).
+    tenantSettings = createMockRepository();
     refs = {
       getBranch: jest.fn().mockResolvedValue({ id: BRANCH, timezone: 'UTC' }),
       getStaff: jest
@@ -51,14 +62,29 @@ describe('AvailabilityService.assertBookable', () => {
     };
     slotService = { findAvailableForDay: jest.fn().mockResolvedValue([]) };
     blockedService = { findOverlapping: jest.fn().mockResolvedValue([]) };
-    holidayService = { findForDate: jest.fn().mockResolvedValue([]) };
-    staffSchedule = { getAvailability: jest.fn().mockResolvedValue(null) };
-    staffTimeOff = { isOffOn: jest.fn().mockResolvedValue(false) };
+    holidayService = {
+      findForDate: jest.fn().mockResolvedValue([]),
+      findCandidates: jest.fn().mockResolvedValue([]),
+    };
+    staffSchedule = {
+      getAvailability: jest.fn().mockResolvedValue(null),
+      // No employee-specific working-days set by default — preserves the
+      // pre-existing unrestricted default for staff nobody has configured.
+      hasAnySchedule: jest.fn().mockResolvedValue(false),
+    };
+    staffTimeOff = {
+      isOffOn: jest.fn().mockResolvedValue(false),
+      findOverlappingRange: jest.fn().mockResolvedValue([]),
+    };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         AvailabilityService,
         { provide: getRepositoryToken(Appointment), useValue: appointments },
+        {
+          provide: getRepositoryToken(TenantSetting),
+          useValue: tenantSettings,
+        },
         { provide: SchedulingRefService, useValue: refs },
         { provide: CalendarSlotService, useValue: slotService },
         { provide: BlockedSlotService, useValue: blockedService },
@@ -84,6 +110,51 @@ describe('AvailabilityService.assertBookable', () => {
   it('passes when the window is clear and within positive availability', async () => {
     fullDaySlot();
     await expect(assert()).resolves.toBeUndefined();
+  });
+
+  // P2 (Phase 6) — `create()` already validated these exact rows a moment
+  // earlier; skipping the re-fetch when the caller supplies them is the
+  // measured 4-statement-per-booking reduction. Every OTHER test in this
+  // file calls `assert()` with `{}` and so still exercises the original
+  // unconditional `refs.getBranch`/`getStaff` path unchanged.
+  describe('preloaded branch/staff (P2 / Phase 6)', () => {
+    it('skips refs.getBranch/getStaff entirely when both are supplied, and still evaluates correctly', async () => {
+      fullDaySlot();
+      await expect(
+        service.assertBookable(TENANT, BRANCH, STAFF, START, END, {
+          preloadedBranch: { timezone: 'UTC' },
+          preloadedStaff: {
+            is_available_for_booking: true,
+            booking_buffer_minutes: 0,
+          },
+        }),
+      ).resolves.toBeUndefined();
+      expect(refs.getBranch).not.toHaveBeenCalled();
+      expect(refs.getStaff).not.toHaveBeenCalled();
+    });
+
+    it('still rejects an inactive preloaded staff member — the field is actually read, not ignored', async () => {
+      fullDaySlot();
+      await expect(
+        service.assertBookable(TENANT, BRANCH, STAFF, START, END, {
+          preloadedStaff: {
+            is_available_for_booking: false,
+            booking_buffer_minutes: 0,
+          },
+        }),
+      ).rejects.toMatchObject({ code: ErrorCode.STAFF_NOT_AVAILABLE });
+      // No `preloadedBranch` in this case — falls back to refs.getBranch,
+      // proving the two preload fields are independent, not all-or-nothing.
+      expect(refs.getBranch).toHaveBeenCalled();
+      expect(refs.getStaff).not.toHaveBeenCalled();
+    });
+
+    it('falls back to refs.getBranch/getStaff exactly as before when neither is supplied', async () => {
+      fullDaySlot();
+      await expect(assert()).resolves.toBeUndefined();
+      expect(refs.getBranch).toHaveBeenCalledWith(TENANT, BRANCH);
+      expect(refs.getStaff).toHaveBeenCalledWith(TENANT, STAFF);
+    });
   });
 
   it('rejects when the staff member is not bookable', async () => {
@@ -292,15 +363,31 @@ describe('AvailabilityService.assertBookable', () => {
     });
   });
 
+<<<<<<< HEAD
   describe('staff working-hours enforcement (fixed system requirement, not a per-tenant toggle)', () => {
+=======
+  describe('per-tenant working-hours enforcement', () => {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // No positive availability at all: no calendar slot, no staff schedule.
     const nothingConfigured = () => {
       slotService.findAvailableForDay.mockResolvedValue([]);
       staffSchedule.getAvailability.mockResolvedValue(null);
     };
 
+<<<<<<< HEAD
     it('rejects an unconfigured day — "nothing configured" always means "not bookable"', async () => {
       nothingConfigured();
+=======
+    it('allows an unconfigured day when the clinic has not opted in (default)', async () => {
+      nothingConfigured();
+      enforceWorkingHours(false);
+      await expect(assert()).resolves.toBeUndefined();
+    });
+
+    it('rejects an unconfigured day when the clinic HAS opted in', async () => {
+      nothingConfigured();
+      enforceWorkingHours(true);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(assert()).rejects.toMatchObject({
         code: ErrorCode.STAFF_NOT_AVAILABLE,
         publicContext: {
@@ -309,7 +396,11 @@ describe('AvailabilityService.assertBookable', () => {
       });
     });
 
+<<<<<<< HEAD
     it('rejects a window outside a CONFIGURED schedule', async () => {
+=======
+    it('still rejects a window outside a CONFIGURED schedule regardless of the flag', async () => {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       slotService.findAvailableForDay.mockResolvedValue([]);
       staffSchedule.getAvailability.mockResolvedValue({
         open: true,
@@ -317,12 +408,40 @@ describe('AvailabilityService.assertBookable', () => {
           { staffId: STAFF, windows: [{ start: '13:00', end: '17:00' }] },
         ],
       });
+<<<<<<< HEAD
+=======
+      enforceWorkingHours(false); // opted OUT — the gate still applies here
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(assert()).rejects.toMatchObject({
         publicContext: {
           reasonCodes: [BookabilityReason.OUTSIDE_WORKING_HOURS],
         },
       });
     });
+<<<<<<< HEAD
+=======
+
+    it("rejects a day OUTSIDE the employee's own working-days set, even with the tenant flag off", async () => {
+      // The staff member has an explicit weekly schedule (e.g. Mon/Wed/Fri),
+      // but nothing at all for the requested day — no calendar slot either.
+      nothingConfigured();
+      staffSchedule.hasAnySchedule.mockResolvedValue(true);
+      enforceWorkingHours(false);
+      await expect(assert()).rejects.toMatchObject({
+        code: ErrorCode.STAFF_NOT_AVAILABLE,
+        publicContext: {
+          reasonCodes: [BookabilityReason.OUTSIDE_WORKING_HOURS],
+        },
+      });
+    });
+
+    it('keeps a staff member with NO configured schedule unrestricted even if OTHER staff use the feature', async () => {
+      nothingConfigured();
+      staffSchedule.hasAnySchedule.mockResolvedValue(false);
+      enforceWorkingHours(false);
+      await expect(assert()).resolves.toBeUndefined();
+    });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   describe('read endpoints', () => {
@@ -421,6 +540,129 @@ describe('AvailabilityService.assertBookable', () => {
       });
       // 10:00–10:30 UTC falls inside the 09:00–17:00 recurring window.
       await expect(assert()).resolves.toBeUndefined();
+    });
+
+    // ── T018 (S8): anonymous-safe projection ──────────────────────────
+    describe('publicWindows()', () => {
+      it('returns ONLY startAt/endAt plus the branch timezone — a provable subset of windows()', async () => {
+        fullDaySlot();
+        const res = await service.publicWindows(TENANT, {
+          branchId: BRANCH,
+          staffId: STAFF,
+          fromDate: '2026-07-01',
+          toDate: '2026-07-01',
+        });
+        expect(res.timezone).toBe('UTC');
+        expect(res.windows.length).toBeGreaterThan(0);
+        for (const w of res.windows) {
+          expect(Object.keys(w).sort()).toEqual(['endAt', 'startAt']);
+        }
+      });
+
+      it('parity with the authenticated computation for the same inputs', async () => {
+        fullDaySlot();
+        const authenticated = await service.windows(TENANT, {
+          branchId: BRANCH,
+          staffId: STAFF,
+          date: '2026-07-01',
+        } as any);
+        const pub = await service.publicWindows(TENANT, {
+          branchId: BRANCH,
+          staffId: STAFF,
+          fromDate: '2026-07-01',
+          toDate: '2026-07-01',
+        });
+        expect(pub.windows).toEqual(
+          authenticated.windows.map((w: any) => ({
+            startAt: w.startTime,
+            endAt: w.endTime,
+          })),
+        );
+      });
+
+      it('drops windows before notBefore, and returns nothing for a day entirely in the past', async () => {
+        fullDaySlot();
+        const all = await service.publicWindows(TENANT, {
+          branchId: BRANCH,
+          staffId: STAFF,
+          fromDate: '2026-07-01',
+          toDate: '2026-07-01',
+          slotMinutes: 30,
+        });
+        expect(all.windows.length).toBeGreaterThan(0);
+
+        const floor = new Date(
+          all.windows[Math.floor(all.windows.length / 2)].startAt,
+        );
+        const later = await service.publicWindows(TENANT, {
+          branchId: BRANCH,
+          staffId: STAFF,
+          fromDate: '2026-07-01',
+          toDate: '2026-07-01',
+          slotMinutes: 30,
+          notBefore: floor,
+        });
+        expect(later.windows.length).toBeGreaterThan(0);
+        expect(later.windows.length).toBeLessThan(all.windows.length);
+        for (const w of later.windows) {
+          expect(new Date(w.startAt).getTime()).toBeGreaterThanOrEqual(
+            floor.getTime(),
+          );
+        }
+
+        const none = await service.publicWindows(TENANT, {
+          branchId: BRANCH,
+          staffId: STAFF,
+          fromDate: '2026-07-01',
+          toDate: '2026-07-01',
+          slotMinutes: 30,
+          notBefore: new Date('2026-07-02T00:00:00Z'),
+        });
+        expect(none.windows).toEqual([]);
+      });
+
+      it('caps the horizon at 14 days regardless of the requested range', async () => {
+        fullDaySlot();
+        const res = await service.publicWindows(TENANT, {
+          branchId: BRANCH,
+          staffId: STAFF,
+          fromDate: '2026-07-01',
+          toDate: '2026-12-31', // far beyond 14 days
+        });
+        // One or more free windows per day, for at most 14 distinct days.
+        const days = new Set(res.windows.map((w) => w.startAt.slice(0, 10)));
+        expect(days.size).toBeLessThanOrEqual(14);
+        // P2-2: ONE range query now (was one per day). Its window is what the
+        // cap bounds — 14 branch-local days, never the 6 months asked for.
+        expect(slotService.findAvailableForDay).toHaveBeenCalledTimes(1);
+        const [, , rangeStart, rangeEnd] =
+          slotService.findAvailableForDay.mock.calls[0];
+        const spanDays =
+          (rangeEnd.getTime() - rangeStart.getTime()) / 86_400_000;
+        expect(Math.round(spanDays)).toBe(14);
+      });
+
+      it('rejects a missing scope (branchId/staffId/dates all required)', async () => {
+        await expect(
+          service.publicWindows(TENANT, {
+            branchId: BRANCH,
+            staffId: '',
+            fromDate: '2026-07-01',
+            toDate: '2026-07-01',
+          }),
+        ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+      });
+
+      it('rejects toDate before fromDate', async () => {
+        await expect(
+          service.publicWindows(TENANT, {
+            branchId: BRANCH,
+            staffId: STAFF,
+            fromDate: '2026-07-05',
+            toDate: '2026-07-01',
+          }),
+        ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+      });
     });
   });
 });

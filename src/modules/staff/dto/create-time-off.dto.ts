@@ -1,5 +1,6 @@
-import { IsDateString, IsOptional, IsString, MaxLength } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
+import { IsDateString, IsNotEmpty, IsString, MaxLength } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
 
 /**
  * Records a block of time off for a staff member (vacation / sick leave /
@@ -28,13 +29,16 @@ export class CreateTimeOffDto {
   @IsDateString()
   endDate!: string;
 
-  @ApiPropertyOptional({
-    description: 'Reason / type of leave (e.g. "Annual vacation", "Sick leave").',
+  @ApiProperty({
+    description:
+      'Reason / type of leave (e.g. "Annual vacation", "Sick leave"). Required; whitespace-only is rejected.',
     example: 'Annual vacation',
+    minLength: 1,
     maxLength: 1000,
   })
-  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
+  @IsNotEmpty({ message: 'reason is required' })
   @MaxLength(1000)
-  reason?: string;
+  reason!: string;
 }

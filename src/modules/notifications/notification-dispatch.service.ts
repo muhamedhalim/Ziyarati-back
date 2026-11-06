@@ -1,12 +1,17 @@
-import { forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
 import { Repository } from 'typeorm';
 
 import { ScheduledNotification } from '../../entities/Notifications/ScheduledNotification';
 import { Customer } from '../../entities/CRM/Customer';
+<<<<<<< HEAD
 import { AppointmentStatus } from '../../entities/enums';
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AppError } from '../../common/errors';
+import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
+import { USAGE_METRIC } from '../subscription-billing/usage-metric';
 
 import { NotificationLogService } from './notification-log.service';
 import {
@@ -23,12 +28,33 @@ import { QueueService } from '../../queue/queue.service';
 import { TenantRateLimiterService } from '../../queue/tenant-rate-limiter.service';
 import { WhatsappExecutionService } from '../whatsapp/whatsapp-execution.service';
 import { SendTemplateMessageDto } from '../whatsapp/dto/send-template-message.dto';
+import { NotificationChannelFactory } from './channels/notification-channel.factory';
+import { WhatsappTemplateService } from '../whatsapp/whatsapp-template.service';
+import { NotificationVariableResolver } from './notification-variable-resolver.service';
+import { classifyMetaFailure } from './meta-error-classification';
+import { SEND_REFUSAL_REASON } from '../whatsapp/whatsapp.constants';
+import {
+  parseRuleSourceRef,
+  staleReason,
+} from './rule-library/rule-source-ref';
+import { leadMinutesFromReminderSourceRef } from './reminder-source-ref';
+import { AppointmentStatus } from '../../entities/enums';
+import { AppError as AppErr, ErrorCode } from '../../common/errors';
 
 export type DispatchOutcome =
   | { status: 'sent'; providerRef: string }
   | { status: 'failed_permanent'; reason: string }
   | { status: 'rate_limited'; retryAfterMs: number }
+  /** Fired before `scheduled_at` (a stale delayed job, a moved reminder): re-delay. */
+  | { status: 'not_due'; retryAfterMs: number }
+  /** The provider may have accepted it but never said so: parked, never resent. */
+  | { status: 'uncertain'; reason: string }
   | { status: 'noop'; reason: string };
+
+/** Clock skew tolerated between the scheduler and a worker (and BullMQ timers). */
+const DUE_SKEW_MS = 30_000;
+/** A Settings reminder further than this from `start_at - lead` was not re-anchored. */
+const REMINDER_DRIFT_MS = 60_000;
 
 const NOTIF_RATE_PER_MIN = Number(process.env.NOTIF_RATE_PER_MIN ?? '120');
 const LOG_RETENTION_DAYS = Number(process.env.NOTIF_LOG_RETENTION_DAYS ?? '90');
@@ -62,9 +88,18 @@ export class NotificationDispatchService {
     private readonly logs: NotificationLogService,
     private readonly queue: QueueService,
     private readonly rateLimiter: TenantRateLimiterService,
-    @Inject(forwardRef(() => WhatsappExecutionService))
     private readonly whatsapp: WhatsappExecutionService,
     private readonly config: ConfigService,
+<<<<<<< HEAD
+=======
+    private readonly channelFactory: NotificationChannelFactory,
+    // Optional + last: a dispatcher built without them (older direct
+    // constructions) simply skips template-variable binding.
+    @Optional()
+    private readonly whatsappTemplates?: WhatsappTemplateService,
+    @Optional()
+    private readonly variableResolver?: NotificationVariableResolver,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   async processScheduled(
@@ -83,9 +118,23 @@ export class NotificationDispatchService {
       .where('id = :id', { id })
       .andWhere('"tenantId" = :tenantId', { tenantId })
       .andWhere('status IN (:...claimable)', { claimable: CLAIMABLE_STATUSES })
+      // Only a DUE row is claimable. A job can fire early — a delayed job that
+      // could not be removed when the row was moved later (Redis hiccup, job
+      // locked) still fires at the OLD time — and must not send ahead of time.
+      .andWhere('scheduled_at <= :dueBy', {
+        dueBy: new Date(Date.now() + DUE_SKEW_MS),
+      })
       .execute();
+<<<<<<< HEAD
     if ((claim.affected ?? 0) === 0)
       return { status: 'noop', reason: 'already-claimed-or-terminal' };
+=======
+    if ((claim.affected ?? 0) === 0) {
+      const early = await this.notYetDue(tenantId, id);
+      if (early) return early;
+      return { status: 'noop', reason: 'already-claimed-or-terminal' };
+    }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const notification = await this.scheduled.findOne({
       where: { id, tenant: { id: tenantId } },
@@ -93,6 +142,7 @@ export class NotificationDispatchService {
     });
     if (!notification) return { status: 'noop', reason: 'vanished' };
 
+<<<<<<< HEAD
     const channel =
       notification.template?.channel ?? NOTIFICATION_CHANNEL.IN_APP;
     if (channel !== NOTIFICATION_CHANNEL.WHATSAPP) {
@@ -143,10 +193,140 @@ export class NotificationDispatchService {
           channel,
           'appointment no longer eligible for a review request',
         );
+=======
+    // A rule-scheduled row is re-checked against the appointment it was created
+    // for: cancelled, completed early, marked no-show or moved since scheduling
+    // means this message no longer applies. Skipped (CANCELLED), never sent.
+    const ruleRef = parseRuleSourceRef(notification.source_ref);
+    if (ruleRef) {
+      const apptNow = notification.appointment ?? null;
+      if (staleReason(ruleRef, apptNow)) {
+        await this.scheduled.update(
+          { id },
+          {
+            status: NOTIFICATION_STATUS.CANCELLED,
+            processing_at: null,
+            skip_reason: 'APPOINTMENT_CHANGED',
+          },
+        );
+        return { status: 'noop', reason: 'appointment-changed' };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       }
     }
 
-    // 2. RATE LIMIT (per tenant).
+    // Settings -> Reminders rows are re-checked too: the cancel / re-anchor runs
+    // in an in-process event listener, which a crash or an error can skip.
+    const reminderCheck = await this.checkReminder(notification);
+    if (reminderCheck) return reminderCheck;
+
+    // A deactivated message template is the clinic saying "stop sending this";
+    // rows scheduled before it was switched off obey it too.
+    if (notification.template && notification.template.is_active === false) {
+      await this.scheduled.update(
+        { id },
+        {
+          status: NOTIFICATION_STATUS.CANCELLED,
+          processing_at: null,
+          skip_reason: 'TEMPLATE_INACTIVE',
+        },
+      );
+      return { status: 'noop', reason: 'template-inactive' };
+    }
+
+    const channel =
+      notification.template?.channel ?? NOTIFICATION_CHANNEL.IN_APP;
+    // Existence check — replaces the old hardcoded `channel !== WHATSAPP`.
+    // Anything the factory has no registered provider for (IN_APP, PUSH) is
+    // still an immediate permanent failure; WHATSAPP and EMAIL both resolve.
+    try {
+      this.channelFactory.resolve(channel);
+    } catch {
+      return this.permanent(
+        tenantId,
+        notification,
+        channel,
+        `no provider for channel "${channel}"`,
+        {
+          skipReason: 'NO_PROVIDER',
+        },
+      );
+    }
+    if (
+      notification.recipient_type !== RECIPIENT_TYPE.CUSTOMER ||
+      !notification.recipient_id
+    ) {
+      return this.permanent(
+        tenantId,
+        notification,
+        channel,
+        'notifications require a CUSTOMER recipient',
+        {
+          skipReason: 'INVALID_RECIPIENT',
+        },
+      );
+    }
+
+    const customer = await this.customers.findOne({
+      where: { id: notification.recipient_id, tenant: { id: tenantId } },
+    });
+    if (!customer) {
+      return this.permanent(
+        tenantId,
+        notification,
+        channel,
+        'recipient customer not found',
+        {
+          skipReason: 'RECIPIENT_NOT_FOUND',
+        },
+      );
+    }
+
+    // 2. CONSENT GATE — before channel selection (FR-G011), so a fallback can
+    // never route around an opt-out. `WhatsappExecutionService` also checks
+    // this for its own path (defense in depth); the EMAIL path has no
+    // equivalent guard of its own, so this is now the ONLY gate for email.
+    if (customer.opted_out_at) {
+      return this.permanent(
+        tenantId,
+        notification,
+        channel,
+        'recipient has opted out',
+        {
+          skipReason: 'OPTED_OUT',
+        },
+      );
+    }
+
+    // 3. CHANNEL SELECTION — WhatsApp-first, email fallback (FR-G010).
+    let resolvedChannel = channel;
+    let providerTemplateId: string | undefined;
+    if (channel === NOTIFICATION_CHANNEL.WHATSAPP) {
+      providerTemplateId = await this.resolveProviderTemplateId(
+        notification,
+        customer,
+      );
+      if (!providerTemplateId || !this.hasReachableWhatsappIdentity(customer)) {
+        resolvedChannel = NOTIFICATION_CHANNEL.EMAIL;
+      }
+    }
+    const fellBackToEmail =
+      channel === NOTIFICATION_CHANNEL.WHATSAPP &&
+      resolvedChannel === NOTIFICATION_CHANNEL.EMAIL;
+    if (
+      resolvedChannel === NOTIFICATION_CHANNEL.EMAIL &&
+      (!customer.email ||
+        (fellBackToEmail && !this.hasEmailContent(notification)))
+    ) {
+      return this.permanent(
+        tenantId,
+        notification,
+        channel,
+        'no channel could reach this recipient (no WhatsApp identity/template and no email)',
+        { skipReason: 'UNREACHABLE' },
+      );
+    }
+
+    // 4. RATE LIMIT (per tenant).
     const decision = await this.rateLimiter.consume(tenantId, 'notifications', {
       ratePerMinute: NOTIF_RATE_PER_MIN,
     });
@@ -160,7 +340,10 @@ export class NotificationDispatchService {
       return { status: 'rate_limited', retryAfterMs };
     }
 
-    // 3. SEND-PHASE guard (at-most-once).
+    // 5. SEND-PHASE guard (at-most-once). Spans the WhatsApp attempt AND any
+    // same-invocation email fallback below — both are still exactly one
+    // guarded attempt, so a retry after either channel is contacted is
+    // correctly treated as a possible duplicate.
     const enter = await this.scheduled.update(
       { id, send_attempted: false },
       { send_attempted: true },
@@ -179,6 +362,7 @@ export class NotificationDispatchService {
       return { status: 'noop', reason: 'duplicate-send-prevented' };
     }
 
+<<<<<<< HEAD
     // 4. DELEGATE to the WhatsApp send path (per-tenant account + template + quota).
     const sendDto: SendTemplateMessageDto = {
       customerId: notification.recipient_id,
@@ -189,31 +373,219 @@ export class NotificationDispatchService {
     };
     let res;
     try {
+=======
+    // 6. DELEGATE + 7. CLASSIFY.
+    if (resolvedChannel === NOTIFICATION_CHANNEL.WHATSAPP) {
+      return this.sendViaWhatsapp(
+        tenantId,
+        id,
+        notification,
+        customer,
+        channel,
+        providerTemplateId!,
+      );
+    }
+    return this.sendViaEmail(tenantId, id, notification, customer, channel);
+  }
+
+  /**
+   * WhatsApp send, delegating to `WhatsappExecutionService` so its atomic
+   * quota reservation and its own opt-out check stay on the single send seam
+   * (research.md R3's second trap). A PERMANENT failure here (not a
+   * transient one) falls back to email — WITHIN this same guarded attempt —
+   * rather than terminal-failing outright, when the recipient has an email.
+   */
+  private async sendViaWhatsapp(
+    tenantId: string,
+    id: string,
+    notification: ScheduledNotification,
+    customer: Customer,
+    originalChannel: string,
+    providerTemplateId: string,
+  ): Promise<DispatchOutcome> {
+    let res;
+    try {
+      // Placeholder values come from the template's own binding, resolved
+      // against trusted rows — see NotificationVariableResolver. An approved
+      // template with `{{1}}`/`{{2}}` and no value for one of them is refused
+      // HERE, with the placeholder named, instead of reaching Meta.
+      let variables: Record<string, unknown> = {
+        ...(notification.template?.variables ?? {}),
+        ...(notification.variables ?? {}),
+      };
+      if (this.whatsappTemplates && this.variableResolver) {
+        const waTemplate = await this.whatsappTemplates.findOne(
+          tenantId,
+          providerTemplateId,
+        );
+        const resolved = await this.variableResolver.resolve(
+          tenantId,
+          waTemplate,
+          {
+            customer,
+            appointmentId: notification.appointment?.id,
+            supplied: variables,
+          },
+        );
+        if (resolved.unresolved.length > 0) {
+          const names = resolved.unresolved
+            .map(
+              (u) => `{{${u.placeholder}}}${u.source ? ` (${u.source})` : ''}`,
+            )
+            .join(', ');
+          throw new AppErr(ErrorCode.UNPROCESSABLE_ENTITY, {
+            message: `Template variable(s) could not be resolved: ${names}`,
+          });
+        }
+        variables = resolved.variables;
+      }
+      const sendDto: SendTemplateMessageDto = {
+        customerId: notification.recipient_id,
+        variables,
+      };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       res = await this.whatsapp.sendTemplateMessage(
         tenantId,
         providerTemplateId,
         sendDto,
       );
     } catch (err) {
+<<<<<<< HEAD
       // Validation / quota / account errors are PERMANENT (no retry).
       const reason =
         err instanceof AppError
           ? err.message
           : ((err as Error)?.message ?? 'send failed');
       return this.permanent(tenantId, notification, channel, reason);
+=======
+      // Scrubbed once, here: `reason` is stored on the notification, written to the
+      // delivery log and returned in the outcome (residency plan P7).
+      const reason = scrubFailureReason(
+        err instanceof AppError
+          ? err.message
+          : ((err as Error)?.message ?? 'send failed'),
+      );
+      // T053 (S3, FR-M009) — a quota-exhausted send is PERMANENT but must
+      // NEVER fall back to email: doing so would let a clinic evade its
+      // WhatsApp plan limit for free by having every over-quota message
+      // silently re-routed to an unmetered channel. Recorded with its own
+      // skip_reason rather than falling through to the generic
+      // attemptedChannel path below (T053's own requirement — "record
+      // QUOTA_EXHAUSTED").
+      if (
+        err instanceof AppError &&
+        err.publicContext?.metric === USAGE_METRIC.WHATSAPP_MESSAGES
+      ) {
+        return this.permanent(tenantId, notification, originalChannel, reason, {
+          skipReason: 'QUOTA_EXHAUSTED',
+        });
+      }
+      // The send seam refused because this person must not be messaged (opted
+      // out, no marketing consent) or the content is not allowed to leave. That
+      // is a decision about the PATIENT or the CONTENT, not about the channel:
+      // routing the same message to email would route around it.
+      const refusal =
+        err instanceof AppError
+          ? (err.publicContext?.reason as string | undefined)
+          : undefined;
+      if (
+        refusal === SEND_REFUSAL_REASON.OPTED_OUT ||
+        refusal === SEND_REFUSAL_REASON.NO_MARKETING_CONSENT ||
+        refusal === SEND_REFUSAL_REASON.CONTENT_POLICY
+      ) {
+        return this.permanent(tenantId, notification, originalChannel, reason, {
+          skipReason: refusal,
+        });
+      }
+      // Every other validation/account error is PERMANENT (no retry). Email is a
+      // fallback only when there is an email to send: a template written for
+      // WhatsApp alone has no email body, and an empty email helps nobody.
+      if (customer.email && this.hasEmailContent(notification)) {
+        return this.sendViaEmail(
+          tenantId,
+          id,
+          notification,
+          customer,
+          originalChannel,
+        );
+      }
+      return this.permanent(tenantId, notification, originalChannel, reason, {
+        attemptedChannel: NOTIFICATION_CHANNEL.WHATSAPP,
+      });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
 
-    // 5. CLASSIFY.
     if (res?.status === 'SENT' && res.providerMessageId) {
       return this.markSent(
         tenantId,
         notification,
+<<<<<<< HEAD
         channel,
+=======
+        NOTIFICATION_CHANNEL.WHATSAPP,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         res.providerMessageId,
       );
     }
 
-    // Returned FAILED = provider send failure → TRANSIENT: re-schedule + retry.
+    // Timed out / reset AFTER the request may have reached Meta. Meta has no
+    // idempotency key for messages, so an automatic retry (or an email "fallback")
+    // could give the patient the same message twice. Parked as SEND_UNCERTAIN:
+    // `send_attempted` stays true, nothing re-queues it, and staff can retry it
+    // deliberately (audited) after checking.
+    if ((res as { ambiguous?: boolean } | undefined)?.ambiguous) {
+      const reason = scrubFailureReason(
+        `META_OUTCOME_UNKNOWN: ${res?.error ?? 'no response from WhatsApp'}`,
+      );
+      await this.scheduled.update(
+        { id },
+        {
+          status: NOTIFICATION_STATUS.SEND_UNCERTAIN,
+          processing_at: null,
+          failure_reason: reason,
+          channel: NOTIFICATION_CHANNEL.WHATSAPP,
+        },
+      );
+      await this.logs.record(tenantId, {
+        templateId: notification.template?.id,
+        recipientType: notification.recipient_type,
+        recipientId: notification.recipient_id,
+        channel: originalChannel,
+        status: NOTIFICATION_STATUS.SEND_UNCERTAIN,
+        errorMessage: reason,
+      });
+      return { status: 'uncertain', reason };
+    }
+
+    // Returned FAILED = the provider refused or errored. Whether another attempt
+    // can help depends on Meta's code: an invalid number or a paused template
+    // fails identically every time (PERMANENT: stop, optionally email), while
+    // throttling or a passing fault is worth a backoff retry.
+    const metaCode =
+      typeof res?.errorCode === 'number' ? res.errorCode : undefined;
+    if (classifyMetaFailure(metaCode) === 'permanent') {
+      const permanentReason = scrubFailureReason(
+        `META_PERMANENT${metaCode !== undefined ? ` ${metaCode}` : ''}: ${res?.error ?? 'whatsapp provider refused the message'}`,
+      );
+      if (customer.email && this.hasEmailContent(notification)) {
+        return this.sendViaEmail(
+          tenantId,
+          id,
+          notification,
+          customer,
+          originalChannel,
+        );
+      }
+      return this.permanent(
+        tenantId,
+        notification,
+        originalChannel,
+        permanentReason,
+        {
+          attemptedChannel: NOTIFICATION_CHANNEL.WHATSAPP,
+        },
+      );
+    }
     const reason = 'whatsapp provider send failed';
     await this.scheduled.update(
       { id },
@@ -228,19 +600,149 @@ export class NotificationDispatchService {
       templateId: notification.template?.id,
       recipientType: notification.recipient_type,
       recipientId: notification.recipient_id,
-      channel,
+      channel: originalChannel,
       status: NOTIFICATION_STATUS.FAILED,
       errorMessage: reason,
     });
     throw new TransientNotificationError(reason);
   }
 
+  /** EMAIL send via the channel factory — used both as the direct EMAIL
+   * channel and as the WhatsApp fallback path. */
+  private async sendViaEmail(
+    tenantId: string,
+    id: string,
+    notification: ScheduledNotification,
+    customer: Customer,
+    originalChannel: string,
+  ): Promise<DispatchOutcome> {
+    const provider = this.channelFactory.resolve(NOTIFICATION_CHANNEL.EMAIL);
+    const locale =
+      customer.preferred_locale ?? this.config.get<string>('DEFAULT_LOCALE');
+    const content = {
+      ar: notification.template?.content_ar,
+      en: notification.template?.content_en,
+    };
+    // Placeholders (`{{patient_name}}`, `{cancelUrl}`, …) are filled from the
+    // same trusted rows the WhatsApp path uses. They used to go out verbatim —
+    // the patient read "{{customerName}}" and never got the cancel link. A
+    // placeholder that cannot be filled blocks the email: a blank is never sent.
+    if (this.variableResolver) {
+      const supplied = {
+        ...(notification.template?.variables ?? {}),
+        ...(notification.variables ?? {}),
+      };
+      const render = (text: string | undefined, lang: string) =>
+        text
+          ? this.variableResolver!.renderText(tenantId, text, {
+              customer,
+              appointmentId: notification.appointment?.id,
+              supplied,
+              language: lang,
+            })
+          : Promise.resolve(undefined);
+      const [ar, en] = await Promise.all([
+        render(content.ar, 'ar'),
+        render(content.en, 'en'),
+      ]);
+      // The same body the email provider will pick (see EmailChannelProvider).
+      const chosen = (locale === 'en' ? en : ar) ?? en ?? ar;
+      if (chosen && chosen.unresolved.length > 0) {
+        return this.permanent(
+          tenantId,
+          notification,
+          originalChannel,
+          `Email placeholder(s) could not be filled: ${chosen.unresolved
+            .map((n) => `{{${n}}}`)
+            .join(', ')}`,
+          { skipReason: 'UNRESOLVED_VARIABLE' },
+        );
+      }
+      content.ar = ar?.text;
+      content.en = en?.text;
+    }
+    const result = await provider.send({
+      tenantId,
+      channel: NOTIFICATION_CHANNEL.EMAIL,
+      recipientType: notification.recipient_type,
+      recipientId: notification.recipient_id,
+      recipientEmail: customer.email ?? undefined,
+      templateId: notification.template?.id,
+      appointmentId: notification.appointment?.id,
+      contentAr: content.ar,
+      contentEn: content.en,
+      locale,
+    });
+
+    if (result.success && result.providerRef) {
+      return this.markSent(
+        tenantId,
+        notification,
+        NOTIFICATION_CHANNEL.EMAIL,
+        result.providerRef,
+      );
+    }
+
+    if (result.transient) {
+      // Also becomes the TransientNotificationError message, i.e. the queue's failedReason.
+      const reason = scrubFailureReason(
+        result.error ?? 'email provider send failed',
+      );
+      await this.scheduled.update(
+        { id },
+        {
+          status: NOTIFICATION_STATUS.SCHEDULED,
+          processing_at: null,
+          send_attempted: false,
+          failure_reason: reason,
+        },
+      );
+      await this.logs.record(tenantId, {
+        templateId: notification.template?.id,
+        recipientType: notification.recipient_type,
+        recipientId: notification.recipient_id,
+        channel: originalChannel,
+        status: NOTIFICATION_STATUS.FAILED,
+        errorMessage: reason,
+      });
+      throw new TransientNotificationError(reason);
+    }
+
+    return this.permanent(
+      tenantId,
+      notification,
+      originalChannel,
+      result.error ?? 'email provider send failed',
+      { attemptedChannel: NOTIFICATION_CHANNEL.EMAIL },
+    );
+  }
+
+  /** The notification template carries a real email body (either language). */
+  private hasEmailContent(notification: ScheduledNotification): boolean {
+    const t = notification.template;
+    return !!(t?.content_ar?.trim() || t?.content_en?.trim());
+  }
+
+  /** Loose validity check mirroring `MetaWhatsAppCloudProvider.normalizeMsisdn`'s
+   *  own threshold — the dispatcher decides WHETHER to attempt WhatsApp at
+   *  all before calling the send seam, so it needs the same notion of
+   *  "reachable" without duplicating the provider's normalization logic. */
+  private hasReachableWhatsappIdentity(customer: Customer): boolean {
+    return (customer.phone ?? '').replace(/[^\d]/g, '').length >= 8;
+  }
+
   /** DLQ reconcile: terminal FAILED so the sweep stops re-queuing it. */
   async markDeadLettered(
     tenantId: string,
     id: string,
+<<<<<<< HEAD
     reason: string,
   ): Promise<void> {
+=======
+    rawReason: string,
+  ): Promise<void> {
+    const reason = scrubFailureReason(rawReason);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const res = await this.scheduled
       .createQueryBuilder()
       .update(ScheduledNotification)
@@ -340,12 +842,94 @@ export class NotificationDispatchService {
   // ──────────────────────────── helpers ──────────────────────────── //
 
   /**
+<<<<<<< HEAD
+=======
+   * The claim matched nothing. If the row is still waiting and simply not due
+   * yet, report how long to wait (the processor re-delays the job) instead of
+   * calling it handled.
+   */
+  private async notYetDue(
+    tenantId: string,
+    id: string,
+  ): Promise<DispatchOutcome | null> {
+    const row = await this.scheduled.findOne({
+      where: { id, tenant: { id: tenantId } },
+      select: { id: true, status: true, scheduled_at: true },
+    });
+    if (
+      !row ||
+      !CLAIMABLE_STATUSES.includes(row.status as never) ||
+      !row.scheduled_at
+    )
+      return null;
+    const waitMs = new Date(row.scheduled_at).getTime() - Date.now();
+    return waitMs > DUE_SKEW_MS
+      ? { status: 'not_due', retryAfterMs: waitMs }
+      : null;
+  }
+
+  /**
+   * A Settings -> Reminders row (`appointment-reminder:{id}:{lead}`) is re-read
+   * against its appointment, like rule rows are (`staleReason`):
+   *  - appointment gone / cancelled / no-show / completed -> CANCELLED;
+   *  - moved and nobody re-anchored the row -> re-anchored to the new
+   *    `start_at - lead` if that is still ahead (re-delayed), else CANCELLED
+   *    (never a late reminder, FR-M005).
+   * `null` = fine to send.
+   */
+  private async checkReminder(
+    notification: ScheduledNotification,
+  ): Promise<DispatchOutcome | null> {
+    const lead = leadMinutesFromReminderSourceRef(notification.source_ref);
+    if (lead === null) return null;
+    const appt = notification.appointment;
+    const cancel = async (): Promise<DispatchOutcome> => {
+      await this.scheduled.update(
+        { id: notification.id },
+        {
+          status: NOTIFICATION_STATUS.CANCELLED,
+          processing_at: null,
+          skip_reason: 'APPOINTMENT_CHANGED',
+        },
+      );
+      return { status: 'noop', reason: 'appointment-changed' };
+    };
+    const status = appt?.status as string | undefined;
+    if (
+      !appt ||
+      status === AppointmentStatus.CANCELLED ||
+      status === AppointmentStatus.NO_SHOW ||
+      status === AppointmentStatus.COMPLETED
+    ) {
+      return cancel();
+    }
+    const expected = new Date(appt.start_at).getTime() - lead * 60_000;
+    const drift = Math.abs(
+      expected - new Date(notification.scheduled_at).getTime(),
+    );
+    if (drift <= REMINDER_DRIFT_MS) return null;
+    const waitMs = expected - Date.now();
+    if (waitMs <= DUE_SKEW_MS) return cancel();
+    await this.scheduled.update(
+      { id: notification.id },
+      {
+        scheduled_at: new Date(expected),
+        status: NOTIFICATION_STATUS.SCHEDULED,
+        processing_at: null,
+      },
+    );
+    return { status: 'not_due', retryAfterMs: waitMs };
+  }
+
+  /**
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * T157/LG-8 — connects WhatsApp template LANGUAGE selection to the
    * recipient's locale CHOICE (FR-H015), using the existing template
    * language field (M-10's `provider_template_id_ar`, validated at
    * write-time in NotificationTemplateService to actually be an Arabic
    * WhatsappTemplate). Falls back to `provider_template_id` (the
    * pre-existing default) whenever the customer has no recorded preference,
+<<<<<<< HEAD
    * prefers a language with no linked variant, or the customer row itself
    * cannot be loaded — so a lookup failure never blocks a send that would
    * otherwise have gone through.
@@ -367,6 +951,33 @@ export class NotificationDispatchService {
     return template?.provider_template_id;
   }
 
+=======
+   * prefers a language with no linked variant, or the customer has no
+   * recorded preference — so a missing preference never blocks a send that
+   * would otherwise have gone through. `customer` is loaded ONCE by the
+   * caller (also needed for the consent gate and channel fallback), not
+   * re-queried here.
+   */
+  private async resolveProviderTemplateId(
+    notification: ScheduledNotification,
+    customer: Customer,
+  ): Promise<string | undefined> {
+    const template = notification.template;
+    if (template?.provider_template_id_ar) {
+      const locale =
+        customer.preferred_locale ?? this.config.get<string>('DEFAULT_LOCALE');
+      if (locale === 'ar') return template.provider_template_id_ar;
+    }
+    return template?.provider_template_id ?? undefined;
+  }
+
+  /**
+   * `channel` here is the channel that ACTUALLY carried the send (T015) —
+   * may differ from the template's configured channel after a fallback
+   * (T014), so this is what both the ScheduledNotification row and the log
+   * record. This is the one place `channel` means "used", not "requested".
+   */
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   private async markSent(
     tenantId: string,
     notification: ScheduledNotification,
@@ -383,6 +994,8 @@ export class NotificationDispatchService {
           sent_at: new Date(),
           processing_at: null,
           failure_reason: null,
+          channel,
+          skip_reason: null,
         },
       );
     } catch (err) {
@@ -396,6 +1009,10 @@ export class NotificationDispatchService {
           delivery_status: DELIVERY_STATUS.ACCEPTED,
           sent_at: new Date(),
           processing_at: null,
+<<<<<<< HEAD
+=======
+          channel,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         },
       );
     }
@@ -411,11 +1028,20 @@ export class NotificationDispatchService {
     return { status: 'sent', providerRef };
   }
 
+  /**
+   * `channel` is the ORIGINAL requested channel (for the log — "what this
+   * notification was for"). `attemptedChannel` is set only when a provider
+   * genuinely attempted and failed (writes `channel` on the row); when
+   * omitted, NO channel was ever tried and `skipReason` — a bounded,
+   * non-secret label, never the raw `reason` text — is written instead
+   * (T015).
+   */
   private async permanent(
     tenantId: string,
     notification: ScheduledNotification,
     channel: string,
     reason: string,
+    opts: { attemptedChannel?: string; skipReason?: string } = {},
   ): Promise<DispatchOutcome> {
     await this.scheduled.update(
       { id: notification.id },
@@ -423,6 +1049,13 @@ export class NotificationDispatchService {
         status: NOTIFICATION_STATUS.FAILED,
         processing_at: null,
         failure_reason: reason,
+<<<<<<< HEAD
+=======
+        channel: opts.attemptedChannel ?? null,
+        skip_reason: opts.attemptedChannel
+          ? null
+          : (opts.skipReason ?? 'UNKNOWN'),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       },
     );
     await this.logs.record(tenantId, {

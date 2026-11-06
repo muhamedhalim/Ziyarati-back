@@ -41,6 +41,7 @@ import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto';
 import { AddAppointmentNoteDto } from './dto/add-appointment-note.dto';
 import { SetAppointmentServicesDto } from './dto/set-appointment-services.dto';
 import { CreateReviewDto } from './dto/create-review.dto';
+import { SetFollowUpDto } from './dto/set-follow-up.dto';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
@@ -48,11 +49,27 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { RequireAnyPermission } from '../auth/decorators/require-any-permission.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+<<<<<<< HEAD
 import { PERMISSION } from '../../rbac/rbac.constants';
+=======
+import {
+  PERMISSION,
+  canViewAppointmentFinancials,
+} from '../../rbac/rbac.constants';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
+<<<<<<< HEAD
+=======
+import { AppointmentActionOrigin } from '../../entities/enums';
+import {
+  redactAppointmentFinancials,
+  redactAppointmentListFinancials,
+  redactTimelineFinancials,
+} from './appointment-financial-redaction';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 // ─── Reusable inline response schema fragments ────────────────────────────────
 
@@ -294,7 +311,9 @@ The staff member cannot take this window. Two distinct codes:
   @Post()
   @RequirePermissions(PERMISSION.APPOINTMENTS_CREATE)
   create(@Body() dto: CreateAppointmentDto, @CurrentUser('id') userId: string) {
-    return this.appointments.create(this.ctx.requireTenantId(), userId, dto);
+    return this.appointments.create(this.ctx.requireTenantId(), userId, dto, {
+      requireBookableStaff: true,
+    });
   }
 
   // ───────────────────────────── Read ────────────────────────────────────── //
@@ -305,15 +324,24 @@ The staff member cannot take this window. Two distinct codes:
 **Protected — requires \`appointments.read\` OR \`appointments.read_own\`. Clinic must be active.**
 
 Returns a paginated list of the clinic's appointments. All filters
-(\`status\`, \`branchId\`, \`staffId\`, \`customerId\`, \`from\`/\`to\` date range)
-are applied ON TOP OF the mandatory tenant scope.
+(\`status\`, \`branchId\`, \`staffId\`, \`customerId\`, \`serviceIds\`,
+\`from\`/\`to\` date range) are applied ON TOP OF the mandatory tenant scope.
+\`serviceIds\` matches an appointment having ANY of the given service ids.
 
 **Ownership scoping:** a caller who holds only \`appointments.read_own\`
 (currently: \`doctor\`) is FORCED to their own StaffProfile's appointments —
 \`staffId\` in the query is ignored for them, never a way to widen the scope.
+<<<<<<< HEAD
 
 Ordered by \`start_at\` descending (most recent first).
 
+=======
+
+Ordered by \`start_at\` descending (most recent first) by default; pass
+\`order=ASC\` to walk forward from now instead (e.g. "today's schedule" /
+"next appointments" views).
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 **Who can call this:** Owner, Manager, Receptionist (\`appointments.read\`);
 Doctor, own appointments only (\`appointments.read_own\`).
 
@@ -337,6 +365,7 @@ Doctor, own appointments only (\`appointments.read_own\`).
     PERMISSION.APPOINTMENTS_READ,
     PERMISSION.APPOINTMENTS_READ_OWN,
   )
+<<<<<<< HEAD
   findAll(
     @Query() query: QueryAppointmentsDto,
     @CurrentUser() user: AuthenticatedUser,
@@ -345,6 +374,22 @@ Doctor, own appointments only (\`appointments.read_own\`).
       id: user.id,
       permissions: user.permissions,
     });
+=======
+  async findAll(
+    @Query() query: QueryAppointmentsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const result = await this.appointments.findAll(
+      this.ctx.requireTenantId(),
+      query,
+      { id: user.id, permissions: user.permissions },
+    );
+    result.data = redactAppointmentListFinancials(
+      result.data,
+      canViewAppointmentFinancials(user.permissions),
+    );
+    return result;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   @ApiOperation({
@@ -390,6 +435,7 @@ yours".
     PERMISSION.APPOINTMENTS_READ,
     PERMISSION.APPOINTMENTS_READ_OWN,
   )
+<<<<<<< HEAD
   findOne(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -398,6 +444,21 @@ yours".
       id: user.id,
       permissions: user.permissions,
     });
+=======
+  async findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const appointment = await this.appointments.findOne(
+      this.ctx.requireTenantId(),
+      id,
+      { id: user.id, permissions: user.permissions },
+    );
+    return redactAppointmentFinancials(
+      appointment,
+      canViewAppointmentFinancials(user.permissions),
+    );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   // ───────────────────────────── Update ──────────────────────────────────── //
@@ -548,7 +609,11 @@ Illegal transitions are rejected (409). Each change writes an
 **\`CANCELLED\` is not accepted here** — use the cancel endpoint, which
 captures reason/actor/refund.
 
-**Who can call this:** Owner, Manager, Receptionist (\`appointments.update\`).
+**Who can call this:** Owner, Manager, Receptionist (\`appointments.update\`);
+Nurse (\`appointments.status.update\` — queue/status only, no reassignment);
+Doctor (\`appointments.status.update\`, **confined to their own appointments** — anyone
+else's is a 404 — and to \`IN_PROGRESS\`, \`COMPLETED\` or \`NO_SHOW\`; any other
+target is a 403, notably a manual \`CONFIRMED\`, which would bypass payment confirmation).
     `.trim(),
   })
   @ApiParam({
@@ -568,11 +633,21 @@ captures reason/actor/refund.
     schema: S_ERROR,
   })
   @ApiForbiddenResponse({
+<<<<<<< HEAD
     description: 'Caller lacks `appointments.update`, or clinic inactive.',
     schema: S_ERROR,
   })
   @ApiNotFoundResponse({
     description: 'Appointment not found in this clinic.',
+=======
+    description:
+      'Caller lacks `appointments.update` and `appointments.status.update`, or clinic inactive, or (a doctor) the target status is outside IN_PROGRESS/COMPLETED/NO_SHOW.',
+    schema: S_ERROR,
+  })
+  @ApiNotFoundResponse({
+    description:
+      'Appointment not found in this clinic (or, for a doctor, not assigned to them).',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     schema: S_ERROR,
   })
   @ApiConflictResponse({
@@ -581,17 +656,88 @@ captures reason/actor/refund.
   })
   @Post(':id/status')
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions(PERMISSION.APPOINTMENTS_UPDATE)
-  changeStatus(
+  @RequireAnyPermission(
+    PERMISSION.APPOINTMENTS_UPDATE,
+    PERMISSION.APPOINTMENTS_STATUS_UPDATE,
+  )
+  async changeStatus(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ChangeAppointmentStatusDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const updated = await this.appointments.changeStatus(
+      this.ctx.requireTenantId(),
+      user.id,
+      id,
+      dto,
+    );
+    return redactAppointmentFinancials(
+      updated,
+      canViewAppointmentFinancials(user.permissions),
+    );
+  }
+
+  // ───────────────────────── Follow-up due date ──────────────────────────── //
+
+  @ApiOperation({
+    summary: 'Set or clear the follow-up date of a completed appointment',
+    description: `
+**Protected — requires \`clinical.records.manage\`. Clinic must be active.**
+
+A clinician records the date the patient should come back by. Only a COMPLETED
+appointment can carry one; a provider confined to their own patients can only use
+appointments assigned to them. \`dueOn\` is a calendar date in the clinic's zone
+(\`YYYY-MM-DD\`, today or later); \`null\` removes it. The "medical follow-up when due"
+rule reads this date — it is never inferred.
+
+**Who can call this:** Owner and clinical staff (\`clinical.records.manage\`).
+    `.trim(),
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Appointment UUID',
+    type: 'string',
+    format: 'uuid',
+  })
+  @ApiOkResponse({ description: 'Follow-up date saved.' })
+  @ApiBadRequestResponse({
+    description: 'Not a real date, in the past, or too far ahead.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `clinical.records.manage`, or clinic inactive.',
+    schema: S_ERROR,
+  })
+  @ApiNotFoundResponse({
+    description:
+      'Appointment not found in this clinic (or not assigned to a confined provider).',
+    schema: S_ERROR,
+  })
+  @ApiConflictResponse({
+    description: 'The appointment is not completed.',
+    schema: S_ERROR,
+  })
+  @Put(':id/follow-up')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(PERMISSION.CLINICAL_RECORDS_MANAGE)
+  setFollowUp(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SetFollowUpDto,
     @CurrentUser('id') userId: string,
   ) {
+<<<<<<< HEAD
     return this.appointments.changeStatus(
       this.ctx.requireTenantId(),
       userId,
       id,
       dto,
+=======
+    return this.appointments.setFollowUp(
+      this.ctx.requireTenantId(),
+      userId,
+      id,
+      dto.dueOn,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   }
 
@@ -652,6 +798,10 @@ belongs to the payments domain.
       userId,
       id,
       dto,
+<<<<<<< HEAD
+=======
+      AppointmentActionOrigin.STAFF,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   }
 
@@ -717,6 +867,10 @@ Persists an \`appointment_reschedules\` audit row (reason + actor) and an
       userId,
       id,
       dto,
+<<<<<<< HEAD
+=======
+      AppointmentActionOrigin.STAFF,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   }
 
@@ -862,11 +1016,71 @@ Ideal for rendering an activity feed on the appointment detail screen.
     PERMISSION.APPOINTMENTS_READ,
     PERMISSION.APPOINTMENTS_READ_OWN,
   )
+<<<<<<< HEAD
   timeline(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.appointments.getTimeline(this.ctx.requireTenantId(), id, {
+=======
+  async timeline(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const entries = await this.appointments.getTimeline(
+      this.ctx.requireTenantId(),
+      id,
+      { id: user.id, permissions: user.permissions },
+    );
+    return redactTimelineFinancials(
+      entries,
+      canViewAppointmentFinancials(user.permissions),
+    );
+  }
+
+  // ───────────────────────────── Reminders ───────────────────────────────── //
+
+  @ApiOperation({
+    summary: 'Get the reminders scheduled for an appointment',
+    description: `
+**Protected — requires \`appointments.read\` OR \`appointments.read_own\` (own appointment only). Clinic must be active.**
+
+Returns every reminder row for the appointment (any lead time), in every
+state — scheduled, sent, suppressed or failed — with its channel and
+reason, projected from \`scheduled_notifications\` (no separate storage).
+
+**Tenant scoping:** An appointment from another clinic returns 404.
+    `.trim(),
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Appointment UUID',
+    type: 'string',
+    format: 'uuid',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `appointments.read`, or clinic inactive.',
+    schema: S_ERROR,
+  })
+  @ApiNotFoundResponse({
+    description: 'Appointment not found in this clinic.',
+    schema: S_ERROR,
+  })
+  @Get(':id/reminders')
+  @RequireAnyPermission(
+    PERMISSION.APPOINTMENTS_READ,
+    PERMISSION.APPOINTMENTS_READ_OWN,
+  )
+  reminders(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.appointments.listReminders(this.ctx.requireTenantId(), id, {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       id: user.id,
       permissions: user.permissions,
     });

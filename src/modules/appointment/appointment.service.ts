@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
@@ -16,9 +16,22 @@ import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
 import { AppointmentService as AppointmentServiceEntity } from '../../entities/Calendar&Appointments/AppointmentService';
 import { AppointmentHistory } from '../../entities/Calendar&Appointments/AppointmentHistory';
 import { AppointmentStatusLog } from '../../entities/Calendar&Appointments/AppointmentStatusLog';
+import { ConsultationSalesService } from '../consultation-sales/consultation-sales.service';
 import { AppointmentNote } from '../../entities/Calendar&Appointments/AppointmentNote';
 import { AppointmentReschedule } from '../../entities/Calendar&Appointments/AppointmentReschedule';
 import { AppointmentCancellation } from '../../entities/Calendar&Appointments/AppointmentCancellation';
+import { ScheduledNotification } from '../../entities/Notifications/ScheduledNotification';
+import { OutboxJob } from '../../entities/Campaigns/OutboxJob';
+import {
+  listAppointmentReminders,
+  type ReminderView,
+} from '../notifications/appointment-reminder-view';
+import {
+  readBookingSettings,
+  type BookingTenantSettings,
+} from './appointment-tenant-settings';
+import { QUEUE, JOB } from '../../queue/queue.constants';
+import { AppointmentActionOrigin } from '../../entities/enums';
 
 import { Branch } from '../../entities/SaaS-Core/Branch';
 import { Customer } from '../../entities/CRM/Customer';
@@ -34,11 +47,24 @@ import {
   AppointmentPaymentStatus,
 } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
+import { assertFollowUpDate } from './follow-up-date.util';
 import { AvailabilityService } from '../scheduling/availability.service';
 import { UsageService } from '../subscription-billing/usage.service';
 import { USAGE_METRIC } from '../subscription-billing/usage-metric';
 import { SubscriptionService } from '../subscription-billing/subscription.service';
+<<<<<<< HEAD
 import { PERMISSION } from '../../rbac/rbac.constants';
+=======
+import {
+  APPOINTMENT_EMPLOYEE_ROLES,
+  OWN_STAFF_SETTABLE_APPOINTMENT_STATUSES,
+  isScopedToOwnStaff,
+} from '../../rbac/rbac.constants';
+import { UserRole } from '../../entities/Auth&RBAC/UserRole';
+import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
+import { StaffScopeService } from '../../core/staff-scope/staff-scope.service';
+import { OnlinePaymentCapabilityService } from '../payments/online-payment-capability.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /** Authenticated principal's identity + permission set — enough to apply ownership scoping. */
 export interface AppointmentCaller {
@@ -54,6 +80,11 @@ import { CancelAppointmentDto } from './dto/cancel-appointment.dto';
 import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto';
 import { AddAppointmentNoteDto } from './dto/add-appointment-note.dto';
 import { SetAppointmentServicesDto } from './dto/set-appointment-services.dto';
+import {
+  AppointmentAuditService,
+  APPOINTMENT_AUDIT_ACTION,
+  type AppointmentAuditAction,
+} from './appointment-audit.service';
 import {
   AppointmentCancelledEvent,
   AppointmentCompletedEvent,
@@ -127,6 +158,8 @@ export interface TimelineEntry {
   data: Record<string, unknown>;
 }
 
+export type { ReminderView };
+
 /**
  * Appointment domain service.
  *
@@ -142,6 +175,8 @@ export interface TimelineEntry {
  */
 @Injectable()
 export class AppointmentsService {
+  private readonly logger = new Logger('AppointmentsService');
+
   constructor(
     @InjectRepository(Appointment)
     private readonly appointments: Repository<Appointment>,
@@ -155,19 +190,83 @@ export class AppointmentsService {
     private readonly reschedules: Repository<AppointmentReschedule>,
     @InjectRepository(AppointmentCancellation)
     private readonly cancellations: Repository<AppointmentCancellation>,
+<<<<<<< HEAD
     @InjectRepository(StaffProfile)
     private readonly staffProfiles: Repository<StaffProfile>,
+=======
+    @InjectRepository(ScheduledNotification)
+    private readonly scheduledNotifications: Repository<ScheduledNotification>,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     private readonly dataSource: DataSource,
     /** The single availability engine: every booking path validates through it. */
     private readonly availability: AvailabilityService,
     private readonly usage: UsageService,
     private readonly emitter: EventEmitter2,
     private readonly subscriptions: SubscriptionService,
+<<<<<<< HEAD
+=======
+    /** Clinic-wide activity trail. Every call is best-effort and happens
+     *  AFTER the owning transaction commits — see `recordAudit`. */
+    private readonly audit: AppointmentAuditService,
+    /** The one authority on "which branches may this caller touch". */
+    private readonly branchScope: BranchScopeService,
+    /** The one authority on "which StaffProfile, if any, IS this caller". */
+    private readonly staffScope: StaffScopeService,
+    /** Can this clinic actually collect an online payment right now? Decides
+     *  PENDING_PAYMENT vs CONFIRMED at booking (see `isOnlinePaymentDue`). */
+    private readonly onlinePayments: OnlinePaymentCapabilityService,
+    /** Writes the Sales-ledger row when a consultation starts (IN_PROGRESS). */
+    private readonly consultationSales: ConsultationSalesService,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
+
+  // ────────────────────── Activity / audit trail ─────────────────────────── //
+
+  /**
+   * A staff-initiated appointment action worth showing in the clinic's
+   * Activity log, recorded from the appointment AFTER its transaction has
+   * committed.
+   *
+   * `entityLabel` is the booked SERVICE name ("Dental cleaning") — readable,
+   * useful to search, already loaded by `findOne`, and deliberately NOT the
+   * patient's name: `audit_logs` must not accumulate patient PII (see
+   * `ActivityAuditService`'s rules). `after` carries only ids, a status and a
+   * timestamp — never a note, a price or a contact detail.
+   */
+  private async recordAudit(
+    action: AppointmentAuditAction,
+    tenantId: string,
+    appointment: Appointment,
+    actorUserId: string | null,
+    extra?: {
+      after?: Record<string, unknown>;
+      before?: Record<string, unknown>;
+    },
+  ): Promise<void> {
+    await this.audit.record(
+      action,
+      tenantId,
+      appointment.id,
+      {
+        status: appointment.status,
+        startAt: appointment.start_at?.toISOString(),
+        branchId: appointment.branch?.id,
+        staffId: appointment.staff?.id,
+        ...extra?.after,
+      },
+      {
+        actorUserId,
+        branchId: appointment.branch?.id ?? null,
+        entityLabel: appointmentLabel(appointment),
+        before: extra?.before ?? null,
+      },
+    );
+  }
 
   // ───────────────────────────── Queries ─────────────────────────────────── //
 
   /**
+<<<<<<< HEAD
    * Resolves the caller's own StaffProfile id in this tenant, or `null` if
    * they aren't linked to one (e.g. an Owner/Manager account with no
    * StaffProfile). Backs the `appointments.read_own` ownership scope — see
@@ -192,6 +291,16 @@ export class AppointmentsService {
    * (not the tenant-wide `appointments.read`) FORCES the staff filter to the
    * caller's own StaffProfile, overriding whatever `query.staffId` the client
    * sent — a doctor can never widen their own scope via the query string.
+=======
+   * Paginated, tenant-scoped list with optional filters.
+   *
+   * `caller` drives ownership scoping: `isScopedToOwnStaff` (not holding the
+   * tenant-wide `appointments.read`) FORCES the staff filter to the caller's
+   * own StaffProfile — resolved via `StaffScopeService`, the shared authority
+   * also used by `DashboardSummaryService` and `PatientQueueService` — this
+   * OVERRIDES whatever `query.staffId` the client sent, so a doctor can never
+   * widen their own scope via the query string.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
   async findAll(
     tenantId: string,
@@ -200,8 +309,16 @@ export class AppointmentsService {
   ) {
     const where: FindOptionsWhere<Appointment> = { tenant: { id: tenantId } };
 
+<<<<<<< HEAD
     if (!caller.permissions.includes(PERMISSION.APPOINTMENTS_READ)) {
       const ownStaffId = await this.resolveCallerStaffId(tenantId, caller.id);
+=======
+    if (isScopedToOwnStaff(caller.permissions)) {
+      const ownStaffId = await this.staffScope.resolveOwnStaffId(
+        tenantId,
+        caller.id,
+      );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       if (!ownStaffId) {
         return { data: [], total: 0, page: query.page, limit: query.limit };
       }
@@ -211,8 +328,42 @@ export class AppointmentsService {
     }
 
     if (query.status) where.status = query.status;
+<<<<<<< HEAD
     if (query.branchId) where.branch = { id: query.branchId };
+=======
+
+    // ── Branch authorization, then the branch FILTER ──────────────────────
+    // Order matters. `query.branchId` is client input and is only ever a
+    // narrowing convenience; the SCOPE below is the boundary. A restricted
+    // caller who asks for a foreign branch is refused outright (403) rather
+    // than silently served their own — a silent substitution would make the
+    // UI show numbers that do not match what was asked for.
+    const branchScope = await this.branchScope.resolve(tenantId, caller);
+    if (query.branchId) {
+      this.branchScope.assertBranchAllowed(branchScope, query.branchId);
+      where.branch = { id: query.branchId };
+    } else {
+      // No requested branch: fall back to the caller's whole scope. For a
+      // tenant-wide caller this is `undefined` and the property is never set,
+      // so their query plan is byte-identical to before.
+      const scoped = this.branchScope.branchFilter(branchScope);
+      if (scoped) where.branch = scoped;
+    }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (query.customerId) where.customer = { id: query.customerId };
+
+    if (query.serviceIds?.length) {
+      // `tenant` here is belt-and-suspenders on top of the top-level
+      // `where.tenant` scope above: even if a caller passes another clinic's
+      // service id, an appointment can never join to it (appointments only
+      // ever link services from their own tenant), but pinning it explicitly
+      // means this filter's correctness never depends on that write-path
+      // invariant holding elsewhere.
+      where.services = {
+        service: { id: In(query.serviceIds), tenant: { id: tenantId } },
+      };
+    }
 
     if (query.from && query.to) {
       where.start_at = Between(new Date(query.from), new Date(query.to));
@@ -230,7 +381,9 @@ export class AppointmentsService {
         staff: true,
         services: { service: true },
       },
-      order: { start_at: 'DESC' },
+      // `id` breaks ties between appointments sharing a start time (very common), so
+      // paginated readers — including the partner API — never see a row twice or miss one.
+      order: { start_at: query.order ?? 'DESC', id: query.order ?? 'DESC' },
       skip: (query.page - 1) * query.limit,
       take: query.limit,
     });
@@ -271,8 +424,16 @@ export class AppointmentsService {
       });
     }
 
+<<<<<<< HEAD
     if (caller && !caller.permissions.includes(PERMISSION.APPOINTMENTS_READ)) {
       const ownStaffId = await this.resolveCallerStaffId(tenantId, caller.id);
+=======
+    if (caller && isScopedToOwnStaff(caller.permissions)) {
+      const ownStaffId = await this.staffScope.resolveOwnStaffId(
+        tenantId,
+        caller.id,
+      );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       if (!ownStaffId || appointment.staff?.id !== ownStaffId) {
         throw new AppError(ErrorCode.NOT_FOUND, {
           message: 'Appointment not found',
@@ -280,6 +441,23 @@ export class AppointmentsService {
       }
     }
 
+<<<<<<< HEAD
+=======
+    // Branch boundary for a single record (IDOR). 404, not 403: unlike a
+    // requested `branchId` filter, the id here identifies a RECORD, and a
+    // record outside the caller's branch must be indistinguishable from one
+    // that does not exist — the same discipline the ownership check above
+    // uses two lines up.
+    if (caller) {
+      const scope = await this.branchScope.resolve(tenantId, caller);
+      if (!this.branchScope.isAllowed(scope, appointment.branch?.id)) {
+        throw new AppError(ErrorCode.NOT_FOUND, {
+          message: 'Appointment not found',
+        });
+      }
+    }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return appointment;
   }
 
@@ -289,13 +467,154 @@ export class AppointmentsService {
     tenantId: string,
     userId: string,
     dto: CreateAppointmentDto,
+    options: { requireBookableStaff?: boolean } = {},
   ): Promise<Appointment> {
     // FND-031: also enforced at the route level (SubscriptionAccessGuard, for
     // the HTTP path) — repeated here so a QUEUED/worker-triggered call into
     // this same seam is covered too (background paths never go through a guard).
     await this.subscriptions.assertBillableActionAllowed(tenantId);
 
+    // ── Phase 1: validation — deliberately OUTSIDE the transaction ──────────
+    //
+    // PERF (P0 booking remediation). Every read below used to run INSIDE the
+    // write transaction. That was not merely slow, it was a SELF-DEADLOCK:
+    // `AvailabilityService.evaluate` fans out to six sibling services
+    // (SchedulingRef, Holiday, BlockedSlot, StaffTimeOff, CalendarSlot,
+    // StaffSchedule) which each hold their OWN `@InjectRepository` handle and
+    // therefore check out their OWN connection from the same pool — while this
+    // transaction is already holding one. A booking in flight thus needs its
+    // transaction's connection PLUS at least one free connection in the pool.
+    // Measured: with `DB_POOL_MAX=1` a single, entirely uncontended booking
+    // fails after the full `connectionTimeoutMillis` with "timeout exceeded
+    // when trying to connect"; at pool >= 2 the same request completes in
+    // ~70ms. So N concurrent bookings, N >= pool size, deadlock every one of
+    // them — which is exactly the `idle in transaction = 10, active = 1,
+    // longest query 0.00s` signature the load test recorded at collapse.
+    //
+    // This is the same class of defect as FND-047 (see
+    // `typeorm.config.ts`'s `connectionTimeoutMillis` comment), which was
+    // fixed for `UsageService` by threading the manager through. The six
+    // services above were missed.
+    //
+    // WHY MOVING THIS OUT IS RACE-SAFE — it does not weaken double-booking
+    // protection by one bit, because the transaction never provided that
+    // protection:
+    //   * the guarantee is the `appointments_no_overlap` EXCLUSION constraint
+    //     (migration 1730001100000), which fires at INSERT — still inside the
+    //     transaction below, untouched. The loser of a race gets SQLSTATE
+    //     23P01 -> `SLOT_ALREADY_BOOKED`, exactly as before.
+    //   * under READ COMMITTED (the default here) each statement takes its own
+    //     fresh snapshot and takes no gap locks, so a SELECT issued as the
+    //     transaction's first statement sees precisely what the same SELECT
+    //     issued a moment earlier outside it would see. `AvailabilityService`'s
+    //     own docstring says this in three places: the occupancy check "can
+    //     never be race-safe under READ COMMITTED".
+    //   * the remaining checks (branch/customer/staff/service existence,
+    //     holidays, time off, blocked periods, working hours) race only against
+    //     concurrent CONFIGURATION edits, which the transaction locked no more
+    //     than a plain read does.
+    // The only thing that widens is the interval between "we checked" and "we
+    // insert" — and the outcome on losing that race is a 409 either way.
+    //
+    // Tenant isolation is unchanged: every predicate below still carries
+    // `tenant: { id: tenantId }`, and the branch-scope assertion still runs.
+    const reads = this.dataSource.manager;
+
+    // All references validated within the same tenant scope AND against the
+    // selected BRANCH — a service or doctor belonging to the clinic is not
+    // enough, it has to be offered/working at the branch being booked.
+    // Public AI bookings are additionally strict (see assertStaffAtBranch).
+    const strictBranchScope = dto.source === AppointmentSource.PUBLIC_AI;
+    // Also yields the branch `timezone` snapshotted onto the booking below, so
+    // the booked local wall-time stays stable if the branch is later moved to
+    // another timezone.
+    const branch = await this.assertBranch(reads, tenantId, dto.branchId);
+    await this.assertCustomer(reads, tenantId, dto.customerId);
+    const staff = await this.assertStaffAtBranch(
+      reads,
+      tenantId,
+      dto.branchId,
+      dto.staffId,
+      strictBranchScope,
+    );
+    // Opt-in: only the dashboard's own POST /appointments asks for this. The
+    // assistant / waitlist / integration-import callers choose their staff
+    // from their own rosters and keep their existing behaviour.
+    if (options.requireBookableStaff) {
+      await this.assertStaffBookableForAppointments(reads, tenantId, staff.id);
+    }
+    const services = await this.loadServices(
+      reads,
+      tenantId,
+      dto.branchId,
+      dto.serviceIds,
+    );
+
+    const startAt = new Date(dto.startAt);
+    const { endAt, totalAmount } = this.computeWindowAndTotal(
+      startAt,
+      services,
+      dto.endAt,
+    );
+    // PD-6 (AI-027): the assistant's own booking sources reject a past
+    // startAt; every other source (MANUAL, PLATFORM) is unaffected.
+    const isAssistantSource =
+      dto.source === AppointmentSource.WHATSAPP_BOT ||
+      dto.source === AppointmentSource.PUBLIC_AI;
+    this.assertChronological(startAt, endAt, isAssistantSource);
+
+    // Single source of truth — validate REAL availability (working hours,
+    // calendar slots, blocked periods, holidays, staff time off / active flag,
+    // and existing appointment conflicts). No `manager`: see the note above —
+    // passing one bought no isolation and cost the pool deadlock.
+    //
+    // P2 (Phase 6): `branch`/`staff` above already validated these exact
+    // tenant-owned rows — passing them through skips AvailabilityService's
+    // own redundant re-fetch of the identical rows (measured: 4 duplicate
+    // statements per booking before this change).
+    await this.availability.assertBookable(
+      tenantId,
+      dto.branchId,
+      dto.staffId,
+      startAt,
+      endAt,
+      { preloadedBranch: branch, preloadedStaff: staff },
+    );
+
+    // Insured patients are never charged online — see AppointmentPaymentStatus.INSURANCE.
+    const paymentStatus = dto.hasInsurance
+      ? AppointmentPaymentStatus.INSURANCE
+      : AppointmentPaymentStatus.UNPAID;
+
+    // M-9: `status` used to be PENDING_PAYMENT unconditionally, while the only
+    // automatic route to CONFIRMED is a VERIFIED payment event
+    // (`applyPaymentOutcome`). So a booking with nothing to pay — insured,
+    // zero total, or a clinic that doesn't collect online — waited forever for
+    // a payment that could never arrive, and a staff member had to advance it
+    // by hand. Now the two axes agree: if no online payment is due, the
+    // booking is confirmed at creation. Insurance still never implies PAID;
+    // `payment_status` stays INSURANCE.
+    // One `tenant_settings` statement serves both the payment decision and the booking's currency.
+    let settingsRead: Promise<BookingTenantSettings> | undefined;
+    const bookingSettings = () =>
+      (settingsRead ??= readBookingSettings(reads, tenantId));
+    const paymentDue = await this.isOnlinePaymentDue(
+      reads,
+      bookingSettings,
+      tenantId,
+      dto.hasInsurance === true,
+      totalAmount,
+    );
+    const status = paymentDue
+      ? AppointmentStatus.PENDING_PAYMENT
+      : AppointmentStatus.CONFIRMED;
+
+    // ── Phase 2: the write — quota admission + the four INSERTs, nothing else ─
+    // Atomicity is unchanged: the usage increment and every row this booking
+    // creates still commit or roll back together, and a 23P01 from the
+    // exclusion constraint still undoes the increment.
     const created = await this.dataSource.transaction(async (manager) => {
+<<<<<<< HEAD
       // All references validated within the same tenant scope AND against the
       // selected BRANCH — a service or doctor belonging to the clinic is not
       // enough, it has to be offered/working at the branch being booked.
@@ -335,13 +654,30 @@ export class AppointmentsService {
       // and existing appointment conflicts). Runs inside this transaction so the
       // double-booking check is race-safe.
       await this.availability.assertBookable(
+=======
+      // FND-034: quota check-and-increment, atomic, INSIDE this transaction —
+      // a rollback (any failure below, or a concurrent double-booking loss)
+      // undoes the increment too; a second concurrent request blocks on the
+      // usage row's lock until this one commits. Placed after every other
+      // validation so only a genuine quota exhaustion reaches this point.
+      const admission = await this.usage.incrementIfWithinLimit(
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         tenantId,
-        dto.branchId,
-        dto.staffId,
-        startAt,
-        endAt,
-        { manager },
+        USAGE_METRIC.APPOINTMENTS,
+        1,
+        manager,
       );
+      if (!admission.applied) {
+        throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
+          message: `Usage limit reached for ${USAGE_METRIC.APPOINTMENTS} (${admission.used}/${admission.limit})`,
+          publicContext: {
+            metric: USAGE_METRIC.APPOINTMENTS,
+            used: admission.used,
+            limit: admission.limit,
+            requested: 1,
+          },
+        });
+      }
 
       // FND-034: quota check-and-increment, atomic, INSIDE this transaction —
       // a rollback (any failure below, or a concurrent double-booking loss)
@@ -367,6 +703,7 @@ export class AppointmentsService {
       }
 
       const repo = manager.getRepository(Appointment);
+<<<<<<< HEAD
 
       // Snapshot the branch timezone so the booked local wall-time stays stable
       // even if the branch timezone is later changed.
@@ -374,6 +711,8 @@ export class AppointmentsService {
         where: { id: dto.branchId, tenant: { id: tenantId } },
         select: { id: true, timezone: true },
       });
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       // Insured patients are never charged online — see AppointmentPaymentStatus.INSURANCE.
       const paymentStatus = dto.hasInsurance
@@ -408,8 +747,9 @@ export class AppointmentsService {
         status,
         payment_status: paymentStatus,
         total_amount: totalAmount,
-        currency: dto.currency ?? 'SAR',
-        booked_timezone: branch?.timezone,
+        currency:
+          dto.currency ?? (await bookingSettings()).currency,
+        booked_timezone: branch.timezone,
         notes: dto.notes,
         source: dto.source ?? AppointmentSource.MANUAL,
         booked_by: { id: userId } as User,
@@ -428,10 +768,51 @@ export class AppointmentsService {
         'Appointment created',
       );
 
+      // P1.5 (MS-007) — reminder scheduling as a transactional outbox row,
+      // on the SAME `manager` this whole transaction already holds, not a
+      // new connection. Closes the exact loss the load test measured:
+      // `ReminderListener.onCreated` (still handles CONFIRMED/CANCELLED/
+      // COMPLETED/NO_SHOW/RESCHEDULED, untouched) needed 3-4 fresh DB reads
+      // AFTER this transaction committed, competing for a pool connection
+      // against live request traffic — under saturation it lost that race
+      // and the reminder was silently never scheduled, with the booking
+      // itself already returned 201. Writing this row costs one INSERT on
+      // a connection already held; it commits or rolls back with the
+      // booking, and `NotificationsProcessor` (worker, its own separate
+      // pool, BullMQ retries + DLQ on exhaustion) does the actual
+      // `ReminderSchedulerService.scheduleFor` work — the same idempotent
+      // method the listener already called, so nothing about HOW reminders
+      // get scheduled changes, only WHEN the read work happens and what
+      // guarantees it if that read work fails the first time.
+      await manager.save(
+        manager.create(OutboxJob, {
+          queue: QUEUE.NOTIFICATIONS,
+          job_name: JOB.REMINDERS_SCHEDULE,
+          dedupe_key: `reminders-schedule-${saved.id}`,
+          payload: { tenantId, appointmentId: saved.id },
+        }),
+      );
+
       return saved;
     });
 
     const appointment = await this.findOne(tenantId, created.id);
+
+    // Activity trail — AFTER the transaction has committed, so an audit
+    // failure can never turn a successful booking into a failed one.
+    // PUBLIC_AI is excluded: the public-booking and waitlist-acceptance flows
+    // that use it already record their own dedicated action, and logging both
+    // would show one real-world booking as two entries.
+    if (appointment.source !== AppointmentSource.PUBLIC_AI) {
+      await this.recordAudit(
+        APPOINTMENT_AUDIT_ACTION.CREATED,
+        tenantId,
+        appointment,
+        userId,
+        { after: { source: appointment.source } },
+      );
+    }
+
     this.emitter.emit(
       AppointmentCreatedEvent.eventName,
       new AppointmentCreatedEvent(
@@ -441,6 +822,7 @@ export class AppointmentsService {
         appointment.staff!.id,
         appointment.branch!.id,
         appointment.start_at,
+        appointment.status,
       ),
     );
     return appointment;
@@ -482,6 +864,14 @@ export class AppointmentsService {
           dto.staffId,
           appointment.source === AppointmentSource.PUBLIC_AI,
         );
+<<<<<<< HEAD
+=======
+        await this.assertStaffBookableForAppointments(
+          manager,
+          tenantId,
+          dto.staffId,
+        );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         appointment.staff = { id: dto.staffId } as StaffProfile;
         changes.push('staff reassigned');
         availabilityAffected = true;
@@ -542,6 +932,16 @@ export class AppointmentsService {
 
     const appointment = await this.findOne(tenantId, id);
     if (madeChanges) {
+      // `changes` are already the human-readable field summaries this method
+      // built for its own history row — reusing them means the Activity log's
+      // "what changed" answer never drifts from the appointment timeline's.
+      await this.recordAudit(
+        APPOINTMENT_AUDIT_ACTION.UPDATED,
+        tenantId,
+        appointment,
+        userId,
+        { after: { changes: emittedChanges } },
+      );
       this.emitter.emit(
         AppointmentUpdatedEvent.eventName,
         new AppointmentUpdatedEvent(
@@ -640,11 +1040,37 @@ export class AppointmentsService {
       });
     }
 
+    let previousStatus: AppointmentStatus | undefined;
     await this.dataSource.transaction(async (manager) => {
       const appointment = await this.loadForWrite(manager, tenantId, id);
+
+      // A provider (doctor: `appointments.status.update` without
+      // `appointments.update`/`appointments.read`) may only drive appointments
+      // assigned to them — the assigned `appointment.staff` is the source of
+      // truth. 404 for anyone else's, exactly like the own-scoped read. Not in
+      // `loadForWrite`: cancel/reschedule/update share that chokepoint and
+      // must not change behaviour. A non-confined caller (nurse, receptionist,
+      // owner, a worker with no principal) costs nothing here.
+      const ownScoped = await this.staffScope.assertMayDriveAppointment(
+        tenantId,
+        appointment.staff?.id,
+      );
+      // A confined provider drives the clinical lifecycle only. Manual
+      // CONFIRMED is excluded: this method never touches `payment_status`, so
+      // it would let a provider confirm a PENDING_PAYMENT booking unpaid.
+      if (
+        ownScoped &&
+        !OWN_STAFF_SETTABLE_APPOINTMENT_STATUSES.includes(dto.status)
+      ) {
+        throw new AppError(ErrorCode.FORBIDDEN, {
+          message: `You may only set an appointment to ${OWN_STAFF_SETTABLE_APPOINTMENT_STATUSES.join(', ')}`,
+        });
+      }
+
       this.assertTransition(appointment.status, dto.status);
 
       const previous = appointment.status;
+      previousStatus = previous;
       appointment.status = dto.status;
       // The anchor `ReviewRequestListener` computes post-visit review-request
       // delays from — the actual end of the consultation, not `created_at`.
@@ -671,21 +1097,115 @@ export class AppointmentsService {
         userId,
         dto.note ?? `Status changed ${previous} → ${dto.status}`,
       );
+
+      // The consultation has started: recognise its Sales value NOW, in this
+      // same transaction. If the ledger write fails, the status change rolls
+      // back with it — a started consultation without its sale is never
+      // persisted. Idempotent at the database (see ConsultationSalesService),
+      // and independent of payments: nothing here reads or writes them.
+      if (dto.status === AppointmentStatus.IN_PROGRESS) {
+        await this.consultationSales.recordConsultationStart(
+          manager,
+          tenantId,
+          appointment.id,
+          userId,
+        );
+      }
     });
 
     const updated = await this.findOne(tenantId, id);
+    await this.recordAudit(
+      APPOINTMENT_AUDIT_ACTION.STATUS_CHANGED,
+      tenantId,
+      updated,
+      userId,
+      // `before.status` is what makes this row answer "what changed" — the
+      // read projection surfaces the changed KEY NAMES from before/after.
+      { before: { status: previousStatus } },
+    );
     this.emitStatusEvent(tenantId, updated, dto.status);
     return updated;
+  }
+
+  // ───────────────────────── Follow-up due date ──────────────────────────── //
+
+  /**
+   * A clinician sets (or clears) the date the patient should come back by.
+   *
+   * Only a COMPLETED appointment can carry one, only a person sets it (the
+   * "medical follow-up" rule never infers a date), and a provider confined to their
+   * own patients can only touch appointments assigned to them (404 otherwise, like
+   * every other write here). The date is a calendar date in the BRANCH's zone, so
+   * "today" is the clinic's today, and it cannot be in the past or years away.
+   */
+  async setFollowUp(
+    tenantId: string,
+    userId: string,
+    id: string,
+    dueOn: string | null,
+  ): Promise<{
+    id: string;
+    followUpDueOn: string | null;
+    followUpSetAt: Date | null;
+  }> {
+    let before: string | null = null;
+    let setAt: Date | null = null;
+    let audited!: Appointment;
+    await this.dataSource.transaction(async (manager) => {
+      const appointment = await this.loadForWrite(manager, tenantId, id);
+      await this.staffScope.assertMayDriveAppointment(
+        tenantId,
+        appointment.staff?.id,
+      );
+      if (appointment.status !== AppointmentStatus.COMPLETED) {
+        throw new AppError(ErrorCode.CONFLICT, {
+          message:
+            'A follow-up date can only be set on a completed appointment',
+        });
+      }
+      if (dueOn !== null) {
+        assertFollowUpDate(
+          dueOn,
+          appointment.branch?.timezone ?? appointment.booked_timezone,
+        );
+      }
+      before = appointment.follow_up_due_on ?? null;
+      setAt = dueOn === null ? null : new Date();
+      await manager.getRepository(Appointment).update(
+        { id, tenant: { id: tenantId } },
+        {
+          follow_up_due_on: dueOn,
+          follow_up_set_by: dueOn === null ? null : ({ id: userId } as never),
+          follow_up_set_at: setAt,
+        },
+      );
+      audited = appointment;
+    });
+
+    await this.recordAudit(
+      APPOINTMENT_AUDIT_ACTION.FOLLOW_UP_SET,
+      tenantId,
+      audited,
+      userId,
+      {
+        // The date only — never a note or a reason.
+        after: { followUpDueOn: dueOn },
+        before: { followUpDueOn: before },
+      },
+    );
+    return { id, followUpDueOn: dueOn, followUpSetAt: setAt };
   }
 
   // ─────────────────────────── Cancellation ──────────────────────────────── //
 
   async cancel(
     tenantId: string,
-    userId: string,
+    userId: string | null,
     id: string,
     dto: CancelAppointmentDto,
+    origin: AppointmentActionOrigin = AppointmentActionOrigin.STAFF,
   ): Promise<Appointment> {
+    let previousStatus: AppointmentStatus | undefined;
     await this.dataSource.transaction(async (manager) => {
       const appointment = await this.loadForWrite(manager, tenantId, id);
 
@@ -696,9 +1216,20 @@ export class AppointmentsService {
       }
 
       const previous = appointment.status;
+      previousStatus = previous;
       appointment.status = AppointmentStatus.CANCELLED;
-      // Reflect a recorded refund on the payment axis.
-      if (dto.refundAmount && dto.refundAmount > 0) {
+      // Reflect a recorded refund on the payment axis — but only when no ONLINE payment
+      // backs this booking. If one does, "refunded" must come from a refund that really
+      // moved money (the Refunds flow updates the booking when it completes); writing it
+      // here would mark a payment REFUNDED that the clinic was never refunded (FIN-P2).
+      const onlinePaid: unknown[] =
+        dto.refundAmount && dto.refundAmount > 0
+          ? await manager.query(
+              `SELECT 1 FROM payments WHERE "appointmentId" = $1 AND status IN ('PAID', 'PARTIALLY_REFUNDED') LIMIT 1`,
+              [appointment.id],
+            )
+          : [];
+      if (dto.refundAmount && dto.refundAmount > 0 && onlinePaid.length === 0) {
         appointment.payment_status =
           appointment.total_amount &&
           dto.refundAmount < appointment.total_amount
@@ -712,8 +1243,11 @@ export class AppointmentsService {
           appointment: { id: appointment.id } as Appointment,
           tenant: { id: tenantId } as Tenant,
           reason: dto.reason,
-          cancelled_by: { id: userId } as User,
+          // Patient-initiated (T029): no staff actor — nullable relation,
+          // so omitting it entirely (not a placeholder id) is correct.
+          cancelled_by: userId ? ({ id: userId } as User) : undefined,
           refund_amount: dto.refundAmount,
+          origin,
         }),
       );
 
@@ -736,6 +1270,25 @@ export class AppointmentsService {
     });
 
     const cancelled = await this.findOne(tenantId, id);
+    // STAFF origin only — a patient cancelling through their signed link goes
+    // through `PatientCancellationService`, which records
+    // `appointment.cancelled_by_patient` itself. Emitting here too would show
+    // one cancellation twice.
+    if (origin === AppointmentActionOrigin.STAFF) {
+      await this.recordAudit(
+        APPOINTMENT_AUDIT_ACTION.CANCELLED,
+        tenantId,
+        cancelled,
+        userId,
+        {
+          before: { status: previousStatus },
+          // The reason is staff-authored free text about the booking, not
+          // about the patient — and it is what makes a cancellation
+          // reviewable at all. Never the refund amount or any payment detail.
+          after: { reason: dto.reason ?? null },
+        },
+      );
+    }
     this.emitter.emit(
       AppointmentCancelledEvent.eventName,
       new AppointmentCancelledEvent(
@@ -752,10 +1305,21 @@ export class AppointmentsService {
 
   async reschedule(
     tenantId: string,
-    userId: string,
+    userId: string | null,
     id: string,
     dto: RescheduleAppointmentDto,
+    origin: AppointmentActionOrigin = AppointmentActionOrigin.STAFF,
   ): Promise<Appointment> {
+    // Spec 014 (Clinic Platform Completion) — T159 (US9, FR-W005): captured
+    // in this outer scope (not just inside the transaction closure below) so
+    // the freed-slot snapshot survives past `await this.dataSource
+    // .transaction(...)` and can ride on `AppointmentRescheduledEvent` — by
+    // the time that event is emitted below, `appointment.start_at`/`end_at`
+    // already hold the NEW time.
+    let freedSlot:
+      | { startAt: Date; endAt: Date; branchId: string; staffId: string }
+      | undefined;
+
     await this.dataSource.transaction(async (manager) => {
       const appointment = await this.loadForWrite(manager, tenantId, id);
       this.assertNotTerminal(appointment, 'rescheduled');
@@ -763,6 +1327,12 @@ export class AppointmentsService {
       const oldStart = appointment.start_at;
       const oldEnd = appointment.end_at;
       const durationMs = oldEnd.getTime() - oldStart.getTime();
+      freedSlot = {
+        startAt: oldStart,
+        endAt: oldEnd,
+        branchId: appointment.branch.id,
+        staffId: appointment.staff.id,
+      };
 
       const newStart = new Date(dto.newStartAt);
       const newEnd = dto.newEndAt
@@ -792,7 +1362,9 @@ export class AppointmentsService {
           appointment: { id: appointment.id } as Appointment,
           tenant: { id: tenantId } as Tenant,
           reason: dto.reason,
-          rescheduled_by: { id: userId } as User,
+          // Patient-initiated (T029): no staff actor — same reasoning as cancel() above.
+          rescheduled_by: userId ? ({ id: userId } as User) : undefined,
+          origin,
         }),
       );
 
@@ -809,6 +1381,17 @@ export class AppointmentsService {
     });
 
     const rescheduled = await this.findOne(tenantId, id);
+    // STAFF origin only — the patient-facing path records
+    // `appointment.rescheduled_by_patient` itself (same reasoning as cancel).
+    if (origin === AppointmentActionOrigin.STAFF) {
+      await this.recordAudit(
+        APPOINTMENT_AUDIT_ACTION.RESCHEDULED,
+        tenantId,
+        rescheduled,
+        userId,
+        { before: { startAt: freedSlot?.startAt?.toISOString() } },
+      );
+    }
     this.emitter.emit(
       AppointmentRescheduledEvent.eventName,
       new AppointmentRescheduledEvent(
@@ -816,6 +1399,10 @@ export class AppointmentsService {
         rescheduled.id,
         rescheduled.customer!.id,
         rescheduled.start_at,
+        freedSlot?.startAt,
+        freedSlot?.endAt,
+        freedSlot?.branchId,
+        freedSlot?.staffId,
       ),
     );
     return rescheduled;
@@ -932,6 +1519,29 @@ export class AppointmentsService {
     return entries.sort((a, b) => a.at.getTime() - b.at.getTime());
   }
 
+  // ───────────────────────────── Reminders ───────────────────────────────── //
+
+  /**
+   * Spec 014 (Clinic Platform Completion) — T055 (S3, FR-M015). Projects
+   * from `scheduled_notifications` filtered by the `source_ref` convention
+   * `ReminderSchedulerService` writes under (`appointment-reminder:{id}:%`)
+   * — no new storage. Reuses `findOne`'s existing tenant/ownership check
+   * (cross-tenant → 404) exactly like `getTimeline` above.
+   */
+  async listReminders(
+    tenantId: string,
+    id: string,
+    caller?: AppointmentCaller,
+  ): Promise<ReminderView[]> {
+    await this.findOne(tenantId, id, caller);
+
+    return listAppointmentReminders(
+      this.scheduledNotifications,
+      tenantId,
+      id,
+    );
+  }
+
   // ─────────────────── Payment outcome (system-triggered) ────────────────── //
 
   /**
@@ -949,14 +1559,40 @@ export class AppointmentsService {
     tenantId: string,
     appointmentId: string,
     outcome: 'paid' | 'refunded' | 'partially_refunded',
-    triggeredBy = 'system:payment',
-  ): Promise<void> {
+    /**
+     * The staff actor, if any — and a payment-driven change has none. NULL, NOT a
+     * descriptive placeholder: `appointment_status_logs.triggered_by` and
+     * `appointment_history.changed_by` are uuid columns, and the old default
+     * (the literal `'system:payment'`) made Postgres reject the whole transaction
+     * with "invalid input syntax for type uuid" — so on a real database a PAID
+     * booking was never confirmed and its payment_status never moved. The mocked
+     * unit tests could not see it. The history note ("Confirmed by verified
+     * payment") carries the attribution instead.
+     */
+    triggeredBy: string | null = null,
+  ): Promise<'applied' | 'booking_closed'> {
+    let bookingClosed = false;
     const confirmed = await this.dataSource.transaction(async (manager) => {
       const appointment = await this.loadForWrite(
         manager,
         tenantId,
         appointmentId,
       );
+<<<<<<< HEAD
+=======
+
+      // D-2: a CANCELLED booking is never revived or marked paid by a late
+      // payment. The money did move (the Payment row says so), so the caller
+      // raises a reconciliation exception for a person to decide — it is not
+      // silently "paid and valid".
+      if (
+        outcome === 'paid' &&
+        appointment.status === AppointmentStatus.CANCELLED
+      ) {
+        bookingClosed = true;
+        return false;
+      }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       const targetPayment =
         outcome === 'paid'
@@ -1002,6 +1638,126 @@ export class AppointmentsService {
       const updated = await this.findOne(tenantId, appointmentId);
       this.emitStatusEvent(tenantId, updated, AppointmentStatus.CONFIRMED);
     }
+    return bookingClosed ? 'booking_closed' : 'applied';
+  }
+
+  // ───────────────── Unpaid booking expiry (decision D-2) ───────────────── //
+
+  /**
+   * Cancels bookings that were never paid. A PENDING_PAYMENT booking holds a slot
+   * that nobody else can take, so it is released `ttlMinutes` after it was made
+   * (15 by default; 0 switches this off). A booking is left alone while:
+   *  - any money for it was captured (it is, or is about to be, CONFIRMED); or
+   *  - a payment attempt for it is still in flight (opened in the last 30
+   *    minutes — a payer mid-checkout is not cut off).
+   * Each cancellation re-checks all of that under the booking's row lock, so a
+   * payment confirming at the same instant either wins (booking stays) or loses
+   * cleanly (the late payment is then flagged by the outcome consumer).
+   * No refund is ever issued here.
+   */
+  async expireUnpaidBookings(
+    ttlMinutes: number,
+    limit = 200,
+  ): Promise<{ scanned: number; expired: number; skipped: number }> {
+    const result = { scanned: 0, expired: 0, skipped: 0 };
+    if (!(ttlMinutes > 0)) return result;
+
+    const rows: { id: string; tenant_id: string }[] =
+      await this.dataSource.query(
+        `SELECT a.id, a."tenantId" AS tenant_id
+           FROM appointments a
+          WHERE a.status = 'PENDING_PAYMENT'
+            AND a.deleted_at IS NULL
+            AND a.created_at <= now() - ($1::int * interval '1 minute')
+            AND NOT EXISTS (
+              SELECT 1 FROM payments p
+               WHERE p."appointmentId" = a.id
+                 AND (p.status IN ('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED')
+                      OR (p.status = 'PENDING' AND p.created_at > now() - interval '30 minutes'))
+            )
+          ORDER BY a.created_at ASC
+          LIMIT $2`,
+        [Math.floor(ttlMinutes), limit],
+      );
+    result.scanned = rows.length;
+
+    for (const row of rows) {
+      try {
+        if (await this.expireUnpaid(row.tenant_id, row.id, ttlMinutes)) {
+          result.expired += 1;
+        } else {
+          result.skipped += 1;
+        }
+      } catch (err) {
+        result.skipped += 1;
+        this.logger.warn(
+          `expireUnpaidBookings: ${row.id} failed: ${(err as Error).message}`,
+        );
+      }
+    }
+    return result;
+  }
+
+  private async expireUnpaid(
+    tenantId: string,
+    id: string,
+    ttlMinutes: number,
+  ): Promise<boolean> {
+    const reason = `Not paid within ${ttlMinutes} minutes`;
+    let expired = false;
+    await this.dataSource.transaction(async (manager) => {
+      const appointment = await this.loadForWrite(manager, tenantId, id);
+      if (
+        appointment.status !== AppointmentStatus.PENDING_PAYMENT ||
+        appointment.payment_status === AppointmentPaymentStatus.PAID
+      ) {
+        return;
+      }
+      const captured: unknown[] = await manager.query(
+        `SELECT 1 FROM payments
+          WHERE "appointmentId" = $1
+            AND (status IN ('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED')
+                 OR (status = 'PENDING' AND created_at > now() - interval '30 minutes'))
+          LIMIT 1`,
+        [id],
+      );
+      if (captured.length > 0) return;
+
+      const previous = appointment.status;
+      appointment.status = AppointmentStatus.CANCELLED;
+      await manager.getRepository(Appointment).save(appointment);
+      await this.writeStatusLog(
+        manager,
+        tenantId,
+        appointment,
+        AppointmentStatus.CANCELLED,
+        null,
+      );
+      await this.writeHistory(
+        manager,
+        tenantId,
+        appointment,
+        previous,
+        AppointmentStatus.CANCELLED,
+        null,
+        `Cancelled: ${reason}`,
+      );
+      expired = true;
+    });
+
+    if (expired) {
+      const cancelled = await this.findOne(tenantId, id);
+      this.emitter.emit(
+        AppointmentCancelledEvent.eventName,
+        new AppointmentCancelledEvent(
+          tenantId,
+          cancelled.id,
+          cancelled.customer!.id,
+          reason,
+        ),
+      );
+    }
+    return expired;
   }
 
   // ───────────────────────────── Delete ──────────────────────────────────── //
@@ -1029,12 +1785,45 @@ export class AppointmentsService {
 
   // ════════════════════════════ Private helpers ══════════════════════════════ //
 
-  /** Loads an appointment (minimal relations) for a write, tenant-scoped. */
+  /**
+   * Loads an appointment (minimal relations) for a write, tenant-scoped —
+   * AND branch-scoped.
+   *
+   * This is the single chokepoint every mutation reaches (update, cancel,
+   * reschedule, status change, notes, service edits), which is exactly why
+   * the branch boundary belongs here: one check covers all six instead of six
+   * checks that can each be forgotten. Without it a branch-restricted caller
+   * could cancel or reschedule another branch's appointment by UUID — the
+   * read path being scoped is not enough, because ids leak (emails, exports,
+   * a previous assignment).
+   *
+   * The principal comes from `resolveCurrent` (the request-scoped
+   * `TenantContextService` store) rather than a threaded parameter: two of
+   * the six callers also run for PATIENTS with `userId === null` and for
+   * background jobs, where there is no staff principal to thread. Those paths
+   * resolve to tenant-wide, which is correct — a patient acting on their own
+   * appointment is not a branch-restricted staff member.
+   */
   private async loadForWrite(
     manager: EntityManager,
     tenantId: string,
     id: string,
   ): Promise<Appointment> {
+    // CR-39: take the row lock BEFORE reading it. Every caller reads, mutates and `save()`s, and
+    // `save()` rewrites each column that differs from what was read - so a cancel and a payment
+    // outcome (CANCELLED vs CONFIRMED/PAID) committing around each other overwrote one another.
+    // Locking serialises them; the second one now reads the first one's committed state. The lock
+    // is a separate join-free query: `FOR UPDATE` cannot be applied across the nullable side of the
+    // outer joins the relations below produce (same shape as lockRequestByPayment).
+    await manager
+      .getRepository(Appointment)
+      .createQueryBuilder('a')
+      .select('a.id')
+      .where('a.id = :id', { id })
+      .andWhere('a."tenantId" = :tenantId', { tenantId })
+      .setLock('pessimistic_write')
+      .getOne();
+
     const appointment = await manager.getRepository(Appointment).findOne({
       where: { id, tenant: { id: tenantId } },
       relations: { staff: true, branch: true },
@@ -1044,22 +1833,51 @@ export class AppointmentsService {
         message: 'Appointment not found',
       });
     }
+
+    const scope = await this.branchScope.resolveCurrent(tenantId);
+    if (!this.branchScope.isAllowed(scope, appointment.branch?.id)) {
+      // 404 for the same reason as `findOne`: a record outside the caller's
+      // branch must not be distinguishable from one that does not exist.
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Appointment not found',
+      });
+    }
     return appointment;
   }
 
+  /**
+   * Validates a branch id supplied by the CLIENT — on create, and on the
+   * branch-reassignment path of `update`.
+   *
+   * Two independent checks, both required: the branch must belong to this
+   * tenant and be active (existing behaviour), and it must be inside the
+   * caller's branch scope (new). Without the second, a branch-restricted
+   * caller could book into — or move an appointment out to — a branch they do
+   * not run, which is a write-side escape from the read scoping above.
+   */
   private async assertBranch(
     manager: EntityManager,
     tenantId: string,
     branchId: string,
-  ): Promise<void> {
-    const exists = await manager.getRepository(Branch).exists({
+  ): Promise<Branch> {
+    // Returns the row rather than `exists`: `create` also needs this branch's
+    // `timezone` to snapshot onto the booking, and used to read the SAME row a
+    // second time to get it. Identical predicate, identical failure mode, one
+    // round trip instead of two.
+    const branch = await manager.getRepository(Branch).findOne({
       where: { id: branchId, tenant: { id: tenantId }, is_active: true },
+      select: { id: true, timezone: true },
     });
-    if (!exists) {
+    if (!branch) {
       throw new AppError(ErrorCode.NOT_FOUND, {
         message: 'Branch not found or inactive for this clinic',
       });
     }
+    this.branchScope.assertBranchAllowed(
+      await this.branchScope.resolveCurrent(tenantId),
+      branchId,
+    );
+    return branch;
   }
 
   private async assertCustomer(
@@ -1078,6 +1896,7 @@ export class AppointmentsService {
   }
 
   /**
+<<<<<<< HEAD
    * F-4 / F-3 — validates the doctor against the TENANT *and* the BRANCH.
    *
    * This check used to be tenant-only. `StaffProfile` has no branch relation, so
@@ -1097,18 +1916,57 @@ export class AppointmentsService {
    * rest of the booking does.
    */
   private async assertStaffAtBranch(
+=======
+   * Rejects a staff member whose linked account holds none of
+   * `APPOINTMENT_EMPLOYEE_ROLES` (branch manager, doctor, nurse) — e.g. a
+   * receptionist or the clinic owner.
+   *
+   * This is the server-side half of the "Employee" picker rule: the picker is
+   * filtered by the same constant, but a hand-crafted `POST /appointments`
+   * carrying a receptionist's staff id must fail here regardless of what the
+   * UI offered. Run on CREATE and when an update RE-ASSIGNS the staff member;
+   * an unchanged staff member on an existing appointment is not re-validated.
+   *
+   * Tenant isolation: the staff profile is looked up by (id, tenant) and the
+   * role link is matched through that profile's own user, so a role slug shared
+   * with another clinic can never satisfy the check.
+   */
+  private async assertStaffBookableForAppointments(
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     manager: EntityManager,
     tenantId: string,
     branchId: string,
     staffId: string,
     strict: boolean,
   ): Promise<void> {
+<<<<<<< HEAD
     const staff = await manager.getRepository(StaffProfile).findOne({
+=======
+    const profile = await manager.getRepository(StaffProfile).findOne({
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       where: { id: staffId, tenant: { id: tenantId } },
+      relations: { user: true },
+      select: { id: true, user: { id: true } },
     });
+<<<<<<< HEAD
     if (!staff) {
       throw new AppError(ErrorCode.NOT_FOUND, {
         message: 'Staff member not found for this clinic',
+=======
+    const bookable =
+      !!profile?.user &&
+      (await manager.getRepository(UserRole).exists({
+        where: {
+          user: { id: profile.user.id, tenant: { id: tenantId } },
+          role: { slug: In([...APPOINTMENT_EMPLOYEE_ROLES]) },
+        },
+      }));
+    if (!bookable) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message:
+          'This staff member cannot be booked for appointments. Choose a branch manager, doctor, or nurse.',
+        publicContext: { staffId },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
     }
 
@@ -1140,6 +1998,71 @@ export class AppointmentsService {
   }
 
   /**
+<<<<<<< HEAD
+=======
+   * F-4 / F-3 — validates the doctor against the TENANT *and* the BRANCH.
+   *
+   * This check used to be tenant-only. `StaffProfile` has no branch relation, so
+   * the only structural link is `staff_schedules.branchId` — and it was
+   * consulted solely inside `AvailabilityService`, which fails OPEN when a staff
+   * member has no positive windows (`ENFORCE_AVAILABILITY_WHEN_UNDEFINED =
+   * false`). "No schedule at this branch" therefore meant "no constraint", and a
+   * doctor who works only at branch A could be booked at branch B at any hour.
+   *
+   * Explicit configuration wins, exactly as for branch-scoped services: a doctor
+   * with schedules SOMEWHERE must have one HERE; a doctor with none anywhere is
+   * unconfigured legacy data and is allowed through, so clinics that book
+   * manually without maintaining schedules are not broken by this. `strict`
+   * (used by the public AI flow) removes that allowance.
+   *
+   * Runs against the transaction's `manager`, so it sees the same snapshot the
+   * rest of the booking does.
+   */
+  private async assertStaffAtBranch(
+    manager: EntityManager,
+    tenantId: string,
+    branchId: string,
+    staffId: string,
+    strict: boolean,
+  ): Promise<StaffProfile> {
+    const staff = await manager.getRepository(StaffProfile).findOne({
+      where: { id: staffId, tenant: { id: tenantId } },
+    });
+    if (!staff) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Staff member not found for this clinic',
+      });
+    }
+
+    const atBranch = await manager.getRepository(StaffSchedule).exists({
+      where: {
+        tenant: { id: tenantId },
+        staff: { id: staffId },
+        branch: { id: branchId },
+        is_active: true,
+      },
+    });
+    if (atBranch) return staff;
+
+    if (!strict) {
+      const anywhere = await manager.getRepository(StaffSchedule).exists({
+        where: {
+          tenant: { id: tenantId },
+          staff: { id: staffId },
+          is_active: true,
+        },
+      });
+      if (!anywhere) return staff;
+    }
+
+    throw new AppError(ErrorCode.CONFLICT, {
+      message: 'This staff member does not work at the selected branch',
+      publicContext: { branchId, staffId },
+    });
+  }
+
+  /**
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * Loads + validates services within the tenant AND the branch, resolving the
    * price that actually applies at that branch.
    *
@@ -1305,7 +2228,17 @@ export class AppointmentsService {
    *   1. the patient has health insurance — never charged online, by policy;
    *   2. there is nothing payable (no services, or a zero total); or
    *   3. the clinic does not collect online payment at all
+<<<<<<< HEAD
    *      (`tenant_settings.payment_required = false`).
+=======
+   *      (`tenant_settings.payment_required = false`); or
+   *   4. the clinic WANTS online payment but cannot take one: on Tap, the
+   *      booking-payments flag is off, or the clinic has no APPROVED Tap
+   *      merchant to settle to (`OnlinePaymentCapabilityService`). A patient
+   *      must never be left holding a PENDING_PAYMENT booking with no way to pay
+   *      it — it is confirmed as "pay at the clinic" instead, exactly like (3).
+   *      Not on Tap, this adds nothing: the legacy / simulator flow is untouched.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    *
    * Read through the transaction's manager so the decision is taken on the same
    * snapshot as the rest of the booking. A missing settings row is treated as
@@ -1314,6 +2247,10 @@ export class AppointmentsService {
    */
   private async isOnlinePaymentDue(
     manager: EntityManager,
+<<<<<<< HEAD
+=======
+    settings: () => Promise<BookingTenantSettings>,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     tenantId: string,
     hasInsurance: boolean,
     totalAmount: number | undefined,
@@ -1321,11 +2258,19 @@ export class AppointmentsService {
     if (hasInsurance) return false;
     if (!totalAmount || totalAmount <= 0) return false;
 
+<<<<<<< HEAD
     const rows: { payment_required: boolean }[] = await manager.query(
       `SELECT payment_required FROM tenant_settings WHERE tenant_id = $1 LIMIT 1`,
       [tenantId],
     );
     return rows[0]?.payment_required ?? true;
+=======
+    if (!(await settings()).paymentRequired) return false;
+
+    // The clinic asks for online payment — but can it actually take one?
+    const capability = await this.onlinePayments.resolve(tenantId, manager);
+    return capability.available;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
@@ -1387,7 +2332,7 @@ export class AppointmentsService {
     tenantId: string,
     appointment: Appointment,
     status: AppointmentStatus,
-    triggeredBy: string,
+    triggeredBy: string | null,
   ): Promise<void> {
     const repo = manager.getRepository(AppointmentStatusLog);
     await repo.save(
@@ -1395,7 +2340,10 @@ export class AppointmentsService {
         appointment: { id: appointment.id } as Appointment,
         tenant: { id: tenantId } as Tenant,
         status,
-        triggered_by: triggeredBy,
+        // A patient-initiated action (T029) has no staff actor at all —
+        // `triggered_by` is a plain nullable column, not a FK, so NULL is
+        // the correct value rather than a placeholder id.
+        triggered_by: triggeredBy ?? undefined,
       }),
     );
   }
@@ -1406,7 +2354,7 @@ export class AppointmentsService {
     appointment: Appointment,
     oldStatus: AppointmentStatus | undefined,
     newStatus: AppointmentStatus,
-    changedBy: string,
+    changedBy: string | null,
     note?: string,
   ): Promise<void> {
     const repo = manager.getRepository(AppointmentHistory);
@@ -1414,7 +2362,10 @@ export class AppointmentsService {
       repo.create({
         appointment: { id: appointment.id } as Appointment,
         tenant: { id: tenantId } as Tenant,
-        changed_by: changedBy,
+        // Same reasoning as writeStatusLog above — a plain nullable uuid
+        // column, not a FK, so a patient-initiated action correctly stores
+        // NULL rather than an invalid placeholder.
+        changed_by: changedBy ?? undefined,
         old_status: oldStatus,
         new_status: newStatus,
         note,
@@ -1469,4 +2420,17 @@ export class AppointmentsService {
         break;
     }
   }
+}
+
+/**
+ * The non-sensitive human label an appointment carries into the Activity log:
+ * the booked service name(s), never the patient. Returns undefined when the
+ * services relation was not loaded, which is correct — a missing label is far
+ * better than a wrong or sensitive one.
+ */
+function appointmentLabel(appointment: Appointment): string | null {
+  const names = (appointment.services ?? [])
+    .map((row) => row.service?.name)
+    .filter((name): name is string => !!name);
+  return names.length > 0 ? names.join(', ') : null;
 }

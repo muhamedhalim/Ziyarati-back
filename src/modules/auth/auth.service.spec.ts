@@ -1,3 +1,4 @@
+import type { AuthResult } from './interfaces/auth-tokens.interface';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -5,7 +6,7 @@ import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
-import * as bcrypt from 'bcryptjs';
+import * as bcrypt from 'bcrypt';
 
 import { AuthService } from './auth.service';
 import { LoginProtectionService } from './login-protection.service';
@@ -34,7 +35,7 @@ import {
 } from '../../../test/utils/mock-factories';
 
 // bcrypt is mocked module-wide: unit tests must never run real 12-round hashing.
-jest.mock('bcryptjs');
+jest.mock('bcrypt');
 
 /** A live-principal user row as loaded by buildAuthenticatedUser (with relations). */
 const principalRow = () => ({
@@ -65,6 +66,91 @@ const expectedPrincipal = {
   roles: ['owner'],
   permissions: ['appointments.read', 'appointments.create'],
 };
+
+/**
+ * P5-1 (015-db-api-efficiency-audit, AUTH-001): `loadPrincipal` no longer
+ * does `users.findOne({ relations })` — it issues one `createQueryBuilder`
+ * read and folds the flat (role, permission) rows itself. This converts the
+ * same nested "row as loaded with relations" fixture shape the tests already
+ * used (`principalRow()` and its variants) into the flat raw-row array that
+ * query now produces, so every existing fixture keeps expressing "what the
+ * database holds" rather than "which TypeORM API loaded it".
+ *
+ * Mirrors `AuthService.loadPrincipal`'s fold exactly: one row per
+ * (role, permission) pair; a role with no permissions still contributes one
+ * row (permissionSlug: null); a user with no roles at all still contributes
+ * one row (LEFT JOIN — the row never disappears, only the joined columns go
+ * null), which is why `rows.length === 0` means "no such user", not "no
+ * roles".
+ */
+function toRawPrincipalRows(row: any): any[] {
+  if (!row) return [];
+  const t = row.tenant ?? null;
+  const base = {
+    userId: row.id,
+    userIsActive: row.is_active,
+    userEmail: row.email ?? null,
+    userFullName: row.full_name ?? null,
+    tenantId: t?.id ?? null,
+    tenantName: t?.name ?? null,
+    tenantSlug: t?.slug ?? null,
+    tenantLogoUrl: t?.logo_url ?? null,
+    tenantCommercialRegistrationNumber:
+      t?.commercial_registration_number ?? null,
+    tenantLegalName: t?.legal_name ?? null,
+    tenantContactEmail: t?.contact_email ?? null,
+    tenantContactPhone: t?.contact_phone ?? null,
+    tenantCountryId: t?.country_id ?? null,
+    tenantDefaultCurrency: t?.default_currency ?? null,
+    tenantDefaultTimezone: t?.default_timezone ?? null,
+    tenantApprovalStatus: t?.approval_status ?? null,
+    tenantIsActive: t?.is_active ?? null,
+    tenantCreatedAt: t?.created_at ?? null,
+    tenantUpdatedAt: t?.updated_at ?? null,
+    tenantDeletedAt: t?.deleted_at ?? null,
+  };
+
+  const userRoles = row.userRoles ?? [];
+  const pairs: Array<{
+    roleSlug: string | null;
+    permissionSlug: string | null;
+  }> = [];
+  if (userRoles.length === 0) {
+    pairs.push({ roleSlug: null, permissionSlug: null });
+  } else {
+    for (const ur of userRoles) {
+      if (!ur.role) {
+        pairs.push({ roleSlug: null, permissionSlug: null });
+        continue;
+      }
+      const rps = ur.role.rolePermissions ?? [];
+      if (rps.length === 0) {
+        pairs.push({ roleSlug: ur.role.slug, permissionSlug: null });
+      } else {
+        for (const rp of rps) {
+          pairs.push({
+            roleSlug: ur.role.slug,
+            permissionSlug: rp.permission?.slug ?? null,
+          });
+        }
+      }
+    }
+  }
+  return pairs.map((p) => ({ ...base, ...p }));
+}
+
+/**
+ * Wires `users.createQueryBuilder()` to return `toRawPrincipalRows(row)` for
+ * exactly the next call — the raw-row equivalent of the old
+ * `users.findOne.mockResolvedValueOnce(row)`. Returns the query-builder mock
+ * so a test can additionally assert on `leftJoin`/`where`/`getRawMany` calls.
+ */
+function mockPrincipal(users: MockRepository, row: any) {
+  const qb = createMockQueryBuilder();
+  qb.getRawMany = jest.fn(async () => toRawPrincipalRows(row));
+  users.createQueryBuilder.mockReturnValueOnce(qb);
+  return qb;
+}
 
 describe('AuthService', () => {
   let service: AuthService;
@@ -202,13 +288,46 @@ describe('AuthService', () => {
       commercialRegistrationNumber: 'CR-1',
     } as any;
 
+    // RL-07: opt-in per-client layer, consulted before the endpoint ceiling.
+    it('skips the per-client layer when AUTH_REGISTER_OWNER_MAX_PER_CLIENT is unset', async () => {
+      limiter.consume.mockResolvedValueOnce({ allowed: true, count: 1 });
+      limiter.consume.mockResolvedValueOnce({ allowed: false, count: 1001 });
+      await expect(
+        service.registerOwner(dto, { ipAddress: '198.51.100.7' }),
+      ).rejects.toMatchObject({ code: ErrorCode.RATE_LIMITED });
+      const scopes = limiter.consume.mock.calls.map((c) => c[0]);
+      expect(scopes).toEqual(['register_identity', 'register_endpoint']);
+    });
+
+    it('refuses at the per-client layer without touching the endpoint ceiling', async () => {
+      config.get.mockImplementation((key: string, def?: unknown) =>
+        key === 'AUTH_REGISTER_OWNER_MAX_PER_CLIENT' ? 5 : def,
+      );
+      limiter.consume.mockResolvedValueOnce({ allowed: true, count: 1 });
+      limiter.consume.mockResolvedValueOnce({ allowed: false, count: 6 });
+      await expect(
+        service.registerOwner(dto, { ipAddress: '198.51.100.7' }),
+      ).rejects.toMatchObject({ code: ErrorCode.RATE_LIMITED });
+      const calls = limiter.consume.mock.calls;
+      expect(calls.map((c) => c[0])).toEqual([
+        'register_identity',
+        'register_client',
+      ]);
+      expect(calls[1][1]).not.toContain('198.51.100.7'); // digested, never raw
+      expect(calls[1][2]).toBe(5);
+    });
+
     it('creates tenant + owner atomically and returns tokens + principal (success path)', async () => {
       tenants.findOne.mockResolvedValueOnce(null); // slug free
       dataSource.manager.findOne.mockResolvedValueOnce({
         id: 'role-owner',
         slug: 'owner',
       }); // owner role seeded
+<<<<<<< HEAD
       users.findOne.mockResolvedValueOnce(principalRow()); // buildAuthenticatedUser
+=======
+      mockPrincipal(users, principalRow()); // buildAuthenticatedUser
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       const result = await service.registerOwner(dto);
 
@@ -250,7 +369,11 @@ describe('AuthService', () => {
         id: 'role-owner',
         slug: 'owner',
       });
+<<<<<<< HEAD
       users.findOne.mockResolvedValueOnce(principalRow());
+=======
+      mockPrincipal(users, principalRow());
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       await service.registerOwner({ ...dto, locale: 'ar' });
 
@@ -263,13 +386,37 @@ describe('AuthService', () => {
       );
     });
 
+<<<<<<< HEAD
+=======
+    it('attributes the welcome email to the new clinic (tenantId reaches email_logs)', async () => {
+      tenants.findOne.mockResolvedValueOnce(null);
+      dataSource.manager.findOne.mockResolvedValueOnce({
+        id: 'role-owner',
+        slug: 'owner',
+      });
+      // The tenant is the first row the transaction saves.
+      dataSource.manager.save.mockResolvedValueOnce({ id: 'tenant-new' });
+      mockPrincipal(users, principalRow());
+
+      await service.registerOwner(dto);
+
+      expect(email.sendWelcome).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: 'tenant-new' }),
+      );
+    });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it('omits preferred_locale (leaves it NULL) when the request supplies no locale', async () => {
       tenants.findOne.mockResolvedValueOnce(null);
       dataSource.manager.findOne.mockResolvedValueOnce({
         id: 'role-owner',
         slug: 'owner',
       });
+<<<<<<< HEAD
       users.findOne.mockResolvedValueOnce(principalRow());
+=======
+      mockPrincipal(users, principalRow());
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       await service.registerOwner(dto);
 
@@ -298,7 +445,11 @@ describe('AuthService', () => {
         slug: ROLE.RECEPTIONIST,
       }); // resolveSystemRole
       dataSource.manager.findOne.mockResolvedValueOnce(null); // createUserWithRole: no email clash
+<<<<<<< HEAD
       users.findOne.mockResolvedValueOnce(principalRow()); // buildAuthenticatedUser
+=======
+      mockPrincipal(users, principalRow()); // buildAuthenticatedUser
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       const result = await service.createTenantUser(dto, 'tenant-1');
 
@@ -312,6 +463,7 @@ describe('AuthService', () => {
       expect(result).toEqual(expectedPrincipal);
     });
 
+<<<<<<< HEAD
     it('accepts an explicit assignable role (manager)', async () => {
       dataSource.manager.findOne.mockResolvedValueOnce({
         id: 'role-mgr',
@@ -320,12 +472,19 @@ describe('AuthService', () => {
       dataSource.manager.findOne.mockResolvedValueOnce(null); // no email clash
       users.findOne.mockResolvedValueOnce(principalRow());
 
+=======
+    it("rejects manager — retired from this endpoint's assignable-role allow-list", async () => {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(
         service.createTenantUser(
           { ...dto, roleSlug: ROLE.MANAGER },
           'tenant-1',
         ),
+<<<<<<< HEAD
       ).resolves.toEqual(expectedPrincipal);
+=======
+      ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('forbids staff creation without a tenant scope (super-admin actor)', async () => {
@@ -502,17 +661,26 @@ describe('AuthService', () => {
 
     it('verifies credentials, stamps last_login_at and returns tokens', async () => {
       users.find.mockResolvedValueOnce([credUser]); // validateCredentials
-      users.findOne.mockResolvedValueOnce(principalRow()); // buildAuthenticatedUser
+      mockPrincipal(users, principalRow()); // buildAuthenticatedUser
       bcryptCompare.mockResolvedValueOnce(true);
 
       const result = await service.login({
         email: 'owner@clinic.com',
         password: 'pw',
+<<<<<<< HEAD
       } as any);
+=======
+      } as any) as AuthResult;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
-      expect(users.save).toHaveBeenCalledWith(
-        expect.objectContaining({ last_login_at: expect.any(Date) }),
+      // P1.2 — a targeted UPDATE of last_login_at, not a full-entity save
+      // (which would re-write the password_hash validateCredentials just
+      // SELECTed, for no reason).
+      expect(users.update).toHaveBeenCalledWith(
+        { id: credUser.id },
+        { last_login_at: expect.any(Date) },
       );
+      expect(users.save).not.toHaveBeenCalled();
       expect(result.user).toEqual(expectedPrincipal);
     });
 
@@ -523,7 +691,11 @@ describe('AuthService', () => {
 
     it('checks login protection BEFORE validating credentials', async () => {
       users.find.mockResolvedValueOnce([credUser]);
+<<<<<<< HEAD
       users.findOne.mockResolvedValueOnce(principalRow());
+=======
+      mockPrincipal(users, principalRow());
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       bcryptCompare.mockResolvedValueOnce(true);
 
       await service.login({
@@ -533,7 +705,14 @@ describe('AuthService', () => {
 
       // The identity passed to the protection layer must be normalised
       // (trim + lower-case) the SAME way validateCredentials normalises it.
+<<<<<<< HEAD
       expect(loginProtection.isLocked).toHaveBeenCalledWith('owner@clinic.com');
+=======
+      expect(loginProtection.isLocked).toHaveBeenCalledWith(
+        'owner@clinic.com',
+        undefined,
+      );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const isLockedOrder =
         loginProtection.isLocked.mock.invocationCallOrder[0];
       const findOrder = users.find.mock.invocationCallOrder[0];
@@ -572,6 +751,10 @@ describe('AuthService', () => {
       ).rejects.toMatchObject({ code: ErrorCode.INVALID_CREDENTIALS });
       expect(loginProtection.recordFailure).toHaveBeenCalledWith(
         'nope@clinic.com',
+<<<<<<< HEAD
+=======
+        undefined,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
     });
 
@@ -584,17 +767,62 @@ describe('AuthService', () => {
       ).rejects.toMatchObject({ code: ErrorCode.INVALID_CREDENTIALS });
       expect(loginProtection.recordFailure).toHaveBeenCalledWith(
         'owner@clinic.com',
+<<<<<<< HEAD
+=======
+        undefined,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
     });
 
     it('clears protection state on a successful login', async () => {
       users.find.mockResolvedValueOnce([credUser]);
+<<<<<<< HEAD
       users.findOne.mockResolvedValueOnce(principalRow());
+=======
+      mockPrincipal(users, principalRow());
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       bcryptCompare.mockResolvedValueOnce(true);
 
       await service.login({ email: 'owner@clinic.com', password: 'pw' } as any);
 
+<<<<<<< HEAD
       expect(loginProtection.clear).toHaveBeenCalledWith('owner@clinic.com');
+=======
+      expect(loginProtection.clear).toHaveBeenCalledWith(
+        'owner@clinic.com',
+        undefined,
+      );
+    });
+
+    // RL-05: the request's resolved address reaches every protection call.
+    it('passes the client address to the lockout check, failure and clear', async () => {
+      users.find.mockResolvedValueOnce([credUser]);
+      bcryptCompare.mockResolvedValueOnce(false);
+      await expect(
+        service.login({ email: 'owner@clinic.com', password: 'wrong' } as any, {
+          ipAddress: '203.0.113.7',
+        }),
+      ).rejects.toMatchObject({ code: ErrorCode.INVALID_CREDENTIALS });
+      expect(loginProtection.isLocked).toHaveBeenCalledWith(
+        'owner@clinic.com',
+        '203.0.113.7',
+      );
+      expect(loginProtection.recordFailure).toHaveBeenCalledWith(
+        'owner@clinic.com',
+        '203.0.113.7',
+      );
+    });
+
+    // RL-16: an unknown email pays the same bcrypt cost as a wrong password.
+    it('runs one bcrypt compare even when no account matches', async () => {
+      users.find.mockResolvedValueOnce([]);
+      bcryptCompare.mockClear();
+      await expect(
+        service.login({ email: 'ghost@clinic.com', password: 'pw' } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.INVALID_CREDENTIALS });
+      expect(bcryptCompare).toHaveBeenCalledTimes(1);
+      expect(bcryptCompare.mock.calls[0][1]).toMatch(/^\$2[aby]\$12\$/);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     // ─────────────────────── FND-008: safe audit records ──────────────────────
@@ -627,7 +855,11 @@ describe('AuthService', () => {
     it('writes a safe audit record when a successful login clears an ACTIVE protection state', async () => {
       loginProtection.clear.mockResolvedValueOnce(true); // there was something to clear
       users.find.mockResolvedValueOnce([credUser]);
+<<<<<<< HEAD
       users.findOne.mockResolvedValueOnce(principalRow());
+=======
+      mockPrincipal(users, principalRow());
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       bcryptCompare.mockResolvedValueOnce(true);
 
       await service.login({ email: 'owner@clinic.com', password: 'pw' } as any);
@@ -641,7 +873,11 @@ describe('AuthService', () => {
     it('does NOT write an audit record on an ordinary successful login with no prior failures', async () => {
       loginProtection.clear.mockResolvedValueOnce(false); // nothing to clear
       users.find.mockResolvedValueOnce([credUser]);
+<<<<<<< HEAD
       users.findOne.mockResolvedValueOnce(principalRow());
+=======
+      mockPrincipal(users, principalRow());
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       bcryptCompare.mockResolvedValueOnce(true);
 
       await service.login({ email: 'owner@clinic.com', password: 'pw' } as any);
@@ -846,11 +1082,24 @@ describe('AuthService', () => {
     it('rotates when the atomic claim wins, continuing the parent family', async () => {
       jwt.verifyAsync.mockResolvedValueOnce(validPayload);
       claimWins();
+<<<<<<< HEAD
       users.findOne.mockResolvedValueOnce(principalRow());
+=======
+      mockPrincipal(users, principalRow());
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       const result = await service.refresh('rt');
 
       expect(result.user).toEqual(expectedPrincipal);
+<<<<<<< HEAD
+=======
+      // SEC-02 — the new access token names the SAME session as the family, so
+      // revoking the family (logout) ends it too.
+      expect(jwt.signAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'access', sid: FAMILY }),
+        expect.anything(),
+      );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // The child inherits the family and records its parent — the lineage
       // that makes family-scoped revocation possible.
       expect(refreshTokens.save).toHaveBeenCalledWith(
@@ -858,6 +1107,46 @@ describe('AuthService', () => {
       );
       // Admission came from the conditional UPDATE, not from a read-then-write.
       expect(refreshTokens.createQueryBuilder).toHaveBeenCalled();
+<<<<<<< HEAD
+=======
+    });
+
+    describe('MFA enforcement on refresh', () => {
+      const withEnforcement = (enrolmentRequired: boolean) => {
+        (config.get as jest.Mock).mockImplementation((key: string, def?: unknown) =>
+          key === 'MFA_ENFORCE_FROM' ? '2000-01-01' : def,
+        );
+        const mfa = { enrolmentRequired: jest.fn().mockResolvedValue(enrolmentRequired) };
+        (service as unknown as { mfa: unknown }).mfa = mfa;
+        return mfa;
+      };
+
+      it('refuses to rotate a session whose owner must now hold a factor and has none', async () => {
+        jwt.verifyAsync.mockResolvedValueOnce(validPayload);
+        claimWins();
+        mockPrincipal(users, principalRow());
+        const mfa = withEnforcement(true);
+        const revoke = jest.spyOn(service, 'revokeFamily').mockResolvedValue(undefined);
+
+        await expect(service.refresh('rt')).rejects.toMatchObject({
+          code: ErrorCode.INVALID_REFRESH_TOKEN,
+        });
+        expect(mfa.enrolmentRequired).toHaveBeenCalled();
+        expect(revoke).toHaveBeenCalledWith(FAMILY);
+        expect(jwt.signAsync).not.toHaveBeenCalled(); // no new access token was minted
+      });
+
+      it('still rotates for a user the policy does not require (or who has enrolled)', async () => {
+        jwt.verifyAsync.mockResolvedValueOnce(validPayload);
+        claimWins();
+        mockPrincipal(users, principalRow()); // policy check
+        mockPrincipal(users, principalRow()); // session issue
+        withEnforcement(false);
+
+        const result = await service.refresh('rt');
+        expect(result.user).toEqual(expectedPrincipal);
+      });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('throws INVALID_REFRESH_TOKEN when verification fails', async () => {
@@ -949,6 +1238,19 @@ describe('AuthService', () => {
         code: ErrorCode.INVALID_REFRESH_TOKEN,
       });
       expect(refreshTokens.update).not.toHaveBeenCalled();
+<<<<<<< HEAD
+=======
+      // The outcome a client must NOT read as session loss — and, before this,
+      // the one rotation outcome with no metric and no log at all, which is
+      // why a client that did mistake it for one was invisible here.
+      expect(metrics.recordRefreshRotationEvent).toHaveBeenCalledWith(
+        'concurrent_refused',
+      );
+      // Never mislabelled as theft: that would revoke the winner's family too.
+      expect(metrics.recordRefreshRotationEvent).not.toHaveBeenCalledWith(
+        'reuse_detected',
+      );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('revokes ONLY the family when a consumed token is replayed (AUTH-002)', async () => {
@@ -983,6 +1285,16 @@ describe('AuthService', () => {
         expect.objectContaining({ user: expect.anything() }),
         expect.anything(),
       );
+<<<<<<< HEAD
+=======
+      // Real replay is reported as replay, never as a benign lost race.
+      expect(metrics.recordRefreshRotationEvent).toHaveBeenCalledWith(
+        'reuse_detected',
+      );
+      expect(metrics.recordRefreshRotationEvent).not.toHaveBeenCalledWith(
+        'concurrent_refused',
+      );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('a token retired by logout has no successor, so a replay is reuse of its family alone', async () => {
@@ -1003,11 +1315,23 @@ describe('AuthService', () => {
 
   // ────────────────────────────────── logout ────────────────────────────────
   describe('logout', () => {
-    it('revokes the presented refresh token', async () => {
-      jwt.verifyAsync.mockResolvedValueOnce({ jti: 'jti-1', type: 'refresh' });
+    const JTI = '11111111-1111-4111-8111-111111111111';
+    const FAMILY = '22222222-2222-4222-8222-222222222222';
+
+    it("ends the whole session: every live token in the presented token's family is revoked (SEC-02)", async () => {
+      jwt.verifyAsync.mockResolvedValueOnce({ jti: JTI, type: 'refresh' });
+      refreshTokens.findOne.mockResolvedValueOnce({
+        id: JTI,
+        family_id: FAMILY,
+      });
       await service.logout('rt');
+      expect(refreshTokens.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: JTI } }),
+      );
+      // Family-scoped, not user-scoped: other devices keep their sessions.
+      expect(refreshTokens.update).toHaveBeenCalledTimes(1);
       expect(refreshTokens.update).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'jti-1' }),
+        expect.objectContaining({ family_id: FAMILY }),
         expect.objectContaining({ revoked_at: expect.any(Date) }),
       );
     });
@@ -1016,6 +1340,48 @@ describe('AuthService', () => {
       jwt.verifyAsync.mockRejectedValueOnce(new Error('bad'));
       await expect(service.logout('rt')).resolves.toBeUndefined();
       expect(refreshTokens.update).not.toHaveBeenCalled();
+    });
+
+    it('is a no-op for a token whose jti is not a uuid or matches no row', async () => {
+      jwt.verifyAsync.mockResolvedValueOnce({
+        jti: 'not-a-uuid',
+        type: 'refresh',
+      });
+      await service.logout('rt');
+      jwt.verifyAsync.mockResolvedValueOnce({ jti: JTI, type: 'refresh' });
+      refreshTokens.findOne.mockResolvedValueOnce(null);
+      await service.logout('rt');
+      expect(refreshTokens.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('isSessionLive (SEC-02)', () => {
+    const SID = '33333333-3333-4333-8333-333333333333';
+    let query: jest.Mock;
+    beforeEach(() => {
+      query = jest.fn();
+      (refreshTokens as unknown as { query: jest.Mock }).query = query;
+    });
+
+    it('is live while the family has a live token or a rotation is mid-flight', async () => {
+      query.mockResolvedValueOnce([{ '?column?': 1 }]);
+      await expect(service.isSessionLive(SID)).resolves.toBe(true);
+      const [sql, params] = query.mock.calls[0] as [string, unknown[]];
+      expect(sql).toMatch(/revoked_at IS NULL AND expires_at > now\(\)/);
+      // In-flight rotation: revoked parent, recorded successor not inserted yet.
+      expect(sql).toMatch(/replaced_by_id IS NOT NULL/);
+      expect(sql).toMatch(/NOT EXISTS/);
+      expect(params).toEqual([SID, 10]);
+    });
+
+    it('is ended once nothing in the family is live (logout, logout-all, reuse, offboarding)', async () => {
+      query.mockResolvedValueOnce([]);
+      await expect(service.isSessionLive(SID)).resolves.toBe(false);
+    });
+
+    it('treats a malformed sid as ended without touching the database', async () => {
+      await expect(service.isSessionLive('nope')).resolves.toBe(false);
+      expect(query).not.toHaveBeenCalled();
     });
   });
 
@@ -1203,6 +1569,28 @@ describe('AuthService', () => {
       expect(refreshTokens.update).toHaveBeenCalled(); // revoke all
     });
 
+    it('kills every other outstanding link for the user in the same transaction', async () => {
+      passwordResets.findOne.mockResolvedValueOnce(reset());
+      await service.resetPassword({
+        token: 'tok',
+        newPassword: 'NewPass123!',
+      } as any);
+      expect(dataSource.manager.createQueryBuilder).toHaveBeenCalled();
+    });
+
+    it('the loser of a double submit changes nothing: claim affects 0 rows -> invalid token, password untouched', async () => {
+      passwordResets.findOne.mockResolvedValueOnce(reset());
+      dataSource.manager.update.mockResolvedValueOnce({ affected: 0 });
+      await expect(
+        service.resetPassword({
+          token: 'tok',
+          newPassword: 'NewPass123!',
+        } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.INVALID_RESET_TOKEN });
+      expect(dataSource.manager.update).toHaveBeenCalledTimes(1); // only the claim
+      expect(refreshTokens.update).not.toHaveBeenCalled();
+    });
+
     it('rejects an unknown/used token', async () => {
       passwordResets.findOne.mockResolvedValueOnce(null);
       await expect(
@@ -1277,14 +1665,18 @@ describe('AuthService', () => {
   // ──────────────────────────── buildAuthenticatedUser ──────────────────────
   describe('buildAuthenticatedUser', () => {
     it('flattens roles + permissions and de-duplicates', async () => {
+<<<<<<< HEAD
       users.findOne.mockResolvedValueOnce(principalRow());
+=======
+      mockPrincipal(users, principalRow());
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(service.buildAuthenticatedUser('user-1')).resolves.toEqual(
         expectedPrincipal,
       );
     });
 
     it('maps a null tenant (super-admin) correctly', async () => {
-      users.findOne.mockResolvedValueOnce({
+      mockPrincipal(users, {
         id: 'sa-1',
         email: 'root@platform',
         is_active: true,
@@ -1297,7 +1689,11 @@ describe('AuthService', () => {
     });
 
     it('throws USER_INACTIVE when the user is missing', async () => {
+<<<<<<< HEAD
       users.findOne.mockResolvedValueOnce(null);
+=======
+      mockPrincipal(users, null); // no row at all — LEFT JOIN never applies
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(
         service.buildAuthenticatedUser('nope'),
       ).rejects.toMatchObject({
@@ -1306,10 +1702,14 @@ describe('AuthService', () => {
     });
 
     it('throws USER_INACTIVE when the user is deactivated', async () => {
+<<<<<<< HEAD
       users.findOne.mockResolvedValueOnce({
         ...principalRow(),
         is_active: false,
       });
+=======
+      mockPrincipal(users, { ...principalRow(), is_active: false });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(
         service.buildAuthenticatedUser('user-1'),
       ).rejects.toMatchObject({
@@ -1317,14 +1717,13 @@ describe('AuthService', () => {
       });
     });
 
-    it('tolerates missing userRoles / null role / null permission rows', async () => {
-      users.findOne.mockResolvedValueOnce({
+    it('tolerates a null permission row (LEFT JOIN with an empty rolePermissions set)', async () => {
+      mockPrincipal(users, {
         id: 'user-2',
         email: 'staff@clinic.com',
         is_active: true,
         tenant: { id: 'tenant-1' },
         userRoles: [
-          { role: null }, // skipped (no role)
           {
             role: {
               slug: 'receptionist',
@@ -1342,8 +1741,8 @@ describe('AuthService', () => {
       expect(principal.permissions).toEqual(['customers.read']);
     });
 
-    it('handles a user with an undefined userRoles relation', async () => {
-      users.findOne.mockResolvedValueOnce({
+    it('handles a user with an undefined userRoles relation (zero roles)', async () => {
+      mockPrincipal(users, {
         id: 'user-3',
         email: null,
         is_active: true,
@@ -1358,6 +1757,7 @@ describe('AuthService', () => {
 
   // ─────────────────── buildAuthenticatedUserWithTenant (PERF-BE-003) ───────────────
   describe('buildAuthenticatedUserWithTenant', () => {
+<<<<<<< HEAD
     it('returns the same principal as buildAuthenticatedUser, plus the loaded Tenant row', async () => {
       const row = principalRow();
       users.findOne.mockResolvedValueOnce(row);
@@ -1365,13 +1765,43 @@ describe('AuthService', () => {
         await service.buildAuthenticatedUserWithTenant('user-1');
       expect(principal).toEqual(expectedPrincipal);
       expect(tenant).toBe(row.tenant);
+=======
+    it('returns the same principal as buildAuthenticatedUser, plus the Tenant row folded from the same rows', async () => {
+      const row = {
+        ...principalRow(),
+        tenant: {
+          id: 'tenant-1',
+          name: 'Al-Noor Clinic',
+          approval_status: 'APPROVED',
+          is_active: true,
+        },
+      };
+      mockPrincipal(users, row);
+      const { principal, tenant } =
+        await service.buildAuthenticatedUserWithTenant('user-1');
+      expect(principal).toEqual(expectedPrincipal);
+      // Byte-identical to what ActiveTenantGuard and the one other consumer
+      // (WhatsappAnalyticsController reading `.name`) actually read — not a
+      // reference-equal object any more (it's rebuilt from flat rows, not
+      // hydrated by TypeORM), but the same fields with the same values.
+      expect(tenant).toMatchObject({
+        id: 'tenant-1',
+        name: 'Al-Noor Clinic',
+        approval_status: 'APPROVED',
+        is_active: true,
+      });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // The tenant is never merged into the principal — guards against a future
       // regression that would leak it through GET /auth/me.
       expect((principal as any).tenant).toBeUndefined();
     });
 
     it('returns tenant: null for a super-admin / no-tenant user', async () => {
+<<<<<<< HEAD
       users.findOne.mockResolvedValueOnce({
+=======
+      mockPrincipal(users, {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         id: 'sa-1',
         email: 'root@platform',
         is_active: true,
@@ -1385,10 +1815,14 @@ describe('AuthService', () => {
     });
 
     it('throws USER_INACTIVE when the user is deactivated, same as buildAuthenticatedUser', async () => {
+<<<<<<< HEAD
       users.findOne.mockResolvedValueOnce({
         ...principalRow(),
         is_active: false,
       });
+=======
+      mockPrincipal(users, { ...principalRow(), is_active: false });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await expect(
         service.buildAuthenticatedUserWithTenant('user-1'),
       ).rejects.toMatchObject({
@@ -1397,6 +1831,252 @@ describe('AuthService', () => {
     });
   });
 
+<<<<<<< HEAD
+=======
+  // ───────── P5-1 (015-db-api-efficiency-audit, AUTH-001) — loadPrincipal ─────────
+  //
+  // T031: a differential test over a fixture matrix, asserting the query-
+  // builder-based `loadPrincipal` resolves EXACTLY the role/permission sets
+  // the old `findOne({ relations })` fold algorithm would have produced from
+  // the same underlying data — a dropped permission is a lockout, an extra
+  // one is privilege escalation (Constitution VII). `expectedFor()` below
+  // independently re-implements that old fold (dedupe via Set, skip nulls)
+  // over the fixture's nested shape, so this is a genuine comparison against
+  // the pre-change algorithm's semantics, not a tautology against whatever
+  // the current code happens to output.
+  describe('loadPrincipal — differential across role fixtures (T031, AUTH-001)', () => {
+    type RoleFixture = { slug: string; permissions: string[] };
+    const buildRow = (opts: {
+      id: string;
+      email?: string | null;
+      fullName?: string | null;
+      isActive?: boolean;
+      tenant?: { id: string } | null;
+      roles?: RoleFixture[];
+    }) => ({
+      id: opts.id,
+      email: opts.email ?? null,
+      full_name: opts.fullName ?? null,
+      is_active: opts.isActive ?? true,
+      tenant: opts.tenant ?? null,
+      userRoles: (opts.roles ?? []).map((r) => ({
+        role: {
+          slug: r.slug,
+          rolePermissions: r.permissions.map((p) => ({
+            permission: { slug: p },
+          })),
+        },
+      })),
+    });
+
+    // Independent re-implementation of the OLD entity-relations fold, over
+    // the fixture's nested shape — deliberately NOT calling any AuthService
+    // code, so this is a real second source of truth to diff against.
+    const expectedFor = (row: ReturnType<typeof buildRow>) => {
+      const roleSlugs = new Set<string>();
+      const permissionSlugs = new Set<string>();
+      for (const ur of row.userRoles ?? []) {
+        if (!ur.role) continue;
+        roleSlugs.add(ur.role.slug);
+        for (const rp of ur.role.rolePermissions ?? []) {
+          if (rp.permission) permissionSlugs.add(rp.permission.slug);
+        }
+      }
+      return {
+        id: row.id,
+        tenantId: row.tenant?.id ?? null,
+        email: row.email,
+        fullName: row.full_name,
+        roles: [...roleSlugs],
+        permissions: [...permissionSlugs],
+      };
+    };
+
+    const FIXTURES: Record<string, ReturnType<typeof buildRow>> = {
+      owner: buildRow({
+        id: 'u-owner',
+        email: 'owner@t1.test',
+        tenant: { id: 'tenant-1' },
+        roles: [
+          {
+            slug: ROLE.OWNER,
+            permissions: [
+              'appointments.read',
+              'appointments.create',
+              'staff.manage',
+            ],
+          },
+        ],
+      }),
+      manager: buildRow({
+        id: 'u-mgr',
+        email: 'mgr@t1.test',
+        tenant: { id: 'tenant-1' },
+        roles: [
+          {
+            slug: ROLE.MANAGER,
+            permissions: ['appointments.read', 'staff.manage'],
+          },
+        ],
+      }),
+      'doctor (ownership-scoped)': buildRow({
+        id: 'u-doc',
+        email: 'doc@t1.test',
+        tenant: { id: 'tenant-1' },
+        roles: [{ slug: ROLE.DOCTOR, permissions: ['appointments.read_own'] }],
+      }),
+      receptionist: buildRow({
+        id: 'u-rec',
+        email: 'rec@t1.test',
+        tenant: { id: 'tenant-1' },
+        roles: [
+          {
+            slug: ROLE.RECEPTIONIST,
+            permissions: ['appointments.read', 'customers.read'],
+          },
+        ],
+      }),
+      'platform support': buildRow({
+        id: 'u-sup',
+        email: 'sup@platform.test',
+        tenant: null,
+        roles: [
+          {
+            slug: ROLE.PLATFORM_SUPPORT,
+            permissions: ['support.tickets.read'],
+          },
+        ],
+      }),
+      'super-admin (tenantId: null)': buildRow({
+        id: 'u-sa',
+        email: 'sa@platform.test',
+        tenant: null,
+        roles: [
+          { slug: ROLE.SUPER_ADMIN, permissions: ['platform.settings.manage'] },
+        ],
+      }),
+      "custom 'other' role": buildRow({
+        id: 'u-other',
+        email: 'other@t2.test',
+        tenant: { id: 'tenant-2' },
+        roles: [{ slug: 'other', permissions: ['custom.permission'] }],
+      }),
+      'two-role user (overlapping permission de-duplicated)': buildRow({
+        id: 'u-two',
+        email: 'two@t1.test',
+        tenant: { id: 'tenant-1' },
+        roles: [
+          {
+            slug: ROLE.OWNER,
+            permissions: ['appointments.read', 'staff.manage'],
+          },
+          {
+            slug: ROLE.DOCTOR,
+            permissions: ['appointments.read_own', 'appointments.read'],
+          },
+        ],
+      }),
+      'zero-role user': buildRow({
+        id: 'u-zero',
+        email: 'zero@t1.test',
+        tenant: { id: 'tenant-1' },
+        roles: [],
+      }),
+    };
+
+    it.each(Object.entries(FIXTURES))(
+      '%s: resolves byte-identical role/permission sets to the pre-change fold',
+      async (_label, row) => {
+        mockPrincipal(users, row);
+        const principal = await service.buildAuthenticatedUser(row.id);
+        expect(principal).toEqual(expectedFor(row));
+      },
+    );
+
+    it('inactive user (from the fixture matrix) throws USER_INACTIVE', async () => {
+      mockPrincipal(users, { ...FIXTURES.owner, is_active: false });
+      await expect(
+        service.buildAuthenticatedUser(FIXTURES.owner.id),
+      ).rejects.toMatchObject({ code: ErrorCode.USER_INACTIVE });
+    });
+
+    it('missing user (no row returned at all) throws USER_INACTIVE', async () => {
+      mockPrincipal(users, null);
+      await expect(
+        service.buildAuthenticatedUser('does-not-exist'),
+      ).rejects.toMatchObject({ code: ErrorCode.USER_INACTIVE });
+    });
+  });
+
+  // T033: the property a differential test on VALUES cannot see — that the
+  // fix is actually ONE round trip, not two.
+  describe('loadPrincipal — single-statement guarantee (T033, AUTH-001)', () => {
+    it('issues exactly one query per buildAuthenticatedUser call (spy on the query runner)', async () => {
+      const qb = mockPrincipal(users, principalRow());
+      await service.buildAuthenticatedUser('user-1');
+
+      // Exactly one createQueryBuilder() — the single entry point to the DB
+      // for this call — and no fallback to the old findOne/relations path.
+      expect(users.createQueryBuilder).toHaveBeenCalledTimes(1);
+      expect(users.findOne).not.toHaveBeenCalled();
+      expect(qb.getRawMany).toHaveBeenCalledTimes(1);
+      // No pagination branch entered — the specific TypeORM behaviour
+      // (research.md R-01/R-10) that turns a joined read into two queries.
+      expect(qb.take).not.toHaveBeenCalled();
+      expect(qb.skip).not.toHaveBeenCalled();
+      expect(qb.limit).not.toHaveBeenCalled();
+      expect(qb.offset).not.toHaveBeenCalled();
+    });
+
+    it('issues exactly one query per buildAuthenticatedUserWithTenant call', async () => {
+      const qb = mockPrincipal(users, principalRow());
+      await service.buildAuthenticatedUserWithTenant('user-1');
+
+      expect(users.createQueryBuilder).toHaveBeenCalledTimes(1);
+      expect(qb.getRawMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('USER_INACTIVE for an inactive user (statement-count context)', async () => {
+      mockPrincipal(users, { ...principalRow(), is_active: false });
+      await expect(
+        service.buildAuthenticatedUser('user-1'),
+      ).rejects.toMatchObject({ code: ErrorCode.USER_INACTIVE });
+    });
+
+    it('USER_INACTIVE for a missing user (statement-count context)', async () => {
+      mockPrincipal(users, null);
+      await expect(
+        service.buildAuthenticatedUser('nope'),
+      ).rejects.toMatchObject({ code: ErrorCode.USER_INACTIVE });
+    });
+
+    it('preloadedTenant: set (non-null) on a tenant user, null on a super-admin, and never present on the principal', async () => {
+      mockPrincipal(users, {
+        ...principalRow(),
+        tenant: {
+          id: 'tenant-1',
+          approval_status: 'APPROVED',
+          is_active: true,
+        },
+      });
+      const withTenant =
+        await service.buildAuthenticatedUserWithTenant('user-1');
+      expect(withTenant.tenant).not.toBeNull();
+      expect((withTenant.principal as any).tenant).toBeUndefined();
+
+      mockPrincipal(users, {
+        id: 'sa-1',
+        is_active: true,
+        tenant: null,
+        userRoles: [{ role: { slug: 'super_admin', rolePermissions: [] } }],
+      });
+      const superAdmin = await service.buildAuthenticatedUserWithTenant('sa-1');
+      expect(superAdmin.tenant).toBeNull();
+      expect((superAdmin.principal as any).tenant).toBeUndefined();
+    });
+  });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // ───────────────────────────── token TTL parsing ──────────────────────────
   // Exercises the private ttlToMs branches (unit default + no-match) via login,
   // which signs tokens through issueTokens using the configured TTL strings.
@@ -1436,11 +2116,11 @@ describe('AuthService', () => {
           tenant: { id: 'tenant-1' },
         },
       ]); // validateCredentials
-      users.findOne.mockResolvedValueOnce(principalRow()); // buildAuthenticatedUser
+      mockPrincipal(users, principalRow()); // buildAuthenticatedUser
       bcryptCompare.mockResolvedValueOnce(true);
     };
 
-    it('parses a unit-less TTL ("900") as seconds', async () => {
+    it('parses a unit-less TTL ("900") as seconds, ±10% P1.2 jitter', async () => {
       primeLogin();
       const svc = buildWithConfig({
         JWT_ACCESS_TTL: '900',
@@ -1449,8 +2129,38 @@ describe('AuthService', () => {
       const result = await svc.login({
         email: 'a@b.com',
         password: 'pw',
+<<<<<<< HEAD
       } as any);
       expect(result.expiresIn).toBe(900); // 900s → 900_000ms → /1000
+=======
+      } as any) as AuthResult;
+      // 900s → 900_000ms base, jittered ±10% (P1.2 / MS-008 — de-synchronizes
+      // a cohort's token expiry so a mass session-expiry event doesn't
+      // produce a mass-reauth burst). Exact 900 is no longer expected.
+      expect(result.expiresIn).toBeGreaterThanOrEqual(810);
+      expect(result.expiresIn).toBeLessThanOrEqual(990);
+    });
+
+    it('applies jitter freshly on every issuance — two logins are not forced to the same TTL', async () => {
+      primeLogin();
+      const svc = buildWithConfig({
+        JWT_ACCESS_TTL: '900',
+        JWT_REFRESH_TTL: '7d',
+      });
+      const seen = new Set<number>();
+      for (let i = 0; i < 20; i++) {
+        primeLogin();
+        const result = await svc.login({
+          email: 'a@b.com',
+          password: 'pw',
+        } as any) as AuthResult;
+        seen.add(result.expiresIn);
+      }
+      // Overwhelmingly unlikely to collapse to a single value across 20
+      // independent draws from a continuous ±10% range unless jitter isn't
+      // actually being applied per-call.
+      expect(seen.size).toBeGreaterThan(1);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
 
     it('treats an unparseable TTL as 0 (defensive no-match branch)', async () => {
@@ -1462,7 +2172,11 @@ describe('AuthService', () => {
       const result = await svc.login({
         email: 'a@b.com',
         password: 'pw',
+<<<<<<< HEAD
       } as any);
+=======
+      } as any) as AuthResult;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(result.expiresIn).toBe(0);
     });
   });
@@ -1506,7 +2220,11 @@ describe('AuthService', () => {
           tenant: { id: 'tenant-1' },
         },
       ]);
+<<<<<<< HEAD
       users.findOne.mockResolvedValueOnce(principalRow());
+=======
+      mockPrincipal(users, principalRow());
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       bcryptCompare.mockResolvedValueOnce(true);
     };
 

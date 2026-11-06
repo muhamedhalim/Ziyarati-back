@@ -35,23 +35,58 @@ export class WhatsappTemplateButtonDto {
   @IsIn(WHATSAPP_TEMPLATE_BUTTON_TYPES)
   type!: string;
 
+<<<<<<< HEAD
   @ApiProperty({ description: 'Button label shown to the recipient.', example: 'Confirm', maxLength: 25 })
+=======
+  @ApiProperty({
+    description: 'Button label shown to the recipient.',
+    example: 'Confirm',
+    maxLength: 25,
+  })
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @IsString()
   @MinLength(1)
   @MaxLength(25)
   text!: string;
 
+<<<<<<< HEAD
   @ApiPropertyOptional({ description: 'Destination for a `URL` button.', example: 'https://ziyaratech.com/appointments' })
+=======
+  @ApiPropertyOptional({
+    description: 'Destination for a `URL` button.',
+    example: 'https://ziyaratech.com/appointments',
+  })
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @IsOptional()
   @IsString()
   @MaxLength(2000)
   url?: string;
 
+<<<<<<< HEAD
   @ApiPropertyOptional({ description: 'E.164 number for a `PHONE_NUMBER` button.', example: '+966501234567' })
+=======
+  @ApiPropertyOptional({
+    description: 'E.164 number for a `PHONE_NUMBER` button.',
+    example: '+966501234567',
+  })
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @IsOptional()
   @IsString()
   @MaxLength(20)
   phoneNumber?: string;
+<<<<<<< HEAD
+=======
+
+  @ApiPropertyOptional({
+    description:
+      'Complete sample link for a `URL` button whose `url` ends in `{{1}}` (Meta requires it).',
+    example: 'https://app.example.com/appointment-action/abc123',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  example?: string;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 /**
@@ -100,7 +135,14 @@ export class WhatsappTemplateComponentDto {
   @MaxLength(300, { each: true })
   example?: string[];
 
+<<<<<<< HEAD
   @ApiPropertyOptional({ type: [WhatsappTemplateButtonDto], description: 'Buttons for a BUTTONS component (max 3).' })
+=======
+  @ApiPropertyOptional({
+    type: [WhatsappTemplateButtonDto],
+    description: 'Buttons for a BUTTONS component (max 3).',
+  })
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(3)
@@ -136,7 +178,12 @@ export class CreateWhatsappTemplateDto {
   @MinLength(1)
   @MaxLength(100)
   @Matches(WHATSAPP_TEMPLATE_NAME_PATTERN, {
+<<<<<<< HEAD
     message: 'name must contain only lower-case letters, digits and underscores',
+=======
+    message:
+      'name must contain only lower-case letters, digits and underscores',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   })
   name!: string;
 
@@ -150,7 +197,12 @@ export class CreateWhatsappTemplateDto {
   @MinLength(2)
   @MaxLength(10)
   @Matches(WHATSAPP_TEMPLATE_LANGUAGE_PATTERN, {
+<<<<<<< HEAD
     message: 'language must be a Meta language code such as `en`, `en_US` or `ar`',
+=======
+    message:
+      'language must be a Meta language code such as `en`, `en_US` or `ar`',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   })
   language!: string;
 
@@ -182,4 +234,18 @@ export class CreateWhatsappTemplateDto {
   @IsOptional()
   @IsUUID()
   accountId?: string;
+<<<<<<< HEAD
+=======
+
+  @ApiPropertyOptional({
+    description:
+      'Which trusted data source fills each BODY placeholder when a notification rule sends this template: `{ "1": "patient_name", "2": "appointment_date" }`. Optional — it can also be set later. Keys must be placeholders the body declares; values must be one of the closed set returned by `GET /whatsapp/templates/variable-sources`.',
+    type: 'object',
+    additionalProperties: { type: 'string' },
+    example: { '1': 'patient_name', '2': 'appointment_date' },
+  })
+  @IsOptional()
+  @IsObject()
+  variableMapping?: Record<string, string>;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }

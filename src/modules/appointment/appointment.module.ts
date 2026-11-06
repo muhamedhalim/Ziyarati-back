@@ -9,6 +9,7 @@ import { AppointmentStatusLog } from '../../entities/Calendar&Appointments/Appoi
 import { AppointmentNote } from '../../entities/Calendar&Appointments/AppointmentNote';
 import { AppointmentReschedule } from '../../entities/Calendar&Appointments/AppointmentReschedule';
 import { AppointmentCancellation } from '../../entities/Calendar&Appointments/AppointmentCancellation';
+import { ScheduledNotification } from '../../entities/Notifications/ScheduledNotification';
 
 // Reviews + referenced resources (read-only validation: same-tenant checks)
 import { CustomerReview } from '../../entities/CRM/CustomerReview';
@@ -18,11 +19,18 @@ import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { Service } from '../../entities/Services/Service';
 
 import { SchedulingModule } from '../scheduling/scheduling.module';
+import { ActivityLogModule } from '../activity-log/activity-log.module';
 import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
+// The single answer to "can this clinic collect an online booking payment?" — config +
+// DataSource only, so it does not pull the payments module into the appointments domain.
+import { PaymentsCoreModule } from '../payments/payments-core.module';
+// Sales ledger written when a consultation starts (IN_PROGRESS).
+import { ConsultationSalesModule } from '../consultation-sales/consultation-sales.module';
 
 import { AppointmentsService } from './appointment.service';
 import { AppointmentReviewService } from './appointment-review.service';
 import { AppointmentPaymentListener } from './appointment-payment.listener';
+import { AppointmentAuditService } from './appointment-audit.service';
 import { AppointmentController } from './appointment.controller';
 import { ReviewController } from './review.controller';
 
@@ -53,16 +61,32 @@ import { ReviewController } from './review.controller';
       Customer,
       StaffProfile,
       Service,
+      ScheduledNotification,
     ]),
     // The single availability engine — every booking path validates through it.
     SchedulingModule,
     // Usage-quota enforcement (UsageService) for appointment creation.
     SubscriptionBillingModule,
+    // OnlinePaymentCapabilityService: decides PENDING_PAYMENT vs CONFIRMED at booking.
+    PaymentsCoreModule,
+    ConsultationSalesModule,
+    // The single clinic-wide audit INSERT path (ActivityAuditService), which
+    // AppointmentAuditService delegates to.
+    ActivityLogModule,
   ],
   controllers: [AppointmentController, ReviewController],
   // AppointmentPaymentListener bridges verified payment events → booking
   // confirmation (the ONLY payment-driven confirmation path; no redirects).
-  providers: [AppointmentsService, AppointmentReviewService, AppointmentPaymentListener],
-  exports: [AppointmentsService, AppointmentReviewService],
+  providers: [
+    AppointmentsService,
+    AppointmentReviewService,
+    AppointmentPaymentListener,
+    AppointmentAuditService,
+  ],
+  exports: [
+    AppointmentsService,
+    AppointmentReviewService,
+    AppointmentAuditService,
+  ],
 })
 export class AppointmentModule {}

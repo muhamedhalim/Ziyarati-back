@@ -5,6 +5,7 @@ import { Repository } from 'typeorm';
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
 import { User } from '../../entities/Auth&RBAC/User';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
+import { LOG_EVENT } from '../../common/logging/log-events';
 
 export const API_KEY_AUDIT_ACTION = {
   CREATE: 'api_key.create',
@@ -33,18 +34,33 @@ export class ApiKeyAuditService {
     private readonly auditLogs: Repository<AuditLog>,
   ) {}
 
+  /**
+   * `tenantId` is `null` only for a platform-level key (contract C11 — no
+   * tenant owns it). `AuditLog.tenant` is itself nullable for exactly this
+   * case.
+   */
   async record(
     action: ApiKeyAuditAction,
-    tenantId: string,
+    tenantId: string | null,
     userId: string | undefined,
     keyId: string,
     ip: string | undefined,
     details?: Record<string, unknown>,
   ): Promise<void> {
+    // Operational breadcrumb alongside the durable audit row (LOGGING.md).
+    // Ids and the action only — never the key value or its prefix/details.
+    this.logger.log({
+      event: LOG_EVENT.AUTH_API_KEY_CHANGED,
+      message: `API key ${action}`,
+      action,
+      api_key_id: keyId,
+      tenant_id: tenantId ?? undefined,
+      user_id: userId,
+    });
     try {
       await this.auditLogs.save(
         this.auditLogs.create({
-          tenant: { id: tenantId } as Tenant,
+          tenant: tenantId ? ({ id: tenantId } as Tenant) : undefined,
           user: userId ? ({ id: userId } as User) : undefined,
           action,
           entity_type: 'ApiKey',

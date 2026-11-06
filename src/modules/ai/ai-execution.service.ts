@@ -1,8 +1,13 @@
+<<<<<<< HEAD
 import { Injectable, Logger } from '@nestjs/common';
+=======
+import { AI_CHANNEL } from '../ai-orchestrator/ai-channel.constants';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { DataSource, EntityManager, Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 
 import { AiConversation } from '../../entities/AI Agent/AiConversation';
@@ -30,24 +35,40 @@ import {
   AiToolDispatchService,
   ToolContext,
 } from './tools/ai-tool-dispatch.service';
+<<<<<<< HEAD
 import { AI_TOOLS, AI_TOOL_PERMISSION } from './tools/ai-tools.constants';
+=======
+import {
+  AI_TOOLS,
+  AI_TOOL_PERMISSION,
+  WHATSAPP_CHANNEL_TOOL_NAMES,
+  WHATSAPP_ONLY_TOOL_NAMES,
+} from './tools/ai-tools.constants';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   AI_PUBLIC_BOOKING_TOOLS,
   BOOKING_CONTEXT_MUTATING_TOOLS,
   PUBLIC_DISCOVERY_TOOL_NAMES,
 } from './tools/ai-public-booking-tools.constants';
 import { PublicBookingContextService } from '../public-booking/public-booking-context.service';
+<<<<<<< HEAD
 import { AiAttachmentStagingService } from '../ai-attachment/ai-attachment-staging.service';
 import { ConversationSessionService } from '../ai-orchestrator/conversation-session.service';
 import type { ConversationAttachment } from '../ai-orchestrator/ai-channel.constants';
 import { MAX_ATTACHMENTS_PER_CONVERSATION } from '../ai-attachment/ai-attachment.constants';
 import type { AttachmentPromptInput } from './prompt/ai-prompt-budget.service';
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   AI_ADMIN_TOOLS,
   AI_ADMIN_TOOL_PERMISSION,
   AiAdminToolName,
 } from './tools/ai-admin-tools.constants';
 import { AiMetricsService } from './ai-metrics.service';
+<<<<<<< HEAD
+=======
+import { MetricsService } from '../../metrics/metrics.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   AiToolCall,
   AiToolDefinition,
@@ -55,7 +76,6 @@ import {
 import {
   AI_CONVERSATION_STATUS,
   AI_MESSAGE_ROLE,
-  currentPeriodMonth,
 } from './ai.constants';
 import {
   AI_FEATURE,
@@ -68,15 +88,41 @@ import {
   ProcessingDescriptor,
 } from './execution/ai-processing-policy.service';
 import { HandoverCustomerRepliedEvent } from '../../events/handover.events';
+<<<<<<< HEAD
+=======
+import { AiPromptService } from './ai-prompt.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   AiPromptBudgetService,
   PromptBudgetTelemetry,
 } from './prompt/ai-prompt-budget.service';
 import {
+<<<<<<< HEAD
   DEFAULT_ASSISTANT_SYSTEM_PROMPT,
   DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT,
 } from './prompt/default-system-prompt';
+=======
+  composeClinicDirectives,
+  composeClinicInstructions,
+  DEFAULT_ASSISTANT_SYSTEM_PROMPT,
+  DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT,
+  DEFAULT_WHATSAPP_SYSTEM_PROMPT,
+} from './prompt/default-system-prompt';
+import {
+  buildDisclosureIndex,
+  checkDisclosure,
+  type DisclosureIndex,
+} from './guardrails/prompt-disclosure';
+import {
+  looksLikeCode,
+  scopeRefusal,
+  screenUserMessage,
+  type ScopeCategory,
+} from './guardrails/scope-guard';
+import { describeToday } from './prompt/turn-clock';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AiCostLedgerService } from './cost/ai-cost-ledger.service';
+import { AiUsageMeteringService } from './execution/ai-usage-metering.service';
 import { PRICING_STATUS } from './cost/ai-price-catalog.service';
 import { AiRequestExecutionService } from './idempotency/ai-request-execution.service';
 import { AiModelRouterService } from './routing/ai-model-router.service';
@@ -84,8 +130,38 @@ import { findModel } from './routing/ai-model-registry';
 import { SystemSettingService } from '../platform/system-setting.service';
 import { SettingKey } from '../platform/settings.registry';
 
-/** Bounds the tool-calling loop so a misbehaving model can't spin indefinitely. */
+/**
+ * Bounds the ROUNDS of tool calls in a turn so a misbehaving model can't spin
+ * indefinitely. A turn that spends them all gets ONE more, tool-less completion
+ * (see TOOL_BUDGET_SPENT_NOTICE), so a turn makes at most MAX_TOOL_ITERATIONS + 1
+ * provider calls.
+ */
 const MAX_TOOL_ITERATIONS = 4;
+
+/**
+ * F-15. What the model is told on the extra, tool-less completion that follows a
+ * spent tool budget.
+ *
+ * WHY THERE IS ONE. The loop used to stop at the end of the LAST tool round and
+ * answer with a canned line — so whatever that round did (a booking included) was
+ * executed and never shown to the model, and the patient was told nothing about
+ * it. The WhatsApp booking chain (branches → doctors/services/insurance →
+ * availability → book) needs four tool rounds and then an answer, which is one
+ * completion more than the loop allowed: the book call ran on the last round and
+ * its outcome was thrown away. Tools are withheld on this completion, so it cannot
+ * extend the loop — it can only report.
+ */
+const TOOL_BUDGET_SPENT_NOTICE =
+  'Tool calls are no longer available for this reply. Answer the person now, using only what the tool results above returned. If something is still missing, say exactly what and ask for it. Never say an action succeeded unless a tool result above says so.';
+
+/**
+ * F-15. The last resort when even the tool-less completion comes back empty.
+ * Deliberately claims nothing — no success, no failure, no time, no promise — and
+ * covers both product languages, as the WhatsApp turn-failed fallback does.
+ */
+const TOOL_LOOP_FALLBACK_TEXT =
+  'Sorry, I could not finish that reply. Please send your last message again, or ask to speak with the clinic team.\n' +
+  'عذرًا، لم أتمكن من إكمال الرد. يُرجى إعادة إرسال رسالتك الأخيرة أو طلب التحدث مع فريق العيادة.';
 
 interface TurnAccounting {
   cachedInputTokens: number;
@@ -159,6 +235,11 @@ export class AiExecutionService {
   private readonly logger = new Logger('AiExecutionService');
   /** AI-023 (FR-048): the per-round-trip tool-call fan-out cap, read from config. */
   private readonly maxToolCallsPerIteration: number;
+<<<<<<< HEAD
+=======
+  /** Final-row persistence + usage/quota metering shared by both turn paths. */
+  private readonly metering: AiUsageMeteringService;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   constructor(
     @InjectRepository(AiConversation)
@@ -192,6 +273,7 @@ export class AiExecutionService {
      * what finally shows them to the model.
      */
     private readonly bookingContext: PublicBookingContextService,
+<<<<<<< HEAD
     /**
      * Redeems files the visitor uploaded before this turn. Read-only custody:
      * nothing here ever WRITES a staged attachment — that is the guest upload
@@ -202,6 +284,14 @@ export class AiExecutionService {
     /** Persists the redeemed descriptors onto the conversation's session jsonb. */
     private readonly sessions: ConversationSessionService,
   ) {
+=======
+    /** The clinic's active directives (Prompts tab), loaded per turn. */
+    private readonly directives: AiPromptService,
+    /** Fleet-level counters. Optional: a missing counter must never cost a turn. */
+    @Optional() private readonly platformMetrics?: MetricsService,
+  ) {
+    this.metering = new AiUsageMeteringService(this.dataSource, this.usage);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // AI-023 (FR-048, R7): read once at construction — same posture as
     // MAX_TOOL_ITERATIONS being a fixed module constant; this bound is
     // config-driven (env-tunable) rather than a hardcoded constant, but is
@@ -253,6 +343,28 @@ export class AiExecutionService {
   }
 
   /**
+<<<<<<< HEAD
+=======
+   * The platform's configured model — `ai.default_model` from
+   * `/platform/system-settings` — handed to the router as the default it lands
+   * on when nothing more specific applies.
+   *
+   * The exact counterpart of `resolveTemperature` above, and it exists for the
+   * same reason: the guest/public widget runs against the discovery tenant with
+   * no `AiAgent` row, so without this the setting would govern only agents
+   * created after it was changed, and the widget would run on whatever
+   * `AI_FALLBACK_MODEL` said. That is what made the setting a seed value rather
+   * than the platform's model configuration.
+   *
+   * `getTyped` is served from `SystemSettingService`'s 30 s in-process cache, so
+   * this adds no per-message query (see the caching note on that class).
+   */
+  private async resolveDefaultModel(): Promise<string> {
+    return this.platformSettings.getTyped<string>(SettingKey.AI_DEFAULT_MODEL);
+  }
+
+  /**
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * Maps a failed turn to the error the caller sees WITHOUT losing the real
    * cause. Both turn paths (`sendMessage`, `streamMessage`) used to collapse
    * any non-`AppError` into a bare INTERNAL_ERROR and drop the original
@@ -323,6 +435,10 @@ export class AiExecutionService {
     let requestClaimed = false;
     let providerStarted = false;
     let quotaReserved = false;
+<<<<<<< HEAD
+=======
+    let quotaFundedBy: 'plan' | 'credit' | 'none' = 'plan';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const channel = transport;
     let logicalChannel = 'API';
     let routeForMetric = 'ai.chat.api';
@@ -335,6 +451,10 @@ export class AiExecutionService {
     let processing: ProcessingDescriptor = DEFAULT_PROCESSING_DESCRIPTOR;
     let modelForMetric = 'noop';
     let providerForMetric = 'unknown';
+    // F-20: WHO the cost/usage rows of this turn are attributed to. The conversation
+    // tenant unless a guest has chosen a clinic (see `meterTenantFor`) — assigned once
+    // that is known, so a turn that fails earlier still lands on the conversation tenant.
+    let meterTenantId = tenantId;
     try {
       const aiConv = await this.aiConversations.findOne({
         where: { id: aiConversationId, tenant: { id: tenantId } },
@@ -371,7 +491,10 @@ export class AiExecutionService {
           fallback: boolean;
           lastTool?: { name: string; result: Record<string, unknown> };
         }>(tenantId, requestKey);
-        if (replay) return replay;
+        if (replay) {
+          this.assertReplayBelongsTo(replay, aiConversationId);
+          return replay;
+        }
       }
       if (claim !== 'CLAIMED') {
         throw new AppError(ErrorCode.CONFLICT, {
@@ -414,6 +537,33 @@ export class AiExecutionService {
         dataSensitivity: 'SENSITIVE',
       });
 
+<<<<<<< HEAD
+=======
+      // F-10: an unambiguous role-change, prompt-extraction, code, creative-writing,
+      // arithmetic or trivia ask on a surface strangers reach is answered with a
+      // fixed redirect HERE — before the quota is reserved, before retrieval, before
+      // any model or tool call — so it costs nothing and cannot be talked round.
+      if (this.scopeGuardActive(channel)) {
+        const verdict = screenUserMessage(dto.content);
+        if (verdict.blocked && verdict.category) {
+          return await this.answerOutOfScope({
+            tenantId,
+            session: aiConv.session,
+            aiConversationId,
+            linkedConversationId,
+            content: dto.content,
+            requestKey,
+            channel,
+            route: routeForMetric,
+            feature: featureForMetric,
+            processing,
+            turnStart,
+            category: verdict.category,
+          });
+        }
+      }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // Quota pre-check (blocks a tenant already over its monthly token cap).
       // FND-034: reserves 1 token's worth of headroom ATOMICALLY (closing the
       // check-then-act race — see UsageService.incrementIfWithinLimit). The
@@ -427,7 +577,11 @@ export class AiExecutionService {
         1,
       );
       if (!admission.applied) {
+<<<<<<< HEAD
         throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+=======
+        throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           message: `Usage limit reached for ${USAGE_METRIC.AI_TOKENS} (${admission.used}/${admission.limit})`,
           publicContext: {
             metric: USAGE_METRIC.AI_TOKENS,
@@ -438,13 +592,18 @@ export class AiExecutionService {
         });
       }
       quotaReserved = true;
+<<<<<<< HEAD
+=======
+      quotaFundedBy = admission.fundedBy;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // From this point onward the turn can persist input, buy a RAG embedding,
       // or execute a provider/tool. A crash has an unknown replay outcome.
       await this.requests.markProviderStarted(tenantId, requestKey);
       providerStarted = true;
 
       // 1) persist the user message (own write — not held across the LLM round-trips).
-      await this.messages.save(
+      //    Its id is this turn's identity for the tool confirmation gate (F-04).
+      const userMessage = await this.messages.save(
         this.messages.create({
           ai_conversation_id: aiConversationId,
           tenant: { id: tenantId } as Tenant,
@@ -481,6 +640,10 @@ export class AiExecutionService {
         aiConv.session,
         tenantId,
       );
+<<<<<<< HEAD
+=======
+      meterTenantId = this.meterTenantFor(tenantId, knowledgeTenantId);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const chunks = await this.rag.retrieve(
         knowledgeTenantId,
         agent?.id ?? null,
@@ -513,6 +676,10 @@ export class AiExecutionService {
         tenantId,
         conversationId: aiConversationId,
         legacyModel: agent?.model,
+<<<<<<< HEAD
+=======
+        platformDefaultModel: await this.resolveDefaultModel(),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         feature: featureForMetric,
         route,
         processing: {
@@ -523,7 +690,12 @@ export class AiExecutionService {
       });
       // `definition` is present only when routing is active; on the flag-off
       // path the registry is consulted directly so per-model budgeting applies
+<<<<<<< HEAD
       // either way. Undefined for an unregistered model → global fallback.
+=======
+      // either way. Always resolves now: `routed.model` is guaranteed to be a
+      // registered id on every branch.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const modelDefinition = routed.definition ?? findModel(routed.model);
       const temperature = await this.resolveTemperature(agent);
 
@@ -532,8 +704,22 @@ export class AiExecutionService {
       // `applyPromptDisclosureCheck` protects from being recited back. Passing
       // the default to the former but `undefined` to the latter would have made
       // the platform prompt the one prompt the disclosure gate did not cover.
+<<<<<<< HEAD
       const effectiveSystemPrompt =
         agent?.system_prompt?.trim() || this.defaultSystemPrompt();
+=======
+      const clinicDirectives = await this.loadClinicDirectives(
+        knowledgeTenantId,
+        tenantId,
+        agent,
+      );
+      const { corePrompt, clinicInstructions, effectiveSystemPrompt } =
+        this.composeSystemPrompt(channel, agent, clinicDirectives);
+      // F-10: the redirect a code reply is swapped for — set only where the guard applies.
+      const scopeRedirect = this.scopeGuardActive(channel)
+        ? scopeRefusal(dto.content)
+        : undefined;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       // The booking selections this conversation already established, re-proved
       // against the database. Pinned into the prompt so a public turn continues
@@ -542,6 +728,7 @@ export class AiExecutionService {
       const bookingContext = await this.buildBookingContext(
         tenantId,
         aiConversationId,
+<<<<<<< HEAD
       );
 
       // Files the visitor attached, claimed for this conversation. Runs
@@ -556,6 +743,15 @@ export class AiExecutionService {
 
       const built = this.budgets.build({
         systemPrompt: effectiveSystemPrompt,
+=======
+        channel,
+      );
+
+      const built = this.budgets.build({
+        systemPrompt: corePrompt,
+        agentInstructions: clinicInstructions,
+        clinicDirectives,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         bookingContext,
         ragChunks: chunks,
         attachments,
@@ -563,7 +759,11 @@ export class AiExecutionService {
         history: recent
           .reverse()
           .map((m) => ({ role: this.mapRole(m.role), content: m.content })),
+<<<<<<< HEAD
         tools: this.availableTools(),
+=======
+        tools: this.availableTools(channel),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         model: modelDefinition,
       });
       let messages: AiChatMessage[] = built.messages;
@@ -586,6 +786,13 @@ export class AiExecutionService {
         // scoping proves nothing (every guest shares the discovery tenant), so
         // ownership is checked against `session.guestSubject`.
         principal: this.ctx.getUser() ?? undefined,
+<<<<<<< HEAD
+=======
+        channel,
+        turnId: userMessage?.id,
+        // Only what this turn offered the model may be executed (see ToolContext).
+        allowedTools: tools.map((t) => t.name),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       };
 
       let promptTokens = 0;
@@ -612,10 +819,25 @@ export class AiExecutionService {
         pricingStatus: PRICING_STATUS.PRICED,
       };
 
+<<<<<<< HEAD
       for (let i = 0; i < MAX_TOOL_ITERATIONS; i += 1) {
         const fitted = this.budgets.fitRuntime(
           messages,
           tools,
+=======
+      for (let i = 0; i <= MAX_TOOL_ITERATIONS; i += 1) {
+        // F-15: the round after the last tool round is the tool-less wrap-up.
+        const wrapUp = i === MAX_TOOL_ITERATIONS;
+        if (wrapUp) {
+          messages = [
+            ...messages,
+            { role: 'system', content: TOOL_BUDGET_SPENT_NOTICE },
+          ];
+        }
+        const fitted = this.budgets.fitRuntime(
+          messages,
+          wrapUp ? [] : tools,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           modelDefinition,
         );
         messages = fitted.messages;
@@ -630,7 +852,7 @@ export class AiExecutionService {
           supportsTemperature: modelDefinition?.supportsTemperature,
           reasoningEffort: modelDefinition?.reasoningEffort,
           messages,
-          tools,
+          tools: wrapUp ? [] : tools,
           maxOutputTokens: this.budgets.maxOutputTokens,
           idempotencyKey: `${requestKey}:loop:${i}`,
           feature: featureForMetric,
@@ -646,7 +868,11 @@ export class AiExecutionService {
           accounting.cachedRequestCount += 1;
         accounting.providerAttempts += completion.providerAttempts ?? 1;
         await this.recordCompletionCost({
+<<<<<<< HEAD
           tenantId,
+=======
+          tenantId: meterTenantId,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           aiConversationId,
           requestKey,
           channel,
@@ -659,18 +885,33 @@ export class AiExecutionService {
           processing,
         });
 
-        const calls = completion.toolCalls ?? [];
+        // A wrap-up completion never runs tools, whatever the provider sent back.
+        const calls = wrapUp ? [] : (completion.toolCalls ?? []);
         if (calls.length === 0) {
           // AI-009 (FR-043, FR-045): checked before persistence and before
           // return, so both the persisted message and the client-visible
           // reply carry the redacted form when this trips.
           const checked = this.applyPromptDisclosureCheck(
+<<<<<<< HEAD
             completion.content,
             effectiveSystemPrompt,
             tools,
           );
           finalContent = checked.content;
           promptDisclosureBlocked = checked.blocked;
+=======
+            wrapUp
+              ? completion.content?.trim() || TOOL_LOOP_FALLBACK_TEXT
+              : completion.content,
+            effectiveSystemPrompt,
+            tools,
+            scopeRedirect,
+          );
+          finalContent = checked.content;
+          promptDisclosureBlocked = checked.blocked;
+          if (checked.scopeBlocked)
+            this.logScopeBlock(tenantId, aiConversationId, 'reply-code');
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           break;
         }
         accounting.toolLoops += 1;
@@ -718,6 +959,7 @@ export class AiExecutionService {
           aiConversationId,
           accepted,
         );
+<<<<<<< HEAD
         if (i === MAX_TOOL_ITERATIONS - 1) {
           const checked = this.applyPromptDisclosureCheck(
             completion.content || 'I have processed your request.',
@@ -727,12 +969,15 @@ export class AiExecutionService {
           finalContent = checked.content;
           promptDisclosureBlocked = promptDisclosureBlocked || checked.blocked;
         }
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       }
       modelForMetric = lastModel;
 
       // 5) persist the assistant message + meter usage/cost in one short transaction.
       const totalTokens = promptTokens + completionTokens;
       const costUsd = AiCostLedgerService.toUsdNumber(accounting.costMicrousd);
+<<<<<<< HEAD
       const assistant = await this.dataSource.transaction(async (manager) => {
         const saved = await manager.getRepository(AiMessage).save(
           manager.getRepository(AiMessage).create({
@@ -761,6 +1006,21 @@ export class AiExecutionService {
         USAGE_METRIC.AI_TOKENS,
         totalTokens - 1,
       );
+=======
+      const assistant = await this.metering.persistAssistantTurn({
+        tenantId,
+        meterTenantId,
+        aiConversationId,
+        agentId: agent?.id ?? null,
+        content: finalContent,
+        completionTokens,
+        totalTokens,
+      });
+
+      // 1 was already reserved atomically by the pre-check above — settle only
+      // the remainder (see AiUsageMeteringService.settleTokens).
+      await this.metering.settleTokens(tenantId, totalTokens, quotaFundedBy);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       // Mirror the bot reply into the unified timeline (after the assistant row is
       // committed, so its timestamp follows the customer turn).
@@ -774,7 +1034,7 @@ export class AiExecutionService {
       }
 
       await this.metrics.record({
-        tenantId,
+        tenantId: meterTenantId,
         aiConversationId,
         channel,
         model: lastModel,
@@ -835,12 +1095,20 @@ export class AiExecutionService {
         // reservation above was never topped up or consumed — release it.
         // Best-effort: a release failure must not mask the real error.
         await this.usage
+<<<<<<< HEAD
           .release(tenantId, USAGE_METRIC.AI_TOKENS, 1)
+=======
+          .release(tenantId, USAGE_METRIC.AI_TOKENS, 1, quotaFundedBy)
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           .catch(() => undefined);
       }
       if (providerStarted) {
         await this.costs.record({
+<<<<<<< HEAD
           tenantId,
+=======
+          tenantId: meterTenantId,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           aiConversationId,
           idempotencyKey: `${requestKey}:failure`,
           requestKind: 'CHAT',
@@ -881,7 +1149,7 @@ export class AiExecutionService {
           .catch(() => undefined);
       }
       await this.metrics.record({
-        tenantId,
+        tenantId: meterTenantId,
         aiConversationId,
         channel,
         model: modelForMetric,
@@ -927,6 +1195,44 @@ export class AiExecutionService {
   }
 
   /**
+   * A person answered the patient directly from the inbox, on a conversation the
+   * AI has been serving. Adds their message to that AI session's own history
+   * (role `assistant`, attributed to the person via `agent_user_id`, exactly as a
+   * handover reply is), so that when the AI answers again it knows what the
+   * clinic already said instead of repeating or contradicting it.
+   *
+   * The timeline already holds the message (the caller saved it); this writes
+   * only the AI-side history. Returns false — and writes nothing — when the
+   * conversation has no AI session. Tenant-scoped.
+   */
+  async recordStaffMessage(
+    tenantId: string,
+    conversationId: string,
+    userId: string,
+    content: string,
+  ): Promise<boolean> {
+    const aiConv = await this.aiConversations.findOne({
+      where: { conversation: { id: conversationId }, tenant: { id: tenantId } },
+      order: { created_at: 'DESC' },
+      // `created_at` must be selected too: TypeORM sorts a relation-filtered
+      // lookup through a DISTINCT subquery and fails on an unselected sort column.
+      select: { id: true, created_at: true },
+    });
+    if (!aiConv) return false;
+    await this.messages.save(
+      this.messages.create({
+        ai_conversation_id: aiConv.id,
+        tenant: { id: tenantId } as Tenant,
+        role: AI_MESSAGE_ROLE.ASSISTANT,
+        content,
+        tokens_used: 0,
+        agent_user_id: userId,
+      }),
+    );
+    return true;
+  }
+
+  /**
    * Live Agent Handover: persist an inbound customer message WITHOUT calling the
    * model. Used by `AiOrchestratorService` when a conversation is HANDED_OVER —
    * the customer's message must still land in the AI's own history (so nothing
@@ -939,10 +1245,17 @@ export class AiExecutionService {
     tenantId: string,
     aiConversationId: string,
     content: string,
+    /**
+     * Provider facts (WhatsApp `wamid`) when the message arrived over a channel
+     * bridge. The bridge has already stored the message on the timeline under
+     * that `wamid`, so passing it makes the mirror below a no-op instead of a
+     * second copy of the same patient message.
+     */
+    origin?: { waMessageId?: string; messageType?: string },
   ): Promise<{ handedOver: true }> {
     const aiConv = await this.aiConversations.findOne({
       where: { id: aiConversationId, tenant: { id: tenantId } },
-      relations: { conversation: { assigned_to: true } },
+      relations: { conversation: { assigned_to: true, tenant: true } },
     });
     if (!aiConv) {
       throw new AppError(ErrorCode.NOT_FOUND, {
@@ -962,11 +1275,27 @@ export class AiExecutionService {
 
     const linkedConversationId = aiConv.conversation?.id;
     if (linkedConversationId) {
+<<<<<<< HEAD
       await this.mirrorToTimeline(
         tenantId,
         linkedConversationId,
         'CUSTOMER',
         content,
+=======
+      // The timeline and the notification belong to the tenant that OWNS the
+      // linked conversation. That is `tenantId` for every channel except a web
+      // guest handed over to a clinic (F-07): the guest's AI conversation is in
+      // the discovery tenant, the conversation the clinic's staff are working in
+      // is the clinic's, and writing to it under the guest's tenant would be
+      // refused.
+      const timelineTenantId = aiConv.conversation?.tenant?.id ?? tenantId;
+      await this.mirrorToTimeline(
+        timelineTenantId,
+        linkedConversationId,
+        'CUSTOMER',
+        content,
+        origin,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       // Requirement #10 (notifications): let the assigned agent's channels
       // (WhatsApp/email, per their NotificationRule) know the customer
@@ -974,7 +1303,7 @@ export class AiExecutionService {
       this.emitter.emit(
         HandoverCustomerRepliedEvent.eventName,
         new HandoverCustomerRepliedEvent(
-          tenantId,
+          timelineTenantId,
           linkedConversationId,
           aiConversationId,
           aiConv.conversation?.assigned_to?.id,
@@ -996,6 +1325,7 @@ export class AiExecutionService {
   }
 
   /**
+<<<<<<< HEAD
    * AI-009 (FR-043, FR-044, FR-091-FR-093, SD-1): local, dependency-free
    * check for a reply reproducing the assembled system prompt or the
    * caller's permission-filtered tool-schema text for THIS turn — both
@@ -1069,6 +1399,22 @@ export class AiExecutionService {
 
   private shingleSet(text: string, span: number): Set<string> {
     return new Set(this.shingles(text, span));
+=======
+   * AI-009 (FR-043, FR-044, FR-091-FR-093, SD-1) + F-11: the index of what a reply
+   * must not recite — the assembled system prompt and this turn's tool catalogue.
+   * Built ONCE per turn iteration (the streaming gate used to rebuild the source's
+   * shingle set on every check). The three signals and their limits are documented
+   * in `guardrails/prompt-disclosure.ts`.
+   */
+  private disclosureIndex(
+    systemPrompt: string | undefined,
+    tools: AiToolDefinition[],
+  ): DisclosureIndex {
+    return buildDisclosureIndex(systemPrompt, tools, {
+      span: Number(this.config.get('AI_PROMPT_SIMILARITY_SHINGLE_SPAN', 8)),
+      threshold: Number(this.config.get('AI_PROMPT_SIMILARITY_THRESHOLD', 0.6)),
+    });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /** The redacted stand-in for a reply the disclosure check blocks — never the raw leaked content. */
@@ -1085,6 +1431,7 @@ export class AiExecutionService {
     content: string,
     systemPrompt: string | undefined,
     tools: AiToolDefinition[],
+<<<<<<< HEAD
   ): { content: string; blocked: boolean } {
     const { blocked } = this.checkPromptDisclosure(
       content,
@@ -1095,6 +1442,22 @@ export class AiExecutionService {
       content: blocked ? this.PROMPT_DISCLOSURE_REDACTED_MESSAGE : content,
       blocked,
     };
+=======
+    /** F-10: the redirect to use if this reply turns out to be code (public/WhatsApp only). */
+    scopeRedirect?: string,
+  ): { content: string; blocked: boolean; scopeBlocked?: boolean } {
+    const { blocked } = checkDisclosure(
+      this.disclosureIndex(systemPrompt, tools),
+      content,
+    );
+    if (blocked) {
+      return { content: this.PROMPT_DISCLOSURE_REDACTED_MESSAGE, blocked };
+    }
+    if (scopeRedirect && looksLikeCode(content)) {
+      return { content: scopeRedirect, blocked: false, scopeBlocked: true };
+    }
+    return { content, blocked: false };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
@@ -1124,9 +1487,26 @@ export class AiExecutionService {
     onToken: (delta: string) => void,
     systemPrompt: string | undefined,
     tools: AiToolDefinition[],
+<<<<<<< HEAD
   ): {
     feed: (delta: string) => void;
     finalize: (fullContent: string) => { content: string; blocked: boolean };
+=======
+    /**
+     * F-10: when set (public/WhatsApp turns), the gate ALSO refuses to carry code
+     * to the client and answers with this redirect instead. It rides the same
+     * hold-back window and cadence as the disclosure check, so a fenced block is
+     * stopped at its first checked tick, not after it has all been streamed.
+     */
+    scopeRedirect?: string,
+  ): {
+    feed: (delta: string) => void;
+    finalize: (fullContent: string) => {
+      content: string;
+      blocked: boolean;
+      scopeBlocked?: boolean;
+    };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   } {
     const shingleSpan = Number(
       this.config.get('AI_PROMPT_SIMILARITY_SHINGLE_SPAN', 8),
@@ -1137,16 +1517,26 @@ export class AiExecutionService {
     const AVG_CHARS_PER_WORD = 6;
     const holdBackWindow = shingleSpan * AVG_CHARS_PER_WORD;
 
+<<<<<<< HEAD
     let buffer = '';
     let released = 0;
     let checkedUpTo = 0;
     let tripped = false;
+=======
+    // One index for the whole iteration: the source does not change between checks.
+    const index = this.disclosureIndex(systemPrompt, tools);
+    let buffer = '';
+    let released = 0;
+    let checkedUpTo = 0;
+    let tripped: false | 'disclosure' | 'scope' = false;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const feed = (delta: string): void => {
       if (tripped) return; // point 4: nothing further is ever released
       buffer += delta;
       if (buffer.length - checkedUpTo >= holdBackWindow) {
         checkedUpTo = buffer.length;
+<<<<<<< HEAD
         const { blocked } = this.checkPromptDisclosure(
           buffer,
           systemPrompt,
@@ -1154,6 +1544,15 @@ export class AiExecutionService {
         );
         if (blocked) {
           tripped = true;
+=======
+        const { blocked } = checkDisclosure(index, buffer);
+        if (blocked) {
+          tripped = 'disclosure';
+          return;
+        }
+        if (scopeRedirect && looksLikeCode(buffer)) {
+          tripped = 'scope';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           return;
         }
       }
@@ -1167,7 +1566,14 @@ export class AiExecutionService {
 
     const finalize = (
       fullContent: string,
+<<<<<<< HEAD
     ): { content: string; blocked: boolean } => {
+=======
+    ): { content: string; blocked: boolean; scopeBlocked?: boolean } => {
+      if (tripped === 'scope' && scopeRedirect) {
+        return { content: scopeRedirect, blocked: false, scopeBlocked: true };
+      }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       if (tripped) {
         return {
           content: this.PROMPT_DISCLOSURE_REDACTED_MESSAGE,
@@ -1178,17 +1584,27 @@ export class AiExecutionService {
       // accumulated but never individually re-checked past its own
       // cadence tick, so a disclosure completed only in that tail must
       // still be caught here, before persistence/completion (point 4).
+<<<<<<< HEAD
       const { blocked } = this.checkPromptDisclosure(
         fullContent,
         systemPrompt,
         tools,
       );
+=======
+      const { blocked } = checkDisclosure(index, fullContent);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       if (blocked) {
         return {
           content: this.PROMPT_DISCLOSURE_REDACTED_MESSAGE,
           blocked: true,
         };
       }
+<<<<<<< HEAD
+=======
+      if (scopeRedirect && looksLikeCode(fullContent)) {
+        return { content: scopeRedirect, blocked: false, scopeBlocked: true };
+      }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // The full content passed — safe to flush whatever the hold-back
       // window was still sitting on (including a reply SHORTER than the
       // window, which would otherwise never emit a single onToken delta at
@@ -1251,6 +1667,14 @@ export class AiExecutionService {
     return typeof customerId === 'string' && customerId.trim()
       ? customerId
       : undefined;
+<<<<<<< HEAD
+=======
+  }
+
+  /** Whether a turn keyed `key` has already started — i.e. this is a replay. */
+  hasRequestClaim(tenantId: string, key: string): Promise<boolean> {
+    return this.requests.exists(tenantId, key);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
@@ -1278,7 +1702,12 @@ export class AiExecutionService {
      * is bound from HTTP request bodies and a client must never be able to
      * assert someone else's `wa_message_id` (it is a uniqueness/dedup key).
      */
-    origin?: { waMessageId?: string; messageType?: string },
+    origin?: {
+      waMessageId?: string;
+      messageType?: string;
+      /** Epoch ms after which no further tool round starts (WhatsApp turns). */
+      deadlineAt?: number;
+    },
     transport: AiExecutionTransport = 'WEBSOCKET',
     memoryLoader?: AiMemoryContextLoader,
     /**
@@ -1314,6 +1743,10 @@ export class AiExecutionService {
     let requestClaimed = false;
     let providerStarted = false;
     let quotaReserved = false;
+<<<<<<< HEAD
+=======
+    let quotaFundedBy: 'plan' | 'credit' | 'none' = 'plan';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const channel = transport;
     let logicalChannel = 'API';
     let routeForMetric = 'ai.chat.api';
@@ -1326,6 +1759,10 @@ export class AiExecutionService {
     let processing: ProcessingDescriptor = DEFAULT_PROCESSING_DESCRIPTOR;
     let modelForMetric = 'noop';
     let providerForMetric = 'unknown';
+    // F-20: WHO the cost/usage rows of this turn are attributed to. The conversation
+    // tenant unless a guest has chosen a clinic (see `meterTenantFor`) — assigned once
+    // that is known, so a turn that fails earlier still lands on the conversation tenant.
+    let meterTenantId = tenantId;
     try {
       const aiConv = await this.aiConversations.findOne({
         where: { id: aiConversationId, tenant: { id: tenantId } },
@@ -1366,6 +1803,10 @@ export class AiExecutionService {
           mirroredMessageId?: string | null;
         }>(tenantId, requestKey);
         if (replay) {
+<<<<<<< HEAD
+=======
+          this.assertReplayBelongsTo(replay, aiConversationId);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           // AI-009 (SD-1 §Paths not needing the buffer): this content was
           // already checked by the disclosure gate at WRITE time (the
           // original streaming turn that produced `replay.message.content`
@@ -1380,6 +1821,10 @@ export class AiExecutionService {
       }
       if (claim !== 'CLAIMED') {
         throw new AppError(ErrorCode.CONFLICT, {
+<<<<<<< HEAD
+=======
+          internalContext: { claimState: claim },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           message:
             claim === 'UNKNOWN'
               ? 'A previous AI attempt has an unknown provider outcome and requires verification.'
@@ -1410,6 +1855,35 @@ export class AiExecutionService {
         dataSensitivity: 'SENSITIVE',
       });
 
+<<<<<<< HEAD
+=======
+      // F-10: an unambiguous role-change, prompt-extraction, code, creative-writing,
+      // arithmetic or trivia ask on a surface strangers reach is answered with a
+      // fixed redirect HERE — before the quota is reserved, before retrieval, before
+      // any model or tool call — so it costs nothing and cannot be talked round.
+      if (this.scopeGuardActive(channel)) {
+        const verdict = screenUserMessage(dto.content);
+        if (verdict.blocked && verdict.category) {
+          return await this.answerOutOfScope({
+            tenantId,
+            session: aiConv.session,
+            aiConversationId,
+            linkedConversationId,
+            content: dto.content,
+            origin,
+            onToken,
+            requestKey,
+            channel,
+            route: routeForMetric,
+            feature: featureForMetric,
+            processing,
+            turnStart,
+            category: verdict.category,
+          });
+        }
+      }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // FND-034: same atomic reservation as the non-streaming path above —
       // see its comment for the full rationale.
       const admission = await this.usage.incrementIfWithinLimit(
@@ -1418,7 +1892,11 @@ export class AiExecutionService {
         1,
       );
       if (!admission.applied) {
+<<<<<<< HEAD
         throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+=======
+        throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           message: `Usage limit reached for ${USAGE_METRIC.AI_TOKENS} (${admission.used}/${admission.limit})`,
           publicContext: {
             metric: USAGE_METRIC.AI_TOKENS,
@@ -1429,10 +1907,14 @@ export class AiExecutionService {
         });
       }
       quotaReserved = true;
+<<<<<<< HEAD
+=======
+      quotaFundedBy = admission.fundedBy;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await this.requests.markProviderStarted(tenantId, requestKey);
       providerStarted = true;
 
-      await this.messages.save(
+      const userMessage = await this.messages.save(
         this.messages.create({
           ai_conversation_id: aiConversationId,
           tenant: { id: tenantId } as Tenant,
@@ -1465,6 +1947,10 @@ export class AiExecutionService {
         aiConv.session,
         tenantId,
       );
+<<<<<<< HEAD
+=======
+      meterTenantId = this.meterTenantFor(tenantId, knowledgeTenantId);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const chunks = await this.rag.retrieve(
         knowledgeTenantId,
         agent?.id ?? null,
@@ -1492,6 +1978,10 @@ export class AiExecutionService {
         tenantId,
         conversationId: aiConversationId,
         legacyModel: agent?.model,
+<<<<<<< HEAD
+=======
+        platformDefaultModel: await this.resolveDefaultModel(),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         feature: featureForMetric,
         route,
         processing: {
@@ -1504,14 +1994,29 @@ export class AiExecutionService {
 
       // Same single source of truth for "the prompt this turn runs under" as
       // the non-streaming path above — see its comment.
+<<<<<<< HEAD
       const effectiveSystemPrompt =
         agent?.system_prompt?.trim() || this.defaultSystemPrompt();
+=======
+      const clinicDirectives = await this.loadClinicDirectives(
+        knowledgeTenantId,
+        tenantId,
+        agent,
+      );
+      const { corePrompt, clinicInstructions, effectiveSystemPrompt } =
+        this.composeSystemPrompt(channel, agent, clinicDirectives);
+      // F-10: the redirect a code reply is swapped for — set only where the guard applies.
+      const scopeRedirect = this.scopeGuardActive(channel)
+        ? scopeRefusal(dto.content)
+        : undefined;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       // Same server-verified booking state as the non-streaming path — this is
       // the method the public widget actually reaches, so it had to go here too.
       const bookingContext = await this.buildBookingContext(
         tenantId,
         aiConversationId,
+<<<<<<< HEAD
       );
 
       // Files the visitor attached, claimed for this conversation. Runs
@@ -1526,6 +2031,15 @@ export class AiExecutionService {
 
       const built = this.budgets.build({
         systemPrompt: effectiveSystemPrompt,
+=======
+        channel,
+      );
+
+      const built = this.budgets.build({
+        systemPrompt: corePrompt,
+        agentInstructions: clinicInstructions,
+        clinicDirectives,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         bookingContext,
         ragChunks: chunks,
         attachments,
@@ -1533,7 +2047,11 @@ export class AiExecutionService {
         history: recent
           .reverse()
           .map((m) => ({ role: this.mapRole(m.role), content: m.content })),
+<<<<<<< HEAD
         tools: this.availableTools(),
+=======
+        tools: this.availableTools(channel),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         model: modelDefinition,
       });
       let messages: AiChatMessage[] = built.messages;
@@ -1556,6 +2074,13 @@ export class AiExecutionService {
         // scoping proves nothing (every guest shares the discovery tenant), so
         // ownership is checked against `session.guestSubject`.
         principal: this.ctx.getUser() ?? undefined,
+<<<<<<< HEAD
+=======
+        channel,
+        turnId: userMessage?.id,
+        // Only what this turn offered the model may be executed (see ToolContext).
+        allowedTools: tools.map((t) => t.name),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       };
 
       let full = '';
@@ -1589,10 +2114,28 @@ export class AiExecutionService {
       if (provider.stream) {
         streamed = true;
         const streamStart = Date.now();
+<<<<<<< HEAD
         for (let i = 0; i < MAX_TOOL_ITERATIONS; i += 1) {
           const fitted = this.budgets.fitRuntime(
             messages,
             tools,
+=======
+        for (let i = 0; i <= MAX_TOOL_ITERATIONS; i += 1) {
+          // F-15: the round after the last tool round is the tool-less wrap-up.
+          const wrapUp =
+            i === MAX_TOOL_ITERATIONS ||
+            (origin?.deadlineAt !== undefined &&
+              Date.now() >= origin.deadlineAt);
+          if (wrapUp) {
+            messages = [
+              ...messages,
+              { role: 'system', content: TOOL_BUDGET_SPENT_NOTICE },
+            ];
+          }
+          const fitted = this.budgets.fitRuntime(
+            messages,
+            wrapUp ? [] : tools,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
             modelDefinition,
           );
           messages = fitted.messages;
@@ -1615,6 +2158,10 @@ export class AiExecutionService {
             onToken,
             effectiveSystemPrompt,
             tools,
+<<<<<<< HEAD
+=======
+            scopeRedirect,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           );
           for await (const chunk of provider.stream({
             tenantId,
@@ -1623,7 +2170,11 @@ export class AiExecutionService {
             supportsTemperature: modelDefinition?.supportsTemperature,
             reasoningEffort: modelDefinition?.reasoningEffort,
             messages,
+<<<<<<< HEAD
             tools,
+=======
+            tools: wrapUp ? [] : tools,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
             maxOutputTokens: this.budgets.maxOutputTokens,
             idempotencyKey: `${requestKey}:loop:${i}`,
             feature: featureForMetric,
@@ -1656,7 +2207,11 @@ export class AiExecutionService {
               accounting.cachedRequestCount += 1;
             accounting.providerAttempts += turnUsage.providerAttempts ?? 1;
             await this.recordCompletionCost({
+<<<<<<< HEAD
               tenantId,
+=======
+              tenantId: meterTenantId,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
               aiConversationId,
               requestKey,
               channel,
@@ -1680,14 +2235,35 @@ export class AiExecutionService {
               processing,
             });
           }
+<<<<<<< HEAD
           if (sawToolCalls.length === 0) {
+=======
+          // A wrap-up completion never runs tools, whatever the provider sent back.
+          if (wrapUp || sawToolCalls.length === 0) {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
             // AI-009 (SD-1 points 4-6): final check on the complete
             // iteration content, before persistence and before the
             // completion reply (ai:done). On a trip the redacted form
             // replaces `full` here; no further deltas were ever released.
+<<<<<<< HEAD
             const checked = disclosureGate.finalize(turnContent);
             full = checked.content;
             promptDisclosureBlocked = checked.blocked;
+=======
+            //
+            // F-15: an empty wrap-up gets the fixed fallback, and — unlike the
+            // model's own text — it was never fed through the gate, so it is
+            // released to the client here.
+            const emptyWrapUp = wrapUp && !turnContent.trim();
+            const checked = disclosureGate.finalize(
+              emptyWrapUp ? TOOL_LOOP_FALLBACK_TEXT : turnContent,
+            );
+            full = checked.content;
+            promptDisclosureBlocked = checked.blocked;
+            if (checked.scopeBlocked)
+              this.logScopeBlock(tenantId, aiConversationId, 'reply-code');
+            if (emptyWrapUp && !checked.blocked) onToken(full);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
             break;
           }
           accounting.toolLoops += 1;
@@ -1723,6 +2299,7 @@ export class AiExecutionService {
               name: call.name,
               content: toolOutput.content,
             });
+<<<<<<< HEAD
           }
           // Same refresh as the non-streaming loop — see its comment.
           messages = await this.refreshBookingContext(
@@ -1739,14 +2316,42 @@ export class AiExecutionService {
             promptDisclosureBlocked =
               promptDisclosureBlocked || checked.blocked;
           }
+=======
+          }
+          // Same refresh as the non-streaming loop — see its comment.
+          messages = await this.refreshBookingContext(
+            messages,
+            tenantId,
+            aiConversationId,
+            acceptedStream,
+          );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         }
         streamingDurationMs = Date.now() - streamStart;
       } else {
         // No streaming support (Noop fallback) — SAME complete()-based tool loop as sendMessage.
+<<<<<<< HEAD
         for (let i = 0; i < MAX_TOOL_ITERATIONS; i += 1) {
           const fitted = this.budgets.fitRuntime(
             messages,
             tools,
+=======
+        for (let i = 0; i <= MAX_TOOL_ITERATIONS; i += 1) {
+          // F-15: the round after the last tool round is the tool-less wrap-up.
+          const wrapUp =
+            i === MAX_TOOL_ITERATIONS ||
+            (origin?.deadlineAt !== undefined &&
+              Date.now() >= origin.deadlineAt);
+          if (wrapUp) {
+            messages = [
+              ...messages,
+              { role: 'system', content: TOOL_BUDGET_SPENT_NOTICE },
+            ];
+          }
+          const fitted = this.budgets.fitRuntime(
+            messages,
+            wrapUp ? [] : tools,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
             modelDefinition,
           );
           messages = fitted.messages;
@@ -1758,7 +2363,11 @@ export class AiExecutionService {
             supportsTemperature: modelDefinition?.supportsTemperature,
             reasoningEffort: modelDefinition?.reasoningEffort,
             messages,
+<<<<<<< HEAD
             tools,
+=======
+            tools: wrapUp ? [] : tools,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
             maxOutputTokens: this.budgets.maxOutputTokens,
             idempotencyKey: `${requestKey}:loop:${i}`,
             feature: featureForMetric,
@@ -1775,7 +2384,11 @@ export class AiExecutionService {
             accounting.cachedRequestCount += 1;
           accounting.providerAttempts += completion.providerAttempts ?? 1;
           await this.recordCompletionCost({
+<<<<<<< HEAD
             tenantId,
+=======
+            tenantId: meterTenantId,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
             aiConversationId,
             requestKey,
             channel,
@@ -1788,17 +2401,32 @@ export class AiExecutionService {
             processing,
           });
 
-          const calls = completion.toolCalls ?? [];
+          // A wrap-up completion never runs tools, whatever the provider sent back.
+          const calls = wrapUp ? [] : (completion.toolCalls ?? []);
           if (calls.length === 0) {
             // AI-009 (FR-043, FR-045): checked before this branch's single
             // onToken(full) emission below and before persistence.
             const checked = this.applyPromptDisclosureCheck(
+<<<<<<< HEAD
               completion.content,
               effectiveSystemPrompt,
               tools,
             );
             full = checked.content;
             promptDisclosureBlocked = checked.blocked;
+=======
+              wrapUp
+                ? completion.content?.trim() || TOOL_LOOP_FALLBACK_TEXT
+                : completion.content,
+              effectiveSystemPrompt,
+              tools,
+              scopeRedirect,
+            );
+            full = checked.content;
+            promptDisclosureBlocked = checked.blocked;
+            if (checked.scopeBlocked)
+              this.logScopeBlock(tenantId, aiConversationId, 'reply-code');
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
             break;
           }
           accounting.toolLoops += 1;
@@ -1837,6 +2465,7 @@ export class AiExecutionService {
               name: call.name,
               content: toolOutput.content,
             });
+<<<<<<< HEAD
           }
           // Same refresh as the other two loops — see the non-streaming one.
           messages = await this.refreshBookingContext(
@@ -1855,6 +2484,16 @@ export class AiExecutionService {
             promptDisclosureBlocked =
               promptDisclosureBlocked || checked.blocked;
           }
+=======
+          }
+          // Same refresh as the other two loops — see the non-streaming one.
+          messages = await this.refreshBookingContext(
+            messages,
+            tenantId,
+            aiConversationId,
+            acceptedFallback,
+          );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         }
         if (full) onToken(full);
       }
@@ -1877,6 +2516,7 @@ export class AiExecutionService {
         accounting.pricingStatus = PRICING_STATUS.UNPRICED;
       }
       const costUsd = AiCostLedgerService.toUsdNumber(accounting.costMicrousd);
+<<<<<<< HEAD
       const assistant = await this.dataSource.transaction(async (manager) => {
         const saved = await manager.getRepository(AiMessage).save(
           manager.getRepository(AiMessage).create({
@@ -1902,6 +2542,20 @@ export class AiExecutionService {
         USAGE_METRIC.AI_TOKENS,
         totalTokens - 1,
       );
+=======
+      const assistant = await this.metering.persistAssistantTurn({
+        tenantId,
+        meterTenantId,
+        aiConversationId,
+        agentId: agent?.id ?? null,
+        content: full,
+        completionTokens,
+        totalTokens,
+      });
+
+      // 1 was already reserved atomically by the pre-check above.
+      await this.metering.settleTokens(tenantId, totalTokens, quotaFundedBy);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       let mirroredMessageId: string | null = null;
       if (linkedConversationId && full) {
         const mirrored = await this.mirrorToTimeline(
@@ -1914,7 +2568,7 @@ export class AiExecutionService {
       }
 
       await this.metrics.record({
-        tenantId,
+        tenantId: meterTenantId,
         aiConversationId,
         channel,
         model: lastModel,
@@ -1982,12 +2636,20 @@ export class AiExecutionService {
         // reservation above was never topped up or consumed — release it.
         // Best-effort: a release failure must not mask the real error.
         await this.usage
+<<<<<<< HEAD
           .release(tenantId, USAGE_METRIC.AI_TOKENS, 1)
+=======
+          .release(tenantId, USAGE_METRIC.AI_TOKENS, 1, quotaFundedBy)
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           .catch(() => undefined);
       }
       if (providerStarted) {
         await this.costs.record({
+<<<<<<< HEAD
           tenantId,
+=======
+          tenantId: meterTenantId,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           aiConversationId,
           idempotencyKey: `${requestKey}:failure`,
           requestKind: 'CHAT',
@@ -2028,7 +2690,7 @@ export class AiExecutionService {
           .catch(() => undefined);
       }
       await this.metrics.record({
-        tenantId,
+        tenantId: meterTenantId,
         aiConversationId,
         channel,
         model: modelForMetric,
@@ -2135,8 +2797,17 @@ export class AiExecutionService {
    * Never spend prompt tokens advertising dashboard tools the current actor is
    * not authorized to execute. The dispatcher remains the enforcement point;
    * this is defense-in-depth and keeps the authorized set within its budget.
+   *
+   * `channel` is REQUIRED (not defaulted) so a call site that forgets to pass
+   * it fails to compile rather than silently falling through to the staff
+   * branch — the exact mistake that would hand a WhatsApp turn the
+   * cross-tenant discovery tools this method exists to keep off that channel.
    */
+<<<<<<< HEAD
   private availableTools(): AiToolDefinition[] {
+=======
+  private availableTools(channel: AiExecutionTransport): AiToolDefinition[] {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const user = this.ctx.getUser();
     const permissions = new Set(user?.permissions ?? []);
 
@@ -2153,11 +2824,39 @@ export class AiExecutionService {
       ];
     }
 
+<<<<<<< HEAD
+=======
+    // WhatsApp: the tenant's own bot actor is AUTHENTICATED (never a guest),
+    // so without this branch it would fall into the staff branch below and
+    // inherit `search_clinics` / `get_clinic_details` /
+    // `search_public_availability` — cross-tenant discovery tools that carry
+    // no entry in AI_TOOL_PERMISSION and so pass the staff filter unchecked.
+    // A patient messaging Clinic A's own WhatsApp number must never be able
+    // to have the model surface Clinic B. Checked here, before the staff
+    // branch, on purpose. See WHATSAPP_CHANNEL_TOOL_NAMES' own docblock for
+    // why the toolset is tenant-scoped discovery + booking, not a filtered
+    // AI_TOOLS.
+    if (channel === AI_CHANNEL.WHATSAPP) {
+      return AI_TOOLS.filter((t) =>
+        WHATSAPP_CHANNEL_TOOL_NAMES.includes(t.name),
+      );
+    }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // Authenticated principals: the staff booking tools, each advertised only
     // when the actor could actually execute it. The dispatcher remains the
     // enforcement point; this is defense-in-depth and keeps the authorized set
     // within its prompt budget.
     const booking = AI_TOOLS.filter((tool) => {
+<<<<<<< HEAD
+=======
+      // Own-clinic discovery is WhatsApp-only — the dashboard has its own
+      // operational surfaces for branches/doctors/services, and without this
+      // exclusion these three would default-include below exactly like every
+      // other permission-less AI_TOOLS entry (search_clinics,
+      // check_availability, etc. — all pre-existing staff tools).
+      if (WHATSAPP_ONLY_TOOL_NAMES.includes(tool.name)) return false;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       const required = AI_TOOL_PERMISSION[tool.name];
       return required ? permissions.has(required) : true;
     });
@@ -2166,6 +2865,7 @@ export class AiExecutionService {
       return required ? permissions.has(required) : false;
     });
     return [...booking, ...admin];
+<<<<<<< HEAD
   }
 
   /**
@@ -2313,11 +3013,14 @@ export class AiExecutionService {
       [selected],
     );
     return rows[0]?.id ?? conversationTenantId;
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   /**
-   * Atomically increment the monthly usage row for (tenant, agent).
+   * The platform default system prompt for a turn whose agent supplies none.
    *
+<<<<<<< HEAD
    * Was find-then-save, which lost updates under concurrent turns (two turns read
    * the same row → last write wins → tokens undercounted) or hit 23505. A single
    * `INSERT … ON CONFLICT DO UPDATE SET x = x + EXCLUDED.x` against the existing
@@ -2338,10 +3041,111 @@ export class AiExecutionService {
    * `agent IS NOT NULL`), it is only an extra row. Removing even that would take
    * a partial unique index on (tenantId, period_month) WHERE agentId IS NULL,
    * which is schema surface this fix does not need.
+=======
+   * Mirrors `availableTools()`'s own branching so the instructions always
+   * describe the toolset the model was actually handed: only the public widget
+   * is told about `list_cities`, because only it is offered that tool; only
+   * WhatsApp is told to start from `list_clinic_branches`, because only it is
+   * offered that (own-clinic, not cross-tenant) discovery toolset.
+   *
+   * Platform-owned code constants, never a clinic-selectable `ai_prompts` row —
+   * agents, models and prompts are Admin-controlled configuration.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
-  private async recordUsage(
-    manager: EntityManager,
+  private defaultSystemPrompt(channel: AiExecutionTransport): string {
+    if (this.ctx.getUser()?.guest) return DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT;
+    if (channel === AI_CHANNEL.WHATSAPP) return DEFAULT_WHATSAPP_SYSTEM_PROMPT;
+    return DEFAULT_ASSISTANT_SYSTEM_PROMPT;
+  }
+
+  /**
+   * F-12: the prompt a turn runs under = the platform core for its surface, with
+   * the clinic's agent text (when there is one) ON TOP of it.
+   *
+   * Before, `agent.system_prompt || default` — the agent text REPLACED the core,
+   * so a clinic Owner's one-line persona removed the clinical-safety boundary, the
+   * no-invention rule and the WhatsApp own-clinic rules. `corePrompt` and
+   * `clinicInstructions` are returned apart because the budget truncates them
+   * separately; `effectiveSystemPrompt` is both together, which is what the
+   * disclosure check has to protect from being recited.
+   */
+  private composeSystemPrompt(
+    channel: AiExecutionTransport,
+    agent: AiAgent | undefined,
+    clinicDirectives?: string,
+  ): {
+    corePrompt: string;
+    clinicInstructions: string | undefined;
+    clinicDirectives: string | undefined;
+    effectiveSystemPrompt: string;
+  } {
+    const corePrompt = this.defaultSystemPrompt(channel);
+    const clinicInstructions = composeClinicInstructions(agent?.system_prompt);
+    return {
+      corePrompt,
+      clinicInstructions,
+      clinicDirectives,
+      // Everything the model is told in the clinic's name is part of what the
+      // disclosure check must keep from being recited back.
+      effectiveSystemPrompt: [corePrompt, clinicInstructions, clinicDirectives]
+        .filter(Boolean)
+        .join('\n\n'),
+    };
+  }
+
+  /**
+   * The framed block of this clinic's ACTIVE directives (Prompts tab), or
+   * `undefined`. Read fresh on every turn, so activating, deactivating or
+   * deleting a directive changes the very next reply.
+   *
+   * `scopeTenantId` is the server-resolved owner of the turn: the conversation
+   * tenant, or — on the public widget only — the clinic `resolveKnowledgeScope`
+   * re-validated against live data. Never a request value. A guest still on the
+   * shared discovery tenant has no clinic yet and so no directives.
+   *
+   * Never throws: a failed read degrades to "no directives" (the platform core
+   * is untouched), logged with identifiers only — same posture as
+   * `buildBookingContext`.
+   */
+  private async loadClinicDirectives(
+    scopeTenantId: string,
+    conversationTenantId: string,
+    agent: AiAgent | undefined,
+  ): Promise<string | undefined> {
+    if (this.ctx.getUser()?.guest && scopeTenantId === conversationTenantId) {
+      return undefined;
+    }
+    try {
+      return composeClinicDirectives(
+        await this.directives.findActiveForTurn(scopeTenantId, agent?.id),
+      );
+    } catch (err) {
+      this.logger.warn(
+        `clinic directives unavailable (tenant=${scopeTenantId}): ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return undefined;
+    }
+  }
+
+  /**
+   * F-10: does the scope guard apply to this turn? The two surfaces a stranger
+   * reaches — the public widget (a guest principal) and a clinic's WhatsApp number
+   * (the bridge-only transport, see F-13) — and never the signed-in staff
+   * assistant. `AI_SCOPE_GUARD_ENABLED=false` is the operator's kill switch.
+   */
+  private scopeGuardActive(channel: AiExecutionTransport): boolean {
+    if (String(this.config.get('AI_SCOPE_GUARD_ENABLED', 'true')) === 'false') {
+      return false;
+    }
+    return !!this.ctx.getUser()?.guest || channel === AI_CHANNEL.WHATSAPP;
+  }
+
+  /** What tripped, never what was said: the message itself stays out of the log. */
+  private logScopeBlock(
     tenantId: string,
+<<<<<<< HEAD
     agentId: string | null,
     tokens: number,
   ): Promise<void> {
@@ -2373,10 +3177,311 @@ export class AiExecutionService {
        DO UPDATE SET total_tokens   = ai_usage_logs.total_tokens   + EXCLUDED.total_tokens,
                      total_requests = ai_usage_logs.total_requests + 1`,
       [tenantId, agentId, period, tokens],
+=======
+    aiConversationId: string,
+    kind: ScopeCategory | 'reply-code',
+  ): void {
+    this.logger.warn(
+      `scope guard: ${kind} (tenant=${tenantId}, conversation=${aiConversationId})`,
+    );
+    this.platformMetrics?.recordAiScopeBlock(
+      this.ctx.getUser()?.guest ? 'public' : 'whatsapp',
+      kind,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   }
 
   /**
+<<<<<<< HEAD
+=======
+   * F-10: finish a turn the scope guard refused, WITHOUT a model.
+   *
+   * It is still a turn — the visitor's message and the redirect are persisted (and
+   * mirrored to the inbox on WhatsApp), the request is completed so a retry of the
+   * same key replays it, and a metrics row records it with zero tokens. What it is
+   * not: no quota was reserved (the caller checks before that), no retrieval, no
+   * tool, no provider call and no cost row, and no usage row — nothing was spent.
+   */
+  private async answerOutOfScope(p: {
+    tenantId: string;
+    session: Record<string, unknown> | undefined;
+    aiConversationId: string;
+    linkedConversationId: string | undefined;
+    content: string;
+    origin?: { waMessageId?: string; messageType?: string };
+    onToken?: (delta: string) => void;
+    requestKey: string;
+    channel: AiExecutionTransport;
+    route: string;
+    feature: AiFeature;
+    processing: ProcessingDescriptor;
+    turnStart: number;
+    category: ScopeCategory;
+  }) {
+    this.logScopeBlock(p.tenantId, p.aiConversationId, p.category);
+    const reply = scopeRefusal(p.content);
+    await this.messages.save(
+      this.messages.create({
+        ai_conversation_id: p.aiConversationId,
+        tenant: { id: p.tenantId } as Tenant,
+        role: AI_MESSAGE_ROLE.USER,
+        content: p.content,
+        tokens_used: 0,
+      }),
+    );
+    if (p.linkedConversationId) {
+      await this.mirrorToTimeline(
+        p.tenantId,
+        p.linkedConversationId,
+        'CUSTOMER',
+        p.content,
+        p.origin,
+      );
+    }
+    const assistant = await this.messages.save(
+      this.messages.create({
+        ai_conversation_id: p.aiConversationId,
+        tenant: { id: p.tenantId } as Tenant,
+        role: AI_MESSAGE_ROLE.ASSISTANT,
+        content: reply,
+        tokens_used: 0,
+      }),
+    );
+    let mirroredMessageId: string | null = null;
+    if (p.linkedConversationId) {
+      const mirrored = await this.mirrorToTimeline(
+        p.tenantId,
+        p.linkedConversationId,
+        'BOT',
+        reply,
+      );
+      mirroredMessageId = mirrored?.id ?? null;
+    }
+    p.onToken?.(reply);
+    await this.metrics.record({
+      tenantId: this.meterTenantFor(
+        p.tenantId,
+        await this.resolveKnowledgeScope(p.session, p.tenantId),
+      ),
+      aiConversationId: p.aiConversationId,
+      channel: p.channel,
+      model: 'scope-guard',
+      feature: p.feature,
+      route: p.route,
+      idempotencyKey: p.requestKey,
+      streamed: false,
+      fallback: false,
+      success: true,
+      promptTokens: 0,
+      completionTokens: 0,
+      costUsd: 0,
+      toolCallsCount: 0,
+      toolSuccessCount: 0,
+      toolFailureCount: 0,
+      toolCallsTruncated: 0,
+      promptDisclosureBlocked: false,
+      toolExecMs: 0,
+      totalLatencyMs: Date.now() - p.turnStart,
+      correlationId: this.ctx.getCorrelationId(),
+      actorUserId: this.ctx.getUser()?.guest
+        ? null
+        : (this.ctx.getUser()?.id ?? null),
+      processing: p.processing,
+    });
+    const response = {
+      message: assistant,
+      retrievedChunks: 0,
+      usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+      streamed: false,
+      fallback: false,
+      lastTool: undefined as
+        | { name: string; result: Record<string, unknown> }
+        | undefined,
+      mirroredMessageId,
+    };
+    await this.requests.complete(p.tenantId, p.requestKey, response);
+    return response;
+  }
+
+  /**
+   * F-20: which tenant this turn's COST and USAGE rows belong to.
+   *
+   * An anonymous visitor's conversation lives in the shared guest-discovery tenant
+   * — it owns the chat rows and nothing else — so every guest turn's cost, usage
+   * and metrics rows landed there (302 rows, none on the clinic) while the
+   * booking tool call, and the retrieval embedding, already named the clinic. A
+   * clinic could not see what its public assistant cost.
+   *
+   * Once the visitor has chosen a clinic, `resolveKnowledgeScope` has re-proved it
+   * against live data (approved, active, opted in to public booking), and that is
+   * the tenant to attribute to; before that, or if the choice no longer holds, it
+   * stays the conversation's own tenant. Only ever re-attributes a GUEST turn —
+   * a staff or WhatsApp turn is always its own tenant's.
+   *
+   * WHAT THIS DOES NOT MOVE. The quota counter (`UsageService`, the plan's AI-token
+   * cap) and the entitlement check still use the conversation tenant. Charging a
+   * clinic's purchased quota for anonymous visitors — and refusing a visitor
+   * mid-conversation because the clinic ran out — is a commercial decision, not a
+   * bookkeeping fix; see the Phase 3 log.
+   */
+  private meterTenantFor(
+    conversationTenantId: string,
+    resolvedTenantId: string,
+  ): string {
+    return this.ctx.getUser()?.guest ? resolvedTenantId : conversationTenantId;
+  }
+
+  /**
+   * The ESTABLISHED BOOKING CONTEXT block for a PUBLIC turn, or `undefined`.
+   *
+   * Public surfaces only: it is built from the anonymous booking session, which
+   * no authenticated staff turn has. Never throws — a turn must still be
+   * answerable when this cannot be produced, so a failure degrades to no block
+   * rather than to no reply.
+   */
+  private async buildBookingContext(
+    tenantId: string,
+    aiConversationId: string,
+    channel?: AiExecutionTransport,
+  ): Promise<string | undefined> {
+    const user = this.ctx.getUser();
+    // F-28: a WhatsApp patient is not a guest, but their turns have the same
+    // amnesia — the own-clinic working set is that channel's pinned block. It
+    // always carries today's date, so a WhatsApp turn never resolves "tomorrow"
+    // from the model's memory.
+    const ownClinic = !user?.guest && !!user && channel === AI_CHANNEL.WHATSAPP;
+    if (!user?.guest && !ownClinic) return undefined;
+    try {
+      if (ownClinic) {
+        return (
+          (await this.dispatch.describeOwnClinicContext(
+            tenantId,
+            aiConversationId,
+          )) ?? undefined
+        );
+      }
+      return (
+        (await this.bookingContext.describeSelection(
+          tenantId,
+          aiConversationId,
+          user,
+        )) ?? undefined
+      );
+    } catch (err) {
+      this.logger.warn(
+        `booking context unavailable for ${aiConversationId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      // The working set could not be read, the date still can: a turn must not
+      // lose its clock because a branch lookup failed.
+      return ownClinic
+        ? `ESTABLISHED BOOKING CONTEXT\n- ${describeToday()}`
+        : undefined;
+    }
+  }
+
+  /**
+   * Rebuilds the pinned booking-context system message IN PLACE after a tool
+   * call changed the selection, so the model never sees a fresh tool result
+   * sitting beside a stale statement of what has been established.
+   *
+   * Identified by position, not by content: it is the SECOND system message,
+   * the only other one being the turn's own system prompt. Replaced when the
+   * refreshed block still has content, removed when the selection has become
+   * empty — leaving the old text in place would be worse than having none.
+   */
+  private async refreshBookingContext(
+    messages: AiChatMessage[],
+    tenantId: string,
+    aiConversationId: string,
+    calls: AiToolCall[],
+  ): Promise<AiChatMessage[]> {
+    if (!calls.some((c) => BOOKING_CONTEXT_MUTATING_TOOLS.has(c.name))) {
+      return messages;
+    }
+    const refreshed = await this.buildBookingContext(
+      tenantId,
+      aiConversationId,
+    );
+    const systemIndexes = messages
+      .map((m, i) => (m.role === 'system' ? i : -1))
+      .filter((i) => i >= 0);
+    const slot = systemIndexes[1];
+
+    if (slot === undefined) {
+      // No block was pinned at assembly time (nothing had been selected yet) —
+      // a `select_*` inside this very turn has now created one.
+      if (!refreshed) return messages;
+      const after = systemIndexes[0] ?? -1;
+      const next = [...messages];
+      next.splice(after + 1, 0, { role: 'system', content: refreshed });
+      return next;
+    }
+    const next = [...messages];
+    if (refreshed) next[slot] = { role: 'system', content: refreshed };
+    else next.splice(slot, 1);
+    return next;
+  }
+
+  /**
+   * WHICH tenant's Knowledge this turn may retrieve.
+   *
+   * For every authenticated surface this is simply the conversation's own
+   * tenant — unchanged, and the only value RAG has ever been given.
+   *
+   * The public widget is the exception. An anonymous visitor's socket is
+   * authenticated into the shared `__guest_discovery__` tenant, which owns the
+   * chat rows and NOTHING else — so retrieving under it can only ever return
+   * zero chunks, which is exactly why a clinic's Knowledge never reached the
+   * public chatbot. Once the visitor has actually chosen a clinic, that
+   * clinic's own Knowledge becomes the right scope.
+   *
+   * Why `selectedClinicId` is safe to scope on, and why it is not a client
+   * `tenantId` override:
+   *  - It is absent from `SESSION_CLIENT_PATCHABLE_KEYS`, so `patchFromClient`
+   *    silently drops it: no socket payload, DTO or tool argument can write it.
+   *  - Its ONLY writer is `AiToolDispatchService.selectClinic`, via
+   *    `PublicBookingContextService.patchSelection`, and only AFTER
+   *    `PublicDiscoveryService.clinicDetail` has proven the clinic is APPROVED,
+   *    active, not soft-deleted and opted in to public booking.
+   *  - It is re-validated HERE on every turn against live data, not trusted as
+   *    recorded, so an opt-out or deactivation mid-conversation takes effect
+   *    immediately — the same posture as
+   *    `PublicBookingContextService.resolveTenantFromBranch`.
+   *
+   * Fails closed: before a clinic is selected, or if the recorded one is no
+   * longer publicly bookable, the scope stays the conversation's own tenant.
+   * Exactly ONE tenant id is ever returned, so retrieval remains single-tenant
+   * and cross-clinic reads are impossible.
+   */
+  private async resolveKnowledgeScope(
+    session: Record<string, unknown> | undefined,
+    conversationTenantId: string,
+  ): Promise<string> {
+    const selected = session?.selectedClinicId;
+    if (typeof selected !== 'string' || !selected.trim()) {
+      return conversationTenantId;
+    }
+    if (selected === conversationTenantId) return conversationTenantId;
+
+    const rows: { id: string }[] = await this.dataSource.query(
+      `SELECT t.id
+         FROM tenants t
+         LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
+        WHERE t.id = $1
+          AND t.approval_status = 'APPROVED'
+          AND t.is_active = true
+          AND t.deleted_at IS NULL
+          AND COALESCE(ts.public_booking_enabled, false) = true
+        LIMIT 1`,
+      [selected],
+    );
+    return rows[0]?.id ?? conversationTenantId;
+  }
+
+  /**
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * Single pricing formula — shared by `recordCost` and the metrics recorder.
    *
    * Takes one options object rather than a positional list: this call carries
@@ -2493,6 +3598,7 @@ export class AiExecutionService {
   }
 
   /**
+<<<<<<< HEAD
    * Resolves the files this turn should be able to talk about, and binds any
    * newly claimed ones to the conversation.
    *
@@ -2574,6 +3680,30 @@ export class AiExecutionService {
       })),
       missingCount,
     };
+=======
+   * A stored idempotent response may only be replayed into the conversation
+   * that produced it.
+   *
+   * The request ledger is keyed by `(tenant, idempotencyKey)` and the key is
+   * client-supplied. The conversation this call names has already been proven
+   * to be the caller's, but nothing tied the KEY to it — so a caller who
+   * presented a key belonging to a different conversation in the same tenant
+   * was handed that conversation's stored reply, including its last tool
+   * result (a booking confirmation carries the appointment id and payment
+   * link). Every anonymous visitor shares one tenant, which makes that a
+   * visitor-to-visitor boundary rather than a same-clinic one. Refused with the
+   * same CONFLICT an in-flight duplicate gets, so the answer says nothing about
+   * whose key it was.
+   */
+  private assertReplayBelongsTo(
+    replay: { message?: { ai_conversation_id?: string } | null },
+    aiConversationId: string,
+  ): void {
+    if (replay.message?.ai_conversation_id === aiConversationId) return;
+    throw new AppError(ErrorCode.CONFLICT, {
+      message: 'This idempotency key was already used for a different request.',
+    });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   private totalTruncated(t: PromptBudgetTelemetry): number {
@@ -2583,8 +3713,12 @@ export class AiExecutionService {
       t.truncatedRagTokens +
       t.truncatedMemoryTokens +
       t.truncatedToolTokens +
+<<<<<<< HEAD
       t.truncatedToolSchemaTokens +
       t.truncatedAttachmentTokens
+=======
+      t.truncatedToolSchemaTokens
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   }
 

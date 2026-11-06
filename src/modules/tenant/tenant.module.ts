@@ -9,8 +9,13 @@ import { Branch } from '../../entities/SaaS-Core/Branch';
 import { BranchUser } from '../../entities/Multi Branch/BranchUser';
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
 
+import { TenantTarget } from '../../entities/SaaS-Core/TenantTarget';
+import { TenantTargetHistory } from '../../entities/SaaS-Core/TenantTargetHistory';
+import { BranchScopeModule } from '../../core/branch-scope/branch-scope.module';
 import { TenantService } from './tenant.service';
+import { TenantTargetsService } from './tenant-targets.service';
 import { BranchService } from './branch.service';
+import { BranchCityService } from './branch-city.service';
 import { TenantVerificationService } from './tenant-verification.service';
 
 import { TenantController } from './tenant.controller';
@@ -21,6 +26,8 @@ import { SubscriptionBillingModule } from '../subscription-billing/subscription-
 import { StorageModule } from '../storage/storage.module';
 import { VerificationAuditModule } from '../verification-audit/verification-audit.module';
 import { AdminNotificationModule } from '../admin-notifications/admin-notification.module';
+import { AnalyticsModule } from '../analytics/analytics.module';
+import { ActivityLogModule } from '../activity-log/activity-log.module';
 
 /**
  * Tenant aggregate root: the clinic and everything it directly owns —
@@ -36,6 +43,8 @@ import { AdminNotificationModule } from '../admin-notifications/admin-notificati
       TenantSetting,
       TenantVerificationDocument,
       TenantApprovalEvent,
+      TenantTarget,
+      TenantTargetHistory,
       Branch,
       // Read-only here: BranchService only counts these to enforce safe
       // deletion (staff assignments / upcoming appointments), it never
@@ -50,13 +59,26 @@ import { AdminNotificationModule } from '../admin-notifications/admin-notificati
     // Append-only audit trail + super-admin notifications for verification.
     VerificationAuditModule,
     AdminNotificationModule,
+    // Provides AnalyticsAggregationService/AnalyticsCacheService for the
+    // dashboard target-progress read (GET/PATCH /tenants/me/targets).
+    AnalyticsModule,
+    // Audit record when the clinic switches the WhatsApp AI on or off.
+    ActivityLogModule,
+    // Branch-scope authority for the per-branch targets.
+    BranchScopeModule,
   ],
   controllers: [
     TenantController,
     BranchController,
     TenantVerificationController,
   ],
-  providers: [TenantService, BranchService, TenantVerificationService],
+  providers: [
+    TenantService,
+    TenantTargetsService,
+    BranchService,
+    BranchCityService,
+    TenantVerificationService,
+  ],
   exports: [TenantService, BranchService, TenantVerificationService],
 })
 export class TenantModule {}

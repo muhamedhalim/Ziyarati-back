@@ -171,6 +171,20 @@ export const INTEGRATION_PROVIDERS: Record<string, IntegrationProviderDef> = {
   },
 };
 
+// The offline OAuth test provider (oauth/oauth.registry.ts) is only ever resolvable when
+// INTEGRATION_OAUTH_TEST_PROVIDER=true — a flag env validation refuses in production. Without a
+// matching entry here no connection could be created for it, so the whole OAuth pipeline was
+// unreachable even where it is meant to be exercised (BUG-15). Read from the process env at load.
+if (process.env.INTEGRATION_OAUTH_TEST_PROVIDER === 'true') {
+  INTEGRATION_PROVIDERS.test_oauth = {
+    key: 'test_oauth',
+    label: 'Test OAuth provider (non-production)',
+    authTypes: [CONNECTION_AUTH_TYPE.OAUTH2],
+    oauth: true,
+    requiresBaseUrl: false,
+  };
+}
+
 export const INTEGRATION_PROVIDER_KEYS = Object.keys(INTEGRATION_PROVIDERS);
 
 export function getProvider(key: string): IntegrationProviderDef | undefined {
@@ -387,6 +401,16 @@ export const ADMISSION_OP = {
   SYNC_START: 'sync.start',
   SYNC_RETRY: 'sync.retry',
   INBOUND_WEBHOOK: 'inbound.webhook',
+<<<<<<< HEAD
+=======
+  /**
+   * Deliveries that FAILED authentication (missing/invalid signature, stale
+   * timestamp). Charged to their own per-source-IP and per-connection buckets so
+   * unauthenticated noise can never consume the budget reserved for signed
+   * events (the connection id in the URL is not a secret).
+   */
+  INBOUND_WEBHOOK_UNSIGNED: 'inbound.webhook.unsigned',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   HEALTH_PROBE: 'health.probe',
   /** Test-connection probe against an UNSAVED draft config — real outbound I/O. */
   CONNECTION_TEST: 'connection.test',
@@ -399,7 +423,11 @@ export type AdmissionOp = (typeof ADMISSION_OP)[keyof typeof ADMISSION_OP];
  */
 export const ADMISSION_LIMITS: Record<
   AdmissionOp,
+<<<<<<< HEAD
   { perKeyPerMin?: number; perTenantPerMin: number; perConnectionPerMin?: number }
+=======
+  { perKeyPerMin?: number; perIpPerMin?: number; perTenantPerMin: number; perConnectionPerMin?: number }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 > = {
   [ADMISSION_OP.WRITE]: { perKeyPerMin: 300, perTenantPerMin: 600, perConnectionPerMin: 300 },
   [ADMISSION_OP.IMPORT_CREATE]: { perTenantPerMin: 10, perConnectionPerMin: 5 },
@@ -407,6 +435,10 @@ export const ADMISSION_LIMITS: Record<
   [ADMISSION_OP.SYNC_START]: { perTenantPerMin: 20, perConnectionPerMin: 10 },
   [ADMISSION_OP.SYNC_RETRY]: { perTenantPerMin: 20, perConnectionPerMin: 10 },
   [ADMISSION_OP.INBOUND_WEBHOOK]: { perTenantPerMin: 1200, perConnectionPerMin: 600 },
+<<<<<<< HEAD
+=======
+  [ADMISSION_OP.INBOUND_WEBHOOK_UNSIGNED]: { perIpPerMin: 60, perTenantPerMin: 1200, perConnectionPerMin: 300 },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   [ADMISSION_OP.HEALTH_PROBE]: { perTenantPerMin: 60, perConnectionPerMin: 12 },
   [ADMISSION_OP.CONNECTION_TEST]: { perTenantPerMin: 30, perConnectionPerMin: 10 },
 };
@@ -467,6 +499,21 @@ export const INBOUND_EVENT_MAP: Record<
   },
 };
 
+<<<<<<< HEAD
+=======
+/**
+ * Explicit lifecycle a write is allowed to perform on an appointment. Derived
+ * ONLY from an authorised event type (inbound webhooks) — never from a payload
+ * field — and handed to the write pipeline, which treats it as authoritative.
+ */
+export const UPSERT_LIFECYCLE = {
+  CREATE: 'create',
+  RESCHEDULE: 'reschedule',
+  CANCEL: 'cancel',
+} as const;
+export type UpsertLifecycle = (typeof UPSERT_LIFECYCLE)[keyof typeof UPSERT_LIFECYCLE];
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 /** Lifecycle of one received inbound event. */
 export const INBOUND_STATUS = {
   /** Verified + persisted, waiting for the worker. */
@@ -511,6 +558,12 @@ export const INBOUND_REJECTION = {
   EVENT_NOT_ALLOWED: 'event_not_allowed',
   UNSUPPORTED_EVENT: 'unsupported_event',
   MISSING_EVENT_ID: 'missing_event_id',
+<<<<<<< HEAD
+=======
+  MISSING_EVENT_TYPE: 'missing_event_type',
+  /** The event id/type in a header disagrees with the one inside the signed body. */
+  HEADER_BODY_MISMATCH: 'header_body_mismatch',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   MISSING_EXTERNAL_ID: 'missing_external_id',
   PAYLOAD_TOO_LARGE: 'payload_too_large',
   PROTECTED_FIELDS: 'protected_fields',
@@ -520,15 +573,50 @@ export type InboundRejection = (typeof INBOUND_REJECTION)[keyof typeof INBOUND_R
 
 /** Compiled signature schemes. A tenant selects one; it can never supply code. */
 export const WEBHOOK_SIGNATURE_SCHEME = {
+<<<<<<< HEAD
   /** HMAC-SHA256 over `"{timestamp}.{rawBody}"`, header `sha256=<hex>`. */
   HMAC_SHA256_TIMESTAMPED: 'hmac_sha256_timestamped',
   /** HMAC-SHA256 over the raw body alone, header `sha256=<hex>`. */
   HMAC_SHA256_BODY: 'hmac_sha256_body',
+=======
+  /**
+   * HMAC-SHA256 over `"{timestamp}.{rawBody}"`, header `sha256=<hex>`. LEGACY:
+   * the event-id and event-type headers are NOT covered by the MAC (SEC-01), so
+   * a captured delivery can be replayed with a fresh event id.
+   */
+  HMAC_SHA256_TIMESTAMPED: 'hmac_sha256_timestamped',
+  /**
+   * HMAC-SHA256 over the raw body alone, header `sha256=<hex>`. LEGACY: no
+   * timestamp and no event metadata are signed, so it has no replay window.
+   */
+  HMAC_SHA256_BODY: 'hmac_sha256_body',
+  /**
+   * HMAC-SHA256 over `"{timestamp}\n{eventId}\n{eventType}\n{rawBody}"`, header
+   * `sha256=<hex>`. The event id and type are bound INTO the MAC, so neither can
+   * be swapped to bypass the replay guard or change what the event means.
+   *
+   * Newline-separated on purpose: an HTTP header value can never contain a
+   * newline, so the four parts cannot be re-split differently (a dot separator
+   * would let `ts="1.5", id="x"` and `ts="1", id="5.x"` sign identically).
+   */
+  HMAC_SHA256_TIMESTAMPED_V2: 'hmac_sha256_timestamped_v2',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 } as const;
 export type WebhookSignatureScheme =
   (typeof WEBHOOK_SIGNATURE_SCHEME)[keyof typeof WEBHOOK_SIGNATURE_SCHEME];
 export const WEBHOOK_SIGNATURE_SCHEMES: WebhookSignatureScheme[] =
   Object.values(WEBHOOK_SIGNATURE_SCHEME);
+<<<<<<< HEAD
+=======
+/** Scheme a NEW endpoint gets when the caller does not choose one. */
+export const DEFAULT_WEBHOOK_SIGNATURE_SCHEME: WebhookSignatureScheme =
+  WEBHOOK_SIGNATURE_SCHEME.HMAC_SHA256_TIMESTAMPED_V2;
+/** Still accepted (existing endpoints keep working) but do not sign the event metadata. */
+export const LEGACY_WEBHOOK_SIGNATURE_SCHEMES: WebhookSignatureScheme[] = [
+  WEBHOOK_SIGNATURE_SCHEME.HMAC_SHA256_TIMESTAMPED,
+  WEBHOOK_SIGNATURE_SCHEME.HMAC_SHA256_BODY,
+];
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /** Inbound request headers the platform reads. */
 export const INBOUND_HEADER = {

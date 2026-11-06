@@ -38,6 +38,7 @@ import type {
   AiEmbeddingResult,
 } from '../../src/modules/ai/providers/ai-provider.interface';
 import { AiPgVector1730000000000 } from '../../src/migrations/1730000000000-AiPgVector';
+import { infraUnavailable } from '../utils/require-infra';
 
 const DIM = 1536; // matches production OPENAI_EMBEDDING_DIM default
 const RAW = process.env.PGVECTOR_TEST_DATABASE_URL ?? '';
@@ -93,6 +94,9 @@ async function boot() {
 beforeAll(async () => {
   if (!RAW) {
     skipReason = 'PGVECTOR_TEST_DATABASE_URL not set';
+    // Locally this is an opt-out; under CI / REQUIRE_TESTCONTAINERS it fails, because every test below
+    // would otherwise return early and the suite would go green having exercised no pgvector at all.
+    infraUnavailable('A pgvector Postgres (PGVECTOR_TEST_DATABASE_URL)');
     return;
   }
   try {
@@ -215,6 +219,7 @@ function services(embedder: StubEmbeddingProvider) {
     pgvector,
     ds!,
     config,
+    { seal: (s: string) => s, open: (s: string) => s, isSealed: () => false, active: false } as any,
   );
   const rag = new AiRagService(
     ds!.getRepository(AiKnowledgeBase),
@@ -222,6 +227,7 @@ function services(embedder: StubEmbeddingProvider) {
     pgvector,
     ds!,
     config,
+    { seal: (s: string) => s, open: (s: string) => s, isSealed: () => false, active: false } as any,
   );
   return { ingestion, rag };
 }
@@ -550,7 +556,11 @@ describe('pgvector — upsert / idempotency (real Postgres)', () => {
 
 describe('pgvector — similarity search (real HNSW/cosine query, static vectors, no OpenAI)', () => {
   gate()(
-    'returns results ordered by cosine distance: exact < close < far < opposite',
+    // F-08 (Phase 4): `far` (orthogonal, score 0) and `opposite` (score -1)
+    // now fall below RAG_MIN_SCORE's default floor (0.5) and are excluded —
+    // previously this test proved only ORDER, which is exactly how a
+    // near-zero-relevance chunk still made it into the model's context.
+    'returns results ordered by cosine distance, and excludes anything below the relevance floor',
     async () => {
       const tenantId = await newTenant(ds!);
       const agentId = await newAgent(ds!, tenantId);
@@ -582,15 +592,17 @@ describe('pgvector — similarity search (real HNSW/cosine query, static vectors
         'find the exact match',
         10,
       );
+      // `far` (score 0) and `opposite` (score -1) never clear the default
+      // 0.5 floor — only the two genuinely relevant chunks come back.
       expect(results.map((r) => r.content)).toEqual([
         'chunk exact',
         'chunk close',
-        'chunk far',
-        'chunk opposite',
       ]);
-      // Scores are 1 - cosine_distance: exact ≈ 1, opposite ≈ -1, strictly descending.
+      // Scores are 1 - cosine_distance: exact ≈ 1, strictly descending, and
+      // every surviving score clears the floor.
       for (let i = 1; i < results.length; i += 1)
         expect(results[i - 1].score).toBeGreaterThan(results[i].score);
+      for (const r of results) expect(r.score).toBeGreaterThanOrEqual(0.5);
     },
   );
 
@@ -599,8 +611,15 @@ describe('pgvector — similarity search (real HNSW/cosine query, static vectors
     const agentId = await newAgent(ds!, tenantId);
     const embedder = new StubEmbeddingProvider();
     const { ingestion, rag } = services(embedder);
+    // F-08 (Phase 4): each vector must clear the relevance floor for this to
+    // still test the LIMIT rather than the floor — mostly aligned with Q
+    // (index 0), plus a distinct tiny perturbation so all 8 are genuinely
+    // separate rows at a near-1.0 score, the same shape as V_CLOSE above.
     for (let i = 0; i < 8; i += 1) {
-      embedder.enqueue(basisVector(DIM, [i]));
+      const nearQ = basisVector(DIM, [0], 1).map((v, idx) =>
+        idx === i + 50 ? 0.05 : v,
+      );
+      embedder.enqueue(nearQ);
       await ingestion.ingestChunk(tenantId, agentId, `chunk-${i}`, {
         type: 'manual',
         id: randomUUID(),
@@ -731,18 +750,23 @@ describe('pgvector — performance sanity (EXPLAIN ANALYZE on a real local datas
     agentId: string,
     n: number,
   ): Promise<void> {
-    for (let i = 0; i < n; i += 1) {
-      const vec = `[${Array.from({ length: DIM }, () => (Math.random() * 2 - 1).toFixed(6)).join(',')}]`;
-      const [kb] = await ds!.query(
-        `INSERT INTO ai_knowledge_bases ("tenantId","agentId",content,content_hash,embedding_version)
-         VALUES ($1,$2,$3,$4,'v1') RETURNING id`,
-        [tenantId, agentId, `perf chunk ${randomUUID()}`, randomUUID()],
-      );
-      await ds!.query(
-        `INSERT INTO ai_kb_embeddings (kb_id, tenant_id, agent_id, embedding) VALUES ($1,$2,$3,$4::vector)`,
-        [kb.id, tenantId, agentId, vec],
-      );
-    }
+    // Set-based: one statement per call instead of 2n round trips of 1536 random numbers each. The
+    // 6,500-row "DECISIVE finding" test below took >120 s row-by-row on a loaded machine (and so could
+    // not run as a CI gate at all); the data it needs is still n independent random unit-scale vectors.
+    // `WHERE kb.id IS NOT NULL` correlates the subquery with the row, so Postgres re-evaluates it per
+    // row instead of hoisting one shared vector.
+    await ds!.query(
+      `WITH kb AS (
+         INSERT INTO ai_knowledge_bases ("tenantId","agentId",content,content_hash,embedding_version)
+         SELECT $1, $2, 'perf chunk ' || gen_random_uuid()::text, gen_random_uuid()::text, 'v1'
+           FROM generate_series(1, $3::int)
+         RETURNING id)
+       INSERT INTO ai_kb_embeddings (kb_id, tenant_id, agent_id, embedding)
+       SELECT kb.id, $1, $2,
+              (SELECT array_agg((random() * 2 - 1)::real) FROM generate_series(1, ${DIM}) g WHERE kb.id IS NOT NULL)::vector
+         FROM kb`,
+      [tenantId, agentId, n],
+    );
   }
 
   async function explain(tenantId: string, agentId: string): Promise<string> {

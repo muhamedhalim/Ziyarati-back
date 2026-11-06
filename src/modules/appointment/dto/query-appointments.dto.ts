@@ -1,6 +1,8 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  IsArray,
   IsEnum,
+  IsIn,
   IsInt,
   IsISO8601,
   IsOptional,
@@ -53,6 +55,17 @@ export class QueryAppointmentsDto {
   customerId?: string;
 
   @ApiPropertyOptional({
+    description: 'Filter to appointments having ANY of these service ids.',
+    type: [String],
+    format: 'uuid',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (Array.isArray(value) ? value : [value]))
+  @IsArray()
+  @IsUUID('all', { each: true })
+  serviceIds?: string[];
+
+  @ApiPropertyOptional({
     description: 'Lower bound (inclusive) on `start_at`. ISO-8601.',
     example: '2026-06-01T00:00:00+03:00',
   })
@@ -93,4 +106,16 @@ export class QueryAppointmentsDto {
   @Min(1)
   @Max(100)
   limit: number = 20;
+
+  @ApiPropertyOptional({
+    description:
+      'Sort direction on `start_at`. Defaults to DESC (most recent first) — ' +
+      'the historical behaviour. Pass ASC to walk forward from now, e.g. for ' +
+      'a "next appointments" / "today\'s schedule" view.',
+    enum: ['ASC', 'DESC'],
+    default: 'DESC',
+  })
+  @IsOptional()
+  @IsIn(['ASC', 'DESC'])
+  order: 'ASC' | 'DESC' = 'DESC';
 }

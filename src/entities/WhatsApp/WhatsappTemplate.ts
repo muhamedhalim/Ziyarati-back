@@ -25,6 +25,11 @@ import { WhatsappAccount } from './WhatsappAccount';
 @Entity('whatsapp_templates')
 @Unique(['tenant', 'name', 'language'])
 @Index('IDX_whatsapp_template_waba', ['waba_id'])
+// Mirrors 1730126000000-WhatsappTemplateLibrary.ts (the migration is the DDL).
+@Index('UQ_whatsapp_templates_tenant_library_key', ['tenant', 'library_key'], {
+  unique: true,
+  where: '"library_key" IS NOT NULL AND "deleted_at" IS NULL',
+})
 export class WhatsappTemplate {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -46,8 +51,20 @@ export class WhatsappTemplate {
   @Column({ length: 50, nullable: true })
   category?: string;
 
-  @Column({ default: 'PENDING' })
+  @Column({ default: 'draft' })
   status!: string;
+
+  /**
+   * Which catalog entry (`template-library.catalog.ts`) this row was adopted
+   * from; NULL for hand-authored and synced templates. With `library_version`
+   * it lets a newer catalog revision be OFFERED without overwriting the clinic's
+   * edits.
+   */
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  library_key?: string | null;
+
+  @Column({ type: 'int', nullable: true })
+  library_version?: number | null;
 
   @Column({ type: 'jsonb', nullable: true })
   components?: Record<string, any>;
@@ -71,6 +88,20 @@ export class WhatsappTemplate {
   /** Meta's rejection reason, when status is rejected. Diagnostic only. */
   @Column({ type: 'text', nullable: true })
   rejected_reason?: string;
+
+  /**
+   * Which trusted piece of data fills each placeholder when this template is
+   * sent by the notification pipeline: `{ "1": "patient_name", "2": "appointment_date" }`.
+   * Keys are the template's own placeholder names; values come from the closed
+   * `WHATSAPP_TEMPLATE_VARIABLE_SOURCES` set and are resolved server-side from
+   * the appointment / clinic / customer rows at send time.
+   *
+   * NULL means "no automation binding" — such a template can still be sent
+   * manually (the sender types the values) but cannot be wired to a
+   * notification rule while it declares placeholders.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  variable_mapping?: Record<string, string> | null;
 
   /** Last time this row was reconciled with Meta. */
   @Column({ type: 'timestamptz', nullable: true })

@@ -69,7 +69,11 @@ async function createSuperAdminUser(e2e: E2eApp, label: string): Promise<{ email
   const email = `super-admin-${suffix}@example.test`;
   await users.save(
     users.create({
+<<<<<<< HEAD
       tenant: null,
+=======
+      // No `tenant` on purpose: a platform super-admin row has tenantId NULL.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       email,
       full_name: `E2E Super Admin ${suffix}`,
       is_active: true,

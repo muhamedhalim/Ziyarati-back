@@ -14,6 +14,14 @@ import { AgentPresenceService } from './agent-presence.service';
 import { HandoverChatService } from './handover-chat.service';
 import { HandoverRealtimeListener } from './handover-realtime.listener';
 import { HandoverChatController } from './handover-chat.controller';
+<<<<<<< HEAD
+=======
+import { HandoverReplyController } from './handover-reply.controller';
+import { ConversationAiControlController } from './conversation-ai-control.controller';
+import { StaffWhatsappReplyController } from './staff-whatsapp-reply.controller';
+import { StaffWhatsappReplyService } from './staff-whatsapp-reply.service';
+import { AgentWhatsappDispatcher } from './agent-whatsapp-dispatcher.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AiWsRateLimitService } from './ai-ws-rate-limit.service';
 
 /**
@@ -55,12 +63,26 @@ import { AiWsRateLimitService } from './ai-ws-rate-limit.service';
       }),
     }),
   ],
+<<<<<<< HEAD
   controllers: [HandoverChatController],
+=======
+  controllers: [
+    HandoverChatController,
+    HandoverReplyController,
+    ConversationAiControlController,
+    StaffWhatsappReplyController,
+  ],
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   providers: [
     AiRealtimeGateway,
     WsAuthService,
     AgentPresenceService,
     HandoverChatService,
+<<<<<<< HEAD
+=======
+    AgentWhatsappDispatcher,
+    StaffWhatsappReplyService,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     HandoverRealtimeListener,
     AiWsRateLimitService,
   ],

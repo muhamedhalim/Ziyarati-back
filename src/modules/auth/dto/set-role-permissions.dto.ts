@@ -1,4 +1,4 @@
-import { ArrayUnique, IsArray, IsUUID } from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsUUID } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 /**
@@ -17,6 +17,7 @@ export class SetRolePermissionsDto {
     format: 'uuid',
   })
   @IsArray()
+  @ArrayMaxSize(1000)
   @ArrayUnique()
   @IsUUID('4', { each: true })
   permissionIds!: string[];

@@ -1,5 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+<<<<<<< HEAD
+=======
+import { isUUID } from 'class-validator';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { randomUUID } from 'crypto';
 import { EntityManager, In, IsNull, Repository } from 'typeorm';
 
@@ -15,6 +19,10 @@ import { CreateRoleDto } from './dto/create-role.dto';
 import { UpdateRoleDto } from './dto/update-role.dto';
 import { AppError, ErrorCode } from '../../common/errors';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
+<<<<<<< HEAD
+=======
+import { LOG_EVENT } from '../../common/logging/log-events';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   CUSTOM_ROLE_NAME_FALLBACK,
   CUSTOM_ROLE_NAME_PREFIX,
@@ -51,6 +59,10 @@ const API_PROTECTED_ROLE_SLUGS: readonly string[] = [
   ROLE.SUPER_ADMIN,
   ROLE.OWNER,
   ROLE.PLATFORM_SUPPORT,
+<<<<<<< HEAD
+=======
+  ROLE.PLATFORM_SALES,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 ];
 
 /**
@@ -100,6 +112,7 @@ export class RolesService {
     // FND-009 — validated BEFORE any row is written, so a refused request
     // creates nothing at all (mirrors validateCustomPermissions' own
     // "fail fast before any transaction opens" rule).
+<<<<<<< HEAD
     if (dto.permissionSlugs?.length) {
       await this.assertMutationPermissionsAllowed(
         dto.permissionSlugs,
@@ -119,16 +132,59 @@ export class RolesService {
     });
     const saved = await this.roles.save(role);
 
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (dto.permissionSlugs?.length) {
-      const perms = await this.permissions.find({
-        where: { slug: In(dto.permissionSlugs) },
-      });
-      await this.rolePermissions.save(
-        perms.map((permission) =>
-          this.rolePermissions.create({ role: saved, permission }),
-        ),
+      await this.assertMutationPermissionsAllowed(
+        dto.permissionSlugs,
+        callerPermissions,
+        tenantId,
+        undefined,
+        'create',
       );
     }
+
+    // An unknown slug is a hard error here exactly as it is in setPermissions:
+    // silently dropping it would create a role weaker than the caller asked
+    // for and still report success.
+    const wanted = Array.from(new Set(dto.permissionSlugs ?? []));
+    const perms = wanted.length
+      ? await this.permissions.find({ where: { slug: In(wanted) } })
+      : [];
+    if (perms.length !== wanted.length) {
+      throw new AppError(ErrorCode.PERMISSION_NOT_FOUND, {
+        message: 'One or more permissions do not exist',
+      });
+    }
+
+    // Role row, its grants and the audit record commit together or not at all.
+    const saved = await this.roles.manager.transaction(async (m) => {
+      const roleRepo = m.getRepository(Role);
+      const created = await roleRepo.save(
+        roleRepo.create({
+          name: dto.name,
+          slug: dto.slug,
+          description: dto.description,
+          is_system: false,
+          tenant: tenantId ? ({ id: tenantId } as Role['tenant']) : undefined,
+        }),
+      );
+      if (perms.length) {
+        const rpRepo = m.getRepository(RolePermission);
+        await rpRepo.save(
+          perms.map((permission) =>
+            rpRepo.create({ role: created, permission }),
+          ),
+        );
+      }
+      await this.writeAuditRow(m, tenantId, {
+        action: 'rbac.role.created',
+        roleId: created.id,
+        label: created.slug,
+        newValues: { permissions: perms.map((p) => p.slug).sort() },
+      });
+      return created;
+    });
     return this.findOne(saved.id, tenantId);
   }
 
@@ -141,6 +197,22 @@ export class RolesService {
       ],
       relations: { rolePermissions: { permission: true } },
       order: { name: 'ASC' },
+    });
+  }
+
+  /**
+   * The role a tenant OWNS under exactly this slug, or `null`. The same
+   * `(slug, tenant)` key `create()` uses for its duplicate check, so a lookup
+   * that finds nothing here is precisely a lookup after which `create()` will
+   * succeed. System roles (tenant-less) are deliberately not matched.
+   *
+   * Exists because `findAll()` does not load the `tenant` relation: a caller
+   * that filters its result on `role.tenant?.id` can never match, then hits
+   * `ROLE_ALREADY_EXISTS` on the create that follows (F-25).
+   */
+  findTenantRoleBySlug(tenantId: string, slug: string): Promise<Role | null> {
+    return this.roles.findOne({
+      where: { slug, tenant: { id: tenantId } },
     });
   }
 
@@ -173,6 +245,7 @@ export class RolesService {
     // even for a metadata-only change. Exempt on the platform path, where
     // legitimately-reserved global roles (owner/super_admin) live.
     await this.assertNoStoredReservedPermission(role, tenantId, 'update');
+<<<<<<< HEAD
 
     if (dto.permissionSlugs) {
       await this.assertMutationPermissionsAllowed(
@@ -189,18 +262,42 @@ export class RolesService {
       description: dto.description ?? role.description,
     });
     await this.roles.save(role);
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     if (dto.permissionSlugs) {
-      const perms = dto.permissionSlugs.length
-        ? await this.permissions.find({
-            where: { slug: In(dto.permissionSlugs) },
-          })
-        : [];
-      await this.replaceRolePermissions(
-        role,
-        perms.map((p) => p.id),
+      await this.assertMutationPermissionsAllowed(
+        dto.permissionSlugs,
+        callerPermissions,
+        tenantId,
+        id,
+        'update',
       );
     }
+
+    let perms: Permission[] | undefined;
+    if (dto.permissionSlugs) {
+      const wanted = Array.from(new Set(dto.permissionSlugs));
+      perms = wanted.length
+        ? await this.permissions.find({ where: { slug: In(wanted) } })
+        : [];
+      if (perms.length !== wanted.length) {
+        throw new AppError(ErrorCode.PERMISSION_NOT_FOUND, {
+          message: 'One or more permissions do not exist',
+        });
+      }
+    }
+
+    await this.roles.manager.transaction(async (m) => {
+      Object.assign(role, {
+        name: dto.name ?? role.name,
+        description: dto.description ?? role.description,
+      });
+      await m.getRepository(Role).save(role);
+      if (perms) {
+        await this.replacePermissionsInTx(m, role, perms, tenantId, 'update');
+      }
+    });
     return this.findOne(id, tenantId);
   }
 
@@ -217,7 +314,15 @@ export class RolesService {
     callerPermissions: string[] = [],
   ): Promise<Role> {
     const role = await this.assertMutable(roleId, tenantId);
+<<<<<<< HEAD
     await this.assertNoStoredReservedPermission(role, tenantId, 'setPermissions');
+=======
+    await this.assertNoStoredReservedPermission(
+      role,
+      tenantId,
+      'setPermissions',
+    );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     let found: Permission[] = [];
     if (permissionIds.length) {
@@ -225,7 +330,9 @@ export class RolesService {
         where: { id: In(permissionIds) },
       });
       if (found.length !== permissionIds.length) {
-        throw new AppError(ErrorCode.PERMISSION_NOT_FOUND, { message: 'One or more permissions do not exist' });
+        throw new AppError(ErrorCode.PERMISSION_NOT_FOUND, {
+          message: 'One or more permissions do not exist',
+        });
       }
     }
 
@@ -240,7 +347,18 @@ export class RolesService {
       'setPermissions',
     );
 
+<<<<<<< HEAD
     await this.replaceRolePermissions(role, permissionIds);
+=======
+    await this.roles.manager.transaction((m) =>
+      this.replacePermissionsInTx(m, role, found, tenantId, 'setPermissions'),
+    );
+    this.logRoleChange('permissions_replaced', {
+      role_id: roleId,
+      tenant_id: tenantId ?? undefined,
+      permission_count: permissionIds.length,
+    });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return this.findOne(roleId, tenantId);
   }
 
@@ -332,7 +450,13 @@ export class RolesService {
    * there is no way to escalate through this endpoint. Order is stable
    * (module, then name) for a predictable grouped UI.
    */
+<<<<<<< HEAD
   async findGrantableForCaller(callerPermissions: string[]): Promise<Permission[]> {
+=======
+  async findGrantableForCaller(
+    callerPermissions: string[],
+  ): Promise<Permission[]> {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const selectable = callerPermissions.filter(
       (p) =>
         p !== PERMISSION.DASHBOARD_ACCESS &&
@@ -371,7 +495,13 @@ export class RolesService {
       });
     }
 
+<<<<<<< HEAD
     const reserved = slugs.filter((s) => RESERVED_PERMISSION_SLUGS.has(s as PermissionSlug));
+=======
+    const reserved = slugs.filter((s) =>
+      RESERVED_PERMISSION_SLUGS.has(s as PermissionSlug),
+    );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (reserved.length) {
       throw new AppError(ErrorCode.FORBIDDEN, {
         message: `These permissions can never be granted to a custom role: ${reserved.join(', ')}`,
@@ -438,7 +568,15 @@ export class RolesService {
         : perms;
 
     if (existingUserId) {
+<<<<<<< HEAD
       const reusable = await this.findSoleCustomRole(existingUserId, tenantId, manager);
+=======
+      const reusable = await this.findSoleCustomRole(
+        existingUserId,
+        tenantId,
+        manager,
+      );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       if (reusable) {
         await rolePermissionRepo.delete({ role: { id: reusable.id } });
         await rolePermissionRepo.save(
@@ -460,7 +598,13 @@ export class RolesService {
     });
     const saved = await roleRepo.save(role);
     await rolePermissionRepo.save(
+<<<<<<< HEAD
       grantedPerms.map((permission) => rolePermissionRepo.create({ role: saved, permission })),
+=======
+      grantedPerms.map((permission) =>
+        rolePermissionRepo.create({ role: saved, permission }),
+      ),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     return saved;
   }
@@ -486,7 +630,13 @@ export class RolesService {
     const role = links[0].role;
     if (role.is_system || (role.tenant?.id ?? null) !== tenantId) return null;
 
+<<<<<<< HEAD
     const holders = await userRoleRepo.count({ where: { role: { id: role.id } } });
+=======
+    const holders = await userRoleRepo.count({
+      where: { role: { id: role.id } },
+    });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return holders === 1 ? role : null;
   }
 
@@ -498,7 +648,14 @@ export class RolesService {
    * here. Runs inside the caller's transaction so the cleanup is atomic with
    * the reassignment that orphaned it.
    */
+<<<<<<< HEAD
   async deleteIfOrphanedCustomRole(role: Role, manager: EntityManager): Promise<void> {
+=======
+  async deleteIfOrphanedCustomRole(
+    role: Role,
+    manager: EntityManager,
+  ): Promise<void> {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (role.is_system) return;
     const remaining = await manager
       .getRepository(UserRole)
@@ -529,13 +686,43 @@ export class RolesService {
     await this.assertNoStoredReservedPermission(role, tenantId, 'assign');
     await this.assertNoUnenforcedPermission(role);
 
+<<<<<<< HEAD
     const existing = await this.userRoles.findOne({
       where: { user: { id: user.id }, role: { id: role.id } },
+=======
+    // The (user, role) unique constraint serialises concurrent duplicates: the
+    // loser gets the same 409 as a sequential duplicate instead of a 500.
+    const saved = await this.roles.manager
+      .transaction(async (m) => {
+        const urRepo = m.getRepository(UserRole);
+        const existing = await urRepo.findOne({
+          where: { user: { id: user.id }, role: { id: role.id } },
+        });
+        if (existing) {
+          throw new AppError(ErrorCode.ROLE_ASSIGNMENT_EXISTS);
+        }
+        const link = await urRepo.save(urRepo.create({ user, role }));
+        await this.writeAuditRow(m, tenantId, {
+          action: 'rbac.role.assigned',
+          roleId: role.id,
+          label: role.slug,
+          newValues: { targetUserId: user.id },
+        });
+        return link;
+      })
+      .catch((err: unknown) => {
+        if ((err as { code?: string }).code === '23505') {
+          throw new AppError(ErrorCode.ROLE_ASSIGNMENT_EXISTS);
+        }
+        throw err;
+      });
+    this.logRoleChange('role_assigned', {
+      role_id: role.id,
+      target_user_id: user.id,
+      tenant_id: tenantId ?? undefined,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
-    if (existing) {
-      throw new AppError(ErrorCode.ROLE_ASSIGNMENT_EXISTS);
-    }
-    return this.userRoles.save(this.userRoles.create({ user, role }));
+    return saved;
   }
 
   async removeRoleFromUser(
@@ -550,7 +737,33 @@ export class RolesService {
     if (!link) {
       throw new AppError(ErrorCode.ROLE_ASSIGNMENT_NOT_FOUND);
     }
-    await this.userRoles.remove(link);
+    await this.roles.manager.transaction(async (m) => {
+      await m.getRepository(UserRole).remove(link);
+      await this.writeAuditRow(m, tenantId, {
+        action: 'rbac.role.unassigned',
+        roleId,
+        newValues: { targetUserId: userId },
+      });
+    });
+    this.logRoleChange('role_unassigned', {
+      role_id: roleId,
+      target_user_id: userId,
+      tenant_id: tenantId ?? undefined,
+    });
+  }
+
+  /**
+   * Operational breadcrumb for a COMMITTED role/permission change (LOGGING.md).
+   * The acting user and request id come from the log context automatically;
+   * only ids and counts are logged, never permission slugs or names.
+   */
+  private logRoleChange(action: string, fields: Record<string, unknown>): void {
+    this.logger.log({
+      event: LOG_EVENT.AUTH_ROLE_PERMISSIONS_CHANGED,
+      message: `Role change: ${action}`,
+      action,
+      ...fields,
+    });
   }
 
   async listUserRoles(
@@ -606,10 +819,14 @@ export class RolesService {
     // caller's, so "global role AND platform caller" and "platform caller"
     // are equivalent here by construction.
     if ((role.tenant?.id ?? null) !== tenantId) {
-      throw new AppError(ErrorCode.ROLE_IMMUTABLE, { message: 'You cannot modify this role' });
+      throw new AppError(ErrorCode.ROLE_IMMUTABLE, {
+        message: 'You cannot modify this role',
+      });
     }
     if (role.is_system && tenantId !== null) {
-      throw new AppError(ErrorCode.ROLE_IMMUTABLE, { message: 'System roles cannot be modified' });
+      throw new AppError(ErrorCode.ROLE_IMMUTABLE, {
+        message: 'System roles cannot be modified',
+      });
     }
     return role;
   }
@@ -640,7 +857,13 @@ export class RolesService {
     if (slugs.length === 0) return; // explicit empty selection — clear-all, always allowed
     if (tenantId === null) return; // platform path — exempt
 
+<<<<<<< HEAD
     const reserved = slugs.filter((s) => RESERVED_PERMISSION_SLUGS.has(s as PermissionSlug));
+=======
+    const reserved = slugs.filter((s) =>
+      RESERVED_PERMISSION_SLUGS.has(s as PermissionSlug),
+    );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (reserved.length) {
       await this.auditRejectedMutation(roleId, reserved, operation);
       throw new AppError(ErrorCode.FORBIDDEN, {
@@ -751,7 +974,13 @@ export class RolesService {
         }),
       );
     } catch (err) {
+<<<<<<< HEAD
       this.logger.warn(`Role mutation audit write failed: ${(err as Error).message}`);
+=======
+      this.logger.warn(
+        `Role mutation audit write failed: ${(err as Error).message}`,
+      );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
   }
 
@@ -769,20 +998,117 @@ export class RolesService {
     return user;
   }
 
-  private async replaceRolePermissions(
+  /**
+   * Replaces a role's grants INSIDE the caller's transaction.
+   *
+   * The role row is locked first, so two concurrent writers on the same role
+   * queue instead of interleaving one's delete with the other's insert (which
+   * either violated the (role, permission) unique constraint or silently
+   * merged both sets). The "before" set is read under that lock, so the audit
+   * diff is the real change, not a stale snapshot. Delete + insert + audit row
+   * are one atomic unit: a mid-way failure can no longer leave a role with ZERO
+   * permissions. A request that changes nothing writes no audit row.
+   */
+  private async replacePermissionsInTx(
+    m: EntityManager,
     role: Role,
-    permissionIds: string[],
+    perms: Pick<Permission, 'id' | 'slug'>[],
+    tenantId: string | null,
+    operation: 'update' | 'setPermissions',
   ): Promise<void> {
-    await this.rolePermissions.delete({ role: { id: role.id } });
-    if (permissionIds.length) {
-      await this.rolePermissions.save(
-        permissionIds.map((id) =>
-          this.rolePermissions.create({
-            role,
-            permission: { id } as Permission,
-          }),
+    await m.query('SELECT id FROM roles WHERE id = $1 FOR UPDATE', [role.id]);
+    const rpRepo = m.getRepository(RolePermission);
+    const current =
+      (await rpRepo.find({
+        where: { role: { id: role.id } },
+        relations: { permission: true },
+      })) ?? [];
+    const beforeSlugs = new Set(
+      current.map((rp) => rp.permission?.slug).filter((s): s is string => !!s),
+    );
+    const afterSlugs = new Set(perms.map((p) => p.slug));
+    const added = [...afterSlugs].filter((s) => !beforeSlugs.has(s)).sort();
+    const removed = [...beforeSlugs].filter((s) => !afterSlugs.has(s)).sort();
+
+    await rpRepo.delete({ role: { id: role.id } });
+    if (perms.length) {
+      await rpRepo.save(
+        perms.map((p) =>
+          rpRepo.create({ role, permission: { id: p.id } as Permission }),
         ),
       );
     }
+    if (added.length || removed.length) {
+      await this.writeAuditRow(m, tenantId, {
+        action: 'rbac.role.permissions_replaced',
+        roleId: role.id,
+        label: role.slug,
+        oldValues: { permissionCount: beforeSlugs.size },
+        newValues: {
+          operation,
+          permissionCount: afterSlugs.size,
+          added,
+          removed,
+        },
+      });
+    }
+  }
+
+  /**
+   * Success-path audit record, written through the CALLER's transaction so it
+   * is atomic with the change it describes (the rejected-path helper above is
+   * best-effort by design; a COMMITTED privilege change must never lack its
+   * record). Identifiers, slugs and counts only. `label` is the role SLUG,
+   * never the display name (custom role names embed an employee's name).
+   */
+  private async writeAuditRow(
+    m: EntityManager,
+    tenantId: string | null,
+    entry: {
+      action: string;
+      roleId: string;
+      label?: string;
+      oldValues?: Record<string, unknown>;
+      newValues?: Record<string, unknown>;
+    },
+  ): Promise<void> {
+    // A worker job with no human behind it runs as the literal principal
+    // `'system'` (see `runInTenantContext`) — not a `users` row. Writing it into
+    // the uuid `user` column fails the INSERT (22P02) and, because this row is in
+    // the caller's transaction, rolls the change back with it: the first
+    // WhatsApp AI turn of a clinic provisions its bot role from the worker, so
+    // that turn could never succeed. A system action simply has no actor row.
+    //
+    // The same holds for ANY ambient principal that is not a `users` row — an
+    // anonymous public-widget guest, whose session id is a uuid but not a user:
+    // the first public AI booking at a clinic provisions its bot role while the
+    // guest is still the ambient principal, and the `audit_logs.userId` foreign
+    // key then rejected the row and rolled the role (and the booking) back. The
+    // actor is therefore recorded only when it demonstrably is a user.
+    const rawActorId = this.tenantContext.getUser()?.id;
+    const actorId =
+      rawActorId &&
+      rawActorId !== 'system' &&
+      isUUID(rawActorId) &&
+      (await m.getRepository(User).count({ where: { id: rawActorId } })) > 0
+        ? rawActorId
+        : undefined;
+    const repo = m.getRepository(AuditLog);
+    await repo.save(
+      repo.create({
+        tenant: tenantId ? ({ id: tenantId } as Tenant) : undefined,
+        user: actorId ? ({ id: actorId } as User) : undefined,
+        action: entry.action,
+        entity_type: 'role',
+        entity_id: entry.roleId,
+        entity_label: entry.label,
+        old_values: entry.oldValues,
+        new_values: {
+          ...entry.newValues,
+          result: 'applied',
+          correlationId: this.tenantContext.getCorrelationId() ?? null,
+        },
+      }),
+    );
   }
 }

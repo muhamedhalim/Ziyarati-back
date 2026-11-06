@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ValidPhone } from '../../../common/validators/phone';
 import {
   IsBoolean,
   IsEmail,
@@ -15,9 +16,11 @@ import {
 /**
  * Create a customer for the caller's tenant.
  *
- * Schema notes (frozen entity): `phone` is required and unique per tenant;
- * `email` is a NOT-NULL, globally-unique column, so it is required here. Tenant
- * is NEVER taken from input — it comes from TenantContext.
+ * Schema notes (frozen entity): `phone` is required but NOT unique — multiple
+ * customers may share one. `email` is optional and, when provided, unique per tenant among
+ * live customers; `national_id` is optional but, when provided, is the sole
+ * hard identity key (unique per tenant among live customers). Tenant is NEVER
+ * taken from input — it comes from TenantContext.
  */
 export class CreateCustomerDto {
   @ApiPropertyOptional({ description: 'Full name.', example: 'Sara Al-Otaibi' })
@@ -27,6 +30,7 @@ export class CreateCustomerDto {
   full_name?: string;
 
   @ApiProperty({
+<<<<<<< HEAD
     description: 'Phone number (unique per tenant).',
     example: '+966500000000',
   })
@@ -38,9 +42,26 @@ export class CreateCustomerDto {
     description: 'Email (unique within this tenant).',
     example: 'sara@example.com',
   })
+=======
+    description:
+      'Phone number, stored as E.164 (+<country><number>); national spellings like 0512345678 are normalised with the Saudi default. Not unique — a household may share one; ' +
+      'the same phone AND the same name is the same patient (409).',
+    example: '+966500000000',
+  })
+  @ValidPhone()
+  phone!: string;
+
+  @ApiPropertyOptional({
+    description:
+      "Email (optional; unique among this tenant's live customers when provided).",
+    example: 'sara@example.com',
+    nullable: true,
+  })
+  @IsOptional()
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @IsEmail()
   @MaxLength(255)
-  email!: string;
+  email?: string | null;
 
   @ApiPropertyOptional({ description: 'WhatsApp id.' })
   @IsOptional()
@@ -70,7 +91,11 @@ export class CreateCustomerDto {
 
   @ApiPropertyOptional({
     description:
+<<<<<<< HEAD
       'Client ID/identity number (unique within this tenant when provided). Letters, digits and dashes only.',
+=======
+      "Client ID/identity number (unique among this tenant's live customers when provided). Letters, digits and dashes only.",
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     example: '1234567890',
   })
   @IsOptional()

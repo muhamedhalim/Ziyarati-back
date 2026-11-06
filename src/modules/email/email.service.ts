@@ -7,6 +7,28 @@ import { EmailSendJob } from '../../queue/job-data.interface';
 import { EmailDeliveryService } from './email-delivery.service';
 import { EmailTemplateKey } from './email.templates';
 
+/**
+ * Idempotency key for a message that carries a one-time credential
+ * (password-reset / set-password / email-verification token). The key becomes
+ * the BullMQ job id — which QueueService logs and Redis stores as a key name —
+ * and `email_logs.idempotency_key`, so it must never hold the raw token (the
+ * token itself is only ever persisted as a SHA-256 hash). Hashing keeps it
+ * exactly as deterministic: one token, one key.
+ */
+function tokenKey(prefix: string, rawToken: string): string {
+  return `${prefix}:${createHash('sha256').update(rawToken).digest('hex')}`;
+}
+
+/**
+ * Template variables for a credential email, minus the raw `token`. No
+ * template reads `token` (the link already carries it), so keeping it only
+ * duplicated the secret into Redis job data.
+ */
+function withoutToken<T extends { token?: string }>(p: T): Omit<T, 'token'> {
+  const { token: _token, ...variables } = p;
+  return variables;
+}
+
 export interface SendEmailInput {
   to: string | string[];
   template: EmailTemplateKey;
@@ -42,6 +64,17 @@ export class EmailService {
 
   /** Generic send — queue (default) or inline (sync mode). Never throws. */
   async send(input: SendEmailInput): Promise<void> {
+    await this.dispatch(input);
+  }
+
+  /**
+   * The body of `send`, reporting whether the email was actually handed to the
+   * queue (or delivered inline). `send` discards the answer — best-effort is
+   * its contract — but a caller that records per-message state (the trial
+   * messaging ledger) must not mark an email "queued" when the enqueue
+   * silently failed. Never throws.
+   */
+  private async dispatch(input: SendEmailInput): Promise<boolean> {
     const job: EmailSendJob = {
       tenantId: input.tenantId ?? null,
       to: input.to,
@@ -61,10 +94,12 @@ export class EmailService {
     try {
       if (this.syncMode) await this.delivery.deliver(job);
       else await this.queue.enqueueEmail(job);
+      return true;
     } catch (err) {
       this.logger.error(
-        `Failed to dispatch email "${input.template}" to ${Array.isArray(input.to) ? input.to.join(',') : input.to}: ${(err as Error)?.message}`,
+        `Failed to dispatch email "${input.template}" (tenant=${input.tenantId ?? '-'}, key=${job.idempotencyKey}): ${(err as Error)?.message}`,
       );
+      return false;
     }
   }
 
@@ -107,10 +142,17 @@ export class EmailService {
     return this.send({
       to: p.to,
       template: 'email_verification',
+<<<<<<< HEAD
       variables: p,
       tenantId: p.tenantId,
       locale: p.locale,
       idempotencyKey: p.token ? `verify:${p.token}` : undefined,
+=======
+      variables: withoutToken(p),
+      tenantId: p.tenantId,
+      locale: p.locale,
+      idempotencyKey: p.token ? tokenKey('verify', p.token) : undefined,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   }
 
@@ -125,10 +167,17 @@ export class EmailService {
     return this.send({
       to: p.to,
       template: 'password_reset',
+<<<<<<< HEAD
       variables: p,
       tenantId: p.tenantId,
       locale: p.locale,
       idempotencyKey: p.token ? `reset:${p.token}` : undefined,
+=======
+      variables: withoutToken(p),
+      tenantId: p.tenantId,
+      locale: p.locale,
+      idempotencyKey: p.token ? tokenKey('reset', p.token) : undefined,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   }
 
@@ -220,6 +269,7 @@ export class EmailService {
     });
   }
 
+<<<<<<< HEAD
   sendTrialEnding(p: {
     to: string;
     name?: string;
@@ -236,6 +286,37 @@ export class EmailService {
       idempotencyKey: p.tenantId
         ? `trial-end:${p.tenantId}:${p.daysLeft ?? ''}`
         : undefined,
+=======
+  /**
+   * One free-trial message (`stage`: WELCOME | FOLLOW_UP | FINAL — see the
+   * `trial_engagement` template). Returns whether the email was handed to the
+   * queue, so `TrialEngagementService` can record an honest per-channel status
+   * (a failed enqueue is retried by its job; the stable `idempotencyKey` makes
+   * the retry safe). `daysRemaining`, `progressPercent` and `endsOn` are
+   * computed server-side by the trial schedule module; this only carries them.
+   */
+  sendTrialEngagement(p: {
+    to: string;
+    name?: string;
+    stage: 'WELCOME' | 'FOLLOW_UP' | 'FINAL';
+    clinicName?: string;
+    daysRemaining: number;
+    durationDays: number;
+    progressPercent: number;
+    /** `YYYY-MM-DD`, in the clinic's time zone. */
+    endsOn: string;
+    tenantId?: string;
+    idempotencyKey: string;
+    locale?: string;
+  }): Promise<boolean> {
+    return this.dispatch({
+      to: p.to,
+      template: 'trial_engagement',
+      variables: p,
+      tenantId: p.tenantId,
+      locale: p.locale,
+      idempotencyKey: p.idempotencyKey,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   }
 
@@ -253,10 +334,17 @@ export class EmailService {
     return this.send({
       to: p.to,
       template: 'staff_invitation',
+<<<<<<< HEAD
       variables: p,
       tenantId: p.tenantId,
       locale: p.locale,
       idempotencyKey: p.token ? `invite:${p.token}` : undefined,
+=======
+      variables: withoutToken(p),
+      tenantId: p.tenantId,
+      locale: p.locale,
+      idempotencyKey: p.token ? tokenKey('invite', p.token) : undefined,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     });
   }
 
@@ -327,6 +415,7 @@ export class EmailService {
     });
   }
 
+<<<<<<< HEAD
   sendDoctorNotification(p: {
     to: string;
     name?: string;
@@ -341,6 +430,36 @@ export class EmailService {
     return this.send({
       to: p.to,
       template: 'doctor_notification',
+=======
+  /**
+   * Free-access lifecycle mail (start + 48h expiry warning). Idempotency is
+   * always caller-supplied — see `free-access-notice-keys.ts` — because the
+   * caller (`FreeAccessNoticeService`) already computed the exact business
+   * key and a generic fallback would defeat the point of a stable key that
+   * survives a retried job.
+   */
+  sendFreeAccessNotification(p: {
+    to: string;
+    name?: string;
+    event: 'started' | 'expiring';
+    clinicName?: string;
+    durationDays?: string;
+    endsAt?: string;
+    daysRemaining?: string;
+    tenantId?: string;
+    idempotencyKey: string;
+    locale?: string;
+  }) {
+    const template = (
+      {
+        started: 'free_access_started',
+        expiring: 'free_access_expiring',
+      } as const
+    )[p.event];
+    return this.send({
+      to: p.to,
+      template,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       variables: p,
       tenantId: p.tenantId,
       locale: p.locale,
@@ -348,6 +467,37 @@ export class EmailService {
     });
   }
 
+<<<<<<< HEAD
+  sendPatientNotification(p: {
+=======
+  sendDoctorNotification(p: {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
+    to: string;
+    name?: string;
+    title?: string;
+    message: string;
+    actionUrl?: string;
+    actionLabel?: string;
+    tenantId?: string;
+    idempotencyKey?: string;
+    locale?: string;
+  }) {
+    return this.send({
+      to: p.to,
+<<<<<<< HEAD
+      template: 'patient_notification',
+=======
+      template: 'doctor_notification',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
+      variables: p,
+      tenantId: p.tenantId,
+      locale: p.locale,
+      idempotencyKey: p.idempotencyKey,
+    });
+  }
+
+<<<<<<< HEAD
+=======
   sendPatientNotification(p: {
     to: string;
     name?: string;
@@ -369,6 +519,7 @@ export class EmailService {
     });
   }
 
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   sendSecurityAlert(p: {
     to: string;
     name?: string;

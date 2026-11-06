@@ -31,8 +31,12 @@ describe('ZT-004a — realtime packet-parser upgrade (socket.io-parser >= 4.2.7)
   let baseUrl: string;
 
   beforeAll(async () => {
+<<<<<<< HEAD
     e2e = await createE2eApp();
     await e2e.app.listen(0);
+=======
+    e2e = await createE2eApp(); // already listening on an ephemeral port
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const address = e2e.app.getHttpServer().address() as AddressInfo;
     baseUrl = `http://127.0.0.1:${address.port}`;
   }, 60_000);

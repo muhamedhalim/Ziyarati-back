@@ -200,6 +200,10 @@ describe('W10 — record-based reconstruction, one allowed + one refused call pe
     // needed for AppointmentsService.create to accept it.
     const service = await ds.getRepository(Service).save(
       ds.getRepository(Service).create({
+<<<<<<< HEAD
+=======
+        public_slug: `svc-${Math.random().toString(36).slice(2, 10)}`,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         tenant: { id: seed.tenantA.id } as Tenant,
         name: 'W10 Recon Consultation',
         duration_minutes: 30,

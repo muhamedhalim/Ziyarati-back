@@ -559,6 +559,7 @@ describe('PlatformDashboardService.activity — allowlisted projection', () => {
  * GRACE_EXPIRED). The dashboard adopts this one, so it must not become a fourth.
  */
 describe('effectiveStatusSql ≡ SubscriptionService.getEffectiveStatus', () => {
+<<<<<<< HEAD
   function evaluateSql(
     sub: Pick<Subscription, 'status' | 'ends_at' | 'grace_started_at'> | null,
     now: Date,
@@ -582,6 +583,49 @@ describe('effectiveStatusSql ≡ SubscriptionService.getEffectiveStatus', () => 
     }
     if (sub.ends_at < now) return SubscriptionStatus.PAST_DUE;
     return sub.status;
+=======
+  type CaseSub = Pick<
+    Subscription,
+    'status' | 'ends_at' | 'grace_started_at'
+  > &
+    Partial<Pick<Subscription, 'auto_renew'>>;
+
+  // Branch-for-branch the CASE in `effectiveStatusSql`, in the same order.
+  function evaluateSql(sub: CaseSub | null, now: Date): string {
+    if (!sub) return DASHBOARD_SUBSCRIPTION_STATE.NONE;
+    const noRenew = sub.auto_renew === false;
+    // LEAST(grace_started_at, ends_at): LEAST ignores NULL.
+    const graceStart = Math.min(
+      sub.grace_started_at ? sub.grace_started_at.getTime() : Infinity,
+      sub.ends_at.getTime(),
+    );
+    const graceOver = graceStart + GRACE_DAYS * DAY < now.getTime();
+    if (
+      sub.status === SubscriptionStatus.CANCELLED ||
+      sub.status === SubscriptionStatus.SUSPENDED ||
+      sub.status === SubscriptionStatus.PENDING_PAYMENT
+    ) {
+      return sub.status;
+    }
+    if (sub.status === SubscriptionStatus.GRACE_EXPIRED) {
+      return noRenew && sub.ends_at <= now
+        ? SubscriptionStatus.CANCELLED
+        : SubscriptionStatus.GRACE_EXPIRED;
+    }
+    if (sub.status === SubscriptionStatus.PAST_DUE) {
+      if (noRenew && sub.ends_at <= now) return SubscriptionStatus.CANCELLED;
+      return graceOver
+        ? SubscriptionStatus.GRACE_EXPIRED
+        : SubscriptionStatus.PAST_DUE;
+    }
+    if (sub.ends_at > now) return sub.status;
+    if (sub.status === SubscriptionStatus.TRIAL || noRenew) {
+      return SubscriptionStatus.CANCELLED;
+    }
+    return sub.ends_at.getTime() + GRACE_DAYS * DAY < now.getTime()
+      ? SubscriptionStatus.GRACE_EXPIRED
+      : SubscriptionStatus.PAST_DUE;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   const now = new Date('2026-08-14T12:00:00.000Z');
@@ -597,7 +641,11 @@ describe('effectiveStatusSql ≡ SubscriptionService.getEffectiveStatus', () => 
 
   const cases: {
     name: string;
+<<<<<<< HEAD
     sub: Pick<Subscription, 'status' | 'ends_at' | 'grace_started_at'> | null;
+=======
+    sub: CaseSub | null;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expected: string;
   }[] = [
     {
@@ -616,9 +664,75 @@ describe('effectiveStatusSql ≡ SubscriptionService.getEffectiveStatus', () => 
       expected: SubscriptionStatus.PAST_DUE,
     },
     {
+<<<<<<< HEAD
       name: 'TRIAL past ends_at → PAST_DUE',
       sub: { status: SubscriptionStatus.TRIAL, ends_at: past, grace_started_at: null },
       expected: SubscriptionStatus.PAST_DUE,
+=======
+      name: 'TRIAL past ends_at → CANCELLED (a legacy plan trial ends, no grace)',
+      sub: { status: SubscriptionStatus.TRIAL, ends_at: past, grace_started_at: null },
+      expected: SubscriptionStatus.CANCELLED,
+    },
+    {
+      name: 'ACTIVE with auto-renew off, past ends_at → CANCELLED (cancel at period end)',
+      sub: {
+        status: SubscriptionStatus.ACTIVE,
+        ends_at: past,
+        grace_started_at: null,
+        auto_renew: false,
+      },
+      expected: SubscriptionStatus.CANCELLED,
+    },
+    {
+      name: 'ACTIVE with auto-renew off, before ends_at → still ACTIVE',
+      sub: {
+        status: SubscriptionStatus.ACTIVE,
+        ends_at: future,
+        grace_started_at: null,
+        auto_renew: false,
+      },
+      expected: SubscriptionStatus.ACTIVE,
+    },
+    {
+      name: 'PAST_DUE with auto-renew off (written by the old sweep) → CANCELLED',
+      sub: {
+        status: SubscriptionStatus.PAST_DUE,
+        ends_at: past,
+        grace_started_at: new Date(now.getTime() - 1 * DAY),
+        auto_renew: false,
+      },
+      expected: SubscriptionStatus.CANCELLED,
+    },
+    {
+      name: 'GRACE_EXPIRED with auto-renew off → CANCELLED',
+      sub: {
+        status: SubscriptionStatus.GRACE_EXPIRED,
+        ends_at: past,
+        grace_started_at: new Date(now.getTime() - 90 * DAY),
+        auto_renew: false,
+      },
+      expected: SubscriptionStatus.CANCELLED,
+    },
+    {
+      name: 'ACTIVE (renewing) unswept, ends_at + grace elapsed → GRACE_EXPIRED without any sweep',
+      sub: {
+        status: SubscriptionStatus.ACTIVE,
+        ends_at: new Date(now.getTime() - (GRACE_DAYS + 1) * DAY),
+        grace_started_at: null,
+        auto_renew: true,
+      },
+      expected: SubscriptionStatus.GRACE_EXPIRED,
+    },
+    {
+      name: 'PAST_DUE whose sweep stamp is late: grace still counts from ends_at',
+      sub: {
+        status: SubscriptionStatus.PAST_DUE,
+        ends_at: new Date(now.getTime() - (GRACE_DAYS + 3) * DAY),
+        grace_started_at: new Date(now.getTime() - 2 * DAY),
+        auto_renew: true,
+      },
+      expected: SubscriptionStatus.GRACE_EXPIRED,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     },
     {
       name: 'PAST_DUE, grace window still open',
@@ -648,11 +762,27 @@ describe('effectiveStatusSql ≡ SubscriptionService.getEffectiveStatus', () => 
       expected: SubscriptionStatus.GRACE_EXPIRED,
     },
     {
+<<<<<<< HEAD
       name: 'PAST_DUE with no grace_started_at never auto-expires',
+=======
+      name: 'PAST_DUE with no grace_started_at counts grace from ends_at',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       sub: { status: SubscriptionStatus.PAST_DUE, ends_at: past, grace_started_at: null },
       expected: SubscriptionStatus.PAST_DUE,
     },
     {
+<<<<<<< HEAD
+=======
+      name: 'PAST_DUE with no grace_started_at and ends_at long ago → GRACE_EXPIRED',
+      sub: {
+        status: SubscriptionStatus.PAST_DUE,
+        ends_at: new Date(now.getTime() - 90 * DAY),
+        grace_started_at: null,
+      },
+      expected: SubscriptionStatus.GRACE_EXPIRED,
+    },
+    {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       name: 'CANCELLED is terminal and passes through',
       sub: { status: SubscriptionStatus.CANCELLED, ends_at: future, grace_started_at: null },
       expected: SubscriptionStatus.CANCELLED,
@@ -663,6 +793,27 @@ describe('effectiveStatusSql ≡ SubscriptionService.getEffectiveStatus', () => 
       expected: SubscriptionStatus.SUSPENDED,
     },
     {
+<<<<<<< HEAD
+=======
+      name: 'PENDING_PAYMENT passes through even with a past provisional end date (never PAST_DUE)',
+      sub: {
+        status: SubscriptionStatus.PENDING_PAYMENT,
+        ends_at: past,
+        grace_started_at: null,
+      },
+      expected: SubscriptionStatus.PENDING_PAYMENT,
+    },
+    {
+      name: 'PENDING_PAYMENT with a future provisional end date',
+      sub: {
+        status: SubscriptionStatus.PENDING_PAYMENT,
+        ends_at: future,
+        grace_started_at: null,
+      },
+      expected: SubscriptionStatus.PENDING_PAYMENT,
+    },
+    {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       name: 'already GRACE_EXPIRED passes through',
       sub: {
         status: SubscriptionStatus.GRACE_EXPIRED,
@@ -715,3 +866,33 @@ describe('tenant lifecycle vocabulary', () => {
     expect(new Set(counted)).toEqual(new Set(Object.values(TenantApprovalStatus)));
   });
 });
+<<<<<<< HEAD
+=======
+
+describe('PlatformDashboardService.summary — clinic money only', () => {
+  it('scopes every payment aggregate to what patients paid clinics, never a clinic\'s platform purchases', async () => {
+    const query = jest.fn().mockResolvedValue([]);
+    const service = new PlatformDashboardService(
+      { query } as unknown as DataSource,
+      { get: jest.fn().mockReturnValue(GRACE_DAYS) } as unknown as ConfigService,
+      { healthSnapshot: jest.fn().mockResolvedValue(HEALTH) } as unknown as MonitoringService,
+      { kpis: jest.fn().mockResolvedValue({}) } as unknown as SupportTicketService,
+      noopCache() as unknown as QueueService,
+    );
+
+    await service.summary({ range: '7d' } as never);
+
+    const calls = query.mock.calls as Array<[string, unknown[]]>;
+    const money = calls.filter(
+      ([sql]) =>
+        /FROM payments/.test(sql) || /JOIN payments/.test(sql),
+    );
+    // the period metrics, the refunds join, the currency set and the revenue series
+    expect(money).toHaveLength(4);
+    for (const [sql, params] of money) {
+      expect(sql).toMatch(/purpose = ANY\(\$\d\)/);
+      expect(params).toContainEqual(['BOOKING', 'MANUAL']);
+    }
+  });
+});
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

@@ -212,3 +212,109 @@ describe('AiPromptBudgetService — pinned booking context', () => {
     expect(built.messages.filter((m) => m.role === 'system')).toHaveLength(1);
   });
 });
+<<<<<<< HEAD
+=======
+
+describe('AiPromptBudgetService — clinic agent instructions (F-12)', () => {
+  const service = (overrides: Record<string, unknown> = {}) =>
+    new AiPromptBudgetService(new ConfigService({
+      AI_PROMPT_SYSTEM_TOKENS: 60,
+      AI_PROMPT_AGENT_TOKENS: 30,
+      AI_PROMPT_MAX_INPUT_TOKENS: 2000,
+      AI_MODEL_CONTEXT_WINDOW_TOKENS: 4000,
+      ...overrides,
+    }));
+  const core = 'CORE rule one. '.repeat(6).trim();
+  const clinic = 'CLINIC tone note. '.repeat(40).trim();
+  const systemMessages = (r: ReturnType<AiPromptBudgetService['build']>) =>
+    r.messages.filter((m) => m.role === 'system');
+
+  it('puts the core and the clinic text in ONE system message, core first (the booking-context refresh finds its slot by position)', () => {
+    const r = service().build({ systemPrompt: core, agentInstructions: clinic, history: [], ragChunks: [], tools: [] });
+    expect(systemMessages(r)).toHaveLength(1);
+    const content = systemMessages(r)[0].content ?? '';
+    expect(content.startsWith(core)).toBe(true);
+    expect(content).toContain('CLINIC tone note.');
+    expect(content.indexOf('CORE')).toBeLessThan(content.indexOf('CLINIC'));
+  });
+
+  it('a long agent prompt is cut at ITS OWN budget and can never evict any of the core', () => {
+    const r = service().build({ systemPrompt: core, agentInstructions: clinic, history: [], ragChunks: [], tools: [] });
+    const content = systemMessages(r)[0].content ?? '';
+    expect(content).toContain(core); // the whole core survived
+    expect(content.length).toBeLessThan(core.length + clinic.length); // the clinic text did not
+    expect(r.telemetry.truncatedSystemTokens).toBeGreaterThan(0);
+  });
+
+  it('a long core cannot starve the clinic text either — each is budgeted separately', () => {
+    const longCore = 'CORE rule. '.repeat(200);
+    const r = service().build({ systemPrompt: longCore, agentInstructions: 'CLINIC short note.', history: [], ragChunks: [], tools: [] });
+    expect(systemMessages(r)[0].content).toContain('CLINIC short note.');
+  });
+
+  it('the pinned booking context still lands as the SECOND system message', () => {
+    const r = service().build({ systemPrompt: core, agentInstructions: clinic, bookingContext: 'BOOKING CTX', history: [], ragChunks: [], tools: [] });
+    const sys = systemMessages(r);
+    expect(sys).toHaveLength(2);
+    expect(sys[1].content).toBe('BOOKING CTX');
+  });
+
+  it('without agent text the message is exactly the core — nothing appended, no stray separator', () => {
+    const r = service().build({ systemPrompt: core, history: [], ragChunks: [], tools: [] });
+    expect(systemMessages(r)[0].content).toBe(core);
+  });
+
+  it('agent text with no core still produces a system message (a caller that supplies only one)', () => {
+    const r = service().build({ agentInstructions: 'CLINIC only', history: [], ragChunks: [], tools: [] });
+    expect(systemMessages(r)[0].content).toBe('CLINIC only');
+  });
+});
+
+describe('AiPromptBudgetService — clinic directives', () => {
+  const service = (overrides: Record<string, unknown> = {}) =>
+    new AiPromptBudgetService(new ConfigService({
+      AI_PROMPT_SYSTEM_TOKENS: 60,
+      AI_PROMPT_AGENT_TOKENS: 30,
+      AI_PROMPT_DIRECTIVES_TOKENS: 30,
+      AI_PROMPT_MAX_INPUT_TOKENS: 2000,
+      AI_MODEL_CONTEXT_WINDOW_TOKENS: 4000,
+      ...overrides,
+    }));
+  const core = 'CORE rule one. '.repeat(6).trim();
+  const run = (extra: Record<string, unknown>) =>
+    service().build({ systemPrompt: core, history: [], ragChunks: [], tools: [], ...extra });
+  const systemOf = (r: ReturnType<AiPromptBudgetService['build']>) =>
+    r.messages.filter((m) => m.role === 'system');
+
+  it('puts core, agent text, then directives in ONE system message', () => {
+    const r = run({ agentInstructions: 'AGENT note.', clinicDirectives: 'DIRECTIVES list.' });
+    expect(systemOf(r)).toHaveLength(1);
+    const content = systemOf(r)[0].content ?? '';
+    expect(content.startsWith(core)).toBe(true);
+    expect(content.indexOf('AGENT')).toBeLessThan(content.indexOf('DIRECTIVES'));
+  });
+
+  it('cuts long directives at their own budget without touching the core or the agent text', () => {
+    const r = run({ agentInstructions: 'AGENT note.', clinicDirectives: 'DIRECTIVE filler. '.repeat(100) });
+    const content = systemOf(r)[0].content ?? '';
+    expect(content).toContain(core);
+    expect(content).toContain('AGENT note.');
+    expect(content.length).toBeLessThan(core.length + 'DIRECTIVE filler. '.repeat(100).length);
+    expect(r.telemetry.truncatedSystemTokens).toBeGreaterThan(0);
+  });
+
+  it('a long agent prompt cannot starve the directives', () => {
+    const r = run({ agentInstructions: 'AGENT filler. '.repeat(200), clinicDirectives: 'DIRECTIVE short.' });
+    expect(systemOf(r)[0].content).toContain('DIRECTIVE short.');
+  });
+
+  it('adds nothing and no separator when there are no directives', () => {
+    expect(systemOf(run({}))[0].content).toBe(core);
+  });
+
+  it('keeps the booking context as the second system message', () => {
+    const r = run({ clinicDirectives: 'DIRECTIVES list.', bookingContext: 'BOOKING CTX' });
+    expect(systemOf(r)[1].content).toBe('BOOKING CTX');
+  });
+});
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

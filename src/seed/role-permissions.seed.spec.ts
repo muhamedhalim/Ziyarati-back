@@ -19,7 +19,15 @@ function fakePermission(slug: string) {
  * map or any global built-in.
  */
 describe('seedRolePermissions — additive reconciliation (M-07)', () => {
+<<<<<<< HEAD
   function buildManagerMock(allSlugs: string[], currentSlugs: string[]) {
+=======
+  function buildManagerMock(
+    allSlugs: string[],
+    currentSlugs: string[],
+    targetRole: string = ROLE.OWNER,
+  ) {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const allPermissionRows = allSlugs.map(fakePermission);
     const permBySlug = new Map(allPermissionRows.map((p) => [p.slug, p]));
 
@@ -29,7 +37,13 @@ describe('seedRolePermissions — additive reconciliation (M-07)', () => {
 
     const roleRepo = {
       findOne: jest.fn(({ where }: { where: { slug: string } }) =>
+<<<<<<< HEAD
         where.slug === ROLE.OWNER ? { id: 'role-owner', slug: ROLE.OWNER } : null,
+=======
+        where.slug === targetRole
+          ? { id: `role-${targetRole}`, slug: targetRole }
+          : null,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       ),
     };
     const permRepo = { find: jest.fn().mockResolvedValue(allPermissionRows) };
@@ -94,4 +108,108 @@ describe('seedRolePermissions — additive reconciliation (M-07)', () => {
     expect(removed).toHaveLength(1);
     expect(removed[0].permission.slug).toBe(PERMISSION.STAFF_MANAGE);
   });
+<<<<<<< HEAD
+=======
+
+  it('reconciles a freshly-migrated NURSE role to exactly its 10 desired grants, adding all and removing none', async () => {
+    const desired = ROLE_PERMISSIONS[ROLE.NURSE] as string[];
+    expect(desired).toHaveLength(10);
+
+    // Simulates the state immediately after NurseRole1730101000000 runs on a
+    // database with SEED_ON_STARTUP=false: the migration already inserted
+    // every grant itself, so "current" already equals "desired" — the
+    // reconciler must report +0/-0, proving the migration's frozen list and
+    // ROLE_PERMISSIONS agree exactly (Phase 0 finding 0.7).
+    const { manager, rpRepo } = buildManagerMock(desired, desired, ROLE.NURSE);
+
+    await seedRolePermissions(manager as never);
+
+    expect(rpRepo.save).not.toHaveBeenCalled();
+    expect(rpRepo.remove).not.toHaveBeenCalled();
+  });
+
+  it('adds every desired NURSE grant when starting from an empty grant set (e.g. seeder ran before the migration)', async () => {
+    const desired = ROLE_PERMISSIONS[ROLE.NURSE] as string[];
+    const { manager, rpRepo } = buildManagerMock(desired, [], ROLE.NURSE);
+
+    await seedRolePermissions(manager as never);
+
+    expect(rpRepo.remove).not.toHaveBeenCalled();
+    const savedRows = (rpRepo.save as jest.Mock).mock.calls[0]?.[0] as Array<{
+      permission: { slug: string };
+    }>;
+    const savedSlugs = savedRows.map((row) => row.permission.slug);
+    expect(new Set(savedSlugs)).toEqual(new Set(desired));
+    expect(savedSlugs).not.toContain(PERMISSION.APPOINTMENTS_UPDATE);
+    expect(savedSlugs).not.toContain(PERMISSION.CLINICAL_RECORDS_MANAGE);
+    expect(savedSlugs).not.toContain(PERMISSION.CRM_FILES_MANAGE);
+  });
+
+  describe('DOCTOR (operational expansion)', () => {
+    const desired = ROLE_PERMISSIONS[ROLE.DOCTOR] as string[];
+    // The doctor's stored grants BEFORE DoctorOperationalPermissions1730103000000
+    // — the real state of every already-deployed database.
+    const originalSix = [
+      PERMISSION.DASHBOARD_ACCESS,
+      PERMISSION.APPOINTMENTS_READ_OWN,
+      PERMISSION.CRM_CUSTOMERS_READ,
+      PERMISSION.CLINICAL_RECORDS_READ,
+      PERMISSION.CLINICAL_RECORDS_MANAGE,
+      PERMISSION.STAFF_READ_OWN,
+    ];
+
+    it('reconciles a freshly-migrated DOCTOR to exactly its 12 desired grants: +0/-0, proving the migration snapshot and ROLE_PERMISSIONS agree', async () => {
+      expect(desired).toHaveLength(12);
+      const { manager, rpRepo } = buildManagerMock(desired, desired, ROLE.DOCTOR);
+
+      await seedRolePermissions(manager as never);
+
+      expect(rpRepo.save).not.toHaveBeenCalled();
+      expect(rpRepo.remove).not.toHaveBeenCalled();
+    });
+
+    it('adds EXACTLY the six new grants to a pre-expansion doctor and removes nothing', async () => {
+      const { manager, rpRepo } = buildManagerMock(desired, originalSix, ROLE.DOCTOR);
+
+      await seedRolePermissions(manager as never);
+
+      expect(rpRepo.remove).not.toHaveBeenCalled();
+      const savedRows = (rpRepo.save as jest.Mock).mock.calls[0]?.[0] as Array<{
+        permission: { slug: string };
+      }>;
+      expect(new Set(savedRows.map((r) => r.permission.slug))).toEqual(
+        new Set([
+          PERMISSION.APPOINTMENTS_STATUS_UPDATE,
+          PERMISSION.CRM_CUSTOMERS_UPDATE_OWN,
+          PERMISSION.CRM_NOTES_READ,
+          PERMISSION.CRM_TAGS_READ,
+          PERMISSION.CRM_FILES_READ,
+          PERMISSION.STAFF_SCHEDULE_READ,
+        ]),
+      );
+    });
+
+    it('never hands the doctor a tenant-wide or administrative grant, even from an empty set', async () => {
+      const { manager, rpRepo } = buildManagerMock(desired, [], ROLE.DOCTOR);
+
+      await seedRolePermissions(manager as never);
+
+      const savedSlugs = (
+        (rpRepo.save as jest.Mock).mock.calls[0]?.[0] as Array<{
+          permission: { slug: string };
+        }>
+      ).map((r) => r.permission.slug);
+      for (const forbidden of [
+        PERMISSION.APPOINTMENTS_UPDATE,
+        PERMISSION.APPOINTMENTS_READ,
+        PERMISSION.CRM_CUSTOMERS_MANAGE,
+        PERMISSION.STAFF_READ,
+        PERMISSION.STAFF_SCHEDULE_MANAGE,
+        PERMISSION.BRANCHES_UPDATE,
+      ]) {
+        expect(savedSlugs).not.toContain(forbidden);
+      }
+    });
+  });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

@@ -33,11 +33,21 @@ import { UpdateTenantDto } from './dto/update-tenant.dto';
 import { ListTenantsQueryDto } from './dto/list-tenants.query.dto';
 import { TenantApprovalActionDto } from './dto/tenant-approval-action.dto';
 import { UpdateTenantSettingsDto } from './dto/update-tenant-settings.dto';
+import {
+  TargetChangesQueryDto,
+  TargetHistoryQueryDto,
+  TargetProgressQueryDto,
+  UpdateTenantTargetsDto,
+} from './dto/tenant-targets.dto';
+import { TenantTargetsService } from './tenant-targets.service';
+import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
-import { ROLE } from '../../rbac/rbac.constants';
+import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { ROLE, PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
@@ -86,6 +96,7 @@ const S_SETTINGS = {
         'Whether bookings are auto-confirmed or require staff approval.',
     },
     paymentRequired: { type: 'boolean', example: false },
+<<<<<<< HEAD
     reviewRequestDelayMinutes: {
       type: 'array',
       items: { type: 'number', enum: [30, 60, 120] },
@@ -93,8 +104,68 @@ const S_SETTINGS = {
       description:
         'Which delays (minutes after the consultation ENDS) send a post-visit WhatsApp review request. Any subset of 30/60/120; [] = never sent automatically.',
     },
+=======
+    cancellationHours: {
+      type: 'number',
+      example: 24,
+      description:
+        'Hours before appointment within which cancellation is blocked.',
+    },
+    feedbackDelayMinutes: {
+      type: 'number',
+      example: 360,
+      description:
+        'Minutes after appointment before the feedback request is sent.',
+    },
+    defaultLanguage: { type: 'string', example: 'ar' },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     currency: { type: 'string', example: 'SAR' },
     botEnabled: { type: 'boolean', example: true },
+  },
+};
+
+const S_TARGET_METRIC = {
+  type: 'object',
+  properties: {
+    target: { type: 'number', nullable: true, example: 100 },
+    current: { type: 'number', example: 42 },
+    remaining: { type: 'number', nullable: true, example: 58 },
+    percentage: { type: 'number', nullable: true, example: 42 },
+    isCompleted: { type: 'boolean', example: false },
+    targetId: { type: 'string', format: 'uuid', nullable: true },
+    originalTarget: { type: 'number', nullable: true },
+    createdAt: { type: 'string', format: 'date-time', nullable: true },
+    updatedAt: { type: 'string', format: 'date-time', nullable: true },
+    source: { type: 'string', enum: ['BRANCH', 'ORGANIZATION', 'BRANCH_SUM'] },
+    unavailableReason: {
+      type: 'string',
+      nullable: true,
+      example: 'BRANCH_TARGETS_INCOMPLETE',
+    },
+  },
+};
+
+const S_TARGET_PROGRESS = {
+  type: 'object',
+  properties: {
+    period: {
+      type: 'object',
+      properties: {
+        month: { type: 'string', example: '2026-08' },
+        start: { type: 'string', format: 'date-time' },
+        end: { type: 'string', format: 'date-time' },
+      },
+    },
+    currency: { type: 'string', example: 'SAR' },
+    branch: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', format: 'uuid', nullable: true },
+        name: { type: 'string', nullable: true },
+      },
+    },
+    appointments: S_TARGET_METRIC,
+    revenue: S_TARGET_METRIC,
   },
 };
 
@@ -130,7 +201,6 @@ const S_TENANT_DETAIL = {
     countryId: { type: 'number', nullable: true, example: 194 },
     defaultCurrency: { type: 'string', nullable: true, example: 'SAR' },
     defaultTimezone: { type: 'string', nullable: true, example: 'Asia/Riyadh' },
-    settings: S_SETTINGS,
     createdAt: { type: 'string', format: 'date-time' },
     updatedAt: { type: 'string', format: 'date-time' },
   },
@@ -167,6 +237,7 @@ export class TenantController {
     private readonly tenantService: TenantService,
     private readonly ctx: TenantContextService,
     private readonly verification: TenantVerificationService,
+    private readonly targetsService: TenantTargetsService,
   ) {}
 
   // ─────────────────────────── Platform admin ────────────────────────────── //
@@ -392,7 +463,10 @@ current values.
   minutes after the consultation ENDS) send a post-visit WhatsApp review
   request. \`[]\` = never sent automatically.
 - \`botEnabled\`: Enables/disables the WhatsApp AI chatbot for this
-  clinic.
+  clinic. Switching it ON is refused when the plan does not include the
+  AI assistant; switching it OFF is always allowed.
+- \`aiHumanTakeoverMinutes\`: How long the AI stays silent on a conversation
+  after a staff member replies (0 = off, max 1440).
 
 Staff working-hours enforcement is a fixed system requirement, not a
 setting on this endpoint — see \`AvailabilityService\`.
@@ -404,8 +478,12 @@ setting on this endpoint — see \`AvailabilityService\`.
   })
   @ApiOkResponse({ description: 'Settings updated.', schema: S_SETTINGS })
   @ApiBadRequestResponse({
+<<<<<<< HEAD
     description:
       'Validation failed (e.g. an unsupported reviewRequestDelayMinutes value).',
+=======
+    description: 'Validation failed (e.g. cancellationHours > 720).',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     schema: S_ERROR,
   })
   @ApiUnauthorizedResponse({
@@ -418,8 +496,131 @@ setting on this endpoint — see \`AvailabilityService\`.
   })
   @Patch('me/settings')
   @Roles(ROLE.OWNER, ROLE.MANAGER)
-  updateMySettings(@Body() dto: UpdateTenantSettingsDto) {
-    return this.tenantService.updateSettings(this.ctx.requireTenantId(), dto);
+  updateMySettings(
+    @Body() dto: UpdateTenantSettingsDto,
+    @CurrentUser('id') actorId: string,
+  ) {
+    return this.tenantService.updateSettings(
+      this.ctx.requireTenantId(),
+      dto,
+      actorId,
+    );
+  }
+
+  @ApiOperation({
+    summary: "Get progress toward my clinic's monthly targets (self-service)",
+    description: `
+**Protected — requires \`analytics.reports.read\`.**
+
+Progress for ONE month (\`?month=YYYY-MM\`, default the current UTC month) and
+ONE scope (\`?branchId=\`, default all branches). Actuals (completed
+appointments, PAID revenue) use the same month and branch scope as the target.
+
+**All-branches rule:** a tenant-wide caller sees the clinic-wide target
+(\`source: ORGANIZATION\`) against clinic-wide actuals. A branch-restricted
+caller sees the SUM of their branches' targets, only when every one of their
+branches has one — otherwise the target is \`null\`
+(\`unavailableReason: BRANCH_TARGETS_INCOMPLETE\`). A branch target is never
+silently substituted for the clinic-wide one.
+
+**Tenant scoping:** always the caller's own clinic; a branch outside it is 404,
+outside the caller's own branch scope 403.
+    `.trim(),
+  })
+  @ApiOkResponse({
+    description: 'Target progress for the month/scope.',
+    schema: S_TARGET_PROGRESS,
+  })
+  @ApiBadRequestResponse({
+    description: 'Invalid month or branch id.',
+    schema: S_ERROR,
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `analytics.reports.read` or the branch.',
+    schema: S_ERROR,
+  })
+  @Get('me/targets')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions(PERMISSION.ANALYTICS_REPORTS_READ)
+  myTargetProgress(
+    @Query() q: TargetProgressQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.targetsService.getProgress(this.ctx.requireTenantId(), user, q);
+  }
+
+  @ApiOperation({
+    summary: 'Paged target history for one target type (self-service)',
+    description:
+      'Every month that has a target for the selected scope (`branchId`, else the clinic-wide scope), newest first, with the original and latest value, the actual result and the achievement percentage. Bounded: `limit` ≤ 50.',
+  })
+  @ApiOkResponse({ description: 'A page of target history rows.' })
+  @Get('me/targets/history')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions(PERMISSION.ANALYTICS_REPORTS_READ)
+  myTargetHistory(
+    @Query() q: TargetHistoryQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.targetsService.getHistory(this.ctx.requireTenantId(), user, q);
+  }
+
+  @ApiOperation({
+    summary: 'Edit ledger of one target (self-service)',
+    description:
+      'The append-only create/update trail (previous value, new value, actor, time) of one type + month + scope. Max 100 entries.',
+  })
+  @ApiOkResponse({ description: 'Ledger entries, newest first.' })
+  @Get('me/targets/changes')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions(PERMISSION.ANALYTICS_REPORTS_READ)
+  myTargetChanges(
+    @Query() q: TargetChangesQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.targetsService.getChanges(this.ctx.requireTenantId(), user, q);
+  }
+
+  @ApiOperation({
+    summary: "Set my clinic's monthly targets (owner self-service)",
+    description: `
+**Protected — \`owner\` role required.**
+
+Sets the appointment and/or revenue goal for \`month\` (default current;
+past months rejected, at most 12 months ahead) and \`branchId\` (omit for the
+clinic-wide target). Only supplied fields change. Every first value and every
+change is recorded in the target ledger inside the same transaction. Returns
+the recomputed progress for that month/scope.
+    `.trim(),
+  })
+  @ApiOkResponse({
+    description: 'Targets updated; progress returned.',
+    schema: S_TARGET_PROGRESS,
+  })
+  @ApiBadRequestResponse({ description: 'Validation failed.', schema: S_ERROR })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller is not the clinic `owner`.',
+    schema: S_ERROR,
+  })
+  @Patch('me/targets')
+  @Roles(ROLE.OWNER)
+  updateMyTargets(
+    @Body() dto: UpdateTenantTargetsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.targetsService.setTargets(
+      this.ctx.requireTenantId(),
+      user,
+      dto,
+    );
   }
 
   // ────────────────────── Platform admin (by ID) ─────────────────────────── //

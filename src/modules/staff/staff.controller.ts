@@ -30,16 +30,15 @@ import {
 } from '@nestjs/swagger';
 
 import { StaffService } from './staff.service';
-import { StaffAccessService } from './staff-access.service';
 import { StaffScheduleService } from './staff-schedule.service';
 import { StaffTimeOffService } from './staff-time-off.service';
 import { StaffCommissionService } from './staff-commission.service';
 import { StaffRatingService } from './staff-rating.service';
+import { StaffScopeService } from '../../core/staff-scope/staff-scope.service';
+import { AppError, ErrorCode } from '../../common/errors';
 
-import { CreateStaffDto } from './dto/create-staff.dto';
 import { UpdateStaffDto } from './dto/update-staff.dto';
 import { QueryStaffDto } from './dto/query-staff.dto';
-import { EligibleUsersQueryDto } from './dto/eligible-users-query.dto';
 import { CreateStaffWithNewUserDto } from './dto/create-staff-with-new-user.dto';
 
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
@@ -54,6 +53,7 @@ import { CreateStaffRatingDto } from './dto/create-staff-rating.dto';
 import { AvailabilityQueryDto } from './dto/availability.query.dto';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
@@ -147,6 +147,7 @@ const S_STAFF_LIST = {
   },
 };
 
+<<<<<<< HEAD
 const S_ELIGIBLE_USER = {
   type: 'object',
   properties: {
@@ -174,6 +175,8 @@ const S_ELIGIBLE_USER_LIST = {
   },
 };
 
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 const S_STAFF_WITH_CREDENTIALS = {
   type: 'object',
   properties: {
@@ -358,17 +361,19 @@ const S_AVAILABILITY = {
 export class StaffController {
   constructor(
     private readonly staff: StaffService,
-    private readonly access: StaffAccessService,
     private readonly schedules: StaffScheduleService,
     private readonly timeOff: StaffTimeOffService,
     private readonly commissions: StaffCommissionService,
     private readonly ratings: StaffRatingService,
     private readonly ctx: TenantContextService,
+    /** The one authority on "which StaffProfile, if any, IS this caller". */
+    private readonly staffScope: StaffScopeService,
   ) {}
 
   // ───────────────────────────── Profiles ────────────────────────────────── //
 
   @ApiOperation({
+<<<<<<< HEAD
     summary: 'Create a staff profile',
     description: `
 **Protected — requires \`staff.create\`. Clinic must be active.**
@@ -411,6 +416,8 @@ user first via the auth flow (\`POST /auth/register-user\`), then link it here.
   }
 
   @ApiOperation({
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     summary: 'Create a staff member with a brand-new user account',
     description: `
 **Protected — requires \`staff.create\`. Clinic must be active.**
@@ -482,6 +489,7 @@ of band is a fallback, not the only channel.
       callerPermissions,
       actorUserId,
     );
+<<<<<<< HEAD
   }
 
   @ApiOperation({
@@ -513,6 +521,8 @@ never displays or lets the admin type a UUID.
   @RequirePermissions(PERMISSION.STAFF_CREATE)
   findEligibleUsers(@Query() query: EligibleUsersQueryDto) {
     return this.staff.findEligibleUsers(this.ctx.requireTenantId(), query);
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   @ApiOperation({
@@ -541,6 +551,11 @@ drives the dropdown.
           id: { type: 'string', format: 'uuid' },
           slug: { type: 'string', example: 'receptionist' },
           name: { type: 'string', example: 'Receptionist' },
+          bookable: {
+            type: 'boolean',
+            description:
+              'True only for doctor/manager (APPOINTMENT_BOOKABLE_STAFF_ROLES) — never a tenant custom role. Lets the Add/Edit Staff dialog default "available for public booking" from the same rule the backend enforces (StaffService.resolveBookableFlag), instead of a hardcoded guess.',
+          },
         },
       },
     },
@@ -704,8 +719,14 @@ doctor-only staff picker).
   })
   @Get()
   @RequirePermissions(PERMISSION.STAFF_READ)
-  findAll(@Query() query: QueryStaffDto) {
-    return this.staff.findAll(this.ctx.requireTenantId(), query);
+  findAll(
+    @Query() query: QueryStaffDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.staff.findAll(this.ctx.requireTenantId(), query, {
+      id: user.id,
+      permissions: user.permissions,
+    });
   }
 
   @ApiOperation({
@@ -754,6 +775,124 @@ Used by the booking UI and the WhatsApp availability bot.
       query.branchId,
       query.date,
     );
+  }
+
+  // ────────────────────────── Own profile ("me") ──────────────────────────── //
+  //
+  // Three routes for a caller who holds only `staff.read_own` (today: the
+  // `doctor` role — see rbac.constants.ts) and no `staff.read` at all. `me`
+  // is a literal path segment, not a param: the caller's own StaffProfile id
+  // comes from `StaffScopeService.resolveOwnStaffId`, and NO id is ever
+  // accepted from the client on these three routes. There is therefore no
+  // IDOR surface to defend here — the request shape itself makes "ask for
+  // someone else's profile" inexpressible, which is why these are declared
+  // as `me`, not as a widened `GET /staff/:id`. Declared BEFORE `@Get(':id')`
+  // below: NestJS matches route patterns in registration order, and `me`
+  // would otherwise be swallowed by the `:id` param.
+
+  @ApiOperation({
+    summary: "Get the caller's own staff profile",
+    description: `
+**Protected — requires \`staff.read_own\`. Clinic must be active.**
+
+Returns the CALLER's own staff profile — never another staff member's; no id
+is accepted in the request. 404 if the caller has no StaffProfile in this
+tenant.
+
+**Who can call this:** Doctor (\`staff.read_own\`), or any other role future
+work delegates this permission to.
+    `.trim(),
+  })
+  @ApiOkResponse({ description: "The caller's own staff profile.", schema: S_STAFF })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `staff.read_own`, or clinic inactive.',
+    schema: S_ERROR,
+  })
+  @ApiNotFoundResponse({
+    description: 'The caller has no StaffProfile in this tenant.',
+    schema: S_ERROR,
+  })
+  @Get('me')
+  @RequirePermissions(PERMISSION.STAFF_READ_OWN)
+  async findOwn(@CurrentUser() user: AuthenticatedUser) {
+    const tenantId = this.ctx.requireTenantId();
+    const ownId = await this.staffScope.resolveOwnStaffId(tenantId, user.id);
+    if (!ownId) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Staff member not found',
+      });
+    }
+    return this.staff.findOne(tenantId, ownId);
+  }
+
+  @ApiOperation({
+    summary: "List the caller's own weekly schedule",
+    description: `**Protected — requires \`staff.read_own\`. Clinic must be active.** Returns the CALLER's own schedule slots only; 404 if they have no StaffProfile.`,
+  })
+  @ApiOkResponse({
+    description: "The caller's own schedule slots.",
+    schema: { type: 'array', items: S_SCHEDULE },
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `staff.read_own`, or clinic inactive.',
+    schema: S_ERROR,
+  })
+  @ApiNotFoundResponse({
+    description: 'The caller has no StaffProfile in this tenant.',
+    schema: S_ERROR,
+  })
+  @Get('me/schedules')
+  @RequirePermissions(PERMISSION.STAFF_READ_OWN)
+  async findOwnSchedules(@CurrentUser() user: AuthenticatedUser) {
+    const tenantId = this.ctx.requireTenantId();
+    const ownId = await this.staffScope.resolveOwnStaffId(tenantId, user.id);
+    if (!ownId) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Staff member not found',
+      });
+    }
+    return this.schedules.listSchedules(tenantId, ownId);
+  }
+
+  @ApiOperation({
+    summary: "List the caller's own time off",
+    description: `**Protected — requires \`staff.read_own\`. Clinic must be active.** Returns the CALLER's own time-off records only; 404 if they have no StaffProfile.`,
+  })
+  @ApiOkResponse({
+    description: "The caller's own time-off records.",
+    schema: { type: 'array', items: S_TIME_OFF },
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `staff.read_own`, or clinic inactive.',
+    schema: S_ERROR,
+  })
+  @ApiNotFoundResponse({
+    description: 'The caller has no StaffProfile in this tenant.',
+    schema: S_ERROR,
+  })
+  @Get('me/time-off')
+  @RequirePermissions(PERMISSION.STAFF_READ_OWN)
+  async findOwnTimeOff(@CurrentUser() user: AuthenticatedUser) {
+    const tenantId = this.ctx.requireTenantId();
+    const ownId = await this.staffScope.resolveOwnStaffId(tenantId, user.id);
+    if (!ownId) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Staff member not found',
+      });
+    }
+    return this.timeOff.list(tenantId, ownId);
   }
 
   @ApiOperation({
@@ -855,7 +994,9 @@ required to change the role).
 **Protected — requires \`staff.update\`. Clinic must be active.**
 
 Sets \`is_available_for_booking = true\`. The staff member becomes visible
-in availability lookups.
+in availability lookups. Refused (422) for a role that must never be
+publicly bookable (e.g. Nurse) — a public-booking exclusion enforced
+server-side, not just left off the dashboard picker.
 
 **Who can call this:** Owner, Manager (\`staff.update\`).
     `.trim(),
@@ -879,6 +1020,14 @@ in availability lookups.
     description: 'Staff member not found.',
     schema: S_ERROR,
   })
+<<<<<<< HEAD
+=======
+  @ApiUnprocessableEntityResponse({
+    description:
+      'This role must never be publicly bookable (e.g. Nurse).',
+    schema: S_ERROR,
+  })
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @Post(':id/activate')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(PERMISSION.STAFF_UPDATE)
@@ -961,6 +1110,7 @@ appointments, commissions and ratings are retained.
     return this.staff.remove(this.ctx.requireTenantId(), id);
   }
 
+<<<<<<< HEAD
   // ────────────────────── Reception dashboard access ─────────────────────── //
 
   @ApiOperation({
@@ -1200,6 +1350,8 @@ their password and should use forgot-password instead.
     );
   }
 
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // ─────────────────────── Service / branch mapping ──────────────────────── //
 
   @ApiOperation({

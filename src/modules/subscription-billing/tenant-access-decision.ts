@@ -16,6 +16,14 @@ export enum AccessSource {
   PLATFORM_FREE_MODE = 'platform_free_mode',
   /** A super-admin `free_access_overrides` grant: tenant-wide, time-boxed. */
   ADMIN_FREE_ACCESS = 'free_override',
+<<<<<<< HEAD
+=======
+  /**
+   * The clinic's own running free trial (`tenants.trial_ends_at`) — the
+   * automatic trial every clinic gets at its first approval, in either billing mode.
+   */
+  TENANT_TRIAL = 'tenant_trial',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** A usable paid subscription — the only source that carries plan quotas. */
   ACTIVE_SUBSCRIPTION = 'subscription',
   /** A super-admin per-feature grant via `/platform/feature-flags`. */
@@ -50,6 +58,11 @@ export enum QuotaPolicy {
   UNMETERED_PLATFORM_FREE = 'unmetered_platform_free',
   /** Tenant-wide super-admin free access. Recorded, not capped. */
   UNMETERED_ADMIN_GRANT = 'unmetered_admin_grant',
+<<<<<<< HEAD
+=======
+  /** The clinic's own free trial — no plan behind it. Recorded, not capped. */
+  UNMETERED_TRIAL = 'unmetered_trial',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** Access refused — nothing may be consumed or recorded. */
   BLOCKED = 'blocked',
 }
@@ -59,6 +72,10 @@ export const UNMETERED_POLICIES: readonly QuotaPolicy[] = [
   QuotaPolicy.UNMETERED_BY_PLAN,
   QuotaPolicy.UNMETERED_PLATFORM_FREE,
   QuotaPolicy.UNMETERED_ADMIN_GRANT,
+<<<<<<< HEAD
+=======
+  QuotaPolicy.UNMETERED_TRIAL,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 ];
 
 export function isUnmetered(policy: QuotaPolicy): boolean {
@@ -99,6 +116,44 @@ export interface TenantAccessDecision {
   reason?: string;
   /** When the grant lapses (override end / subscription end), if bounded. */
   expiresAt?: Date | null;
+<<<<<<< HEAD
+=======
+  /**
+   * True only when `source === ACTIVE_SUBSCRIPTION` and the subscription's
+   * grace window has run out (GRACE_EXPIRED). The tenant keeps READ access
+   * (FR-B007d) — `allowed` stays true — but nothing billable or outbound may
+   * run for it: see {@link isBillingRestricted}. Absent/false for every other
+   * source, because a free mode, a trial or an admin grant has no unpaid plan
+   * behind it to be restricted by.
+   */
+  graceExpired?: boolean;
+  /**
+   * Present only when access was refused because the CLINIC ITSELF is not in
+   * good standing — never approved, rejected, suspended, deactivated or gone —
+   * rather than because of its plan. It outranks every grant (free mode, trial,
+   * admin free access, a feature grant, a paid subscription): an approval
+   * decision is the platform's kill-switch and billing state must not be able
+   * to defeat it. The remedy is not "choose a plan", so denial errors built
+   * from it are the tenant-not-allowed 403, not NO_ACTIVE_SUBSCRIPTION.
+   */
+  tenantBlock?: { approvalStatus: string | null; isActive: boolean };
+}
+
+/**
+ * Whether billable / outbound actions are refused although access is allowed.
+ * The ONE statement of that rule: HTTP writes (`isBillableAllowed`), metered
+ * admission (`meteringPlan`), the worker gate and the automation sweeps all
+ * ask this of the same decision, so they cannot disagree.
+ */
+export function isBillingRestricted(
+  decision: Pick<TenantAccessDecision, 'allowed' | 'source' | 'graceExpired'>,
+): boolean {
+  return (
+    decision.allowed &&
+    decision.source === AccessSource.ACTIVE_SUBSCRIPTION &&
+    decision.graceExpired === true
+  );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 /**

@@ -29,6 +29,25 @@ describe('MetricsService (M14)', () => {
     expect(body).toContain('42');
   });
 
+<<<<<<< HEAD
+=======
+  it('renders the three db_pool_* gauges from a single setDbPoolStats call (P1.3)', async () => {
+    service.setDbPoolStats({ total: 15, idle: 10, waiting: 2 });
+    const body = await service.render();
+    expect(body).toContain('db_pool_total 15');
+    expect(body).toContain('db_pool_idle 10');
+    expect(body).toContain('db_pool_waiting 2');
+  });
+
+  it('db_pool_waiting reflects the LATEST sample, not an accumulated total (it is a gauge, not a counter)', async () => {
+    service.setDbPoolStats({ total: 15, idle: 5, waiting: 8 });
+    service.setDbPoolStats({ total: 15, idle: 15, waiting: 0 });
+    const body = await service.render();
+    expect(body).toContain('db_pool_waiting 0');
+    expect(body).not.toContain('db_pool_waiting 8');
+  });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('renders cache_operations_total labeled by cache name and hit/miss result', async () => {
     service.recordCacheOperation('analytics', 'hit');
     service.recordCacheOperation('embedding', 'miss');
@@ -124,6 +143,10 @@ describe('MetricsService (M14)', () => {
       'reset_account',
       'reset_invalid',
       'register_identity',
+<<<<<<< HEAD
+=======
+      'register_client',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'register_endpoint',
     ];
     const events: Array<Parameters<MetricsService['recordAuthAbuseLimiterEvent']>[1]> = [
@@ -156,4 +179,72 @@ describe('MetricsService (M14)', () => {
     const body = await service.render();
     expect(body).toMatch(/process_cpu_user_seconds_total|nodejs_heap_size/);
   });
+<<<<<<< HEAD
+=======
+
+  // ── 015-db-api-efficiency-audit — P10/T062/T063 (spec §21.2 gap) ──────────
+
+  it('renders db_queries_total after recordDbQuery, labeled by route only', async () => {
+    service.recordDbQuery('/appointments/:id');
+    service.recordDbQuery('/appointments/:id');
+    service.recordDbQuery('/crm/customers');
+    const body = await service.render();
+    expect(body).toContain('db_queries_total');
+    expect(body).toContain('route="/appointments/:id"} 2');
+    expect(body).toContain('route="/crm/customers"} 1');
+  });
+
+  it('db_queries_total never carries a tenant id or query text — the only label is route', async () => {
+    service.recordDbQuery('/crm/customers');
+    const body = await service.render();
+    const line = body
+      .split('\n')
+      .find((l) => l.startsWith('db_queries_total{'))!;
+    // Exactly one label (`route`) on the series — no second label slot for a
+    // tenant id, statement hash, or anything else to have been added to.
+    expect(line.match(/="/g)).toHaveLength(1);
+  });
+
+  describe('WhatsApp AI observability series (Step 12)', () => {
+    it('renders each series with closed labels only — no tenant, contact or phone', async () => {
+      service.recordWhatsappInboundEvent('accepted');
+      service.recordWhatsappInboundEvent('deduplicated');
+      service.recordWhatsappInboundEvent('no_tenant');
+      service.recordWhatsappAiReply('sent');
+      service.recordWhatsappAiReply('suppressed');
+      service.recordWhatsappAiReply('deduped');
+      service.recordWhatsappAiReply('failed');
+      service.observeWhatsappAiTurnSeconds(3.2);
+      service.recordAiScopeBlock('whatsapp', 'offtopic');
+      service.recordAiScopeBlock('public', 'reply-code');
+      service.recordWhatsappContactLockBusy();
+
+      const body = await service.render();
+
+      for (const result of ['accepted', 'deduplicated', 'no_tenant']) {
+        expect(body).toContain(
+          `whatsapp_inbound_events_total{result="${result}"} 1`,
+        );
+      }
+      for (const result of ['sent', 'suppressed', 'deduped', 'failed']) {
+        expect(body).toContain(`whatsapp_ai_reply_total{result="${result}"} 1`);
+      }
+      expect(body).toContain('whatsapp_ai_turn_seconds_count 1');
+      expect(body).toContain(
+        'ai_scope_blocks_total{channel="whatsapp",category="offtopic"} 1',
+      );
+      expect(body).toContain(
+        'ai_scope_blocks_total{channel="public",category="reply-code"} 1',
+      );
+      expect(body).toContain('whatsapp_contact_lock_busy_total 1');
+    });
+
+    it('buckets a turn duration (3.2s lands in le=5, not le=2)', async () => {
+      service.observeWhatsappAiTurnSeconds(3.2);
+      const body = await service.render();
+      expect(body).toContain('whatsapp_ai_turn_seconds_bucket{le="2"} 0');
+      expect(body).toContain('whatsapp_ai_turn_seconds_bucket{le="5"} 1');
+    });
+  });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

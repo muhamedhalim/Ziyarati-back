@@ -31,13 +31,26 @@ import {
   authHeader,
   type E2eApp,
   type OwnerFixture,
+<<<<<<< HEAD
 } from './utils/whatsapp-e2e-app';
 
 import { Appointment } from '../src/entities/Calendar&Appointments/Appointment';
+=======
+  grantSystemRole,
+} from './utils/whatsapp-e2e-app';
+
+import { Appointment } from '../src/entities/Calendar&Appointments/Appointment';
+import { OutboxJob } from '../src/entities/Campaigns/OutboxJob';
+import { QUEUE, JOB } from '../src/queue/queue.constants';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { BlockedSlot } from '../src/entities/Calendar&Appointments/BlockedSlot';
 import { Holiday } from '../src/entities/Calendar&Appointments/Holiday';
 import { Branch } from '../src/entities/SaaS-Core/Branch';
 import { Tenant } from '../src/entities/SaaS-Core/Tenant';
+<<<<<<< HEAD
+=======
+import { TenantSetting } from '../src/entities/SaaS-Core/TenantSetting';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { Customer } from '../src/entities/CRM/Customer';
 import { Service } from '../src/entities/Services/Service';
 import { StaffProfile } from '../src/entities/Staff/StaffProfile';
@@ -119,8 +132,16 @@ describe('Appointment staff-availability enforcement (container-backed) — real
         is_active: true,
       }),
     );
+<<<<<<< HEAD
     const staff = await ds.getRepository(StaffProfile).save(
       ds.getRepository(StaffProfile).create({
+=======
+    // A staff member is only bookable when the account holds a doctor/nurse/branch-manager role.
+    await grantSystemRole(e2e, staffUser.id, 'doctor');
+    const staff = await ds.getRepository(StaffProfile).save(
+      ds.getRepository(StaffProfile).create({
+        public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         tenant: { id: owner.tenantId } as Tenant,
         user: { id: staffUser.id } as User,
         title: `Dr ${suffix}`,
@@ -154,6 +175,10 @@ describe('Appointment staff-availability enforcement (container-backed) — real
 
     const service = await ds.getRepository(Service).save(
       ds.getRepository(Service).create({
+<<<<<<< HEAD
+=======
+        public_slug: `svc-${Math.random().toString(36).slice(2, 10)}`,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         tenant: { id: owner.tenantId } as Tenant,
         name: `Consultation ${suffix}`,
         duration_minutes: 60,
@@ -163,6 +188,10 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     );
     const shortService = await ds.getRepository(Service).save(
       ds.getRepository(Service).create({
+<<<<<<< HEAD
+=======
+        public_slug: `svc-${Math.random().toString(36).slice(2, 10)}`,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         tenant: { id: owner.tenantId } as Tenant,
         name: `Follow-up ${suffix}`,
         duration_minutes: 30,
@@ -223,6 +252,25 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     );
   }
 
+<<<<<<< HEAD
+=======
+  const setEnforceWorkingHours = async (
+    tenantId: string,
+    on: boolean,
+  ): Promise<void> => {
+    const repo = e2e.dataSource.getRepository(TenantSetting);
+    const existing = await repo.findOne({ where: { tenant: { id: tenantId } } });
+    await repo.save(
+      existing
+        ? { ...existing, enforce_staff_working_hours: on }
+        : repo.create({
+            tenant: { id: tenantId } as Tenant,
+            enforce_staff_working_hours: on,
+          }),
+    );
+  };
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   beforeAll(async () => {
     e2e = await createE2eApp();
     clinic = await createClinic('availability');
@@ -247,6 +295,10 @@ describe('Appointment staff-availability enforcement (container-backed) — real
       `DELETE FROM staff_time_off WHERE "tenantId" = $1`,
       [clinic.owner.tenantId],
     );
+<<<<<<< HEAD
+=======
+    await setEnforceWorkingHours(clinic.owner.tenantId, false);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   afterAll(async () => {
@@ -272,10 +324,41 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     expect(res.body.data?.start_at ?? res.body.start_at).toBeDefined();
   });
 
+<<<<<<< HEAD
   // ─────────────────────── Working-hours enforcement ───────────────────── //
 
   it('rejects a window outside the configured working hours', async () => {
     // 03:00 is outside the 09:00–17:00 schedule that IS configured.
+=======
+  // P1.5 (MS-007) — real Postgres, real HTTP: the durability fix itself is
+  // that this row exists the instant the booking transaction commits, not
+  // that a listener eventually gets around to reading it back. Mirrors the
+  // established outbox-row check in `webhooks.e2e-spec.ts` for the sibling
+  // `appointment.created` → webhook path.
+  it('[P1.5] a successful booking writes a reminders.schedule outbox row in the same commit', async () => {
+    const res = await book(clinic, at('10:00'));
+    expect(res.status).toBe(201);
+    const appointmentId = res.body.data?.id ?? res.body.id;
+
+    const outboxRow = await e2e.dataSource.getRepository(OutboxJob).findOne({
+      where: { job_name: JOB.REMINDERS_SCHEDULE, queue: QUEUE.NOTIFICATIONS },
+      order: { created_at: 'DESC' },
+    });
+
+    expect(outboxRow).toBeTruthy();
+    expect(outboxRow!.dedupe_key).toBe(`reminders-schedule-${appointmentId}`);
+    expect(outboxRow!.payload).toMatchObject({
+      tenantId: clinic.owner.tenantId,
+      appointmentId,
+    });
+  });
+
+  // ─────────────────────── Working-hours enforcement ───────────────────── //
+
+  it('rejects a window outside the configured working hours', async () => {
+    // 03:00 is outside the 09:00–17:00 schedule that IS configured, so this is
+    // refused regardless of the per-clinic strictness flag.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const res = await book(clinic, at('03:00'));
     expect(res.status).toBe(409);
     expect(res.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
@@ -284,11 +367,66 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     );
   });
 
+<<<<<<< HEAD
   it('rejects any hour on a day with NO schedule configured — a fixed system requirement, not a per-clinic opt-in', async () => {
     // Thursday: no WorkingHour, no StaffSchedule, nothing configured at all.
     // Staff working-hours enforcement is unconditional (AvailabilityService),
     // so "nothing configured" always means "not bookable" — there is no
     // tenant setting left to opt out of this.
+=======
+  /**
+   * A bookable doctor with NO recurring schedule at all. The clinic's own doctor has a Wednesday
+   * schedule, and a staff member with ANY schedule is restricted to it regardless of the clinic-wide
+   * toggle (availability.service.ts: rule (b)) — so "a day nothing configures" can only be exercised
+   * with someone nothing configures.
+   */
+  async function createUnscheduledDoctor(c: ClinicFixture): Promise<string> {
+    const ds = e2e.dataSource;
+    const suffix = randomUUID().slice(0, 8);
+    const user = await ds.getRepository(User).save(
+      ds.getRepository(User).create({
+        tenant: { id: c.owner.tenantId } as Tenant,
+        email: `unscheduled-${suffix}@example.test`,
+        full_name: `Dr Unscheduled ${suffix}`,
+        is_active: true,
+      }),
+    );
+    await grantSystemRole(e2e, user.id, 'doctor');
+    const profile = await ds.getRepository(StaffProfile).save(
+      ds.getRepository(StaffProfile).create({
+        public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
+        tenant: { id: c.owner.tenantId } as Tenant,
+        user: { id: user.id } as User,
+        title: `Dr Unscheduled ${suffix}`,
+        is_available_for_booking: true,
+      }),
+    );
+    return profile.id;
+  }
+
+  it('allows any hour for a staff member with NO schedule configured while the clinic has not opted in', async () => {
+    // Thursday, and a doctor with no StaffSchedule at all. Default behaviour is permissive so clinics
+    // that never maintain schedules are not locked out of their own calendar.
+    await setEnforceWorkingHours(clinic.owner.tenantId, false);
+    const staffId = await createUnscheduledDoctor(clinic);
+    const res = await book(clinic, '2031-05-15T03:00:00.000Z', { staffId });
+    expect(res.status).toBe(201);
+  });
+
+  it('a staff member WITH a working-days schedule is restricted to it even when the clinic has not opted in', async () => {
+    // The per-employee rule is enforced from the moment a schedule exists, independent of the toggle.
+    await setEnforceWorkingHours(clinic.owner.tenantId, false);
+    const res = await book(clinic, '2031-05-15T03:00:00.000Z');
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
+    expect(res.body.context.reasonCodes).toContain(
+      BookabilityReason.OUTSIDE_WORKING_HOURS,
+    );
+  });
+
+  it('rejects the same unconfigured day once the clinic opts into strict working hours', async () => {
+    await setEnforceWorkingHours(clinic.owner.tenantId, true);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const res = await book(clinic, '2031-05-15T03:00:00.000Z');
     expect(res.status).toBe(409);
     expect(res.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
@@ -324,12 +462,16 @@ describe('Appointment staff-availability enforcement (container-backed) — real
   });
 
   it('does not block on a CANCELLED appointment — cancelling frees the slot immediately', async () => {
+<<<<<<< HEAD
     await seedAppointment(
       clinic,
       '10:00',
       '11:00',
       AppointmentStatus.CANCELLED,
     );
+=======
+    await seedAppointment(clinic, '10:00', '11:00', AppointmentStatus.CANCELLED);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const res = await book(clinic, at('10:00'));
     expect(res.status).toBe(201);
   });
@@ -434,9 +576,13 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     const second = await book(clinic, at('10:00'));
     expect(second.status).toBe(409);
     expect(second.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
+<<<<<<< HEAD
     expect(second.body.context.reasonCodes).toContain(
       BookabilityReason.OCCUPIED,
     );
+=======
+    expect(second.body.context.reasonCodes).toContain(BookabilityReason.OCCUPIED);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   it('reception books first, then the AI is rejected for the same slot', async () => {
@@ -481,6 +627,42 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     expect(rows).toHaveLength(1);
   });
 
+<<<<<<< HEAD
+=======
+  // P2 (Phase 6): threading the already-validated branch/staff rows through
+  // to AvailabilityService (instead of it re-fetching them) touches nothing
+  // about the race itself — same predicate, same rows, same transaction
+  // boundary — but this is the concrete proof, not just that reasoning: 20
+  // requests for the exact same slot, fired together, must still admit
+  // exactly one winner with zero 5xx and only clean 409s for the rest.
+  it('[P2] 20 concurrent bookings for the same staff/window: exactly one winner, zero 5xx, only clean 409s', async () => {
+    const CONCURRENCY = 20;
+    const results = await Promise.all(
+      Array.from({ length: CONCURRENCY }, () => book(clinic, at('10:00'))),
+    );
+
+    const serverErrors = results.filter((r) => r.status >= 500);
+    expect(serverErrors).toEqual([]);
+
+    const winners = results.filter((r) => r.status === 201);
+    const losers = results.filter((r) => r.status !== 201);
+    expect(winners).toHaveLength(1);
+    expect(losers).toHaveLength(CONCURRENCY - 1);
+    for (const loser of losers) {
+      expect(loser.status).toBe(409);
+      expect([
+        ErrorCode.SLOT_ALREADY_BOOKED,
+        ErrorCode.STAFF_NOT_AVAILABLE,
+      ]).toContain(loser.body.code);
+    }
+
+    const rows = await e2e.dataSource.getRepository(Appointment).find({
+      where: { tenant: { id: clinic.owner.tenantId } },
+    });
+    expect(rows).toHaveLength(1);
+  });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('two simultaneous bookings for DIFFERENT staff at the same time both succeed', async () => {
     const other = await createClinic('availability-other-staff');
     // Same wall-clock window, different people — nothing to arbitrate.

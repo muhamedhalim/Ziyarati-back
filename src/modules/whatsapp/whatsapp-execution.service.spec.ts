@@ -4,6 +4,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { WhatsappExecutionService } from './whatsapp-execution.service';
 import { NotificationLog } from '../../entities/Notifications/NotificationLog';
+import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
 import { WhatsappContact } from '../../entities/WhatsApp/WhatsappContact';
 import { Customer } from '../../entities/CRM/Customer';
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
@@ -38,12 +39,20 @@ import {
 } from '../../../test/utils/mock-factories';
 import { AccessCacheService } from '../subscription-billing/access-cache.service';
 import { AccessPolicyModeService } from '../subscription-billing/access-policy-mode.service';
+<<<<<<< HEAD
+=======
+import { TenantTrialService } from '../subscription-billing/tenant-trial.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 const TENANT = 't1';
 const ACCOUNT = {
   id: 'acc-1',
   mode: 'REAL',
   phoneNumberId: 'pid-1',
+<<<<<<< HEAD
+=======
+  wabaId: 'waba-1',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   source: 'TENANT' as const,
 };
 const TEMPLATE = { id: 'tpl-1', name: 'welcome', language: 'en' };
@@ -54,7 +63,7 @@ describe('WhatsappExecutionService', () => {
   let contacts: MockRepository;
   let customers: MockRepository;
   let router: { resolveForSend: jest.Mock };
-  let templates: { getSendableTemplate: jest.Mock };
+  let templates: { getSendableTemplate: jest.Mock; refresh: jest.Mock };
   let messaging: { send: jest.Mock };
   let queue: { enqueueWhatsappSend: jest.Mock };
   let subscriptions: { assertBillableActionAllowed: jest.Mock };
@@ -73,7 +82,14 @@ describe('WhatsappExecutionService', () => {
     logs.save.mockImplementation(async (v: object) => ({ id: 'log-1', ...v }));
 
     router = { resolveForSend: jest.fn().mockResolvedValue(ACCOUNT) };
+<<<<<<< HEAD
     templates = { getSendableTemplate: jest.fn().mockResolvedValue(TEMPLATE) };
+=======
+    templates = {
+      getSendableTemplate: jest.fn().mockResolvedValue(TEMPLATE),
+      refresh: jest.fn().mockResolvedValue(undefined),
+    };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     messaging = {
       send: jest
         .fn()
@@ -113,11 +129,282 @@ describe('WhatsappExecutionService', () => {
   afterEach(() => jest.clearAllMocks());
 
   describe('sendTemplateMessage', () => {
+<<<<<<< HEAD
     it('resolves account/template/recipient, reserves quota atomically, sends, and records a SENT log', async () => {
       const res = await service.sendTemplateMessage(TENANT, 'tpl-1', {
         toWaId: '966500000000',
       } as any);
 
+=======
+    describe('outbound content policy and marketing consent (residency plan P5)', () => {
+      const BODY = (text: string) => ({ components: [{ type: 'BODY', text }] });
+
+      it('refuses a variable carrying a national ID, and never reaches the provider or the quota', async () => {
+        templates.getSendableTemplate.mockResolvedValue({
+          ...TEMPLATE,
+          components: BODY('Hello {{1}}, your visit is on {{2}}'),
+        });
+        await expect(
+          service.sendTemplateMessage(TENANT, 'tpl-1', {
+            toWaId: '966500000000',
+            variables: { 1: 'Sara', 2: '1012345678' },
+          } as any),
+        ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+        expect(messaging.send).not.toHaveBeenCalled();
+        expect(usage.incrementIfWithinLimit).not.toHaveBeenCalled();
+      });
+
+      it('refuses a clinical term in a variable, and the refusal names the variable but not its value', async () => {
+        templates.getSendableTemplate.mockResolvedValue({
+          ...TEMPLATE,
+          components: BODY('Hello {{1}}, {{2}}'),
+        });
+        let message = '';
+        try {
+          await service.sendTemplateMessage(TENANT, 'tpl-1', {
+            toWaId: '966500000000',
+            variables: { 1: 'Sara', 2: 'your lab results are ready' },
+          } as any);
+        } catch (err) {
+          message = (err as Error).message;
+        }
+        expect(message).toContain('clinical_term in "2"');
+        expect(message).not.toContain('lab results');
+        expect(messaging.send).not.toHaveBeenCalled();
+      });
+
+      it('refuses an identifier that only appears once the body is rendered', async () => {
+        templates.getSendableTemplate.mockResolvedValue({
+          ...TEMPLATE,
+          components: BODY('Your reference is {{1}}'),
+        });
+        await expect(
+          service.sendTemplateMessage(TENANT, 'tpl-1', {
+            toWaId: '966500000000',
+            variables: { 1: '4111 1111 1111 1111' },
+          } as any),
+        ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+      });
+
+      it('finalises a CLAIMED log row as FAILED instead of stranding it in SENDING', async () => {
+        templates.getSendableTemplate.mockResolvedValue({
+          ...TEMPLATE,
+          components: BODY('Hi {{1}}'),
+        });
+        const qb = logs.createQueryBuilder();
+        (logs.createQueryBuilder as jest.Mock).mockReturnValue(qb);
+        (qb.execute as jest.Mock).mockResolvedValueOnce({ affected: 1 });
+        (logs.findOneBy as jest.Mock).mockResolvedValueOnce({ id: 'log-9' });
+
+        await expect(
+          service.sendTemplateMessage(
+            TENANT,
+            'tpl-1',
+            { toWaId: '966500000000', variables: { 1: '1012345678' } } as any,
+            { logId: 'log-9' },
+          ),
+        ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+
+        expect(messaging.send).not.toHaveBeenCalled();
+        expect(logs.update).toHaveBeenCalledWith(
+          { id: 'log-9' },
+          expect.objectContaining({ status: WHATSAPP_DELIVERY_STATUS.FAILED }),
+        );
+        const patch = (logs.update as jest.Mock).mock.calls[0][1];
+        expect(patch.error_message).toContain('content policy');
+        expect(patch.error_message).not.toContain('1012345678');
+      });
+
+      it('lets an ordinary appointment notice through', async () => {
+        templates.getSendableTemplate.mockResolvedValue({
+          ...TEMPLATE,
+          components: BODY('Hi {{1}}, your appointment is on {{2}} at {{3}}'),
+        });
+        const res = await service.sendTemplateMessage(TENANT, 'tpl-1', {
+          toWaId: '966500000000',
+          variables: { 1: 'Sara', 2: '2026-10-07', 3: '09:30' },
+        } as any);
+        expect(res.status).toBe(WHATSAPP_DELIVERY_STATUS.SENT);
+      });
+
+      it('refuses a MARKETING template to a customer without marketing consent', async () => {
+        templates.getSendableTemplate.mockResolvedValue({
+          ...TEMPLATE,
+          category: 'MARKETING',
+        });
+        customers.findOne.mockResolvedValue({
+          id: 'c1',
+          phone: '966500000000',
+          marketing_opt_in: false,
+          opted_out_at: null,
+        });
+        await expect(
+          service.sendTemplateMessage(TENANT, 'tpl-1', {
+            customerId: 'c1',
+          } as any),
+        ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+        expect(messaging.send).not.toHaveBeenCalled();
+      });
+
+      it('refuses a MARKETING template to a raw number (no consent record exists)', async () => {
+        templates.getSendableTemplate.mockResolvedValue({
+          ...TEMPLATE,
+          category: 'marketing',
+        });
+        await expect(
+          service.sendTemplateMessage(TENANT, 'tpl-1', {
+            toWaId: '966500000000',
+          } as any),
+        ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+      });
+
+      it('tags each consent refusal with a machine-readable reason, so a caller never reroutes it', async () => {
+        templates.getSendableTemplate.mockResolvedValue({
+          ...TEMPLATE,
+          category: 'MARKETING',
+        });
+        customers.findOne.mockResolvedValueOnce({
+          id: 'c1',
+          phone: '966500000000',
+          marketing_opt_in: false,
+          opted_out_at: null,
+        });
+        await expect(
+          service.sendTemplateMessage(TENANT, 'tpl-1', {
+            customerId: 'c1',
+          } as any),
+        ).rejects.toMatchObject({
+          publicContext: { reason: 'NO_MARKETING_CONSENT' },
+        });
+
+        customers.findOne.mockResolvedValueOnce({
+          id: 'c1',
+          phone: '966500000000',
+          marketing_opt_in: true,
+          opted_out_at: new Date('2026-01-01T00:00:00Z'),
+        });
+        await expect(
+          service.sendTemplateMessage(TENANT, 'tpl-1', {
+            customerId: 'c1',
+          } as any),
+        ).rejects.toMatchObject({ publicContext: { reason: 'OPTED_OUT' } });
+        expect(messaging.send).not.toHaveBeenCalled();
+      });
+
+      it('a send BY CONTACT is held to the linked patient’s opt-out', async () => {
+        contacts.findOne.mockResolvedValueOnce({
+          id: 'ct1',
+          wa_id: '966500000000',
+          customer: {
+            id: 'c1',
+            opted_out_at: new Date('2026-01-01T00:00:00Z'),
+            marketing_opt_in: true,
+          },
+        });
+        await expect(
+          service.sendTemplateMessage(TENANT, 'tpl-1', {
+            contactId: 'ct1',
+          } as any),
+        ).rejects.toMatchObject({ publicContext: { reason: 'OPTED_OUT' } });
+        expect(messaging.send).not.toHaveBeenCalled();
+      });
+
+      it('a MARKETING send by contact needs the linked patient’s consent, and a contact with no patient has none', async () => {
+        templates.getSendableTemplate.mockResolvedValue({
+          ...TEMPLATE,
+          category: 'MARKETING',
+        });
+
+        contacts.findOne.mockResolvedValueOnce({
+          id: 'ct1',
+          wa_id: '966500000000',
+          customer: { id: 'c1', opted_out_at: null, marketing_opt_in: false },
+        });
+        await expect(
+          service.sendTemplateMessage(TENANT, 'tpl-1', {
+            contactId: 'ct1',
+          } as any),
+        ).rejects.toMatchObject({
+          publicContext: { reason: 'NO_MARKETING_CONSENT' },
+        });
+
+        contacts.findOne.mockResolvedValueOnce({
+          id: 'ct2',
+          wa_id: '966500000001',
+          customer: null,
+        });
+        await expect(
+          service.sendTemplateMessage(TENANT, 'tpl-1', {
+            contactId: 'ct2',
+          } as any),
+        ).rejects.toMatchObject({
+          publicContext: { reason: 'NO_MARKETING_CONSENT' },
+        });
+        expect(messaging.send).not.toHaveBeenCalled();
+      });
+
+      it('a consenting linked patient may be messaged by contact', async () => {
+        templates.getSendableTemplate.mockResolvedValue({
+          ...TEMPLATE,
+          category: 'MARKETING',
+        });
+        contacts.findOne.mockResolvedValueOnce({
+          id: 'ct1',
+          wa_id: '966500000000',
+          customer: { id: 'c1', opted_out_at: null, marketing_opt_in: true },
+        });
+        const res = await service.sendTemplateMessage(TENANT, 'tpl-1', {
+          contactId: 'ct1',
+        } as any);
+        expect(res.status).toBe(WHATSAPP_DELIVERY_STATUS.SENT);
+      });
+
+      it('passes Meta’s numeric error code back so the caller can tell a permanent failure from a passing one', async () => {
+        messaging.send.mockResolvedValueOnce({
+          success: false,
+          error: 'not on WhatsApp',
+          errorCode: 131026,
+        });
+        const res = await service.sendTemplateMessage(TENANT, 'tpl-1', {
+          toWaId: '966500000000',
+        } as any);
+        expect(res.status).toBe(WHATSAPP_DELIVERY_STATUS.FAILED);
+        expect(res.errorCode).toBe(131026);
+      });
+
+      it('sends a MARKETING template to a consenting customer, and UTILITY to anyone', async () => {
+        customers.findOne.mockResolvedValue({
+          id: 'c1',
+          phone: '966500000000',
+          marketing_opt_in: true,
+          opted_out_at: null,
+        });
+        templates.getSendableTemplate.mockResolvedValue({
+          ...TEMPLATE,
+          category: 'MARKETING',
+        });
+        const marketing = await service.sendTemplateMessage(TENANT, 'tpl-1', {
+          customerId: 'c1',
+        } as any);
+        expect(marketing.status).toBe(WHATSAPP_DELIVERY_STATUS.SENT);
+
+        templates.getSendableTemplate.mockResolvedValue({
+          ...TEMPLATE,
+          category: 'UTILITY',
+        });
+        const utility = await service.sendTemplateMessage(TENANT, 'tpl-1', {
+          toWaId: '966500000000',
+        } as any);
+        expect(utility.status).toBe(WHATSAPP_DELIVERY_STATUS.SENT);
+      });
+    });
+
+    it('resolves account/template/recipient, reserves quota atomically, sends, and records a SENT log', async () => {
+      const res = await service.sendTemplateMessage(TENANT, 'tpl-1', {
+        toWaId: '966500000000',
+      } as any);
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // FND-034: reserved atomically BEFORE the provider call (no separate
       // later increment() — see UsageService.incrementIfWithinLimit).
       expect(usage.incrementIfWithinLimit).toHaveBeenCalledWith(
@@ -217,7 +504,11 @@ describe('WhatsappExecutionService', () => {
         service.sendTemplateMessage(TENANT, 'tpl-1', {
           toWaId: '966500000000',
         } as any),
+<<<<<<< HEAD
       ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+=======
+      ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       expect(messaging.send).not.toHaveBeenCalled();
     });
 
@@ -330,6 +621,149 @@ describe('WhatsappExecutionService', () => {
         expect(res).toMatchObject({ status: WHATSAPP_DELIVERY_STATUS.SENT });
       });
 
+<<<<<<< HEAD
+=======
+      it('sends parameters in the TEMPLATE order, not the caller map order, and drops extras', async () => {
+        templates.getSendableTemplate.mockResolvedValueOnce(TEMPLATE_WITH_VARS);
+
+        await service.sendTemplateMessage(TENANT, 'tpl-2', {
+          toWaId: '966500000000',
+          // Built in the "wrong" order with an unrelated key.
+          variables: {
+            '2': '2026-06-15 10:00',
+            cancelUrl: 'https://x',
+            '1': 'Sara',
+          },
+        } as any);
+
+        expect(messaging.send).toHaveBeenCalledWith(
+          expect.objectContaining({
+            templateParameters: ['1', '2'],
+            parameterFormat: 'POSITIONAL',
+          }),
+        );
+      });
+
+      it("asks the template service to check the template against the SENDER's WABA", async () => {
+        templates.getSendableTemplate.mockResolvedValueOnce(TEMPLATE_WITH_VARS);
+        await service.sendTemplateMessage(TENANT, 'tpl-2', {
+          toWaId: '966500000000',
+          variables: { '1': 'Sara', '2': 'x' },
+        } as any);
+        expect(templates.getSendableTemplate).toHaveBeenCalledWith(
+          TENANT,
+          'tpl-2',
+          'waba-1',
+        );
+      });
+
+      describe('dynamic link button', () => {
+        const WITH_BUTTON = {
+          id: 'tpl-3',
+          name: 'appointment_confirmation_ar',
+          language: 'ar',
+          components: {
+            components: [
+              { type: 'BODY', text: 'Hi {{1}}, confirmed for {{2}}.' },
+              {
+                type: 'BUTTONS',
+                buttons: [
+                  { type: 'QUICK_REPLY', text: 'Stop' },
+                  {
+                    type: 'URL',
+                    text: 'Change',
+                    url: 'https://app.test/appointment-action/{{1}}',
+                  },
+                ],
+              },
+            ],
+          },
+        };
+
+        it('refuses a send that has no value for the link button — Meta is never called', async () => {
+          templates.getSendableTemplate.mockResolvedValueOnce(WITH_BUTTON);
+          await expect(
+            service.sendTemplateMessage(TENANT, 'tpl-3', {
+              toWaId: '966500000000',
+              variables: { '1': 'Sara', '2': 'Sunday' },
+            } as any),
+          ).rejects.toThrow(/button_1/);
+          expect(messaging.send).not.toHaveBeenCalled();
+        });
+
+        it('passes the link value to the provider addressed by the button real index', async () => {
+          templates.getSendableTemplate.mockResolvedValueOnce(WITH_BUTTON);
+          await service.sendTemplateMessage(TENANT, 'tpl-3', {
+            toWaId: '966500000000',
+            variables: { '1': 'Sara', '2': 'Sunday', button_1: 'tok-ABC' },
+          } as any);
+          expect(messaging.send).toHaveBeenCalledWith(
+            expect.objectContaining({
+              templateParameters: ['1', '2'],
+              buttonParameters: [{ index: 1, text: 'tok-ABC' }],
+            }),
+          );
+        });
+
+        it('does not run the identifier detector on the secret token', async () => {
+          templates.getSendableTemplate.mockResolvedValueOnce(WITH_BUTTON);
+          const res = await service.sendTemplateMessage(TENANT, 'tpl-3', {
+            toWaId: '966500000000',
+            variables: {
+              '1': 'Sara',
+              '2': 'Sunday',
+              button_1: 'aB1234567890cD',
+            },
+          } as any);
+          expect(res).toMatchObject({ status: WHATSAPP_DELIVERY_STATUS.SENT });
+        });
+      });
+
+      it('does not send when the template is not sendable (pending / rejected / paused)', async () => {
+        templates.getSendableTemplate.mockRejectedValueOnce(
+          Object.assign(new Error('Only approved templates can be sent'), {
+            code: ErrorCode.UNPROCESSABLE_ENTITY,
+          }),
+        );
+        await expect(
+          service.sendTemplateMessage(TENANT, 'tpl-2', {
+            toWaId: '966500000000',
+          } as any),
+        ).rejects.toThrow(/approved/);
+        expect(messaging.send).not.toHaveBeenCalled();
+      });
+
+      it.each([132015, 132016, 132001])(
+        'refreshes the template from Meta when Meta refuses with template-state error %s',
+        async (errorCode) => {
+          messaging.send.mockResolvedValueOnce({
+            success: false,
+            error: '400: paused',
+            errorCode,
+          });
+
+          const res = await service.sendTemplateMessage(TENANT, 'tpl-1', {
+            toWaId: '966500000000',
+          } as any);
+
+          expect(res.status).toBe(WHATSAPP_DELIVERY_STATUS.FAILED);
+          expect(templates.refresh).toHaveBeenCalledWith(TENANT, 'tpl-1');
+        },
+      );
+
+      it('does NOT refresh on an unrelated provider failure (e.g. recipient not on WhatsApp)', async () => {
+        messaging.send.mockResolvedValueOnce({
+          success: false,
+          error: '400: nope',
+          errorCode: 131026,
+        });
+        await service.sendTemplateMessage(TENANT, 'tpl-1', {
+          toWaId: '966500000000',
+        } as any);
+        expect(templates.refresh).not.toHaveBeenCalled();
+      });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       it('a template with no recorded components imposes no variable requirement (regression guard — pre-existing/not-yet-synced templates)', async () => {
         // TEMPLATE (the default fixture) has no `components` at all.
         const res = await service.sendTemplateMessage(TENANT, 'tpl-1', {
@@ -590,6 +1024,10 @@ describe('WhatsappExecutionService', () => {
       expect(templates.getSendableTemplate).toHaveBeenCalledWith(
         TENANT,
         'tpl-1',
+<<<<<<< HEAD
+=======
+        'waba-1',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
       expect(queue.enqueueWhatsappSend).toHaveBeenCalledWith(
         expect.objectContaining({ tenantId: TENANT, templateId: 'tpl-1' }),
@@ -654,6 +1092,19 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
     logs.save.mockImplementation(async (v: object) => ({ id: 'log-1', ...v }));
 
     subscriptionRepo = createMockRepository();
+<<<<<<< HEAD
+=======
+    // T045 (015-db-api-efficiency-audit, P7-2/ORM-001): UsageService's
+    // findCurrentSubscriptionWithPlan now reads the tenant FK column via
+    // entity metadata (R-11) instead of `findOne({ relations })`.
+    (subscriptionRepo as unknown as { metadata: unknown }).metadata = {
+      name: 'Subscription',
+      findRelationWithPropertyPath: (path: string) =>
+        path === 'tenant'
+          ? { joinColumns: [{ databaseName: 'tenantId' }] }
+          : undefined,
+    };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     usageRepo = createMockRepository();
     usageRepo.createQueryBuilder.mockImplementation(() =>
       createMockQueryBuilder(),
@@ -691,6 +1142,23 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
           provide: AccessPolicyModeService,
           useValue: createMockAccessPolicyMode(),
         },
+<<<<<<< HEAD
+=======
+        // No clinic-level free trial: these cases are about admin grants.
+        {
+          provide: TenantTrialService,
+          // Rule 0 reads the clinic's standing first: an approved, active clinic.
+          useValue: {
+            getActive: jest.fn().mockResolvedValue(null),
+            getAccessState: jest.fn().mockResolvedValue({
+              exists: true,
+              approvalStatus: 'APPROVED',
+              isActive: true,
+              trial: null,
+            }),
+          },
+        },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         { provide: getRepositoryToken(NotificationLog), useValue: logs },
         { provide: getRepositoryToken(WhatsappContact), useValue: contacts },
         { provide: getRepositoryToken(Customer), useValue: customers },
@@ -761,8 +1229,28 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
   beforeEach(build);
   afterEach(() => jest.clearAllMocks());
 
+<<<<<<< HEAD
   it('[1] sends successfully with NO subscription when the whatsapp feature is granted', async () => {
     subscriptionRepo.findOne.mockResolvedValue(null); // free-access tenant: no subscription
+=======
+  /**
+   * T045 (015-db-api-efficiency-audit, P7-2): `UsageService
+   * .findCurrentSubscriptionWithPlan` reads via `createQueryBuilder()
+   * .getOne()`, not `findOne()` — primes BOTH mechanisms (AccessControlService,
+   * built against this same repo, may have its own unaffected lookups) so
+   * every pre-existing `subscriptionRepo.findOne.mockResolvedValue(...)` call
+   * site keeps working regardless of which one actually gets invoked.
+   */
+  function mockSubscription(row: unknown) {
+    subscriptionRepo.findOne.mockResolvedValue(row as never);
+    const qb = createMockQueryBuilder();
+    qb.getOne = jest.fn().mockResolvedValue(row);
+    subscriptionRepo.createQueryBuilder.mockReturnValue(qb);
+  }
+
+  it('[1] sends successfully with NO subscription when the whatsapp feature is granted', async () => {
+    mockSubscription(null); // free-access tenant: no subscription
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     featureFlags.getStates.mockResolvedValue(grantOf(FeatureKey.WHATSAPP));
 
     const res = await service.sendTemplateMessage(TENANT, 'tpl-1', {
@@ -777,7 +1265,11 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
   });
 
   it('[5] never surfaces "No active subscription found" on that path', async () => {
+<<<<<<< HEAD
     subscriptionRepo.findOne.mockResolvedValue(null);
+=======
+    mockSubscription(null);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     featureFlags.getStates.mockResolvedValue(grantOf(FeatureKey.WHATSAPP));
 
     await expect(
@@ -795,7 +1287,11 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
    * on public booking and guest chat it reached unauthenticated visitors.
    */
   it('[2] is DENIED with no subscription and no grant of any kind', async () => {
+<<<<<<< HEAD
     subscriptionRepo.findOne.mockResolvedValue(null);
+=======
+    mockSubscription(null);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     featureFlags.getStates.mockResolvedValue(new Map()); // nothing granted
 
     await expect(
@@ -807,7 +1303,11 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
   });
 
   it('[4] a grant for an unrelated feature does not unlock WhatsApp', async () => {
+<<<<<<< HEAD
     subscriptionRepo.findOne.mockResolvedValue(null);
+=======
+    mockSubscription(null);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // Only Payments is granted. Deliberately NOT Campaigns: campaigns DECLARE
     // whatsapp as a dependency, so granting campaigns is meant to open
     // whatsapp — a campaign that cannot send is not a granted campaign.
@@ -822,7 +1322,11 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
   });
 
   it('[3] a paid tenant keeps plan quota enforcement even with the feature flag on', async () => {
+<<<<<<< HEAD
     subscriptionRepo.findOne.mockResolvedValue({
+=======
+    mockSubscription({
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       id: 'sub-1',
       status: 'ACTIVE',
       ends_at: new Date(Date.now() + 86_400_000),
@@ -843,7 +1347,74 @@ describe('WhatsappExecutionService — admin free access (real UsageService + Ac
       service.sendTemplateMessage(TENANT, 'tpl-1', {
         toWaId: '966500000000',
       } as any),
+<<<<<<< HEAD
     ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
     expect(messaging.send).not.toHaveBeenCalled();
   });
 });
+=======
+    ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
+    expect(messaging.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('WhatsappExecutionService — messaging audit 2026-11-06 (MSG-04 / MSG-05)', () => {
+  const build = async (sendResult: object) => {
+    const logs = createMockRepository();
+    logs.create.mockImplementation((v: object) => ({ ...v }));
+    logs.save.mockImplementation(async (v: object) => ({ id: 'log-1', ...v }));
+    const customers = createMockRepository();
+    customers.findOne.mockResolvedValue({ id: 'c1', phone: '+966500000001', marketing_opt_in: true });
+    const accounts = createMockRepository();
+    accounts.update.mockResolvedValue({ affected: 1 });
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        WhatsappExecutionService,
+        { provide: getRepositoryToken(NotificationLog), useValue: logs },
+        { provide: getRepositoryToken(WhatsappContact), useValue: createMockRepository() },
+        { provide: getRepositoryToken(Customer), useValue: customers },
+        { provide: getRepositoryToken(WhatsappAccount), useValue: accounts },
+        { provide: WhatsappMessageRouter, useValue: { resolveForSend: jest.fn().mockResolvedValue(ACCOUNT) } },
+        {
+          provide: WhatsappTemplateService,
+          useValue: { getSendableTemplate: jest.fn().mockResolvedValue(TEMPLATE), refresh: jest.fn() },
+        },
+        { provide: WhatsappMessagingService, useValue: { send: jest.fn().mockResolvedValue(sendResult) } },
+        { provide: QueueService, useValue: {} },
+        {
+          provide: UsageService,
+          useValue: {
+            incrementIfWithinLimit: jest.fn().mockResolvedValue({ applied: true, used: 0, limit: 9 }),
+            release: jest.fn(),
+          },
+        },
+        { provide: TenantContextService, useValue: new TenantContextService() },
+        { provide: SubscriptionService, useValue: { assertBillableActionAllowed: jest.fn() } },
+      ],
+    }).compile();
+    return { service: moduleRef.get(WhatsappExecutionService), accounts };
+  };
+
+  it('Meta 190 (token expired/revoked) marks a CONNECTED account EXPIRED so sends stop', async () => {
+    const { service, accounts } = await build({ success: false, error: '401: token', errorCode: 190 });
+    const res = await service.sendTemplateMessage(TENANT, 'tpl-1', { customerId: 'c1' } as any);
+    expect(res.status).toBe('FAILED');
+    expect(accounts.update).toHaveBeenCalledWith(
+      { id: 'acc-1', tenant: { id: TENANT }, connection_status: 'CONNECTED' },
+      { connection_status: 'EXPIRED' },
+    );
+  });
+
+  it('any other failure leaves the account alone', async () => {
+    const { service, accounts } = await build({ success: false, error: 'x', errorCode: 131026 });
+    await service.sendTemplateMessage(TENANT, 'tpl-1', { customerId: 'c1' } as any);
+    expect(accounts.update).not.toHaveBeenCalled();
+  });
+
+  it('passes an ambiguous provider outcome through to the caller', async () => {
+    const { service } = await build({ success: false, error: 'Meta API timeout', ambiguous: true });
+    const res = await service.sendTemplateMessage(TENANT, 'tpl-1', { customerId: 'c1' } as any);
+    expect(res).toMatchObject({ status: 'FAILED', ambiguous: true });
+  });
+});
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

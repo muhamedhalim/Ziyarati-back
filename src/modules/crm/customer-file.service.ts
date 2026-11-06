@@ -12,7 +12,7 @@ import { CustomerService } from './customer.service';
 import { PaginationQueryDto } from './dto/pagination-query.dto';
 import { StorageService } from '../storage/storage.service';
 
-/** Path segment under the tenant's R2 prefix — see `StorageService.upload`. */
+/** Path segment under the tenant's S3 prefix — see `StorageService.upload`. */
 const CUSTOMER_FILE_DOC_TYPE = 'customer-file';
 
 /** Raw upload bytes + metadata, as received from `FileInterceptor`. */
@@ -26,8 +26,8 @@ export interface UploadCustomerFileInput {
 }
 
 /**
- * Customer files (1:N) — METADATA ONLY. The binary lives in private Cloudflare
- * R2 storage (via the shared `StorageService`, same allow-list/magic-byte/size
+ * Customer files (1:N) — METADATA ONLY. The binary lives in private Amazon
+ * S3 storage (via the shared `StorageService`, same allow-list/magic-byte/size
  * validation as staff avatars and verification documents); this table stores
  * the object key + display metadata + uploader.
  *
@@ -62,6 +62,7 @@ export class CustomerFileService {
       buffer: input.buffer,
     });
 
+<<<<<<< HEAD
     const file = await this.files.save(
       this.files.create({
         customer: { id: customerId } as Customer,
@@ -72,6 +73,25 @@ export class CustomerFileService {
         storage_key: stored.storageKey,
       }),
     );
+=======
+    let file: CustomerFile;
+    try {
+      file = await this.files.save(
+        this.files.create({
+          customer: { id: customerId } as Customer,
+          tenant: { id: tenantId } as Tenant,
+          uploaded_by: userId ? ({ id: userId } as User) : undefined,
+          file_name: input.fileName?.trim() || stored.filename,
+          file_type: stored.mimeType,
+          storage_key: stored.storageKey,
+        }),
+      );
+    } catch (err) {
+      // No row references the object, so nothing could ever find or delete it.
+      await this.storage.discardOrphan(stored.storageKey, tenantId);
+      throw err;
+    }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     return this.withResolvedUrl(file, tenantId);
   }
 
@@ -81,10 +101,19 @@ export class CustomerFileService {
 
     if (file.storage_key) {
       try {
+<<<<<<< HEAD
         await this.storage.deleteObject(file.storage_key, tenantId);
+=======
+        // A patient document is D4 data: remove it PERMANENTLY, every stored version.
+        // `deleteObject` on a versioned bucket only writes a delete marker and leaves the
+        // document readable by version id (residency plan P11).
+        await this.storage.purgeObject(file.storage_key, tenantId);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       } catch (err) {
-        this.logger.warn(
-          `Failed to delete R2 object ${file.storage_key}: ${(err as Error)?.message}`,
+        // The row is already gone, so this object can no longer be reached from the app:
+        // log at error level with a greppable marker so the leak is alertable.
+        this.logger.error(
+          `ORPHANED_OBJECT ${file.storage_key}: S3 purge failed after the row was removed: ${(err as Error)?.message}`,
         );
       }
     }

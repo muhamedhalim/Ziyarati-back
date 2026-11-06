@@ -7,6 +7,10 @@ import { round2 } from '../payments/payments.constants';
 import { MonitoringService } from '../platform-monitoring/monitoring.service';
 import { SupportTicketService } from '../support-tickets/support-ticket.service';
 import { PlatformUsageService } from '../platform-usage/platform-usage.service';
+<<<<<<< HEAD
+=======
+import { resolveGraceDays } from '../subscription-billing/subscription-status';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   DASHBOARD_SUBSCRIPTION_STATE,
   EXPIRING_SOON_DAYS,
@@ -116,7 +120,11 @@ export class DashboardAlertsService {
 
   async alerts(): Promise<DashboardAlertsResponse> {
     const now = new Date();
+<<<<<<< HEAD
     const grace = this.config.get<number>('SUBSCRIPTION_GRACE_DAYS', 14);
+=======
+    const grace = resolveGraceDays(this.config);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const degradedSources: string[] = [];
 
     const sources: { name: string; run: () => Promise<DashboardAlert[]> }[] = [

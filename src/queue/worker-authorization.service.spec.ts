@@ -67,6 +67,38 @@ describe('WorkerAuthorizationService', () => {
     });
   });
 
+<<<<<<< HEAD
+=======
+  // REL-005 — payments.outcome applies the consequences of money that has ALREADY
+  // moved. Tenant tier would reject it permanently (UnrecoverableError, no retry)
+  // for a tenant suspended or deactivated in the meantime, stranding a captured
+  // payment with no booking and no entitlement.
+  describe('payments.outcome (REL-005) — system tier even though every row carries a tenantId', () => {
+    it('is NOT rejected for a suspended / unapproved / inactive tenant', async () => {
+      tenantLookup.findById.mockResolvedValue({
+        id: 't1',
+        approval_status: TenantApprovalStatus.APPROVED,
+        is_active: false,
+      });
+      await expect(
+        service.assertAuthorized(JOB.PAYMENTS_OUTCOME, { tenantId: 't1' }),
+      ).resolves.toBeUndefined();
+      expect(tenantLookup.findById).not.toHaveBeenCalled();
+    });
+
+    it('is registered, so it is not caught by the fail-closed unregistered-job rule', async () => {
+      await expect(
+        service.assertAuthorized(JOB.PAYMENTS_OUTCOME, { tenantId: 't1' }),
+      ).resolves.toBeUndefined();
+    });
+
+    it('asks nothing of the access policy (no entitlement gate on a captured payment)', async () => {
+      await service.assertAuthorized(JOB.PAYMENTS_OUTCOME, { tenantId: 't1' });
+      expect(access.resolve).not.toHaveBeenCalled();
+    });
+  });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   describe('tenant-tier jobs (e.g. notifications.dispatch — job type ALWAYS carries a real tenantId)', () => {
     it('allows a job for an APPROVED, active tenant', async () => {
       tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
@@ -130,6 +162,42 @@ describe('WorkerAuthorizationService', () => {
       expect(tenantLookup.findById).toHaveBeenCalledTimes(1);
     });
 
+<<<<<<< HEAD
+=======
+    it('Phase 6 — tenant cache expires after its 30s TTL and re-queries, reflecting a tenant suspended mid-window', async () => {
+      const now = Date.now();
+      jest.spyOn(Date, 'now').mockReturnValue(now);
+      tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
+      await service.assertAuthorized(JOB.NOTIFICATIONS_DISPATCH, {
+        tenantId: 't1',
+      });
+      expect(tenantLookup.findById).toHaveBeenCalledTimes(1);
+
+      // Still within the 30s TTL — the stale (now-wrong) cached "ok" is served.
+      jest.spyOn(Date, 'now').mockReturnValue(now + 29_000);
+      tenantLookup.findById.mockResolvedValueOnce({
+        ...approvedTenant,
+        approval_status: TenantApprovalStatus.SUSPENDED,
+      });
+      await expect(
+        service.assertAuthorized(JOB.NOTIFICATIONS_DISPATCH, { tenantId: 't1' }),
+      ).resolves.toBeUndefined();
+      expect(tenantLookup.findById).toHaveBeenCalledTimes(1);
+
+      // Past the TTL — a fresh lookup runs and the suspension is observed.
+      jest.spyOn(Date, 'now').mockReturnValue(now + 30_001);
+      tenantLookup.findById.mockResolvedValueOnce({
+        ...approvedTenant,
+        approval_status: TenantApprovalStatus.SUSPENDED,
+      });
+      await expect(
+        service.assertAuthorized(JOB.NOTIFICATIONS_DISPATCH, { tenantId: 't1' }),
+      ).rejects.toBeInstanceOf(UnrecoverableError);
+      expect(tenantLookup.findById).toHaveBeenCalledTimes(2);
+      jest.restoreAllMocks();
+    });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it('"system" is treated as a placeholder, not a real actor — no actor lookup', async () => {
       tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
       await service.assertAuthorized(JOB.NOTIFICATIONS_DISPATCH, {
@@ -266,6 +334,32 @@ describe('WorkerAuthorizationService', () => {
       });
       expect(users.findOne).toHaveBeenCalledTimes(1);
     });
+<<<<<<< HEAD
+=======
+
+    it('Phase 6 — actor cache expires after its 30s TTL and re-queries, reflecting an actor deactivated mid-window', async () => {
+      const now = Date.now();
+      jest.spyOn(Date, 'now').mockReturnValue(now);
+      tenantLookup.findById.mockResolvedValue(approvedTenant);
+      users.findOne.mockResolvedValueOnce(activeMember);
+      await service.assertAuthorized(JOB.NOTIFICATIONS_DISPATCH, {
+        tenantId: 't1',
+        actorId: 'u1',
+      });
+      expect(users.findOne).toHaveBeenCalledTimes(1);
+
+      jest.spyOn(Date, 'now').mockReturnValue(now + 30_001);
+      users.findOne.mockResolvedValueOnce({ ...activeMember, is_active: false });
+      await expect(
+        service.assertAuthorized(JOB.NOTIFICATIONS_DISPATCH, {
+          tenantId: 't1',
+          actorId: 'u1',
+        }),
+      ).rejects.toBeInstanceOf(UnrecoverableError);
+      expect(users.findOne).toHaveBeenCalledTimes(2);
+      jest.restoreAllMocks();
+    });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   /**
@@ -309,6 +403,71 @@ describe('WorkerAuthorizationService', () => {
       ).rejects.toBeInstanceOf(UnrecoverableError);
     });
 
+<<<<<<< HEAD
+=======
+    // BAO-01: allowed is not billable. A grace-expired subscription keeps READ
+    // access, but outbound automation must not run for it.
+    describe('grace-expired subscription (allowed, but billing-restricted)', () => {
+      const graceExpired = (featureKey: FeatureKey) => ({
+        allowed: true,
+        tenantId: 't1',
+        featureKey,
+        source: AccessSource.ACTIVE_SUBSCRIPTION,
+        quotaPolicy: QuotaPolicy.PLAN_ENFORCED,
+        graceExpired: true,
+      });
+
+      it.each([
+        [JOB.WHATSAPP_SEND, FeatureKey.WHATSAPP],
+        [JOB.CAMPAIGNS_PROCESS_RECIPIENT, FeatureKey.CAMPAIGNS],
+        [JOB.AI_EXECUTE, FeatureKey.AI_ASSISTANT],
+        [JOB.NOTIFICATIONS_DISPATCH, FeatureKey.NOTIFICATIONS],
+        [JOB.REMINDERS_SCHEDULE, FeatureKey.NOTIFICATIONS],
+        [JOB.WORKFLOW_RUN, FeatureKey.AUTOMATIONS],
+      ])('permanently rejects outbound job %s', async (job, key) => {
+        tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
+        access.resolve.mockResolvedValueOnce(graceExpired(key));
+        await expect(
+          service.assertAuthorized(job, { tenantId: 't1' }),
+        ).rejects.toBeInstanceOf(UnrecoverableError);
+      });
+
+      it('rejects even in shadow mode — the HTTP write gate never had one', async () => {
+        tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
+        access.resolve.mockResolvedValueOnce(
+          graceExpired(FeatureKey.WHATSAPP),
+        );
+        access.shouldBlock.mockReturnValue(false);
+        await expect(
+          service.assertAuthorized(JOB.WHATSAPP_SEND, { tenantId: 't1' }),
+        ).rejects.toBeInstanceOf(UnrecoverableError);
+      });
+
+      it.each([
+        [JOB.INTEGRATION_IMPORT, FeatureKey.INTEGRATIONS],
+        [JOB.ANALYTICS_EXPORT_GENERATE, FeatureKey.ANALYTICS],
+        [JOB.WHATSAPP_MEDIA_DOWNLOAD, FeatureKey.WHATSAPP],
+      ])('still runs non-outbound job %s (ingest / export keep working)', async (job, key) => {
+        tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
+        access.resolve.mockResolvedValueOnce(graceExpired(key));
+        await expect(
+          service.assertAuthorized(job, { tenantId: 't1' }),
+        ).resolves.toBeUndefined();
+      });
+
+      it('runs an outbound job when the decision is allowed and NOT restricted', async () => {
+        tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
+        access.resolve.mockResolvedValueOnce({
+          ...graceExpired(FeatureKey.WHATSAPP),
+          graceExpired: false,
+        });
+        await expect(
+          service.assertAuthorized(JOB.WHATSAPP_SEND, { tenantId: 't1' }),
+        ).resolves.toBeUndefined();
+      });
+    });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it('skips the check for jobs that declare no capability', async () => {
       // Webhook delivery ships events already produced, and inbound ingest must
       // keep accepting data so nothing is lost while a tenant is blocked.
@@ -444,6 +603,44 @@ describe('WorkerAuthorizationService', () => {
       expect(authService.buildAuthenticatedUser).toHaveBeenCalledTimes(1);
     });
 
+<<<<<<< HEAD
+=======
+    it('Phase 6 — permission cache expires after its 30s TTL and re-queries, reflecting a permission revoked mid-window', async () => {
+      const now = Date.now();
+      jest.spyOn(Date, 'now').mockReturnValue(now);
+      authService.buildAuthenticatedUser.mockResolvedValueOnce({
+        id: 'u1',
+        tenantId: 't1',
+        email: null,
+        roles: [],
+        permissions: [PERMISSION.AI_MANAGE],
+      });
+      await service.assertAuthorized(JOB.WORKFLOW_ACTION, {
+        tenantId: 't1',
+        actorId: 'u1',
+      });
+      expect(authService.buildAuthenticatedUser).toHaveBeenCalledTimes(1);
+
+      // Past the TTL (actor cache expires alongside it, re-validated the same way).
+      jest.spyOn(Date, 'now').mockReturnValue(now + 30_001);
+      authService.buildAuthenticatedUser.mockResolvedValueOnce({
+        id: 'u1',
+        tenantId: 't1',
+        email: null,
+        roles: [],
+        permissions: [],
+      });
+      await expect(
+        service.assertAuthorized(JOB.WORKFLOW_ACTION, {
+          tenantId: 't1',
+          actorId: 'u1',
+        }),
+      ).rejects.toBeInstanceOf(UnrecoverableError);
+      expect(authService.buildAuthenticatedUser).toHaveBeenCalledTimes(2);
+      jest.restoreAllMocks();
+    });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it('treats a lookup failure (inactive/missing user) as lacking the permission, not a crash', async () => {
       authService.buildAuthenticatedUser.mockRejectedValueOnce(
         new Error('user inactive'),

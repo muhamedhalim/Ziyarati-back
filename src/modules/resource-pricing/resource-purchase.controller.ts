@@ -8,6 +8,10 @@ import { QueryResourcePurchasesDto } from './dto/query-resource-purchases.dto';
 
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
+<<<<<<< HEAD
+=======
+import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
@@ -26,7 +30,11 @@ import { FeatureKey } from '../subscription-billing/feature-registry';
 @ApiBearerAuth('JWT-auth')
 @NoEntitlementRequired(FeatureKey.BILLING)
 @Controller('resource-purchases')
+<<<<<<< HEAD
 @UseGuards(PermissionsGuard)
+=======
+@UseGuards(PermissionsGuard, ActiveTenantGuard)
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 export class ResourcePurchaseController {
   constructor(
     private readonly purchases: ResourcePurchaseService,

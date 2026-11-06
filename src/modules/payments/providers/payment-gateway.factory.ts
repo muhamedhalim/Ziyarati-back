@@ -11,11 +11,11 @@ import { NoopGatewayProvider } from './noop-gateway.provider';
 /**
  * Resolves the active payment gateway provider (strategy selection).
  *
- * Real adapters (MoyasarProvider, …) register into the
+ * Real adapters (TapGatewayProvider, …) register into the
  * `PAYMENT_GATEWAY_PROVIDERS` array; the first one whose `supports()` matches
  * the requested gateway wins. The DEFAULT gateway comes from the central
  * `PAYMENT_PROVIDER` config — callers never hardcode a gateway name. If none
- * matches (e.g. Moyasar isn't configured), the Noop provider is used in
+ * matches (e.g. Tap isn't configured), the Noop provider is used in
  * dev/test so the app runs end-to-end with no live credentials.
  *
  * Production guard: the Noop provider SIMULATES successful payments, so when
@@ -45,7 +45,9 @@ export class PaymentGatewayFactory {
     if (provider === this.fallback && this.config.paymentsLive) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message:
-          'Payment gateway is not available: the configured provider is missing its credentials. Contact the platform operator.',
+          this.config.providerName === 'tap'
+            ? 'Tap payments are not configured: set TAP_ENV, TAP_MERCHANT_ID, the active secret key (TAP_LIVE_SECRET_KEY or TAP_TEST_SECRET_KEY) and TAP_WEBHOOK_URL.'
+            : 'Payment gateway is not available: the configured provider is missing its credentials. Contact the platform operator.',
       });
     }
     return provider;

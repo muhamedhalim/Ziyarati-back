@@ -5,10 +5,22 @@
  * `employees` maps to `max_users`; the owner's own account already counts
  * as 1 seat, so `max_users: 2` allows exactly one staff hire before the cap.
  */
+<<<<<<< HEAD
+=======
+import './utils/tap-e2e-env.setup';
+import { TEST_META_ENV } from './utils/whatsapp-meta-env-configured.setup';
+void TEST_META_ENV;
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 
 import { createE2eApp, authHeader, type E2eApp } from './utils/whatsapp-e2e-app';
+<<<<<<< HEAD
+=======
+import { TapSandbox, settle } from './utils/tap-e2e';
+import { TapApiClient } from '../src/modules/payments/providers/tap/tap-api.client';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   createSubscribedOwnerFixture,
   setPaidMode,
@@ -31,6 +43,7 @@ async function activateCatalogItem(
   await catalog.save(item);
 }
 
+<<<<<<< HEAD
 async function postWebhook(
   e2e: E2eApp,
   gatewayPaymentId: string,
@@ -47,6 +60,14 @@ async function postWebhook(
     })
     .expect(200);
   await new Promise((r) => setTimeout(r, 300));
+=======
+const tap = new TapSandbox();
+
+/** Confirms the payment the way Tap does: a signed webhook for the captured charge. */
+async function postWebhook(e2e: E2eApp, gatewayPaymentId: string): Promise<void> {
+  await tap.deliver(e2e.app, tap.capture(gatewayPaymentId)).expect(200);
+  await settle();
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 // Email uniqueness is enforced globally (not merely per-clinic) at the DB
@@ -66,7 +87,13 @@ describe('Add-on capacity purchase — employee seats (plan §24) — real Postg
   let e2e: E2eApp;
 
   beforeAll(async () => {
+<<<<<<< HEAD
     e2e = await createE2eApp();
+=======
+    e2e = await createE2eApp((b) =>
+      b.overrideProvider(TapApiClient).useValue(tap.asClient()),
+    );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     await setPaidMode(e2e);
     await activateCatalogItem(e2e, 'employees', '3000');
   }, 60_000);
@@ -107,12 +134,16 @@ describe('Add-on capacity purchase — employee seats (plan §24) — real Postg
       relations: { payment: true },
     });
 
+<<<<<<< HEAD
     await postWebhook(
       e2e,
       purchase.payment!.gateway_payment_id!,
       Number(purchase.total_minor),
       purchase.currency,
     );
+=======
+    await postWebhook(e2e, purchase.payment!.gateway_payment_id!);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const settled = await purchases.findOneOrFail({ where: { id: purchase.id } });
     expect(settled.status).toBe('completed');

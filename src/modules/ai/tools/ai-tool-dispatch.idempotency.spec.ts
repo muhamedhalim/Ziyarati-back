@@ -29,6 +29,10 @@ describe('AiToolDispatchService side-effect idempotency', () => {
       {} as any,
       {} as any,
       {} as any,
+<<<<<<< HEAD
+=======
+      {} as any,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     const executor = jest.fn();
     const result = await (service as any).run(
@@ -71,6 +75,10 @@ describe('AiToolDispatchService side-effect idempotency', () => {
       {} as any,
       tenantContext as any,
       {} as any,
+<<<<<<< HEAD
+=======
+      {} as any,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
 
     await (service as any).recordAttempt(
@@ -99,4 +107,51 @@ describe('AiToolDispatchService side-effect idempotency', () => {
     expect(params[5]).toBe('DENIED');
     expect(params[6]).toMatch(/Forbidden/);
   });
+<<<<<<< HEAD
+=======
+
+  describe('a replayed call whose first attempt was refused (Step 11)', () => {
+    const build = (row: Record<string, unknown>) => {
+      const dataSource = { query: jest.fn().mockResolvedValueOnce([row]) };
+      const args = Array.from({ length: 18 }, () => ({}) as any);
+      args[9] = dataSource;
+      return new (AiToolDispatchService as any)(...args);
+    };
+    const replay = (service: any) =>
+      service.run(
+        { tenantId: 'tenant-1', aiConversationId: 'conv-1' },
+        'book_appointment',
+        'stable-key',
+        {},
+        jest.fn(),
+      );
+
+    it('hands the model the recorded reason, not "manual verification"', async () => {
+      const result = await replay(
+        build({
+          id: 't1',
+          status: 'FAILED_PERMANENT',
+          result: null,
+          error: 'That slot is no longer available.',
+        }),
+      );
+      expect(result).toEqual({
+        success: false,
+        error: 'That slot is no longer available.',
+      });
+    });
+
+    it('still asks for verification when the outcome is genuinely unknown', async () => {
+      const result = await replay(
+        build({
+          id: 't1',
+          status: 'UNKNOWN_OUTCOME',
+          result: null,
+          error: 'Unknown execution outcome; manual verification is required.',
+        }),
+      );
+      expect(result.error).toContain('manual verification');
+    });
+  });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

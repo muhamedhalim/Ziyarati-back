@@ -3,6 +3,10 @@ import { Reflector } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 
 import { AccessControlService } from './access-control.service';
+<<<<<<< HEAD
+=======
+import { TenantTrialService } from './tenant-trial.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AccessCacheService } from './access-cache.service';
 import { AccessPolicyModeService } from './access-policy-mode.service';
 import { BillingModeService } from './billing-mode.service';
@@ -23,6 +27,10 @@ import {
   createMockAccessCache,
   createMockAccessPolicyMode,
   createMockRepository,
+<<<<<<< HEAD
+=======
+  createMockQueryBuilder,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   MockRepository,
 } from '../../../test/utils/mock-factories';
 
@@ -109,6 +117,18 @@ describe('Super-admin feature override — branch creation', () => {
 
   beforeEach(() => {
     subscriptions = createMockRepository();
+<<<<<<< HEAD
+=======
+    // T045 (015-db-api-efficiency-audit, P7-2/ORM-001): UsageService's
+    // findCurrentSubscriptionWithPlan now reads via createQueryBuilder, not
+    // findOne — the tenant FK column comes from entity metadata (R-11)
+    // instead of `findOne({ relations })`.
+    (subscriptions as unknown as { metadata: unknown }).metadata = {
+      name: 'Subscription',
+      findRelationWithPropertyPath: (path: string) =>
+        path === 'tenant' ? { joinColumns: [{ databaseName: 'tenantId' }] } : undefined,
+    };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     definitions = createMockRepository();
     featurePlans = createMockRepository();
     subscriptionUsage = createMockRepository();
@@ -126,7 +146,11 @@ describe('Super-admin feature override — branch creation', () => {
     // "available on every plan" — the production state for a fresh platform.
     definitions.find.mockResolvedValue([]);
     featurePlans.find.mockResolvedValue([]);
+<<<<<<< HEAD
     subscriptions.findOne.mockResolvedValue(null);
+=======
+    mockSubscription(null);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     access = new AccessControlService(
       subscriptions as never,
@@ -138,6 +162,21 @@ describe('Super-admin feature override — branch creation', () => {
       { get: jest.fn().mockReturnValue(14) } as unknown as ConfigService,
       createMockAccessCache() as unknown as AccessCacheService,
       createMockAccessPolicyMode() as unknown as AccessPolicyModeService,
+<<<<<<< HEAD
+=======
+      // No clinic-level trial: these cases are about the per-feature override.
+      {
+        getActive: jest.fn().mockResolvedValue(null),
+        // Approved + active, no trial: the clinic-standing rule is not what
+        // these cases are about.
+        getAccessState: jest.fn().mockResolvedValue({
+          exists: true,
+          approvalStatus: 'APPROVED',
+          isActive: true,
+          trial: null,
+        }),
+      } as unknown as TenantTrialService,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
 
     usage = new UsageService(
@@ -163,6 +202,25 @@ describe('Super-admin feature override — branch creation', () => {
 
   afterEach(() => jest.clearAllMocks());
 
+<<<<<<< HEAD
+=======
+  /**
+   * T045 (015-db-api-efficiency-audit, P7-2): `UsageService
+   * .findCurrentSubscriptionWithPlan` reads via `createQueryBuilder()
+   * .getOne()`, not `findOne()` — but `AccessControlService` (also
+   * constructed against this same `subscriptions` mock) may have its own
+   * subscription lookups unaffected by that change. Primes BOTH mechanisms
+   * so every pre-existing `subscriptions.findOne.mockResolvedValue(...)`
+   * call site keeps working regardless of which one actually gets invoked.
+   */
+  function mockSubscription(row: unknown) {
+    subscriptions.findOne.mockResolvedValue(row as never);
+    const qb = createMockQueryBuilder();
+    qb.getOne = jest.fn().mockResolvedValue(row);
+    subscriptions.createQueryBuilder.mockReturnValue(qb);
+  }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // ────────────────────────── The four business states ───────────────────── //
 
   it('blocks an approved clinic with no subscription and no grant', async () => {
@@ -183,12 +241,20 @@ describe('Super-admin feature override — branch creation', () => {
   });
 
   it('admits a paying clinic whose plan includes branches', async () => {
+<<<<<<< HEAD
     subscriptions.findOne.mockResolvedValue(paidPlan());
+=======
+    mockSubscription(paidPlan());
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     await expect(guard.canActivate(branchRequest())).resolves.toBe(true);
   });
 
   it('denies a suspended capability even with a paid subscription', async () => {
+<<<<<<< HEAD
     subscriptions.findOne.mockResolvedValue(paidPlan());
+=======
+    mockSubscription(paidPlan());
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     featureFlags.getStates.mockResolvedValue(suspend(FeatureKey.BRANCHES));
 
     // The tenant still holds platform access, so the remedy is not "buy a
@@ -270,11 +336,19 @@ describe('Super-admin feature override — branch creation', () => {
   // ─────────────────────────── Quotas vs. grants ─────────────────────────── //
 
   it('still enforces the plan branch cap for a PAYING clinic', async () => {
+<<<<<<< HEAD
     subscriptions.findOne.mockResolvedValue(paidPlan(2));
 
     await expect(
       usage.assertCountWithinLimit(TENANT, COUNT_LIMIT.BRANCHES, 2),
     ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+=======
+    mockSubscription(paidPlan(2));
+
+    await expect(
+      usage.assertCountWithinLimit(TENANT, COUNT_LIMIT.BRANCHES, 2),
+    ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     // …and admits it below the cap.
     await expect(
@@ -300,7 +374,11 @@ describe('Super-admin feature override — branch creation', () => {
     // and keeps its cap. The override substitutes for a MISSING subscription;
     // layering it on an existing one must not silently buy unlimited branches.
     featureFlags.getStates.mockResolvedValue(grant(FeatureKey.BRANCHES));
+<<<<<<< HEAD
     subscriptions.findOne.mockResolvedValue(paidPlan(2));
+=======
+    mockSubscription(paidPlan(2));
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const decision = await access.resolve(TENANT, FeatureKey.BRANCHES);
     expect(decision.allowed).toBe(true);
@@ -310,13 +388,21 @@ describe('Super-admin feature override — branch creation', () => {
     ).toBe(true);
     await expect(
       usage.assertCountWithinLimit(TENANT, COUNT_LIMIT.BRANCHES, 2),
+<<<<<<< HEAD
     ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+=======
+    ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   it('does not unmeter a capability the grant did not cover', async () => {
     // A branches grant must not hand the clinic an unlimited customer count.
     featureFlags.getStates.mockResolvedValue(grant(FeatureKey.BRANCHES));
+<<<<<<< HEAD
     subscriptions.findOne.mockResolvedValue(paidPlan(2));
+=======
+    mockSubscription(paidPlan(2));
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     expect(await access.isEnforced(TENANT, undefined, [FeatureKey.CRM])).toBe(
       true,

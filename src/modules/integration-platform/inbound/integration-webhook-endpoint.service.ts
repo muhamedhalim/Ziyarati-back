@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 import { Injectable, Logger } from '@nestjs/common';
+=======
+import { Injectable } from '@nestjs/common';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { randomBytes } from 'node:crypto';
@@ -10,7 +14,13 @@ import { AppError, ErrorCode, isUniqueViolation } from '../../../common/errors';
 import { EncryptionService } from '../../../common/crypto/encryption.service';
 
 import {
+<<<<<<< HEAD
   INBOUND_EVENTS,
+=======
+  DEFAULT_WEBHOOK_SIGNATURE_SCHEME,
+  INBOUND_EVENTS,
+  LEGACY_WEBHOOK_SIGNATURE_SCHEMES,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   WEBHOOK_ENDPOINT_STATUS,
   WEBHOOK_MAX_TOLERANCE_SECONDS,
   WEBHOOK_SIGNATURE_SCHEME,
@@ -41,7 +51,10 @@ const SECRET_BYTES = 32;
  */
 @Injectable()
 export class IntegrationWebhookEndpointService {
+<<<<<<< HEAD
   private readonly logger = new Logger(IntegrationWebhookEndpointService.name);
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   constructor(
     @InjectRepository(IntegrationWebhookEndpoint)
@@ -118,7 +131,29 @@ export class IntegrationWebhookEndpointService {
   async update(tenantId: string, id: string, dto: UpdateWebhookEndpointDto, actor: Actor) {
     const e = await this.findOrThrow(tenantId, id);
     if (dto.allowedEvents !== undefined) e.allowed_events = this.assertEvents(dto.allowedEvents);
+<<<<<<< HEAD
     if (dto.signatureScheme !== undefined) e.signature_scheme = this.assertScheme(dto.signatureScheme);
+=======
+    if (dto.signatureScheme !== undefined) {
+      const next = this.assertScheme(dto.signatureScheme);
+      // One-way ratchet: an endpoint on v2 (event id + type bound into the MAC)
+      // can never be moved back to a scheme that does not sign them — that would
+      // reopen the replay / event-swap window (SEC-01). Moving a legacy endpoint
+      // UP to v2 is always allowed; leaving v2 requires a NEW endpoint (delete +
+      // create), which is an auditable, deliberate act.
+      if (
+        e.signature_scheme === WEBHOOK_SIGNATURE_SCHEME.HMAC_SHA256_TIMESTAMPED_V2 &&
+        next !== WEBHOOK_SIGNATURE_SCHEME.HMAC_SHA256_TIMESTAMPED_V2
+      ) {
+        throw new AppError(ErrorCode.VALIDATION_ERROR, {
+          message:
+            'This endpoint already uses hmac_sha256_timestamped_v2; downgrading to a legacy signature scheme is not allowed',
+          publicContext: { reason: 'signature_scheme_downgrade' },
+        });
+      }
+      e.signature_scheme = next;
+    }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (dto.toleranceSeconds !== undefined) e.tolerance_seconds = this.assertTolerance(dto.toleranceSeconds);
     if (dto.active !== undefined) {
       e.status = dto.active ? WEBHOOK_ENDPOINT_STATUS.ACTIVE : WEBHOOK_ENDPOINT_STATUS.INACTIVE;
@@ -237,7 +272,12 @@ export class IntegrationWebhookEndpointService {
   }
 
   private assertScheme(scheme: string | undefined): string {
+<<<<<<< HEAD
     const value = scheme ?? WEBHOOK_SIGNATURE_SCHEME.HMAC_SHA256_TIMESTAMPED;
+=======
+    // New endpoints default to v2, which signs the event id and type (SEC-01).
+    const value = scheme ?? DEFAULT_WEBHOOK_SIGNATURE_SCHEME;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     if (!WEBHOOK_SIGNATURE_SCHEMES.includes(value as never)) {
       throw new AppError(ErrorCode.VALIDATION_ERROR, { message: 'Unsupported signature scheme' });
     }
@@ -272,6 +312,11 @@ export class IntegrationWebhookEndpointService {
       /** Relative path the external system posts to (no host — env-dependent). */
       path: `/integrations/inbound/${e.connection?.id ?? ''}`,
       signatureScheme: e.signature_scheme,
+<<<<<<< HEAD
+=======
+      /** True for schemes that do not sign the event id/type — migrate to v2. */
+      signatureSchemeDeprecated: LEGACY_WEBHOOK_SIGNATURE_SCHEMES.includes(e.signature_scheme as never),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       allowedEvents: e.allowed_events ?? [],
       toleranceSeconds: e.tolerance_seconds,
       secretPrefix: e.secret_prefix,

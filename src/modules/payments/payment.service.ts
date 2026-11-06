@@ -5,9 +5,13 @@ import {
   Between,
   DataSource,
   FindOptionsWhere,
+  ILike,
   In,
+  IsNull,
   LessThan,
   MoreThanOrEqual,
+  Not,
+  Raw,
   Repository,
 } from 'typeorm';
 
@@ -23,15 +27,61 @@ import { PaymentSucceededEvent } from '../../events/payment.events';
 import { PaymentGatewayFactory } from './providers/payment-gateway.factory';
 import { TransactionService } from './transaction.service';
 import { PaymentFinancialsService } from './payment-financials.service';
+import { PaymentsConfig } from './payments.config';
+import { buildPayer } from './providers/payer.util';
+import type { GatewayPayer } from './providers/payment-gateway.provider.interface';
 import { MerchantAccountService } from './merchant-account.service';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { ConfirmPaymentDto } from './dto/confirm-payment.dto';
 import { QueryPaymentsDto } from './dto/query-payments.dto';
 import {
+  CLINIC_REVENUE_PURPOSES,
   DEFAULT_PAYMENT_CURRENCY,
+  PAYMENT_PURPOSE,
+  SETTLEMENT_MODE,
   TRANSACTION_TYPE,
+  isPlatformRevenuePurpose,
   round2,
+  type PaymentPurpose,
+  type SettlementMode,
 } from './payments.constants';
+import { PAYMENT_OUTCOME, enqueuePaymentOutcome } from './payment-outcome.outbox';
+
+/** Statuses where money was captured, so a provider fee exists to be reconciled. */
+const CAPTURED_PAYMENT_STATUSES: readonly PaymentStatus[] = [
+  PaymentStatus.PAID,
+  PaymentStatus.PARTIALLY_REFUNDED,
+  PaymentStatus.REFUNDED,
+];
+
+/**
+ * Options for {@link PaymentService.create} that are NEVER reachable from an
+ * HTTP request body — deliberately a separate parameter, not a `CreatePaymentDto`
+ * field. `payment.controller.ts` calls `create(tenantId, dto)` with exactly two
+ * arguments; the global pipe's `whitelist: true, forbidNonWhitelisted: true`
+ * would strip an extra DTO field anyway, but the real protection is that this
+ * type does not exist on the wire at all. See plan §12.
+ */
+export interface CreatePaymentOptions {
+  /**
+   * What the payment is FOR. It decides whose money it is, and therefore the
+   * whole routing of the charge:
+   *
+   *  - BOOKING / MANUAL (the default, by whether an appointment is attached) —
+   *    the clinic's money: the merchant-onboarding gate applies and the
+   *    marketplace split may apply.
+   *  - ADDON / BILLING_UPGRADE — the clinic is the PAYER and the platform is
+   *    the recipient (a resource add-on purchase, or the billing-upgrade
+   *    flow). The clinic's OWN onboarding status is irrelevant, the split is
+   *    forced to `null` so the whole charge settles to the platform account,
+   *    and the row is recorded with `settlement_mode = NONE` so no clinic
+   *    payout can ever claim it.
+   *
+   * This REPLACED the earlier `platformRevenue` boolean: two inputs that had to
+   * agree is how a platform charge ends up classified as clinic revenue.
+   */
+  purpose?: PaymentPurpose;
+}
 
 /**
  * Options for {@link PaymentService.create} that are NEVER reachable from an
@@ -78,6 +128,7 @@ export class PaymentService {
     private readonly financials: PaymentFinancialsService,
     private readonly merchants: MerchantAccountService,
     private readonly emitter: EventEmitter2,
+    private readonly config: PaymentsConfig,
   ) {}
 
   async create(
@@ -103,17 +154,35 @@ export class PaymentService {
     if (idempotencyKey) {
       const existing = await this.payments.findOne({
         where: { tenant: { id: tenantId }, idempotency_key: idempotencyKey },
+<<<<<<< HEAD
+=======
+        relations: { customer: true, appointment: true },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       });
       if (existing) {
+        this.assertSameRequest(existing, dto);
         return { payment: existing, status: existing.status, redirectUrl: undefined };
       }
     }
+
+    // What this payment is for. An attached appointment is a booking payment;
+    // anything else the caller did not classify is a manual (staff) payment —
+    // the clinic's money either way. Only a service-level caller can name a
+    // platform purpose (it is not on the DTO).
+    const purpose: PaymentPurpose =
+      opts.purpose ??
+      (dto.appointmentId ? PAYMENT_PURPOSE.BOOKING : PAYMENT_PURPOSE.MANUAL);
+    const platformRevenue = isPlatformRevenuePurpose(purpose);
 
     // Marketplace gate: a clinic whose merchant account is not APPROVED cannot
     // collect live money (no-op in the dev/test Noop flow). Skipped for
     // platform-revenue charges — the clinic is the PAYER here, not the
     // recipient, so its own merchant-onboarding status is irrelevant.
+<<<<<<< HEAD
     if (!opts.platformRevenue) {
+=======
+    if (!platformRevenue) {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       await this.merchants.assertChargeable(tenantId);
     }
 
@@ -138,8 +207,27 @@ export class PaymentService {
       authoritative?.currency ?? dto.currency ?? DEFAULT_PAYMENT_CURRENCY;
     const customerId = dto.customerId ?? authoritative?.customerId;
 
-    const provider = this.gateways.resolve(dto.gateway);
+    // FIN-006: a customer / branch named by the caller must belong to THIS
+    // tenant. They were stored as bare FKs, so another tenant's customer id was
+    // accepted and later leaked through the payment list's customer relation.
+    if (dto.customerId) {
+      const ok = await this.dataSource
+        .getRepository(Customer)
+        .count({ where: { id: dto.customerId, tenant: { id: tenantId } } });
+      if (!ok) {
+        throw new AppError(ErrorCode.NOT_FOUND, { message: 'Customer not found' });
+      }
+    }
+    if (dto.branchId) {
+      const ok = await this.dataSource
+        .getRepository(Branch)
+        .count({ where: { id: dto.branchId, tenant: { id: tenantId } } });
+      if (!ok) {
+        throw new AppError(ErrorCode.NOT_FOUND, { message: 'Branch not found' });
+      }
+    }
 
+<<<<<<< HEAD
     // Marketplace split context (null unless the feature is contractually
     // enabled AND the clinic is approved with a gateway recipient id).
     // Forced null for platform-revenue charges — never split money back to
@@ -147,6 +235,33 @@ export class PaymentService {
     const split = opts.platformRevenue
       ? null
       : await this.merchants.splitContext(tenantId);
+=======
+    // The SERVER chooses the gateway (PAYMENT_PROVIDER). A client-supplied
+    // `dto.gateway` is ignored: honoring it would let a caller steer a charge
+    // onto a provider the platform did not intend.
+    const provider = this.gateways.resolve();
+
+    // Where a CLINIC charge settles: the clinic's own merchant (Tap Platform).
+    // Resolved by the same capability rule that already gated this charge above,
+    // so a charge can never carry routing the gate would have refused. Null for a
+    // platform charge (the platform's own account) and for providers that do not
+    // route by merchant. A Tap clinic charge WITHOUT routing is refused by the
+    // adapter before any request is made — it can never land in our own account.
+    const routing = platformRevenue
+      ? null
+      : await this.merchants.routingContext(tenantId);
+
+    // Only gateways that cannot charge anonymously ask for payer identity, so
+    // the others pay no extra read.
+    const payer = provider.requiresPayerDetails
+      ? await this.resolvePayer(tenantId, customerId, platformRevenue)
+      : undefined;
+
+    const settlementMode = this.settlementModeFor(
+      platformRevenue,
+      provider.settlesDirectlyToPayee === true,
+    );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     let payment: Payment;
     try {
@@ -162,8 +277,17 @@ export class PaymentService {
           currency,
           status: PaymentStatus.PENDING,
           gateway: provider.name,
+<<<<<<< HEAD
           idempotency_key: idempotencyKey,
           sub_merchant_id: split?.recipientId,
+=======
+          purpose,
+          settlement_mode: settlementMode,
+          // FIN-P4: where this charge was routed, kept so every later confirmation
+          // (webhook, return, sweep) can check the gateway still says the same.
+          sub_merchant_id: routing?.settlementMerchantId,
+          idempotency_key: idempotencyKey,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         }),
       );
     } catch (err) {
@@ -194,8 +318,15 @@ export class PaymentService {
       if (idempotencyKey && isUniqueViolation) {
         const winner = await this.payments.findOne({
           where: { tenant: { id: tenantId }, idempotency_key: idempotencyKey },
+<<<<<<< HEAD
         });
         if (winner) {
+=======
+          relations: { customer: true, appointment: true },
+        });
+        if (winner) {
+          this.assertSameRequest(winner, dto);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           return {
             payment: winner,
             status: winner.status,
@@ -207,6 +338,7 @@ export class PaymentService {
     }
 
     let redirectUrl: string | undefined;
+    let createdGatewayId: string | undefined;
     try {
       const result = await provider.createPayment({
         tenantId,
@@ -214,44 +346,50 @@ export class PaymentService {
         amount: Number(payment.amount),
         currency,
         description: dto.description,
-        callbackUrl: dto.callbackUrl,
+        // Server-built — a client-supplied `dto.callbackUrl` is an open redirect.
+        returnUrl: this.config.paymentReturnUrl(platformRevenue),
+        // Booking funds belong to the clinic; add-ons/subscriptions to the platform.
+        payee: platformRevenue ? 'platform' : 'clinic',
+        settlementMerchantId: routing?.settlementMerchantId,
+        customer: payer,
+        reference: dto.appointmentId ? { order: dto.appointmentId } : undefined,
         metadata: { tenantId, paymentId: payment.id },
         idempotencyKey: dto.idempotencyKey,
-        // Single split routing the clinic's net (gross − platform fee) to its
-        // gateway recipient; the platform fee stays with the platform account.
-        splits: split
-          ? [
-              {
-                recipientId: split.recipientId,
-                amount: round2(
-                  Number(payment.amount) -
-                    this.financials.platformFeeFor(Number(payment.amount)),
-                ),
-                reference: payment.id,
-                refundable: true,
-              },
-            ]
-          : undefined,
       });
       redirectUrl = result.redirectUrl;
 
       if (result.gatewayPaymentId) {
         payment.gateway_payment_id = result.gatewayPaymentId;
+        createdGatewayId = result.gatewayPaymentId;
       }
       // Some gateways capture immediately; reflect that without a second call.
       if (result.status === 'paid') {
         payment.status = PaymentStatus.PAID;
         payment.paid_at = new Date();
-        // Freeze the fee breakdown (gateway fee from raw if reported).
-        this.financials.applyOnPaid(payment, this.financials.extractFromRaw(result.raw));
+        // Freeze the fee breakdown (adapter-parsed when it reports them).
+        this.financials.applyOnPaid(
+          payment,
+          result.fees,
+        );
       } else if (result.status === 'failed') {
         payment.status = PaymentStatus.FAILED;
+        // Adapters supply a short, user-safe reason (never raw provider text), so
+        // staff can see why an online payment could not start.
+        payment.failure_reason = result.failureReason;
       }
 
       // Persist the hosted-page URL so a refresh/retry can REUSE the active
       // payment attempt instead of creating a second gateway charge.
       if (redirectUrl) {
-        payment.metadata = { ...(payment.metadata ?? {}), redirect_url: redirectUrl };
+        payment.metadata = {
+          ...(payment.metadata ?? {}),
+          redirect_url: redirectUrl,
+          // When the payer was handed that URL, as an ISO instant. Age checks use
+          // THIS, never `created_at`: that column is `timestamp without time zone`,
+          // which node-postgres reads back as LOCAL time, so any server not on UTC
+          // sees a skew of its whole UTC offset.
+          redirect_issued_at: new Date().toISOString(),
+        };
       }
 
       // Ledger atomicity: the status change and its CHARGE audit row commit
@@ -270,6 +408,23 @@ export class PaymentService {
           },
           manager,
         );
+        // REL-005: an outcome reached at create time (a gateway that captures
+        // synchronously, or rejects the request outright) has consequences too —
+        // an add-on purchase or billing upgrade is waiting on this payment. The
+        // intent commits with the state change, never in a later best-effort emit.
+        if (payment.status === PaymentStatus.PAID) {
+          await enqueuePaymentOutcome(manager, {
+            tenantId,
+            paymentId: payment.id,
+            outcome: PAYMENT_OUTCOME.PAID,
+          });
+        } else if (payment.status === PaymentStatus.FAILED) {
+          await enqueuePaymentOutcome(manager, {
+            tenantId,
+            paymentId: payment.id,
+            outcome: PAYMENT_OUTCOME.FAILED,
+          });
+        }
       });
     } catch (err) {
       // Leave the payment PENDING; confirm() or a webhook can still resolve it.
@@ -277,12 +432,134 @@ export class PaymentService {
         `Gateway createPayment failed for ${payment.id}`,
         err as Error,
       );
+      // REL-002: the gateway may already hold a live charge we failed to record.
+      // Never hand the payer a URL for a payment we are not tracking, and report
+      // what the DATABASE says (PENDING), not the in-memory outcome that never
+      // committed. The gateway echoes our payment id, so a webhook can still
+      // find it; persist its id too when we got that far so the reconciliation
+      // sweep (which only scans rows that have one) can see it.
+      redirectUrl = undefined;
+      payment.status = PaymentStatus.PENDING;
+      payment.paid_at = undefined;
+      await this.markCreateUncertain(payment, createdGatewayId);
     }
 
     return { payment, status: payment.status, redirectUrl };
   }
 
   /**
+<<<<<<< HEAD
+=======
+   * Who moves this payment's money to the clinic.
+   *
+   *  - platform revenue → NONE: the money IS the platform's, nothing is owed on.
+   *  - the gateway settles straight to the clinic's merchant (Tap Platform) →
+   *    PROVIDER: ZiyaraTech never holds the funds, so there is nothing to batch.
+   *  - otherwise → INTERNAL: ZiyaraTech collected it and owes the clinic a payout.
+   *
+   * Decided once, at creation, from the provider that is actually charging.
+   */
+  private settlementModeFor(
+    platformRevenue: boolean,
+    providerSettlesToPayee: boolean,
+  ): SettlementMode {
+    if (platformRevenue) return SETTLEMENT_MODE.NONE;
+    return providerSettlesToPayee
+      ? SETTLEMENT_MODE.PROVIDER
+      : SETTLEMENT_MODE.INTERNAL;
+  }
+
+  /**
+   * Best-effort: flag a payment whose gateway create succeeded (or may have) but
+   * whose bookkeeping did not commit. Failure here is logged, not thrown — the
+   * caller is already on the error path and the webhook correlation still works.
+   */
+  private async markCreateUncertain(
+    payment: Payment,
+    gatewayPaymentId?: string,
+  ): Promise<void> {
+    try {
+      // The URL was never handed out, so neither is the instant it would have been.
+      const {
+        redirect_url: _url,
+        redirect_issued_at: _issuedAt,
+        ...rest
+      } = (payment.metadata ?? {}) as Record<string, unknown>;
+      payment.metadata = { ...rest, create_uncertain: true };
+      await this.payments.update(payment.id, {
+        ...(gatewayPaymentId ? { gateway_payment_id: gatewayPaymentId } : {}),
+        metadata: payment.metadata,
+      });
+    } catch (err) {
+      this.logger.error(
+        `Could not flag payment ${payment.id} as create_uncertain`,
+        err as Error,
+      );
+    }
+  }
+
+  /**
+   * Who is paying, for gateways that require identity. A tenant paying the
+   * platform is identified by its contact details; a patient by their customer
+   * record. Placeholder addresses (WhatsApp `@bot.internal`) are never passed on.
+   */
+  private async resolvePayer(
+    tenantId: string,
+    customerId: string | undefined,
+    platformRevenue: boolean,
+  ): Promise<GatewayPayer | undefined> {
+    if (platformRevenue) {
+      const tenant = await this.dataSource
+        .getRepository(Tenant)
+        .findOne({ where: { id: tenantId } });
+      if (!tenant) return undefined;
+      return buildPayer({
+        name: tenant.legal_name ?? tenant.name,
+        email: tenant.contact_email,
+        phone: tenant.contact_phone,
+        fallbackFirstName: 'Clinic',
+      });
+    }
+    if (!customerId) return undefined;
+    const customer = await this.dataSource
+      .getRepository(Customer)
+      .findOne({ where: { id: customerId, tenant: { id: tenantId } } });
+    if (!customer) return undefined;
+    return buildPayer({
+      name: customer.full_name ?? customer.whatsapp_name,
+      email: customer.email,
+      phone: customer.phone,
+      fallbackFirstName: 'Patient',
+    });
+  }
+
+  /**
+   * PAY-013 — a replayed idempotency key must describe the SAME payment. Otherwise the
+   * caller gets a different payment than the one it asked for (and may hand the wrong
+   * pay link to a patient). Only the fields the caller actually sent are compared.
+   */
+  private assertSameRequest(existing: Payment, dto: CreatePaymentDto): void {
+    const differs =
+      (dto.amount != null &&
+        Math.round(Number(existing.amount) * 100) !==
+          Math.round(Number(dto.amount) * 100)) ||
+      (dto.currency != null &&
+        existing.currency.toUpperCase() !== dto.currency.toUpperCase()) ||
+      (dto.customerId != null &&
+        existing.customer?.id !== undefined &&
+        existing.customer.id !== dto.customerId) ||
+      (dto.appointmentId != null &&
+        existing.appointment?.id !== undefined &&
+        existing.appointment.id !== dto.appointmentId);
+    if (differs) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: 'This idempotency key was already used for a different payment',
+      });
+    }
+  }
+
+  /**
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * FND-027 / AD-02 — deterministic idempotency key for a manual (no-
    * appointment) payment when the client supplies none: tenant + customer +
    * amount + a 1-minute time bucket (same coarse-bucket pattern as
@@ -426,7 +703,8 @@ export class PaymentService {
       const repo = manager.getRepository(Payment);
       const payment = await repo.findOne({
         where: { id, tenant: { id: tenantId } },
-        lock: { mode: 'pessimistic_write' },
+        // CR-47: the tenant filter LEFT JOINs `tenants`; a bare FOR UPDATE would lock that row too.
+        lock: { mode: 'pessimistic_write', tables: ['payments'] },
       });
       if (!payment) {
         throw new AppError(ErrorCode.NOT_FOUND, { message: 'Payment not found' });
@@ -445,7 +723,16 @@ export class PaymentService {
         });
       }
 
-      if (dto.gatewayPaymentId && !payment.gateway_payment_id) {
+      // FIN-003: a client-supplied charge id is NEVER linked to a payment of a
+      // real gateway — it would let a payment be settled by an unrelated charge.
+      // The id comes from the server's own gateway call (or the webhook /
+      // reconciliation). Only the Noop simulator (dev/test; refused when
+      // payments are live) still accepts a caller-supplied id.
+      if (
+        dto.gatewayPaymentId &&
+        !payment.gateway_payment_id &&
+        this.gateways.resolve(payment.gateway).acceptsClientChargeId === true
+      ) {
         payment.gateway_payment_id = dto.gatewayPaymentId;
         await repo.save(payment);
       }
@@ -474,7 +761,8 @@ export class PaymentService {
         const repo = manager.getRepository(Payment);
         const payment = await repo.findOne({
           where: { id, tenant: { id: tenantId } },
-          lock: { mode: 'pessimistic_write' },
+          // CR-47: lock the payment row only, not the joined tenant row.
+          lock: { mode: 'pessimistic_write', tables: ['payments'] },
         });
         if (!payment) {
           throw new AppError(ErrorCode.NOT_FOUND, { message: 'Payment not found' });
@@ -493,8 +781,14 @@ export class PaymentService {
           manager,
         );
 
-        // A webhook may have settled it between phases — don't regress a terminal state.
-        if (payment.status === PaymentStatus.PAID) {
+        // A webhook may have settled it between phases — don't regress a terminal
+        // state. A refund that landed between the phases counts too: REFUNDED /
+        // PARTIALLY_REFUNDED were paid, and must never be moved back to PAID.
+        if (
+          payment.status === PaymentStatus.PAID ||
+          payment.status === PaymentStatus.REFUNDED ||
+          payment.status === PaymentStatus.PARTIALLY_REFUNDED
+        ) {
           return { payment, becamePaid: false };
         }
         if (result.status === 'paid') {
@@ -502,15 +796,38 @@ export class PaymentService {
           // what it actually captured, it MUST match our expected amount/currency
           // before we book it PAID. No-op when the provider can't report it, so the
           // Noop/dev flow is unaffected.
-          this.assertCapturedMatches(payment, result);
+          this.assertCapturedMatches(
+            payment,
+            result,
+            // FIN-008: a real gateway must REPORT what it captured.
+            this.gateways.resolve(prep.gateway).reportsCapturedAmount !== false,
+          );
           payment.status = PaymentStatus.PAID;
           payment.paid_at = new Date();
-          this.financials.applyOnPaid(payment, this.financials.extractFromRaw(result.raw));
-          return { payment: await repo.save(payment), becamePaid: true };
+          this.financials.applyOnPaid(
+            payment,
+            result.fees,
+          );
+          const saved = await repo.save(payment);
+          // REL-005: same transaction as the PAID flip.
+          await enqueuePaymentOutcome(manager, {
+            tenantId,
+            paymentId: payment.id,
+            outcome: PAYMENT_OUTCOME.PAID,
+          });
+          return { payment: saved, becamePaid: true };
         }
         if (result.status === 'failed') {
           payment.status = PaymentStatus.FAILED;
+          const saved = await repo.save(payment);
+          await enqueuePaymentOutcome(manager, {
+            tenantId,
+            paymentId: payment.id,
+            outcome: PAYMENT_OUTCOME.FAILED,
+          });
+          return { payment: saved, becamePaid: false };
         }
+        // 'pending' / 'unknown': the gateway could not say — change nothing.
         return { payment: await repo.save(payment), becamePaid: false };
       },
     );
@@ -543,13 +860,44 @@ export class PaymentService {
    * Throws (leaving the payment PENDING for review) on any mismatch — stops an
    * underpaid / overpaid / amount-tampered gateway charge from being booked PAID
    * (e.g. a client-created charge linked via `confirm` for a different amount).
-   * A no-op when the provider does not report the captured figures.
+   * With `requireFigures` (every real gateway) absent figures are a rejection;
+   * only the Noop simulator may omit them.
    */
   private assertCapturedMatches(
     payment: Payment,
-    result: { capturedMinorUnits?: number; capturedCurrency?: string },
+    result: {
+      capturedMinorUnits?: number;
+      capturedCurrency?: string;
+      merchantId?: string;
+    },
+    requireFigures = false,
   ): void {
+    // PAY-001: a payment routed to a clinic's merchant is only booked when the gateway
+    // says the charge belongs to that same merchant (reported only in strict mode).
+    if (
+      payment.sub_merchant_id &&
+      result.merchantId !== undefined &&
+      result.merchantId !== payment.sub_merchant_id
+    ) {
+      this.logger.error(
+        `ALERT: Payment ${payment.id} confirm rejected: charge merchant does not match the clinic it was routed to`,
+      );
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'The charge does not belong to this clinic; payment cannot be confirmed',
+      });
+    }
     const expectedC = Math.round(Number(payment.amount) * 100);
+    if (
+      requireFigures &&
+      (result.capturedMinorUnits == null || !result.capturedCurrency)
+    ) {
+      this.logger.error(
+        `Payment ${payment.id} confirm rejected: gateway did not report the captured amount/currency`,
+      );
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'The gateway did not report the captured amount; payment cannot be confirmed yet',
+      });
+    }
     if (
       result.capturedMinorUnits != null &&
       result.capturedMinorUnits !== expectedC
@@ -582,6 +930,44 @@ export class PaymentService {
     }
   }
 
+  /**
+   * Close an abandoned PENDING attempt so a fresh one can replace it (the
+   * one-PENDING-per-booking index would otherwise hold the booking hostage to a
+   * charge nobody can complete: an expired hosted page, or an attempt that never
+   * reached the gateway and so never gave the payer a URL).
+   *
+   * Returns false when the row is no longer PENDING (a webhook settled it while
+   * the caller was deciding) — the caller must then re-read, never overwrite.
+   * Only PENDING can move: a payment that was captured is never touched here.
+   */
+  async supersedePending(tenantId: string, id: string): Promise<boolean> {
+    return this.dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(Payment);
+      const payment = await repo.findOne({
+        where: { id, tenant: { id: tenantId } },
+        // CR-47: the tenant filter LEFT JOINs `tenants`; a bare FOR UPDATE would lock that row too.
+        lock: { mode: 'pessimistic_write', tables: ['payments'] },
+      });
+      if (!payment || payment.status !== PaymentStatus.PENDING) return false;
+
+      payment.status = PaymentStatus.FAILED;
+      payment.failure_reason = 'Superseded by a new payment attempt';
+      await repo.save(payment);
+      await this.transactions.record(
+        tenantId,
+        payment.id,
+        {
+          type: TRANSACTION_TYPE.VERIFY,
+          amount: Number(payment.amount),
+          status: 'failed',
+          gatewayTransactionId: payment.gateway_payment_id,
+        },
+        manager,
+      );
+      return true;
+    });
+  }
+
   async getStatus(tenantId: string, id: string) {
     const payment = await this.findOne(tenantId, id);
     return {
@@ -601,6 +987,18 @@ export class PaymentService {
     if (query.status) where.status = query.status;
     if (query.settlementStatus) where.settlement_status = query.settlementStatus;
     if (query.customerId) where.customer = { id: query.customerId };
+    // The clinic's payments page is about the clinic's own money. Its add-on and
+    // billing-upgrade payments (the clinic paying the PLATFORM) used to be mixed
+    // in; they are only returned when asked for by name.
+    where.purpose = query.purpose
+      ? query.purpose
+      : In([...CLINIC_REVENUE_PURPOSES]);
+    if (query.feeStatus) {
+      // A fee only exists for captured money, so the filter implies it.
+      where.status = query.status ?? In([...CAPTURED_PAYMENT_STATUSES]);
+      where.fees_reconciled_at =
+        query.feeStatus === 'RECONCILED' ? Not(IsNull()) : IsNull();
+    }
     if (query.from && query.to) {
       where.created_at = Between(new Date(query.from), new Date(query.to));
     } else if (query.from) {
@@ -609,18 +1007,61 @@ export class PaymentService {
       where.created_at = LessThan(new Date(query.to));
     }
 
+    // Support lookup: a provider charge id, or the start of a payment id. (Names are not
+    // searched here — use the customer filter.) `%`, `_` and `\` are matched literally.
+    const term = query.search?.trim().replace(/[\\%_]/g, '\\$&');
+    const filter: FindOptionsWhere<Payment> | FindOptionsWhere<Payment>[] = term
+      ? [
+          { ...where, gateway_payment_id: ILike(`%${term}%`) },
+          {
+            ...where,
+            id: Raw((alias) => `CAST(${alias} AS text) ILIKE :idTerm`, {
+              idTerm: `${term}%`,
+            }),
+          },
+        ]
+      : where;
+
     const [data, total] = await this.payments.findAndCount({
-      where,
+      where: filter,
+      // The page names the payer. Without the relation every row showed "—" — and only
+      // the NAME is sent on (see `forList`), not the patient's contact card.
+      relations: { customer: true },
       order: { created_at: 'DESC' },
       skip: (query.page - 1) * query.limit,
       take: query.limit,
     });
     return {
+<<<<<<< HEAD
       data: data.map((p) => this.sanitizeForClient(p)),
+=======
+      data: data.map((p) => this.forList(p)),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       total,
       page: query.page,
       limit: query.limit,
     };
+<<<<<<< HEAD
+=======
+  }
+
+  /**
+   * A row of the clinic's payments list: sanitised like every client payment, and the
+   * payer reduced to what the page shows — an id and a display name (the same fallback
+   * `resolvePayer` uses), never the phone / e-mail on the customer record.
+   */
+  private forList(payment: Payment): Payment {
+    const safe = this.sanitizeForClient(payment);
+    const c = safe.customer;
+    if (!c) return safe;
+    return {
+      ...safe,
+      customer: {
+        id: c.id,
+        full_name: c.full_name ?? c.whatsapp_name,
+      } as Customer,
+    };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   async findOne(tenantId: string, id: string): Promise<Payment> {

@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
+import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
 import { Job } from 'bullmq';
 
 import { QUEUE, workerConcurrency } from '../../queue/queue.constants';
@@ -55,7 +56,8 @@ export class WhatsappWebhookProcessor extends WorkerHost {
     // The event row stays `processed = false`, so it can be re-queued from the
     // admin retry endpoint after the cause is fixed — nothing is lost.
     const data = job?.data as WhatsappWebhookProcessJob | undefined;
-    this.logger.error(
+    // Logged at error by the job wrapper (common/logging/job-instrumentation.ts).
+    this.logger.debug(
       `${job?.name} job=${job?.id} event=${data?.webhookEventId} ` +
         `FAILED (attempt ${job?.attemptsMade}): ${err?.message}`,
     );
@@ -73,7 +75,7 @@ export class WhatsappWebhookProcessor extends WorkerHost {
         sourceJobName: job.name,
         originalJobId: String(job?.id ?? ''),
         originalData: data as unknown as Record<string, unknown>,
-        failedReason: err?.message ?? 'unknown',
+        failedReason: scrubFailureReason(err),
         attemptsMade: job?.attemptsMade ?? 0,
         diedAt: new Date().toISOString(),
       })

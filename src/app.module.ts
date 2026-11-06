@@ -3,7 +3,12 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { TypeOrmModule } from '@nestjs/typeorm';
+<<<<<<< HEAD
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+=======
+import { ThrottlerModule } from '@nestjs/throttler';
+import { MarketplaceThrottlerGuard } from './common/throttler/marketplace-throttler.guard';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 
 import { AppRedisService } from './queue/app-redis.service';
@@ -13,6 +18,11 @@ import { typeOrmFactory } from './config/typeorm.config';
 import { QueueModule } from './queue/queue.module';
 import { HealthModule } from './health/health.module';
 import { MetricsModule } from './metrics/metrics.module';
+<<<<<<< HEAD
+=======
+import { ObservabilityEventsModule } from './common/logging/observability-events.listener';
+import { SchemaGuardModule } from './config/schema-guard.module';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { MetricsHttpModule } from './metrics/metrics-http.module';
 import { MetricsService } from './metrics/metrics.service';
 
@@ -22,6 +32,7 @@ import { CsrfGuard } from './modules/auth/guards/csrf.guard';
 import { SubscriptionAccessGuard } from './modules/subscription-billing/guards/subscription-access.guard';
 import { FeatureGuard } from './modules/subscription-billing/guards/feature.guard';
 import { TenantModule } from './modules/tenant/tenant.module';
+import { LocationModule } from './modules/location/location.module';
 import { AppointmentModule } from './modules/appointment/appointment.module';
 import { StaffModule } from './modules/staff/staff.module';
 import { SubscriptionBillingModule } from './modules/subscription-billing/subscription-billing.module';
@@ -38,14 +49,24 @@ import { PlatformAiMonitoringModule } from './modules/platform-ai-monitoring/pla
 import { PublicDiscoveryModule } from './modules/public-discovery/public-discovery.module';
 import { GuestChatModule } from './modules/guest-chat/guest-chat.module';
 import { PublicBookingModule } from './modules/public-booking/public-booking.module';
+<<<<<<< HEAD
+=======
+import { PublicContactModule } from './modules/public-contact/public-contact.module';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { WorkflowModule } from './modules/workflow/workflow.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { CrmModule } from './modules/crm/crm.module';
 import { SupportTicketsModule } from './modules/support-tickets/support-tickets.module';
 import { BillingUpgradeModule } from './modules/billing-upgrades/billing-upgrade.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { ClinicDashboardModule } from './modules/clinic-dashboard/clinic-dashboard.module';
 import { PlatformModule } from './modules/platform/platform.module';
 import { PlatformStaffModule } from './modules/platform-staff/platform-staff.module';
+<<<<<<< HEAD
+=======
+import { PlatformUsersModule } from './modules/platform-users/platform-users.module';
+import { PlatformSalesModule } from './modules/platform-sales/platform-sales.module';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { PlatformSupportModule } from './modules/platform-support/platform-support.module';
 import { MaintenanceGuard } from './modules/platform/guards/maintenance.guard';
 import { IntegrationModule } from './modules/integration/integration.module';
@@ -62,8 +83,22 @@ import { PlatformUsageModule } from './modules/platform-usage/platform-usage.mod
 import { PlatformDashboardModule } from './modules/platform-dashboard/platform-dashboard.module';
 import { EmailModule } from './modules/email/email.module';
 import { TenantContextModule } from './core/tenant-context/tenant-context.module';
+import { BranchScopeModule } from './core/branch-scope/branch-scope.module';
+import { StaffScopeModule } from './core/staff-scope/staff-scope.module';
 import { CryptoModule } from './common/crypto/crypto.module';
 import { SeedModule } from './seed/seed.module';
+
+// Spec 014 "Clinic Platform Completion" — scaffolded empty in T006.
+import { PatientActionsModule } from './modules/patient-actions/patient-actions.module';
+import { MedicalRecordsModule } from './modules/medical-records/medical-records.module';
+import { WaitlistModule } from './modules/waitlist/waitlist.module';
+import { PatientQueueModule } from './modules/patient-queue/patient-queue.module';
+// DocumentsModule is intentionally NOT imported here — its one provider
+// (DocumentRendererService, T021) refuses to construct outside the worker
+// process; only worker.module.ts imports it.
+import { ReportExportModule } from './modules/report-export/report-export.module';
+import { ActivityLogModule } from './modules/activity-log/activity-log.module';
+import { DataGovernanceModule } from './modules/data-governance/data-governance.module';
 
 import { validate } from './config/env.validation';
 
@@ -106,12 +141,32 @@ import { validate } from './config/env.validation';
     // fail-open-vs-fail-closed rationale).
     ThrottlerModule.forRootAsync({
       inject: [AppRedisService, MetricsService, ConfigService],
+<<<<<<< HEAD
       useFactory: (appRedis: AppRedisService, metrics: MetricsService, config: ConfigService) => ({
+=======
+      useFactory: (
+        appRedis: AppRedisService,
+        metrics: MetricsService,
+        config: ConfigService,
+      ) => ({
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         throttlers: [
           {
             name: 'default',
             ttl: 60_000,
+<<<<<<< HEAD
             limit: process.env.NODE_ENV === 'test' ? 1_000_000 : 300,
+=======
+            // Test env: effectively unlimited, unless a spec lowers it on purpose
+            // via E2E_THROTTLE_LIMIT (read ONLY when NODE_ENV=test — it can never
+            // change the production ceiling).
+            limit:
+              process.env.NODE_ENV === 'test'
+                ? Number(process.env.E2E_THROTTLE_LIMIT) > 0
+                  ? Number(process.env.E2E_THROTTLE_LIMIT)
+                  : 1_000_000
+                : 300,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
           },
         ],
         storage: new FailsafeThrottlerStorage(
@@ -123,8 +178,14 @@ import { validate } from './config/env.validation';
     }),
 
     TypeOrmModule.forRootAsync({
+<<<<<<< HEAD
       inject: [ConfigService],
       useFactory: (config: ConfigService) => typeOrmFactory(config, 'api'),
+=======
+      inject: [ConfigService, MetricsService],
+      useFactory: (config: ConfigService, metrics: MetricsService) =>
+        typeOrmFactory(config, 'api', metrics),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }),
 
     TenantContextModule,
@@ -134,11 +195,27 @@ import { validate } from './config/env.validation';
     // Background-job producers (BullMQ): registers the queues so any service can
     // enqueue. The HTTP API NEVER runs workers — processors live in WorkerModule.
     QueueModule,
+    // Branch-scope authority — the sibling of TenantContextModule ("which
+    // tenant?" / "which branches inside it?"). Declared after QueueModule
+    // because it injects AppRedisService for its membership cache.
+    BranchScopeModule,
+    // Sibling scope authority -- "which StaffProfile, if any, IS this caller?".
+    // Same @Global registration rationale as BranchScopeModule above; also
+    // injects AppRedisService for its own-profile cache.
+    StaffScopeModule,
     HealthModule,
     MetricsModule,
+<<<<<<< HEAD
+=======
+    // Operational log lines for committed business transitions (LOGGING.md).
+    ObservabilityEventsModule,
+
+    SchemaGuardModule,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     MetricsHttpModule,
     AuthModule,
     TenantModule,
+    LocationModule,
     AppointmentModule,
     StaffModule,
     SubscriptionBillingModule,
@@ -155,14 +232,24 @@ import { validate } from './config/env.validation';
     PublicDiscoveryModule,
     GuestChatModule,
     PublicBookingModule,
+<<<<<<< HEAD
+=======
+    PublicContactModule,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     WorkflowModule,
     PaymentsModule,
     CrmModule,
     SupportTicketsModule,
     BillingUpgradeModule,
     AnalyticsModule,
+    ClinicDashboardModule,
     PlatformModule,
     PlatformStaffModule,
+<<<<<<< HEAD
+=======
+    PlatformUsersModule,
+    PlatformSalesModule,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     PlatformSupportModule,
     IntegrationModule,
     IntegrationPlatformModule,
@@ -178,14 +265,31 @@ import { validate } from './config/env.validation';
     PlatformDashboardModule,
     EmailModule,
     SeedModule,
+
+    // Spec 014 "Clinic Platform Completion" — scaffolded empty in T006.
+    PatientActionsModule,
+    MedicalRecordsModule,
+    WaitlistModule,
+    PatientQueueModule,
+    ReportExportModule,
+    ActivityLogModule,
+    DataGovernanceModule,
   ],
 
   providers: [
     // Runs first: cheap IP-bucketed rejection before any auth/DB work, and the
     // only guard that also applies to @Public() routes.
+    //
+    // Contract C11 (Marketplace, P1 remediation): subclasses the stock
+    // ThrottlerGuard to key PublicDiscoveryController's routes per-visitor
+    // instead of per-IP when a valid platform API key + visitor id are
+    // presented — see that guard's own docstring. Every other controller's
+    // throttling (including PublicBookingController) is completely
+    // unaffected; this only overrides `getTracker()`, and only elevates for
+    // one specific controller class.
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: MarketplaceThrottlerGuard,
     },
     {
       provide: APP_GUARD,

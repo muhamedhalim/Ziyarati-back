@@ -85,6 +85,17 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
     featureKey: FeatureKey.NOTIFICATIONS,
   },
   [JOB.NOTIFICATIONS_REAP]: SYSTEM,
+<<<<<<< HEAD
+=======
+  // P1.5 (MS-007) — same queue, same capability as NOTIFICATIONS_DISPATCH
+  // above: this job only writes the `ScheduledNotification` rows that
+  // eventually flow through that exact dispatch path, so it is gated on the
+  // same entitlement rather than a new one.
+  [JOB.REMINDERS_SCHEDULE]: {
+    tier: 'tenant',
+    featureKey: FeatureKey.NOTIFICATIONS,
+  },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   [JOB.WHATSAPP_SEND]: { tier: 'tenant', featureKey: FeatureKey.WHATSAPP },
   [JOB.WHATSAPP_RETRY]: { tier: 'tenant', featureKey: FeatureKey.WHATSAPP },
   // Own type declares `tenantId: string | null` — null is a legitimate,
@@ -104,6 +115,16 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
     tier: 'tenant',
     featureKey: FeatureKey.WHATSAPP,
   },
+<<<<<<< HEAD
+=======
+  // NO `featureKey`, same reasoning as WHATSAPP_WEBHOOK_PROCESS immediately
+  // above: this SYNCS the clinic's own message history/state from Meta — it
+  // does not send anything or consume AI/messaging entitlement, and refusing
+  // it for a suspended/unentitled tenant would just leave Coexistence synced
+  // forever, not protect anything. Always carries a real tenantId (kicked off
+  // by an authenticated onboarding call), so `tenant`, not `system-or-tenant`.
+  [JOB.WHATSAPP_COEXISTENCE_SYNC]: TENANT,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   [JOB.CAMPAIGNS_LAUNCH]: { tier: 'tenant', featureKey: FeatureKey.CAMPAIGNS },
   [JOB.CAMPAIGNS_FANOUT_CHUNK]: {
     tier: 'tenant',
@@ -126,6 +147,24 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   [JOB.SUBSCRIPTIONS_RENEWAL_CHECK]: SYSTEM,
   [JOB.REFUNDS_REAP]: SYSTEM,
   [JOB.PAYMENTS_RECONCILE]: SYSTEM,
+<<<<<<< HEAD
+=======
+  // Platform-wide, like the sweep above: it reads the gateway's reports for every
+  // merchant and records discrepancies. No tenant can trigger it.
+  [JOB.PAYMENTS_PROVIDER_RECONCILE]: SYSTEM,
+  // Platform-wide sweep over every tenant's unpaid bookings; no tenant can trigger it.
+  [JOB.PAYMENTS_EXPIRE_UNPAID_BOOKINGS]: SYSTEM,
+  // SYSTEM, though every row carries a tenantId — DELIBERATELY not `tenant`
+  // tier. The tenant tier refuses a suspended or unapproved tenant, but this
+  // job applies the consequences of money that has ALREADY moved: confirming a
+  // booking the patient paid for, or granting an add-on the clinic paid for.
+  // Rejecting it permanently because the tenant was suspended in the meantime
+  // would leave a captured payment with no booking and no entitlement, with no
+  // retry — the in-process event path never made that check either. The payment
+  // row itself is the trust anchor: the consumer re-reads it and verifies the
+  // tenant id in the payload matches.
+  [JOB.PAYMENTS_OUTCOME]: SYSTEM,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   [JOB.PLATFORM_LOG_CLEANUP]: SYSTEM,
   // AUTH-005 retention sweep. SYSTEM, never tenant-scoped: `refresh_tokens`
   // has no tenant column (it hangs off `users`), and the sweep's predicate is
@@ -162,7 +201,54 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   },
   [JOB.INTEGRATION_INBOUND]: TENANT,
   [JOB.INTEGRATION_RECOVER_STALE]: SYSTEM,
+<<<<<<< HEAD
   [JOB.CAMPAIGNS_RECOVER_DLQ]: SYSTEM,
+=======
+  [JOB.INTEGRATION_PURGE_EXPIRED]: SYSTEM,
+  [JOB.CAMPAIGNS_RECOVER_DLQ]: SYSTEM,
+
+  // Spec 014 "Clinic Platform Completion".
+  // Same shape as SUBSCRIPTIONS_RENEWAL_CHECK: a single repeatable sweep with
+  // no per-invocation tenant identity — billing itself is not feature-gated
+  // (FeatureKey.BILLING is `alwaysOn`).
+  [JOB.SUBSCRIPTIONS_RENEWAL_BILL]: SYSTEM,
+  [JOB.SUBSCRIPTIONS_PENDING_PAYMENT_EXPIRY]: SYSTEM,
+  [JOB.ANALYTICS_EXPORT_GENERATE]: {
+    tier: 'tenant',
+    featureKey: FeatureKey.ANALYTICS,
+  },
+  // Rendered for one tenant's own invoice; `invoices` maps to PAYMENTS below.
+  [JOB.ANALYTICS_INVOICE_DOCUMENT]: {
+    tier: 'tenant',
+    featureKey: FeatureKey.PAYMENTS,
+  },
+  [JOB.PLATFORM_WAITLIST_EVALUATE]: {
+    tier: 'tenant',
+    featureKey: FeatureKey.APPOINTMENTS,
+  },
+  // Repeatable maintenance sweeps — no per-invocation tenant identity, same
+  // registration shape as PLATFORM_LOG_CLEANUP / ANALYTICS_CLEANUP.
+  [JOB.PLATFORM_WAITLIST_EXPIRY]: SYSTEM,
+  [JOB.PLATFORM_QUEUE_DAY_CLOSE]: SYSTEM,
+  [JOB.PLATFORM_EXPORT_EXPIRY]: SYSTEM,
+  // Global sweep with no per-invocation tenant identity. Each tenant's
+  // `automations` entitlement is checked INSIDE the sweep, and the runs it
+  // triggers execute as tenant-tier `workflow.run` jobs (gated again there).
+  [JOB.PLATFORM_BIRTHDAY_GREETINGS]: SYSTEM,
+  [JOB.PLATFORM_NOTIFICATION_RULES_SWEEP]: SYSTEM,
+  [JOB.PLATFORM_CAMPAIGNS_SCHEDULED_LAUNCH]: SYSTEM,
+  // The override id is looked up fresh inside `deliver()` — the tenant it
+  // belongs to is never trusted from the payload (plan §12).
+  [JOB.PLATFORM_FREE_ACCESS_NOTICE]: SYSTEM,
+  // Repeatable maintenance sweep — no per-invocation tenant identity, same
+  // registration shape as PLATFORM_WAITLIST_EXPIRY / PLATFORM_QUEUE_DAY_CLOSE.
+  [JOB.PLATFORM_FREE_ACCESS_EXPIRY_SWEEP]: SYSTEM,
+  // The ledger row id is looked up fresh inside `deliver()` — the tenant it
+  // belongs to is never trusted from the payload.
+  [JOB.PLATFORM_TRIAL_MESSAGE]: SYSTEM,
+  // Repeatable sweep — no per-invocation tenant identity.
+  [JOB.PLATFORM_TRIAL_ENGAGEMENT_SWEEP]: SYSTEM,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 };
 
 /**
@@ -187,3 +273,34 @@ export function resolveJobAuthzPolicy(jobName: string): JobAuthzPolicy {
   }
   return policy;
 }
+<<<<<<< HEAD
+=======
+
+/**
+ * Jobs that SEND something to a patient or spend provider budget on the
+ * tenant's behalf — outbound automation.
+ *
+ * A subscription whose grace window has run out (GRACE_EXPIRED) keeps READ
+ * access, but nothing may be sent or generated for it: these jobs are refused
+ * by the worker gate in that state (see `WorkerAuthorizationService` and
+ * `isBillingRestricted`). Everything else — ingest, exports, reconciliation —
+ * keeps running, because refusing it destroys data the clinic never gets to
+ * see once it pays again.
+ *
+ * Every member must also carry a `featureKey` in {@link JOB_AUTHZ_POLICY}
+ * (pinned in `job-entitlement-coverage.spec.ts`): the gate reads the
+ * restriction off the decision it already resolves for that capability.
+ */
+export const OUTBOUND_JOBS: ReadonlySet<JobName> = new Set<JobName>([
+  JOB.NOTIFICATIONS_DISPATCH,
+  JOB.REMINDERS_SCHEDULE,
+  JOB.WHATSAPP_SEND,
+  JOB.WHATSAPP_RETRY,
+  JOB.CAMPAIGNS_LAUNCH,
+  JOB.CAMPAIGNS_FANOUT_CHUNK,
+  JOB.CAMPAIGNS_PROCESS_RECIPIENT,
+  JOB.AI_EXECUTE,
+  JOB.WORKFLOW_RUN,
+  JOB.WORKFLOW_ACTION,
+]);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

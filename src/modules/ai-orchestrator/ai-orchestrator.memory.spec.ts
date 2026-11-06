@@ -69,6 +69,10 @@ describe('AiOrchestratorService memory consent gate', () => {
       // F-1: resuming now goes through the ownership check rather than a bare
       // tenant-scoped findOne. A non-guest principal passes on tenant alone.
       { assertAccess: jest.fn().mockResolvedValue(conv) } as any,
+<<<<<<< HEAD
+=======
+      { requestForCustomer: jest.fn() } as any,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     return { service, memory, execution, sessions };
   }
@@ -77,6 +81,11 @@ describe('AiOrchestratorService memory consent gate', () => {
     const { service, memory, execution } = setup(false, true);
     await service.handle('tenant-1', {
       channel: 'WHATSAPP',
+<<<<<<< HEAD
+=======
+      // F-13: the WHATSAPP channel is the bridge's alone.
+      trustedChannel: true,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       content: 'مرحبا',
       aiConversationId: 'conv-1',
       useMemory: true,

@@ -14,6 +14,10 @@ import { QueryDailyReportsDto } from './dto/query-daily-reports.dto';
 import { reportDateColumn } from './analytics.constants';
 import {
   BatchResult,
+<<<<<<< HEAD
+=======
+  GenerateBatchOptions,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   logBatchFailures,
   mapBranchesSettled,
 } from './batch.util';
@@ -79,6 +83,7 @@ export class DailyReportService {
   async generate(
     tenantId: string,
     dto: GenerateDailyReportDto,
+    options: GenerateBatchOptions = {},
   ): Promise<DailyReport | BatchResult<DailyReport>> {
     // Single-branch path: validate ownership, generate, surface errors directly.
     if (dto.branchId) {
@@ -98,6 +103,9 @@ export class DailyReportService {
     // Batch path: all active branches, bounded concurrency, isolate failures.
     const branchIds = await this.aggregation.listActiveBranchIds(tenantId);
     if (branchIds.length === 0) {
+      if (options.skipWhenNoActiveBranches) {
+        return { generated: [], failed: [], skipped: 'no_active_branches' };
+      }
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: 'No active branches to generate a report for',
       });
@@ -193,6 +201,7 @@ export class DailyReportService {
         total_appointments: metrics.total_appointments,
         completed_appointments: metrics.completed_appointments,
         cancelled_appointments: metrics.cancelled_appointments,
+        no_show_appointments: metrics.no_show_appointments,
         total_revenue: metrics.total_revenue,
         new_customers: metrics.new_customers,
         ai_messages_count: metrics.ai_messages_count,
@@ -202,6 +211,7 @@ export class DailyReportService {
           'total_appointments',
           'completed_appointments',
           'cancelled_appointments',
+          'no_show_appointments',
           'total_revenue',
           'new_customers',
           'ai_messages_count',

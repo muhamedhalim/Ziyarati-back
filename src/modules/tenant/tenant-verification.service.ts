@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
@@ -17,13 +18,14 @@ import {
   type AuditActor,
 } from '../verification-audit/verification-audit.service';
 import { AdminNotificationService } from '../admin-notifications/admin-notification.service';
+import { TenantVerificationSubmittedEvent } from '../../events/tenant.events';
 import { REQUIRED_DOC_TYPES, labelForDocType } from './verification.constants';
 
 /**
  * Manages clinic verification documents end-to-end.
  *
  *  - One ACTIVE document per `doc_type`: re-submitting a type REPLACES the record
- *    and deletes the previous R2 object (no duplicates, no orphans).
+ *    and deletes the previous S3 object (no duplicates, no orphans).
  *  - SHA-256 dedup: re-uploading byte-identical content for the same type reuses
  *    the existing object and discards the duplicate upload.
  *  - Required-document enforcement: a clinic can only submit-for-review / be
@@ -41,17 +43,24 @@ export class TenantVerificationService {
     private readonly tenantService: TenantService,
     private readonly storage: StorageService,
     private readonly audit: VerificationAuditService,
+    /**
+     * Retained but no longer written to by this service — see `submitForReview`,
+     * which now emits a domain event instead. Left injected so the legacy
+     * platform feed stays wired and this change is trivially reversible; the
+     * next wave removes both once the migration has soaked.
+     */
     private readonly adminNotifications: AdminNotificationService,
+    private readonly emitter: EventEmitter2,
   ) {}
 
   /**
    * Records (or replaces) the ACTIVE document for a `doc_type`. Requires exactly
    * one file source:
-   *  - `storageKey` (preferred): must belong to the tenant AND exist in R2.
+   *  - `storageKey` (preferred): must belong to the tenant AND exist in S3.
    *  - `fileUrl` (legacy/external): stored as-is.
    *
    * Replace semantics: if an active document of the same type already exists,
-   * its record is updated in place and its old R2 object is deleted — except
+   * its record is updated in place and its old S3 object is deleted — except
    * when the new file is byte-identical (same SHA-256), in which case the freshly
    * uploaded duplicate object is discarded and the existing object is reused.
    */
@@ -199,13 +208,24 @@ export class TenantVerificationService {
       metadata: { requiredTypes: REQUIRED_DOC_TYPES },
     });
 
-    await this.adminNotifications.create({
-      type: 'VERIFICATION_SUBMITTED',
-      title: `${tenant.name} submitted verification`,
-      body: `${tenant.name} has uploaded all required documents and is awaiting review.`,
-      tenantId,
-      data: { tenantId, tenantName: tenant.name },
-    });
+    // Was a direct `AdminNotificationService.create` — the only producer that
+    // table ever had. Replaced by a domain event so the notification lands in
+    // the per-recipient inbox instead: `admin_notifications.is_read` is a single
+    // GLOBAL flag, so one administrator opening it cleared the badge for every
+    // other administrator. Title and body now live in the notification catalog,
+    // which also renders them in each reader's own language rather than
+    // freezing English into the row.
+    //
+    // The legacy table, service and routes are untouched and still work; they
+    // simply stop receiving new rows.
+    this.emitter.emit(
+      TenantVerificationSubmittedEvent.eventName,
+      new TenantVerificationSubmittedEvent(
+        tenantId,
+        tenant.name,
+        actor.id ?? null,
+      ),
+    );
 
     return { status: tenant.approval_status, missing: [] };
   }
@@ -245,7 +265,7 @@ export class TenantVerificationService {
 
   /**
    * Resolves a viewable URL for a document's file (audited as VIEWED). Private
-   * R2 objects yield a short-lived presigned GET; legacy `file_url` rows return
+   * S3 objects yield a short-lived presigned GET; legacy `file_url` rows return
    * their stored URL. `scopeTenantId` is the caller's tenant (null for
    * super-admins) — a mismatch is reported as NOT_FOUND (no cross-tenant leak).
    */
@@ -404,7 +424,11 @@ export class TenantVerificationService {
     return { missing, unapproved };
   }
 
+<<<<<<< HEAD
   /** Deletes an R2 object, swallowing failures (cleanup must not block flow). */
+=======
+  /** Deletes an S3 object, swallowing failures (cleanup must not block flow). */
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   private async safeDeleteObject(key: string, tenantId: string): Promise<void> {
     try {
       await this.storage.deleteObject(key, tenantId);

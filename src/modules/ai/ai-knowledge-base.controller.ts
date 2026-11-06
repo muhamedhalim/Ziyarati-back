@@ -35,7 +35,9 @@ import { KnowledgeBaseFilterDto } from './dto/knowledge-base-filter.dto';
 
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
-import { PERMISSION } from '../../rbac/rbac.constants';
+import { PERMISSION, ROLE } from '../../rbac/rbac.constants';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { RolesGuard } from '../auth/guards/roles.guard';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
@@ -106,6 +108,8 @@ export class AiKnowledgeBaseController {
     schema: S_ERROR,
   })
   @Post()
+  @UseGuards(RolesGuard)
+  @Roles(ROLE.OWNER)
   @RequirePermissions(PERMISSION.AI_KNOWLEDGE_MANAGE)
   create(@Body() dto: CreateKnowledgeBaseDto) {
     return this.kb.create(this.ctx.requireTenantId(), dto);
@@ -165,6 +169,8 @@ export class AiKnowledgeBaseController {
   })
   @Post('rebuild')
   @HttpCode(HttpStatus.OK)
+  @UseGuards(RolesGuard)
+  @Roles(ROLE.OWNER)
   @RequirePermissions(PERMISSION.AI_KNOWLEDGE_MANAGE)
   rebuild(
     @Query('agentId', new ParseUUIDPipe({ optional: true })) agentId?: string,
@@ -226,6 +232,8 @@ export class AiKnowledgeBaseController {
     schema: S_ERROR,
   })
   @Patch(':id')
+  @UseGuards(RolesGuard)
+  @Roles(ROLE.OWNER)
   @RequirePermissions(PERMISSION.AI_KNOWLEDGE_MANAGE)
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -259,6 +267,8 @@ export class AiKnowledgeBaseController {
   })
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(RolesGuard)
+  @Roles(ROLE.OWNER)
   @RequirePermissions(PERMISSION.AI_KNOWLEDGE_MANAGE)
   remove(@Param('id', ParseUUIDPipe) id: string) {
     return this.kb.remove(this.ctx.requireTenantId(), id);

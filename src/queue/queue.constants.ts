@@ -101,10 +101,19 @@ export const JOB = {
   NOTIFICATIONS_DISPATCH: 'notifications.dispatch',
   NOTIFICATIONS_REAP: 'notifications.reap',
   NOTIFICATIONS_DLQ: 'notifications.dlq',
+  /** P1.5 (MS-007) — durable, outbox-driven reminder scheduling for a newly
+   *  created appointment. Written to `outbox_jobs` in the SAME transaction
+   *  as the appointment row (`AppointmentsService.create`), so it commits
+   *  or rolls back atomically with the booking — never a listener racing a
+   *  saturated pool for a connection after the fact. Consumed by
+   *  `NotificationsProcessor` (same queue reminders already live on). */
+  REMINDERS_SCHEDULE: 'reminders.schedule',
   WHATSAPP_SEND: 'whatsapp.send',
   WHATSAPP_RETRY: 'whatsapp.retry',
   WHATSAPP_WEBHOOK_PROCESS: 'whatsapp.webhookProcess',
   WHATSAPP_MEDIA_DOWNLOAD: 'whatsapp.mediaDownload',
+  /** Coexistence smb_app_state_sync → history pair (same queue as sends: it's an outbound Graph call). */
+  WHATSAPP_COEXISTENCE_SYNC: 'whatsapp.coexistenceSync',
   WHATSAPP_DLQ: 'whatsapp.dlq',
   CAMPAIGNS_LAUNCH: 'campaigns.launch',
   CAMPAIGNS_FANOUT_CHUNK: 'campaigns.fanoutChunk',
@@ -123,6 +132,29 @@ export const JOB = {
   SUBSCRIPTIONS_RENEWAL_CHECK: 'subscriptions.renewalCheck',
   REFUNDS_REAP: 'refunds.reap',
   PAYMENTS_RECONCILE: 'payments.reconcile',
+  /**
+   * REL-005 — durable post-payment effects. Written to `outbox_jobs` in the SAME
+   * transaction that moves a payment to PAID/FAILED (or records a refund), so the
+   * consequences that DEPEND on that change — confirming the booking, granting an
+   * add-on, applying a billing upgrade, reversing an entitlement on refund —
+   * cannot be lost to a crash between the commit and an in-process event emit.
+   * Consumed by `PaymentsProcessor` on the existing `payments` queue. SYSTEM tier
+   * (the money has already moved; see job-authorization.constants.ts).
+   */
+  PAYMENTS_OUTCOME: 'payments.outcome',
+  /**
+   * Tap migration (Phase 5) — the daily reconciliation against what the gateway
+   * says: fees, payouts, discrepancies. Platform-level (no tenant), on the existing
+   * `payments` queue. A daily sweep re-reads a short look-back window; a weekly one
+   * re-reads Tap's whole 30-day reporting window. Read-only toward the gateway.
+   */
+  PAYMENTS_PROVIDER_RECONCILE: 'payments.providerReconcile',
+  /**
+   * Decision D-2 — cancels bookings left in PENDING_PAYMENT past
+   * `UNPAID_BOOKING_TTL_MINUTES` (default 15) so the slot is released. Platform-wide,
+   * on the existing `payments` queue; never refunds anything.
+   */
+  PAYMENTS_EXPIRE_UNPAID_BOOKINGS: 'payments.expireUnpaidBookings',
   PLATFORM_LOG_CLEANUP: 'platform.logCleanup',
   /**
    * AUTH-005 (see docs/AUTH_CONCURRENCY_GC_AUDIT.md) — repeatable retention
@@ -144,8 +176,85 @@ export const JOB = {
   INTEGRATION_INBOUND: 'integration.inbound',
   /** Repeatable maintenance sweep — see QUEUE.INTEGRATION_MAINTENANCE. */
   INTEGRATION_RECOVER_STALE: 'integration.recoverStale',
+<<<<<<< HEAD
   /** Repeatable maintenance sweep — see QUEUE.CAMPAIGNS_MAINTENANCE. */
   CAMPAIGNS_RECOVER_DLQ: 'campaigns.recoverDlq',
+=======
+  /**
+   * Daily retention sweep on QUEUE.INTEGRATION_MAINTENANCE: deletes expired
+   * idempotency records, terminal inbound-event history past retention, and
+   * expired OAuth handshake states. Without it those tables grow without bound.
+   */
+  INTEGRATION_PURGE_EXPIRED: 'integration.purgeExpired',
+  /** Repeatable maintenance sweep — see QUEUE.CAMPAIGNS_MAINTENANCE. */
+  CAMPAIGNS_RECOVER_DLQ: 'campaigns.recoverDlq',
+
+  // Spec 014 "Clinic Platform Completion" — added to EXISTING queues; no new
+  // queue is introduced (SUBSCRIPTIONS_RENEWAL_BILL → QUEUE.SUBSCRIPTIONS,
+  // ANALYTICS_* → QUEUE.ANALYTICS, PLATFORM_* → QUEUE.PLATFORM).
+  /** Repeatable daily sweep: bills subscriptions due for recurring renewal (S5). */
+  SUBSCRIPTIONS_RENEWAL_BILL: 'subscriptions.renewalBill',
+  /** Daily sweep: cancels a paid-plan subscription that was never paid (PENDING_PAYMENT past its TTL). */
+  SUBSCRIPTIONS_PENDING_PAYMENT_EXPIRY: 'subscriptions.pendingPaymentExpiry',
+  /** Async report-export rendering (S13), on the existing analytics queue. */
+  ANALYTICS_EXPORT_GENERATE: 'analytics.exportGenerate',
+  /** Async invoice PDF rendering (S12), on the existing analytics queue. */
+  ANALYTICS_INVOICE_DOCUMENT: 'analytics.invoiceDocument',
+  /** Evaluates waitlist entries against a freed slot (S9). */
+  PLATFORM_WAITLIST_EVALUATE: 'platform.waitlistEvaluate',
+  /** Repeatable sweep: expires waitlist offers past their deadline (S9). */
+  PLATFORM_WAITLIST_EXPIRY: 'platform.waitlistExpiry',
+  /** Repeatable daily sweep: closes out the day's patient queue (S10). */
+  PLATFORM_QUEUE_DAY_CLOSE: 'platform.queueDayClose',
+  /** Repeatable daily sweep: expires stale report-export downloads (S13). */
+  PLATFORM_EXPORT_EXPIRY: 'platform.exportExpiry',
+  /**
+   * Repeatable hourly sweep: emits `customer.birthday` for patients whose
+   * birthday it is in their clinic's local time (acts at local 09:00), which
+   * the workflow engine's "Birthday Greeting" template listens for.
+   */
+  PLATFORM_BIRTHDAY_GREETINGS: 'platform.birthdayGreetings',
+  /**
+   * Repeatable hourly sweep for the time-driven ready-made notification rules
+   * (patient re-engagement). Each clinic acts at its own local hour.
+   */
+  PLATFORM_NOTIFICATION_RULES_SWEEP: 'platform.notificationRulesSweep',
+  /**
+   * Repeatable every-minute sweep: launches SCHEDULED campaigns whose time has
+   * come, for clinics that enabled the scheduled-promotion rule.
+   */
+  PLATFORM_CAMPAIGNS_SCHEDULED_LAUNCH: 'platform.campaignsScheduledLaunch',
+  /**
+   * Free-access lifecycle notice delivery (in-app + email), one job per
+   * override event — start or a 48h expiry warning. SYSTEM tier: the
+   * override id is the only trust anchor in the payload, and
+   * `FreeAccessNoticeService.deliver()` re-reads the tenant/override fresh
+   * from the DB rather than trusting a `tenantId` in the job data (plan §12).
+   */
+  PLATFORM_FREE_ACCESS_NOTICE: 'platform.freeAccessNotice',
+  /**
+   * Repeatable hourly sweep: claims free-access overrides entering their
+   * final 48h and enqueues exactly one `PLATFORM_FREE_ACCESS_NOTICE` (kind
+   * EXPIRING) per claimed row — see `FreeAccessNoticeService.sweepExpiring`.
+   * SYSTEM tier, same reasoning as `PLATFORM_FREE_ACCESS_NOTICE` above: the
+   * claim query itself is the source of truth, never anything in the payload.
+   */
+  PLATFORM_FREE_ACCESS_EXPIRY_SWEEP: 'platform.freeAccessExpirySweep',
+  /**
+   * Free-trial message delivery (in-app + email), one job per ledger row
+   * (`trial_engagement_messages`) — the welcome, a follow-up or the final notice.
+   * SYSTEM tier: `messageId` is the only anchor in the payload, and
+   * `TrialEngagementService.deliver()` re-reads the subscription, tenant and
+   * owner fresh from the database rather than trusting anything else in it.
+   */
+  PLATFORM_TRIAL_MESSAGE: 'platform.trialMessage',
+  /**
+   * Repeatable every-10-minutes sweep: claims the free-trial message that is due
+   * for each live trial and enqueues one `PLATFORM_TRIAL_MESSAGE` per claim — see
+   * `TrialEngagementService.sweep`. SYSTEM tier, same reasoning as the free-access sweep.
+   */
+  PLATFORM_TRIAL_ENGAGEMENT_SWEEP: 'platform.trialEngagementSweep',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 } as const;
 
 export type JobName = (typeof JOB)[keyof typeof JOB];

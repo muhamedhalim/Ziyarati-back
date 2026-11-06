@@ -26,6 +26,31 @@ export type RefundsReapJob = BaseJobData;
 // ── Payments (reconciliation sweep — platform-level, tenantId null) ─────────
 export type PaymentsReconcileJob = BaseJobData;
 
+/** Tap Phase 5 — the daily / weekly provider reconciliation (platform-level, tenantId null). */
+export interface PaymentsProviderReconcileJob extends BaseJobData {
+  /** How many days back to re-read (1–30). Defaults to the daily window. */
+  lookbackDays?: number;
+}
+
+/**
+ * REL-005 — one durable post-payment effect (see `JOB.PAYMENTS_OUTCOME`). The
+ * payload names WHAT happened; the consumer re-reads the payment and acts on its
+ * CURRENT state, never on a figure carried here, so a delayed or redelivered job
+ * converges instead of replaying stale data.
+ */
+export interface PaymentsOutcomeJob extends BaseJobData {
+  tenantId: string;
+  paymentId: string;
+  outcome: 'paid' | 'failed' | 'refunded' | 'refund_recorded';
+  /** `refund_recorded` only: the refund that triggered the reversal. */
+  refundId?: string;
+  /**
+   * FIN-X1: which automatic re-drive this job is (absent = the original). Set by
+   * `PaymentsProcessor` when an earlier copy used its whole retry budget.
+   */
+  redrive?: number;
+}
+
 // ── Email (transactional send) ─────────────────────────────────────────────
 export interface EmailSendJob extends BaseJobData {
   /** Recipient address(es). */
@@ -52,6 +77,13 @@ export interface UsageReportRunJob extends BaseJobData {
 export interface NotificationDispatchJob extends BaseJobData {
   tenantId: string;
   notificationId: string;
+}
+/** P1.5 (MS-007) — outbox-driven, durable reminder scheduling for one
+ *  newly-created appointment. See `queue.constants.ts`'s `REMINDERS_SCHEDULE`
+ *  docstring for why this exists instead of a listener-only path. */
+export interface RemindersScheduleJob extends BaseJobData {
+  tenantId: string;
+  appointmentId: string;
 }
 /** Maintenance sweep: re-enqueue due-but-unsent + reclaim stale PROCESSING. */
 export type NotificationReapJob = BaseJobData;
@@ -124,6 +156,18 @@ export interface WhatsappMediaDownloadJob extends BaseJobData {
   mediaType: string;
   filename?: string;
   mimeType?: string;
+}
+
+/**
+ * Coexistence sync (Feature: WhatsApp Business App Coexistence). Runs the
+ * `smb_app_state_sync` → `history` pair via `smb_app_data` for one account.
+ * Carries only ids — `WhatsappCoexistenceSyncService` re-reads the account's
+ * current sync status from the DB before doing anything, which is what makes
+ * a redelivered/duplicated job a safe no-op instead of a re-run.
+ */
+export interface WhatsappCoexistenceSyncJob extends BaseJobData {
+  tenantId: string;
+  accountId: string;
 }
 
 /**
@@ -212,6 +256,29 @@ export interface AnalyticsGenerateReportJob extends BaseJobData {
 }
 /** Platform-level retention sweep (tenantId null) — purges old analytics_events. */
 export type AnalyticsCleanupJob = BaseJobData;
+/**
+ * T095 (spec 014, US12) — async invoice PDF rendering. `documentVersion` is
+ * the version this render is FOR (bumped by `finalize()`/regenerate) — the
+ * idempotency key is `(invoiceId, documentVersion)`: a redelivered job for a
+ * version already rendered is a no-op, never a second render.
+ */
+export interface AnalyticsInvoiceDocumentJob extends BaseJobData {
+  tenantId: string;
+  invoiceId: string;
+  documentVersion: number;
+}
+
+/**
+ * T183 (spec 014, US13) — `analytics.exportGenerate`, on the existing
+ * `ANALYTICS` queue. Carries only the durable `export_jobs` row id — that
+ * row (with its FROZEN `filters`/`branch_scope`, captured at request time
+ * by `ReportExportService.requestExport`) is the source of truth, never a
+ * second copy of the request in Redis.
+ */
+export interface AnalyticsExportGenerateJob extends BaseJobData {
+  tenantId: string;
+  exportJobId: string;
+}
 
 // ── Settlements ────────────────────────────────────────────────────────────
 export interface SettlementsProcessJob extends BaseJobData {
@@ -224,6 +291,14 @@ export interface SettlementsProcessJob extends BaseJobData {
 
 // ── Subscriptions ──────────────────────────────────────────────────────────
 export type SubscriptionsRenewalCheckJob = BaseJobData;
+<<<<<<< HEAD
+=======
+/** T082 (spec 014, US5) — `subscriptions.renewalBill`, same queue, already
+ *  scheduled by T024; no distinct payload of its own. */
+export type SubscriptionsRenewalBillJob = BaseJobData;
+/** `subscriptions.pendingPaymentExpiry`, same queue; no payload of its own. */
+export type SubscriptionsPendingPaymentExpiryJob = BaseJobData;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 // ── Workflow engine ─────────────────────────────────────────────────────────
 /** Kick off a workflow run: fan the run's actions out into delayed action jobs. */
@@ -286,4 +361,65 @@ export interface IntegrationSyncJobData extends BaseJobData {
  */
 export interface IntegrationInboundJobData extends BaseJobData {
   inboundEventId: string;
+<<<<<<< HEAD
+=======
+}
+
+// ── Waitlist (Spec 014 "Clinic Platform Completion" — US9) ──────────────────
+
+/**
+ * T159/T160 — evaluates a freed slot against waiting entries. Carries only
+ * ids/scalars; `WaitlistOfferService.evaluateFreedSlot` re-resolves
+ * everything else in tenant context.
+ *
+ * `appointmentId` alone is enough for a CANCEL-triggered evaluation — that
+ * appointment's own row still holds the freed (branch, staff, start, end)
+ * unchanged (only its `status` moved to `CANCELLED`). A RESCHEDULE-triggered
+ * evaluation cannot rely on the same row: by the time this job runs, the
+ * appointment's `start_at`/`end_at` hold the NEW time, not the freed one — so
+ * `WaitlistListener` fills the four `freed*` fields from
+ * `AppointmentRescheduledEvent`'s own snapshot in that case. Left `undefined`
+ * for a CANCEL-triggered evaluation, which derives them from the appointment
+ * row instead.
+ */
+export interface PlatformWaitlistEvaluateJob extends BaseJobData {
+  tenantId: string;
+  appointmentId: string;
+  freedStartAt?: string;
+  freedEndAt?: string;
+  freedBranchId?: string;
+  freedStaffId?: string;
+}
+
+/**
+ * Free-trial message delivery (`platform.trialMessage`). SYSTEM tier —
+ * `tenantId` is always null; `TrialEngagementService.deliver()` re-reads the
+ * ledger row's tenant and subscription from the database. `messageId` is the
+ * `trial_engagement_messages` row id, itself unique per (subscription, stage,
+ * sequence), so the job is safe to retry.
+ */
+export interface PlatformTrialMessageJob extends BaseJobData {
+  tenantId: null;
+  messageId: string;
+}
+
+/**
+ * Free-access lifecycle notice delivery (`platform.freeAccessNotice`).
+ * SYSTEM tier — `tenantId` is always null here; `FreeAccessNoticeService.
+ * deliver()` re-reads the override's actual tenant from the database rather
+ * than trusting the payload (plan §12). `overrideId` alone is a durable
+ * business key, so the job is safe to retry indefinitely.
+ */
+export interface PlatformFreeAccessNoticeJob extends BaseJobData {
+  tenantId: null;
+  overrideId: string;
+  kind: 'STARTED' | 'EXPIRING';
+  /**
+   * Only present for `kind: 'EXPIRING'` — the exact `ends_at` (ISO string)
+   * this warning was claimed for, so a stale claim (the override was
+   * extended after the sweep claimed it but before this job ran) can be
+   * detected by comparing against the override's CURRENT `ends_at`.
+   */
+  endsAt?: string;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }

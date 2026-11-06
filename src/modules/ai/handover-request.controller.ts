@@ -32,7 +32,6 @@ import { UpdateHandoverRequestDto } from './dto/update-handover-request.dto';
 import { AssignHandoverDto } from './dto/assign-handover.dto';
 import { TransferHandoverDto } from './dto/transfer-handover.dto';
 import { HandoverNoteDto } from './dto/handover-note.dto';
-import { SendHandoverReplyDto } from './dto/send-handover-reply.dto';
 import { HandoverRequestFilterDto } from './dto/handover-request-filter.dto';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -448,6 +447,7 @@ export class HandoverRequestController {
   @RequirePermissions(PERMISSION.AI_HANDOVER_READ)
   latestForConversation(
     @Param('conversationId', ParseUUIDPipe) conversationId: string,
+<<<<<<< HEAD
   ) {
     return this.handovers.findLatestForConversation(
       this.ctx.requireTenantId(),
@@ -490,6 +490,19 @@ export class HandoverRequestController {
     return message;
   }
 
+=======
+  ) {
+    return this.handovers.findLatestForConversation(
+      this.ctx.requireTenantId(),
+      conversationId,
+    );
+  }
+
+  // `POST conversations/:aiConversationId/reply` (an agent's reply) lives in
+  // `HandoverReplyController` (ai-realtime module): delivering it over WhatsApp
+  // needs the WhatsApp module, which AiModule cannot import without a cycle.
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @ApiOperation({
     summary: 'Close a conversation',
     description: `**Protected — \`ai.handover.manage\`. Clinic active.** Sets the conversation CLOSED and resolves any open handover on it.`,

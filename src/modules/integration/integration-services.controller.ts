@@ -13,6 +13,10 @@ import { INTEGRATION_SCOPE } from '../platform/integration-scopes.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { toIntegrationService } from './integration.mappers';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
+<<<<<<< HEAD
+=======
+import { ApiIntegrationReadErrors } from './integration-api-docs';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { FeatureKey } from '../subscription-billing/feature-registry';
 
 /**
@@ -22,6 +26,10 @@ import { FeatureKey } from '../subscription-billing/feature-registry';
 @ApiTags('Integration API')
 @ApiSecurity('ApiKey-auth')
 @RequireFeature(FeatureKey.INTEGRATIONS)
+<<<<<<< HEAD
+=======
+@ApiIntegrationReadErrors()
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 @Controller('integrations/services')
 export class IntegrationServicesController {
   constructor(

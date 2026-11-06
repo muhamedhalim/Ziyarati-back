@@ -1,4 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
+import { SUPPORTED_PAYMENT_CURRENCIES } from '../payments.constants';
 import {
   IsNumber,
   IsOptional,
@@ -6,6 +8,7 @@ import {
   IsString,
   IsUUID,
   MaxLength,
+  IsIn,
 } from 'class-validator';
 
 /**
@@ -29,18 +32,20 @@ export class CreatePaymentDto {
   amount?: number;
 
   @ApiPropertyOptional({
-    description: 'ISO currency code. Defaults to SAR (Moyasar).',
+    description: 'ISO currency code. Defaults to SAR.',
     example: 'SAR',
     default: 'SAR',
   })
   @IsOptional()
-  @IsString()
-  @MaxLength(3)
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
+  @IsIn([...SUPPORTED_PAYMENT_CURRENCIES])
   currency?: string;
 
   @ApiPropertyOptional({
-    description: 'Gateway to use. Defaults to moyasar.',
-    example: 'moyasar',
+    description: 'Gateway to use. Defaults to tap.',
+    example: 'tap',
   })
   @IsOptional()
   @IsString()

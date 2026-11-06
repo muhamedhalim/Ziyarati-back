@@ -1,13 +1,19 @@
-import { forwardRef, Module } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
 import { WhatsappTemplate } from '../../entities/WhatsApp/WhatsappTemplate';
+// READ-ONLY: `WhatsappTemplateService.remove` refuses to delete a template a
+// notification template still points at.
+import { NotificationTemplate } from '../../entities/Notifications/NotificationTemplate';
 import { WhatsappWebhook } from '../../entities/WhatsApp/WhatsappWebhook';
 import { WhatsappContact } from '../../entities/WhatsApp/WhatsappContact';
 import { NotificationLog } from '../../entities/Notifications/NotificationLog';
 import { Branch } from '../../entities/SaaS-Core/Branch';
+import { Tenant } from '../../entities/SaaS-Core/Tenant';
+import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
+import { AiConversation } from '../../entities/AI Agent/AiConversation';
 import { Customer } from '../../entities/CRM/Customer';
 import { User } from '../../entities/Auth&RBAC/User';
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
@@ -18,14 +24,29 @@ import { MessageStatusLog } from '../../entities/Conversations/MessageStatusLog'
 
 import { WhatsappAccountService } from './whatsapp-account.service';
 import { WhatsappTemplateService } from './whatsapp-template.service';
+import { WhatsappTemplateLibraryService } from './template-library/template-library.service';
+// The single clinic-wide audit INSERT path (ActivityAuditService) — template
+// adoption / submission / resubmission are recorded for the Activity page.
+import { ActivityLogModule } from '../activity-log/activity-log.module';
 import { WhatsappWebhookService } from './whatsapp-webhook.service';
 import { WhatsappDlqService } from './whatsapp-dlq.service';
 import { WhatsappContactService } from './whatsapp-contact.service';
 import { WhatsappMessagingService } from './whatsapp-messaging.service';
 import { WhatsappExecutionService } from './whatsapp-execution.service';
 import { WhatsappInboundAiService } from './whatsapp-inbound-ai.service';
+<<<<<<< HEAD
+=======
+import { WhatsappAiPolicyService } from './whatsapp-ai-policy.service';
+import { WhatsappAiHoursService } from './whatsapp-ai-hours.service';
+import { WorkingHour } from '../../entities/Staff/WorkingHour';
+import { ContactTurnLockService } from './contact-turn-lock.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { AiBotActorModule } from '../ai-bot-actor/ai-bot-actor.module';
 import { WhatsappAnalyticsService } from './whatsapp-analytics.service';
+import { WhatsappNotificationAnalyticsService } from './whatsapp-notification-analytics.service';
+// READ-ONLY: the notification analytics tab aggregates the outbox's delivery
+// lifecycle (`WhatsappNotificationAnalyticsService`); nothing here writes it.
+import { ScheduledNotification } from '../../entities/Notifications/ScheduledNotification';
 
 import { WhatsappAccountController } from './whatsapp-account.controller';
 import { WhatsappTemplateController } from './whatsapp-template.controller';
@@ -49,10 +70,12 @@ import { MetaGraphClient } from './meta/meta-graph.client';
 import { MetaEmbeddedSignupService } from './meta/meta-embedded-signup.service';
 import { WhatsappTemplateSyncService } from './meta/whatsapp-template-sync.service';
 import { WhatsappMediaService } from './meta/whatsapp-media.service';
+import { WhatsappCoexistenceSyncService } from './meta/whatsapp-coexistence-sync.service';
+import { WhatsappCoexistenceEchoService } from './meta/whatsapp-coexistence-echo.service';
 import { WhatsappOnboardingController } from './meta/whatsapp-onboarding.controller';
 import { StorageModule } from '../storage/storage.module';
 import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
-import { NotificationsModule } from '../notifications/notifications.module';
+import { NotificationDeliveryModule } from '../notifications/notification-delivery.module';
 import { AiOrchestratorModule } from '../ai-orchestrator/ai-orchestrator.module';
 import { AuthModule } from '../auth/auth.module';
 import { CrmModule } from '../crm/crm.module';
@@ -79,6 +102,14 @@ import { MessageStatusService } from '../conversations/message-status.service';
 // than importing ConversationsModule. Used by WhatsappInboundAiService to
 // attach a bot reply's provider message id once its send completes.
 import { ConversationExecutionService } from '../conversations/conversation-execution.service';
+<<<<<<< HEAD
+=======
+// Same reasoning once more: the coexistence echo stamps the automatic human
+// takeover, and ConversationAiTakeoverService depends only on the Conversation
+// and TenantSetting repositories this module already registers.
+import { ConversationAiTakeoverService } from '../conversations/conversation-ai-takeover.service';
+import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * WhatsApp Domain.
@@ -101,10 +132,15 @@ import { ConversationExecutionService } from '../conversations/conversation-exec
     TypeOrmModule.forFeature([
       WhatsappAccount,
       WhatsappTemplate,
+      NotificationTemplate,
       WhatsappWebhook,
       WhatsappContact,
       NotificationLog,
+      ScheduledNotification,
       Branch,
+      // READ-ONLY: the clinic's contact phone, to pre-fill a library template's call
+      // button (`WhatsappTemplateLibraryService`).
+      Tenant,
       Customer,
       User,
       // Inbound media attaches to the unified timeline. Read/write is confined
@@ -118,12 +154,27 @@ import { ConversationExecutionService } from '../conversations/conversation-exec
       Conversation,
       // DLQ admin actions write a safe audit record (FND-002, FR-013).
       AuditLog,
+<<<<<<< HEAD
+=======
+      // READ-ONLY: `bot_enabled`, the clinic's own switch for the inbound AI
+      // auto-reply (`WhatsappAiPolicyService`).
+      TenantSetting,
+      // READ-ONLY: the clinic's working hours, for the AI schedule mode
+      // (`WhatsappAiHoursService`).
+      WorkingHour,
+      // READ-ONLY: the contact's AI session, to find the timeline thread it is
+      // already bound to (`WhatsappInboundAiService.storeOnTimeline`).
+      AiConversation,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ]),
     // Usage-quota enforcement (UsageService) for WhatsApp message metering.
     SubscriptionBillingModule,
+    ActivityLogModule,
     ConfigModule,
-    // Two-way: WhatsApp sends notifications; notification webhooks record delivery.
-    forwardRef(() => NotificationsModule),
+    // The webhook records delivery on scheduled_notifications. Only the leaf
+    // delivery module is imported — NotificationsModule imports THIS module to
+    // send, so importing it back would be a cycle.
+    NotificationDeliveryModule,
     // Inbound automation: reuse the single cross-channel AI orchestrator (no AI
     // logic duplicated here — the bridge only maps WhatsApp ⇄ orchestrator).
     AiOrchestratorModule,
@@ -154,13 +205,28 @@ import { ConversationExecutionService } from '../conversations/conversation-exec
   providers: [
     WhatsappAccountService,
     WhatsappTemplateService,
+    WhatsappTemplateLibraryService,
     WhatsappWebhookService,
     WhatsappDlqService,
     WhatsappContactService,
     WhatsappMessagingService,
     WhatsappExecutionService,
     WhatsappInboundAiService,
+<<<<<<< HEAD
+=======
+    // The single decision on whether the AI may answer (clinic switch, plan,
+    // human takeover), asked before the model runs and again before the send.
+    WhatsappAiPolicyService,
+    WhatsappAiHoursService,
+    // Serializes AI turns per contact (the webhook worker runs concurrently).
+    ContactTurnLockService,
+    // F-16: per-contact admission for WhatsappInboundAiService. The realtime
+    // gateway provides the same class; it depends only on Redis and config, and
+    // importing AiRealtimeModule here would be a cycle (it imports this module).
+    AiWsRateLimitService,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     WhatsappAnalyticsService,
+    WhatsappNotificationAnalyticsService,
     WhatsappProviderFactory,
     NoopWhatsappProvider,
     MetaWhatsappProvider,
@@ -174,15 +240,23 @@ import { ConversationExecutionService } from '../conversations/conversation-exec
     MetaEmbeddedSignupService,
     WhatsappTemplateSyncService,
     WhatsappMediaService,
+    WhatsappCoexistenceSyncService,
+    WhatsappCoexistenceEchoService,
     RecipientDeliveryService,
     MessageStatusService,
     ConversationExecutionService,
+<<<<<<< HEAD
+=======
+    ConversationAiTakeoverService,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // REAL provider registered into the strategy token (per-tenant credentials,
     // approved template sends). NoopWhatsappProvider stays only as the factory's
     // typed fallback dependency and is never resolved (Meta supports() === true).
     {
       provide: WHATSAPP_MESSAGE_PROVIDERS,
-      useFactory: (meta: MetaWhatsappProvider): WhatsappMessageProvider[] => [meta],
+      useFactory: (meta: MetaWhatsappProvider): WhatsappMessageProvider[] => [
+        meta,
+      ],
       inject: [MetaWhatsappProvider],
     },
   ],
@@ -198,9 +272,13 @@ import { ConversationExecutionService } from '../conversations/conversation-exec
     // Campaigns validate template↔account WABA matching against the resolver.
     WhatsappAccountResolver,
     WhatsappTemplateSyncService,
-    // Consumed by the worker's whatsapp-webhook / whatsapp-media processors.
+    // Consumed by the worker's whatsapp-webhook / whatsapp-media / whatsapp
+    // (outbound) processors.
     WhatsappWebhookService,
     WhatsappMediaService,
+    WhatsappCoexistenceSyncService,
+    // Other modules (conversation controls) ask the same question the bridge does.
+    WhatsappAiPolicyService,
   ],
 })
 export class WhatsappModule {}

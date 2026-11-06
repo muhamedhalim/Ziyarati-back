@@ -32,12 +32,20 @@ interface RequiredFields {
  */
 const REQUIRED_FIELDS: Partial<Record<string, RequiredFields>> = {
   [JOB.NOTIFICATIONS_DISPATCH]: { strings: ['notificationId'] },
+<<<<<<< HEAD
+=======
+  [JOB.REMINDERS_SCHEDULE]: { strings: ['appointmentId'] },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   [JOB.WHATSAPP_SEND]: { strings: ['templateId'] },
   [JOB.WHATSAPP_RETRY]: { strings: ['templateId'] },
   [JOB.WHATSAPP_WEBHOOK_PROCESS]: { strings: ['webhookEventId'] },
   [JOB.WHATSAPP_MEDIA_DOWNLOAD]: {
     strings: ['accountId', 'messageId', 'mediaId', 'mediaType'],
   },
+<<<<<<< HEAD
+=======
+  [JOB.WHATSAPP_COEXISTENCE_SYNC]: { strings: ['accountId'] },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   [JOB.CAMPAIGNS_LAUNCH]: {
     strings: ['campaignId', 'runId', 'idempotencyKey'],
   },
@@ -48,12 +56,21 @@ const REQUIRED_FIELDS: Partial<Record<string, RequiredFields>> = {
   [JOB.AI_EXECUTE]: {
     strings: ['aiConversationId', 'content', 'idempotencyKey'],
   },
+<<<<<<< HEAD
+=======
+  [JOB.PAYMENTS_OUTCOME]: { strings: ['tenantId', 'paymentId', 'outcome'] },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   [JOB.WORKFLOW_RUN]: { strings: ['runId'] },
   [JOB.WORKFLOW_ACTION]: { strings: ['runId'], numbers: ['actionIndex'] },
   [JOB.WEBHOOKS_DELIVER]: { strings: ['webhookDeliveryId'] },
   [JOB.INTEGRATION_IMPORT]: { strings: ['importJobId'] },
   [JOB.INTEGRATION_SYNC]: { strings: ['syncJobId'] },
   [JOB.INTEGRATION_INBOUND]: { strings: ['inboundEventId'] },
+<<<<<<< HEAD
+=======
+  [JOB.PLATFORM_WAITLIST_EVALUATE]: { strings: ['appointmentId'] },
+  [JOB.ANALYTICS_EXPORT_GENERATE]: { strings: ['exportJobId'] },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 };
 
 /**

@@ -1,3 +1,9 @@
+<<<<<<< HEAD
+=======
+import { createHash } from 'node:crypto';
+import { Logger } from '@nestjs/common';
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { EmailService } from './email.service';
 import { QueueService } from '../../queue/queue.service';
 import { EmailDeliveryService } from './email-delivery.service';
@@ -77,7 +83,14 @@ describe('EmailService — fallback idempotencyKey (gap-closure pass, §0.8.11)'
     });
 
     const job = queue.enqueueEmail.mock.calls[0][0];
+<<<<<<< HEAD
     expect(job.idempotencyKey).toBe('reset:tok-123');
+=======
+    // Hashed — the raw token must never become a job id / log line / DB key.
+    expect(job.idempotencyKey).toBe(
+      'reset:' + createHash('sha256').update('tok-123').digest('hex'),
+    );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   it("sendWelcome keys on the new user's own row id, not on to+tenantId (L4) — a recreated account with a new userId can get a second welcome email", async () => {
@@ -146,3 +159,167 @@ describe('EmailService — fallback idempotencyKey (gap-closure pass, §0.8.11)'
     expect(first).not.toBe(second);
   });
 });
+<<<<<<< HEAD
+=======
+
+describe('EmailService — credential tokens never leak into job ids, logs or email_logs', () => {
+  const RAW = 'a'.repeat(64);
+  let queue: { enqueueEmail: jest.Mock };
+  let service: EmailService;
+
+  beforeEach(() => {
+    queue = { enqueueEmail: jest.fn().mockResolvedValue(undefined) };
+    service = new EmailService(
+      queue as unknown as QueueService,
+      { deliver: jest.fn() } as unknown as EmailDeliveryService,
+      { get: jest.fn(() => undefined) } as never,
+    );
+  });
+
+  it.each([
+    [
+      'invite',
+      (s: EmailService) =>
+        s.sendInvitation({ to: 'x@y.co', invitationUrl: 'u', token: RAW }),
+    ],
+    [
+      'reset',
+      (s: EmailService) =>
+        s.sendPasswordReset({ to: 'x@y.co', resetUrl: 'u', token: RAW }),
+    ],
+    [
+      'verify',
+      (s: EmailService) =>
+        s.sendVerification({ to: 'x@y.co', verifyUrl: 'u', token: RAW }),
+    ],
+  ])(
+    '%s key is a SHA-256 of the token, stable across calls',
+    async (prefix, send) => {
+      await send(service);
+      await send(service);
+      const [k1, k2] = queue.enqueueEmail.mock.calls.map(
+        (c) => c[0].idempotencyKey,
+      );
+      expect(k1).toBe(
+        `${prefix}:${createHash('sha256').update(RAW).digest('hex')}`,
+      );
+      expect(k1).not.toContain(RAW);
+      expect(k2).toBe(k1);
+    },
+  );
+
+  it.each([
+    [
+      'invite',
+      (s: EmailService) =>
+        s.sendInvitation({
+          to: 'x@y.co',
+          invitationUrl: `https://a/reset?token=${RAW}`,
+          token: RAW,
+        }),
+    ],
+    [
+      'reset',
+      (s: EmailService) =>
+        s.sendPasswordReset({
+          to: 'x@y.co',
+          resetUrl: `https://a/reset?token=${RAW}`,
+          token: RAW,
+        }),
+    ],
+    [
+      'verify',
+      (s: EmailService) =>
+        s.sendVerification({
+          to: 'x@y.co',
+          verifyUrl: `https://a/verify?token=${RAW}`,
+          token: RAW,
+        }),
+    ],
+  ])(
+    '%s job data carries the link but NOT a separate raw token field',
+    async (_p, send) => {
+      await send(service);
+      const job = queue.enqueueEmail.mock.calls[0][0];
+      expect(job.variables).not.toHaveProperty('token');
+      // Only the link (needed to render the email) may still carry it — once.
+      expect(JSON.stringify(job).split(RAW).length - 1).toBe(1);
+    },
+  );
+
+  it('a dispatch failure is logged without the recipient address', async () => {
+    const err = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    queue.enqueueEmail.mockRejectedValueOnce(new Error('redis down'));
+
+    await service.sendInvitation({
+      to: 'secret.person@clinic.com',
+      invitationUrl: 'u',
+      token: RAW,
+      tenantId: 't1',
+    });
+
+    const line = String(err.mock.calls[0][0]);
+    expect(line).toContain('redis down');
+    expect(line).not.toContain('secret.person@clinic.com');
+    expect(line).not.toContain(RAW);
+    err.mockRestore();
+  });
+});
+
+describe('EmailService.sendTrialEngagement', () => {
+  let queue: { enqueueEmail: jest.Mock };
+  let service: EmailService;
+
+  const payload = () => ({
+    to: 'owner@clinic.test',
+    name: 'Sara',
+    stage: 'FOLLOW_UP' as const,
+    clinicName: 'Noor Clinic',
+    daysRemaining: 10,
+    durationDays: 14,
+    progressPercent: 29,
+    endsOn: '2026-06-15',
+    tenantId: 't1',
+    locale: 'ar',
+    idempotencyKey: 'trial-msg:abc:email',
+  });
+
+  beforeEach(() => {
+    queue = { enqueueEmail: jest.fn().mockResolvedValue(undefined) };
+    service = new EmailService(
+      queue as unknown as QueueService,
+      { deliver: jest.fn() } as unknown as EmailDeliveryService,
+      { get: jest.fn(() => undefined) } as never,
+    );
+  });
+
+  it('queues the trial_engagement template with the caller’s stable key, tenant and locale, and reports success', async () => {
+    await expect(service.sendTrialEngagement(payload())).resolves.toBe(true);
+    const job = queue.enqueueEmail.mock.calls[0][0];
+    expect(job).toMatchObject({
+      to: 'owner@clinic.test',
+      template: 'trial_engagement',
+      tenantId: 't1',
+      locale: 'ar',
+      idempotencyKey: 'trial-msg:abc:email', // never replaced by the content-hash fallback
+    });
+    expect(job.variables).toMatchObject({ stage: 'FOLLOW_UP', daysRemaining: 10, endsOn: '2026-06-15' });
+  });
+
+  it('reports FAILURE (without throwing) when the email could not be queued, so the caller can retry', async () => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    queue.enqueueEmail.mockRejectedValueOnce(new Error('redis unavailable'));
+    await expect(service.sendTrialEngagement(payload())).resolves.toBe(false);
+  });
+
+  it('the generic send() keeps its best-effort contract: resolves to undefined on success AND on failure', async () => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const input = { to: 'a@b.test', template: 'generic' as const, variables: {} };
+    await expect(service.send(input)).resolves.toBeUndefined();
+    queue.enqueueEmail.mockRejectedValueOnce(new Error('boom'));
+    await expect(service.send(input)).resolves.toBeUndefined();
+  });
+});
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

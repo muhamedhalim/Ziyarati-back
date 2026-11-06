@@ -3,8 +3,13 @@
  *
  * Boots the REAL AppModule (createE2eApp) against real Postgres + Redis, so
  * signature verification, the freshness check, dedup and the financial
+<<<<<<< HEAD
  * idempotency controls all run exactly as in production. Covers the two
  * MOUNTED ingestion paths only (evidence/webhook-paths.md) —
+=======
+ * idempotency controls all run exactly as in production. Covers the Meta /
+ * WhatsApp ingestion path (the Tap path is covered by tap-webhook.e2e-spec.ts) —
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * NotificationWebhookController stays unmounted and out of scope (O1).
  */
 // MUST be the first import — sets Meta env vars before AppModule (imported
@@ -12,6 +17,7 @@
 // which reads process.env synchronously and caches the result.
 import { TEST_META_ENV } from './utils/whatsapp-meta-env-configured.setup';
 
+<<<<<<< HEAD
 // Same rule applies to Moyasar's secret: this repo's .env ships
 // MOYASAR_WEBHOOK_SECRET unset, so the verifier's dev-fallback would accept
 // any/no token — fine for the OTHER Moyasar e2e suites, but this file
@@ -22,11 +28,14 @@ import { TEST_META_ENV } from './utils/whatsapp-meta-env-configured.setup';
 process.env.MOYASAR_WEBHOOK_SECRET ||= 'test-moyasar-webhook-secret-zt-h02';
 const TEST_MOYASAR_SECRET = process.env.MOYASAR_WEBHOOK_SECRET;
 
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 
 import {
   createE2eApp,
+<<<<<<< HEAD
   createOwnerFixture,
   signWebhookBody,
   type E2eApp,
@@ -37,13 +46,22 @@ import { Payment } from '../src/entities/Payments/Payment';
 import { PaymentStatus } from '../src/entities/enums';
 import { Tenant } from '../src/entities/SaaS-Core/Tenant';
 
+=======
+  signWebhookBody,
+  type E2eApp,
+} from './utils/whatsapp-e2e-app';
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 const API = '/api/v1';
 
 // Mirrors the production constants (whatsapp-webhook.service.ts,
 // payment-webhook.service.ts) as literal seconds, for constructing
 // boundary-adjacent timestamps only — never re-implements the check itself.
 const META_TOLERANCE_SECONDS = 7 * 24 * 60 * 60; // 604800 — evidence/webhook-paths.md
+<<<<<<< HEAD
 const MOYASAR_TOLERANCE_SECONDS = 4 * 60 * 60; // 14400 — evidence/webhook-paths.md
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * `payment-webhook.service.ts` emits domain events via `emitter.emit(...)`
@@ -201,6 +219,7 @@ describe('Webhook replay protection (ZT-H02) — HTTP e2e', () => {
       expect(res.body.message).toMatch(/signature/i);
     });
   });
+<<<<<<< HEAD
 
   describe('Moyasar — POST /payments/webhooks/moyasar (mounted, defence-in-depth)', () => {
     let tenant: OwnerFixture;
@@ -371,4 +390,6 @@ describe('Webhook replay protection (ZT-H02) — HTTP e2e', () => {
       expect(res.body.message).toMatch(/signature/i);
     });
   });
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

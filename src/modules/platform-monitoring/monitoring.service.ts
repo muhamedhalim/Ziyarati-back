@@ -8,12 +8,26 @@ import { ApiLog } from '../../entities/System/ApiLog';
 import { WebhookLog } from '../../entities/System/WebhookLog';
 import { QueueService } from '../../queue/queue.service';
 import { StorageService } from '../storage/storage.service';
+import { AnalyticsCacheService, CACHE_NS } from '../analytics/analytics-cache.service';
+
+/**
+ * `AnalyticsCacheService.wrap` is per-TENANT by design (the tenant id is
+ * baked into every key). This payload has no tenant — it is one platform-
+ * global snapshot for every super-admin — so it is cached under this fixed
+ * pseudo-tenant id, paired with the dedicated `CACHE_NS.PLATFORM` namespace
+ * (never `DASHBOARD`/`DAILY`/`STAFF`) so it can never collide with, or be
+ * invalidated by, a real tenant's cache traffic.
+ */
+const PLATFORM_CACHE_SCOPE = 'platform';
 
 const n = (v: unknown): number => {
   const x = Number(v);
   return Number.isFinite(x) ? x : 0;
 };
 const mb = (bytes: number): number => Math.round((bytes / 1024 / 1024) * 10) / 10;
+
+/** "Recent" for failed jobs — anything older is retained history (see `source()`). */
+const RECENT_FAILURE_WINDOW_HOURS = 24;
 
 /** Worker-liveness heartbeat written by the refunds reaper (reused as a proxy). */
 const WORKER_HEARTBEAT_KEY = 'payments:reaper:heartbeat';
@@ -25,7 +39,7 @@ type AlertLevel = 'critical' | 'warning' | 'healthy';
 /**
  * Read-only platform monitoring aggregator for super-admins. Composes existing
  * infrastructure primitives — `QueueService` (Redis/BullMQ), the SQL logs
- * (`api_logs`, `webhook_logs`), `StorageService` (R2), and process/OS metrics —
+ * (`api_logs`, `webhook_logs`), `StorageService` (S3), and process/OS metrics —
  * into one dashboard snapshot. It introduces NO new health checks and never
  * mutates state.
  */
@@ -40,14 +54,36 @@ export class MonitoringService {
     private readonly queues: QueueService,
     private readonly config: ConfigService,
     private readonly storage: StorageService,
+    private readonly cache: AnalyticsCacheService,
   ) {}
 
-  async overview() {
-    const [system, traffic, webhooks, queueList] = await Promise.all([
+  /**
+   * ~10 raw SQL statements (system health + traffic + webhooks +
+   * infrastructure) per open tab, on a client that polls every 15s (POLL-001)
+   * — this collapsed that to one compute per 10s shared across every open
+   * tab. `bypassCache` mirrors `PlatformDashboardService.snapshot`'s explicit
+   * `Cache-Control: no-cache` escape hatch (`PlatformMonitoringController`),
+   * so Refresh always re-runs the aggregation instead of re-serving a value
+   * the operator just asked to replace.
+   */
+  async overview(options?: { bypassCache?: boolean }) {
+    if (options?.bypassCache) return this.computeOverview();
+    return this.cache.wrap(
+      PLATFORM_CACHE_SCOPE,
+      CACHE_NS.PLATFORM,
+      'overview',
+      () => this.computeOverview(),
+    );
+  }
+
+  private async computeOverview() {
+    const [system, traffic, webhooks, queueList, recentFailed, outbox] = await Promise.all([
       this.systemHealth(),
       this.traffic(),
       this.webhooks(),
       this.queues.queueCounts().catch(() => ({})),
+      this.recentFailedCounts(),
+      this.outboxHealth(),
     ]);
 
     const queueRows = Object.entries(queueList).map(([name, c]) => ({
@@ -57,22 +93,29 @@ export class MonitoringService {
       delayed: n(c.delayed),
       completed: n(c.completed),
       failed: n(c.failed),
+      // null = the recent-window read failed; never guessed as 0.
+      failedRecent: recentFailed ? n(recentFailed[name]) : null,
     }));
     const activeJobs = queueRows.reduce((s, q) => s + q.active, 0);
     const failedJobs = queueRows.reduce((s, q) => s + q.failed, 0);
+    const recentFailedJobs = recentFailed
+      ? queueRows.reduce((s, q) => s + (q.failedRecent ?? 0), 0)
+      : null;
 
     const infrastructure = await this.infrastructure();
     const externalServices = this.externalServices();
-    const alerts = this.alerts({ system, failedJobs, traffic, webhooks });
+    const alerts = this.alerts({ system, failedJobs, recentFailedJobs, traffic, webhooks, outbox });
 
     return {
-      system: { ...system, activeJobs, failedJobs },
+      system: { ...system, activeJobs, failedJobs, recentFailedJobs },
       traffic,
       infrastructure,
       externalServices,
       queues: queueRows,
+      outbox,
       webhooks,
       alerts,
+      source: this.source(),
       collectedAt: new Date().toISOString(),
     };
   }
@@ -120,6 +163,79 @@ export class MonitoringService {
     };
   }
 
+<<<<<<< HEAD
+=======
+  /**
+   * Jobs failed within the last {@link RECENT_FAILURE_WINDOW_HOURS} hours, per
+   * queue. `failed` alone is the whole retained failed set (7 days), so a
+   * failure that stopped happening days ago still reads as a live problem;
+   * this window is what tells the two apart. Null when the read fails.
+   */
+  private async recentFailedCounts(): Promise<Record<string, number> | null> {
+    try {
+      return await this.queues.failedSinceCounts(
+        Date.now() - RECENT_FAILURE_WINDOW_HOURS * 3_600_000,
+      );
+    } catch (err) {
+      this.logger.warn(`Recent failed-job count failed: ${(err as Error)?.message}`);
+      return null;
+    }
+  }
+
+  /**
+   * Transactional-outbox backlog (CR-09). FAILED rows are queued work - payment outcomes,
+   * reminders, webhooks - that exhausted its retries and was parked; nothing else surfaces them.
+   * Null when the read fails; never guessed as 0.
+   */
+  private async outboxHealth(): Promise<{
+    failed: number;
+    pending: number;
+    oldestPendingSeconds: number | null;
+  } | null> {
+    try {
+      const [row] = await this.dataSource.query(
+        `SELECT COUNT(*) FILTER (WHERE status = 'FAILED')::int AS failed,
+                COUNT(*) FILTER (WHERE status IN ('PENDING','PUBLISHING'))::int AS pending,
+                EXTRACT(EPOCH FROM (now() - MIN(created_at) FILTER (WHERE status = 'PENDING')))::int AS oldest_pending_seconds
+           FROM outbox_jobs
+          WHERE status IN ('PENDING','PUBLISHING','FAILED')`,
+      );
+      return {
+        failed: n(row?.failed),
+        pending: n(row?.pending),
+        oldestPendingSeconds:
+          row?.oldest_pending_seconds == null ? null : n(row.oldest_pending_seconds),
+      };
+    } catch (err) {
+      this.logger.warn(`Outbox health read failed: ${(err as Error)?.message}`);
+      return null;
+    }
+  }
+
+  /**
+   * Put parked (FAILED) outbox rows back in the queue with a fresh attempt budget. Only meaningful
+   * once the cause of the failures is fixed. Bounded per call so a large backlog is released in
+   * steps rather than all at once.
+   */
+  async redriveFailedOutbox(limit = 500): Promise<{ redriven: number }> {
+    const bounded = Math.min(Math.max(Math.floor(limit), 1), 5000);
+    const result = (await this.dataSource.query(
+      `UPDATE outbox_jobs
+          SET status = 'PENDING', publish_attempts = 0, next_attempt_at = NULL, claimed_at = NULL
+        WHERE id IN (
+          SELECT id FROM outbox_jobs WHERE status = 'FAILED' ORDER BY created_at ASC LIMIT $1
+        )
+    RETURNING id`,
+      [bounded],
+    )) as unknown;
+    // TypeORM's raw query() on an UPDATE ... RETURNING resolves to [rows, affectedCount].
+    const rows = Array.isArray(result) && Array.isArray(result[0]) ? result[0] : result;
+    const redriven = Array.isArray(rows) ? rows.length : 0;
+    this.logger.warn(`Outbox re-drive: ${redriven} FAILED row(s) returned to PENDING`);
+    return { redriven };
+  }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** Failed webhook deliveries since `since` — indexed on `created_at`. */
   private async recentWebhookFailures(since: Date): Promise<number> {
     const [row] = await this.dataSource.query(
@@ -249,10 +365,10 @@ export class MonitoringService {
     const freeMem = os.freemem();
 
     let storage: {
-      r2Configured: boolean;
+      s3Configured: boolean;
       verificationDocs: number;
       verificationBytes: number;
-    } = { r2Configured: this.storage.isConfigured(), verificationDocs: 0, verificationBytes: 0 };
+    } = { s3Configured: this.storage.isConfigured(), verificationDocs: 0, verificationBytes: 0 };
     try {
       const [s] = await this.dataSource.query(
         `SELECT COUNT(*)::int AS docs, COALESCE(SUM(size_bytes),0)::bigint AS bytes
@@ -274,7 +390,7 @@ export class MonitoringService {
       cpu: { loadAvg1: Math.round(os.loadavg()[0] * 100) / 100, cores: os.cpus().length },
       uptimeSeconds: Math.round(process.uptime()),
       // Disk usage is intentionally omitted (no cross-platform primitive without
-      // extra deps). Object storage is reported via the R2 verification-doc proxy.
+      // extra deps). Object storage is reported via the S3 verification-doc proxy.
       storage,
     };
   }
@@ -298,10 +414,65 @@ export class MonitoringService {
         detail: 'Platform Meta App (tenants connect their own WABA via Embedded Signup)',
       },
       { name: 'AI (OpenAI)', status: has('OPENAI_API_KEY') ? 'configured' : 'not_configured', detail: 'Chat + embeddings' },
+<<<<<<< HEAD
       { name: 'Payment Gateway (Moyasar)', status: has('MOYASAR_SECRET_KEY') ? 'configured' : 'not_configured', detail: 'Card charges + webhooks' },
       { name: 'Object Storage (R2)', status: this.storage.isConfigured() ? 'configured' : 'not_configured', detail: 'Verification documents' },
       { name: 'Email Provider (Resend)', status: has('RESEND_API_KEY') ? 'configured' : 'not_configured', detail: 'Transactional email via EmailService' },
+=======
+      { name: 'Payment Gateway (Tap)', status: has('TAP_LIVE_SECRET_KEY') || has('TAP_TEST_SECRET_KEY') ? 'configured' : 'not_configured', detail: 'Card charges + webhooks' },
+      { name: 'Object Storage (S3)', status: this.storage.isConfigured() ? 'configured' : 'not_configured', detail: 'Verification documents' },
+      this.emailProviderStatus(has),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     ];
+  }
+
+  /**
+   * Amazon SES is the only email provider. It authenticates through the ECS
+   * task role (no API key), so "configured" means a region is set — a local
+   * configuration fact, not proof that the identity is verified or sending
+   * is permitted.
+   */
+  private emailProviderStatus(has: (k: string) => boolean): {
+    name: string;
+    status: ServiceStatus;
+    detail: string;
+  } {
+    return {
+      name: 'Email Provider (SES)',
+      status: has('SES_REGION') || has('AWS_REGION') ? 'configured' : 'not_configured',
+      // Configuration only: SES credentials (task role), the verified identity
+      // and production-access state are NOT probed here.
+      detail: 'Amazon SES region configured (IAM task role; identity/credentials not probed)',
+    };
+  }
+
+  /**
+   * Where THIS snapshot's numbers come from, so an operator can tell a stale or
+   * wrong-environment reading from a real one. The queue counts, Redis ping and
+   * worker heartbeat all come from the Redis this API process is connected to;
+   * the host is exposed WITHOUT credentials, port or path (super-admin only).
+   */
+  private source() {
+    const get = (k: string) => this.config.get<string>(k)?.trim() || null;
+    let redisHost: string | null = null;
+    try {
+      const url = get('REDIS_URL');
+      redisHost = url ? new URL(url).hostname : null;
+    } catch {
+      redisHost = null;
+    }
+    return {
+      environment: get('NODE_ENV'),
+      deployedOn: process.env.ECS_CONTAINER_METADATA_URI_V4 ? 'aws-ecs' : 'unknown',
+      awsRegion: get('AWS_REGION'),
+      redisHost,
+      queuePrefix: get('QUEUE_ENV_PREFIX'),
+      // BullMQ keeps failed jobs for 7 days (defaultJobOptions.removeOnFail), so
+      // `failedJobs` is a rolling 7-day total, not "jobs failing right now".
+      failedJobRetentionDays: 7,
+      // Window behind `system.recentFailedJobs` / each queue's `failedRecent`.
+      recentFailureWindowHours: RECENT_FAILURE_WINDOW_HOURS,
+    };
   }
 
   // ── WhatsApp / Meta readiness (dev + admin diagnostics) ─────────────────
@@ -370,10 +541,24 @@ export class MonitoringService {
   private alerts(input: {
     system: Awaited<ReturnType<MonitoringService['systemHealth']>>;
     failedJobs: number;
+    recentFailedJobs: number | null;
     traffic: Awaited<ReturnType<MonitoringService['traffic']>>;
     webhooks: Awaited<ReturnType<MonitoringService['webhooks']>>;
+    outbox: Awaited<ReturnType<MonitoringService['outboxHealth']>>;
   }): { level: AlertLevel; message: string }[] {
     const out: { level: AlertLevel; message: string }[] = [];
+    if (input.outbox && input.outbox.failed > 0) {
+      out.push({
+        level: 'critical',
+        message: `${input.outbox.failed} queued job(s) were parked as FAILED after exhausting retries - work that was promised (payment outcomes, reminders, webhooks) was not delivered. Fix the cause, then re-drive.`,
+      });
+    }
+    if (input.outbox && (input.outbox.oldestPendingSeconds ?? 0) > 300) {
+      out.push({
+        level: 'warning',
+        message: `The oldest queued job has been waiting ${input.outbox.oldestPendingSeconds}s to be published`,
+      });
+    }
     if (input.system.database.status === 'down') out.push({ level: 'critical', message: 'Database is unreachable' });
     if (input.system.redis.status === 'down') out.push({ level: 'critical', message: 'Redis is unreachable' });
     if (input.system.workers.status === 'degraded') {
@@ -382,7 +567,22 @@ export class MonitoringService {
     if (input.system.workers.status === 'unknown') {
       out.push({ level: 'warning', message: 'No worker heartbeat detected' });
     }
-    if (input.failedJobs > 0) out.push({ level: 'warning', message: `${input.failedJobs} failed background job(s)` });
+    // Both stay visible; the message says whether failures are still happening
+    // or are only retained history (the failed set keeps 7 days).
+    if (input.recentFailedJobs != null && input.recentFailedJobs > 0) {
+      out.push({
+        level: 'warning',
+        message: `${input.recentFailedJobs} background job(s) failed in the last ${RECENT_FAILURE_WINDOW_HOURS}h (${input.failedJobs} retained over 7 days)`,
+      });
+    } else if (input.failedJobs > 0) {
+      out.push({
+        level: 'warning',
+        message:
+          input.recentFailedJobs === 0
+            ? `${input.failedJobs} failed background job(s) retained from the last 7 days — none in the last ${RECENT_FAILURE_WINDOW_HOURS}h`
+            : `${input.failedJobs} failed background job(s)`,
+      });
+    }
     if (input.traffic.errorRatePct > 5) {
       out.push({ level: 'warning', message: `5xx error rate is ${input.traffic.errorRatePct}% in the last hour` });
     }

@@ -33,6 +33,33 @@ export enum SubscriptionStatus {
   SUSPENDED = 'SUSPENDED',
   /** FND-031/M-02 — grace window elapsed with no settlement. New billable/usage-increasing actions refused; read access preserved. */
   GRACE_EXPIRED = 'GRACE_EXPIRED',
+<<<<<<< HEAD
+=======
+  /**
+   * Tap migration D2 — a paid subscription exists but its first payment has not
+   * been captured yet. NOT usable: access begins only when the invoice settles
+   * (`BillingService.settleInvoicePaid`), which moves it to ACTIVE with a period
+   * counted from the payment. Only created when the bound provider can take a
+   * checkout (`PaymentProvider.supportsCheckout`).
+   */
+  PENDING_PAYMENT = 'PENDING_PAYMENT',
+}
+
+/**
+ * What a subscription invoice BUYS (`subscription_invoices.kind`, free-form
+ * varchar so a new kind never needs an ALTER). NULL = a legacy invoice issued
+ * before the column existed; settling one only marks it PAID, as it always did.
+ */
+export enum SubscriptionInvoiceKind {
+  /** First payment of a new subscription (PENDING_PAYMENT -> ACTIVE). */
+  INITIAL = 'INITIAL',
+  /** Pay-now plan upgrade, or trial -> paid. Switches the plan on payment. */
+  UPGRADE = 'UPGRADE',
+  /** The next period of an existing subscription (renewal cycle). */
+  RENEWAL = 'RENEWAL',
+  /** A lapsed/cancelled subscription coming back (PENDING_PAYMENT -> ACTIVE). */
+  REACTIVATION = 'REACTIVATION',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 export enum InvoiceStatus {
@@ -215,4 +242,112 @@ export enum OutboxStatus {
   PUBLISHING = 'PUBLISHING',
   PUBLISHED = 'PUBLISHED',
   FAILED = 'FAILED',
+}
+
+/**
+ * Spec 014 (Clinic Platform Completion) — what a `PatientActionLink` (S1)
+ * authorises. One purpose per link; the token carries no other capability.
+ */
+export enum PatientActionPurpose {
+  CANCEL = 'CANCEL',
+  RESCHEDULE = 'RESCHEDULE',
+  WAITLIST_OFFER = 'WAITLIST_OFFER',
+}
+
+/**
+ * Spec 014 (Clinic Platform Completion) — T019 (FR-C010, FR-R012). Who
+ * initiated an appointment cancellation/reschedule. Set server-side by the
+ * calling path — NEVER read from a public request body.
+ */
+export enum AppointmentActionOrigin {
+  STAFF = 'STAFF',
+  PATIENT = 'PATIENT',
+}
+
+/**
+ * Spec 014 (Clinic Platform Completion) — T104 (US6, FR-H002). The only
+ * clinical entry kinds in scope — no further clinical domain may be added
+ * without a spec change.
+ */
+export enum ClinicalEntryKind {
+  NOTE = 'NOTE',
+  DIAGNOSIS = 'DIAGNOSIS',
+  MEDICATION = 'MEDICATION',
+  ALLERGY = 'ALLERGY',
+  VITALS = 'VITALS',
+}
+
+/**
+ * Spec 014 (Clinic Platform Completion) — T155 (US9, data-model.md §1.8/§4).
+ * `WaitlistEntry` lifecycle. `OFFERED → WAITING` happens both on offer
+ * expiry (FR-W004: the entry survives, the offer does not) and whenever a
+ * losing acceptance race leaves the entry's offer non-actionable without an
+ * appointment (FR-W011: "the loser ... MUST remain on the waitlist") — see
+ * `WaitlistOfferService`.
+ */
+export enum WaitlistState {
+  WAITING = 'WAITING',
+  OFFERED = 'OFFERED',
+  FULFILLED = 'FULFILLED',
+  EXPIRED = 'EXPIRED',
+  CANCELLED = 'CANCELLED',
+}
+
+/**
+ * Spec 014 (Clinic Platform Completion) — T155 (US9, data-model.md §1.9/§4).
+ * `WaitlistOffer` lifecycle. `WITHDRAWN` covers every case where the offer
+ * itself was never wrong but the slot stopped being available before it was
+ * answered — booked directly by someone else (FR-W009), or a sibling offer
+ * for the same slot was accepted first (FR-W012).
+ */
+export enum WaitlistOfferState {
+  PENDING = 'PENDING',
+  ACCEPTED = 'ACCEPTED',
+  DECLINED = 'DECLINED',
+  EXPIRED = 'EXPIRED',
+  WITHDRAWN = 'WITHDRAWN',
+}
+
+/**
+ * Spec 014 (Clinic Platform Completion) — T168 (US10, data-model.md
+ * §1.10/§4). `QueueEntry` lifecycle:
+ * `WAITING → CALLED → IN_CONSULTATION → COMPLETED` (terminal) ·
+ * `CALLED → SKIPPED → WAITING` (recall, FR-Q010) ·
+ * `WAITING|CALLED → NO_SHOW|CANCELLED` (terminal).
+ * Each transition that corresponds to an appointment transition drives it
+ * through the EXISTING `AppointmentsService.changeStatus` /
+ * `AppointmentsService.cancel` — the appointment transition matrix
+ * (`ALLOWED_TRANSITIONS`) is never widened (R10, FR-Q004).
+ */
+export enum QueueState {
+  WAITING = 'WAITING',
+  CALLED = 'CALLED',
+  IN_CONSULTATION = 'IN_CONSULTATION',
+  COMPLETED = 'COMPLETED',
+  SKIPPED = 'SKIPPED',
+  NO_SHOW = 'NO_SHOW',
+  CANCELLED = 'CANCELLED',
+}
+
+/**
+ * Spec 014 (Clinic Platform Completion) — T179 (US13, data-model.md §1.11).
+ * `ExportJob` lifecycle: `PENDING` (queued, not yet claimed) → `RUNNING`
+ * (claimed by a worker via a conditional `PENDING → RUNNING` update, T183) →
+ * `READY` (file stored) or `FAILED` (with `error`). `READY` transitions to
+ * `EXPIRED` once the daily `platform.exportExpiry` sweep deletes the storage
+ * object past `expires_at` — deletion happens BEFORE this flip so an
+ * `EXPIRED` job never points at retrievable bytes (FR-X010).
+ */
+export enum ExportJobState {
+  PENDING = 'PENDING',
+  RUNNING = 'RUNNING',
+  READY = 'READY',
+  FAILED = 'FAILED',
+  EXPIRED = 'EXPIRED',
+}
+
+/** Spec 014 (Clinic Platform Completion) — T179/T180 (US13, FR-X003). */
+export enum ExportJobFormat {
+  XLSX = 'XLSX',
+  PDF = 'PDF',
 }

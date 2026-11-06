@@ -6,6 +6,10 @@ describe('BillingUpgradeAiEstimateService', () => {
   let config: { unitProviderCostMinor: jest.Mock; unitInfraCostMinor: jest.Mock; fallbackMarginMultiplier: number };
   let modelRouter: { resolve: jest.Mock };
   let costs: { quoteChat: jest.Mock; record: jest.Mock };
+<<<<<<< HEAD
+=======
+  let platformSettings: { getTyped: jest.Mock };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   let service: BillingUpgradeAiEstimateService;
 
   const input = {
@@ -35,11 +39,19 @@ describe('BillingUpgradeAiEstimateService', () => {
       quoteChat: jest.fn().mockReturnValue({ status: 'PRICED', costMicrousd: 1n }),
       record: jest.fn().mockResolvedValue({ inserted: true, costMicrousd: 1n }),
     };
+<<<<<<< HEAD
+=======
+    platformSettings = { getTyped: jest.fn().mockResolvedValue('gpt-5.6-luna') };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     service = new BillingUpgradeAiEstimateService(
       providers as any,
       config as any,
       modelRouter as any,
       costs as any,
+<<<<<<< HEAD
+=======
+      platformSettings as any,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
   });
 
@@ -100,6 +112,25 @@ describe('BillingUpgradeAiEstimateService', () => {
     expect(result.error).toBeUndefined();
   });
 
+<<<<<<< HEAD
+=======
+  it('passes the routed model\'s capabilities, so a GPT-5.6 model is never sent a temperature', async () => {
+    const complete = jest.fn().mockResolvedValue({ content: 'not json', fallback: false });
+    providers.resolve.mockReturnValue({ complete });
+    modelRouter.resolve.mockReturnValue({ model: 'gpt-5.6-luna', routed: false, reason: 'legacy_flag' });
+
+    await service.estimate(input);
+
+    expect(complete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: 'gpt-5.6-luna',
+        supportsTemperature: false,
+        reasoningEffort: 'none',
+      }),
+    );
+  });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('clamps an out-of-range confidence score into [0, 1]', async () => {
     providers.resolve.mockReturnValue({
       complete: jest.fn().mockResolvedValue({
@@ -215,3 +246,33 @@ describe('BillingUpgradeAiEstimateService', () => {
     expect(result.recommendedPriceMinor).toBe(3);
   });
 });
+<<<<<<< HEAD
+=======
+
+describe('BillingUpgradeAiEstimateService — platform default model', () => {
+  it('hands ai.default_model to the router so the setting governs this call', async () => {
+    const modelRouter = {
+      resolve: jest.fn().mockReturnValue({ model: 'gpt-5.6-terra', routed: false, reason: 'legacy_flag' }),
+    };
+    const platformSettings = { getTyped: jest.fn().mockResolvedValue('gpt-5.6-terra') };
+    const providers = { resolve: jest.fn().mockReturnValue({ complete: jest.fn().mockRejectedValue(new Error('down')) }) };
+    const service = new BillingUpgradeAiEstimateService(
+      providers as any,
+      { unitProviderCostMinor: jest.fn().mockReturnValue(2), unitInfraCostMinor: jest.fn().mockReturnValue(1), fallbackMarginMultiplier: 1.3 } as any,
+      modelRouter as any,
+      { quoteChat: jest.fn(), record: jest.fn() } as any,
+      platformSettings as any,
+    );
+
+    await service.estimate({
+      tenantId: 't', requestId: 'r', requestType: BILLING_UPGRADE_TYPE.USAGE_LIMIT, targetKey: 'AI_TOKENS',
+      requestedQuantity: 1, currentUsage: 0, currentLimit: 1, billingPeriod: 'monthly',
+      historicalAverageUsage: 0, currency: 'SAR',
+    });
+
+    expect(modelRouter.resolve).toHaveBeenCalledWith(
+      expect.objectContaining({ platformDefaultModel: 'gpt-5.6-terra' }),
+    );
+  });
+});
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

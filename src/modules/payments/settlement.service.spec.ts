@@ -136,7 +136,11 @@ describe('SettlementService.generate (VER-010)', () => {
     expect(adjustments.markApplied).toHaveBeenCalledWith(manager, ['adj-1'], 'settlement-clawback');
   });
 
+<<<<<<< HEAD
   it('the percent fee applies ONLY to a positive collectible total — never amplifies a clawback-negative batch', async () => {
+=======
+  it('FIN-010: a caller-supplied feePercent is ignored — only the frozen per-payment fees are deducted', async () => {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     claimedPayments([]);
     adjustments.lockOpen.mockResolvedValueOnce({ ids: ['adj-1'], totalCents: 1000 });
     const settlementRepo = manager.getRepository(Settlement);
@@ -145,7 +149,10 @@ describe('SettlementService.generate (VER-010)', () => {
 
     await service.generate(TENANT, { feePercent: 10 });
 
+<<<<<<< HEAD
     // net collectible = -10; percent fee must be 0 (not -1), so fee_amount stays 0 and net stays -10.
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(settlementRepo.save).toHaveBeenCalledWith(expect.objectContaining({ fee_amount: 0, net_amount: -10 }));
   });
 
@@ -179,6 +186,53 @@ describe('SettlementService.generate (VER-010)', () => {
     expect(capturedQb!.andWhere).toHaveBeenCalledWith('settlement_status = :unsettled', { unsettled: 'UNSETTLED' });
   });
 
+<<<<<<< HEAD
+=======
+  // Tap Phase 2 (plan §9) — the classification bug: the claim took EVERY PAID
+  // payment of the tenant, including the clinic's own add-on / billing-upgrade
+  // payments TO the platform, so they were batched as money owed back to it.
+  it("the claim takes ONLY the clinic's own money that ZiyaraTech itself collected (purpose allow-list + INTERNAL mode)", async () => {
+    let capturedQb: ReturnType<typeof createMockQueryBuilder> | undefined;
+    manager.createQueryBuilder.mockImplementationOnce(() => {
+      const qb = createMockQueryBuilder();
+      qb.execute = jest.fn().mockResolvedValue({ raw: [] });
+      capturedQb = qb;
+      return qb;
+    });
+
+    await expect(service.generate(TENANT, {})).rejects.toMatchObject({
+      code: ErrorCode.UNPROCESSABLE_ENTITY,
+    });
+
+    expect(capturedQb!.andWhere).toHaveBeenCalledWith('purpose IN (:...purposes)', {
+      purposes: ['BOOKING', 'MANUAL'],
+    });
+    expect(capturedQb!.andWhere).toHaveBeenCalledWith(
+      'settlement_mode = :internalMode',
+      { internalMode: 'INTERNAL' },
+    );
+  });
+
+  it('the purpose filter is a positive allow-list — platform revenue and any future purpose are never claimable', async () => {
+    let capturedQb: ReturnType<typeof createMockQueryBuilder> | undefined;
+    manager.createQueryBuilder.mockImplementationOnce(() => {
+      const qb = createMockQueryBuilder();
+      qb.execute = jest.fn().mockResolvedValue({ raw: [] });
+      capturedQb = qb;
+      return qb;
+    });
+    await service.generate(TENANT, {}).catch(() => undefined);
+
+    const purposeCall = capturedQb!.andWhere.mock.calls.find(
+      ([sql]) => sql === 'purpose IN (:...purposes)',
+    );
+    const purposes = purposeCall![1].purposes as string[];
+    expect(purposes).not.toContain('ADDON');
+    expect(purposes).not.toContain('BILLING_UPGRADE');
+    expect(purposes.sort()).toEqual(['BOOKING', 'MANUAL']);
+  });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('an optional branchId/period filter is applied as an additional andWhere, not a replacement of the base filter', async () => {
     let capturedQb: ReturnType<typeof createMockQueryBuilder> | undefined;
     manager.createQueryBuilder.mockImplementationOnce(() => {
@@ -194,6 +248,51 @@ describe('SettlementService.generate (VER-010)', () => {
     expect(capturedQb!.andWhere).toHaveBeenCalledWith(expect.stringContaining('branchId'), { branchId: 'branch-1' });
   });
 
+<<<<<<< HEAD
+=======
+  it('CR-41: refuses a batch that spans currencies instead of adding SAR to USD under one label', async () => {
+    claimedPayments([
+      { id: 'p1', amount: '100.00', currency: 'SAR' },
+      { id: 'p2', amount: '100.00', currency: 'USD' },
+    ]);
+    const settlementRepo = manager.getRepository(Settlement);
+
+    await expect(service.generate(TENANT, {})).rejects.toMatchObject({
+      code: ErrorCode.UNPROCESSABLE_ENTITY,
+    });
+    // Nothing was written; the claim UPDATE rolls back with the transaction.
+    expect(settlementRepo.save).not.toHaveBeenCalled();
+    expect(itemsService.mapPayments).not.toHaveBeenCalled();
+  });
+
+  it('CR-41: a supplied currency FILTERS the claim (case-insensitively); it is not just stamped on the batch', async () => {
+    let capturedQb: ReturnType<typeof createMockQueryBuilder> | undefined;
+    manager.createQueryBuilder.mockImplementationOnce(() => {
+      const qb = createMockQueryBuilder();
+      qb.execute = jest.fn().mockResolvedValue({ raw: [] });
+      capturedQb = qb;
+      return qb;
+    });
+
+    await expect(service.generate(TENANT, { currency: 'usd' } as never)).rejects.toMatchObject({
+      code: ErrorCode.UNPROCESSABLE_ENTITY,
+    });
+    expect(capturedQb!.andWhere).toHaveBeenCalledWith('UPPER(currency) = :currency', { currency: 'USD' });
+  });
+
+  it('CR-41: a single-currency batch is stamped with that currency', async () => {
+    claimedPayments([{ id: 'p1', amount: '10.00', currency: 'USD' }]);
+    mockSumRefunds(0);
+    const settlementRepo = manager.getRepository(Settlement);
+    settlementRepo.save.mockImplementationOnce(async (s: any) => ({ id: 'settlement-9', ...s }));
+    settlements.findOne.mockResolvedValueOnce({ id: 'settlement-9', tenant: { id: TENANT } });
+
+    await service.generate(TENANT, {});
+
+    expect(settlementRepo.save).toHaveBeenCalledWith(expect.objectContaining({ currency: 'USD' }));
+  });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('maps the claimed payment ids onto the new settlement via SettlementItemService, inside the SAME transaction manager', async () => {
     claimedPayments([{ id: 'p1', amount: '10.00' }, { id: 'p2', amount: '20.00' }]);
     mockSumRefunds(0);

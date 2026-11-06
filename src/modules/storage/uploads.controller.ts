@@ -56,7 +56,7 @@ const UPLOAD_LIMITS: MulterLimitsWithNestingDepth = {
 };
 
 /**
- * Generic private-file gateway backed by Cloudflare R2.
+ * Generic private-file gateway backed by Amazon S3.
  *
  *  - `POST   /uploads`            owner/manager stream a file → returns its key.
  *  - `GET    /uploads/signed-url` short-lived presigned GET for a key they own.
@@ -86,7 +86,7 @@ export class UploadsController {
   @ApiOperation({
     summary: 'Upload a private file to storage (owner/manager)',
     description:
-      'Streams a `multipart/form-data` file to the private R2 bucket and returns its opaque `storageKey` plus metadata (incl. SHA-256). Allowed types: PDF, PNG, JPEG, WEBP. Content is validated by magic bytes — spoofed/corrupt files are rejected. Submit the returned `storageKey` to the consuming resource, never a URL.',
+      'Streams a `multipart/form-data` file to the private S3 bucket and returns its opaque `storageKey` plus metadata (incl. SHA-256). Allowed types: PDF, PNG, JPEG, WEBP. Content is validated by magic bytes — spoofed/corrupt files are rejected. Submit the returned `storageKey` to the consuming resource, never a URL.',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -142,18 +142,25 @@ export class UploadsController {
       buffer: file.buffer,
     });
 
-    await this.audit.record({
-      tenantId,
-      action: 'UPLOADED',
-      docType: dto.docType,
-      actor: { id: userId, role: this.actorRole(), ip, userAgent },
-      metadata: {
-        storageKey: stored.storageKey,
-        size: stored.size,
-        mimeType: stored.mimeType,
-        sha256: stored.sha256,
-      },
-    });
+    try {
+      await this.audit.record({
+        tenantId,
+        action: 'UPLOADED',
+        docType: dto.docType,
+        actor: { id: userId, role: this.actorRole(), ip, userAgent },
+        metadata: {
+          storageKey: stored.storageKey,
+          size: stored.size,
+          mimeType: stored.mimeType,
+          sha256: stored.sha256,
+        },
+      });
+    } catch (err) {
+      // The caller gets an error and never learns the key, so nothing can ever
+      // reference this object: remove it instead of leaving it behind.
+      await this.storage.discardOrphan(stored.storageKey, tenantId);
+      throw err;
+    }
     return stored;
   }
 

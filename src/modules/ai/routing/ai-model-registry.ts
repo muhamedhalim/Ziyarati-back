@@ -6,7 +6,12 @@ import { AI_EXECUTION_MODE, AiExecutionMode } from '../execution/ai-execution.co
  * Before this existed, four subsystems each guessed model facts independently:
  *  - `OpenAiChatProvider.supports()` assumed any `gpt-*` id works and that every
  *    model accepts a custom `temperature` (false for the GPT-5.x family, which
+<<<<<<< HEAD
  *    rejects any non-default value and would 400 on every request).
+=======
+ *    rejects any non-default value and would 400 on every request). It now asks
+ *    this registry instead, so `gpt-*` is no longer a wildcard.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  *  - `AiPromptBudgetService` assumed ONE global context window
  *    (`AI_MODEL_CONTEXT_WINDOW_TOKENS`, 16384) for every model.
  *  - `AiPriceCatalogService` holds rates but no capabilities.
@@ -117,6 +122,7 @@ const BOTH_MODES: readonly AiExecutionMode[] = [
  * eligible for regional processing, never that any legal guarantee applies (see
  * TenantAiDeployment's own docblock).
  */
+<<<<<<< HEAD
 const US_EU: readonly string[] = ['us', 'eu'];
 /** The GPT-5.6 family's regional-processing list also covers the UAE. */
 const US_EU_AE: readonly string[] = ['us', 'eu', 'ae'];
@@ -203,6 +209,37 @@ export const AI_MODEL_REGISTRY: readonly AiModelDefinition[] = [
   // ── GPT-5.6 family ─────────────────────────────────────────────────────────
   // Reasoning models. Three facts make them different in kind from everything
   // above, and all are encoded here rather than discovered at runtime:
+=======
+/** The GPT-5.6 family's regional-processing list covers the UAE as well as US/EU. */
+const US_EU_AE: readonly string[] = ['us', 'eu', 'ae'];
+
+/**
+ * THE PLATFORM MODEL ALLOW-LIST.
+ *
+ * Exactly two models are permitted anywhere in this platform:
+ *
+ *   gpt-5.6-luna  — "GPT-5.6 Luna"   (ECONOMY tier)
+ *   gpt-5.6-terra — "GPT-5.6 Terra"  (POWERFUL tier)
+ *
+ * Nothing else may be stored on an agent row, named in an environment
+ * variable, selected in `/platform/system-settings`, chosen by the router, or
+ * dispatched to a provider. Every one of those gates is DERIVED from this
+ * array (see `AI_MODEL_IDS` / `AI_MODEL_IDS_ALL` / `allowedModelId`), so
+ * this list is the one place the policy is written down.
+ *
+ * The GPT-4.x family (`gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, `gpt-4.1-mini`) was
+ * removed here. It is deliberately still PRICED in `AiPriceCatalogService`:
+ * historical `ai_cost_entries` rows were written against those ids and must
+ * keep pricing identically when the ledger is re-read. A catalog entry prices
+ * a past turn; it has never made a model selectable — only this array does.
+ * Migration `AiModelPolicyLunaTerra` rewrites every persisted GPT-4.x value.
+ */
+export const AI_MODEL_REGISTRY: readonly AiModelDefinition[] = [
+  // ── GPT-5.6 family ─────────────────────────────────────────────────────────
+  // Reasoning models. Two facts make them different in kind from the GPT-4.x
+  // family this list used to also carry, and both are encoded here rather than
+  // discovered at runtime:
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   //
   //  1. `supportsTemperature: false` — the family rejects ANY non-default
   //     temperature. `OpenAiChatProvider` always sent `temperature: 0.2`, so
@@ -344,3 +381,44 @@ export const AI_MODEL_REGISTRY_GA: readonly AiModelDefinition[] =
 export function modelsForTier(tier: AiModelDefinition['tier']): AiModelDefinition[] {
   return AI_MODEL_REGISTRY_GA.filter((m) => m.tier === tier);
 }
+<<<<<<< HEAD
+=======
+
+// ───────────────────────────── Model policy ─────────────────────────────── //
+
+/**
+ * Canonicalize an id/alias to an ALLOWED model id, or `undefined`.
+ *
+ * The one predicate the whole platform's model policy is expressed with:
+ * membership of `AI_MODEL_REGISTRY`. It returns the CANONICAL id rather than a
+ * boolean so a caller cannot accidentally forward the raw string it was handed
+ * — `allowedModelId(' GPT-5.6-Luna ')` is `'gpt-5.6-luna'`, and everything else
+ * is `undefined`.
+ */
+export function allowedModelId(id?: string | null): string | undefined {
+  return findModel(id)?.id;
+}
+
+/**
+ * The model a decision falls back to when nothing else resolves to an allowed
+ * one — the registry's own first ECONOMY entry (`gpt-5.6-luna`).
+ *
+ * It exists so `AiModelRouterService` has somewhere legal to land in EVERY
+ * branch, including the ones that used to hand an unregistered string straight
+ * through to the provider. Derived, never written down twice: retiring the
+ * cheapest model moves this with it.
+ */
+export const DEFAULT_AI_MODEL_ID: string = (
+  modelsForTier('ECONOMY')[0] ?? AI_MODEL_REGISTRY_GA[0]
+).id;
+
+/**
+ * The tier's own default, falling back to {@link DEFAULT_AI_MODEL_ID} for a
+ * tier no model currently occupies (today: STANDARD). Used by the router so
+ * "no configured tier model" degrades to an allowed model of the right weight
+ * instead of to whatever string happened to be stored.
+ */
+export function defaultModelForTier(tier: AiModelDefinition['tier']): string {
+  return (modelsForTier(tier)[0] ?? findModel(DEFAULT_AI_MODEL_ID)!).id;
+}
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

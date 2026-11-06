@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 import { Injectable, Logger } from '@nestjs/common';
+=======
+import { Injectable } from '@nestjs/common';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { DataSource } from 'typeorm';
 
 import { AppError, ErrorCode } from '../../common/errors';
@@ -61,7 +65,10 @@ import {
  */
 @Injectable()
 export class SupportActionsService {
+<<<<<<< HEAD
   private readonly logger = new Logger(SupportActionsService.name);
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   constructor(
     private readonly clinics: SupportClinicResolver,

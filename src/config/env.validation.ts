@@ -1,6 +1,14 @@
 import * as Joi from 'joi';
 
+<<<<<<< HEAD
 import { AI_MODEL_IDS_ALL } from '../modules/ai/routing/ai-model-registry';
+=======
+import {
+  AI_MODEL_IDS_ALL,
+  DEFAULT_AI_MODEL_ID,
+} from '../modules/ai/routing/ai-model-registry';
+import { formatFromAddress } from '../modules/email/email.config';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 export const validate = (config: Record<string, unknown>) => {
   const schema = Joi.object({
@@ -8,9 +16,18 @@ export const validate = (config: Record<string, unknown>) => {
       .valid('development', 'production', 'test')
       .default('development'),
 
+    // HTTP listen port for the API process root (`main.ts`: `app.listen(port,
+    // '0.0.0.0')`). The default here is byte-identical to main.ts's own
+    // `process.env.PORT ?? 3000` fallback, so adding it changes no behaviour —
+    // what it adds is a BOOT-TIME error on a non-numeric / out-of-range value,
+    // instead of the opaque `ERR_SOCKET_BAD_PORT` a bad platform variable used
+    // to produce after the whole DI graph had already been constructed.
+    PORT: Joi.number().port().default(3000),
+
     DATABASE_URL: Joi.string().required(),
 
     TYPEORM_SYNCHRONIZE: Joi.string().valid('true', 'false').default('false'),
+<<<<<<< HEAD
 
     // AI-011: raw SQL logging (parameter values included) writes tenant data
     // and secrets to console output. The production fail-fast below (mirroring
@@ -18,6 +35,49 @@ export const validate = (config: Record<string, unknown>) => {
     // boot-time error, not a runtime risk. Unchanged outside production.
     TYPEORM_LOGGING: Joi.string().valid('true', 'false').default('false'),
 
+=======
+
+    // P0.3 RULE 3 / RULE 11.7, scoped P0.6 (SCHEMA-011). Waives the guard
+    // that refuses to boot with synchronize on against a database the
+    // migration chain provisioned (a non-empty `migrations` table). Only
+    // reachable when TYPEORM_SYNCHRONIZE is already true, which production
+    // refuses outright — so this can never widen production behaviour.
+    //
+    // P0.6: a bare `true` used to waive the guard for WHATEVER database
+    // `DATABASE_URL` happened to name — a `.env` copied to, or a
+    // `DATABASE_URL` repointed at, a staging/QA/restored-backup database
+    // would silently inherit the waiver too. The value must now be the
+    // TARGET DATABASE'S OWN NAME (see `assertSynchronizeIsSafeForTarget` in
+    // `typeorm.config.ts`, which also requires a loopback host) — `'true'`
+    // is rejected below, at validation time, before any DB connection is
+    // even attempted.
+    TYPEORM_SYNCHRONIZE_ALLOW_MIGRATED_DB: Joi.string()
+      .allow('')
+      .default('false'),
+
+    // AI-011: raw SQL logging (parameter values included) writes tenant data
+    // and secrets to console output. The production fail-fast below (mirroring
+    // the AUTH_EXPOSE_RESET_TOKEN pattern) makes enabling this in production a
+    // boot-time error, not a runtime risk. Unchanged outside production.
+    TYPEORM_LOGGING: Joi.string().valid('true', 'false').default('false'),
+
+    // Opt-IN escape hatch for the NODE_ENV=test override in typeorm.config.ts.
+    // Without it, an inherited `TYPEORM_LOGGING=true` from a tracked `.env`
+    // silently turns every test/load run into a measurement of the logger.
+    TYPEORM_LOGGING_IN_TEST: Joi.string().valid('true', 'false'),
+
+    // P0.3 SCHEMA-004 / RULE 5. When a REQUIRED DB-enforced integrity guard
+    // could not be installed at boot, readiness always reports
+    // status="degraded" with a count (never an object name — the route is
+    // public). This escalates that to HTTP 503 for an orchestrator that
+    // routes traffic on readiness and wants fail-closed behaviour. Default
+    // false: pulling every instance out of rotation turns a missing index
+    // into a total outage, which is not automatically the better trade.
+    SCHEMA_GUARD_FAIL_READINESS: Joi.string()
+      .valid('true', 'false')
+      .default('false'),
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // Default 15 (raised from 10 — Phase 0 correction, measured; see
     // docs/CACHING_QUEUES_AUDIT.md §0.3). Each deployment (API, critical
     // worker, dispatch worker — see WORKER_ROLE below) may override this
@@ -52,6 +112,18 @@ export const validate = (config: Record<string, unknown>) => {
     // measured evidence this is based on.
     API_CLUSTER_WORKERS: Joi.number().integer().min(1).max(8).default(1),
 
+<<<<<<< HEAD
+=======
+    // P1.1 — OPTIONAL, purely informational. This application has no way to
+    // read Postgres's own `max_connections` setting, so the boot-time
+    // capacity estimate in cluster-bootstrap.ts falls back to a fixed
+    // threshold guess when this is unset. Supplying the real value (`SHOW
+    // max_connections;`, run by an operator — read-only) turns that guess
+    // into a precise percentage. See
+    // tests/load/reports/P1.1_CAPACITY_WORKSHEET.md.
+    DB_MAX_CONNECTIONS: Joi.number().integer().min(10),
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // Redis / BullMQ. REQUIRED — the @Global QueueModule constructs
     // `ProducerQueues` (which throws without a REDIS_URL) unconditionally in
     // BOTH process roots (API and worker), so there has never actually been a
@@ -151,6 +223,27 @@ export const validate = (config: Record<string, unknown>) => {
     AI_WS_RATE_LIMIT_GUEST_MAX_TURNS: Joi.number().min(1).default(15),
     AI_WS_RATE_LIMIT_GUEST_WINDOW_SECONDS: Joi.number().min(1).default(60),
 
+<<<<<<< HEAD
+=======
+    // F-16 (audit 2026-09): abuse bounds beyond the per-identity limits above.
+    // `min(0)` on all of them — 0 switches the bound off, the operator's escape
+    // hatch. Values are sizing defaults, not policy; tune to real traffic.
+    //  - GUEST_SOURCE: turns per network ADDRESS per window, across every guest
+    //    identity that address mints. Only meaningful when the address the server
+    //    sees is the visitor's — behind a proxy that does not forward it, every
+    //    visitor shares one address, so size it for the whole site or set 0.
+    //  - GUEST_DAILY_TURN_BUDGET: platform-wide anonymous turns per UTC day.
+    //  - WHATSAPP_CONTACT_*: one patient number on one clinic's line.
+    AI_WS_RATE_LIMIT_GUEST_SOURCE_MAX_TURNS: Joi.number().min(0).default(200),
+    AI_WS_RATE_LIMIT_GUEST_SOURCE_WINDOW_SECONDS: Joi.number()
+      .min(1)
+      .default(600),
+    AI_GUEST_DAILY_TURN_BUDGET: Joi.number().min(0).default(20000),
+    AI_WHATSAPP_CONTACT_MAX_TURNS: Joi.number().min(0).default(20),
+    AI_WHATSAPP_CONTACT_WINDOW_SECONDS: Joi.number().min(1).default(60),
+    AI_WHATSAPP_CONTACT_DAILY_MAX_TURNS: Joi.number().min(0).default(300),
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // AI-009 (FR-044, FR-091, SD-1): output-side system-prompt/tool-schema
     // disclosure check — a local, dependency-free token-shingle overlap
     // ratio (never an embedding call or LLM judge — FR-092, FR-093,
@@ -170,6 +263,28 @@ export const validate = (config: Record<string, unknown>) => {
     // Floored at 1 day so an unset/zero value can never mean "no grace at
     // all" (FR-B007g — configurable, never hardcoded, and never silently zero).
     SUBSCRIPTION_GRACE_DAYS: Joi.number().min(1).default(14),
+<<<<<<< HEAD
+=======
+    // Local-dev escape hatch ONLY (ignored in production): lets a paid plan go ACTIVE with no
+    // payment when no checkout provider exists. Off by default.
+    SUBSCRIPTION_ALLOW_UNPAID_STUB: Joi.boolean().default(false),
+    // Days a paid-plan subscription may wait in PENDING_PAYMENT before it is cancelled. 0 = never.
+    SUBSCRIPTION_PENDING_PAYMENT_TTL_DAYS: Joi.number()
+      .integer()
+      .min(0)
+      .max(365)
+      .default(7),
+
+    // Free-access lifecycle notices (start + 48h expiry warning) rollout
+    // kill switch. Defaults ON; set to 'false' to stop `grant()` from writing
+    // a start-notice outbox row and stop the expiry sweep from claiming
+    // anything — see FreeAccessNoticeService's docblock for why this exists
+    // (deploy-order safety: the worker must know the job name before any API
+    // instance starts enqueueing it).
+    FREE_ACCESS_NOTICES_ENABLED: Joi.string()
+      .valid('true', 'false')
+      .default('true'),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     JWT_ACCESS_SECRET: Joi.string().required(),
     JWT_REFRESH_SECRET: Joi.string().required(),
@@ -243,6 +358,27 @@ export const validate = (config: Record<string, unknown>) => {
     // means host-only cookies, the existing default.
     COOKIE_DOMAIN: Joi.string().hostname(),
 
+<<<<<<< HEAD
+=======
+    // Residency plan P9 — scope of the readable `csrf_token` / session-hint
+    // cookie ONLY (cookie.service.ts `csrfDomain`). Unset falls back to
+    // COOKIE_DOMAIN, so nothing changes until it is set. Lets the SPA on the app
+    // host read the hint while the access/refresh cookies stay host-only on the
+    // API host. Bare hostname, NO leading dot (`example.com`, not `.example.com`
+    // — the latter fails `hostname()`; browsers treat both the same).
+    CSRF_COOKIE_DOMAIN: Joi.string().hostname(),
+
+    // Contract C10 (Marketplace) — per-cookie override for the TWO anonymous
+    // patient cookies only: `guest_token` (guest-chat.controller.ts) and
+    // `booking_session_id` (public-booking.controller.ts). `CookieService`
+    // (access_token/refresh_token/csrf_token, the STAFF session cookies) is
+    // never touched by these — see that file's own docstring. Defaulting to
+    // the existing global COOKIE_SAMESITE/COOKIE_DOMAIN values means no
+    // current deployment changes behaviour until these are explicitly set.
+    PUBLIC_COOKIE_SAMESITE: Joi.string().valid('lax', 'strict', 'none'),
+    PUBLIC_COOKIE_DOMAIN: Joi.string().hostname(),
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // Password-reset token lifetime, minutes (auth.service.ts:577). A
     // simple static default (unlike the two above) — matches the file's
     // existing plain `.default()` idiom, and is byte-identical to the
@@ -276,6 +412,23 @@ export const validate = (config: Record<string, unknown>) => {
     // failure rather than a silently disabled control or a zero-TTL key.
     AUTH_LOGIN_MAX_FAILED_ATTEMPTS: Joi.number().integer().min(1).default(5),
     AUTH_LOGIN_LOCKOUT_TTL_SECONDS: Joi.number().integer().min(1).default(900),
+<<<<<<< HEAD
+=======
+    // RL-05: when the client address is known the threshold above applies
+    // to (email + client); this is the email-wide ceiling across addresses.
+    AUTH_LOGIN_IDENTITY_BACKSTOP_ATTEMPTS: Joi.number()
+      .integer()
+      .min(1)
+      .default(20),
+
+    // RL-08: the outbox relay and on-demand exports hold back once Redis
+    // memory reaches this share of maxmemory (noeviction fails every write
+    // at 100 %). Kept above the 75 % CloudWatch alarm so the alarm fires first.
+    QUEUE_ENQUEUE_MAX_REDIS_MEMORY_PERCENT: Joi.number()
+      .min(50)
+      .max(99)
+      .default(85),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     // ── Refresh-token rotation (AUTH-001/002/003 remediation) ─────────────
     // The bounded retry window that lets a client whose refresh RESPONSE was
@@ -354,6 +507,13 @@ export const validate = (config: Record<string, unknown>) => {
     // telemetry in either repository can supply, so guessing a production
     // default here is exactly the condition that fail-fast removes.
     AUTH_REGISTER_OWNER_ENDPOINT_CEILING: Joi.number().integer().min(1),
+<<<<<<< HEAD
+=======
+    // RL-07: optional per-client (resolved address) layer, checked before the
+    // ceiling above. Unset = off. Enable only once the edge token (RL-01) is
+    // live — before that, browser sign-ups share Vercel egress addresses.
+    AUTH_REGISTER_OWNER_MAX_PER_CLIENT: Joi.number().integer().min(1),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     AUTH_REGISTER_OWNER_WINDOW_SECONDS: Joi.number()
       .integer()
       .min(60)
@@ -372,12 +532,28 @@ export const validate = (config: Record<string, unknown>) => {
       .max(65536)
       .default(4096),
 
+<<<<<<< HEAD
     // ── Payments / Moyasar (PLATFORM-level only) ──────────────────────────
+=======
+    // ── Client-address trust (SEC-02) ─────────────────────────────────────
+    // Number of reverse-proxy hops Express may trust for `req.ip`. 0 keeps the
+    // legacy behaviour (socket peer). 1 = trust exactly the AWS ALB, which
+    // appends the true peer to X-Forwarded-For. Deliberately capped at 1: a
+    // larger count would trust a caller-controlled header entry. See
+    // src/config/trust-proxy.ts.
+    TRUST_PROXY_HOPS: Joi.number().integer().valid(0, 1).default(0),
+    // Optional shared secret proving a request came through the trusted edge
+    // (Vercel rewrite). Unset = inert. Requires TRUST_PROXY_HOPS=1.
+    EDGE_PROXY_TOKEN: Joi.string().min(32).max(256),
+
+    // ── Payments / Tap (PLATFORM-level only) ──────────────────────────
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     // PAYMENT_PROVIDER is the single, central gateway selection. In dev/test
     // the keys may stay unset (the factory falls back to the Noop provider so
     // the app boots and runs without a live integration); in PRODUCTION a real
     // provider with missing essential keys fails the boot — see the explicit
     // check after schema validation below.
+<<<<<<< HEAD
     PAYMENT_PROVIDER: Joi.string().valid('moyasar', 'noop').default('moyasar'),
     MOYASAR_SECRET_KEY: Joi.string().allow('', null),
     MOYASAR_PUBLISHABLE_KEY: Joi.string().allow('', null),
@@ -389,6 +565,64 @@ export const validate = (config: Record<string, unknown>) => {
     MOYASAR_MARKETPLACE_ENABLED: Joi.string()
       .valid('true', 'false')
       .default('false'),
+=======
+    // `.empty('')`: an empty `PAYMENT_PROVIDER=` line means "unset" (default), not an
+    // invalid value that would refuse to boot. `tap` is the default.
+    PAYMENT_PROVIDER: Joi.string()
+      .valid('tap', 'noop')
+      .empty('')
+      .default('tap'),
+    // Tap Payments (platform-level, https://developers.tap.company). Secret keys
+    // are validated by PREFIX in the post-validation block below — never with a
+    // Joi pattern, whose error message would echo the secret into boot logs.
+    // TAP_ENV has no default here on purpose: production + tap must set it
+    // explicitly (PaymentsConfig falls back to 'sandbox' for dev only).
+    TAP_ENV: Joi.string().valid('sandbox', 'live').empty(''),
+    TAP_MERCHANT_ID: Joi.string().allow('', null),
+    TAP_TEST_SECRET_KEY: Joi.string().allow('', null),
+    TAP_TEST_PUBLIC_KEY: Joi.string().allow('', null),
+    TAP_LIVE_SECRET_KEY: Joi.string().allow('', null),
+    TAP_LIVE_PUBLIC_KEY: Joi.string().allow('', null),
+    TAP_PLATFORM_ID: Joi.string().allow('', null),
+    TAP_WEBHOOK_URL: Joi.string().allow('', null),
+    TAP_API_BASE: Joi.string().allow('', null),
+    TAP_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1000).max(120000),
+    // Branch map picker address lookup (Geoapify). Key is server-side only;
+    // unset => the lookup answers "not configured" and the form is filled by hand.
+    GEOCODER_PROVIDER: Joi.string().valid('geoapify').empty(''),
+    GEOAPIFY_API_KEY: Joi.string().allow('', null),
+    GEOAPIFY_API_BASE: Joi.string()
+      .uri({ scheme: ['http', 'https'] })
+      .allow('', null),
+    GEOCODER_TIMEOUT_MS: Joi.number().integer().min(500).max(30000),
+    GEOCODER_RATE_LIMIT_PER_MIN: Joi.number().integer().min(1).max(600),
+    // Opt-in payable window for a hosted charge (Tap allows 5–60 minutes).
+    TAP_CHARGE_EXPIRY_MINUTES: Joi.number().integer().min(5).max(60),
+    // Clinic-not-present renewals + card saving. Off until Tap has activated
+    // Save Card and non-3DS merchant-initiated charges on the account.
+    TAP_RECURRING_ENABLED: Joi.boolean()
+      .truthy('true')
+      .falsy('false')
+      .empty(''),
+    // Patient booking payments, settled by Tap straight to each clinic's merchant
+    // (Tap Platform). Off until the platform is activated (TAP_PLATFORM_ID) and a
+    // clinic has been onboarded and approved.
+    TAP_BOOKING_PAYMENTS_ENABLED: Joi.boolean()
+      .truthy('true')
+      .falsy('false')
+      .empty(''),
+    // Decision D-2: minutes after which a booking still waiting for payment is cancelled
+    // to release its slot. 0 switches the sweep off.
+    UNPAID_BOOKING_TTL_MINUTES: Joi.number().integer().min(0).max(1440).default(15),
+    // FIN-P4: strict equality between the merchant Tap echoes and the clinic's merchant.
+    TAP_STRICT_MERCHANT_ECHO: Joi.boolean()
+      .truthy('true')
+      .falsy('false')
+      .empty(''),
+    // [OPTIONAL] Tap documents a separate "segment" secret key for the Lead /
+    // Connect (clinic onboarding) calls. Unset = the active merchant secret key.
+    TAP_SEGMENT_SECRET_KEY: Joi.string().allow('', null),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     // Marketplace platform commission frozen onto each payment at capture.
     // Both default to 0 (platform takes no cut) until a fee policy is set.
@@ -396,27 +630,52 @@ export const validate = (config: Record<string, unknown>) => {
     PLATFORM_FEE_FIXED: Joi.number().min(0).default(0),
 
     // Refund reaper (R2) sweep thresholds, minutes.
-    REFUND_REAPER_STALE_MIN: Joi.number().min(1).default(10),
-    REFUND_REAPER_HARDFAIL_MIN: Joi.number().min(1).default(120),
+    // REFUND_REAPER_STALE_MIN: Joi.number().min(1).default(10),
+    // REFUND_REAPER_HARDFAIL_MIN: Joi.number().min(1).default(120),
     // Payment reconciliation sweep thresholds, minutes (stale PENDING payments
     // re-verified against the gateway; hard threshold pages an operator).
-    PAYMENTS_RECON_STALE_MIN: Joi.number().min(1).default(15),
-    PAYMENTS_RECON_HARDFAIL_MIN: Joi.number().min(1).default(240),
+    // PAYMENTS_RECON_STALE_MIN: Joi.number().min(1).default(15),
+    // PAYMENTS_RECON_HARDFAIL_MIN: Joi.number().min(1).default(240),
 
-    // ── Email (Resend by default; provider behind an abstraction) ─────────
+    // ── Email (Amazon SES is the only provider) ───────────────────────────
     // `enabled` defaults to ON in production, OFF in dev (no-op provider) unless
     // EMAIL_ENABLED is set explicitly. EMAIL_SYNC=true delivers inline instead of
     // via the worker (for API-only deployments).
-    EMAIL_PROVIDER: Joi.string().valid('resend', 'noop').default('resend'),
     EMAIL_ENABLED: Joi.string().valid('true', 'false'),
     EMAIL_SYNC: Joi.string().valid('true', 'false').default('false'),
-    RESEND_API_KEY: Joi.string().allow('', null),
     EMAIL_FROM: Joi.string().allow('', null),
     EMAIL_FROM_NAME: Joi.string().allow('', null),
     EMAIL_REPLY_TO: Joi.string().allow('', null),
     EMAIL_DEFAULT_LOCALE: Joi.string().default('en'),
     // Base URL used to build links inside emails (falls back to FRONTEND_ORIGIN).
     APP_URL: Joi.string().allow('', null),
+    // Phase 11 (US7, T134) — HMAC secret for the stateless unsubscribe token
+    // (identifies a (tenant, email) pair only). Optional: falls back to
+    // JWT_ACCESS_SECRET (always required/present) so no new mandatory
+    // deployment secret is introduced; set explicitly to use a dedicated key.
+    EMAIL_UNSUBSCRIBE_SECRET: Joi.string().allow('', null),
+    // ── Amazon SES ────────────────────────────────────────────────────────
+    // No credentials here: the SDK resolves the runtime IAM role (ECS task
+    // role). Region falls back to AWS_REGION. The timeout is capped below
+    // BullMQ's 30 s job lock: a send that outlives the lock gets the job
+    // stall-requeued and delivered twice.
+    // SES_FEEDBACK_QUEUE_URL turns on the worker's bounce/complaint consumer
+    // (SES → SNS → SQS); unset = consumer idle.
+    SES_REGION: Joi.string().allow('', null),
+    SES_CONFIGURATION_SET: Joi.string().allow('', null),
+    SES_HTTP_TIMEOUT_MS: Joi.number().integer().min(1000).max(25000),
+    SES_FEEDBACK_QUEUE_URL: Joi.string().uri().allow('', null),
+    // Set by the platform (ECS task definition); used by the S3/SES/SQS clients.
+    AWS_REGION: Joi.string().allow('', null),
+
+    // ── Localization (CAP-I18N) ────────────────────────────────────────────
+    // Platform-wide default locale (AD-09 step 4: the last fallback in the
+    // frontend's URL segment -> cookie -> Accept-Language -> default resolution
+    // order) — constrained to the supported-locale set, unlike the looser
+    // free-form EMAIL_DEFAULT_LOCALE above. Backend-rendered content (T156)
+    // reads this the same way EMAIL_DEFAULT_LOCALE is read; no second locale
+    // mechanism is introduced (LR-003).
+    DEFAULT_LOCALE: Joi.string().valid('en', 'ar').default('en'),
 
     // ── Localization (CAP-I18N) ────────────────────────────────────────────
     // Platform-wide default locale (AD-09 step 4: the last fallback in the
@@ -446,6 +705,21 @@ export const validate = (config: Record<string, unknown>) => {
       .pattern(/^v\d+\.\d+$/)
       .default('v21.0'),
     META_WEBHOOK_VERIFY_TOKEN: Joi.string().allow('', null),
+    // Per-IP budget for POST /whatsapp/webhooks/events (Meta delivers every
+    // clinic's events from a few shared addresses). The HMAC check, not this, is
+    // the flood defence. See `eventsThrottleLimit`.
+    // A claimed AI turn untouched this long is presumed dead and recoverable.
+    // Keep it above WHATSAPP_AI_TURN_DEADLINE_MS plus one provider timeout.
+    AI_REQUEST_STALE_MS: Joi.number().integer().min(1000).default(180000),
+    // After this, a WhatsApp AI turn starts no further tool round and wraps up.
+    WHATSAPP_AI_TURN_DEADLINE_MS: Joi.number()
+      .integer()
+      .min(1000)
+      .default(60000),
+    WHATSAPP_WEBHOOK_THROTTLE_PER_MIN: Joi.number()
+      .integer()
+      .min(1)
+      .default(3000),
     META_HTTP_TIMEOUT_MS: Joi.number().min(1000).default(10000),
 
     // Legacy aliases for the two webhook secrets, still honoured by MetaConfig
@@ -466,7 +740,31 @@ export const validate = (config: Record<string, unknown>) => {
     // All optional: with no key the AI falls back to the Noop provider and RAG
     // degrades to keyword search, so the app still boots & runs.
     OPENAI_API_KEY: Joi.string().allow('', null),
-    OPENAI_CHAT_MODEL: Joi.string().default('gpt-4o'),
+    // F-22: renamed from `OPENAI_CHAT_MODEL`, which was named like the
+    // platform's effective chat model but never was one — `AiModelRouterService`
+    // always supplies `request.model` from `ai.default_model`
+    // (`/platform/settings`), so the old name was actively misleading. Still
+    // constrained to the registry so it can never put an unauthorized model in
+    // front of live traffic. Its two real jobs now: (1) the model applied when
+    // a request names none at all (rare — only callers that bypass the router),
+    // and (2) the model `OpenAiChatProvider`'s circuit breaker substitutes to
+    // when the routed model trips (see AI_CIRCUIT_BREAKER_* below).
+    AI_FALLBACK_MODEL: Joi.string()
+      .valid(...AI_MODEL_IDS_ALL)
+      .default(DEFAULT_AI_MODEL_ID),
+    // F-22: consecutive-failure threshold / cooldown for the per-model circuit
+    // breaker in `OpenAiChatProvider`. Unproven live — a first sizing guess,
+    // not a measured value; tune once real failure-rate data exists.
+    AI_CIRCUIT_BREAKER_THRESHOLD: Joi.number()
+      .integer()
+      .min(1)
+      .max(20)
+      .default(3),
+    AI_CIRCUIT_BREAKER_COOLDOWN_MS: Joi.number()
+      .integer()
+      .min(1000)
+      .max(600000)
+      .default(60000),
     OPENAI_EMBEDDING_MODEL: Joi.string().default('text-embedding-3-small'),
     // Must match the vector(N) column dimension created by the pgvector bootstrap.
     OPENAI_EMBEDDING_DIM: Joi.number().default(1536),
@@ -530,6 +828,7 @@ export const validate = (config: Record<string, unknown>) => {
     // compatibility spec. That is a deliberate, reversible, single-variable act,
     // unlike the tenant-facing surfaces (agent DTO, ai.default_model), which stay
     // GA-only.
+<<<<<<< HEAD
     AI_ECONOMY_MODEL: Joi.string()
       .valid(...AI_MODEL_IDS_ALL)
       .default('gpt-4.1-mini'),
@@ -541,6 +840,33 @@ export const validate = (config: Record<string, unknown>) => {
     // to the tier default, logging once; 'false' → pass it through unchanged
     // (legacy behaviour, for an operator mid-migration). The agent DTO blocks new
     // unregistered writes either way.
+=======
+    // Tier-preserving migration of the previous 'gpt-4.1-mini' default: that
+    // model was the registry's first ECONOMY entry and GPT-5.6 Luna is the
+    // ECONOMY entry of the permitted set. Derived, so retiring a model moves
+    // this with it instead of leaving a literal that no longer validates.
+    //
+    // No Joi default any more: a default made `AI_ECONOMY_MODEL` ALWAYS set, so
+    // with routing enabled it outranked `ai.default_model` and the platform
+    // setting was ignored. Unset now means "follow the platform setting" (then
+    // the tier's registry default); set means an explicit operator override.
+    AI_ECONOMY_MODEL: Joi.string()
+      .valid(...AI_MODEL_IDS_ALL)
+      .allow('', null),
+    AI_POWERFUL_MODEL: Joi.string()
+      .valid(...AI_MODEL_IDS_ALL)
+      .allow('', null),
+    // Whether an unregistered model string PERSISTED on an agent row
+    // (ai_agents.model) is ANNOUNCED when it is ignored. 'true' (default) logs
+    // it once per distinct value; 'false' ignores it silently.
+    //
+    // It used to also decide WHETHER it was ignored — 'false' passed the stored
+    // string through to the provider unchanged. It no longer can: an operator
+    // variable must not be able to re-open the platform's model policy, and the
+    // pass-through was the escape hatch that made that possible. The agent DTO
+    // blocks new unregistered writes, and migration AiModelPolicyLunaTerra
+    // rewrote the ones that already existed.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     AI_MODEL_ROUTING_STRICT: Joi.string()
       .valid('true', 'false')
       .default('true'),
@@ -615,27 +941,54 @@ export const validate = (config: Record<string, unknown>) => {
     // globally. Empty (default) ⇒ residency is driven purely by the tenant's own
     // deployment row.
     AI_RESIDENCY_REQUIRED_FEATURES: Joi.string().allow('').default(''),
+<<<<<<< HEAD
+=======
+    // Data minimisation in front of the model provider (residency plan P2).
+    // ON by default: names/phones/emails are tokenised before a request leaves
+    // the process and restored in the reply and in tool-call arguments; national
+    // IDs, Iqama and card numbers are removed. `false` is a regression kill-switch.
+    AI_MINIMIZER_ENABLED: Joi.string().valid('true', 'false').default('true'),
+    // Outbound WhatsApp content policy (residency plan P5). `enforce` refuses a
+    // send carrying a national ID / card / insurance number / credential, or a
+    // clinical term in a template variable; `monitor` only logs what it would
+    // have refused; `off` disables the check.
+    WHATSAPP_CONTENT_POLICY: Joi.string()
+      .valid('enforce', 'monitor', 'off')
+      .default('enforce'),
+    // MARKETING-category WhatsApp templates require the customer's recorded
+    // marketing consent at the single send seam (campaigns already did).
+    WHATSAPP_ENFORCE_MARKETING_OPT_IN: Joi.string()
+      .valid('true', 'false')
+      .default('true'),
+    // Appointment emails are minimal (date, time, clinic) by default; `true`
+    // restores service / doctor / cancellation-reason text (residency plan P8).
+    EMAIL_INCLUDE_HEALTH_DETAIL: Joi.string()
+      .valid('true', 'false')
+      .default('false'),
+    // Guest image reading (vision pass) sends the whole uploaded image to the
+    // model provider. OFF by default (residency plan P3); while off an image is
+    // reported unreadable and the widget offers to pass it to the clinic.
+    AI_VISION_ENABLED: Joi.string().valid('true', 'false').default('false'),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     RAG_TOP_K: Joi.number().default(5),
     // HNSW query-time recall/latency knob (higher = better recall, slower).
     HNSW_EF_SEARCH: Joi.number().default(60),
+    // F-08: minimum cosine similarity a vector-search chunk must clear to be
+    // shown to the model as knowledge. Without a floor, the ANN search always
+    // returns its top-K rows even when the best of them is a near-zero match
+    // to a question the knowledge base has nothing on.
+    RAG_MIN_SCORE: Joi.number().min(0).max(1).default(0.5),
     // Toggle to create/use the pgvector sidecar. If false (or extension missing),
     // RAG uses keyword fallback.
     AI_PGVECTOR_ENABLED: Joi.string().valid('true', 'false').default('true'),
 
-    // ── Cloudflare R2 object storage (S3-compatible, PRIVATE bucket) ──────
-    // Tenant verification documents (and any other private files) live here.
+    // ── Object storage (Amazon S3, PRIVATE bucket, runtime IAM role) ──────
     // Optional in the schema so the app boots without storage configured, BUT
-    // the /uploads routes fail CLOSED with 503 until all four are present.
-    // R2_PUBLIC_URL is unused for private buckets and kept only for parity.
-    R2_ACCOUNT_ID: Joi.string().allow('', null),
-    R2_ACCESS_KEY_ID: Joi.string().allow('', null),
-    R2_SECRET_ACCESS_KEY: Joi.string().allow('', null),
-    R2_BUCKET: Joi.string().allow('', null),
-    // R2 is region-agnostic; the SDK requires a region string — 'auto' is correct.
-    R2_REGION: Joi.string().default('auto'),
-    // Unused for private buckets (we serve signed URLs). Kept for parity.
-    R2_PUBLIC_BASE_URL: Joi.string().allow('', null),
+    // the /uploads routes fail CLOSED until S3_BUCKET and a region are present.
+    STORAGE_PROVIDER: Joi.string().valid('s3'),
+    S3_BUCKET: Joi.string().allow('', null),
+    S3_REGION: Joi.string().allow('', null),
     // Per-file upload cap in bytes (default 10 MB). Enforced by the multer
     // interceptor and re-checked in the controller.
     UPLOAD_MAX_BYTES: Joi.number()
@@ -668,12 +1021,185 @@ export const validate = (config: Record<string, unknown>) => {
     // (e.g. a `bearer_token` scrape config). Required in production; in
     // dev/test an unset token means the endpoint is open (matches this
     // repo's existing "unconfigured secret ⇒ dev-only warning, not a hard
+<<<<<<< HEAD
     // failure" convention for e.g. MOYASAR_WEBHOOK_SECRET).
+=======
+    // failure" convention).
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     METRICS_TOKEN: Joi.string().allow('', null),
     // Worker process only — the API exposes GET /metrics on its normal HTTP
     // port via MetricsController; the worker has no HTTP adapter at all (see
     // worker.ts), so it needs its OWN small listener on its own port.
     WORKER_METRICS_PORT: Joi.number().integer().min(1).default(9091),
+<<<<<<< HEAD
+=======
+
+    // ── Previously-unvalidated operational keys (production-readiness pass) ─
+    // Every key below was ALREADY read by shipped code — most of them through
+    // a direct `process.env.X ?? '<default>'` at a module's top level — but
+    // none was in this schema, so `allowUnknown: true` let a typo'd name or an
+    // out-of-range value through silently. Two deliberate constraints on this
+    // block, so it is a pure documentation/validation addition and not a
+    // behaviour change:
+    //
+    //   1. NO `.default()` anywhere in it. Several of these keys are read at
+    //      MODULE LOAD (e.g. `UPLOAD_MAX_BYTES` in
+    //      storage.constants.ts), which happens BEFORE ConfigModule validates
+    //      and writes defaults back into `process.env` — a default here would
+    //      therefore be silently ignored at exactly those call sites while
+    //      appearing authoritative in this file. Each call site keeps owning
+    //      its own fallback; this schema only rejects a value that is present
+    //      and wrong.
+    //   2. Shape only — the bounds mirror what the consuming code already
+    //      treats as usable, never a new policy.
+    //
+    // The operator-facing documentation for all of these lives in
+    // `.env.example`, which is generated against this file.
+
+    // Seeder-only super-admin bootstrap (seed/admin.seed.ts). Production skips
+    // admin creation entirely when unset — it never fabricates credentials.
+    ADMIN_EMAIL: Joi.string().allow('', null),
+    ADMIN_PASSWORD: Joi.string().allow('', null),
+
+    // Secondary APP_URL fallback, read only by the non-production test OAuth
+    // provider's redirect allow-list (oauth.registry.ts).
+    API_BASE_URL: Joi.string().allow('', null),
+
+    // Bounded wait for a pooled Postgres connection (typeorm.config.ts). Its
+    // own `config.get(..., 10000)` fallback stays the source of the default.
+    DB_POOL_CONNECTION_TIMEOUT: Joi.number().integer().min(1),
+
+    // P1.3 — `DbPoolMetricsService`'s sample interval (db_pool_total/idle/
+    // waiting gauges). Its own `config.get(..., 15000)` fallback stays the
+    // source of the default. A cheap in-process property read (`pg-pool`'s
+    // own counters, no query) — no need to make this configurably slow for
+    // load reasons the way DLQ/queue-depth polling is.
+    DB_POOL_METRICS_POLL_MS: Joi.number().integer().min(1000),
+
+    // Discrete connection parts — read ONLY by `seed/data-source.ts`, and ONLY
+    // when DATABASE_URL is unset (dev/CLI). Never set in production.
+    DB_HOST: Joi.string().allow('', null),
+    DB_PORT: Joi.number().port(),
+    DB_USERNAME: Joi.string().allow('', null),
+    DB_PASSWORD: Joi.string().allow('', null),
+    DB_NAME: Joi.string().allow('', null),
+    DB_LOGGING: Joi.string().valid('true', 'false'),
+
+    // Queue/worker knobs read straight from `process.env` in
+    // queue.constants.ts, queue-monitor.service.ts and outbox-relay.service.ts.
+    // QUEUE_ENV_PREFIX is the one that matters most in a multi-environment
+    // deployment: without it, two environments sharing one Redis database
+    // consume each other's jobs.
+    QUEUE_ENV_PREFIX: Joi.string().allow('', null),
+    QUEUE_BACKOFF_MAX_MS: Joi.number().integer().min(1),
+    QUEUE_LOG_COMPLETED: Joi.string().valid('true', 'false'),
+    // Logging & observability (LOGGING.md). Shape only, no defaults: the
+    // logger reads these before ConfigModule exists (log-config.ts applies
+    // and re-validates the defaults itself, so a bad value can never reach a
+    // log line). LOG_FORMAT is forced to json in deployed environments.
+    LOG_LEVEL: Joi.string().valid('debug', 'info', 'warn', 'error', 'fatal', 'silent'),
+    LOG_FORMAT: Joi.string().valid('json', 'pretty'),
+    LOG_ACCESS_CLIENT_IP: Joi.string().valid('full', 'truncated', 'off'),
+    LOG_HEARTBEAT_INTERVAL_MS: Joi.number().integer().min(0),
+    SERVICE_NAME: Joi.string().pattern(/^[a-z0-9][a-z0-9-]{0,63}$/),
+    APP_ENV: Joi.string().pattern(/^[a-z0-9][a-z0-9-]{0,31}$/),
+    APP_VERSION: Joi.string().pattern(/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/),
+    OTEL_ENABLED: Joi.string().valid('true', 'false'),
+    OTEL_TRACES_SAMPLER_ARG: Joi.number().min(0).max(1),
+    OTEL_EXPORTER_OTLP_ENDPOINT: Joi.string().uri({ scheme: ['http', 'https'] }).allow(''),
+    // LSA-03: tracing.ts refuses to start in production/staging unless the
+    // endpoint is https:// AND its host is listed here (comma-separated).
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: Joi.string()
+      .uri({ scheme: ['http', 'https'] })
+      .allow(''),
+    OTEL_ALLOWED_COLLECTOR_HOSTS: Joi.string().allow(''),
+    CAMPAIGN_GLOBAL_MAX_PER_SEC: Joi.number().min(1),
+    DLQ_POLL_MS: Joi.number().integer().min(1),
+    DLQ_WARN_THRESHOLD: Joi.number().integer().min(0),
+    METRICS_QUEUE_DEPTH_POLL_MS: Joi.number().integer().min(1),
+    OUTBOX_POLL_MS: Joi.number().integer().min(1),
+    OUTBOX_IDLE_MAX_MS: Joi.number().integer().min(1),
+    OUTBOX_BATCH: Joi.number().integer().min(1),
+    OUTBOX_MAX_ATTEMPTS: Joi.number().integer().min(1),
+    OUTBOX_RECOVERY_POLL_MS: Joi.number().integer().min(1),
+    OUTBOX_PUBLISHING_STUCK_MS: Joi.number().integer().min(1),
+
+    // Notification dispatch (notification-dispatch.service.ts, module-load).
+    NOTIF_RATE_PER_MIN: Joi.number().integer().min(1),
+    NOTIF_LOG_RETENTION_DAYS: Joi.number().integer().min(1),
+
+    // Residency plan P12 — retention targets with NO defaults (data-governance/
+    // retention-policy.ts). Unset = keep: how long a record may be kept is a legal
+    // input and is never guessed. A target runs only when its setting is given AND
+    // an operator runs `npm run retention:run` (a dry run unless --apply).
+    RETENTION_EMAIL_LOGS_DAYS: Joi.number().integer().min(1),
+    RETENTION_WHATSAPP_WEBHOOKS_DAYS: Joi.number().integer().min(1),
+    RETENTION_SCHEDULED_NOTIFICATION_VARIABLES_DAYS: Joi.number()
+      .integer()
+      .min(1),
+    RETENTION_AI_TRANSCRIPTS_DAYS: Joi.number().integer().min(1),
+
+    // Residency plan P13 — response deadline for a data-subject request, in days.
+    // No default: the legal period is a counsel input. Unset = no due date is set.
+    DSR_RESPONSE_DAYS: Joi.number().integer().min(1).max(365),
+
+    // Platform request/webhook logging + retention (api-logging.interceptor.ts,
+    // platform-maintenance.service.ts).
+    PLATFORM_API_LOG_ENABLED: Joi.string().valid('true', 'false'),
+    PLATFORM_API_LOG_SAMPLE: Joi.number().min(0).max(1),
+    PLATFORM_API_LOG_ERROR_PER_MIN: Joi.number().integer().min(0),
+    PLATFORM_API_LOG_RETENTION_DAYS: Joi.number().integer().min(1),
+    PLATFORM_WEBHOOK_LOG_RETENTION_DAYS: Joi.number().integer().min(1),
+
+    // Tenant access-policy rollout control (access-policy-mode.service.ts). An
+    // unrecognised value is already treated as `enforce` at runtime so a typo
+    // can never disable authorization; this makes it a loud boot error instead.
+    ACCESS_POLICY_MODE: Joi.string().valid('shadow', 'enforce'),
+    ACCESS_DECISION_CACHE_TTL_MS: Joi.number().integer(),
+    // Authenticated-principal cache (auth/principal-cache.service.ts); <= 0 disables it.
+    PRINCIPAL_CACHE_TTL_MS: Joi.number().integer(),
+
+    // Staff invitation lifetime, minutes (auth.service.ts).
+    STAFF_INVITATION_TTL_MIN: Joi.number().integer().min(5),
+
+    // Direct WhatsApp send provider (meta-whatsapp.provider.ts). Same version
+    // pattern as META_GRAPH_API_VERSION above.
+    WHATSAPP_API_VERSION: Joi.string().pattern(/^v\d+\.\d+$/),
+    WHATSAPP_HTTP_TIMEOUT_MS: Joi.number().integer().min(1000),
+
+    // LEGACY shared-number notification channel only
+    // (meta-whatsapp-cloud.provider.ts). The per-tenant Independent Tech
+    // Provider flow does not read these — they stay unset in this deployment
+    // model. Declared so a stray value is at least validated, never so that
+    // setting them is encouraged.
+    WHATSAPP_PHONE_NUMBER_ID: Joi.string().allow('', null),
+    WHATSAPP_ACCESS_TOKEN: Joi.string().allow('', null),
+
+    // Workflow HTTP-action timeout (workflow-action.executor.ts).
+    WORKFLOW_WEBHOOK_TIMEOUT_MS: Joi.number().integer().min(1),
+
+    // Integration-platform SSRF guard escape hatches + the in-memory test OAuth
+    // provider (integration-url-guard.ts, oauth.registry.ts). All three are
+    // no-ops outside production except the test provider; declared here so an
+    // accidental `1`/`yes` cannot read as "enabled" at one site and not another.
+    INTEGRATION_ALLOW_INSECURE_BASE_URL: Joi.string().valid('true', 'false'),
+    INTEGRATION_ALLOW_PRIVATE_BASE_URL: Joi.string().valid('true', 'false'),
+    INTEGRATION_OAUTH_TEST_PROVIDER: Joi.string().valid('true', 'false'),
+    // Explicit acknowledgement that production runs with SIMULATED payments (PAYMENT_PROVIDER=noop).
+    ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: Joi.string().valid('true', 'false'),
+
+    // The prompt sub-budget that was added after the AI block above was
+    // written. (`AI_PROMPT_ATTACHMENT_TOKENS`, `GUEST_ATTACHMENT_MAX_BYTES` and
+    // `AI_ATTACHMENT_VISION_MODEL` went with the chat file-upload feature;
+    // `allowUnknown: true` means a stale value in an operator's `.env` is
+    // ignored rather than failing boot.)
+    AI_PROMPT_BOOKING_CONTEXT_TOKENS: Joi.number().integer().min(0),
+
+    // Presence-only: the platform AI-monitoring screen reports whether these
+    // are configured. No code path in this repository calls either provider.
+    ANTHROPIC_API_KEY: Joi.string().allow('', null),
+    AZURE_OPENAI_API_KEY: Joi.string().allow('', null),
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 
   const { error, value } = schema.validate(config, {
@@ -683,6 +1209,63 @@ export const validate = (config: Record<string, unknown>) => {
 
   if (error) {
     throw new Error(`❌ Env validation error: ${error.message}`);
+  }
+
+<<<<<<< HEAD
+  // ── API documentation gating defaults (ZT-001) ────────────────────────────
+  // Resolved independently — each only defaults when genuinely unset, never
+  // from the other's value. Production defaults both to disabled (the fix:
+  // the internal document alone was serving 499 paths, unauthenticated, on
+  // every boot); non-production defaults both to enabled, preserving the
+  // existing developer/partner-onboarding workflow exactly.
+  if (value.ENABLE_API_DOCS === undefined) {
+    value.ENABLE_API_DOCS = value.NODE_ENV === 'production' ? 'false' : 'true';
+  }
+  if (value.ENABLE_INTEGRATION_DOCS === undefined) {
+    value.ENABLE_INTEGRATION_DOCS =
+      value.NODE_ENV === 'production' ? 'false' : 'true';
+  }
+
+  // ── Configuration fail-fasts (production only, ZT-005) ────────────────────
+  // Mirrors the payments fail-fast pattern below. Downgrading any of these to
+  // a warning is explicitly rejected — it recreates precisely the
+  // silently-wrong condition this finding exists to remove. Deployment note:
+  // this is a boot-behaviour change — an environment currently riding the
+  // `main.ts:79` `http://localhost:3000` default will refuse to start the
+  // moment this ships (plan.md § Deployment Hazards; gated on reading the
+  // deployed value first).
+  if (
+    value.NODE_ENV === 'production' &&
+    !String(value.FRONTEND_ORIGIN ?? '').trim()
+  ) {
+    throw new Error(
+      `❌ Env validation error: FRONTEND_ORIGIN is not set. Production cannot ` +
+        `boot without an explicit cross-origin allow-list — silently falling ` +
+        `back to a development origin is the condition this check removes. ` +
+        `Set FRONTEND_ORIGIN to a comma-separated list of allowed origins.`,
+    );
+  }
+
+=======
+  // ── Synchronize-migrated-DB waiver contract (P0.6 / SCHEMA-011) ───────────
+  // Rejected here, unconditionally, regardless of NODE_ENV or
+  // TYPEORM_SYNCHRONIZE — `true` is simply never a valid value for this
+  // variable under the new contract, so there is no case where letting it
+  // through and failing later (inside `assertSynchronizeIsSafeForTarget`,
+  // only reached when synchronize is actually on against a migrated DB) is
+  // more correct than failing here, at boot, immediately.
+  if (value.TYPEORM_SYNCHRONIZE_ALLOW_MIGRATED_DB === 'true') {
+    throw new Error(
+      `❌ Env validation error: TYPEORM_SYNCHRONIZE_ALLOW_MIGRATED_DB=true is ` +
+        `no longer accepted (P0.6) — a bare boolean waived the migrated-database ` +
+        `guard for WHATEVER database DATABASE_URL happened to name, which meant ` +
+        `a .env copied elsewhere, or a repointed DATABASE_URL, silently inherited ` +
+        `the waiver too. Set it to the exact database name from your ` +
+        `DATABASE_URL instead (e.g. "ziyarati") — the waiver now applies ONLY to ` +
+        `that specific database, and only when it is reached over a loopback ` +
+        `host (localhost/127.0.0.1/::1). See ` +
+        `tests/load/reports/P0.4_PRODUCTION_REPAIR_PLAN.md § 1.`,
+    );
   }
 
   // ── API documentation gating defaults (ZT-001) ────────────────────────────
@@ -719,6 +1302,7 @@ export const validate = (config: Record<string, unknown>) => {
     );
   }
 
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // `SameSite=None` without `Secure` is a combination modern browsers reject
   // outright, so accepting it silently produces an authentication outage
   // that presents as an unexplained application bug. `secure` (cookie
@@ -735,6 +1319,7 @@ export const validate = (config: Record<string, unknown>) => {
     );
   }
 
+<<<<<<< HEAD
   // ── Database TLS trust anchor fail-fast (production only, ZT-012) ─────────
   // Exactly one of the two forms — never both (ambiguous: which one is
   // actually in effect?), never neither (the silent-`rejectUnauthorized:
@@ -772,15 +1357,299 @@ export const validate = (config: Record<string, unknown>) => {
     if (!String(value.MOYASAR_WEBHOOK_SECRET ?? '').trim())
       missing.push('MOYASAR_WEBHOOK_SECRET');
     if (missing.length > 0) {
+=======
+  // Same rule, mirrored for the Marketplace's two public cookies (contract C10).
+  if (
+    value.PUBLIC_COOKIE_SAMESITE === 'none' &&
+    value.NODE_ENV !== 'production'
+  ) {
+    throw new Error(
+      `❌ Env validation error: PUBLIC_COOKIE_SAMESITE is "none" but NODE_ENV is ` +
+        `not "production", so guest_token/booking_session_id would be issued ` +
+        `without the Secure attribute. Use "lax" or "strict" outside production, ` +
+        `or run with NODE_ENV=production.`,
+    );
+  }
+
+  // ── Cross-site cookies require a production-grade origin allow-list ───────
+  // `SameSite=None` is a legitimate setting (a cross-site Marketplace, a
+  // separately hosted widget) and is NOT refused here. What it changes is who
+  // decides which sites may ride the visitor's session: the browser stops
+  // withholding the auth/guest cookie from other sites, so the only thing left
+  // is the server-side `FRONTEND_ORIGIN` check — REST CORS, and for the
+  // realtime socket the handshake `Origin` check in ws-handshake-admission.ts,
+  // which holds whatever SameSite says. That makes a weak allow-list the whole
+  // exposure: an `http://` or loopback entry would let a page served over
+  // cleartext, or from the visitor's own machine, use their session cross-site.
+  // `Secure` cookies are only ever set over https, so no working deployment
+  // needs such an entry alongside `none`. Names variables only, never values
+  // (the ZT-005 convention above).
+  if (
+    value.NODE_ENV === 'production' &&
+    (value.COOKIE_SAMESITE === 'none' ||
+      value.PUBLIC_COOKIE_SAMESITE === 'none')
+  ) {
+    const loopback = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+    const weakEntry = String(value.FRONTEND_ORIGIN ?? '')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .some((entry) => {
+        try {
+          const { protocol, hostname } = new URL(entry);
+          return (
+            protocol !== 'https:' ||
+            loopback.has(hostname) ||
+            hostname.endsWith('.localhost')
+          );
+        } catch {
+          return true;
+        }
+      });
+    if (weakEntry) {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       throw new Error(
-        `❌ Env validation error: PAYMENT_PROVIDER is "${value.PAYMENT_PROVIDER}" but ` +
-          `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not set. ` +
-          `Payments cannot run in production without gateway credentials. ` +
-          `Set the missing variable(s), or set PAYMENT_PROVIDER=noop to explicitly disable live payments.`,
+        `❌ Env validation error: COOKIE_SAMESITE or PUBLIC_COOKIE_SAMESITE is ` +
+          `"none" in production, which sends the session cookies cross-site — ` +
+          `so FRONTEND_ORIGIN must list only https origins on non-loopback ` +
+          `hosts. Remove the http:// or localhost entry, or use "lax".`,
       );
     }
   }
 
+<<<<<<< HEAD
+=======
+  // ── Database TLS trust anchor fail-fast (production only, ZT-012) ─────────
+  // Exactly one of the two forms — never both (ambiguous: which one is
+  // actually in effect?), never neither (the silent-`rejectUnauthorized:
+  // false` condition this finding removes). Certificate CONTENT is never
+  // inspected here — presence only.
+  if (value.NODE_ENV === 'production') {
+    const hasCaPath = !!String(value.DB_SSL_CA ?? '').trim();
+    const hasCaCert = !!String(value.DB_SSL_CA_CERT ?? '').trim();
+    if (!hasCaPath && !hasCaCert) {
+      throw new Error(
+        `❌ Env validation error: production requires exactly one of DB_SSL_CA ` +
+          `or DB_SSL_CA_CERT to be set. Database TLS must validate the server ` +
+          `certificate — refusing to silently accept any certificate.`,
+      );
+    }
+    if (hasCaPath && hasCaCert) {
+      throw new Error(
+        `❌ Env validation error: both DB_SSL_CA and DB_SSL_CA_CERT are set. ` +
+          `They are alternatives, not a pair — set exactly one so which trust ` +
+          `anchor is actually in effect is unambiguous.`,
+      );
+    }
+  }
+
+  // -- Production payment-provider / test-surface guards (CR-10, CR-28) ---------
+  // `PAYMENT_PROVIDER=noop` makes `paymentsLive` false, which switches OFF the
+  // factory's anti-simulation guard, and the Noop provider reports charges as
+  // succeeded without moving money. Reaching it in production by a stray env
+  // line is therefore refused; running production with payments deliberately
+  // simulated needs an explicit, greppable acknowledgement.
+  if (value.NODE_ENV === 'production') {
+    const problems: string[] = [];
+    if (
+      value.PAYMENT_PROVIDER === 'noop' &&
+      value.ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION !== 'true'
+    ) {
+      problems.push(
+        'PAYMENT_PROVIDER=noop simulates successful payments without moving money; set ' +
+          'PAYMENT_PROVIDER=tap, or ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION=true to run ' +
+          'production with simulated payments on purpose',
+      );
+    }
+    // TAP_ENV silently defaults to `sandbox`; a production deploy that forgot it would run on
+    // test keys with no signal. Real Tap needs the choice made out loud.
+    if (value.PAYMENT_PROVIDER === 'tap' && !value.TAP_ENV) {
+      problems.push(
+        'TAP_ENV is not set; production with PAYMENT_PROVIDER=tap must choose "live" or "sandbox" explicitly',
+      );
+    }
+    if (value.INTEGRATION_OAUTH_TEST_PROVIDER === 'true') {
+      problems.push(
+        'INTEGRATION_OAUTH_TEST_PROVIDER=true enables the no-network test OAuth provider and must not be set in production',
+      );
+    }
+    // An access token must never be verifiable with the refresh secret (or the reverse).
+    if (value.JWT_ACCESS_SECRET === value.JWT_REFRESH_SECRET) {
+      problems.push(
+        'JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be different values',
+      );
+    }
+    if (problems.length > 0) {
+      throw new Error(`❌ Env validation error: ${problems.join('; ')}.`);
+    }
+    for (const name of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET'] as const) {
+      if (String(value[name] ?? '').length < 32) {
+        // A warning, not a refusal: the deployed secrets' length has not been read yet, and refusing
+        // to boot on a rule that has never been checked against them would risk an outage.
+        console.warn(
+          `⚠️  ${name} is shorter than 32 characters. Rotate it to at least 32 random characters.`,
+        );
+      }
+    }
+  }
+
+  // FIN-S12 — NODE_ENV defaults to "development", and outside production an
+  // unconfigured subscription gateway binds the stub that marks invoices PAID with
+  // no money moved. A deployment that forgot NODE_ENV=production would do that
+  // silently. A public https APP_URL on a non-production boot with no usable Tap is the
+  // signature of that mistake; running it on purpose needs the same explicit
+  // acknowledgement production already uses for a simulator.
+  const tapKey =
+    value.TAP_ENV === 'live'
+      ? value.TAP_LIVE_SECRET_KEY
+      : value.TAP_TEST_SECRET_KEY;
+  const tapUsable =
+    value.PAYMENT_PROVIDER === 'tap' &&
+    !!String(tapKey ?? '').trim() &&
+    !!String(value.TAP_MERCHANT_ID ?? '').trim();
+  if (value.NODE_ENV === 'development' && !tapUsable) {
+    const appUrl = String(value.APP_URL ?? '');
+    let isPublicHttps = false;
+    try {
+      const u = new URL(appUrl);
+      const host = u.hostname;
+      isPublicHttps =
+        u.protocol === 'https:' &&
+        host !== 'localhost' &&
+        host !== '127.0.0.1' &&
+        host !== '[::1]' &&
+        !host.endsWith('.localhost') &&
+        !host.endsWith('.test');
+    } catch {
+      /* unset or not a URL: nothing to infer from */
+    }
+    if (
+      isPublicHttps &&
+      value.ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION !== 'true'
+    ) {
+      throw new Error(
+        `❌ Env validation error: APP_URL (${appUrl}) is a public https address but NODE_ENV is "development" and no real payment provider is selected — the simulated gateway would mark invoices PAID without charging. Set NODE_ENV=production (and PAYMENT_PROVIDER=tap), or ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION=true if this is a deliberate demo.`,
+      );
+    }
+  }
+
+  // ── Tap checks ───────────────────────────────────────────────────────────
+  // (a) Key PREFIXES, in every environment, whenever a key is present: a live key
+  //     pasted into the test slot (or the reverse) is how real money gets charged
+  //     from "sandbox", so it must not boot. Names only — never the value.
+  // (b) A webhook URL, when set in production, must be a public https URL.
+  //     Absent Tap variables never block boot; Tap operations fail clearly at
+  //     call time instead.
+  {
+    const tapTestKey = String(value.TAP_TEST_SECRET_KEY ?? '').trim();
+    const tapLiveKey = String(value.TAP_LIVE_SECRET_KEY ?? '').trim();
+    const tapProblems: string[] = [];
+    if (tapTestKey && !tapTestKey.startsWith('sk_test_')) {
+      tapProblems.push('TAP_TEST_SECRET_KEY must start with "sk_test_"');
+    }
+    if (tapLiveKey && !tapLiveKey.startsWith('sk_live_')) {
+      tapProblems.push('TAP_LIVE_SECRET_KEY must start with "sk_live_"');
+    }
+    // The segment key follows TAP_ENV like the merchant keys do (one variable,
+    // so it must match the environment that is active).
+    const tapSegmentKey = String(value.TAP_SEGMENT_SECRET_KEY ?? '').trim();
+    const tapSegmentPrefix = value.TAP_ENV === 'live' ? 'sk_live_' : 'sk_test_';
+    if (tapSegmentKey && !tapSegmentKey.startsWith(tapSegmentPrefix)) {
+      tapProblems.push(
+        `TAP_SEGMENT_SECRET_KEY must start with "${tapSegmentPrefix}" while TAP_ENV is ${value.TAP_ENV ?? 'sandbox'}`,
+      );
+    }
+    // Charging on a clinic's behalf needs the platform id Tap issues on
+    // activation; without it every clinic charge would be refused at run time,
+    // so refuse to boot the flag instead.
+    if (
+      value.TAP_BOOKING_PAYMENTS_ENABLED === true &&
+      !String(value.TAP_PLATFORM_ID ?? '').trim()
+    ) {
+      tapProblems.push(
+        'TAP_BOOKING_PAYMENTS_ENABLED is true but TAP_PLATFORM_ID is not set',
+      );
+    }
+
+    // Tap credentials are OPTIONAL at boot: an absent value must never stop the
+    // app from starting. A Tap operation that needs them fails with an
+    // actionable error at call time (PaymentGatewayFactory). Only a value that
+    // IS present is checked, so a malformed one is still refused.
+    const tapWebhookUrl = String(value.TAP_WEBHOOK_URL ?? '').trim();
+    if (value.NODE_ENV === 'production' && tapWebhookUrl) {
+      let ok = false;
+      try {
+        const u = new URL(tapWebhookUrl);
+        ok =
+          u.protocol === 'https:' &&
+          !['localhost', '127.0.0.1', '::1', '[::1]'].includes(u.hostname);
+      } catch {
+        ok = false;
+      }
+      if (!ok) {
+        tapProblems.push(
+          'TAP_WEBHOOK_URL must be a public https URL (Tap cannot post to localhost)',
+        );
+      }
+    }
+
+    // PAY-011: every Tap call carries `Authorization: Bearer <secret key>` to TAP_API_BASE.
+    // With the LIVE key in production, a changed value would hand that key to another host,
+    // so only Tap's own API (or nothing, the default) is accepted. Sandbox/lab stubs keep working.
+    const tapApiBase = String(value.TAP_API_BASE ?? '')
+      .trim()
+      .replace(/\/+$/, '');
+    if (
+      value.NODE_ENV === 'production' &&
+      value.TAP_ENV === 'live' &&
+      tapApiBase &&
+      tapApiBase !== 'https://api.tap.company'
+    ) {
+      tapProblems.push(
+        'TAP_API_BASE must be unset or https://api.tap.company when TAP_ENV=live in production',
+      );
+    }
+
+    // Same reasoning for the geocoder: every lookup carries the private Geoapify key in
+    // its query string, so in production only Geoapify's own API (or nothing, the
+    // default) is accepted. Local/lab stubs keep working outside production.
+    const geoapifyBase = String(value.GEOAPIFY_API_BASE ?? '')
+      .trim()
+      .replace(/\/+$/, '');
+    if (
+      value.NODE_ENV === 'production' &&
+      geoapifyBase &&
+      geoapifyBase !== 'https://api.geoapify.com'
+    ) {
+      tapProblems.push(
+        'GEOAPIFY_API_BASE must be unset or https://api.geoapify.com in production',
+      );
+    }
+
+    if (tapProblems.length > 0) {
+      throw new Error(
+        `❌ Env validation error: ${tapProblems.join('; ')}. ` +
+          `Set the variable(s) correctly or remove them.`,
+      );
+    }
+
+    // A LIVE secret key has no business in a development machine: the TAP_ENV and
+    // prefix checks keep it unused, but a copy of it lying in a dev .env is one typo
+    // from a real charge. A warning, never a failure (names only, no value); silent
+    // in production and under test.
+    if (
+      tapLiveKey &&
+      value.NODE_ENV !== 'production' &&
+      value.NODE_ENV !== 'test'
+    ) {
+      console.warn(
+        `⚠️  TAP_LIVE_SECRET_KEY is set while NODE_ENV=${value.NODE_ENV ?? 'unset'}. ` +
+          `It stays unused unless TAP_ENV=live — remove live keys from development environments.`,
+      );
+    }
+  }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // ── Credential-encryption fail-fast (production only, HRD-001) ────────────
   // Mirrors the payments fail-fast above (the reference pattern constitution
   // XXIX names). Without this key, provider credentials (WhatsApp/OAuth
@@ -862,6 +1731,21 @@ export const validate = (config: Record<string, unknown>) => {
     }
   }
 
+<<<<<<< HEAD
+=======
+  // ── Edge token needs the ALB hop to be trusted (SEC-02) ───────────────────
+  // The token only makes sense when Express resolves `req.ip` to the
+  // ALB-appended address; with hops=0 the edge check could never match and the
+  // operator would believe per-user throttling was on when it is not.
+  if (value.EDGE_PROXY_TOKEN && Number(value.TRUST_PROXY_HOPS) !== 1) {
+    throw new Error(
+      `❌ Env validation error: EDGE_PROXY_TOKEN is set but TRUST_PROXY_HOPS is ` +
+        `not 1. The edge token is only meaningful behind the ALB; set ` +
+        `TRUST_PROXY_HOPS=1 or unset EDGE_PROXY_TOKEN.`,
+    );
+  }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // ── Register-owner endpoint ceiling (production-required, ZT-006) ─────────
   // Mirrors the FRONTEND_ORIGIN fail-fast above (ZT-005 precedent): no value
   // here is safe to guess, because no registration-rate telemetry exists in
@@ -918,5 +1802,99 @@ export const validate = (config: Record<string, unknown>) => {
     );
   }
 
+<<<<<<< HEAD
+=======
+  // ── Transactional email sender fail-fast (production only) ────────────────
+  // Same ZT-005 posture as above. Email defaults to ON in production (see
+  // resolveEmailConfig), and every send happens in whichever process consumes
+  // the `email` queue — usually the WORKER, not the API. Production's worker
+  // ran for weeks with EMAIL_FROM="" while the API held a valid value: every
+  // email was rejected by the provider (invalid `from`), recorded as FAILED, and
+  // the BullMQ job still reported success. Each process root validates its
+  // OWN environment here, so the worker can no longer boot in that state.
+  // Names variables only, never values.
+  const emailLive =
+    value.NODE_ENV === 'production' && value.EMAIL_ENABLED !== 'false';
+  // Amazon SES is the only email transport. Resend and the noop provider are
+  // retired: a leftover Resend secret is refused rather than silently carried,
+  // and "email off" is EMAIL_ENABLED=false. Names variables only, never values.
+  if (value.NODE_ENV === 'production') {
+    const retired = ['RESEND_API_KEY', 'RESEND_WEBHOOK_SECRET'].filter(
+      (k) => String(value[k] ?? '').trim() !== '',
+    );
+    if (retired.length > 0) {
+      throw new Error(
+        `❌ Env validation error: ${retired.join(', ')} is set, but Resend is a ` +
+          `retired email provider — email is sent through Amazon SES only. ` +
+          `Remove ${retired.length > 1 ? 'these settings' : 'this setting'}.`,
+      );
+    }
+  }
+  if (emailLive && value.EMAIL_PROVIDER !== undefined) {
+    const provider = String(value.EMAIL_PROVIDER).trim();
+    if (provider !== '' && provider !== 'ses') {
+      throw new Error(
+        `❌ Env validation error: EMAIL_PROVIDER=${provider} is not supported. ` +
+          `Email is sent through Amazon SES only — unset EMAIL_PROVIDER or set ` +
+          `it to "ses". To turn email off, set EMAIL_ENABLED=false.`,
+      );
+    }
+  }
+  if (emailLive) {
+    const missing: string[] = [];
+    // SES authenticates with the runtime role; it only needs a region.
+    if (!String(value.SES_REGION || value.AWS_REGION || '').trim())
+      missing.push('SES_REGION or AWS_REGION');
+    if (!formatFromAddress(value.EMAIL_FROM, value.EMAIL_FROM_NAME)) {
+      missing.push('EMAIL_FROM (and/or EMAIL_FROM_NAME)');
+    }
+    if (missing.length > 0) {
+      throw new Error(
+        `❌ Env validation error: email (Amazon SES) is enabled in production, ` +
+          `but ${missing.join(', ')} is missing, blank or ` +
+          `malformed. EMAIL_FROM must be "sender@your-verified-domain" or ` +
+          `"Name <sender@your-verified-domain>"; EMAIL_FROM_NAME must not contain ` +
+          `<, > or ". Set these on EVERY process that consumes the email queue ` +
+          `(the worker), or set EMAIL_ENABLED=false to turn email off explicitly.`,
+      );
+    }
+  }
+
+  // ── AI residency fail-fast (production) ───────────────────────────────────
+  // Features named in AI_RESIDENCY_REQUIRED_FEATURES are REFUSED whenever the
+  // tenant has no regional deployment (AiProcessingPolicyService). With the
+  // master switch off no deployment is ever consulted, so that combination can
+  // only refuse every listed request — an outage dressed as a policy. Refuse to
+  // boot instead of discovering it from a patient.
+  if (
+    value.NODE_ENV === 'production' &&
+    String(value.AI_RESIDENCY_REQUIRED_FEATURES ?? '').trim() !== '' &&
+    value.AI_DATA_RESIDENCY_ENABLED !== 'true'
+  ) {
+    throw new Error(
+      `❌ Env validation error: AI_RESIDENCY_REQUIRED_FEATURES is set but ` +
+        `AI_DATA_RESIDENCY_ENABLED is not "true". Every listed feature would be ` +
+        `refused, because no regional deployment can be resolved while the ` +
+        `master switch is off. Enable residency or clear the list.`,
+    );
+  }
+
+  // ── Object storage fail-fast (production, S3 explicitly selected) ─────────
+  // Storage stays fail-soft when unconfigured, but choosing
+  // STORAGE_PROVIDER=s3 without a bucket/region is an explicit, detectable
+  // misconfiguration — every clinic document upload would fail.
+  if (
+    value.NODE_ENV === 'production' &&
+    value.STORAGE_PROVIDER === 's3' &&
+    (!String(value.S3_BUCKET ?? '').trim() ||
+      !String(value.S3_REGION || value.AWS_REGION || '').trim())
+  ) {
+    throw new Error(
+      `❌ Env validation error: STORAGE_PROVIDER=s3 in production requires ` +
+        `S3_BUCKET and S3_REGION (or AWS_REGION).`,
+    );
+  }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   return value;
 };

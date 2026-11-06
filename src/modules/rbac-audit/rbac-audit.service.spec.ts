@@ -131,4 +131,32 @@ describe('RbacAuditService', () => {
     expect(list.length).toBeGreaterThan(0);
     expect(list.every((f) => f.permissionId === 'p-del')).toBe(true);
   });
+  it('flags a platform-reserved permission on a tenant role but NOT on a system role', async () => {
+    const f = await service.buildFindings();
+    expect(
+      has(f, { code: 'RESERVED_PERMISSION_ON_TENANT_ROLE', permissionSlug: 'tenants.manage', roleId: 'r-tenant' }),
+    ).toBe(true);
+    expect(has(f, { code: 'RESERVED_PERMISSION_ON_TENANT_ROLE', roleId: 'r-sys' })).toBe(false);
+    const hit = f.find((x) => x.code === 'RESERVED_PERMISSION_ON_TENANT_ROLE')!;
+    expect(hit.severity).toBe('critical');
+  });
+
+  it('counts only active, non-deleted users when sizing a role', async () => {
+    await service.buildFindings();
+    const qb = roles.createQueryBuilder.mock.results[0].value as ReturnType<typeof createMockQueryBuilder>;
+    const joins = qb.leftJoin.mock.calls.map((c: unknown[]) => c.join(' ')).join('\n');
+    expect(joins).toContain('u.deleted_at IS NULL');
+    expect(joins).toContain('u.is_active = true');
+    expect(qb.addSelect.mock.calls.map((c: unknown[]) => String(c[0]))).toContain('COUNT(DISTINCT u.id)');
+  });
+
+  it('module filter honours the "uncategorized" label used by the modules endpoint', async () => {
+    perms.find.mockResolvedValue([
+      ...PERMS,
+      { id: 'p-nomod', name: 'No module', slug: 'crm.tags.read', module: null, description: null, scope: 'tenant', risk_level: 'low', is_deprecated: false },
+    ]);
+    const res = await service.findings({ module: 'uncategorized' });
+    expect(res.data.length).toBeGreaterThan(0);
+    expect(res.data.every((f) => f.permissionId === 'p-nomod')).toBe(true);
+  });
 });

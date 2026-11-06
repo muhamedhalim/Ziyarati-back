@@ -1,4 +1,43 @@
-import { sanitizeForLog } from './sanitize.util';
+import { sanitizeForLog, sanitizeUrlForLog } from './sanitize.util';
+
+describe('sanitizeUrlForLog', () => {
+  it('redacts the free-text search term but keeps path and every other param', () => {
+    expect(
+      sanitizeUrlForLog('/api/v1/crm/customers/search?q=29801011234567&page=2&limit=20&isActive=true'),
+    ).toBe('/api/v1/crm/customers/search?q=[REDACTED]&page=2&limit=20&isActive=true');
+  });
+
+  it('never leaves the raw term anywhere in the output', () => {
+    const out = sanitizeUrlForLog('/x?q=29801011234567');
+    expect(out).not.toContain('29801011234567');
+    expect(out).toBe('/x?q=[REDACTED]');
+  });
+
+  it('returns a URL without a query string unchanged', () => {
+    expect(sanitizeUrlForLog('/api/v1/crm/customers/abc')).toBe('/api/v1/crm/customers/abc');
+  });
+
+  it('leaves params without an "=" and non-sensitive params byte-for-byte', () => {
+    expect(sanitizeUrlForLog('/x?flag&page=1&tagIds=a%2Cb')).toBe('/x?flag&page=1&tagIds=a%2Cb');
+  });
+
+  it('handles encoded keys, array-style keys, and `search`', () => {
+    expect(sanitizeUrlForLog('/x?%71=secret')).toBe('/x?%71=[REDACTED]');
+    expect(sanitizeUrlForLog('/x?q[]=a&q[]=b')).toBe('/x?q[]=[REDACTED]&q[]=[REDACTED]');
+    expect(sanitizeUrlForLog('/x?search=abc&page=1')).toBe('/x?search=[REDACTED]&page=1');
+  });
+
+  it('redacts credential-style params via the shared key rules', () => {
+    expect(sanitizeUrlForLog('/x?access_token=abc&national_id=123&page=1')).toBe(
+      '/x?access_token=[REDACTED]&national_id=[REDACTED]&page=1',
+    );
+  });
+
+  it('does not throw on a malformed percent-escape in a key', () => {
+    expect(() => sanitizeUrlForLog('/x?%E0%A4%A=1&q=1')).not.toThrow();
+    expect(sanitizeUrlForLog('/x?%E0%A4%A=1&q=1')).toBe('/x?%E0%A4%A=1&q=[REDACTED]');
+  });
+});
 
 describe('sanitizeForLog', () => {
   it('passes through primitives and null', () => {
@@ -76,10 +115,12 @@ describe('sanitizeForLog', () => {
 
   it('recurses into nested objects and arrays', () => {
     const out = sanitizeForLog({
-      user: { name: 'x', token: 't' },
+      user: { name: 'x', label: 'y', token: 't' },
       items: [{ secret: 's', ok: 1 }],
     }) as any;
-    expect(out.user.name).toBe('x');
+    // LSA-04: `name` is now on the exact PII list (a patient/staff name).
+    expect(out.user.name).toBe('[REDACTED]');
+    expect(out.user.label).toBe('y');
     expect(out.user.token).toBe('[REDACTED]');
     expect(out.items[0].secret).toBe('[REDACTED]');
     expect(out.items[0].ok).toBe(1);
@@ -146,6 +187,30 @@ describe('sanitizeForLog', () => {
       expect(out.emailDefaultLocale).toBe('en');
     });
 
+<<<<<<< HEAD
+=======
+    it('redacts national_id — naming variants, nested objects — without touching lookalike keys', () => {
+      const out = sanitizeForLog({
+        national_id: '29801011234567',
+        nationalId: '29801011234567',
+        NATIONAL_ID: '29801011234567',
+        nested: { national_id: '1' },
+        list: [{ nationalId: '2' }],
+        // Not the identity number itself — must stay readable for diagnostics.
+        national_id_verified: true,
+        nationality: 'EG',
+      }) as any;
+
+      expect(out.national_id).toBe('[REDACTED]');
+      expect(out.nationalId).toBe('[REDACTED]');
+      expect(out.NATIONAL_ID).toBe('[REDACTED]');
+      expect(out.nested.national_id).toBe('[REDACTED]');
+      expect(out.list[0].nationalId).toBe('[REDACTED]');
+      expect(out.national_id_verified).toBe(true);
+      expect(out.nationality).toBe('EG');
+    });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     it('redacts chronic_diseases (sensitive patient data) — naming variants, nested objects', () => {
       const out = sanitizeForLog({
         chronic_diseases: 'Type 2 diabetes',
@@ -161,4 +226,95 @@ describe('sanitizeForLog', () => {
       expect(out.nested.chronic_diseases).toBe('[REDACTED]');
     });
   });
+<<<<<<< HEAD
+=======
+});
+
+// ── Residency plan P7 — free text and capability tokens ───────────────────── //
+describe('free-text and token redaction (residency plan P7)', () => {
+  it('redacts keys that hold text a person typed', () => {
+    const out = sanitizeForLog({
+      content: 'I have chest pain',
+      notes: 'allergic to penicillin',
+      body: 'Hello Sara',
+      prompt: 'summarise my record',
+      diagnosis: 'x',
+      first_name: 'Sara',
+      lastName: 'Ahmed',
+      patientName: 'Sara Ahmed',
+      address: '12 Olaya St',
+      jobId: 'job-1',
+      status: 'FAILED',
+    }) as Record<string, unknown>;
+
+    for (const key of [
+      'content',
+      'notes',
+      'body',
+      'prompt',
+      'diagnosis',
+      'first_name',
+      'lastName',
+      'patientName',
+      'address',
+    ]) {
+      expect(out[key]).toBe('[REDACTED]');
+    }
+    expect(out.jobId).toBe('job-1');
+    expect(out.status).toBe('FAILED');
+  });
+
+  it('scrubs an identifier embedded in a string value that no key rule can see', () => {
+    const out = sanitizeForLog({
+      reason: 'invalid input syntax for type uuid: "0501234567"',
+      detail: 'Key (email)=(sara@example.com) already exists.',
+      nested: { error: 'recipient 29801011234567 rejected' },
+      list: ['call +966501234567'],
+    }) as any;
+
+    const serialized = JSON.stringify(out);
+    expect(serialized).not.toMatch(/0501234567|sara@example\.com|29801011234567|966501234567/);
+    expect(out.reason).toContain('invalid input syntax for type uuid');
+  });
+
+  it('scrubs a top-level string and leaves other primitives alone', () => {
+    expect(sanitizeForLog('call 0501234567')).toBe('call [NUMBER]');
+    expect(sanitizeForLog(7)).toBe(7);
+  });
+
+  it('keeps operational keys readable', () => {
+    const out = sanitizeForLog({
+      emailProvider: 'resend',
+      contentType: 'application/json',
+      bodyLength: 120,
+      textSearchEnabled: true,
+    }) as Record<string, unknown>;
+    expect(out).toEqual({
+      emailProvider: 'resend',
+      contentType: 'application/json',
+      bodyLength: 120,
+      textSearchEnabled: true,
+    });
+  });
+});
+
+describe('sanitizeUrlForLog — capability tokens in the path', () => {
+  it('replaces a random token segment but keeps UUIDs and slugs', () => {
+    expect(sanitizeUrlForLog('/api/v1/public/payments/Xk3PqR9vTn2LmB7wYz4HdC8s/status')).toBe(
+      '/api/v1/public/payments/:token/status',
+    );
+    expect(
+      sanitizeUrlForLog('/api/v1/appointments/3f2b8c4d-1a2b-4c3d-9e8f-0a1b2c3d4e5f'),
+    ).toBe('/api/v1/appointments/3f2b8c4d-1a2b-4c3d-9e8f-0a1b2c3d4e5f');
+    expect(sanitizeUrlForLog('/api/v1/public/clinics/noor-dental-clinic-riyadh')).toBe(
+      '/api/v1/public/clinics/noor-dental-clinic-riyadh',
+    );
+  });
+
+  it('handles a tokenised path that also has a query string', () => {
+    expect(
+      sanitizeUrlForLog('/api/v1/public/unsubscribe/Xk3PqR9vTn2LmB7wYz4HdC8s?q=abc&page=1'),
+    ).toBe('/api/v1/public/unsubscribe/:token?q=[REDACTED]&page=1');
+  });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 });

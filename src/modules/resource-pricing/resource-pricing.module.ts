@@ -58,6 +58,18 @@ import { ResourcePurchaseController } from './resource-purchase.controller';
     ResourcePurchaseService,
     ResourceEntitlementListener,
   ],
+<<<<<<< HEAD
   exports: [ResourceCatalogService, ResourceCatalogAdminService, ResourcePurchaseService],
+=======
+  // `ResourceEntitlementListener` is exported for the worker's durable
+  // `payments.outcome` consumer (REL-005), which applies the same idempotent
+  // grant/revoke the in-process events do via `applyPaid/applyFailed/applyRefund`.
+  exports: [
+    ResourceCatalogService,
+    ResourceCatalogAdminService,
+    ResourcePurchaseService,
+    ResourceEntitlementListener,
+  ],
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 })
 export class ResourcePricingModule {}

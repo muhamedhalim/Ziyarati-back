@@ -8,7 +8,9 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { ValidOptionalPhone } from '../../../common/validators/phone';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsCommercialRegistrationNumber } from '../../../common/validators/commercial-registration';
 
 export class CreateTenantDto {
   @ApiProperty({
@@ -35,13 +37,15 @@ export class CreateTenantDto {
   slug!: string;
 
   @ApiProperty({
-    description: 'Official commercial registration number issued by the relevant government authority.',
+    description: 'Official commercial registration number: exactly 10 digits (0-9), as a string.',
     example: '1010123456',
-    maxLength: 255,
+    minLength: 10,
+    maxLength: 10,
+    pattern: '^[0-9]{10}$',
   })
   /** Commercial registration is mandatory for clinic onboarding. */
   @IsString()
-  @MaxLength(255)
+  @IsCommercialRegistrationNumber()
   commercialRegistrationNumber!: string;
 
   @ApiProperty({
@@ -60,8 +64,7 @@ export class CreateTenantDto {
     maxLength: 20,
   })
   @IsOptional()
-  @IsString()
-  @MaxLength(20)
+  @ValidOptionalPhone()
   contactPhone?: string;
 
   @ApiPropertyOptional({

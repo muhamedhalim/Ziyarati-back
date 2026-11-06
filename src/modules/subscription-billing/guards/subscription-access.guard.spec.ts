@@ -88,6 +88,20 @@ describe('SubscriptionAccessGuard', () => {
 
   afterEach(() => jest.clearAllMocks());
 
+<<<<<<< HEAD
+=======
+  it('refuses a suspended clinic with the tenant-not-allowed 403, not NO_ACTIVE_SUBSCRIPTION (BAO-05)', async () => {
+    access.resolve.mockResolvedValueOnce({
+      ...DENIED,
+      tenantBlock: { approvalStatus: 'SUSPENDED', isActive: false },
+    });
+    await expect(guard.canActivate(contextFor('GET'))).rejects.toMatchObject({
+      code: ErrorCode.FORBIDDEN,
+      publicContext: { tenantStatus: 'SUSPENDED', isActive: false },
+    });
+  });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('allows a GET even when grace-expired (read access preserved)', async () => {
     access.isBillableAllowed.mockResolvedValueOnce(false);
     await expect(guard.canActivate(contextFor('GET'))).resolves.toBe(true);

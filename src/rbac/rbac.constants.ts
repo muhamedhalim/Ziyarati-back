@@ -38,6 +38,19 @@ export const PERMISSION = {
   APPOINTMENTS_RESCHEDULE: 'appointments.reschedule',
   APPOINTMENTS_CANCEL: 'appointments.cancel',
   APPOINTMENTS_MANAGE_ALL: 'appointments.manage_all',
+  /**
+   * Nurse role — the queue/status-lifecycle slice of `appointments.update`,
+   * carved out on purpose: `appointments.update` ALSO covers reassigning the
+   * staff member/branch (`PATCH /appointments/:id`) and replacing services
+   * (`PUT /appointments/:id/services`), neither of which a nurse may do.
+   * Admits `POST /appointments/:id/status` and the queue actions
+   * (check-in/call/start/complete/skip/recall/no-show) via
+   * `@RequireAnyPermission(APPOINTMENTS_UPDATE, APPOINTMENTS_STATUS_UPDATE)`
+   * — never alone; `appointments.update` still satisfies the same routes so
+   * every existing role's behaviour is unchanged. Delegable (not reserved):
+   * it grants no doctor/branch/service reassignment and no financial reach.
+   */
+  APPOINTMENTS_STATUS_UPDATE: 'appointments.status.update',
 
   // Reviews (customer feedback on completed appointments)
   REVIEWS_READ: 'reviews.read',
@@ -53,6 +66,19 @@ export const PERMISSION = {
   // CRM (dedicated customer relationship domain — namespaced separately)
   CRM_CUSTOMERS_READ: 'crm.customers.read',
   CRM_CUSTOMERS_MANAGE: 'crm.customers.manage',
+  /**
+   * Doctor role — edit the contact/demographic fields of a patient the holder
+   * has an appointment with, and only those. A DELIBERATELY NARROWER write
+   * than `CRM_CUSTOMERS_MANAGE` (which also creates, deletes, imports and
+   * manages addresses/segments for the whole clinic). ABAC — see
+   * OWNERSHIP_SCOPED_PERMISSIONS: a bare guard check is NOT sufficient, the
+   * service verifies the appointment relationship
+   * (`StaffScopeService.hasAppointmentWithCustomer`) and a field allow-list
+   * (`CustomerService.updateOwnPatient`). Admits `PATCH /crm/customers/:id`
+   * and `PUT /crm/customers/:id/profile` via
+   * `@RequireAnyPermission(CRM_CUSTOMERS_MANAGE, CRM_CUSTOMERS_UPDATE_OWN)`.
+   */
+  CRM_CUSTOMERS_UPDATE_OWN: 'crm.customers.update_own',
   CRM_NOTES_READ: 'crm.notes.read',
   CRM_NOTES_MANAGE: 'crm.notes.manage',
   CRM_TAGS_READ: 'crm.tags.read',
@@ -146,9 +172,19 @@ export const PERMISSION = {
   // Staff
   STAFF_CREATE: 'staff.create',
   STAFF_READ: 'staff.read',
+  STAFF_READ_OWN: 'staff.read_own', // ABAC — see OWNERSHIP_SCOPED_PERMISSIONS
   STAFF_UPDATE: 'staff.update',
   STAFF_MANAGE: 'staff.manage',
   STAFF_SCHEDULE_MANAGE: 'staff.schedule.manage',
+  /**
+   * Read-only view of a branch's operating hours (`GET /working-hours`). The
+   * read counterpart of `staff.schedule.manage`, carved out so a doctor can
+   * open the Branches working-hours dialog WITHOUT `staff.read` (tenant-wide
+   * staff browsing). Admits the route via
+   * `@RequireAnyPermission(STAFF_READ, STAFF_SCHEDULE_READ)` — every role that
+   * already holds `staff.read` is unaffected.
+   */
+  STAFF_SCHEDULE_READ: 'staff.schedule.read',
   STAFF_TIMEOFF_MANAGE: 'staff.timeoff.manage',
   STAFF_COMMISSION_READ: 'staff.commission.read',
   STAFF_RATING_READ: 'staff.rating.read',
@@ -280,6 +316,33 @@ export const PERMISSION = {
   BRANCHES_UPDATE: 'branches.update',
   BRANCHES_UPDATE_OWN: 'branches.update_own', // ABAC — see below
   BRANCHES_DELETE: 'branches.delete',
+<<<<<<< HEAD
+=======
+
+  // Clinical records (medical-records module — extends the patient record
+  // domain; not granted to any role yet, see T104's enforcing controller)
+  CLINICAL_RECORDS_READ: 'clinical.records.read',
+  CLINICAL_RECORDS_MANAGE: 'clinical.records.manage',
+  /**
+   * Nurse role — a DELIBERATELY NARROWER write scope than
+   * `CLINICAL_RECORDS_MANAGE`. Granted alongside `CLINICAL_RECORDS_READ`
+   * (never alone), it lets the holder create NOTE/VITALS entries and
+   * encounters, and correct only their OWN NOTE/VITALS entries — never
+   * DIAGNOSIS/MEDICATION/ALLERGY, never another author's entry, never a
+   * delete. Enforced in `ClinicalRecordService` (kind + author checks), not
+   * by the guard alone — see its docblock. ABAC-flavoured (ownership-scoped
+   * on correction) — see OWNERSHIP_SCOPED_PERMISSIONS below. Reserved (see
+   * RESERVED_PERMISSION_SLUGS) for the same reason CLINICAL_RECORDS_* is: an
+   * Owner must never be able to delegate clinical write reach into an
+   * arbitrary "Other" custom role.
+   */
+  CLINICAL_RECORDS_NURSING: 'clinical.records.nursing',
+
+  // Accountability / activity log (activity-log module). Granted to `owner`
+  // and `manager` only — see T192's migration and T193's enforcing
+  // `ActivityLogController`.
+  AUDIT_READ: 'audit.read',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 } as const;
 
 export type PermissionSlug = (typeof PERMISSION)[keyof typeof PERMISSION];
@@ -303,6 +366,18 @@ export const OWNERSHIP_SCOPED_PERMISSIONS: ReadonlySet<PermissionSlug> =
     PERMISSION.APPOINTMENTS_READ_OWN,
     PERMISSION.PROFILE_UPDATE_OWN,
     PERMISSION.BRANCHES_UPDATE_OWN,
+<<<<<<< HEAD
+=======
+    PERMISSION.STAFF_READ_OWN,
+    // Nurse's clinical write permission is ownership-scoped on CORRECTION
+    // only (create is kind-scoped, not author-scoped) — see its own
+    // docblock above and ClinicalRecordService's enforcement.
+    PERMISSION.CLINICAL_RECORDS_NURSING,
+    // Doctor's patient-edit permission is ownership-scoped on the PATIENT
+    // (an appointment with the caller's own StaffProfile) — see its own
+    // docblock above and CustomerService.updateOwnPatient's enforcement.
+    PERMISSION.CRM_CUSTOMERS_UPDATE_OWN,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ]);
 
 /**
@@ -344,7 +419,14 @@ export const ROLE_GATED_PERMISSION_SLUGS: ReadonlySet<PermissionSlug> = new Set(
   [
     PERMISSION.PLATFORM_SETTINGS_READ, // system-setting.controller.ts:70, @Roles(ROLE.SUPER_ADMIN)
     PERMISSION.PLATFORM_SETTINGS_MANAGE, // ditto — same blanket controller-level gate
+<<<<<<< HEAD
     PERMISSION.TENANTS_MANAGE, // tenant.controller.ts:151 (class) + per-method @Roles(ROLE.SUPER_ADMIN)
+=======
+    // `tenants.manage` is still role-gated by tenant.controller.ts:151 (class) + per-method
+    // @Roles(ROLE.SUPER_ADMIN), but it is no longer listed HERE: notification-catalog.ts now
+    // references `PERMISSION.TENANTS_MANAGE` (recipient resolution), so the coverage scan sees it
+    // and the stale-entry invariant (rbac.constants.spec.ts) forbids keeping it in this set.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ],
 );
 
@@ -359,9 +441,16 @@ export const ROLE_GATED_PERMISSION_SLUGS: ReadonlySet<PermissionSlug> = new Set(
  *   - CUSTOMERS_CREATE / CUSTOMERS_UPDATE — `CustomerController` (the real,
  *     live route) checks `CRM_CUSTOMERS_MANAGE` instead; these look like
  *     leftovers from before the `crm.*` namespace was split out.
+<<<<<<< HEAD
  *   - REPORTS_READ / REPORTS_EXPORT — no `reports.controller.ts` exists; the
  *     equivalent read is `ANALYTICS_REPORTS_READ` (daily/monthly report
  *     controllers), and no export feature exists anywhere in the codebase.
+=======
+ *   - REPORTS_READ — no `reports.controller.ts` exists; the equivalent read
+ *     is `ANALYTICS_REPORTS_READ` (daily/monthly report controllers).
+ *     REPORTS_EXPORT was removed from this set in T004 (spec 014): T184
+ *     gives it a real enforcing route (`report-export.controller.ts`).
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  *   - AI_CHAT — both AI message routes check `AI_CONVERSATIONS_MANAGE`
  *     instead.
  *
@@ -378,8 +467,18 @@ export const UNTRIAGED_COVERAGE_GAP_SLUGS: ReadonlySet<PermissionSlug> =
     PERMISSION.CUSTOMERS_CREATE,
     PERMISSION.CUSTOMERS_UPDATE,
     PERMISSION.REPORTS_READ,
+<<<<<<< HEAD
     PERMISSION.REPORTS_EXPORT,
     PERMISSION.AI_CHAT,
+=======
+    PERMISSION.AI_CHAT,
+    // clinical.records.* enforcing controller landed in T112 — removed here
+    // per this set's own rule ("remove each entry the moment its controller
+    // lands", mirroring T004's REPORTS_EXPORT precedent).
+    // audit.read's enforcing `ActivityLogController` landed in T193 — removed
+    // here for the same reason (was declared in T003 as a known, documented
+    // gap pending exactly this controller).
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ]);
 
 /**
@@ -448,6 +547,27 @@ export const RESERVED_PERMISSION_SLUGS: ReadonlySet<PermissionSlug> = new Set([
   // same reason as the ticket family: none of it may ever be delegated into a
   // tenant custom role by a clinic Owner who happens to hold `roles.manage`.
   ...PLATFORM_SUPPORT_DIAGNOSTIC_SLUGS,
+<<<<<<< HEAD
+=======
+  // T106 (spec 014, US6, FR-H010b) — the clinical permission decision.
+  // OWNER now holds `roles.manage` AND (T105) `clinical.records.read`/
+  // `.manage`, so without this reservation an Owner could self-delegate
+  // clinical access into an arbitrary "Other" custom role for ANY staff
+  // member — including one built for someone doing reception-shaped work —
+  // silently defeating FR-H010b's "MUST NOT be granted to the reception
+  // role" the moment a custom role existed. Clinical content is exactly the
+  // kind of narrowly-and-deliberately-granted capability this reservation
+  // list exists for; it is never delegable, even to a caller who holds it.
+  // Landed in the SAME change as T105's role grants — a window where the
+  // grant exists but the reservation doesn't would itself be the leak.
+  PERMISSION.CLINICAL_RECORDS_READ,
+  PERMISSION.CLINICAL_RECORDS_MANAGE,
+  // Nurse role — same rationale as the pair above: a narrower clinical WRITE
+  // capability is still clinical write capability, and must never become
+  // delegable into an arbitrary "Other" custom role just because a caller
+  // (e.g. Owner, via `clinical.records.manage`) happens to hold it.
+  PERMISSION.CLINICAL_RECORDS_NURSING,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 ]);
 
 // ---------------------------------------------------------------------------
@@ -458,8 +578,41 @@ export const ROLE = {
   SUPER_ADMIN: 'super_admin',
   OWNER: 'owner',
   MANAGER: 'manager',
+  /**
+   * Runs ONE branch (location) of a multi-branch clinic. Operationally close
+   * to `manager`, with two deliberate differences:
+   *
+   *  1. It holds `branches.update_own` INSTEAD of the tenant-wide
+   *     `branches.update`. That pair is not decoration — it is the machine-
+   *     readable definition of "this role is branch-restricted" (see
+   *     {@link isBranchRestricted}), and therefore what makes every
+   *     branch-scoped read/write on the backend narrow for this role and stay
+   *     tenant-wide for `owner`/`manager`.
+   *  2. It holds no financial, subscription/billing, clinic-configuration,
+   *     staff-provisioning, AI-configuration or tenant-wide analytics slug —
+   *     those are clinic-level concerns, not branch-level ones.
+   *
+   * Deliberately NOT granted `analytics.dashboard.read` (the tenant-wide
+   * analytics scope FR-A016 keys on) nor `analytics.reports.read`: the daily-
+   * report list endpoint is still tenant-wide, so granting the latter would
+   * leak other branches' rows. See the note on ROLE_PERMISSIONS below.
+   */
+  BRANCH_MANAGER: 'branch_manager',
   RECEPTIONIST: 'receptionist',
   DOCTOR: 'doctor',
+<<<<<<< HEAD
+=======
+  /**
+   * Clinic-wide (not branch-restricted), like `doctor`/`receptionist`. Reads
+   * patients, appointments and the clinical timeline; runs queue/status
+   * actions (`appointments.status.update`, never the tenant-wide
+   * `appointments.update`); writes only NOTE/VITALS clinical entries and
+   * corrects only their own (`clinical.records.nursing`, never `.manage`).
+   * Never publicly bookable — see {@link PUBLIC_BOOKING_EXCLUDED_ROLES}.
+   * No finance, staff, roles, users, settings, services or branch slug.
+   */
+  NURSE: 'nurse',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   CUSTOMER: 'customer',
   /** Per-tenant system actor driving AI-initiated bookings (e.g. WhatsApp). */
   AI_BOT: 'ai-bot',
@@ -471,11 +624,213 @@ export const ROLE = {
    * API_PROTECTED_ROLE_SLUGS in roles.service.ts).
    */
   PLATFORM_SUPPORT: 'platform_support',
+<<<<<<< HEAD
+=======
+  /**
+   * Platform-level system role (tenant = NULL, is_system = true) for a ZiyaraTech
+   * field-sales employee. Holds NO permissions: the admin `/platform/sales/**`
+   * routes are Super Admin role-gated, and the rep's own console API
+   * (`/platform/sales/me/**`, SalesSelfController) is gated on THIS ROLE, so it
+   * is what grants a rep their own data and nothing else (it is also what
+   * `SalesEmployeeService.requireEmployee` verifies before a clinic can be
+   * assigned to a user). Never assigned to a tenant user (see
+   * NON_STAFF_ROLE_SLUGS and API_PROTECTED_ROLE_SLUGS in roles.service.ts).
+   */
+  PLATFORM_SALES: 'platform_sales',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 } as const;
 
 export type RoleSlug = (typeof ROLE)[keyof typeof ROLE];
 
 /**
+<<<<<<< HEAD
+=======
+ * Roles whose staff may be chosen as the "Employee" of a NEW appointment made
+ * from the clinic dashboard — doctors, nurses and managers. Receptionists (and
+ * every other role) run the front desk; they are not bookable as the provider.
+ *
+ * Single source of truth for BOTH halves of the rule: the `bookable` filter on
+ * `GET /staff` (what the picker offers) and the create-time check in
+ * `AppointmentService.create` (what the API accepts), so the two can never
+ * drift. Existing appointments are never re-validated against it.
+ */
+export const APPOINTMENT_BOOKABLE_STAFF_ROLES: readonly RoleSlug[] = [
+  ROLE.DOCTOR,
+  ROLE.NURSE,
+  ROLE.MANAGER,
+];
+
+/**
+ * Roles whose staff appear in the dashboard appointment "Employee" picker and
+ * may be assigned as the provider when CREATING or RE-ASSIGNING an appointment:
+ * Branch Manager, Doctor and Nurse only. Owner, receptionist, the clinic-wide
+ * `manager` and every other/custom role are excluded.
+ *
+ * Single source of truth for the `bookable` filter on `GET /staff` and the
+ * server-side checks in `AppointmentService.create`/`update`. Separate from
+ * {@link APPOINTMENT_BOOKABLE_STAFF_ROLES}, which still drives the public
+ * "available for booking" default.
+ */
+export const APPOINTMENT_EMPLOYEE_ROLES: readonly RoleSlug[] = [
+  ROLE.BRANCH_MANAGER,
+  ROLE.DOCTOR,
+  ROLE.NURSE,
+];
+
+/**
+ * Roles that must NEVER be publicly listed as a bookable provider —
+ * distinct from {@link APPOINTMENT_BOOKABLE_STAFF_ROLES} above, which is an
+ * ALLOW-list for the dashboard "Employee" picker (doctor, nurse and manager).
+ * This is a narrower DENY-list consulted only when a staff profile's
+ * `is_available_for_booking` flag is being SET to `true` — see
+ * `StaffService.resolveBookableFlag` — so it forces the flag back to
+ * `false` for a role that must stay off the public/AI-booking surfaces
+ * (`public-discovery`, `public-booking-context`, `availability.service`,
+ * `scheduling-ref.service`), all of which key on that flag alone rather
+ * than on role.
+ *
+ * Deliberately NOT "every role outside `APPOINTMENT_BOOKABLE_STAFF_ROLES`":
+ * `receptionist` and a tenant custom role have never been excluded by role
+ * (only by the flag's own default), and changing that today would be an
+ * unrelated behavior change. This list only ever grows by an explicit,
+ * reviewed decision — currently just the role this predicate exists for.
+ */
+export const PUBLIC_BOOKING_EXCLUDED_ROLES: readonly RoleSlug[] = [ROLE.NURSE];
+
+/**
+ * THE definition of "this principal may only see/act on its own branch(es)".
+ *
+ * Expressed as a PERMISSION predicate, never a role allow-list, so it holds
+ * for `branch_manager` AND for any tenant "Other" custom role delegated
+ * `branches.update_own` — without either one being named here.
+ *
+ * The rule reuses the ABAC pair FND-017 already established for
+ * `BranchService.update`: `branches.update` is the tenant-wide capability,
+ * `branches.update_own` the branch-restricted one. A principal holding the
+ * tenant-wide slug (owner, manager) is never restricted; a principal holding
+ * NEITHER (receptionist, doctor, ai-bot, patients, system/worker callers with
+ * no principal at all) is likewise never restricted — which is what keeps
+ * this change backward compatible for every role that exists today.
+ *
+ * Consumed by `BranchScopeService` (the only place that turns this predicate
+ * into an actual SQL narrowing) and mirrored — from the same permission data,
+ * not a copy of this list — by the staff Permission Preview, so "what the
+ * preview shows" and "what the API enforces" cannot drift.
+ */
+export function isBranchRestricted(permissions: readonly string[]): boolean {
+  return (
+    permissions.includes(PERMISSION.BRANCHES_UPDATE_OWN) &&
+    !permissions.includes(PERMISSION.BRANCHES_UPDATE)
+  );
+}
+
+/**
+ * THE definition of "this principal may only see/act on rows belonging to
+ * its own StaffProfile" — the same ABAC pattern as {@link isBranchRestricted}
+ * one level up, applied to the `appointments.read`/`appointments.read_own`
+ * pair instead of the branch one.
+ *
+ * PRECONDITION: only meaningful on a route already admitted by
+ * `@RequireAnyPermission(PERMISSION.APPOINTMENTS_READ,
+ * PERMISSION.APPOINTMENTS_READ_OWN)` (or an equivalent ANY-of check). Fail-
+ * closed by construction: anything that reached such a route WITHOUT the
+ * tenant-wide slug is narrowed by definition — there is no third state.
+ *
+ * Expressed as a PERMISSION predicate, never a role allow-list, so it holds
+ * for `doctor` AND for any tenant "Other" custom role delegated
+ * `appointments.read_own` alone — without either being named here. Consumed
+ * by `AppointmentsService`, `DashboardSummaryService` and
+ * `PatientQueueService`, all via `StaffScopeService.resolveOwnStaffId`
+ * (`src/core/staff-scope`) — never a fourth hand-copied lookup.
+ */
+export function isScopedToOwnStaff(permissions: readonly string[]): boolean {
+  return !permissions.includes(PERMISSION.APPOINTMENTS_READ);
+}
+
+/**
+ * THE definition of "this principal may only DRIVE (queue actions, status
+ * changes) appointments assigned to its own StaffProfile" — the WRITE-side
+ * sibling of {@link isScopedToOwnStaff}.
+ *
+ * Deliberately NOT a reuse of {@link isScopedToOwnStaff}: that predicate's
+ * precondition is admission by the appointment READ routes. The queue/status
+ * write routes are admitted by `appointments.update` OR
+ * `appointments.status.update` instead, so `!appointments.read` would newly
+ * narrow any unrelated custom role that merely lacks the tenant-wide read.
+ *
+ * The rule: holds `appointments.status.update` (the carved-out slug that
+ * admits the write routes without `appointments.update`) and NEITHER tenant-wide
+ * slug. Fail-closed by construction — no third state:
+ *   - doctor (`status.update` + `read_own`)              → scoped
+ *   - nurse (`status.update` + tenant-wide `read`)        → NOT scoped (a
+ *     nurse is never the assigned provider; unchanged)
+ *   - owner/manager/branch_manager/receptionist (`update`) → NOT scoped
+ *   - ai-bot, customer, worker jobs (no `status.update`)   → NOT scoped
+ *
+ * Consumed only through `StaffScopeService.assertMayDriveAppointment`, which
+ * `AppointmentService.changeStatus` and `PatientQueueService` share — never a
+ * hand-copied check.
+ */
+export function isStatusWriteScopedToOwnStaff(
+  permissions: readonly string[],
+): boolean {
+  return (
+    permissions.includes(PERMISSION.APPOINTMENTS_STATUS_UPDATE) &&
+    !permissions.includes(PERMISSION.APPOINTMENTS_UPDATE) &&
+    !permissions.includes(PERMISSION.APPOINTMENTS_READ)
+  );
+}
+
+/**
+ * The only appointment statuses a caller for whom
+ * {@link isStatusWriteScopedToOwnStaff} holds may set — the clinical
+ * lifecycle a treating provider drives. Excludes `CONFIRMED` on purpose:
+ * `changeStatus` never touches `payment_status`, so letting a provider
+ * manually confirm a `PENDING_PAYMENT` booking would bypass payment
+ * confirmation. Confirmation remains a front-desk/payment concern.
+ * Stored as strings so this module stays free of an entity import.
+ */
+export const OWN_STAFF_SETTABLE_APPOINTMENT_STATUSES: readonly string[] = [
+  'IN_PROGRESS',
+  'COMPLETED',
+  'NO_SHOW',
+];
+
+/**
+ * Nurse role — whether a caller holding `appointments.read` (or `_read_own`)
+ * may ALSO see an appointment's financial fields: `total_amount`,
+ * `payment_status`, `currency`, `services[].price`,
+ * `services[].service.base_price`/`pricing_type`, a cancellation's
+ * `refundAmount`, and the queue view's `appointment.paymentStatus`.
+ *
+ * Deliberately a DERIVED predicate, not a new permission slug: every
+ * existing role (owner, manager, branch_manager, receptionist, doctor)
+ * already holds at least one of the four slugs below, so this changes
+ * NOTHING for them — the redaction affects only a caller who reads
+ * appointments without ever creating/updating/reading-own one or holding
+ * `payments.read`, which today means exactly the Nurse role, and, as an
+ * accepted side effect, any tenant "Other" custom role an Owner builds with
+ * `appointments.read` alone (documented, not fixed — narrowing an existing
+ * custom role's visibility is a product decision, not this predicate's to
+ * make). Consumed only at controller RESPONSE boundaries (appointments
+ * list/detail/timeline, the status-change response, the queue list and
+ * every queue action response) — never inside `AppointmentService.findOne`
+ * itself, which internal write paths (create/update/cancel/etc.) reuse and
+ * must keep seeing the full row regardless of who is acting.
+ */
+export function canViewAppointmentFinancials(
+  permissions: readonly string[],
+): boolean {
+  return (
+    permissions.includes(PERMISSION.APPOINTMENTS_CREATE) ||
+    permissions.includes(PERMISSION.APPOINTMENTS_UPDATE) ||
+    permissions.includes(PERMISSION.APPOINTMENTS_READ_OWN) ||
+    permissions.includes(PERMISSION.PAYMENTS_READ)
+  );
+}
+
+/**
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * Reserved `roleSlug` sentinel for the "Other" option on the Add/Edit Staff
  * role selector. It is deliberately NOT a member of {@link ROLE} / `RoleSlug`
  * and never becomes a row in the `roles` table under this literal slug — it
@@ -512,7 +867,14 @@ export const CUSTOM_ROLE_NAME_FALLBACK = 'Custom role';
  * whoever currently holds the role (see {@link CUSTOM_ROLE_NAME_PREFIX}).
  */
 export function isSynthesizedCustomRoleName(name: string): boolean {
+<<<<<<< HEAD
   return name === CUSTOM_ROLE_NAME_FALLBACK || name.startsWith(CUSTOM_ROLE_NAME_PREFIX);
+=======
+  return (
+    name === CUSTOM_ROLE_NAME_FALLBACK ||
+    name.startsWith(CUSTOM_ROLE_NAME_PREFIX)
+  );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }
 
 /**
@@ -523,6 +885,12 @@ export function isSynthesizedCustomRoleName(name: string): boolean {
  * actor, respectively). Everything else — the remaining system roles plus any
  * of the tenant's own custom roles — is fair game, so a tenant's custom roles
  * appear in the staff role selector automatically, with no code change.
+ *
+ * `manager` ("Operations Manager") is retired from NEW staff assignment —
+ * `branch_manager` is the role for managing a branch going forward. The
+ * `manager` role definition, its permission grant, and any account that
+ * already holds it are untouched; this only stops it being offered or
+ * accepted for staff creation/update going forward.
  */
 export const NON_STAFF_ROLE_SLUGS: readonly RoleSlug[] = [
   ROLE.SUPER_ADMIN,
@@ -532,6 +900,12 @@ export const NON_STAFF_ROLE_SLUGS: readonly RoleSlug[] = [
   // Platform-level role — never a clinic staff role. Belongs only to a
   // tenantId = NULL user, provisioned exclusively via /platform/staff.
   ROLE.PLATFORM_SUPPORT,
+<<<<<<< HEAD
+=======
+  ROLE.PLATFORM_SALES,
+  // Retired from staff assignment in favor of branch_manager. See docblock.
+  ROLE.MANAGER,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 ];
 
 // ---------------------------------------------------------------------------
@@ -592,6 +966,14 @@ export const PERMISSIONS: PermissionDef[] = [
     name: 'Manage all appointments',
     module: 'appointments',
   },
+<<<<<<< HEAD
+=======
+  {
+    slug: PERMISSION.APPOINTMENTS_STATUS_UPDATE,
+    name: 'Update appointment queue status',
+    module: 'appointments',
+  },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   {
     slug: PERMISSION.REVIEWS_READ,
@@ -641,6 +1023,32 @@ export const PERMISSIONS: PermissionDef[] = [
     module: 'crm',
   },
   {
+<<<<<<< HEAD
+=======
+    slug: PERMISSION.CRM_CUSTOMERS_UPDATE_OWN,
+    name: "Edit own patients' details",
+    module: 'crm',
+  },
+  {
+    // T104/T105 (spec 014, US6, FR-H010a) — one privacy boundary for BOTH the
+    // new structured clinical entries and the clinical fields already stored
+    // on CustomerProfile (medical_history, allergies, blood_type, notes).
+    slug: PERMISSION.CLINICAL_RECORDS_READ,
+    name: 'Read clinical records',
+    module: 'clinical',
+  },
+  {
+    slug: PERMISSION.CLINICAL_RECORDS_MANAGE,
+    name: 'Manage clinical records',
+    module: 'clinical',
+  },
+  {
+    slug: PERMISSION.CLINICAL_RECORDS_NURSING,
+    name: 'Record nursing notes & vitals',
+    module: 'clinical',
+  },
+  {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     slug: PERMISSION.CRM_NOTES_READ,
     name: 'Read customer notes',
     module: 'crm',
@@ -816,6 +1224,11 @@ export const PERMISSIONS: PermissionDef[] = [
 
   { slug: PERMISSION.STAFF_CREATE, name: 'Create staff', module: 'staff' },
   { slug: PERMISSION.STAFF_READ, name: 'Read staff', module: 'staff' },
+  {
+    slug: PERMISSION.STAFF_READ_OWN,
+    name: 'Read own staff profile & schedule',
+    module: 'staff',
+  },
   { slug: PERMISSION.STAFF_UPDATE, name: 'Update staff', module: 'staff' },
   { slug: PERMISSION.STAFF_MANAGE, name: 'Manage staff', module: 'staff' },
   {
@@ -824,6 +1237,14 @@ export const PERMISSIONS: PermissionDef[] = [
     module: 'staff',
   },
   {
+<<<<<<< HEAD
+=======
+    slug: PERMISSION.STAFF_SCHEDULE_READ,
+    name: 'View branch working hours',
+    module: 'staff',
+  },
+  {
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     slug: PERMISSION.STAFF_TIMEOFF_MANAGE,
     name: 'Manage staff time off',
     module: 'staff',
@@ -1263,6 +1684,18 @@ export const PERMISSIONS: PermissionDef[] = [
     name: 'Delete branches',
     module: 'branches',
   },
+<<<<<<< HEAD
+=======
+
+  {
+    // T192 (spec 014, US14, FR-U009) — the clinic-facing accountability
+    // surface. Granted only to `owner`/`manager` (see ROLE_PERMISSIONS below
+    // and the migration that mirrors this in the database).
+    slug: PERMISSION.AUDIT_READ,
+    name: 'Read clinic activity log',
+    module: 'activity_log',
+  },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 ];
 
 export const ROLES: RoleDef[] = [
@@ -1282,6 +1715,12 @@ export const ROLES: RoleDef[] = [
     description: 'Supervises staff, appointments and customers for the clinic.',
   },
   {
+    slug: ROLE.BRANCH_MANAGER,
+    name: 'Branch Manager',
+    description:
+      'Runs one branch. Sees and manages only the branch(es) they are assigned to — appointments, queue, schedules, patients and the branch activity log. No clinic finances, billing, settings or staff provisioning.',
+  },
+  {
     slug: ROLE.RECEPTIONIST,
     name: 'Receptionist',
     description:
@@ -1292,6 +1731,15 @@ export const ROLES: RoleDef[] = [
     name: 'Doctor',
     description:
       'Clinical staff who treat customers. Manages own appointments and schedule.',
+<<<<<<< HEAD
+=======
+  },
+  {
+    slug: ROLE.NURSE,
+    name: 'Nurse',
+    description:
+      'Clinical support staff. Views patients, appointments and the clinical record; records nursing notes and vitals; runs queue check-in and status updates. No diagnoses, prescriptions, finances, staff or settings.',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   },
   {
     slug: ROLE.CUSTOMER,
@@ -1304,6 +1752,15 @@ export const ROLES: RoleDef[] = [
     description:
       'ZiyaraTech support employee. Triages clinic support tickets across tenants. Cannot close tickets or access Super Admin functionality.',
   },
+<<<<<<< HEAD
+=======
+  {
+    slug: ROLE.PLATFORM_SALES,
+    name: 'Platform Sales',
+    description:
+      'ZiyaraTech field-sales employee. Owns a portfolio of clinics with monthly targets, managed by Super Admin. Holds no console permissions.',
+  },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 ];
 
 // ---------------------------------------------------------------------------
@@ -1356,6 +1813,10 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.CUSTOMERS_MANAGE,
     PERMISSION.CRM_CUSTOMERS_READ,
     PERMISSION.CRM_CUSTOMERS_MANAGE,
+    // T105 (spec 014, US6, FR-H010b) — one privacy boundary for both the new
+    // structured clinical entries and CustomerProfile's clinical fields.
+    PERMISSION.CLINICAL_RECORDS_READ,
+    PERMISSION.CLINICAL_RECORDS_MANAGE,
     PERMISSION.CRM_NOTES_READ,
     PERMISSION.CRM_NOTES_MANAGE,
     PERMISSION.CRM_TAGS_READ,
@@ -1466,6 +1927,12 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.BRANCHES_CREATE,
     PERMISSION.BRANCHES_UPDATE,
     PERMISSION.BRANCHES_DELETE,
+<<<<<<< HEAD
+=======
+    // T192 (spec 014, US14, FR-U009) — clinic ownership only, alongside
+    // manager. Deliberately NOT granted to receptionist or doctor.
+    PERMISSION.AUDIT_READ,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ],
 
   // Operations manager: appointments + customers + staff + reports.
@@ -1486,6 +1953,10 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.CUSTOMERS_MANAGE,
     PERMISSION.CRM_CUSTOMERS_READ,
     PERMISSION.CRM_CUSTOMERS_MANAGE,
+    // T105 (spec 014, US6, FR-H010b) — one privacy boundary for both the new
+    // structured clinical entries and CustomerProfile's clinical fields.
+    PERMISSION.CLINICAL_RECORDS_READ,
+    PERMISSION.CLINICAL_RECORDS_MANAGE,
     PERMISSION.CRM_NOTES_READ,
     PERMISSION.CRM_NOTES_MANAGE,
     PERMISSION.CRM_TAGS_READ,
@@ -1552,9 +2023,12 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.AI_AGENTS_READ,
     PERMISSION.AI_AGENTS_MANAGE,
     PERMISSION.AI_KNOWLEDGE_READ,
-    PERMISSION.AI_KNOWLEDGE_MANAGE,
+    // Clinic knowledge is OWNER-managed only (adding, editing, deleting and
+    // re-processing what the AI knows about the clinic). The manager keeps
+    // read access; the write routes are additionally pinned to the owner role
+    // server-side (`@Roles(ROLE.OWNER)`), so a custom role holding these
+    // slugs still cannot write. Revoked in KnowledgeOwnerOnly1730157000000.
     PERMISSION.AI_TRAINING_READ,
-    PERMISSION.AI_TRAINING_MANAGE,
     PERMISSION.AI_PROMPTS_READ,
     PERMISSION.AI_PROMPTS_MANAGE,
     PERMISSION.AI_CONVERSATIONS_READ,
@@ -1574,6 +2048,129 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.PLATFORM_FILES_MANAGE,
     PERMISSION.BRANCHES_CREATE,
     PERMISSION.BRANCHES_UPDATE,
+<<<<<<< HEAD
+=======
+    // T192 (spec 014, US14, FR-U009) — clinic management, alongside owner.
+    // Deliberately NOT granted to receptionist or doctor.
+    PERMISSION.AUDIT_READ,
+  ],
+
+  /**
+   * Branch manager: the operations manager's day-to-day surface, narrowed to
+   * one location. Derived from `ROLE_PERMISSIONS[MANAGER]` by SUBTRACTION, so
+   * this role can never quietly out-grant the role it is modelled on.
+   *
+   * Removed vs. MANAGER, and why:
+   *   - `branches.create` / `branches.update`  → replaced by
+   *     `branches.update_own`. This swap is what makes {@link
+   *     isBranchRestricted} true for this role; it is load-bearing, not
+   *     cosmetic.
+   *   - `analytics.dashboard.read`             → the tenant-wide analytics
+   *     scope (FR-A016). Holding it would defeat the branch narrowing
+   *     `AdvancedAnalyticsService.resolveScope` already performs.
+   *   - `analytics.reports.read` / `.manage`,
+   *     `analytics.events.*`, `reports.read`   → `GET /analytics/reports/daily`
+   *     is still TENANT-WIDE (one row per branch per day, no scope
+   *     resolution). Granting the read would leak sibling branches' figures,
+   *     so it stays out until that endpoint is branch-scoped too.
+   *   - `staff.create` / `staff.update` / `staff.manage` → staff provisioning
+   *     has no branch constraint on its write path, so granting it would let
+   *     a branch manager create staff for another branch.
+   *   - `staff.commission.read`                → compensation is clinic-level.
+   *   - `services.create` / `.update`          → the service catalogue is
+   *     shared across branches.
+   *   - `subscription.read`, `billing.read`, `usage.read`, `featureflag.read`,
+   *     `billing_upgrade.read`                 → clinic-level commercial data.
+   *   - `clinical.records.read` / `.manage`    → an operations role, not a
+   *     clinical one; the curated privacy boundary stays owner/manager/doctor.
+   *   - `notification_templates.*`,
+   *     `notification_rules.*`, `campaigns.manage`,
+   *     `campaign_recipients.manage`           → clinic-wide configuration and
+   *     outbound marketing; read-only access is kept.
+   *   - `whatsapp.accounts.manage`,
+   *     `whatsapp.templates.manage`,
+   *     `whatsapp.webhooks.manage`, `ai.manage`,
+   *     `ai.agents.*`, `ai.knowledge.*`,
+   *     `ai.training.*`, `ai.prompts.*`        → channel/AI configuration is
+   *     clinic-wide; the conversational surface (reply, hand-over takeover)
+   *     is kept because that IS branch front-desk work.
+   *   - `platform.api-logs.read`,
+   *     `platform.webhooks.read`,
+   *     `platform.files.*`                     → developer/integration tooling.
+   *
+   * Kept from MANAGER: the full appointment lifecycle, queue (which reads
+   * `appointments.*`), scheduling, staff READ + schedule/time-off management,
+   * CRM, reviews, conversations/WhatsApp replies, support tickets,
+   * notifications read, and `audit.read` — every one of which is narrowed to
+   * the caller's branch(es) server-side (see `BranchScopeService`), except
+   * where the underlying entity has no branch at all (customers, handovers),
+   * which is documented at each call site rather than silently ignored.
+   */
+  [ROLE.BRANCH_MANAGER]: [
+    PERMISSION.DASHBOARD_ACCESS,
+    PERMISSION.APPOINTMENTS_CREATE,
+    PERMISSION.APPOINTMENTS_READ,
+    PERMISSION.APPOINTMENTS_UPDATE,
+    PERMISSION.APPOINTMENTS_RESCHEDULE,
+    PERMISSION.APPOINTMENTS_CANCEL,
+    PERMISSION.APPOINTMENTS_MANAGE_ALL,
+    PERMISSION.REVIEWS_READ,
+    PERMISSION.REVIEWS_MANAGE,
+    PERMISSION.CUSTOMERS_CREATE,
+    PERMISSION.CUSTOMERS_READ,
+    PERMISSION.CUSTOMERS_UPDATE,
+    PERMISSION.CUSTOMERS_MANAGE,
+    PERMISSION.CRM_CUSTOMERS_READ,
+    PERMISSION.CRM_CUSTOMERS_MANAGE,
+    PERMISSION.CRM_NOTES_READ,
+    PERMISSION.CRM_NOTES_MANAGE,
+    PERMISSION.CRM_TAGS_READ,
+    PERMISSION.CRM_TAGS_MANAGE,
+    PERMISSION.CRM_FILES_READ,
+    PERMISSION.CRM_FILES_MANAGE,
+    PERMISSION.SUPPORT_TICKETS_READ,
+    PERMISSION.SUPPORT_TICKETS_CREATE,
+    PERMISSION.SUPPORT_TICKETS_CLOSE,
+    PERMISSION.SUPPORT_TICKETS_REPLY,
+    PERMISSION.SUPPORT_TICKETS_REOPEN,
+    PERMISSION.SERVICES_READ,
+    PERMISSION.STAFF_READ,
+    PERMISSION.STAFF_SCHEDULE_MANAGE,
+    PERMISSION.STAFF_TIMEOFF_MANAGE,
+    PERMISSION.STAFF_RATING_READ,
+    PERMISSION.SCHEDULING_SLOTS_READ,
+    PERMISSION.SCHEDULING_SLOTS_MANAGE,
+    PERMISSION.SCHEDULING_BLOCKED_READ,
+    PERMISSION.SCHEDULING_BLOCKED_MANAGE,
+    PERMISSION.SCHEDULING_HOLIDAYS_READ,
+    PERMISSION.SCHEDULING_HOLIDAYS_MANAGE,
+    PERMISSION.SCHEDULING_AVAILABILITY_READ,
+    PERMISSION.NOTIFICATIONS_READ,
+    PERMISSION.CAMPAIGNS_READ,
+    PERMISSION.CAMPAIGN_RECIPIENTS_READ,
+    PERMISSION.CAMPAIGN_ANALYTICS_READ,
+    PERMISSION.WHATSAPP_SEND,
+    PERMISSION.WHATSAPP_ACCOUNTS_READ,
+    PERMISSION.WHATSAPP_TEMPLATES_READ,
+    PERMISSION.WHATSAPP_CONTACTS_READ,
+    PERMISSION.WHATSAPP_CONTACTS_MANAGE,
+    PERMISSION.WHATSAPP_ANALYTICS_READ,
+    PERMISSION.CONVERSATIONS_READ,
+    PERMISSION.CONVERSATIONS_MANAGE,
+    PERMISSION.MESSAGES_SEND,
+    PERMISSION.MESSAGES_READ,
+    PERMISSION.PARTICIPANTS_MANAGE,
+    PERMISSION.ATTACHMENTS_MANAGE,
+    PERMISSION.CONVERSATION_ANALYTICS_READ,
+    PERMISSION.AI_CONVERSATIONS_READ,
+    PERMISSION.AI_HANDOVER_READ,
+    PERMISSION.AI_HANDOVER_MANAGE,
+    // The branch-restriction marker (see `isBranchRestricted`) AND a real
+    // capability: a branch manager may edit their own branch's details.
+    PERMISSION.BRANCHES_UPDATE_OWN,
+    // Narrowed to the caller's branch(es) by `ActivityLogService`.
+    PERMISSION.AUDIT_READ,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ],
 
   // Front desk: books appointments, manages customer records, WhatsApp replies.
@@ -1639,6 +2236,7 @@ export const ROLE_PERMISSIONS: Record<
   //     server-side (filters by the caller's own StaffProfile via
   //     `appointment.staff.id`), so a doctor can list/view only appointments
   //     assigned to them, including the notes/timeline sub-resources.
+<<<<<<< HEAD
   //     Patient data is exposed ONLY as the `customer` relation embedded in
   //     that already-scoped response — never a broad customers/CRM read
   //     permission, which would let a doctor browse or read notes/files for
@@ -1657,6 +2255,128 @@ export const ROLE_PERMISSIONS: Record<
   [ROLE.DOCTOR]: [
     PERMISSION.DASHBOARD_ACCESS,
     PERMISSION.APPOINTMENTS_READ_OWN,
+=======
+  //   - CRM_CUSTOMERS_READ (T105, spec 014, US6, FR-H010c) — a DELIBERATE
+  //     REVERSAL of this block's own prior reasoning below, made explicitly
+  //     by the spec: without it a doctor cannot open ANY patient record at
+  //     all, so the entire clinical-records capability (the reason this role
+  //     exists) would be unreachable. The tenant-wide browsing risk the
+  //     original comment warned about is now the accepted tradeoff, made
+  //     safe by two things the original reasoning didn't have available:
+  //     `clinical.records.read` gates the actually-sensitive content (not
+  //     this read), and FR-H011 records every clinical read to
+  //     `clinical_access_logs` — so browsing IS possible but is no longer
+  //     unaccountable. CRM_CUSTOMERS_MANAGE is still NOT granted.
+  //   - CLINICAL_RECORDS_READ / CLINICAL_RECORDS_MANAGE (T105, FR-H010b) —
+  //     the actual clinical-content boundary: structured entries and
+  //     CustomerProfile's clinical fields, one gate for both (FR-H010a).
+  //   - STAFF_READ_OWN — an ABAC/ownership-scoped permission (see
+  //     OWNERSHIP_SCOPED_PERMISSIONS above), NOT the tenant-wide STAFF_READ.
+  //     Enforced structurally rather than by a service-layer ownership check:
+  //     `GET /staff/me`, `/staff/me/schedules` and `/staff/me/time-off`
+  //     (`staff.controller.ts`) accept no id from the client at all — the
+  //     caller's own StaffProfile id comes from `StaffScopeService`, so there
+  //     is no request shape that could ask for anyone else's. This is the
+  //     ownership-scoped enforcement path the note below used to say did not
+  //     exist yet; it now does, and is scoped to profile/schedule/time-off
+  //     read only — `staff.read` (browsing every OTHER staff member) is
+  //     still not granted.
+  //   - APPOINTMENTS_STATUS_UPDATE — the doctor's own queue workflow:
+  //     check-in/call/start/complete/skip/recall/no-show and
+  //     `POST /appointments/:id/status`. Granted ONLY together with the
+  //     ownership check in `StaffScopeService.assertMayDriveAppointment`
+  //     (predicate: `isStatusWriteScopedToOwnStaff`), which confines a
+  //     holder without `appointments.update`/`appointments.read` to
+  //     appointments assigned to its OWN StaffProfile (404 otherwise), and
+  //     limits the status a doctor may set to
+  //     `OWN_STAFF_SETTABLE_APPOINTMENT_STATUSES` (no manual CONFIRMED — that
+  //     would bypass payment confirmation). Without that check the slug alone
+  //     would let a doctor drive another doctor's entry by UUID.
+  //   - CRM_CUSTOMERS_UPDATE_OWN — edit contact/demographic fields of a
+  //     patient the doctor has an appointment with (ABAC, see its docblock).
+  //     CRM_CUSTOMERS_MANAGE stays withheld: it also creates/deletes/imports
+  //     patients and manages addresses/segments clinic-wide.
+  //   - CRM_NOTES_READ / CRM_TAGS_READ / CRM_FILES_READ — read-only care
+  //     context on the patient record (same trio the nurse holds). The
+  //     matching `.manage` slugs are NOT granted (`crm.files.manage` also
+  //     hard-deletes the stored object; notes are not author-scoped).
+  //   - STAFF_SCHEDULE_READ — read a branch's working hours so the Branches
+  //     page works, without `staff.read`. Tenant-verified by the service.
+  //
+  // Still explicitly NOT granted: appointments.create/update/reschedule/cancel
+  // (booking/reassigning/moving/cancelling), crm.customers.manage,
+  // crm.notes/tags/files.manage, staff.read/update/manage (any OTHER staff
+  // member's data), staff.schedule.manage/staff.timeoff.manage (writes to
+  // anyone's schedule, including their own), branches.* (administration),
+  // services.read, notifications.read, ai.chat, reviews.read, every
+  // finance/billing/settings/analytics slug. Add only once there is a real
+  // ownership-scoped enforcement path for each, mirroring
+  // APPOINTMENTS_READ_OWN.
+  [ROLE.DOCTOR]: [
+    PERMISSION.DASHBOARD_ACCESS,
+    PERMISSION.APPOINTMENTS_READ_OWN,
+    PERMISSION.APPOINTMENTS_STATUS_UPDATE,
+    PERMISSION.CRM_CUSTOMERS_READ,
+    PERMISSION.CRM_CUSTOMERS_UPDATE_OWN,
+    PERMISSION.CRM_NOTES_READ,
+    PERMISSION.CRM_TAGS_READ,
+    PERMISSION.CRM_FILES_READ,
+    PERMISSION.CLINICAL_RECORDS_READ,
+    PERMISSION.CLINICAL_RECORDS_MANAGE,
+    PERMISSION.STAFF_READ_OWN,
+    PERMISSION.STAFF_SCHEDULE_READ,
+  ],
+
+  // Nurse — clinic-wide (NOT branch-restricted; not in isBranchRestricted's
+  // input pair), like doctor/receptionist. Reviewed permission-by-permission
+  // against the same modules DOCTOR was, with a deliberately different
+  // shape:
+  //
+  //   - DASHBOARD_ACCESS: reach the workspace shell at all.
+  //   - APPOINTMENTS_READ (tenant-wide, NOT `_read_own`): a nurse may be the
+  //     assigned provider on a manually-created appointment, but still needs
+  //     the clinic-wide appointment/queue view to support patient flow. The
+  //     `_read_own` grant would hide that rest of the queue.
+  //   - APPOINTMENTS_STATUS_UPDATE (NOT the tenant-wide APPOINTMENTS_UPDATE):
+  //     queue check-in/call/start/complete/skip/recall/no-show and
+  //     `POST /appointments/:id/status` only — never reassigning the
+  //     doctor/branch (`PATCH`) or replacing services (`PUT .../services`).
+  //   - CRM_CUSTOMERS_READ / CRM_NOTES_READ / CRM_TAGS_READ / CRM_FILES_READ:
+  //     read-only patient record access — search, notes, tags and files.
+  //     CRM_CUSTOMERS_MANAGE / CRM_NOTES_MANAGE / CRM_TAGS_MANAGE /
+  //     CRM_FILES_MANAGE are deliberately NOT granted (D3: files are
+  //     read-only in v1 — `crm.files.manage` also hard-deletes the R2
+  //     object, which a nurse must never be able to do).
+  //   - CLINICAL_RECORDS_READ: the clinical timeline, allergies and doctor's
+  //     instructions — same privacy boundary as doctor/owner/manager.
+  //   - CLINICAL_RECORDS_NURSING (NOT `.manage`): create NOTE/VITALS entries
+  //     and encounters, correct only their OWN NOTE/VITALS entries — see its
+  //     own docblock above. `.manage` is withheld on purpose: it would let a
+  //     nurse create/approve DIAGNOSIS or MEDICATION entries, correct a
+  //     doctor's entry, or delete clinical content, none of which is a
+  //     nursing duty.
+  //   - STAFF_READ_OWN: own profile/schedule/time-off only, exactly like
+  //     doctor — never the tenant-wide STAFF_READ.
+  //
+  // Explicitly NOT granted: appointments.create/update/reschedule/cancel/
+  // manage_all, crm.*.manage, clinical.records.manage, staff.read/create/
+  // update/manage/schedule.manage/timeoff.manage, services.*, scheduling.*
+  // (manage), every payments/invoices/settlements/billing/subscription
+  // slug, reports.*/analytics.*, audit.read, whatsapp.*, conversations.*/
+  // messages.*/ai.*, notifications.*, campaigns.*, platform.*, users.manage,
+  // roles.manage, branches.* — none of these are nursing duties.
+  [ROLE.NURSE]: [
+    PERMISSION.DASHBOARD_ACCESS,
+    PERMISSION.APPOINTMENTS_READ,
+    PERMISSION.APPOINTMENTS_STATUS_UPDATE,
+    PERMISSION.CRM_CUSTOMERS_READ,
+    PERMISSION.CRM_NOTES_READ,
+    PERMISSION.CRM_TAGS_READ,
+    PERMISSION.CRM_FILES_READ,
+    PERMISSION.CLINICAL_RECORDS_READ,
+    PERMISSION.CLINICAL_RECORDS_NURSING,
+    PERMISSION.STAFF_READ_OWN,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ],
 
   // End user: self-service only (ownership enforced in the service layer).
@@ -1695,4 +2415,13 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.PLATFORM_SUPPORT_TICKETS_REPLY,
     ...PLATFORM_SUPPORT_DIAGNOSTIC_SLUGS,
   ],
+<<<<<<< HEAD
+=======
+
+  // Platform Sales: no permission slug. The admin /platform/sales/** routes are
+  // gated on Super Admin by role (like /platform/staff); the rep's own
+  // /platform/sales/me/** routes are gated on this role. No clinic-workspace
+  // access (no DASHBOARD_ACCESS) and no platform diagnostics.
+  [ROLE.PLATFORM_SALES]: [],
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 };

@@ -2,25 +2,15 @@ import {
   BadRequestException,
   Body,
   Controller,
-  Delete,
   Get,
-  HttpCode,
-  HttpStatus,
   Param,
-  ParseUUIDPipe,
-  Patch,
-  Post,
   Put,
-  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiBody,
-  ApiConflictResponse,
-  ApiCreatedResponse,
   ApiForbiddenResponse,
-  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
@@ -29,9 +19,6 @@ import {
 } from '@nestjs/swagger';
 
 import { SystemSettingService } from './system-setting.service';
-import { CreateSystemSettingDto } from './dto/create-system-setting.dto';
-import { UpdateSystemSettingDto } from './dto/update-system-setting.dto';
-import { QuerySystemSettingsDto } from './dto/query-system-settings.dto';
 import { UpsertTypedSettingDto } from './dto/upsert-typed-setting.dto';
 import { KNOWN_SETTING_KEYS, SettingKey } from './settings.registry';
 
@@ -57,11 +44,8 @@ const S_ERROR = {
  * tenant — these control platform-wide behavior. Tenants can never reach this
  * controller, so there is no TenantContext usage here.
  *
- * Two tiers:
- *  - Typed endpoints (`/typed`, `/registry`, `/by-key/:key`): operate on the
- *    known settings defined in SETTINGS_REGISTRY with schema validation.
- *  - Raw CRUD (`POST /`, `GET /`, `PATCH /:id`, `DELETE /:id`): legacy free-form
- *    KV access used by the advanced developer editor.
+ * Typed endpoints only (`/typed`, `/registry`, `/by-key/:key`): operate on the
+ * known settings defined in SETTINGS_REGISTRY with schema validation.
  */
 @ApiTags('Platform System Settings')
 @ApiBearerAuth('JWT-auth')
@@ -118,12 +102,11 @@ export class SystemSettingController {
   @Put('by-key/:key')
   upsertByKey(@Param('key') key: string, @Body() dto: UpsertTypedSettingDto) {
     if (!KNOWN_SETTING_KEYS.has(key)) {
-      throw new BadRequestException(
-        `Unknown setting key: "${key}". Use POST /platform/settings for raw keys.`,
-      );
+      throw new BadRequestException(`Unknown setting key: "${key}".`);
     }
     return this.settings.upsertByKey(key as SettingKey, dto.value);
   }
+<<<<<<< HEAD
 
   // ────────────────────── Raw CRUD endpoints ──────────────────────────────  //
 
@@ -251,4 +234,6 @@ export class SystemSettingController {
   remove(@Param('id', ParseUUIDPipe) id: string) {
     return this.settings.remove(id);
   }
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }

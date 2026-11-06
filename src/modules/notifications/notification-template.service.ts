@@ -8,6 +8,12 @@ import { ScheduledNotification } from '../../entities/Notifications/ScheduledNot
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
 import { WhatsappTemplateService } from '../whatsapp/whatsapp-template.service';
+<<<<<<< HEAD
+=======
+import { unsupportedTemplateShape } from '../whatsapp/template-variables.util';
+import { unboundPlaceholders } from '../whatsapp/template-readiness';
+import { WHATSAPP_TEMPLATE_STATUS } from '../whatsapp/whatsapp.constants';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { CreateNotificationTemplateDto } from './dto/create-notification-template.dto';
 import { UpdateNotificationTemplateDto } from './dto/update-notification-template.dto';
@@ -40,7 +46,15 @@ export class NotificationTemplateService {
       ? await this.assertWhatsappTemplate(tenantId, dto.providerTemplateId)
       : undefined;
     const providerTemplateIdAr = dto.providerTemplateIdAr
+<<<<<<< HEAD
       ? await this.assertWhatsappTemplate(tenantId, dto.providerTemplateIdAr, 'ar')
+=======
+      ? await this.assertWhatsappTemplate(
+          tenantId,
+          dto.providerTemplateIdAr,
+          'ar',
+        )
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       : undefined;
 
     const template = this.templates.create({
@@ -57,6 +71,16 @@ export class NotificationTemplateService {
     return this.templates.save(template);
   }
 
+<<<<<<< HEAD
+=======
+  /** Throws unless the WhatsApp template can be linked (approved, sendable, every placeholder bound). */
+  assertLinkable(
+    template: Parameters<NotificationTemplateService['assertReadyToLink']>[0],
+  ): void {
+    this.assertReadyToLink(template);
+  }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /**
    * T157 gap-closure: `provider_template_id`/`provider_template_id_ar` name a
    * `WhatsappTemplate` (its own local UUID, not Meta's id — see that
@@ -71,6 +95,11 @@ export class NotificationTemplateService {
     tenantId: string,
     id: string,
     expectLanguagePrefix?: string,
+<<<<<<< HEAD
+=======
+    /** Already linked and unchanged: not re-judged (an unrelated edit must not fail on today's status). */
+    alreadyLinked = false,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ): Promise<string> {
     const template = await this.whatsappTemplates.findOne(tenantId, id);
     if (
@@ -81,9 +110,64 @@ export class NotificationTemplateService {
         message: `WhatsApp template "${template.name}" is not a "${expectLanguagePrefix}" language variant (its language is "${template.language}")`,
       });
     }
+<<<<<<< HEAD
     return id;
   }
 
+=======
+    if (!alreadyLinked) this.assertReadyToLink(template);
+    return id;
+  }
+
+  /**
+   * A notification may only point at a template it can actually send — the
+   * link is the clinic's explicit decision that "this event uses this
+   * template", so it must be a real one:
+   *   - APPROVED by Meta (a pending/rejected/paused template fails every send);
+   *   - sendable by this platform (no header/button parameters we cannot fill);
+   *   - every placeholder bound to a trusted data source — otherwise the
+   *     pipeline has nothing to put in `{{n}}` and every send would fall back
+   *     to email with no one having chosen that.
+   */
+  private assertReadyToLink(template: {
+    name: string;
+    status: string;
+    components?: unknown;
+    variable_mapping?: Record<string, string> | null;
+  }): void {
+    if (template.status !== WHATSAPP_TEMPLATE_STATUS.APPROVED) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: `WhatsApp template "${template.name}" cannot be used yet: it is "${template.status}", not approved by Meta.`,
+        publicContext: {
+          reason: 'TEMPLATE_NOT_APPROVED',
+          templateStatus: template.status,
+        },
+      });
+    }
+    const unsupported = unsupportedTemplateShape(template.components);
+    if (unsupported) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: `WhatsApp template "${template.name}" ${unsupported}.`,
+        publicContext: { reason: 'UNSUPPORTED_TEMPLATE_SHAPE' },
+      });
+    }
+    // Body placeholders AND a dynamic link button's parameter (`button_<i>`).
+    const unbound = unboundPlaceholders(template);
+    if (unbound.length > 0) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message:
+          `WhatsApp template "${template.name}" has placeholder(s) ` +
+          `${unbound.map((n) => `{{${n}}}`).join(', ')} with no data source. ` +
+          'Choose what fills each one on the Templates tab first.',
+        publicContext: {
+          reason: 'UNBOUND_PLACEHOLDERS',
+          placeholders: unbound,
+        },
+      });
+    }
+  }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   async findAll(tenantId: string, filter: NotificationTemplateFilterDto) {
     const where: FindOptionsWhere<NotificationTemplate> = {
       tenant: { id: tenantId },
@@ -91,7 +175,8 @@ export class NotificationTemplateService {
     if (filter.search) where.name = ILike(`%${filter.search}%`);
     if (filter.type) where.type = filter.type;
     if (filter.channel) where.channel = filter.channel;
-    if (filter.isActive !== undefined) where.is_active = filter.isActive === 'true';
+    if (filter.isActive !== undefined)
+      where.is_active = filter.isActive === 'true';
 
     const [data, total] = await this.templates.findAndCount({
       where,
@@ -107,7 +192,9 @@ export class NotificationTemplateService {
       where: { id, tenant: { id: tenantId } },
     });
     if (!template) {
-      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Template not found' });
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Template not found',
+      });
     }
     return template;
   }
@@ -126,6 +213,7 @@ export class NotificationTemplateService {
     if (dto.isActive !== undefined) template.is_active = dto.isActive;
     if (dto.providerTemplateId !== undefined) {
       template.provider_template_id = dto.providerTemplateId
+<<<<<<< HEAD
         ? await this.assertWhatsappTemplate(tenantId, dto.providerTemplateId)
         : undefined;
     }
@@ -133,6 +221,27 @@ export class NotificationTemplateService {
       template.provider_template_id_ar = dto.providerTemplateIdAr
         ? await this.assertWhatsappTemplate(tenantId, dto.providerTemplateIdAr, 'ar')
         : undefined;
+=======
+        ? await this.assertWhatsappTemplate(
+            tenantId,
+            dto.providerTemplateId,
+            undefined,
+            dto.providerTemplateId === template.provider_template_id,
+          )
+        : // `null`, not `undefined`: TypeORM's save() skips an undefined
+          // property, so "None" used to leave the old link in place.
+          null;
+    }
+    if (dto.providerTemplateIdAr !== undefined) {
+      template.provider_template_id_ar = dto.providerTemplateIdAr
+        ? await this.assertWhatsappTemplate(
+            tenantId,
+            dto.providerTemplateIdAr,
+            'ar',
+            dto.providerTemplateIdAr === template.provider_template_id_ar,
+          )
+        : null;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
     return this.templates.save(template);
   }

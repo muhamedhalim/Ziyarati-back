@@ -1,0 +1,16 @@
+{
+  "generatedAt": "2026-09-02T15:54:58.779Z",
+  "rate": 80,
+  "duration": "30m",
+  "http_reqs": 108363,
+  "rps": 58.07991571208543,
+  "p50_ms": 5290.021319,
+  "p95_ms": 25089.034024,
+  "p99_ms": 42096.01062006003,
+  "max_ms": 59997.358702,
+  "error_rate": 0.36752397035888634,
+  "business_check_failed": 0.24500536010135465,
+  "server_5xx": 12883,
+  "timeouts": 1364,
+  "note": "Memory/event-loop drift is NOT visible here — correlate with the /api/v1/metrics samples taken during this window."
+}

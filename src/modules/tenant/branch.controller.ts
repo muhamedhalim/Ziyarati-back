@@ -64,7 +64,38 @@ const S_BRANCH_DETAIL = {
       nullable: true,
       example: 'King Fahad Rd, Olaya, Riyadh 12211',
     },
+<<<<<<< HEAD
     cityId: { type: 'string', format: 'uuid', nullable: true },
+=======
+    city_id: { type: 'string', format: 'uuid', nullable: true },
+    city: {
+      type: 'object',
+      nullable: true,
+      description:
+        'The city of this branch, resolved from `city_id` (the same data the public booking site shows). `null` when none is recorded.',
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        name_ar: { type: 'string', nullable: true, example: 'الرياض' },
+        name_en: { type: 'string', nullable: true, example: 'Riyadh' },
+      },
+    },
+    latitude: {
+      type: 'number',
+      nullable: true,
+      example: 24.7136,
+      description:
+        'Latitude of the point the owner picked on the map. `null` for branches with no picked location.',
+    },
+    longitude: { type: 'number', nullable: true, example: 46.6753 },
+    district: { type: 'string', nullable: true, example: 'Olaya' },
+    postal_code: { type: 'string', nullable: true, example: '12211' },
+    country_code: {
+      type: 'string',
+      nullable: true,
+      example: 'SA',
+      description: 'ISO 3166-1 alpha-2, upper case.',
+    },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     phone: { type: 'string', nullable: true, example: '+966112345678' },
     whatsappPhone: {
       type: 'string',
@@ -107,8 +138,9 @@ export class BranchController {
 **Protected — \`branches.create\` required (granted to \`owner\`/\`manager\` today). Tenant must be active.**
 
 Creates a new physical branch (location) for the caller's clinic.
-Each branch can have its own phone number, WhatsApp number, city, and
-timezone — supporting clinics with multiple independent locations.
+Each branch can have its own phone number, WhatsApp number, city
+(\`city\`, free text in any language — reused or created in the shared
+\`cities\` lookup), and timezone — supporting clinics with multiple independent locations.
 
 **Branch-level WhatsApp:** If \`whatsappPhone\` is set, this branch
 runs its own AI chatbot instance for appointment bookings. Without it,

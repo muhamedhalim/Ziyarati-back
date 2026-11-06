@@ -50,6 +50,30 @@ export class UpdateStaffDto {
   avatarStorageKey?: string | null;
 
   @ApiPropertyOptional({
+    description:
+      'Employee number. `null` (or empty) clears it; omit to leave unchanged.',
+    maxLength: 50,
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidateIf((_object, value) => value !== null)
+  @IsString()
+  @MaxLength(50)
+  employeeNumber?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'National ID. `null` (or empty) clears it; omit to leave unchanged.',
+    maxLength: 50,
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidateIf((_object, value) => value !== null)
+  @IsString()
+  @MaxLength(50)
+  nationalId?: string | null;
+
+  @ApiPropertyOptional({
     description: 'Post-appointment buffer in minutes.',
     example: 15,
     minimum: 0,

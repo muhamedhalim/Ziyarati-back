@@ -7,7 +7,8 @@ import { Role } from '../../entities/Auth&RBAC/Role';
 import { AppError, ErrorCode } from '../../common/errors';
 import { PermissionScope, RiskLevel } from '../../rbac/permission-metadata';
 
-import { QueryPermissionsDto } from './dto/query-permissions.dto';
+import { QueryPermissionsDto, UNCATEGORIZED_MODULE } from './dto/query-permissions.dto';
+import { QueryRolesDto } from './dto/query-roles.dto';
 import { CompareRolesDto } from './dto/compare-roles.dto';
 import { RbacAuditService, RbacFinding } from './rbac-audit.service';
 
@@ -80,6 +81,22 @@ export interface RoleSummary {
   userCount: number;
 }
 
+export interface RolePermissionRow {
+  id: string;
+  slug: string;
+  name: string;
+  module: string | null;
+  description: string | null;
+  scope: PermissionScope;
+  risk: RiskLevel;
+  deprecated: boolean;
+}
+
+export interface RoleDetails extends RoleSummary {
+  description: string | null;
+  permissions: RolePermissionRow[];
+}
+
 export interface ComparePermission {
   id: string;
   slug: string;
@@ -111,6 +128,18 @@ const ASSIGNED_EXISTS =
   'EXISTS (SELECT 1 FROM role_permissions rpe ' +
   'JOIN roles rxe ON rxe.id = rpe."roleId" AND rxe.deleted_at IS NULL ' +
   'WHERE rpe."permissionId" = p.id)';
+
+/**
+ * Join condition for a user_roles row (`ur`) to a user that can actually
+ * exercise the role: not soft-deleted and still active. Counting raw
+ * user_roles rows over-reported "effective users" with every departed staff
+ * member and distorted the HIGH_RISK_BROAD_ASSIGNMENT threshold.
+ */
+const ACTIVE_USER_ON = 'u.id = ur."userId" AND u.deleted_at IS NULL AND u.is_active = true';
+
+/** Escapes LIKE/ILIKE metacharacters so user text is matched literally. */
+export const escapeLike = (raw: string): string =>
+  raw.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 /** Deterministic ORDER BY expression per whitelisted sort key. */
 const SORT_EXPR: Record<string, string> = {
@@ -192,13 +221,25 @@ export class PermissionsAuditService {
   ): void {
     if (q.search) {
       qb.andWhere(
-        '(p.name ILIKE :s OR p.slug ILIKE :s OR p.description ILIKE :s)',
-        { s: `%${q.search}%` },
+        "(p.name ILIKE :s ESCAPE '\\' OR p.slug ILIKE :s ESCAPE '\\' OR p.description ILIKE :s ESCAPE '\\')",
+        { s: `%${escapeLike(q.search)}%` },
       );
     }
-    if (q.module) qb.andWhere('p.module = :module', { module: q.module });
+    if (q.module === UNCATEGORIZED_MODULE) {
+      // The modules endpoint reports NULL modules under this label; filtering
+      // `module = 'uncategorized'` matched nothing, so the card was a dead end.
+      qb.andWhere('(p.module IS NULL OR p.module = :module)', {
+        module: q.module,
+      });
+    } else if (q.module) {
+      qb.andWhere('p.module = :module', { module: q.module });
+    }
     if (q.scope) qb.andWhere('p.scope = :scope', { scope: q.scope });
-    if (q.risk) qb.andWhere('p.risk_level = :risk', { risk: q.risk });
+    if (q.risk) {
+      qb.andWhere('p.risk_level IN (:...risks)', {
+        risks: Array.from(new Set(q.risk.split(','))),
+      });
+    }
     if (q.status === 'active') qb.andWhere('p.is_deprecated = false');
     if (q.status === 'deprecated') qb.andWhere('p.is_deprecated = true');
     if (q.assignment === 'assigned') qb.andWhere(ASSIGNED_EXISTS);
@@ -225,6 +266,7 @@ export class PermissionsAuditService {
       .leftJoin('role_permissions', 'rp', 'rp."permissionId" = p.id')
       .leftJoin('roles', 'r', 'r.id = rp."roleId" AND r.deleted_at IS NULL')
       .leftJoin('user_roles', 'ur', 'ur."roleId" = r.id')
+      .leftJoin('users', 'u', ACTIVE_USER_ON)
       .select('p.id', 'p_id')
       .addSelect('p.name', 'p_name')
       .addSelect('p.slug', 'p_slug')
@@ -236,7 +278,7 @@ export class PermissionsAuditService {
       .addSelect('p.created_at', 'p_created')
       .addSelect('p.updated_at', 'p_updated')
       .addSelect('COUNT(DISTINCT r.id)', 'roleCount')
-      .addSelect('COUNT(DISTINCT ur."userId")', 'userCount')
+      .addSelect('COUNT(DISTINCT u.id)', 'userCount')
       .groupBy('p.id');
     this.applyFilters(dataQb, q);
 
@@ -291,12 +333,13 @@ export class PermissionsAuditService {
       .createQueryBuilder('r')
       .innerJoin('role_permissions', 'rp', 'rp."roleId" = r.id')
       .leftJoin('user_roles', 'ur', 'ur."roleId" = r.id')
+      .leftJoin('users', 'u', ACTIVE_USER_ON)
       .select('r.id', 'id')
       .addSelect('r.name', 'name')
       .addSelect('r.slug', 'slug')
       .addSelect('r.is_system', 'isSystem')
       .addSelect('r."tenantId"', 'tenantId')
-      .addSelect('COUNT(DISTINCT ur."userId")', 'userCount')
+      .addSelect('COUNT(DISTINCT u.id)', 'userCount')
       .where('rp."permissionId" = :id', { id })
       .andWhere('r.deleted_at IS NULL')
       .groupBy('r.id')
@@ -314,7 +357,8 @@ export class PermissionsAuditService {
       .createQueryBuilder('r')
       .innerJoin('role_permissions', 'rp', 'rp."roleId" = r.id')
       .innerJoin('user_roles', 'ur', 'ur."roleId" = r.id')
-      .select('COUNT(DISTINCT ur."userId")', 'c')
+      .innerJoin('users', 'u', ACTIVE_USER_ON)
+      .select('COUNT(DISTINCT u.id)', 'c')
       .where('rp."permissionId" = :id', { id })
       .andWhere('r.deleted_at IS NULL')
       .getRawOne<{ c: string }>();
@@ -393,33 +437,43 @@ export class PermissionsAuditService {
 
   // ────────────────────────────── Roles (compare selectors) ─────────────── //
 
-  async listRoles(): Promise<RoleSummary[]> {
-    const rows = await this.roles
+  /**
+   * Role summary query shared by the list and the single-role view. Counts are
+   * correlated subqueries (no role × permission × user join fan-out, no GROUP
+   * BY), and "users" are ACTIVE, non-deleted users only.
+   */
+  private roleSummaryQb() {
+    return this.roles
       .createQueryBuilder('r')
-      .leftJoin('role_permissions', 'rp', 'rp."roleId" = r.id')
-      .leftJoin('user_roles', 'ur', 'ur."roleId" = r.id')
       .select('r.id', 'id')
       .addSelect('r.name', 'name')
       .addSelect('r.slug', 'slug')
       .addSelect('r.is_system', 'isSystem')
       .addSelect('r."tenantId"', 'tenantId')
-      .addSelect('COUNT(DISTINCT rp."permissionId")', 'permissionCount')
-      .addSelect('COUNT(DISTINCT ur."userId")', 'userCount')
-      .where('r.deleted_at IS NULL')
-      .groupBy('r.id')
-      .orderBy('r.is_system', 'DESC')
-      .addOrderBy('r.name', 'ASC')
-      .getRawMany<{
-        id: string;
-        name: string;
-        slug: string;
-        isSystem: boolean;
-        tenantId: string | null;
-        permissionCount: string;
-        userCount: string;
-      }>();
+      .addSelect(
+        '(SELECT COUNT(*) FROM role_permissions rp WHERE rp."roleId" = r.id)',
+        'permissionCount',
+      )
+      .addSelect(
+        '(SELECT COUNT(DISTINCT u.id) FROM user_roles ur ' +
+          'JOIN users u ON ' +
+          ACTIVE_USER_ON +
+          ' WHERE ur."roleId" = r.id)',
+        'userCount',
+      )
+      .where('r.deleted_at IS NULL');
+  }
 
-    return rows.map((r) => ({
+  private static toRoleSummary(r: {
+    id: string;
+    name: string;
+    slug: string;
+    isSystem: boolean;
+    tenantId: string | null;
+    permissionCount: string;
+    userCount: string;
+  }): RoleSummary {
+    return {
       id: r.id,
       name: r.name,
       slug: r.slug,
@@ -427,7 +481,84 @@ export class PermissionsAuditService {
       isSystem: r.isSystem,
       permissionCount: Number(r.permissionCount) || 0,
       userCount: Number(r.userCount) || 0,
-    }));
+    };
+  }
+
+  async listRoles(q: QueryRolesDto = new QueryRolesDto()): Promise<RoleSummary[]> {
+    const qb = this.roleSummaryQb()
+      .orderBy('r.is_system', 'DESC')
+      .addOrderBy('r.name', 'ASC')
+      .addOrderBy('r.id', 'ASC');
+
+    // Every tenant's per-employee custom roles live in this table, so the
+    // unbounded list grew with the whole customer base. Narrow + cap it.
+    if (q.scope === 'platform') qb.andWhere('r."tenantId" IS NULL');
+    if (q.scope === 'tenant') qb.andWhere('r."tenantId" IS NOT NULL');
+    if (q.search) {
+      qb.andWhere(
+        "(r.name ILIKE :rs ESCAPE '\\' OR r.slug ILIKE :rs ESCAPE '\\')",
+        { rs: `%${escapeLike(q.search)}%` },
+      );
+    }
+    const rows = await qb.limit(q.limit).getRawMany<Parameters<typeof PermissionsAuditService.toRoleSummary>[0]>();
+    return rows.map((r) => PermissionsAuditService.toRoleSummary(r));
+  }
+
+  /**
+   * One role with its full permission set (read-only). Backs the "role
+   * assignment overview". Same role-graph source as the comparison; aggregate
+   * user COUNT only, never user rows.
+   */
+  async roleDetails(id: string): Promise<RoleDetails> {
+    const row = await this.roleSummaryQb()
+      .andWhere('r.id = :id', { id })
+      .getRawOne<Parameters<typeof PermissionsAuditService.toRoleSummary>[0]>();
+    if (!row) throw new AppError(ErrorCode.ROLE_NOT_FOUND);
+    const description = (
+      await this.roles.findOne({ where: { id }, select: { id: true, description: true } })
+    )?.description;
+
+    const perms = await this.permissions
+      .createQueryBuilder('p')
+      .innerJoin('role_permissions', 'rp', 'rp."permissionId" = p.id')
+      .select([
+        'p.id AS id',
+        'p.slug AS slug',
+        'p.name AS name',
+        'p.module AS module',
+        'p.description AS description',
+        'p.risk_level AS risk',
+        'p.scope AS scope',
+        'p.is_deprecated AS deprecated',
+      ])
+      .where('rp."roleId" = :id', { id })
+      .orderBy('p.module', 'ASC')
+      .addOrderBy('p.slug', 'ASC')
+      .getRawMany<{
+        id: string;
+        slug: string;
+        name: string;
+        module: string | null;
+        description: string | null;
+        risk: RiskLevel;
+        scope: PermissionScope;
+        deprecated: boolean;
+      }>();
+
+    return {
+      ...PermissionsAuditService.toRoleSummary(row),
+      description: description ?? null,
+      permissions: perms.map((p) => ({
+        id: p.id,
+        slug: p.slug,
+        name: p.name,
+        module: p.module ?? null,
+        description: p.description ?? null,
+        scope: p.scope,
+        risk: p.risk,
+        deprecated: p.deprecated,
+      })),
+    };
   }
 
   // ──────────────────────────────── Compare ─────────────────────────────── //

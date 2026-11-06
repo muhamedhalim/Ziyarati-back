@@ -1,8 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, FindOptionsWhere, ILike, Repository } from 'typeorm';
+import {
+  DataSource,
+  EntityManager,
+  FindOptionsWhere,
+  ILike,
+  Repository,
+} from 'typeorm';
 
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
+import { seedServiceCategoryDirectoryBestEffort } from '../services/service-category-directory.seeder';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { TenantApprovalEvent } from '../../entities/SaaS-Core/TenantApprovalEvent';
 import { Branch } from '../../entities/SaaS-Core/Branch';
@@ -13,6 +20,10 @@ import { UpdateTenantDto } from './dto/update-tenant.dto';
 import { ListTenantsQueryDto } from './dto/list-tenants.query.dto';
 import { UpdateTenantSettingsDto } from './dto/update-tenant-settings.dto';
 import { AppError, ErrorCode } from '../../common/errors';
+import { AccessControlService } from '../subscription-billing/access-control.service';
+import { FeatureKey } from '../subscription-billing/feature-registry';
+import { TenantTrialService } from '../subscription-billing/tenant-trial.service';
+import { ActivityAuditService } from '../activity-log/activity-audit.service';
 
 export interface Paginated<T> {
   data: T[];
@@ -38,6 +49,9 @@ export class TenantService {
     @InjectRepository(TenantApprovalEvent)
     private readonly approvalEvents: Repository<TenantApprovalEvent>,
     private readonly dataSource: DataSource,
+    private readonly access: AccessControlService,
+    private readonly activityAudit: ActivityAuditService,
+    private readonly tenantTrial: TenantTrialService,
   ) {}
 
   // ----------------------------------------------------------------------- //
@@ -52,32 +66,49 @@ export class TenantService {
     await this.assertSlugAvailable(dto.slug);
     await this.assertContactEmailAvailable(dto.contactEmail);
 
-    return this.dataSource.transaction(async (manager) => {
-      const tenant = await manager.save(
-        manager.create(Tenant, {
-          name: dto.name,
-          slug: dto.slug,
-          commercial_registration_number: dto.commercialRegistrationNumber,
-          contact_email: dto.contactEmail,
-          contact_phone: dto.contactPhone,
-          legal_name: dto.legalName,
-          logo_url: dto.logoUrl,
-          country_id: dto.countryId,
-          default_currency: dto.defaultCurrency ?? 'USD',
-          default_timezone: dto.defaultTimezone ?? 'UTC',
-        }),
-      );
+    return this.dataSource.transaction((manager) =>
+      this.createInTransaction(manager, dto, actorId),
+    );
+  }
 
-      await manager.save(manager.create(TenantSetting, { tenant }));
-      await manager.save(
-        manager.create(TenantApprovalEvent, {
-          tenant,
-          action: 'CREATED',
-          acted_by: actorId,
-        }),
-      );
-      return tenant;
-    });
+  /**
+   * The inserts behind {@link create}, on the CALLER's transaction so a caller
+   * (the platform clinic import) can add the owner account and the sales
+   * assignment to the same unit of work. No uniqueness pre-check here: the
+   * caller owns that, and the unique indexes remain the real guard.
+   */
+  async createInTransaction(
+    manager: EntityManager,
+    dto: CreateTenantDto,
+    actorId: string,
+  ): Promise<Tenant> {
+    const tenant = await manager.save(
+      manager.create(Tenant, {
+        name: dto.name,
+        slug: dto.slug,
+        commercial_registration_number: dto.commercialRegistrationNumber,
+        contact_email: dto.contactEmail,
+        contact_phone: dto.contactPhone,
+        legal_name: dto.legalName,
+        logo_url: dto.logoUrl,
+        country_id: dto.countryId,
+        default_currency: dto.defaultCurrency ?? 'USD',
+        default_timezone: dto.defaultTimezone ?? 'UTC',
+      }),
+    );
+
+    await manager.save(manager.create(TenantSetting, { tenant }));
+    // Starter service categories (clinic specialty directory) — best-effort,
+    // inside a savepoint, so provisioning never fails because of it.
+    await seedServiceCategoryDirectoryBestEffort(manager, tenant.id);
+    await manager.save(
+      manager.create(TenantApprovalEvent, {
+        tenant,
+        action: 'CREATED',
+        acted_by: actorId,
+      }),
+    );
+    return tenant;
   }
 
   /** Platform-admin listing with status filter, search and pagination. */
@@ -102,12 +133,15 @@ export class TenantService {
     return { data, total, page: query.page, limit: query.limit };
   }
 
-  /** Loads a tenant by id or throws. */
+  /**
+   * Loads a tenant by id or throws. Plain-column `where`, no relations — the
+   * `settings` sub-object was previously joined here but T028's consumer
+   * analysis found nothing reads it, so it was dropped (2 round trips → 1;
+   * spec R-09, contracts §3.1). Callers that need settings use
+   * {@link getSettings}.
+   */
   async findById(id: string): Promise<Tenant> {
-    const tenant = await this.tenants.findOne({
-      where: { id },
-      relations: { settings: true },
-    });
+    const tenant = await this.tenants.findOne({ where: { id } });
     if (!tenant) {
       throw new AppError(ErrorCode.TENANT_NOT_FOUND);
     }
@@ -123,15 +157,15 @@ export class TenantService {
 
     Object.assign(tenant, {
       name: dto.name ?? tenant.name,
-      legal_name: dto.legalName ?? tenant.legal_name,
+      legal_name: this.optionalText(dto.legalName, tenant.legal_name),
       logo_url: dto.logoUrl ?? tenant.logo_url,
       contact_email: dto.contactEmail ?? tenant.contact_email,
-      contact_phone: dto.contactPhone ?? tenant.contact_phone,
+      contact_phone: this.optionalText(dto.contactPhone, tenant.contact_phone),
       country_id: dto.countryId ?? tenant.country_id,
       default_currency: dto.defaultCurrency ?? tenant.default_currency,
       default_timezone: dto.defaultTimezone ?? tenant.default_timezone,
       commercial_registration_number:
-        dto.commercialRegistrationNumber ??
+        dto.commercialRegistrationNumber || // blank = unchanged (legacy values stay)
         tenant.commercial_registration_number,
     });
 
@@ -215,8 +249,26 @@ export class TenantService {
   async updateSettings(
     tenantId: string,
     dto: UpdateTenantSettingsDto,
+    actorUserId?: string,
   ): Promise<TenantSetting> {
     const settings = await this.getSettings(tenantId);
+    const botWasEnabled = settings.bot_enabled;
+    const aiModesBefore = {
+      ai_schedule_mode: settings.ai_schedule_mode,
+      ai_assignment_mode: settings.ai_assignment_mode,
+    };
+
+    // Switching the WhatsApp AI ON is only for a clinic whose plan includes it.
+    // The inbound path refuses an un-entitled clinic regardless, but a switch
+    // that reads "on" while the AI can never answer would mislead the owner —
+    // so it is refused here, loudly, instead. Switching OFF is always allowed.
+    if (dto.botEnabled === true && !botWasEnabled) {
+      await this.access.assertAccess(tenantId, FeatureKey.AI_ASSISTANT, {
+        surface: 'http',
+        detail: 'PATCH /tenants/me/settings botEnabled',
+      });
+    }
+
     Object.assign(settings, {
       booking_confirmation:
         dto.bookingConfirmation ?? settings.booking_confirmation,
@@ -225,6 +277,15 @@ export class TenantService {
         dto.reviewRequestDelayMinutes ?? settings.review_request_delay_minutes,
       currency: dto.currency ?? settings.currency,
       bot_enabled: dto.botEnabled ?? settings.bot_enabled,
+<<<<<<< HEAD
+=======
+      ai_human_takeover_minutes:
+        dto.aiHumanTakeoverMinutes ?? settings.ai_human_takeover_minutes,
+      ai_schedule_mode: dto.aiScheduleMode ?? settings.ai_schedule_mode,
+      ai_assignment_mode: dto.aiAssignmentMode ?? settings.ai_assignment_mode,
+      enforce_staff_working_hours:
+        dto.enforceStaffWorkingHours ?? settings.enforce_staff_working_hours,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       // The clinic's opt-in to the PUBLIC (anonymous) booking assistant. Every
       // public-discovery query gates on this column (`ELIGIBLE_CLINIC`), and
       // until now NOTHING wrote it: the DTO carried no field and this assign
@@ -234,9 +295,53 @@ export class TenantService {
       // "no clinics are available for booking" for clinics that plainly exist.
       public_booking_enabled:
         dto.publicBookingEnabled ?? settings.public_booking_enabled,
+<<<<<<< HEAD
+=======
+      // Spec 014 (Clinic Platform Completion) — S1/S2/S3 opt-in switches.
+      // Fail-closed defaults; see the entity for why.
+      self_cancellation_enabled:
+        dto.selfCancellationEnabled ?? settings.self_cancellation_enabled,
+      self_reschedule_enabled:
+        dto.selfRescheduleEnabled ?? settings.self_reschedule_enabled,
+      reminders_enabled: dto.remindersEnabled ?? settings.reminders_enabled,
+      reminder_lead_minutes:
+        dto.reminderLeadMinutes ?? settings.reminder_lead_minutes,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       updated_at: new Date(),
     });
-    return this.settings.save(settings);
+    const saved = await this.settings.save(settings);
+
+    if (dto.botEnabled !== undefined && dto.botEnabled !== botWasEnabled) {
+      await this.activityAudit.record({
+        tenantId,
+        actorUserId,
+        action: 'tenant.ai_assistant_toggled',
+        entityType: 'tenant_settings',
+        entityId: saved.id,
+        before: { bot_enabled: botWasEnabled },
+        after: { bot_enabled: dto.botEnabled },
+      });
+    }
+
+    const aiModesAfter = {
+      ai_schedule_mode: saved.ai_schedule_mode,
+      ai_assignment_mode: saved.ai_assignment_mode,
+    };
+    if (
+      aiModesBefore.ai_schedule_mode !== aiModesAfter.ai_schedule_mode ||
+      aiModesBefore.ai_assignment_mode !== aiModesAfter.ai_assignment_mode
+    ) {
+      await this.activityAudit.record({
+        tenantId,
+        actorUserId,
+        action: 'tenant.ai_policy_updated',
+        entityType: 'tenant_settings',
+        entityId: saved.id,
+        before: aiModesBefore,
+        after: aiModesAfter,
+      });
+    }
+    return saved;
   }
 
   // ----------------------------------------------------------------------- //
@@ -269,7 +374,7 @@ export class TenantService {
       [TenantApprovalStatus.SUSPENDED]: [TenantApprovalStatus.APPROVED],
     };
 
-    return this.dataSource.transaction(async (manager) => {
+    const updated = await this.dataSource.transaction(async (manager) => {
       const tenant = await manager.findOne(Tenant, { where: { id } });
       if (!tenant) {
         throw new AppError(ErrorCode.TENANT_NOT_FOUND);
@@ -281,9 +386,21 @@ export class TenantService {
         });
       }
 
+      const previousStatus = tenant.approval_status;
       tenant.approval_status = opts.status;
       tenant.is_active = opts.isActive;
       await manager.save(tenant);
+
+      // The clinic's one automatic free trial starts at its FIRST approval —
+      // never at registration (it cannot use the product while pending) and
+      // never again on a re-approval after SUSPENDED. FREE and PAID mode alike.
+      if (opts.status === TenantApprovalStatus.APPROVED) {
+        await this.tenantTrial.startOnFirstApproval(
+          manager,
+          tenant.id,
+          previousStatus,
+        );
+      }
 
       // Auto-provision a default branch the first time a tenant becomes
       // APPROVED — no manual action required from the clinic owner. Guarded by
@@ -317,6 +434,28 @@ export class TenantService {
       );
       return tenant;
     });
+
+    // Committed: drop any access decision cached BEFORE this transition. A
+    // clinic that was refused while pending (or suspended) has that refusal
+    // cached for up to the cache TTL; without this its owner would still be
+    // told "no active subscription" for seconds after the platform approved
+    // the clinic and its trial started.
+    this.access.invalidate(updated.id);
+    return updated;
+  }
+
+  /**
+   * Partial-update semantics for a NULLABLE text column: `undefined` leaves the
+   * stored value alone, a blank string clears it to NULL, anything else is
+   * written as sent. `dto.x ?? current` alone made an optional field impossible
+   * to empty — the form's "clear it" was answered 200 and the old value came back.
+   */
+  private optionalText<T extends string | undefined>(
+    next: string | undefined,
+    current: T,
+  ): string | null | T {
+    if (next === undefined) return current;
+    return next.trim() === '' ? null : next;
   }
 
   private async assertSlugAvailable(slug: string): Promise<void> {

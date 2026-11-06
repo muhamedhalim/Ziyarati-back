@@ -18,10 +18,21 @@
  * controller route (confirmed by reading `ai-analytics.controller.ts` end to
  * end — only `usage`/`conversations`/`agents`/`knowledge` are `@Get()`
  * routes). This file exercises the DIFFERENT, ACTUALLY HTTP-REACHABLE surface
+<<<<<<< HEAD
  * — `AiAnalyticsController`'s 4 routes and `AiMetricsController`'s 2 routes —
  * against a REAL Postgres with REAL multi-tenant data, over REAL HTTP calls
  * with a REAL JWT, checked field-by-field against known seed cardinality
  * rather than SQL-text pattern matching.
+=======
+ * — `AiAnalyticsController`'s 4 routes — against a REAL Postgres with REAL
+ * multi-tenant data, over REAL HTTP calls with a REAL JWT, checked
+ * field-by-field against known seed cardinality rather than SQL-text pattern
+ * matching. (`AiMetricsController` — the clinic-facing `/ai/metrics/*`
+ * routes this file used to also cover — was removed along with the clinic
+ * "AI Monitoring" tab; `AiMetricsService.summary()`/`timeSeries()` remain as
+ * internal, not-HTTP-exposed methods, exercised directly in
+ * `ai-w9-feature-exercise.spec.ts`.)
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  */
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
@@ -189,6 +200,7 @@ describe('W10 — AI analytics/metrics exposure: tenant-A-only derivability (T15
     assertNoTenantBLeak(res.body);
   });
 
+<<<<<<< HEAD
   it('GET /ai/metrics/summary — request count and token sums are tenant-A-only', async () => {
     const res = await request(harness.app.getHttpServer())
       .get('/api/v1/ai/metrics/summary')
@@ -217,5 +229,19 @@ describe('W10 — AI analytics/metrics exposure: tenant-A-only derivability (T15
     expect(totalRequests).toBe(A_TOTAL_REQUESTS);
     expect(totalTokens).toBe(A_TOTAL_TOKENS);
     assertNoTenantBLeak(res.body);
+=======
+  it('GET /ai/metrics/summary — route removed with the clinic AI Monitoring tab, no longer reachable', async () => {
+    const res = await request(harness.app.getHttpServer())
+      .get('/api/v1/ai/metrics/summary')
+      .set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(404);
+  });
+
+  it('GET /ai/metrics/timeseries — route removed with the clinic AI Monitoring tab, no longer reachable', async () => {
+    const res = await request(harness.app.getHttpServer())
+      .get('/api/v1/ai/metrics/timeseries')
+      .set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(404);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 });

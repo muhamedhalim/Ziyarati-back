@@ -18,6 +18,11 @@ describe('NotificationsProcessor — reap sweep lock guard (M9)', () => {
         .mockResolvedValue({ reclaimed: 1, requeued: 2, purgedLogs: 3 }),
     };
     const metrics = { setWorkerHeartbeat: jest.fn() };
+<<<<<<< HEAD
+=======
+    /** In-app inbox retention rides on this same sweep. */
+    const inApp = { purgeExpired: jest.fn().mockResolvedValue(4) };
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const processor = new NotificationsProcessor(
       dispatch as unknown as NotificationDispatchService,
       {} as any,
@@ -25,12 +30,23 @@ describe('NotificationsProcessor — reap sweep lock guard (M9)', () => {
       {} as any,
       lock as unknown as DistributedLockService,
       metrics as any,
+<<<<<<< HEAD
     );
     return { processor, lock, dispatch, metrics };
   };
 
   it('acquires the lock, runs the reap sweep, and releases the lock afterwards', async () => {
     const { processor, lock, dispatch, metrics } = build('token-abc');
+=======
+      inApp as any,
+      {} as any,
+    );
+    return { processor, lock, dispatch, metrics, inApp };
+  };
+
+  it('acquires the lock, runs the reap sweep, and releases the lock afterwards', async () => {
+    const { processor, lock, dispatch, metrics, inApp } = build('token-abc');
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const result = await processor.process({
       name: JOB.NOTIFICATIONS_REAP,
@@ -38,7 +54,17 @@ describe('NotificationsProcessor — reap sweep lock guard (M9)', () => {
     } as any);
 
     expect(dispatch.reapAndRequeue).toHaveBeenCalled();
+<<<<<<< HEAD
     expect(result).toEqual({ reclaimed: 1, requeued: 2, purgedLogs: 3 });
+=======
+    expect(inApp.purgeExpired).toHaveBeenCalled();
+    expect(result).toEqual({
+      reclaimed: 1,
+      requeued: 2,
+      purgedLogs: 3,
+      purgedInApp: 4,
+    });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     expect(lock.release).toHaveBeenCalledWith(
       'lock:notifications-reap',
       'token-abc',
@@ -48,6 +74,33 @@ describe('NotificationsProcessor — reap sweep lock guard (M9)', () => {
     );
   });
 
+<<<<<<< HEAD
+=======
+  it('still reclaims and requeues when the in-app retention purge fails', async () => {
+    // Retention is housekeeping; reclaim/requeue moves real outbound messages.
+    // A failure in the former must never cost us the latter — nor the lock.
+    const { processor, lock, dispatch, metrics, inApp } = build('token-abc');
+    inApp.purgeExpired.mockRejectedValue(new Error('statement timeout'));
+
+    const result = await processor.process({
+      name: JOB.NOTIFICATIONS_REAP,
+      data: {},
+    } as any);
+
+    expect(dispatch.reapAndRequeue).toHaveBeenCalled();
+    expect(result).toEqual(
+      expect.objectContaining({ reclaimed: 1, requeued: 2, purgedInApp: 0 }),
+    );
+    expect(metrics.setWorkerHeartbeat).toHaveBeenCalledWith(
+      'notifications.reap',
+    );
+    expect(lock.release).toHaveBeenCalledWith(
+      'lock:notifications-reap',
+      'token-abc',
+    );
+  });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('skips the reap sweep when the lock is already held elsewhere (overlapping run, M9)', async () => {
     const { processor, dispatch, lock } = build(null);
 
@@ -90,6 +143,11 @@ describe('NotificationsProcessor — onFailed DLQ gate (§18 test-plan #20)', ()
       {} as any,
       {} as any,
       { setWorkerHeartbeat: jest.fn() } as any,
+<<<<<<< HEAD
+=======
+      {} as any,
+      {} as any,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
     return { processor, dispatch, queue };
   };
@@ -153,3 +211,91 @@ describe('NotificationsProcessor — onFailed DLQ gate (§18 test-plan #20)', ()
     );
   });
 });
+<<<<<<< HEAD
+=======
+
+// P1.5 (MS-007) — the outbox-driven replacement for
+// `ReminderListener.onCreated`'s post-commit read. See
+// `queue.constants.ts`'s `REMINDERS_SCHEDULE` docstring and
+// `appointment.service.ts`'s outbox write for the other two ends of this
+// path; this covers the consuming side.
+describe('NotificationsProcessor — reminders.schedule (P1.5 / MS-007)', () => {
+  const build = () => {
+    const reminders = { scheduleFor: jest.fn().mockResolvedValue(undefined) };
+    const ctx = {
+      run: jest.fn((fn: () => unknown) => fn()),
+      setPrincipal: jest.fn(),
+      setCorrelationId: jest.fn(),
+    };
+    const authz = { assertAuthorized: jest.fn().mockResolvedValue(undefined) };
+    const processor = new NotificationsProcessor(
+      {} as any,
+      {} as any,
+      ctx as any,
+      authz as any,
+      {} as any,
+      { setWorkerHeartbeat: jest.fn() } as any,
+      {} as any,
+      reminders as any,
+    );
+    return { processor, reminders, ctx, authz };
+  };
+
+  const job = (data: Record<string, unknown>, attemptsMade = 0) =>
+    ({
+      name: JOB.REMINDERS_SCHEDULE,
+      id: 'job-1',
+      attemptsMade,
+      data,
+    }) as any;
+
+  it('calls ReminderSchedulerService.scheduleFor with the tenant and appointment from the job payload', async () => {
+    const { processor, reminders } = build();
+
+    await processor.process(job({ tenantId: 't1', appointmentId: 'appt-1' }));
+
+    expect(reminders.scheduleFor).toHaveBeenCalledWith('t1', 'appt-1');
+  });
+
+  it('runs inside the tenant context with authorization checked first', async () => {
+    const { processor, ctx, authz } = build();
+
+    await processor.process(job({ tenantId: 't1', appointmentId: 'appt-1' }));
+
+    expect(authz.assertAuthorized).toHaveBeenCalledWith(
+      JOB.REMINDERS_SCHEDULE,
+      expect.objectContaining({ tenantId: 't1', appointmentId: 'appt-1' }),
+    );
+    expect(ctx.run).toHaveBeenCalled();
+  });
+
+  it('rejects a payload missing appointmentId with UnrecoverableError (permanent — DLQ path, not a retry)', async () => {
+    const { processor, reminders } = build();
+
+    await expect(
+      processor.process(job({ tenantId: 't1' })),
+    ).rejects.toBeInstanceOf(UnrecoverableError);
+    expect(reminders.scheduleFor).not.toHaveBeenCalled();
+  });
+
+  it('propagates a transient scheduleFor failure so BullMQ retries (never swallowed)', async () => {
+    const { processor, reminders } = build();
+    reminders.scheduleFor.mockRejectedValueOnce(new Error('db timeout'));
+
+    await expect(
+      processor.process(job({ tenantId: 't1', appointmentId: 'appt-1' })),
+    ).rejects.toThrow('db timeout');
+  });
+
+  it('never confuses a reminders.schedule job for a notifications.dispatch one — no notificationId is required or read', async () => {
+    const { processor, reminders } = build();
+
+    // No `notificationId` anywhere in this payload — if the dispatch branch
+    // were reached instead, `validateJobPayload` would throw
+    // UnrecoverableError for the missing field.
+    await processor.process(job({ tenantId: 't1', appointmentId: 'appt-1' }));
+
+    expect(reminders.scheduleFor).toHaveBeenCalledTimes(1);
+  });
+});
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4

@@ -3,6 +3,7 @@ import { plainToInstance } from 'class-transformer';
 
 import { UpdateTenantSettingsDto } from './update-tenant-settings.dto';
 
+<<<<<<< HEAD
 const build = (body: Record<string, unknown>) =>
   validate(plainToInstance(UpdateTenantSettingsDto, body));
 
@@ -33,5 +34,91 @@ describe('UpdateTenantSettingsDto.reviewRequestDelayMinutes', () => {
   it('rejects a non-array value', async () => {
     const errors = await build({ reviewRequestDelayMinutes: 30 });
     expect(errors).toHaveLength(1);
+=======
+describe('UpdateTenantSettingsDto — reminder lead-time whitelist (T011)', () => {
+  it('accepts every value in the supported set', async () => {
+    const dto = plainToInstance(UpdateTenantSettingsDto, {
+      reminderLeadMinutes: [1440, 180, 60],
+    });
+    expect(await validate(dto)).toHaveLength(0);
+  });
+
+  it('accepts an empty array (no reminders configured)', async () => {
+    const dto = plainToInstance(UpdateTenantSettingsDto, {
+      reminderLeadMinutes: [],
+    });
+    expect(await validate(dto)).toHaveLength(0);
+  });
+
+  it('rejects a free-form offset outside the supported set', async () => {
+    const dto = plainToInstance(UpdateTenantSettingsDto, {
+      reminderLeadMinutes: [45],
+    });
+    const errors = await validate(dto);
+    expect(errors).not.toHaveLength(0);
+    expect(errors[0].property).toBe('reminderLeadMinutes');
+  });
+
+  it('rejects a mix of a supported and an unsupported value', async () => {
+    const dto = plainToInstance(UpdateTenantSettingsDto, {
+      reminderLeadMinutes: [1440, 45],
+    });
+    expect(await validate(dto)).not.toHaveLength(0);
+  });
+});
+
+describe('UpdateTenantSettingsDto — aiHumanTakeoverMinutes', () => {
+  const check = (v: unknown) =>
+    validate(
+      plainToInstance(UpdateTenantSettingsDto, { aiHumanTakeoverMinutes: v }),
+    );
+
+  it.each([0, 1, 30, 1440])('accepts %p', async (v) => {
+    expect(await check(v)).toHaveLength(0);
+  });
+
+  it('is optional', async () => {
+    expect(
+      await validate(plainToInstance(UpdateTenantSettingsDto, {})),
+    ).toHaveLength(0);
+  });
+
+  it.each([-1, 1441, 1.5, '30', 'abc'])('rejects %p', async (v) => {
+    const errors = await check(v);
+    expect(errors).not.toHaveLength(0);
+    expect(errors[0].property).toBe('aiHumanTakeoverMinutes');
+  });
+});
+
+describe('UpdateTenantSettingsDto — aiScheduleMode / aiAssignmentMode', () => {
+  const check = (body: Record<string, unknown>) =>
+    validate(plainToInstance(UpdateTenantSettingsDto, body));
+
+  it.each(['ALWAYS', 'WORKING_HOURS', 'OUTSIDE_WORKING_HOURS'])(
+    'accepts aiScheduleMode %p',
+    async (v) => {
+      expect(await check({ aiScheduleMode: v })).toHaveLength(0);
+    },
+  );
+
+  it.each(['ALL', 'ASSIGNED_ONLY'])(
+    'accepts aiAssignmentMode %p',
+    async (v) => {
+      expect(await check({ aiAssignmentMode: v })).toHaveLength(0);
+    },
+  );
+
+  it.each(['always', 'NIGHT', '', 1])(
+    'rejects aiScheduleMode %p',
+    async (v) => {
+      const errors = await check({ aiScheduleMode: v });
+      expect(errors.length).toBeGreaterThan(0);
+    },
+  );
+
+  it.each(['all', 'NONE', '', 1])('rejects aiAssignmentMode %p', async (v) => {
+    const errors = await check({ aiAssignmentMode: v });
+    expect(errors.length).toBeGreaterThan(0);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   });
 });

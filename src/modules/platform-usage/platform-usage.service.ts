@@ -1,7 +1,8 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import { AppError, ErrorCode } from '../../common/errors';
+import { escapeSpreadsheetCell } from '../../common/import/spreadsheet-escape';
 import { UsageService } from '../subscription-billing/usage.service';
 import { SubscriptionService } from '../subscription-billing/subscription.service';
 import { AccessControlService } from '../subscription-billing/access-control.service';
@@ -16,6 +17,7 @@ import { QueueService } from '../../queue/queue.service';
 
 import { QueryTenantUsageDto } from './dto/query-tenant-usage.dto';
 import { QueryTimelineDto } from './dto/query-timeline.dto';
+import { isPeriodMonth } from './period-month.pipe';
 import {
   PLAN_LIMIT_COLUMN,
   USAGE_METRICS,
@@ -110,7 +112,6 @@ export interface TenantUsageRow {
  */
 @Injectable()
 export class PlatformUsageService {
-  private readonly logger = new Logger(PlatformUsageService.name);
 
   constructor(
     private readonly dataSource: DataSource,
@@ -185,6 +186,9 @@ export class PlatformUsageService {
    * Do not "simplify" this to a bare `=`.
    */
   private baseCte(period: string): string {
+    // `period` is spliced into the SQL below (the CTE is reused by queries that number their own
+    // parameters). Callers validate it at the edge; this keeps the splice safe if one forgets (CR-36).
+    if (!isPeriodMonth(period)) throw new BadRequestException('periodMonth must be YYYY-MM');
     // Utilisation reads the SAME subscription_usage rows getBreakdown reads and
     // applies the SAME ratio; it is an OVERVIEW/sort key only. Authoritative
     // per-metric numbers are always served from getBreakdown (detail/drilldown).
@@ -1356,7 +1360,11 @@ export class PlatformUsageService {
   }
 
   private toCsv(headers: string[], rows: string[][]): string {
-    const esc = (v: string): string => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    // SEC-05: neutralise spreadsheet formulas before CSV quoting.
+    const esc = (raw: string): string => {
+      const v = escapeSpreadsheetCell(raw);
+      return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+    };
     return [headers.join(','), ...rows.map((r) => r.map(esc).join(','))].join('\n');
   }
 

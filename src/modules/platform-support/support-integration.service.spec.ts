@@ -59,8 +59,12 @@ describe('SupportIntegrationService', () => {
           provide: ConfigService,
           useValue: createMockConfigService({
             EMAIL_ENABLED: 'true',
+<<<<<<< HEAD
             EMAIL_PROVIDER: 'resend',
             RESEND_API_KEY: 're_super_secret_value',
+=======
+            AWS_REGION: 'eu-central-1',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
             ...config,
           }),
         },
@@ -169,7 +173,11 @@ describe('SupportIntegrationService', () => {
     merchants.findOne.mockResolvedValue({
       id: 'm1',
       status: 'APPROVED',
+<<<<<<< HEAD
       provider: 'moyasar',
+=======
+      provider: 'tap',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       submitted_at: new Date('2026-02-01T00:00:00Z'),
       approved_at: new Date('2026-02-05T00:00:00Z'),
     });
@@ -350,7 +358,11 @@ describe('SupportIntegrationService', () => {
     });
 
     it('reports email as not_configured when the platform provider is unset, regardless of clinic history', async () => {
+<<<<<<< HEAD
       service = await build({ RESEND_API_KEY: '' });
+=======
+      service = await build({ AWS_REGION: '' });
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
       expect((await service.email(TENANT_ID)).health).toBe('not_configured');
     });

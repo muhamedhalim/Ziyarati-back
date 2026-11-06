@@ -11,10 +11,12 @@ import {
 describe('IntegrationScopeGuard', () => {
   let guard: IntegrationScopeGuard;
   let reflector: ReturnType<typeof createMockReflector>;
+  let apiLogs: { record: jest.Mock };
 
   beforeEach(() => {
     reflector = createMockReflector();
-    guard = new IntegrationScopeGuard(reflector as unknown as Reflector);
+    apiLogs = { record: jest.fn().mockResolvedValue(undefined) };
+    guard = new IntegrationScopeGuard(reflector as unknown as Reflector, apiLogs as never);
   });
 
   it('allows a route with no @RequireScopes metadata', () => {
@@ -60,5 +62,49 @@ describe('IntegrationScopeGuard', () => {
     expect(() => guard.canActivate(ctx)).toThrow(
       expect.objectContaining({ code: ErrorCode.FORBIDDEN }),
     );
+  });
+
+  // BUG-14: the interceptor runs after guards, so a refused partner call never reached api_logs.
+  describe('denial observability', () => {
+    const denied = (over: Record<string, unknown> = {}) =>
+      createMockExecutionContext({
+        user: { id: 'apikey:k1', tenantId: 't1', roles: [], permissions: [INTEGRATION_SCOPE.SERVICES_READ] },
+        method: 'GET',
+        path: '/api/v1/integrations/customers',
+        route: { path: '/api/v1/integrations/customers' },
+        ip: '10.0.0.9',
+        ...over,
+      });
+
+    beforeEach(() => reflector.getAllAndOverride.mockReturnValue([INTEGRATION_SCOPE.CUSTOMERS_READ]));
+
+    it('records a 403 row against the key and its tenant, then still refuses', () => {
+      expect(() => guard.canActivate(denied())).toThrow(expect.objectContaining({ code: ErrorCode.FORBIDDEN }));
+      expect(apiLogs.record).toHaveBeenCalledWith('t1', {
+        endpoint: '/api/v1/integrations/customers',
+        method: 'GET',
+        statusCode: 403,
+        ipAddress: '10.0.0.9',
+        apiKeyId: 'k1',
+      });
+    });
+
+    it('writes at most one row per key and route per minute', () => {
+      for (let i = 0; i < 5; i++) expect(() => guard.canActivate(denied())).toThrow();
+      expect(apiLogs.record).toHaveBeenCalledTimes(1);
+      expect(() => guard.canActivate(denied({ path: '/x', route: { path: '/x' } }))).toThrow();
+      expect(apiLogs.record).toHaveBeenCalledTimes(2);
+    });
+
+    it('never changes the response when the log write fails', () => {
+      apiLogs.record.mockRejectedValue(new Error('db down'));
+      expect(() => guard.canActivate(denied())).toThrow(expect.objectContaining({ code: ErrorCode.FORBIDDEN }));
+    });
+
+    it('does not log a successful call', () => {
+      reflector.getAllAndOverride.mockReturnValue([INTEGRATION_SCOPE.SERVICES_READ]);
+      expect(guard.canActivate(denied())).toBe(true);
+      expect(apiLogs.record).not.toHaveBeenCalled();
+    });
   });
 });

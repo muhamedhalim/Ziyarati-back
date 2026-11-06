@@ -9,8 +9,21 @@ import {
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
+<<<<<<< HEAD
 /** The only review-request delays the frontend offers and the backend schedules. */
 export const SUPPORTED_REVIEW_REQUEST_DELAY_MINUTES = [30, 60, 120] as const;
+=======
+import {
+  AI_ASSIGNMENT_MODE,
+  AI_SCHEDULE_MODE,
+} from '../../whatsapp/whatsapp-ai-policy.constants';
+
+const AI_SCHEDULE_MODE_VALUES = Object.values(AI_SCHEDULE_MODE);
+const AI_ASSIGNMENT_MODE_VALUES = Object.values(AI_ASSIGNMENT_MODE);
+
+/** The only supported reminder lead times, in minutes: 1 day, 3 hours, 1 hour. */
+export const SUPPORTED_REMINDER_LEAD_MINUTES = [1440, 180, 60] as const;
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 export class UpdateTenantSettingsDto {
   @ApiPropertyOptional({
@@ -47,6 +60,34 @@ export class UpdateTenantSettingsDto {
 
   @ApiPropertyOptional({
     description:
+<<<<<<< HEAD
+=======
+      'Minutes after an appointment before the post-visit feedback request is sent. Default 360 (6 hours). Maximum 10080 (7 days). Set to 0 to send immediately.',
+    minimum: 0,
+    maximum: 10080,
+    example: 360,
+  })
+  /** Delay before the post-appointment feedback request (default 360 = 6h). */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10080) // up to 7 days
+  feedbackDelayMinutes?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "Default display language for the clinic's patient-facing interfaces (BCP 47 language tag).",
+    example: 'ar',
+    maxLength: 10,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  defaultLanguage?: string;
+
+  @ApiPropertyOptional({
+    description:
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'Default currency code (ISO 4217) used for billing and invoices.',
     example: 'SAR',
     maxLength: 10,
@@ -67,6 +108,51 @@ export class UpdateTenantSettingsDto {
 
   @ApiPropertyOptional({
     description:
+<<<<<<< HEAD
+=======
+      'How many minutes the WhatsApp AI stays silent on a conversation after a staff member replies to it (automatic human takeover). 0 — the default — turns automatic takeover off. Maximum 1440 (24 hours).',
+    minimum: 0,
+    maximum: 1440,
+    example: 30,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1440)
+  aiHumanTakeoverMinutes?: number;
+
+  @ApiPropertyOptional({
+    description:
+      "When the WhatsApp AI may answer relative to the clinic's working hours (branch `working_hours` in the branch timezone): `ALWAYS` (default), `WORKING_HOURS` (only while open) or `OUTSIDE_WORKING_HOURS` (only while closed). Has no effect while the clinic has no working hours configured.",
+    enum: AI_SCHEDULE_MODE_VALUES,
+    example: 'ALWAYS',
+  })
+  @IsOptional()
+  @IsIn(AI_SCHEDULE_MODE_VALUES)
+  aiScheduleMode?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Which conversations the WhatsApp AI answers: `ALL` (default) or `ASSIGNED_ONLY` — only conversations staff have assigned to the AI.',
+    enum: AI_ASSIGNMENT_MODE_VALUES,
+    example: 'ALL',
+  })
+  @IsOptional()
+  @IsIn(AI_ASSIGNMENT_MODE_VALUES)
+  aiAssignmentMode?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Whether a staff member must have a configured working window (staff schedule ∩ branch working hours, or a calendar slot) before they can be booked at a given time. When false (the default), a staff member with nothing configured for that day has no working-hours constraint — holidays, time off, blocked periods and double-booking are still enforced. Turn this on once the clinic maintains its schedules.',
+    example: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  enforceStaffWorkingHours?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       'Whether this clinic is listed by the PUBLIC (anonymous) booking assistant on the platform website. ' +
       'When false — the default — the clinic is invisible to `list_cities`, `search_clinics` and every public booking tool, ' +
       'and no anonymous visitor can book with it. Turn it on once branches, services and staff schedules are configured.\n\n' +
@@ -77,4 +163,46 @@ export class UpdateTenantSettingsDto {
   @IsOptional()
   @IsBoolean()
   publicBookingEnabled?: boolean;
+<<<<<<< HEAD
+=======
+
+  @ApiPropertyOptional({
+    description:
+      'Whether a patient can cancel their own appointment from their private action link, with no sign-in. When false — the default — self-service cancellation is unavailable and the clinic cancellation window (cancellationHours) has no self-service path to enforce.',
+    example: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  selfCancellationEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Whether a patient can reschedule their own appointment from their private action link, with no sign-in. When false — the default — self-service rescheduling is unavailable.',
+    example: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  selfRescheduleEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Whether automated appointment reminders are sent to patients. When false — the default — no reminder is ever scheduled, regardless of reminderLeadMinutes.',
+    example: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  remindersEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'How many minutes before an appointment to send a reminder. Only the fixed supported set is accepted: 1440 (1 day), 180 (3 hours), 60 (1 hour) — free-form offsets are rejected.',
+    example: [1440, 60],
+    type: [Number],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsIn(SUPPORTED_REMINDER_LEAD_MINUTES, { each: true })
+  reminderLeadMinutes?: number[];
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 }

@@ -1,11 +1,19 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Job, JobsOptions, Queue } from 'bullmq';
+<<<<<<< HEAD
+=======
+import type { Redis } from 'ioredis';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { createHash } from 'node:crypto';
 
 import { TenantContextService } from '../core/tenant-context/tenant-context.service';
 import { ProducerQueues } from './producer-queues';
 import { AppRedisService } from './app-redis.service';
+<<<<<<< HEAD
+=======
+import { RedisHeadroomProbe } from './redis-headroom';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import {
   ALL_QUEUES,
   BACKOFF_EXPO_JITTER,
@@ -19,7 +27,9 @@ import {
   AiExecuteJob,
   AnalyticsAggregateJob,
   AnalyticsCleanupJob,
+  AnalyticsExportGenerateJob,
   AnalyticsGenerateReportJob,
+  AnalyticsInvoiceDocumentJob,
   BaseJobData,
   CampaignDlqJob,
   CampaignFanoutChunkJob,
@@ -30,12 +40,14 @@ import {
   NotificationDlqJob,
   RefundsReapJob,
   PaymentsReconcileJob,
+  PaymentsProviderReconcileJob,
   SettlementsProcessJob,
   SubscriptionsRenewalCheckJob,
   UsageReportRunJob,
   WhatsappSendJob,
   WhatsappWebhookProcessJob,
   WhatsappMediaDownloadJob,
+  WhatsappCoexistenceSyncJob,
   WhatsappDlqJob,
   WebhookDeliverJob,
   WebhookDlqJob,
@@ -44,6 +56,10 @@ import {
   IntegrationImportJobData,
   IntegrationSyncJobData,
   IntegrationInboundJobData,
+<<<<<<< HEAD
+=======
+  PlatformWaitlistEvaluateJob,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 } from './job-data.interface';
 
 /**
@@ -59,6 +75,7 @@ import {
 export class QueueService {
   private readonly logger = new Logger('QueueService');
   private readonly queues: Record<QueueName, Queue>;
+  private headroom?: RedisHeadroomProbe;
 
   constructor(
     private readonly producers: ProducerQueues,
@@ -172,6 +189,29 @@ export class QueueService {
       jobId: `wa-media-${data.messageId}-${data.mediaId}`,
       ...opts,
     });
+  }
+
+  /**
+   * Coexistence `smb_app_state_sync` → `history` pair for one account.
+   * Deterministic jobId per ACCOUNT (not per call) — a second onboarding
+   * retry or an admin re-trigger collapses onto the SAME job while one is
+   * still queued/running; `WhatsappCoexistenceSyncService` re-checks the
+   * account's persisted sync status on every run, so this stays a safe no-op
+   * even once the job has already completed and a new one is enqueued later.
+   */
+  enqueueWhatsappCoexistenceSync(
+    data: WhatsappCoexistenceSyncJob,
+    opts?: JobsOptions,
+  ) {
+    return this.add(
+      QUEUE.WHATSAPP_OUTBOUND,
+      JOB.WHATSAPP_COEXISTENCE_SYNC,
+      data,
+      {
+        jobId: `wa-coexistence-sync-${data.accountId}`,
+        ...opts,
+      },
+    );
   }
 
   /**
@@ -387,6 +427,36 @@ export class QueueService {
     return this.add(QUEUE.ANALYTICS, JOB.ANALYTICS_CLEANUP, data, opts);
   }
 
+  /**
+   * T095 (spec 014, US12) — deterministic jobId on `(invoiceId,
+   * documentVersion)`: a redelivered/duplicate enqueue for the SAME version
+   * collapses into the same BullMQ job, never a second render.
+   */
+  enqueueAnalyticsInvoiceDocument(
+    data: AnalyticsInvoiceDocumentJob,
+    opts?: JobsOptions,
+  ) {
+    return this.add(QUEUE.ANALYTICS, JOB.ANALYTICS_INVOICE_DOCUMENT, data, {
+      jobId: `analytics-invoice-doc-${data.invoiceId}-${data.documentVersion}`,
+      ...opts,
+    });
+  }
+
+  /**
+   * T183 (spec 014, US13) — deterministic jobId on `exportJobId`: a
+   * redelivered/duplicate enqueue for the SAME export job collapses into
+   * the same BullMQ job, never a second generation run.
+   */
+  enqueueAnalyticsExportGenerate(
+    data: AnalyticsExportGenerateJob,
+    opts?: JobsOptions,
+  ) {
+    return this.add(QUEUE.ANALYTICS, JOB.ANALYTICS_EXPORT_GENERATE, data, {
+      jobId: `analytics-export-generate-${data.exportJobId}`,
+      ...opts,
+    });
+  }
+
   enqueueSettlementsProcess(data: SettlementsProcessJob, opts?: JobsOptions) {
     return this.add(QUEUE.SETTLEMENTS, JOB.SETTLEMENTS_PROCESS, data, opts);
   }
@@ -429,6 +499,18 @@ export class QueueService {
 
   enqueuePaymentsReconcile(data: PaymentsReconcileJob, opts?: JobsOptions) {
     return this.add(QUEUE.PAYMENTS, JOB.PAYMENTS_RECONCILE, data, opts);
+  }
+
+  enqueuePaymentsProviderReconcile(
+    data: PaymentsProviderReconcileJob,
+    opts?: JobsOptions,
+  ) {
+    return this.add(
+      QUEUE.PAYMENTS,
+      JOB.PAYMENTS_PROVIDER_RECONCILE,
+      data,
+      opts,
+    );
   }
 
   /**
@@ -595,6 +677,27 @@ export class QueueService {
     });
   }
 
+<<<<<<< HEAD
+=======
+  // ── Waitlist (Spec 014 "Clinic Platform Completion" — US9) ──────────────
+
+  /**
+   * T159 — enqueue matching for one freed slot. Deterministic jobId per
+   * (appointment, whether it's the cancel or the reschedule side) so a
+   * duplicate `@OnEvent` fan-out collapses onto one evaluation job rather
+   * than running the matcher twice for the same freed time.
+   */
+  enqueueWaitlistEvaluate(
+    data: PlatformWaitlistEvaluateJob,
+    opts?: JobsOptions,
+  ) {
+    return this.add(QUEUE.PLATFORM, JOB.PLATFORM_WAITLIST_EVALUATE, data, {
+      jobId: `waitlist-evaluate-${data.appointmentId}-${data.freedStartAt ?? 'cancel'}`,
+      ...opts,
+    });
+  }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** Enqueue inbound-webhook processing. Deterministic jobId → duplicate-safe. */
   enqueueIntegrationInbound(
     data: IntegrationInboundJobData,
@@ -647,6 +750,15 @@ export class QueueService {
   async kvSet(key: string, value: string, ttlSec?: number): Promise<void> {
     if (ttlSec) await this.appRedis.application.set(key, value, 'EX', ttlSec);
     else await this.appRedis.application.set(key, value);
+<<<<<<< HEAD
+=======
+  }
+
+  /** Deletes keys (no-op for an empty list). Used for secure cache eviction. */
+  async kvDel(keys: string[]): Promise<void> {
+    if (keys.length === 0) return;
+    await this.appRedis.application.del(...keys);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   async kvGet(key: string): Promise<string | null> {
@@ -662,6 +774,26 @@ export class QueueService {
   async kvMget(keys: string[]): Promise<(string | null)[]> {
     if (keys.length === 0) return [];
     return this.appRedis.application.mget(...keys);
+<<<<<<< HEAD
+=======
+  }
+
+  /**
+   * RL-08: `false` once Redis memory is at or above
+   * `QUEUE_ENQUEUE_MAX_REDIS_MEMORY_PERCENT` of `maxmemory`. Producers that
+   * can wait (outbox relay, on-demand exports) check this and hold back.
+   * Fails open — see {@link RedisHeadroomProbe}.
+   */
+  hasEnqueueHeadroom(): Promise<boolean> {
+    this.headroom ??= new RedisHeadroomProbe({
+      info: () => this.appRedis.application.info('memory'),
+      maxPercent: this.config.get<number>(
+        'QUEUE_ENQUEUE_MAX_REDIS_MEMORY_PERCENT',
+        85,
+      ),
+    });
+    return this.headroom.hasHeadroom();
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 
   async redisPing(): Promise<number> {
@@ -685,6 +817,30 @@ export class QueueService {
             ),
           ] as const,
       ),
+    );
+    return Object.fromEntries(entries);
+  }
+
+  /**
+   * Per-queue count of jobs that FAILED at or after `sinceMs`. `queueCounts()`
+   * reports everything still retained in the failed set (up to the 7-day
+   * `removeOnFail` window), which cannot tell a failure from last week apart
+   * from one a minute ago. BullMQ scores the failed sorted set by finish
+   * timestamp (moveToFinished: `ZADD failed <timestamp> <jobId>`), so this is
+   * one O(log N) ZCOUNT per queue — no job hashes are read.
+   */
+  async failedSinceCounts(sinceMs: number): Promise<Record<string, number>> {
+    const entries = await Promise.all(
+      ALL_QUEUES.map(async (name) => {
+        const queue = this.queues[name];
+        // BullMQ types its connection as a minimal IRedisClient; at runtime it
+        // is the ioredis instance, which has ZCOUNT.
+        const client = (await queue.client) as unknown as Redis;
+        return [
+          name,
+          await client.zcount(queue.keys.failed, sinceMs, '+inf'),
+        ] as const;
+      }),
     );
     return Object.fromEntries(entries);
   }

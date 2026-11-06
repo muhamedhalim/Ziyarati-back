@@ -10,9 +10,19 @@ import {
 } from './ai-provider.interface';
 import { OpenAiRequestPolicy } from './openai-request-policy';
 import { OpenAiClientProvider } from './openai-client.provider';
+import { ModelCircuitBreaker } from './model-circuit-breaker';
+import {
+  MinimizationSession,
+  passthroughSession,
+} from '../minimization/ai-minimizer';
+import {
+  DEFAULT_AI_MODEL_ID,
+  allowedModelId,
+  findModel,
+} from '../routing/ai-model-registry';
 
 /**
- * OpenAI Chat Completions provider (GPT-4o / GPT-4.1 family).
+ * OpenAI Chat Completions provider (the GPT-5.6 family).
  *
  * Real token accounting comes from the API `usage` object. Supports streaming
  * (SSE) via `stream()`. When `OPENAI_API_KEY` is absent, `supports()` returns
@@ -23,8 +33,25 @@ export class OpenAiChatProvider implements AiCompletionProvider {
   readonly name = 'openai';
   private readonly logger = new Logger('OpenAiChatProvider');
   private readonly client?: OpenAI;
-  private readonly defaultModel: string;
+  /**
+   * F-22: this used to be read from `OPENAI_CHAT_MODEL` and described as "the
+   * default chat model" — misleading, because `AiModelRouterService` always
+   * supplies `request.model` for every real turn, so that branch was dead. It
+   * now has two real jobs instead, both under the name `AI_FALLBACK_MODEL`:
+   * (1) the rarely-reached model-less-request default, kept for callers that
+   * bypass the router entirely (e.g. the live model-compat sweep), and (2)
+   * the model `effectiveModel()` substitutes to when the breaker trips.
+   */
+  private readonly fallbackModel: string;
   private readonly policy: OpenAiRequestPolicy;
+  private readonly breaker: ModelCircuitBreaker;
+  /**
+   * Residency plan P2. ON unless explicitly set to `false`: identifiers are
+   * tokenised before a request leaves the process and restored in the reply and
+   * in tool-call arguments (see `minimization/ai-minimizer.ts`). The switch
+   * exists as a kill-switch for a regression, not as a way to run unprotected.
+   */
+  private readonly minimizerEnabled: boolean;
 
   constructor(
     private readonly config: ConfigService,
@@ -34,19 +61,90 @@ export class OpenAiChatProvider implements AiCompletionProvider {
     private readonly clients?: OpenAiClientProvider,
   ) {
     const apiKey = config.get<string>('OPENAI_API_KEY');
-    this.defaultModel = config.get<string>('OPENAI_CHAT_MODEL', 'gpt-4o');
+    // `AI_FALLBACK_MODEL` is Joi-validated against the registry at boot, so in
+    // a real process this is already an allowed id. It is re-checked here
+    // because this provider is also constructed directly in unit tests with a
+    // hand-built ConfigService that never went through Joi — and because an
+    // env var must never be the way a disallowed model reaches the API.
+    this.fallbackModel = this.allowedDefault(config.get<string>('AI_FALLBACK_MODEL'));
+    this.minimizerEnabled = String(config.get('AI_MINIMIZER_ENABLED', 'true')) !== 'false';
     const timeout = Number(config.get('OPENAI_REQUEST_TIMEOUT_MS', 30_000));
     this.policy = new OpenAiRequestPolicy(
       Number(config.get('OPENAI_PROVIDER_MAX_RETRIES', 2)),
       Number(config.get('OPENAI_RETRY_BASE_MS', 500)),
       this.logger,
     );
+    this.breaker = new ModelCircuitBreaker(
+      Number(config.get('AI_CIRCUIT_BREAKER_THRESHOLD', 3)),
+      Number(config.get('AI_CIRCUIT_BREAKER_COOLDOWN_MS', 60_000)),
+      this.logger,
+    );
     // The SDK retry loop is disabled so this explicit policy is the sole owner.
     if (apiKey) this.client = new OpenAI({ apiKey, timeout, maxRetries: 0 });
   }
 
+  /**
+   * `model.startsWith('gpt-')` used to stand in for "OpenAI can serve this",
+   * which made every past, future and misspelled GPT id dispatchable. The
+   * registry is the real answer to that question and is now consulted directly,
+   * so this method reports provider capability and enforces platform policy with
+   * one lookup instead of a prefix guess.
+   */
   supports(model?: string): boolean {
-    return !!this.client && (!model || model.startsWith('gpt-'));
+    return !!this.client && (!model || allowedModelId(model) !== undefined);
+  }
+
+  /**
+   * Falls back to the registry's own default when the configured fallback
+   * model is missing or not permitted. Warns rather than throws: a bad value
+   * here must not stop the process from booting, and the platform default is
+   * always a safe model to serve.
+   */
+  private allowedDefault(configured?: string): string {
+    const allowed = allowedModelId(configured);
+    if (allowed) return allowed;
+    if (configured) {
+      this.logger.warn(
+        `AI_FALLBACK_MODEL="${configured}" is not a permitted platform model; ` +
+          `using "${DEFAULT_AI_MODEL_ID}" instead.`,
+      );
+    }
+    return DEFAULT_AI_MODEL_ID;
+  }
+
+  /**
+   * F-22 runtime fallback: when `requested` (the router-chosen model) has
+   * tripped the breaker, serve the fallback model instead — but only if the
+   * fallback isn't ALSO tripped, and only if there IS a different model to
+   * fall to. With exactly two registered models this is the whole policy;
+   * a fallback model that is itself failing means the platform has no third
+   * option, and the error should surface rather than mask a total outage.
+   */
+  private effectiveModel(requested: string): string {
+    if (requested === this.fallbackModel) return requested;
+    if (this.breaker.isOpen(requested) && !this.breaker.isOpen(this.fallbackModel)) {
+      this.logger.warn(`Substituting fallback model "${this.fallbackModel}" for tripped "${requested}".`);
+      return this.fallbackModel;
+    }
+    return requested;
+  }
+
+  /**
+   * Runs `operation` and reports its outcome to the breaker for `model`. A
+   * generic wrapper (not folded into `OpenAiRequestPolicy`) because the
+   * breaker cares about the OUTCOME of the whole retry-bounded call, not
+   * individual attempts — `OpenAiRequestPolicy` already retries transient
+   * failures internally, so only an error it gives up on should count here.
+   */
+  private async trackModelHealth<T>(model: string, operation: () => Promise<T>): Promise<T> {
+    try {
+      const result = await operation();
+      this.breaker.recordSuccess(model);
+      return result;
+    } catch (error) {
+      this.breaker.recordFailure(model);
+      throw error;
+    }
   }
 
   /**
@@ -61,16 +159,36 @@ export class OpenAiChatProvider implements AiCompletionProvider {
     return client;
   }
 
-  async complete(request: AiCompletionRequest): Promise<AiCompletionResult> {
-    const model = request.model ?? this.defaultModel;
-    const client = await this.resolveClient(request.tenantId);
+  /**
+   * Tokenises identifiers in the outbound messages. A failure here propagates:
+   * a request the minimiser could not process is refused, never sent raw.
+   */
+  private minimize(
+    request: AiCompletionRequest,
+  ): Pick<MinimizationSession, 'messages' | 'rehydrate' | 'rehydrateToolCalls' | 'streamRehydrator' | 'report' | 'changed'> {
+    if (!this.minimizerEnabled) return passthroughSession(request.messages);
+    const session = new MinimizationSession(request.messages);
+    if (session.changed) {
+      // Counts only — never the values.
+      this.logger.debug(`minimised outbound prompt ${JSON.stringify(session.report)}`);
+    }
+    return session;
+  }
 
-    const { value: res, attempts } = await this.policy.execute(
-      () => client.chat.completions.create(
-        this.requestBody(request, model),
-        this.requestOptions(request),
+  async complete(request: AiCompletionRequest): Promise<AiCompletionResult> {
+    const model = this.effectiveModel(request.model ?? this.fallbackModel);
+    const client = await this.resolveClient(request.tenantId);
+    const session = this.minimize(request);
+    const outbound = { ...request, messages: session.messages };
+
+    const { value: res, attempts } = await this.trackModelHealth(model, () =>
+      this.policy.execute(
+        () => client.chat.completions.create(
+          this.requestBody(outbound, model),
+          this.requestOptions(request),
+        ),
+        'chat.completions',
       ),
-      'chat.completions',
     );
 
     const message = res.choices[0]?.message;
@@ -83,7 +201,7 @@ export class OpenAiChatProvider implements AiCompletionProvider {
       }));
 
     return {
-      content: message?.content ?? '',
+      content: session.rehydrate(message?.content ?? ''),
       model: res.model,
       promptTokens: res.usage?.prompt_tokens ?? 0,
       completionTokens: res.usage?.completion_tokens ?? 0,
@@ -91,11 +209,49 @@ export class OpenAiChatProvider implements AiCompletionProvider {
       cacheWriteTokens: this.cacheWriteTokens(res.usage),
       providerAttempts: attempts,
       providerRequestId: res._request_id ?? undefined,
-      toolCalls,
+      toolCalls: session.rehydrateToolCalls(toolCalls),
     };
   }
 
   /**
+<<<<<<< HEAD
+=======
+   * The capability flags to build the body from, for the model ACTUALLY being sent.
+   *
+   * The caller resolves `supportsTemperature` / `reasoningEffort` for the model the
+   * router chose, and an explicit caller value wins for that model (the live
+   * compatibility suite relies on it to prove the omission is load-bearing). Two
+   * cases used to leave a forbidden parameter on the wire, and both are closed here
+   * by consulting the registry directly:
+   *
+   *  - the caller passed NO flags (an internal feature calling `complete()` with a
+   *    bare `temperature`): undefined used to mean "supported", so a GPT-5.6 model
+   *    was sent a temperature it rejects. For a REGISTERED model the registry's own
+   *    answer now fills the gap; an unregistered model keeps the old "assume
+   *    supported" behaviour.
+   *  - the circuit breaker substituted another model (`effectiveModel`): the
+   *    caller's flags describe the model it asked for, not the one being sent, so
+   *    they are ignored and the substitute's own registry entry is used.
+   */
+  private capabilities(
+    request: AiCompletionRequest,
+    model: string,
+  ): Pick<AiCompletionRequest, 'supportsTemperature' | 'reasoningEffort'> {
+    const sent = findModel(model);
+    const callerFlagsApply =
+      request.model === undefined || findModel(request.model)?.id === sent?.id;
+    return {
+      supportsTemperature: callerFlagsApply
+        ? (request.supportsTemperature ?? sent?.supportsTemperature)
+        : sent?.supportsTemperature,
+      reasoningEffort: callerFlagsApply
+        ? (request.reasoningEffort ?? sent?.reasoningEffort)
+        : sent?.reasoningEffort,
+    };
+  }
+
+  /**
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * `temperature` is OMITTED — not defaulted — for a model whose registry entry
    * says it does not support one. The GPT-5.x family accepts only the default
    * value and returns 400 for any explicit temperature, so the previous
@@ -106,13 +262,22 @@ export class OpenAiChatProvider implements AiCompletionProvider {
    * quality dial here so much as a cost dial: reasoning tokens bill as output.
    */
   private requestBody(request: AiCompletionRequest, model: string): OpenAI.Chat.ChatCompletionCreateParamsNonStreaming {
+    const { supportsTemperature, reasoningEffort } = this.capabilities(request, model);
     return {
       model,
+<<<<<<< HEAD
       ...(request.supportsTemperature === false
         ? {}
         : { temperature: request.temperature ?? 0.2 }),
       ...(request.reasoningEffort
         ? { reasoning_effort: request.reasoningEffort }
+=======
+      ...(supportsTemperature === false
+        ? {}
+        : { temperature: request.temperature ?? 0.2 }),
+      ...(reasoningEffort
+        ? { reasoning_effort: reasoningEffort }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         : {}),
       messages: this.toOpenAiMessages(request.messages),
       ...(request.maxOutputTokens ? { max_completion_tokens: request.maxOutputTokens } : {}),
@@ -214,16 +379,22 @@ export class OpenAiChatProvider implements AiCompletionProvider {
    * tool-dispatch loop as `complete()` without duplicating that logic.
    */
   async *stream(request: AiCompletionRequest): AsyncIterable<AiCompletionChunk> {
-    const model = request.model ?? this.defaultModel;
+    const model = this.effectiveModel(request.model ?? this.fallbackModel);
     const client = await this.resolveClient(request.tenantId);
+    const session = this.minimize(request);
+    const outbound = { ...request, messages: session.messages };
+    const rehydrator = session.streamRehydrator();
     // Retry only stream creation. Once any stream data is observed, replaying it
     // could duplicate output/cost, so iteration failures propagate immediately.
-    const { value: stream, attempts } = await this.policy.execute(
-      () => client.chat.completions.create(
-        { ...this.requestBody(request, model), stream: true, stream_options: { include_usage: true } },
-        this.requestOptions(request),
+    // The breaker likewise only sees the creation outcome, for the same reason.
+    const { value: stream, attempts } = await this.trackModelHealth(model, () =>
+      this.policy.execute(
+        () => client.chat.completions.create(
+          { ...this.requestBody(outbound, model), stream: true, stream_options: { include_usage: true } },
+          this.requestOptions(request),
+        ),
+        'chat.completions.stream',
       ),
-      'chat.completions.stream',
     );
 
     // Reassemble streamed tool_call fragments by index (OpenAI splits each call's
@@ -245,7 +416,10 @@ export class OpenAiChatProvider implements AiCompletionProvider {
       }
       const choice = part.choices[0];
       const delta = choice?.delta?.content ?? '';
-      if (delta) yield { delta, done: false };
+      if (delta) {
+        const ready = rehydrator.push(delta);
+        if (ready) yield { delta: ready, done: false };
+      }
 
       for (const tc of choice?.delta?.tool_calls ?? []) {
         const entry = pending.get(tc.index) ?? { id: '', name: '', arguments: '' };
@@ -260,6 +434,15 @@ export class OpenAiChatProvider implements AiCompletionProvider {
       .filter((t) => t.id && t.name)
       .map((t) => ({ id: t.id, name: t.name, arguments: t.arguments }));
 
-    yield { delta: '', done: true, toolCalls: toolCalls.length ? toolCalls : undefined, usage, model: resolvedModel };
+    const tail = rehydrator.flush();
+    if (tail) yield { delta: tail, done: false };
+
+    yield {
+      delta: '',
+      done: true,
+      toolCalls: toolCalls.length ? session.rehydrateToolCalls(toolCalls) : undefined,
+      usage,
+      model: resolvedModel,
+    };
   }
 }

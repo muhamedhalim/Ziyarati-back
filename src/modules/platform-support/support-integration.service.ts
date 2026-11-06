@@ -5,7 +5,10 @@ import { DataSource, Repository } from 'typeorm';
 
 import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
 import { MerchantAccount } from '../../entities/Payments/MerchantAccount';
+<<<<<<< HEAD
 import { TenantAiDeployment } from '../../entities/AI Agent/TenantAiDeployment';
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { StorageService } from '../storage/storage.service';
 
@@ -300,10 +303,21 @@ export class SupportIntegrationService {
    */
   async email(tenantId: string) {
     const enabled = this.config.get<string>('EMAIL_ENABLED') === 'true';
+<<<<<<< HEAD
     const provider = this.config.get<string>('EMAIL_PROVIDER') ?? null;
     // Presence check only — the key's VALUE is never read into a response, and
     // never logged. This mirrors how MonitoringService reports the same fact.
     const providerConfigured = !!this.config.get<string>('RESEND_API_KEY')?.trim();
+=======
+    const provider = 'ses';
+    // Presence check only (SES authenticates with the task role, so a region is
+    // the only setting); no value beyond the provider name reaches a response.
+    // Mirrors how MonitoringService reports the same fact.
+    const providerConfigured = !!(
+      this.config.get<string>('SES_REGION') ||
+      this.config.get<string>('AWS_REGION')
+    )?.trim();
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
     const [row] = await this.dataSource.query(
       `
@@ -350,7 +364,11 @@ export class SupportIntegrationService {
    * Never selected: `iban_masked` (still a bank identifier), `bank_name`,
    * `beneficiary_name`, `provider_recipient_id`, `status_history` (contains
    * reviewer identities and notes), and every gateway credential — those live
+<<<<<<< HEAD
    * on `payment_gateways`, which this service does not read at all.
+=======
+   * in environment configuration, which this service does not read at all.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    */
   async payments(tenantId: string) {
     const merchant = await this.merchants.findOne({

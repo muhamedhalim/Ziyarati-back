@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 import { Injectable, Logger } from '@nestjs/common';
+=======
+import { Injectable } from '@nestjs/common';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Not, Repository } from 'typeorm';
 
@@ -16,6 +20,10 @@ import { PlanLimitColumn } from '../subscription-billing/plan-limit-status.servi
 import { findSellableResource } from './sellable-resource.registry';
 import { computeTotalMinor, computeDeltaUnits, toBigInt } from './money';
 import { PaymentService } from '../payments/payment.service';
+<<<<<<< HEAD
+=======
+import { PAYMENT_PURPOSE } from '../payments/payments.constants';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { CreateResourcePurchaseDto } from './dto/create-resource-purchase.dto';
 import { PreviewResourcePurchaseDto } from './dto/preview-resource-purchase.dto';
 import { QueryResourcePurchasesDto } from './dto/query-resource-purchases.dto';
@@ -79,7 +87,10 @@ export interface PurchaseResult {
  */
 @Injectable()
 export class ResourcePurchaseService {
+<<<<<<< HEAD
   private readonly logger = new Logger('ResourcePurchaseService');
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
   constructor(
     @InjectRepository(ResourcePurchase)
@@ -186,7 +197,11 @@ export class ResourcePurchaseService {
         description: `${item.item_key} × ${dto.quantity}`,
         idempotencyKey: `rp:${purchase.id}`,
       },
+<<<<<<< HEAD
       { platformRevenue: true },
+=======
+      { purpose: PAYMENT_PURPOSE.ADDON },
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     );
 
     // Race-safe link — only the first concurrent attempt wins, mirrors

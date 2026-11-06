@@ -11,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { getClientAddress } from '../../config/trust-proxy';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -25,7 +26,11 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 
+<<<<<<< HEAD
 import { AuthService, TokenContext } from './auth.service';
+=======
+import { AuthService, TokenContext, isMfaPending } from './auth.service';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { RegisterOwnerDto } from './dto/register-owner.dto';
 import { RegisterUserDto } from './dto/register-user.dto';
 import { LoginDto } from './dto/login.dto';
@@ -189,7 +194,7 @@ public clinic sign-up page.
   })
   @ApiBadRequestResponse({
     description:
-      'Validation failed — missing required fields, invalid email, weak password (< 8 chars), or invalid slug format (must be lowercase alphanumeric with dashes).',
+      'Validation failed — missing required fields, invalid email, password that does not meet the policy (min 12 chars, upper, lower, number, special, no spaces), or invalid slug format (must be lowercase alphanumeric with dashes).',
     schema: S_ERROR,
   })
   @ApiConflictResponse({
@@ -340,6 +345,8 @@ token row for security audit purposes.
     @Res({ passthrough: true }) res: Response,
   ) {
     const result = await this.authService.login(dto, this.tokenContext(req));
+    // P0.5: password proven but a second factor is still owed — no cookies yet.
+    if (isMfaPending(result)) return result;
     // Set HttpOnly auth cookies + the readable CSRF token. Tokens are NEVER
     // returned in the JSON body.
     this.cookies.setAuthCookies(res, result);
@@ -418,10 +425,11 @@ on other endpoints — it will be rejected (\`type !== "access"\`).
     description: `
 **Public endpoint — identifies the session via the refresh token.**
 
-Revokes the supplied refresh token so it can no longer be used to obtain
-new access tokens. The current access token remains technically valid
-until its natural expiry (there is no server-side access token revocation
-list — keep \`JWT_EXPIRES_IN\` short in production, e.g. 15 minutes).
+Ends this session: the supplied refresh token and every token rotated from
+it are revoked, so none can obtain new access tokens. Access tokens issued
+for this session are refused from the next request on (they carry the
+session id, checked on every request) instead of living until expiry.
+Other devices' sessions are not affected.
 
 To invalidate **all sessions** across all devices, use
 \`POST /auth/logout-all\` (requires a valid access token).
@@ -534,7 +542,12 @@ exceeded, further requests within the window are refused with \`429\`.
   })
   @ApiBadRequestResponse({
     description:
-      'Token is invalid, expired, or already used; or the new password does not meet requirements (min 8 chars, max 72).',
+      'Token is invalid, expired, or already used; or the new password does not meet requirements (min 12 chars with upper, lower, number and special character; no spaces; max 72 bytes).',
+    schema: S_ERROR,
+  })
+  @ApiTooManyRequestsResponse({
+    description:
+      'Too many requests. This can be either a per-account bound (repeated resets against one account) or a coarse endpoint-wide bound on invalid-token attempts — the response never indicates which.',
     schema: S_ERROR,
   })
   @ApiTooManyRequestsResponse({
@@ -574,13 +587,20 @@ super-admin).
   })
   @ApiBadRequestResponse({
     description:
-      '`currentPassword` is incorrect, or `newPassword` is too short (< 8 chars) or too long (> 72 chars).',
+      '`currentPassword` is incorrect, or `newPassword` does not meet the password policy (min 12 chars with upper, lower, number and special character; no spaces; max 72 bytes).',
     schema: S_ERROR,
   })
   @ApiUnauthorizedResponse({
     description: 'Missing or invalid access token.',
     schema: S_ERROR,
   })
+<<<<<<< HEAD
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   @Post('change-password')
   @HttpCode(HttpStatus.NO_CONTENT)
   changePassword(
@@ -659,7 +679,8 @@ is required.
 
   private tokenContext(req: Request): TokenContext {
     return {
-      ipAddress: req.ip,
+      // RL-19: the edge-proven client when present, else req.ip.
+      ipAddress: getClientAddress(req),
       deviceInfo: req.headers['user-agent'],
     };
   }

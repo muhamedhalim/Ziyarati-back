@@ -243,7 +243,12 @@ export class IntegrationConnectionController {
   @RequirePermissions(PERMISSION.PLATFORM_INTEGRATIONS_MANAGE)
   reconnect(
     @Param('id', ParseUUIDPipe) id: string,
+<<<<<<< HEAD
     @Body() dto: ReconnectConnectionDto & { credential?: string },
+=======
+    // Every field is optional, so a body-less POST arrives as `undefined` (it 500'd on `dto.x`).
+    @Body() dto: ReconnectConnectionDto,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     @CurrentUser('id') userId: string,
     @Ip() ip: string,
   ) {
@@ -251,8 +256,13 @@ export class IntegrationConnectionController {
       this.ctx.requireTenantId(),
       id,
       {
+<<<<<<< HEAD
         replacementConnectionId: dto.replacementConnectionId,
         credential: dto.credential,
+=======
+        replacementConnectionId: dto?.replacementConnectionId,
+        credential: dto?.credential,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       },
       { userId, ip },
     );

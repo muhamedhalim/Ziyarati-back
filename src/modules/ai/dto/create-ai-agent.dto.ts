@@ -9,7 +9,9 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+
+import { AI_MODEL_IDS } from '../routing/ai-model-registry';
 
 import { AI_MODEL_IDS } from '../routing/ai-model-registry';
 
@@ -33,7 +35,11 @@ export class CreateAiAgentDto {
    */
   @ApiPropertyOptional({
     description: 'Model identifier. Must be one of the platform-registered models.',
+<<<<<<< HEAD
     example: 'gpt-4.1-mini',
+=======
+    example: 'gpt-5.6-luna',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     enum: AI_MODEL_IDS,
     maxLength: 100,
   })

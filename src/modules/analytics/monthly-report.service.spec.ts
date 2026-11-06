@@ -90,6 +90,30 @@ describe('MonthlyReportService', () => {
     });
   });
 
+<<<<<<< HEAD
+=======
+  it('with skipWhenNoActiveBranches (scheduled sweep), records a skip instead of throwing', async () => {
+    aggregation.listActiveBranchIds.mockResolvedValue([]);
+    const result = await service.generate(
+      't1',
+      { month: '2026-07' },
+      { skipWhenNoActiveBranches: true },
+    );
+    expect(result).toEqual({ generated: [], failed: [], skipped: 'no_active_branches' });
+    expect(aggregation.computeMonthlyTotals).not.toHaveBeenCalled();
+  });
+
+  it('skipWhenNoActiveBranches does not change the normal batch when branches exist', async () => {
+    const result = (await service.generate(
+      't1',
+      { month: '2026-07' },
+      { skipWhenNoActiveBranches: true },
+    )) as { generated: unknown[]; failed: unknown[]; skipped?: string };
+    expect(result.generated).toHaveLength(2);
+    expect(result.skipped).toBeUndefined();
+  });
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   it('isolates a per-branch failure rather than aborting the whole batch', async () => {
     aggregation.computeMonthlyTotals
       .mockResolvedValueOnce({ total_appointments: 3, total_revenue: 150 })

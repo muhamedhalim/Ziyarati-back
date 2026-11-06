@@ -10,6 +10,7 @@ import {
   UpdateDateColumn,
   DeleteDateColumn,
   Index,
+  Unique,
 } from 'typeorm';
 
 import { User } from '../Auth&RBAC/User';
@@ -22,6 +23,7 @@ import { StaffRating } from './StaffRating';
 
 @Entity('staff_profiles')
 @Index(['tenant'])
+@Unique('UQ_staff_profiles_public_slug', ['public_slug'])
 export class StaffProfile {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -32,6 +34,17 @@ export class StaffProfile {
 
   @ManyToOne(() => Tenant)
   tenant!: Tenant;
+
+  /**
+   * Marketplace BE-2 (T060) — stable, GLOBALLY unique public identifier for
+   * the flat `/doctors/[doctorSlug]` route (the route has no clinic segment,
+   * so per-tenant uniqueness would not be enough — two clinics' "Dr. Ahmed
+   * Ali" are a real collision). Name-derived at creation with deterministic
+   * numeric disambiguation (`StaffService`), backfilled for existing rows by
+   * migration. Assigned once; a later name change does NOT repoint it.
+   */
+  @Column({ type: 'varchar', length: 160 })
+  public_slug!: string;
 
   @Column({ nullable: true })
   title?: string;
@@ -46,7 +59,7 @@ export class StaffProfile {
    * Legacy/external avatar URL for rows created before private storage, OR a
    * short-lived signed URL resolved in-memory from `avatar_storage_key` for
    * API responses (see `StaffService.withResolvedAvatar`) — never both
-   * meaningfully at once. The R2 upload flow never accepts an arbitrary
+   * meaningfully at once. The S3 upload flow never accepts an arbitrary
    * external URL going forward; the app only ever clears this column
    * (`StaffService.update` nulls it whenever `avatarStorageKey` changes), it
    * never writes a new URL into it.
@@ -55,13 +68,21 @@ export class StaffProfile {
   avatar_url?: string | null;
 
   /**
-   * Private R2 object key (`<tenantId>/staff-avatar/<uuid>.<ext>`). Never a
+   * Private S3 object key (`<tenantId>/staff-avatar/<uuid>.<ext>`). Never a
    * URL. Typed as `| null` (not just optional) because TypeORM's `save()`
    * skips `undefined` properties on UPDATE — clearing this column requires
    * assigning `null` explicitly, not `undefined`.
    */
   @Column({ type: 'varchar', nullable: true })
   avatar_storage_key?: string | null;
+
+  /** Optional HR employee number. Free text, clinic-internal. */
+  @Column({ type: 'varchar', length: 50, nullable: true })
+  employee_number?: string | null;
+
+  /** Optional national ID. Sensitive PII — never exposed on public routes. */
+  @Column({ type: 'varchar', length: 50, nullable: true })
+  national_id?: string | null;
 
   @Column({
     default: 0,
@@ -73,34 +94,19 @@ export class StaffProfile {
   })
   is_available_for_booking!: boolean;
 
-  @OneToMany(
-    () => StaffService,
-    (staffService) => staffService.staff,
-  )
+  @OneToMany(() => StaffService, (staffService) => staffService.staff)
   staffServices!: StaffService[];
 
-  @OneToMany(
-    () => StaffSchedule,
-    (schedule) => schedule.staff,
-  )
+  @OneToMany(() => StaffSchedule, (schedule) => schedule.staff)
   schedules!: StaffSchedule[];
 
-  @OneToMany(
-    () => StaffTimeOff,
-    (timeOff) => timeOff.staff,
-  )
+  @OneToMany(() => StaffTimeOff, (timeOff) => timeOff.staff)
   timeOffs!: StaffTimeOff[];
 
-  @OneToMany(
-    () => StaffCommission,
-    (commission) => commission.staff,
-  )
+  @OneToMany(() => StaffCommission, (commission) => commission.staff)
   commissions!: StaffCommission[];
 
-  @OneToMany(
-    () => StaffRating,
-    (rating) => rating.staff,
-  )
+  @OneToMany(() => StaffRating, (rating) => rating.staff)
   ratings!: StaffRating[];
 
   @CreateDateColumn()

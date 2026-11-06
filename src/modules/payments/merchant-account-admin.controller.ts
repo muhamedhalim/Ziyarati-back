@@ -23,6 +23,7 @@ import { ReviewMerchantAccountDto } from './dto/review-merchant-account.dto';
 
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
+import { MfaStepUpGuard } from '../auth/guards/mfa-step-up.guard';
 import { ROLE } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 
@@ -39,8 +40,7 @@ const S_ERROR = {
 
 /**
  * PLATFORM-ONLY merchant onboarding review. Eligibility to receive money is a
- * platform decision (super admin), mirroring PaymentGatewayController's
- * ownership rule. Every transition is appended to the account's
+ * platform decision (super admin). Every transition is appended to the account's
  * `status_history` audit trail with the acting admin's user id.
  */
 @ApiTags('Merchant Accounts (Platform)')
@@ -121,6 +121,7 @@ export class MerchantAccountAdminController {
     schema: S_ERROR,
   })
   @Patch(':tenantId/review')
+  @UseGuards(MfaStepUpGuard)
   review(
     @Param('tenantId', ParseUUIDPipe) tenantId: string,
     @Body() dto: ReviewMerchantAccountDto,

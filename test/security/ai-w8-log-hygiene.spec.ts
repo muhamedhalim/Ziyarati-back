@@ -206,6 +206,10 @@ describe('W8 — log, metric, and analytics hygiene (T125)', () => {
       DB_SSL_CA: '/etc/ssl/certs/db-ca.pem',
       AUTH_REGISTER_OWNER_ENDPOINT_CEILING: 1000,
       PAYMENT_PROVIDER: 'noop',
+<<<<<<< HEAD
+=======
+      ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       CREDENTIALS_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
     };
     expect(() =>

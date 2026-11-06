@@ -171,6 +171,11 @@ import { IntegrationOAuthController } from './oauth/oauth.controller';
     IntegrationServiceAccountService,
     IntegrationStaffProvisioningService,
     IntegrationOAuthService,
+<<<<<<< HEAD
+=======
+    // The worker's retention sweep purges expired idempotency records.
+    IntegrationIdempotencyService,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ],
 })
 export class IntegrationPlatformModule {}

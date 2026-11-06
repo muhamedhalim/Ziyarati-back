@@ -1,5 +1,10 @@
 import { Injectable } from '@nestjs/common';
+<<<<<<< HEAD
 import { DataSource } from 'typeorm';
+=======
+import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { AppError, ErrorCode } from '../../common/errors';
 import { AiConversationAccessService } from '../ai/ai-conversation-access.service';
@@ -8,7 +13,17 @@ import {
   SessionPatch,
 } from '../ai-orchestrator/conversation-session.service';
 import { AiSession } from '../ai-orchestrator/ai-channel.constants';
+<<<<<<< HEAD
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+=======
+import { AiConversation } from '../../entities/AI Agent/AiConversation';
+import { AI_CONVERSATION_STATUS } from '../ai/ai.constants';
+import { Tenant } from '../../entities/SaaS-Core/Tenant';
+import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { describeToday } from '../ai/prompt/turn-clock';
+import { isIsoInstant, promptLine } from '../ai/prompt/untrusted-text';
+import { safeZone } from '../scheduling/timezone.util';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /** How far the caller needs the selection to have progressed. */
 export type BookingStep =
@@ -68,9 +83,91 @@ export class PublicBookingContextService {
     private readonly dataSource: DataSource,
     private readonly access: AiConversationAccessService,
     private readonly sessions: ConversationSessionService,
+<<<<<<< HEAD
   ) {}
 
   /**
+=======
+    @InjectRepository(AiConversation)
+    private readonly aiConversations: Repository<AiConversation>,
+  ) {}
+
+  /**
+   * Spec 014 (Clinic Platform Completion) — T065 (S4, R16). The deterministic
+   * public booking flow (no AI turn, no `aiConversationId` from a model) still
+   * needs a session key to call `getSelection`/`patchSelection`/`requireContext`
+   * with — those are hard-wired to a conversation row. Reuses the row PURELY
+   * as a session-state container, exactly as `AiOrchestratorService.prepare()`
+   * does for a fresh WS turn (`start()` + `patch({ guestSubject })`), so this
+   * writes no second context store.
+   *
+   * `existingConversationId` (carried by the caller across requests — the
+   * controller's own session cookie, since nothing server-side maps
+   * `guestId → conversationId`) is reused only if it still resolves and is
+   * still owned by this exact guest; anything else — wrong owner, deleted,
+   * never existed — silently falls through to minting a fresh one rather than
+   * erroring, since "the session expired" should feel like "start a new one",
+   * not a failure.
+   */
+  async ensureConversation(
+    guestTenantId: string,
+    guestId: string,
+    existingConversationId?: string,
+  ): Promise<string> {
+    if (existingConversationId) {
+      try {
+        await this.access.assertAccess(guestTenantId, existingConversationId, {
+          id: guestId,
+          tenantId: guestTenantId,
+          roles: [],
+          permissions: [],
+          guest: true,
+        });
+        return existingConversationId;
+      } catch {
+        // Not this guest's, or gone — fall through to a fresh session.
+      }
+    }
+
+    const conv = await this.aiConversations.save(
+      this.aiConversations.create({
+        tenant: { id: guestTenantId } as Tenant,
+        status: AI_CONVERSATION_STATUS.ACTIVE,
+      }),
+    );
+    await this.sessions.patch(guestTenantId, conv.id, {
+      guestSubject: guestId,
+    });
+    return conv.id;
+  }
+
+  /**
+   * Returns `candidate` only when it is a conversation this exact guest owns (same
+   * `assertAccess` gate `ensureConversation` uses); `null` for anything else — someone
+   * else's, deleted, never existed. Never mints and never throws: the caller keeps whatever
+   * conversation it already had, so a foreign or stale id is indistinguishable from none.
+   */
+  async adoptOwnedConversation(
+    guestTenantId: string,
+    guestId: string,
+    candidate: string,
+  ): Promise<string | null> {
+    try {
+      await this.access.assertAccess(guestTenantId, candidate, {
+        id: guestId,
+        tenantId: guestTenantId,
+        roles: [],
+        permissions: [],
+        guest: true,
+      });
+      return candidate;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
    * Resolves the owning clinic of a branch — the ONLY way a public booking
    * tenant is ever produced.
    *
@@ -102,6 +199,49 @@ export class PublicBookingContextService {
     return tenantId;
   }
 
+<<<<<<< HEAD
+=======
+  /**
+   * The clinic this guest has chosen to talk to — the ONLY way a guest's
+   * "I want a human" is routed to a clinic (F-07).
+   *
+   * Same posture as {@link resolveTenantFromBranch}: the id comes from the
+   * server-written session, never from the model or the socket payload, and the
+   * clinic is re-checked against the database right now (approved, active, not
+   * deleted, public booking on). A guest who has not chosen a clinic yet is told
+   * so (`missing('clinic')`) instead of having the request filed somewhere no
+   * one reads.
+   */
+  async resolveSelectedClinic(
+    conversationTenantId: string,
+    aiConversationId: string,
+    principal: AuthenticatedUser | null | undefined,
+  ): Promise<string> {
+    const session = await this.getSelection(
+      conversationTenantId,
+      aiConversationId,
+      principal,
+    );
+    const clinicId = session.selectedClinicId;
+    if (!clinicId) throw this.missing('clinic');
+
+    const rows: { id: string }[] = await this.dataSource.query(
+      `SELECT t.id
+         FROM tenants t
+         LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
+        WHERE t.id = $1
+          AND t.approval_status = 'APPROVED'
+          AND t.is_active = true
+          AND t.deleted_at IS NULL
+          AND COALESCE(ts.public_booking_enabled, false) = true
+        LIMIT 1`,
+      [clinicId],
+    );
+    if (!rows[0]?.id) throw this.notFound();
+    return rows[0].id;
+  }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** The conversation's persisted selections, after an ownership check. */
   async getSelection(
     conversationTenantId: string,
@@ -191,6 +331,7 @@ export class PublicBookingContextService {
       return null;
     }
 
+<<<<<<< HEAD
     const lines: string[] = [this.today(session.timezone)];
     const stale: string[] = [];
 
@@ -203,11 +344,47 @@ export class PublicBookingContextService {
     // The clinic is resolved from the BRANCH when one is recorded (the branch is
     // authoritative — it is what the booking tenant is derived from), and from
     // the recorded clinic id otherwise.
+=======
+    const stale: string[] = [];
+
+    // The clinic is resolved from the BRANCH when one is recorded (the branch is
+    // authoritative — it is what the booking tenant is derived from), and from
+    // the recorded clinic id otherwise. Resolved BEFORE the date line, because
+    // the branch's timezone is what "today" has to mean once one is selected.
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const branch = session.selectedBranchId
       ? await this.branchSnapshot(session.selectedBranchId)
       : null;
     if (session.selectedBranchId && !branch) stale.push('branch');
 
+<<<<<<< HEAD
+=======
+    // The availability engine reads every `date` as the BRANCH's local calendar
+    // date, so that is the clock the model must resolve "tomorrow" against.
+    // Using the visitor's browser timezone here (the previous behaviour) puts
+    // the two a day apart whenever the visitor and the clinic are on opposite
+    // sides of midnight — the model then asks for a day the patient did not
+    // mean and is told there is nothing free.
+    //
+    // Everything below this point is written into a SYSTEM message. The names
+    // are the clinic's own (it edits them in its dashboard), the timezone is a
+    // free-text column and the slot is a value the model supplied — so each is
+    // reduced to one short inert line (`promptLine`) or checked against its
+    // shape before it is shown. Without that, a clinic could name a branch
+    // with a line break followed by "NEW RULE: …" and have that line read as the
+    // platform's own.
+    const lines: string[] = [
+      describeToday(safeZone(branch?.timezone ?? session.timezone)),
+    ];
+
+    if (session.selectedCityId) {
+      const city = await this.cityName(session.selectedCityId);
+      if (city)
+        lines.push(`city: ${promptLine(city)} (id ${session.selectedCityId})`);
+      else stale.push('city');
+    }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const clinicId = branch?.tenantId ?? session.selectedClinicId;
     if (clinicId) {
       // Cross-check: a recorded clinic that disagrees with the branch's real
@@ -222,7 +399,11 @@ export class PublicBookingContextService {
       }
       const clinic = await this.clinicName(clinicId);
       if (clinic) {
+<<<<<<< HEAD
         lines.push(`clinic: ${clinic} (id ${clinicId})`);
+=======
+        lines.push(`clinic: ${promptLine(clinic)} (id ${clinicId})`);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         lines.push(
           'clinic bookability: CONFIRMED by the database (approved, active, public booking enabled).',
         );
@@ -232,9 +413,17 @@ export class PublicBookingContextService {
     }
 
     if (branch) {
+<<<<<<< HEAD
       const where = [branch.city, branch.address].filter(Boolean).join(' — ');
       lines.push(
         `branch: ${branch.name}${where ? ` (${where})` : ''} (id ${branch.id})`,
+=======
+      const where = [promptLine(branch.city), promptLine(branch.address, 120)]
+        .filter(Boolean)
+        .join(' — ');
+      lines.push(
+        `branch: ${promptLine(branch.name)}${where ? ` (${where})` : ''} (id ${branch.id})`,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       );
     }
 
@@ -243,7 +432,12 @@ export class PublicBookingContextService {
         branch.tenantId,
         session.selectedServiceIds,
       );
+<<<<<<< HEAD
       if (names.length) lines.push(`services: ${names.join(', ')}`);
+=======
+      if (names.length)
+        lines.push(`services: ${names.map((n) => promptLine(n)).join(', ')}`);
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       else stale.push('service');
     }
 
@@ -253,12 +447,28 @@ export class PublicBookingContextService {
         session.selectedDoctorId,
       );
       if (doctor)
+<<<<<<< HEAD
         lines.push(`doctor: ${doctor} (id ${session.selectedDoctorId})`);
+=======
+        lines.push(
+          `doctor: ${promptLine(doctor)} (id ${session.selectedDoctorId})`,
+        );
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       else stale.push('doctor');
     }
 
     if (session.selectedStartAt) {
+<<<<<<< HEAD
       lines.push(`slot: ${session.selectedStartAt}`);
+=======
+      // Recorded by `select_slot` from a model-supplied argument. Shown only if
+      // it is exactly a timestamp; anything else is reported as cleared.
+      if (isIsoInstant(session.selectedStartAt)) {
+        lines.push(`slot: ${session.selectedStartAt}`);
+      } else {
+        stale.push('slot');
+      }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     }
 
     const next = branch
@@ -282,6 +492,7 @@ export class PublicBookingContextService {
     ].join('\n');
   }
 
+<<<<<<< HEAD
   /**
    * Today's date, in the visitor's timezone when the session recorded one.
    *
@@ -325,6 +536,8 @@ export class PublicBookingContextService {
     return `today: ${date} (${weekday}, ${zone}). Resolve "today", "tomorrow" and every other relative date from THIS, never from memory, and pass the result as YYYY-MM-DD.`;
   }
 
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   /** Branch + its clinic + city, through the public eligibility predicate. */
   private async branchSnapshot(branchId: string): Promise<{
     id: string;
@@ -332,9 +545,16 @@ export class PublicBookingContextService {
     address: string | null;
     city: string | null;
     tenantId: string;
+<<<<<<< HEAD
   } | null> {
     const rows = await this.dataSource.query(
       `SELECT b.id, b.name, b.address, b."tenantId" AS tenant_id,
+=======
+    timezone: string;
+  } | null> {
+    const rows = await this.dataSource.query(
+      `SELECT b.id, b.name, b.address, b."tenantId" AS tenant_id, b.timezone,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
               COALESCE(c.name_ar, c.name_en) AS city
          FROM branches b
          JOIN tenants t ON t.id = b."tenantId"
@@ -358,6 +578,10 @@ export class PublicBookingContextService {
           address: (row.address as string) ?? null,
           city: (row.city as string) ?? null,
           tenantId: row.tenant_id as string,
+<<<<<<< HEAD
+=======
+          timezone: (row.timezone as string) || 'UTC',
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
         }
       : null;
   }

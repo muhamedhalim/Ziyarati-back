@@ -17,10 +17,13 @@
 export interface MockQueryBuilder {
   select: jest.Mock;
   addSelect: jest.Mock;
+  /** `SELECT DISTINCT` — TypeORM's proper API for it, not a keyword smuggled into `select()`. */
+  distinct: jest.Mock;
   where: jest.Mock;
   andWhere: jest.Mock;
   orWhere: jest.Mock;
   innerJoin: jest.Mock;
+  innerJoinAndSelect: jest.Mock;
   leftJoin: jest.Mock;
   leftJoinAndSelect: jest.Mock;
   orderBy: jest.Mock;
@@ -46,6 +49,7 @@ export interface MockQueryBuilder {
   getManyAndCount: jest.Mock;
   getRawOne: jest.Mock;
   getRawMany: jest.Mock;
+  getRawAndEntities: jest.Mock;
   getCount: jest.Mock;
   execute: jest.Mock;
 }
@@ -56,10 +60,12 @@ export const createMockQueryBuilder = (): MockQueryBuilder => {
   const chain = () => qb;
   qb.select = jest.fn(chain);
   qb.addSelect = jest.fn(chain);
+  qb.distinct = jest.fn(chain);
   qb.where = jest.fn(chain);
   qb.andWhere = jest.fn(chain);
   qb.orWhere = jest.fn(chain);
   qb.innerJoin = jest.fn(chain);
+  qb.innerJoinAndSelect = jest.fn(chain);
   qb.leftJoin = jest.fn(chain);
   qb.leftJoinAndSelect = jest.fn(chain);
   qb.orderBy = jest.fn(chain);
@@ -85,6 +91,7 @@ export const createMockQueryBuilder = (): MockQueryBuilder => {
   qb.getManyAndCount = jest.fn(async () => [[], 0]);
   qb.getRawOne = jest.fn(async () => undefined);
   qb.getRawMany = jest.fn(async () => []);
+  qb.getRawAndEntities = jest.fn(async () => ({ entities: [], raw: [] }));
   qb.getCount = jest.fn(async () => 0);
   qb.execute = jest.fn(async () => ({ affected: 1, raw: [] }));
   return qb;

@@ -14,7 +14,11 @@ import { Payment } from '../Payments/Payment';
 
 /**
  * A clinic owner's request to enable a plan-excluded feature or raise a usage
+<<<<<<< HEAD
  * limit, quoted by a super admin and paid through the existing Moyasar/Payment
+=======
+ * limit, quoted by a super admin and paid through the existing Payment
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
  * flow (there is no wallet/stored-balance entity in this codebase — money
  * movement is always a charge-per-payment, see PaymentService).
  *

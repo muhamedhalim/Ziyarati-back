@@ -1,4 +1,9 @@
+<<<<<<< HEAD
 import { Injectable, Logger } from '@nestjs/common';
+=======
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 import { WhatsappProviderFactory } from './providers/whatsapp-provider.factory';
 import {
@@ -9,7 +14,17 @@ import {
 import { AccessControlService } from '../subscription-billing/access-control.service';
 import { UsageService } from '../subscription-billing/usage.service';
 import { FeatureKey } from '../subscription-billing/feature-registry';
+<<<<<<< HEAD
 import { USAGE_METRIC } from '../subscription-billing/usage-metric';
+=======
+import { isBillingRestricted } from '../subscription-billing/tenant-access-decision';
+import { USAGE_METRIC } from '../subscription-billing/usage-metric';
+import {
+  assessSessionContent,
+  describeViolations,
+  resolveContentPolicyMode,
+} from './whatsapp-content-policy';
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 
 /**
  * Thin messaging wrapper over the provider abstraction. Resolves the right
@@ -42,6 +57,11 @@ export class WhatsappMessagingService {
     private readonly factory: WhatsappProviderFactory,
     private readonly access: AccessControlService,
     private readonly usage: UsageService,
+<<<<<<< HEAD
+=======
+    // Optional so direct-construction tests keep working; Nest injects it.
+    @Optional() private readonly config?: ConfigService,
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   ) {}
 
   send(payload: WhatsappSendPayload): Promise<WhatsappSendResult> {
@@ -68,6 +88,35 @@ export class WhatsappMessagingService {
     const denial = await this.refuseIfNotEntitled(payload.tenantId);
     if (denial) return denial;
 
+<<<<<<< HEAD
+=======
+    // Residency plan P5: a free-form reply (AI bot, agent handover, workflow)
+    // must not carry a national ID, card number, insurance number or credential.
+    // Refuses like every other denial here — a normal, recorded failure, never a
+    // throw — and reports categories only, never the text.
+    const mode = resolveContentPolicyMode(
+      this.config?.get('WHATSAPP_CONTENT_POLICY', 'enforce'),
+    );
+    if (mode !== 'off') {
+      const violations = assessSessionContent(payload);
+      if (violations.length > 0) {
+        const reason = describeViolations(violations);
+        if (mode === 'enforce') {
+          this.logger.warn(
+            `Blocked WhatsApp session send (tenant=${payload.tenantId}): ${reason}`,
+          );
+          return {
+            success: false,
+            error: `Blocked by the WhatsApp content policy: ${reason}`,
+          };
+        }
+        this.logger.warn(
+          `[monitor] WhatsApp content policy would block this session send (tenant=${payload.tenantId}): ${reason}`,
+        );
+      }
+    }
+
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
     const provider = this.factory.resolve();
     if (!provider.sendSession) {
       return {
@@ -133,7 +182,26 @@ export class WhatsappMessagingService {
   ): Promise<WhatsappSendResult | null> {
     try {
       const decision = await this.access.resolve(tenantId, FeatureKey.WHATSAPP);
+<<<<<<< HEAD
       if (decision.allowed) return null;
+=======
+      if (decision.allowed) {
+        // Allowed is not billable: a grace-expired subscription keeps read
+        // access but sends nothing. Refused HERE, as a result, because this
+        // seam's callers (inbound bridge, workflow, sockets) expect a
+        // `WhatsappSendResult`, never a thrown error.
+        if (isBillingRestricted(decision)) {
+          this.logger.warn(
+            `Refusing WhatsApp session send for tenant ${tenantId}: subscription grace period has expired`,
+          );
+          return {
+            success: false,
+            error: 'WhatsApp messaging is not available for this clinic',
+          };
+        }
+        return null;
+      }
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
       if (
         !this.access.shouldBlock(decision, {
           surface: 'service',

@@ -1,16 +1,15 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { FindOptionsWhere, ILike, Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 
 import { SystemSetting } from '../../entities/System&Lookup/SystemSetting';
+<<<<<<< HEAD
 import { AppError, ErrorCode } from '../../common/errors';
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 
-import { CreateSystemSettingDto } from './dto/create-system-setting.dto';
-import { UpdateSystemSettingDto } from './dto/update-system-setting.dto';
-import { QuerySystemSettingsDto } from './dto/query-system-settings.dto';
 import {
-  KNOWN_SETTING_KEYS,
   SETTINGS_REGISTRY,
   SettingDefinition,
   SettingKey,
@@ -29,8 +28,7 @@ import {
  * `value` is free-form JSON.
  *
  * Typed settings (keys defined in SETTINGS_REGISTRY) are validated against their
- * schema on every write. Raw (unregistered) keys remain free-form for developer
- * use via the advanced editor.
+ * schema on every write.
  */
 @Injectable()
 export class SystemSettingService {
@@ -97,7 +95,18 @@ export class SystemSettingService {
       existing.value = value;
       result = await this.settings.save(existing);
     } else {
-      result = await this.settings.save(this.settings.create({ key, value }));
+      try {
+        result = await this.settings.save(this.settings.create({ key, value }));
+      } catch (err) {
+        // Two first-time writes of the same key raced: the loser hit the unique
+        // index (23505). Re-read and update the winner's row instead of
+        // surfacing a 500 for a perfectly valid request.
+        if ((err as { code?: string })?.code !== '23505') throw err;
+        const winner = await this.settings.findOne({ where: { key } });
+        if (!winner) throw err;
+        winner.value = value;
+        result = await this.settings.save(winner);
+      }
     }
 
     this.typedCache.delete(key);
@@ -115,15 +124,30 @@ export class SystemSettingService {
   /**
    * Returns all registry-defined settings merged with their current DB values
    * (or registry defaults when a key has no row yet).
+   *
+   * F-22: `source` distinguishes "a super admin deliberately set this" from
+   * "nobody has ever touched it, this is just the code default" — for
+   * `ai.default_model` specifically, that is the difference between "we chose
+   * gpt-5.6-terra" and "the platform silently runs terra because no one has
+   * looked". Without it, `value` alone can't tell the two apart.
    */
-  async listTyped(): Promise<Array<SettingDefinition & { value: unknown }>> {
-    return Promise.all(
-      Object.values(SettingKey).map(async (key) => {
-        const def = SETTINGS_REGISTRY[key];
-        const value = await this.getTyped(key);
-        return { ...def, value };
-      }),
-    );
+  async listTyped(): Promise<Array<SettingDefinition & { value: unknown; source: 'override' | 'default' }>> {
+    // ONE query for every key (was two per key). Reads the DB directly rather
+    // than the 30 s cache so the admin page never shows a stale value right
+    // after a save; the cache is refreshed from the same rows.
+    const keys = Object.values(SettingKey);
+    const rows = await this.settings.find({ where: { key: In(keys) } });
+    const byKey = new Map(rows.map((r) => [r.key, r]));
+    return keys.map((key) => {
+      const def = SETTINGS_REGISTRY[key];
+      const row = byKey.get(key);
+      const value = row?.value ?? def.default;
+      this.typedCache.set(key, {
+        value,
+        expiresAt: Date.now() + SystemSettingService.CACHE_TTL_MS,
+      });
+      return { ...def, value, source: row ? ('override' as const) : ('default' as const) };
+    });
   }
 
   /** Returns the full registry definition for the frontend to introspect. */
@@ -131,6 +155,7 @@ export class SystemSettingService {
     return SETTINGS_REGISTRY;
   }
 
+<<<<<<< HEAD
   // ──────────────────────── Raw CRUD (legacy) ───────────────────────────── //
 
   async create(dto: CreateSystemSettingDto): Promise<SystemSetting> {
@@ -220,12 +245,27 @@ export class SystemSettingService {
     return { data, total, page: query.page, limit: query.limit };
   }
 
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   // ─────────────────────────── Private helpers ──────────────────────────── //
 
   private validateValue(key: SettingKey, value: unknown): void {
     const def = SETTINGS_REGISTRY[key];
     if (!def) throw new BadRequestException(`Unknown setting key: "${key}"`);
 
+    this.validateByType(key, def, value);
+    // Per-key rule, after the type check has established what `value` is.
+    const problem = def.validate?.(value);
+    if (problem) {
+      throw new BadRequestException(`Setting "${key}" ${problem}`);
+    }
+  }
+
+  private validateByType(
+    key: SettingKey,
+    def: SettingDefinition,
+    value: unknown,
+  ): void {
     switch (def.type) {
       case 'boolean':
         if (typeof value !== 'boolean')
@@ -269,6 +309,7 @@ export class SystemSettingService {
   /** The acting super admin, when this call has an HTTP caller (ALS-scoped). */
   private actorId(): string | undefined {
     return this.tenantContext.getUser()?.id;
+<<<<<<< HEAD
   }
 
   /** FND-015: a refused key-collision is audited too (AD-14) — `entityId` is the row already holding the key, when known. */
@@ -287,5 +328,7 @@ export class SystemSettingService {
         message: 'A system setting with this key already exists',
       });
     }
+=======
+>>>>>>> 6bbb9575aa18b9a6a9665091f6f4795eebd4bda4
   }
 }
