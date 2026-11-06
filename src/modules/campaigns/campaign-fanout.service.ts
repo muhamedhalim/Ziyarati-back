@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Not, Repository } from 'typeorm';
 
 import { Campaign } from '../../entities/Campaigns/Campaign';
 import { CampaignRun } from '../../entities/Campaigns/CampaignRun';
@@ -204,17 +204,45 @@ export class CampaignFanoutService {
       // — actual resolved membership can differ, so completion here is
       // unconditional on cursor exhaustion, never gated on matching
       // total_recipients exactly.
-      await this.runs
-        .createQueryBuilder()
-        .update(CampaignRun)
-        .set({
-          execution: CampaignExecution.COMPLETED,
-          finished_at: () => 'now()',
-        })
-        .where('id = :runId', { runId })
-        .andWhere('execution = :proc', { proc: CampaignExecution.PROCESSING })
-        .execute();
+      await this.completeRun(runId);
       return { enqueued: 0, nextCursor: null };
+    }
+
+    // A RETRY run re-resolves the whole live audience, but a customer an earlier
+    // run of this campaign already settled (sent, in flight, or skipped by a
+    // business rule) must not be messaged again. Only customers whose earlier
+    // attempt FAILED are retried — and they already carry a PENDING row here.
+    const settledBefore = new Set(
+      (
+        (await this.recipients.find({
+          select: { customer: { id: true } },
+          relations: { customer: true },
+          where: {
+            campaign: { id: campaignId },
+            run: { id: Not(runId) },
+            customer: { id: In(page.customerIds) },
+            processing: In([
+              RecipientProcessing.DISPATCHED,
+              RecipientProcessing.DISPATCHING,
+              RecipientProcessing.SKIPPED,
+            ]),
+          },
+        })) ?? []
+      ).map((r) => r.customer.id),
+    );
+    const customerIds = page.customerIds.filter((id) => !settledBefore.has(id));
+    if (customerIds.length === 0) {
+      if (page.nextCursor === null) await this.completeRun(runId);
+      return this.enqueueAndAdvance(
+        tenantId,
+        campaignId,
+        runId,
+        [],
+        cursor,
+        page.nextCursor !== null,
+        correlationId,
+        page.nextCursor,
+      );
     }
 
     await this.recipients
@@ -222,7 +250,7 @@ export class CampaignFanoutService {
       .insert()
       .into(CampaignRecipient)
       .values(
-        page.customerIds.map((customerId) => ({
+        customerIds.map((customerId) => ({
           run: { id: runId } as CampaignRun,
           campaign: { id: campaignId } as Campaign,
           customer: { id: customerId },
@@ -241,7 +269,7 @@ export class CampaignFanoutService {
       .select('r.id', 'id')
       .where('r."runId" = :runId', { runId })
       .andWhere('r."customerId" IN (:...customerIds)', {
-        customerIds: page.customerIds,
+        customerIds,
       })
       .andWhere('r.processing = :pending', {
         pending: RecipientProcessing.PENDING,
@@ -258,6 +286,20 @@ export class CampaignFanoutService {
       correlationId,
       page.nextCursor,
     );
+  }
+
+  /** PROCESSING → COMPLETED, once (guarded so a late chunk cannot resurrect or re-stamp a finished run). */
+  private async completeRun(runId: string): Promise<void> {
+    await this.runs
+      .createQueryBuilder()
+      .update(CampaignRun)
+      .set({
+        execution: CampaignExecution.COMPLETED,
+        finished_at: () => 'now()',
+      })
+      .where('id = :runId', { runId })
+      .andWhere('execution = :proc', { proc: CampaignExecution.PROCESSING })
+      .execute();
   }
 
   private async settleIfCountsMatch(runId: string): Promise<void> {
