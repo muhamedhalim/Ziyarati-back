@@ -202,9 +202,11 @@ describe('StorageService.discardOrphan — best-effort compensation (P2-05: queu
       { requestObjectPurge } as never,
     );
     const errors: string[] = [];
-    jest.spyOn((svc as any).logger, 'error').mockImplementation((m: unknown) => {
-      errors.push(String(m));
-    });
+    jest
+      .spyOn((svc as any).logger, 'error')
+      .mockImplementation((m: unknown) => {
+        errors.push(String(m));
+      });
     return { svc, errors };
   }
 
@@ -222,19 +224,29 @@ describe('StorageService.discardOrphan — best-effort compensation (P2-05: queu
   });
 
   it('never throws, so it cannot mask the error that triggered it, and logs ORPHANED_OBJECT', async () => {
-    const { svc, errors } = makeWithQueue(jest.fn().mockRejectedValue(new Error('db down')));
-    await expect(svc.discardOrphan(`${TENANT}/x/y.pdf`, TENANT)).resolves.toBeUndefined();
-    expect(errors.some((e) => e.startsWith(`ORPHANED_OBJECT ${TENANT}/x/y.pdf`))).toBe(true);
+    const { svc, errors } = makeWithQueue(
+      jest.fn().mockRejectedValue(new Error('db down')),
+    );
+    await expect(
+      svc.discardOrphan(`${TENANT}/x/y.pdf`, TENANT),
+    ).resolves.toBeUndefined();
+    expect(
+      errors.some((e) => e.startsWith(`ORPHANED_OBJECT ${TENANT}/x/y.pdf`)),
+    ).toBe(true);
     expect(sent).toHaveLength(0);
   });
 
   it('without a purge queue it can only log the leak, still without throwing', async () => {
     const svc = makeService();
     const errors: string[] = [];
-    jest.spyOn((svc as any).logger, 'error').mockImplementation((m: unknown) => {
-      errors.push(String(m));
-    });
-    await expect(svc.discardOrphan(`${TENANT}/x/y.pdf`, TENANT)).resolves.toBeUndefined();
+    jest
+      .spyOn((svc as any).logger, 'error')
+      .mockImplementation((m: unknown) => {
+        errors.push(String(m));
+      });
+    await expect(
+      svc.discardOrphan(`${TENANT}/x/y.pdf`, TENANT),
+    ).resolves.toBeUndefined();
     expect(errors.some((e) => e.includes('ORPHANED_OBJECT'))).toBe(true);
     expect(sent).toHaveLength(0);
   });

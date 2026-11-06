@@ -413,16 +413,15 @@ const service = () =>
  * REAL processor (fake S3, real database) - the same payload the outbox relay would publish.
  */
 async function runQueuedPurges(tenantId: string): Promise<number> {
-  const rows: Array<{ id: string; job_name: string; payload: any }> = await ds!.query(
-    `SELECT "id","job_name","payload" FROM "outbox_jobs"
+  const rows: Array<{ id: string; job_name: string; payload: any }> =
+    await ds!.query(
+      `SELECT "id","job_name","payload" FROM "outbox_jobs"
       WHERE "queue" = 'storage-purge' AND "status" = 'PENDING' AND "payload"->>'tenantId' = $1`,
-    [tenantId],
-  );
-  const proc = new StoragePurgeProcessor(
-    storageFake as never,
-    ds!,
-    { assertAuthorized: async () => undefined } as never,
-  );
+      [tenantId],
+    );
+  const proc = new StoragePurgeProcessor(storageFake as never, ds!, {
+    assertAuthorized: async () => undefined,
+  } as never);
   for (const r of rows) {
     await proc.process({
       name: r.job_name,
@@ -431,7 +430,10 @@ async function runQueuedPurges(tenantId: string): Promise<number> {
       opts: { attempts: 10 },
       data: r.payload,
     } as never);
-    await ds!.query(`UPDATE "outbox_jobs" SET "status" = 'PUBLISHED' WHERE "id" = $1`, [r.id]);
+    await ds!.query(
+      `UPDATE "outbox_jobs" SET "status" = 'PUBLISHED' WHERE "id" = $1`,
+      [r.id],
+    );
   }
   return rows.length;
 }

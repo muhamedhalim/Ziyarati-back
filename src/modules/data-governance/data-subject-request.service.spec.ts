@@ -247,7 +247,10 @@ describe('DataSubjectRequestService lifecycle', () => {
           _customer: string,
           opts: {
             requestId: string;
-            onStoragePending: (m: unknown, c: { evidenceId: string }) => Promise<void>;
+            onStoragePending: (
+              m: unknown,
+              c: { evidenceId: string },
+            ) => Promise<void>;
           },
         ) => {
           const manager = {
@@ -305,7 +308,9 @@ describe('DataSubjectRequestService lifecycle', () => {
       eraser.erase = pendingErasure(rows);
       const req = await svc.create(TENANT, USER, input({ type: 'DELETION' }));
       await svc.fulfilDeletion(TENANT, USER, req.id, { clinical: 'erase' });
-      eraser.erase = jest.fn().mockResolvedValue(erased({ evidenceId: 'ev-2' }));
+      eraser.erase = jest
+        .fn()
+        .mockResolvedValue(erased({ evidenceId: 'ev-2' }));
       const second = await svc.fulfilDeletion(TENANT, USER, req.id, {
         clinical: 'erase',
       });
