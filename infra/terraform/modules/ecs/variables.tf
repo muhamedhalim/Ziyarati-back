@@ -159,6 +159,12 @@ variable "kms_key_arn" {
   type        = string
 }
 
+variable "worker_health_requires_200" {
+  description = "P3-02. true = the worker container health check needs a real HTTP 200 from /healthz (not just any response). Default false because an image without the /healthz route answers 404 and would be replaced in a loop: deploy the image that contains the route first, then set this."
+  type        = bool
+  default     = false
+}
+
 variable "restrict_api_version_purge" {
   description = <<-EOT
     P2-05. true = the API task role loses s3:DeleteObjectVersion and s3:ListBucketVersions (only the worker

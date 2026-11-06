@@ -290,6 +290,12 @@ variable "enable_account_baseline" {
   default     = true
 }
 
+variable "worker_health_requires_200" {
+  description = "P3-02: worker container health check needs a real 200 from /healthz. Default false; set true only after the image with the /healthz route is the running one."
+  type        = bool
+  default     = false
+}
+
 variable "restrict_api_version_purge" {
   description = "P2-05: take s3:DeleteObjectVersion / ListBucketVersions away from the API task role (the worker keeps them). Default false; flip only after infra/docs/STORAGE-PURGE-ROLLOUT.md is satisfied."
   type        = bool

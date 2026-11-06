@@ -217,6 +217,7 @@ module "secrets" {
 module "ecs" {
   source                     = "../ecs"
   restrict_api_version_purge = var.restrict_api_version_purge
+  worker_health_requires_200 = var.worker_health_requires_200
   name                       = local.name
   environment                = var.environment
   region                     = var.aws_region

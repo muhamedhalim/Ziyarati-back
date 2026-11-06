@@ -23,6 +23,16 @@ export function startMetricsHttpServer(
   const port = Number(config.get<string>('WORKER_METRICS_PORT') ?? '9091');
 
   const server = createServer((req, res) => {
+    // P3-02: unauthenticated LIVENESS probe for the ECS container health check. It answers 200 only from this
+    // handler, so "the check got a 200" proves the worker's event loop is alive AND that this is the listener
+    // we shipped (a 404 from a removed route, or a 401, no longer counts as healthy). It deliberately does NOT
+    // test the database or Redis: a dependency blip would then restart every worker at once and drop in-flight
+    // jobs. Dependency health is the readiness endpoint and the queue/heartbeat alarms. No data is returned.
+    if (req.method === 'GET' && req.url === '/healthz') {
+      res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }).end('ok');
+      return;
+    }
+
     if (req.method !== 'GET' || req.url !== '/metrics') {
       res.writeHead(404).end();
       return;

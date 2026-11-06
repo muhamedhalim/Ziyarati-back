@@ -44,6 +44,26 @@ describe('startMetricsHttpServer (M14, worker process)', () => {
     await new Promise((resolve) => server.close(resolve));
   });
 
+  it('GET /healthz is an unauthenticated 200 liveness probe, even when a metrics token is required (P3-02)', async () => {
+    const metrics = new MetricsService();
+    const config = buildConfig({
+      NODE_ENV: 'production',
+      METRICS_TOKEN: 'secret-token',
+      WORKER_METRICS_PORT: '0',
+    });
+    const server = startMetricsHttpServer(config, metrics);
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    const port = (server.address() as AddressInfo).port;
+
+    const health = await get(port, '/healthz');
+    expect(health.status).toBe(200);
+    expect(health.body).toBe('ok'); // nothing else - no metrics, no config, no counts
+    // The metrics endpoint is still protected.
+    expect((await get(port, '/metrics')).status).toBe(401);
+
+    await new Promise((resolve) => server.close(resolve));
+  });
+
   it('returns 404 for any other path', async () => {
     const metrics = new MetricsService();
     const config = buildConfig({

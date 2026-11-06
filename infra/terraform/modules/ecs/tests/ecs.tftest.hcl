@@ -248,3 +248,31 @@ run "restricting_api_version_purge_leaves_it_on_the_worker_only" {
     error_message = "The API must keep plain DeleteObject (delete marker) - only version purge is withdrawn"
   }
 }
+
+# P3-02: the stricter probe exists, is opt-in, and is liveness only.
+run "worker_health_check_is_any_response_by_default" {
+  command = plan
+
+  assert {
+    condition     = !strcontains(jsondecode(aws_ecs_task_definition.worker.container_definitions)[0].healthCheck.command[1], "r.ok")
+    error_message = "Default must stay tolerant of an image without /healthz (otherwise a Terraform-first apply loops the worker)"
+  }
+}
+
+run "worker_health_check_can_require_a_real_200" {
+  command = plan
+
+  variables {
+    worker_health_requires_200 = true
+  }
+
+  assert {
+    condition     = strcontains(jsondecode(aws_ecs_task_definition.worker.container_definitions)[0].healthCheck.command[1], "r.ok?0:1")
+    error_message = "With worker_health_requires_200 the probe must fail on a non-2xx response"
+  }
+
+  assert {
+    condition     = strcontains(jsondecode(aws_ecs_task_definition.worker.container_definitions)[0].healthCheck.command[1], "/healthz")
+    error_message = "The probe must target /healthz, which is unauthenticated liveness"
+  }
+}

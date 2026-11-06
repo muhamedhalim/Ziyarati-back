@@ -172,11 +172,15 @@ resource "aws_ecs_task_definition" "worker" {
     logConfiguration = local.log_options.worker
     stopTimeout      = 90 # BullMQ drain of in-flight jobs
     # The worker has no ALB, so without this ECS only notices a process EXIT. The
-    # /metrics listener (worker.ts, :WORKER_METRICS_PORT, default 9091) answers
-    # every request (401/404 without the bearer token), so ANY HTTP response
-    # proves the event loop is alive; no token is needed or logged.
+    # listener (worker.ts, :WORKER_METRICS_PORT, default 9091) is the probe target.
+    # Default (worker_health_requires_200 = false): ANY HTTP response (even 401/404) proves the event loop is
+    # alive - the only check that is safe against an OLDER image that has no /healthz route.
+    # P3-02: with worker_health_requires_200 = true the check needs a real 200 from /healthz (liveness only,
+    # no DB/Redis test, so a dependency blip cannot restart every worker). Turn it on only AFTER the image
+    # containing the /healthz route is the one running, otherwise the old image answers 404 and the task is
+    # replaced in a loop (deploy first, then apply this).
     healthCheck = {
-      command     = ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:'+(process.env.WORKER_METRICS_PORT||9091)+'/healthz').then(()=>process.exit(0)).catch(()=>process.exit(1))\""]
+      command     = ["CMD-SHELL", var.worker_health_requires_200 ? "node -e \"fetch('http://127.0.0.1:'+(process.env.WORKER_METRICS_PORT||9091)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"" : "node -e \"fetch('http://127.0.0.1:'+(process.env.WORKER_METRICS_PORT||9091)+'/healthz').then(()=>process.exit(0)).catch(()=>process.exit(1))\""]
       interval    = 30
       timeout     = 10
       retries     = 3
