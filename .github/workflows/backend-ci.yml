@@ -49,6 +49,13 @@ jobs:
         with:
           fetch-depth: 0 # the secret scan below needs the commit range
 
+      # First on purpose: merge 7192b72 reached master with conflict markers in 449 files (incl. package.json),
+      # and a broken tree should fail here in seconds, not as a confusing `npm ci` / compile error below.
+      - name: No unresolved merge-conflict markers are committed
+        run: |
+          bash scripts/ci/check-merge-markers.sh --self-test
+          bash scripts/ci/check-merge-markers.sh
+
       - name: No credential-bearing files are tracked (state files, saved plans, keys, .env)
         run: |
           bash scripts/ci/check-tracked-secrets.sh --self-test
@@ -58,6 +65,9 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
+
+      - name: package.json and package-lock.json are valid JSON
+        run: node -e "for (const f of ['package.json','package-lock.json']) JSON.parse(require('fs').readFileSync(f,'utf8')); console.log('manifests parse')"
 
       - run: npm ci --no-audit --no-fund
 
