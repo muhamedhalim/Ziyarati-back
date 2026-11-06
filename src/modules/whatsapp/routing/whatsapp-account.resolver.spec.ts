@@ -5,8 +5,14 @@ import { WhatsappAccountResolver } from './whatsapp-account.resolver';
 import { WhatsappAccount } from '../../../entities/WhatsApp/WhatsappAccount';
 import { ErrorCode } from '../../../common/errors';
 import { EncryptionService } from '../../../common/crypto/encryption.service';
-import { WHATSAPP_ACCOUNT_MODE, WHATSAPP_CONNECTION_STATUS } from '../whatsapp.constants';
-import { createMockRepository, MockRepository } from '../../../../test/utils/mock-factories';
+import {
+  WHATSAPP_ACCOUNT_MODE,
+  WHATSAPP_CONNECTION_STATUS,
+} from '../whatsapp.constants';
+import {
+  createMockRepository,
+  MockRepository,
+} from '../../../../test/utils/mock-factories';
 
 const TENANT = 't1';
 
@@ -36,7 +42,9 @@ describe('WhatsappAccountResolver', () => {
         { provide: getRepositoryToken(WhatsappAccount), useValue: accounts },
         {
           provide: EncryptionService,
-          useValue: { decrypt: jest.fn((v?: string) => v?.replace(/^enc\((.*)\)$/, '$1')) },
+          useValue: {
+            decrypt: jest.fn((v?: string) => v?.replace(/^enc\((.*)\)$/, '$1')),
+          },
         },
       ],
     }).compile();
@@ -55,7 +63,7 @@ describe('WhatsappAccountResolver', () => {
       expect(resolved.phoneNumberId).toBe('pid-1');
     });
 
-    it('scopes the lookup to the caller\'s tenant', async () => {
+    it("scopes the lookup to the caller's tenant", async () => {
       accounts.findOne.mockResolvedValueOnce(account());
 
       await resolver.byId(TENANT, 'acc-1');
@@ -77,6 +85,7 @@ describe('WhatsappAccountResolver', () => {
       accounts.findOne.mockResolvedValueOnce(account({ is_active: false }));
       await expect(resolver.byId(TENANT, 'acc-1')).rejects.toMatchObject({
         code: ErrorCode.UNPROCESSABLE_ENTITY,
+        publicContext: { reason: 'ACCOUNT_INACTIVE' },
       });
     });
 
@@ -86,13 +95,17 @@ describe('WhatsappAccountResolver', () => {
       );
       await expect(resolver.byId(TENANT, 'acc-1')).rejects.toMatchObject({
         code: ErrorCode.UNPROCESSABLE_ENTITY,
+        publicContext: { reason: 'TOKEN_INVALID' },
       });
     });
   });
 
   describe('forBranch', () => {
     it('prefers the branch CUSTOM account over its PLATFORM account', async () => {
-      const custom = account({ id: 'custom-1', mode: WHATSAPP_ACCOUNT_MODE.CUSTOM });
+      const custom = account({
+        id: 'custom-1',
+        mode: WHATSAPP_ACCOUNT_MODE.CUSTOM,
+      });
       accounts.findOne.mockResolvedValueOnce(custom);
 
       const resolved = await resolver.forBranch(TENANT, 'b-1');
@@ -106,7 +119,9 @@ describe('WhatsappAccountResolver', () => {
     it('falls back to the branch PLATFORM account when no CUSTOM exists', async () => {
       accounts.findOne
         .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce(account({ id: 'plat-1', mode: WHATSAPP_ACCOUNT_MODE.PLATFORM }));
+        .mockResolvedValueOnce(
+          account({ id: 'plat-1', mode: WHATSAPP_ACCOUNT_MODE.PLATFORM }),
+        );
 
       const resolved = await resolver.forBranch(TENANT, 'b-1');
 
@@ -125,7 +140,9 @@ describe('WhatsappAccountResolver', () => {
 
     it('skips a branch account whose token has expired', async () => {
       accounts.findOne
-        .mockResolvedValueOnce(account({ token_expires_at: new Date(Date.now() - 1000) }))
+        .mockResolvedValueOnce(
+          account({ token_expires_at: new Date(Date.now() - 1000) }),
+        )
         .mockResolvedValueOnce(null);
       accounts.find.mockResolvedValueOnce([account({ id: 'tenant-default' })]);
 
@@ -168,12 +185,18 @@ describe('WhatsappAccountResolver', () => {
       ]);
 
       expect((await resolver.forTenant(TENANT)).id).toBe('older');
-      expect(accounts.find.mock.calls[0][0].order).toMatchObject({ created_at: 'ASC' });
+      expect(accounts.find.mock.calls[0][0].order).toMatchObject({
+        created_at: 'ASC',
+      });
     });
 
     it('ignores a default that is not usable and picks a usable account', async () => {
       accounts.find.mockResolvedValueOnce([
-        account({ id: 'broken-default', is_default: true, access_token: undefined }),
+        account({
+          id: 'broken-default',
+          is_default: true,
+          access_token: undefined,
+        }),
         account({ id: 'usable' }),
       ]);
 
@@ -212,16 +235,21 @@ describe('WhatsappAccountResolver', () => {
     ])('refuses to send from a %s account', async (status) => {
       // Disconnect deliberately KEEPS the credentials on the row, so blocking
       // must come from connection_status — not from a missing token.
-      accounts.findOne.mockResolvedValueOnce(account({ connection_status: status }));
+      accounts.findOne.mockResolvedValueOnce(
+        account({ connection_status: status }),
+      );
 
       await expect(resolver.byId(TENANT, 'acc-1')).rejects.toMatchObject({
         code: ErrorCode.UNPROCESSABLE_ENTITY,
       });
     });
 
-    it('excludes a disconnected account from the tenant\'s usable set', async () => {
+    it("excludes a disconnected account from the tenant's usable set", async () => {
       accounts.find.mockResolvedValueOnce([
-        account({ id: 'disconnected', connection_status: WHATSAPP_CONNECTION_STATUS.DISCONNECTED }),
+        account({
+          id: 'disconnected',
+          connection_status: WHATSAPP_CONNECTION_STATUS.DISCONNECTED,
+        }),
         account({ id: 'live' }),
       ]);
 
@@ -244,12 +272,16 @@ describe('WhatsappAccountResolver', () => {
     it('falls through to the tenant default when the BRANCH number is disconnected', async () => {
       accounts.findOne
         .mockResolvedValueOnce(
-          account({ connection_status: WHATSAPP_CONNECTION_STATUS.DISCONNECTED }),
+          account({
+            connection_status: WHATSAPP_CONNECTION_STATUS.DISCONNECTED,
+          }),
         )
         .mockResolvedValueOnce(null);
       accounts.find.mockResolvedValueOnce([account({ id: 'tenant-default' })]);
 
-      expect((await resolver.forBranch(TENANT, 'b-1')).id).toBe('tenant-default');
+      expect((await resolver.forBranch(TENANT, 'b-1')).id).toBe(
+        'tenant-default',
+      );
     });
 
     it('throws when every account is disconnected', async () => {
@@ -267,7 +299,21 @@ describe('WhatsappAccountResolver', () => {
         account({ connection_status: WHATSAPP_CONNECTION_STATUS.REVOKED }),
       );
 
-      await expect(resolver.byId(TENANT, 'acc-1')).rejects.toThrow(/reauthorize/i);
+      await expect(resolver.byId(TENANT, 'acc-1')).rejects.toThrow(
+        /reauthorize/i,
+      );
+    });
+
+    it('gives clients a stable reason to act on (reconnect), with the account and its status', async () => {
+      accounts.findOne.mockResolvedValueOnce(
+        account({ connection_status: WHATSAPP_CONNECTION_STATUS.EXPIRED }),
+      );
+      await expect(resolver.byId(TENANT, 'acc-1')).rejects.toMatchObject({
+        publicContext: {
+          reason: 'ACCOUNT_NOT_CONNECTED',
+          connectionStatus: WHATSAPP_CONNECTION_STATUS.EXPIRED,
+        },
+      });
     });
   });
 
@@ -276,8 +322,14 @@ describe('WhatsappAccountResolver', () => {
       accounts.find.mockResolvedValueOnce([
         account({ id: 'live' }),
         account({ id: 'inactive', is_active: false }),
-        account({ id: 'disconnected', connection_status: WHATSAPP_CONNECTION_STATUS.DISCONNECTED }),
-        account({ id: 'expired', token_expires_at: new Date(Date.now() - 1000) }),
+        account({
+          id: 'disconnected',
+          connection_status: WHATSAPP_CONNECTION_STATUS.DISCONNECTED,
+        }),
+        account({
+          id: 'expired',
+          token_expires_at: new Date(Date.now() - 1000),
+        }),
         account({ id: 'no-token', access_token: undefined }),
       ]);
 
@@ -305,7 +357,13 @@ describe('WhatsappAccountResolver', () => {
 
     it('explains how to fix it rather than failing opaquely', async () => {
       accounts.find.mockResolvedValueOnce([]);
-      await expect(resolver.forTenant(TENANT)).rejects.toThrow(/no connected WhatsApp number/i);
+      await expect(resolver.forTenant(TENANT)).rejects.toThrow(
+        /no connected WhatsApp number/i,
+      );
+      accounts.find.mockResolvedValueOnce([]);
+      await expect(resolver.forTenant(TENANT)).rejects.toMatchObject({
+        publicContext: { reason: 'NO_ACCOUNT' },
+      });
     });
 
     it('throws when every candidate account has an expired token', async () => {

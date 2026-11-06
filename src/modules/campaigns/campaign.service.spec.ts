@@ -9,6 +9,7 @@ import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
 import { CustomerSegment } from '../../entities/CRM/CustomerSegment';
 import { UsageService } from '../subscription-billing/usage.service';
 import { SubscriptionService } from '../subscription-billing/subscription.service';
+import { CustomerSegmentService } from '../crm/customer-segment.service';
 import { CampaignLifecycle } from '../../entities/enums';
 import { ErrorCode } from '../../common/errors';
 import {
@@ -32,6 +33,10 @@ describe('CampaignService', () => {
   };
   let subscriptions: { assertBillableActionAllowed: jest.Mock };
   let dataSource: { transaction: jest.Mock };
+  let audiences: {
+    assertTagsBelongToTenant: jest.Mock;
+    previewAudience: jest.Mock;
+  };
 
   beforeEach(async () => {
     campaigns = createMockRepository();
@@ -54,6 +59,10 @@ describe('CampaignService', () => {
     // FND-034: CampaignService.create now runs inside a transaction — the
     // fake manager routes getRepository(Campaign) back to the SAME mock repo
     // so existing assertions on campaigns.create/save keep working unchanged.
+    audiences = {
+      assertTagsBelongToTenant: jest.fn().mockResolvedValue(undefined),
+      previewAudience: jest.fn(),
+    };
     dataSource = {
       transaction: jest.fn(async (fn: (manager: unknown) => Promise<unknown>) =>
         fn({ getRepository: () => campaigns }),
@@ -69,6 +78,7 @@ describe('CampaignService', () => {
         { provide: UsageService, useValue: usage },
         { provide: DataSource, useValue: dataSource },
         { provide: SubscriptionService, useValue: subscriptions },
+        { provide: CustomerSegmentService, useValue: audiences },
       ],
     }).compile();
     service = moduleRef.get(CampaignService);
@@ -257,6 +267,154 @@ describe('CampaignService', () => {
           email_subject: 'New subject',
           email_body: 'New body',
         }),
+      );
+    });
+  });
+
+  describe('CRM tag audience filter', () => {
+    const TAG_A = '11111111-1111-4111-8111-111111111111';
+    const TAG_B = '22222222-2222-4222-8222-222222222222';
+
+    it('create saves the selected tags (de-duplicated) and the match mode', async () => {
+      campaigns.save.mockResolvedValueOnce({ id: 'camp1' });
+      campaigns.findOne.mockResolvedValueOnce({ id: 'camp1' });
+      await service.create(TENANT, USER, {
+        name: 'Tagged',
+        audienceTagIds: [TAG_A, TAG_B, TAG_A],
+        audienceTagMatch: 'ALL',
+      } as any);
+      expect(audiences.assertTagsBelongToTenant).toHaveBeenCalledWith(TENANT, [
+        TAG_A,
+        TAG_B,
+      ]);
+      const created = campaigns.create.mock.calls[0][0];
+      expect(created.audience_tag_ids).toEqual([TAG_A, TAG_B]);
+      expect(created.audience_tag_match).toBe('ALL');
+    });
+
+    it('create without tags stores the "no tag filter" default (legacy shape)', async () => {
+      campaigns.save.mockResolvedValueOnce({ id: 'camp1' });
+      campaigns.findOne.mockResolvedValueOnce({ id: 'camp1' });
+      await service.create(TENANT, USER, { name: 'Plain' } as any);
+      const created = campaigns.create.mock.calls[0][0];
+      expect(created.audience_tag_ids).toEqual([]);
+      expect(created.audience_tag_match).toBe('ANY');
+    });
+
+    it('create rejects a tag that is not in the tenant before any insert', async () => {
+      audiences.assertTagsBelongToTenant.mockRejectedValueOnce(
+        Object.assign(new Error('foreign'), {
+          code: ErrorCode.UNPROCESSABLE_ENTITY,
+        }),
+      );
+      await expect(
+        service.create(TENANT, USER, {
+          name: 'x',
+          audienceTagIds: [TAG_A],
+        } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+      expect(campaigns.save).not.toHaveBeenCalled();
+      expect(usage.incrementIfWithinLimit).not.toHaveBeenCalled();
+    });
+
+    it('update changes the tags and match mode', async () => {
+      campaigns.findOne.mockResolvedValue({
+        id: 'camp1',
+        lifecycle: CampaignLifecycle.DRAFT,
+        audience_tag_ids: [TAG_A],
+        audience_tag_match: 'ANY',
+      });
+      await service.update(TENANT, 'camp1', {
+        audienceTagIds: [TAG_B],
+        audienceTagMatch: 'ALL',
+      } as any);
+      expect(audiences.assertTagsBelongToTenant).toHaveBeenCalledWith(TENANT, [
+        TAG_B,
+      ]);
+      expect(campaigns.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          audience_tag_ids: [TAG_B],
+          audience_tag_match: 'ALL',
+        }),
+      );
+    });
+
+    it('update with an empty list clears the filter', async () => {
+      campaigns.findOne.mockResolvedValue({
+        id: 'camp1',
+        lifecycle: CampaignLifecycle.DRAFT,
+        audience_tag_ids: [TAG_A],
+        audience_tag_match: 'ALL',
+      });
+      await service.update(TENANT, 'camp1', { audienceTagIds: [] } as any);
+      expect(campaigns.save).toHaveBeenCalledWith(
+        expect.objectContaining({ audience_tag_ids: [] }),
+      );
+    });
+
+    it('update that does not mention tags leaves them (and skips validation)', async () => {
+      campaigns.findOne.mockResolvedValue({
+        id: 'camp1',
+        lifecycle: CampaignLifecycle.DRAFT,
+        audience_tag_ids: [TAG_A],
+        audience_tag_match: 'ALL',
+      });
+      await service.update(TENANT, 'camp1', { name: 'Renamed' } as any);
+      expect(audiences.assertTagsBelongToTenant).not.toHaveBeenCalled();
+      expect(campaigns.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          audience_tag_ids: [TAG_A],
+          audience_tag_match: 'ALL',
+        }),
+      );
+    });
+
+    it('update rejects a foreign tag and saves nothing', async () => {
+      campaigns.findOne.mockResolvedValue({
+        id: 'camp1',
+        lifecycle: CampaignLifecycle.DRAFT,
+      });
+      audiences.assertTagsBelongToTenant.mockRejectedValueOnce(
+        Object.assign(new Error('foreign'), {
+          code: ErrorCode.UNPROCESSABLE_ENTITY,
+        }),
+      );
+      await expect(
+        service.update(TENANT, 'camp1', { audienceTagIds: [TAG_A] } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+      expect(campaigns.save).not.toHaveBeenCalled();
+    });
+
+    it('duplicate carries the tag filter over', async () => {
+      campaigns.findOne.mockResolvedValue({
+        id: 'camp1',
+        name: 'Promo',
+        type: 'PROMOTION',
+        throttle_per_minute: 30,
+        audience_tag_ids: [TAG_A, TAG_B],
+        audience_tag_match: 'ALL',
+      });
+      campaigns.save.mockResolvedValue({ id: 'copy' });
+      await service.duplicate(TENANT, USER, 'camp1');
+      const created = campaigns.create.mock.calls[0][0];
+      expect(created.audience_tag_ids).toEqual([TAG_A, TAG_B]);
+      expect(created.audience_tag_match).toBe('ALL');
+    });
+
+    it('previewAudience delegates with the tenant from the caller, de-duplicated tags and ANY default', async () => {
+      audiences.previewAudience.mockResolvedValue({ count: 3 });
+      const res = await service.previewAudience(TENANT, {
+        audienceTagIds: [TAG_A, TAG_A],
+        segmentId: undefined,
+        page: 2,
+        limit: 10,
+      } as any);
+      expect(res).toEqual({ count: 3 });
+      expect(audiences.previewAudience).toHaveBeenCalledWith(
+        TENANT,
+        { segmentId: null, tagIds: [TAG_A], tagMatch: 'ANY' },
+        2,
+        10,
       );
     });
   });

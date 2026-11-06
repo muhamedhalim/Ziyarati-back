@@ -55,27 +55,41 @@ export class WhatsappAccountResolver {
   ) {}
 
   /** Explicit selection by account id (tenant-scoped, must be active & usable). */
-  async byId(tenantId: string, accountId: string): Promise<ResolvedWhatsappAccount> {
+  async byId(
+    tenantId: string,
+    accountId: string,
+  ): Promise<ResolvedWhatsappAccount> {
     const account = await this.accounts.findOne({
       where: { id: accountId, tenant: { id: tenantId }, deleted_at: IsNull() },
     });
     if (!account) {
-      throw new AppError(ErrorCode.NOT_FOUND, { message: 'WhatsApp account not found' });
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'WhatsApp account not found',
+      });
     }
+    // Every refusal carries a stable `reason` (+ the account id) so a client can
+    // say what to do — reconnect — instead of echoing an English sentence.
     if (!account.is_active) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: 'WhatsApp account is not active',
+        publicContext: { reason: 'ACCOUNT_INACTIVE', accountId: account.id },
       });
     }
     if (account.connection_status !== WHATSAPP_CONNECTION_STATUS.CONNECTED) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: this.disconnectedMessage(account.connection_status),
+        publicContext: {
+          reason: 'ACCOUNT_NOT_CONNECTED',
+          accountId: account.id,
+          connectionStatus: account.connection_status,
+        },
       });
     }
     if (this.isTokenExpired(account)) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message:
           'This WhatsApp connection has expired. Reauthorize your Meta connection to resume sending.',
+        publicContext: { reason: 'TOKEN_INVALID', accountId: account.id },
       });
     }
     return this.fromEntity(account);
@@ -89,7 +103,10 @@ export class WhatsappAccountResolver {
    *      have connected a number but not bound it to this branch).
    * Throws if none is usable.
    */
-  async forBranch(tenantId: string, branchId?: string): Promise<ResolvedWhatsappAccount> {
+  async forBranch(
+    tenantId: string,
+    branchId?: string,
+  ): Promise<ResolvedWhatsappAccount> {
     if (branchId) {
       const custom = await this.findUsableByBranchMode(
         tenantId,
@@ -132,7 +149,8 @@ export class WhatsappAccountResolver {
 
     if (usable.length > 1) {
       const fallback =
-        usable.find((a) => a.mode === WHATSAPP_ACCOUNT_MODE.CUSTOM) ?? usable[0];
+        usable.find((a) => a.mode === WHATSAPP_ACCOUNT_MODE.CUSTOM) ??
+        usable[0];
       this.logger.warn(
         `Tenant ${tenantId} has ${usable.length} usable WhatsApp numbers but no default; ` +
           `falling back to account ${fallback.id}. Set a default to make this explicit.`,
@@ -143,6 +161,7 @@ export class WhatsappAccountResolver {
     throw new AppError(ErrorCode.NOT_FOUND, {
       message:
         'This clinic has no connected WhatsApp number. Connect a WhatsApp Business account before sending.',
+      publicContext: { reason: 'NO_ACCOUNT' },
     });
   }
 
@@ -156,7 +175,11 @@ export class WhatsappAccountResolver {
    */
   async usableAccounts(tenantId: string): Promise<WhatsappAccount[]> {
     const candidates = await this.accounts.find({
-      where: { tenant: { id: tenantId }, is_active: true, deleted_at: IsNull() },
+      where: {
+        tenant: { id: tenantId },
+        is_active: true,
+        deleted_at: IsNull(),
+      },
       order: { created_at: 'ASC' },
     });
 
@@ -181,7 +204,9 @@ export class WhatsappAccountResolver {
       return false;
     }
     if (this.isTokenExpired(account)) {
-      this.logger.warn(`Skipping WhatsApp account ${account.id}: access token expired`);
+      this.logger.warn(
+        `Skipping WhatsApp account ${account.id}: access token expired`,
+      );
       return false;
     }
     return !!account.phone_number_id && !!account.access_token;
@@ -223,14 +248,19 @@ export class WhatsappAccountResolver {
   }
 
   private isTokenExpired(account: WhatsappAccount): boolean {
-    return !!account.token_expires_at && account.token_expires_at.getTime() <= Date.now();
+    return (
+      !!account.token_expires_at &&
+      account.token_expires_at.getTime() <= Date.now()
+    );
   }
 
   /** Maps the row to a send-ready identity, DECRYPTING the stored credential. */
   private fromEntity(account: WhatsappAccount): ResolvedWhatsappAccount {
     return {
-      source: account.mode === WHATSAPP_ACCOUNT_MODE.PLATFORM ? 'PLATFORM' : 'CUSTOM',
-      mode: (account.mode as WhatsappAccountMode) ?? WHATSAPP_ACCOUNT_MODE.CUSTOM,
+      source:
+        account.mode === WHATSAPP_ACCOUNT_MODE.PLATFORM ? 'PLATFORM' : 'CUSTOM',
+      mode:
+        (account.mode as WhatsappAccountMode) ?? WHATSAPP_ACCOUNT_MODE.CUSTOM,
       id: account.id,
       phoneNumberId: account.phone_number_id,
       wabaId: account.waba_id,

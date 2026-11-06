@@ -285,7 +285,7 @@ describe('WhatsappTemplateLibraryService', () => {
   });
 
   describe('list', () => {
-    it('returns all six entries, attaching only this tenant’s copies', async () => {
+    it('returns every catalog entry with its group and titles, attaching only this tenant’s copies', async () => {
       templates.find
         .mockResolvedValueOnce([
           {
@@ -297,7 +297,15 @@ describe('WhatsappTemplateLibraryService', () => {
         .mockResolvedValueOnce([]);
       const res = await service.list(TENANT);
 
-      expect(res).toHaveLength(6);
+      expect(res).toHaveLength(TEMPLATE_LIBRARY.length);
+      const founding = res.find((r) => r.key === 'founding_day_greeting')!;
+      expect(founding).toMatchObject({
+        family: 'founding_day_greeting',
+        group: 'saudi_occasions',
+        occasion: { calendar: 'gregorian', month: 2, day: 22 },
+        header: 'يوم التأسيس السعودي',
+      });
+      expect(founding.title.en).toBe('Saudi Founding Day');
       expect(res.map((r) => r.key)).toEqual(TEMPLATE_LIBRARY.map((t) => t.key));
       expect(
         res.find((r) => r.key === 'appointment_reminder_24h')!.adopted,

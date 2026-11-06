@@ -117,20 +117,32 @@ export class CampaignExecutionService {
       // This total is therefore an ESTIMATE, not a promise every fanout chunk
       // will reproduce exactly — the fanout's own empty-window completion
       // handles a segment run whose actual resolved count differs from it.
-      const total = campaign.audience_segment
-        ? (
-            await this.segments.preview(
-              tenantId,
-              campaign.audience_segment.rules,
-              campaign.audience_segment.match,
-            )
-          ).count
-        : await mgr.count(CampaignRecipient, {
-            where: {
-              run: { id: run.id },
-              processing: RecipientProcessing.PENDING,
-            },
-          });
+      //
+      // A CRM-tag filter (alone, or ANDed with the segment) is dynamic in the
+      // same way: counted live HERE from the saved campaign row — never from
+      // anything the browser showed — and re-resolved per chunk at fan-out.
+      const tagIds = campaign.audience_tag_ids ?? [];
+      const total =
+        tagIds.length > 0
+          ? await this.segments.countAudience(tenantId, {
+              segmentId: campaign.audience_segment?.id ?? null,
+              tagIds,
+              tagMatch: campaign.audience_tag_match,
+            })
+          : campaign.audience_segment
+            ? (
+                await this.segments.preview(
+                  tenantId,
+                  campaign.audience_segment.rules,
+                  campaign.audience_segment.match,
+                )
+              ).count
+            : await mgr.count(CampaignRecipient, {
+                where: {
+                  run: { id: run.id },
+                  processing: RecipientProcessing.PENDING,
+                },
+              });
       if (total === 0 && !dto.force) {
         throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
           message:

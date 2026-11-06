@@ -711,4 +711,70 @@ describe('CampaignDispatchService.dispatch', () => {
       );
     });
   });
+
+  describe('CRM-tag audience - re-checked at send time', () => {
+    const TAG_A = '11111111-1111-4111-8111-111111111111';
+    const tagged = (match: 'ANY' | 'ALL' = 'ANY') =>
+      campaigns.findOne.mockResolvedValue({
+        id: 'camp-1',
+        throttle_per_minute: 30,
+        daily_cap: null,
+        monthly_cap: null,
+        audience_tag_ids: [TAG_A],
+        audience_tag_match: match,
+      });
+
+    it('SKIPS (never sends) a recipient who no longer holds the tags, e.g. untagged while queued or a retry run', async () => {
+      tagged();
+      (dataSource.query as jest.Mock).mockResolvedValueOnce([]);
+
+      const res = await service.dispatch(TENANT, RUN, RECIPIENT);
+
+      expect(res).toMatchObject({
+        status: 'skipped',
+        reason: 'audience-no-longer-matches',
+      });
+      expect(send).not.toHaveBeenCalled();
+      expect(rateLimiter.consume).not.toHaveBeenCalled(); // does not even spend the rate budget
+    });
+
+    it('sends when the customer still matches, using a tenant- and customer-scoped lookup', async () => {
+      tagged('ALL');
+      (dataSource.query as jest.Mock).mockResolvedValueOnce([
+        { '?column?': 1 },
+      ]);
+      send.mockResolvedValue({ success: true, providerRef: 'wamid.1' });
+
+      const res = await service.dispatch(TENANT, RUN, RECIPIENT);
+
+      expect(res).toMatchObject({ status: 'dispatched' });
+      const [sql, params] = (dataSource.query as jest.Mock).mock.calls[0];
+      expect(sql).toContain('c."tenantId" = $1 AND c.id = $2');
+      expect(sql).toContain('(SELECT COUNT(*)'); // ALL
+      expect(params).toEqual([TENANT, 'cust-1', [TAG_A], 1]);
+    });
+
+    it('a campaign WITHOUT a tag filter (legacy shape) runs no audience query at all', async () => {
+      send.mockResolvedValue({ success: true, providerRef: 'wamid.2' });
+
+      const res = await service.dispatch(TENANT, RUN, RECIPIENT);
+
+      expect(res).toMatchObject({ status: 'dispatched' });
+      expect(dataSource.query).not.toHaveBeenCalled();
+    });
+
+    it('consent is still reported first (a non-consenting customer keeps its specific reason)', async () => {
+      tagged();
+      recipients.findOne.mockResolvedValue({
+        id: RECIPIENT,
+        campaign: { id: 'camp-1', template: { id: 'tmpl-1' } },
+        customer: { id: 'cust-1', marketing_opt_in: false, phone: '+9665' },
+      });
+
+      const res = await service.dispatch(TENANT, RUN, RECIPIENT);
+
+      expect(res).toMatchObject({ reason: 'no-marketing-consent' });
+      expect(dataSource.query).not.toHaveBeenCalled();
+    });
+  });
 });

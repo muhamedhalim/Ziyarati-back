@@ -79,3 +79,15 @@ export interface SegmentRule {
 
 export const SEGMENT_PREVIEW_SAMPLE_SIZE = 25;
 export const SEGMENT_RESOLVE_PAGE_SIZE = 500;
+
+/**
+ * Tag-audience matching (campaign audience filter by CRM tag).
+ * `ANY` = the customer holds at least one selected tag (OR),
+ * `ALL` = the customer holds every selected tag (AND).
+ */
+export type TagMatch = 'ANY' | 'ALL';
+export const TAG_MATCH_VALUES: readonly TagMatch[] = ['ANY', 'ALL'];
+/** One audience filter may name at most this many tags (bounds the SQL array + the UI). */
+export const AUDIENCE_MAX_TAGS = 50;
+/** Rows per page of the audience preview — also its hard upper bound. */
+export const AUDIENCE_PREVIEW_MAX_LIMIT = 50;

@@ -37,7 +37,17 @@ const PG_UNIQUE_VIOLATION = '23505';
 /** One catalog entry as the API shows it, with the clinic's copy (if any) attached. */
 export interface LibraryEntryView {
   key: string;
+  /** Shared by the Arabic and English copies of the same message. */
+  family: string;
   version: number;
+  /** The library section it is browsed under (one of `LIBRARY_GROUPS`). */
+  group: string;
+  /** Internal display name / purpose, in both UI languages. */
+  title: { ar: string; en: string };
+  description: { ar: string; en: string };
+  /** When the occasion falls (Hijri occasions carry no Gregorian date). */
+  occasion: LibraryTemplateDef['occasion'] | null;
+  header: string | null;
   name: string;
   language: string;
   /** What we propose. Meta decides; the adopted copy's `category` is Meta's answer. */
@@ -114,7 +124,13 @@ export class WhatsappTemplateLibraryService {
       const row = byKey.get(def.key);
       return {
         key: def.key,
+        family: def.family,
         version: def.version,
+        group: def.group,
+        title: def.title,
+        description: def.description,
+        occasion: def.occasion ?? null,
+        header: def.header ?? null,
         name: def.name,
         language: def.language,
         proposed_category: def.proposedCategory,

@@ -18,6 +18,12 @@ export interface MetaDebugTokenResult {
   scopes: string[];
   /** Unix seconds. 0 or absent means "never expires". */
   expiresAt?: number;
+  /**
+   * Per-permission asset grants (`granular_scopes`). For
+   * `whatsapp_business_management` the `targetIds` are the WABAs this token
+   * may manage — absent means "not restricted to listed assets".
+   */
+  granularScopes?: Array<{ scope: string; targetIds?: string[] }>;
 }
 
 export interface MetaWaba {
@@ -241,6 +247,7 @@ export class MetaGraphClient {
         is_valid?: boolean;
         scopes?: string[];
         expires_at?: number;
+        granular_scopes?: Array<{ scope?: string; target_ids?: string[] }>;
       };
     }>(`debug_token?${params.toString()}`);
 
@@ -255,6 +262,14 @@ export class MetaGraphClient {
       isValid: data.is_valid === true,
       scopes: data.scopes ?? [],
       expiresAt: data.expires_at,
+      granularScopes: (data.granular_scopes ?? [])
+        .filter((g) => typeof g.scope === 'string')
+        .map((g) => ({
+          scope: g.scope as string,
+          ...(Array.isArray(g.target_ids)
+            ? { targetIds: g.target_ids.map(String) }
+            : {}),
+        })),
     };
   }
 

@@ -14,6 +14,10 @@ import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { User } from '../../entities/Auth&RBAC/User';
 import { CustomerSegment } from '../../entities/CRM/CustomerSegment';
+import {
+  AudiencePreview,
+  CustomerSegmentService,
+} from '../crm/customer-segment.service';
 import { CampaignLifecycle } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
 
@@ -24,6 +28,7 @@ import { SubscriptionService } from '../subscription-billing/subscription.servic
 import { CreateCampaignDto } from './dto/create-campaign.dto';
 import { UpdateCampaignDto } from './dto/update-campaign.dto';
 import { CampaignQueryDto } from './dto/campaign-query.dto';
+import { PreviewCampaignAudienceDto } from './dto/preview-campaign-audience.dto';
 import { EDITABLE_LIFECYCLES, CAMPAIGN_CHANNEL } from './campaign.constants';
 
 /**
@@ -51,6 +56,7 @@ export class CampaignService {
     private readonly usage: UsageService,
     private readonly dataSource: DataSource,
     private readonly subscriptions: SubscriptionService,
+    private readonly audiences: CustomerSegmentService,
   ) {}
 
   async create(
@@ -66,6 +72,8 @@ export class CampaignService {
     if (dto.whatsappAccountId)
       await this.assertAccount(tenantId, dto.whatsappAccountId);
     if (dto.segmentId) await this.assertSegment(tenantId, dto.segmentId);
+    const tagIds = uniqueIds(dto.audienceTagIds);
+    await this.audiences.assertTagsBelongToTenant(tenantId, tagIds);
 
     // FND-034: the quota check-and-increment runs INSIDE the same transaction
     // as the campaign insert, atomically (see UsageService.incrementIfWithinLimit)
@@ -105,6 +113,8 @@ export class CampaignService {
         audience_segment: dto.segmentId
           ? ({ id: dto.segmentId } as CustomerSegment)
           : undefined,
+        audience_tag_ids: tagIds,
+        audience_tag_match: dto.audienceTagMatch ?? 'ANY',
         channel: dto.channel ?? CAMPAIGN_CHANNEL.WHATSAPP,
         email_subject: dto.email_subject,
         email_body: dto.email_body,
@@ -183,6 +193,15 @@ export class CampaignService {
         campaign.audience_segment = undefined;
       }
     }
+    if (dto.audienceTagIds !== undefined) {
+      // `[]` clears the filter. Re-validated on every write: a client may only
+      // ever SAVE tags of its own tenant.
+      const tagIds = uniqueIds(dto.audienceTagIds);
+      await this.audiences.assertTagsBelongToTenant(tenantId, tagIds);
+      campaign.audience_tag_ids = tagIds;
+    }
+    if (dto.audienceTagMatch !== undefined)
+      campaign.audience_tag_match = dto.audienceTagMatch;
     if (dto.channel !== undefined) campaign.channel = dto.channel;
     if (dto.email_subject !== undefined)
       campaign.email_subject = dto.email_subject;
@@ -199,6 +218,27 @@ export class CampaignService {
 
     await this.campaigns.save(campaign);
     return this.findOne(tenantId, id);
+  }
+
+  /**
+   * Counts and a page of the audience a campaign would have — computed here
+   * from the database, never from anything the client reports. Needs no saved
+   * campaign, so the form can show it before create / while editing.
+   */
+  previewAudience(
+    tenantId: string,
+    dto: PreviewCampaignAudienceDto,
+  ): Promise<AudiencePreview> {
+    return this.audiences.previewAudience(
+      tenantId,
+      {
+        segmentId: dto.segmentId ?? null,
+        tagIds: uniqueIds(dto.audienceTagIds),
+        tagMatch: dto.audienceTagMatch ?? 'ANY',
+      },
+      dto.page,
+      dto.limit,
+    );
   }
 
   /** Hard delete. CASCADE removes recipients. Use archive to keep history. */
@@ -232,6 +272,8 @@ export class CampaignService {
       lifecycle: CampaignLifecycle.DRAFT,
       segment: source.segment,
       audience_segment: source.audience_segment,
+      audience_tag_ids: [...(source.audience_tag_ids ?? [])],
+      audience_tag_match: source.audience_tag_match ?? 'ANY',
       channel: source.channel,
       email_subject: source.email_subject,
       email_body: source.email_body,
@@ -293,4 +335,9 @@ export class CampaignService {
       });
     }
   }
+}
+
+/** De-duplicated copy — a repeated id must neither count twice in AND nor bloat the filter. */
+function uniqueIds(ids: readonly string[] | undefined): string[] {
+  return [...new Set(ids ?? [])];
 }

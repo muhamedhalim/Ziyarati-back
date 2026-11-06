@@ -37,7 +37,7 @@ describe('CampaignExecutionService — Phase 11 (US7) additions', () => {
   let runs: { currentEditable: jest.Mock };
   let whatsappRouter: { resolveForSend: jest.Mock };
   let templates: { getSendableTemplate: jest.Mock };
-  let segments: { preview: jest.Mock };
+  let segments: { preview: jest.Mock; countAudience?: jest.Mock };
   let audit: { record: jest.Mock };
 
   const baseCampaign = {
@@ -181,6 +181,83 @@ describe('CampaignExecutionService — Phase 11 (US7) additions', () => {
       await service.launch(TENANT, CAMPAIGN_ID, { force: true } as never);
 
       expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('cap'));
+    });
+  });
+
+  describe('CRM-tag audience - launch counts the LIVE audience from the saved campaign', () => {
+    const TAG_A = '11111111-1111-4111-8111-111111111111';
+
+    it('a tag-filtered campaign freezes countAudience() (saved tags + match) as the run total, not a recipient-row count', async () => {
+      const tagged = {
+        ...baseCampaign,
+        audience_tag_ids: [TAG_A],
+        audience_tag_match: 'ALL',
+      };
+      campaigns.findOne.mockResolvedValue(tagged);
+      manager.findOne.mockResolvedValue({ ...tagged });
+      segments.countAudience = jest.fn().mockResolvedValue(42);
+
+      await service.launch(TENANT, CAMPAIGN_ID, {} as never);
+
+      expect(segments.countAudience).toHaveBeenCalledWith(TENANT, {
+        segmentId: null,
+        tagIds: [TAG_A],
+        tagMatch: 'ALL',
+      });
+      expect(manager.count).not.toHaveBeenCalled();
+      expect(segments.preview).not.toHaveBeenCalled();
+      const run = (manager.save as jest.Mock).mock.calls
+        .map((c) => c[0])
+        .find((v) => v && v.total_recipients !== undefined);
+      expect(run.total_recipients).toBe(42);
+    });
+
+    it('passes the attached segment too, so segment AND tags are counted together', async () => {
+      const both = {
+        ...baseCampaign,
+        audience_segment: { id: 'seg-1', rules: [], match: 'ALL' },
+        audience_tag_ids: [TAG_A],
+        audience_tag_match: 'ANY',
+      };
+      campaigns.findOne.mockResolvedValue(both);
+      manager.findOne.mockResolvedValue({ ...both });
+      segments.countAudience = jest.fn().mockResolvedValue(5);
+
+      await service.launch(TENANT, CAMPAIGN_ID, {} as never);
+
+      expect(segments.countAudience).toHaveBeenCalledWith(TENANT, {
+        segmentId: 'seg-1',
+        tagIds: [TAG_A],
+        tagMatch: 'ANY',
+      });
+    });
+
+    it('an audience that matches nobody is refused (422) unless forced - a deleted tag cannot launch to everyone', async () => {
+      const tagged = {
+        ...baseCampaign,
+        audience_tag_ids: [TAG_A],
+        audience_tag_match: 'ANY',
+      };
+      campaigns.findOne.mockResolvedValue(tagged);
+      manager.findOne.mockResolvedValue({ ...tagged });
+      segments.countAudience = jest.fn().mockResolvedValue(0);
+
+      await expect(
+        service.launch(TENANT, CAMPAIGN_ID, {} as never),
+      ).rejects.toMatchObject({ code: 'UNPROCESSABLE_ENTITY' });
+    });
+
+    it('legacy campaigns (empty tag array) keep the original counting paths', async () => {
+      const legacy = { ...baseCampaign, audience_tag_ids: [] };
+      campaigns.findOne.mockResolvedValue(legacy);
+      manager.findOne.mockResolvedValue({ ...legacy });
+      segments.countAudience = jest.fn();
+      manager.count = jest.fn().mockResolvedValue(3);
+
+      await service.launch(TENANT, CAMPAIGN_ID, {} as never);
+
+      expect(segments.countAudience).not.toHaveBeenCalled();
+      expect(manager.count).toHaveBeenCalled();
     });
   });
 });

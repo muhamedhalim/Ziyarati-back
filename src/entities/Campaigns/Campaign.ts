@@ -7,6 +7,7 @@ import {
   UpdateDateColumn,
   Index,
   JoinColumn,
+  Check,
 } from 'typeorm';
 
 import { Tenant } from '../SaaS-Core/Tenant';
@@ -18,6 +19,10 @@ import { CustomerSegment } from '../CRM/CustomerSegment';
 import { CAMPAIGN_CHANNEL } from '../../modules/campaigns/campaign.constants';
 
 @Entity('campaigns')
+@Check(
+  'CHK_campaigns_audience_tag_match',
+  `"audience_tag_match" IN ('ANY', 'ALL')`,
+)
 @Index(['tenant', 'lifecycle'])
 export class Campaign {
   @PrimaryGeneratedColumn('uuid')
@@ -114,6 +119,25 @@ export class Campaign {
   @ManyToOne(() => CustomerSegment, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'segment_id' })
   audience_segment?: CustomerSegment;
+
+  /**
+   * CRM-tag audience filter. Ids of `customer_tags` rows (the CRM's own tag
+   * catalogue — nothing is duplicated here). EMPTY = no tag filter, which is
+   * what every campaign created before this column reads back as. Resolved
+   * LIVE at fan-out against `customer_tag_relations`, never frozen at save
+   * time, and combined with {@link audience_segment} by AND.
+   *
+   * No FK: a Postgres array cannot carry one. A deleted tag therefore stays in
+   * the array on purpose — it can no longer be held by anyone, so the filter
+   * only ever NARROWS the audience (ANY: that tag contributes nobody; ALL: the
+   * audience becomes empty). It can never silently widen to "everyone".
+   */
+  @Column({ type: 'uuid', array: true, default: () => "'{}'" })
+  audience_tag_ids!: string[];
+
+  /** `ANY` = holds at least one selected tag (OR); `ALL` = holds every one (AND). */
+  @Column({ type: 'varchar', length: 3, default: 'ANY' })
+  audience_tag_match!: 'ANY' | 'ALL';
 
   @Column({
     type: 'timestamptz',

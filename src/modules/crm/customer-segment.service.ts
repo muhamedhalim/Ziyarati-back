@@ -5,12 +5,17 @@ import { DataSource, IsNull, Repository } from 'typeorm';
 import { CustomerSegment } from '../../entities/CRM/CustomerSegment';
 import { AppError, ErrorCode } from '../../common/errors';
 
-import { SegmentQueryBuilder } from './segment-query.builder';
 import {
+  CompiledSegmentQuery,
+  SegmentQueryBuilder,
+} from './segment-query.builder';
+import {
+  AUDIENCE_PREVIEW_MAX_LIMIT,
   SegmentMatch,
   SegmentRule,
   SEGMENT_PREVIEW_SAMPLE_SIZE,
   SEGMENT_RESOLVE_PAGE_SIZE,
+  TagMatch,
 } from './segment.constants';
 import { CreateSegmentDto } from './dto/create-segment.dto';
 import { UpdateSegmentDto } from './dto/update-segment.dto';
@@ -23,6 +28,23 @@ export interface SegmentPreview {
     lastAppointmentAt: string | null;
   }[];
   consentEligibleCount: number;
+  evaluatedAt: string;
+}
+
+/** A campaign audience: an optional saved segment, narrowed by an optional CRM-tag filter. */
+export interface AudienceCriteria {
+  segmentId?: string | null;
+  /** Empty / absent = no tag filter. */
+  tagIds?: readonly string[];
+  tagMatch?: TagMatch;
+}
+
+export interface AudiencePreview {
+  count: number;
+  consentEligibleCount: number;
+  page: number;
+  limit: number;
+  sample: { id: string; fullName: string | null }[];
   evaluatedAt: string;
 }
 
@@ -192,6 +214,127 @@ export class CustomerSegmentService {
       params,
     );
 
+    return {
+      customerIds: rows.map((r) => r.id),
+      nextCursor: rows.length === limit ? rows[rows.length - 1].id : null,
+    };
+  }
+
+  // ─────────────── Campaign audience: segment ∩ CRM-tag filter ─────────────── //
+
+  /**
+   * Rejects any tag id that is not a tag of THIS tenant (422) — the guard on
+   * what a client may save or preview. Execution does not depend on it (the
+   * tag filter is tenant-scoped in SQL regardless), and deliberately does not
+   * re-run it: a tag deleted after the campaign was saved must narrow the
+   * audience, not fail the launch.
+   */
+  async assertTagsBelongToTenant(
+    tenantId: string,
+    tagIds: readonly string[],
+  ): Promise<void> {
+    const ids = [...new Set(tagIds)];
+    if (ids.length === 0) return;
+    const rows: { id: string }[] = await this.dataSource.query(
+      `SELECT id FROM customer_tags WHERE "tenantId" = $1 AND id = ANY($2::uuid[])`,
+      [tenantId, ids],
+    );
+    if (rows.length !== ids.length) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'One or more tags were not found in this tenant',
+      });
+    }
+  }
+
+  /** Tenant + soft-delete + optional segment rules, ANDed with the optional tag filter. */
+  private async compileAudience(
+    tenantId: string,
+    criteria: AudienceCriteria,
+  ): Promise<CompiledSegmentQuery> {
+    const segment = criteria.segmentId
+      ? await this.findOne(tenantId, criteria.segmentId)
+      : null;
+    return this.queryBuilder.withTagFilter(
+      this.queryBuilder.build(
+        tenantId,
+        segment?.rules ?? [],
+        segment?.match ?? 'ALL',
+      ),
+      criteria.tagIds,
+      criteria.tagMatch ?? 'ANY',
+    );
+  }
+
+  /** COUNT of the live audience — what a launch freezes as the run's estimate. */
+  async countAudience(
+    tenantId: string,
+    criteria: AudienceCriteria,
+  ): Promise<number> {
+    const { whereSql, values } = await this.compileAudience(tenantId, criteria);
+    const [{ c }] = await this.dataSource.query(
+      `SELECT COUNT(*)::int AS c FROM customers c WHERE ${whereSql}`,
+      values,
+    );
+    return c;
+  }
+
+  /**
+   * Side-effect-free, paginated preview of an UNSAVED or saved audience.
+   * Counts are computed here, never trusted from the client; the sample carries
+   * id + name only (no phone / email), one page at a time (`limit` ≤ 50).
+   */
+  async previewAudience(
+    tenantId: string,
+    criteria: AudienceCriteria,
+    page: number,
+    limit: number,
+  ): Promise<AudiencePreview> {
+    await this.assertTagsBelongToTenant(tenantId, criteria.tagIds ?? []);
+    const { whereSql, values } = await this.compileAudience(tenantId, criteria);
+    const safeLimit = Math.min(Math.max(1, limit), AUDIENCE_PREVIEW_MAX_LIMIT);
+    const safePage = Math.max(1, page);
+
+    const [{ c: count, e: consentEligibleCount }] = await this.dataSource.query(
+      `SELECT COUNT(*)::int AS c,
+              COUNT(*) FILTER (WHERE c.marketing_opt_in = true AND c.opted_out_at IS NULL)::int AS e
+         FROM customers c WHERE ${whereSql}`,
+      values,
+    );
+    const sample = await this.dataSource.query(
+      `SELECT c.id AS id, c.full_name AS "fullName"
+         FROM customers c WHERE ${whereSql}
+         ORDER BY c.full_name ASC NULLS LAST, c.id ASC
+         LIMIT ${safeLimit} OFFSET ${(safePage - 1) * safeLimit}`,
+      values,
+    );
+    return {
+      count,
+      consentEligibleCount,
+      page: safePage,
+      limit: safeLimit,
+      sample,
+      evaluatedAt: new Date().toISOString(),
+    };
+  }
+
+  /**
+   * Keyset page of matching customer ids for a campaign audience — the tag-aware
+   * twin of {@link resolve}, re-evaluated against LIVE data on every call.
+   */
+  async resolveAudience(
+    tenantId: string,
+    criteria: AudienceCriteria,
+    cursor: string | null,
+    limit: number = SEGMENT_RESOLVE_PAGE_SIZE,
+  ): Promise<SegmentResolvePage> {
+    const { whereSql, values } = await this.compileAudience(tenantId, criteria);
+    const cursorClause = cursor ? `AND c.id > $${values.length + 1}` : '';
+    const params = cursor ? [...values, cursor] : values;
+    const rows: { id: string }[] = await this.dataSource.query(
+      `SELECT c.id AS id FROM customers c WHERE ${whereSql} ${cursorClause}
+       ORDER BY c.id ASC LIMIT ${limit}`,
+      params,
+    );
     return {
       customerIds: rows.map((r) => r.id),
       nextCursor: rows.length === limit ? rows[rows.length - 1].id : null,

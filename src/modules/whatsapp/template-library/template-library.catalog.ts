@@ -1,5 +1,4 @@
 import type { MetaTemplateComponentInput } from '../meta/meta-graph.client';
-import { WHATSAPP_TEMPLATE_VARIABLE_SOURCE as SRC } from '../whatsapp.constants';
 
 /**
  * The ready-made WhatsApp templates every clinic can adopt.
@@ -12,7 +11,8 @@ import { WHATSAPP_TEMPLATE_VARIABLE_SOURCE as SRC } from '../whatsapp.constants'
  * here OFFERS an update without touching what a clinic already edited.
  *
  * Rules that apply to every entry:
- *  - Arabic (`ar`), positional `{{1}}…{{n}}` placeholders.
+ *  - Arabic (`ar`) or English (`en`), positional `{{1}}…{{n}}` placeholders;
+ *    a static TEXT header at most (no header placeholder — only BODY is filled).
  *  - The category is a PROPOSAL. Meta decides the final one; everything
  *    downstream (consent gating, UI) follows the category Meta reports back.
  *  - No promotional wording in a UTILITY template.
@@ -23,181 +23,38 @@ import { WHATSAPP_TEMPLATE_VARIABLE_SOURCE as SRC } from '../whatsapp.constants'
  * (the app's public base URL), the clinic's phone for call buttons, and the
  * clinic's own offer link where an entry needs one.
  */
-export const APP_URL_TOKEN = '__APP_URL__';
+import {
+  APP_URL_TOKEN,
+  LIBRARY_GROUPS,
+  LibraryTemplateDef,
+} from './template-library.types';
+import { expandFamily } from './template-library.family';
+import { CARE_FAMILIES } from './entries/care.entries';
+import { MARKETING_FAMILIES } from './entries/marketing.entries';
 
-export type LibraryCategory = 'UTILITY' | 'MARKETING';
+export { APP_URL_TOKEN, LIBRARY_GROUPS } from './template-library.types';
+export type {
+  LibraryButtonDef,
+  LibraryCategory,
+  LibraryCategoryRationale,
+  LibraryGroup,
+  LibraryLanguage,
+  LibraryOccasion,
+  LibraryTemplateDef,
+} from './template-library.types';
 
-export interface LibraryButtonDef {
-  type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER';
-  text: string;
-  /** URL button: may contain `__APP_URL__`. Omitted = the clinic must supply it. */
-  url?: string;
-  /** URL button ending in `{{1}}`: a complete sample link for Meta. */
-  urlExample?: string;
-  /** Which install-time value fills this button. */
-  fill?: 'clinic_phone' | 'offer_url';
-}
-
-export interface LibraryTemplateDef {
-  /** Stable identifier — never changes once shipped. */
-  key: string;
-  /** Bumped whenever the copy / structure changes. */
-  version: number;
-  /** Meta template name (lower-case, digits, underscores). */
-  name: string;
-  language: 'ar';
-  proposedCategory: LibraryCategory;
-  /** i18n key (frontend) for the one-line purpose shown on the card. */
-  purposeKey: string;
-  body: string;
-  /** One fictional sample per body placeholder, in order. */
-  bodyExamples: string[];
-  footer?: string;
-  buttons: LibraryButtonDef[];
-  /** Default placeholder → trusted data source. A missing key means "the clinic must choose". */
-  defaultMapping: Record<string, string>;
-  /** Why this proposed category — shown to the owner. */
-  categoryRationale:
-    | 'transactional'
-    | 'invites_rebooking'
-    | 'promotional'
-    | 'winback';
-}
-
-const OPT_OUT_FOOTER = 'للإيقاف أرسل: إيقاف';
-const STOP_BUTTON: LibraryButtonDef = { type: 'QUICK_REPLY', text: 'إيقاف' };
-const CALL_BUTTON: LibraryButtonDef = {
-  type: 'PHONE_NUMBER',
-  text: 'اتصل بالعيادة',
-  fill: 'clinic_phone',
-};
-
-const APPOINTMENT_MAPPING = {
-  '1': SRC.PATIENT_FIRST_NAME,
-  '2': SRC.CLINIC_NAME,
-  '3': SRC.APPOINTMENT_DATE,
-  '4': SRC.APPOINTMENT_TIME,
-} as const;
-
-const NAME_CLINIC_MAPPING = {
-  '1': SRC.PATIENT_FIRST_NAME,
-  '2': SRC.CLINIC_NAME,
-} as const;
-
+/**
+ * Every entry, ordered by library group (the order clinics browse in), then
+ * as authored. Each family contributes an Arabic and an English entry.
+ */
 export const TEMPLATE_LIBRARY: readonly LibraryTemplateDef[] = [
-  {
-    key: 'appointment_confirmation',
-    version: 1,
-    name: 'appointment_confirmation_ar',
-    language: 'ar',
-    proposedCategory: 'UTILITY',
-    purposeKey: 'appointmentConfirmation',
-    categoryRationale: 'transactional',
-    body:
-      'مرحباً {{1}}، تم تأكيد موعدك في {{2}}.\n' +
-      'التاريخ: {{3}}\n' +
-      'الوقت: {{4}}\n' +
-      'لتغيير موعدك استخدم الزر أدناه أو تواصل مع العيادة.',
-    bodyExamples: ['سارة', 'عيادة الأمل', 'الأحد، 12 أكتوبر 2026', '5:30 م'],
-    buttons: [
-      {
-        type: 'URL',
-        text: 'تغيير الموعد',
-        url: `${APP_URL_TOKEN}/appointment-action/{{1}}`,
-        urlExample: `${APP_URL_TOKEN}/appointment-action/Ab3dEfGh1jKlMnOpQrStUvWxYz0123456789_-aBcD`,
-      },
-    ],
-    defaultMapping: { ...APPOINTMENT_MAPPING, button_0: SRC.RESCHEDULE_TOKEN },
-  },
-  {
-    key: 'appointment_reminder_24h',
-    version: 1,
-    name: 'appointment_reminder_24h',
-    language: 'ar',
-    proposedCategory: 'UTILITY',
-    purposeKey: 'appointmentReminder24h',
-    categoryRationale: 'transactional',
-    body:
-      'مرحباً {{1}}، نذكّرك بموعدك في {{2}} غداً {{3}} الساعة {{4}}.\n' +
-      'إذا احتجت إلى تغيير الموعد، يرجى التواصل مع العيادة.',
-    bodyExamples: ['سارة', 'عيادة الأمل', 'الأحد، 12 أكتوبر 2026', '5:30 م'],
-    buttons: [CALL_BUTTON],
-    defaultMapping: { ...APPOINTMENT_MAPPING },
-  },
-  {
-    key: 'post_visit_followup',
-    version: 1,
-    name: 'post_visit_followup_ar',
-    language: 'ar',
-    proposedCategory: 'MARKETING',
-    purposeKey: 'postVisitFollowup',
-    // The message invites the patient to book another visit. Meta classifies a
-    // message that encourages further purchase/booking as MARKETING, so that is
-    // what is proposed; the owner can reword it as a plain service message.
-    categoryRationale: 'invites_rebooking',
-    body:
-      'مرحباً {{1}}، شكراً لزيارتك {{2}}.\n' +
-      'إذا احتجت إلى أي مساعدة بخصوص موعدك أو رغبت في حجز زيارة أخرى، يسعد فريق العيادة مساعدتك.',
-    bodyExamples: ['سارة', 'عيادة الأمل'],
-    footer: OPT_OUT_FOOTER,
-    buttons: [STOP_BUTTON, CALL_BUTTON],
-    defaultMapping: { ...NAME_CLINIC_MAPPING },
-  },
-  {
-    key: 'followup_booking_invitation',
-    version: 1,
-    name: 'followup_booking_invitation_ar',
-    language: 'ar',
-    proposedCategory: 'MARKETING',
-    purposeKey: 'followupBookingInvitation',
-    categoryRationale: 'invites_rebooking',
-    body:
-      'مرحباً {{1}}، إذا رغبت في حجز موعد متابعة لدى {{2}}، يسعدنا مساعدتك في اختيار الوقت المناسب.\n' +
-      'اضغط على الزر أدناه للتواصل مع فريق العيادة.',
-    bodyExamples: ['سارة', 'عيادة الأمل'],
-    footer: OPT_OUT_FOOTER,
-    buttons: [STOP_BUTTON, CALL_BUTTON],
-    defaultMapping: { ...NAME_CLINIC_MAPPING },
-  },
-  {
-    key: 'clinic_special_offer',
-    version: 1,
-    name: 'clinic_special_offer_ar',
-    language: 'ar',
-    proposedCategory: 'MARKETING',
-    purposeKey: 'clinicSpecialOffer',
-    categoryRationale: 'promotional',
-    body:
-      'مرحباً {{1}}، يقدّم {{2}} عرضاً خاصاً على {{3}} حتى {{4}}.\n' +
-      'للتفاصيل والشروط، اضغط على الزر أدناه.',
-    bodyExamples: ['سارة', 'عيادة الأمل', 'الكشف الأول', '31 أكتوبر'],
-    footer: OPT_OUT_FOOTER,
-    buttons: [
-      STOP_BUTTON,
-      { type: 'URL', text: 'تفاصيل العرض', fill: 'offer_url' },
-    ],
-    // {{3}} (the offer) and {{4}} (its end date) are the clinic's to write: they
-    // are deliberately NOT pre-bound, so the template cannot be switched on with
-    // placeholder text.
-    defaultMapping: { ...NAME_CLINIC_MAPPING },
-  },
-  {
-    key: 'patient_reengagement',
-    version: 1,
-    name: 'patient_reengagement_ar',
-    language: 'ar',
-    proposedCategory: 'MARKETING',
-    purposeKey: 'patientReengagement',
-    categoryRationale: 'winback',
-    body:
-      'مرحباً {{1}}، يتطلع فريق {{2}} لخدمتك مرة أخرى.\n' +
-      'إذا رغبت في حجز موعد جديد أو كان لديك أي استفسار عن خدمات العيادة، تواصل معنا عبر الزر أدناه.',
-    bodyExamples: ['سارة', 'عيادة الأمل'],
-    footer: OPT_OUT_FOOTER,
-    buttons: [STOP_BUTTON, CALL_BUTTON],
-    defaultMapping: { ...NAME_CLINIC_MAPPING },
-  },
-];
+  ...CARE_FAMILIES,
+  ...MARKETING_FAMILIES,
+]
+  .flatMap(expandFamily)
+  .sort(
+    (a, b) => LIBRARY_GROUPS.indexOf(a.group) - LIBRARY_GROUPS.indexOf(b.group),
+  );
 
 export function findLibraryTemplate(
   key: string,
@@ -230,6 +87,9 @@ export function buildLibraryComponents(
     s?.split(APP_URL_TOKEN).join(values.appUrl);
 
   const components: MetaTemplateComponentInput[] = [
+    ...(def.header
+      ? [{ type: 'HEADER' as const, format: 'TEXT' as const, text: def.header }]
+      : []),
     {
       type: 'BODY',
       text: def.body,

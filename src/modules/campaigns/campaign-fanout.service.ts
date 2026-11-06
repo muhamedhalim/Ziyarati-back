@@ -88,15 +88,45 @@ export class CampaignFanoutService {
     const campaign = await this.campaigns.findOne({
       where: { id: campaignId },
       relations: { audience_segment: true },
-      select: { id: true, audience_segment: { id: true } },
+      select: {
+        id: true,
+        audience_segment: { id: true },
+        audience_tag_ids: true,
+        audience_tag_match: true,
+      },
     });
 
-    return campaign?.audience_segment
+    // A segment and/or a CRM-tag filter makes the audience DYNAMIC: resolved
+    // live per chunk, no pre-materialised recipient rows. Neither ⇒ the
+    // explicit-list path, unchanged.
+    const tagIds = campaign?.audience_tag_ids ?? [];
+    if (tagIds.length > 0) {
+      const segmentId = campaign?.audience_segment?.id ?? null;
+      const tagMatch = campaign?.audience_tag_match ?? 'ANY';
+      return this.handleSegmentChunk(
+        tenantId,
+        campaignId,
+        runId,
+        (c, limit) =>
+          this.segments.resolveAudience(
+            tenantId,
+            { segmentId, tagIds, tagMatch },
+            c,
+            limit,
+          ),
+        cursor,
+        correlationId,
+      );
+    }
+
+    const segmentOnlyId = campaign?.audience_segment?.id;
+    return segmentOnlyId
       ? this.handleSegmentChunk(
           tenantId,
           campaignId,
           runId,
-          campaign.audience_segment.id,
+          (c, limit) =>
+            this.segments.resolve(tenantId, segmentOnlyId, c, limit),
           cursor,
           correlationId,
         )
@@ -148,7 +178,7 @@ export class CampaignFanoutService {
   }
 
   /**
-   * T125 (FR-S007) — a segment-audience campaign has no pre-materialised
+   * T125 (FR-S007) — a segment- and/or CRM-tag-audience campaign has no pre-materialised
    * recipient rows: this chunk resolves ONE keyset window of matching
    * CUSTOMER ids live (never the whole audience at once), materialises them
    * as PENDING recipient rows (`orIgnore` — idempotent against a retried
@@ -161,16 +191,14 @@ export class CampaignFanoutService {
     tenantId: string,
     campaignId: string,
     runId: string,
-    segmentId: string,
+    resolveWindow: (
+      cursor: string | null,
+      limit: number,
+    ) => Promise<{ customerIds: string[]; nextCursor: string | null }>,
     cursor: string | null,
     correlationId?: string,
   ): Promise<{ enqueued: number; nextCursor: string | null }> {
-    const page = await this.segments.resolve(
-      tenantId,
-      segmentId,
-      cursor,
-      FANOUT_BATCH_SIZE,
-    );
+    const page = await resolveWindow(cursor, FANOUT_BATCH_SIZE);
     if (page.customerIds.length === 0) {
       // Segment audiences are an ESTIMATE at launch (CampaignExecutionService)
       // — actual resolved membership can differ, so completion here is

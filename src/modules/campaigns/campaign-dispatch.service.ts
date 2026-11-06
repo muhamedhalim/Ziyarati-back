@@ -23,6 +23,8 @@ import { TransientDispatchError } from './dispatch/dispatch-errors';
 import { EmailSuppressionService } from '../email/email-suppression.service';
 import { ReputationGuardService } from './reputation-guard.service';
 import { AppError } from '../../common/errors';
+import { compileTagFilter } from '../crm/segment-query.builder';
+import type { TagMatch } from '../crm/segment.constants';
 
 /** Caller-supplied context for recording a dead-lettered recipient's DLQ entry (FND-020). */
 export interface DlqRecoveryContext {
@@ -48,6 +50,9 @@ export type DispatchOutcome =
   | { status: 'rate_limited'; retryAfterMs: number }
   | { status: 'deferred'; retryAfterMs: number }
   | { status: 'noop'; reason: string };
+
+/** Skip reason when a recipient no longer satisfies the campaign's CRM-tag filter at send time. */
+export const AUDIENCE_MISMATCH_REASON = 'audience-no-longer-matches';
 
 /** How long a paused (DRAINING) recipient waits before re-checking the run. */
 const PAUSE_RECHECK_MS = 30_000;
@@ -161,6 +166,8 @@ export class CampaignDispatchService {
         throttle_per_minute: true,
         daily_cap: true,
         monthly_cap: true,
+        audience_tag_ids: true,
+        audience_tag_match: true,
       },
       // The number this campaign sends from — validated at launch, honoured here.
       relations: { whatsapp_account: true },
@@ -176,6 +183,26 @@ export class CampaignDispatchService {
     if (!consent.allowed) {
       await this.markSkipped(runId, recipientId, consent.reason);
       return { status: 'skipped', reason: consent.reason };
+    }
+
+    // 2b''. CRM-TAG AUDIENCE — re-checked here, immediately before the send, for
+    // the same reason as consent: fan-out resolved the audience earlier, and a
+    // clinic can untag a customer (or delete a tag) while the message is still
+    // queued behind the throttle. It also covers a retry run, whose recipients
+    // are copied from an earlier run rather than resolved. One indexed lookup,
+    // only for campaigns that carry a tag filter.
+    const tagIds = campaign?.audience_tag_ids ?? [];
+    if (tagIds.length > 0) {
+      const stillMatches = await this.customerMatchesTagFilter(
+        tenantId,
+        recipient.customer.id,
+        tagIds,
+        campaign?.audience_tag_match ?? 'ANY',
+      );
+      if (!stillMatches) {
+        await this.markSkipped(runId, recipientId, AUDIENCE_MISMATCH_REASON);
+        return { status: 'skipped', reason: AUDIENCE_MISMATCH_REASON };
+      }
     }
 
     // 2b'. EMAIL-only gates (Phase 11, US7, T133/T135) — suppression list,
@@ -491,6 +518,25 @@ export class CampaignDispatchService {
    * counted reason); `WhatsappExecutionService.sendTemplateMessage` enforces
    * the same signal as a backstop for every send path, including this one.
    */
+  /** Does the customer (of THIS tenant) hold the campaign's tags, under its ANY/ALL rule, right now? */
+  private async customerMatchesTagFilter(
+    tenantId: string,
+    customerId: string,
+    tagIds: readonly string[],
+    match: TagMatch,
+  ): Promise<boolean> {
+    const values: unknown[] = [tenantId, customerId];
+    const fragment = compileTagFilter(tagIds, match, values);
+    if (!fragment) return true;
+    const rows: unknown[] = await this.dataSource.query(
+      `SELECT 1 FROM customers c
+        WHERE c."tenantId" = $1 AND c.id = $2 AND c.deleted_at IS NULL AND ${fragment}
+        LIMIT 1`,
+      values,
+    );
+    return rows.length > 0;
+  }
+
   private checkConsent(
     customer:
       | {

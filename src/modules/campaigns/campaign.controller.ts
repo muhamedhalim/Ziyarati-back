@@ -37,6 +37,7 @@ import { CampaignQueryDto } from './dto/campaign-query.dto';
 import { ScheduleCampaignDto } from './dto/schedule-campaign.dto';
 import { LaunchCampaignDto } from './dto/launch-campaign.dto';
 import { CancelCampaignDto } from './dto/cancel-campaign.dto';
+import { PreviewCampaignAudienceDto } from './dto/preview-campaign-audience.dto';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
@@ -75,6 +76,16 @@ const S_CAMPAIGN = {
       example: 'DRAFT',
     },
     segment: { type: 'object', nullable: true, additionalProperties: true },
+    audience_tag_ids: {
+      type: 'array',
+      items: { type: 'string', format: 'uuid' },
+      description: 'CRM tag audience filter. Empty = no tag filter.',
+    },
+    audience_tag_match: {
+      type: 'string',
+      enum: ['ANY', 'ALL'],
+      example: 'ANY',
+    },
     scheduled_at: { type: 'string', format: 'date-time', nullable: true },
     throttle_per_minute: { type: 'number', example: 30 },
     daily_cap: { type: 'number', nullable: true, example: 1000 },
@@ -187,6 +198,40 @@ Returns the tenant's campaigns with filters (\`status\`, \`type\`, \`search\`,
   @RequirePermissions(PERMISSION.CAMPAIGNS_READ)
   findAll(@Query() query: CampaignQueryDto) {
     return this.campaigns.findAll(this.ctx.requireTenantId(), query);
+  }
+
+  @ApiOperation({
+    summary: 'Preview a campaign audience (segment ∩ CRM tags)',
+    description: `
+**Protected — requires \`campaigns.read\` AND \`crm.customers.read\`. Clinic must be active.**
+
+Side-effect-free. Returns the live audience a campaign would have for the given
+filters: \`count\` and \`consentEligibleCount\` (computed by the server, never
+taken from the client) plus ONE page of matching customers (\`id\` + \`fullName\`
+only — no phone or email). Filters: an optional saved \`segmentId\` and an
+optional \`audienceTagIds\` list combined with \`audienceTagMatch\` (\`ANY\` = OR,
+\`ALL\` = AND). A customer holding several selected tags is still one row.
+
+**Tenant scoping:** every tag id must be a tag of the caller's tenant (422
+otherwise); the segment must be too (404).
+    `.trim(),
+  })
+  @ApiOkResponse({ description: 'Audience preview page.' })
+  @ApiBadRequestResponse({ description: 'Validation failed.', schema: S_ERROR })
+  @ApiForbiddenResponse({
+    description:
+      'Caller lacks `campaigns.read` / `crm.customers.read`, or clinic inactive.',
+    schema: S_ERROR,
+  })
+  @ApiUnprocessableEntityResponse({
+    description: 'A tag id is not a tag of this tenant.',
+    schema: S_ERROR,
+  })
+  @Post('audience/preview')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(PERMISSION.CAMPAIGNS_READ, PERMISSION.CRM_CUSTOMERS_READ)
+  previewAudience(@Body() dto: PreviewCampaignAudienceDto) {
+    return this.campaigns.previewAudience(this.ctx.requireTenantId(), dto);
   }
 
   @ApiOperation({

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, LessThan, Not, Repository } from 'typeorm';
 
@@ -7,14 +7,36 @@ import { WhatsappAccount } from '../../../entities/WhatsApp/WhatsappAccount';
 import { Tenant } from '../../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../../common/errors';
 
-import { MetaGraphClient, MetaTemplate } from './meta-graph.client';
-import { WhatsappAccountResolver } from '../routing/whatsapp-account.resolver';
+import {
+  MetaDebugTokenResult,
+  MetaGraphClient,
+  MetaTemplate,
+} from './meta-graph.client';
+import { MetaConfig } from './meta.config';
+import {
+  SYNC_FAILURE_MESSAGE,
+  TemplateSyncFailureReason,
+  classifyWabaAccessFailure,
+  isInvalidTokenError,
+  isWabaAccessError,
+} from './template-sync-failure';
+import { WHATSAPP_CONNECTION_STATUS } from '../whatsapp.constants';
+
+import {
+  ResolvedWhatsappAccount,
+  WhatsappAccountResolver,
+} from '../routing/whatsapp-account.resolver';
 import {
   TEMPLATE_EVENTS_WITHOUT_STATUS_CHANGE,
   mapMetaTemplateStatus,
   normalizeRejectionReason,
 } from '../template-status.util';
 import { applyRemoteTemplate } from '../template-mirror.util';
+
+type ResolvedWithWaba = ResolvedWhatsappAccount & {
+  wabaId: string;
+  accessToken: string;
+};
 
 export interface TemplateSyncResult {
   wabaId: string;
@@ -48,7 +70,10 @@ export interface TemplateWebhookEvent {
 
 export type TemplateWebhookOutcome =
   | { applied: true; rows: number }
-  | { applied: false; reason: 'unknown-template' | 'stale' | 'no-status-change' | 'ignored' };
+  | {
+      applied: false;
+      reason: 'unknown-template' | 'stale' | 'no-status-change' | 'ignored';
+    };
 
 /**
  * Reconciles local `whatsapp_templates` with Meta.
@@ -90,13 +115,17 @@ export class WhatsappTemplateSyncService {
     private readonly accounts: Repository<WhatsappAccount>,
     private readonly graph: MetaGraphClient,
     private readonly resolver: WhatsappAccountResolver,
+    @Optional() private readonly metaConfig?: MetaConfig,
   ) {}
 
   /**
    * Syncs every template on the WABA behind `accountId` (or the tenant's
    * default account when omitted).
    */
-  async syncAccount(tenantId: string, accountId?: string): Promise<TemplateSyncResult> {
+  async syncAccount(
+    tenantId: string,
+    accountId?: string,
+  ): Promise<TemplateSyncResult> {
     // Reuse the resolver so credentials are decrypted in exactly one place and
     // the same active/expired rules apply as on the send path.
     const resolved = accountId
@@ -105,7 +134,9 @@ export class WhatsappTemplateSyncService {
 
     if (!resolved.wabaId || !resolved.accessToken) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-        message: 'This WhatsApp account has no connected WhatsApp Business Account to sync.',
+        message:
+          'This WhatsApp account has no connected WhatsApp Business Account to sync.',
+        publicContext: { reason: 'NO_WABA' },
       });
     }
 
@@ -113,7 +144,10 @@ export class WhatsappTemplateSyncService {
     // landing mid-sync, a template created while we paged) is newer than the
     // snapshot we are about to apply and must not be overwritten by it.
     const startedAt = new Date();
-    const remote = await this.graph.listTemplates(resolved.wabaId, resolved.accessToken);
+    const remote = await this.fetchRemote(
+      tenantId,
+      resolved as ResolvedWithWaba,
+    );
     const syncedAt = new Date();
 
     let created = 0;
@@ -150,7 +184,10 @@ export class WhatsappTemplateSyncService {
         : 0;
 
     // Stamp the account so the UI can show "last synced" without scanning rows.
-    await this.accounts.update({ id: resolved.id }, { last_synced_at: syncedAt });
+    await this.accounts.update(
+      { id: resolved.id },
+      { last_synced_at: syncedAt },
+    );
 
     this.logger.log(
       `Tenant ${tenantId} synced ${remote.length} template(s) from waba=${resolved.wabaId} ` +
@@ -172,12 +209,114 @@ export class WhatsappTemplateSyncService {
    * NOT fail the connection — the clinic is connected either way and can retry
    * from the UI, so this logs and swallows.
    */
-  async syncAfterOnboarding(tenantId: string, accountId: string): Promise<void> {
+  async syncAfterOnboarding(
+    tenantId: string,
+    accountId: string,
+  ): Promise<void> {
     try {
       await this.syncAccount(tenantId, accountId);
     } catch (err) {
       this.logger.warn(
         `Post-onboarding template sync failed for tenant ${tenantId} (connection is still valid): ${(err as Error)?.message}`,
+      );
+    }
+  }
+
+  // ─────────────────────────── Failure diagnosis ─────────────────────────── //
+
+  /**
+   * `listTemplates`, with Meta's refusal turned into an actionable reason.
+   *
+   * Meta's original code/subcode/message stay on the error (`publicContext.meta`
+   * for the UI's "details", `internalContext` for logs); what changes is the
+   * headline and a stable `reason` the frontend can localise. The token itself
+   * is never logged or returned.
+   */
+  private async fetchRemote(
+    tenantId: string,
+    resolved: ResolvedWithWaba,
+  ): Promise<MetaTemplate[]> {
+    try {
+      return await this.graph.listTemplates(
+        resolved.wabaId,
+        resolved.accessToken,
+      );
+    } catch (err) {
+      if (!(err instanceof AppError)) throw err;
+      const facts = err.internalContext as
+        | { httpStatus?: number; metaCode?: number; metaSubcode?: number }
+        | undefined;
+
+      let reason: TemplateSyncFailureReason | null = null;
+      if (isInvalidTokenError(facts)) {
+        reason = 'TOKEN_INVALID';
+      } else if (isWabaAccessError(facts)) {
+        reason = classifyWabaAccessFailure(
+          resolved.wabaId,
+          await this.inspectToken(resolved.accessToken),
+          this.metaConfig?.appId,
+        );
+      }
+      if (!reason) throw err; // timeouts, rate limits, 5xx: Meta's own message is already right
+
+      if (reason === 'TOKEN_INVALID')
+        await this.markExpired(tenantId, resolved.id);
+
+      this.logger.warn(
+        `Template sync for tenant ${tenantId} account ${resolved.id} refused by Meta: ` +
+          `reason=${reason} code=${facts?.metaCode ?? '-'} subcode=${facts?.metaSubcode ?? '-'}`,
+      );
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: SYNC_FAILURE_MESSAGE[reason],
+        publicContext: {
+          ...(err.publicContext ?? {}),
+          reason,
+          accountId: resolved.id,
+        },
+        internalContext: {
+          ...(err.internalContext ?? {}),
+          syncFailureReason: reason,
+        },
+        cause: err,
+      });
+    }
+  }
+
+  /** `debug_token` for the stored token; `null` when that check itself fails. */
+  private async inspectToken(
+    token: string,
+  ): Promise<MetaDebugTokenResult | null> {
+    try {
+      return await this.graph.debugToken(token);
+    } catch (err) {
+      this.logger.warn(
+        `Could not inspect the WhatsApp token after a sync refusal: ${(err as Error)?.message}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Same rule as the send path (Meta 190 → EXPIRED): the resolver stops
+   * offering the account and the UI shows "reconnect" instead of a stream of
+   * failures. Only moves a CONNECTED account; never throws.
+   */
+  private async markExpired(
+    tenantId: string,
+    accountId: string,
+  ): Promise<void> {
+    try {
+      await this.accounts.update(
+        {
+          id: accountId,
+          tenant: { id: tenantId },
+          connection_status: WHATSAPP_CONNECTION_STATUS.CONNECTED,
+        },
+        { connection_status: WHATSAPP_CONNECTION_STATUS.EXPIRED },
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Could not mark account ${accountId} expired: ${(err as Error)?.message}`,
       );
     }
   }
@@ -190,13 +329,22 @@ export class WhatsappTemplateSyncService {
    * number, so the usual `phone_number_id` → account route cannot resolve it).
    * Both must match; an unknown pair resolves to nobody.
    */
-  async tenantsForTemplate(wabaId: string, templateId: string): Promise<string[]> {
+  async tenantsForTemplate(
+    wabaId: string,
+    templateId: string,
+  ): Promise<string[]> {
     const rows = await this.templates.find({
-      where: { waba_id: wabaId, provider_template_id: templateId, deleted_at: IsNull() },
+      where: {
+        waba_id: wabaId,
+        provider_template_id: templateId,
+        deleted_at: IsNull(),
+      },
       relations: { tenant: true },
       select: { id: true, tenant: { id: true } },
     });
-    return [...new Set(rows.map((r) => r.tenant?.id).filter((t): t is string => !!t))];
+    return [
+      ...new Set(rows.map((r) => r.tenant?.id).filter((t): t is string => !!t)),
+    ];
   }
 
   /**
@@ -214,23 +362,33 @@ export class WhatsappTemplateSyncService {
    * event stamped in the same second as the row is applied, since a no-op
    * rewrite is harmless and dropping a real one is not.
    */
-  async applyWebhookEvent(ev: TemplateWebhookEvent): Promise<TemplateWebhookOutcome> {
+  async applyWebhookEvent(
+    ev: TemplateWebhookEvent,
+  ): Promise<TemplateWebhookOutcome> {
     const rows = await this.templates.find({
-      where: { waba_id: ev.wabaId, provider_template_id: ev.templateId, deleted_at: IsNull() },
+      where: {
+        waba_id: ev.wabaId,
+        provider_template_id: ev.templateId,
+        deleted_at: IsNull(),
+      },
     });
-    if (rows.length === 0) return { applied: false, reason: 'unknown-template' };
+    if (rows.length === 0)
+      return { applied: false, reason: 'unknown-template' };
 
     const at = new Date(ev.eventTime * 1000);
     // Strictly-before-the-NEXT-second keeps same-second events applicable.
     const notNewerThan = new Date((ev.eventTime + 1) * 1000);
 
     if (ev.field === 'template_category_update') {
-      if (ev.impendingCategoryChange || !ev.category) return { applied: false, reason: 'ignored' };
+      if (ev.impendingCategoryChange || !ev.category)
+        return { applied: false, reason: 'ignored' };
       const res = await this.guardedUpdate(rows, notNewerThan, {
         category: ev.category,
         last_synced_at: at,
       });
-      return res > 0 ? { applied: true, rows: res } : { applied: false, reason: 'stale' };
+      return res > 0
+        ? { applied: true, rows: res }
+        : { applied: false, reason: 'stale' };
     }
 
     const event = ev.event?.toUpperCase();
@@ -240,12 +398,15 @@ export class WhatsappTemplateSyncService {
       let removed = 0;
       for (const row of rows) {
         const newer =
-          row.last_synced_at && new Date(row.last_synced_at).getTime() >= notNewerThan.getTime();
+          row.last_synced_at &&
+          new Date(row.last_synced_at).getTime() >= notNewerThan.getTime();
         if (newer) continue;
         await this.templates.softRemove(row);
         removed++;
       }
-      return removed > 0 ? { applied: true, rows: removed } : { applied: false, reason: 'stale' };
+      return removed > 0
+        ? { applied: true, rows: removed }
+        : { applied: false, reason: 'stale' };
     }
 
     if (TEMPLATE_EVENTS_WITHOUT_STATUS_CHANGE.has(event)) {
@@ -286,7 +447,9 @@ export class WhatsappTemplateSyncService {
       .update(WhatsappTemplate)
       .set(patch as never)
       .where('id IN (:...ids)', { ids: rows.map((r) => r.id) })
-      .andWhere('(last_synced_at IS NULL OR last_synced_at < :bound)', { bound: notNewerThan })
+      .andWhere('(last_synced_at IS NULL OR last_synced_at < :bound)', {
+        bound: notNewerThan,
+      })
       .execute();
     return result.affected ?? 0;
   }
@@ -312,7 +475,8 @@ export class WhatsappTemplateSyncService {
       return 'skipped';
     }
 
-    const row = existing ?? this.templates.create({ tenant: { id: tenantId } as Tenant });
+    const row =
+      existing ?? this.templates.create({ tenant: { id: tenantId } as Tenant });
     const isNew = !existing;
 
     // Revives a tombstone (a row removed locally while the template still
@@ -347,7 +511,11 @@ export class WhatsappTemplateSyncService {
     if (byProviderId) return byProviderId;
 
     return this.templates.findOne({
-      where: { tenant: { id: tenantId }, name: remote.name, language: remote.language },
+      where: {
+        tenant: { id: tenantId },
+        name: remote.name,
+        language: remote.language,
+      },
       withDeleted: true,
     });
   }
@@ -372,13 +540,16 @@ export class WhatsappTemplateSyncService {
       where: {
         tenant: { id: tenantId },
         waba_id: wabaId,
-        provider_template_id: remoteIds.length > 0 ? Not(In(remoteIds)) : Not(IsNull()),
+        provider_template_id:
+          remoteIds.length > 0 ? Not(In(remoteIds)) : Not(IsNull()),
         deleted_at: IsNull(),
         created_at: LessThan(startedAt),
       },
     });
     const gone = stale.filter(
-      (r) => !r.last_synced_at || new Date(r.last_synced_at).getTime() <= startedAt.getTime(),
+      (r) =>
+        !r.last_synced_at ||
+        new Date(r.last_synced_at).getTime() <= startedAt.getTime(),
     );
     for (const row of gone) await this.templates.softRemove(row);
     return gone.length;

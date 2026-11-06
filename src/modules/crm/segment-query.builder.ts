@@ -7,6 +7,7 @@ import {
   SegmentRule,
   SegmentMatch,
   SEGMENT_FIELD_OPERATORS,
+  TagMatch,
 } from './segment.constants';
 
 export interface CompiledSegmentQuery {
@@ -14,6 +15,48 @@ export interface CompiledSegmentQuery {
   whereSql: string;
   /** Positional values — `whereSql` references them as `$1, $2, ...`, matching `dataSource.query`'s convention. `values[0]` is always `tenantId`. */
   values: unknown[];
+}
+
+/**
+ * WHERE fragment (against `customers c`) selecting customers by CRM tag, or
+ * `null` when no tag is selected (= no tag filter).
+ *
+ * Appends its bound values to `values` and references them by position;
+ * `$1` MUST be the tenant id (every query this feeds is built that way).
+ * Tenant isolation does not rest on the caller having validated the ids: the
+ * tag is joined and filtered on `t."tenantId" = $1`, so another clinic's tag id
+ * simply matches nobody.
+ *
+ * A customer is the row being tested (EXISTS / scalar sub-select), never a join
+ * output, so holding several of the selected tags can never duplicate it.
+ *
+ * ANY → EXISTS a relation to one of the tags.
+ * ALL → the number of selected tags held equals the number selected. The
+ *       relation table is UNIQUE per (customer, tag), so COUNT(*) is a count of
+ *       distinct tags. A tag that has since been deleted can never be held, so
+ *       ALL then matches nobody — the filter only ever narrows.
+ */
+export function compileTagFilter(
+  tagIds: readonly string[] | null | undefined,
+  match: TagMatch,
+  values: unknown[],
+): string | null {
+  const ids = [...new Set(tagIds ?? [])];
+  if (ids.length === 0) return null;
+
+  values.push(ids);
+  const idsPos = values.length;
+  const held = `FROM customer_tag_relations ctr
+          JOIN customer_tags t ON t.id = ctr."tagId"
+          WHERE ctr."customerId" = c.id
+            AND ctr."tagId" = ANY($${idsPos}::uuid[])
+            AND t."tenantId" = $1`;
+
+  if (match === 'ALL') {
+    values.push(ids.length);
+    return `(SELECT COUNT(*) ${held}) = $${values.length}`;
+  }
+  return `EXISTS (SELECT 1 ${held})`;
 }
 
 /**
@@ -43,6 +86,21 @@ export class SegmentQueryBuilder {
     const fragments = rules.map((rule) => this.compileRule(rule, values));
     const joiner = match === 'ANY' ? ' OR ' : ' AND ';
     return { whereSql: `${base} AND (${fragments.join(joiner)})`, values };
+  }
+
+  /**
+   * ANDs a CRM-tag filter onto an already compiled WHERE (a segment's rules, or
+   * just tenant + soft-delete). No tags selected ⇒ the input, unchanged.
+   */
+  withTagFilter(
+    compiled: CompiledSegmentQuery,
+    tagIds: readonly string[] | null | undefined,
+    match: TagMatch,
+  ): CompiledSegmentQuery {
+    const values = [...compiled.values];
+    const fragment = compileTagFilter(tagIds, match, values);
+    if (!fragment) return compiled;
+    return { whereSql: `${compiled.whereSql} AND ${fragment}`, values };
   }
 
   /** Appends any bound values to `values` and returns the SQL fragment referencing them by position. */

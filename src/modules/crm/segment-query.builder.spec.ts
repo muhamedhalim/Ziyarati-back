@@ -1,4 +1,4 @@
-import { SegmentQueryBuilder } from './segment-query.builder';
+import { SegmentQueryBuilder, compileTagFilter } from './segment-query.builder';
 import { SegmentField, SegmentOperator } from './segment.constants';
 import { AppError } from '../../common/errors';
 
@@ -244,6 +244,82 @@ describe('SegmentQueryBuilder (T119 — FR-S002, R8)', () => {
           'ALL',
         ),
       ).toThrow(AppError);
+    });
+  });
+
+  describe('CRM-tag audience filter (compileTagFilter / withTagFilter)', () => {
+    const TAG_A = '11111111-1111-4111-8111-111111111111';
+    const TAG_B = '22222222-2222-4222-8222-222222222222';
+
+    it('no tags => no fragment and the compiled query is returned untouched (existing filters unchanged)', () => {
+      expect(compileTagFilter([], 'ANY', [TENANT])).toBeNull();
+      expect(compileTagFilter(undefined, 'ALL', [TENANT])).toBeNull();
+      const base = builder.build(TENANT, [], 'ALL');
+      expect(builder.withTagFilter(base, [], 'ANY')).toBe(base);
+      expect(builder.withTagFilter(base, undefined, 'ALL')).toBe(base);
+    });
+
+    it('ANY => EXISTS over the relation, tag tenant-scoped via $1, ids bound as one uuid[] parameter', () => {
+      const base = builder.build(TENANT, [], 'ALL');
+      const { whereSql, values } = builder.withTagFilter(
+        base,
+        [TAG_A, TAG_B],
+        'ANY',
+      );
+      expect(whereSql.startsWith(base.whereSql + ' AND ')).toBe(true);
+      expect(whereSql).toContain(
+        'EXISTS (SELECT 1 FROM customer_tag_relations ctr',
+      );
+      expect(whereSql).toContain('JOIN customer_tags t ON t.id = ctr."tagId"');
+      expect(whereSql).toContain('t."tenantId" = $1');
+      expect(whereSql).toContain('ANY($2::uuid[])');
+      expect(values).toEqual([TENANT, [TAG_A, TAG_B]]);
+      // the ids never appear as SQL text
+      expect(whereSql).not.toContain(TAG_A);
+    });
+
+    it('ALL => held-tag count equals the number of DISTINCT selected tags', () => {
+      const { whereSql, values } = builder.withTagFilter(
+        builder.build(TENANT, [], 'ALL'),
+        [TAG_A, TAG_B, TAG_A],
+        'ALL',
+      );
+      expect(whereSql).toContain(
+        '(SELECT COUNT(*) FROM customer_tag_relations ctr',
+      );
+      expect(whereSql).toContain(') = $3');
+      expect(values).toEqual([TENANT, [TAG_A, TAG_B], 2]);
+    });
+
+    it('is a sub-select on the customer row, never a join - so several matching tags cannot duplicate a customer', () => {
+      const { whereSql } = builder.withTagFilter(
+        builder.build(TENANT, [], 'ALL'),
+        [TAG_A, TAG_B],
+        'ANY',
+      );
+      expect(whereSql).not.toMatch(/\bJOIN customer_tag_relations\b/);
+      expect(whereSql).not.toMatch(/\bLEFT JOIN\b/);
+    });
+
+    it('positions continue after a segment own bound values (combines with existing rules)', () => {
+      const withRule = builder.build(
+        TENANT,
+        [
+          {
+            field: SegmentField.MARKETING_CONSENT,
+            op: SegmentOperator.IS_TRUE,
+          },
+        ],
+        'ALL',
+      );
+      const { whereSql, values } = builder.withTagFilter(
+        withRule,
+        [TAG_A],
+        'ANY',
+      );
+      expect(values).toEqual([TENANT, true, [TAG_A]]);
+      expect(whereSql).toContain('c.marketing_opt_in = $2');
+      expect(whereSql).toContain('ANY($3::uuid[])');
     });
   });
 });

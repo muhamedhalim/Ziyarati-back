@@ -1,5 +1,8 @@
 import {
+  ArrayMaxSize,
+  IsArray,
   IsEnum,
+  IsIn,
   IsISO8601,
   IsInt,
   IsObject,
@@ -14,6 +17,11 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { CampaignType } from '../../../entities/enums';
+import {
+  AUDIENCE_MAX_TAGS,
+  TAG_MATCH_VALUES,
+} from '../../crm/segment.constants';
+import type { TagMatch } from '../../crm/segment.constants';
 import { CAMPAIGN_CHANNEL } from '../campaign.constants';
 import type { CampaignChannel } from '../campaign.constants';
 
@@ -84,6 +92,32 @@ export class CreateCampaignDto {
   @IsOptional()
   @IsUUID()
   segmentId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "CRM tag audience filter: ids of the clinic's own customer tags (`GET /crm/tags`). " +
+      "Every id must belong to the caller's tenant (422 otherwise). Empty / omitted = no tag filter. " +
+      'ANDed with `segmentId`; resolved live at launch, never frozen at save time.',
+    type: [String],
+    format: 'uuid',
+    maxItems: AUDIENCE_MAX_TAGS,
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(AUDIENCE_MAX_TAGS)
+  @IsUUID(undefined, { each: true })
+  audienceTagIds?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'How `audienceTagIds` combine: `ANY` = holds at least one selected tag (OR, default), ' +
+      '`ALL` = holds every selected tag (AND). Ignored when no tags are selected.',
+    enum: TAG_MATCH_VALUES,
+    default: 'ANY',
+  })
+  @IsOptional()
+  @IsIn(TAG_MATCH_VALUES as TagMatch[])
+  audienceTagMatch?: TagMatch;
 
   @ApiPropertyOptional({
     description:
