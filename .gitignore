@@ -112,3 +112,12 @@ scripts/perf/load/*.txt
 
 # Local run markers written by dev scripts
 .*-start-time.txt
+
+# Root-level infra/ (anchored: does NOT match local/infra or any nested infra/).
+# NOTE: files already tracked stay tracked (CI deploy-aws.yml / terraform.yml and
+# compliance-docs.spec.ts depend on them); this only stops NEW, untracked files
+# under infra/ from being picked up by `git add .` — use `git add -f` for those.
+/infra/
+
+# Local scratch copy of infra/ and scripts/ (broken relative imports; breaks tsc / nest build).
+/local/
