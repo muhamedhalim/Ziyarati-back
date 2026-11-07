@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource } from 'typeorm';
 
-import { CONSULTATION_SALE_SOURCE_STARTED } from '../../entities/Calendar&Appointments/ConsultationSale';
 import { round2 } from '../../common/utils/money.util';
 import { COLLECTED_PAYMENT_STATUSES_SQL } from '../payments/payment-status-sql';
 import { PAYMENT_PURPOSE } from '../payments/payments.constants';
@@ -66,49 +65,14 @@ export interface UnpaidTotals {
  * never counted twice — and the queue and the appointments page, which both
  * confirm the SAME appointment, cannot add it twice either.
  *
- * `consultation_sales` (the older "value of consultations STARTED" ledger) is
- * no longer read by anything; `recordConsultationStart` still appends to it so
- * history stays complete, but it is not a reporting source any more.
+ * NOTHING records a sale automatically: starting or completing a consultation
+ * writes no sale. A sale exists only after an authorised user explicitly presses
+ * "Mark as paid" (`VisitPaymentService`). The older `consultation_sales` table
+ * (value of consultations STARTED) is no longer written or read.
  */
 @Injectable()
 export class ConsultationSalesService {
   constructor(private readonly dataSource: DataSource) {}
-
-  // ─────────────────── LEGACY WRITE (started-consultation log) ───────────── //
-
-  /**
-   * Appends the started-consultation row for `appointmentId`, exactly once, in
-   * the caller's transaction (see the class note: kept as history, no longer a
-   * reporting source). `ON CONFLICT DO NOTHING` against
-   * `UQ_consultation_sales_appointment` makes a repeat a no-op.
-   *
-   * @returns `true` when a new row was written, `false` when one already existed.
-   */
-  async recordConsultationStart(
-    manager: EntityManager,
-    tenantId: string,
-    appointmentId: string,
-    actorUserId: string | null,
-  ): Promise<boolean> {
-    const rows: { id: string }[] = await manager.query(
-      `INSERT INTO "consultation_sales"
-         ("tenantId", "branchId", "appointmentId", "staff_id", "service_id",
-          "amount", "currency", "source_channel", "recognized_at",
-          "recognized_by_user_id", "source", "backfilled")
-       SELECT a."tenantId", a."branchId", a."id", a."staffId",
-              (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(aps."serviceId"::text)::uuid END
-                 FROM "appointment_services" aps
-                WHERE aps."appointmentId" = a."id"),
-              COALESCE(a."total_amount", 0), a."currency", a."source", now(),
-              $3, $4, false
-         FROM "appointments" a
-        WHERE a."id" = $1 AND a."tenantId" = $2
-       ON CONFLICT ("tenantId", "appointmentId") DO NOTHING
-       RETURNING "id"`,
-      [appointmentId, tenantId, actorUserId, CONSULTATION_SALE_SOURCE_STARTED],
-    );
-    return rows.length > 0;
-  }
 
   // ─────────────────────────────────── READ ──────────────────────────────── //
 

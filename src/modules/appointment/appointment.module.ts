@@ -24,8 +24,6 @@ import { SubscriptionBillingModule } from '../subscription-billing/subscription-
 // The single answer to "can this clinic collect an online booking payment?" — config +
 // DataSource only, so it does not pull the payments module into the appointments domain.
 import { PaymentsCoreModule } from '../payments/payments-core.module';
-// Sales ledger written when a consultation starts (IN_PROGRESS).
-import { ConsultationSalesModule } from '../consultation-sales/consultation-sales.module';
 
 import { AppointmentsService } from './appointment.service';
 import { AppointmentReviewService } from './appointment-review.service';
@@ -70,7 +68,6 @@ import { ReviewController } from './review.controller';
     SubscriptionBillingModule,
     // OnlinePaymentCapabilityService: decides PENDING_PAYMENT vs CONFIRMED at booking.
     PaymentsCoreModule,
-    ConsultationSalesModule,
     // The single clinic-wide audit INSERT path (ActivityAuditService), which
     // AppointmentAuditService delegates to.
     ActivityLogModule,
