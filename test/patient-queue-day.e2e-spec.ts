@@ -282,23 +282,36 @@ describe('Patient queue — daily board + attendance (HTTP e2e)', () => {
       expect(count).toBe(1);
     });
 
-    it('skip needs an arrived patient, drops them out of the order, and arrived puts them back', async () => {
+    it('skip needs an arrived patient and moves them to the BACK of the line (state stays WAITING)', async () => {
       const appt = await makeAppointment(doctorA.staffId, TODAY, '11:00');
+      // Another doctor: one doctor's 30-minute slots may not overlap.
+      const later = await makeAppointment(doctorB.staffId, TODAY, '11:15');
       await act(receptionistToken, 'skip', appt).expect(409); // not arrived yet
       await act(receptionistToken, 'arrived', appt).expect(200);
+      await act(receptionistToken, 'arrived', later).expect(200);
+
+      let board = await day(owner.token, { branchId }).expect(200);
+      expect(rowFor(board.body, appt).position).toBeLessThan(
+        rowFor(board.body, later).position,
+      );
 
       await act(receptionistToken, 'skip', appt).expect(200);
-      let board = await day(owner.token, { branchId }).expect(200);
-      expect(rowFor(board.body, appt)).toMatchObject({
-        attendance: 'SKIPPED',
-        position: null,
-      });
-      await act(receptionistToken, 'skip', appt).expect(409); // not skipped twice
-
-      await act(receptionistToken, 'arrived', appt).expect(200); // back in line
       board = await day(owner.token, { branchId }).expect(200);
+      // Skip is a re-order, not a state change: still WAITING, now behind `later`.
       expect(rowFor(board.body, appt).attendance).toBe('WAITING');
-      expect(rowFor(board.body, appt).position).toBeGreaterThanOrEqual(1);
+      expect(rowFor(board.body, appt).position).toBeGreaterThan(
+        rowFor(board.body, later).position,
+      );
+
+      // A repeat skip just re-stamps the same entry — never a second one.
+      await act(receptionistToken, 'skip', appt).expect(200);
+      const count = await e2e.dataSource
+        .getRepository(QueueEntry)
+        .count({ where: { appointment: { id: appt } } });
+      expect(count).toBe(1);
+
+      // The patient is still in the line, so `arrived` is a clean 409.
+      await act(receptionistToken, 'arrived', appt).expect(409);
     });
 
     it('absent on an expected patient records NO_SHOW on the appointment exactly once', async () => {
