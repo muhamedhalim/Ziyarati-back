@@ -25,8 +25,7 @@ import {
 } from './reconciliation/reconciliation-exception.service';
 import type { WebhookResult } from './payment-webhook.service';
 import { SubscriptionInvoiceRefundService } from '../subscription-billing/subscription-invoice-refund.service';
-
-const toCents = (v: number | string): number => Math.round(Number(v) * 100);
+import { toCents } from '../../common/utils/money.util';
 
 /** Keep attacker-influenced ids out of logs as anything but a short, plain token. */
 const safeId = (v: unknown): string =>

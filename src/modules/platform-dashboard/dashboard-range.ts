@@ -8,6 +8,7 @@ import {
 } from './dashboard.constants';
 import type { QueryDashboardRangeDto } from './dto/query-dashboard-range.dto';
 import { AppError, ErrorCode } from '../../common/errors';
+import { round2 } from '../../common/utils/money.util';
 
 const DAY_MS = 86_400_000;
 
@@ -152,10 +153,6 @@ export function compare(
     state: COMPARISON_STATE.CHANGED,
     direction,
   };
-}
-
-function round2(v: number): number {
-  return Math.round(v * 100) / 100;
 }
 
 /** Postgres `to_char` format per bucket — labels are stable, sortable strings. */

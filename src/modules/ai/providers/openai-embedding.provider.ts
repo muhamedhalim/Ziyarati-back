@@ -81,11 +81,11 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
     // Bumped v1 -> v2 (M5 — docs/CACHING_QUEUES_AUDIT.md): the cached VALUE
     // encoding changed from a JSON float array to a compact Float32 binary
     // buffer (base64), so a v1 key must never be read back as v2's format.
-    // An operator who has explicitly set AI_EMBEDDING_VERSION keeps whatever
-    // value they set — only the DEFAULT changes, so an existing deployment
-    // that never touched this var gets the bump (and a one-time full
-    // cache-miss re-warm) automatically on upgrade.
-    this.version = config.get<string>('AI_EMBEDDING_VERSION', 'v2');
+    // Read from AI_EMBEDDING_CACHE_VERSION (default v2, validated in
+    // env.validation). It used to share AI_EMBEDDING_VERSION with the knowledge
+    // content hash, whose validated default v1 silently won over this v2
+    // fallback — so the bump never took effect (CQ-06).
+    this.version = config.get<string>('AI_EMBEDDING_CACHE_VERSION', 'v2');
     this.cacheEnabled =
       String(config.get('AI_EMBEDDING_CACHE_ENABLED', 'true')) === 'true';
     this.queryTtl = Number(

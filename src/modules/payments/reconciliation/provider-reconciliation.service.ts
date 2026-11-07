@@ -37,10 +37,11 @@ import {
   mapPayoutStatus,
   toCents,
 } from './reconciliation-math';
+import { CAPTURED_PAYMENT_STATUSES, CAPTURED_PAYMENT_STATUSES_SQL } from '../payment-status-sql';
 
 const DAY_MS = 86_400_000;
 const PROVIDER = 'tap';
-const PAYMENT_PAID_LIKE = new Set(['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED']);
+const PAYMENT_PAID_LIKE = new Set<string>(CAPTURED_PAYMENT_STATUSES);
 const INVOICE_PAID_LIKE = new Set(['PAID', 'REFUNDED']);
 const PAYOUT_ID = /^[A-Za-z0-9_-]{3,64}$/;
 
@@ -681,7 +682,7 @@ export class ProviderReconciliationService {
               metadata = COALESCE(metadata, '{}'::jsonb) || $5::jsonb
         WHERE id = $1
           AND fees_reconciled_at IS NULL
-          AND status IN ('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED')`,
+          AND status IN (${CAPTURED_PAYMENT_STATUSES_SQL})`,
       [
         p.id,
         evaluation.gatewayFee,
@@ -849,14 +850,14 @@ export class ProviderReconciliationService {
         ? await this.dataSource.query(
             `SELECT id, "tenantId" AS tenant_id, gateway_payment_id, amount, paid_at FROM payments
               WHERE gateway = $1 AND gateway_payment_id IS NOT NULL
-                AND purpose = ANY($2) AND status IN ('PAID','PARTIALLY_REFUNDED','REFUNDED')
+                AND purpose = ANY($2) AND status IN (${CAPTURED_PAYMENT_STATUSES_SQL})
                 AND paid_at >= $3 AND paid_at < $4`,
             [PROVIDER, [...PLATFORM_REVENUE_PURPOSES], from, to],
           )
         : await this.dataSource.query(
             `SELECT id, "tenantId" AS tenant_id, gateway_payment_id, amount, paid_at FROM payments
               WHERE gateway = $1 AND gateway_payment_id IS NOT NULL AND "tenantId" = $5
-                AND purpose = ANY($2) AND status IN ('PAID','PARTIALLY_REFUNDED','REFUNDED')
+                AND purpose = ANY($2) AND status IN (${CAPTURED_PAYMENT_STATUSES_SQL})
                 AND paid_at >= $3 AND paid_at < $4`,
             [PROVIDER, [...CLINIC_REVENUE_PURPOSES], from, to, ctx.tenantId],
           );

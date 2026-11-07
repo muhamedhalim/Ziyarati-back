@@ -19,8 +19,7 @@ import {
   PAYMENT_OUTCOME,
   enqueuePaymentOutcome,
 } from './payment-outcome.outbox';
-
-const toCents = (v: number | string): number => Math.round(Number(v) * 100);
+import { toCents } from '../../common/utils/money.util';
 
 /** Whose consequences a finished refund triggers once it is committed. */
 export interface RefundCompletion {

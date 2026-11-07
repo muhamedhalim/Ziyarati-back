@@ -7,6 +7,8 @@
  * clinic's timezone comes from `tenants.default_timezone`; an unknown zone falls
  * back to UTC rather than throwing inside the scheduling path.
  */
+import { zonedParts, zonedWallToUtc } from '../../scheduling/timezone.util';
+
 export interface SendWindow {
   /** First allowed hour, 0–23 (inclusive). */
   startHour: number;
@@ -15,64 +17,6 @@ export interface SendWindow {
 }
 
 export const DEFAULT_SEND_WINDOW: SendWindow = { startHour: 9, endHour: 21 };
-
-interface Parts {
-  y: number;
-  m: number;
-  d: number;
-  h: number;
-  min: number;
-}
-
-function partsIn(date: Date, timeZone: string): Parts {
-  const options = {
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    hourCycle: 'h23',
-  } as const;
-  let parts: Intl.DateTimeFormatPart[];
-  try {
-    parts = new Intl.DateTimeFormat('en-US', {
-      ...options,
-      timeZone,
-    }).formatToParts(date);
-  } catch {
-    parts = new Intl.DateTimeFormat('en-US', {
-      ...options,
-      timeZone: 'UTC',
-    }).formatToParts(date);
-  }
-  const num = (t: string) => Number(parts.find((p) => p.type === t)?.value);
-  return {
-    y: num('year'),
-    m: num('month'),
-    d: num('day'),
-    h: num('hour'),
-    min: num('minute'),
-  };
-}
-
-/** The UTC instant at which a clinic's wall clock reads y-m-d h:min. */
-function utcFromLocal(
-  y: number,
-  m: number,
-  d: number,
-  h: number,
-  min: number,
-  tz: string,
-): Date {
-  const wanted = Date.UTC(y, m - 1, d, h, min);
-  let guess = wanted;
-  // Two passes settle the offset, including across a DST change.
-  for (let i = 0; i < 2; i += 1) {
-    const p = partsIn(new Date(guess), tz);
-    guess -= Date.UTC(p.y, p.m - 1, p.d, p.h, p.min) - wanted;
-  }
-  return new Date(guess);
-}
 
 export function isValidSendWindow(w: unknown): w is SendWindow {
   const x = w as SendWindow;
@@ -89,7 +33,7 @@ export function isValidSendWindow(w: unknown): w is SendWindow {
 }
 
 export function inWindow(at: Date, tz: string, w: SendWindow): boolean {
-  const { h } = partsIn(at, tz);
+  const { h } = zonedParts(at, tz);
   return h >= w.startHour && h < w.endHour;
 }
 
@@ -112,13 +56,13 @@ export function shiftIntoWindow(
 ): Date | null {
   if (inWindow(at, tz, w)) return at;
 
-  const p = partsIn(at, tz);
+  const p = zonedParts(at, tz);
   const opening = (dayOffset: number) =>
-    utcFromLocal(p.y, p.m, p.d + dayOffset, w.startHour, 0, tz);
+    zonedWallToUtc(p.y, p.mo, p.d + dayOffset, w.startHour, 0, tz);
   const closing = (dayOffset: number) =>
     // One minute before the closing hour so the result is still INSIDE the window.
     new Date(
-      utcFromLocal(p.y, p.m, p.d + dayOffset, w.endHour, 0, tz).getTime() -
+      zonedWallToUtc(p.y, p.mo, p.d + dayOffset, w.endHour, 0, tz).getTime() -
         60_000,
     );
 

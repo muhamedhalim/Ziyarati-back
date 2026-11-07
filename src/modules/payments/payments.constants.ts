@@ -242,8 +242,8 @@ export type MerchantAccountStatusValue =
 export const isProviderMerchantId = (v: unknown): v is string =>
   typeof v === 'string' && /^[A-Za-z0-9_-]{3,64}$/.test(v);
 
-/** Round monetary values to 2 decimal places (avoids float drift in totals). */
-export const round2 = (n: number): number => Math.round(Number(n) * 100) / 100;
+/** Round monetary values to 2 decimal places (avoids float drift in totals). Defined once in `common/utils/money.util`. */
+export { round2 } from '../../common/utils/money.util';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

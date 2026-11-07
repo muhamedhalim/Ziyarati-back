@@ -1,3 +1,5 @@
+import { safeZone } from '../scheduling/timezone.util';
+
 /**
  * Pure calculations behind the Notifications → Analytics tab. No I/O here, so
  * every ratio, comparison and alert rule is unit-testable without a database.
@@ -340,12 +342,4 @@ export function buildAlerts(
 }
 
 /** A tenant timezone is only used if Intl recognises it; otherwise UTC. */
-export function safeTimeZone(candidate: string | null | undefined): string {
-  if (!candidate) return 'UTC';
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: candidate });
-    return candidate;
-  } catch {
-    return 'UTC';
-  }
-}
+export const safeTimeZone = safeZone;

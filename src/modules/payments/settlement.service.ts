@@ -13,7 +13,7 @@ import { Settlement } from '../../entities/Payments/Settlement';
 import { Payment } from '../../entities/Payments/Payment';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { Branch } from '../../entities/SaaS-Core/Branch';
-import { PaymentStatus, PayoutStatus, SettlementStatus } from '../../entities/enums';
+import { PayoutStatus, SettlementStatus } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
 
 import { SettlementItemService } from './settlement-item.service';
@@ -25,6 +25,7 @@ import {
   DEFAULT_PAYMENT_CURRENCY,
   SETTLEMENT_MODE,
 } from './payments.constants';
+import { COLLECTED_PAYMENT_STATUSES } from './payment-status-sql';
 
 /**
  * Settlement batches (`settlements`).
@@ -73,7 +74,7 @@ export class SettlementService {
         .set({ settlement_status: SettlementStatus.IN_BATCH })
         .where(`"${tenantCol}" = :tenantId`, { tenantId })
         .andWhere('status IN (:...statuses)', {
-          statuses: [PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED],
+          statuses: [...COLLECTED_PAYMENT_STATUSES],
         })
         .andWhere('settlement_status = :unsettled', {
           unsettled: SettlementStatus.UNSETTLED,

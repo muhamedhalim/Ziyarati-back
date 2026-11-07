@@ -54,18 +54,13 @@ import {
   AiToolCall,
   AiToolDefinition,
 } from './providers/ai-provider.interface';
+import { AI_CONVERSATION_STATUS, AI_MESSAGE_ROLE } from './ai.constants';
 import {
-  AI_CONVERSATION_STATUS,
-  AI_MESSAGE_ROLE,
-} from './ai.constants';
-import {
-  AI_FEATURE,
   AiFeature,
   featureForChannel,
 } from './execution/ai-execution.constants';
 import {
   AiProcessingPolicyService,
-  DEFAULT_PROCESSING_DESCRIPTOR,
   ProcessingDescriptor,
 } from './execution/ai-processing-policy.service';
 import { HandoverCustomerRepliedEvent } from '../../events/handover.events';
@@ -94,6 +89,15 @@ import {
 } from './guardrails/scope-guard';
 import { describeToday } from './prompt/turn-clock';
 import { AiCostLedgerService } from './cost/ai-cost-ledger.service';
+import {
+  EmbedTiming,
+  newTurnRun,
+  newTurnState,
+  TurnAccounting,
+  TurnPlan,
+  TurnRun,
+  TurnState,
+} from './execution/ai-turn.types';
 import { AiUsageMeteringService } from './execution/ai-usage-metering.service';
 import { PRICING_STATUS } from './cost/ai-price-catalog.service';
 import { AiRequestExecutionService } from './idempotency/ai-request-execution.service';
@@ -135,14 +139,56 @@ const TOOL_LOOP_FALLBACK_TEXT =
   'Sorry, I could not finish that reply. Please send your last message again, or ask to speak with the clinic team.\n' +
   'عذرًا، لم أتمكن من إكمال الرد. يُرجى إعادة إرسال رسالتك الأخيرة أو طلب التحدث مع فريق العيادة.';
 
-interface TurnAccounting {
-  cachedInputTokens: number;
-  cachedRequestCount: number;
-  providerAttempts: number;
-  toolLoops: number;
-  costMicrousd: bigint | null;
-  pricingStatus: 'PRICED' | 'UNPRICED';
+/** Provider facts about the inbound message (WhatsApp `wamid`, media type). */
+export interface TurnOrigin {
+  waMessageId?: string;
+  messageType?: string;
 }
+
+export interface TurnUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+export type TurnLastTool = { name: string; result: Record<string, unknown> };
+
+/** The stored response of an already-completed request, replayed on a retry. */
+export interface TurnReplay {
+  message?: { ai_conversation_id?: string; content?: string } | null;
+}
+export interface SendReplay extends TurnReplay {
+  message: AiMessage;
+  retrievedChunks: number;
+  usage: TurnUsage;
+  fallback: boolean;
+  lastTool?: TurnLastTool;
+}
+export interface StreamReplay extends TurnReplay {
+  message: AiMessage;
+  retrievedChunks: number;
+  usage: TurnUsage;
+  streamed: boolean;
+  lastTool?: TurnLastTool;
+  // FND-023 — optional: a response PERSISTED before this field existed replays
+  // without it, which is fine (undefined, not a crash) — the caller already
+  // treats a missing/null id as "nothing to attach".
+  mirroredMessageId?: string | null;
+}
+/** What a scope-guard refusal answers with (same shape on both transports). */
+export interface OutOfScopeResponse {
+  message: AiMessage;
+  retrievedChunks: number;
+  usage: TurnUsage;
+  streamed: boolean;
+  fallback: boolean;
+  lastTool: TurnLastTool | undefined;
+  mirroredMessageId: string | null;
+}
+/** Runs one tool call and times it (the streaming transport brackets it with progress events). */
+type ToolRunner = (
+  ctx: ToolContext,
+  call: AiToolCall,
+) => Promise<[Record<string, unknown>, number]>;
 
 export type AiExecutionTransport =
   | 'REST'
@@ -376,6 +422,11 @@ export class AiExecutionService {
     });
   }
 
+  /**
+   * One non-streaming turn: the caller gets the whole reply once the tool loop
+   * has finished. Every stage around the provider loop is shared with
+   * `streamMessage` (see "Shared turn pipeline" below).
+   */
   async sendMessage(
     tenantId: string,
     aiConversationId: string,
@@ -385,642 +436,846 @@ export class AiExecutionService {
   ) {
     const turnStart = Date.now();
     const requestKey = dto.idempotencyKey ?? randomUUID();
-    let requestClaimed = false;
-    let providerStarted = false;
-    let quotaReserved = false;
-    let quotaFundedBy: 'plan' | 'credit' | 'none' = 'plan';
-    const channel = transport;
-    let logicalChannel = 'API';
-    let routeForMetric = 'ai.chat.api';
-    // The logical AI_FEATURE for this turn. Every call site used to pass the
-    // literal 'chat', which made AI_POWERFUL_FEATURES an all-or-nothing switch
-    // (it can only match one value) and left the cost ledger unable to tell a
-    // guest booking turn from a staff dashboard turn. `route` stays the finer
-    // key; this is the coarse, policy-facing one.
-    let featureForMetric: AiFeature = AI_FEATURE.CHAT;
-    let processing: ProcessingDescriptor = DEFAULT_PROCESSING_DESCRIPTOR;
-    let modelForMetric = 'noop';
-    let providerForMetric = 'unknown';
-    // F-20: WHO the cost/usage rows of this turn are attributed to. The conversation
-    // tenant unless a guest has chosen a clinic (see `meterTenantFor`) — assigned once
-    // that is known, so a turn that fails earlier still lands on the conversation tenant.
-    let meterTenantId = tenantId;
+    const state = newTurnState(tenantId);
     try {
-      const aiConv = await this.aiConversations.findOne({
-        where: { id: aiConversationId, tenant: { id: tenantId } },
-        relations: { agent: true, conversation: true },
+      const begun = await this.beginTurn<SendReplay>(state, {
+        tenantId,
+        aiConversationId,
+        dto,
+        channel: transport,
+        requestKey,
+        turnStart,
+        memoryLoader,
       });
-      if (!aiConv) {
-        throw new AppError(ErrorCode.NOT_FOUND, {
-          message: 'AI conversation not found',
-        });
-      }
-      if (aiConv.status !== AI_CONVERSATION_STATUS.ACTIVE) {
-        throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-          message: `Cannot send to a conversation in status "${aiConv.status}"`,
-        });
-      }
-      logicalChannel = aiConv.channel ?? 'API';
-      routeForMetric = `ai.chat.${logicalChannel.toLowerCase()}`;
-      featureForMetric = this.featureForChannel(logicalChannel);
-      const claim = await this.requests.claim(
+      if (begun.kind === 'replay') return begun.replay;
+      if (begun.kind === 'scope') return begun.response;
+      const { plan } = begun;
+
+      const run = newTurnRun(plan);
+      await this.runCompleteLoop(plan, run, (ctx, call) =>
+        this.timedToolCall(ctx, call),
+      );
+      const { assistant, totalTokens } = await this.finishTurn(plan, run);
+
+      const response = {
+        message: assistant,
+        retrievedChunks: plan.chunks.length,
+        usage: {
+          promptTokens: run.promptTokens,
+          completionTokens: run.completionTokens,
+          totalTokens,
+        },
+        fallback: run.fallback,
+        lastTool: run.lastTool,
+      };
+      await this.requests.complete(tenantId, requestKey, response);
+      return response;
+    } catch (err) {
+      throw await this.failTurn(state, err, {
+        method: 'sendMessage',
+        tenantId,
+        aiConversationId,
+        channel: transport,
+        requestKey,
+        turnStart,
+      });
+    }
+  }
+
+  // ───────────────────── Shared turn pipeline (CQ-01) ───────────────────── //
+  //
+  // `sendMessage` and `streamMessage` are two transports over ONE turn. They
+  // used to be two ~700-line copies of it, so every entitlement, scope-guard,
+  // quota or metering change had to be made twice. What is below is that turn,
+  // once; each transport keeps only how the provider's output reaches the caller.
+  //
+  //   beginTurn      claim -> gates -> quota reservation -> persist user message
+  //                  -> assemblePlan (retrieval, model, prompt, tools)
+  //   run*Loop       the provider/tool rounds (the only transport-specific part)
+  //   finishTurn     persist assistant row, settle quota, mirror, record metrics
+  //   failTurn       release quota, failure cost, request ledger, failure metric
+  //
+  // ORDER IS BEHAVIOUR here: the idempotency claim precedes quota admission, the
+  // quota reservation precedes `markProviderStarted`, and the user message is
+  // persisted only after both. `ai-execution.send-stream-parity.scenarios.spec.ts`
+  // pins it on both transports.
+
+  /**
+   * Claims the request, runs the gates, reserves quota, persists the user turn
+   * and assembles everything the provider loop needs. Returns early with the
+   * stored response (idempotent replay) or the fixed out-of-scope answer.
+   */
+  private async beginTurn<TReplay extends TurnReplay>(
+    state: TurnState,
+    p: {
+      tenantId: string;
+      aiConversationId: string;
+      dto: SendMessageDto;
+      channel: AiExecutionTransport;
+      requestKey: string;
+      turnStart: number;
+      memoryLoader?: AiMemoryContextLoader;
+      /** Stream only: provider facts about the inbound message. */
+      origin?: TurnOrigin;
+      /** Stream only: where a replayed or refused reply is emitted. */
+      onToken?: (delta: string) => void;
+    },
+  ): Promise<
+    | { kind: 'replay'; replay: TReplay }
+    | { kind: 'scope'; response: OutOfScopeResponse }
+    | { kind: 'ready'; plan: TurnPlan }
+  > {
+    const { tenantId, aiConversationId, dto, channel, requestKey } = p;
+    const aiConv = await this.aiConversations.findOne({
+      where: { id: aiConversationId, tenant: { id: tenantId } },
+      relations: { agent: true, conversation: true },
+    });
+    if (!aiConv) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'AI conversation not found',
+      });
+    }
+    if (aiConv.status !== AI_CONVERSATION_STATUS.ACTIVE) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: `Cannot send to a conversation in status "${aiConv.status}"`,
+      });
+    }
+    // The logical AI_FEATURE is the coarse, policy-facing key (AI_POWERFUL_FEATURES
+    // matches it); `route` stays the finer one. Every call site used to pass the
+    // literal 'chat', which left the cost ledger unable to tell a guest booking
+    // turn from a staff dashboard turn.
+    const logicalChannel = aiConv.channel ?? 'API';
+    state.routeForMetric = `ai.chat.${logicalChannel.toLowerCase()}`;
+    state.featureForMetric = this.featureForChannel(logicalChannel);
+
+    const claim = await this.requests.claim(
+      tenantId,
+      requestKey,
+      'chat',
+      channel,
+    );
+    if (claim === 'COMPLETED') {
+      const replay = await this.requests.completedResponse<TReplay>(
         tenantId,
         requestKey,
-        'chat',
-        channel,
       );
-      if (claim === 'COMPLETED') {
-        const replay = await this.requests.completedResponse<{
-          message: AiMessage;
-          retrievedChunks: number;
-          usage: {
-            promptTokens: number;
-            completionTokens: number;
-            totalTokens: number;
-          };
-          fallback: boolean;
-          lastTool?: { name: string; result: Record<string, unknown> };
-        }>(tenantId, requestKey);
-        if (replay) {
-          this.assertReplayBelongsTo(replay, aiConversationId);
-          return replay;
-        }
+      if (replay) {
+        this.assertReplayBelongsTo(replay, aiConversationId);
+        // AI-009 (SD-1 §Paths not needing the buffer): this content was already
+        // checked by the disclosure gate at WRITE time (a blocked turn's
+        // persisted content is already the redacted form), so it is
+        // deliberately NOT re-checked here. Streaming re-emits it so the socket
+        // still renders the stored reply.
+        if (replay.message?.content) p.onToken?.(replay.message.content);
+        return { kind: 'replay', replay };
       }
-      if (claim !== 'CLAIMED') {
-        throw new AppError(ErrorCode.CONFLICT, {
-          message:
-            claim === 'UNKNOWN'
-              ? 'A previous AI attempt has an unknown provider outcome and requires verification.'
-              : 'The same AI request is already in progress.',
-        });
-      }
-      requestClaimed = true;
-      const agent: AiAgent | undefined = aiConv.agent;
-      // When the AI session is linked to a messaging Conversation, every turn is
-      // mirrored into the unified Message timeline (see mirrorToTimeline).
-      const linkedConversationId = aiConv.conversation?.id;
-
-      // Entitlement first: "may this clinic use AI at all?" precedes "is this
-      // clinic's billing in good standing?" and "is it under its token cap?".
-      await this.assertAiEntitled(tenantId);
-
-      // FND-031: also enforced at the route level (SubscriptionAccessGuard,
-      // for the HTTP path) — repeated here so a QUEUED/worker-triggered call
-      // into this same seam is covered too.
-      await this.subscriptions.assertBillableActionAllowed(tenantId);
-
-      // HOW this turn is processed — resolved here, BEFORE the quota
-      // reservation and before a single token is spent, so a residency refusal
-      // (required region unavailable, or the tenant not entitled to it) costs
-      // nothing and lands as a clean PRE_PROVIDER failure. Residency used to be
-      // applied invisibly inside the provider's client resolution, which meant
-      // it threw only after the user message had been persisted and a RAG
-      // embedding bought.
-      //
-      // `IMMEDIATE`: a human is waiting on this reply, so it can never be
-      // routed to the asynchronous batch route regardless of feature mapping.
-      processing = await this.processingPolicy.resolve({
-        tenantId,
-        feature: featureForMetric,
-        route: routeForMetric,
-        latencyRequirement: 'IMMEDIATE',
-        dataSensitivity: 'SENSITIVE',
+    }
+    if (claim !== 'CLAIMED') {
+      throw new AppError(ErrorCode.CONFLICT, {
+        internalContext: { claimState: claim },
+        message:
+          claim === 'UNKNOWN'
+            ? 'A previous AI attempt has an unknown provider outcome and requires verification.'
+            : 'The same AI request is already in progress.',
       });
+    }
+    state.requestClaimed = true;
+    const agent: AiAgent | undefined = aiConv.agent;
+    // When the AI session is linked to a messaging Conversation, every turn is
+    // mirrored into the unified Message timeline (see mirrorToTimeline).
+    const linkedConversationId = aiConv.conversation?.id;
 
-      // F-10: an unambiguous role-change, prompt-extraction, code, creative-writing,
-      // arithmetic or trivia ask on a surface strangers reach is answered with a
-      // fixed redirect HERE — before the quota is reserved, before retrieval, before
-      // any model or tool call — so it costs nothing and cannot be talked round.
-      if (this.scopeGuardActive(channel)) {
-        const verdict = screenUserMessage(dto.content);
-        if (verdict.blocked && verdict.category) {
-          return await this.answerOutOfScope({
+    // Entitlement first: "may this clinic use AI at all?" precedes "is this
+    // clinic's billing in good standing?" and "is it under its token cap?".
+    await this.assertAiEntitled(tenantId);
+
+    // FND-031: also enforced at the route level (SubscriptionAccessGuard, for
+    // the HTTP path) — repeated here so a QUEUED/worker-triggered call into this
+    // same seam is covered too.
+    await this.subscriptions.assertBillableActionAllowed(tenantId);
+
+    // HOW this turn is processed — resolved BEFORE the quota reservation and
+    // before a single token is spent, so a residency refusal (required region
+    // unavailable, or the tenant not entitled to it) costs nothing and lands as
+    // a clean PRE_PROVIDER failure. `IMMEDIATE`: a human is waiting on this
+    // reply, so it can never be routed to the asynchronous batch route (and a
+    // batch route cannot stream).
+    state.processing = await this.processingPolicy.resolve({
+      tenantId,
+      feature: state.featureForMetric,
+      route: state.routeForMetric,
+      latencyRequirement: 'IMMEDIATE',
+      dataSensitivity: 'SENSITIVE',
+    });
+
+    // F-10: an unambiguous role-change, prompt-extraction, code, creative-writing,
+    // arithmetic or trivia ask on a surface strangers reach is answered with a
+    // fixed redirect HERE — before the quota is reserved, before retrieval,
+    // before any model or tool call — so it costs nothing and cannot be talked
+    // round.
+    if (this.scopeGuardActive(channel)) {
+      const verdict = screenUserMessage(dto.content);
+      if (verdict.blocked && verdict.category) {
+        return {
+          kind: 'scope',
+          response: await this.answerOutOfScope({
             tenantId,
             session: aiConv.session,
             aiConversationId,
             linkedConversationId,
             content: dto.content,
+            origin: p.origin,
+            onToken: p.onToken,
             requestKey,
             channel,
-            route: routeForMetric,
-            feature: featureForMetric,
-            processing,
-            turnStart,
+            route: state.routeForMetric,
+            feature: state.featureForMetric,
+            processing: state.processing,
+            turnStart: p.turnStart,
             category: verdict.category,
-          });
-        }
+          }),
+        };
       }
+    }
 
-      // Quota pre-check (blocks a tenant already over its monthly token cap).
-      // FND-034: reserves 1 token's worth of headroom ATOMICALLY (closing the
-      // check-then-act race — see UsageService.incrementIfWithinLimit). The
-      // true cost (totalTokens) is only known after the provider call
-      // completes, so the final tally below adds the REMAINDER
-      // (totalTokens - 1), and the catch block releases this reservation if
-      // the turn fails before reaching that point.
-      const admission = await this.usage.incrementIfWithinLimit(
-        tenantId,
-        USAGE_METRIC.AI_TOKENS,
-        1,
-      );
-      if (!admission.applied) {
-        throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
-          message: `Usage limit reached for ${USAGE_METRIC.AI_TOKENS} (${admission.used}/${admission.limit})`,
-          publicContext: {
-            metric: USAGE_METRIC.AI_TOKENS,
-            used: admission.used,
-            limit: admission.limit,
-            requested: 1,
-          },
-        });
-      }
-      quotaReserved = true;
-      quotaFundedBy = admission.fundedBy;
-      // From this point onward the turn can persist input, buy a RAG embedding,
-      // or execute a provider/tool. A crash has an unknown replay outcome.
-      await this.requests.markProviderStarted(tenantId, requestKey);
-      providerStarted = true;
-
-      // 1) persist the user message (own write — not held across the LLM round-trips).
-      //    Its id is this turn's identity for the tool confirmation gate (F-04).
-      const userMessage = await this.messages.save(
-        this.messages.create({
-          ai_conversation_id: aiConversationId,
-          tenant: { id: tenantId } as Tenant,
-          role: AI_MESSAGE_ROLE.USER,
-          content: dto.content,
-          tokens_used: 0,
-        }),
-      );
-      // Mirror the inbound customer turn into the unified timeline (real timestamp
-      // now, BEFORE the LLM call, so it sorts ahead of the bot reply).
-      if (linkedConversationId) {
-        await this.mirrorToTimeline(
-          tenantId,
-          linkedConversationId,
-          'CUSTOMER',
-          dto.content,
-        );
-      }
-
-      // 2) RAG retrieval (read-only) — timed for Advanced AI Monitoring.
-      const ragStart = Date.now();
-      const embedTiming: {
-        embeddingMs?: number;
-        embeddingTokens?: number;
-        embeddingCacheHits?: number;
-        retrievalMode?: 'vector' | 'keyword';
-      } = {};
-      // Knowledge is agent-OPTIONAL (chunks may be bound to an agent or left
-      // unbound), so retrieval must NOT be gated on an agent existing — that
-      // gate is what made a tenant's own Knowledge unreachable on every surface
-      // that has no Admin-provisioned agent. `retrieve` takes `string | null`
-      // and matches "this agent OR unbound", both tenant-scoped.
-      const knowledgeTenantId = await this.resolveKnowledgeScope(
-        aiConv.session,
-        tenantId,
-      );
-      meterTenantId = this.meterTenantFor(tenantId, knowledgeTenantId);
-      const chunks = await this.rag.retrieve(
-        knowledgeTenantId,
-        agent?.id ?? null,
-        dto.content,
-        undefined,
-        embedTiming,
-        { channel, aiConversationId, idempotencyKey: requestKey },
-      );
-      const ragRetrievalMs = Date.now() - ragStart;
-      // 3) Fetch a wider recent window, then let the centralized token budget
-      // retain complete recent turns rather than relying on a message count.
-      const recent = await this.messages.find({
-        where: {
-          ai_conversation_id: aiConversationId,
-          tenant: { id: tenantId },
+    // Quota pre-check (blocks a tenant already over its monthly token cap).
+    // FND-034: reserves 1 token's worth of headroom ATOMICALLY (closing the
+    // check-then-act race — see UsageService.incrementIfWithinLimit). The true
+    // cost (totalTokens) is only known after the provider call completes, so the
+    // final tally adds the REMAINDER (totalTokens - 1), and `failTurn` releases
+    // this reservation if the turn fails before reaching that point.
+    const admission = await this.usage.incrementIfWithinLimit(
+      tenantId,
+      USAGE_METRIC.AI_TOKENS,
+      1,
+    );
+    if (!admission.applied) {
+      throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
+        message: `Usage limit reached for ${USAGE_METRIC.AI_TOKENS} (${admission.used}/${admission.limit})`,
+        publicContext: {
+          metric: USAGE_METRIC.AI_TOKENS,
+          used: admission.used,
+          limit: admission.limit,
+          requested: 1,
         },
-        order: { created_at: 'DESC' },
-        take: 50,
-      });
-      const memories = memoryLoader ? await memoryLoader() : [];
-
-      // 4) WHICH model. Resolved BEFORE the prompt is assembled so the budget
-      //    can bound the prompt against the chosen model's real context window
-      //    instead of one global AI_MODEL_CONTEXT_WINDOW_TOKENS figure. The
-      //    processing descriptor is passed as a CONSTRAINT: a model that cannot
-      //    satisfy the required mode/region is substituted or refused — the
-      //    processing decision is never weakened to accommodate a model.
-      const route = routeForMetric;
-      const routed = this.modelRouter.resolve({
-        tenantId,
-        conversationId: aiConversationId,
-        legacyModel: agent?.model,
-        platformDefaultModel: await this.resolveDefaultModel(),
-        feature: featureForMetric,
-        route,
-        processing: {
-          executionMode: processing.executionMode,
-          residencyRequired: processing.residencyRequired,
-          region: processing.region,
-        },
-      });
-      // `definition` is present only when routing is active; on the flag-off
-      // path the registry is consulted directly so per-model budgeting applies
-      // either way. Always resolves now: `routed.model` is guaranteed to be a
-      // registered id on every branch.
-      const modelDefinition = routed.definition ?? findModel(routed.model);
-      const temperature = await this.resolveTemperature(agent);
-
-      // The prompt this turn ACTUALLY runs under. Computed once because two
-      // things must agree on it: what is sent to the model, and what
-      // `applyPromptDisclosureCheck` protects from being recited back. Passing
-      // the default to the former but `undefined` to the latter would have made
-      // the platform prompt the one prompt the disclosure gate did not cover.
-      const clinicDirectives = await this.loadClinicDirectives(
-        knowledgeTenantId,
-        tenantId,
-        agent,
-      );
-      const { corePrompt, clinicInstructions, effectiveSystemPrompt } =
-        this.composeSystemPrompt(channel, agent, clinicDirectives);
-      // F-10: the redirect a code reply is swapped for — set only where the guard applies.
-      const scopeRedirect = this.scopeGuardActive(channel)
-        ? scopeRefusal(dto.content)
-        : undefined;
-
-      // The booking selections this conversation already established, re-proved
-      // against the database. Pinned into the prompt so a public turn continues
-      // the flow instead of rediscovering it — tool results are not persisted as
-      // messages, so this block is the ONLY way that state survives a turn.
-      const bookingContext = await this.buildBookingContext(
-        tenantId,
-        aiConversationId,
-        channel,
-      );
-
-      const built = this.budgets.build({
-        systemPrompt: corePrompt,
-        agentInstructions: clinicInstructions,
-        clinicDirectives,
-        bookingContext,
-        ragChunks: chunks,
-        memories,
-        history: recent
-          .reverse()
-          .map((m) => ({ role: this.mapRole(m.role), content: m.content })),
-        tools: this.availableTools(channel),
-        model: modelDefinition,
-      });
-      let messages: AiChatMessage[] = built.messages;
-      const tools = built.tools;
-      let truncatedPromptTokens = this.totalTruncated(built.telemetry);
-
-      // 5) tool-calling loop: complete → execute tool calls → feed results → repeat
-      //    until the model returns a plain answer (or the iteration cap is hit).
-      const provider = this.providers.resolve(routed.model);
-      providerForMetric = provider.name;
-      modelForMetric = routed.model ?? provider.name;
-      const toolCtx: ToolContext = {
-        tenantId,
-        actorUserId: this.ctx.getUser()?.id,
-        permissions: this.ctx.getUser()?.permissions ?? [],
-        customerId: this.sessionCustomerId(aiConv.session),
-        aiConversationId,
-        conversationId: aiConv.conversation?.id,
-        // Public booking tools need the principal itself: for a guest, tenant
-        // scoping proves nothing (every guest shares the discovery tenant), so
-        // ownership is checked against `session.guestSubject`.
-        principal: this.ctx.getUser() ?? undefined,
-        channel,
-        turnId: userMessage?.id,
-        // Only what this turn offered the model may be executed (see ToolContext).
-        allowedTools: tools.map((t) => t.name),
-      };
-
-      let promptTokens = 0;
-      let completionTokens = 0;
-      let lastModel = routed.model ?? 'noop';
-      let fallback = false;
-      let finalContent = '';
-      let toolCallsCount = 0;
-      let toolSuccessCount = 0;
-      let toolFailureCount = 0;
-      let toolCallsTruncated = 0;
-      /** AI-009 (FR-087, SD-1 point 6): the disclosure check tripped and redacted this turn's reply. */
-      let promptDisclosureBlocked = false;
-      let toolExecMs = 0;
-      let lastTool:
-        | { name: string; result: Record<string, unknown> }
-        | undefined;
-      const accounting: TurnAccounting = {
-        cachedInputTokens: 0,
-        cachedRequestCount: 0,
-        providerAttempts: 0,
-        toolLoops: 0,
-        costMicrousd: 0n,
-        pricingStatus: PRICING_STATUS.PRICED,
-      };
-
-      for (let i = 0; i <= MAX_TOOL_ITERATIONS; i += 1) {
-        // F-15: the round after the last tool round is the tool-less wrap-up.
-        const wrapUp = i === MAX_TOOL_ITERATIONS;
-        if (wrapUp) {
-          messages = [
-            ...messages,
-            { role: 'system', content: TOOL_BUDGET_SPENT_NOTICE },
-          ];
-        }
-        const fitted = this.budgets.fitRuntime(
-          messages,
-          wrapUp ? [] : tools,
-          modelDefinition,
-        );
-        messages = fitted.messages;
-        truncatedPromptTokens += fitted.truncatedTokens;
-        const completion = await provider.complete({
-          tenantId,
-          model: routed.model,
-          temperature,
-          // Capabilities travel WITH the request: a reasoning model rejects an
-          // explicit temperature outright, so the agent's configured value must
-          // be dropped by the provider rather than sent and 400'd.
-          supportsTemperature: modelDefinition?.supportsTemperature,
-          reasoningEffort: modelDefinition?.reasoningEffort,
-          messages,
-          tools: wrapUp ? [] : tools,
-          maxOutputTokens: this.budgets.maxOutputTokens,
-          idempotencyKey: `${requestKey}:loop:${i}`,
-          feature: featureForMetric,
-          route,
-          channel,
-        });
-        promptTokens += completion.promptTokens;
-        completionTokens += completion.completionTokens;
-        lastModel = completion.model;
-        fallback = completion.fallback ?? fallback;
-        accounting.cachedInputTokens += completion.cachedPromptTokens ?? 0;
-        if ((completion.cachedPromptTokens ?? 0) > 0)
-          accounting.cachedRequestCount += 1;
-        accounting.providerAttempts += completion.providerAttempts ?? 1;
-        await this.recordCompletionCost({
-          tenantId: meterTenantId,
-          aiConversationId,
-          requestKey,
-          channel,
-          route,
-          feature: featureForMetric,
-          loop: i,
-          provider: provider.name,
-          completion,
-          accounting,
-          processing,
-        });
-
-        // A wrap-up completion never runs tools, whatever the provider sent back.
-        const calls = wrapUp ? [] : (completion.toolCalls ?? []);
-        if (calls.length === 0) {
-          // AI-009 (FR-043, FR-045): checked before persistence and before
-          // return, so both the persisted message and the client-visible
-          // reply carry the redacted form when this trips.
-          const checked = this.applyPromptDisclosureCheck(
-            wrapUp
-              ? completion.content?.trim() || TOOL_LOOP_FALLBACK_TEXT
-              : completion.content,
-            effectiveSystemPrompt,
-            tools,
-            scopeRedirect,
-          );
-          finalContent = checked.content;
-          promptDisclosureBlocked = checked.blocked;
-          if (checked.scopeBlocked)
-            this.logScopeBlock(tenantId, aiConversationId, 'reply-code');
-          break;
-        }
-        accounting.toolLoops += 1;
-
-        // Record the assistant's tool-call turn, execute each call, feed results back.
-        messages.push({
-          role: 'assistant',
-          content: completion.content || null,
-          tool_calls: calls,
-        });
-        // AI-023 (FR-048, FR-049): calls beyond the fan-out cap are refused
-        // deterministically below, never silently dropped from the transcript.
-        const { accepted, refused } = this.capToolCalls(calls);
-        toolCallsTruncated += refused.length;
-        for (const call of refused) {
-          messages.push({
-            role: 'tool',
-            tool_call_id: call.id,
-            name: call.name,
-            content: this.fanOutRefusalMessage(),
-          });
-        }
-        for (const call of accepted) {
-          const [result, ms] = await this.timedToolCall(toolCtx, call);
-          toolCallsCount += 1;
-          toolExecMs += ms;
-          if (result.success === false) toolFailureCount += 1;
-          else toolSuccessCount += 1;
-          lastTool = { name: call.name, result };
-          const toolOutput = this.budgets.truncateToolResult(result);
-          truncatedPromptTokens += toolOutput.truncatedTokens;
-          messages.push({
-            role: 'tool',
-            tool_call_id: call.id,
-            name: call.name,
-            content: toolOutput.content,
-          });
-        }
-        // A select_* (or a city-recording search_clinics) just moved the
-        // server-side selection on. Re-prove it and replace the pinned block so
-        // the next iteration reads one consistent account of the booking.
-        messages = await this.refreshBookingContext(
-          messages,
-          tenantId,
-          aiConversationId,
-          accepted,
-        );
-      }
-      modelForMetric = lastModel;
-
-      // 5) persist the assistant message + meter usage/cost in one short transaction.
-      const totalTokens = promptTokens + completionTokens;
-      const costUsd = AiCostLedgerService.toUsdNumber(accounting.costMicrousd);
-      const assistant = await this.metering.persistAssistantTurn({
-        tenantId,
-        meterTenantId,
-        aiConversationId,
-        agentId: agent?.id ?? null,
-        content: finalContent,
-        completionTokens,
-        totalTokens,
-      });
-
-      // 1 was already reserved atomically by the pre-check above — settle only
-      // the remainder (see AiUsageMeteringService.settleTokens).
-      await this.metering.settleTokens(tenantId, totalTokens, quotaFundedBy);
-
-      // Mirror the bot reply into the unified timeline (after the assistant row is
-      // committed, so its timestamp follows the customer turn).
-      if (linkedConversationId && finalContent) {
-        await this.mirrorToTimeline(
-          tenantId,
-          linkedConversationId,
-          'BOT',
-          finalContent,
-        );
-      }
-
-      await this.metrics.record({
-        tenantId: meterTenantId,
-        aiConversationId,
-        channel,
-        model: lastModel,
-        feature: featureForMetric,
-        route,
-        idempotencyKey: requestKey,
-        streamed: false,
-        fallback,
-        success: true,
-        promptTokens,
-        completionTokens,
-        cachedInputTokens: accounting.cachedInputTokens,
-        embeddingTokens: embedTiming.embeddingTokens,
-        costUsd,
-        costMicrousd: accounting.costMicrousd,
-        pricingStatus: accounting.pricingStatus,
-        toolLoopCount: accounting.toolLoops,
-        providerAttempts: accounting.providerAttempts,
-        cachedRequestCount:
-          accounting.cachedRequestCount + (embedTiming.embeddingCacheHits ?? 0),
-        truncatedPromptTokens,
-        ragRetrievalMs,
-        embeddingMs: embedTiming.embeddingMs,
-        retrievalMode: embedTiming.retrievalMode,
-        toolCallsCount,
-        toolSuccessCount,
-        toolFailureCount,
-        toolCallsTruncated,
-        promptDisclosureBlocked,
-        toolExecMs,
-        totalLatencyMs: Date.now() - turnStart,
-        // AI-016/AI-017 (M2, FR-030, FR-033, FR-034): same id as the
-        // ai_tool_calls rows for this turn; acting STAFF principal only —
-        // explicit null for guests (never their own principal id), a
-        // value, not an omission. `getUser()` returns the guest's own
-        // synthesized principal during a guest turn (it is set via the
-        // same `setPrincipal` staff turns use), so `.guest` must be
-        // checked — matching the realtime gateway's identical guard.
-        correlationId: this.ctx.getCorrelationId(),
-        actorUserId: this.ctx.getUser()?.guest
-          ? null
-          : (this.ctx.getUser()?.id ?? null),
-        processing,
-      });
-
-      const response = {
-        message: assistant,
-        retrievedChunks: chunks.length,
-        usage: { promptTokens, completionTokens, totalTokens },
-        fallback,
-        lastTool,
-      };
-      await this.requests.complete(tenantId, requestKey, response);
-      return response;
-    } catch (err) {
-      if (quotaReserved) {
-        // FND-034: the turn didn't reach the final tally, so the 1-token
-        // reservation above was never topped up or consumed — release it.
-        // Best-effort: a release failure must not mask the real error.
-        await this.usage
-          .release(tenantId, USAGE_METRIC.AI_TOKENS, 1, quotaFundedBy)
-          .catch(() => undefined);
-      }
-      if (providerStarted) {
-        await this.costs.record({
-          tenantId: meterTenantId,
-          aiConversationId,
-          idempotencyKey: `${requestKey}:failure`,
-          requestKind: 'CHAT',
-          provider: providerForMetric,
-          model: modelForMetric,
-          feature: featureForMetric,
-          route: routeForMetric,
-          channel,
-          executionMode: processing.executionMode,
-          region: processing.region,
-          success: false,
-          errorCode: 'UNKNOWN_PROVIDER_OUTCOME',
-          quote: {
-            status: PRICING_STATUS.UNPRICED,
-            provider: providerForMetric,
-            requestedModel: modelForMetric,
-            executionMode: 'STANDARD',
-            costMicrousd: null,
-          },
-        });
-      }
-      if (requestClaimed) {
-        await this.requests
-          .fail(
-            tenantId,
-            requestKey,
-            providerStarted
-              ? 'UNKNOWN_OUTCOME'
-              : err instanceof AppError
-                ? 'FAILED_PERMANENT'
-                : 'FAILED_RETRYABLE',
-            providerStarted
-              ? 'PROVIDER_OR_POST_PROVIDER_FAILURE'
-              : err instanceof AppError
-                ? 'PERMANENT_PRE_PROVIDER_FAILURE'
-                : 'RETRYABLE_PRE_PROVIDER_FAILURE',
-          )
-          .catch(() => undefined);
-      }
-      await this.metrics.record({
-        tenantId: meterTenantId,
-        aiConversationId,
-        channel,
-        model: modelForMetric,
-        streamed: false,
-        fallback: false,
-        success: false,
-        errorMessage: providerStarted
-          ? 'AI_PROVIDER_OR_POST_PROVIDER_FAILURE'
-          : 'AI_PRE_PROVIDER_FAILURE',
-        promptTokens: 0,
-        completionTokens: 0,
-        costUsd: null,
-        toolCallsCount: 0,
-        toolSuccessCount: 0,
-        toolFailureCount: 0,
-        toolCallsTruncated: 0,
-        promptDisclosureBlocked: false,
-        toolExecMs: 0,
-        totalLatencyMs: Date.now() - turnStart,
-        // AI-016/AI-017 (M2, FR-030, FR-033, FR-034): same id as the
-        // ai_tool_calls rows for this turn; acting STAFF principal only —
-        // explicit null for guests (never their own principal id), a
-        // value, not an omission. `getUser()` returns the guest's own
-        // synthesized principal during a guest turn (it is set via the
-        // same `setPrincipal` staff turns use), so `.guest` must be
-        // checked — matching the realtime gateway's identical guard.
-        correlationId: this.ctx.getCorrelationId(),
-        actorUserId: this.ctx.getUser()?.guest
-          ? null
-          : (this.ctx.getUser()?.id ?? null),
-        processing,
-      });
-      throw this.failedTurn(err, {
-        method: 'sendMessage',
-        tenantId,
-        aiConversationId,
-        channel,
-        providerStarted,
-        model: modelForMetric,
-        provider: providerForMetric,
       });
     }
+    state.quotaReserved = true;
+    state.quotaFundedBy = admission.fundedBy;
+    // From this point onward the turn can persist input, buy a RAG embedding, or
+    // execute a provider/tool. A crash has an unknown replay outcome.
+    await this.requests.markProviderStarted(tenantId, requestKey);
+    state.providerStarted = true;
+
+    // Persist the user message (own write — not held across the LLM round-trips).
+    // Its id is this turn's identity for the tool confirmation gate (F-04).
+    const userMessage = await this.messages.save(
+      this.messages.create({
+        ai_conversation_id: aiConversationId,
+        tenant: { id: tenantId } as Tenant,
+        role: AI_MESSAGE_ROLE.USER,
+        content: dto.content,
+        tokens_used: 0,
+      }),
+    );
+    // Mirror the inbound customer turn into the unified timeline (real timestamp
+    // now, BEFORE the LLM call, so it sorts ahead of the bot reply).
+    if (linkedConversationId) {
+      await this.mirrorToTimeline(
+        tenantId,
+        linkedConversationId,
+        'CUSTOMER',
+        dto.content,
+        p.origin,
+      );
+    }
+
+    return {
+      kind: 'ready',
+      plan: await this.assemblePlan(state, p, {
+        aiConv,
+        agent,
+        linkedConversationId,
+        userMessage,
+      }),
+    };
+  }
+
+  /** Retrieval, model routing, prompt and tool assembly for an admitted turn. */
+  private async assemblePlan(
+    state: TurnState,
+    p: {
+      tenantId: string;
+      aiConversationId: string;
+      dto: SendMessageDto;
+      channel: AiExecutionTransport;
+      requestKey: string;
+      turnStart: number;
+      memoryLoader?: AiMemoryContextLoader;
+    },
+    s: {
+      aiConv: AiConversation;
+      agent: AiAgent | undefined;
+      linkedConversationId: string | undefined;
+      userMessage: AiMessage;
+    },
+  ): Promise<TurnPlan> {
+    const { tenantId, aiConversationId, dto, channel, requestKey } = p;
+    const { aiConv, agent, linkedConversationId, userMessage } = s;
+
+    // RAG retrieval (read-only) — timed for Advanced AI Monitoring.
+    const ragStart = Date.now();
+    const embedTiming: EmbedTiming = {};
+    // Knowledge is agent-OPTIONAL (chunks may be bound to an agent or left
+    // unbound), so retrieval must NOT be gated on an agent existing — that gate
+    // is what made a tenant's own Knowledge unreachable on every surface that has
+    // no Admin-provisioned agent. `retrieve` takes `string | null` and matches
+    // "this agent OR unbound", both tenant-scoped.
+    const knowledgeTenantId = await this.resolveKnowledgeScope(
+      aiConv.session,
+      tenantId,
+    );
+    state.meterTenantId = this.meterTenantFor(tenantId, knowledgeTenantId);
+    const chunks = await this.rag.retrieve(
+      knowledgeTenantId,
+      agent?.id ?? null,
+      dto.content,
+      undefined,
+      embedTiming,
+      { channel, aiConversationId, idempotencyKey: requestKey },
+    );
+    const ragRetrievalMs = Date.now() - ragStart;
+    // Fetch a wider recent window, then let the centralized token budget retain
+    // complete recent turns rather than relying on a message count.
+    const recent = await this.messages.find({
+      where: {
+        ai_conversation_id: aiConversationId,
+        tenant: { id: tenantId },
+      },
+      order: { created_at: 'DESC' },
+      take: 50,
+    });
+    const memories = p.memoryLoader ? await p.memoryLoader() : [];
+
+    // WHICH model. Resolved BEFORE the prompt is assembled so the budget can
+    // bound the prompt against the chosen model's real context window. The
+    // processing descriptor is passed as a CONSTRAINT: a model that cannot
+    // satisfy the required mode/region is substituted or refused — the
+    // processing decision is never weakened to accommodate a model.
+    const route = state.routeForMetric;
+    const routed = this.modelRouter.resolve({
+      tenantId,
+      conversationId: aiConversationId,
+      legacyModel: agent?.model,
+      platformDefaultModel: await this.resolveDefaultModel(),
+      feature: state.featureForMetric,
+      route,
+      processing: {
+        executionMode: state.processing.executionMode,
+        residencyRequired: state.processing.residencyRequired,
+        region: state.processing.region,
+      },
+    });
+    // `definition` is present only when routing is active; on the flag-off path
+    // the registry is consulted directly so per-model budgeting applies either
+    // way.
+    const modelDefinition = routed.definition ?? findModel(routed.model);
+
+    // The prompt this turn ACTUALLY runs under. Computed once because two things
+    // must agree on it: what is sent to the model, and what
+    // `applyPromptDisclosureCheck` protects from being recited back.
+    const clinicDirectives = await this.loadClinicDirectives(
+      knowledgeTenantId,
+      tenantId,
+      agent,
+    );
+    const { corePrompt, clinicInstructions, effectiveSystemPrompt } =
+      this.composeSystemPrompt(channel, agent, clinicDirectives);
+    // F-10: the redirect a code reply is swapped for — set only where the guard applies.
+    const scopeRedirect = this.scopeGuardActive(channel)
+      ? scopeRefusal(dto.content)
+      : undefined;
+
+    // The booking selections this conversation already established, re-proved
+    // against the database and pinned into the prompt so a public turn continues
+    // the flow instead of rediscovering it — tool results are not persisted as
+    // messages, so this block is the ONLY way that state survives a turn.
+    const bookingContext = await this.buildBookingContext(
+      tenantId,
+      aiConversationId,
+      channel,
+    );
+
+    const built = this.budgets.build({
+      systemPrompt: corePrompt,
+      agentInstructions: clinicInstructions,
+      clinicDirectives,
+      bookingContext,
+      ragChunks: chunks,
+      memories,
+      history: recent
+        .reverse()
+        .map((m) => ({ role: this.mapRole(m.role), content: m.content })),
+      tools: this.availableTools(channel),
+      model: modelDefinition,
+    });
+
+    const provider = this.providers.resolve(routed.model);
+    state.providerForMetric = provider.name;
+    state.modelForMetric = routed.model ?? provider.name;
+    const temperature = await this.resolveTemperature(agent);
+    const tools = built.tools;
+    const toolCtx: ToolContext = {
+      tenantId,
+      actorUserId: this.ctx.getUser()?.id,
+      permissions: this.ctx.getUser()?.permissions ?? [],
+      customerId: this.sessionCustomerId(aiConv.session),
+      aiConversationId,
+      conversationId: aiConv.conversation?.id,
+      // Public booking tools need the principal itself: for a guest, tenant
+      // scoping proves nothing (every guest shares the discovery tenant), so
+      // ownership is checked against `session.guestSubject`.
+      principal: this.ctx.getUser() ?? undefined,
+      channel,
+      turnId: userMessage?.id,
+      // Only what this turn offered the model may be executed (see ToolContext).
+      allowedTools: tools.map((t) => t.name),
+    };
+
+    return {
+      state,
+      tenantId,
+      aiConversationId,
+      requestKey,
+      channel,
+      turnStart: p.turnStart,
+      agent,
+      linkedConversationId,
+      chunks,
+      embedTiming,
+      ragRetrievalMs,
+      messages: built.messages,
+      tools,
+      truncatedPromptTokens: this.totalTruncated(built.telemetry),
+      model: routed.model,
+      modelDefinition,
+      route,
+      temperature,
+      effectiveSystemPrompt,
+      scopeRedirect,
+      provider,
+      toolCtx,
+    };
+  }
+
+  /** F-15: the round after the last tool round — or past a deadline — is the tool-less wrap-up. */
+  private isWrapUp(loop: number, deadlineAt?: number): boolean {
+    return (
+      loop === MAX_TOOL_ITERATIONS ||
+      (deadlineAt !== undefined && Date.now() >= deadlineAt)
+    );
+  }
+
+  /** Start of a provider round: the wrap-up notice (when due), then the runtime budget fit. */
+  private fitRound(plan: TurnPlan, run: TurnRun, wrapUp: boolean): void {
+    if (wrapUp) {
+      run.messages = [
+        ...run.messages,
+        { role: 'system', content: TOOL_BUDGET_SPENT_NOTICE },
+      ];
+    }
+    const fitted = this.budgets.fitRuntime(
+      run.messages,
+      wrapUp ? [] : plan.tools,
+      plan.modelDefinition,
+    );
+    run.messages = fitted.messages;
+    run.truncatedPromptTokens += fitted.truncatedTokens;
+  }
+
+  /** The provider request for one round — identical for `complete()` and `stream()`. */
+  private providerRequest(
+    plan: TurnPlan,
+    run: TurnRun,
+    loop: number,
+    wrapUp: boolean,
+  ) {
+    return {
+      tenantId: plan.tenantId,
+      model: plan.model,
+      temperature: plan.temperature,
+      // Capabilities travel WITH the request: a reasoning model rejects an
+      // explicit temperature outright, so the agent's configured value must be
+      // dropped by the provider rather than sent and 400'd.
+      supportsTemperature: plan.modelDefinition?.supportsTemperature,
+      reasoningEffort: plan.modelDefinition?.reasoningEffort,
+      messages: run.messages,
+      tools: wrapUp ? [] : plan.tools,
+      maxOutputTokens: this.budgets.maxOutputTokens,
+      idempotencyKey: `${plan.requestKey}:loop:${loop}`,
+      feature: plan.state.featureForMetric,
+      route: plan.route,
+      channel: plan.channel,
+    };
+  }
+
+  /** Cache/attempt accounting and the cost-ledger row for one provider round. */
+  private async accountRound(
+    plan: TurnPlan,
+    run: TurnRun,
+    loop: number,
+    usage: Pick<
+      AiCompletionResult,
+      | 'model'
+      | 'promptTokens'
+      | 'completionTokens'
+      | 'cachedPromptTokens'
+      | 'cacheWriteTokens'
+      | 'providerAttempts'
+    >,
+  ): Promise<void> {
+    run.accounting.cachedInputTokens += usage.cachedPromptTokens ?? 0;
+    if ((usage.cachedPromptTokens ?? 0) > 0)
+      run.accounting.cachedRequestCount += 1;
+    run.accounting.providerAttempts += usage.providerAttempts ?? 1;
+    await this.recordCompletionCost({
+      tenantId: plan.state.meterTenantId,
+      aiConversationId: plan.aiConversationId,
+      requestKey: plan.requestKey,
+      channel: plan.channel,
+      route: plan.route,
+      feature: plan.state.featureForMetric,
+      loop,
+      provider: plan.provider.name,
+      completion: usage,
+      accounting: run.accounting,
+      processing: plan.state.processing,
+    });
+  }
+
+  /**
+   * Records the assistant's tool-call turn, executes each accepted call, feeds
+   * the results back, and re-proves the booking context if a selection moved.
+   * AI-023 (FR-048, FR-049): calls beyond the fan-out cap are refused
+   * deterministically, never silently dropped from the transcript.
+   */
+  private async runToolRound(
+    plan: TurnPlan,
+    run: TurnRun,
+    assistantContent: string,
+    calls: AiToolCall[],
+    runTool: ToolRunner,
+  ): Promise<void> {
+    run.accounting.toolLoops += 1;
+    run.messages.push({
+      role: 'assistant',
+      content: assistantContent || null,
+      tool_calls: calls,
+    });
+    const { accepted, refused } = this.capToolCalls(calls);
+    run.toolCallsTruncated += refused.length;
+    for (const call of refused) {
+      run.messages.push({
+        role: 'tool',
+        tool_call_id: call.id,
+        name: call.name,
+        content: this.fanOutRefusalMessage(),
+      });
+    }
+    for (const call of accepted) {
+      const [result, ms] = await runTool(plan.toolCtx, call);
+      run.toolCallsCount += 1;
+      run.toolExecMs += ms;
+      if (result.success === false) run.toolFailureCount += 1;
+      else run.toolSuccessCount += 1;
+      run.lastTool = { name: call.name, result };
+      const toolOutput = this.budgets.truncateToolResult(result);
+      run.truncatedPromptTokens += toolOutput.truncatedTokens;
+      run.messages.push({
+        role: 'tool',
+        tool_call_id: call.id,
+        name: call.name,
+        content: toolOutput.content,
+      });
+    }
+    // A select_* (or a city-recording search_clinics) just moved the server-side
+    // selection on. Re-prove it and replace the pinned block so the next
+    // iteration reads one consistent account of the booking.
+    run.messages = await this.refreshBookingContext(
+      run.messages,
+      plan.tenantId,
+      plan.aiConversationId,
+      accepted,
+    );
+  }
+
+  /**
+   * The `complete()`-based tool loop: complete -> execute tool calls -> feed
+   * results -> repeat until the model returns a plain answer or the iteration
+   * cap is hit. Used by `sendMessage`, and by `streamMessage` when the provider
+   * cannot stream (the Noop fallback).
+   */
+  private async runCompleteLoop(
+    plan: TurnPlan,
+    run: TurnRun,
+    runTool: ToolRunner,
+    deadlineAt?: number,
+  ): Promise<void> {
+    for (let i = 0; i <= MAX_TOOL_ITERATIONS; i += 1) {
+      const wrapUp = this.isWrapUp(i, deadlineAt);
+      this.fitRound(plan, run, wrapUp);
+      const completion = await plan.provider.complete(
+        this.providerRequest(plan, run, i, wrapUp),
+      );
+      run.promptTokens += completion.promptTokens;
+      run.completionTokens += completion.completionTokens;
+      run.usageFromProvider = true;
+      run.lastModel = completion.model;
+      run.fallback = completion.fallback ?? run.fallback;
+      await this.accountRound(plan, run, i, completion);
+
+      // A wrap-up completion never runs tools, whatever the provider sent back.
+      const calls = wrapUp ? [] : (completion.toolCalls ?? []);
+      if (calls.length === 0) {
+        // AI-009 (FR-043, FR-045): checked before persistence and before
+        // return, so both the persisted message and the client-visible reply
+        // carry the redacted form when this trips.
+        const checked = this.applyPromptDisclosureCheck(
+          wrapUp
+            ? completion.content?.trim() || TOOL_LOOP_FALLBACK_TEXT
+            : completion.content,
+          plan.effectiveSystemPrompt,
+          plan.tools,
+          plan.scopeRedirect,
+        );
+        run.content = checked.content;
+        run.promptDisclosureBlocked = checked.blocked;
+        if (checked.scopeBlocked)
+          this.logScopeBlock(
+            plan.tenantId,
+            plan.aiConversationId,
+            'reply-code',
+          );
+        return;
+      }
+      await this.runToolRound(plan, run, completion.content, calls, runTool);
+    }
+  }
+
+  /**
+   * Persists the assistant row, settles the quota, mirrors the reply into the
+   * timeline and records the turn metric. Returns what the transports need to
+   * build their own response.
+   */
+  private async finishTurn(
+    plan: TurnPlan,
+    run: TurnRun,
+  ): Promise<{
+    assistant: AiMessage;
+    totalTokens: number;
+    mirroredMessageId: string | null;
+  }> {
+    const { state, tenantId, aiConversationId, requestKey } = plan;
+    state.modelForMetric = run.lastModel;
+    const totalTokens = run.promptTokens + run.completionTokens;
+    const costUsd = AiCostLedgerService.toUsdNumber(
+      run.accounting.costMicrousd,
+    );
+    // Persist the assistant message + meter usage/cost in one short transaction.
+    const assistant = await this.metering.persistAssistantTurn({
+      tenantId,
+      meterTenantId: state.meterTenantId,
+      aiConversationId,
+      agentId: plan.agent?.id ?? null,
+      content: run.content,
+      completionTokens: run.completionTokens,
+      totalTokens,
+    });
+
+    // 1 was already reserved atomically by the pre-check — settle only the
+    // remainder (see AiUsageMeteringService.settleTokens).
+    await this.metering.settleTokens(
+      tenantId,
+      totalTokens,
+      state.quotaFundedBy,
+    );
+
+    // Mirror the bot reply into the unified timeline (after the assistant row is
+    // committed, so its timestamp follows the customer turn).
+    let mirroredMessageId: string | null = null;
+    if (plan.linkedConversationId && run.content) {
+      const mirrored = await this.mirrorToTimeline(
+        tenantId,
+        plan.linkedConversationId,
+        'BOT',
+        run.content,
+      );
+      mirroredMessageId = mirrored?.id ?? null;
+    }
+
+    await this.metrics.record({
+      tenantId: state.meterTenantId,
+      aiConversationId,
+      channel: plan.channel,
+      model: run.lastModel,
+      feature: state.featureForMetric,
+      route: plan.route,
+      idempotencyKey: requestKey,
+      streamed: run.streamed,
+      fallback: run.fallback,
+      success: true,
+      promptTokens: run.promptTokens,
+      completionTokens: run.completionTokens,
+      cachedInputTokens: run.accounting.cachedInputTokens,
+      embeddingTokens: plan.embedTiming.embeddingTokens,
+      costUsd,
+      costMicrousd: run.accounting.costMicrousd,
+      pricingStatus: run.accounting.pricingStatus,
+      toolLoopCount: run.accounting.toolLoops,
+      providerAttempts: run.accounting.providerAttempts,
+      cachedRequestCount:
+        run.accounting.cachedRequestCount +
+        (plan.embedTiming.embeddingCacheHits ?? 0),
+      truncatedPromptTokens: run.truncatedPromptTokens,
+      ragRetrievalMs: plan.ragRetrievalMs,
+      embeddingMs: plan.embedTiming.embeddingMs,
+      retrievalMode: plan.embedTiming.retrievalMode,
+      toolCallsCount: run.toolCallsCount,
+      toolSuccessCount: run.toolSuccessCount,
+      toolFailureCount: run.toolFailureCount,
+      toolCallsTruncated: run.toolCallsTruncated,
+      promptDisclosureBlocked: run.promptDisclosureBlocked,
+      toolExecMs: run.toolExecMs,
+      firstTokenMs: run.firstTokenMs,
+      streamingDurationMs: run.streamingDurationMs,
+      totalLatencyMs: Date.now() - plan.turnStart,
+      ...this.metricActor(),
+      processing: state.processing,
+    });
+    return { assistant, totalTokens, mirroredMessageId };
+  }
+
+  /**
+   * AI-016/AI-017 (M2, FR-030, FR-033, FR-034): same id as the ai_tool_calls rows
+   * for this turn; acting STAFF principal only — explicit null for guests (never
+   * their own principal id), a value, not an omission. `getUser()` returns the
+   * guest's own synthesized principal during a guest turn (it is set via the same
+   * `setPrincipal` staff turns use), so `.guest` must be checked — matching the
+   * realtime gateway's identical guard.
+   */
+  private metricActor(): {
+    correlationId: string | null;
+    actorUserId: string | null;
+  } {
+    return {
+      correlationId: this.ctx.getCorrelationId(),
+      actorUserId: this.ctx.getUser()?.guest
+        ? null
+        : (this.ctx.getUser()?.id ?? null),
+    };
+  }
+
+  /**
+   * Unwinds a failed turn and returns the error to throw. Best-effort at every
+   * step that must not mask the real error; the failure cost row and failure
+   * metric are written whether the failure came before or after the provider.
+   */
+  private async failTurn(
+    state: TurnState,
+    err: unknown,
+    p: {
+      method: 'sendMessage' | 'streamMessage';
+      tenantId: string;
+      aiConversationId: string;
+      channel: AiExecutionTransport;
+      requestKey: string;
+      turnStart: number;
+    },
+  ): Promise<AppError> {
+    const { tenantId, aiConversationId, channel, requestKey } = p;
+    if (state.quotaReserved) {
+      // FND-034: the turn didn't reach the final tally, so the 1-token
+      // reservation was never topped up or consumed — release it. Best-effort: a
+      // release failure must not mask the real error.
+      await this.usage
+        .release(tenantId, USAGE_METRIC.AI_TOKENS, 1, state.quotaFundedBy)
+        .catch(() => undefined);
+    }
+    if (state.providerStarted) {
+      await this.costs.record({
+        tenantId: state.meterTenantId,
+        aiConversationId,
+        idempotencyKey: `${requestKey}:failure`,
+        requestKind: 'CHAT',
+        provider: state.providerForMetric,
+        model: state.modelForMetric,
+        feature: state.featureForMetric,
+        route: state.routeForMetric,
+        channel,
+        executionMode: state.processing.executionMode,
+        region: state.processing.region,
+        success: false,
+        errorCode: 'UNKNOWN_PROVIDER_OUTCOME',
+        quote: {
+          status: PRICING_STATUS.UNPRICED,
+          provider: state.providerForMetric,
+          requestedModel: state.modelForMetric,
+          executionMode: 'STANDARD',
+          costMicrousd: null,
+        },
+      });
+    }
+    if (state.requestClaimed) {
+      await this.requests
+        .fail(
+          tenantId,
+          requestKey,
+          state.providerStarted
+            ? 'UNKNOWN_OUTCOME'
+            : err instanceof AppError
+              ? 'FAILED_PERMANENT'
+              : 'FAILED_RETRYABLE',
+          state.providerStarted
+            ? 'PROVIDER_OR_POST_PROVIDER_FAILURE'
+            : err instanceof AppError
+              ? 'PERMANENT_PRE_PROVIDER_FAILURE'
+              : 'RETRYABLE_PRE_PROVIDER_FAILURE',
+        )
+        .catch(() => undefined);
+    }
+    await this.metrics.record({
+      tenantId: state.meterTenantId,
+      aiConversationId,
+      channel,
+      model: state.modelForMetric,
+      streamed: false,
+      fallback: false,
+      success: false,
+      errorMessage: state.providerStarted
+        ? 'AI_PROVIDER_OR_POST_PROVIDER_FAILURE'
+        : 'AI_PRE_PROVIDER_FAILURE',
+      promptTokens: 0,
+      completionTokens: 0,
+      costUsd: null,
+      toolCallsCount: 0,
+      toolSuccessCount: 0,
+      toolFailureCount: 0,
+      toolCallsTruncated: 0,
+      promptDisclosureBlocked: false,
+      toolExecMs: 0,
+      totalLatencyMs: Date.now() - p.turnStart,
+      ...this.metricActor(),
+      processing: state.processing,
+    });
+    return this.failedTurn(err, {
+      method: p.method,
+      tenantId,
+      aiConversationId,
+      channel,
+      providerStarted: state.providerStarted,
+      model: state.modelForMetric,
+      provider: state.providerForMetric,
+    });
   }
 
   /**
@@ -1369,10 +1624,10 @@ export class AiExecutionService {
   }
 
   /**
-   * Streaming variant of a turn (Feature 2). Reuses the SAME RAG retrieval,
-   * prompt assembly and — crucially — the SAME persistence + usage/cost metering
-   * + timeline mirroring helpers as `sendMessage` (this method lives in the same
-   * class), so no business logic is duplicated.
+   * Streaming variant of a turn (Feature 2). Runs the SAME shared pipeline as
+   * `sendMessage` (see "Shared turn pipeline" above): the same claim, gates,
+   * retrieval, prompt assembly, tool loop, persistence, metering, timeline
+   * mirroring and failure unwinding — only the provider round differs.
    *
    * Also runs the SAME tool-calling loop as `sendMessage` (discovery/booking +
    * the Dashboard Assistant's admin tools) — a streaming-capable provider
@@ -1393,9 +1648,7 @@ export class AiExecutionService {
      * is bound from HTTP request bodies and a client must never be able to
      * assert someone else's `wa_message_id` (it is a uniqueness/dedup key).
      */
-    origin?: {
-      waMessageId?: string;
-      messageType?: string;
+    origin?: TurnOrigin & {
       /** Epoch ms after which no further tool round starts (WhatsApp turns). */
       deadlineAt?: number;
     },
@@ -1415,15 +1668,10 @@ export class AiExecutionService {
      * Runs one tool call, bracketed by its progress signal.
      *
      * A local wrapper rather than a change to `timedToolCall`, which is shared
-     * with the non-streaming `sendMessage` path that has no listener to notify
-     * — widening it there would mean threading a parameter through a method
-     * whose other caller can never use it. `finally` guarantees the client's
-     * status clears even when a tool throws.
+     * with the non-streaming `sendMessage` path that has no listener to notify.
+     * `finally` guarantees the client's status clears even when a tool throws.
      */
-    const runTool = async (
-      ctx: Parameters<typeof this.timedToolCall>[0],
-      call: Parameters<typeof this.timedToolCall>[1],
-    ) => {
+    const runTool: ToolRunner = async (ctx, call) => {
       onToolEvent?.({ name: call.name, phase: 'start' });
       try {
         return await this.timedToolCall(ctx, call);
@@ -1431,615 +1679,38 @@ export class AiExecutionService {
         onToolEvent?.({ name: call.name, phase: 'end' });
       }
     };
-    let requestClaimed = false;
-    let providerStarted = false;
-    let quotaReserved = false;
-    let quotaFundedBy: 'plan' | 'credit' | 'none' = 'plan';
-    const channel = transport;
-    let logicalChannel = 'API';
-    let routeForMetric = 'ai.chat.api';
-    // The logical AI_FEATURE for this turn. Every call site used to pass the
-    // literal 'chat', which made AI_POWERFUL_FEATURES an all-or-nothing switch
-    // (it can only match one value) and left the cost ledger unable to tell a
-    // guest booking turn from a staff dashboard turn. `route` stays the finer
-    // key; this is the coarse, policy-facing one.
-    let featureForMetric: AiFeature = AI_FEATURE.CHAT;
-    let processing: ProcessingDescriptor = DEFAULT_PROCESSING_DESCRIPTOR;
-    let modelForMetric = 'noop';
-    let providerForMetric = 'unknown';
-    // F-20: WHO the cost/usage rows of this turn are attributed to. The conversation
-    // tenant unless a guest has chosen a clinic (see `meterTenantFor`) — assigned once
-    // that is known, so a turn that fails earlier still lands on the conversation tenant.
-    let meterTenantId = tenantId;
+    const state = newTurnState(tenantId);
     try {
-      const aiConv = await this.aiConversations.findOne({
-        where: { id: aiConversationId, tenant: { id: tenantId } },
-        relations: { agent: true, conversation: true },
-      });
-      if (!aiConv)
-        throw new AppError(ErrorCode.NOT_FOUND, {
-          message: 'AI conversation not found',
-        });
-      if (aiConv.status !== AI_CONVERSATION_STATUS.ACTIVE) {
-        throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-          message: `Cannot send to a conversation in status "${aiConv.status}"`,
-        });
-      }
-      logicalChannel = aiConv.channel ?? 'API';
-      routeForMetric = `ai.chat.${logicalChannel.toLowerCase()}`;
-      featureForMetric = this.featureForChannel(logicalChannel);
-      const claim = await this.requests.claim(
+      const begun = await this.beginTurn<StreamReplay>(state, {
         tenantId,
+        aiConversationId,
+        dto,
+        channel: transport,
         requestKey,
-        'chat',
-        channel,
-      );
-      if (claim === 'COMPLETED') {
-        const replay = await this.requests.completedResponse<{
-          message: AiMessage;
-          retrievedChunks: number;
-          usage: {
-            promptTokens: number;
-            completionTokens: number;
-            totalTokens: number;
-          };
-          streamed: boolean;
-          lastTool?: { name: string; result: Record<string, unknown> };
-          // FND-023 — optional: a response PERSISTED before this field existed
-          // replays without it, which is fine (undefined, not a crash) — the
-          // caller already treats a missing/null id as "nothing to attach".
-          mirroredMessageId?: string | null;
-        }>(tenantId, requestKey);
-        if (replay) {
-          this.assertReplayBelongsTo(replay, aiConversationId);
-          // AI-009 (SD-1 §Paths not needing the buffer): this content was
-          // already checked by the disclosure gate at WRITE time (the
-          // original streaming turn that produced `replay.message.content`
-          // — a blocked turn's persisted content is already the redacted
-          // form, so replaying it can never re-surface the original
-          // disclosure). Deliberately NOT re-checked here — paying the
-          // check's cost twice for content that already passed (or was
-          // already redacted) is pure waste with no security benefit.
-          if (replay.message?.content) onToken(replay.message.content);
-          return replay;
-        }
-      }
-      if (claim !== 'CLAIMED') {
-        throw new AppError(ErrorCode.CONFLICT, {
-          internalContext: { claimState: claim },
-          message:
-            claim === 'UNKNOWN'
-              ? 'A previous AI attempt has an unknown provider outcome and requires verification.'
-              : 'The same AI request is already in progress.',
-        });
-      }
-      requestClaimed = true;
-      const agent = aiConv.agent;
-      const linkedConversationId = aiConv.conversation?.id;
-
-      // Same entitlement gate as the non-streaming path above — this is the
-      // method the WebSocket turn, the WhatsApp inbound bridge and the guest
-      // widget all reach.
-      await this.assertAiEntitled(tenantId);
-
-      // FND-031: same route-level-plus-worker-path enforcement as the
-      // non-streaming path above.
-      await this.subscriptions.assertBillableActionAllowed(tenantId);
-
-      // Same pre-spend processing decision as the non-streaming path above —
-      // see its comment for the full rationale. Streaming turns are `IMMEDIATE`
-      // by definition: a batch route cannot stream.
-      processing = await this.processingPolicy.resolve({
-        tenantId,
-        feature: featureForMetric,
-        route: routeForMetric,
-        latencyRequirement: 'IMMEDIATE',
-        dataSensitivity: 'SENSITIVE',
+        turnStart,
+        memoryLoader,
+        origin,
+        onToken,
       });
+      if (begun.kind === 'replay') return begun.replay;
+      if (begun.kind === 'scope') return begun.response;
+      const { plan } = begun;
 
-      // F-10: an unambiguous role-change, prompt-extraction, code, creative-writing,
-      // arithmetic or trivia ask on a surface strangers reach is answered with a
-      // fixed redirect HERE — before the quota is reserved, before retrieval, before
-      // any model or tool call — so it costs nothing and cannot be talked round.
-      if (this.scopeGuardActive(channel)) {
-        const verdict = screenUserMessage(dto.content);
-        if (verdict.blocked && verdict.category) {
-          return await this.answerOutOfScope({
-            tenantId,
-            session: aiConv.session,
-            aiConversationId,
-            linkedConversationId,
-            content: dto.content,
-            origin,
-            onToken,
-            requestKey,
-            channel,
-            route: routeForMetric,
-            feature: featureForMetric,
-            processing,
-            turnStart,
-            category: verdict.category,
-          });
-        }
-      }
-
-      // FND-034: same atomic reservation as the non-streaming path above —
-      // see its comment for the full rationale.
-      const admission = await this.usage.incrementIfWithinLimit(
-        tenantId,
-        USAGE_METRIC.AI_TOKENS,
-        1,
-      );
-      if (!admission.applied) {
-        throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
-          message: `Usage limit reached for ${USAGE_METRIC.AI_TOKENS} (${admission.used}/${admission.limit})`,
-          publicContext: {
-            metric: USAGE_METRIC.AI_TOKENS,
-            used: admission.used,
-            limit: admission.limit,
-            requested: 1,
-          },
-        });
-      }
-      quotaReserved = true;
-      quotaFundedBy = admission.fundedBy;
-      await this.requests.markProviderStarted(tenantId, requestKey);
-      providerStarted = true;
-
-      const userMessage = await this.messages.save(
-        this.messages.create({
-          ai_conversation_id: aiConversationId,
-          tenant: { id: tenantId } as Tenant,
-          role: AI_MESSAGE_ROLE.USER,
-          content: dto.content,
-          tokens_used: 0,
-        }),
-      );
-      if (linkedConversationId) {
-        await this.mirrorToTimeline(
-          tenantId,
-          linkedConversationId,
-          'CUSTOMER',
-          dto.content,
-          origin,
+      const run = newTurnRun(plan);
+      if (plan.provider.stream) {
+        run.streamed = true;
+        await this.runStreamLoop(
+          plan,
+          run,
+          onToken,
+          runTool,
+          origin?.deadlineAt,
         );
-      }
-
-      const ragStart = Date.now();
-      const embedTiming: {
-        embeddingMs?: number;
-        embeddingTokens?: number;
-        embeddingCacheHits?: number;
-        retrievalMode?: 'vector' | 'keyword';
-      } = {};
-      // Same agent-optional retrieval as the non-streaming path above — see its
-      // comment. This is the method the public widget, the dashboard realtime
-      // chat and the WhatsApp bridge all reach, so the gate had to go here too.
-      const knowledgeTenantId = await this.resolveKnowledgeScope(
-        aiConv.session,
-        tenantId,
-      );
-      meterTenantId = this.meterTenantFor(tenantId, knowledgeTenantId);
-      const chunks = await this.rag.retrieve(
-        knowledgeTenantId,
-        agent?.id ?? null,
-        dto.content,
-        undefined,
-        embedTiming,
-        { channel, aiConversationId, idempotencyKey: requestKey },
-      );
-      const ragRetrievalMs = Date.now() - ragStart;
-      const recent = await this.messages.find({
-        where: {
-          ai_conversation_id: aiConversationId,
-          tenant: { id: tenantId },
-        },
-        order: { created_at: 'DESC' },
-        take: 50,
-      });
-      const memories = memoryLoader ? await memoryLoader() : [];
-
-      // Same order as the non-streaming path: model first, so the prompt budget
-      // is bounded by the chosen model's own context window, and the processing
-      // descriptor is applied as a capability constraint on that choice.
-      const route = routeForMetric;
-      const routed = this.modelRouter.resolve({
-        tenantId,
-        conversationId: aiConversationId,
-        legacyModel: agent?.model,
-        platformDefaultModel: await this.resolveDefaultModel(),
-        feature: featureForMetric,
-        route,
-        processing: {
-          executionMode: processing.executionMode,
-          residencyRequired: processing.residencyRequired,
-          region: processing.region,
-        },
-      });
-      const modelDefinition = routed.definition ?? findModel(routed.model);
-
-      // Same single source of truth for "the prompt this turn runs under" as
-      // the non-streaming path above — see its comment.
-      const clinicDirectives = await this.loadClinicDirectives(
-        knowledgeTenantId,
-        tenantId,
-        agent,
-      );
-      const { corePrompt, clinicInstructions, effectiveSystemPrompt } =
-        this.composeSystemPrompt(channel, agent, clinicDirectives);
-      // F-10: the redirect a code reply is swapped for — set only where the guard applies.
-      const scopeRedirect = this.scopeGuardActive(channel)
-        ? scopeRefusal(dto.content)
-        : undefined;
-
-      // Same server-verified booking state as the non-streaming path — this is
-      // the method the public widget actually reaches, so it had to go here too.
-      const bookingContext = await this.buildBookingContext(
-        tenantId,
-        aiConversationId,
-        channel,
-      );
-
-      const built = this.budgets.build({
-        systemPrompt: corePrompt,
-        agentInstructions: clinicInstructions,
-        clinicDirectives,
-        bookingContext,
-        ragChunks: chunks,
-        memories,
-        history: recent
-          .reverse()
-          .map((m) => ({ role: this.mapRole(m.role), content: m.content })),
-        tools: this.availableTools(channel),
-        model: modelDefinition,
-      });
-      let messages: AiChatMessage[] = built.messages;
-      const tools = built.tools;
-      let truncatedPromptTokens = this.totalTruncated(built.telemetry);
-
-      const provider = this.providers.resolve(routed.model);
-      providerForMetric = provider.name;
-      const model = routed.model;
-      modelForMetric = model ?? provider.name;
-      const temperature = await this.resolveTemperature(agent);
-      const toolCtx: ToolContext = {
-        tenantId,
-        actorUserId: this.ctx.getUser()?.id,
-        permissions: this.ctx.getUser()?.permissions ?? [],
-        customerId: this.sessionCustomerId(aiConv.session),
-        aiConversationId,
-        conversationId: aiConv.conversation?.id,
-        // Public booking tools need the principal itself: for a guest, tenant
-        // scoping proves nothing (every guest shares the discovery tenant), so
-        // ownership is checked against `session.guestSubject`.
-        principal: this.ctx.getUser() ?? undefined,
-        channel,
-        turnId: userMessage?.id,
-        // Only what this turn offered the model may be executed (see ToolContext).
-        allowedTools: tools.map((t) => t.name),
-      };
-
-      let full = '';
-      let streamed = false;
-      let fallback = false;
-      let lastModel = model ?? 'noop';
-      let promptTokens = 0;
-      let completionTokens = 0;
-      let usageFromProvider = false;
-      let firstTokenMs: number | undefined;
-      let streamingDurationMs: number | undefined;
-      let toolCallsCount = 0;
-      let toolSuccessCount = 0;
-      let toolFailureCount = 0;
-      let toolCallsTruncated = 0;
-      /** AI-009 (FR-087, SD-1 point 6): the disclosure check tripped and redacted this turn's reply. */
-      let promptDisclosureBlocked = false;
-      let toolExecMs = 0;
-      let lastTool:
-        | { name: string; result: Record<string, unknown> }
-        | undefined;
-      const accounting: TurnAccounting = {
-        cachedInputTokens: 0,
-        cachedRequestCount: 0,
-        providerAttempts: 0,
-        toolLoops: 0,
-        costMicrousd: 0n,
-        pricingStatus: PRICING_STATUS.PRICED,
-      };
-
-      if (provider.stream) {
-        streamed = true;
-        const streamStart = Date.now();
-        for (let i = 0; i <= MAX_TOOL_ITERATIONS; i += 1) {
-          // F-15: the round after the last tool round is the tool-less wrap-up.
-          const wrapUp =
-            i === MAX_TOOL_ITERATIONS ||
-            (origin?.deadlineAt !== undefined &&
-              Date.now() >= origin.deadlineAt);
-          if (wrapUp) {
-            messages = [
-              ...messages,
-              { role: 'system', content: TOOL_BUDGET_SPENT_NOTICE },
-            ];
-          }
-          const fitted = this.budgets.fitRuntime(
-            messages,
-            wrapUp ? [] : tools,
-            modelDefinition,
-          );
-          messages = fitted.messages;
-          truncatedPromptTokens += fitted.truncatedTokens;
-          let turnContent = '';
-          let sawToolCalls: AiToolCall[] = [];
-          let turnUsage:
-            | {
-                promptTokens: number;
-                completionTokens: number;
-                cachedPromptTokens?: number;
-                cacheWriteTokens?: number;
-                providerAttempts?: number;
-              }
-            | undefined;
-          // SD-1: one gate per streaming iteration — its buffer tracks
-          // exactly this iteration's turnContent (see the gate's own
-          // docblock for why per-iteration, not per-turn).
-          const disclosureGate = this.createStreamingDisclosureGate(
-            onToken,
-            effectiveSystemPrompt,
-            tools,
-            scopeRedirect,
-          );
-          for await (const chunk of provider.stream({
-            tenantId,
-            model,
-            temperature,
-            supportsTemperature: modelDefinition?.supportsTemperature,
-            reasoningEffort: modelDefinition?.reasoningEffort,
-            messages,
-            tools: wrapUp ? [] : tools,
-            maxOutputTokens: this.budgets.maxOutputTokens,
-            idempotencyKey: `${requestKey}:loop:${i}`,
-            feature: featureForMetric,
-            route,
-            channel,
-          })) {
-            if (chunk.delta) {
-              if (firstTokenMs === undefined)
-                firstTokenMs = Date.now() - turnStart;
-              turnContent += chunk.delta;
-              // AI-009 (SD-1): no delta reaches the real onToken directly —
-              // the gate holds back the trailing window and checks at a
-              // bounded cadence before releasing anything.
-              disclosureGate.feed(chunk.delta);
-            }
-            if (chunk.done) {
-              if (chunk.toolCalls?.length) sawToolCalls = chunk.toolCalls;
-              if (chunk.usage) {
-                turnUsage = chunk.usage;
-                promptTokens += chunk.usage.promptTokens;
-                completionTokens += chunk.usage.completionTokens;
-                usageFromProvider = true;
-              }
-              if (chunk.model) lastModel = chunk.model;
-            }
-          }
-          if (turnUsage) {
-            accounting.cachedInputTokens += turnUsage.cachedPromptTokens ?? 0;
-            if ((turnUsage.cachedPromptTokens ?? 0) > 0)
-              accounting.cachedRequestCount += 1;
-            accounting.providerAttempts += turnUsage.providerAttempts ?? 1;
-            await this.recordCompletionCost({
-              tenantId: meterTenantId,
-              aiConversationId,
-              requestKey,
-              channel,
-              route,
-              feature: featureForMetric,
-              loop: i,
-              provider: provider.name,
-              completion: {
-                model: lastModel,
-                promptTokens: turnUsage.promptTokens,
-                completionTokens: turnUsage.completionTokens,
-                cachedPromptTokens: turnUsage.cachedPromptTokens,
-                // Streaming is the DOMINANT chat path here (dashboard WS,
-                // WhatsApp, guest widget all stream), so omitting this would
-                // under-bill cache writes almost everywhere while the
-                // non-streaming path looked correct.
-                cacheWriteTokens: turnUsage.cacheWriteTokens,
-                providerAttempts: turnUsage.providerAttempts,
-              },
-              accounting,
-              processing,
-            });
-          }
-          // A wrap-up completion never runs tools, whatever the provider sent back.
-          if (wrapUp || sawToolCalls.length === 0) {
-            // AI-009 (SD-1 points 4-6): final check on the complete
-            // iteration content, before persistence and before the
-            // completion reply (ai:done). On a trip the redacted form
-            // replaces `full` here; no further deltas were ever released.
-            //
-            // F-15: an empty wrap-up gets the fixed fallback, and — unlike the
-            // model's own text — it was never fed through the gate, so it is
-            // released to the client here.
-            const emptyWrapUp = wrapUp && !turnContent.trim();
-            const checked = disclosureGate.finalize(
-              emptyWrapUp ? TOOL_LOOP_FALLBACK_TEXT : turnContent,
-            );
-            full = checked.content;
-            promptDisclosureBlocked = checked.blocked;
-            if (checked.scopeBlocked)
-              this.logScopeBlock(tenantId, aiConversationId, 'reply-code');
-            if (emptyWrapUp && !checked.blocked) onToken(full);
-            break;
-          }
-          accounting.toolLoops += 1;
-          messages.push({
-            role: 'assistant',
-            content: turnContent || null,
-            tool_calls: sawToolCalls,
-          });
-          // AI-023 (FR-048, FR-049): same fan-out cap as sendMessage's loop.
-          const { accepted: acceptedStream, refused: refusedStream } =
-            this.capToolCalls(sawToolCalls);
-          toolCallsTruncated += refusedStream.length;
-          for (const call of refusedStream) {
-            messages.push({
-              role: 'tool',
-              tool_call_id: call.id,
-              name: call.name,
-              content: this.fanOutRefusalMessage(),
-            });
-          }
-          for (const call of acceptedStream) {
-            const [result, ms] = await runTool(toolCtx, call);
-            toolCallsCount += 1;
-            toolExecMs += ms;
-            if (result.success === false) toolFailureCount += 1;
-            else toolSuccessCount += 1;
-            lastTool = { name: call.name, result };
-            const toolOutput = this.budgets.truncateToolResult(result);
-            truncatedPromptTokens += toolOutput.truncatedTokens;
-            messages.push({
-              role: 'tool',
-              tool_call_id: call.id,
-              name: call.name,
-              content: toolOutput.content,
-            });
-          }
-          // Same refresh as the non-streaming loop — see its comment.
-          messages = await this.refreshBookingContext(
-            messages,
-            tenantId,
-            aiConversationId,
-            acceptedStream,
-          );
-        }
-        streamingDurationMs = Date.now() - streamStart;
       } else {
-        // No streaming support (Noop fallback) — SAME complete()-based tool loop as sendMessage.
-        for (let i = 0; i <= MAX_TOOL_ITERATIONS; i += 1) {
-          // F-15: the round after the last tool round is the tool-less wrap-up.
-          const wrapUp =
-            i === MAX_TOOL_ITERATIONS ||
-            (origin?.deadlineAt !== undefined &&
-              Date.now() >= origin.deadlineAt);
-          if (wrapUp) {
-            messages = [
-              ...messages,
-              { role: 'system', content: TOOL_BUDGET_SPENT_NOTICE },
-            ];
-          }
-          const fitted = this.budgets.fitRuntime(
-            messages,
-            wrapUp ? [] : tools,
-            modelDefinition,
-          );
-          messages = fitted.messages;
-          truncatedPromptTokens += fitted.truncatedTokens;
-          const completion = await provider.complete({
-            tenantId,
-            model,
-            temperature,
-            supportsTemperature: modelDefinition?.supportsTemperature,
-            reasoningEffort: modelDefinition?.reasoningEffort,
-            messages,
-            tools: wrapUp ? [] : tools,
-            maxOutputTokens: this.budgets.maxOutputTokens,
-            idempotencyKey: `${requestKey}:loop:${i}`,
-            feature: featureForMetric,
-            route,
-            channel,
-          });
-          promptTokens += completion.promptTokens;
-          completionTokens += completion.completionTokens;
-          usageFromProvider = true;
-          lastModel = completion.model;
-          fallback = completion.fallback ?? fallback;
-          accounting.cachedInputTokens += completion.cachedPromptTokens ?? 0;
-          if ((completion.cachedPromptTokens ?? 0) > 0)
-            accounting.cachedRequestCount += 1;
-          accounting.providerAttempts += completion.providerAttempts ?? 1;
-          await this.recordCompletionCost({
-            tenantId: meterTenantId,
-            aiConversationId,
-            requestKey,
-            channel,
-            route,
-            feature: featureForMetric,
-            loop: i,
-            provider: provider.name,
-            completion,
-            accounting,
-            processing,
-          });
-
-          // A wrap-up completion never runs tools, whatever the provider sent back.
-          const calls = wrapUp ? [] : (completion.toolCalls ?? []);
-          if (calls.length === 0) {
-            // AI-009 (FR-043, FR-045): checked before this branch's single
-            // onToken(full) emission below and before persistence.
-            const checked = this.applyPromptDisclosureCheck(
-              wrapUp
-                ? completion.content?.trim() || TOOL_LOOP_FALLBACK_TEXT
-                : completion.content,
-              effectiveSystemPrompt,
-              tools,
-              scopeRedirect,
-            );
-            full = checked.content;
-            promptDisclosureBlocked = checked.blocked;
-            if (checked.scopeBlocked)
-              this.logScopeBlock(tenantId, aiConversationId, 'reply-code');
-            break;
-          }
-          accounting.toolLoops += 1;
-          messages.push({
-            role: 'assistant',
-            content: completion.content || null,
-            tool_calls: calls,
-          });
-          // AI-023 (FR-048, FR-049, inspection I-4): the third fan-out-cap
-          // site — the Noop-provider (no-streaming-support) fallback branch,
-          // easy to miss because it is not exercised by a streaming-focused
-          // reproduction. Same cap as the other two sites.
-          const { accepted: acceptedFallback, refused: refusedFallback } =
-            this.capToolCalls(calls);
-          toolCallsTruncated += refusedFallback.length;
-          for (const call of refusedFallback) {
-            messages.push({
-              role: 'tool',
-              tool_call_id: call.id,
-              name: call.name,
-              content: this.fanOutRefusalMessage(),
-            });
-          }
-          for (const call of acceptedFallback) {
-            const [result, ms] = await runTool(toolCtx, call);
-            toolCallsCount += 1;
-            toolExecMs += ms;
-            if (result.success === false) toolFailureCount += 1;
-            else toolSuccessCount += 1;
-            lastTool = { name: call.name, result };
-            const toolOutput = this.budgets.truncateToolResult(result);
-            truncatedPromptTokens += toolOutput.truncatedTokens;
-            messages.push({
-              role: 'tool',
-              tool_call_id: call.id,
-              name: call.name,
-              content: toolOutput.content,
-            });
-          }
-          // Same refresh as the other two loops — see the non-streaming one.
-          messages = await this.refreshBookingContext(
-            messages,
-            tenantId,
-            aiConversationId,
-            acceptedFallback,
-          );
-        }
-        if (full) onToken(full);
+        // No streaming support (Noop fallback) — the SAME complete()-based tool
+        // loop as sendMessage, emitted as one onToken call.
+        await this.runCompleteLoop(plan, run, runTool, origin?.deadlineAt);
+        if (run.content) onToken(run.content);
       }
 
       // Streaming APIs don't always return real usage. When none is reported the
@@ -2048,96 +1719,29 @@ export class AiExecutionService {
       // budget uses (~1 token per 2 UTF-8 bytes for non-ASCII) rather than a flat
       // 4-chars-per-token rule, which undercounted every Arabic turn by roughly
       // half and made AR/EN token dashboards non-comparable.
-      if (!usageFromProvider) {
-        completionTokens = full ? Math.max(1, this.budgets.estimate(full)) : 0;
-        promptTokens = this.budgets.estimateMessages(messages);
+      if (!run.usageFromProvider) {
+        run.completionTokens = run.content
+          ? Math.max(1, this.budgets.estimate(run.content))
+          : 0;
+        run.promptTokens = this.budgets.estimateMessages(run.messages);
+        if (run.lastModel !== 'noop') {
+          run.accounting.costMicrousd = null;
+          run.accounting.pricingStatus = PRICING_STATUS.UNPRICED;
+        }
       }
-      const totalTokens = promptTokens + completionTokens;
-      modelForMetric = lastModel;
-
-      if (!usageFromProvider && lastModel !== 'noop') {
-        accounting.costMicrousd = null;
-        accounting.pricingStatus = PRICING_STATUS.UNPRICED;
-      }
-      const costUsd = AiCostLedgerService.toUsdNumber(accounting.costMicrousd);
-      const assistant = await this.metering.persistAssistantTurn({
-        tenantId,
-        meterTenantId,
-        aiConversationId,
-        agentId: agent?.id ?? null,
-        content: full,
-        completionTokens,
-        totalTokens,
-      });
-
-      // 1 was already reserved atomically by the pre-check above.
-      await this.metering.settleTokens(tenantId, totalTokens, quotaFundedBy);
-      let mirroredMessageId: string | null = null;
-      if (linkedConversationId && full) {
-        const mirrored = await this.mirrorToTimeline(
-          tenantId,
-          linkedConversationId,
-          'BOT',
-          full,
-        );
-        mirroredMessageId = mirrored?.id ?? null;
-      }
-
-      await this.metrics.record({
-        tenantId: meterTenantId,
-        aiConversationId,
-        channel,
-        model: lastModel,
-        feature: featureForMetric,
-        route,
-        idempotencyKey: requestKey,
-        streamed,
-        fallback,
-        success: true,
-        promptTokens,
-        completionTokens,
-        cachedInputTokens: accounting.cachedInputTokens,
-        embeddingTokens: embedTiming.embeddingTokens,
-        costUsd,
-        costMicrousd: accounting.costMicrousd,
-        pricingStatus: accounting.pricingStatus,
-        toolLoopCount: accounting.toolLoops,
-        providerAttempts: accounting.providerAttempts,
-        cachedRequestCount:
-          accounting.cachedRequestCount + (embedTiming.embeddingCacheHits ?? 0),
-        truncatedPromptTokens,
-        ragRetrievalMs,
-        embeddingMs: embedTiming.embeddingMs,
-        retrievalMode: embedTiming.retrievalMode,
-        toolCallsCount,
-        toolSuccessCount,
-        toolFailureCount,
-        toolCallsTruncated,
-        promptDisclosureBlocked,
-        toolExecMs,
-        firstTokenMs,
-        streamingDurationMs,
-        totalLatencyMs: Date.now() - turnStart,
-        // AI-016/AI-017 (M2, FR-030, FR-033, FR-034): same id as the
-        // ai_tool_calls rows for this turn; acting STAFF principal only —
-        // explicit null for guests (never their own principal id), a
-        // value, not an omission. `getUser()` returns the guest's own
-        // synthesized principal during a guest turn (it is set via the
-        // same `setPrincipal` staff turns use), so `.guest` must be
-        // checked — matching the realtime gateway's identical guard.
-        correlationId: this.ctx.getCorrelationId(),
-        actorUserId: this.ctx.getUser()?.guest
-          ? null
-          : (this.ctx.getUser()?.id ?? null),
-        processing,
-      });
+      const { assistant, totalTokens, mirroredMessageId } =
+        await this.finishTurn(plan, run);
 
       const response = {
         message: assistant,
-        retrievedChunks: chunks.length,
-        usage: { promptTokens, completionTokens, totalTokens },
-        streamed,
-        lastTool,
+        retrievedChunks: plan.chunks.length,
+        usage: {
+          promptTokens: run.promptTokens,
+          completionTokens: run.completionTokens,
+          totalTokens,
+        },
+        streamed: run.streamed,
+        lastTool: run.lastTool,
         // FND-023 — the mirrored BOT reply's timeline-message id, if one was
         // written this turn. The caller (WhatsappInboundAiService.sendReply)
         // uses it to attach the provider message id once the actual send
@@ -2147,100 +1751,121 @@ export class AiExecutionService {
       await this.requests.complete(tenantId, requestKey, response);
       return response;
     } catch (err) {
-      if (quotaReserved) {
-        // FND-034: the turn didn't reach the final tally, so the 1-token
-        // reservation above was never topped up or consumed — release it.
-        // Best-effort: a release failure must not mask the real error.
-        await this.usage
-          .release(tenantId, USAGE_METRIC.AI_TOKENS, 1, quotaFundedBy)
-          .catch(() => undefined);
-      }
-      if (providerStarted) {
-        await this.costs.record({
-          tenantId: meterTenantId,
-          aiConversationId,
-          idempotencyKey: `${requestKey}:failure`,
-          requestKind: 'CHAT',
-          provider: providerForMetric,
-          model: modelForMetric,
-          feature: featureForMetric,
-          route: routeForMetric,
-          channel,
-          executionMode: processing.executionMode,
-          region: processing.region,
-          success: false,
-          errorCode: 'UNKNOWN_PROVIDER_OUTCOME',
-          quote: {
-            status: PRICING_STATUS.UNPRICED,
-            provider: providerForMetric,
-            requestedModel: modelForMetric,
-            executionMode: 'STANDARD',
-            costMicrousd: null,
-          },
-        });
-      }
-      if (requestClaimed) {
-        await this.requests
-          .fail(
-            tenantId,
-            requestKey,
-            providerStarted
-              ? 'UNKNOWN_OUTCOME'
-              : err instanceof AppError
-                ? 'FAILED_PERMANENT'
-                : 'FAILED_RETRYABLE',
-            providerStarted
-              ? 'PROVIDER_OR_POST_PROVIDER_FAILURE'
-              : err instanceof AppError
-                ? 'PERMANENT_PRE_PROVIDER_FAILURE'
-                : 'RETRYABLE_PRE_PROVIDER_FAILURE',
-          )
-          .catch(() => undefined);
-      }
-      await this.metrics.record({
-        tenantId: meterTenantId,
-        aiConversationId,
-        channel,
-        model: modelForMetric,
-        streamed: false,
-        fallback: false,
-        success: false,
-        errorMessage: providerStarted
-          ? 'AI_PROVIDER_OR_POST_PROVIDER_FAILURE'
-          : 'AI_PRE_PROVIDER_FAILURE',
-        promptTokens: 0,
-        completionTokens: 0,
-        costUsd: null,
-        toolCallsCount: 0,
-        toolSuccessCount: 0,
-        toolFailureCount: 0,
-        toolCallsTruncated: 0,
-        promptDisclosureBlocked: false,
-        toolExecMs: 0,
-        totalLatencyMs: Date.now() - turnStart,
-        // AI-016/AI-017 (M2, FR-030, FR-033, FR-034): same id as the
-        // ai_tool_calls rows for this turn; acting STAFF principal only —
-        // explicit null for guests (never their own principal id), a
-        // value, not an omission. `getUser()` returns the guest's own
-        // synthesized principal during a guest turn (it is set via the
-        // same `setPrincipal` staff turns use), so `.guest` must be
-        // checked — matching the realtime gateway's identical guard.
-        correlationId: this.ctx.getCorrelationId(),
-        actorUserId: this.ctx.getUser()?.guest
-          ? null
-          : (this.ctx.getUser()?.id ?? null),
-        processing,
-      });
-      throw this.failedTurn(err, {
+      throw await this.failTurn(state, err, {
         method: 'streamMessage',
         tenantId,
         aiConversationId,
-        channel,
-        providerStarted,
-        model: modelForMetric,
-        provider: providerForMetric,
+        channel: transport,
+        requestKey,
+        turnStart,
       });
     }
+  }
+
+  /**
+   * The streaming tool loop: stream a round, forward deltas through the
+   * disclosure gate, and — when the model asked for tools — execute them and go
+   * again. The gate is the one thing here with no `sendMessage` counterpart.
+   */
+  private async runStreamLoop(
+    plan: TurnPlan,
+    run: TurnRun,
+    onToken: (delta: string) => void,
+    runTool: ToolRunner,
+    deadlineAt?: number,
+  ): Promise<void> {
+    const provider = plan.provider;
+    if (!provider.stream) {
+      throw new Error('runStreamLoop requires a streaming provider');
+    }
+    const streamStart = Date.now();
+    for (let i = 0; i <= MAX_TOOL_ITERATIONS; i += 1) {
+      const wrapUp = this.isWrapUp(i, deadlineAt);
+      this.fitRound(plan, run, wrapUp);
+      let turnContent = '';
+      let sawToolCalls: AiToolCall[] = [];
+      let turnUsage:
+        | {
+            promptTokens: number;
+            completionTokens: number;
+            cachedPromptTokens?: number;
+            cacheWriteTokens?: number;
+            providerAttempts?: number;
+          }
+        | undefined;
+      // SD-1: one gate per streaming iteration — its buffer tracks exactly this
+      // iteration's turnContent (see the gate's own docblock for why
+      // per-iteration, not per-turn).
+      const disclosureGate = this.createStreamingDisclosureGate(
+        onToken,
+        plan.effectiveSystemPrompt,
+        plan.tools,
+        plan.scopeRedirect,
+      );
+      for await (const chunk of provider.stream(
+        this.providerRequest(plan, run, i, wrapUp),
+      )) {
+        if (chunk.delta) {
+          if (run.firstTokenMs === undefined)
+            run.firstTokenMs = Date.now() - plan.turnStart;
+          turnContent += chunk.delta;
+          // AI-009 (SD-1): no delta reaches the real onToken directly — the
+          // gate holds back the trailing window and checks at a bounded cadence
+          // before releasing anything.
+          disclosureGate.feed(chunk.delta);
+        }
+        if (chunk.done) {
+          if (chunk.toolCalls?.length) sawToolCalls = chunk.toolCalls;
+          if (chunk.usage) {
+            turnUsage = chunk.usage;
+            run.promptTokens += chunk.usage.promptTokens;
+            run.completionTokens += chunk.usage.completionTokens;
+            run.usageFromProvider = true;
+          }
+          if (chunk.model) run.lastModel = chunk.model;
+        }
+      }
+      if (turnUsage) {
+        await this.accountRound(plan, run, i, {
+          model: run.lastModel,
+          promptTokens: turnUsage.promptTokens,
+          completionTokens: turnUsage.completionTokens,
+          cachedPromptTokens: turnUsage.cachedPromptTokens,
+          // Streaming is the DOMINANT chat path here (dashboard WS, WhatsApp,
+          // guest widget all stream), so omitting this would under-bill cache
+          // writes almost everywhere while the non-streaming path looked correct.
+          cacheWriteTokens: turnUsage.cacheWriteTokens,
+          providerAttempts: turnUsage.providerAttempts,
+        });
+      }
+      // A wrap-up completion never runs tools, whatever the provider sent back.
+      if (wrapUp || sawToolCalls.length === 0) {
+        // AI-009 (SD-1 points 4-6): final check on the complete iteration
+        // content, before persistence and before the completion reply (ai:done).
+        // On a trip the redacted form replaces the content here; no further
+        // deltas were ever released.
+        //
+        // F-15: an empty wrap-up gets the fixed fallback, and — unlike the
+        // model's own text — it was never fed through the gate, so it is
+        // released to the client here.
+        const emptyWrapUp = wrapUp && !turnContent.trim();
+        const checked = disclosureGate.finalize(
+          emptyWrapUp ? TOOL_LOOP_FALLBACK_TEXT : turnContent,
+        );
+        run.content = checked.content;
+        run.promptDisclosureBlocked = checked.blocked;
+        if (checked.scopeBlocked)
+          this.logScopeBlock(
+            plan.tenantId,
+            plan.aiConversationId,
+            'reply-code',
+          );
+        if (emptyWrapUp && !checked.blocked) onToken(run.content);
+        break;
+      }
+      await this.runToolRound(plan, run, turnContent, sawToolCalls, runTool);
+    }
+    run.streamingDurationMs = Date.now() - streamStart;
   }
 
   /**
@@ -2506,7 +2131,7 @@ export class AiExecutionService {
     processing: ProcessingDescriptor;
     turnStart: number;
     category: ScopeCategory;
-  }) {
+  }): Promise<OutOfScopeResponse> {
     this.logScopeBlock(p.tenantId, p.aiConversationId, p.category);
     const reply = scopeRefusal(p.content);
     await this.messages.save(

@@ -32,6 +32,7 @@ import {
   type ResolvedRange,
 } from './dashboard-range';
 import type { QueryDashboardRangeDto } from './dto/query-dashboard-range.dto';
+import { CAPTURED_PAYMENT_STATUSES_SQL, COLLECTED_PAYMENT_STATUSES_SQL } from '../payments/payment-status-sql';
 
 const n = (v: unknown): number => {
   const x = Number(v);
@@ -762,16 +763,16 @@ export class PlatformDashboardService {
   private async paymentPeriodMetrics(r: ResolvedRange) {
     const [row] = await this.dataSource.query(
       `SELECT
-         COALESCE(SUM(platform_fee) FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND paid_at >= $1 AND paid_at < $2), 0) AS rev_cur,
-         COALESCE(SUM(platform_fee) FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND paid_at >= $3 AND paid_at < $4), 0) AS rev_prev,
-         COALESCE(SUM(amount)       FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED') AND paid_at >= $1 AND paid_at < $2), 0) AS gross_cur,
-         COALESCE(SUM(amount)       FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED') AND paid_at >= $3 AND paid_at < $4), 0) AS gross_prev,
-         COALESCE(SUM(amount - COALESCE(refunded_amount, 0)) FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED') AND paid_at >= $1 AND paid_at < $2), 0) AS net_cur,
-         COALESCE(SUM(amount - COALESCE(refunded_amount, 0)) FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED') AND paid_at >= $3 AND paid_at < $4), 0) AS net_prev,
+         COALESCE(SUM(platform_fee) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= $1 AND paid_at < $2), 0) AS rev_cur,
+         COALESCE(SUM(platform_fee) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= $3 AND paid_at < $4), 0) AS rev_prev,
+         COALESCE(SUM(amount)       FILTER (WHERE status IN (${CAPTURED_PAYMENT_STATUSES_SQL}) AND paid_at >= $1 AND paid_at < $2), 0) AS gross_cur,
+         COALESCE(SUM(amount)       FILTER (WHERE status IN (${CAPTURED_PAYMENT_STATUSES_SQL}) AND paid_at >= $3 AND paid_at < $4), 0) AS gross_prev,
+         COALESCE(SUM(amount - COALESCE(refunded_amount, 0)) FILTER (WHERE status IN (${CAPTURED_PAYMENT_STATUSES_SQL}) AND paid_at >= $1 AND paid_at < $2), 0) AS net_cur,
+         COALESCE(SUM(amount - COALESCE(refunded_amount, 0)) FILTER (WHERE status IN (${CAPTURED_PAYMENT_STATUSES_SQL}) AND paid_at >= $3 AND paid_at < $4), 0) AS net_prev,
          COUNT(*) FILTER (WHERE status = 'FAILED' AND created_at >= $1 AND created_at < $2)::int AS failed_cur,
          COUNT(*) FILTER (WHERE status = 'FAILED' AND created_at >= $3 AND created_at < $4)::int AS failed_prev,
-         COUNT(DISTINCT "tenantId") FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND paid_at >= $1 AND paid_at < $2)::int AS paying_cur,
-         COUNT(DISTINCT "tenantId") FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND paid_at >= $3 AND paid_at < $4)::int AS paying_prev
+         COUNT(DISTINCT "tenantId") FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= $1 AND paid_at < $2)::int AS paying_cur,
+         COUNT(DISTINCT "tenantId") FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= $3 AND paid_at < $4)::int AS paying_prev
        FROM payments
       WHERE purpose = ANY($5)`,
       [r.from, r.to, r.previousFrom, r.previousTo, [...CLINIC_REVENUE_PURPOSES]],
@@ -802,7 +803,7 @@ export class PlatformDashboardService {
   private async currenciesInRange(r: ResolvedRange): Promise<string[]> {
     const rows = await this.dataSource.query(
       `SELECT DISTINCT currency FROM payments
-        WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND purpose = ANY($3) AND currency IS NOT NULL
+        WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND purpose = ANY($3) AND currency IS NOT NULL
           AND paid_at >= $1 AND paid_at < $2
         ORDER BY currency`,
       [r.from, r.to, [...CLINIC_REVENUE_PURPOSES]],
@@ -837,7 +838,7 @@ export class PlatformDashboardService {
            UNION ALL
            SELECT currency, amount - COALESCE(refunded_amount, 0) AS amount, paid_at
              FROM payments
-            WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND purpose = ANY($5)
+            WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND purpose = ANY($5)
          ) collected
         WHERE currency IS NOT NULL
           AND ((paid_at >= $1 AND paid_at < $2) OR (paid_at >= $3 AND paid_at < $4))
@@ -909,7 +910,7 @@ export class PlatformDashboardService {
                 COUNT(p.id)::int AS secondary
            FROM buckets
            LEFT JOIN payments p
-             ON p.status IN ('PAID', 'PARTIALLY_REFUNDED')
+             ON p.status IN (${COLLECTED_PAYMENT_STATUSES_SQL})
             AND p.purpose = ANY($3)
             AND p.paid_at >= b_start AND p.paid_at < b_end
             AND p.paid_at >= $1 AND p.paid_at < $2
@@ -923,7 +924,7 @@ export class PlatformDashboardService {
             WHERE status = 'PAID' AND paid_at >= $1 AND paid_at < $2
            UNION ALL
            SELECT amount - COALESCE(refunded_amount, 0), paid_at FROM payments
-            WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND purpose = ANY($3)
+            WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND purpose = ANY($3)
               AND paid_at >= $1 AND paid_at < $2
          )
          SELECT to_char(b, '${fmt}') AS bucket,

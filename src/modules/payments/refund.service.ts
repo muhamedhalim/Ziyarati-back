@@ -20,10 +20,7 @@ import {
   REFUND_STATUS,
   TRANSACTION_TYPE,
 } from './payments.constants';
-
-/** Single, bounded major-units → integer-cents conversion (no float arithmetic downstream). */
-const toCents = (v: number | string): number => Math.round(Number(v) * 100);
-const fromCents = (c: number): number => c / 100;
+import { toCents, fromCents } from '../../common/utils/money.util';
 
 const PG_UNIQUE_VIOLATION = '23505';
 

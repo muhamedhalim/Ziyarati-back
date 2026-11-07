@@ -122,10 +122,13 @@ describe('AiExecutionService — resolveDefaultModel', () => {
     expect(source).toMatch(
       /resolveDefaultModel\(\)[\s\S]{0,200}platformSettings\.getTyped<string>\(\s*SettingKey\.AI_DEFAULT_MODEL/,
     );
-    // Both turn paths (sendMessage + streamMessage) must pass it to the router,
-    // or one surface silently ignores the platform setting.
+    // Since CQ-01 both turn transports share ONE plan assembly, so exactly one
+    // place hands the default to the router — and BOTH sendMessage and
+    // streamMessage must reach it through beginTurn, or one surface silently
+    // ignores the platform setting.
     expect(source.match(/platformDefaultModel: await this\.resolveDefaultModel\(\)/g))
-      .toHaveLength(2);
+      .toHaveLength(1);
+    expect(source.match(/await this\.beginTurn</g)).toHaveLength(2);
   });
 });
 

@@ -1,5 +1,9 @@
 import { PROVIDER_RECONCILIATION } from '../payments.constants';
 import type { TapChargeReportRow } from '../providers/tap/tap-report.parser';
+import { toCents } from '../../../common/utils/money.util';
+
+// Re-exported: the reconciliation service and specs import it from here.
+export { toCents };
 
 /**
  * The comparisons behind the provider reconciliation — pure functions, no I/O, so
@@ -10,9 +14,6 @@ import type { TapChargeReportRow } from '../providers/tap/tap-report.parser';
  * as the rest of the payments domain); `TOLERANCE_CENTS` absorbs only a rounding
  * difference in the gateway's own figures, never a real discrepancy.
  */
-
-export const toCents = (v: number | string): number =>
-  Math.round(Number(v) * 100);
 
 const within = (a: number, b: number, tol: number): boolean =>
   Math.abs(a - b) <= tol;

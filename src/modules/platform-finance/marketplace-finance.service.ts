@@ -18,6 +18,7 @@ import {
   MEASURE_SQL,
   type MetricDef,
 } from './metrics.constants';
+import { CAPTURED_PAYMENT_STATUSES, COLLECTED_PAYMENT_STATUSES_SQL } from '../payments/payment-status-sql';
 
 export interface TrendPoint { label: string; value: number; count: number }
 export interface BreakdownRow { key: string | null; label: string | null; value: number; gross: number; count: number }
@@ -81,7 +82,7 @@ export interface PlatformRevenueRow {
 }
 
 /** Statuses where money was captured, so a provider fee exists to be reconciled. */
-const CAPTURED_STATUSES = ['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED'] as const;
+const CAPTURED_STATUSES: readonly string[] = CAPTURED_PAYMENT_STATUSES;
 
 const feeStatusOf = (status: string, reconciledAt: unknown): FeeStatus =>
   !(CAPTURED_STATUSES as readonly string[]).includes(status)
@@ -504,7 +505,7 @@ export class MarketplaceFinanceService {
       WITH paid AS (
         SELECT *, amount - COALESCE(refunded_amount, 0) AS net_paid
           FROM payments
-         WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND purpose = ANY($1)
+         WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND purpose = ANY($1)
       )
       SELECT
         COALESCE((SELECT SUM(net_paid) FROM paid WHERE paid_at >= date_trunc('day', now())), 0) AS today_revenue,
@@ -545,7 +546,7 @@ export class MarketplaceFinanceService {
       // visible to the caller instead of leaving it to be discovered later; the
       // sums themselves are unchanged (additive field, no contract break).
       this.dataSource.query(
-        `SELECT DISTINCT currency FROM payments WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND purpose = ANY($1) AND currency IS NOT NULL ORDER BY currency`,
+        `SELECT DISTINCT currency FROM payments WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND purpose = ANY($1) AND currency IS NOT NULL ORDER BY currency`,
         [[...CLINIC_REVENUE_PURPOSES]],
       ),
       // What the platform itself collected, per currency (never summed across currencies).
@@ -559,7 +560,7 @@ export class MarketplaceFinanceService {
                 COALESCE(SUM(gateway_fee), 0) AS gateway_fees,
                 COALESCE(SUM(platform_fee), 0) AS platform_fees
            FROM payments
-          WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND purpose = ANY($1) AND currency IS NOT NULL
+          WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND purpose = ANY($1) AND currency IS NOT NULL
           GROUP BY currency ORDER BY currency`,
         [[...CLINIC_REVENUE_PURPOSES]],
       ),
@@ -628,7 +629,7 @@ export class MarketplaceFinanceService {
       this.dataSource.query(
         `SELECT currency, SUM(amount - COALESCE(refunded_amount, 0)) AS amount
            FROM payments
-          WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND purpose = ANY($1)
+          WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND purpose = ANY($1)
           GROUP BY currency`,
         [[...PLATFORM_REVENUE_PURPOSES]],
       ),
@@ -1001,18 +1002,18 @@ export class MarketplaceFinanceService {
 
     const [t] = await this.dataSource.query(
       `SELECT
-         COALESCE(SUM(amount) FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED')), 0) AS total_revenue,
-         COALESCE(SUM(COALESCE(net_amount, amount)) FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED')), 0) AS net_revenue,
-         COALESCE(SUM(gateway_fee) FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED')), 0) AS gateway_fees,
-         COALESCE(SUM(platform_fee) FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED')), 0) AS platform_fees,
+         COALESCE(SUM(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS total_revenue,
+         COALESCE(SUM(COALESCE(net_amount, amount)) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS net_revenue,
+         COALESCE(SUM(gateway_fee) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS gateway_fees,
+         COALESCE(SUM(platform_fee) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS platform_fees,
          COALESCE(SUM(refunded_amount), 0) AS refunds,
-         COALESCE(COUNT(*) FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED')), 0) AS successful_payments,
+         COALESCE(COUNT(*) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS successful_payments,
          COALESCE(COUNT(*) FILTER (WHERE status = 'FAILED'), 0) AS failed_payments,
-         COALESCE(AVG(amount) FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED')), 0) AS avg_booking,
-         COALESCE(MAX(amount) FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED')), 0) AS highest_booking,
-         COALESCE(MIN(amount) FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED')), 0) AS lowest_booking,
-         COALESCE(SUM(amount) FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND paid_at >= date_trunc('month', now())), 0) AS this_month,
-         COALESCE(SUM(amount) FILTER (WHERE status IN ('PAID', 'PARTIALLY_REFUNDED') AND paid_at >= date_trunc('month', now()) - interval '1 month' AND paid_at < date_trunc('month', now())), 0) AS last_month
+         COALESCE(AVG(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS avg_booking,
+         COALESCE(MAX(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS highest_booking,
+         COALESCE(MIN(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS lowest_booking,
+         COALESCE(SUM(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= date_trunc('month', now())), 0) AS this_month,
+         COALESCE(SUM(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= date_trunc('month', now()) - interval '1 month' AND paid_at < date_trunc('month', now())), 0) AS last_month
        FROM payments WHERE "tenantId" = $1 AND purpose = ANY($2)`,
       [tenantId, [...CLINIC_REVENUE_PURPOSES]],
     );
@@ -1022,7 +1023,7 @@ export class MarketplaceFinanceService {
     const currencies: Array<{ currency: string }> = await this.dataSource.query(
       `SELECT DISTINCT currency FROM payments
         WHERE "tenantId" = $1 AND purpose = ANY($2) AND currency IS NOT NULL
-          AND status IN ('PAID', 'PARTIALLY_REFUNDED') ORDER BY currency`,
+          AND status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) ORDER BY currency`,
       [tenantId, [...CLINIC_REVENUE_PURPOSES]],
     );
 
@@ -1030,7 +1031,7 @@ export class MarketplaceFinanceService {
       `SELECT to_char(date_trunc('day', paid_at), 'YYYY-MM-DD') AS day,
               COALESCE(SUM(amount), 0) AS revenue, COUNT(*) AS count
          FROM payments
-        WHERE "tenantId" = $1 AND purpose = ANY($2) AND status IN ('PAID', 'PARTIALLY_REFUNDED') AND paid_at >= now() - interval '30 days'
+        WHERE "tenantId" = $1 AND purpose = ANY($2) AND status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= now() - interval '30 days'
         GROUP BY 1 ORDER BY 1`,
       [tenantId, [...CLINIC_REVENUE_PURPOSES]],
     );
@@ -1038,7 +1039,7 @@ export class MarketplaceFinanceService {
       `SELECT to_char(date_trunc('month', paid_at), 'YYYY-MM') AS month,
               COALESCE(SUM(amount), 0) AS revenue, COUNT(*) AS count
          FROM payments
-        WHERE "tenantId" = $1 AND purpose = ANY($2) AND status IN ('PAID', 'PARTIALLY_REFUNDED') AND paid_at >= now() - interval '12 months'
+        WHERE "tenantId" = $1 AND purpose = ANY($2) AND status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= now() - interval '12 months'
         GROUP BY 1 ORDER BY 1`,
       [tenantId, [...CLINIC_REVENUE_PURPOSES]],
     );

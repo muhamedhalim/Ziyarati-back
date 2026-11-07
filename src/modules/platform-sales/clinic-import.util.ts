@@ -1,4 +1,5 @@
 import { isEmail } from 'class-validator';
+import { isValidTimeZone } from '../scheduling/timezone.util';
 import { toE164 } from '../../common/utils/phone.util';
 import { CR_NUMBER_REGEX } from '../../common/validators/commercial-registration';
 
@@ -176,12 +177,7 @@ export function slugify(name: string): string {
 }
 
 export function isValidTimezone(tz: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tz });
-    return true;
-  } catch {
-    return false;
-  }
+  return isValidTimeZone(tz);
 }
 
 const key = (v: string): string => v.trim().toLowerCase();

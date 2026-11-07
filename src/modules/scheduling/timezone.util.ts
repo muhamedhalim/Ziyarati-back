@@ -16,16 +16,29 @@
 
 const FALLBACK_ZONE = 'UTC';
 const _fmtCache = new Map<string, Intl.DateTimeFormat>();
+/**
+ * Validity per zone id. Building an Intl.DateTimeFormat just to test a zone is
+ * the expensive part of every sweep over many customers, so the answer is
+ * remembered. Bounded because the ids can come from user input.
+ */
+const _validCache = new Map<string, boolean>();
+const VALID_CACHE_MAX = 500;
 
 /** Validate an IANA zone id; falls callers back to UTC when invalid/misconfigured. */
 export function isValidTimeZone(tz: string | null | undefined): boolean {
   if (!tz) return false;
+  const known = _validCache.get(tz);
+  if (known !== undefined) return known;
+  let ok: boolean;
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: tz });
-    return true;
+    ok = true;
   } catch {
-    return false;
+    ok = false;
   }
+  if (_validCache.size >= VALID_CACHE_MAX) _validCache.clear();
+  _validCache.set(tz, ok);
+  return ok;
 }
 
 /** Never let a bad branch.timezone break booking — degrade to UTC. */
@@ -51,7 +64,7 @@ function formatter(tz: string): Intl.DateTimeFormat {
   return f;
 }
 
-interface ZonedParts {
+export interface ZonedParts {
   y: number;
   mo: number;
   d: number;
@@ -75,6 +88,14 @@ function partsInZone(date: Date, tz: string): ZonedParts {
   };
 }
 
+/**
+ * Wall-clock parts of an instant in `tz` (hour is 0–23). An unknown zone reads
+ * as UTC, so one clinic's bad setting can never throw inside a sweep.
+ */
+export function zonedParts(date: Date, tz: string | null | undefined): ZonedParts {
+  return partsInZone(date, safeZone(tz));
+}
+
 /** Offset (ms) of `tz` at the given instant: (zone wall-clock) − UTC. */
 function offsetMs(date: Date, tz: string): number {
   const p = partsInZone(date, tz);
@@ -83,7 +104,7 @@ function offsetMs(date: Date, tz: string): number {
 }
 
 /** Local calendar date 'YYYY-MM-DD' of an instant, in `tz`. */
-export function zonedYmd(date: Date, tz: string): string {
+export function zonedYmd(date: Date, tz: string | null | undefined): string {
   const z = safeZone(tz);
   const p = partsInZone(date, z);
   return `${p.y}-${String(p.mo).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;

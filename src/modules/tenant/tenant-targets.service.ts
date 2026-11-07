@@ -38,6 +38,7 @@ import {
   TargetProgressQueryDto,
   UpdateTenantTargetsDto,
 } from './dto/tenant-targets.dto';
+import { toCents } from '../../common/utils/money.util';
 
 /** How far ahead (in months) a target may be pre-set. */
 export const MAX_TARGET_MONTHS_AHEAD = 12;
@@ -96,9 +97,6 @@ export interface TargetChangeRow {
 
 const num = (v: string | null | undefined): number | null =>
   v === null || v === undefined ? null : Number(v);
-
-/** Compare two numerics as exact 2dp integers (no float drift). */
-const cents = (n: number): number => Math.round(n * 100);
 
 /** Pure: the 'YYYY-MM' that is `n` months after `month`. */
 export function addMonths(month: string, n: number): string {
@@ -266,7 +264,7 @@ export class TenantTargetsService {
         target,
         originalTarget: Number(r.original_value),
         edited:
-          cents(target) !== cents(Number(r.original_value)) ||
+          toCents(target) !== toCents(Number(r.original_value)) ||
           r.updated_at.getTime() !== r.created_at.getTime(),
         actual,
         percentage: computeMetricProgress(target, actual).percentage,
@@ -425,7 +423,7 @@ export class TenantTargetsService {
       return;
     }
 
-    if (cents(Number(existing.value)) === cents(value)) return; // no-op
+    if (toCents(Number(existing.value)) === toCents(value)) return; // no-op
     const previous = existing.value;
     await m.update(
       TenantTarget,
@@ -574,7 +572,7 @@ export class TenantTargetsService {
           unavailableReason: mine.length ? 'BRANCH_TARGETS_INCOMPLETE' : null,
         };
       }
-      const sumCents = mine.reduce((s, r) => s + cents(Number(r.value)), 0);
+      const sumCents = mine.reduce((s, r) => s + toCents(Number(r.value)), 0);
       return {
         ...computeMetricProgress(sumCents / 100, actual),
         ...base,

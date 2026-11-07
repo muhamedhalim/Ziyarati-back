@@ -1,3 +1,9 @@
+import {
+  isValidTimeZone as isValidIanaZone,
+  zonedWallToUtc,
+  zonedYmd,
+} from '../scheduling/timezone.util';
+
 /**
  * Analytics domain constants + pure date helpers.
  *
@@ -47,8 +53,8 @@ export const ACTIVE_CONVERSATION_WINDOW_DAYS = 7;
  */
 export const MAX_ADVANCED_ANALYTICS_RANGE_DAYS = 731;
 
-/** Round monetary/decimal values to 2 dp (avoids float drift in sums). */
-export const round2 = (n: number): number => Math.round(Number(n) * 100) / 100;
+/** Round monetary/decimal values to 2 dp (avoids float drift in sums). Defined once in `common/utils/money.util`. */
+export { round2 } from '../../common/utils/money.util';
 
 /**
  * Round a 0..1 ratio to 4 dp — keeps one decimal of a percentage exact
@@ -198,46 +204,13 @@ export const DEFAULT_REPORTING_TIMEZONE = 'UTC';
 
 /** True when `tz` is an IANA zone name the runtime (and Postgres) understands. */
 export function isValidTimeZone(tz: string | null | undefined): tz is string {
-  if (!tz) return false;
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tz });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** `tz`'s offset from UTC at `instant`, in ms (positive east of Greenwich). */
-function zoneOffsetMs(instant: number, tz: string): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: tz,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(new Date(instant));
-  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
-  const asUtc = Date.UTC(
-    get('year'),
-    get('month') - 1,
-    get('day'),
-    get('hour'),
-    get('minute'),
-    get('second'),
-  );
-  return asUtc - Math.floor(instant / 1000) * 1000;
+  return isValidIanaZone(tz);
 }
 
 /** The UTC instant of local midnight starting 'YYYY-MM-DD' in `tz` (DST-safe). */
 function zonedMidnight(dateStr: string, tz: string): number {
-  const naive = new Date(`${dateStr}T00:00:00.000Z`).getTime();
-  let guess = naive - zoneOffsetMs(naive, tz);
-  // A second pass settles days where the offset changes (DST transitions).
-  guess = naive - zoneOffsetMs(guess, tz);
-  return guess;
+  const [y, mo, d] = dateStr.split('-').map(Number);
+  return zonedWallToUtc(y, mo, d, 0, 0, tz).getTime();
 }
 
 /** 'YYYY-MM-DD' one calendar day after `dateStr` (pure calendar arithmetic). */
@@ -272,9 +245,7 @@ export function monthRangeInZone(
 
 /** The local calendar date ('YYYY-MM-DD') of `now` in `tz`. */
 export function todayInZone(tz: string, now: Date = new Date()): ReportDate {
-  return new Date(now.getTime() + zoneOffsetMs(now.getTime(), tz))
-    .toISOString()
-    .slice(0, 10);
+  return zonedYmd(now, tz);
 }
 
 /** The local calendar day before `now`'s in `tz` — a day that has fully ended. */

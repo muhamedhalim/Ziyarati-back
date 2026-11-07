@@ -21,7 +21,6 @@ import {
   AppointmentActionOrigin,
   AppointmentStatus,
   AppointmentSource,
-  PaymentStatus,
 } from '../../entities/enums';
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
@@ -43,6 +42,10 @@ import {
   monthRangeInZone,
   round2,
 } from './analytics.constants';
+import {
+  COLLECTED_PAYMENT_STATUSES,
+  NET_COLLECTED_SQL,
+} from '../payments/payment-status-sql';
 
 /** One clinic-local calendar day's appointment-volume bucket (T145, FR-A004). */
 export interface AppointmentTrendDay {
@@ -152,22 +155,9 @@ export interface MonthlyExtras {
   top_services: TopService[];
 }
 
-/**
- * Payment statuses whose money was actually collected and not fully returned —
- * the same set the settlement run and platform finance treat as net
- * collectible. A PARTIALLY_REFUNDED payment still holds `amount −
- * refunded_amount` of real money; a fully REFUNDED one holds none.
- */
-export const COLLECTED_PAYMENT_STATUSES: readonly PaymentStatus[] = [
-  PaymentStatus.PAID,
-  PaymentStatus.PARTIALLY_REFUNDED,
-];
-
-/**
- * Net collected value of one payment row (alias `p`): gross minus successful
- * refunds (`refunded_amount` mirrors the refund ledger), never negative.
- */
-export const NET_COLLECTED_SQL = 'GREATEST(p.amount - p.refunded_amount, 0)';
+// Defined once in `payments/payment-status-sql` (CQ-02); re-exported so existing
+// importers of the analytics module keep working.
+export { COLLECTED_PAYMENT_STATUSES, NET_COLLECTED_SQL };
 
 /**
  * The branch a payment belongs to: its own `branchId`, else the branch of the

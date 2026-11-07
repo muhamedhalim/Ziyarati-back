@@ -14,6 +14,7 @@ import {
   RECONCILIATION_KIND,
   ReconciliationKind,
 } from '../payments.constants';
+import { COLLECTED_PAYMENT_STATUSES_SQL } from '../payment-status-sql';
 
 export interface RaiseExceptionInput {
   kind: ReconciliationKind;
@@ -190,7 +191,7 @@ export class ReconciliationExceptionService {
          FROM payments p
         WHERE p."appointmentId" = (SELECT "appointmentId" FROM payments WHERE id = $1)
           AND p."appointmentId" IS NOT NULL
-          AND p.status IN ('PAID', 'PARTIALLY_REFUNDED')
+          AND p.status IN (${COLLECTED_PAYMENT_STATUSES_SQL})
           AND p.purpose IN ('BOOKING', 'MANUAL')
         ORDER BY p.paid_at ASC NULLS LAST, p.id ASC`,
       [paymentId],

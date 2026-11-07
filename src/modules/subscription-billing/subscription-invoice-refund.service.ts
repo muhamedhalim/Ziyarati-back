@@ -14,8 +14,7 @@ import {
   type PaymentProvider,
   type RefundResult,
 } from './payment/payment-provider.interface';
-
-const toCents = (v: number | string): number => Math.round(Number(v) * 100);
+import { toCents } from '../../common/utils/money.util';
 
 /** A refund still unanswered after this long is asked about by the sweep. */
 const IN_FLIGHT_STALE_MS = 10 * 60_000;

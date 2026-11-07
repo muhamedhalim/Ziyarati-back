@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 
 import { CONSULTATION_SALE_SOURCE_STARTED } from '../../entities/Calendar&Appointments/ConsultationSale';
+import { round2 } from '../../common/utils/money.util';
 
 /** How a sales trend is bucketed. Buckets are CLINIC-LOCAL calendar days / ISO weeks (Mon) / months. */
 export type SalesGranularity = 'day' | 'week' | 'month';
@@ -17,8 +18,6 @@ export interface SalesTotals {
   sales: number;
   consultations: number;
 }
-
-const round2 = (n: number): number => Math.round(Number(n) * 100) / 100;
 
 /** `[start, end]` instants, both inclusive, as produced by `dayRangeInZone`. */
 export interface SalesWindow {

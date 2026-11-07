@@ -132,14 +132,14 @@ describe('AI-w5-embedding-cache-key - cross-tenant cache isolation on the REAL e
     };
     const costs2 = { quoteEmbedding: jest.fn(() => quote), record: jest.fn().mockResolvedValue({ inserted: true }) };
     const providerV2 = new OpenAiEmbeddingProvider(
-      new ConfigService({ OPENAI_API_KEY: 'mock-only-never-real', OPENAI_PROVIDER_MAX_RETRIES: 0, AI_EMBEDDING_VERSION: 'v2-audit-test' }),
+      new ConfigService({ OPENAI_API_KEY: 'mock-only-never-real', OPENAI_PROVIDER_MAX_RETRIES: 0, AI_EMBEDDING_CACHE_VERSION: 'v2-audit-test' }),
       queue2 as any,
       costs2 as any,
     );
     (providerV2 as any).client = { embeddings: { create: jest.fn().mockResolvedValue({ data: [{ embedding: [0.1] }], usage: { total_tokens: 2 } }) } };
 
     // Same tenant, same text, DIFFERENT provider/version config (simulating a
-    // deploy that changed AI_EMBEDDING_VERSION) — a fresh miss, never a
+    // deploy that changed AI_EMBEDDING_CACHE_VERSION) — a fresh miss, never a
     // collision with the other provider instance's cache Map (they are
     // entirely separate Maps here, but the ASSERTION that matters is that the
     // key ITSELF differs, so even a SHARED Redis would isolate them).

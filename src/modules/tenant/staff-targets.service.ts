@@ -23,6 +23,7 @@ import {
   StaffTargetsQueryDto,
   UpsertStaffTargetDto,
 } from './dto/staff-targets.dto';
+import { toCents } from '../../common/utils/money.util';
 
 /** How far ahead (in days) a goal's period may START. */
 export const MAX_STAFF_TARGET_DAYS_AHEAD = 366;
@@ -47,9 +48,6 @@ export interface StaffTargetsResult {
   currency: string;
   items: StaffTargetRow[];
 }
-
-/** numeric(14,2) string → integer minor units (exact, no float drift). */
-const toCents = (v: string | number): number => Math.round(Number(v) * 100);
 
 /** Revenue progress computed on integer cents, reported back in major units. */
 function revenueProgress(

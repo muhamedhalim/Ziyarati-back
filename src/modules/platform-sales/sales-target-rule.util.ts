@@ -8,6 +8,7 @@ import {
   SALES_AMOUNT_MAX,
   SALES_THRESHOLD_PCT_MAX,
 } from './platform-sales.constants';
+import { round2 } from '../../common/utils/money.util';
 
 /** What the admin typed, before validation. Every field is optional. */
 export interface SalesTargetRuleInput {
@@ -39,8 +40,6 @@ const fail = (field: string, message: string): never => {
 };
 
 const present = (v: unknown): boolean => v !== undefined && v !== null;
-
-const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 /**
  * Validates a target and its bonus rule and fills in the defaults, so the

@@ -225,6 +225,32 @@ interface ResourceAdapter {
   ): Promise<{ id: string } | null>;
 }
 
+/** One upsert as the caller asked for it. */
+interface UpsertCall {
+  tenantId: string;
+  resource: IntegrationResource;
+  connectionId: string;
+  conflictPolicy: string;
+  externalId: string;
+  rawData: Record<string, unknown>;
+  actor: UpsertActor;
+  dryRun: boolean;
+  lifecycle: UpsertLifecycle | undefined;
+}
+
+/** A call plus what the pipeline resolved before branching. */
+interface UpsertStepContext extends UpsertCall {
+  adapter: ResourceAdapter;
+  /** The request payload as received (read-only hints live here). */
+  raw: Record<string, unknown>;
+  /** Sanitised and normalised: the only data that may be diffed or written. */
+  clean: Record<string, unknown>;
+}
+
+type IdMapRow = NonNullable<
+  Awaited<ReturnType<IntegrationIdMapService['findByExternalId']>>
+>;
+
 /**
  * The two-way WRITE pipeline (Phase 3). For one external record it:
  *   1. sanitises the payload (rejects platform-protected fields),
@@ -406,7 +432,7 @@ export class IntegrationUpsertService {
     } = {},
   ): Promise<UpsertResult> {
     try {
-      return await this.run(
+      return await this.run({
         tenantId,
         resource,
         connectionId,
@@ -414,11 +440,9 @@ export class IntegrationUpsertService {
         externalId,
         rawData,
         actor,
-        {
-          dryRun: opts.dryRun,
-          lifecycle: opts.lifecycle,
-        },
-      );
+        dryRun: !!opts.dryRun,
+        lifecycle: opts.lifecycle,
+      });
     } catch (err) {
       if (!opts.safe) throw err;
       // Safe (batch) mode: convert to a per-record failure the caller can report.
@@ -433,382 +457,424 @@ export class IntegrationUpsertService {
     }
   }
 
-  private async run(
-    tenantId: string,
-    resource: IntegrationResource,
-    connectionId: string,
-    conflictPolicy: string,
-    externalId: string,
-    rawData: Record<string, unknown>,
-    actor: UpsertActor,
-    opts: { dryRun?: boolean; lifecycle?: UpsertLifecycle } = {},
-  ): Promise<UpsertResult> {
-    const dryRun = !!opts.dryRun;
-    const adapter = this.adapters[resource];
+  /**
+   * One upsert, resolved to the branch it belongs to. The steps below each own
+   * one branch of the decision (mapped, unmapped lifecycle, natural-key match,
+   * creation forbidden, create) and take this context instead of eight
+   * positional arguments.
+   */
+  private async run(call: UpsertCall): Promise<UpsertResult> {
+    const adapter = this.adapters[call.resource];
     if (!adapter) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-        message: `Write is not yet supported for resource "${resource}"`,
+        message: `Write is not yet supported for resource "${call.resource}"`,
       });
     }
 
-    const raw = rawData ?? {};
-    const lifecycle = opts.lifecycle;
-    const { clean: sanitized } = sanitizeExternalInput(resource, rawData);
+    const raw = call.rawData ?? {};
+    const { clean: sanitized } = sanitizeExternalInput(
+      call.resource,
+      call.rawData,
+    );
     // Validate + canonicalise BEFORE diffing: timestamps must carry an explicit
     // offset (never the API process' time zone) and id lists compare as sets, so
     // an equivalent resend is a no-op instead of a phantom "change".
     const clean = adapter.normalize
-      ? await adapter.normalize(tenantId, sanitized, {
-          actor,
+      ? await adapter.normalize(call.tenantId, sanitized, {
+          actor: call.actor,
           raw,
-          connectionId,
-          lifecycle,
+          connectionId: call.connectionId,
+          lifecycle: call.lifecycle,
         })
       : sanitized;
+    const ctx: UpsertStepContext = { ...call, adapter, raw, clean };
 
     const mapping = await this.idMap.findByExternalId(
-      tenantId,
-      connectionId,
-      resource,
-      externalId,
+      ctx.tenantId,
+      ctx.connectionId,
+      ctx.resource,
+      ctx.externalId,
     );
+    if (mapping) return this.updateMapped(ctx, mapping);
 
-    // ── Known mapping → update under the conflict policy ──────────────────
-    if (mapping) {
-      const current = await adapter.currentView(
-        tenantId,
-        mapping.internal_resource_id,
-      );
-      if (!current) {
-        throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-          message: 'The mapped internal record no longer exists',
-        });
-      }
+    // Unmapped cancel / reschedule is never an implicit create.
+    if (
+      ctx.lifecycle === UPSERT_LIFECYCLE.CANCEL ||
+      ctx.lifecycle === UPSERT_LIFECYCLE.RESCHEDULE
+    ) {
+      return this.refuseUnmappedLifecycle(ctx);
+    }
 
-      // An EVENT-TYPED "create" (inbound `appointment.created`) for a record we
-      // already hold can only be a redelivery: it must never mutate or cancel
-      // it. Identical → no-op; anything else is refused and queued for review —
-      // a cancel/reschedule needs its own explicitly allowed event type.
-      if (lifecycle === UPSERT_LIFECYCLE.CREATE) {
-        const diff = decideConflict(
-          CONFLICT_POLICY.EXTERNAL_WINS,
-          clean,
-          current,
-        ).changedFields;
-        if (diff.length === 0) {
-          return {
-            outcome: UPSERT_OUTCOME.SKIPPED,
-            externalId,
-            internalId: mapping.internal_resource_id,
-          };
-        }
-        if (!dryRun) {
-          await this.conflicts.record({
-            tenantId,
-            connectionId,
-            resource,
-            externalId,
-            internalId: mapping.internal_resource_id,
-            changedFields: diff,
-            policy: conflictPolicy,
-            externalValues: clean,
-            platformValues: current,
-            reason: CONFLICT_REASON.LIFECYCLE_NOT_ALLOWED,
-          });
-        }
-        return this.conflicted(
-          externalId,
-          mapping.internal_resource_id,
-          diff,
-          CONFLICT_REASON.LIFECYCLE_NOT_ALLOWED,
-        );
-      }
+    // No mapping → dedupe against the natural key, else create.
+    const existing = await ctx.adapter.naturalMatch(ctx.tenantId, clean, raw);
+    if (existing) return this.linkExisting(ctx, existing);
 
-      const platformUntouched =
-        !!mapping.last_synced_hash &&
-        mapping.last_synced_hash === viewFingerprint(current);
-      const decision = decideConflict(conflictPolicy as never, clean, current, {
-        platformUntouched,
+    // No mapping, no natural match → create (unless creation is forbidden).
+    if (ctx.adapter.canCreate === false) return this.refuseCreate(ctx);
+    return this.createNew(ctx);
+  }
+
+  /** The context every adapter call receives. */
+  private adapterContext(
+    ctx: UpsertStepContext,
+    changedFields?: string[],
+  ): AdapterContext {
+    return {
+      actor: ctx.actor,
+      raw: ctx.raw,
+      connectionId: ctx.connectionId,
+      lifecycle: ctx.lifecycle,
+      ...(changedFields ? { changedFields } : {}),
+    };
+  }
+
+  /** Queue a reviewable conflict (never in a dry run — the caller checks). */
+  private recordConflict(
+    ctx: UpsertStepContext,
+    internalId: string | null,
+    changedFields: string[],
+    platformValues: Record<string, unknown>,
+    reason?: ConflictReason,
+  ): Promise<unknown> {
+    return this.conflicts.record({
+      tenantId: ctx.tenantId,
+      connectionId: ctx.connectionId,
+      resource: ctx.resource,
+      externalId: ctx.externalId,
+      internalId,
+      changedFields,
+      policy: ctx.conflictPolicy,
+      externalValues: ctx.clean,
+      platformValues,
+      ...(reason ? { reason } : {}),
+    });
+  }
+
+  private skipped(ctx: UpsertStepContext, internalId: string): UpsertResult {
+    return {
+      outcome: UPSERT_OUTCOME.SKIPPED,
+      externalId: ctx.externalId,
+      internalId,
+    };
+  }
+
+  private updated(
+    ctx: UpsertStepContext,
+    internalId: string | null,
+    changedFields: string[],
+  ): UpsertResult {
+    return {
+      outcome: UPSERT_OUTCOME.UPDATED,
+      externalId: ctx.externalId,
+      internalId,
+      changedFields,
+    };
+  }
+
+  /** Known mapping → update under the conflict policy. */
+  private async updateMapped(
+    ctx: UpsertStepContext,
+    mapping: IdMapRow,
+  ): Promise<UpsertResult> {
+    const { adapter, clean, tenantId } = ctx;
+    const current = await adapter.currentView(
+      tenantId,
+      mapping.internal_resource_id,
+    );
+    if (!current) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'The mapped internal record no longer exists',
       });
-      // A LIFECYCLE request (cancel / reschedule) is an instruction, not a value,
-      // so it carries no field diff and must not be mistaken for "nothing
-      // changed". The domain lifecycle still rejects a transition it disallows.
-      // When the caller names the lifecycle explicitly (inbound event type) that
-      // is authoritative; the payload's own `action` is only consulted for the
-      // API-key route, whose scope — not an event allow-list — gates it.
-      // (`create` returned above, so a defined lifecycle here is reschedule|cancel.)
-      const lifecycleIntent = lifecycle
-        ? true
-        : !!adapter.hasLifecycleIntent?.(raw);
-      if (decision.report && !lifecycleIntent) {
-        if (!dryRun) {
-          await this.conflicts.record({
-            tenantId,
-            connectionId,
-            resource,
-            externalId,
-            internalId: mapping.internal_resource_id,
-            changedFields: decision.changedFields,
-            policy: conflictPolicy,
-            externalValues: clean,
-            platformValues: current,
-          });
-        }
-        return this.conflicted(
-          externalId,
+    }
+
+    // An EVENT-TYPED "create" (inbound `appointment.created`) for a record we
+    // already hold can only be a redelivery: it must never mutate or cancel it.
+    if (ctx.lifecycle === UPSERT_LIFECYCLE.CREATE) {
+      return this.redeliveredCreate(ctx, mapping, current);
+    }
+
+    const platformUntouched =
+      !!mapping.last_synced_hash &&
+      mapping.last_synced_hash === viewFingerprint(current);
+    const decision = decideConflict(
+      ctx.conflictPolicy as never,
+      clean,
+      current,
+      { platformUntouched },
+    );
+    // A LIFECYCLE request (cancel / reschedule) is an instruction, not a value,
+    // so it carries no field diff and must not be mistaken for "nothing
+    // changed". The domain lifecycle still rejects a transition it disallows.
+    // When the caller names the lifecycle explicitly (inbound event type) that
+    // is authoritative; the payload's own `action` is only consulted for the
+    // API-key route, whose scope — not an event allow-list — gates it.
+    // (`create` returned above, so a defined lifecycle here is reschedule|cancel.)
+    const lifecycleIntent = ctx.lifecycle
+      ? true
+      : !!adapter.hasLifecycleIntent?.(ctx.raw);
+    if (decision.report && !lifecycleIntent) {
+      if (!ctx.dryRun) {
+        await this.recordConflict(
+          ctx,
           mapping.internal_resource_id,
           decision.changedFields,
+          current,
         );
       }
-      if (!decision.apply && !lifecycleIntent) {
-        // Identical to what the partner sent → remember that as the baseline so
-        // a mapping created before baselines existed becomes updatable.
-        if (
-          !dryRun &&
-          decision.changedFields.length === 0 &&
-          !platformUntouched
-        ) {
-          await this.idMap.recordBaseline(mapping.id, viewFingerprint(current));
-        }
-        return {
-          outcome: UPSERT_OUTCOME.SKIPPED,
-          externalId,
-          internalId: mapping.internal_resource_id,
-        };
-      }
-      if (!adapter.validatesInAdapter)
-        await this.validateOrThrow(adapter.updateDto, clean);
-      if (dryRun) {
-        return {
-          outcome: UPSERT_OUTCOME.UPDATED,
-          externalId,
-          internalId: mapping.internal_resource_id,
-          changedFields: decision.changedFields,
-        };
-      }
-      const updated = await adapter.update(
-        tenantId,
+      return this.conflicted(
+        ctx.externalId,
         mapping.internal_resource_id,
-        clean,
-        {
-          actor,
-          raw,
-          connectionId,
-          lifecycle,
-          changedFields: decision.changedFields,
-        },
+        decision.changedFields,
       );
-      // The platform record now equals what the integration asked for, so it is
-      // the new baseline — but only when no competing clinic edit was present
-      // (untouched) or the policy deliberately overwrote it (external_wins).
+    }
+    if (!decision.apply && !lifecycleIntent) {
+      // Identical to what the partner sent → remember that as the baseline so a
+      // mapping created before baselines existed becomes updatable.
       if (
-        platformUntouched ||
-        conflictPolicy === CONFLICT_POLICY.EXTERNAL_WINS
+        !ctx.dryRun &&
+        decision.changedFields.length === 0 &&
+        !platformUntouched
       ) {
-        await this.refreshBaseline(tenantId, adapter, mapping.id, updated.id);
+        await this.idMap.recordBaseline(mapping.id, viewFingerprint(current));
       }
-      await this.audit.record(
-        INTEGRATION_AUDIT_ACTION.UPSERT,
-        tenantId,
-        resource,
-        updated.id,
-        actor,
-        {
-          connectionId,
-          externalId,
-          outcome: UPSERT_OUTCOME.UPDATED,
-          changedFields: decision.changedFields,
-        },
-      );
-      return {
-        outcome: UPSERT_OUTCOME.UPDATED,
-        externalId,
-        internalId: updated.id,
-        changedFields: decision.changedFields,
-      };
+      return this.skipped(ctx, mapping.internal_resource_id);
     }
-
-    // ── Unmapped cancel / reschedule is never an implicit create ──────────
+    if (!adapter.validatesInAdapter)
+      await this.validateOrThrow(adapter.updateDto, clean);
+    if (ctx.dryRun) {
+      return this.updated(
+        ctx,
+        mapping.internal_resource_id,
+        decision.changedFields,
+      );
+    }
+    const updated = await adapter.update(
+      tenantId,
+      mapping.internal_resource_id,
+      clean,
+      this.adapterContext(ctx, decision.changedFields),
+    );
+    // The platform record now equals what the integration asked for, so it is
+    // the new baseline — but only when no competing clinic edit was present
+    // (untouched) or the policy deliberately overwrote it (external_wins).
     if (
-      lifecycle === UPSERT_LIFECYCLE.CANCEL ||
-      lifecycle === UPSERT_LIFECYCLE.RESCHEDULE
+      platformUntouched ||
+      ctx.conflictPolicy === CONFLICT_POLICY.EXTERNAL_WINS
     ) {
-      if (!dryRun) {
-        await this.conflicts.record({
-          tenantId,
-          connectionId,
-          resource,
-          externalId,
-          internalId: null,
-          changedFields: Object.keys(clean),
-          policy: conflictPolicy,
-          externalValues: clean,
-          platformValues: {},
-          reason: CONFLICT_REASON.LIFECYCLE_NOT_ALLOWED,
-        });
-      }
-      return {
-        outcome: UPSERT_OUTCOME.CONFLICTED,
-        externalId,
-        internalId: null,
-        changedFields: Object.keys(clean),
-        reason: CONFLICT_REASON.LIFECYCLE_NOT_ALLOWED,
-        error: `No ${resource} is mapped to this external id; ${lifecycle} cannot create one`,
-      };
+      await this.refreshBaseline(tenantId, adapter, mapping.id, updated.id);
+    }
+    await this.audit.record(
+      INTEGRATION_AUDIT_ACTION.UPSERT,
+      tenantId,
+      ctx.resource,
+      updated.id,
+      ctx.actor,
+      {
+        connectionId: ctx.connectionId,
+        externalId: ctx.externalId,
+        outcome: UPSERT_OUTCOME.UPDATED,
+        changedFields: decision.changedFields,
+      },
+    );
+    return this.updated(ctx, updated.id, decision.changedFields);
+  }
+
+  /**
+   * A create-typed event for a record we already hold: identical → no-op;
+   * anything else is refused and queued for review — a cancel/reschedule needs
+   * its own explicitly allowed event type.
+   */
+  private async redeliveredCreate(
+    ctx: UpsertStepContext,
+    mapping: IdMapRow,
+    current: Record<string, unknown>,
+  ): Promise<UpsertResult> {
+    const diff = decideConflict(
+      CONFLICT_POLICY.EXTERNAL_WINS,
+      ctx.clean,
+      current,
+    ).changedFields;
+    if (diff.length === 0)
+      return this.skipped(ctx, mapping.internal_resource_id);
+    if (!ctx.dryRun) {
+      await this.recordConflict(
+        ctx,
+        mapping.internal_resource_id,
+        diff,
+        current,
+        CONFLICT_REASON.LIFECYCLE_NOT_ALLOWED,
+      );
+    }
+    return this.conflicted(
+      ctx.externalId,
+      mapping.internal_resource_id,
+      diff,
+      CONFLICT_REASON.LIFECYCLE_NOT_ALLOWED,
+    );
+  }
+
+  /** Unmapped cancel / reschedule is never an implicit create. */
+  private async refuseUnmappedLifecycle(
+    ctx: UpsertStepContext,
+  ): Promise<UpsertResult> {
+    const changedFields = Object.keys(ctx.clean);
+    if (!ctx.dryRun) {
+      await this.recordConflict(
+        ctx,
+        null,
+        changedFields,
+        {},
+        CONFLICT_REASON.LIFECYCLE_NOT_ALLOWED,
+      );
+    }
+    return {
+      outcome: UPSERT_OUTCOME.CONFLICTED,
+      externalId: ctx.externalId,
+      internalId: null,
+      changedFields,
+      reason: CONFLICT_REASON.LIFECYCLE_NOT_ALLOWED,
+      error: `No ${ctx.resource} is mapped to this external id; ${ctx.lifecycle} cannot create one`,
+    };
+  }
+
+  /** No mapping but the natural key matches an internal record → link it, then apply policy. */
+  private async linkExisting(
+    ctx: UpsertStepContext,
+    existing: { id: string },
+  ): Promise<UpsertResult> {
+    const { adapter, clean, tenantId } = ctx;
+    const current = (await adapter.currentView(tenantId, existing.id)) ?? {};
+    const decision = decideConflict(
+      ctx.conflictPolicy as never,
+      clean,
+      current,
+    );
+    if (decision.apply && !adapter.validatesInAdapter) {
+      await this.validateOrThrow(adapter.updateDto, clean);
     }
 
-    // ── No mapping → dedupe against the natural key, else create ──────────
-    const existing = await adapter.naturalMatch(tenantId, clean, raw);
-    if (existing) {
-      const current = (await adapter.currentView(tenantId, existing.id)) ?? {};
-      const decision = decideConflict(conflictPolicy as never, clean, current);
-      if (decision.apply && !adapter.validatesInAdapter) {
-        await this.validateOrThrow(adapter.updateDto, clean);
-      }
-
-      if (dryRun) {
-        if (decision.report)
-          return this.conflicted(
-            externalId,
-            existing.id,
-            decision.changedFields,
-          );
-        if (decision.apply)
-          return {
-            outcome: UPSERT_OUTCOME.UPDATED,
-            externalId,
-            internalId: existing.id,
-            changedFields: decision.changedFields,
-          };
-        return {
-          outcome: UPSERT_OUTCOME.LINKED,
-          externalId,
-          internalId: existing.id,
-        };
-      }
-
-      // Link the mapping (dedup) then apply policy against the existing record.
-      const linked = await this.idMap.link(
-        tenantId,
-        connectionId,
-        resource,
-        externalId,
-        existing.id,
-        MAPPING_SOURCE.PLATFORM,
-      );
-      await this.audit.record(
-        INTEGRATION_AUDIT_ACTION.MAPPING_LINK,
-        tenantId,
-        resource,
-        existing.id,
-        actor,
-        {
-          connectionId,
-          externalId,
-        },
-      );
-      if (decision.report) {
-        await this.conflicts.record({
-          tenantId,
-          connectionId,
-          resource,
-          externalId,
-          internalId: existing.id,
-          changedFields: decision.changedFields,
-          policy: conflictPolicy,
-          externalValues: clean,
-          platformValues: current,
-        });
-        return this.conflicted(externalId, existing.id, decision.changedFields);
-      }
-      if (decision.apply) {
-        await adapter.update(tenantId, existing.id, clean, {
-          actor,
-          raw,
-          connectionId,
-          lifecycle,
-          changedFields: decision.changedFields,
-        });
-        await this.refreshBaseline(tenantId, adapter, linked.id, existing.id);
-        return {
-          outcome: UPSERT_OUTCOME.UPDATED,
-          externalId,
-          internalId: existing.id,
-          changedFields: decision.changedFields,
-        };
-      }
-      if (decision.changedFields.length === 0) {
-        await this.idMap.recordBaseline(linked.id, viewFingerprint(current));
-      }
+    if (ctx.dryRun) {
+      if (decision.report)
+        return this.conflicted(
+          ctx.externalId,
+          existing.id,
+          decision.changedFields,
+        );
+      if (decision.apply)
+        return this.updated(ctx, existing.id, decision.changedFields);
       return {
         outcome: UPSERT_OUTCOME.LINKED,
-        externalId,
+        externalId: ctx.externalId,
         internalId: existing.id,
       };
     }
 
-    // ── No mapping, no natural match → create (unless creation is forbidden) ──
-    if (adapter.canCreate === false) {
-      const reason =
-        adapter.cannotCreateReason ?? CONFLICT_REASON.MISSING_DEPENDENCY;
-      // Creating this resource would require a privileged platform action (e.g.
-      // provisioning a user account for staff). Raise a reviewable conflict
-      // instead of silently creating anything.
-      if (!dryRun) {
-        await this.conflicts.record({
-          tenantId,
-          connectionId,
-          resource,
-          externalId,
-          internalId: null,
-          changedFields: Object.keys(clean),
-          policy: conflictPolicy,
-          externalValues: clean,
-          platformValues: {},
-          reason,
-        });
-        // …and, where the resource has a review queue, enqueue an ACTIONABLE
-        // request so the admin can approve/link/reject rather than only seeing
-        // that something failed. Best-effort: the conflict above is the record
-        // of truth, so a hiccup here must not fail the import.
-        await adapter.onCreateBlocked?.(
-          tenantId,
-          clean,
-          {
-            actor,
-            raw,
-            connectionId,
-          },
-          externalId,
-        );
-      }
-      return {
-        outcome: UPSERT_OUTCOME.CONFLICTED,
-        externalId,
-        internalId: null,
-        changedFields: Object.keys(clean),
-        reason,
-        error:
-          'No matching internal record; creating this resource from an integration is not permitted',
-      };
+    // Link the mapping (dedup) then apply policy against the existing record.
+    const linked = await this.idMap.link(
+      tenantId,
+      ctx.connectionId,
+      ctx.resource,
+      ctx.externalId,
+      existing.id,
+      MAPPING_SOURCE.PLATFORM,
+    );
+    await this.audit.record(
+      INTEGRATION_AUDIT_ACTION.MAPPING_LINK,
+      tenantId,
+      ctx.resource,
+      existing.id,
+      ctx.actor,
+      { connectionId: ctx.connectionId, externalId: ctx.externalId },
+    );
+    if (decision.report) {
+      await this.recordConflict(
+        ctx,
+        existing.id,
+        decision.changedFields,
+        current,
+      );
+      return this.conflicted(
+        ctx.externalId,
+        existing.id,
+        decision.changedFields,
+      );
     }
+    if (decision.apply) {
+      await adapter.update(
+        tenantId,
+        existing.id,
+        clean,
+        this.adapterContext(ctx, decision.changedFields),
+      );
+      await this.refreshBaseline(tenantId, adapter, linked.id, existing.id);
+      return this.updated(ctx, existing.id, decision.changedFields);
+    }
+    if (decision.changedFields.length === 0) {
+      await this.idMap.recordBaseline(linked.id, viewFingerprint(current));
+    }
+    return {
+      outcome: UPSERT_OUTCOME.LINKED,
+      externalId: ctx.externalId,
+      internalId: existing.id,
+    };
+  }
 
+  /**
+   * Creating this resource would require a privileged platform action (e.g.
+   * provisioning a user account for staff). Raise a reviewable conflict instead
+   * of silently creating anything.
+   */
+  private async refuseCreate(ctx: UpsertStepContext): Promise<UpsertResult> {
+    const { adapter } = ctx;
+    const reason =
+      adapter.cannotCreateReason ?? CONFLICT_REASON.MISSING_DEPENDENCY;
+    const changedFields = Object.keys(ctx.clean);
+    if (!ctx.dryRun) {
+      await this.recordConflict(ctx, null, changedFields, {}, reason);
+      // …and, where the resource has a review queue, enqueue an ACTIONABLE
+      // request so the admin can approve/link/reject rather than only seeing
+      // that something failed. Best-effort: the conflict above is the record of
+      // truth, so a hiccup here must not fail the import.
+      await adapter.onCreateBlocked?.(
+        ctx.tenantId,
+        ctx.clean,
+        { actor: ctx.actor, raw: ctx.raw, connectionId: ctx.connectionId },
+        ctx.externalId,
+      );
+    }
+    return {
+      outcome: UPSERT_OUTCOME.CONFLICTED,
+      externalId: ctx.externalId,
+      internalId: null,
+      changedFields,
+      reason,
+      error:
+        'No matching internal record; creating this resource from an integration is not permitted',
+    };
+  }
+
+  /** No mapping, no natural match → create, map and baseline it. */
+  private async createNew(ctx: UpsertStepContext): Promise<UpsertResult> {
+    const { adapter, clean, tenantId } = ctx;
     if (!adapter.validatesInAdapter)
       await this.validateOrThrow(adapter.createDto, clean);
-    if (dryRun) {
-      return { outcome: UPSERT_OUTCOME.CREATED, externalId, internalId: null };
+    if (ctx.dryRun) {
+      return {
+        outcome: UPSERT_OUTCOME.CREATED,
+        externalId: ctx.externalId,
+        internalId: null,
+      };
     }
-    const created = await adapter.create(tenantId, clean, {
-      actor,
-      raw,
-      connectionId,
-      lifecycle,
-    });
+    const created = await adapter.create(
+      tenantId,
+      clean,
+      this.adapterContext(ctx),
+    );
     const createdMap = await this.idMap.link(
       tenantId,
-      connectionId,
-      resource,
-      externalId,
+      ctx.connectionId,
+      ctx.resource,
+      ctx.externalId,
       created.id,
       MAPPING_SOURCE.EXTERNAL,
     );
@@ -816,18 +882,18 @@ export class IntegrationUpsertService {
     await this.audit.record(
       INTEGRATION_AUDIT_ACTION.UPSERT,
       tenantId,
-      resource,
+      ctx.resource,
       created.id,
-      actor,
+      ctx.actor,
       {
-        connectionId,
-        externalId,
+        connectionId: ctx.connectionId,
+        externalId: ctx.externalId,
         outcome: UPSERT_OUTCOME.CREATED,
       },
     );
     return {
       outcome: UPSERT_OUTCOME.CREATED,
-      externalId,
+      externalId: ctx.externalId,
       internalId: created.id,
     };
   }

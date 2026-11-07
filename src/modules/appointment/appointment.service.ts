@@ -91,6 +91,7 @@ import {
   AppointmentRescheduledEvent,
   AppointmentUpdatedEvent,
 } from '../../events/appointment.events';
+import { CAPTURED_PAYMENT_STATUSES_SQL, COLLECTED_PAYMENT_STATUSES_SQL } from '../payments/payment-status-sql';
 
 /** Terminal statuses — no further lifecycle transitions are permitted. */
 const TERMINAL_STATUSES: AppointmentStatus[] = [
@@ -1068,7 +1069,7 @@ export class AppointmentsService {
       const onlinePaid: unknown[] =
         dto.refundAmount && dto.refundAmount > 0
           ? await manager.query(
-              `SELECT 1 FROM payments WHERE "appointmentId" = $1 AND status IN ('PAID', 'PARTIALLY_REFUNDED') LIMIT 1`,
+              `SELECT 1 FROM payments WHERE "appointmentId" = $1 AND status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) LIMIT 1`,
               [appointment.id],
             )
           : [];
@@ -1512,7 +1513,7 @@ export class AppointmentsService {
             AND NOT EXISTS (
               SELECT 1 FROM payments p
                WHERE p."appointmentId" = a.id
-                 AND (p.status IN ('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED')
+                 AND (p.status IN (${CAPTURED_PAYMENT_STATUSES_SQL})
                       OR (p.status = 'PENDING' AND p.created_at > now() - interval '30 minutes'))
             )
           ORDER BY a.created_at ASC
@@ -1556,7 +1557,7 @@ export class AppointmentsService {
       const captured: unknown[] = await manager.query(
         `SELECT 1 FROM payments
           WHERE "appointmentId" = $1
-            AND (status IN ('PAID', 'PARTIALLY_REFUNDED', 'REFUNDED')
+            AND (status IN (${CAPTURED_PAYMENT_STATUSES_SQL})
                  OR (status = 'PENDING' AND created_at > now() - interval '30 minutes'))
           LIMIT 1`,
         [id],

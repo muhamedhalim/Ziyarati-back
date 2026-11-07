@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DataSource } from 'typeorm';
+import { zonedParts } from '../scheduling/timezone.util';
 
 import {
   CUSTOMER_EVENT,
@@ -50,33 +51,8 @@ export interface LocalClock {
  * stall the sweep for every other clinic.
  */
 export function localClock(now: Date, timeZone: string): LocalClock {
-  let parts: Intl.DateTimeFormatPart[];
-  const options = {
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    hourCycle: 'h23',
-  } as const;
-  try {
-    parts = new Intl.DateTimeFormat('en-US', {
-      ...options,
-      timeZone,
-    }).formatToParts(now);
-  } catch {
-    parts = new Intl.DateTimeFormat('en-US', {
-      ...options,
-      timeZone: 'UTC',
-    }).formatToParts(now);
-  }
-  const num = (type: string) =>
-    Number(parts.find((p) => p.type === type)?.value);
-  return {
-    year: num('year'),
-    month: num('month'),
-    day: num('day'),
-    hour: num('hour'),
-  };
+  const p = zonedParts(now, timeZone);
+  return { year: p.y, month: p.mo, day: p.d, hour: p.h };
 }
 
 const isLeapYear = (y: number) =>

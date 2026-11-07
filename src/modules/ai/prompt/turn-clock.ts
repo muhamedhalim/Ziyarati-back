@@ -1,3 +1,5 @@
+import { zonedYmd } from '../../scheduling/timezone.util';
+
 /**
  * The "what day is it" line every patient-facing AI turn carries.
  *
@@ -17,18 +19,8 @@ export function describeToday(
   now: Date = new Date(),
 ): string {
   const zone = timezone?.trim() || 'UTC';
-  let date: string;
-  try {
-    date = new Intl.DateTimeFormat('en-CA', {
-      timeZone: zone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(now);
-  } catch {
-    // An unrecognised IANA zone must not cost the whole block.
-    date = now.toISOString().slice(0, 10);
-  }
+  // An unrecognised IANA zone must not cost the whole block: it reads as UTC.
+  const date = zonedYmd(now, zone);
   const weekday = (() => {
     try {
       return new Intl.DateTimeFormat('en-US', {

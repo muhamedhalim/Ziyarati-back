@@ -1,22 +1,12 @@
 import { AppError, ErrorCode } from '../../common/errors';
+import { zonedYmd } from '../scheduling/timezone.util';
 
 /** How far ahead a clinician may schedule a follow-up. */
 export const FOLLOW_UP_MAX_DAYS = 1095;
 
 /** `YYYY-MM-DD` of `now` on the wall clock of `timeZone` (UTC when unknown). */
 export function localDateIn(now: Date, timeZone?: string | null): string {
-  const format = (tz: string) =>
-    new Intl.DateTimeFormat('en-CA', {
-      timeZone: tz,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(now);
-  try {
-    return format(timeZone || 'UTC');
-  } catch {
-    return format('UTC');
-  }
+  return zonedYmd(now, timeZone);
 }
 
 /** Milliseconds since epoch of a `YYYY-MM-DD` at 00:00 UTC; NaN when not a real date. */

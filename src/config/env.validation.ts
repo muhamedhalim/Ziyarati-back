@@ -755,6 +755,10 @@ export const validate = (config: Record<string, unknown>) => {
       .integer()
       .min(60)
       .default(2592000),
+    // Two variables, two meanings (CQ-06): the Redis cache KEY version (bump to
+    // drop every cached vector, or when the cached value encoding changes) and
+    // the knowledge-content HASH version (bump to force re-embedding).
+    AI_EMBEDDING_CACHE_VERSION: Joi.string().default('v2'),
     AI_EMBEDDING_VERSION: Joi.string().default('v1'),
     AI_MODEL_ROUTING_ENABLED: Joi.string()
       .valid('true', 'false')

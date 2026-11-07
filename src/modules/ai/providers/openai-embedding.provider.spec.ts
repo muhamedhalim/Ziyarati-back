@@ -130,7 +130,7 @@ describe('OpenAiEmbeddingProvider cache/dedup (mocked SDK)', () => {
     });
   });
 
-  it('bumping AI_EMBEDDING_VERSION orphans old-version cache entries — a v2 lookup never hits v1 data for the identical text (§18 test-plan #12)', async () => {
+  it('bumping AI_EMBEDDING_CACHE_VERSION orphans old-version cache entries — a v2 lookup never hits v1 data for the identical text (§18 test-plan #12)', async () => {
     const cache = new Map<string, string>();
     const queue = {
       kvGet: jest.fn(async (key: string) => cache.get(key) ?? null),
@@ -150,7 +150,7 @@ describe('OpenAiEmbeddingProvider cache/dedup (mocked SDK)', () => {
         new ConfigService({
           OPENAI_API_KEY: 'mock-only',
           OPENAI_PROVIDER_MAX_RETRIES: 0,
-          AI_EMBEDDING_VERSION: version,
+          AI_EMBEDDING_CACHE_VERSION: version,
         }),
         queue as any,
         costs as any,

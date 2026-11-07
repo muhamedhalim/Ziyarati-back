@@ -18,8 +18,7 @@ import {
 import { refundOutcomeOf } from './refund.service';
 import { RECONCILIATION_KIND, REFUND_STATUS } from './payments.constants';
 import { ReconciliationExceptionService } from './reconciliation/reconciliation-exception.service';
-
-const toCents = (v: number | string): number => Math.round(Number(v) * 100);
+import { toCents } from '../../common/utils/money.util';
 
 type Outcome = 'succeeded' | 'failed' | 'stillPending' | 'skipped';
 

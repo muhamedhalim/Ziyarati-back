@@ -18,7 +18,7 @@ import {
 } from '../notifications/internal/notification-keys';
 import { InternalNotificationService } from '../notifications/internal/internal-notification.service';
 import { SystemSettingService } from '../platform/system-setting.service';
-import { safeZone } from '../scheduling/timezone.util';
+import { zonedYmd } from '../scheduling/timezone.util';
 import { BillingModeService } from './billing-mode.service';
 import {
   TrialEngagementConfig,
@@ -375,7 +375,7 @@ export class TrialEngagementService {
       daysRemaining: daysRemaining(trial.endsAt, now),
       durationDays: trialDurationDays(trial),
       progressPercent: elapsedPercent(trial, now),
-      endsOn: calendarDateInZone(trial.endsAt, safeZone(row.default_timezone)),
+      endsOn: zonedYmd(trial.endsAt, row.default_timezone),
     };
 
     const failures: string[] = [];
@@ -618,16 +618,6 @@ export class TrialEngagementService {
     if (!row.tenant_eligible) return true;
     return false;
   }
-}
-
-/** `YYYY-MM-DD` of an instant as seen on the wall calendar of `timeZone`. */
-function calendarDateInZone(date: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
 }
 
 /** A failure reason safe to store: addresses removed, length capped to the column. */

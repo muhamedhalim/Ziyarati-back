@@ -66,7 +66,7 @@ describe('AI-W4 embedding-cache cross-tenant reproduction (T058)', () => {
     provider = new OpenAiEmbeddingProvider(config, queue, costs);
 
     model = config.get<string>('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-small');
-    version = config.get<string>('AI_EMBEDDING_VERSION', 'v2');
+    version = config.get<string>('AI_EMBEDDING_CACHE_VERSION', 'v2');
 
     const keyA = keyFor(seed.tenantA.id);
     const keyB = keyFor(seed.tenantB.id);

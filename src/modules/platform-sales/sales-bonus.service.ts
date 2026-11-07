@@ -30,6 +30,7 @@ import type {
   SalesBonusState,
   SalesBonusStatusValue,
 } from './sales.types';
+import { round2 } from '../../common/utils/money.util';
 
 const isUniqueViolation = (err: unknown): boolean =>
   typeof err === 'object' &&
@@ -38,8 +39,6 @@ const isUniqueViolation = (err: unknown): boolean =>
 
 const iso = (v: Date | string | null | undefined): string | null =>
   v ? new Date(v).toISOString() : null;
-
-const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 interface RecordRow {
   id: string;

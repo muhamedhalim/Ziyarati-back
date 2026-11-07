@@ -10,6 +10,7 @@ import { NotificationRuleLibraryService } from './rule-library.service';
 import { normalizeConditions } from './rule-conditions';
 import { RULE_KEY, findRuleDef } from './rule-library.catalog';
 import { buildRuleSourceRef } from './rule-source-ref';
+import { zonedParts } from '../../scheduling/timezone.util';
 import {
   dateOnlyEpoch,
   localDateIn,
@@ -112,7 +113,7 @@ export class NotificationRulesSweepService {
           Math.max(REENGAGEMENT_LOCAL_HOUR, window.startHour),
           window.endHour - 1,
         );
-        if (localHour(now, tz) !== hour) continue;
+        if (zonedParts(now, tz).h !== hour) continue;
         if (!(await this.entitled(rule.tenantId))) continue;
 
         result.processed += 1;
@@ -310,22 +311,4 @@ export class NotificationRulesSweepService {
     if (scheduled > 0) await this.library.recordRun(rule.id);
     return scheduled;
   }
-}
-
-/** The clinic-local hour (0–23) at `now`; an unknown zone falls back to UTC. */
-function localHour(now: Date, timeZone: string): number {
-  const options = { hour: 'numeric', hourCycle: 'h23' } as const;
-  let parts: Intl.DateTimeFormatPart[];
-  try {
-    parts = new Intl.DateTimeFormat('en-US', {
-      ...options,
-      timeZone,
-    }).formatToParts(now);
-  } catch {
-    parts = new Intl.DateTimeFormat('en-US', {
-      ...options,
-      timeZone: 'UTC',
-    }).formatToParts(now);
-  }
-  return Number(parts.find((p) => p.type === 'hour')?.value);
 }

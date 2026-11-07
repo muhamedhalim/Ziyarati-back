@@ -14,6 +14,7 @@ import { parseSalesPeriod } from './sales-period.util';
 import type { SalesPeriod } from './sales-period.util';
 import { salesProgress } from './sales-progress.util';
 import type { SalesMetricRow } from './sales.types';
+import { round2 } from '../../common/utils/money.util';
 
 /** A stored target, as read by `loadTargets`. */
 export interface SalesTargetRecord {
@@ -400,8 +401,6 @@ export class SalesProgressService {
     };
   }
 }
-
-const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 function monthsOf(from: SalesPeriod, to: SalesPeriod): SalesPeriod[] {
   const out: SalesPeriod[] = [];
