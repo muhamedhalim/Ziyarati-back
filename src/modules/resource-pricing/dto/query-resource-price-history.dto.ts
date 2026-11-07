@@ -1,11 +1,12 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class QueryResourcePriceHistoryDto {
   @ApiPropertyOptional({ description: 'Filter to one catalog item.', example: 'branches' })
   @IsOptional()
   @IsString()
+  @MaxLength(100)
   itemKey?: string;
 
   @ApiPropertyOptional({ description: 'Page number (1-based).', example: 1, minimum: 1, default: 1 })

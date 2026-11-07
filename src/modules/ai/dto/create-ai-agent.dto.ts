@@ -1,14 +1,5 @@
-import {
-  IsBoolean,
-  IsIn,
-  IsNumber,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Max,
-  MaxLength,
-  Min,
-} from 'class-validator';
+import { IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { LONG_TEXT_MAX } from '../../../common/validators/limits';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 import { AI_MODEL_IDS } from '../routing/ai-model-registry';
@@ -48,6 +39,7 @@ export class CreateAiAgentDto {
   @ApiPropertyOptional({ description: 'System instructions / persona for the agent.', example: 'You are a helpful clinic receptionist...' })
   @IsOptional()
   @IsString()
+  @MaxLength(LONG_TEXT_MAX)
   systemPrompt?: string;
 
   @ApiPropertyOptional({ description: 'Sampling temperature (0–2). Defaults to 0.2.', example: 0.2, minimum: 0, maximum: 2, default: 0.2 })

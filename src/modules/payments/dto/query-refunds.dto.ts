@@ -1,12 +1,5 @@
 import { Type } from 'class-transformer';
-import {
-  IsInt,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Max,
-  Min,
-} from 'class-validator';
+import { IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 /** Filter + pagination for refunds (always tenant-scoped). */
@@ -19,6 +12,7 @@ export class QueryRefundsDto {
   @ApiPropertyOptional({ description: 'Filter by status.', example: 'SUCCEEDED' })
   @IsOptional()
   @IsString()
+  @MaxLength(50)
   status?: string;
 
   @ApiPropertyOptional({ description: 'Page number (1-based).', example: 1, minimum: 1, default: 1 })

@@ -6,6 +6,7 @@ import {
   IsUUID,
   MaxLength,
 } from 'class-validator';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /**
  * Create a blocked period. `branchId`/`staffId` are both optional (schema):
@@ -31,6 +32,7 @@ export class CreateBlockedSlotDto {
 
   @ApiProperty({ description: 'Block end (ISO-8601). Must be after start.', example: '2026-07-10T23:59:59Z' })
   @IsISO8601()
+  @IsNotBefore('startTime', { strict: true })
   endTime!: string;
 
   @ApiPropertyOptional({ description: 'Reason for the block.', example: 'Doctor vacation' })

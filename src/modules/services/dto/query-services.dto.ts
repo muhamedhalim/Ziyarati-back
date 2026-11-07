@@ -1,16 +1,6 @@
 import { Transform, Type } from 'class-transformer';
-import {
-  IsBoolean,
-  IsIn,
-  IsInt,
-  IsNumber,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Max,
-  MaxLength,
-  Min,
-} from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { DURATION_MINUTES_MAX, MONEY_MAX } from '../../../common/validators/limits';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 import {
@@ -44,6 +34,7 @@ export class QueryServicesDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(DURATION_MINUTES_MAX)
   minDuration?: number;
 
   @ApiPropertyOptional({ description: 'Maximum duration in minutes (inclusive).', example: 120, minimum: 1 })
@@ -51,6 +42,7 @@ export class QueryServicesDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(DURATION_MINUTES_MAX)
   maxDuration?: number;
 
   @ApiPropertyOptional({ description: 'Minimum base price (inclusive).', example: 0, minimum: 0 })
@@ -58,6 +50,7 @@ export class QueryServicesDto {
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
+  @Max(MONEY_MAX)
   minPrice?: number;
 
   @ApiPropertyOptional({ description: 'Maximum base price (inclusive).', example: 500, minimum: 0 })
@@ -65,6 +58,7 @@ export class QueryServicesDto {
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
+  @Max(MONEY_MAX)
   maxPrice?: number;
 
   @ApiPropertyOptional({

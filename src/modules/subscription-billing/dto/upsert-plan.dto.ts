@@ -1,17 +1,6 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
-import {
-  IsBoolean,
-  IsEnum,
-  IsInt,
-  IsNumber,
-  IsObject,
-  IsOptional,
-  IsPositive,
-  IsString,
-  MaxLength,
-  Min,
-  ValidateIf,
-} from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsNumber, IsObject, IsOptional, IsPositive, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { MONEY_MAX, INT_MAX } from '../../../common/validators/limits';
 
 import { BillingCycle, CustomCycleUnit } from '../../../entities/enums';
 
@@ -34,6 +23,7 @@ export class CreatePlanDto {
   })
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
+  @Max(MONEY_MAX)
   price!: number;
 
   @ApiProperty({ enum: BillingCycle, example: BillingCycle.MONTHLY })
@@ -69,12 +59,14 @@ export class CreatePlanDto {
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(INT_MAX) // integer column
   maxBranches?: number | null;
 
   @ApiPropertyOptional({ description: 'Max users (null = unlimited).', type: 'integer', nullable: true })
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(INT_MAX) // integer column
   maxUsers?: number | null;
 
   @ApiPropertyOptional({
@@ -85,6 +77,7 @@ export class CreatePlanDto {
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(Number.MAX_SAFE_INTEGER) // bigint column
   maxAiTokens?: number | null;
 
   @ApiPropertyOptional({
@@ -95,6 +88,7 @@ export class CreatePlanDto {
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(INT_MAX) // integer column
   maxWhatsappMessages?: number | null;
 
   @ApiPropertyOptional({
@@ -105,6 +99,7 @@ export class CreatePlanDto {
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(INT_MAX) // integer column
   maxAppointments?: number | null;
 
   @ApiPropertyOptional({
@@ -115,6 +110,7 @@ export class CreatePlanDto {
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(INT_MAX) // integer column
   maxCampaigns?: number | null;
 
   // ── Count-based resource caps ────────────────────────────────────────────
@@ -132,24 +128,28 @@ export class CreatePlanDto {
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(INT_MAX) // integer column
   maxAiRequests?: number | null;
 
   @ApiPropertyOptional({ description: 'Max customers/patients (null = unlimited).', type: 'integer', nullable: true })
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(INT_MAX) // integer column
   maxCustomers?: number | null;
 
   @ApiPropertyOptional({ description: 'Max CRM/WhatsApp contacts (null = unlimited).', type: 'integer', nullable: true })
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(INT_MAX) // integer column
   maxCrmContacts?: number | null;
 
   @ApiPropertyOptional({ description: 'Max conversations (null = unlimited).', type: 'integer', nullable: true })
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(INT_MAX) // integer column
   maxConversations?: number | null;
 
   @ApiPropertyOptional({
@@ -161,54 +161,63 @@ export class CreatePlanDto {
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(Number.MAX_SAFE_INTEGER) // bigint column
   maxStorageBytes?: number | null;
 
   @ApiPropertyOptional({ description: 'Max uploaded-files storage in BYTES (null = unlimited).', type: 'integer', nullable: true })
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(Number.MAX_SAFE_INTEGER) // bigint column
   maxUploadedFiles?: number | null;
 
   @ApiPropertyOptional({ description: 'Max API calls / month (null = unlimited).', type: 'integer', nullable: true })
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(Number.MAX_SAFE_INTEGER) // bigint column
   maxApiCalls?: number | null;
 
   @ApiPropertyOptional({ description: 'Max emails (null = unlimited).', type: 'integer', nullable: true })
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(INT_MAX) // integer column
   maxEmails?: number | null;
 
   @ApiPropertyOptional({ description: 'Max invoices (null = unlimited).', type: 'integer', nullable: true })
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(INT_MAX) // integer column
   maxInvoices?: number | null;
 
   @ApiPropertyOptional({ description: 'Max payments (null = unlimited).', type: 'integer', nullable: true })
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(INT_MAX) // integer column
   maxPayments?: number | null;
 
   @ApiPropertyOptional({ description: 'Max transactions (null = unlimited).', type: 'integer', nullable: true })
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(INT_MAX) // integer column
   maxTransactions?: number | null;
 
   @ApiPropertyOptional({ description: 'Max AI knowledge-base files (null = unlimited).', type: 'integer', nullable: true })
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(INT_MAX) // integer column
   maxKnowledgeBaseFiles?: number | null;
 
   @ApiPropertyOptional({ description: 'Max AI training files storage in BYTES (null = unlimited).', type: 'integer', nullable: true })
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(Number.MAX_SAFE_INTEGER) // bigint column
   maxTrainingFiles?: number | null;
 
   @ApiPropertyOptional({

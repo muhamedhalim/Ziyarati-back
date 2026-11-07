@@ -1,4 +1,5 @@
-import { ArrayNotEmpty, ArrayUnique, IsArray, IsUUID } from 'class-validator';
+import { ArrayMaxSize, ArrayNotEmpty, ArrayUnique, IsArray, IsUUID } from 'class-validator';
+import { BULK_IDS_MAX } from '../../../common/validators/limits';
 import { ApiProperty } from '@nestjs/swagger';
 
 /** Removes recipients from a campaign by their customer ids (scoped to the campaign). */
@@ -13,5 +14,6 @@ export class RemoveCampaignRecipientsDto {
   @ArrayNotEmpty()
   @ArrayUnique()
   @IsUUID('4', { each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   customerIds!: string[];
 }

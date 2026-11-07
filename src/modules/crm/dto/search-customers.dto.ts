@@ -1,15 +1,6 @@
 import { Transform, Type } from 'class-transformer';
-import {
-  IsArray,
-  IsBoolean,
-  IsInt,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Max,
-  MaxLength,
-  Min,
-} from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { BULK_IDS_MAX } from '../../../common/validators/limits';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
@@ -33,6 +24,7 @@ export class SearchCustomersDto {
   @Transform(({ value }) => (Array.isArray(value) ? value : [value]))
   @IsArray()
   @IsUUID('all', { each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   tagIds?: string[];
 
   @ApiPropertyOptional({ description: 'Filter by active flag.', example: true })

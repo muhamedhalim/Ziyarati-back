@@ -20,6 +20,7 @@ import { StaffSchedule } from './StaffSchedule';
 import { StaffTimeOff } from './StaffTimeOff';
 import { StaffCommission } from './StaffCommission';
 import { StaffRating } from './StaffRating';
+import type { IdentityDocumentType } from '../../common/validators/identity-document';
 
 @Entity('staff_profiles')
 @Index(['tenant'])
@@ -83,6 +84,13 @@ export class StaffProfile {
   /** Optional national ID. Sensitive PII — never exposed on public routes. */
   @Column({ type: 'varchar', length: 50, nullable: true })
   national_id?: string | null;
+
+  /**
+   * Type of `national_id`: NATIONAL_ID | IQAMA | PASSPORT. NULL = legacy,
+   * unclassified value (kept as stored). See common/validators/identity-document.ts.
+   */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  national_id_type?: IdentityDocumentType | null;
 
   @Column({
     default: 0,

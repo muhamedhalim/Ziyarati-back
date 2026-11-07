@@ -1,5 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ValidPhone } from '../../../common/validators/phone';
+import { IsPastOrTodayDate } from '../../../common/validators/date-range';
+import {
+  NATIONAL_ID_MESSAGE,
+  NATIONAL_ID_PATTERN,
+  ValidNationalId,
+} from '../../../common/validators/national-id';
 import {
   IsBoolean,
   IsEmail,
@@ -14,8 +20,7 @@ import {
 } from 'class-validator';
 
 /** National ID: exactly ten ASCII digits (the frontend enforces the same rule). */
-export const NATIONAL_ID_PATTERN = /^\d{10}$/;
-export const NATIONAL_ID_MESSAGE = 'national_id must be exactly 10 digits';
+export { NATIONAL_ID_PATTERN, NATIONAL_ID_MESSAGE };
 
 /**
  * Create a customer for the caller's tenant.
@@ -77,6 +82,7 @@ export class CreateCustomerDto {
   })
   @IsOptional()
   @IsISO8601()
+  @IsPastOrTodayDate()
   date_of_birth?: string;
 
   @ApiPropertyOptional({
@@ -85,8 +91,7 @@ export class CreateCustomerDto {
     example: '1234567890',
   })
   @IsOptional()
-  @IsString()
-  @Matches(NATIONAL_ID_PATTERN, { message: NATIONAL_ID_MESSAGE })
+  @ValidNationalId()
   national_id?: string;
 
   @ApiPropertyOptional({

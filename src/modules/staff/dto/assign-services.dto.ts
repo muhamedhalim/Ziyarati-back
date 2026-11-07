@@ -1,4 +1,5 @@
-import { ArrayUnique, IsArray, IsUUID } from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsUUID } from 'class-validator';
+import { BULK_IDS_MAX } from '../../../common/validators/limits';
 import { ApiProperty } from '@nestjs/swagger';
 
 /**
@@ -19,5 +20,6 @@ export class AssignServicesDto {
   @IsArray()
   @ArrayUnique()
   @IsUUID('4', { each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   serviceIds!: string[];
 }

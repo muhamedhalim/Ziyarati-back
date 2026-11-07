@@ -1,12 +1,5 @@
-import {
-  IsBoolean,
-  IsIn,
-  IsOptional,
-  IsString,
-  IsUUID,
-  MaxLength,
-  MinLength,
-} from 'class-validator';
+import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { MEDIUM_TEXT_MAX } from '../../../common/validators/limits';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { NOTIFICATION_CHANNELS_LIST } from '../notification.constants';
 
@@ -53,6 +46,7 @@ export class CreateNotificationTemplateDto {
   })
   @IsOptional()
   @IsString()
+  @MaxLength(MEDIUM_TEXT_MAX)
   contentAr?: string;
 
   @ApiPropertyOptional({
@@ -63,6 +57,7 @@ export class CreateNotificationTemplateDto {
   })
   @IsOptional()
   @IsString()
+  @MaxLength(MEDIUM_TEXT_MAX)
   contentEn?: string;
 
   @ApiPropertyOptional({

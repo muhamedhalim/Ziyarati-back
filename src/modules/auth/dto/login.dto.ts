@@ -18,6 +18,7 @@ export class LoginDto {
     format: 'password',
   })
   @IsString()
+  @MaxLength(128)
   password!: string;
 
   @ApiPropertyOptional({

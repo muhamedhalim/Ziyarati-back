@@ -1,15 +1,6 @@
 import { Type } from 'class-transformer';
-import {
-  IsIn,
-  IsInt,
-  IsNumber,
-  IsOptional,
-  IsString,
-  Matches,
-  Max,
-  MaxLength,
-  Min,
-} from 'class-validator';
+import { IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import { PERCENT_MAX } from '../../../common/validators/limits';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 import { SALES_BONUS_TYPE } from '../../../entities/Sales/SalesTarget';
@@ -62,12 +53,16 @@ export class SetSalesTargetDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ allowNaN: false, allowInfinity: false, maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(1000)
   bonusThresholdPct?: number;
 
   @ApiPropertyOptional({ description: 'Fixed bonus amount (`fixed_on_threshold`).' })
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ allowNaN: false, allowInfinity: false, maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(SALES_AMOUNT_MAX)
   bonusAmount?: number;
 
   @ApiPropertyOptional({
@@ -76,6 +71,8 @@ export class SetSalesTargetDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ allowNaN: false, allowInfinity: false, maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(PERCENT_MAX)
   bonusPercent?: number;
 
   @ApiPropertyOptional({ example: 'SAR' })

@@ -16,6 +16,11 @@ import { Branch } from '../../entities/SaaS-Core/Branch';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 
 import { AppError, ErrorCode } from '../../common/errors';
+import {
+  resolveIdentityDocument,
+  type IdentityDocumentState,
+  type IdentityDocumentType,
+} from '../../common/validators/identity-document';
 import { slugify, uniqueSlug } from '../../common/utils/slugify.util';
 import { UpdateStaffDto } from './dto/update-staff.dto';
 import { QueryStaffDto } from './dto/query-staff.dto';
@@ -458,6 +463,7 @@ export class StaffService {
         // path surfaces as an ordinary failed request the caller retries,
         // not a silent data-integrity issue.
         const publicSlug = await this.generatePublicSlug(dto.fullName);
+        const identity = this.resolveIdentity({ number: null, type: null }, dto);
         // Public-booking exclusion (write-time invariant) — `assignedRole`
         // is resolved above, in THIS same transaction, so it is always the
         // role the new profile is about to hold.
@@ -473,7 +479,8 @@ export class StaffService {
             bio: dto.bio,
             avatar_storage_key: dto.avatarStorageKey,
             employee_number: dto.employeeNumber?.trim() || null,
-            national_id: dto.nationalId?.trim() || null,
+            national_id: identity.number,
+            national_id_type: identity.type,
             booking_buffer_minutes: dto.bookingBufferMinutes ?? 0,
             is_available_for_booking: bookable,
             public_slug: publicSlug,
@@ -750,6 +757,24 @@ export class StaffService {
     return decorated;
   }
 
+  /** Pairs the document number with its type; a bad pair is a 400 and never saved. */
+  private resolveIdentity(
+    current: IdentityDocumentState,
+    dto: {
+      nationalId?: string | null;
+      nationalIdType?: IdentityDocumentType | null;
+    },
+  ): IdentityDocumentState {
+    const r = resolveIdentityDocument(current, {
+      number: dto.nationalId,
+      type: dto.nationalIdType,
+    });
+    if ('error' in r) {
+      throw new AppError(ErrorCode.BAD_REQUEST, { message: r.error });
+    }
+    return r.value;
+  }
+
   async update(
     tenantId: string,
     id: string,
@@ -765,8 +790,16 @@ export class StaffService {
     if (dto.employeeNumber !== undefined) {
       profile.employee_number = dto.employeeNumber?.trim() || null;
     }
-    if (dto.nationalId !== undefined) {
-      profile.national_id = dto.nationalId?.trim() || null;
+    if (dto.nationalId !== undefined || dto.nationalIdType !== undefined) {
+      const identity = this.resolveIdentity(
+        {
+          number: profile.national_id ?? null,
+          type: profile.national_id_type ?? null,
+        },
+        dto,
+      );
+      profile.national_id = identity.number;
+      profile.national_id_type = identity.type;
     }
     if (dto.bookingBufferMinutes !== undefined) {
       profile.booking_buffer_minutes = dto.bookingBufferMinutes;

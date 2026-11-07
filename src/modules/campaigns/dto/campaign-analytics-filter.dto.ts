@@ -9,6 +9,7 @@ import {
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { CampaignLifecycle, CampaignType } from '../../../entities/enums';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /** Filter for campaign analytics / history queries (always tenant-scoped). */
 export class CampaignAnalyticsFilterDto {
@@ -30,6 +31,7 @@ export class CampaignAnalyticsFilterDto {
   @ApiPropertyOptional({ description: 'Upper bound (exclusive) on `created_at`. ISO-8601.', example: '2026-12-31T23:59:59Z' })
   @IsOptional()
   @IsISO8601()
+  @IsNotBefore('from')
   to?: string;
 
   @ApiPropertyOptional({ description: 'Page number (1-based) for history listing.', example: 1, minimum: 1, default: 1 })

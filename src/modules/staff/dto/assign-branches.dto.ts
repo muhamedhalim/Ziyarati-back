@@ -1,9 +1,5 @@
-import {
-  ArrayUnique,
-  IsArray,
-  IsOptional,
-  IsUUID,
-} from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsOptional, IsUUID } from 'class-validator';
+import { BULK_IDS_MAX } from '../../../common/validators/limits';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
@@ -24,6 +20,7 @@ export class AssignBranchesDto {
   @IsArray()
   @ArrayUnique()
   @IsUUID('4', { each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   branchIds!: string[];
 
   @ApiPropertyOptional({

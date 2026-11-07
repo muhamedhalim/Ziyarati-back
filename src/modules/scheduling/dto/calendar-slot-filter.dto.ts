@@ -10,6 +10,7 @@ import {
   Min,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /** Filter + sort + pagination for calendar slots (always tenant-scoped). */
 export class CalendarSlotFilterDto {
@@ -37,6 +38,7 @@ export class CalendarSlotFilterDto {
   @ApiPropertyOptional({ description: 'Upper bound (exclusive) on start_time. ISO-8601.' })
   @IsOptional()
   @IsISO8601()
+  @IsNotBefore('from')
   to?: string;
 
   @ApiPropertyOptional({ description: 'Sort by start_time.', enum: ['asc', 'desc'], default: 'asc' })

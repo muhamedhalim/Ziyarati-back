@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
-import { IsArray, IsOptional, IsUUID, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsOptional, IsUUID, ValidateNested } from 'class-validator';
+import { BULK_IDS_MAX } from '../../../common/validators/limits';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 import { InvoiceItemInputDto } from './add-invoice-item.dto';
@@ -25,5 +26,6 @@ export class CreateInvoiceDto {
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => InvoiceItemInputDto)
+  @ArrayMaxSize(BULK_IDS_MAX)
   items?: InvoiceItemInputDto[];
 }

@@ -1,5 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { INT_MAX, BIGINT_SAFE_MAX } from '../../../common/validators/limits';
 
 /**
  * Admin-owned catalog fields only — `item_key`/`kind`/`unit_label`/`unit_size`
@@ -14,18 +15,21 @@ export class UpdateResourcePriceDto {
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(BIGINT_SAFE_MAX)
   unitPriceMinor?: number;
 
   @ApiPropertyOptional({ description: 'Minimum purchasable quantity.', default: 1 })
   @IsOptional()
   @IsInt()
   @Min(1)
+  @Max(INT_MAX)
   minQuantity?: number;
 
   @ApiPropertyOptional({ description: 'Maximum purchasable quantity (null = no cap).' })
   @IsOptional()
   @IsInt()
   @Min(1)
+  @Max(INT_MAX)
   maxQuantity?: number;
 
   @ApiPropertyOptional({ description: 'ISO currency code.', default: 'SAR' })

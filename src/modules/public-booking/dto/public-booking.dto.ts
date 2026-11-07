@@ -1,20 +1,8 @@
-import {
-  ArrayNotEmpty,
-  ArrayUnique,
-  IsArray,
-  IsBoolean,
-  IsDateString,
-  IsEmail,
-  IsISO8601,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Matches,
-  MaxLength,
-  MinLength,
-} from 'class-validator';
+import { ArrayMaxSize, ArrayNotEmpty, ArrayUnique, IsArray, IsBoolean, IsDateString, IsEmail, IsISO8601, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
+import { BULK_IDS_MAX } from '../../../common/validators/limits';
 import { ValidPhone } from '../../../common/validators/phone';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /**
  * `POST /public/booking/session` — both fields optional, so a body-less call (every existing
@@ -60,6 +48,7 @@ export class SelectServiceDto {
   @ArrayNotEmpty()
   @ArrayUnique()
   @IsUUID('4', { each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   serviceIds!: string[];
 }
 
@@ -85,6 +74,7 @@ export class PublicBookingAvailabilityQueryDto {
 
   @ApiProperty({ description: 'End date (YYYY-MM-DD), capped server-side.' })
   @IsDateString()
+  @IsNotBefore('from')
   to!: string;
 }
 

@@ -1,16 +1,12 @@
-import {
-  ArrayUnique,
-  IsArray,
-  IsBoolean,
-  IsInt,
-  IsOptional,
-  IsString,
-  Max,
-  MaxLength,
-  Min,
-  ValidateIf,
-} from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsInt, IsOptional, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { BULK_IDS_MAX, MEDIUM_TEXT_MAX } from '../../../common/validators/limits';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IDENTITY_DOCUMENT_TYPES,
+  type IdentityDocumentType,
+  ValidIdentityDocumentType,
+  ValidIdentityNumber,
+} from '../../../common/validators/identity-document';
 
 import { CUSTOM_ROLE_SENTINEL, ROLE } from '../../../rbac/rbac.constants';
 
@@ -34,6 +30,7 @@ export class UpdateStaffDto {
   @ApiPropertyOptional({ description: 'Biography / profile description.', example: 'Specialises in sports rehabilitation.' })
   @IsOptional()
   @IsString()
+  @MaxLength(MEDIUM_TEXT_MAX)
   bio?: string;
 
   @ApiPropertyOptional({
@@ -63,15 +60,24 @@ export class UpdateStaffDto {
 
   @ApiPropertyOptional({
     description:
-      'National ID. `null` (or empty) clears it; omit to leave unchanged.',
-    maxLength: 50,
+      'Identity document number, validated with nationalIdType. `null` (or empty) clears it; omit to leave unchanged.',
+    maxLength: 20,
     nullable: true,
   })
   @IsOptional()
-  @ValidateIf((_object, value) => value !== null)
-  @IsString()
-  @MaxLength(50)
+  @ValidIdentityNumber()
   nationalId?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Identity document type: NATIONAL_ID (10 digits, starts 1), IQAMA (10 digits, starts 2) or PASSPORT (5-20 letters/digits). Omit to keep the stored type; a passport always needs it. `null` clears it together with the number.',
+    enum: IDENTITY_DOCUMENT_TYPES,
+    example: 'NATIONAL_ID',
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidIdentityDocumentType()
+  nationalIdType?: IdentityDocumentType | null;
 
   @ApiPropertyOptional({
     description: 'Post-appointment buffer in minutes.',
@@ -113,5 +119,6 @@ export class UpdateStaffDto {
   @IsArray()
   @ArrayUnique()
   @IsString({ each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   permissionSlugs?: string[];
 }

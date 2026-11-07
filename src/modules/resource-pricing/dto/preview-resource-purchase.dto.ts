@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsIn, IsInt, Min } from 'class-validator';
+import { IsIn, IsInt, Max, Min } from 'class-validator';
+import { QUANTITY_MAX } from '../../../common/validators/limits';
 
 import { SELLABLE_ITEM_KEYS } from '../sellable-resource.registry';
 
@@ -11,5 +12,6 @@ export class PreviewResourcePurchaseDto {
   @ApiProperty({ description: 'Number of catalog units to buy.', example: 1 })
   @IsInt()
   @Min(1)
+  @Max(QUANTITY_MAX)
   quantity!: number;
 }

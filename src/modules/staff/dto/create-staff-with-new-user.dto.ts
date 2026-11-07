@@ -1,18 +1,12 @@
-import {
-  ArrayUnique,
-  IsArray,
-  IsBoolean,
-  IsEmail,
-  IsInt,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Matches,
-  Max,
-  MaxLength,
-  Min,
-} from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsEmail, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import { BULK_IDS_MAX, MEDIUM_TEXT_MAX } from '../../../common/validators/limits';
 import { ValidOptionalPhone } from '../../../common/validators/phone';
+import {
+  IDENTITY_DOCUMENT_TYPES,
+  type IdentityDocumentType,
+  ValidIdentityDocumentType,
+  ValidIdentityNumber,
+} from '../../../common/validators/identity-document';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 import { CUSTOM_ROLE_SENTINEL, ROLE } from '../../../rbac/rbac.constants';
@@ -78,6 +72,7 @@ export class CreateStaffWithNewUserDto {
   @IsArray()
   @ArrayUnique()
   @IsString({ each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   permissionSlugs?: string[];
 
   // ── Professional profile ─────────────────────────────────────────────── //
@@ -97,6 +92,7 @@ export class CreateStaffWithNewUserDto {
   })
   @IsOptional()
   @IsString()
+  @MaxLength(MEDIUM_TEXT_MAX)
   bio?: string;
 
   @ApiPropertyOptional({
@@ -121,14 +117,25 @@ export class CreateStaffWithNewUserDto {
   employeeNumber?: string;
 
   @ApiPropertyOptional({
-    description: 'Optional national ID.',
+    description:
+      'Optional identity document number, validated together with nationalIdType (national ID / iqama: 10 digits; passport: 5-20 letters or digits).',
     example: '1012345678',
-    maxLength: 50,
+    maxLength: 20,
   })
   @IsOptional()
-  @IsString()
-  @MaxLength(50)
+  @ValidIdentityNumber()
   nationalId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Identity document type: NATIONAL_ID (10 digits, starts 1), IQAMA (10 digits, starts 2) or PASSPORT (5-20 letters/digits). May be omitted for a 10-digit Saudi number (inferred); a passport always needs it.',
+    enum: IDENTITY_DOCUMENT_TYPES,
+    example: 'NATIONAL_ID',
+    nullable: false,
+  })
+  @IsOptional()
+  @ValidIdentityDocumentType()
+  nationalIdType?: IdentityDocumentType;
 
   // ── Booking settings ─────────────────────────────────────────────────── //
 
@@ -166,6 +173,7 @@ export class CreateStaffWithNewUserDto {
   @IsArray()
   @ArrayUnique()
   @IsUUID('4', { each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   branchIds?: string[];
 
   @ApiPropertyOptional({

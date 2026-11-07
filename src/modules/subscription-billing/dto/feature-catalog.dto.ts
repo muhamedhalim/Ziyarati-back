@@ -1,15 +1,6 @@
 import { Type } from 'class-transformer';
-import {
-  IsArray,
-  IsBoolean,
-  IsIn,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Matches,
-  MaxLength,
-  ValidateNested,
-} from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateNested } from 'class-validator';
+import { BULK_IDS_MAX } from '../../../common/validators/limits';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 const KEY_PATTERN = /^[a-z0-9._-]+$/;
@@ -47,6 +38,7 @@ export class UpsertFeatureDefinitionDto {
   @IsOptional()
   @IsString()
   @MaxLength(60)
+  @MaxLength(50)
   category?: string;
 
   @ApiPropertyOptional({
@@ -99,6 +91,7 @@ export class SetFeaturePlansDto {
   })
   @IsArray()
   @IsUUID(undefined, { each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   planIds!: string[];
 }
 
@@ -111,6 +104,7 @@ export class SetFeatureDependenciesDto {
     each: true,
     message: 'requires keys must be lowercase alphanumeric with . _ -',
   })
+  @ArrayMaxSize(BULK_IDS_MAX)
   requires!: string[];
 }
 
@@ -227,6 +221,7 @@ export class BulkSetTenantFeatureStateDto {
     each: true,
     message: 'featureKey must be lowercase alphanumeric with . _ -',
   })
+  @ArrayMaxSize(BULK_IDS_MAX)
   featureKeys!: string[];
 
   @ApiProperty({ enum: FEATURE_ADMIN_STATES, example: 'granted' })
@@ -246,6 +241,7 @@ export class BulkSetTenantFeaturesDto {
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => SetTenantFeatureDto)
+  @ArrayMaxSize(BULK_IDS_MAX)
   updates!: SetTenantFeatureDto[];
 }
 
@@ -254,6 +250,7 @@ export class QueryFeatureDefinitionsDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   search?: string;
 
   @ApiPropertyOptional()

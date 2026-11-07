@@ -1,12 +1,5 @@
 import { Type } from 'class-transformer';
-import {
-  IsInt,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Max,
-  Min,
-} from 'class-validator';
+import { IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 /** Filter + pagination for gateway transactions (always tenant-scoped). */
@@ -19,11 +12,13 @@ export class QueryTransactionsDto {
   @ApiPropertyOptional({ description: 'Filter by type (charge, verify, webhook, refund).', example: 'charge' })
   @IsOptional()
   @IsString()
+  @MaxLength(50)
   type?: string;
 
   @ApiPropertyOptional({ description: 'Filter by status.', example: 'paid' })
   @IsOptional()
   @IsString()
+  @MaxLength(50)
   status?: string;
 
   @ApiPropertyOptional({ description: 'Page number (1-based).', example: 1, minimum: 1, default: 1 })

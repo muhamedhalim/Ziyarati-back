@@ -1,20 +1,5 @@
-import {
-  ArrayMaxSize,
-  IsArray,
-  IsEnum,
-  IsIn,
-  IsISO8601,
-  IsInt,
-  IsObject,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Max,
-  MaxLength,
-  Min,
-  MinLength,
-  ValidateIf,
-} from 'class-validator';
+import { ArrayMaxSize, IsArray, IsEnum, IsISO8601, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import { LONG_TEXT_MAX } from '../../../common/validators/limits';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { CampaignType } from '../../../entities/enums';
 import {
@@ -146,6 +131,7 @@ export class CreateCampaignDto {
   @ValidateIf((o) => o.channel === CAMPAIGN_CHANNEL.EMAIL)
   @IsString()
   @MinLength(1)
+  @MaxLength(LONG_TEXT_MAX)
   email_body?: string;
 
   @ApiPropertyOptional({

@@ -1,15 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import {
-  IsBoolean,
-  IsEnum,
-  IsInt,
-  IsNumber,
-  IsOptional,
-  IsString,
-  IsUUID,
-  MaxLength,
-  Min,
-} from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { DURATION_MINUTES_MAX, MONEY_MAX } from '../../../common/validators/limits';
 
 import { PricingType } from '../../../entities/Services/Service';
 
@@ -40,6 +31,7 @@ export class CreateServiceDto {
   @ApiProperty({ description: 'Duration in minutes (must be greater than 0).', example: 30, minimum: 1 })
   @IsInt()
   @Min(1)
+  @Max(DURATION_MINUTES_MAX)
   durationMinutes!: number;
 
   @ApiPropertyOptional({
@@ -56,6 +48,7 @@ export class CreateServiceDto {
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
+  @Max(MONEY_MAX)
   basePrice?: number;
 
   @ApiPropertyOptional({ description: 'Owning category UUID (must be active and tenant-owned).', format: 'uuid' })

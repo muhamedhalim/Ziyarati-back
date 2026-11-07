@@ -1,17 +1,9 @@
 import { Transform, Type } from 'class-transformer';
-import {
-  IsArray,
-  IsEnum,
-  IsIn,
-  IsInt,
-  IsISO8601,
-  IsOptional,
-  IsUUID,
-  Max,
-  Min,
-} from 'class-validator';
+import { ArrayMaxSize, IsArray, IsEnum, IsISO8601, IsIn, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
+import { BULK_IDS_MAX } from '../../../common/validators/limits';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { AppointmentStatus } from '../../../entities/enums';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /**
  * Filter + pagination for listing appointments. All filters are optional and
@@ -63,6 +55,7 @@ export class QueryAppointmentsDto {
   @Transform(({ value }) => (Array.isArray(value) ? value : [value]))
   @IsArray()
   @IsUUID('all', { each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   serviceIds?: string[];
 
   @ApiPropertyOptional({
@@ -79,6 +72,7 @@ export class QueryAppointmentsDto {
   })
   @IsOptional()
   @IsISO8601()
+  @IsNotBefore('from')
   to?: string;
 
   @ApiPropertyOptional({

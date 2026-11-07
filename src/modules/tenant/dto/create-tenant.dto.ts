@@ -1,13 +1,5 @@
-import {
-  IsEmail,
-  IsInt,
-  IsOptional,
-  IsString,
-  Matches,
-  Max,
-  MaxLength,
-  Min,
-} from 'class-validator';
+import { IsEmail, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import { URL_MAX } from '../../../common/validators/limits';
 import { ValidOptionalPhone } from '../../../common/validators/phone';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsCommercialRegistrationNumber } from '../../../common/validators/commercial-registration';
@@ -83,6 +75,7 @@ export class CreateTenantDto {
   })
   @IsOptional()
   @IsString()
+  @MaxLength(URL_MAX)
   logoUrl?: string;
 
   @ApiPropertyOptional({

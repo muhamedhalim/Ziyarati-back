@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsInt, IsISO8601, IsOptional, IsPositive, IsString, MaxLength } from 'class-validator';
+import { IsISO8601, IsIn, IsInt, IsOptional, IsPositive, IsString, Max, MaxLength } from 'class-validator';
+import { BIGINT_SAFE_MAX } from '../../../common/validators/limits';
 
 import { BILLING_UPGRADE_BILLING_PERIOD } from '../billing-upgrade.constants';
 
@@ -16,11 +17,13 @@ export class QuoteBillingUpgradeRequestDto {
   @IsOptional()
   @IsInt()
   @IsPositive()
+  @Max(BIGINT_SAFE_MAX)
   approvedQuantity?: number;
 
   @ApiProperty({ description: 'Final price the owner will be charged, in MINOR currency units.', example: 15000 })
   @IsInt()
   @IsPositive()
+  @Max(BIGINT_SAFE_MAX)
   finalPriceMinor!: number;
 
   @ApiProperty({ enum: Object.values(BILLING_UPGRADE_BILLING_PERIOD) })

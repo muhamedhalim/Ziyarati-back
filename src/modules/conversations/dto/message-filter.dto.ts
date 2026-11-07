@@ -9,6 +9,7 @@ import {
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { MESSAGE_TYPES, SENDER_TYPE } from '../conversation.constants';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /** Filter + pagination for messages within a conversation (tenant-scoped). */
 export class MessageFilterDto {
@@ -34,6 +35,7 @@ export class MessageFilterDto {
   @ApiPropertyOptional({ description: 'Upper bound (exclusive) on `created_at`. ISO-8601.' })
   @IsOptional()
   @IsISO8601()
+  @IsNotBefore('from')
   to?: string;
 
   @ApiPropertyOptional({ description: 'Page number (1-based).', example: 1, minimum: 1, default: 1 })

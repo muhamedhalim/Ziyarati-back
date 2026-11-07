@@ -16,10 +16,15 @@ describe('CreateCustomerDto national_id', () => {
   it('accepts exactly 10 digits', async () => {
     expect(await run('1234567890')).toEqual({});
   });
+  it('accepts Arabic-Indic digits and stores them as ASCII (validation-standard 2026-11-07)', async () => {
+    expect(await run('١٢٣٤٥٦٧٨٩٠')).toEqual({});
+    const dto = plainToInstance(CreateCustomerDto, { phone, national_id: '١٢٣٤٥٦٧٨٩٠' });
+    expect(dto.national_id).toBe('1234567890');
+  });
   it('is optional when omitted', async () => {
     expect(await run(undefined)).toEqual({});
   });
-  it.each(['123456789', '12345678901', 'ABC4567890', '123456789a', '1234-67890', ' 123456789', '١٢٣٤٥٦٧٨٩٠', ''])(
+  it.each(['123456789', '12345678901', 'ABC4567890', '123456789a', '1234-67890', ' 123456789', '١٢٣٤٥٦٧٨٩', ''])(
     'rejects %p with a structured message naming the field',
     async (value) => {
       const errors = await run(value);

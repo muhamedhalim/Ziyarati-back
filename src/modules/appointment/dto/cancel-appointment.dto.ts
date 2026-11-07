@@ -1,10 +1,5 @@
-import {
-  IsNumber,
-  IsOptional,
-  IsString,
-  Min,
-  MaxLength,
-} from 'class-validator';
+import { IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { MONEY_MAX } from '../../../common/validators/limits';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
@@ -32,5 +27,6 @@ export class CancelAppointmentDto {
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
+  @Max(MONEY_MAX)
   refundAmount?: number;
 }

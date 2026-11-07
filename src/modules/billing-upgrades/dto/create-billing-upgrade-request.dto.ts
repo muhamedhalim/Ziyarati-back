@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsInt, IsOptional, IsPositive, IsString, MaxLength, ValidateIf } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsPositive, IsString, Max, MaxLength, ValidateIf } from 'class-validator';
+import { BIGINT_SAFE_MAX } from '../../../common/validators/limits';
 
 import { BILLING_UPGRADE_TYPE, BILLING_UPGRADE_USAGE_METRICS } from '../billing-upgrade.constants';
 import type { BillingUpgradeType } from '../billing-upgrade.constants';
@@ -40,6 +41,7 @@ export class CreateBillingUpgradeRequestDto {
   @ValidateIf((o) => o.type === BILLING_UPGRADE_TYPE.USAGE_LIMIT)
   @IsInt()
   @IsPositive()
+  @Max(BIGINT_SAFE_MAX)
   requestedQuantity?: number;
 
   @ApiPropertyOptional({ description: 'Optional note explaining why the upgrade is needed.' })

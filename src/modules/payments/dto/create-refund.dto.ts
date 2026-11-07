@@ -1,12 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import {
-  IsNumber,
-  IsOptional,
-  IsPositive,
-  IsString,
-  IsUUID,
-  MaxLength,
-} from 'class-validator';
+import { IsNumber, IsOptional, IsPositive, IsString, IsUUID, Max, MaxLength } from 'class-validator';
+import { MONEY_MAX } from '../../../common/validators/limits';
 
 /** Create a (full or partial) refund against an existing payment. */
 export class CreateRefundDto {
@@ -21,6 +15,7 @@ export class CreateRefundDto {
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @IsPositive()
+  @Max(MONEY_MAX)
   amount?: number;
 
   @ApiPropertyOptional({ description: 'Reason for the refund (audit).' })

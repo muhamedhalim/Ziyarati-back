@@ -15,6 +15,7 @@ import {
   NOTIFICATION_CHANNELS_LIST,
   RECIPIENT_TYPES,
 } from '../notification.constants';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /**
  * Filter + pagination for notification logs (always tenant-scoped).
@@ -96,6 +97,7 @@ export class NotificationLogFilterDto {
   })
   @IsOptional()
   @IsISO8601()
+  @IsNotBefore('from')
   to?: string;
 
   @ApiPropertyOptional({

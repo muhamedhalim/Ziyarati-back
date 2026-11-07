@@ -1,14 +1,5 @@
-import {
-  IsArray,
-  IsIn,
-  IsInt,
-  IsObject,
-  IsOptional,
-  IsString,
-  Max,
-  Min,
-  ValidateNested,
-} from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { BULK_IDS_MAX } from '../../../common/validators/limits';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -25,6 +16,7 @@ export class WorkflowConditionDto {
     example: 'amount',
   })
   @IsString()
+  @MaxLength(100)
   field!: string;
 
   @ApiProperty({
@@ -96,5 +88,6 @@ export class WorkflowActionDto {
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => WorkflowConditionDto)
+  @ArrayMaxSize(BULK_IDS_MAX)
   conditions?: WorkflowConditionDto[];
 }

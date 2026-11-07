@@ -1,14 +1,6 @@
 import { Type } from 'class-transformer';
-import {
-  ArrayMinSize,
-  IsArray,
-  IsInt,
-  IsNumber,
-  IsString,
-  Min,
-  MaxLength,
-  ValidateNested,
-} from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsInt, IsNumber, IsString, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { BULK_IDS_MAX, MONEY_MAX, QUANTITY_MAX } from '../../../common/validators/limits';
 import { ApiProperty } from '@nestjs/swagger';
 
 /** A single line item. `total_price` is computed server-side (qty × unitPrice). */
@@ -22,11 +14,13 @@ export class InvoiceItemInputDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(QUANTITY_MAX)
   quantity: number = 1;
 
   @ApiProperty({ description: 'Unit price in major units (≥ 0).', example: 120.0 })
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
+  @Max(MONEY_MAX)
   unitPrice!: number;
 }
 
@@ -37,5 +31,6 @@ export class AddInvoiceItemsDto {
   @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => InvoiceItemInputDto)
+  @ArrayMaxSize(BULK_IDS_MAX)
   items!: InvoiceItemInputDto[];
 }

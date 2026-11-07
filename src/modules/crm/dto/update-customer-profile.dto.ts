@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { ValidOptionalPhone } from '../../../common/validators/phone';
 import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { MEDIUM_TEXT_MAX } from '../../../common/validators/limits';
 
 /**
  * Upsert the customer's 1:1 profile (extended demographic / clinical info).
@@ -10,11 +11,13 @@ export class UpdateCustomerProfileDto {
   @ApiPropertyOptional({ description: 'Medical history (free text).' })
   @IsOptional()
   @IsString()
+  @MaxLength(MEDIUM_TEXT_MAX)
   medical_history?: string;
 
   @ApiPropertyOptional({ description: 'Known allergies (free text).' })
   @IsOptional()
   @IsString()
+  @MaxLength(MEDIUM_TEXT_MAX)
   allergies?: string;
 
   @ApiPropertyOptional({ description: 'Blood type.', example: 'O+' })
@@ -37,5 +40,6 @@ export class UpdateCustomerProfileDto {
   @ApiPropertyOptional({ description: 'Internal profile notes (free text).' })
   @IsOptional()
   @IsString()
+  @MaxLength(MEDIUM_TEXT_MAX)
   notes?: string;
 }

@@ -10,6 +10,7 @@ import {
   Min,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /**
  * Filter + sort + pagination for API logs (always tenant-scoped).
@@ -44,6 +45,7 @@ export class QueryApiLogsDto {
   @ApiPropertyOptional({ description: 'Upper bound (exclusive) on created_at. ISO-8601.' })
   @IsOptional()
   @IsISO8601()
+  @IsNotBefore('from')
   to?: string;
 
   @ApiPropertyOptional({ description: 'Sort by created_at.', enum: ['asc', 'desc'], default: 'desc' })

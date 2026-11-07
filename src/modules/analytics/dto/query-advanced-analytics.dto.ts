@@ -1,5 +1,6 @@
 import { IsOptional, IsUUID, Matches } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /**
  * Spec 014 (Clinic Platform Completion) — T146 (US11, contracts/clinic-
@@ -32,5 +33,6 @@ export class QueryAdvancedAnalyticsDto {
     example: '2026-06-30',
   })
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'to must be YYYY-MM-DD' })
+  @IsNotBefore('from')
   to!: string;
 }

@@ -3,8 +3,12 @@ import {
   IsNumber,
   IsOptional,
   IsUUID,
+  Max,
   Min,
+  ValidationArguments,
+  registerDecorator,
 } from 'class-validator';
+import { MONEY_MAX, PERCENT_MAX } from '../../../common/validators/limits';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { CommissionType } from '../../../entities/Staff/StaffCommission';
 
@@ -14,6 +18,23 @@ import { CommissionType } from '../../../entities/Staff/StaffCommission';
  * Earned commission is computed from these rules over completed appointments
  * (see the commission summary endpoint) — no per-appointment ledger is stored.
  */
+/** A PERCENT commission is a percentage: 0–100. FIXED is bounded by MONEY_MAX alone. */
+function PercentCommissionWithinHundred() {
+  return function (object: object, propertyName: string) {
+    registerDecorator({
+      name: 'percentCommissionWithinHundred',
+      target: object.constructor,
+      propertyName,
+      options: { message: 'commissionValue must not exceed 100 for a PERCENT commission' },
+      validator: {
+        validate: (value: unknown, args: ValidationArguments) =>
+          (args.object as { commissionType?: unknown }).commissionType !== CommissionType.PERCENT ||
+          (typeof value === 'number' && value <= PERCENT_MAX),
+      },
+    });
+  };
+}
+
 export class CreateCommissionDto {
   @ApiProperty({
     description: 'How the commission is expressed: `PERCENT` (of the service price) or `FIXED` (absolute amount).',
@@ -31,6 +52,8 @@ export class CreateCommissionDto {
   })
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
+  @Max(MONEY_MAX)
+  @PercentCommissionWithinHundred()
   commissionValue!: number;
 
   @ApiPropertyOptional({

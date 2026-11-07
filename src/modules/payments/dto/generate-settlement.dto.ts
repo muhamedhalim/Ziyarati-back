@@ -13,6 +13,7 @@ import {
   IsIn,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /**
  * Generate a settlement batch: aggregate the tenant's UNSETTLED, PAID payments
@@ -27,6 +28,7 @@ export class GenerateSettlementDto {
   @ApiPropertyOptional({ description: 'Period end (exclusive). ISO-8601.', example: '2026-07-01T00:00:00Z' })
   @IsOptional()
   @IsISO8601()
+  @IsNotBefore('periodStart')
   periodEnd?: string;
 
   @ApiPropertyOptional({ description: 'Restrict to a single branch.', format: 'uuid' })

@@ -9,6 +9,7 @@ export class ChangePasswordDto {
     format: 'password',
   })
   @IsString()
+  @MaxLength(128)
   currentPassword!: string;
 
   @ApiProperty({

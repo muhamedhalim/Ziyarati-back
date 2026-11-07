@@ -1,12 +1,6 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
-import {
-  IsArray,
-  IsBoolean,
-  IsIn,
-  IsOptional,
-  IsString,
-  MaxLength,
-} from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { BULK_IDS_MAX } from '../../../common/validators/limits';
 
 export const REPORT_FREQUENCY = ['DAILY', 'WEEKLY', 'MONTHLY', 'CUSTOM'] as const;
 export const REPORT_DELIVERY = ['EMAIL', 'WEBHOOK'] as const;
@@ -43,6 +37,7 @@ export class CreateUsageReportScheduleDto {
 
   @ApiPropertyOptional({ enum: REPORT_SECTIONS, isArray: true })
   @IsOptional() @IsArray() @IsIn(REPORT_SECTIONS as unknown as string[], { each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   sections?: string[];
 
   @ApiPropertyOptional({ default: true })

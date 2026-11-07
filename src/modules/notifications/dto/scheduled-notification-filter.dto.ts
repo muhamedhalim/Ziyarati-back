@@ -13,6 +13,7 @@ import {
   NOTIFICATION_STATUSES,
   RECIPIENT_TYPES,
 } from '../notification.constants';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /** Filter + pagination for scheduled notifications (always tenant-scoped). */
 export class ScheduledNotificationFilterDto {
@@ -53,6 +54,7 @@ export class ScheduledNotificationFilterDto {
   @ApiPropertyOptional({ description: 'Upper bound (exclusive) on `scheduled_at`. ISO-8601.', example: '2026-07-01T00:00:00Z' })
   @IsOptional()
   @IsISO8601()
+  @IsNotBefore('from')
   to?: string;
 
   @ApiPropertyOptional({ description: 'Page number (1-based).', example: 1, minimum: 1, default: 1 })

@@ -1,4 +1,5 @@
 import { IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { LONG_TEXT_MAX } from '../../../common/validators/limits';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
@@ -18,6 +19,7 @@ export class CreateKnowledgeBaseDto {
   @ApiProperty({ description: 'Knowledge content (text chunk).', example: 'Our clinic is open Sun–Thu, 9am–9pm.' })
   @IsString()
   @MinLength(1)
+  @MaxLength(LONG_TEXT_MAX)
   content!: string;
 
   @ApiPropertyOptional({ description: 'Origin type, e.g. `training_file`, `manual`, `faq`.', example: 'manual', maxLength: 50 })

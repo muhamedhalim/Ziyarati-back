@@ -1,10 +1,5 @@
-import {
-  IsArray,
-  IsOptional,
-  IsString,
-  Matches,
-  MaxLength,
-} from 'class-validator';
+import { ArrayMaxSize, IsArray, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { BULK_IDS_MAX, MEDIUM_TEXT_MAX } from '../../../common/validators/limits';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateRoleDto {
@@ -37,6 +32,7 @@ export class CreateRoleDto {
   })
   @IsOptional()
   @IsString()
+  @MaxLength(MEDIUM_TEXT_MAX)
   description?: string;
 
   @ApiPropertyOptional({
@@ -49,5 +45,6 @@ export class CreateRoleDto {
   @IsOptional()
   @IsArray()
   @IsString({ each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   permissionSlugs?: string[];
 }

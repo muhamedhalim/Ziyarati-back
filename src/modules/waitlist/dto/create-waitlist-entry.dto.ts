@@ -1,4 +1,5 @@
-import { IsInt, IsISO8601, IsOptional, IsUUID, Min } from 'class-validator';
+import { IsInt, IsISO8601, IsOptional, IsUUID, Max, Min } from 'class-validator';
+import { INT_MAX } from '../../../common/validators/limits';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /** Spec 014 (Clinic Platform Completion) — T161 (US9, contracts F9 `POST /waitlist`). */
@@ -35,5 +36,6 @@ export class CreateWaitlistEntryDto {
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(INT_MAX) // int column
   priority?: number;
 }

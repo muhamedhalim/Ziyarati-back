@@ -1,15 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { SUPPORTED_PAYMENT_CURRENCIES } from '../payments.constants';
-import {
-  IsNumber,
-  IsOptional,
-  IsPositive,
-  IsString,
-  IsUUID,
-  MaxLength,
-  IsIn,
-} from 'class-validator';
+import { IsIn, IsNumber, IsOptional, IsPositive, IsString, IsUUID, Max, MaxLength } from 'class-validator';
+import { MONEY_MAX } from '../../../common/validators/limits';
 
 /**
  * Create a payment for the caller's tenant. Tenant is NEVER taken from here.
@@ -29,6 +22,7 @@ export class CreatePaymentDto {
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @IsPositive()
+  @Max(MONEY_MAX)
   amount?: number;
 
   @ApiPropertyOptional({

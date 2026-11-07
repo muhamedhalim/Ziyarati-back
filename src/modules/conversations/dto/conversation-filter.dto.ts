@@ -15,6 +15,7 @@ import {
   CONVERSATION_STATUSES,
   CONVERSATION_TYPES,
 } from '../conversation.constants';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /** Agent Inbox tabs (Live Agent Handover). Each maps to a derived WHERE clause
  *  over `owner_type`/`assigned_to`/`status`/`transfer_count` — see ConversationService.findAll. */
@@ -88,6 +89,7 @@ export class ConversationFilterDto {
   @ApiPropertyOptional({ description: 'Upper bound (exclusive) on `created_at`. ISO-8601.', example: '2026-07-01T00:00:00Z' })
   @IsOptional()
   @IsISO8601()
+  @IsNotBefore('from')
   to?: string;
 
   @ApiPropertyOptional({ description: 'Page number (1-based).', example: 1, minimum: 1, default: 1 })

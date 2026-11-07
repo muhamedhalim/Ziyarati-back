@@ -8,6 +8,7 @@ import {
   Min,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /** Filter + pagination for blocked slots (always tenant-scoped). */
 export class BlockedSlotFilterDto {
@@ -29,6 +30,7 @@ export class BlockedSlotFilterDto {
   @ApiPropertyOptional({ description: 'Upper bound (exclusive) on start_time. ISO-8601.' })
   @IsOptional()
   @IsISO8601()
+  @IsNotBefore('from')
   to?: string;
 
   @ApiPropertyOptional({ description: 'Page number (1-based).', example: 1, minimum: 1, default: 1 })

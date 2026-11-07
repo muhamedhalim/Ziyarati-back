@@ -10,6 +10,7 @@ import { AppointmentStatus } from '../../entities/enums';
 import { CreateBranchDto } from './dto/create-branch.dto';
 import { UpdateBranchDto } from './dto/update-branch.dto';
 import { AppError, ErrorCode } from '../../common/errors';
+import { isValidPostalCode } from '../../common/validators/postal-code';
 import { UsageService } from '../subscription-billing/usage.service';
 import { COUNT_LIMIT } from '../subscription-billing/usage-metric';
 import { PERMISSION } from '../../rbac/rbac.constants';
@@ -146,6 +147,22 @@ export class BranchService {
     if ((dto.latitude === undefined) !== (dto.longitude === undefined)) {
       throw new AppError(ErrorCode.BAD_REQUEST, {
         message: 'latitude and longitude must be provided together',
+      });
+    }
+    // The DTO checks a postal code against the country in the SAME request; a
+    // request that sends only one of the two is re-checked here against the pair
+    // that will actually be saved.
+    const nextPostal =
+      dto.postalCode === undefined ? branch.postal_code : dto.postalCode;
+    const nextCountry =
+      dto.countryCode === undefined ? branch.country_code : dto.countryCode;
+    if (
+      (dto.postalCode !== undefined || dto.countryCode !== undefined) &&
+      nextPostal != null &&
+      !isValidPostalCode(nextPostal, nextCountry)
+    ) {
+      throw new AppError(ErrorCode.BAD_REQUEST, {
+        message: 'postalCode is not valid for the branch country',
       });
     }
     // Absent keeps the saved value; an explicit null clears it.

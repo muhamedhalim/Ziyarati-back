@@ -1,5 +1,6 @@
 import { IsOptional, IsUUID, Matches } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /** Filter for the fleet-wide staff performance report (always tenant-scoped). */
 export class QueryStaffPerformanceDto {
@@ -22,5 +23,6 @@ export class QueryStaffPerformanceDto {
   })
   @IsOptional()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'to must be YYYY-MM-DD' })
+  @IsNotBefore('from')
   to?: string;
 }

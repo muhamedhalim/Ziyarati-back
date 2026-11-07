@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 import { INTEGRATION_RESOURCES } from '../integration-platform.constants';
@@ -20,6 +20,7 @@ export class QueryJobsDto {
   @ApiPropertyOptional({ description: 'Filter by status.' })
   @IsOptional()
   @IsString()
+  @MaxLength(50)
   status?: string;
 
   @ApiPropertyOptional({ description: 'Page number (1-based).', minimum: 1, default: 1 })

@@ -10,6 +10,7 @@ import {
   Min,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /** Filter + pagination for analytics events (always tenant-scoped). */
 export class QueryEventsDto {
@@ -38,6 +39,7 @@ export class QueryEventsDto {
   @ApiPropertyOptional({ description: 'Upper bound (exclusive) on created_at. ISO-8601.' })
   @IsOptional()
   @IsISO8601()
+  @IsNotBefore('from')
   to?: string;
 
   @ApiPropertyOptional({ description: 'Page number (1-based).', example: 1, minimum: 1, default: 1 })

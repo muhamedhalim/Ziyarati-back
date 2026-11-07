@@ -1,6 +1,10 @@
 import { Transform, type TransformFnParams } from 'class-transformer';
 import { ValidOptionalPhone } from '../../../common/validators/phone';
 import {
+  POSTAL_MAX_LENGTH,
+  ValidOptionalPostalCode,
+} from '../../../common/validators/postal-code';
+import {
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -142,15 +146,14 @@ export class CreateBranchDto {
   district?: string | null;
 
   @ApiPropertyOptional({
-    description: 'Postal / ZIP code. Send `null` or an empty string to clear.',
+    description:
+      'Postal / ZIP code, validated against `countryCode` (Saudi Arabia, also the default when no country is set: exactly 5 digits; Arabic-Indic digits are converted). Send `null` or an empty string to clear.',
     example: '12211',
-    maxLength: 20,
+    maxLength: POSTAL_MAX_LENGTH,
     nullable: true,
   })
   @IsOptional()
-  @Transform(blankToNull)
-  @IsString()
-  @MaxLength(20)
+  @ValidOptionalPostalCode()
   postalCode?: string | null;
 
   @ApiPropertyOptional({

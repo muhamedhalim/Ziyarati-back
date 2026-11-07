@@ -1,5 +1,6 @@
 import { IsISO8601, IsOptional, IsUUID } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /**
  * Date scope for AI analytics (always tenant-scoped).
@@ -17,6 +18,7 @@ export class AiAnalyticsFilterDto {
   @ApiPropertyOptional({ description: 'Upper bound (exclusive). ISO-8601.', example: '2026-12-31T23:59:59Z' })
   @IsOptional()
   @IsISO8601()
+  @IsNotBefore('from')
   to?: string;
 
   @ApiPropertyOptional({ description: 'Limit cost attribution to one tenant-owned AI conversation.', format: 'uuid' })

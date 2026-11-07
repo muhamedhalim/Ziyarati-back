@@ -10,6 +10,7 @@ export class ResetPasswordDto {
   })
   /** The raw reset token delivered to the user (e.g. via email). */
   @IsString()
+  @MaxLength(512)
   token!: string;
 
   @ApiProperty({

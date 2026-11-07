@@ -8,6 +8,7 @@ import {
   Min,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /** Filter + pagination for daily reports (always tenant-scoped). */
 export class QueryDailyReportsDto {
@@ -24,6 +25,7 @@ export class QueryDailyReportsDto {
   @ApiPropertyOptional({ description: 'To day (YYYY-MM-DD, inclusive).', example: '2026-06-30' })
   @IsOptional()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'to must be YYYY-MM-DD' })
+  @IsNotBefore('from')
   to?: string;
 
   @ApiPropertyOptional({ description: 'Page number (1-based).', example: 1, minimum: 1, default: 1 })

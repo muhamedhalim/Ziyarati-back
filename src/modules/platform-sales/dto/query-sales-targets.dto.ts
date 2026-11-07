@@ -2,6 +2,7 @@ import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 import { SALES_REASON_MAX } from '../platform-sales.constants';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -18,6 +19,7 @@ export class QuerySalesTargetsDto {
   })
   @IsOptional()
   @Matches(MONTH, { message: 'to must be a month in the form YYYY-MM' })
+  @IsNotBefore('from')
   to?: string;
 }
 

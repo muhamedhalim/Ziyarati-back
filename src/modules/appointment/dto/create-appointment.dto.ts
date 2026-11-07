@@ -1,17 +1,8 @@
-import {
-  ArrayUnique,
-  IsArray,
-  IsBoolean,
-  IsEnum,
-  IsISO8601,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Length,
-  MaxLength,
-} from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsEnum, IsISO8601, IsOptional, IsString, IsUUID, Length, MaxLength } from 'class-validator';
+import { BULK_IDS_MAX } from '../../../common/validators/limits';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AppointmentSource } from '../../../entities/enums';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /**
  * Payload for booking a new appointment.
@@ -60,6 +51,7 @@ export class CreateAppointmentDto {
   })
   @IsOptional()
   @IsISO8601()
+  @IsNotBefore('startAt', { strict: true })
   endAt?: string;
 
   @ApiPropertyOptional({
@@ -76,6 +68,7 @@ export class CreateAppointmentDto {
   @IsArray()
   @ArrayUnique()
   @IsUUID('4', { each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   serviceIds?: string[];
 
   @ApiPropertyOptional({

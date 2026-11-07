@@ -16,6 +16,7 @@ import {
   ACTIVITY_LOG_PAGE_SIZE,
   ACTIVITY_SEARCH_MIN_LENGTH,
 } from '../activity-log.constants';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /**
  * Spec 014 (Clinic Platform Completion) — T193 (US14, contracts/
@@ -73,6 +74,7 @@ export class QueryActivityLogDto {
   })
   @IsOptional()
   @IsDateString()
+  @IsNotBefore('from')
   to?: string;
 
   @ApiPropertyOptional({ description: 'Filter to one branch.' })

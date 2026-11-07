@@ -1,4 +1,5 @@
-import { ArrayMinSize, ArrayUnique, IsIn } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsIn } from 'class-validator';
+import { BULK_IDS_MAX } from '../../../common/validators/limits';
 import { ApiProperty } from '@nestjs/swagger';
 
 import { ROLE } from '../../../rbac/rbac.constants';
@@ -21,5 +22,6 @@ export class SetPlatformStaffRolesDto {
   @ArrayMinSize(1)
   @ArrayUnique()
   @IsIn(PLATFORM_ASSIGNABLE_ROLE_SLUGS, { each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   roleSlugs!: RoleSlug[];
 }

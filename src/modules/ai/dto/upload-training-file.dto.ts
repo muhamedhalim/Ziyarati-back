@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, IsUUID, Min, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min, MinLength } from 'class-validator';
+import { URL_MAX } from '../../../common/validators/limits';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { SUPPORTED_FILE_TYPES } from '../ai.constants';
 
@@ -17,6 +18,7 @@ export class UploadTrainingFileDto {
   @ApiProperty({ description: 'Tenant-owned private R2 object key (external URLs are rejected).', example: 'tenant-uuid/ai_training/clinic-faq.txt' })
   @IsString()
   @MinLength(1)
+  @MaxLength(URL_MAX)
   fileUrl!: string;
 
   @ApiPropertyOptional({ description: 'File type.', enum: SUPPORTED_FILE_TYPES, example: 'PDF' })

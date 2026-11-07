@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsISO8601, IsOptional, Max, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNotBefore } from '../../../common/validators/date-range';
 
 /** Preset windows offered by the dashboard range selector. */
 export const DASHBOARD_RANGE_PRESETS = ['today', '7d', '30d', '90d'] as const;
@@ -44,6 +45,7 @@ export class QueryDashboardRangeDto {
   })
   @IsOptional()
   @IsISO8601()
+  @IsNotBefore('from')
   to?: string;
 
   /**

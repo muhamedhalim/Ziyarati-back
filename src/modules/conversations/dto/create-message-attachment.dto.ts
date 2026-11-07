@@ -1,4 +1,5 @@
 import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { URL_MAX } from '../../../common/validators/limits';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
@@ -13,6 +14,7 @@ export class CreateMessageAttachmentDto {
   })
   @IsOptional()
   @IsString()
+  @MaxLength(URL_MAX)
   fileUrl?: string;
 
   @ApiPropertyOptional({

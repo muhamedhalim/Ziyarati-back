@@ -1,15 +1,5 @@
-import {
-  ArrayUnique,
-  IsArray,
-  IsBoolean,
-  IsIn,
-  IsInt,
-  IsOptional,
-  IsString,
-  Max,
-  MaxLength,
-  Min,
-} from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { BULK_IDS_MAX } from '../../../common/validators/limits';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 import {
@@ -84,6 +74,7 @@ export class UpdateTenantSettingsDto {
   @IsArray()
   @ArrayUnique()
   @IsIn([...SUPPORTED_REVIEW_REQUEST_DELAY_MINUTES], { each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   reviewRequestDelayMinutes?: number[];
 
   @ApiPropertyOptional({
@@ -209,5 +200,6 @@ export class UpdateTenantSettingsDto {
   @IsArray()
   @ArrayUnique()
   @IsIn(SUPPORTED_REMINDER_LEAD_MINUTES, { each: true })
+  @ArrayMaxSize(BULK_IDS_MAX)
   reminderLeadMinutes?: number[];
 }

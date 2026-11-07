@@ -12,6 +12,7 @@ export class CreateCustomerAddressDto {
   @ApiPropertyOptional({ description: 'Address line (free text).' })
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   address_line?: string;
 
   @ApiPropertyOptional({ description: 'City.', example: 'Riyadh' })
