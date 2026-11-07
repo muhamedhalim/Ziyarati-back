@@ -26,6 +26,7 @@ export interface DayEntryInput {
   id: string;
   state: QueueState;
   arrivedAt: Date;
+  movedToBackAt?: Date | null;
 }
 
 /**
@@ -93,6 +94,7 @@ export function orderDayRows<T extends DayRowDraft>(
       state: r.attendance as QueueState,
       appointmentStartAt: r.row.appointment.startAt,
       arrivedAt: (r.row.entry as DayEntryInput).arrivedAt,
+      movedToBackAt: (r.row.entry as DayEntryInput).movedToBackAt ?? null,
     })),
     now,
   );

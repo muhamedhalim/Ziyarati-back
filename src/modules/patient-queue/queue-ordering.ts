@@ -23,6 +23,8 @@ export interface OrderableQueueEntry {
   state: QueueState;
   appointmentStartAt: Date;
   arrivedAt: Date;
+  /** Set by Skip: sorts after every entry without it (in-consultation excepted). */
+  movedToBackAt?: Date | null;
 }
 
 export interface OrderedQueueEntry<T extends OrderableQueueEntry> {
@@ -43,7 +45,15 @@ export function orderQueueEntries<T extends OrderableQueueEntry>(
   entries: T[],
   now: Date = new Date(),
 ): OrderedQueueEntry<T>[] {
+  const backAt = (e: OrderableQueueEntry): number | null =>
+    e.state !== QueueState.IN_CONSULTATION && e.movedToBackAt
+      ? e.movedToBackAt.getTime()
+      : null;
   const sorted = [...entries].sort((a, b) => {
+    const ba = backAt(a);
+    const bb = backAt(b);
+    if ((ba === null) !== (bb === null)) return ba === null ? -1 : 1;
+    if (ba !== null && bb !== null && ba !== bb) return ba - bb;
     const startDiff =
       a.appointmentStartAt.getTime() - b.appointmentStartAt.getTime();
     if (startDiff !== 0) return startDiff;

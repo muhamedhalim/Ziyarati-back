@@ -83,6 +83,10 @@ export class QueueEntry {
   @Column({ type: 'timestamptz' })
   arrived_at!: Date;
 
+  /** Set by Skip: sorts this entry after every non-skipped one. State is untouched. */
+  @Column({ type: 'timestamptz', nullable: true })
+  moved_to_back_at?: Date | null;
+
   @Column({ type: 'timestamptz', nullable: true })
   called_at?: Date | null;
 

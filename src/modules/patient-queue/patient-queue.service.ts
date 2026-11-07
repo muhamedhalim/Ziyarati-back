@@ -340,6 +340,7 @@ export class PatientQueueService {
         state: row.state,
         appointmentStartAt: row.appointment.start_at,
         arrivedAt: row.arrived_at,
+        movedToBackAt: row.moved_to_back_at ?? null,
         row,
       }),
     );
@@ -470,7 +471,12 @@ export class PatientQueueService {
         return {
           appointment: { id: a.id, startAt: a.start_at, status: a.status },
           entry: e
-            ? { id: e.id, state: e.state, arrivedAt: e.arrived_at }
+            ? {
+                id: e.id,
+                state: e.state,
+                arrivedAt: e.arrived_at,
+                movedToBackAt: e.moved_to_back_at ?? null,
+              }
             : null,
           a,
         };
@@ -763,20 +769,46 @@ export class PatientQueueService {
     return this.reload(tenantId, entryId);
   }
 
-  /** FR-Q010 — a skipped patient leaves the active order, recallable later. */
+  /**
+   * Skip — moves the patient to the back of the active order. The state is
+   * NOT changed. Only a patient not yet in consultation (WAITING / CALLED) can
+   * be skipped; the guarded UPDATE is atomic, so a concurrent Start wins or
+   * loses cleanly (409) and a double Skip just re-stamps the same row — never
+   * a second entry.
+   */
   async skip(
     tenantId: string,
     actorUserId: string,
     entryId: string,
   ): Promise<QueueEntryView> {
     await this.assertEntryBranchAccess(tenantId, actorUserId, entryId);
-    await this.claim(
-      tenantId,
-      entryId,
-      [QueueState.WAITING, QueueState.CALLED],
-      QueueState.SKIPPED,
-      {},
-    );
+    const from = [QueueState.WAITING, QueueState.CALLED];
+    const result = await this.entries
+      .createQueryBuilder()
+      .update(QueueEntry)
+      .set({
+        moved_to_back_at: () => 'clock_timestamp()',
+      } as QueryDeepPartialEntity<QueueEntry>)
+      .where('id = :id AND "tenantId" = :tenantId AND state IN (:...from)', {
+        id: entryId,
+        tenantId,
+        from,
+      })
+      .execute();
+    if (!result.affected) {
+      const current = await this.entries.findOne({
+        where: { id: entryId, tenant: { id: tenantId } },
+      });
+      if (!current) {
+        throw new AppError(ErrorCode.NOT_FOUND, {
+          message: 'Queue entry not found',
+        });
+      }
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: `Queue entry is "${current.state}" — only a patient who has not started can be skipped`,
+        publicContext: { state: current.state },
+      });
+    }
     return this.reload(tenantId, entryId);
   }
 
