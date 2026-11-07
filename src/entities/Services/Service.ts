@@ -25,6 +25,11 @@ export enum PricingType {
 @Entity('services')
 @Index(['tenant', 'is_active'])
 @Unique('UQ_services_tenant_public_slug', ['tenant', 'public_slug'])
+// Live (not soft-deleted) names are unique per clinic — see migration 1730160400000.
+@Index('UQ_services_tenant_name', ['tenant', 'name'], {
+  unique: true,
+  where: '"deleted_at" IS NULL',
+})
 export class Service {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

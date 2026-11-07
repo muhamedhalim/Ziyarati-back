@@ -113,9 +113,44 @@ export class ServiceService {
 
   async create(tenantId: string, dto: CreateServiceDto): Promise<Service> {
     await this.assertNameUnique(tenantId, dto.name);
+    const saved = await this.insertService(tenantId, dto);
+    if (!saved) {
+      // Lost a race on the (tenant, name) unique index after the pre-check passed.
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: 'A service with this name already exists',
+      });
+    }
+    return this.findOneOrThrow(tenantId, saved.id);
+  }
+
+  /**
+   * Incremental-import variant of `create`: a name that already exists in this
+   * clinic is SKIPPED (existing row untouched), not an error. The pre-check
+   * covers the common case; the `UQ_services_tenant_name` unique index covers
+   * concurrent writers. Only that exact violation means "already exists" —
+   * every other error propagates.
+   */
+  async createIfAbsent(
+    tenantId: string,
+    dto: CreateServiceDto,
+  ): Promise<{ created: true; service: Service } | { created: false }> {
+    const existing = await this.services.findOne({
+      where: { tenant: { id: tenantId }, name: dto.name },
+      select: { id: true },
+    });
+    if (existing) return { created: false };
+    const saved = await this.insertService(tenantId, dto);
+    if (!saved) return { created: false };
+    return { created: true, service: await this.findOneOrThrow(tenantId, saved.id) };
+  }
+
+  /** Inserts the row; returns undefined only when the (tenant, name) unique index rejected it. */
+  private async insertService(
+    tenantId: string,
+    dto: CreateServiceDto,
+  ): Promise<Service | undefined> {
     if (dto.categoryId) await this.assertCategoryUsable(tenantId, dto.categoryId);
 
-    let saved: Service | undefined;
     const MAX_SLUG_ATTEMPTS = 5;
     for (let attempt = 1; attempt <= MAX_SLUG_ATTEMPTS; attempt++) {
       const publicSlug = await this.generatePublicSlug(tenantId, dto.name);
@@ -131,17 +166,21 @@ export class ServiceService {
         public_slug: publicSlug,
       });
       try {
-        saved = await this.services.save(service);
-        break;
+        return await this.services.save(service);
       } catch (error) {
+        if (
+          isUniqueViolation(error) &&
+          (error as { constraint?: string }).constraint === 'UQ_services_tenant_name'
+        ) {
+          return undefined;
+        }
         if (this.isPublicSlugConflict(error) && attempt < MAX_SLUG_ATTEMPTS) {
           continue;
         }
         throw error;
       }
     }
-
-    return this.findOneOrThrow(tenantId, saved!.id);
+    throw new Error('Could not allocate a unique public slug for the service');
   }
 
   async update(tenantId: string, id: string, dto: UpdateServiceDto): Promise<Service> {

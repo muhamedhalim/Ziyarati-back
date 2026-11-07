@@ -68,12 +68,17 @@ describe('ServiceImportService', () => {
   let service: ServiceImportService;
   let services: MockRepository;
   let categories: MockRepository;
-  let serviceService: { create: jest.Mock };
+  let serviceService: { createIfAbsent: jest.Mock };
 
   beforeEach(async () => {
     services = createMockRepository();
     categories = createMockRepository();
-    serviceService = { create: jest.fn(async () => ({ id: 's1' })) };
+    serviceService = {
+      createIfAbsent: jest.fn(async () => ({
+        created: true,
+        service: { id: 's1' },
+      })),
+    };
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         ServiceImportService,
@@ -249,26 +254,30 @@ describe('ServiceImportService', () => {
       expect(errors.join(' ')).toContain('active: must be yes/no');
     });
 
-    it('flags a duplicate name within the file, pointing at the first row', async () => {
+    it('marks a repeated name within the file as a skipped duplicate (first row wins)', async () => {
       const buffer = await buildXlsx(HEADERS, [row(), row()]);
       const result = await service.validateFile(TENANT, fileFrom(buffer));
       expect(result.rows[0].valid).toBe(true);
-      expect(result.rows[1].errors).toEqual([
-        'Duplicate name — already used by row 2 in this file',
-      ]);
+      expect(result.rows[1].valid).toBe(true);
+      expect(result.rows[1].duplicate).toBe(true);
+      expect(result.rows[1].errors).toEqual([]);
+      expect(result.validCount).toBe(1);
+      expect(result.duplicateCount).toBe(1);
     });
 
-    it('flags a name that already exists in this tenant, with one bulk query', async () => {
+    it('marks a name that already exists in this tenant as a skipped duplicate, with one bulk query', async () => {
       services.find.mockResolvedValueOnce([{ name: 'Deep cleaning' }]);
       const buffer = await buildXlsx(HEADERS, [
         row(),
         row({ name: 'Whitening' }),
       ]);
       const result = await service.validateFile(TENANT, fileFrom(buffer));
-      expect(result.rows[0].errors).toEqual([
-        'A service with this name already exists',
-      ]);
-      expect(result.rows[1].valid).toBe(true);
+      expect(result.rows[0].valid).toBe(true);
+      expect(result.rows[0].duplicate).toBe(true);
+      expect(result.rows[0].errors).toEqual([]);
+      expect(result.duplicateCount).toBe(1);
+      expect(result.validCount).toBe(1);
+      expect(result.rows[1].duplicate).toBeUndefined();
       expect(services.find).toHaveBeenCalledTimes(1);
       expect(services.find.mock.calls[0][0].where.tenant).toEqual({
         id: TENANT,
@@ -284,7 +293,7 @@ describe('ServiceImportService', () => {
     it('never writes during preview', async () => {
       const buffer = await buildXlsx(HEADERS, [row()]);
       await service.validateFile(TENANT, fileFrom(buffer));
-      expect(serviceService.create).not.toHaveBeenCalled();
+      expect(serviceService.createIfAbsent).not.toHaveBeenCalled();
       expect(services.save).not.toHaveBeenCalled();
     });
   });
@@ -333,7 +342,7 @@ describe('ServiceImportService', () => {
   });
 
   describe('commit', () => {
-    it('creates each valid row through ServiceService.create with the resolved category id', async () => {
+    it('creates each valid row through ServiceService.createIfAbsent with the resolved category id', async () => {
       categories.find.mockResolvedValue([
         { id: CATEGORY_ID, name: 'Dental', is_active: true },
       ]);
@@ -346,11 +355,12 @@ describe('ServiceImportService', () => {
       expect(result).toEqual({
         totalRows: 2,
         imported: 2,
+        skipped: 0,
         rejected: 0,
         errors: [],
       });
-      expect(serviceService.create).toHaveBeenCalledTimes(2);
-      const [tenant, dto] = serviceService.create.mock.calls[0];
+      expect(serviceService.createIfAbsent).toHaveBeenCalledTimes(2);
+      const [tenant, dto] = serviceService.createIfAbsent.mock.calls[0];
       expect(tenant).toBe(TENANT);
       expect(dto).toMatchObject({
         name: 'Deep cleaning',
@@ -360,7 +370,7 @@ describe('ServiceImportService', () => {
         categoryId: CATEGORY_ID,
         isActive: true,
       });
-      expect(serviceService.create.mock.calls[1][1].categoryId).toBeUndefined();
+      expect(serviceService.createIfAbsent.mock.calls[1][1].categoryId).toBeUndefined();
     });
 
     it('skips invalid rows without aborting the batch, reporting them by sheet row', async () => {
@@ -372,17 +382,13 @@ describe('ServiceImportService', () => {
       expect(result.imported).toBe(1);
       expect(result.rejected).toBe(1);
       expect(result.errors).toEqual([{ row: 3, messages: expect.any(Array) }]);
-      expect(serviceService.create).toHaveBeenCalledTimes(1);
+      expect(serviceService.createIfAbsent).toHaveBeenCalledTimes(1);
     });
 
-    it('reports a row that loses a race at create() and keeps going', async () => {
-      serviceService.create
-        .mockRejectedValueOnce(
-          new AppError(ErrorCode.CONFLICT, {
-            message: 'A service with this name already exists',
-          }),
-        )
-        .mockResolvedValueOnce({ id: 's2' });
+    it('counts a row that loses a race (unique index) as skipped, not failed, and keeps going', async () => {
+      serviceService.createIfAbsent
+        .mockResolvedValueOnce({ created: false })
+        .mockResolvedValueOnce({ created: true, service: { id: 's2' } });
       const buffer = await buildXlsx(HEADERS, [
         row({ name: 'A' }),
         row({ name: 'B' }),
@@ -391,15 +397,14 @@ describe('ServiceImportService', () => {
       expect(result).toEqual({
         totalRows: 2,
         imported: 1,
-        rejected: 1,
-        errors: [
-          { row: 2, messages: ['A service with this name already exists'] },
-        ],
+        skipped: 1,
+        rejected: 0,
+        errors: [],
       });
     });
 
     it('hides the details of an unexpected error', async () => {
-      serviceService.create.mockRejectedValueOnce(
+      serviceService.createIfAbsent.mockRejectedValueOnce(
         new Error('connection string postgres://user:pw@host'),
       );
       const buffer = await buildXlsx(HEADERS, [row()]);
@@ -409,12 +414,30 @@ describe('ServiceImportService', () => {
       ]);
     });
 
-    it('re-validates instead of trusting a preview (existing name blocks the write)', async () => {
+    it('skips existing and in-file duplicate names, imports only the new ones', async () => {
+      services.find.mockResolvedValueOnce([{ name: 'Deep cleaning' }]);
+      const buffer = await buildXlsx(HEADERS, [
+        row(),
+        row({ name: 'Whitening' }),
+        row({ name: 'Whitening' }),
+        row({ name: 'Bad', durationMinutes: 0 }),
+      ]);
+      const result = await service.commit(TENANT, fileFrom(buffer));
+      expect(result.imported).toBe(1);
+      expect(result.skipped).toBe(2);
+      expect(result.rejected).toBe(1);
+      expect(result.errors.map((e) => e.row)).toEqual([5]);
+      expect(serviceService.createIfAbsent).toHaveBeenCalledTimes(1);
+    });
+
+    it('re-importing only existing names reports all skipped and writes nothing', async () => {
       services.find.mockResolvedValueOnce([{ name: 'Deep cleaning' }]);
       const buffer = await buildXlsx(HEADERS, [row()]);
       const result = await service.commit(TENANT, fileFrom(buffer));
       expect(result.imported).toBe(0);
-      expect(serviceService.create).not.toHaveBeenCalled();
+      expect(result.skipped).toBe(1);
+      expect(result.rejected).toBe(0);
+      expect(serviceService.createIfAbsent).not.toHaveBeenCalled();
     });
   });
 

@@ -42,18 +42,29 @@ export interface ServiceImportRowResult {
   valid: boolean;
   errors: string[];
   data: ServiceImportRowData;
+  /**
+   * True when the row is otherwise valid but its name already exists in this
+   * clinic (or earlier in the same file). It is skipped on import, not an error.
+   */
+  duplicate?: boolean;
 }
 
 export interface ServiceImportPreviewResult {
   totalRows: number;
+  /** Rows that will be created (valid and not a duplicate). */
   validCount: number;
   invalidCount: number;
+  /** Valid rows skipped because the service already exists. */
+  duplicateCount: number;
   rows: ServiceImportRowResult[];
 }
 
 export interface ServiceImportCommitResult {
   totalRows: number;
   imported: number;
+  /** Rows skipped because the service already existed — not failures. */
+  skipped: number;
+  /** Rows that genuinely failed (validation or database errors). */
   rejected: number;
   errors: { row: number; messages: string[] }[];
 }
@@ -96,8 +107,9 @@ export class ServiceImportService {
 
   /**
    * Re-parses and re-validates the file — a prior preview is never trusted —
-   * then creates every still-valid row. One row's failure is reported, never
-   * allowed to abort the rows already written.
+   * then creates every still-valid row whose name is new. Existing services
+   * (and repeats within the file) are skipped and counted, never modified. One
+   * row's failure is reported, never allowed to abort the rows already written.
    */
   async commit(
     tenantId: string,
@@ -106,11 +118,16 @@ export class ServiceImportService {
     const { preview, categoryIds } = await this.validateWithIds(tenantId, file);
 
     let imported = 0;
+    let skipped = 0;
     const errors: { row: number; messages: string[] }[] = [];
 
     for (const row of preview.rows) {
       if (!row.valid) {
         errors.push({ row: row.row, messages: row.errors });
+        continue;
+      }
+      if (row.duplicate) {
+        skipped += 1;
         continue;
       }
       try {
@@ -123,8 +140,9 @@ export class ServiceImportService {
           categoryId: categoryIds.get(row.row),
           isActive: row.data.isActive,
         });
-        await this.serviceService.create(tenantId, dto);
-        imported += 1;
+        const outcome = await this.serviceService.createIfAbsent(tenantId, dto);
+        if (outcome.created) imported += 1;
+        else skipped += 1; // created by a concurrent import / request since the check
       } catch (err) {
         errors.push({
           row: row.row,
@@ -136,7 +154,8 @@ export class ServiceImportService {
     return {
       totalRows: preview.totalRows,
       imported,
-      rejected: preview.totalRows - imported,
+      skipped,
+      rejected: errors.length,
       errors,
     };
   }
@@ -201,6 +220,7 @@ export class ServiceImportService {
     const categoryIds = new Map<number, string>();
     const rows: ServiceImportRowResult[] = [];
     const seenNames = new Map<string, number>();
+    const duplicateInFile = new Set<number>();
 
     for (const { rowNumber, cells } of dataRows) {
       const errors: string[] = [];
@@ -238,9 +258,7 @@ export class ServiceImportService {
       if (data.name) {
         const firstRow = seenNames.get(data.name);
         if (firstRow) {
-          errors.push(
-            `Duplicate name — already used by row ${firstRow} in this file`,
-          );
+          duplicateInFile.add(rowNumber);
         } else {
           seenNames.set(data.name, rowNumber);
         }
@@ -268,13 +286,17 @@ export class ServiceImportService {
       rows.push({ row: rowNumber, valid: errors.length === 0, errors, data });
     }
 
+    for (const row of rows) {
+      if (row.valid && duplicateInFile.has(row.row)) row.duplicate = true;
+    }
     await this.flagExistingInDatabase(tenantId, rows);
 
     return {
       preview: {
         totalRows: rows.length,
-        validCount: rows.filter((r) => r.valid).length,
+        validCount: rows.filter((r) => r.valid && !r.duplicate).length,
         invalidCount: rows.filter((r) => !r.valid).length,
+        duplicateCount: rows.filter((r) => r.valid && r.duplicate).length,
         rows,
       },
       categoryIds,
@@ -329,7 +351,7 @@ export class ServiceImportService {
     const names = [
       ...new Set(
         rows
-          .filter((r) => r.valid)
+          .filter((r) => r.valid && !r.duplicate)
           .map((r) => r.data.name)
           .filter((v): v is string => !!v),
       ),
@@ -343,8 +365,7 @@ export class ServiceImportService {
     const taken = new Set(existing.map((s) => s.name));
     for (const row of rows) {
       if (row.valid && row.data.name && taken.has(row.data.name)) {
-        row.errors.push('A service with this name already exists');
-        row.valid = false;
+        row.duplicate = true;
       }
     }
   }
@@ -373,7 +394,7 @@ export class ServiceImportService {
   private noteFor(field: string): string {
     switch (field) {
       case 'name':
-        return "Must be unique among this clinic's services.";
+        return "Must be unique among this clinic's services. A name that already exists is skipped (the existing service is not changed).";
       case 'durationMinutes':
         return 'Whole minutes, at least 1.';
       case 'pricingType':
