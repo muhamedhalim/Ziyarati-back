@@ -30,13 +30,13 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 166. A table counts under every class it can hold.
+Tables classified: 167. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
 | D0 | 6 |
 | D1 | 59 |
-| D2 | 55 |
+| D2 | 56 |
 | D3 | 1 |
 | D4 | 19 |
 | D5 | 18 |
@@ -189,6 +189,7 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `staff_schedules` | D1 | - | Staff schedules |
 | `staff_services` | D1 | - | Staff to service mapping |
 | `staff_specialties` | D1 | - | Staff to specialty mapping |
+| `staff_targets` | D2 | staff | Per-staff appointment / revenue goals for a calendar period; performance data about an individual, stores the acting user ids |
 | `staff_time_off` | D2 | staff | Staff time off |
 | `working_hours` | D1 | - | Working hours |
 | `branches` | D1 | - | Clinic branches |

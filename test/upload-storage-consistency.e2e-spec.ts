@@ -36,6 +36,8 @@ import {
   type OwnerFixture,
 } from './utils/whatsapp-e2e-app';
 import { StorageService } from '../src/modules/storage/storage.service';
+import { objectPurgeDedupeKey } from '../src/modules/storage/storage-purge.service';
+import { JOB, QUEUE } from '../src/queue/queue.constants';
 import { MAX_UPLOAD_BYTES } from '../src/modules/storage/storage.constants';
 import { VerificationAuditService } from '../src/modules/verification-audit/verification-audit.service';
 import { VerificationAuditLog } from '../src/entities/SaaS-Core/VerificationAuditLog';
@@ -93,6 +95,31 @@ describeIfDocker('Upload over HTTP against a real S3 protocol endpoint', () => {
     );
     return (res.Versions ?? []).map((v) => v.Key!);
   };
+  /**
+   * P2-05: the API no longer deletes object versions (its IAM role must not hold `s3:DeleteObjectVersion`).
+   * It records a purge REQUEST in `outbox_jobs` and the worker removes the object. So "no orphan" is proven
+   * in two legs: (1) the request for exactly this key is durably queued, (2) running the worker's purge
+   * (`StorageService.purgeObject`, the same call `StoragePurgeProcessor` makes) leaves no version behind.
+   */
+  const purgeRequested = async (key: string): Promise<number> =>
+    (
+      await e2e.dataSource.query(
+        `SELECT 1 FROM outbox_jobs WHERE queue = $1 AND job_name = $2 AND dedupe_key = $3`,
+        [
+          QUEUE.STORAGE_PURGE,
+          JOB.STORAGE_PURGE_OBJECT,
+          objectPurgeDedupeKey(owner.tenantId, key),
+        ],
+      )
+    ).length;
+  const runQueuedPurge = async (key: string) => {
+    expect(await purgeRequested(key)).toBe(1);
+    await storage.purgeObject(key, owner.tenantId);
+    expect(await objectKeys(key)).toHaveLength(0);
+  };
+  /** Keys under `prefix` that were not there before the request under test. */
+  const newKeys = async (prefix: string, before: string[]) =>
+    (await objectKeys(prefix)).filter((k) => !before.includes(k));
   const download = async (key: string) => {
     const res = await s3.send(
       new GetObjectCommand({ Bucket: BUCKET, Key: key }),
@@ -340,6 +367,10 @@ describeIfDocker('Upload over HTTP against a real S3 protocol endpoint', () => {
       const res = await post(owner.token, pdf(64));
 
       expect(res.status).toBeGreaterThanOrEqual(500);
+      // The object was written before the audit row failed; its removal is queued for the worker.
+      const orphans = await newKeys(`${owner.tenantId}/`, keysBefore);
+      expect(orphans).toHaveLength(1);
+      await runQueuedPurge(orphans[0]);
       expect(await objectKeys(`${owner.tenantId}/`)).toHaveLength(
         keysBefore.length,
       );
@@ -412,7 +443,8 @@ describeIfDocker('Upload over HTTP against a real S3 protocol endpoint', () => {
         .set(...authHeader(owner.token))
         .expect(200);
       expect(await rows()).toHaveLength(before);
-      expect(await objectKeys(row.storage_key!)).toHaveLength(0);
+      // The row is gone at once; the object's permanent removal is queued in the same transaction.
+      await runQueuedPurge(row.storage_key!);
     });
 
     it('removes the object when the row cannot be saved (no orphan)', async () => {
@@ -438,6 +470,9 @@ describeIfDocker('Upload over HTTP against a real S3 protocol endpoint', () => {
       jest.restoreAllMocks();
 
       expect(res.status).toBeGreaterThanOrEqual(500);
+      const orphans = await newKeys(`${owner.tenantId}/customer`, keysBefore);
+      expect(orphans).toHaveLength(1);
+      await runQueuedPurge(orphans[0]);
       expect(await objectKeys(`${owner.tenantId}/customer`)).toHaveLength(
         keysBefore.length,
       );

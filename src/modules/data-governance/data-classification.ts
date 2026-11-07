@@ -195,6 +195,7 @@ const ROWS: Row[] = [
   ['staff_schedules', 'D1', '', 'Staff schedules'],
   ['staff_services', 'D1', '', 'Staff to service mapping'],
   ['staff_specialties', 'D1', '', 'Staff to specialty mapping'],
+  ['staff_targets', 'D2', S, 'Per-staff appointment / revenue goals for a calendar period; performance data about an individual, stores the acting user ids'],
   ['staff_time_off', 'D2', S, 'Staff time off'],
   ['working_hours', 'D1', '', 'Working hours'],
   ['branches', 'D1', '', 'Clinic branches'],
