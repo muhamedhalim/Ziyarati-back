@@ -26,6 +26,7 @@ import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 
 import { DeletionEvidence } from '../../src/entities/Governance/DeletionEvidence';
+import { OutboxJob } from '../../src/entities/Campaigns/OutboxJob';
 import { SubjectErasureService } from '../../src/modules/data-governance/subject-erasure.service';
 import { StoragePurgeService } from '../../src/modules/storage/storage-purge.service';
 import { StoragePurgeProcessor } from '../../src/worker/processors/storage-purge.processor';
@@ -308,7 +309,8 @@ async function boot() {
     type: 'postgres',
     url: testUrl,
     // Only what the service itself persists through the ORM; everything else is raw SQL.
-    entities: [DeletionEvidence],
+    // OutboxJob: StoragePurgeService queues the storage purge request through the ORM (P2-05).
+    entities: [DeletionEvidence, OutboxJob],
     migrations: [join(process.cwd(), 'src', 'migrations', '!(*.spec).{ts,js}')],
     migrationsTransactionMode: 'each',
     synchronize: false,

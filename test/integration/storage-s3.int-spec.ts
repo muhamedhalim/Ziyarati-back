@@ -29,6 +29,7 @@ import { GenericContainer, StartedTestContainer, Wait } from 'testcontainers';
 
 import { ErrorCode } from '../../src/common/errors';
 import { StorageService } from '../../src/modules/storage/storage.service';
+import type { StoragePurgeService } from '../../src/modules/storage/storage-purge.service';
 import { MAX_UPLOAD_BYTES } from '../../src/modules/storage/storage.constants';
 
 function dockerDaemonReachable(): boolean {
@@ -292,7 +293,21 @@ describeIfDocker(
       await expect(storage.objectExists(key)).resolves.toBe(false);
     });
 
-    it('discardOrphan removes an object written by a request whose database write then failed', async () => {
+    it('discardOrphan queues the purge of an object written by a request whose database write then failed; the worker purge removes every version', async () => {
+      // P2-05: the API role cannot delete versions, so discardOrphan only RECORDS the request.
+      const requests: Array<Record<string, unknown>> = [];
+      const queueing = new StorageService(
+        {
+          get: (n: string) => (n === 'S3_BUCKET' ? BUCKET : 'eu-central-1'),
+        } as unknown as ConfigService,
+        {
+          requestObjectPurge: async (input: Record<string, unknown>) => {
+            requests.push(input);
+          },
+        } as unknown as StoragePurgeService,
+      );
+      (queueing as unknown as { getClient: () => S3Client }).getClient = () =>
+        s3;
       const buffer = pdf(512);
       const stored = await storage.upload({
         tenantId: TENANT,
@@ -304,7 +319,16 @@ describeIfDocker(
       });
       await expect(storage.objectExists(stored.storageKey)).resolves.toBe(true);
 
-      await storage.discardOrphan(stored.storageKey, TENANT);
+      await queueing.discardOrphan(stored.storageKey, TENANT);
+
+      // Request recorded for exactly this key and tenant; nothing deleted by the API itself.
+      expect(requests).toEqual([
+        { key: stored.storageKey, tenantId: TENANT, reason: 'orphan_upload' },
+      ]);
+      await expect(storage.objectExists(stored.storageKey)).resolves.toBe(true);
+
+      // The worker leg (what StoragePurgeProcessor calls) removes every version and delete marker.
+      await storage.purgeObject(stored.storageKey, TENANT);
 
       await expect(storage.objectExists(stored.storageKey)).resolves.toBe(
         false,
