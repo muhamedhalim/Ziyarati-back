@@ -103,7 +103,7 @@ export async function buildAdvancedReportSheets(
       : await input.branchName(scopeBranch);
   /** Collected-money currency (payments) — staff revenue below. */
   const cur = appointments.currency;
-  /** Sales currency (consultations started) — the Sales sheets. */
+  /** Sales currency (paid consultations) — the Sales sheets. */
   const salesCur = sales.currency;
 
   const sheets: ExportSheet[] = [];
@@ -119,7 +119,7 @@ export async function buildAdvancedReportSheets(
       { item: 'Sales currency', value: salesCur },
       { item: 'Total sales', value: sales.summary.totalSales },
       {
-        item: 'Consultations started',
+        item: 'Paid consultations',
         value: sales.summary.consultations,
       },
       { item: 'Average sales value', value: sales.summary.averageSale },
@@ -146,7 +146,7 @@ export async function buildAdvancedReportSheets(
     columns: cols(
       ['date', 'Date'],
       ['sales', `Sales (${salesCur})`],
-      ['consultations', 'Consultations started'],
+      ['consultations', 'Paid consultations'],
     ),
     rows: sales.data.map((r) => ({ ...r })),
   });
@@ -223,7 +223,7 @@ export async function buildAdvancedReportSheets(
       ['name', 'Branch'],
       ['appointments', 'Appointments'],
       ['sales', `Sales (${salesCur})`],
-      ['consultations', 'Consultations started'],
+      ['consultations', 'Paid consultations'],
     ),
     rows: branches.map((r) => ({
       name: r.name,
@@ -239,7 +239,7 @@ export async function buildAdvancedReportSheets(
       ['appointments', 'Appointments'],
       ['completionRate', 'Completion rate (%)'],
       ['sales', `Sales (${salesCur})`],
-      ['consultations', 'Consultations started'],
+      ['consultations', 'Paid consultations'],
     ),
     rows: channels.map((r) => ({
       source: r.source,

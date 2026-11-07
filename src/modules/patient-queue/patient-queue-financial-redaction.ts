@@ -37,8 +37,10 @@ export function redactQueueDayFinancials(
 ): QueueDayResult {
   if (canView) return result;
   for (const row of result.data) {
-    delete (row.appointment as unknown as Record<string, unknown>)
-      .paymentStatus;
+    const appointment = row.appointment as unknown as Record<string, unknown>;
+    delete appointment.paymentStatus;
+    delete appointment.totalAmount;
+    delete appointment.currency;
   }
   return result;
 }

@@ -13,6 +13,7 @@ import { METRIC_REGISTRY } from './metric-registry';
 import { QueryAdvancedAnalyticsDto } from './dto/query-advanced-analytics.dto';
 import { QueryAdvancedAnalyticsPageDto } from './dto/query-advanced-analytics-page.dto';
 import { QuerySalesTrendDto } from './dto/query-sales-trend.dto';
+import { QuerySalesSummaryDto } from './dto/query-sales-summary.dto';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequireAnyPermission } from '../auth/decorators/require-any-permission.decorator';
@@ -159,7 +160,7 @@ export class AdvancedAnalyticsController {
   @ApiOperation({
     summary: 'Sales trend',
     description:
-      '**Protected — `analytics.dashboard.read` or `analytics.reports.read`. Clinic active.** Operational SALES: the booked value of consultations that have STARTED (queue "Start" → appointment `IN_PROGRESS`), bucketed by the clinic-local moment the consultation began — `granularity` `day` (default), `week` or `month`. Independent of payments: nothing here reads `payments`. Also returns `summary` (total, consultations, average, previous period and % change). Used by both `/app/analytics` and `/app/dashboard`. `empty: true` when nothing matched.',
+      '**Protected — `analytics.dashboard.read` or `analytics.reports.read`. Clinic active.** SALES = consultation fees actually COLLECTED (a visit marked paid at the counter, or paid online), net of refunds, bucketed by the clinic-local moment the payment was taken — `granularity` `day` (default), `week` or `month`. A completed visit that is not yet marked paid is NOT a sale; it is reported as `summary.unpaid`. Also returns `summary` (total, paid consultations, average, unpaid, previous period and % change). Used by both `/app/analytics` and `/app/dashboard`. `empty: true` when nothing matched.',
   })
   @ApiOkResponse({ description: 'Sales trend.' })
   @ApiUnauthorizedResponse(AUTH_RESPONSES.unauthorized)
@@ -175,6 +176,48 @@ export class AdvancedAnalyticsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.advanced.salesTrend(this.ctx.requireTenantId(), user, dto);
+  }
+
+  @ApiOperation({
+    summary: 'Sales summary (today / week / month)',
+    description:
+      '**Protected — `analytics.dashboard.read` or `analytics.reports.read`. Clinic active.** The dashboard headline: today, this week (Mon–today) and this month (1st–today) — collected consultation sales, paid consultations, average, the UNPAID amount of completed visits, and the same span one period earlier with the % change. Computed by the same ledger calls as `trends/sales`, so it equals analytics for the same dates.',
+  })
+  @ApiOkResponse({ description: 'Sales summary.' })
+  @ApiUnauthorizedResponse(AUTH_RESPONSES.unauthorized)
+  @ApiForbiddenResponse(AUTH_RESPONSES.forbidden)
+  @Get('sales/summary')
+  @PrivateCache(ANALYTICS_MAX_AGE_SECONDS)
+  @RequireAnyPermission(
+    PERMISSION.ANALYTICS_DASHBOARD_READ,
+    PERMISSION.ANALYTICS_REPORTS_READ,
+  )
+  salesSummary(
+    @Query() dto: QuerySalesSummaryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.advanced.salesSummary(this.ctx.requireTenantId(), user, dto);
+  }
+
+  @ApiOperation({
+    summary: 'Sales breakdown by doctor and service',
+    description:
+      '**Protected — `analytics.dashboard.read` or `analytics.reports.read`. Clinic active.** Revenue distribution by doctor and by service for `from`–`to` (and optional branch), with the range summary (total, paid consultations, average, unpaid, previous period). Same ledger and window as `trends/sales`.',
+  })
+  @ApiOkResponse({ description: 'Sales breakdown.' })
+  @ApiUnauthorizedResponse(AUTH_RESPONSES.unauthorized)
+  @ApiForbiddenResponse(AUTH_RESPONSES.forbidden)
+  @Get('sales/breakdown')
+  @PrivateCache(ANALYTICS_MAX_AGE_SECONDS)
+  @RequireAnyPermission(
+    PERMISSION.ANALYTICS_DASHBOARD_READ,
+    PERMISSION.ANALYTICS_REPORTS_READ,
+  )
+  salesBreakdown(
+    @Query() dto: QueryAdvancedAnalyticsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.advanced.salesBreakdown(this.ctx.requireTenantId(), user, dto);
   }
 
   @ApiOperation({

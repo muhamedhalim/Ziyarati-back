@@ -649,7 +649,6 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
   afterAll(async () => {
     for (const tid of tenants) {
       for (const table of [
-        'consultation_sales',
         'payments',
         'appointment_cancellations',
         'appointment_services',
@@ -716,28 +715,22 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
   });
 
   /**
-   * Sales oracle: every in-range appointment that actually ran (COMPLETED) has
-   * started its consultation at its start time, for its price — seeded straight
-   * into the ledger so these tests never touch payments. Idempotent.
+   * Sales oracle: a sale is a COLLECTED, visit-linked BOOKING payment in the
+   * clinic's currency, worth what the clinic still holds (gross minus refunds),
+   * dated by when it was paid and attributed to its VISIT's branch / channel.
+   * Derived from the same independent PAYMENTS fixture as the revenue oracle.
    */
-  let ledgerSeeded = false;
-  const startedAppts = () =>
-    inRangeAppts.filter((a) => a.status === AppointmentStatus.COMPLETED);
-  const seedLedger = async () => {
-    if (ledgerSeeded) return;
-    ledgerSeeded = true;
-    for (const a of startedAppts()) {
-      await ds.query(
-        `INSERT INTO consultation_sales
-           ("tenantId", "branchId", "appointmentId", amount, currency, source_channel, recognized_at)
-         VALUES ($1,$2,$3,$4,'SAR',$5,$6)`,
-        [tenantId, ids[a.branch], ids[`appt:${a.tag}`], a.price, a.source, a.start],
-      );
-    }
-  };
+  const salesPays = () =>
+    PAYMENTS.filter(
+      (p) =>
+        isClinicRevenue(p, 'SAR') &&
+        inRange(p.paidAt) &&
+        p.appt !== undefined &&
+        p.purpose === 'BOOKING',
+    );
+  const apptOf = (p: PayFixture) => apptByTag.get(p.appt!)!;
 
-  it('branch table SALES come from the ledger and add up to the Sales Trend total (nothing unattributed)', async () => {
-    await seedLedger();
+  it('branch table SALES are collected visit payments and add up to the Sales Trend total (nothing unattributed)', async () => {
     const out = await advanced.performanceBranches(tenantId, OWNER, {
       ...RANGE,
       page: 1,
@@ -746,7 +739,7 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
     if (out.empty) throw new Error('expected data');
     const row = (id: string) => out.data.find((b) => b.branchId === id);
     const salesOf = (branch: string) =>
-      sum(startedAppts().filter((a) => a.branch === branch).map((a) => a.price));
+      sum(salesPays().filter((p) => apptOf(p).branch === branch).map(net));
     expect(row(ids.BR1)?.sales).toBe(salesOf('BR1'));
     expect(row(ids.BR2)?.sales).toBe(salesOf('BR2'));
     expect(row(ids.BR1)?.appointments).toBe(
@@ -755,15 +748,16 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
     const trend = await advanced.salesTrend(tenantId, OWNER, RANGE);
     if (trend.empty) throw new Error('expected sales');
     expect(sum(out.data.map((b) => b.sales))).toBe(trend.summary.totalSales);
+    expect(trend.summary.totalSales).toBe(sum(salesPays().map(net)));
     expect(sum(out.data.map((b) => b.consultations))).toBe(
       trend.summary.consultations,
     );
+    expect(trend.summary.consultations).toBe(salesPays().length);
     // The other tenant's branch never appears.
     expect(out.data.some((b) => b.branchId === ids.otherBranch)).toBe(false);
   });
 
-  it('channel table SALES come from the ledger and add up to the Sales Trend total', async () => {
-    await seedLedger();
+  it('channel table SALES are collected visit payments and add up to the Sales Trend total', async () => {
     const out = await advanced.performanceChannels(tenantId, OWNER, {
       ...RANGE,
       page: 1,
@@ -772,7 +766,11 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
     if (out.empty) throw new Error('expected data');
     for (const row of out.data) {
       expect(row.sales).toBe(
-        sum(startedAppts().filter((a) => a.source === row.source).map((a) => a.price)),
+        sum(
+          salesPays()
+            .filter((p) => apptOf(p).source === row.source)
+            .map(net),
+        ),
       );
       expect(row.appointments).toBe(
         inRangeAppts.filter((a) => a.source === row.source).length,

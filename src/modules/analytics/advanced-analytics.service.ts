@@ -19,11 +19,14 @@ import {
   inclusiveDayCount,
   priorPeriod,
   roundRatio,
+  todayInZone,
   type ReportDate,
 } from './analytics.constants';
 import { QueryAdvancedAnalyticsDto } from './dto/query-advanced-analytics.dto';
 import { QueryAdvancedAnalyticsPageDto } from './dto/query-advanced-analytics-page.dto';
 import { QuerySalesTrendDto } from './dto/query-sales-trend.dto';
+import { salesPeriods } from './sales-periods';
+import type { SalesPeriod } from './sales-periods';
 
 /** `{ range, scope, currency, timezone, generatedAt }` — carried on EVERY F11 payload (FR-A015/FR-A021). */
 export interface AdvancedAnalyticsEnvelope {
@@ -66,7 +69,7 @@ export class AdvancedAnalyticsService {
     @InjectRepository(TenantSetting)
     private readonly tenantSettings: Repository<TenantSetting>,
     private readonly cache: AnalyticsCacheService,
-    /** The single Sales source (value of consultations that have started). */
+    /** The single Sales source (consultation fees actually collected). */
     private readonly sales: ConsultationSalesService,
   ) {}
 
@@ -432,8 +435,8 @@ export class AdvancedAnalyticsService {
 
   /**
    * `GET /analytics/trends/sales` — Sales Trend: the value of consultations
-   * that have STARTED (queue "Start"), bucketed by the clinic-local moment the
-   * consultation began. Backs BOTH `/app/analytics` (Advanced) and
+   * collected (marked paid, or paid online), bucketed by the clinic-local moment the
+   * payment was taken. Backs BOTH `/app/analytics` (Advanced) and
    * `/app/dashboard`; there is no second query for the same figure.
    *
    * `summary.totalSales` and `data[].sales` come from the same window and the
@@ -459,7 +462,7 @@ export class AdvancedAnalyticsService {
         const { priorFrom, priorTo } = priorPeriod(from, to);
         const prior = await this.instants(tenantId, priorFrom, priorTo);
 
-        const [rows, totals, previous, other] = await Promise.all([
+        const [rows, totals, previous, other, unpaid] = await Promise.all([
           this.sales.trend(
             tenantId,
             scope.branchId,
@@ -477,6 +480,7 @@ export class AdvancedAnalyticsService {
             start,
             end,
           }),
+          this.sales.unpaid(tenantId, scope.branchId, currency, { start, end }),
         ]);
         const envelope = this.envelope(from, to, scope.branchId, currency, tz);
 
@@ -492,6 +496,9 @@ export class AdvancedAnalyticsService {
         const prev = summaryOf(previous);
         const summary = {
           ...current,
+          // Completed visits in this window whose fee is not yet confirmed
+          // collected — never part of totalSales.
+          unpaid,
           previous: { ...prev, from: priorFrom, to: priorTo },
           // null (not 0) when there is no prior base to compare against.
           changePct:
@@ -503,7 +510,11 @@ export class AdvancedAnalyticsService {
               : null,
         };
 
-        if (totals.consultations === 0 && other.count === 0) {
+        if (
+          totals.consultations === 0 &&
+          other.count === 0 &&
+          unpaid.visits === 0
+        ) {
           return { ...envelope, granularity, summary, empty: true, data: [] };
         }
 
@@ -529,6 +540,147 @@ export class AdvancedAnalyticsService {
                 },
               }
             : {}),
+        };
+      },
+    );
+  }
+
+  /**
+   * `GET /analytics/sales/summary` — the dashboard's headline Sales figures:
+   * today, this week and this month TO DATE, each with the number of paid
+   * consultations, the average, the unpaid amount waiting to be confirmed, and
+   * the same span one period earlier for the comparison.
+   *
+   * Every number is the SAME call the Advanced analytics page makes for that
+   * window (`ConsultationSalesService.totals` / `unpaid`), so the dashboard's
+   * "this month" equals analytics for `from = 1st, to = today` to the cent.
+   */
+  async salesSummary(
+    tenantId: string,
+    user: AuthenticatedUser,
+    dto: { branchId?: string },
+  ) {
+    const scope = await this.resolveScope(tenantId, user, dto.branchId);
+    const tz = await this.reportingTimezone(tenantId);
+    const today = todayInZone(tz);
+
+    return this.cache.wrap(
+      tenantId,
+      CACHE_NS.DASHBOARD,
+      `sales-summary:${today}:${scope.branchId ?? 'ALL'}`,
+      async () => {
+        const currency = await this.getSalesCurrency(tenantId);
+        const periods = salesPeriods(today);
+
+        const figures = async (p: SalesPeriod) => {
+          const cur = await this.instants(tenantId, p.from, p.to);
+          const prior = await this.instants(tenantId, p.priorFrom, p.priorTo);
+          const [totals, previous, unpaid] = await Promise.all([
+            this.sales.totals(tenantId, scope.branchId, currency, cur),
+            this.sales.totals(tenantId, scope.branchId, currency, prior),
+            this.sales.unpaid(tenantId, scope.branchId, currency, cur),
+          ]);
+          return {
+            from: p.from,
+            to: p.to,
+            sales: totals.sales,
+            paidConsultations: totals.consultations,
+            averageSale: averageOf(totals),
+            unpaid,
+            previous: {
+              from: p.priorFrom,
+              to: p.priorTo,
+              sales: previous.sales,
+              paidConsultations: previous.consultations,
+            },
+            changePct: changePctOf(totals.sales, previous.sales),
+          };
+        };
+
+        const [todayFigures, week, month] = await Promise.all([
+          figures(periods.today),
+          figures(periods.week),
+          figures(periods.month),
+        ]);
+        return {
+          ...this.envelope(
+            periods.month.from,
+            periods.month.to,
+            scope.branchId,
+            currency,
+            tz,
+          ),
+          today: todayFigures,
+          week,
+          month,
+        };
+      },
+    );
+  }
+
+  /**
+   * `GET /analytics/sales/breakdown` — revenue distribution by doctor and by
+   * service for the chosen range, plus the range summary (total, paid
+   * consultations, average, unpaid, previous period). Same ledger and window
+   * as `trends/sales`, so `byDoctor` and `byService` each add up to its
+   * `summary.totalSales` (service rows split a multi-service visit by line price).
+   */
+  async salesBreakdown(
+    tenantId: string,
+    user: AuthenticatedUser,
+    dto: QueryAdvancedAnalyticsDto,
+  ) {
+    const { from, to } = this.validateRange(dto);
+    const scope = await this.resolveScope(tenantId, user, dto.branchId);
+
+    return this.cache.wrap(
+      tenantId,
+      CACHE_NS.DASHBOARD,
+      `sales-breakdown:${from}:${to}:${scope.branchId ?? 'ALL'}`,
+      async () => {
+        const currency = await this.getSalesCurrency(tenantId);
+        const { start, end, tz } = await this.instants(tenantId, from, to);
+        const { priorFrom, priorTo } = priorPeriod(from, to);
+        const prior = await this.instants(tenantId, priorFrom, priorTo);
+        const win = { start, end };
+
+        const [totals, previous, unpaid, byDoctor, byService] =
+          await Promise.all([
+            this.sales.totals(tenantId, scope.branchId, currency, win),
+            this.sales.totals(tenantId, scope.branchId, currency, prior),
+            this.sales.unpaid(tenantId, scope.branchId, currency, win),
+            this.sales.byStaff(tenantId, scope.branchId, currency, win),
+            this.sales.byService(tenantId, scope.branchId, currency, win),
+          ]);
+        const share = (v: number) =>
+          totals.sales > 0 ? Math.round((v / totals.sales) * 1000) / 10 : 0;
+        const rows = (list: typeof byDoctor) =>
+          list.map((r) => ({
+            id: r.id,
+            name: r.name,
+            sales: r.sales,
+            paidConsultations: r.consultations,
+            sharePct: share(r.sales),
+          }));
+
+        return {
+          ...this.envelope(from, to, scope.branchId, currency, tz),
+          empty: totals.consultations === 0 && unpaid.visits === 0,
+          summary: {
+            totalSales: totals.sales,
+            paidConsultations: totals.consultations,
+            averageSale: averageOf(totals),
+            unpaid,
+            previous: {
+              from: priorFrom,
+              to: priorTo,
+              totalSales: previous.sales,
+              paidConsultations: previous.consultations,
+            },
+            changePct: changePctOf(totals.sales, previous.sales),
+          },
+          byDoctor: rows(byDoctor),
+          byService: rows(byService),
         };
       },
     );
@@ -774,8 +926,8 @@ export class AdvancedAnalyticsService {
         const currency = await this.getSalesCurrency(tenantId);
         const { start, end, tz } = await this.instants(tenantId, from, to);
         const branchIds = scope.branchId ? [scope.branchId] : undefined;
-        // Sales (consultations started), from the one Sales ledger. Every
-        // ledger row carries its branch, so rows add up to the Sales Trend
+        // Sales (collected visit payments), from the one Sales source. Every
+        // payment carries its visit's branch, so rows add up to the Sales Trend
         // total with nothing left unattributed.
         const [rows, other] = await Promise.all([
           this.aggregation.branchPerformance(
@@ -883,7 +1035,7 @@ export class AdvancedAnalyticsService {
           sales: r.sales,
           consultations: r.consultations,
         }));
-        // Sales are bucketed by the moment the consultation started,
+        // Sales are bucketed by the moment the money was collected,
         // appointments by `start_at`: a range can hold consultations whose
         // booking starts elsewhere, so a zero appointment count alone must
         // not hide those sales.
@@ -945,4 +1097,18 @@ export function salesBucketKeys(
     if (keys[keys.length - 1] !== key) keys.push(key);
   }
   return keys;
+}
+
+/** Mean value of a paid consultation, to the cent; 0 when there are none. */
+function averageOf(t: { sales: number; consultations: number }): number {
+  return t.consultations > 0
+    ? Math.round((t.sales / t.consultations) * 100) / 100
+    : 0;
+}
+
+/** % change vs the previous period, one decimal; null (not 0) when there is no base to compare to. */
+function changePctOf(current: number, previous: number): number | null {
+  return previous > 0
+    ? Math.round(((current - previous) / previous) * 1000) / 10
+    : null;
 }

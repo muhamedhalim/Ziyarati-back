@@ -40,6 +40,10 @@ export type MetricKey =
   // figure the 9 new routes return.
   | 'trends.appointments_daily'
   | 'trends.sales'
+  | 'sales.summary'
+  | 'sales.by_doctor'
+  | 'sales.by_service'
+  | 'sales.unpaid'
   | 'trends.revenue_daily'
   | 'rates.cancellation'
   | 'rates.cancellation_by_patient'
@@ -258,8 +262,36 @@ export const METRIC_REGISTRY: Record<MetricKey, MetricDefinition> = {
     key: 'trends.sales',
     label: 'Sales trend',
     definition:
-      'Sales: the booked value of consultations that have STARTED (the queue "Start" action, appointment status IN_PROGRESS), recorded once per appointment in the Sales ledger at that moment from the server-side price snapshot (`appointments.total_amount`; no discount model exists). Bucketed by the clinic-local day, ISO week (Monday) or month of the instant the consultation started — never the payment date or the booking date. Independent of payments: a booking paid but not started adds nothing, a started booking not yet paid counts in full. Reported with the consultation count, the average Sales value, and the previous period of equal length for comparison. Not net revenue, profit or collected money.',
-    source: 'ConsultationSalesService.trend / totals (AdvancedAnalyticsService.salesTrend)',
+      'Sales: the consultation fees the clinic has actually COLLECTED — a visit-linked BOOKING payment in a collected status (PAID / PARTIALLY_REFUNDED), whether confirmed at the counter ("Mark as paid", gateway `counter`) or paid online — worth what the clinic still holds (amount − refunded_amount). Bucketed by the clinic-local day, ISO week (Monday) or month of `paid_at`, the instant the money was taken. A completed consultation that has not been marked paid is NOT a sale (it is reported as summary.unpaid); neither is a scheduled booking, a fully refunded payment, or a payment not tied to a visit. One visit has at most one such payment, so it is never counted twice. Reported with the paid-consultation count, the average, the unpaid amount of completed visits, and the previous period of equal length for comparison. Payments in other currencies are listed in a visible exclusion notice, never added in.',
+    source: 'ConsultationSalesService.trend / totals / unpaid (AdvancedAnalyticsService.salesTrend)',
+  },
+  'sales.summary': {
+    key: 'sales.summary',
+    label: 'Sales summary (today / week / month)',
+    definition:
+      'The dashboard headline: collected Sales (see trends.sales) for TODAY, THIS WEEK (Monday to today) and THIS MONTH (the 1st to today) in the clinic timezone, each with the paid-consultation count, average, the UNPAID amount of completed visits in that span, and the same span one period earlier (yesterday; the same weekdays last week; the same days last month) with the % change. Computed by the same ledger calls as trends.sales, so it equals Analytics for the same dates.',
+    source: 'AdvancedAnalyticsService.salesSummary',
+  },
+  'sales.by_doctor': {
+    key: 'sales.by_doctor',
+    label: 'Revenue by doctor',
+    definition:
+      'Collected Sales (see trends.sales) grouped by the provider of the visit, with the paid-consultation count and share of the total; rows add up to trends.sales. Visits with no provider fall in one unnamed row.',
+    source: 'ConsultationSalesService.byStaff (AdvancedAnalyticsService.salesBreakdown)',
+  },
+  'sales.by_service': {
+    key: 'sales.by_service',
+    label: 'Revenue by service',
+    definition:
+      'Collected Sales (see trends.sales) grouped by service. A visit with several services is split across them in proportion to each line price snapshot, so the rows add up to trends.sales (within one cent of rounding); the paid-consultation count is the number of visits that include the service.',
+    source: 'ConsultationSalesService.byService (AdvancedAnalyticsService.salesBreakdown)',
+  },
+  'sales.unpaid': {
+    key: 'sales.unpaid',
+    label: 'Unpaid completed visits',
+    definition:
+      'Completed visits (by completion time) whose payment status is still UNPAID and that hold no collected payment — the fee waiting to be confirmed. Insured visits are excluded. Never part of any Sales figure.',
+    source: 'ConsultationSalesService.unpaid',
   },
   'trends.revenue_daily': {
     key: 'trends.revenue_daily',
@@ -338,14 +370,14 @@ export const METRIC_REGISTRY: Record<MetricKey, MetricDefinition> = {
     key: 'performance.branches',
     label: 'Branch performance',
     definition:
-      'Per branch, in the requested period: appointment count (by `start_at`) and Sales (trends.sales: consultations started in the period, by the instant they started) with the consultation count — grouped by branch, so the rows add up to the Sales trend total (every Sales row carries its branch). A branch-restricted caller sees only their own branch(es), never a clinic-wide comparison.',
+      'Per branch, in the requested period: appointment count (by `start_at`) and Sales (trends.sales: fees collected in the period, by the instant they were paid, attributed to the visit’s branch) with the paid-consultation count — grouped by branch, so the rows add up to the Sales trend total (every Sales row carries its branch). A branch-restricted caller sees only their own branch(es), never a clinic-wide comparison.',
     source: 'AnalyticsAggregationService.branchPerformance',
   },
   'performance.channels': {
     key: 'performance.channels',
     label: 'Channel performance',
     definition:
-      'Per `AppointmentSource` (PLATFORM / WHATSAPP_BOT / MANUAL / PUBLIC_AI), in the requested period/branch: appointment count, completion rate (rates.completion, grouped by channel) and Sales (trends.sales) of consultations that started, by the channel the booking came from — rows add up to the Sales trend total. Every channel is listed even at zero, so a channel with no bookings is never silently omitted.',
+      'Per `AppointmentSource` (PLATFORM / WHATSAPP_BOT / MANUAL / PUBLIC_AI), in the requested period/branch: appointment count, completion rate (rates.completion, grouped by channel) and Sales (trends.sales) of fees collected, by the channel the booking came from — rows add up to the Sales trend total. Every channel is listed even at zero, so a channel with no bookings is never silently omitted.',
     source: 'AnalyticsAggregationService.channelPerformance',
   },
 

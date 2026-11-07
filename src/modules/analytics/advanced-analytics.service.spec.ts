@@ -105,19 +105,20 @@ describe('AdvancedAnalyticsService — metric conformance against raw tables (T1
 
   const at = (day: string, hhmm: string) => new Date(`${day}T${hhmm}:00.000Z`);
 
+  /** A collected BOOKING payment for a visit — i.e. a sale — in an arbitrary currency. */
   const insertSale = async (
     appointmentId: string,
     branchId: string,
     amount: number,
     currency: string,
-    channel: string,
-    recognizedAt: Date,
+    _channel: string,
+    paidAt: Date,
   ): Promise<string> => {
     const [row] = await ds.query(
-      `INSERT INTO consultation_sales
-         ("tenantId", "branchId", "appointmentId", amount, currency, source_channel, recognized_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-      [tenantId, branchId, appointmentId, amount, currency, channel, recognizedAt],
+      `INSERT INTO payments
+         ("tenantId", "branchId", "appointmentId", amount, currency, status, purpose, paid_at)
+       VALUES ($1,$2,$3,$4,$5,'PAID','BOOKING',$6) RETURNING id`,
+      [tenantId, branchId, appointmentId, amount, currency, paidAt],
     );
     return row.id;
   };
@@ -398,12 +399,7 @@ describe('AdvancedAnalyticsService — metric conformance against raw tables (T1
       }),
     ]);
 
-    // Sales ledger: a1 and a4 (branch A, MANUAL) and b1 (branch B) started their
-    // consultations. Amounts deliberately differ from the payments above so a
-    // table that read `payments` instead of the ledger would fail.
-    await insertSale(a1.id, branchAId, 120, 'USD', 'MANUAL', at('2031-02-02', '09:05'));
-    await insertSale(a4.id, branchAId, 180, 'USD', 'MANUAL', at('2031-02-04', '09:05'));
-    await insertSale(b1.id, branchBId, 999, 'USD', 'MANUAL', at('2031-02-03', '09:05'));
+    // Sales = the collected payments above: a1 100 + a4 150 (branch A), b1 999 (branch B).
 
     await ds.getRepository(AppointmentServiceEntity).save([
       ds.getRepository(AppointmentServiceEntity).create({
@@ -454,7 +450,6 @@ describe('AdvancedAnalyticsService — metric conformance against raw tables (T1
     // FK-safe order: children before parents. Own synthetic tenant only —
     // never touches any other tenant's data.
     const q = (sql: string) => ds.query(sql, [tenantId]);
-    await q(`DELETE FROM consultation_sales WHERE "tenantId" = $1`);
     await q(`DELETE FROM payments WHERE "tenantId" = $1`);
     await q(`DELETE FROM customer_reviews WHERE "tenantId" = $1`);
     await q(`DELETE FROM appointment_services WHERE "tenantId" = $1`);
@@ -802,7 +797,7 @@ describe('AdvancedAnalyticsService — metric conformance against raw tables (T1
   // ───────────────── FR-A021 — branch/channel performance must not silently ─────────────
   // ───────────────── mix currencies (found during the T150 frontend build) ──────────────
 
-  it('performance/branches sums SALES (consultations started) from the ledger, excludes another currency and reports it separately', async () => {
+  it('performance/branches sums SALES (collected payments), excludes another currency and reports it separately', async () => {
     const [cancelled] = await ds.query(
       `SELECT id FROM appointments WHERE "tenantId" = $1 AND "branchId" = $2 AND status = 'CANCELLED' LIMIT 1`,
       [tenantId, branchAId],
@@ -817,16 +812,16 @@ describe('AdvancedAnalyticsService — metric conformance against raw tables (T1
       const rowA = result.data.find(
         (d: { branchId: string }) => d.branchId === branchAId,
       );
-      // Ledger USD 120 + 180 — NOT the 100 + 150 payments, and never + 75 EUR.
-      expect(rowA!.sales).toBe(300);
+      // Collected USD 100 + 150, and never + 75 EUR.
+      expect(rowA!.sales).toBe(250);
       expect(rowA!.consultations).toBe(2);
       expect(result.excludedOtherCurrency).toEqual({ count: 1, amount: 75 });
     } finally {
-      await ds.query(`DELETE FROM consultation_sales WHERE id = $1`, [eurId]);
+      await ds.query(`DELETE FROM payments WHERE id = $1`, [eurId]);
     }
   });
 
-  it('performance/channels sums SALES from the ledger, excludes another currency and reports it separately', async () => {
+  it('performance/channels sums SALES (collected payments), excludes another currency and reports it separately', async () => {
     const [cancelled] = await ds.query(
       `SELECT id FROM appointments WHERE "tenantId" = $1 AND "branchId" = $2 AND status = 'CANCELLED' LIMIT 1`,
       [tenantId, branchAId],
@@ -841,12 +836,12 @@ describe('AdvancedAnalyticsService — metric conformance against raw tables (T1
       const manualRow = result.data.find(
         (d: { source: string }) => d.source === AppointmentSource.MANUAL,
       );
-      // a1 and a4 (both MANUAL, branch A): ledger 120 + 180 USD; the 42 EUR is not added.
-      expect(manualRow!.sales).toBe(300);
+      // a1 and a4 (both MANUAL, branch A): collected 100 + 150 USD; the 42 EUR is not added.
+      expect(manualRow!.sales).toBe(250);
       expect(manualRow!.consultations).toBe(2);
       expect(result.excludedOtherCurrency).toEqual({ count: 1, amount: 42 });
     } finally {
-      await ds.query(`DELETE FROM consultation_sales WHERE id = $1`, [eurId]);
+      await ds.query(`DELETE FROM payments WHERE id = $1`, [eurId]);
     }
   });
 

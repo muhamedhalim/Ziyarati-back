@@ -31,6 +31,7 @@ import { AppointmentsService } from './appointment.service';
 import { AppointmentReviewService } from './appointment-review.service';
 import { AppointmentPaymentListener } from './appointment-payment.listener';
 import { AppointmentAuditService } from './appointment-audit.service';
+import { VisitPaymentService } from './visit-payment.service';
 import { AppointmentController } from './appointment.controller';
 import { ReviewController } from './review.controller';
 
@@ -82,6 +83,7 @@ import { ReviewController } from './review.controller';
     AppointmentReviewService,
     AppointmentPaymentListener,
     AppointmentAuditService,
+    VisitPaymentService,
   ],
   exports: [
     AppointmentsService,

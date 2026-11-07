@@ -117,6 +117,9 @@ export interface QueueDayRow {
     endAt: Date;
     status: AppointmentStatus;
     paymentStatus: string;
+    /** The consultation fee stored on the visit (server snapshot), shown in the Mark-as-paid dialog. */
+    totalAmount: number | null;
+    currency: string;
   };
   blocked?: {
     reason: 'AWAITING_CONFIRMATION';
@@ -497,6 +500,8 @@ export class PatientQueueService {
             endAt: a.end_at,
             status: a.status,
             paymentStatus: a.payment_status,
+            totalAmount: a.total_amount ?? null,
+            currency: a.currency,
           },
           blocked:
             a.status === AppointmentStatus.PENDING_PAYMENT

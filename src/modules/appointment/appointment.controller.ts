@@ -42,6 +42,8 @@ import { AddAppointmentNoteDto } from './dto/add-appointment-note.dto';
 import { SetAppointmentServicesDto } from './dto/set-appointment-services.dto';
 import { CreateReviewDto } from './dto/create-review.dto';
 import { SetFollowUpDto } from './dto/set-follow-up.dto';
+import { MarkVisitPaidDto } from './dto/mark-visit-paid.dto';
+import { VisitPaymentService } from './visit-payment.service';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
@@ -236,6 +238,7 @@ export class AppointmentController {
     private readonly appointments: AppointmentsService,
     private readonly reviews: AppointmentReviewService,
     private readonly ctx: TenantContextService,
+    private readonly visitPayments: VisitPaymentService,
   ) {}
 
   // ───────────────────────────── Create ──────────────────────────────────── //
@@ -688,6 +691,72 @@ rule reads this date — it is never inferred.
       id,
       dto.dueOn,
     );
+  }
+
+  // ───────────────────────── Mark as paid ────────────────────────────────── //
+
+  @ApiOperation({
+    summary: 'Mark a completed visit as paid',
+    description: `
+**Protected — requires \`appointments.payment.collect\`. Clinic must be active.**
+
+The clinic confirms that a COMPLETED visit's consultation fee was collected at
+the counter. The server records one \`payments\` row (gateway \`counter\`) for the
+fee stored on the appointment — the request carries no amount, and any amount
+or currency field is rejected (400). The visit's payment status becomes \`PAID\`
+and the payment counts as a sale on the dashboard and in analytics.
+
+**Idempotent:** a repeat (double click, retry, a second user) changes nothing
+and answers \`alreadyPaid: true\` with the same payment. Concurrent calls are
+serialised on the appointment row and backed by a unique database index.
+
+The queue and the appointments page both call this endpoint with the
+appointment id, so one visit can never be paid twice.
+
+**Who can call this:** Owner and Receptionist. Not Manager, Nurse or Doctor.
+    `.trim(),
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Appointment UUID',
+    type: 'string',
+    format: 'uuid',
+  })
+  @ApiOkResponse({ description: 'The visit is paid (newly, or already).' })
+  @ApiBadRequestResponse({
+    description: 'Unknown or forbidden body field.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description:
+      'Caller lacks `appointments.payment.collect`, or clinic inactive.',
+    schema: S_ERROR,
+  })
+  @ApiNotFoundResponse({
+    description: 'Appointment not found in this clinic / caller branch scope.',
+    schema: S_ERROR,
+  })
+  @ApiConflictResponse({
+    description:
+      'Visit not completed, covered by insurance, or already refunded (`context.reason`).',
+    schema: S_ERROR,
+  })
+  @ApiUnprocessableEntityResponse({
+    description: 'The visit has no consultation fee to collect.',
+    schema: S_ERROR,
+  })
+  @Post(':id/mark-paid')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(PERMISSION.APPOINTMENTS_PAYMENT_COLLECT)
+  markPaid(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: MarkVisitPaidDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.visitPayments.markPaid(this.ctx.requireTenantId(), id, userId, {
+      method: dto.method,
+      note: dto.note,
+    });
   }
 
   // ─────────────────────────── Cancellation ──────────────────────────────── //

@@ -84,7 +84,7 @@ function build(options: { cached?: unknown } = {}) {
     channelPerformance: jest.fn().mockResolvedValue([]),
   };
 
-  // The Sales ledger read (branch/channel tables and the Sales Trend).
+  // The Sales read (branch/channel tables and the Sales Trend): collected visit payments.
   const sales = {
     resolveCurrency: jest.fn(
       async (_t: string, configured: string) => configured,
@@ -92,6 +92,7 @@ function build(options: { cached?: unknown } = {}) {
     otherCurrency: jest.fn().mockResolvedValue({ count: 0, amount: 0 }),
     trend: jest.fn().mockResolvedValue([]),
     totals: jest.fn().mockResolvedValue({ sales: 0, consultations: 0 }),
+    unpaid: jest.fn().mockResolvedValue({ amount: 0, visits: 0 }),
   };
 
   const cacheKeys: string[] = [];
@@ -614,7 +615,7 @@ describe('AdvancedAnalyticsService — Sales Trend caching and scope', () => {
     ]);
   });
 
-  it('never reads payments: the Sales Trend touches only the Sales ledger', async () => {
+  it('reads Sales only through the Sales service, never the revenue (collection) aggregation', async () => {
     const { service, aggregation, sales } = build();
     await service.salesTrend(TENANT, TENANT_WIDE, DTO as never);
     expect(sales.trend).toHaveBeenCalledTimes(1);
@@ -628,7 +629,7 @@ describe('AdvancedAnalyticsService — Sales Trend caching and scope', () => {
     expect(branchScope.getMembershipBranchIds).toHaveBeenCalledTimes(1);
   });
 
-  it('says empty (not zeros) when nothing started', async () => {
+  it('says empty (not zeros) when nothing was collected or is waiting to be', async () => {
     const { service } = build();
     const out = await service.salesTrend(TENANT, TENANT_WIDE, DTO as never);
     expect(out).toMatchObject({ empty: true, data: [] });

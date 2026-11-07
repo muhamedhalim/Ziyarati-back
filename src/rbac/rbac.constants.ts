@@ -51,6 +51,13 @@ export const PERMISSION = {
    * it grants no doctor/branch/service reassignment and no financial reach.
    */
   APPOINTMENTS_STATUS_UPDATE: 'appointments.status.update',
+  /**
+   * Confirm that a COMPLETED visit's consultation fee was collected at the
+   * clinic ("Mark as paid"). Records a `payments` row, so it is money-touching
+   * and deliberately separate from `appointments.update` / `payments.manage`:
+   * owner and receptionist hold it; manager, nurse and doctor do not.
+   */
+  APPOINTMENTS_PAYMENT_COLLECT: 'appointments.payment.collect',
 
   // Reviews (customer feedback on completed appointments)
   REVIEWS_READ: 'reviews.read',
@@ -931,6 +938,11 @@ export const PERMISSIONS: PermissionDef[] = [
     name: 'Update appointment queue status',
     module: 'appointments',
   },
+  {
+    slug: PERMISSION.APPOINTMENTS_PAYMENT_COLLECT,
+    name: 'Mark a completed visit as paid',
+    module: 'appointments',
+  },
 
   {
     slug: PERMISSION.REVIEWS_READ,
@@ -1746,6 +1758,7 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.APPOINTMENTS_UPDATE,
     PERMISSION.APPOINTMENTS_RESCHEDULE,
     PERMISSION.APPOINTMENTS_CANCEL,
+    PERMISSION.APPOINTMENTS_PAYMENT_COLLECT,
     PERMISSION.APPOINTMENTS_MANAGE_ALL,
     PERMISSION.REVIEWS_READ,
     PERMISSION.REVIEWS_MANAGE,
@@ -2117,6 +2130,7 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.APPOINTMENTS_UPDATE,
     PERMISSION.APPOINTMENTS_RESCHEDULE,
     PERMISSION.APPOINTMENTS_CANCEL,
+    PERMISSION.APPOINTMENTS_PAYMENT_COLLECT,
     PERMISSION.REVIEWS_READ,
     PERMISSION.CUSTOMERS_CREATE,
     PERMISSION.CUSTOMERS_READ,

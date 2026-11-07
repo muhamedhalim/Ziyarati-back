@@ -78,6 +78,7 @@ export const RISK_OVERRIDES: Partial<Record<PermissionSlug, RiskLevel>> = {
   [PERMISSION.SERVICES_DELETE]: 'high',
   [PERMISSION.APPOINTMENTS_MANAGE_ALL]: 'high',
   [PERMISSION.PAYMENTS_MANAGE]: 'high',
+  [PERMISSION.APPOINTMENTS_PAYMENT_COLLECT]: 'high', // records money received
   [PERMISSION.SETTLEMENTS_MANAGE]: 'high',
   [PERMISSION.INVOICES_MANAGE]: 'high',
   [PERMISSION.BILLING_MANAGE]: 'high',
@@ -203,6 +204,8 @@ export const PERMISSION_DESCRIPTIONS: Partial<Record<PermissionSlug, string>> =
     [PERMISSION.PAYMENTS_MANAGE]:
       'Capture, void and reconcile payments for a tenant.',
     [PERMISSION.PAYMENTS_READ]: 'View payment records and their status.',
+    [PERMISSION.APPOINTMENTS_PAYMENT_COLLECT]:
+      'Confirm that a completed visit’s consultation fee was collected at the clinic. Records a payment and counts it as a sale.',
     [PERMISSION.SETTLEMENTS_MANAGE]:
       'Generate and manage settlement batches that pay tenants their net balance.',
     [PERMISSION.INVOICES_MANAGE]: 'Create, edit and void customer invoices.',

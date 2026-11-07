@@ -1,22 +1,22 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 
-import {
-  APPOINTMENT_EVENT,
-  AppointmentInProgressEvent,
-} from '../../events/appointment.events';
+import { PAYMENT_EVENT } from '../../events/payment.events';
+import { VISIT_PAYMENT_EVENT } from '../../events/visit-payment.events';
 import { AnalyticsCacheService, CACHE_NS } from './analytics-cache.service';
 
 /**
- * A consultation just started, so a Sales row was just written: drop the
- * clinic's cached dashboard/trend payloads so the Sales Trend shows it on the
- * next read instead of after the cache expires.
+ * Sales are COLLECTED visit payments, so anything that adds, completes or
+ * refunds one must drop the clinic's cached dashboard/trend payloads — the new
+ * figure shows on the next read instead of after the cache expires:
  *
- * Driven by the post-commit `appointment.in_progress` event (the sale itself
- * is written in the status transaction, which has committed by then), so
- * analytics never reaches into the appointment domain. Never throws: a cache
- * hiccup must not affect the consultation that triggered it — the entry
- * simply expires on its own TTL.
+ *  - `visit.payment_collected`  a counter "Mark as paid" just committed;
+ *  - `payment.succeeded`        an online booking payment was verified;
+ *  - `payment.refunded`         a refund lowered what the clinic holds.
+ *
+ * All three are post-commit events, so analytics never reaches into the
+ * appointment or payments domains. Never throws: a cache hiccup must not
+ * affect the payment that triggered it — the entry simply expires on its TTL.
  */
 @Injectable()
 export class SalesCacheListener {
@@ -24,10 +24,10 @@ export class SalesCacheListener {
 
   constructor(private readonly cache: AnalyticsCacheService) {}
 
-  @OnEvent(APPOINTMENT_EVENT.IN_PROGRESS)
-  async onConsultationStarted(
-    event: AppointmentInProgressEvent,
-  ): Promise<void> {
+  @OnEvent(VISIT_PAYMENT_EVENT.COLLECTED)
+  @OnEvent(PAYMENT_EVENT.SUCCEEDED)
+  @OnEvent(PAYMENT_EVENT.REFUNDED)
+  async onSalesChanged(event: { tenantId: string }): Promise<void> {
     try {
       await this.cache.invalidate(event.tenantId, CACHE_NS.DASHBOARD);
     } catch (err) {

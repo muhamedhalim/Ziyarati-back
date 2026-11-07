@@ -38,6 +38,7 @@ export const ACTIVITY_VISIBLE_AUDIT_ACTIONS = [
   'appointment.cancelled',
   'appointment.status_changed',
   'appointment.follow_up_set',
+  'appointment.payment_collected',
   // Patient self-service (S1, S2) — actor-less by nature (a signed link).
   'appointment.cancelled_by_patient',
   'appointment.rescheduled_by_patient',

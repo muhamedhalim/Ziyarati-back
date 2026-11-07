@@ -16,6 +16,8 @@ export const APPOINTMENT_AUDIT_ACTION = {
   CANCELLED: 'appointment.cancelled',
   STATUS_CHANGED: 'appointment.status_changed',
   FOLLOW_UP_SET: 'appointment.follow_up_set',
+  /** A completed visit's fee was confirmed collected at the counter ("Mark as paid"). */
+  PAYMENT_COLLECTED: 'appointment.payment_collected',
   // Patient / public paths.
   CANCELLED_BY_PATIENT: 'appointment.cancelled_by_patient',
   RESCHEDULED_BY_PATIENT: 'appointment.rescheduled_by_patient',

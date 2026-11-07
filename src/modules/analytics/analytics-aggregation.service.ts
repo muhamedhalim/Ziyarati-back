@@ -92,9 +92,9 @@ export interface BranchPerformanceRow {
   branchId: string;
   name: string;
   appointments: number;
-  /** Sales: value of consultations STARTED in range (the Sales ledger) — not collected payments. */
+  /** Sales: consultation fees COLLECTED in range (visit-linked payments, net of refunds). */
   sales: number;
-  /** Consultations started in range. */
+  /** Paid consultations in range. */
   consultations: number;
 }
 
@@ -103,9 +103,9 @@ export interface ChannelPerformanceRow {
   source: AppointmentSource;
   appointments: number;
   completed: number;
-  /** Sales: value of consultations STARTED in range (the Sales ledger) — not collected payments. */
+  /** Sales: consultation fees COLLECTED in range (visit-linked payments, net of refunds). */
   sales: number;
-  /** Consultations started in range. */
+  /** Paid consultations in range. */
   consultations: number;
 }
 
@@ -1382,7 +1382,7 @@ export class AnalyticsAggregationService {
   }
 
   /**
-   * FR-A011 — per-branch appointment count + Sales (consultations started), unpaged, one
+   * FR-A011 — per-branch appointment count + Sales (collected payments), unpaged, one
    * row for EVERY branch in scope (even zero-activity ones — a branch never
    * silently disappears from the comparison).
    */
@@ -1430,8 +1430,8 @@ export class AnalyticsAggregationService {
       apptRows.map((r) => [r.branchId, Number(r.count)]),
     );
 
-    // SALES, not collected money: the branch's consultations started in range,
-    // from the Sales ledger (one source for every Sales figure; no `payments`).
+    // SALES: the branch's collected visit payments in range,
+    // read through the one Sales source shared by every Sales figure.
     const salesByBranch = await querySalesByBranch(
       this.branches.manager,
       tenantId,
@@ -1451,7 +1451,7 @@ export class AnalyticsAggregationService {
 
   /**
    * FR-A012 — per-`AppointmentSource` appointment/completed counts + Sales
-   * (consultations started). Always returns all 4 sources, even at zero, matching the
+   * (collected payments). Always returns all 4 sources, even at zero, matching the
    * dashboard's own booking-by-source convention (never a silent gap).
    */
   async channelPerformance(

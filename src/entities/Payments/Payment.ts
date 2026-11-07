@@ -16,6 +16,7 @@ import { Appointment } from '../Calendar&Appointments/Appointment';
 import { Customer } from '../CRM/Customer';
 import { PaymentStatus, SettlementStatus } from '../enums';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
+import { COLLECTED_PAYMENT_STATUSES_SQL } from '../../modules/payments/payment-status-sql';
 
 @Entity('payments')
 // Money invariants (migration FinancialIntegrityChecks).
@@ -30,6 +31,18 @@ import { decimalTransformer } from '../../common/transformers/decimal.transforme
 // Explicit name: the migration creates the same index, so a dev `synchronize`
 // boot recognises it instead of adding a differently-named duplicate.
 @Index('idx_payments_tenant_purpose_status', ['tenant', 'purpose', 'status'])
+// A clinic-counter ("Mark as paid") payment is recorded AT MOST ONCE per visit,
+// forever — including after a refund, so a refunded visit can never be
+// re-collected through the counter route. This index is the guarantee; the
+// service's row lock and idempotent re-read are the fast path in front of it.
+@Index('UQ_payments_counter_per_appointment', ['appointment'], {
+  unique: true,
+  where: `"gateway" = 'counter' AND "deleted_at" IS NULL`,
+})
+// Sales reports: collected visit payments by the instant they were taken.
+@Index('IDX_payments_sales_paid_at', ['tenant', 'paid_at'], {
+  where: `"appointmentId" IS NOT NULL AND "status" IN (${COLLECTED_PAYMENT_STATUSES_SQL})`,
+})
 export class Payment {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

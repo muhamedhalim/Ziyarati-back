@@ -94,6 +94,17 @@ export const SETTLEMENT_MODE = {
 export type SettlementMode =
   (typeof SETTLEMENT_MODE)[keyof typeof SETTLEMENT_MODE];
 
+/**
+ * `payments.gateway` of a payment the clinic collected ITSELF at the counter
+ * ("Mark as paid"): no gateway was involved, so there is no gateway payment id,
+ * no fee and nothing for ZiyaraTech to settle (`settlement_mode = NONE`).
+ */
+export const COUNTER_PAYMENT_GATEWAY = 'counter';
+
+/** How the clinic took the money at the counter (`payments.payment_method`). */
+export const COUNTER_PAYMENT_METHODS = ['cash', 'card', 'bank_transfer'] as const;
+export type CounterPaymentMethod = (typeof COUNTER_PAYMENT_METHODS)[number];
+
 /** Transaction.type values — the kind of gateway interaction being logged. */
 export const TRANSACTION_TYPE = {
   CHARGE: 'charge',
