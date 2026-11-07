@@ -201,8 +201,8 @@ describe('CustomerImportService', () => {
 
     it('flags the second row of an in-file duplicate national_id, leaving the first valid', async () => {
       const buffer = await buildXlsx(HEADERS, [
-        row({ national_id: 'ID-1', email: 'a@example.com' }),
-        row({ national_id: 'ID-1', email: 'b@example.com' }),
+        row({ national_id: '1111111111', email: 'a@example.com' }),
+        row({ national_id: '1111111111', email: 'b@example.com' }),
       ]);
       const result = await service.validateFile(TENANT, fileFrom(buffer));
       expect(result.rows[0].valid).toBe(true);
@@ -237,8 +237,8 @@ describe('CustomerImportService', () => {
     it('flags a row whose national_id already exists for the tenant in the database', async () => {
       customers.find
         .mockImplementationOnce(async () => []) // email check — no conflict
-        .mockImplementationOnce(async () => [{ national_id: 'ID-9' }]); // national_id check — conflict
-      const buffer = await buildXlsx(HEADERS, [row({ national_id: 'ID-9' })]);
+        .mockImplementationOnce(async () => [{ national_id: '9999999999' }]); // national_id check — conflict
+      const buffer = await buildXlsx(HEADERS, [row({ national_id: '9999999999' })]);
       const result = await service.validateFile(TENANT, fileFrom(buffer));
       expect(result.rows[0].valid).toBe(false);
       expect(result.rows[0].errors.join(' ')).toMatch(
@@ -342,10 +342,10 @@ describe('CustomerImportService', () => {
     });
 
     it('re-validates the file rather than trusting any prior state', async () => {
-      const buffer = await buildXlsx(HEADERS, [row({ national_id: 'ID-1' })]);
+      const buffer = await buildXlsx(HEADERS, [row({ national_id: '1111111111' })]);
       customers.find
         .mockImplementationOnce(async () => []) // email
-        .mockImplementationOnce(async () => [{ national_id: 'ID-1' }]); // national_id already exists
+        .mockImplementationOnce(async () => [{ national_id: '1111111111' }]); // national_id already exists
       const result = await service.commit(TENANT, fileFrom(buffer));
       expect(customerService.create).not.toHaveBeenCalled();
       expect(result.rejected).toBe(1);

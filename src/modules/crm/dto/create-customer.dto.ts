@@ -13,6 +13,10 @@ import {
   ValidateIf,
 } from 'class-validator';
 
+/** National ID: exactly ten ASCII digits (the frontend enforces the same rule). */
+export const NATIONAL_ID_PATTERN = /^\d{10}$/;
+export const NATIONAL_ID_MESSAGE = 'national_id must be exactly 10 digits';
+
 /**
  * Create a customer for the caller's tenant.
  *
@@ -77,15 +81,12 @@ export class CreateCustomerDto {
 
   @ApiPropertyOptional({
     description:
-      "Client ID/identity number (unique among this tenant's live customers when provided). Letters, digits and dashes only.",
+      "Client ID/identity number (unique among this tenant's live customers when provided). Exactly 10 digits.",
     example: '1234567890',
   })
   @IsOptional()
   @IsString()
-  @MaxLength(50)
-  @Matches(/^[A-Za-z0-9-]+$/, {
-    message: 'national_id may only contain letters, digits and dashes',
-  })
+  @Matches(NATIONAL_ID_PATTERN, { message: NATIONAL_ID_MESSAGE })
   national_id?: string;
 
   @ApiPropertyOptional({

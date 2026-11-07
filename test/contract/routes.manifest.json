@@ -820,6 +820,7 @@
     "POST /scheduling/slots/:param/enable",
     "POST /services",
     "POST /services/categories",
+    "POST /services/categories/selection",
     "POST /services/import/commit",
     "POST /services/import/preview",
     "POST /settlements/generate",

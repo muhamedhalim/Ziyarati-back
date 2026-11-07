@@ -19,7 +19,9 @@ import {
  *  - matched rows are left exactly as they are (active flag, description,
  *    order, services attached all untouched);
  *  - only genuinely missing rows are inserted, so the result of N runs equals
- *    the result of one.
+ *    the result of one;
+ *  - inserted rows start UNSELECTED (`is_active = false`) — see
+ *    {@link DirectorySeedOptions.selected}. "Selected" is the clinic's choice.
  *
  * A row the clinic SOFT-DELETED is treated as a deliberate choice: it is
  * skipped (and, for a main category, so is its whole subtree) unless
@@ -35,6 +37,14 @@ export interface DirectorySeedOptions {
   restoreDeleted?: boolean;
   /** Override the dataset (tests). Defaults to the PDF directory. */
   groups?: readonly ServiceCategoryDirectoryGroup[];
+  /**
+   * Whether NEWLY inserted rows start out SELECTED (`is_active = true`).
+   * Default false: the directory is a menu the clinic owner picks from on
+   * /app/services → Categories, so a freshly imported row is "not selected yet"
+   * and is therefore not offered in the service form nor shown on the
+   * Marketplace. Existing rows are never touched either way.
+   */
+  selected?: boolean;
 }
 
 export interface DirectorySeedResult {
@@ -79,6 +89,7 @@ export async function seedServiceCategoryDirectory(
 ): Promise<DirectorySeedResult> {
   const groups = options.groups ?? SERVICE_CATEGORY_DIRECTORY;
   const restoreDeleted = options.restoreDeleted === true;
+  const selected = options.selected === true;
 
   await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
     `service-category-directory:${tenantId}`,
@@ -146,13 +157,14 @@ export async function seedServiceCategoryDirectory(
   if (mainsToInsert.length > 0) {
     const inserted = (await manager.query(
       `INSERT INTO service_categories ("tenantId", name, is_active, sort_order)
-       SELECT $1::uuid, v.name, true, v.sort_order
+       SELECT $1::uuid, v.name, $4::boolean, v.sort_order
          FROM unnest($2::text[], $3::int[]) AS v(name, sort_order)
        RETURNING id, name`,
       [
         tenantId,
         mainsToInsert.map((m) => m.name),
         mainsToInsert.map((m) => m.sort),
+        selected,
       ],
     )) as { id: string; name: string }[];
     const idByName = new Map(inserted.map((r) => [r.name, r.id]));
@@ -186,9 +198,9 @@ export async function seedServiceCategoryDirectory(
   if (subNames.length > 0) {
     await manager.query(
       `INSERT INTO service_categories ("tenantId", "parentId", name, is_active, sort_order)
-       SELECT $1::uuid, v.parent_id, v.name, true, v.sort_order
+       SELECT $1::uuid, v.parent_id, v.name, $5::boolean, v.sort_order
          FROM unnest($2::uuid[], $3::text[], $4::int[]) AS v(parent_id, name, sort_order)`,
-      [tenantId, subParents, subNames, subSorts],
+      [tenantId, subParents, subNames, subSorts, selected],
     );
     result.subsCreated = subNames.length;
   }

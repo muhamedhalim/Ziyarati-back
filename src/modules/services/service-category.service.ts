@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { FindOptionsWhere, ILike, IsNull, Repository } from 'typeorm';
+import { FindOptionsWhere, ILike, In, IsNull, Repository } from 'typeorm';
 
 import { ServiceCategory } from '../../entities/Services/ServiceCategory';
 import { Service } from '../../entities/Services/Service';
@@ -42,7 +42,9 @@ export class ServiceCategoryService {
     dto: CreateServiceCategoryDto,
   ): Promise<ServiceCategory> {
     const parentId = dto.parentId ?? null;
-    if (parentId) await this.assertParentUsable(tenantId, parentId);
+    const parent = parentId
+      ? await this.assertParentUsable(tenantId, parentId)
+      : null;
     await this.assertNameUnique(tenantId, dto.name, parentId);
     const category = this.categories.create({
       tenant: { id: tenantId } as Tenant,
@@ -52,7 +54,9 @@ export class ServiceCategoryService {
       parent_id: parentId,
       sort_order: await this.nextSortOrder(tenantId, parentId),
     });
-    return this.categories.save(category);
+    const saved = await this.categories.save(category);
+    await this.keepParentSelected(parent, saved.is_active);
+    return saved;
   }
 
   async update(
@@ -67,8 +71,9 @@ export class ServiceCategoryService {
     const parentChanged = nextParentId !== (category.parent_id ?? null);
     const nextName = dto.name && dto.name !== category.name ? dto.name : null;
 
+    let nextParent: ServiceCategory | null = null;
     if (parentChanged && nextParentId) {
-      await this.assertParentUsable(tenantId, nextParentId, id);
+      nextParent = await this.assertParentUsable(tenantId, nextParentId, id);
       // A category that already owns subcategories cannot itself become a sub.
       const children = await this.categories.count({
         where: { tenant: { id: tenantId }, parent_id: id },
@@ -99,7 +104,20 @@ export class ServiceCategoryService {
     if (dto.description !== undefined) category.description = dto.description;
     if (dto.isActive !== undefined) category.is_active = dto.isActive;
 
-    return this.categories.save(category);
+    const saved = await this.categories.save(category);
+    // An active sub under an unselected main would be unreachable (tree, service
+    // form, Marketplace): selecting/moving a sub in keeps its main selected.
+    if (saved.parent_id && saved.is_active) {
+      await this.keepParentSelected(
+        nextParent ??
+          category.parent ??
+          (await this.categories.findOne({
+            where: { id: saved.parent_id, tenant: { id: tenantId } },
+          })),
+        true,
+      );
+    }
+    return saved;
   }
 
   async remove(
@@ -132,6 +150,101 @@ export class ServiceCategoryService {
 
     await this.categories.softDelete(id);
     return { id, deleted: true };
+  }
+
+  /**
+   * Select / deselect categories in bulk (the clinic owner's pick from the
+   * specialty directory). "Selected" == `is_active`.
+   *
+   *  - select a SUB  -> its main is selected too (a sub under an unselected main
+   *    would be unreachable in the tree, the service form and the Marketplace);
+   *  - deselect a MAIN -> its subcategories are deselected too;
+   *  - deselecting anything that still owns services is refused (409) — a
+   *    service must never be left on a category the clinic can no longer offer.
+   *
+   * All-or-nothing in one transaction. Every id must belong to THIS clinic and
+   * be live, otherwise 404 and nothing changes (no existence oracle for other
+   * clinics' ids). Idempotent: rows already in the target state are not touched.
+   */
+  async setSelection(
+    tenantId: string,
+    ids: string[],
+    selected: boolean,
+  ): Promise<{ selected: boolean; changed: number; affectedIds: string[] }> {
+    const unique = [...new Set(ids)];
+    return this.categories.manager.transaction(async (manager) => {
+      const repo = manager.getRepository(ServiceCategory);
+      const requested = await repo.find({
+        where: { id: In(unique), tenant: { id: tenantId } },
+      });
+      if (requested.length !== unique.length) {
+        throw new AppError(ErrorCode.NOT_FOUND, {
+          message: 'Service category not found',
+        });
+      }
+
+      const affected = new Map<string, ServiceCategory>(
+        requested.map((c) => [c.id, c]),
+      );
+      if (selected) {
+        const parentIds = requested
+          .map((c) => c.parent_id)
+          .filter((p): p is string => !!p && !affected.has(p));
+        if (parentIds.length > 0) {
+          for (const p of await repo.find({
+            where: {
+              id: In([...new Set(parentIds)]),
+              tenant: { id: tenantId },
+            },
+          })) {
+            affected.set(p.id, p);
+          }
+        }
+      } else {
+        const mainIds = requested.filter((c) => !c.parent_id).map((c) => c.id);
+        if (mainIds.length > 0) {
+          for (const s of await repo.find({
+            where: { parent_id: In(mainIds), tenant: { id: tenantId } },
+          })) {
+            affected.set(s.id, s);
+          }
+        }
+      }
+
+      const toChange = [...affected.values()].filter(
+        (c) => c.is_active !== selected,
+      );
+      const changeIds = toChange.map((c) => c.id);
+
+      if (!selected && changeIds.length > 0) {
+        const owned = await manager.getRepository(Service).count({
+          where: { tenant: { id: tenantId }, category: { id: In(changeIds) } },
+        });
+        if (owned > 0) {
+          throw new AppError(ErrorCode.CONFLICT, {
+            message:
+              'Cannot deselect a category that still owns services. Reassign or remove its services first.',
+            publicContext: { services: owned },
+          });
+        }
+      }
+
+      if (changeIds.length > 0) {
+        await repo
+          .createQueryBuilder()
+          .update(ServiceCategory)
+          .set({ is_active: selected })
+          .where('"tenantId" = :tenantId', { tenantId })
+          .andWhere('id IN (:...changeIds)', { changeIds })
+          .andWhere('deleted_at IS NULL')
+          .execute();
+      }
+      return {
+        selected,
+        changed: changeIds.length,
+        affectedIds: [...affected.keys()],
+      };
+    });
   }
 
   async getDetails(tenantId: string, id: string): Promise<ServiceCategory> {
@@ -262,10 +375,18 @@ export class ServiceCategoryService {
     return [id, ...subs.map((c) => c.id)];
   }
 
-  /** Count of (non-deleted) MAIN categories for a tenant — used by service stats. */
+  /**
+   * Count of the clinic's SELECTED (active, non-deleted) MAIN categories — used
+   * by service stats. Unselected directory entries are a menu, not the clinic's
+   * categories, so they are not counted.
+   */
   async count(tenantId: string): Promise<number> {
     return this.categories.count({
-      where: { tenant: { id: tenantId }, parent_id: IsNull() },
+      where: {
+        tenant: { id: tenantId },
+        parent_id: IsNull(),
+        is_active: true,
+      },
     });
   }
 
@@ -283,12 +404,23 @@ export class ServiceCategoryService {
     return category;
   }
 
+  /** Selects `parent` when an active child is attached to an unselected one. */
+  private async keepParentSelected(
+    parent: ServiceCategory | null | undefined,
+    childActive: boolean,
+  ): Promise<void> {
+    if (parent && childActive && !parent.is_active) {
+      await this.categories.update({ id: parent.id }, { is_active: true });
+      parent.is_active = true;
+    }
+  }
+
   /** The parent must be a live MAIN category of the same clinic (two levels max). */
   private async assertParentUsable(
     tenantId: string,
     parentId: string,
     selfId?: string,
-  ): Promise<void> {
+  ): Promise<ServiceCategory> {
     if (selfId && parentId === selfId) {
       throw new AppError(ErrorCode.BAD_REQUEST, {
         message: 'A category cannot be its own parent',
@@ -308,6 +440,7 @@ export class ServiceCategoryService {
           'A subcategory cannot be used as a parent — categories are two levels deep',
       });
     }
+    return parent;
   }
 
   /** Next display position among the siblings of `parentId` (1-based append). */

@@ -29,6 +29,7 @@ import { ServiceCategoryService } from './service-category.service';
 import { CreateServiceCategoryDto } from './dto/create-service-category.dto';
 import { UpdateServiceCategoryDto } from './dto/update-service-category.dto';
 import { QueryServiceCategoriesDto } from './dto/query-service-categories.dto';
+import { SetCategorySelectionDto } from './dto/set-category-selection.dto';
 
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -144,6 +145,41 @@ export class ServiceCategoryController {
   @RequirePermissions(PERMISSION.SERVICES_CREATE)
   create(@Body() dto: CreateServiceCategoryDto) {
     return this.categories.create(this.ctx.requireTenantId(), dto);
+  }
+
+  @ApiOperation({
+    summary: 'Select / deselect categories for this clinic',
+    description:
+      "**Protected — `services.update`. Clinic active.** Bulk-sets the clinic's own selection from the specialty directory (stored as `is_active`). Selecting a subcategory also selects its main category; deselecting a main category also deselects its subcategories. 404 if any id is not this clinic's (nothing changes); 409 when deselecting a category that still owns services.",
+  })
+  @ApiOkResponse({
+    description: 'Applied: `{ selected, changed, affectedIds }`.',
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `services.update`, or clinic inactive.',
+    schema: S_ERROR,
+  })
+  @ApiNotFoundResponse({
+    description: 'A category id is not in this tenant.',
+    schema: S_ERROR,
+  })
+  @ApiConflictResponse({
+    description: 'A category to deselect still owns services.',
+    schema: S_ERROR,
+  })
+  @Post('selection')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(PERMISSION.SERVICES_UPDATE)
+  setSelection(@Body() dto: SetCategorySelectionDto) {
+    return this.categories.setSelection(
+      this.ctx.requireTenantId(),
+      dto.ids,
+      dto.selected,
+    );
   }
 
   @ApiOperation({

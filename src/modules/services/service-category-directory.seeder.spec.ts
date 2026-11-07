@@ -223,3 +223,27 @@ describe('seedServiceCategoryDirectoryBestEffort', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('boom'));
   });
 });
+
+describe('seedServiceCategoryDirectory — selection state of new rows', () => {
+  const insertFlags = (query: jest.Mock) =>
+    query.mock.calls
+      .filter((c) => String(c[0]).includes('INSERT INTO service_categories'))
+      .map((c) => (c[1] as unknown[])[(c[1] as unknown[]).length - 1]);
+
+  it('inserts main and sub rows UNSELECTED (is_active=false) by default', async () => {
+    const { manager, query } = fakeManager();
+    await seedServiceCategoryDirectory(manager, 't1');
+    expect(insertFlags(query)).toEqual([false, false]);
+    const sql = query.mock.calls
+      .map((c) => String(c[0]))
+      .filter((s) => s.includes('INSERT INTO service_categories'));
+    // no hard-coded "true": the flag is always the bound parameter
+    expect(sql.every((s) => !/,\s*true\s*,/.test(s))).toBe(true);
+  });
+
+  it('can import as selected when asked', async () => {
+    const { manager, query } = fakeManager();
+    await seedServiceCategoryDirectory(manager, 't1', { selected: true });
+    expect(insertFlags(query)).toEqual([true, true]);
+  });
+});
