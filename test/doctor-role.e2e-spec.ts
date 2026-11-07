@@ -572,10 +572,29 @@ describe('Doctor role — operational expansion (HTTP e2e)', () => {
         .post(`${API}/queue/${skipEntry}/call`)
         .set(...auth(doctorA.token))
         .expect(200);
+      // Skip moves the patient to the back of the order; it no longer changes the state.
       await request(server())
         .post(`${API}/queue/${skipEntry}/skip`)
         .set(...auth(doctorA.token))
         .expect(200);
+      expect(await queueState(skipEntry)).toBe('CALLED');
+      const stamped = await e2e.dataSource.query(
+        `SELECT moved_to_back_at FROM queue_entries WHERE id = $1`,
+        [skipEntry],
+      );
+      expect(stamped[0].moved_to_back_at).not.toBeNull();
+      // Recall only applies to the legacy SKIPPED state: a CALLED entry is refused by the state guard
+      // (409, permission already passed), nothing changes.
+      await request(server())
+        .post(`${API}/queue/${skipEntry}/recall`)
+        .set(...auth(doctorA.token))
+        .expect(409);
+      expect(await queueState(skipEntry)).toBe('CALLED');
+      // A legacy SKIPPED row can still be recalled by its own doctor.
+      await e2e.dataSource.query(
+        `UPDATE queue_entries SET state = 'SKIPPED' WHERE id = $1`,
+        [skipEntry],
+      );
       await request(server())
         .post(`${API}/queue/${skipEntry}/recall`)
         .set(...auth(doctorA.token))
@@ -1022,7 +1041,9 @@ describe('Doctor role — operational expansion (HTTP e2e)', () => {
       ['is_active', false],
       ['marketing_opt_in', true],
       ['source', 'walk_in'],
-      ['national_id', 'ID-99887766'],
+      // A well-formed value (10 digits): DTO format validation runs before the permission check, so a
+      // malformed one would be a 400, not the 403 this test is about.
+      ['national_id', '9988776655'],
       ['whatsapp_id', 'wa-1234'],
       ['whatsapp_name', 'WA Name'],
       ['has_health_insurance', true],
