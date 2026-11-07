@@ -50,6 +50,12 @@ export class CampaignDlqRecoveryProcessor extends WorkerHost {
       return { skipped: true };
     }
     try {
+      const stale = await this.dispatch.parkStaleAttempts();
+      if (stale.parked > 0) {
+        this.logger.warn(
+          `campaign sweep parked ${stale.parked} recipient(s) with an unknown send outcome`,
+        );
+      }
       const result = await this.dispatch.recoverDeadLetters();
       if (result.attempted > 0) {
         this.logger.log(

@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
-import { Job } from 'bullmq';
+import { Job, UnrecoverableError } from 'bullmq';
 
 import { QUEUE, workerConcurrency } from '../../queue/queue.constants';
 import { WhatsappMediaDownloadJob } from '../../queue/job-data.interface';
@@ -60,7 +60,9 @@ export class WhatsappMediaProcessor extends WorkerHost {
     );
 
     const exhausted = (job?.attemptsMade ?? 0) >= (job?.opts?.attempts ?? 1);
-    if (!exhausted || !data) return;
+    // UnrecoverableError never reaches `exhausted` (fails on attempt 1) [IDM-18].
+    const permanent = err instanceof UnrecoverableError;
+    if ((!exhausted && !permanent) || !data) return;
     // Beyond this point the message keeps its "processing"/"failed" media
     // placeholder forever with nothing surfacing that fact — park it the same
     // way the campaign hot path does, for depth alerting + admin replay.

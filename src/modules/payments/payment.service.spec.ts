@@ -823,6 +823,32 @@ describe('PaymentService.create (booking payments)', () => {
         expect(outboxRows()).toEqual([]);
       });
 
+      it('[IDM-09] a webhook that settled the payment DURING the gateway call is not overwritten back to PENDING, and no second outcome is queued', async () => {
+        gateway.createPayment.mockResolvedValueOnce({
+          success: true,
+          gatewayPaymentId: 'gw-1',
+          status: 'pending',
+          redirectUrl: 'https://pay',
+          raw: {},
+        });
+        const repo = manager.getRepository(Payment) as unknown as MockRepository;
+        repo.findOne.mockResolvedValueOnce({
+          id: 'pay-x',
+          status: PaymentStatus.PAID,
+          paid_at: new Date('2030-01-01T00:00:00Z'),
+          gateway_payment_id: null,
+          metadata: {},
+        });
+        const res = await service.create(TENANT, { amount: 50 } as any);
+        expect(res.status).toBe(PaymentStatus.PAID);
+        expect(res.redirectUrl).toBeUndefined(); // not asked to pay again
+        // the locked row (PAID) was saved, never the in-memory PENDING copy
+        for (const call of repo.save.mock.calls) {
+          expect((call[0] as { status: string }).status).toBe(PaymentStatus.PAID);
+        }
+        expect(outboxRows()).toEqual([]);
+      });
+
       it('writes NO row when the create bookkeeping itself fails (the payment stays PENDING, create_uncertain)', async () => {
         gateway.createPayment.mockResolvedValueOnce({
           success: true,

@@ -346,7 +346,38 @@ export class PaymentService {
 
       // Ledger atomicity: the status change and its CHARGE audit row commit
       // together — never a status change without a transaction record.
-      await this.dataSource.transaction(async (manager) => {
+      const settledMeanwhile = await this.dataSource.transaction(
+        async (manager) => {
+        // IDM-09: this write follows an HTTP call to the gateway, outside any
+        // lock. A webhook (or the reconcile sweep) may have settled the payment
+        // while we waited; a blind save() of our in-memory PENDING copy would
+        // write that back. Re-read under the row lock and let the DB win.
+        const repo = manager.getRepository(Payment);
+        const locked = await repo.findOne({
+          where: { id: payment.id },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (locked && locked.status !== PaymentStatus.PENDING) {
+          if (!locked.gateway_payment_id && payment.gateway_payment_id) {
+            locked.gateway_payment_id = payment.gateway_payment_id;
+          }
+          locked.metadata = { ...(locked.metadata ?? {}), ...(payment.metadata ?? {}) };
+          await repo.save(locked);
+          await this.transactions.record(
+            tenantId,
+            payment.id,
+            {
+              type: TRANSACTION_TYPE.CHARGE,
+              amount: Number(payment.amount),
+              status: result.status,
+              gatewayTransactionId: result.gatewayPaymentId,
+              raw: result.raw,
+            },
+            manager,
+          );
+          return locked;
+        }
+
         await manager.getRepository(Payment).save(payment);
         await this.transactions.record(
           tenantId,
@@ -377,7 +408,18 @@ export class PaymentService {
             outcome: PAYMENT_OUTCOME.FAILED,
           });
         }
-      });
+        return null;
+        },
+      );
+      if (settledMeanwhile) {
+        // Report what the database says; the payer is not sent to pay again.
+        payment.status = settledMeanwhile.status;
+        payment.paid_at = settledMeanwhile.paid_at;
+        payment.failure_reason = settledMeanwhile.failure_reason;
+        payment.gateway_payment_id =
+          settledMeanwhile.gateway_payment_id ?? payment.gateway_payment_id;
+        redirectUrl = undefined;
+      }
     } catch (err) {
       // Leave the payment PENDING; confirm() or a webhook can still resolve it.
       this.logger.error(

@@ -1,5 +1,7 @@
+import { parseIdempotencyKey } from '../../common/http/idempotency-key';
 import {
   Body,
+  Headers,
   Controller,
   Param,
   ParseUUIDPipe,
@@ -99,7 +101,14 @@ export class StaffWhatsappReplyController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: StaffWhatsappReplyDto,
     @CurrentUser('id') userId: string,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ) {
-    return this.reply.send(this.ctx.requireTenantId(), userId, id, dto.content);
+    return this.reply.send(
+      this.ctx.requireTenantId(),
+      userId,
+      id,
+      dto.content,
+      parseIdempotencyKey(idempotencyKey),
+    );
   }
 }

@@ -53,6 +53,16 @@ import {
   PlatformWaitlistEvaluateJob,
 } from './job-data.interface';
 
+/** `YYYYMMDDTHH` (UTC) - a colon-free hourly window for jobIds. */
+export function utcHourWindow(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 13).replace(/-/g, '');
+}
+
+/** `YYYYMMDD` (UTC) - a daily window for jobIds. */
+export function utcDayWindow(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10).replace(/-/g, '');
+}
+
 /**
  * The single producer facade for the whole platform.
  *
@@ -166,6 +176,72 @@ export class QueueService {
         ...opts,
       },
     );
+  }
+
+  /**
+   * Manual re-run of a stored webhook event. Same deterministic id as the
+   * original, but a retained COMPLETED/FAILED original is cleared first:
+   * re-adding an id BullMQ still retains is a silent no-op [IDM-12]. A job
+   * that is still queued/active is left alone (it WILL run), so a burst of
+   * clicks still collapses onto one job.
+   */
+  retryWhatsappWebhook(data: WhatsappWebhookProcessJob): Promise<boolean> {
+    return this.requeueDeterministic(
+      QUEUE.WHATSAPP_WEBHOOK,
+      JOB.WHATSAPP_WEBHOOK_PROCESS,
+      data,
+      `wa-webhook-${data.webhookEventId}`,
+    );
+  }
+
+  /** Stale-row recovery re-enqueue (see `requeueDeterministic`). */
+  recoverIntegrationImport(data: IntegrationImportJobData): Promise<boolean> {
+    return this.requeueDeterministic(
+      QUEUE.INTEGRATION_IMPORT,
+      JOB.INTEGRATION_IMPORT,
+      data,
+      `integration-import-${data.importJobId}`,
+    );
+  }
+
+  recoverIntegrationSync(data: IntegrationSyncJobData): Promise<boolean> {
+    return this.requeueDeterministic(
+      QUEUE.INTEGRATION_SYNC,
+      JOB.INTEGRATION_SYNC,
+      data,
+      `integration-sync-${data.syncJobId}`,
+    );
+  }
+
+  recoverIntegrationInbound(data: IntegrationInboundJobData): Promise<boolean> {
+    return this.requeueDeterministic(
+      QUEUE.INTEGRATION_INBOUND,
+      JOB.INTEGRATION_INBOUND,
+      data,
+      `integration-inbound-${data.inboundEventId}`,
+    );
+  }
+
+  /**
+   * Enqueue under `jobId`, first removing a retained TERMINAL job with that id.
+   * Returns true only when a NEW job was really queued; false when a live
+   * (waiting/active/delayed) job already holds the id, so callers can report
+   * real results instead of counting a silent no-op as a re-queue.
+   */
+  async requeueDeterministic<T extends BaseJobData>(
+    queue: QueueName,
+    name: string,
+    data: T,
+    jobId: string,
+  ): Promise<boolean> {
+    const existing = await this.queues[queue].getJob(jobId);
+    if (existing) {
+      const state = await existing.getState();
+      if (state !== 'completed' && state !== 'failed') return false;
+      await existing.remove();
+    }
+    await this.add(queue, name, data, { jobId });
+    return true;
   }
 
   /**
@@ -360,12 +436,15 @@ export class QueueService {
    * retried sweep run can't enqueue a duplicate per-tenant job.
    */
   enqueueAnalyticsAggregateBulk(tenantIds: string[]) {
+    // The id carries the UTC hour: a bare per-tenant id collides with the
+    // retained completed job (1 h) / failed job (7 d) and the hourly sweep
+    // would silently enqueue nothing for that tenant [IDM-12].
     if (tenantIds.length === 0) return Promise.resolve([] as Job[]);
     return this.queues[QUEUE.ANALYTICS].addBulk(
       tenantIds.map((tenantId) => ({
         name: JOB.ANALYTICS_AGGREGATE,
         data: this.stamp({ tenantId } as AnalyticsAggregateJob),
-        opts: { jobId: `analytics-aggregate-${tenantId}` },
+        opts: { jobId: `analytics-aggregate-${tenantId}-${utcHourWindow()}` },
       })),
     );
   }
@@ -466,7 +545,7 @@ export class QueueService {
         name: JOB.SETTLEMENTS_PROCESS,
         data: this.stamp(data),
         opts: {
-          jobId: `settlements-${data.tenantId}-${data.periodStart ?? 'default'}`,
+          jobId: `settlements-${data.tenantId}-${data.periodStart ?? `default-${utcDayWindow()}`}`,
         },
       })),
     );
@@ -715,6 +794,9 @@ export class QueueService {
 
   // ── Repeatable (scheduled) jobs ──────────────────────────────────────────
 
+  /** Cron patterns this process registered, per `queue|name` (see prune). */
+  private readonly registeredRepeatables = new Map<string, Set<string>>();
+
   /** Idempotent: BullMQ dedups repeatables by their {name, repeat} key. */
   addRepeatable(
     queue: QueueName,
@@ -722,9 +804,41 @@ export class QueueService {
     data: BaseJobData,
     cronPattern: string,
   ) {
+    const key = `${queue}|${name}`;
+    const patterns = this.registeredRepeatables.get(key) ?? new Set<string>();
+    patterns.add(cronPattern);
+    this.registeredRepeatables.set(key, patterns);
     return this.queues[queue].add(name, this.stamp(data), {
       repeat: { pattern: cronPattern },
     });
+  }
+
+  /**
+   * A repeatable is keyed by {name, pattern}, so CHANGING a cron in code leaves
+   * the old schedule firing forever next to the new one [IDM-18]. After
+   * registration, remove any repeatable whose name this process registered but
+   * whose pattern it did not. Deliberately narrow: a repeatable under a name
+   * this process never registered is left untouched. Returns the number removed.
+   */
+  async pruneStaleRepeatables(): Promise<number> {
+    let removed = 0;
+    const queuesSeen = new Set(
+      [...this.registeredRepeatables.keys()].map((k) => k.split('|')[0]),
+    );
+    for (const queueName of queuesSeen) {
+      const q = this.queues[queueName as QueueName];
+      const existing = await q.getRepeatableJobs();
+      for (const r of existing) {
+        const wanted = this.registeredRepeatables.get(`${queueName}|${r.name}`);
+        if (!wanted || !r.pattern || wanted.has(r.pattern)) continue;
+        await q.removeRepeatableByKey(r.key);
+        removed += 1;
+        this.logger.warn(
+          `Removed stale repeatable ${queueName}/${r.name} (pattern "${r.pattern}" is no longer registered)`,
+        );
+      }
+    }
+    return removed;
   }
 
   // ── Health helpers (used by HealthController) ────────────────────────────

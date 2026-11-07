@@ -63,6 +63,56 @@ describe('StaffWhatsappReplyService', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
+  describe('[IDM-08] Idempotency-Key', () => {
+    beforeEach(() => {
+      (timeline as any).findByClientKey = jest.fn().mockResolvedValue(null);
+    });
+
+    it('a repeat with the same key returns the stored reply and saves / stamps / sends NOTHING', async () => {
+      (timeline as any).findByClientKey.mockResolvedValueOnce({
+        id: 'msg-0',
+        wa_message_id: 'wamid.0',
+      });
+      const result = await service.send(TENANT, USER, CONV, 'Hello', 'k1');
+      expect(result).toMatchObject({
+        message: { id: 'msg-0' },
+        dispatchedToWhatsapp: true,
+        replayed: true,
+      });
+      expect(timeline.sendMessage).not.toHaveBeenCalled();
+      expect(dispatcher.dispatch).not.toHaveBeenCalled();
+      expect(takeover.stampStaffReply).not.toHaveBeenCalled();
+    });
+
+    it('passes the key to the timeline write so the unique index can enforce it', async () => {
+      await service.send(TENANT, USER, CONV, 'Hello', 'k2');
+      expect(timeline.sendMessage).toHaveBeenCalledWith(
+        TENANT,
+        USER,
+        CONV,
+        expect.anything(),
+        { clientKey: 'k2' },
+      );
+    });
+
+    it('losing the unique-index race (23505) returns the winning reply and does NOT dispatch a second send', async () => {
+      timeline.sendMessage.mockRejectedValueOnce(
+        Object.assign(new Error('dup'), { code: '23505' }),
+      );
+      (timeline as any).findByClientKey
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ id: 'msg-w', wa_message_id: null });
+      const result = await service.send(TENANT, USER, CONV, 'Hello', 'k3');
+      expect(result).toMatchObject({ message: { id: 'msg-w' }, dispatchedToWhatsapp: false, replayed: true });
+      expect(dispatcher.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('without a key nothing changes (no lookup)', async () => {
+      await service.send(TENANT, USER, CONV, 'Hello');
+      expect((timeline as any).findByClientKey).not.toHaveBeenCalled();
+    });
+  });
+
   it('saves, stamps the takeover, records AI history and delivers — in that order, stamp BEFORE delivery', async () => {
     const result = await service.send(TENANT, USER, CONV, 'Hello');
 
@@ -81,7 +131,7 @@ describe('StaffWhatsappReplyService', () => {
     expect(timeline.sendMessage).toHaveBeenCalledWith(TENANT, USER, CONV, {
       content: 'Hello',
       senderType: 'AGENT',
-    });
+    }, { clientKey: undefined });
   });
 
   it('hands the dispatcher the saved message, so a refusal can mark THAT message FAILED', async () => {

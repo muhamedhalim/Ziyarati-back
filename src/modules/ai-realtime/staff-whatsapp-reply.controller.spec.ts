@@ -26,8 +26,14 @@ describe('StaffWhatsappReplyController', () => {
   it('acts as the authenticated user in the authenticated tenant, never one from the request', async () => {
     await controller.send('c1', { content: 'Hello' }, 'u1');
 
-    expect(reply.send).toHaveBeenCalledWith('t1', 'u1', 'c1', 'Hello');
+    expect(reply.send).toHaveBeenCalledWith('t1', 'u1', 'c1', 'Hello', undefined);
     expect(ctx.requireTenantId).toHaveBeenCalled();
+  });
+
+  it('[IDM-08] forwards a valid Idempotency-Key and rejects a malformed one', async () => {
+    await controller.send('c1', { content: 'Hello' }, 'u1', 'key-123');
+    expect(reply.send).toHaveBeenLastCalledWith('t1', 'u1', 'c1', 'Hello', 'key-123');
+    expect(() => controller.send('c1', { content: 'Hello' }, 'u1', 'has space')).toThrow();
   });
 
   it('is POST conversations/:id/whatsapp-reply, behind BOTH messages.send and whatsapp.send', () => {

@@ -43,13 +43,17 @@ const DLQ_RECOVERY_GRACE_MS = 60_000;
 /** Bounds one sweep pass — a system-wide sweep must never be an unbounded scan. */
 const DLQ_RECOVERY_BATCH_SIZE = 500;
 
+/** A started provider call older than this (send timeout 10 s, lock 60 s) is orphaned. */
+const STALE_ATTEMPT_MS = 5 * 60_000;
+
 export type DispatchOutcome =
   | { status: 'dispatched'; providerRef: string }
   | { status: 'skipped'; reason: string }
   | { status: 'failed_permanent'; reason: string }
   | { status: 'rate_limited'; retryAfterMs: number }
   | { status: 'deferred'; retryAfterMs: number }
-  | { status: 'noop'; reason: string };
+  | { status: 'noop'; reason: string }
+  | { status: 'uncertain'; reason: string };
 
 /** Skip reason when a recipient no longer satisfies the campaign's CRM-tag filter at send time. */
 export const AUDIENCE_MISMATCH_REASON = 'audience-no-longer-matches';
@@ -114,6 +118,10 @@ export class CampaignDispatchService {
         ],
       })
       .andWhere('provider_ref IS NULL')
+      // IDM-02: a recipient whose provider call was already started is never
+      // re-claimed — its outcome is settled (or parked UNCERTAIN) by the sweep,
+      // not by another send.
+      .andWhere('send_attempted = false')
       .execute();
     if ((claim.affected ?? 0) === 0) {
       return { status: 'noop', reason: 'already-claimed-or-sent' };
@@ -301,6 +309,17 @@ export class CampaignDispatchService {
       channel === CAMPAIGN_CHANNEL.EMAIL
         ? (recipient.customer.email ?? undefined)
         : undefined;
+    // IDM-01/02 — take the durable "send started" marker BEFORE the provider call.
+    // Exactly one attempt can win it; a stall-redelivery, a duplicate job or a
+    // restarted worker that loses it must not call the provider.
+    const guard = await this.recipients.update(
+      { id: recipientId, send_attempted: false },
+      { send_attempted: true, dispatch_started_at: new Date() },
+    );
+    if ((guard.affected ?? 0) === 0) {
+      return { status: 'noop', reason: 'send-already-attempted' };
+    }
+
     let result: CampaignDeliveryResult;
     try {
       result = await provider.send({
@@ -318,12 +337,14 @@ export class CampaignDispatchService {
         replyTo: run.tenant?.contact_email ?? undefined,
       });
     } catch (err) {
-      // Unexpected throw from the provider → treat as transient.
-      result = {
-        success: false,
-        error: (err as Error)?.message ?? 'provider error',
-        transient: true,
-      };
+      // Unexpected throw from the provider. For WhatsApp the throw can come after
+      // Meta accepted the message (e.g. the log write failed), so it is an UNKNOWN
+      // outcome, never a retry. Other channels keep the previous transient rule.
+      const message = (err as Error)?.message ?? 'provider error';
+      result =
+        channel === CAMPAIGN_CHANNEL.WHATSAPP
+          ? { success: false, error: message, ambiguous: true }
+          : { success: false, error: message, transient: true };
     }
 
     // 4 + 5. CLASSIFY & PERSIST.
@@ -350,13 +371,25 @@ export class CampaignDispatchService {
       return { status: 'dispatched', providerRef: result.providerRef };
     }
 
-    const transient = this.isTransient(result);
     const reason = result.error ?? 'provider rejected';
+    if (result.ambiguous === true) {
+      await this.markUncertain(runId, recipientId, reason);
+      await this.checkCompletion(runId);
+      this.logger.warn(
+        `[idempotency] campaign recipient ${recipientId} (run ${runId}) outcome UNKNOWN — parked, not resent`,
+      );
+      return { status: 'uncertain', reason };
+    }
+
+    const transient = this.isTransient(result);
     if (transient) {
-      // Reset to PENDING so the BullMQ retry re-claims it cleanly.
+      // The provider definitively refused, so clearing the marker is safe: the
+      // BullMQ retry re-claims it cleanly.
       await this.recipients.update(
         { id: recipientId },
         {
+          send_attempted: false,
+          dispatch_started_at: null,
           processing: RecipientProcessing.PENDING,
           failure_class: FailureClass.TRANSIENT,
           failure_reason: reason,
@@ -697,6 +730,71 @@ export class CampaignDispatchService {
   }
 
   /** Shared FAILED transition + counter, guarded against double-count. */
+  /**
+   * The provider call timed out / was reset after connecting: Meta may have
+   * delivered. Settles the recipient as FAILED (so the run can complete) but
+   * flags it `outcome_uncertain` and PERMANENT — it is never auto-resent and is
+   * never dead-lettered for replay.
+   */
+  private async markUncertain(
+    runId: string,
+    recipientId: string,
+    reason: string,
+  ): Promise<void> {
+    const text = scrubFailureReason(`META_OUTCOME_UNKNOWN: ${reason}`);
+    await this.dataSource.transaction(async (mgr) => {
+      const res = await mgr.update(
+        CampaignRecipient,
+        {
+          id: recipientId,
+          processing: In([
+            RecipientProcessing.PENDING,
+            RecipientProcessing.DISPATCHING,
+          ]),
+        },
+        {
+          processing: RecipientProcessing.FAILED,
+          failure_class: FailureClass.PERMANENT,
+          failure_reason: text,
+          outcome_uncertain: true,
+        },
+      );
+      if ((res.affected ?? 0) > 0) {
+        await this.incrRun(mgr, runId, 'failed');
+      }
+    });
+  }
+
+  /**
+   * Sweep: a recipient whose provider call was started long ago and never
+   * settled (the worker died mid-send). The outcome is unknown, so it is parked
+   * UNCERTAIN — never reset to PENDING.
+   */
+  async parkStaleAttempts(): Promise<{ parked: number }> {
+    const cutoff = new Date(Date.now() - STALE_ATTEMPT_MS);
+    const stale = await this.recipients.find({
+      where: {
+        processing: RecipientProcessing.DISPATCHING,
+        send_attempted: true,
+        provider_ref: IsNull(),
+        dispatch_started_at: LessThan(cutoff),
+      },
+      relations: { run: true },
+      take: DLQ_RECOVERY_BATCH_SIZE,
+    });
+    let parked = 0;
+    for (const r of stale) {
+      await this.markUncertain(
+        r.run.id,
+        r.id,
+        'worker stopped before the provider result was recorded',
+      );
+      await this.checkCompletion(r.run.id);
+      parked += 1;
+    }
+    return { parked };
+  }
+
   private async markTerminalFailed(
     runId: string,
     recipientId: string,

@@ -78,6 +78,18 @@ export class RefundService {
     userId?: string,
     opts: { platformInitiated?: boolean } = {},
   ): Promise<Refund> {
+    // IDM-04: a refund request without a key (older client, double click, a retry
+    // after a lost response) must still collapse onto one refund. The derived key
+    // is self-namespaced by payment + amount and bucketed to the minute, exactly
+    // like the manual-payment key; `uq_refund_idem` is tenant-scoped.
+    if (!dto.idempotencyKey) {
+      const amountKey = dto.amount != null ? toCents(dto.amount) : 'full';
+      const minuteBucket = Math.floor(Date.now() / 60_000);
+      dto = {
+        ...dto,
+        idempotencyKey: `rf:${dto.paymentId}:${amountKey}:${minuteBucket}`,
+      };
+    }
     // C1: fast-path replay.
     if (dto.idempotencyKey) {
       const existing = await this.findByKey(tenantId, dto.idempotencyKey);

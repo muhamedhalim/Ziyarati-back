@@ -10,6 +10,7 @@ import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
 import { AppError, ErrorCode } from '../../common/errors';
 import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
+import { classifyMetaFailure } from '../notifications/meta-error-classification';
 
 import { QueueService } from '../../queue/queue.service';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
@@ -342,6 +343,11 @@ export class WhatsappExecutionService {
       });
     }
 
+    // IDM-06: durable "provider call started" marker BEFORE the Meta request.
+    if (claim) {
+      await this.logs.update({ id: claim.logId }, { send_attempted: true });
+    }
+
     let result;
     try {
       result = await this.messaging.send({
@@ -432,29 +438,62 @@ export class WhatsappExecutionService {
       await this.usage.release(tenantId, USAGE_METRIC.WHATSAPP_MESSAGES, 1);
     }
 
-    // provider_ref is written REGARDLESS of what happens after this point —
-    // narrows (does not eliminate — see RECONCILIATION above) the crash
-    // window in which Meta has accepted the message but we have no durable
-    // record of it, and is what a stale reclaim checks on its next attempt.
-    const log = claim
-      ? await this.updateClaimedLog(
-          claim.logId,
-          template.id,
-          recipient,
-          status,
-          {
+    // provider_ref is written together with the final status, right after the
+    // Meta answer. The window between Meta accepting and this write cannot be
+    // closed (no transactional coordination with Meta). It is made SAFE rather
+    // than closed: send_attempted was set before the request, so a stale
+    // reclaim of this row parks it SEND_UNCERTAIN instead of resending.
+    // What the claimed ROW records (the return value keeps SENT / FAILED for the
+    // callers): an ambiguous outcome is UNCERTAIN (never reclaimed); a definite
+    // transient refusal goes back to QUEUED so the BullMQ retry can really resend;
+    // a permanent refusal is FAILED.
+    const definiteTransient =
+      !result.success &&
+      result.ambiguous !== true &&
+      classifyMetaFailure(result.errorCode) === 'transient';
+    const rowStatus = result.success
+      ? WHATSAPP_DELIVERY_STATUS.SENT
+      : result.ambiguous === true
+        ? WHATSAPP_DELIVERY_STATUS.UNCERTAIN
+        : definiteTransient
+          ? WHATSAPP_DELIVERY_STATUS.QUEUED
+          : WHATSAPP_DELIVERY_STATUS.FAILED;
+
+    // IDM-10: once Meta has accepted the message a failing log write must NOT
+    // become a thrown error (callers would read it as a refusal and retry or
+    // fall back to email). The send is reported as SENT; only the audit row is
+    // missing.
+    let log: NotificationLog | undefined;
+    try {
+      log = claim
+        ? await this.updateClaimedLog(
+            claim.logId,
+            template.id,
+            recipient,
+            rowStatus,
+            {
+              error: result.success ? undefined : result.error,
+              sentAt: result.success ? new Date() : undefined,
+              providerRef: result.success
+                ? result.providerMessageId
+                : undefined,
+              sendAttempted: definiteTransient ? false : undefined,
+            },
+          )
+        : await this.recordLog(tenantId, template.id, recipient, status, {
             error: result.success ? undefined : result.error,
             sentAt: result.success ? new Date() : undefined,
             providerRef: result.success ? result.providerMessageId : undefined,
-          },
-        )
-      : await this.recordLog(tenantId, template.id, recipient, status, {
-          error: result.success ? undefined : result.error,
-          sentAt: result.success ? new Date() : undefined,
-          providerRef: result.success ? result.providerMessageId : undefined,
-        });
+          });
+    } catch (err) {
+      if (!result.success) throw err;
+      this.logger.error(
+        `[idempotency] WhatsApp message accepted by Meta (wamid=${result.providerMessageId}) but its log row could not be written (tenant=${tenantId}): ${(err as Error)?.message}`,
+      );
+    }
 
     return {
+      persistFailed: log === undefined ? true : undefined,
       status,
       providerMessageId: result.success ? result.providerMessageId : undefined,
       // Surfaced (not just logged) so callers can classify the failure —
@@ -473,8 +512,106 @@ export class WhatsappExecutionService {
         id: recipient.recipientId,
         to: recipient.to,
       },
-      logId: log.id,
+      logId: log?.id,
     };
+  }
+
+  /**
+   * IDM-08 - an immediate template send that is safe to retry. The caller's
+   * Idempotency-Key becomes a tenant-namespaced `source_ref` on a QUEUED log row
+   * (UNIQUE index `UQ_notification_logs_source_ref`); the existing claim then
+   * guarantees the Meta request is made at most once per key:
+   *  - first request: inserts the row, claims it, sends, finalises it in place;
+   *  - a repeat / concurrent request with the same key: never sends, returns the
+   *    row's CURRENT state (SENT / SENDING / SEND_UNCERTAIN / FAILED);
+   *  - a definite transient refusal re-queues the row, so a retry may resend.
+   */
+  async sendTemplateMessageOnce(
+    tenantId: string,
+    templateId: string,
+    dto: SendTemplateMessageDto,
+    idempotencyKey: string,
+  ) {
+    const sourceRef = `manual-send:${tenantId}:${idempotencyKey}`;
+    let logId: string;
+    try {
+      const row = await this.logs.save(
+        this.logs.create({
+          tenant: { id: tenantId } as Tenant,
+          template_id: templateId,
+          channel: WHATSAPP_CHANNEL,
+          status: WHATSAPP_DELIVERY_STATUS.QUEUED,
+          source_ref: sourceRef,
+        }),
+      );
+      logId = row.id;
+    } catch (err) {
+      if ((err as { code?: string })?.code !== PG_UNIQUE_VIOLATION) throw err;
+      const existing = await this.logs.findOneBy({ source_ref: sourceRef });
+      if (!existing) throw err;
+      logId = existing.id;
+    }
+
+    let result;
+    try {
+      result = await this.sendTemplateMessage(tenantId, templateId, dto, {
+        logId,
+      });
+    } catch (err) {
+      // Refused before any Meta request (validation, quota, policy): settle the
+      // claimed row so the key is not left SENDING; the caller uses a new key.
+      await this.logs
+        .createQueryBuilder()
+        .update(NotificationLog)
+        .set({
+          status: WHATSAPP_DELIVERY_STATUS.FAILED,
+          error_message: scrubFailureReason((err as Error)?.message ?? 'refused'),
+        })
+        .where(
+          'id = :logId AND "tenantId" = :tenantId AND status = :sending AND send_attempted = false',
+          { logId, tenantId, sending: WHATSAPP_DELIVERY_STATUS.SENDING },
+        )
+        .execute()
+        .catch(() => undefined);
+      throw err;
+    }
+
+    if ((result as { duplicate?: boolean }).duplicate) {
+      const row = await this.logs.findOneBy({ id: logId });
+      return {
+        status: row?.status ?? WHATSAPP_DELIVERY_STATUS.SENDING,
+        providerMessageId: row?.provider_ref ?? undefined,
+        error: row?.error_message ?? undefined,
+        logId,
+        duplicate: true,
+      };
+    }
+    return result;
+  }
+
+  /**
+   * A queued send whose retries are exhausted (or that failed permanently): the
+   * row was parked back in QUEUED for the retry, so settle it as FAILED. Only a
+   * still-QUEUED row moves; SENT / UNCERTAIN rows are never touched.
+   */
+  async failQueuedSend(
+    tenantId: string,
+    logId: string,
+    reason: string,
+  ): Promise<void> {
+    await this.logs
+      .createQueryBuilder()
+      .update(NotificationLog)
+      .set({
+        status: WHATSAPP_DELIVERY_STATUS.FAILED,
+        error_message: scrubFailureReason(reason),
+      })
+      .where('id = :logId AND "tenantId" = :tenantId AND status = :queued', {
+        logId,
+        tenantId,
+        queued: WHATSAPP_DELIVERY_STATUS.QUEUED,
+      })
+      .execute();
   }
 
   /**
@@ -508,7 +645,7 @@ export class WhatsappExecutionService {
         claimed_at: () => 'NOW()',
       })
       .where(
-        'id = :logId AND "tenantId" = :tenantId AND (status = :queued OR (status = :sending AND (claimed_at IS NULL OR claimed_at < :staleCutoff)))',
+        'id = :logId AND "tenantId" = :tenantId AND (status = :queued OR (status = :sending AND send_attempted = false AND (claimed_at IS NULL OR claimed_at < :staleCutoff)))',
         {
           logId,
           tenantId,
@@ -519,6 +656,24 @@ export class WhatsappExecutionService {
       )
       .execute();
     const claimed = (result.affected ?? 0) > 0;
+    if (!claimed) {
+      // A stale SENDING row whose provider call WAS started: the worker died
+      // mid-send and Meta may have delivered. Park it; never re-send blindly.
+      await this.logs
+        .createQueryBuilder()
+        .update(NotificationLog)
+        .set({ status: WHATSAPP_DELIVERY_STATUS.UNCERTAIN })
+        .where(
+          'id = :logId AND "tenantId" = :tenantId AND status = :sending AND send_attempted = true AND claimed_at < :staleCutoff',
+          {
+            logId,
+            tenantId,
+            sending: WHATSAPP_DELIVERY_STATUS.SENDING,
+            staleCutoff,
+          },
+        )
+        .execute();
+    }
     return {
       claimed,
       priorProviderRef: claimed ? existing?.provider_ref : undefined,
@@ -777,11 +932,19 @@ export class WhatsappExecutionService {
     templateId: string,
     recipient: ResolvedRecipient,
     status: string,
-    opts: { error?: string; sentAt?: Date; providerRef?: string },
+    opts: {
+      error?: string;
+      sentAt?: Date;
+      providerRef?: string;
+      sendAttempted?: boolean;
+    },
   ): Promise<NotificationLog> {
     await this.logs.update(
       { id: logId },
       {
+        ...(opts.sendAttempted === undefined
+          ? {}
+          : { send_attempted: opts.sendAttempted }),
         template_id: templateId,
         recipient_type: recipient.recipientType,
         recipient_id: recipient.recipientId,

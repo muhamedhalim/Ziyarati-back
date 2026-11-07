@@ -252,9 +252,35 @@ describe('CampaignDlqService', () => {
           recipientId: 'rcpt-1',
           correlationId: 'cid-1',
         }),
+        // [IDM-03] a fresh id, never the retained deterministic one
+        expect.objectContaining({
+          jobId: expect.stringMatching(
+            /^campaign-recipient-run-1-rcpt-1-replay-\d+$/,
+          ),
+        }),
       );
       expect(job.remove).toHaveBeenCalled();
       expect(res).toEqual({ replayed: true, jobId: 'mine-1' });
+    });
+
+    it('[IDM-03] refuses to replay a recipient whose send outcome is unknown: nothing enqueued, entry kept', async () => {
+      const job = parked('mine-1', CALLER_TENANT);
+      dlqQueue.getJob.mockResolvedValueOnce(job);
+      dataSource.transaction.mockImplementationOnce(
+        async (cb: (mgr: unknown) => Promise<void>) => {
+          await cb({
+            update: jest.fn().mockResolvedValue({ affected: 0 }),
+            count: jest.fn().mockResolvedValue(1),
+            createQueryBuilder: jest.fn(),
+          });
+        },
+      );
+
+      await expect(service.replay('mine-1')).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+      });
+      expect(queue.enqueueCampaignRecipient).not.toHaveBeenCalled();
+      expect(job.remove).not.toHaveBeenCalled();
     });
 
     it('rejects a source queue it does not know how to replay', async () => {

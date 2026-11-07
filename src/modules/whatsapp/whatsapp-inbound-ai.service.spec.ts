@@ -2129,15 +2129,17 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
         expect(messaging.sendSession).toHaveBeenCalledTimes(1);
       });
 
-      it('sends rather than going silent when the check itself fails', async () => {
+      it('[IDM-16] does NOT send when the check itself fails - the job is retried instead (a second copy is worse than a delayed reply)', async () => {
         messageRepo.findOne.mockRejectedValue(new Error('db hiccup'));
         jest
           .spyOn(Logger.prototype, 'warn')
           .mockImplementation(() => undefined);
 
-        await service.handleInboundValue(TENANT, inbound());
+        await expect(
+          service.handleInboundValue(TENANT, inbound()),
+        ).rejects.toThrow(/could not take the reply yet/);
 
-        expect(messaging.sendSession).toHaveBeenCalledTimes(1);
+        expect(messaging.sendSession).not.toHaveBeenCalled();
       });
     });
 
@@ -2444,6 +2446,18 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
       messageRepo.findOne.mockResolvedValue({ wa_message_id: 'wamid.sent' });
       await service.handleInboundValue(TENANT, inbound('w-o4'));
       expect(metrics.recordWhatsappAiReply).toHaveBeenCalledWith('deduped');
+      expect(messaging.sendSession).not.toHaveBeenCalled();
+    });
+
+    it('[IDM-16] when the already-delivered check itself fails the reply is NOT sent (fail closed)', async () => {
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      orchestrator.handleStream.mockResolvedValue({
+        reply: { content: 'AI reply' },
+        mirroredMessageId: 'm-3',
+      });
+      messageRepo.findOne.mockRejectedValue(new Error('db blip'));
+      await service.handleInboundValue(TENANT, inbound('w-o4b')).catch(() => undefined);
       expect(messaging.sendSession).not.toHaveBeenCalled();
     });
 

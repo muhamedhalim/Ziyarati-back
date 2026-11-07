@@ -6,6 +6,11 @@ import { QUEUE, workerConcurrency } from '../../queue/queue.constants';
 import { RefundsReapJob } from '../../queue/job-data.interface';
 import { RefundRecoveryService } from '../../modules/payments/refund-recovery.service';
 import { FinancialMetricsService } from '../../modules/payments/financial-metrics.service';
+import { DistributedLockService } from '../../queue/distributed-lock.service';
+
+const REAP_LOCK_KEY = 'lock:refunds-reap';
+/** Longer than a normal sweep (<= 200 refunds, one gateway lookup each) yet short of a stuck one. */
+const REAP_LOCK_TTL_MS = 240_000;
 
 /**
  * Consumes the `refunds` queue (`refunds.reap`) — a platform-level scheduled
@@ -20,15 +25,28 @@ export class RefundsProcessor extends WorkerHost {
   constructor(
     private readonly recovery: RefundRecoveryService,
     private readonly metrics: FinancialMetricsService,
+    private readonly lock: DistributedLockService,
   ) {
     super();
   }
 
   async process(_job: Job<RefundsReapJob>) {
-    const summary = await this.recovery.reapStalePending();
-    // Heartbeat doubles as worker-liveness + last-run counters for the metrics endpoint (H4/M5).
-    await this.metrics.recordReaperHeartbeat(summary);
-    return summary;
+    // [IDM-18] The sweep looks refunds up at the gateway. Row locks already keep
+    // an overlap correct; this keeps a stalled-and-redelivered run from doing
+    // the same lookups twice. Held lock => someone else is sweeping: not an error.
+    const token = await this.lock.acquire(REAP_LOCK_KEY, REAP_LOCK_TTL_MS);
+    if (!token) {
+      this.logger.log('refund reaper already running elsewhere - skipping this run');
+      return { skipped: true };
+    }
+    try {
+      const summary = await this.recovery.reapStalePending();
+      // Heartbeat doubles as worker-liveness + last-run counters for the metrics endpoint (H4/M5).
+      await this.metrics.recordReaperHeartbeat(summary);
+      return summary;
+    } finally {
+      await this.lock.release(REAP_LOCK_KEY, token).catch(() => undefined);
+    }
   }
 
   @OnWorkerEvent('failed')

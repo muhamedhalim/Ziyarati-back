@@ -155,7 +155,7 @@ describe('WhatsappWebhookService', () => {
   let coexistenceEcho: { handleEchoes: jest.Mock };
   let notifDelivery: { recordDelivery: jest.Mock };
   let recipientDelivery: { recordDelivery: jest.Mock };
-  let queue: { enqueueWhatsappWebhook: jest.Mock };
+  let queue: { enqueueWhatsappWebhook: jest.Mock; retryWhatsappWebhook: jest.Mock };
   let messages: MockRepository;
   let messageStatus: {
     markDelivered: jest.Mock;
@@ -186,7 +186,10 @@ describe('WhatsappWebhookService', () => {
         .fn()
         .mockResolvedValue({ updated: false, reason: 'recipient-not-found' }),
     };
-    queue = { enqueueWhatsappWebhook: jest.fn().mockResolvedValue(undefined) };
+    queue = {
+      enqueueWhatsappWebhook: jest.fn().mockResolvedValue(undefined),
+      retryWhatsappWebhook: jest.fn().mockResolvedValue(true),
+    };
     templateSync = {
       tenantsForTemplate: jest.fn().mockResolvedValue([TENANT]),
       applyWebhookEvent: jest.fn().mockResolvedValue({ applied: true, rows: 1 }),
@@ -713,6 +716,53 @@ describe('WhatsappWebhookService', () => {
       );
     });
 
+    describe('[IDM-11] status that arrives before the wamid is stored', () => {
+      const unknownStatus = () =>
+        webhooks.findOne.mockResolvedValueOnce({
+          id: 'evt-u',
+          processed: false,
+          event_type: 'message_status',
+          payload: statusBody('wamid.early', 'delivered'),
+          tenant: { id: TENANT },
+        });
+      beforeEach(() => {
+        notifDelivery.recordDelivery.mockResolvedValue({
+          updated: false,
+          reason: 'recipient-not-found',
+        });
+        recipientDelivery.recordDelivery.mockResolvedValue({
+          updated: false,
+          reason: 'recipient-not-found',
+        });
+      });
+
+      it('a young job with an unknown wamid is NOT marked processed and asks for a retry', async () => {
+        unknownStatus();
+        const res = await service.processEvent('evt-u', { jobAgeMs: 1000 });
+        expect(res).toMatchObject({ processed: false, reason: 'status-not-linked' });
+        expect(webhooks.update).not.toHaveBeenCalledWith(
+          expect.anything(),
+          { processed: true },
+        );
+      });
+
+      it('after the grace period the event is marked processed (not retried forever)', async () => {
+        unknownStatus();
+        const res = await service.processEvent('evt-u', { jobAgeMs: 120_000 });
+        expect(res).toEqual({ processed: true });
+      });
+
+      it('a known wamid (already at / ahead of the state) is processed immediately', async () => {
+        unknownStatus();
+        notifDelivery.recordDelivery.mockResolvedValue({
+          updated: false,
+          reason: 'no-forward-transition',
+        });
+        const res = await service.processEvent('evt-u', { jobAgeMs: 1000 });
+        expect(res).toEqual({ processed: true });
+      });
+    });
+
     it("keeps Meta's reason for an asynchronous failure", async () => {
       const body = statusBody('wamid.11', 'failed') as {
         entry: Array<{ changes: Array<{ value: { statuses: object[] } }> }>;
@@ -934,10 +984,12 @@ describe('WhatsappWebhookService', () => {
       expect(webhooks.save).toHaveBeenCalledWith(
         expect.objectContaining({ processed: false }),
       );
-      expect(queue.enqueueWhatsappWebhook).toHaveBeenCalledWith({
+      // [IDM-12] goes through the retained-job-aware path, not a plain add
+      expect(queue.retryWhatsappWebhook).toHaveBeenCalledWith({
         webhookEventId: 'evt-1',
         tenantId: TENANT,
       });
+      expect(queue.enqueueWhatsappWebhook).not.toHaveBeenCalled();
     });
   });
 

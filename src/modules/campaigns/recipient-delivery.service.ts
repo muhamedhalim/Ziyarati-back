@@ -98,12 +98,16 @@ export class RecipientDeliveryService {
       if (event === RecipientDelivery.BOUNCED) {
         const res = await mgr.update(
           CampaignRecipient,
-          { id: rec.id, delivery: Not(RecipientDelivery.BOUNCED) },
+          {
+            id: rec.id,
+            // IDM-13: a bounce after a confirmed delivery / read is stale.
+            delivery: In([RecipientDelivery.NONE, RecipientDelivery.ACCEPTED]),
+          },
           { delivery: RecipientDelivery.BOUNCED },
         );
         return (res.affected ?? 0) > 0
           ? { updated: true, delivery: RecipientDelivery.BOUNCED }
-          : { updated: false, reason: 'already-bounced' };
+          : { updated: false, reason: 'already-bounced-or-delivered' };
       }
 
       const target = this.rank(event);

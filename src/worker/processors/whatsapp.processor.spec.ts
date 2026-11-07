@@ -71,4 +71,49 @@ describe('WhatsappProcessor — pre-deployment payload compatibility (T050)', ()
 
     await expect(processor.process(OLD_SHAPE_JOB)).rejects.toThrow('provider down');
   });
+
+  it('[IDM-07] an ambiguous FAILED result completes the job (no throw => no retry => no resend)', async () => {
+    exec.sendTemplateMessage.mockResolvedValueOnce({
+      status: WHATSAPP_DELIVERY_STATUS.FAILED,
+      error: 'Meta API timeout',
+      ambiguous: true,
+    });
+    await expect(processor.process(OLD_SHAPE_JOB)).resolves.toMatchObject({
+      ambiguous: true,
+    });
+  });
+
+  it('[IDM-07] a permanent Meta refusal completes the job (the row is already FAILED)', async () => {
+    exec.sendTemplateMessage.mockResolvedValueOnce({
+      status: WHATSAPP_DELIVERY_STATUS.FAILED,
+      error: 'template paused',
+      errorCode: 132015,
+    });
+    await expect(processor.process(OLD_SHAPE_JOB)).resolves.toBeDefined();
+  });
+
+  it('[IDM-07] a definite transient refusal still throws so BullMQ retries', async () => {
+    exec.sendTemplateMessage.mockResolvedValueOnce({
+      status: WHATSAPP_DELIVERY_STATUS.FAILED,
+      error: 'throttled',
+      errorCode: 130429,
+    });
+    await expect(processor.process(OLD_SHAPE_JOB)).rejects.toThrow('throttled');
+  });
+
+  it('[IDM-07] exhausted retries settle the re-queued row as FAILED before parking in the DLQ', async () => {
+    (exec as any).failQueuedSend = jest.fn().mockResolvedValue(undefined);
+    const job = {
+      ...OLD_SHAPE_JOB,
+      data: { ...OLD_SHAPE_JOB.data, logId: 'log-9' },
+      attemptsMade: 3,
+    };
+    await processor.onFailed(job, new Error('throttled'));
+    expect((exec as any).failQueuedSend).toHaveBeenCalledWith(
+      job.data.tenantId,
+      'log-9',
+      'throttled',
+    );
+    expect(queue.enqueueWhatsappDlq).toHaveBeenCalled();
+  });
 });

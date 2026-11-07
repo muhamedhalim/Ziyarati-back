@@ -9,6 +9,7 @@ describe('CampaignDlqRecoveryProcessor (FND-020)', () => {
       release: jest.fn().mockResolvedValue(undefined),
     };
     const dispatch = {
+      parkStaleAttempts: jest.fn().mockResolvedValue({ parked: 0 }),
       recoverDeadLetters: jest.fn().mockResolvedValue({ recovered: 2, attempted: 3 }),
     };
     const processor = new CampaignDlqRecoveryProcessor(

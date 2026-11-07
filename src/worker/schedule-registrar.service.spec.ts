@@ -4,11 +4,14 @@ import { JOB, QUEUE } from '../queue/queue.constants';
 
 describe('ScheduleRegistrarService', () => {
   let service: ScheduleRegistrarService;
-  let queue: { addRepeatable: jest.Mock };
+  let queue: { addRepeatable: jest.Mock; pruneStaleRepeatables: jest.Mock };
   let config: { get: jest.Mock };
 
   beforeEach(() => {
-    queue = { addRepeatable: jest.fn().mockResolvedValue(undefined) };
+    queue = {
+      addRepeatable: jest.fn().mockResolvedValue(undefined),
+      pruneStaleRepeatables: jest.fn().mockResolvedValue(0),
+    };
     config = { get: jest.fn((_key: string, fallback?: unknown) => fallback) };
     service = new ScheduleRegistrarService(
       queue as unknown as QueueService,

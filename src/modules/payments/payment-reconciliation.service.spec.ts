@@ -147,6 +147,18 @@ describe('PaymentReconciliationService (webhook-loss recovery)', () => {
     );
   });
 
+  it('[IDM-17] a real gateway reporting PAID without the captured amount/currency is NOT booked - left PENDING', async () => {
+    payments.find.mockResolvedValueOnce([stalePending()]);
+    gateway.verifyPayment.mockResolvedValueOnce({
+      success: true,
+      status: 'paid',
+      raw: {},
+    });
+    const summary = await service.reconcileStalePending();
+    expect(summary).toMatchObject({ scanned: 1, markedPaid: 0 });
+    expect(emitter.emit).not.toHaveBeenCalled();
+  });
+
   it('marks FAILED when the gateway positively reports failure', async () => {
     payments.find.mockResolvedValueOnce([stalePending()]);
     gateway.verifyPayment.mockResolvedValueOnce({

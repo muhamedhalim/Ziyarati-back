@@ -181,16 +181,34 @@ export class CampaignDlqService {
     jobId: string,
   ) {
     const orig = data.originalData as unknown as CampaignProcessRecipientJob;
+    let refusedUncertain = false;
     await this.dataSource.transaction(async (mgr) => {
+      // [IDM-03] A recipient whose send was attempted may already have reached
+      // the patient (Meta has no send idempotency key). Replaying it would
+      // resend, so it is refused here, atomically with the state change.
       const res = await mgr.update(
         CampaignRecipient,
-        { id: orig.recipientId, processing: RecipientProcessing.FAILED },
+        {
+          id: orig.recipientId,
+          processing: RecipientProcessing.FAILED,
+          send_attempted: false,
+          outcome_uncertain: false,
+        },
         {
           processing: RecipientProcessing.PENDING,
           failure_class: null,
           failure_reason: null,
         },
       );
+      if ((res.affected ?? 0) === 0) {
+        refusedUncertain =
+          (await mgr.count(CampaignRecipient, {
+            where: { id: orig.recipientId, send_attempted: true },
+          })) > 0 ||
+          (await mgr.count(CampaignRecipient, {
+            where: { id: orig.recipientId, outcome_uncertain: true },
+          })) > 0;
+      }
       if ((res.affected ?? 0) > 0) {
         // Give the slot back to the run's queue.
         await mgr
@@ -216,13 +234,33 @@ export class CampaignDlqService {
       }
     });
 
-    await this.queue.enqueueCampaignRecipient({
-      tenantId: orig.tenantId,
-      campaignId: orig.campaignId,
-      runId: orig.runId,
-      recipientId: orig.recipientId,
-      correlationId: data.correlationId,
-    });
+    if (refusedUncertain) {
+      await this.audit(
+        'campaigns.dlq.replay',
+        jobId,
+        'refused_outcome_uncertain',
+        data.correlationId,
+      );
+      throw new AppError(ErrorCode.CONFLICT, {
+        message:
+          'This recipient may already have received the message (the send outcome is unknown). It was not replayed; discard it after verifying delivery.',
+      });
+    }
+
+    // A FRESH jobId is required: the failed original is retained for days under
+    // the deterministic id, and re-adding that id is a silent no-op [IDM-03].
+    await this.queue.enqueueCampaignRecipient(
+      {
+        tenantId: orig.tenantId,
+        campaignId: orig.campaignId,
+        runId: orig.runId,
+        recipientId: orig.recipientId,
+        correlationId: data.correlationId,
+      },
+      {
+        jobId: `campaign-recipient-${orig.runId}-${orig.recipientId}-replay-${Date.now()}`,
+      },
+    );
 
     // Remove only after a confirmed enqueue. Removal failure is surfaced, not
     // swallowed: with the claim held, a retained entry is safe to replay again,

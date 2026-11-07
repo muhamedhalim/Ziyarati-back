@@ -51,6 +51,21 @@ describe('RecipientDeliveryService — FND-004 tenant-scoped receipt matching', 
     );
   });
 
+  it('[IDM-13] a BOUNCED report only applies to a recipient that is not yet DELIVERED / READ', async () => {
+    manager.findOne.mockResolvedValueOnce({ id: 'r1', run: { id: 'run-1' } });
+    await service.recordDelivery({
+      providerRef: 'wamid.b',
+      event: RecipientDelivery.BOUNCED,
+      tenantId: 'tenant-a',
+    });
+    const where = manager.update.mock.calls[0][1];
+    const allowed = JSON.stringify(where.delivery);
+    expect(allowed).toContain(RecipientDelivery.NONE);
+    expect(allowed).toContain(RecipientDelivery.ACCEPTED);
+    expect(allowed).not.toContain(RecipientDelivery.DELIVERED);
+    expect(allowed).not.toContain(RecipientDelivery.READ);
+  });
+
   it('a foreign-tenant provider_ref is refused (recipient-not-found, not applied)', async () => {
     // The tenant-scoped query finds nothing for tenant-a, even though the
     // row genuinely exists (for tenant-b) — exactly like every other

@@ -54,6 +54,14 @@ export class NotificationLog {
   claimed_at?: Date;
 
   /**
+   * IDM-06/07 - set just before the Meta request of a claimed (queued) send. A
+   * stale SENDING row carrying it is an UNKNOWN outcome, parked SEND_UNCERTAIN
+   * instead of being re-sent.
+   */
+  @Column({ type: 'boolean', default: false })
+  send_attempted!: boolean;
+
+  /**
    * Caller-supplied business key (e.g. `workflow-action:{runId}:{actionIndex}`)
    * — partial-unique (see migration `WorkflowActionSourceRef1730016000000`) so
    * the DATABASE rejects a second row for the same business operation, giving

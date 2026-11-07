@@ -382,6 +382,90 @@ describe('CampaignDispatchService.dispatch', () => {
     );
   });
 
+  describe('[IDM-01/02] duplicate-send protection', () => {
+    it('takes the send_attempted marker BEFORE calling the provider', async () => {
+      const order: string[] = [];
+      recipients.update.mockImplementation(async (_w: unknown, set: any) => {
+        if (set?.send_attempted === true) order.push('guard');
+        return { affected: 1 };
+      });
+      send.mockImplementation(async () => {
+        order.push('send');
+        return { success: true, providerRef: 'wamid.1' };
+      });
+      await service.dispatch(TENANT, RUN, RECIPIENT);
+      expect(order).toEqual(['guard', 'send']);
+    });
+
+    it('does NOT call the provider when another attempt already holds the marker', async () => {
+      recipients.update.mockResolvedValueOnce({ affected: 0 });
+      const res = await service.dispatch(TENANT, RUN, RECIPIENT);
+      expect(res).toEqual({ status: 'noop', reason: 'send-already-attempted' });
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('an ambiguous outcome (timeout after connect) is parked UNCERTAIN: no throw, no retry, no resend', async () => {
+      send.mockResolvedValueOnce({
+        success: false,
+        ambiguous: true,
+        error: 'Meta API timeout',
+      });
+      const res = await service.dispatch(TENANT, RUN, RECIPIENT);
+      expect(res).toMatchObject({ status: 'uncertain' });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(manager.update).toHaveBeenCalledWith(
+        CampaignRecipient,
+        expect.anything(),
+        expect.objectContaining({
+          processing: RecipientProcessing.FAILED,
+          outcome_uncertain: true,
+        }),
+      );
+      // never reset to PENDING (which is what made the old retry resend)
+      expect(recipients.update).not.toHaveBeenCalledWith(
+        { id: RECIPIENT },
+        expect.objectContaining({ processing: RecipientProcessing.PENDING }),
+      );
+    });
+
+    it('a provider that throws after the marker is taken is treated as UNKNOWN for WhatsApp, not retried', async () => {
+      send.mockRejectedValueOnce(new Error('db blip after Meta accepted'));
+      const res = await service.dispatch(TENANT, RUN, RECIPIENT);
+      expect(res).toMatchObject({ status: 'uncertain' });
+    });
+
+    it('a DEFINITIVE transient refusal clears the marker so the retry may send', async () => {
+      send.mockResolvedValueOnce({ success: false, transient: true, error: '429 rate' });
+      await expect(service.dispatch(TENANT, RUN, RECIPIENT)).rejects.toBeInstanceOf(
+        TransientDispatchError,
+      );
+      expect(recipients.update).toHaveBeenCalledWith(
+        { id: RECIPIENT },
+        expect.objectContaining({ send_attempted: false, dispatch_started_at: null }),
+      );
+    });
+
+    it('the claim excludes recipients whose send was already attempted', async () => {
+      const qb = createMockQueryBuilder();
+      qb.execute.mockResolvedValue({ affected: 1 });
+      recipients.createQueryBuilder.mockReturnValue(qb);
+      send.mockResolvedValueOnce({ success: true, providerRef: 'wamid.2' });
+      await service.dispatch(TENANT, RUN, RECIPIENT);
+      expect(qb.andWhere).toHaveBeenCalledWith('send_attempted = false');
+    });
+
+    it('parkStaleAttempts parks orphaned in-flight sends as UNCERTAIN (never back to PENDING)', async () => {
+      recipients.find.mockResolvedValueOnce([{ id: 'r9', run: { id: RUN } }]);
+      const res = await service.parkStaleAttempts();
+      expect(res).toEqual({ parked: 1 });
+      expect(manager.update).toHaveBeenCalledWith(
+        CampaignRecipient,
+        expect.anything(),
+        expect.objectContaining({ outcome_uncertain: true }),
+      );
+    });
+  });
+
   it('markDeadLettered reconciles a poison recipient to terminal FAILED + completion', async () => {
     await expect(
       service.markDeadLettered(RUN, RECIPIENT, 'exhausted'),

@@ -199,11 +199,14 @@ export class MetaWhatsappProvider implements WhatsappMessageProvider {
       const json = (await res.json().catch(() => ({}))) as MetaResponse;
       if (res.ok) {
         const id = json.messages?.[0]?.id;
+        // 2xx means Meta ACCEPTED the request; with no readable id we cannot link
+        // the message to a wamid, but it may well be delivered — never a blind retry.
         return id
           ? { success: true, providerMessageId: id }
           : {
               success: false,
               error: 'Meta accepted but returned no message id',
+              ambiguous: true,
             };
       }
       const errMsg = json.error?.message ?? `Meta API HTTP ${res.status}`;
@@ -212,6 +215,11 @@ export class MetaWhatsappProvider implements WhatsappMessageProvider {
         success: false,
         error: `${res.status}: ${errMsg}`,
         errorCode: json.error?.code,
+        // A 5xx (or Meta's generic 131000) is not a refusal: Meta may have
+        // processed the request before failing. 4xx / throttling are definite.
+        ...(isAmbiguousHttpFailure(res.status, json.error?.code)
+          ? { ambiguous: true }
+          : {}),
       };
     } catch (err) {
       const message =
@@ -312,6 +320,18 @@ const PRE_CONNECT_CODES = new Set([
   'ENETUNREACH',
   'UND_ERR_CONNECT_TIMEOUT',
 ]);
+/**
+ * A non-2xx answer whose outcome is still unknown: Meta's own server error or
+ * its generic "something went wrong" (131000). 4xx answers and the throttling
+ * codes are definite refusals (nothing was sent) and stay retryable.
+ */
+export function isAmbiguousHttpFailure(
+  status: number,
+  errorCode?: number,
+): boolean {
+  return status >= 500 || errorCode === 131000;
+}
+
 export function neverReachedMeta(err: unknown): boolean {
   const e = err as { name?: string; code?: string; cause?: { code?: string } };
   if (e?.name === 'AbortError') return false;

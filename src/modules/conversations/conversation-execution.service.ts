@@ -49,6 +49,7 @@ export class ConversationExecutionService {
     userId: string,
     conversationId: string,
     dto: SendMessageDto,
+    opts: { clientKey?: string } = {},
   ): Promise<Message> {
     const senderType = dto.senderType ?? SENDER_TYPE.AGENT;
     const messageType = dto.messageType ?? MESSAGE_TYPE.TEXT;
@@ -86,6 +87,7 @@ export class ConversationExecutionService {
               : undefined,
           content: dto.content,
           message_type: messageType,
+          client_key: opts.clientKey ?? null,
         }),
       );
 
@@ -103,6 +105,13 @@ export class ConversationExecutionService {
     });
 
     return this.reload(tenantId, created.id);
+  }
+
+  /** The message a tenant already stored under this client key, if any (idempotent replay). */
+  findByClientKey(tenantId: string, clientKey: string): Promise<Message | null> {
+    return this.dataSource.getRepository(Message).findOne({
+      where: { tenant: { id: tenantId }, client_key: clientKey },
+    });
   }
 
   /** Broadcast the same message to multiple conversations (per-conversation results). */

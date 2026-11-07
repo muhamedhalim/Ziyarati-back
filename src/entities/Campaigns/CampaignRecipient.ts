@@ -99,6 +99,25 @@ export class CampaignRecipient {
   @Column({ type: 'timestamptz', nullable: true })
   dlq_recorded_at?: Date | null;
 
+  /**
+   * IDM-01/02 — set atomically BEFORE the provider call. While true no other
+   * attempt may call the provider for this recipient; cleared only when the
+   * provider definitively refused the message (so a retry is safe).
+   */
+  @Column({ type: 'boolean', default: false })
+  send_attempted!: boolean;
+
+  /** When `send_attempted` was taken — input of the stale-attempt sweep. */
+  @Column({ type: 'timestamptz', nullable: true })
+  dispatch_started_at?: Date | null;
+
+  /**
+   * The provider call timed out / was reset after connecting: the message MAY
+   * have been delivered. Never auto-resent; surfaced to staff instead.
+   */
+  @Column({ type: 'boolean', default: false })
+  outcome_uncertain!: boolean;
+
   @CreateDateColumn()
   created_at!: Date;
 }

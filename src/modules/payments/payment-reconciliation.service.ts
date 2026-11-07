@@ -401,6 +401,20 @@ export class PaymentReconciliationService {
       }
     }
 
+    // IDM-17: confirm() and the webhook refuse to book a real gateway's PAID
+    // without the captured figures; the sweep must too. Absent figures leave the
+    // payment PENDING for the next run instead of booking an unverified amount.
+    if (
+      verify.status === 'paid' &&
+      this.gateways.resolve(payment.gateway).reportsCapturedAmount !== false &&
+      (verify.capturedMinorUnits == null || !verify.capturedCurrency)
+    ) {
+      this.logger.error(
+        `Payment ${payment.id}: gateway reports PAID but not the captured amount/currency - left PENDING`,
+      );
+      return 'stillPending';
+    }
+
     // Phase B: decide + apply under the payment row lock, re-checking state.
     const applied = await this.dataSource.transaction(async (m) => {
       const repo = m.getRepository(Payment);

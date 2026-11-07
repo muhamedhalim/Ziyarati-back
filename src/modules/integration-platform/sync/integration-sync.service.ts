@@ -599,8 +599,8 @@ export class IntegrationSyncService {
     let requeued = 0;
     for (const job of stale) {
       await this.queue
-        .enqueueIntegrationSync({ tenantId: (job.tenant as Tenant)?.id ?? null, syncJobId: job.id })
-        .then(() => (requeued += 1))
+        .recoverIntegrationSync({ tenantId: (job.tenant as Tenant)?.id ?? null, syncJobId: job.id })
+        .then((queued) => { if (queued) requeued += 1; })
         .catch(() => undefined);
     }
     return requeued;

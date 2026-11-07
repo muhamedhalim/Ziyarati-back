@@ -1,5 +1,7 @@
+import { parseIdempotencyKey } from '../../common/http/idempotency-key';
 import {
   Body,
+  Headers,
   Controller,
   Delete,
   Get,
@@ -689,12 +691,15 @@ no recipient supplied (400), recipient not found (404).
   send(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: SendTemplateMessageDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ) {
-    return this.execution.sendTemplateMessage(
-      this.ctx.requireTenantId(),
-      id,
-      dto,
-    );
+    // IDM-08: with an Idempotency-Key a repeat / retry never sends twice.
+    // Without one the previous behaviour is unchanged (older clients).
+    const key = parseIdempotencyKey(idempotencyKey);
+    const tenantId = this.ctx.requireTenantId();
+    return key
+      ? this.execution.sendTemplateMessageOnce(tenantId, id, dto, key)
+      : this.execution.sendTemplateMessage(tenantId, id, dto);
   }
 
   @ApiOperation({

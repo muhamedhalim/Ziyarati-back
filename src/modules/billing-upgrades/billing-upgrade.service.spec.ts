@@ -270,6 +270,7 @@ describe('BillingUpgradeService', () => {
         payment: { id: 'pay-1', gateway_payment_id: 'gw-1', status: 'PENDING' },
         redirectUrl: 'https://pay.example/checkout/1',
       });
+      dataSource.query.mockResolvedValueOnce([{ paymentId: null }]); // previous payment lookup
       dataSource.query.mockResolvedValueOnce([[], 1]); // link succeeds
       requests.findOne.mockResolvedValueOnce({ id: 'req-1', payment: { id: 'pay-1', status: 'PENDING' } });
 
@@ -277,7 +278,12 @@ describe('BillingUpgradeService', () => {
 
       expect(payments.create).toHaveBeenCalledWith(
         't1',
-        expect.objectContaining({ amount: 150.5, currency: 'SAR' }),
+        expect.objectContaining({
+          amount: 150.5,
+          currency: 'SAR',
+          // [IDM-17] deterministic: concurrent attempts converge on ONE payment
+          idempotencyKey: 'bu:req-1:first',
+        }),
         // Phase 1.5 (plan §12) — this charge is the clinic paying the
         // platform, not a patient payment: must bypass the merchant gate
         // and never carry a marketplace split.

@@ -19,6 +19,8 @@ export interface StaffWhatsappReplyResult {
   dispatchedToWhatsapp: boolean;
   /** When the AI is silenced until, or `null` when automatic takeover is off. */
   aiPausedUntil: Date | null;
+  /** True when this is the stored result of an earlier request with the same Idempotency-Key. */
+  replayed?: boolean;
 }
 
 /**
@@ -61,7 +63,19 @@ export class StaffWhatsappReplyService {
     userId: string,
     conversationId: string,
     content: string,
+    /** Optional client Idempotency-Key: a repeat returns the stored reply and sends nothing. */
+    idempotencyKey?: string,
   ): Promise<StaffWhatsappReplyResult> {
+    if (idempotencyKey) {
+      // Tenant-scoped (UQ_messages_tenant_client_key): another clinic's identical
+      // key is a different reply.
+      const prior = await this.timeline.findByClientKey(
+        tenantId,
+        idempotencyKey,
+      );
+      if (prior) return this.replay(conversationId, prior);
+    }
+
     const conversation = await this.conversations.findOne(
       tenantId,
       conversationId,
@@ -86,12 +100,30 @@ export class StaffWhatsappReplyService {
       });
     }
 
-    const message = await this.timeline.sendMessage(
-      tenantId,
-      userId,
-      conversationId,
-      { content, senderType: SENDER_TYPE.AGENT },
-    );
+    let message: Message;
+    try {
+      message = await this.timeline.sendMessage(
+        tenantId,
+        userId,
+        conversationId,
+        { content, senderType: SENDER_TYPE.AGENT },
+        { clientKey: idempotencyKey },
+      );
+    } catch (err) {
+      // A concurrent request with the same key won the unique index: that one
+      // delivers; this one only returns its result.
+      if (
+        idempotencyKey &&
+        (err as { code?: string })?.code === '23505'
+      ) {
+        const prior = await this.timeline.findByClientKey(
+          tenantId,
+          idempotencyKey,
+        );
+        if (prior) return this.replay(conversationId, prior);
+      }
+      throw err;
+    }
 
     const aiPausedUntil = await this.takeover.stampStaffReply(
       tenantId,
@@ -118,6 +150,17 @@ export class StaffWhatsappReplyService {
       conversationId,
       dispatchedToWhatsapp,
       aiPausedUntil,
+    };
+  }
+
+  /** The stored result of an earlier request: nothing is saved or sent again. */
+  private replay(conversationId: string, prior: Message): StaffWhatsappReplyResult {
+    return {
+      message: prior,
+      conversationId,
+      dispatchedToWhatsapp: Boolean(prior.wa_message_id),
+      aiPausedUntil: null,
+      replayed: true,
     };
   }
 }

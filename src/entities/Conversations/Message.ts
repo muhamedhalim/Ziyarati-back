@@ -45,6 +45,13 @@ export class Message {
   @Column({ length: 255, nullable: true })
   wa_message_id?: string;
 
+  /**
+   * Optional client Idempotency-Key (staff WhatsApp reply). UNIQUE per tenant
+   * through the partial index UQ_messages_tenant_client_key (migration).
+   */
+  @Column({ type: 'varchar', length: 128, nullable: true })
+  client_key?: string | null;
+
   @CreateDateColumn()
   created_at!: Date;
 }

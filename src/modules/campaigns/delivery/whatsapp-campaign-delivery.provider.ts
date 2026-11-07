@@ -69,6 +69,16 @@ export class WhatsappCampaignDeliveryProvider implements CampaignDeliveryProvide
         return { success: true, providerRef: result.providerMessageId };
       }
 
+      // A timeout / reset after connecting: Meta may have delivered. Surface it so
+      // the dispatcher parks the recipient instead of resending (IDM-01).
+      if (result.ambiguous === true) {
+        return {
+          success: false,
+          error: result.error ?? 'WhatsApp outcome unknown',
+          ambiguous: true,
+        };
+      }
+
       // Meta's numeric code, when the send reported one, decides retry vs not
       // (the same classifier the notification path uses). Without a code the
       // failure stays unclassified and the dispatcher's text heuristic applies

@@ -48,6 +48,11 @@ export interface CampaignDeliveryResult {
    * heuristically classifies from the `error` text.
    */
   transient?: boolean;
+  /**
+   * The request may have reached the provider but its outcome is unknown (timeout
+   * or reset after connecting). The dispatcher must NEVER resend automatically.
+   */
+  ambiguous?: boolean;
 }
 
 export interface CampaignDeliveryProvider {

@@ -316,6 +316,39 @@ describe('WorkflowActionExecutor', () => {
       expect(res).toMatchObject({ status: 'SUCCEEDED' });
     });
 
+    it('[IDM-14] a retry of an action whose first attempt was UNCERTAIN / FAILED reports FAILED (never "sent") and still does not resend', async () => {
+      for (const status of ['SEND_UNCERTAIN', 'FAILED']) {
+        whatsappExecution.claimBySourceRef.mockResolvedValueOnce({
+          claimed: false,
+          log: { id: 'log-1', status },
+        });
+        const res = await run({
+          type: WORKFLOW_ACTION_TYPE.WHATSAPP,
+          config: { text: 'hi' },
+        });
+        expect(res).toMatchObject({ status: 'FAILED' });
+      }
+      expect(whatsappMessaging.sendSession).not.toHaveBeenCalled();
+    });
+
+    it('[IDM-14] an ambiguous send is finalized SEND_UNCERTAIN, not FAILED', async () => {
+      whatsappMessaging.sendSession.mockResolvedValueOnce({
+        success: false,
+        error: 'Meta API timeout',
+        ambiguous: true,
+      });
+      const res = await run({
+        type: WORKFLOW_ACTION_TYPE.WHATSAPP,
+        config: { text: 'hi' },
+      });
+      expect(whatsappExecution.finalizeBySourceRef).toHaveBeenCalledWith(
+        'log-1',
+        WHATSAPP_DELIVERY_STATUS.UNCERTAIN,
+        expect.any(Object),
+      );
+      expect(res).toMatchObject({ status: 'FAILED', detail: expect.stringContaining('unknown') });
+    });
+
     it('finalizes the claim as FAILED (not left dangling) when no usable WhatsApp account resolves', async () => {
       whatsappRouter.resolveForSend.mockRejectedValueOnce(
         new Error('no account'),

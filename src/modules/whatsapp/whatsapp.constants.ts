@@ -126,6 +126,11 @@ export const WHATSAPP_DELIVERY_STATUS = {
   DELIVERED: 'DELIVERED',
   READ: 'READ',
   FAILED: 'FAILED',
+  /**
+   * The Meta request timed out / was reset after connecting (or a worker died
+   * mid-send): the message MAY have been delivered. Never auto-resent.
+   */
+  UNCERTAIN: 'SEND_UNCERTAIN',
 } as const;
 
 export type WhatsappDeliveryStatus =

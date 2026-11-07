@@ -955,10 +955,25 @@ export class WhatsappInboundAiService {
       await this.markReplySuppressed(tenantId, mirroredMessageId);
       return false;
     }
-    if (
-      mirroredMessageId &&
-      (await this.alreadySent(tenantId, mirroredMessageId))
-    ) {
+    // IDM-16: if "was this already delivered?" cannot be answered, the reply is
+    // NOT sent (it could be a second copy). The AI answer's job is retried; the
+    // other bot notices are simply not sent.
+    let delivered = false;
+    if (mirroredMessageId) {
+      try {
+        delivered = await this.alreadySent(tenantId, mirroredMessageId);
+      } catch (err) {
+        this.logger.warn(
+          `${this.cid()} could not verify whether the bot reply was already delivered (tenant=${tenantId}) - not sending: ${(err as Error)?.message}`,
+        );
+        this.metrics.recordWhatsappAiReply('failed');
+        if (retryTransient) {
+          throw new ReplyDeliveryRetryError('could not verify prior delivery');
+        }
+        return false;
+      }
+    }
+    if (mirroredMessageId && delivered) {
       this.logger.log(
         `${this.cid()} bot reply already delivered by an earlier attempt — not sending again (tenant=${tenantId})`,
       );
@@ -1058,10 +1073,8 @@ export class WhatsappInboundAiService {
       });
       return Boolean(row?.wa_message_id);
     } catch (err) {
-      this.logger.warn(
-        `${this.cid()} could not check whether a bot reply was already sent (tenant=${tenantId}) — sending: ${(err as Error)?.message}`,
-      );
-      return false;
+      // Fail CLOSED: the caller decides (see sendReply) - never guess "not sent".
+      throw err;
     }
   }
 

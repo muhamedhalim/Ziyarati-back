@@ -118,6 +118,35 @@ describe('RefundService.create — FND-026 admission and re-clamp', () => {
     expect(gateway.refundPayment).toHaveBeenCalled();
   });
 
+  // IDM-04 — a request WITHOUT a client key must still collapse onto one refund.
+  describe('[IDM-04] derived idempotency key', () => {
+    it('looks up an existing refund by a derived key when the client sent none, and returns it (no second gateway refund)', async () => {
+      const existing = { id: 'rf-1', status: 'PENDING' };
+      refunds.findOne.mockResolvedValueOnce(existing);
+
+      const result = await service.create(TENANT, { paymentId: 'pay-1', amount: 60 } as any);
+
+      expect(result).toBe(existing);
+      expect(gateway.refundPayment).not.toHaveBeenCalled();
+      const where = (refunds.findOne.mock.calls[0][0] as any).where;
+      expect(where.idempotency_key).toMatch(/^rf:pay-1:6000:[0-9]+$/);
+    });
+
+    it('a client-supplied key is used as-is (never replaced by the derived one)', async () => {
+      refunds.findOne.mockResolvedValueOnce({ id: 'rf-9', status: 'SUCCEEDED' });
+      await service.create(TENANT, { paymentId: 'pay-1', amount: 60, idempotencyKey: 'mine' } as any);
+      expect((refunds.findOne.mock.calls[0][0] as any).where.idempotency_key).toBe('mine');
+    });
+
+    it('different amounts derive different keys (a corrected amount is not a replay)', async () => {
+      refunds.findOne.mockResolvedValue({ id: 'x', status: 'PENDING' });
+      await service.create(TENANT, { paymentId: 'pay-1', amount: 10 } as any);
+      await service.create(TENANT, { paymentId: 'pay-1', amount: 20 } as any);
+      const keys = refunds.findOne.mock.calls.map((c: any) => c[0].where.idempotency_key);
+      expect(new Set(keys).size).toBe(2);
+    });
+  });
+
   // Phase 1.6 (plan §14) — RefundRecordedEvent, emitted post-commit only.
   describe('RefundRecordedEvent (Phase 1.6 — plan §14)', () => {
     it('emits AFTER the transaction commits, with the cumulative SUCCEEDED total and payment total in MINOR units', async () => {

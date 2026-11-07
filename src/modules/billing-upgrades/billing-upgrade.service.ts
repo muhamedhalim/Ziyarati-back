@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
-import { randomUUID } from 'node:crypto';
 
 import { BillingUpgradeRequest } from '../../entities/BillingUpgrades/BillingUpgradeRequest';
 import { FeatureDefinition } from '../../entities/SaaS-Core/FeatureDefinition';
@@ -336,13 +335,22 @@ export class BillingUpgradeService {
     // (which would incorrectly route platform revenue back to the clinic's
     // own gateway recipient), and is recorded as platform revenue so no clinic
     // settlement can ever claim it.
+    // IDM-17: a key derived from the request (and the payment it is retrying,
+    // if any) so two concurrent "charge" attempts converge on ONE payment - and
+    // one gateway charge - instead of the loser leaving an orphan. A genuine
+    // retry after a failed payment has a different "previous payment" and so a
+    // fresh key.
+    const [prior] = (await this.dataSource.query(
+      `SELECT "paymentId" FROM billing_upgrade_requests WHERE id = $1`,
+      [phase.request.id],
+    )) as Array<{ paymentId: string | null }>;
     const { payment, redirectUrl } = await this.payments.create(
       tenantId,
       {
         amount: this.minorToMajor(Number(phase.request.final_price_minor)),
         currency: phase.request.currency,
         description: this.paymentDescription(phase.request),
-        idempotencyKey: randomUUID(),
+        idempotencyKey: `bu:${phase.request.id}:${prior?.paymentId ?? 'first'}`,
       },
       { purpose: PAYMENT_PURPOSE.BILLING_UPGRADE },
     );

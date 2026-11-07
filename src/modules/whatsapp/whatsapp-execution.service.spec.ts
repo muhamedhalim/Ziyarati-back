@@ -795,6 +795,182 @@ describe('WhatsappExecutionService', () => {
         expect(res).toMatchObject({ status: WHATSAPP_DELIVERY_STATUS.SENT });
       });
 
+      describe('[IDM-08] sendTemplateMessageOnce (Idempotency-Key)', () => {
+        const once = () =>
+          service.sendTemplateMessageOnce(
+            TENANT,
+            'tpl-1',
+            { toWaId: '966500000000' } as any,
+            'key-1',
+          );
+
+        it('first request: inserts a QUEUED row keyed by tenant+key, claims it and sends exactly once', async () => {
+          logs.create.mockImplementation((v: object) => ({ ...v }));
+          logs.save.mockResolvedValueOnce({ id: 'log-1' });
+          const q = logs.createQueryBuilder();
+          (logs.createQueryBuilder as jest.Mock).mockReturnValue(q);
+          (q.execute as jest.Mock).mockResolvedValue({ affected: 1 });
+          (logs.findOneBy as jest.Mock).mockResolvedValue({ id: 'log-1', status: 'SENT' });
+
+          await once();
+
+          expect(logs.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+              status: WHATSAPP_DELIVERY_STATUS.QUEUED,
+              source_ref: `manual-send:${TENANT}:key-1`,
+            }),
+          );
+          expect(messaging.send).toHaveBeenCalledTimes(1);
+        });
+
+        it('a repeat with the same key (unique violation, row already claimed) NEVER sends and returns the current state', async () => {
+          logs.create.mockImplementation((v: object) => ({ ...v }));
+          logs.save.mockRejectedValueOnce(Object.assign(new Error('dup'), { code: '23505' }));
+          (logs.findOneBy as jest.Mock).mockResolvedValue({
+            id: 'log-1',
+            status: WHATSAPP_DELIVERY_STATUS.SENT,
+            provider_ref: 'wamid.first',
+          });
+          const q = logs.createQueryBuilder();
+          (logs.createQueryBuilder as jest.Mock).mockReturnValue(q);
+          (q.execute as jest.Mock).mockResolvedValue({ affected: 0 });
+
+          const res = await once();
+
+          expect(messaging.send).not.toHaveBeenCalled();
+          expect(res).toMatchObject({
+            status: WHATSAPP_DELIVERY_STATUS.SENT,
+            providerMessageId: 'wamid.first',
+            duplicate: true,
+          });
+        });
+
+        it('a send refused before any Meta request settles the claimed row FAILED and rethrows', async () => {
+          logs.create.mockImplementation((v: object) => ({ ...v }));
+          logs.save.mockResolvedValueOnce({ id: 'log-1' });
+          const q = logs.createQueryBuilder();
+          (logs.createQueryBuilder as jest.Mock).mockReturnValue(q);
+          (q.execute as jest.Mock).mockResolvedValue({ affected: 1 });
+          // claim ok, then the template lookup refuses the send
+          templates.getSendableTemplate.mockRejectedValueOnce(new Error('template not approved'));
+
+          await expect(once()).rejects.toThrow('template not approved');
+          expect(q.set).toHaveBeenCalledWith(
+            expect.objectContaining({ status: WHATSAPP_DELIVERY_STATUS.FAILED }),
+          );
+          expect(messaging.send).not.toHaveBeenCalled();
+        });
+      });
+
+      describe('[IDM-06/07/10] ambiguous-safe queued send', () => {
+        const run = () =>
+          service.sendTemplateMessage(
+            TENANT,
+            'tpl-1',
+            { toWaId: '966500000000' } as any,
+            { logId: 'log-1' },
+          );
+        const claimOk = () => {
+          const q = logs.createQueryBuilder();
+          (logs.createQueryBuilder as jest.Mock).mockReturnValue(q);
+          (q.execute as jest.Mock).mockResolvedValue({ affected: 1 });
+          (logs.findOneBy as jest.Mock).mockResolvedValue({ id: 'log-1' });
+          return q;
+        };
+
+        it('marks send_attempted BEFORE calling Meta', async () => {
+          claimOk();
+          const order: string[] = [];
+          (logs.update as jest.Mock).mockImplementation(async (_w, set: any) => {
+            if (set.send_attempted === true) order.push('marker');
+            return { affected: 1 };
+          });
+          messaging.send.mockImplementationOnce(async () => {
+            order.push('send');
+            return { success: true, providerMessageId: 'wamid.1' };
+          });
+          await run();
+          expect(order).toEqual(['marker', 'send']);
+        });
+
+        it('an ambiguous outcome parks the row SEND_UNCERTAIN (never QUEUED/FAILED) and still reports FAILED+ambiguous', async () => {
+          claimOk();
+          messaging.send.mockResolvedValueOnce({
+            success: false,
+            error: 'Meta API timeout',
+            ambiguous: true,
+          });
+          const res = await run();
+          expect(logs.update).toHaveBeenCalledWith(
+            { id: 'log-1' },
+            expect.objectContaining({ status: WHATSAPP_DELIVERY_STATUS.UNCERTAIN }),
+          );
+          expect(res).toMatchObject({ status: 'FAILED', ambiguous: true });
+        });
+
+        it('a DEFINITE transient refusal (throttle) goes back to QUEUED with the marker cleared, so the retry can resend', async () => {
+          claimOk();
+          messaging.send.mockResolvedValueOnce({
+            success: false,
+            error: '400: throttled',
+            errorCode: 130429,
+          });
+          await run();
+          expect(logs.update).toHaveBeenCalledWith(
+            { id: 'log-1' },
+            expect.objectContaining({
+              status: WHATSAPP_DELIVERY_STATUS.QUEUED,
+              send_attempted: false,
+            }),
+          );
+        });
+
+        it('a permanent refusal is FAILED, not re-queued', async () => {
+          claimOk();
+          messaging.send.mockResolvedValueOnce({
+            success: false,
+            error: '400: template paused',
+            errorCode: 132015,
+          });
+          await run();
+          expect(logs.update).toHaveBeenCalledWith(
+            { id: 'log-1' },
+            expect.objectContaining({ status: WHATSAPP_DELIVERY_STATUS.FAILED }),
+          );
+        });
+
+        it('[IDM-10] Meta accepted but the log write fails: reports SENT with the wamid (no throw => no retry / email fallback)', async () => {
+          claimOk();
+          messaging.send.mockResolvedValueOnce({
+            success: true,
+            providerMessageId: 'wamid.ok',
+          });
+          (logs.update as jest.Mock).mockImplementation(async (_w, set: any) => {
+            if (set.status === WHATSAPP_DELIVERY_STATUS.SENT)
+              throw new Error('db down');
+            return { affected: 1 };
+          });
+          const res = await run();
+          expect(res).toMatchObject({
+            status: WHATSAPP_DELIVERY_STATUS.SENT,
+            providerMessageId: 'wamid.ok',
+            persistFailed: true,
+          });
+        });
+
+        it('a stale SENDING row whose provider call was started is parked SEND_UNCERTAIN, not re-sent', async () => {
+          const q = logs.createQueryBuilder();
+          (logs.createQueryBuilder as jest.Mock).mockReturnValue(q);
+          (q.execute as jest.Mock).mockResolvedValue({ affected: 0 });
+          const res = await run();
+          expect(messaging.send).not.toHaveBeenCalled();
+          expect(q.set).toHaveBeenCalledWith({
+            status: WHATSAPP_DELIVERY_STATUS.UNCERTAIN,
+          });
+          expect(res).toMatchObject({ duplicate: true });
+        });
+      });
+
       it('skips the send entirely when the claim affects zero rows (already claimed/handled — redelivered job)', async () => {
         const qb = logs.createQueryBuilder();
         (logs.createQueryBuilder as jest.Mock).mockReturnValue(qb);
@@ -839,7 +1015,7 @@ describe('WhatsappExecutionService', () => {
 
         expect(qb.where).toHaveBeenCalledWith(
           expect.stringContaining(
-            'status = :sending AND (claimed_at IS NULL OR claimed_at < :staleCutoff)',
+            'status = :sending AND send_attempted = false AND (claimed_at IS NULL OR claimed_at < :staleCutoff)',
           ),
           expect.objectContaining({ logId: 'log-1', tenantId: TENANT }),
         );

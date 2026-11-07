@@ -48,8 +48,9 @@ export interface WhatsappSendResult {
    * The request may have REACHED Meta but no answer came back (timeout, a
    * connection reset mid-request). Meta has no idempotency key for messages, so
    * resending could deliver the message twice: callers must not retry this
-   * automatically. False/absent when the failure is certain (an HTTP answer, or
-   * a connection that was never established).
+   * automatically. Also set for a 2xx without a message id and for a 5xx /
+   * Meta 131000 answer (Meta may have processed it first). False/absent when the
+   * failure is certain (a 4xx refusal, or a connection never established).
    */
   ambiguous?: boolean;
 }

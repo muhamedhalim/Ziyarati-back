@@ -49,6 +49,10 @@ import { COEXISTENCE_SYNC_STATUS } from './whatsapp.constants';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
+/** How long a delivery report for a not-yet-known wamid is retried (job age, not a DB timestamp). */
+export const STATUS_LINK_GRACE_MS = 30_000;
+export const STATUS_LINK_RETRY_MS = 5_000;
+
 /**
  * Prefix of the idempotency key of every event created through the
  * AUTHENTICATED admin API (`POST /whatsapp/webhooks`) rather than received,
@@ -338,7 +342,8 @@ export class WhatsappWebhookService {
   private async applyDeliveryStatuses(
     body: WhatsappWebhookBody,
     tenantId: string,
-  ): Promise<void> {
+  ): Promise<{ unlinked: number }> {
+    let unlinked = 0;
     const value = this.firstChangeValue(body);
     const statuses = (value?.statuses ?? []) as Array<{
       id?: string;
@@ -348,30 +353,45 @@ export class WhatsappWebhookService {
     for (const st of statuses) {
       if (!st?.id) continue;
       const notifEvent = this.mapDeliveryStatus(st.status);
-      if (notifEvent)
+      let linked = false;
+      if (notifEvent) {
         // Scoped to THIS event's tenant: a status can only move a row of the
         // clinic whose number Meta delivered it for. Meta's own reason for an
         // asynchronous failure (e.g. 131026 undeliverable) is kept — before,
         // only "FAILED" survived and nobody could tell why.
-        await this.notifDelivery.recordDelivery(st.id, notifEvent, {
+        const r = await this.notifDelivery.recordDelivery(st.id, notifEvent, {
           tenantId,
           errorCode: st.errors?.[0]?.code,
           errorTitle: st.errors?.[0]?.title,
         });
+        linked ||= !!r?.updated || r?.reason === 'no-forward-transition';
+      }
 
       const recipientEvent = this.mapRecipientDelivery(st.status);
       if (recipientEvent) {
         // FND-004 — tenantId is THIS webhook event's own resolved tenant
         // (event.tenant.id, above), never client input.
-        await this.recipientDelivery.recordDelivery({
+        const r = await this.recipientDelivery.recordDelivery({
           providerRef: st.id,
           event: recipientEvent,
           tenantId,
         });
+        linked ||=
+          !!r?.updated ||
+          r?.reason === 'no-forward-transition' ||
+          r?.reason === 'already-bounced-or-delivered';
       }
 
-      await this.applyMessageTimelineStatus(tenantId, st.id, st.status);
+      linked ||= await this.applyMessageTimelineStatus(
+        tenantId,
+        st.id,
+        st.status,
+      );
+      // IDM-11: a delivered / read / failed report for a wamid no table knows YET
+      // (our post-send write has not landed) must not be lost.
+      if (!linked && st.status !== 'sent') unlinked += 1;
     }
+    return { unlinked };
   }
 
   /**
@@ -386,20 +406,21 @@ export class WhatsappWebhookService {
     tenantId: string,
     waMessageId: string,
     status?: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (status !== 'delivered' && status !== 'read' && status !== 'failed')
-      return;
+      return false;
 
     const message = await this.messages.findOne({
       where: { tenant: { id: tenantId }, wa_message_id: waMessageId },
     });
-    if (!message) return;
+    if (!message) return false;
 
     if (status === 'delivered')
       await this.messageStatus.markDelivered(tenantId, message.id);
     else if (status === 'read')
       await this.messageStatus.markRead(tenantId, message.id);
     else await this.messageStatus.markFailed(tenantId, message.id);
+    return true;
   }
 
   private mapDeliveryStatus(status?: string): DeliveryStatus | null {
@@ -544,7 +565,7 @@ export class WhatsappWebhookService {
     }
     row.processed = false;
     const saved = await this.webhooks.save(row);
-    await this.queue.enqueueWhatsappWebhook({ webhookEventId: id, tenantId });
+    await this.queue.retryWhatsappWebhook({ webhookEventId: id, tenantId });
     return saved;
   }
 
@@ -559,7 +580,8 @@ export class WhatsappWebhookService {
    */
   async processEvent(
     webhookEventId: string,
-  ): Promise<{ processed: boolean; reason?: string }> {
+    opts: { jobAgeMs?: number } = {},
+  ): Promise<{ processed: boolean; reason?: string; retryAfterMs?: number }> {
     const event = await this.webhooks.findOne({
       where: { id: webhookEventId },
       relations: { tenant: true },
@@ -585,9 +607,24 @@ export class WhatsappWebhookService {
     const body = event.payload as WhatsappWebhookBody;
 
     switch (event.event_type) {
-      case 'message_status':
-        await this.applyDeliveryStatuses(body, tenantId);
+      case 'message_status': {
+        const { unlinked } = await this.applyDeliveryStatuses(body, tenantId);
+        // IDM-11: Meta can report delivered / read before our send path has
+        // stored the wamid. For a short grace period the event is NOT marked
+        // processed; the worker re-runs it (every handler is forward-only).
+        if (
+          unlinked > 0 &&
+          opts.jobAgeMs !== undefined &&
+          opts.jobAgeMs < STATUS_LINK_GRACE_MS
+        ) {
+          return {
+            processed: false,
+            reason: 'status-not-linked',
+            retryAfterMs: STATUS_LINK_RETRY_MS,
+          };
+        }
         break;
+      }
       case 'messages': {
         const value = this.firstChangeValue(body);
         if (value) await this.inboundAi.handleInboundValue(tenantId, value);

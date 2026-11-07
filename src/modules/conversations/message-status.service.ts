@@ -53,7 +53,25 @@ export class MessageStatusService {
       tenant: { id: tenantId } as Tenant,
       status,
     });
-    return repo.save(row);
+    try {
+      return await repo.save(row);
+    } catch (err) {
+      // IDM-13: uq_message_status(messageId, status) - a duplicate webhook for a
+      // status already recorded (two FAILED reports) is a no-op, not a failure
+      // that retries the whole webhook job. Only outside a caller's transaction:
+      // inside one, the transaction is already aborted.
+      if (!manager && (err as { code?: string })?.code === '23505') {
+        const existing = await repo.findOne({
+          where: {
+            message: { id: messageId },
+            tenant: { id: tenantId },
+            status,
+          },
+        });
+        if (existing) return existing;
+      }
+      throw err;
+    }
   }
 
   /** Records that a message was read (READ). */

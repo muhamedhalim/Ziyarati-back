@@ -217,6 +217,44 @@ describe('MetaWhatsappProvider — template parameters', () => {
     ).resolves.toMatchObject({ success: false, ambiguous: false });
   });
 
+  it('[IDM-05] a 2xx with no message id is ambiguous (Meta accepted it; never a blind retry)', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) });
+    await expect(
+      provider.send({ ...base, templateParameters: [] }),
+    ).resolves.toMatchObject({ success: false, ambiguous: true });
+  });
+
+  it('[IDM-05] a 5xx answer is ambiguous; a 4xx / throttle answer is a definite refusal', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 502,
+      json: async () => ({ error: { message: 'bad gateway' } }),
+    });
+    await expect(
+      provider.send({ ...base, templateParameters: [] }),
+    ).resolves.toMatchObject({ success: false, ambiguous: true });
+
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      json: async () => ({ error: { message: 'rate', code: 130429 } }),
+    });
+    const refused = await provider.send({ ...base, templateParameters: [] });
+    expect(refused.success).toBe(false);
+    expect(refused.ambiguous).toBeFalsy();
+  });
+
+  it('[IDM-05] Meta generic 131000 is ambiguous even on a 4xx status', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      json: async () => ({ error: { message: 'something went wrong', code: 131000 } }),
+    });
+    await expect(
+      provider.send({ ...base, templateParameters: [] }),
+    ).resolves.toMatchObject({ success: false, ambiguous: true });
+  });
+
   it('a reset after connecting is ambiguous', async () => {
     fetchMock.mockRejectedValueOnce(
       Object.assign(new TypeError('fetch failed'), {

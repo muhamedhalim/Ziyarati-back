@@ -90,7 +90,11 @@ import {
   AppointmentRescheduledEvent,
   AppointmentUpdatedEvent,
 } from '../../events/appointment.events';
-import { CAPTURED_PAYMENT_STATUSES_SQL, COLLECTED_PAYMENT_STATUSES_SQL } from '../payments/payment-status-sql';
+import {
+  CAPTURED_PAYMENT_STATUSES_SQL,
+  COLLECTED_PAYMENT_STATUSES_SQL,
+  inFlightPaymentWindowMinutes,
+} from '../payments/payment-status-sql';
 
 /** Terminal statuses — no further lifecycle transitions are permitted. */
 const TERMINAL_STATUSES: AppointmentStatus[] = [
@@ -1497,7 +1501,7 @@ export class AppointmentsService {
               SELECT 1 FROM payments p
                WHERE p."appointmentId" = a.id
                  AND (p.status IN (${CAPTURED_PAYMENT_STATUSES_SQL})
-                      OR (p.status = 'PENDING' AND p.created_at > now() - interval '30 minutes'))
+                      OR (p.status = 'PENDING' AND p.created_at > now() - interval '${inFlightPaymentWindowMinutes()} minutes'))
             )
           ORDER BY a.created_at ASC
           LIMIT $2`,
@@ -1541,7 +1545,7 @@ export class AppointmentsService {
         `SELECT 1 FROM payments
           WHERE "appointmentId" = $1
             AND (status IN (${CAPTURED_PAYMENT_STATUSES_SQL})
-                 OR (status = 'PENDING' AND created_at > now() - interval '30 minutes'))
+                 OR (status = 'PENDING' AND created_at > now() - interval '${inFlightPaymentWindowMinutes()} minutes'))
           LIMIT 1`,
         [id],
       );

@@ -65,6 +65,12 @@ export class ScheduleRegistrarService
   private async tryRegister(): Promise<boolean> {
     try {
       await this.registerAll();
+      // Best-effort: failing to prune must never mark registration as failed.
+      await this.queue
+        .pruneStaleRepeatables()
+        .catch((e) =>
+          this.logger.warn(`Stale repeatable prune failed: ${(e as Error)?.message}`),
+        );
       return true;
     } catch (err) {
       this.logger.error(

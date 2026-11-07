@@ -287,6 +287,21 @@ export class WorkflowActionExecutor {
       idempotencyKey,
     );
     if (!claim.claimed) {
+      // IDM-14: report what the first attempt really ended as. It is never
+      // re-sent, but a failed / unknown attempt must not read as "sent".
+      const prior = claim.log?.status;
+      if (prior === WHATSAPP_DELIVERY_STATUS.UNCERTAIN) {
+        return {
+          status: 'FAILED',
+          detail: `whatsapp outcome unknown for this action - not re-sent (dedup via ${idempotencyKey})`,
+        };
+      }
+      if (prior === WHATSAPP_DELIVERY_STATUS.FAILED) {
+        return {
+          status: 'FAILED',
+          detail: `whatsapp failed on the first attempt of this action - not re-sent (dedup via ${idempotencyKey})`,
+        };
+      }
       return {
         status: 'SUCCEEDED',
         detail: `whatsapp already sent for this action (dedup via ${idempotencyKey})`,
@@ -326,7 +341,9 @@ export class WorkflowActionExecutor {
       claim.log.id,
       res.success
         ? WHATSAPP_DELIVERY_STATUS.SENT
-        : WHATSAPP_DELIVERY_STATUS.FAILED,
+        : res.ambiguous === true
+          ? WHATSAPP_DELIVERY_STATUS.UNCERTAIN
+          : WHATSAPP_DELIVERY_STATUS.FAILED,
       {
         providerRef: res.providerMessageId,
         error: res.success ? undefined : res.error,
@@ -338,7 +355,13 @@ export class WorkflowActionExecutor {
           status: 'SUCCEEDED',
           detail: `whatsapp sent to ${recipientType.toLowerCase()} (${res.providerMessageId ?? 'ok'})`,
         }
-      : { status: 'FAILED', detail: res.error ?? 'whatsapp send failed' };
+      : {
+          status: 'FAILED',
+          detail:
+            res.ambiguous === true
+              ? `whatsapp outcome unknown (may have been delivered) - not re-sent: ${res.error ?? 'no response'}`
+              : (res.error ?? 'whatsapp send failed'),
+        };
   }
 
   // ── helpers ───────────────────────────────────────────────────────────────

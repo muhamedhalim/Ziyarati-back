@@ -61,7 +61,15 @@ export class NotificationDeliveryService {
       const res = await this.scheduled.update(
         {
           provider_ref: providerRef,
-          delivery_status: Not(DELIVERY_STATUS.FAILED),
+          // IDM-13: a failure report that arrives AFTER delivered / read is stale
+          // or out of order - it must not erase a confirmed delivery.
+          delivery_status: Not(
+            In([
+              DELIVERY_STATUS.FAILED,
+              DELIVERY_STATUS.DELIVERED,
+              DELIVERY_STATUS.READ,
+            ]),
+          ),
           ...scope,
         },
         {
@@ -201,14 +209,11 @@ export class NotificationDeliveryService {
                   `META_DELIVERY_FAILED${opts.errorCode !== undefined ? ` ${opts.errorCode}` : ''}${opts.errorTitle ? `: ${opts.errorTitle}` : ''}`,
                 )
               : 'META_DELIVERY_FAILED';
-          await run(
-            notYet([
-              DELIVERY_STATUS.ACCEPTED,
-              DELIVERY_STATUS.DELIVERED,
-              DELIVERY_STATUS.READ,
-            ]),
-            { delivery_status: DELIVERY_STATUS.FAILED, delivery_error: reason },
-          );
+          // IDM-13: only from "nothing yet" / ACCEPTED - never over DELIVERED / READ.
+          await run(notYet([DELIVERY_STATUS.ACCEPTED]), {
+            delivery_status: DELIVERY_STATUS.FAILED,
+            delivery_error: reason,
+          });
           break;
         }
         default:

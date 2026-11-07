@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
-import { Job } from 'bullmq';
+import { DelayedError, Job, UnrecoverableError } from 'bullmq';
 
 import { QUEUE, workerConcurrency } from '../../queue/queue.constants';
 import { WhatsappWebhookProcessJob } from '../../queue/job-data.interface';
@@ -37,7 +37,7 @@ export class WhatsappWebhookProcessor extends WorkerHost {
     super();
   }
 
-  async process(job: Job<WhatsappWebhookProcessJob>) {
+  async process(job: Job<WhatsappWebhookProcessJob>, token?: string) {
     const data = job.data;
     validateJobPayload(job.name, data);
     this.logger.log(
@@ -46,13 +46,25 @@ export class WhatsappWebhookProcessor extends WorkerHost {
     );
     // Open a tenant context so downstream services (AI bot actor, usage
     // metering) see the same principal/tenant they would on an HTTP request.
-    return runInTenantContext(this.ctx, this.authz, job.name, data, () =>
-      this.webhooks.processEvent(data.webhookEventId),
-    );
+    return runInTenantContext(this.ctx, this.authz, job.name, data, async () => {
+      const result = await this.webhooks.processEvent(data.webhookEventId, {
+        jobAgeMs: Date.now() - job.timestamp,
+      });
+      if (result.reason === 'status-not-linked' && token) {
+        // IDM-11: defer WITHOUT consuming an attempt (not a failure).
+        await job.moveToDelayed(
+          Date.now() + (result.retryAfterMs ?? 5_000),
+          token,
+        );
+        throw new DelayedError();
+      }
+      return result;
+    });
   }
 
   @OnWorkerEvent('failed')
   async onFailed(job: Job, err: Error) {
+    if (err instanceof DelayedError) return; // expected deferral (IDM-11)
     // The event row stays `processed = false`, so it can be re-queued from the
     // admin retry endpoint after the cause is fixed — nothing is lost.
     const data = job?.data as WhatsappWebhookProcessJob | undefined;
@@ -63,7 +75,10 @@ export class WhatsappWebhookProcessor extends WorkerHost {
     );
 
     const exhausted = (job?.attemptsMade ?? 0) >= (job?.opts?.attempts ?? 1);
-    if (!exhausted || !data) return;
+    // An UnrecoverableError (payload validation, worker authorization) fails
+    // the job on attempt 1, so it is never `exhausted` - park it anyway [IDM-18].
+    const permanent = err instanceof UnrecoverableError;
+    if ((!exhausted && !permanent) || !data) return;
     // Beyond this point retries are done and the event just sits `processed =
     // false` with nothing surfacing that fact — park it so the depth alert in
     // QueueMonitorService and the admin DLQ endpoints can see it.

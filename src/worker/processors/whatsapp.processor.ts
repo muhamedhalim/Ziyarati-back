@@ -22,6 +22,7 @@ import { WhatsappExecutionService } from '../../modules/whatsapp/whatsapp-execut
 import { SendTemplateMessageDto } from '../../modules/whatsapp/dto/send-template-message.dto';
 import { WHATSAPP_DELIVERY_STATUS } from '../../modules/whatsapp/whatsapp.constants';
 import { WhatsappCoexistenceSyncService } from '../../modules/whatsapp/meta/whatsapp-coexistence-sync.service';
+import { classifyMetaFailure } from '../../modules/notifications/meta-error-classification';
 
 /**
  * Consumes the `whatsapp` queue (`whatsapp.send` + `whatsapp.retry`). Reuses
@@ -93,9 +94,17 @@ export class WhatsappProcessor extends WorkerHost {
           sendData.logId ? { logId: sendData.logId } : undefined,
         );
         if (result?.status === WHATSAPP_DELIVERY_STATUS.FAILED) {
-          // The execution service already recorded this outcome on the
-          // notification log — throwing here is purely what drives BullMQ's
-          // attempts/backoff; it does not duplicate that persistence.
+          // IDM-07: only a DEFINITE transient refusal is worth another attempt
+          // (the seam parked the row back in QUEUED for it). An ambiguous
+          // outcome (Meta may have delivered) is parked SEND_UNCERTAIN and a
+          // permanent refusal is already FAILED: neither may be retried.
+          const r = result as { ambiguous?: boolean; errorCode?: number };
+          if (
+            r.ambiguous === true ||
+            classifyMetaFailure(r.errorCode) === 'permanent'
+          ) {
+            return result;
+          }
           throw new Error(result.error ?? 'WhatsApp provider send failed');
         }
         return result;
@@ -130,6 +139,15 @@ export class WhatsappProcessor extends WorkerHost {
     // `webhook-delivery.processor.ts` closed for its own queue.
     const permanent = err instanceof UnrecoverableError;
     if (!exhausted && !permanent) return;
+
+    // The retries parked the claimed row back in QUEUED; settle it now.
+    if (data.logId && job.name !== JOB.WHATSAPP_COEXISTENCE_SYNC) {
+      await this.exec
+        .failQueuedSend(data.tenantId, data.logId, err?.message ?? 'send failed')
+        .catch((e) =>
+          this.logger.error(`failQueuedSend failed: ${(e as Error)?.message}`),
+        );
+    }
 
     await this.queue
       .enqueueWhatsappDlq({

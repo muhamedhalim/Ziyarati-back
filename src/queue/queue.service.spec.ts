@@ -410,12 +410,83 @@ describe('QueueService (producer facade)', () => {
     });
   });
 
+  describe('[IDM-18] pruneStaleRepeatables', () => {
+    it('removes a repeatable whose cron changed, keeps the current one and unknown names', async () => {
+      await service.addRepeatable(
+        QUEUE.ANALYTICS,
+        'analytics.aggregate',
+        { tenantId: null },
+        '5 * * * *',
+      );
+      const removeByKey = jest.fn(async () => true);
+      (record[QUEUE.ANALYTICS] as any).getRepeatableJobs = jest.fn(async () => [
+        { key: 'old', name: 'analytics.aggregate', pattern: '0 * * * *' },
+        { key: 'cur', name: 'analytics.aggregate', pattern: '5 * * * *' },
+        { key: 'other', name: 'someone.else', pattern: '1 * * * *' },
+      ]);
+      (record[QUEUE.ANALYTICS] as any).removeRepeatableByKey = removeByKey;
+
+      expect(await service.pruneStaleRepeatables()).toBe(1);
+      expect(removeByKey).toHaveBeenCalledTimes(1);
+      expect(removeByKey).toHaveBeenCalledWith('old');
+    });
+  });
+
+  describe('[IDM-12] requeueDeterministic', () => {
+    it('clears a retained FAILED original, then enqueues under the same id', async () => {
+      const remove = jest.fn(async () => undefined);
+      record[QUEUE.WHATSAPP_WEBHOOK].getJob.mockResolvedValueOnce({
+        getState: async () => 'failed',
+        remove,
+      });
+      const queued = await service.retryWhatsappWebhook({
+        webhookEventId: 'e1',
+        tenantId: 't1',
+      } as any);
+      expect(queued).toBe(true);
+      expect(remove).toHaveBeenCalled();
+      expect(record[QUEUE.WHATSAPP_WEBHOOK].add).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ jobId: 'wa-webhook-e1' }),
+      );
+    });
+
+    it('leaves a still-queued job alone and reports that nothing new was queued', async () => {
+      const remove = jest.fn();
+      record[QUEUE.INTEGRATION_SYNC].getJob.mockResolvedValueOnce({
+        getState: async () => 'waiting',
+        remove,
+      });
+      const queued = await service.recoverIntegrationSync({
+        syncJobId: 's1',
+        tenantId: 't1',
+      } as any);
+      expect(queued).toBe(false);
+      expect(remove).not.toHaveBeenCalled();
+      expect(record[QUEUE.INTEGRATION_SYNC].add).not.toHaveBeenCalled();
+    });
+
+    it('enqueues normally when no job holds the id', async () => {
+      const queued = await service.recoverIntegrationInbound({
+        inboundEventId: 'i1',
+        tenantId: 't1',
+      } as any);
+      expect(queued).toBe(true);
+      expect(record[QUEUE.INTEGRATION_INBOUND].add).toHaveBeenCalled();
+    });
+  });
+
   describe('sweep fan-out bulk enqueue with deterministic jobIds (M7)', () => {
     it('bulk-enqueues analytics.aggregate with one deterministic jobId per tenant', async () => {
       await service.enqueueAnalyticsAggregateBulk(['t1', 't2']);
       expect(record[QUEUE.ANALYTICS].addBulk).toHaveBeenCalledWith([
-        expect.objectContaining({ opts: { jobId: 'analytics-aggregate-t1' } }),
-        expect.objectContaining({ opts: { jobId: 'analytics-aggregate-t2' } }),
+        expect.objectContaining({
+          opts: { jobId: expect.stringMatching(/^analytics-aggregate-t1-\d{8}T\d{2}$/) },
+        }),
+        expect.objectContaining({
+          opts: { jobId: expect.stringMatching(/^analytics-aggregate-t2-\d{8}T\d{2}$/) },
+        }),
       ]);
     });
 
@@ -448,7 +519,9 @@ describe('QueueService (producer facade)', () => {
         expect.objectContaining({
           opts: { jobId: 'settlements-t1-2026-07-01' },
         }),
-        expect.objectContaining({ opts: { jobId: 'settlements-t2-default' } }),
+        expect.objectContaining({
+          opts: { jobId: expect.stringMatching(/^settlements-t2-default-\d{8}$/) },
+        }),
       ]);
     });
   });

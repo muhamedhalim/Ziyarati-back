@@ -469,8 +469,8 @@ export class IntegrationInboundService {
     let requeued = 0;
     for (const e of stale) {
       await this.queue
-        .enqueueIntegrationInbound({ tenantId: (e.tenant as Tenant)?.id ?? null, inboundEventId: e.id })
-        .then(() => (requeued += 1))
+        .recoverIntegrationInbound({ tenantId: (e.tenant as Tenant)?.id ?? null, inboundEventId: e.id })
+        .then((queued) => { if (queued) requeued += 1; })
         .catch(() => undefined);
     }
     return requeued;
