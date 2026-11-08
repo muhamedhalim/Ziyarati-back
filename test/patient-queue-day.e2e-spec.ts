@@ -54,7 +54,10 @@ describe('Patient queue — daily board + attendance (HTTP e2e)', () => {
     e2e.jwt.signAsync(
       { sub: userId, tenantId, type: 'access' },
       {
-        secret: e2e.config.get<string>('JWT_ACCESS_SECRET', 'dev-access-secret'),
+        secret: e2e.config.get<string>(
+          'JWT_ACCESS_SECRET',
+          'dev-access-secret',
+        ),
         expiresIn: '15m',
       },
     );
@@ -207,7 +210,9 @@ describe('Patient queue — daily board + attendance (HTTP e2e)', () => {
     });
 
     it('a future appointment appears on its own day (read-only there)', async () => {
-      const res = await day(owner.token, { branchId, date: TOMORROW }).expect(200);
+      const res = await day(owner.token, { branchId, date: TOMORROW }).expect(
+        200,
+      );
       expect(res.body.isToday).toBe(false);
       expect(rowFor(res.body, aTomorrow)).toBeDefined();
       expect(rowFor(res.body, aToday)).toBeUndefined();
@@ -235,7 +240,9 @@ describe('Patient queue — daily board + attendance (HTTP e2e)', () => {
 
     it('another clinic gets 404 for our branch and never sees our appointments', async () => {
       await day(foreign.token, { branchId }).expect(404);
-      const mine = await day(foreign.token, { branchId: foreignBranchId }).expect(200);
+      const mine = await day(foreign.token, {
+        branchId: foreignBranchId,
+      }).expect(200);
       expect(mine.body.data).toEqual([]);
     });
 
@@ -249,7 +256,9 @@ describe('Patient queue — daily board + attendance (HTTP e2e)', () => {
     });
 
     it('rejects a malformed date', async () => {
-      await day(owner.token, { branchId, date: '2026-11-11T00:00:00Z' }).expect(400);
+      await day(owner.token, { branchId, date: '2026-11-11T00:00:00Z' }).expect(
+        400,
+      );
     });
   });
 
@@ -272,21 +281,24 @@ describe('Patient queue — daily board + attendance (HTTP e2e)', () => {
     it('10 concurrent "arrived" requests create exactly ONE queue entry', async () => {
       const appt = await makeAppointment(doctorA.staffId, TODAY, '10:30');
       const results = await Promise.all(
-        Array.from({ length: 10 }, () => act(receptionistToken, 'arrived', appt)),
+        Array.from({ length: 10 }, () =>
+          act(receptionistToken, 'arrived', appt),
+        ),
       );
       expect(results.filter((r) => r.status === 200)).toHaveLength(1);
-      expect(results.every((r) => r.status === 200 || r.status === 409)).toBe(true);
+      expect(results.every((r) => r.status === 200 || r.status === 409)).toBe(
+        true,
+      );
       const count = await e2e.dataSource
         .getRepository(QueueEntry)
         .count({ where: { appointment: { id: appt } } });
       expect(count).toBe(1);
     });
 
-    it('skip needs an arrived patient and moves them to the BACK of the line (state stays WAITING)', async () => {
+    it('skip moves an arrived patient to the BACK of the line (state stays WAITING)', async () => {
       const appt = await makeAppointment(doctorA.staffId, TODAY, '11:00');
       // Another doctor: one doctor's 30-minute slots may not overlap.
       const later = await makeAppointment(doctorB.staffId, TODAY, '11:15');
-      await act(receptionistToken, 'skip', appt).expect(409); // not arrived yet
       await act(receptionistToken, 'arrived', appt).expect(200);
       await act(receptionistToken, 'arrived', later).expect(200);
 
@@ -314,6 +326,65 @@ describe('Patient queue — daily board + attendance (HTTP e2e)', () => {
       await act(receptionistToken, 'arrived', appt).expect(409);
     });
 
+    it('skip works BEFORE arrival: still not arrived, one NOT_ARRIVED row; arrival keeps the skip and the patient joins the back', async () => {
+      const early = await makeAppointment(doctorA.staffId, TODAY, '20:00');
+      const later = await makeAppointment(doctorB.staffId, TODAY, '20:10');
+      await act(receptionistToken, 'skip', early).expect(200);
+
+      let board = await day(owner.token, { branchId }).expect(200);
+      expect(rowFor(board.body, early)).toMatchObject({
+        attendance: 'EXPECTED',
+        position: null,
+        movedToBack: true,
+        arrivedAt: null,
+      });
+      const rows = await e2e.dataSource
+        .getRepository(QueueEntry)
+        .find({ where: { appointment: { id: early } } });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].state).toBe('NOT_ARRIVED');
+      expect(rows[0].arrived_at).toBeNull();
+
+      // Repeated / concurrent skips never add a row.
+      await Promise.all(
+        [1, 2, 3].map(() => act(receptionistToken, 'skip', early).expect(200)),
+      );
+      expect(
+        await e2e.dataSource
+          .getRepository(QueueEntry)
+          .count({ where: { appointment: { id: early } } }),
+      ).toBe(1);
+
+      // Arrival in the opposite order: the skipped patient arrives LAST... and stays behind
+      // even though their appointment is the earlier one.
+      await act(receptionistToken, 'arrived', later).expect(200);
+      await act(receptionistToken, 'arrived', early).expect(200);
+      board = await day(owner.token, { branchId }).expect(200);
+      expect(rowFor(board.body, early).attendance).toBe('WAITING');
+      expect(rowFor(board.body, early).position).toBeGreaterThan(
+        rowFor(board.body, later).position,
+      );
+      expect(
+        await e2e.dataSource
+          .getRepository(QueueEntry)
+          .count({ where: { appointment: { id: early } } }),
+      ).toBe(1);
+
+      // Skipping must not have ended anything or issued anything.
+      const a = await e2e.dataSource
+        .getRepository(Appointment)
+        .findOneOrFail({ where: { id: early } });
+      expect(a.status).toBe(AppointmentStatus.CONFIRMED);
+      expect(
+        (
+          await e2e.dataSource.query(
+            'SELECT 1 FROM invoices WHERE "appointmentId" = $1',
+            [early],
+          )
+        ).length,
+      ).toBe(0);
+    });
+
     it('absent on an expected patient records NO_SHOW on the appointment exactly once', async () => {
       const appt = await makeAppointment(doctorA.staffId, TODAY, '11:30');
       await act(receptionistToken, 'absent', appt).expect(200);
@@ -322,9 +393,14 @@ describe('Patient queue — daily board + attendance (HTTP e2e)', () => {
         .getRepository(Appointment)
         .findOneOrFail({ where: { id: appt } });
       expect(a.status).toBe(AppointmentStatus.NO_SHOW);
-      const logs = await e2e.dataSource.getRepository(AppointmentStatusLog).count({
-        where: { appointment: { id: appt }, status: AppointmentStatus.NO_SHOW },
-      });
+      const logs = await e2e.dataSource
+        .getRepository(AppointmentStatusLog)
+        .count({
+          where: {
+            appointment: { id: appt },
+            status: AppointmentStatus.NO_SHOW,
+          },
+        });
       expect(logs).toBe(1);
 
       await act(receptionistToken, 'absent', appt).expect(409); // repeat is clean
@@ -336,9 +412,14 @@ describe('Patient queue — daily board + attendance (HTTP e2e)', () => {
       const appt = await makeAppointment(doctorA.staffId, TODAY, '12:00');
       await act(receptionistToken, 'arrived', appt).expect(200);
       await act(receptionistToken, 'absent', appt).expect(200);
-      const logs = await e2e.dataSource.getRepository(AppointmentStatusLog).count({
-        where: { appointment: { id: appt }, status: AppointmentStatus.NO_SHOW },
-      });
+      const logs = await e2e.dataSource
+        .getRepository(AppointmentStatusLog)
+        .count({
+          where: {
+            appointment: { id: appt },
+            status: AppointmentStatus.NO_SHOW,
+          },
+        });
       expect(logs).toBe(1);
     });
 

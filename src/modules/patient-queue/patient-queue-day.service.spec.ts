@@ -30,9 +30,16 @@ const BRANCH = 'b1';
 const TZ = 'Asia/Riyadh';
 
 const OWNER = { id: USER, permissions: [PERMISSION.APPOINTMENTS_READ] };
-const DOCTOR = { id: 'doc-user', permissions: [PERMISSION.APPOINTMENTS_READ_OWN] };
+const DOCTOR = {
+  id: 'doc-user',
+  permissions: [PERMISSION.APPOINTMENTS_READ_OWN],
+};
 
-const appt = (id: string, startAt: Date, over: Record<string, unknown> = {}) => ({
+const appt = (
+  id: string,
+  startAt: Date,
+  over: Record<string, unknown> = {},
+) => ({
   id,
   start_at: startAt,
   end_at: new Date(startAt.getTime() + 1_800_000),
@@ -146,7 +153,9 @@ describe('PatientQueueService — daily board + attendance', () => {
       // Riyadh is UTC+3 → local 2026-11-11 is [2026-11-10T21:00Z, 2026-11-11T21:00Z).
       const where = appointments.find.mock.calls[0][0].where;
       const [gte, lt] = (where.start_at as any).value;
-      expect((gte.value as Date).toISOString()).toBe('2026-11-10T21:00:00.000Z');
+      expect((gte.value as Date).toISOString()).toBe(
+        '2026-11-10T21:00:00.000Z',
+      );
       expect((lt.value as Date).toISOString()).toBe('2026-11-11T21:00:00.000Z');
       expect(where.tenant).toEqual({ id: TENANT });
       expect(where.branch).toEqual({ id: BRANCH });
@@ -180,7 +189,9 @@ describe('PatientQueueService — daily board + attendance', () => {
     it('a doctor with no StaffProfile gets an empty board (fail-closed)', async () => {
       branches.findOne.mockResolvedValueOnce({ id: BRANCH, timezone: TZ });
       staffScope.resolveOwnStaffId.mockResolvedValueOnce(null);
-      const res = await service.day(TENANT, DOCTOR, { branchId: BRANCH } as any);
+      const res = await service.day(TENANT, DOCTOR, {
+        branchId: BRANCH,
+      } as any);
       expect(res.data).toEqual([]);
       expect(res.scope.staff).toBe('OWN');
       expect(appointments.find).not.toHaveBeenCalled();
@@ -279,14 +290,22 @@ describe('PatientQueueService — daily board + attendance', () => {
 
     const skipQuery = () =>
       (entries as unknown as { manager: { query: jest.Mock } }).manager.query;
-    const fullEntry = (state: QueueState, over: Record<string, unknown> = {}) => ({
+    const fullEntry = (
+      state: QueueState,
+      over: Record<string, unknown> = {},
+    ) => ({
       id: 'qe1',
       state,
       arrived_at: state === QueueState.NOT_ARRIVED ? null : new Date(),
       moved_to_back_at: new Date(),
       customer: { id: 'c-a1', full_name: 'Patient a1' },
       staff: null,
-      appointment: { id: 'a1', start_at: new Date(), status: AppointmentStatus.CONFIRMED, payment_status: AppointmentPaymentStatus.UNPAID },
+      appointment: {
+        id: 'a1',
+        start_at: new Date(),
+        status: AppointmentStatus.CONFIRMED,
+        payment_status: AppointmentPaymentStatus.UNPAID,
+      },
       ...over,
     });
 
@@ -330,7 +349,9 @@ describe('PatientQueueService — daily board + attendance', () => {
       const view = await service.markSkipped(TENANT, USER, 'a1');
       expect(view.id).toBe('qe1');
       // The no-op rule lives in the statement's DO UPDATE ... WHERE.
-      expect(skipQuery().mock.calls[0][0]).toContain('o."moved_to_back_at" > "queue_entries"."moved_to_back_at"');
+      expect(skipQuery().mock.calls[0][0]).toContain(
+        'o."moved_to_back_at" > "queue_entries"."moved_to_back_at"',
+      );
     });
 
     it('skip of a patient already IN_CONSULTATION is a clean 409', async () => {
@@ -352,16 +373,19 @@ describe('PatientQueueService — daily board + attendance', () => {
       AppointmentStatus.CANCELLED,
       AppointmentStatus.NO_SHOW,
       AppointmentStatus.IN_PROGRESS,
-    ])('skip of a %s appointment is refused and writes nothing', async (status) => {
-      loadToday({ status });
-      await expect(
-        service.markSkipped(TENANT, USER, 'a1'),
-      ).rejects.toMatchObject({
-        code: ErrorCode.CONFLICT,
-        publicContext: { reason: 'NOT_SKIPPABLE' },
-      });
-      expect(skipQuery()).not.toHaveBeenCalled();
-    });
+    ])(
+      'skip of a %s appointment is refused and writes nothing',
+      async (status) => {
+        loadToday({ status });
+        await expect(
+          service.markSkipped(TENANT, USER, 'a1'),
+        ).rejects.toMatchObject({
+          code: ErrorCode.CONFLICT,
+          publicContext: { reason: 'NOT_SKIPPABLE' },
+        });
+        expect(skipQuery()).not.toHaveBeenCalled();
+      },
+    );
 
     it('arrived on a patient skipped before arrival converts that row via check-in (keeps the skip)', async () => {
       loadToday();
@@ -373,7 +397,9 @@ describe('PatientQueueService — daily board + attendance', () => {
         .spyOn(service, 'checkIn')
         .mockResolvedValueOnce({ id: 'qe1' } as any);
       await service.markArrived(TENANT, USER, 'a1');
-      expect(checkIn).toHaveBeenCalledWith(TENANT, USER, { appointmentId: 'a1' });
+      expect(checkIn).toHaveBeenCalledWith(TENANT, USER, {
+        appointmentId: 'a1',
+      });
     });
 
     it('absent on a patient skipped before arrival closes that row as NO_SHOW', async () => {
@@ -440,7 +466,9 @@ describe('PatientQueueService — daily board + attendance', () => {
       const b = qb();
       entries.createQueryBuilder.mockReturnValueOnce(b);
       appointments.findOne.mockResolvedValueOnce(
-        appt('a1', new Date(), { branch: { id: BRANCH, timezone: 'Asia/Riyadh' } }),
+        appt('a1', new Date(), {
+          branch: { id: BRANCH, timezone: 'Asia/Riyadh' },
+        }),
       );
 
       // 22:30Z on the 10th is already the 11th in Riyadh (UTC+3).
@@ -465,7 +493,11 @@ describe('PatientQueueService — daily board + attendance', () => {
 
     it('is a no-op for an unknown appointment', async () => {
       appointments.findOne.mockResolvedValueOnce(null);
-      await service.closeEntryForRescheduledAppointment(TENANT, 'x', new Date());
+      await service.closeEntryForRescheduledAppointment(
+        TENANT,
+        'x',
+        new Date(),
+      );
       expect(entries.createQueryBuilder).not.toHaveBeenCalled();
     });
 

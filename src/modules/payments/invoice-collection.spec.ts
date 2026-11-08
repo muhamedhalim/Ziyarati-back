@@ -43,16 +43,38 @@ describe('derivePaymentStatus / balanceDueCents', () => {
     ['part paid', 100_000, 50_000, {}, InvoicePaymentStatus.PARTIALLY_PAID],
     ['exactly paid', 100_000, 100_000, {}, InvoicePaymentStatus.PAID],
     ['a zero-fee visit', 0, 0, {}, InvoicePaymentStatus.PAID],
-    ['insured, nothing collected', 100_000, 0, { insured: true }, InvoicePaymentStatus.INSURANCE],
-    ['part refunded', 100_000, 40_000, { anyRefund: true }, InvoicePaymentStatus.PARTIALLY_REFUNDED],
-    ['fully refunded', 100_000, 0, { anyRefund: true }, InvoicePaymentStatus.REFUNDED],
+    [
+      'insured, nothing collected',
+      100_000,
+      0,
+      { insured: true },
+      InvoicePaymentStatus.INSURANCE,
+    ],
+    [
+      'part refunded',
+      100_000,
+      40_000,
+      { anyRefund: true },
+      InvoicePaymentStatus.PARTIALLY_REFUNDED,
+    ],
+    [
+      'fully refunded',
+      100_000,
+      0,
+      { anyRefund: true },
+      InvoicePaymentStatus.REFUNDED,
+    ],
   ])('%s → %s', (_n, total, net, over, expected) => {
     expect(s(total, net, over)).toBe(expected);
   });
 
   it('only an unpaid / part-paid invoice has an outstanding balance', () => {
-    expect(balanceDueCents(InvoicePaymentStatus.UNPAID, 100_000, 0)).toBe(100_000);
-    expect(balanceDueCents(InvoicePaymentStatus.PARTIALLY_PAID, 100_000, 50_000)).toBe(50_000);
+    expect(balanceDueCents(InvoicePaymentStatus.UNPAID, 100_000, 0)).toBe(
+      100_000,
+    );
+    expect(
+      balanceDueCents(InvoicePaymentStatus.PARTIALLY_PAID, 100_000, 50_000),
+    ).toBe(50_000);
     for (const st of [
       InvoicePaymentStatus.PAID,
       InvoicePaymentStatus.INSURANCE,
@@ -64,7 +86,9 @@ describe('derivePaymentStatus / balanceDueCents', () => {
   });
 
   it('never reports a negative balance', () => {
-    expect(balanceDueCents(InvoicePaymentStatus.PARTIALLY_PAID, 100, 500)).toBe(0);
+    expect(balanceDueCents(InvoicePaymentStatus.PARTIALLY_PAID, 100, 500)).toBe(
+      0,
+    );
   });
 });
 
@@ -101,10 +125,12 @@ function fakeDb(
       appointmentId: APPT,
       branchId: 'b1',
       customerId: 'c1',
-      appt_payment_status: opts.apptPaymentStatus ?? AppointmentPaymentStatus.UNPAID,
+      appt_payment_status:
+        opts.apptPaymentStatus ?? AppointmentPaymentStatus.UNPAID,
     },
     payments: opts.payments ?? ([] as FakePayment[]),
-    apptPaymentStatus: opts.apptPaymentStatus ?? AppointmentPaymentStatus.UNPAID,
+    apptPaymentStatus:
+      opts.apptPaymentStatus ?? AppointmentPaymentStatus.UNPAID,
     transactions: 0,
     history: 0,
     nextId: 1,
@@ -119,8 +145,16 @@ function fakeDb(
         );
         const net = live
           .filter((p) => ['PAID', 'PARTIALLY_REFUNDED'].includes(p.status))
-          .reduce((n, p) => n + (Number(p.amount) - Number(p.refunded_amount)), 0);
-        return [{ net: net.toFixed(2), refunded: live.some((p) => Number(p.refunded_amount) > 0) }];
+          .reduce(
+            (n, p) => n + (Number(p.amount) - Number(p.refunded_amount)),
+            0,
+          );
+        return [
+          {
+            net: net.toFixed(2),
+            refunded: live.some((p) => Number(p.refunded_amount) > 0),
+          },
+        ];
       }
       if (sql.includes('UPDATE "invoices"') && sql.includes('"paid_amount"')) {
         state.invoice.paid_amount = String(params[2]);
@@ -135,7 +169,9 @@ function fakeDb(
         return [];
       }
       if (sql.includes('"idempotency_key" = $1')) {
-        return state.payments.filter((p) => p.idempotency_key === params[0]).slice(0, 1);
+        return state.payments
+          .filter((p) => p.idempotency_key === params[0])
+          .slice(0, 1);
       }
       if (sql.includes("SET status = 'FAILED'")) return [];
       if (sql.includes('INSERT INTO "payments"')) {
@@ -208,7 +244,10 @@ describe('recordCounterPayment — partial payments on ONE invoice', () => {
       balanceDue: 0,
     });
     expect(state.apptPaymentStatus).toBe(AppointmentPaymentStatus.PAID);
-    expect(state.payments.map((p) => p.payment_method)).toEqual(['cash', 'card']);
+    expect(state.payments.map((p) => p.payment_method)).toEqual([
+      'cash',
+      'card',
+    ]);
     expect(state.transactions).toBe(2);
   });
 
@@ -217,7 +256,10 @@ describe('recordCounterPayment — partial payments on ONE invoice', () => {
     await pay(manager, 700, 'k1');
     await expect(pay(manager, 400, 'k2')).rejects.toMatchObject({
       code: ErrorCode.UNPROCESSABLE_ENTITY,
-      publicContext: { reason: INVOICE_REFUSAL.AMOUNT_EXCEEDS_BALANCE, balanceDue: 300 },
+      publicContext: {
+        reason: INVOICE_REFUSAL.AMOUNT_EXCEEDS_BALANCE,
+        balanceDue: 300,
+      },
     });
     expect(state.payments).toHaveLength(1);
   });
@@ -240,7 +282,9 @@ describe('recordCounterPayment — partial payments on ONE invoice', () => {
   });
 
   it('refuses an insured visit — no fee is collected', async () => {
-    const { manager } = fakeDb({ apptPaymentStatus: AppointmentPaymentStatus.INSURANCE });
+    const { manager } = fakeDb({
+      apptPaymentStatus: AppointmentPaymentStatus.INSURANCE,
+    });
     await expect(pay(manager, 100, 'k1')).rejects.toMatchObject({
       publicContext: { reason: INVOICE_REFUSAL.INSURANCE },
     });
@@ -280,9 +324,13 @@ describe('recordCounterPayment — partial payments on ONE invoice', () => {
   it('the caller’s access check runs on the locked invoice BEFORE anything is written', async () => {
     const { state, manager } = fakeDb();
     const deny = () => {
-      throw Object.assign(new Error('not yours'), { code: ErrorCode.NOT_FOUND });
+      throw Object.assign(new Error('not yours'), {
+        code: ErrorCode.NOT_FOUND,
+      });
     };
-    await expect(pay(manager, 100, 'k1', 'cash', deny)).rejects.toThrow('not yours');
+    await expect(pay(manager, 100, 'k1', 'cash', deny)).rejects.toThrow(
+      'not yours',
+    );
     expect(state.payments).toHaveLength(0);
   });
 

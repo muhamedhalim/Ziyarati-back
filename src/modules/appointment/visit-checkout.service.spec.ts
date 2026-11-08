@@ -61,7 +61,11 @@ const counterResult = (over: Partial<collection.CounterPaymentResult> = {}) =>
     method: 'cash',
     paidAt: new Date('2026-11-08T10:00:00Z'),
     replay: false,
-    balance: balance({ paidAmount: 500, balanceDue: 500, paymentStatus: InvoicePaymentStatus.PARTIALLY_PAID }),
+    balance: balance({
+      paidAmount: 500,
+      balanceDue: 500,
+      paymentStatus: InvoicePaymentStatus.PARTIALLY_PAID,
+    }),
     ...over,
   }) as collection.CounterPaymentResult;
 
@@ -70,7 +74,10 @@ describe('VisitCheckoutService', () => {
   let order: string[];
   let visitRow: Record<string, unknown>;
   let allowBranch: boolean;
-  let appointments: { applyStatusChangeInTx: jest.Mock; afterStatusChange: jest.Mock };
+  let appointments: {
+    applyStatusChangeInTx: jest.Mock;
+    afterStatusChange: jest.Mock;
+  };
   let audit: { record: jest.Mock };
   let emitter: { emit: jest.Mock };
   let queue: { enqueueAnalyticsInvoiceDocument: jest.Mock };
@@ -118,7 +125,9 @@ describe('VisitCheckoutService', () => {
     };
     audit = { record: jest.fn().mockResolvedValue(undefined) };
     emitter = { emit: jest.fn() };
-    queue = { enqueueAnalyticsInvoiceDocument: jest.fn().mockResolvedValue(undefined) };
+    queue = {
+      enqueueAnalyticsInvoiceDocument: jest.fn().mockResolvedValue(undefined),
+    };
 
     c.issueInvoiceForAppointment.mockReset().mockImplementation(async () => {
       order.push(`issue${inTx ? '@tx' : ''}`);
@@ -202,7 +211,10 @@ describe('VisitCheckoutService', () => {
 
     it('without update / status.update permission an open session cannot be ended (403) and nothing is written', async () => {
       await expect(
-        service.checkout(TENANT, COLLECT_ONLY, APPT, { payment, idempotencyKey: 'k1' }),
+        service.checkout(TENANT, COLLECT_ONLY, APPT, {
+          payment,
+          idempotencyKey: 'k1',
+        }),
       ).rejects.toMatchObject({
         code: ErrorCode.FORBIDDEN,
         publicContext: { reason: 'NOT_PERMITTED_TO_COMPLETE' },
@@ -214,7 +226,10 @@ describe('VisitCheckoutService', () => {
     it('…but a collect-only user CAN collect on a visit the doctor already completed', async () => {
       visitRow.status = AppointmentStatus.COMPLETED;
       await expect(
-        service.checkout(TENANT, COLLECT_ONLY, APPT, { payment, idempotencyKey: 'k1' }),
+        service.checkout(TENANT, COLLECT_ONLY, APPT, {
+          payment,
+          idempotencyKey: 'k1',
+        }),
       ).resolves.toMatchObject({ completed: false });
     });
 
@@ -226,8 +241,14 @@ describe('VisitCheckoutService', () => {
     ])('a %s visit has no session to end (409 %s)', async (status, reason) => {
       visitRow.status = status;
       await expect(
-        service.checkout(TENANT, RECEPTION, APPT, { payment, idempotencyKey: 'k1' }),
-      ).rejects.toMatchObject({ code: ErrorCode.CONFLICT, publicContext: { reason } });
+        service.checkout(TENANT, RECEPTION, APPT, {
+          payment,
+          idempotencyKey: 'k1',
+        }),
+      ).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+        publicContext: { reason },
+      });
       expect(c.issueInvoiceForAppointment).not.toHaveBeenCalled();
     });
 
@@ -247,7 +268,10 @@ describe('VisitCheckoutService', () => {
 
     it('nothing to collect (insured / already paid / zero fee) → ends the session with no payment', async () => {
       c.syncInvoiceBalance.mockResolvedValue(
-        balance({ balanceDue: 0, paymentStatus: InvoicePaymentStatus.INSURANCE }),
+        balance({
+          balanceDue: 0,
+          paymentStatus: InvoicePaymentStatus.INSURANCE,
+        }),
       );
       const res = await service.checkout(TENANT, RECEPTION, APPT, {
         idempotencyKey: 'k1',
@@ -258,10 +282,15 @@ describe('VisitCheckoutService', () => {
 
     it('a failing payment leaves no events, audit rows or renders behind', async () => {
       c.recordCounterPayment.mockRejectedValue(
-        Object.assign(new Error('over balance'), { code: ErrorCode.UNPROCESSABLE_ENTITY }),
+        Object.assign(new Error('over balance'), {
+          code: ErrorCode.UNPROCESSABLE_ENTITY,
+        }),
       );
       await expect(
-        service.checkout(TENANT, RECEPTION, APPT, { payment, idempotencyKey: 'k1' }),
+        service.checkout(TENANT, RECEPTION, APPT, {
+          payment,
+          idempotencyKey: 'k1',
+        }),
       ).rejects.toThrow('over balance');
       expect(appointments.afterStatusChange).not.toHaveBeenCalled();
       expect(audit.record).not.toHaveBeenCalled();
@@ -271,7 +300,10 @@ describe('VisitCheckoutService', () => {
 
     it('a replayed request (same Idempotency-Key) emits NO second audit row / event / render', async () => {
       visitRow.status = AppointmentStatus.COMPLETED;
-      c.issueInvoiceForAppointment.mockResolvedValue({ invoiceId: 'inv-1', created: false });
+      c.issueInvoiceForAppointment.mockResolvedValue({
+        invoiceId: 'inv-1',
+        created: false,
+      });
       c.recordCounterPayment.mockResolvedValue(counterResult({ replay: true }));
       const res = await service.checkout(TENANT, RECEPTION, APPT, {
         payment,
@@ -287,15 +319,23 @@ describe('VisitCheckoutService', () => {
     it('an out-of-branch (or foreign) appointment is a 404 before anything else happens', async () => {
       allowBranch = false;
       await expect(
-        service.checkout(TENANT, RECEPTION, APPT, { payment, idempotencyKey: 'k1' }),
+        service.checkout(TENANT, RECEPTION, APPT, {
+          payment,
+          idempotencyKey: 'k1',
+        }),
       ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
       expect(appointments.applyStatusChangeInTx).not.toHaveBeenCalled();
     });
 
     it('a render that cannot be queued never fails a committed payment', async () => {
-      queue.enqueueAnalyticsInvoiceDocument.mockRejectedValue(new Error('redis down'));
+      queue.enqueueAnalyticsInvoiceDocument.mockRejectedValue(
+        new Error('redis down'),
+      );
       await expect(
-        service.checkout(TENANT, RECEPTION, APPT, { payment, idempotencyKey: 'k1' }),
+        service.checkout(TENANT, RECEPTION, APPT, {
+          payment,
+          idempotencyKey: 'k1',
+        }),
       ).resolves.toMatchObject({ payment: { id: 'p1' } });
     });
   });
@@ -306,10 +346,15 @@ describe('VisitCheckoutService', () => {
         await args.assertAccess?.({ branchId: 'b1' });
         return counterResult();
       });
-      const res = await service.recordInvoicePayment(TENANT, RECEPTION, 'inv-1', {
-        payment,
-        idempotencyKey: 'k9',
-      });
+      const res = await service.recordInvoicePayment(
+        TENANT,
+        RECEPTION,
+        'inv-1',
+        {
+          payment,
+          idempotencyKey: 'k9',
+        },
+      );
       expect(res.payment).toMatchObject({ id: 'p1', replay: false });
       expect(c.issueInvoiceForAppointment).not.toHaveBeenCalled();
     });
@@ -369,12 +414,15 @@ describe('VisitCheckoutService', () => {
     it('a visit that is already paid answers alreadyPaid and writes nothing', async () => {
       visitRow.status = AppointmentStatus.COMPLETED;
       c.syncInvoiceBalance.mockResolvedValue(
-        balance({ paymentStatus: InvoicePaymentStatus.PAID, balanceDue: 0, paidAmount: 1000 }),
+        balance({
+          paymentStatus: InvoicePaymentStatus.PAID,
+          balanceDue: 0,
+          paidAmount: 1000,
+        }),
       );
       // an existing live invoice is found by the lookup
-      (service as unknown as { findLiveInvoiceId: unknown }).findLiveInvoiceId = jest
-        .fn()
-        .mockResolvedValue('inv-1');
+      (service as unknown as { findLiveInvoiceId: unknown }).findLiveInvoiceId =
+        jest.fn().mockResolvedValue('inv-1');
       const res = await service.markPaid(TENANT, APPT, 'u1');
       expect(res.alreadyPaid).toBe(true);
       expect(c.recordCounterPayment).not.toHaveBeenCalled();

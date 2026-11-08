@@ -853,13 +853,37 @@ describe('Booking payments over Tap Platform (Phase 4) — real Postgres + Redis
       const res = await runOutcome(clinic.tenantId, paid.id);
       expect(res).toMatchObject({
         applied: true,
-        consumers: ['appointment', 'payment-link'],
+        consumers: ['appointment', 'payment-link', 'invoice'],
       });
+      // The capture became ONE online patient invoice, linked to the payment and PAID.
+      const invoices = await db().query(
+        'SELECT id, source, status, payment_status, paid_amount, total_amount FROM invoices WHERE "appointmentId" = $1',
+        [appt.id],
+      );
+      expect(invoices).toHaveLength(1);
+      expect(invoices[0]).toMatchObject({
+        source: 'ONLINE_PAYMENT',
+        status: 'PAID',
+        payment_status: 'PAID',
+      });
+      expect(Number(invoices[0].paid_amount)).toBe(
+        Number(invoices[0].total_amount),
+      );
+      const linked = await db().query(
+        'SELECT "invoiceId" FROM payments WHERE id = $1',
+        [paid.id],
+      );
+      expect(linked[0].invoiceId).toBe(invoices[0].id);
       const spent = await db()
         .getRepository(PaymentLink)
         .findOneOrFail({ where: { link_token: link.token } });
       expect(spent.status).toBe('USED');
       await runOutcome(clinic.tenantId, paid.id); // redelivery is harmless
+      expect(
+        await db().query('SELECT 1 FROM invoices WHERE "appointmentId" = $1', [
+          appt.id,
+        ]),
+      ).toHaveLength(1); // …and issues no second invoice
       expect(
         (
           await db()
@@ -1252,7 +1276,9 @@ describe('Booking payments over Tap Platform (Phase 4) — real Postgres + Redis
           [appt.id],
         );
         expect(after[0].payment_status).toBe('PAID');
-        const p = await db().getRepository(Payment).findOneOrFail({ where: { id: payment.id } });
+        const p = await db()
+          .getRepository(Payment)
+          .findOneOrFail({ where: { id: payment.id } });
         expect(p.status).toBe('PAID');
       });
     });
@@ -1301,13 +1327,18 @@ describe('Booking payments over Tap Platform (Phase 4) — real Postgres + Redis
           payment_status: 'UNPAID',
         });
         // its pay link now reads as closed
-        const view = await http().get(`${API}/public/payments/links/${token}`).expect(200);
+        const view = await http()
+          .get(`${API}/public/payments/links/${token}`)
+          .expect(200);
         expect(view.body.state).toBe('expired');
       });
 
       it('E2. a payer who opened the hosted page a few minutes ago is NOT cut off', async () => {
         const { appt, token } = await bookWithLink(c);
-        await http().post(`${API}/public/payments/links/${token}/checkout`).send({}).expect(200);
+        await http()
+          .post(`${API}/public/payments/links/${token}/checkout`)
+          .send({})
+          .expect(200);
         await age(appt.id, 20); // the booking is old, the attempt is fresh
         await appointments().expireUnpaidBookings(15);
         expect((await status(appt.id)).status).toBe('PENDING_PAYMENT');
@@ -1315,7 +1346,10 @@ describe('Booking payments over Tap Platform (Phase 4) — real Postgres + Redis
 
       it('E3. a paid booking is never expired', async () => {
         const { appt, token } = await bookWithLink(c);
-        await http().post(`${API}/public/payments/links/${token}/checkout`).send({}).expect(200);
+        await http()
+          .post(`${API}/public/payments/links/${token}/checkout`)
+          .send({})
+          .expect(200);
         const charge = tap.lastCharge();
         tap.capture(charge.id);
         await tap.deliver(e2e.app, charge).expect(200);
@@ -1328,7 +1362,10 @@ describe('Booking payments over Tap Platform (Phase 4) — real Postgres + Redis
 
       it('E4. a payment that arrives AFTER the cancellation is recorded as an exception: booking stays cancelled and unpaid, money is not ignored, nothing is refunded', async () => {
         const { appt, token } = await bookWithLink(c);
-        await http().post(`${API}/public/payments/links/${token}/checkout`).send({}).expect(200);
+        await http()
+          .post(`${API}/public/payments/links/${token}/checkout`)
+          .send({})
+          .expect(200);
         const charge = tap.lastCharge();
         await age(appt.id, 60);
         await ageAttempt(appt.id, 60); // the attempt is stale too: nothing in flight
@@ -1353,7 +1390,10 @@ describe('Booking payments over Tap Platform (Phase 4) — real Postgres + Redis
         });
         const ex = await exceptionsFor(charge.id);
         expect(ex).toHaveLength(1);
-        expect(ex[0]).toMatchObject({ kind: 'STATUS_MISMATCH', status: 'OPEN' });
+        expect(ex[0]).toMatchObject({
+          kind: 'STATUS_MISMATCH',
+          status: 'OPEN',
+        });
         expect(ex[0].details).toMatchObject({
           reason: 'paid_on_cancelled_booking',
           appointmentId: appt.id,
@@ -1367,7 +1407,10 @@ describe('Booking payments over Tap Platform (Phase 4) — real Postgres + Redis
 
       it('E5. expiry and payment racing: the booking ends CONFIRMED or CANCELLED+flagged — never cancelled-and-paid, never both', async () => {
         const { appt, token } = await bookWithLink(c);
-        await http().post(`${API}/public/payments/links/${token}/checkout`).send({}).expect(200);
+        await http()
+          .post(`${API}/public/payments/links/${token}/checkout`)
+          .send({})
+          .expect(200);
         const charge = tap.lastCharge();
         await age(appt.id, 60);
         await ageAttempt(appt.id, 60);

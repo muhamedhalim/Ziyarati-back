@@ -132,7 +132,9 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       [appointmentId],
     );
   const invoicesOf = (appointmentId: string) =>
-    ds.query(`SELECT * FROM invoices WHERE "appointmentId" = $1`, [appointmentId]);
+    ds.query(`SELECT * FROM invoices WHERE "appointmentId" = $1`, [
+      appointmentId,
+    ]);
   const apptRow = async (id: string) =>
     (await ds.query(`SELECT * FROM appointments WHERE id = $1`, [id]))[0];
 
@@ -478,7 +480,10 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       const rows = await payments(id);
       expect(
         rows
-          .map((p: { status: string; gateway: string }) => `${p.gateway}:${p.status}`)
+          .map(
+            (p: { status: string; gateway: string }) =>
+              `${p.gateway}:${p.status}`,
+          )
           .sort(),
       ).toEqual(['counter:PAID', 'tap:FAILED']);
     });
@@ -508,11 +513,11 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       const first = await checkout.markPaid(tenantId, id, userId);
       const second = await checkout.markPaid(tenantId, id, userId);
       const third = await checkout.markPaid(tenantId, id, userId);
-      expect([first.alreadyPaid, second.alreadyPaid, third.alreadyPaid]).toEqual([
-        false,
-        true,
-        true,
-      ]);
+      expect([
+        first.alreadyPaid,
+        second.alreadyPaid,
+        third.alreadyPaid,
+      ]).toEqual([false, true, true]);
       expect(second.paymentId).toBe(first.paymentId);
       expect(await payments(id)).toHaveLength(1);
       expect(await invoicesOf(id)).toHaveLength(1);
@@ -542,7 +547,10 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       const id = await mkAppt({ total: 120 });
       await checkout.markPaid(tenantId, id, userId);
       expect(
-        await ds.query(`SELECT 1 FROM consultation_sales WHERE "appointmentId" = $1`, [id]),
+        await ds.query(
+          `SELECT 1 FROM consultation_sales WHERE "appointmentId" = $1`,
+          [id],
+        ),
       ).toHaveLength(0);
     });
   });
@@ -572,7 +580,10 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       expect(appt.status).toBe('COMPLETED');
       expect(appt.payment_status).toBe('UNPAID'); // part paid
       expect(
-        await ds.query(`SELECT 1 FROM consultation_sales WHERE "appointmentId" = $1`, [id]),
+        await ds.query(
+          `SELECT 1 FROM consultation_sales WHERE "appointmentId" = $1`,
+          [id],
+        ),
       ).toHaveLength(1);
       const [qe] = await ds.query(
         `SELECT state, ended_at FROM queue_entries WHERE "appointmentId" = $1`,
@@ -633,19 +644,36 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     });
 
     it('PARTIAL PAYMENTS: 500 then 500 on the same invoice → two payments, one invoice, PAID; a third is refused', async () => {
-      const id = await mkAppt({ status: AppointmentStatus.CONFIRMED, total: 1000 });
+      const id = await mkAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 1000,
+      });
       const a = await checkout.checkout(tenantId, reception, id, {
         payment: { method: 'cash', amount: 500 },
         idempotencyKey: 'p1',
       });
-      expect(a.invoice).toMatchObject({ paid: 500, balanceDue: 500, paymentStatus: 'PARTIALLY_PAID' });
+      expect(a.invoice).toMatchObject({
+        paid: 500,
+        balanceDue: 500,
+        paymentStatus: 'PARTIALLY_PAID',
+      });
       const invoiceId = a.invoice.id as string;
 
-      const b = await checkout.recordInvoicePayment(tenantId, reception, invoiceId, {
-        payment: { method: 'card', amount: 500 },
-        idempotencyKey: 'p2',
+      const b = await checkout.recordInvoicePayment(
+        tenantId,
+        reception,
+        invoiceId,
+        {
+          payment: { method: 'card', amount: 500 },
+          idempotencyKey: 'p2',
+        },
+      );
+      expect(b.invoice).toMatchObject({
+        paid: 1000,
+        balanceDue: 0,
+        paymentStatus: 'PAID',
+        status: 'PAID',
       });
-      expect(b.invoice).toMatchObject({ paid: 1000, balanceDue: 0, paymentStatus: 'PAID', status: 'PAID' });
       expect(b.invoice.payments.map((p) => p.method)).toEqual(['cash', 'card']);
       expect((await apptRow(id)).payment_status).toBe('PAID');
       expect(await invoicesOf(id)).toHaveLength(1);
@@ -662,16 +690,24 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     });
 
     it('an amount above the balance is refused (no overpayment) and nothing is written', async () => {
-      const id = await mkAppt({ status: AppointmentStatus.CONFIRMED, total: 600 });
+      const id = await mkAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 600,
+      });
       const a = await checkout.checkout(tenantId, reception, id, {
         payment: { method: 'cash', amount: 400 },
         idempotencyKey: 'o1',
       });
       await expectAppError(
-        checkout.recordInvoicePayment(tenantId, reception, a.invoice.id as string, {
-          payment: { method: 'cash', amount: 250 },
-          idempotencyKey: 'o2',
-        }),
+        checkout.recordInvoicePayment(
+          tenantId,
+          reception,
+          a.invoice.id as string,
+          {
+            payment: { method: 'cash', amount: 250 },
+            idempotencyKey: 'o2',
+          },
+        ),
         ErrorCode.UNPROCESSABLE_ENTITY,
         'AMOUNT_EXCEEDS_BALANCE',
       );
@@ -679,7 +715,10 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     });
 
     it('with no payment while a balance is due, NOTHING happens: the session stays open and no invoice is issued (one transaction)', async () => {
-      const id = await mkAppt({ status: AppointmentStatus.CONFIRMED, total: 300 });
+      const id = await mkAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 300,
+      });
       await expectAppError(
         checkout.checkout(tenantId, reception, id, { idempotencyKey: 'r1' }),
         ErrorCode.UNPROCESSABLE_ENTITY,
@@ -688,12 +727,18 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       expect((await apptRow(id)).status).toBe('CONFIRMED');
       expect(await invoicesOf(id)).toHaveLength(0);
       expect(
-        await ds.query(`SELECT 1 FROM consultation_sales WHERE "appointmentId" = $1`, [id]),
+        await ds.query(
+          `SELECT 1 FROM consultation_sales WHERE "appointmentId" = $1`,
+          [id],
+        ),
       ).toHaveLength(0);
     });
 
     it('a payment above the fee rolls back the completion too', async () => {
-      const id = await mkAppt({ status: AppointmentStatus.CONFIRMED, total: 300 });
+      const id = await mkAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 300,
+      });
       await expectAppError(
         checkout.checkout(tenantId, reception, id, {
           payment: { method: 'cash', amount: 999 },
@@ -714,33 +759,58 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       const res = await checkout.checkout(tenantId, reception, id, {
         idempotencyKey: 'i1',
       });
-      expect(res.invoice).toMatchObject({ paymentStatus: 'INSURANCE', balanceDue: 0, insured: true });
+      expect(res.invoice).toMatchObject({
+        paymentStatus: 'INSURANCE',
+        balanceDue: 0,
+        insured: true,
+      });
       expect(await payments(id)).toHaveLength(0);
       await expectAppError(
-        checkout.recordInvoicePayment(tenantId, reception, res.invoice.id as string, {
-          payment: { method: 'cash', amount: 10 },
-          idempotencyKey: 'i2',
-        }),
+        checkout.recordInvoicePayment(
+          tenantId,
+          reception,
+          res.invoice.id as string,
+          {
+            payment: { method: 'cash', amount: 10 },
+            idempotencyKey: 'i2',
+          },
+        ),
         ErrorCode.CONFLICT,
         'VISIT_COVERED_BY_INSURANCE',
       );
     });
 
     it('a visit already paid ONLINE ends with no counter payment: the Tap money is the invoice’s payment', async () => {
-      const id = await mkAppt({ status: AppointmentStatus.CONFIRMED, total: 250, paymentStatus: AppointmentPaymentStatus.PAID });
+      const id = await mkAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 250,
+        paymentStatus: AppointmentPaymentStatus.PAID,
+      });
       await ds.query(
         `INSERT INTO payments ("tenantId","appointmentId","amount","currency","status","gateway","purpose","settlement_mode","paid_at","gateway_payment_id")
          VALUES ($1,$2,250,'SAR','PAID','tap','BOOKING','PROVIDER', now(), $3)`,
         [tenantId, id, `chg_${randomUUID()}`],
       );
-      const res = await checkout.checkout(tenantId, reception, id, { idempotencyKey: 't1' });
-      expect(res.invoice).toMatchObject({ paid: 250, balanceDue: 0, paymentStatus: 'PAID' });
-      expect(res.invoice.payments[0]).toMatchObject({ method: 'tap', channel: 'ONLINE' });
+      const res = await checkout.checkout(tenantId, reception, id, {
+        idempotencyKey: 't1',
+      });
+      expect(res.invoice).toMatchObject({
+        paid: 250,
+        balanceDue: 0,
+        paymentStatus: 'PAID',
+      });
+      expect(res.invoice.payments[0]).toMatchObject({
+        method: 'tap',
+        channel: 'ONLINE',
+      });
       expect(await payments(id)).toHaveLength(1);
     });
 
     it('5 CONCURRENT identical requests (a double click + retries) → one invoice, one payment, one sale, one completion', async () => {
-      const id = await mkAppt({ status: AppointmentStatus.CONFIRMED, total: 640 });
+      const id = await mkAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 640,
+      });
       const results = await Promise.allSettled(
         Array.from({ length: 5 }, () =>
           checkout.checkout(tenantId, reception, id, {
@@ -753,18 +823,29 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       expect(await invoicesOf(id)).toHaveLength(1);
       expect(await payments(id)).toHaveLength(1);
       expect(
-        await ds.query(`SELECT 1 FROM consultation_sales WHERE "appointmentId" = $1`, [id]),
+        await ds.query(
+          `SELECT 1 FROM consultation_sales WHERE "appointmentId" = $1`,
+          [id],
+        ),
       ).toHaveLength(1);
       const fulfilled = results.filter(
-        (x): x is PromiseFulfilledResult<Awaited<ReturnType<typeof checkout.checkout>>> =>
-          x.status === 'fulfilled',
+        (
+          x,
+        ): x is PromiseFulfilledResult<
+          Awaited<ReturnType<typeof checkout.checkout>>
+        > => x.status === 'fulfilled',
       );
       expect(fulfilled.filter((x) => x.value.completed)).toHaveLength(1);
-      expect(fulfilled.filter((x) => x.value.payment && !x.value.payment.replay)).toHaveLength(1);
+      expect(
+        fulfilled.filter((x) => x.value.payment && !x.value.payment.replay),
+      ).toHaveLength(1);
     });
 
     it('concurrent DIFFERENT partial payments can never exceed the invoice total', async () => {
-      const id = await mkAppt({ status: AppointmentStatus.CONFIRMED, total: 1000 });
+      const id = await mkAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 1000,
+      });
       const first = await checkout.checkout(tenantId, reception, id, {
         payment: { method: 'cash', amount: 100 },
         idempotencyKey: 'c0',
@@ -791,16 +872,24 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     });
 
     it('a key reused for a different payment is a 409 and never records a second one', async () => {
-      const id = await mkAppt({ status: AppointmentStatus.CONFIRMED, total: 500 });
+      const id = await mkAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 500,
+      });
       const a = await checkout.checkout(tenantId, reception, id, {
         payment: { method: 'cash', amount: 200 },
         idempotencyKey: 'dup',
       });
       await expectAppError(
-        checkout.recordInvoicePayment(tenantId, reception, a.invoice.id as string, {
-          payment: { method: 'cash', amount: 100 },
-          idempotencyKey: 'dup',
-        }),
+        checkout.recordInvoicePayment(
+          tenantId,
+          reception,
+          a.invoice.id as string,
+          {
+            payment: { method: 'cash', amount: 100 },
+            idempotencyKey: 'dup',
+          },
+        ),
         ErrorCode.CONFLICT,
         'IDEMPOTENCY_KEY_REUSED',
       );
@@ -808,7 +897,10 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     });
 
     it('the database refuses a second live invoice for one visit (unique index backstop)', async () => {
-      const id = await mkAppt({ status: AppointmentStatus.COMPLETED, total: 100 });
+      const id = await mkAppt({
+        status: AppointmentStatus.COMPLETED,
+        total: 100,
+      });
       await checkout.markPaid(tenantId, id, userId);
       await expect(
         ds.query(
@@ -821,9 +913,13 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
 
     it('invoice numbers are sequential per tenant and never repeat under concurrency', async () => {
       const ids = await Promise.all(
-        Array.from({ length: 6 }, () => mkAppt({ status: AppointmentStatus.COMPLETED, total: 50 })),
+        Array.from({ length: 6 }, () =>
+          mkAppt({ status: AppointmentStatus.COMPLETED, total: 50 }),
+        ),
       );
-      await Promise.all(ids.map((id) => checkout.markPaid(tenantId, id, userId)));
+      await Promise.all(
+        ids.map((id) => checkout.markPaid(tenantId, id, userId)),
+      );
       const numbers = (
         await ds.query(
           `SELECT invoice_number FROM invoices WHERE "appointmentId" = ANY($1::uuid[])`,
@@ -834,8 +930,14 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     });
 
     it('a collect-only user cannot end an OPEN session (403) but can collect on a completed one', async () => {
-      const collectOnly = { id: userId, permissions: [PERMISSION.APPOINTMENTS_PAYMENT_COLLECT] };
-      const open = await mkAppt({ status: AppointmentStatus.CONFIRMED, total: 80 });
+      const collectOnly = {
+        id: userId,
+        permissions: [PERMISSION.APPOINTMENTS_PAYMENT_COLLECT],
+      };
+      const open = await mkAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 80,
+      });
       await expectAppError(
         checkout.checkout(tenantId, collectOnly, open, {
           payment: { method: 'cash', amount: 80 },
@@ -844,7 +946,10 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
         ErrorCode.FORBIDDEN,
       );
       expect((await apptRow(open)).status).toBe('CONFIRMED');
-      const done = await mkAppt({ status: AppointmentStatus.COMPLETED, total: 80 });
+      const done = await mkAppt({
+        status: AppointmentStatus.COMPLETED,
+        total: 80,
+      });
       await expect(
         checkout.checkout(tenantId, collectOnly, done, {
           payment: { method: 'cash', amount: 80 },
@@ -854,7 +959,11 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     });
 
     it('PENDING_PAYMENT / CANCELLED visits have no session to end', async () => {
-      for (const status of [AppointmentStatus.PENDING_PAYMENT, AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW]) {
+      for (const status of [
+        AppointmentStatus.PENDING_PAYMENT,
+        AppointmentStatus.CANCELLED,
+        AppointmentStatus.NO_SHOW,
+      ]) {
         const id = await mkAppt({ status, total: 80 });
         await expectAppError(
           checkout.checkout(tenantId, reception, id, {
@@ -874,7 +983,11 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
         services: [{ id: svcX, price: 90, original: 120 }],
       });
       const p = await checkout.preview(tenantId, reception, id);
-      expect(p).toMatchObject({ completable: true, collectable: true, reason: null });
+      expect(p).toMatchObject({
+        completable: true,
+        collectable: true,
+        reason: null,
+      });
       expect(p.invoice).toMatchObject({
         id: null,
         total: 90,
@@ -895,7 +1008,10 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
 
   describe('isolation', () => {
     it("another clinic's staff cannot checkout, preview or pay this visit/invoice (404, nothing written)", async () => {
-      const id = await mkAppt({ status: AppointmentStatus.COMPLETED, total: 100 });
+      const id = await mkAppt({
+        status: AppointmentStatus.COMPLETED,
+        total: 100,
+      });
       const mine = await checkout.checkout(tenantId, reception, id, {
         payment: { method: 'cash', amount: 40 },
         idempotencyKey: 'x1',
@@ -907,12 +1023,20 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
         }),
         ErrorCode.NOT_FOUND,
       );
-      await expectAppError(checkout.preview(otherTenantId, reception, id), ErrorCode.NOT_FOUND);
       await expectAppError(
-        checkout.recordInvoicePayment(otherTenantId, reception, mine.invoice.id as string, {
-          payment: { method: 'cash', amount: 60 },
-          idempotencyKey: 'x3',
-        }),
+        checkout.preview(otherTenantId, reception, id),
+        ErrorCode.NOT_FOUND,
+      );
+      await expectAppError(
+        checkout.recordInvoicePayment(
+          otherTenantId,
+          reception,
+          mine.invoice.id as string,
+          {
+            payment: { method: 'cash', amount: 60 },
+            idempotencyKey: 'x3',
+          },
+        ),
         ErrorCode.NOT_FOUND,
       );
       await expectAppError(
@@ -923,7 +1047,11 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     });
 
     it('a caller restricted to another branch gets 404 on the visit AND on its invoice', async () => {
-      const id = await mkAppt({ status: AppointmentStatus.COMPLETED, total: 100, branch: br2 });
+      const id = await mkAppt({
+        status: AppointmentStatus.COMPLETED,
+        total: 100,
+        branch: br2,
+      });
       allowedBranches = [br1];
       await expectAppError(
         checkout.checkout(tenantId, reception, id, {
@@ -939,10 +1067,15 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       });
       allowedBranches = [br1];
       await expectAppError(
-        checkout.recordInvoicePayment(tenantId, reception, res.invoice.id as string, {
-          payment: { method: 'cash', amount: 50 },
-          idempotencyKey: 'b3',
-        }),
+        checkout.recordInvoicePayment(
+          tenantId,
+          reception,
+          res.invoice.id as string,
+          {
+            payment: { method: 'cash', amount: 50 },
+            idempotencyKey: 'b3',
+          },
+        ),
         ErrorCode.NOT_FOUND,
       );
       expect(await payments(id)).toHaveLength(1);
@@ -953,7 +1086,11 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
 
   describe('online (Tap) invoices and refunds', () => {
     it('a captured booking payment becomes ONE ONLINE_PAYMENT invoice; replaying the consumer issues nothing new', async () => {
-      const id = await mkAppt({ status: AppointmentStatus.CONFIRMED, total: 300, paymentStatus: AppointmentPaymentStatus.PAID });
+      const id = await mkAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 300,
+        paymentStatus: AppointmentPaymentStatus.PAID,
+      });
       const [p] = await ds.query(
         `INSERT INTO payments ("tenantId","appointmentId","amount","currency","status","gateway","purpose","settlement_mode","paid_at","gateway_payment_id")
          VALUES ($1,$2,300,'SAR','PAID','tap','BOOKING','PROVIDER', now(), $3) RETURNING id`,
@@ -975,18 +1112,27 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       expect(a.created).toBe(true);
       expect(b).toEqual({ invoiceId: a.invoiceId, created: false });
       const [inv] = await invoicesOf(id);
-      expect(inv).toMatchObject({ source: 'ONLINE_PAYMENT', payment_status: 'PAID', status: 'PAID' });
+      expect(inv).toMatchObject({
+        source: 'ONLINE_PAYMENT',
+        payment_status: 'PAID',
+        status: 'PAID',
+      });
       expect((await payments(id))[0].invoiceId).toBe(inv.id);
       expect(p.id).toBeDefined();
     });
 
     it('a pending or failed attempt is never an invoice', async () => {
-      const id = await mkAppt({ status: AppointmentStatus.PENDING_PAYMENT, total: 100 });
-      await ds.query(
-        `INSERT INTO payments ("tenantId","appointmentId","amount","currency","status","gateway","purpose","settlement_mode")
+      const id = await mkAppt({
+        status: AppointmentStatus.PENDING_PAYMENT,
+        total: 100,
+      });
+      await ds
+        .query(
+          `INSERT INTO payments ("tenantId","appointmentId","amount","currency","status","gateway","purpose","settlement_mode")
          VALUES ($1,$2,100,'SAR','PENDING','tap','BOOKING','PROVIDER'), ($1,$2,100,'SAR','FAILED','tap','BOOKING','PROVIDER')`,
-        [tenantId, id],
-      ).catch(() => undefined); // the one-PENDING-per-visit index may refuse the second row; irrelevant here
+          [tenantId, id],
+        )
+        .catch(() => undefined); // the one-PENDING-per-visit index may refuse the second row; irrelevant here
       expect(await invoicesOf(id)).toHaveLength(0);
     });
 
@@ -997,31 +1143,51 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
         [tenantId, br1, customerId, `chg_${randomUUID()}`],
       );
       const run = () =>
-        ds.transaction((m) => issueInvoiceForStandalonePayment(m, { tenantId, paymentId: p.id }));
+        ds.transaction((m) =>
+          issueInvoiceForStandalonePayment(m, { tenantId, paymentId: p.id }),
+        );
       const [x, y, z] = await Promise.all([run(), run(), run()]);
       expect(new Set([x, y, z].map((i) => i?.invoiceId)).size).toBe(1);
       expect([x, y, z].filter((i) => i?.created)).toHaveLength(1);
-      const [inv] = await ds.query(`SELECT * FROM invoices WHERE id = $1`, [x?.invoiceId]);
-      expect(inv).toMatchObject({ source: 'ONLINE_PAYMENT', payment_status: 'PAID', branchId: br1, customerId });
+      const [inv] = await ds.query(`SELECT * FROM invoices WHERE id = $1`, [
+        x?.invoiceId,
+      ]);
+      expect(inv).toMatchObject({
+        source: 'ONLINE_PAYMENT',
+        payment_status: 'PAID',
+        branchId: br1,
+        customerId,
+      });
       expect(Number(inv.total_amount)).toBe(150);
     });
 
     it('a refund re-derives the invoice: PARTIALLY_REFUNDED, then REFUNDED — and the sale stays', async () => {
-      const id = await mkAppt({ status: AppointmentStatus.COMPLETED, total: 400 });
+      const id = await mkAppt({
+        status: AppointmentStatus.COMPLETED,
+        total: 400,
+      });
       const res = await checkout.markPaid(tenantId, id, userId);
       const invoiceId = (await invoicesOf(id))[0].id as string;
-      const resync = () => ds.transaction((m) => syncInvoiceBalance(m, tenantId, invoiceId));
+      const resync = () =>
+        ds.transaction((m) => syncInvoiceBalance(m, tenantId, invoiceId));
 
       await ds.query(
         `UPDATE payments SET status='PARTIALLY_REFUNDED', refunded_amount = 100 WHERE id = $1`,
         [res.paymentId],
       );
-      expect(await resync()).toMatchObject({ paymentStatus: 'PARTIALLY_REFUNDED', paidAmount: 300 });
+      expect(await resync()).toMatchObject({
+        paymentStatus: 'PARTIALLY_REFUNDED',
+        paidAmount: 300,
+      });
       await ds.query(
         `UPDATE payments SET status='REFUNDED', refunded_amount = 400 WHERE id = $1`,
         [res.paymentId],
       );
-      expect(await resync()).toMatchObject({ paymentStatus: 'REFUNDED', status: 'REFUNDED', paidAmount: 0 });
+      expect(await resync()).toMatchObject({
+        paymentStatus: 'REFUNDED',
+        status: 'REFUNDED',
+        paidAmount: 0,
+      });
     });
   });
 
@@ -1038,12 +1204,21 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
           }),
         )
       ).id;
-      const a1 = await mkAppt({ status: AppointmentStatus.CONFIRMED, total: 1000, customer: cust });
+      const a1 = await mkAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 1000,
+        customer: cust,
+      });
       const first = await checkout.checkout(tenantId, reception, a1, {
         payment: { method: 'cash', amount: 400 },
         idempotencyKey: 'l1',
       });
-      const a2 = await mkAppt({ status: AppointmentStatus.CONFIRMED, total: 200, branch: br2, customer: cust });
+      const a2 = await mkAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 200,
+        branch: br2,
+        customer: cust,
+      });
       await checkout.checkout(tenantId, reception, a2, {
         payment: { method: 'card', amount: 200 },
         idempotencyKey: 'l2',
@@ -1051,11 +1226,24 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       const page = { page: 1, limit: 50 };
       const all = { branchIds: null };
 
-      const byCust = await listInvoiceRows(ds, tenantId, { ...page, customerId: cust } as never, all);
+      const byCust = await listInvoiceRows(
+        ds,
+        tenantId,
+        { ...page, customerId: cust } as never,
+        all,
+      );
       expect(byCust.total).toBe(2);
-      expect(byCust.data.map((x) => x.payment_status).sort()).toEqual(['PAID', 'PARTIALLY_PAID']);
+      expect(byCust.data.map((x) => x.payment_status).sort()).toEqual([
+        'PAID',
+        'PARTIALLY_PAID',
+      ]);
 
-      const partly = await listInvoiceRows(ds, tenantId, { ...page, customerId: cust, paymentStatus: 'PARTIALLY_PAID' } as never, all);
+      const partly = await listInvoiceRows(
+        ds,
+        tenantId,
+        { ...page, customerId: cust, paymentStatus: 'PARTIALLY_PAID' } as never,
+        all,
+      );
       expect(partly.data).toHaveLength(1);
       expect(partly.data[0]).toMatchObject({
         id: first.invoice.id,
@@ -1068,43 +1256,110 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
         customer: { id: cust, full_name: `Zed Finance ${suffix}` },
       });
 
-      const card = await listInvoiceRows(ds, tenantId, { ...page, customerId: cust, method: 'card' } as never, all);
+      const card = await listInvoiceRows(
+        ds,
+        tenantId,
+        { ...page, customerId: cust, method: 'card' } as never,
+        all,
+      );
       expect(card.data.map((x) => x.payment_methods)).toEqual([['card']]);
-      const none = await listInvoiceRows(ds, tenantId, { ...page, customerId: cust, method: 'tap' } as never, all);
+      const none = await listInvoiceRows(
+        ds,
+        tenantId,
+        { ...page, customerId: cust, method: 'tap' } as never,
+        all,
+      );
       expect(none.total).toBe(0);
-      const byBranch = await listInvoiceRows(ds, tenantId, { ...page, customerId: cust, branchId: br2 } as never, all);
+      const byBranch = await listInvoiceRows(
+        ds,
+        tenantId,
+        { ...page, customerId: cust, branchId: br2 } as never,
+        all,
+      );
       expect(byBranch.total).toBe(1);
-      const bySearch = await listInvoiceRows(ds, tenantId, { ...page, search: `Zed Finance ${suffix}` } as never, all);
+      const bySearch = await listInvoiceRows(
+        ds,
+        tenantId,
+        { ...page, search: `Zed Finance ${suffix}` } as never,
+        all,
+      );
       expect(bySearch.total).toBe(2);
-      const byTotal = await listInvoiceRows(ds, tenantId, { ...page, customerId: cust, minTotal: 500 } as never, all);
+      const byTotal = await listInvoiceRows(
+        ds,
+        tenantId,
+        { ...page, customerId: cust, minTotal: 500 } as never,
+        all,
+      );
       expect(byTotal.total).toBe(1);
 
-      const restricted = await listInvoiceRows(ds, tenantId, { ...page, customerId: cust } as never, { branchIds: [br2] });
+      const restricted = await listInvoiceRows(
+        ds,
+        tenantId,
+        { ...page, customerId: cust } as never,
+        { branchIds: [br2] },
+      );
       expect(restricted.total).toBe(1);
       expect(restricted.data[0].branch?.id).toBe(br2);
-      const nothing = await listInvoiceRows(ds, tenantId, { ...page, customerId: cust } as never, { branchIds: [] });
+      const nothing = await listInvoiceRows(
+        ds,
+        tenantId,
+        { ...page, customerId: cust } as never,
+        { branchIds: [] },
+      );
       expect(nothing.total).toBe(0);
-      const foreign = await listInvoiceRows(ds, otherTenantId, { ...page, customerId: cust } as never, all);
+      const foreign = await listInvoiceRows(
+        ds,
+        otherTenantId,
+        { ...page, customerId: cust } as never,
+        all,
+      );
       expect(foreign.total).toBe(0);
 
       // Patient financials: per-currency totals, history, tenant isolation.
       const fin = await loadCustomerFinancials(ds, tenantId, cust, all);
       expect(fin.totals).toEqual([
-        { currency: 'SAR', invoices: 2, invoiced: 1200, paid: 600, outstanding: 600 },
+        {
+          currency: 'SAR',
+          invoices: 2,
+          invoiced: 1200,
+          paid: 600,
+          outstanding: 600,
+        },
       ]);
       expect(fin.invoices).toHaveLength(2);
-      expect(fin.payments.map((p) => p.method).sort()).toEqual(['card', 'cash']);
-      const onlyBr2 = await loadCustomerFinancials(ds, tenantId, cust, { branchIds: [br2] });
-      expect(onlyBr2.totals[0]).toMatchObject({ invoices: 1, invoiced: 200, outstanding: 0 });
-      await expectAppError(loadCustomerFinancials(ds, otherTenantId, cust, all), ErrorCode.NOT_FOUND);
+      expect(fin.payments.map((p) => p.method).sort()).toEqual([
+        'card',
+        'cash',
+      ]);
+      const onlyBr2 = await loadCustomerFinancials(ds, tenantId, cust, {
+        branchIds: [br2],
+      });
+      expect(onlyBr2.totals[0]).toMatchObject({
+        invoices: 1,
+        invoiced: 200,
+        outstanding: 0,
+      });
+      await expectAppError(
+        loadCustomerFinancials(ds, otherTenantId, cust, all),
+        ErrorCode.NOT_FOUND,
+      );
 
       // After the remainder is paid the patient's balance follows the SAME invoice.
-      await checkout.recordInvoicePayment(tenantId, reception, first.invoice.id as string, {
-        payment: { method: 'cash', amount: 600 },
-        idempotencyKey: 'l3',
-      });
+      await checkout.recordInvoicePayment(
+        tenantId,
+        reception,
+        first.invoice.id as string,
+        {
+          payment: { method: 'cash', amount: 600 },
+          idempotencyKey: 'l3',
+        },
+      );
       const after = await loadCustomerFinancials(ds, tenantId, cust, all);
-      expect(after.totals[0]).toMatchObject({ invoiced: 1200, paid: 1200, outstanding: 0 });
+      expect(after.totals[0]).toMatchObject({
+        invoiced: 1200,
+        paid: 1200,
+        outstanding: 0,
+      });
       expect(after.invoices).toHaveLength(2);
     });
   });
@@ -1117,12 +1372,21 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     const qAppt = async (o: Parameters<typeof mkAppt>[0]) =>
       mkAppt({ ...o, staff: await mkDoc(randomUUID().slice(0, 6)) });
     const entryOf = async (appointmentId: string) =>
-      (await ds.query(`SELECT * FROM queue_entries WHERE "appointmentId" = $1`, [appointmentId]))[0];
+      (
+        await ds.query(
+          `SELECT * FROM queue_entries WHERE "appointmentId" = $1`,
+          [appointmentId],
+        )
+      )[0];
     const arrive = (id: string) => queue.markArrived(tenantId, userId, id);
     const skip = (id: string) => queue.markSkipped(tenantId, userId, id);
 
     it('skipping a patient who has NOT arrived keeps them not-arrived: one NOT_ARRIVED row, no arrival, no sale, no invoice, appointment untouched', async () => {
-      const id = await qAppt({ status: AppointmentStatus.CONFIRMED, total: 100, start: now() });
+      const id = await qAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 100,
+        start: now(),
+      });
       const view = await skip(id);
       expect(view.state).toBe(QueueState.NOT_ARRIVED);
       expect(view.arrivedAt).toBeNull();
@@ -1132,21 +1396,39 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       expect((await apptRow(id)).status).toBe('CONFIRMED');
       expect(await invoicesOf(id)).toHaveLength(0);
       expect(
-        await ds.query(`SELECT 1 FROM consultation_sales WHERE "appointmentId" = $1`, [id]),
+        await ds.query(
+          `SELECT 1 FROM consultation_sales WHERE "appointmentId" = $1`,
+          [id],
+        ),
       ).toHaveLength(0);
     });
 
     it('rapid / concurrent skips never create a second row', async () => {
-      const id = await qAppt({ status: AppointmentStatus.CONFIRMED, total: 100, start: now() });
+      const id = await qAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 100,
+        start: now(),
+      });
       await Promise.all(Array.from({ length: 10 }, () => skip(id)));
       expect(
-        await ds.query(`SELECT 1 FROM queue_entries WHERE "appointmentId" = $1`, [id]),
+        await ds.query(
+          `SELECT 1 FROM queue_entries WHERE "appointmentId" = $1`,
+          [id],
+        ),
       ).toHaveLength(1);
     });
 
     it('a repeat skip while already the last one does not re-stamp; skipping someone else in between moves them back behind', async () => {
-      const a = await qAppt({ status: AppointmentStatus.CONFIRMED, total: 100, start: now() });
-      const b = await qAppt({ status: AppointmentStatus.CONFIRMED, total: 100, start: now() });
+      const a = await qAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 100,
+        start: now(),
+      });
+      const b = await qAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 100,
+        start: now(),
+      });
       await skip(a);
       const t1 = (await entryOf(a)).moved_to_back_at.getTime();
       await skip(a); // already last → no-op
@@ -1159,8 +1441,14 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     });
 
     it('the skip PERSISTS after arrival: they join the back of the waiting line, behind patients who were not skipped; same row, skip kept', async () => {
-      const early = await qAppt({ status: AppointmentStatus.CONFIRMED, start: new Date(Date.now() - 20 * 60_000) });
-      const later = await qAppt({ status: AppointmentStatus.CONFIRMED, start: new Date(Date.now() - 10 * 60_000) });
+      const early = await qAppt({
+        status: AppointmentStatus.CONFIRMED,
+        start: new Date(Date.now() - 20 * 60_000),
+      });
+      const later = await qAppt({
+        status: AppointmentStatus.CONFIRMED,
+        start: new Date(Date.now() - 10 * 60_000),
+      });
       await skip(early); // earliest appointment, skipped BEFORE arriving
       const rowBefore = await entryOf(early);
       await arrive(later); // the next patient arrives first…
@@ -1170,13 +1458,24 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       expect(rowAfter.id).toBe(rowBefore.id); // converted in place, not a second row
       expect(rowAfter.state).toBe('WAITING');
       expect(rowAfter.arrived_at).not.toBeNull();
-      expect(rowAfter.moved_to_back_at.getTime()).toBe(rowBefore.moved_to_back_at.getTime());
+      expect(rowAfter.moved_to_back_at.getTime()).toBe(
+        rowBefore.moved_to_back_at.getTime(),
+      );
       expect(
-        await ds.query(`SELECT 1 FROM queue_entries WHERE "appointmentId" = $1`, [early]),
+        await ds.query(
+          `SELECT 1 FROM queue_entries WHERE "appointmentId" = $1`,
+          [early],
+        ),
       ).toHaveLength(1);
 
-      const day = await queue.day(tenantId, { id: userId, permissions: [PERMISSION.APPOINTMENTS_READ] }, { branchId: br1 } as never);
-      const order = day.data.filter((x) => [early, later].includes(x.appointmentId));
+      const day = await queue.day(
+        tenantId,
+        { id: userId, permissions: [PERMISSION.APPOINTMENTS_READ] },
+        { branchId: br1 } as never,
+      );
+      const order = day.data.filter((x) =>
+        [early, later].includes(x.appointmentId),
+      );
       expect(order.map((x) => x.appointmentId)).toEqual([later, early]); // NOT their appointment-time order
       expect(order.map((x) => x.position)).toEqual([1, 2]);
       expect(order[1].movedToBack).toBe(true);
@@ -1184,30 +1483,65 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     });
 
     it('on the board a not-arrived skipped patient stays EXPECTED (no position) and is listed after the other expected ones', async () => {
-      const skippedA = await qAppt({ status: AppointmentStatus.CONFIRMED, start: new Date(Date.now() - 30 * 60_000) });
-      const plain = await qAppt({ status: AppointmentStatus.CONFIRMED, start: new Date(Date.now() - 5 * 60_000) });
+      const skippedA = await qAppt({
+        status: AppointmentStatus.CONFIRMED,
+        start: new Date(Date.now() - 30 * 60_000),
+      });
+      const plain = await qAppt({
+        status: AppointmentStatus.CONFIRMED,
+        start: new Date(Date.now() - 5 * 60_000),
+      });
       await skip(skippedA);
-      const day = await queue.day(tenantId, { id: userId, permissions: [PERMISSION.APPOINTMENTS_READ] }, { branchId: br1 } as never);
-      const rows = day.data.filter((x) => [skippedA, plain].includes(x.appointmentId));
+      const day = await queue.day(
+        tenantId,
+        { id: userId, permissions: [PERMISSION.APPOINTMENTS_READ] },
+        { branchId: br1 } as never,
+      );
+      const rows = day.data.filter((x) =>
+        [skippedA, plain].includes(x.appointmentId),
+      );
       expect(rows.map((x) => x.appointmentId)).toEqual([plain, skippedA]);
-      expect(rows[1]).toMatchObject({ attendance: 'EXPECTED', position: null, movedToBack: true, arrivedAt: null });
+      expect(rows[1]).toMatchObject({
+        attendance: 'EXPECTED',
+        position: null,
+        movedToBack: true,
+        arrivedAt: null,
+      });
     });
 
     it('a NOT_ARRIVED row cannot be called or started (409); marking the patient absent closes it as NO_SHOW', async () => {
-      const id = await qAppt({ status: AppointmentStatus.CONFIRMED, start: now() });
+      const id = await qAppt({
+        status: AppointmentStatus.CONFIRMED,
+        start: now(),
+      });
       const view = await skip(id);
-      await expectAppError(queue.call(tenantId, userId, view.id), ErrorCode.CONFLICT);
-      await expectAppError(queue.start(tenantId, userId, view.id), ErrorCode.CONFLICT);
+      await expectAppError(
+        queue.call(tenantId, userId, view.id),
+        ErrorCode.CONFLICT,
+      );
+      await expectAppError(
+        queue.start(tenantId, userId, view.id),
+        ErrorCode.CONFLICT,
+      );
       expect((await apptRow(id)).status).toBe('CONFIRMED');
 
       await queue.markAbsent(tenantId, userId, id);
       expect((await apptRow(id)).status).toBe('NO_SHOW');
-      expect(await entryOf(id)).toMatchObject({ state: 'NO_SHOW', arrived_at: null });
+      expect(await entryOf(id)).toMatchObject({
+        state: 'NO_SHOW',
+        arrived_at: null,
+      });
     });
 
     it('skipping works for an arrived patient too, keeps their state and sends them to the back', async () => {
-      const a = await qAppt({ status: AppointmentStatus.CONFIRMED, start: new Date(Date.now() - 20 * 60_000) });
-      const b = await qAppt({ status: AppointmentStatus.CONFIRMED, start: new Date(Date.now() - 10 * 60_000) });
+      const a = await qAppt({
+        status: AppointmentStatus.CONFIRMED,
+        start: new Date(Date.now() - 20 * 60_000),
+      });
+      const b = await qAppt({
+        status: AppointmentStatus.CONFIRMED,
+        start: new Date(Date.now() - 10 * 60_000),
+      });
       await arrive(a);
       await arrive(b);
       const view = await skip(a);
@@ -1216,16 +1550,29 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     });
 
     it('a patient already in consultation, or a finished visit, cannot be skipped', async () => {
-      const a = await qAppt({ status: AppointmentStatus.CONFIRMED, start: now() });
+      const a = await qAppt({
+        status: AppointmentStatus.CONFIRMED,
+        start: now(),
+      });
       await arrive(a);
-      await ds.query(`UPDATE queue_entries SET state='IN_CONSULTATION' WHERE "appointmentId" = $1`, [a]);
+      await ds.query(
+        `UPDATE queue_entries SET state='IN_CONSULTATION' WHERE "appointmentId" = $1`,
+        [a],
+      );
       await expectAppError(skip(a), ErrorCode.CONFLICT);
-      const done = await qAppt({ status: AppointmentStatus.COMPLETED, start: now() });
+      const done = await qAppt({
+        status: AppointmentStatus.COMPLETED,
+        start: now(),
+      });
       await expectAppError(skip(done), ErrorCode.CONFLICT, 'NOT_SKIPPABLE');
     });
 
     it('checkout of a skipped, never-arrived patient completes the visit and closes their NOT_ARRIVED row', async () => {
-      const id = await qAppt({ status: AppointmentStatus.CONFIRMED, total: 60, start: now() });
+      const id = await qAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 60,
+        start: now(),
+      });
       await skip(id);
       await checkout.checkout(tenantId, reception, id, {
         payment: { method: 'cash', amount: 60 },
@@ -1237,16 +1584,28 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
     });
 
     it('the day-close sweep cancels an unarrived skipped row from a past day', async () => {
-      const id = await qAppt({ status: AppointmentStatus.CONFIRMED, start: now() });
+      const id = await qAppt({
+        status: AppointmentStatus.CONFIRMED,
+        start: now(),
+      });
       await skip(id);
-      await ds.query(`UPDATE queue_entries SET business_date = '2020-01-01' WHERE "appointmentId" = $1`, [id]);
+      await ds.query(
+        `UPDATE queue_entries SET business_date = '2020-01-01' WHERE "appointmentId" = $1`,
+        [id],
+      );
       await queue.closeUnresolvedEntries();
       expect((await entryOf(id)).state).toBe('CANCELLED');
     });
 
     it('another clinic cannot skip this visit (404)', async () => {
-      const id = await qAppt({ status: AppointmentStatus.CONFIRMED, start: now() });
-      await expectAppError(queue.markSkipped(otherTenantId, userId, id), ErrorCode.NOT_FOUND);
+      const id = await qAppt({
+        status: AppointmentStatus.CONFIRMED,
+        start: now(),
+      });
+      await expectAppError(
+        queue.markSkipped(otherTenantId, userId, id),
+        ErrorCode.NOT_FOUND,
+      );
     });
   });
 });

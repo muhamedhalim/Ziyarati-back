@@ -196,7 +196,7 @@ describe('PatientQueueService.list (FR-Q008/FR-Q013/FR-Q014)', () => {
     expect(call.where.staff).toBeUndefined();
   });
 
-  describe('own-staff scoping (appointments.read_own — a doctor\'s queue)', () => {
+  describe("own-staff scoping (appointments.read_own — a doctor's queue)", () => {
     const OWN_CALLER = {
       id: 'doctor-1',
       permissions: [PERMISSION.APPOINTMENTS_READ_OWN],
@@ -284,9 +284,7 @@ describe('PatientQueueService.list (FR-Q008/FR-Q013/FR-Q014)', () => {
     });
 
     it('narrows to only the assigned branches for a branch-restricted caller', async () => {
-      branchUsers.find.mockResolvedValueOnce([
-        { branch: { id: BRANCH } },
-      ]);
+      branchUsers.find.mockResolvedValueOnce([{ branch: { id: BRANCH } }]);
       branches.find.mockResolvedValueOnce([{ id: BRANCH }]);
 
       const result = await service.myBranches(TENANT, USER);

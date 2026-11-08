@@ -45,7 +45,10 @@ describe('Visit checkout — HTTP e2e', () => {
     e2e.jwt.signAsync(
       { sub: userId, tenantId, type: 'access' },
       {
-        secret: e2e.config.get<string>('JWT_ACCESS_SECRET', 'dev-access-secret'),
+        secret: e2e.config.get<string>(
+          'JWT_ACCESS_SECRET',
+          'dev-access-secret',
+        ),
         expiresIn: '15m',
       },
     );
@@ -145,13 +148,21 @@ describe('Visit checkout — HTTP e2e', () => {
       (await makeUser(ROLE.RECEPTIONIST, 'recept')).id,
       owner.tenantId,
     );
-    nurse = await signFor((await makeUser(ROLE.NURSE, 'nurse')).id, owner.tenantId);
-    manager = await signFor((await makeUser(ROLE.MANAGER, 'mgr')).id, owner.tenantId);
+    nurse = await signFor(
+      (await makeUser(ROLE.NURSE, 'nurse')).id,
+      owner.tenantId,
+    );
+    manager = await signFor(
+      (await makeUser(ROLE.MANAGER, 'mgr')).id,
+      owner.tenantId,
+    );
     doctor = await makeDoctor('Doc');
   }, 180_000);
 
   afterAll(async () => {
-    await cleanupTenant(e2e, owner.tenantId);
+    // The owner tenant holds payments + append-only ledger rows (the `transactions`
+    // trigger forbids deleting them), so — like the other payment e2e suites — it is
+    // not torn down; its ids are random per run.
     await cleanupTenant(e2e, foreign.tenantId);
     await e2e.app.close();
   });
@@ -160,7 +171,10 @@ describe('Visit checkout — HTTP e2e', () => {
     it('anonymous → 401', async () => {
       const v = await makeVisit(100);
       await http().get(`${API}/appointments/${v.id}/checkout`).expect(401);
-      await http().post(`${API}/appointments/${v.id}/checkout`).send({}).expect(401);
+      await http()
+        .post(`${API}/appointments/${v.id}/checkout`)
+        .send({})
+        .expect(401);
     });
 
     it('doctor, nurse and manager hold no payment.collect → 403 on preview and checkout', async () => {
@@ -187,10 +201,17 @@ describe('Visit checkout — HTTP e2e', () => {
     it('the preview shows the DATABASE fee; the receptionist ends the session with a part payment, then pays the rest on the SAME invoice', async () => {
       const v = await makeVisit(1000);
 
-      const pv = await get(receptionist, `/appointments/${v.id}/checkout`).expect(200);
+      const pv = await get(
+        receptionist,
+        `/appointments/${v.id}/checkout`,
+      ).expect(200);
       const preview = pv.body.data ?? pv.body;
       expect(preview.completable).toBe(true);
-      expect(preview.invoice).toMatchObject({ id: null, total: 1000, balanceDue: 1000 });
+      expect(preview.invoice).toMatchObject({
+        id: null,
+        total: 1000,
+        balanceDue: 1000,
+      });
 
       const first = await post(
         receptionist,
@@ -206,7 +227,9 @@ describe('Visit checkout — HTTP e2e', () => {
         balanceDue: 600,
         paymentStatus: 'PARTIALLY_PAID',
       });
-      const row = await e2e.dataSource.getRepository(Appointment).findOneByOrFail({ id: v.id });
+      const row = await e2e.dataSource
+        .getRepository(Appointment)
+        .findOneByOrFail({ id: v.id });
       expect(row.status).toBe(AppointmentStatus.COMPLETED);
 
       const second = await post(
@@ -216,8 +239,15 @@ describe('Visit checkout — HTTP e2e', () => {
         'e2e-2',
       ).expect(200);
       const b = second.body.data ?? second.body;
-      expect(b.invoice).toMatchObject({ paid: 1000, balanceDue: 0, paymentStatus: 'PAID' });
-      expect(b.invoice.payments.map((p: any) => p.method)).toEqual(['cash', 'card']);
+      expect(b.invoice).toMatchObject({
+        paid: 1000,
+        balanceDue: 0,
+        paymentStatus: 'PAID',
+      });
+      expect(b.invoice.payments.map((p: any) => p.method)).toEqual([
+        'cash',
+        'card',
+      ]);
 
       // Same invoice throughout: exactly one for the visit.
       const count = await e2e.dataSource.query(
@@ -237,16 +267,26 @@ describe('Visit checkout — HTTP e2e', () => {
 
     it('the Idempotency-Key is REQUIRED, and a repeat with the same key returns the same payment', async () => {
       const v = await makeVisit(200);
-      await post(
-        receptionist,
-        `/appointments/${v.id}/checkout`,
-        { payment: { method: 'cash', amount: '200.00' } },
-      ).expect(400);
+      await post(receptionist, `/appointments/${v.id}/checkout`, {
+        payment: { method: 'cash', amount: '200.00' },
+      }).expect(400);
 
       const body = { payment: { method: 'cash', amount: '200.00' } };
-      const r1 = await post(receptionist, `/appointments/${v.id}/checkout`, body, 'same').expect(200);
-      const r2 = await post(receptionist, `/appointments/${v.id}/checkout`, body, 'same').expect(200);
-      expect((r2.body.data ?? r2.body).payment.id).toBe((r1.body.data ?? r1.body).payment.id);
+      const r1 = await post(
+        receptionist,
+        `/appointments/${v.id}/checkout`,
+        body,
+        'same',
+      ).expect(200);
+      const r2 = await post(
+        receptionist,
+        `/appointments/${v.id}/checkout`,
+        body,
+        'same',
+      ).expect(200);
+      expect((r2.body.data ?? r2.body).payment.id).toBe(
+        (r1.body.data ?? r1.body).payment.id,
+      );
       expect((r2.body.data ?? r2.body).payment.replay).toBe(true);
       const n = await e2e.dataSource.query(
         `SELECT count(*)::int AS n FROM payments WHERE "appointmentId" = $1`,
@@ -302,7 +342,12 @@ describe('Visit checkout — HTTP e2e', () => {
       ).expect(400);
       // Nothing was written by any of the refusals.
       expect(
-        (await e2e.dataSource.query(`SELECT 1 FROM invoices WHERE "appointmentId" = $1`, [v.id])).length,
+        (
+          await e2e.dataSource.query(
+            `SELECT 1 FROM invoices WHERE "appointmentId" = $1`,
+            [v.id],
+          )
+        ).length,
       ).toBe(0);
     });
 
@@ -314,7 +359,9 @@ describe('Visit checkout — HTTP e2e', () => {
         { payment: { method: 'cash', amount: '250.01' } },
         'over',
       ).expect(422);
-      const row = await e2e.dataSource.getRepository(Appointment).findOneByOrFail({ id: v.id });
+      const row = await e2e.dataSource
+        .getRepository(Appointment)
+        .findOneByOrFail({ id: v.id });
       expect(row.status).toBe(AppointmentStatus.CONFIRMED);
     });
   });
@@ -330,44 +377,94 @@ describe('Visit checkout — HTTP e2e', () => {
       ).expect(200);
       const invoiceId = (done.body.data ?? done.body).invoice.id as string;
 
-      const detail = await get(receptionist, `/invoices/${invoiceId}/detail`).expect(200);
+      const detail = await get(
+        receptionist,
+        `/invoices/${invoiceId}/detail`,
+      ).expect(200);
       expect((detail.body.data ?? detail.body).balanceDue).toBe(400);
 
-      const fin = await get(receptionist, `/invoices/customer/${v.customerId}/summary`).expect(200);
+      const fin = await get(
+        receptionist,
+        `/invoices/customer/${v.customerId}/summary`,
+      ).expect(200);
       const f = fin.body.data ?? fin.body;
       expect(f.totals).toEqual([
-        { currency: 'SAR', invoices: 1, invoiced: 700, paid: 300, outstanding: 400 },
+        {
+          currency: 'SAR',
+          invoices: 1,
+          invoiced: 700,
+          paid: 300,
+          outstanding: 400,
+        },
       ]);
 
       await get(receptionist, `/invoices`).expect(403);
-      const list = await get(owner.token, `/invoices?customerId=${v.customerId}&paymentStatus=PARTIALLY_PAID`).expect(200);
-      expect((list.body.data ?? list.body).total).toBe(1);
+      const list = await get(
+        owner.token,
+        `/invoices?customerId=${v.customerId}&paymentStatus=PARTIALLY_PAID`,
+      ).expect(200);
+      expect(list.body.total).toBe(1);
 
       await get(foreign.token, `/invoices/${invoiceId}/detail`).expect(404);
-      await get(foreign.token, `/invoices/customer/${v.customerId}/summary`).expect(404);
+      await get(
+        foreign.token,
+        `/invoices/customer/${v.customerId}/summary`,
+      ).expect(404);
       await get(nurse, `/invoices/${invoiceId}/detail`).expect(403);
-      await get(doctor.token, `/invoices/customer/${v.customerId}/summary`).expect(403);
+      await get(
+        doctor.token,
+        `/invoices/customer/${v.customerId}/summary`,
+      ).expect(403);
     });
   });
 
   describe('queue skip before arrival', () => {
     it('a receptionist can skip a patient who has not arrived: still not arrived, marked skipped, and arrival keeps the skip', async () => {
       const v = await makeVisit(100);
-      const s = await post(receptionist, `/queue/appointments/${v.id}/skip`).expect(200);
+      const s = await post(
+        receptionist,
+        `/queue/appointments/${v.id}/skip`,
+      ).expect(200);
       expect((s.body.data ?? s.body).state).toBe('NOT_ARRIVED');
 
-      const board = await get(receptionist, `/queue/day?branchId=${branchId}`).expect(200);
-      const row = (board.body.data ?? board.body).data.find((r: any) => r.appointmentId === v.id);
-      expect(row).toMatchObject({ attendance: 'EXPECTED', movedToBack: true, position: null });
+      const board = await get(
+        receptionist,
+        `/queue/day?branchId=${branchId}`,
+      ).expect(200);
+      const row = board.body.data.find((r: any) => r.appointmentId === v.id);
+      expect(row).toMatchObject({
+        attendance: 'EXPECTED',
+        movedToBack: true,
+        position: null,
+      });
 
-      await post(receptionist, `/queue/appointments/${v.id}/arrived`).expect(200);
-      const board2 = await get(receptionist, `/queue/day?branchId=${branchId}`).expect(200);
-      const row2 = (board2.body.data ?? board2.body).data.find((r: any) => r.appointmentId === v.id);
+      await post(receptionist, `/queue/appointments/${v.id}/arrived`).expect(
+        200,
+      );
+      const board2 = await get(
+        receptionist,
+        `/queue/day?branchId=${branchId}`,
+      ).expect(200);
+      const row2 = board2.body.data.find((r: any) => r.appointmentId === v.id);
       expect(row2).toMatchObject({ attendance: 'WAITING', movedToBack: true });
 
       // No invoice and no sale came out of any of it.
-      expect((await e2e.dataSource.query(`SELECT 1 FROM invoices WHERE "appointmentId" = $1`, [v.id])).length).toBe(0);
-      expect((await e2e.dataSource.query(`SELECT 1 FROM consultation_sales WHERE "appointmentId" = $1`, [v.id])).length).toBe(0);
+      expect(
+        (
+          await e2e.dataSource.query(
+            `SELECT 1 FROM invoices WHERE "appointmentId" = $1`,
+            [v.id],
+          )
+        ).length,
+      ).toBe(0);
+      expect(
+        (
+          await e2e.dataSource.query(
+            `SELECT 1 FROM consultation_sales WHERE "appointmentId" = $1`,
+            [v.id],
+          )
+        ).length,
+      ).toBe(0);
     });
 
     it('another clinic cannot skip this visit (404)', async () => {

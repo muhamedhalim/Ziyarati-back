@@ -26,9 +26,9 @@ function makeEntry(): QueueEntryView {
 describe('redactQueueEntryFinancials', () => {
   it('leaves paymentStatus when the caller can view financials', () => {
     const view = makeEntry();
-    expect(redactQueueEntryFinancials(view, true).appointment.paymentStatus).toBe(
-      'PAID',
-    );
+    expect(
+      redactQueueEntryFinancials(view, true).appointment.paymentStatus,
+    ).toBe('PAID');
   });
 
   it('removes appointment.paymentStatus, keeping every other field, when the caller cannot', () => {

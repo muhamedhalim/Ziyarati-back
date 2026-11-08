@@ -193,7 +193,9 @@ describe('PatientQueueService write actions — provider ownership', () => {
       entries.findOne
         .mockResolvedValueOnce(entry())
         .mockResolvedValueOnce({ id: 'e1', state: 'IN_CONSULTATION' });
-      changeStatus.mockRejectedValueOnce(new Error('sale could not be recorded'));
+      changeStatus.mockRejectedValueOnce(
+        new Error('sale could not be recorded'),
+      );
       await expect(service.complete(TENANT, USER, 'e1')).rejects.toThrow(
         'sale could not be recorded',
       );

@@ -19,7 +19,8 @@ export class QueryQueueDayDto {
   staffId?: string;
 
   @ApiPropertyOptional({
-    description: "Branch-local day (YYYY-MM-DD). Defaults to the branch's today.",
+    description:
+      "Branch-local day (YYYY-MM-DD). Defaults to the branch's today.",
     example: '2026-11-11',
   })
   @IsOptional()

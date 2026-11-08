@@ -93,7 +93,10 @@ describe('orderQueueEntries (T171, FR-Q008)', () => {
     expect(result[0].waitingMinutes).toBe(30);
   });
   it('Skip: a moved-to-back entry sorts after the others, keeps its state, latest skip is last', () => {
-    const a = { ...entry('a', QueueState.WAITING, '09:00', '08:50'), movedToBackAt: new Date('2032-04-14T09:05:00.000Z') };
+    const a = {
+      ...entry('a', QueueState.WAITING, '09:00', '08:50'),
+      movedToBackAt: new Date('2032-04-14T09:05:00.000Z'),
+    };
     const b = entry('b', QueueState.CALLED, '09:10', '08:55');
     const c = entry('c', QueueState.WAITING, '09:20', '09:00');
     const r = orderQueueEntries([a, b, c]);
@@ -101,12 +104,22 @@ describe('orderQueueEntries (T171, FR-Q008)', () => {
     expect(r.map((x) => x.position)).toEqual([1, 2, 3]);
     expect(r[2].entry.state).toBe(QueueState.WAITING);
     const b2 = { ...b, movedToBackAt: new Date('2032-04-14T09:06:00.000Z') };
-    expect(orderQueueEntries([a, b2, c]).map((x) => x.entry.id)).toEqual(['c', 'a', 'b']);
+    expect(orderQueueEntries([a, b2, c]).map((x) => x.entry.id)).toEqual([
+      'c',
+      'a',
+      'b',
+    ]);
   });
 
   it('Skip never moves an in-consultation entry behind waiting ones', () => {
-    const a = { ...entry('a', QueueState.IN_CONSULTATION, '09:00', '08:50'), movedToBackAt: new Date('2032-04-14T09:05:00.000Z') };
+    const a = {
+      ...entry('a', QueueState.IN_CONSULTATION, '09:00', '08:50'),
+      movedToBackAt: new Date('2032-04-14T09:05:00.000Z'),
+    };
     const b = entry('b', QueueState.WAITING, '09:10', '08:55');
-    expect(orderQueueEntries([b, a]).map((x) => x.entry.id)).toEqual(['a', 'b']);
+    expect(orderQueueEntries([b, a]).map((x) => x.entry.id)).toEqual([
+      'a',
+      'b',
+    ]);
   });
 });

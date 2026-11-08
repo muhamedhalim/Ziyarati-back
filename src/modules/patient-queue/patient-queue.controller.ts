@@ -27,7 +27,10 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { RequireAnyPermission } from '../auth/decorators/require-any-permission.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
-import { PERMISSION, canViewAppointmentFinancials } from '../../rbac/rbac.constants';
+import {
+  PERMISSION,
+  canViewAppointmentFinancials,
+} from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
@@ -94,11 +97,7 @@ export class PatientQueueController {
     @Query() dto: QueryQueueDto,
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<QueueListResult> {
-    const result = await this.queue.list(
-      this.ctx.requireTenantId(),
-      user,
-      dto,
-    );
+    const result = await this.queue.list(this.ctx.requireTenantId(), user, dto);
     return redactQueueListFinancials(
       result,
       canViewAppointmentFinancials(user.permissions),
@@ -229,11 +228,7 @@ export class PatientQueueController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<QueueEntryView> {
-    const view = await this.queue.call(
-      this.ctx.requireTenantId(),
-      user.id,
-      id,
-    );
+    const view = await this.queue.call(this.ctx.requireTenantId(), user.id, id);
     return redactQueueEntryFinancials(
       view,
       canViewAppointmentFinancials(user.permissions),
@@ -292,11 +287,7 @@ export class PatientQueueController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<QueueEntryView> {
-    const view = await this.queue.skip(
-      this.ctx.requireTenantId(),
-      user.id,
-      id,
-    );
+    const view = await this.queue.skip(this.ctx.requireTenantId(), user.id, id);
     return redactQueueEntryFinancials(
       view,
       canViewAppointmentFinancials(user.permissions),

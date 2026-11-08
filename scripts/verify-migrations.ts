@@ -1109,8 +1109,14 @@ async function verify(ds: DataSource) {
       'InvoiceCollections: a second live visit/online invoice for one visit is refused (23505)',
       secondVisitInvoiceRefused,
     );
-    check('InvoiceCollections: hand-made (MANUAL) invoices are exempt', manualAllowed);
-    check('InvoiceCollections: an unknown payment_status is refused (23514)', badStatusRefused);
+    check(
+      'InvoiceCollections: hand-made (MANUAL) invoices are exempt',
+      manualAllowed,
+    );
+    check(
+      'InvoiceCollections: an unknown payment_status is refused (23514)',
+      badStatusRefused,
+    );
 
     let refused = false;
     try {
@@ -1122,19 +1128,24 @@ async function verify(ds: DataSource) {
       'InvoiceCollections down REFUSES (nothing deleted) while a visit has several counter payments',
       refused &&
         (await colExists('invoices', 'paid_amount')) &&
-        (
-          await q(`SELECT 1 FROM payments WHERE "appointmentId"=$1`, [A])
-        ).length === 2,
+        (await q(`SELECT 1 FROM payments WHERE "appointmentId"=$1`, [A]))
+          .length === 2,
     );
-    await q(`DELETE FROM payments WHERE "appointmentId"=$1 AND idempotency_key='vm-k2'`, [A]);
+    await q(
+      `DELETE FROM payments WHERE "appointmentId"=$1 AND idempotency_key='vm-k2'`,
+      [A],
+    );
     await revert('InvoiceCollections1730161100000');
     check(
       'InvoiceCollections down removes only what up added; legacy rows survive; counter index restored',
       !(await colExists('invoices', 'paid_amount')) &&
         !(await colExists('payments', 'invoiceId')) &&
         (await idxExists('UQ_payments_counter_per_appointment')) &&
-        (await q(`SELECT 1 FROM invoices WHERE "invoice_number" LIKE 'INV-M-%'`))
-          .length === 2,
+        (
+          await q(
+            `SELECT 1 FROM invoices WHERE "invoice_number" LIKE 'INV-M-%'`,
+          )
+        ).length === 2,
     );
     await ds.runMigrations();
     check(
@@ -1150,9 +1161,11 @@ async function verify(ds: DataSource) {
   // ── QueueEntryNotArrived: skip before arrival ───────────────────────────────
   check(
     'QueueEntryNotArrived: arrived_at is nullable and guarded by the CHECK',
-    (await q(
-      `SELECT 1 FROM information_schema.columns WHERE table_name='queue_entries' AND column_name='arrived_at' AND is_nullable='YES'`,
-    )).length > 0 && (await conExists('CHK_queue_entries_arrived_at')),
+    (
+      await q(
+        `SELECT 1 FROM information_schema.columns WHERE table_name='queue_entries' AND column_name='arrived_at' AND is_nullable='YES'`,
+      )
+    ).length > 0 && (await conExists('CHK_queue_entries_arrived_at')),
   );
   {
     const ids = {
@@ -1178,7 +1191,8 @@ async function verify(ds: DataSource) {
       try {
         await ins('00000000-0000-4000-8000-0000000000f3', 'WAITING');
       } catch (e) {
-        waitingWithoutArrivalRefused = (e as { code?: string }).code === '23514';
+        waitingWithoutArrivalRefused =
+          (e as { code?: string }).code === '23514';
       }
     } finally {
       await qrQ.release();
@@ -1201,9 +1215,11 @@ async function verify(ds: DataSource) {
     await revert('QueueEntryNotArrived1730161200000');
     check(
       'QueueEntryNotArrived down restores NOT NULL once no unarrived row remains',
-      (await q(
-        `SELECT 1 FROM information_schema.columns WHERE table_name='queue_entries' AND column_name='arrived_at' AND is_nullable='NO'`,
-      )).length > 0 && !(await conExists('CHK_queue_entries_arrived_at')),
+      (
+        await q(
+          `SELECT 1 FROM information_schema.columns WHERE table_name='queue_entries' AND column_name='arrived_at' AND is_nullable='NO'`,
+        )
+      ).length > 0 && !(await conExists('CHK_queue_entries_arrived_at')),
     );
     await ds.runMigrations();
     check(
