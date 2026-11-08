@@ -87,6 +87,7 @@ import { EmailProcessor } from './worker/processors/email.processor';
 import { UsageReportProcessor } from './worker/processors/usage-report.processor';
 import { PlatformUsageModule } from './modules/platform-usage/platform-usage.module';
 import { AiMemoryModule } from './modules/ai-memory/ai-memory.module';
+import { ServicePromotionSweepService } from './modules/services/service-promotion-sweep.service';
 import { WorkflowModule } from './modules/workflow/workflow.module';
 import { WorkflowProcessor } from './worker/processors/workflow.processor';
 import { WebhookDeliveryProcessor } from './worker/processors/webhook-delivery.processor';
@@ -371,6 +372,7 @@ const WORKER_PROVIDERS =
     AuthTokenMaintenanceService,
     FreeAccessNoticeService,
     TrialEngagementService,
+    ServicePromotionSweepService,
     PaymentOutcomeService,
     ...WORKER_PROVIDERS,
   ],

@@ -89,6 +89,30 @@ export class Service {
   })
   base_price?: number;
 
+  /**
+   * Optional time-boxed offer price. `base_price` stays the official ORIGINAL
+   * price and is never changed by a promotion; the price that applies at a
+   * given instant is derived by `resolveEffectivePrice` (services/service-pricing.ts)
+   * from these three columns, so a promotion starts and ends exactly on time
+   * whether or not any job ran. All-or-nothing and `0 < promo < base`,
+   * `ends > starts` are enforced by `CK_services_promotion_valid`.
+   * Serialised as a string at runtime, like `base_price`.
+   */
+  @Column({ type: 'decimal', precision: 14, scale: 2, nullable: true })
+  promo_price?: number | null;
+
+  /** Promotion window start (inclusive), a UTC instant. */
+  @Column({ type: 'timestamptz', nullable: true })
+  promo_starts_at?: Date | null;
+
+  /** Promotion window end (exclusive), a UTC instant. */
+  @Column({ type: 'timestamptz', nullable: true })
+  promo_ends_at?: Date | null;
+
+  /** Claim marker of the promotion-boundary sweep (side effects only). Reset when the window changes. */
+  @Column({ type: 'timestamptz', nullable: true, select: false })
+  promo_ended_processed_at?: Date | null;
+
   @Column({
     default: true,
   })

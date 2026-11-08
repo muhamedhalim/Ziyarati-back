@@ -261,6 +261,13 @@ export const JOB = {
    * `TrialEngagementService.sweep`. SYSTEM tier, same reasoning as the free-access sweep.
    */
   PLATFORM_TRIAL_ENGAGEMENT_SWEEP: 'platform.trialEngagementSweep',
+  /**
+   * Repeatable every-minute sweep: claims each service promotion whose window
+   * has ended (once) and emits `service.promotion.ended` — see
+   * `ServicePromotionSweepService`. Side effects only: the effective price is
+   * derived from the clock at every read, never from this job.
+   */
+  PLATFORM_SERVICE_PROMOTION_SWEEP: 'platform.servicePromotionSweep',
 } as const;
 
 export type JobName = (typeof JOB)[keyof typeof JOB];

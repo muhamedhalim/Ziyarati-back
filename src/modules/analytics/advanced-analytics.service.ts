@@ -434,9 +434,9 @@ export class AdvancedAnalyticsService {
   }
 
   /**
-   * `GET /analytics/trends/sales` — Sales Trend: the value of consultations
-   * collected (marked paid, or paid online), bucketed by the clinic-local moment the
-   * payment was taken. Backs BOTH `/app/analytics` (Advanced) and
+   * `GET /analytics/trends/sales` — Sales Trend: the value of visits SOLD
+   * (completed, at the approved booking price), bucketed by the clinic-local
+   * moment the visit was completed — independent of how or whether it was paid. Backs BOTH `/app/analytics` (Advanced) and
    * `/app/dashboard`; there is no second query for the same figure.
    *
    * `summary.totalSales` and `data[].sales` come from the same window and the
@@ -462,26 +462,37 @@ export class AdvancedAnalyticsService {
         const { priorFrom, priorTo } = priorPeriod(from, to);
         const prior = await this.instants(tenantId, priorFrom, priorTo);
 
-        const [rows, totals, previous, other, unpaid] = await Promise.all([
-          this.sales.trend(
-            tenantId,
-            scope.branchId,
-            currency,
-            { start, end },
-            tz,
-            granularity,
-          ),
-          this.sales.totals(tenantId, scope.branchId, currency, { start, end }),
-          this.sales.totals(tenantId, scope.branchId, currency, {
-            start: prior.start,
-            end: prior.end,
-          }),
-          this.sales.otherCurrency(tenantId, scope.branchId, currency, {
-            start,
-            end,
-          }),
-          this.sales.unpaid(tenantId, scope.branchId, currency, { start, end }),
-        ]);
+        const [rows, totals, previous, other, unpaid, collected] =
+          await Promise.all([
+            this.sales.trend(
+              tenantId,
+              scope.branchId,
+              currency,
+              { start, end },
+              tz,
+              granularity,
+            ),
+            this.sales.totals(tenantId, scope.branchId, currency, {
+              start,
+              end,
+            }),
+            this.sales.totals(tenantId, scope.branchId, currency, {
+              start: prior.start,
+              end: prior.end,
+            }),
+            this.sales.otherCurrency(tenantId, scope.branchId, currency, {
+              start,
+              end,
+            }),
+            this.sales.unpaid(tenantId, scope.branchId, currency, {
+              start,
+              end,
+            }),
+            this.sales.collected(tenantId, scope.branchId, currency, {
+              start,
+              end,
+            }),
+          ]);
         const envelope = this.envelope(from, to, scope.branchId, currency, tz);
 
         const summaryOf = (t: { sales: number; consultations: number }) => ({
@@ -496,8 +507,11 @@ export class AdvancedAnalyticsService {
         const prev = summaryOf(previous);
         const summary = {
           ...current,
-          // Completed visits in this window whose fee is not yet confirmed
-          // collected — never part of totalSales.
+          salesCount: current.consultations,
+          // Money COLLECTED in this window (Revenue) — by when it was taken,
+          // never added into totalSales.
+          collected,
+          // Remaining balance of THIS window's sales (sale − collected for it).
           unpaid,
           previous: { ...prev, from: priorFrom, to: priorTo },
           // null (not 0) when there is no prior base to compare against.
@@ -575,22 +589,31 @@ export class AdvancedAnalyticsService {
         const figures = async (p: SalesPeriod) => {
           const cur = await this.instants(tenantId, p.from, p.to);
           const prior = await this.instants(tenantId, p.priorFrom, p.priorTo);
-          const [totals, previous, unpaid] = await Promise.all([
-            this.sales.totals(tenantId, scope.branchId, currency, cur),
-            this.sales.totals(tenantId, scope.branchId, currency, prior),
-            this.sales.unpaid(tenantId, scope.branchId, currency, cur),
-          ]);
+          const [totals, previous, unpaid, collection, collected] =
+            await Promise.all([
+              this.sales.totals(tenantId, scope.branchId, currency, cur),
+              this.sales.totals(tenantId, scope.branchId, currency, prior),
+              this.sales.unpaid(tenantId, scope.branchId, currency, cur),
+              this.sales.collection(tenantId, scope.branchId, currency, cur),
+              this.sales.collected(tenantId, scope.branchId, currency, cur),
+            ]);
           return {
             from: p.from,
             to: p.to,
             sales: totals.sales,
-            paidConsultations: totals.consultations,
+            salesCount: totals.consultations,
+            // Sales of this period whose value is fully collected.
+            paidConsultations: collection.fullyPaid,
+            // Money collected in this period (Revenue), by payment date.
+            collected,
             averageSale: averageOf(totals),
             unpaid,
             previous: {
               from: p.priorFrom,
               to: p.priorTo,
               sales: previous.sales,
+              salesCount: previous.consultations,
+              // Kept for API compatibility: the prior period's number of sales.
               paidConsultations: previous.consultations,
             },
             changePct: changePctOf(totals.sales, previous.sales),
@@ -644,14 +667,27 @@ export class AdvancedAnalyticsService {
         const prior = await this.instants(tenantId, priorFrom, priorTo);
         const win = { start, end };
 
-        const [totals, previous, unpaid, byDoctor, byService] =
-          await Promise.all([
-            this.sales.totals(tenantId, scope.branchId, currency, win),
-            this.sales.totals(tenantId, scope.branchId, currency, prior),
-            this.sales.unpaid(tenantId, scope.branchId, currency, win),
-            this.sales.byStaff(tenantId, scope.branchId, currency, win),
-            this.sales.byService(tenantId, scope.branchId, currency, win),
-          ]);
+        const [
+          totals,
+          previous,
+          unpaid,
+          byDoctor,
+          byService,
+          byMethod,
+          byStatus,
+          collection,
+          collected,
+        ] = await Promise.all([
+          this.sales.totals(tenantId, scope.branchId, currency, win),
+          this.sales.totals(tenantId, scope.branchId, currency, prior),
+          this.sales.unpaid(tenantId, scope.branchId, currency, win),
+          this.sales.byStaff(tenantId, scope.branchId, currency, win),
+          this.sales.byService(tenantId, scope.branchId, currency, win),
+          this.sales.byPaymentMethod(tenantId, scope.branchId, currency, win),
+          this.sales.byPaymentStatus(tenantId, scope.branchId, currency, win),
+          this.sales.collection(tenantId, scope.branchId, currency, win),
+          this.sales.collected(tenantId, scope.branchId, currency, win),
+        ]);
         const share = (v: number) =>
           totals.sales > 0 ? Math.round((v / totals.sales) * 1000) / 10 : 0;
         const rows = (list: typeof byDoctor) =>
@@ -668,19 +704,35 @@ export class AdvancedAnalyticsService {
           empty: totals.consultations === 0 && unpaid.visits === 0,
           summary: {
             totalSales: totals.sales,
-            paidConsultations: totals.consultations,
+            salesCount: totals.consultations,
+            paidConsultations: collection.fullyPaid,
             averageSale: averageOf(totals),
+            collected,
+            collectedAgainstSales: collection.collected,
             unpaid,
             previous: {
               from: priorFrom,
               to: priorTo,
               totalSales: previous.sales,
+              salesCount: previous.consultations,
               paidConsultations: previous.consultations,
             },
             changePct: changePctOf(totals.sales, previous.sales),
           },
           byDoctor: rows(byDoctor),
           byService: rows(byService),
+          byPaymentMethod: byMethod.map((r) => ({
+            key: r.key,
+            sales: r.sales,
+            salesCount: r.consultations,
+            sharePct: share(r.sales),
+          })),
+          byPaymentStatus: byStatus.map((r) => ({
+            key: r.key,
+            sales: r.sales,
+            salesCount: r.consultations,
+            sharePct: share(r.sales),
+          })),
         };
       },
     );

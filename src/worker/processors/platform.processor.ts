@@ -28,6 +28,7 @@ import { NotificationRulesSweepService } from '../../modules/notifications/rule-
 import { CampaignScheduledLaunchService } from '../../modules/campaigns/campaign-scheduled-launch.service';
 import { FreeAccessNoticeService } from '../../modules/subscription-billing/free-access-notice.service';
 import { TrialEngagementService } from '../../modules/subscription-billing/trial-engagement.service';
+import { ServicePromotionSweepService } from '../../modules/services/service-promotion-sweep.service';
 
 /** See `NotificationsProcessor`'s identical reap lock — same reasoning, own key. */
 const WAITLIST_EXPIRY_LOCK_KEY = 'lock:waitlist-expiry';
@@ -159,6 +160,8 @@ export class PlatformProcessor extends WorkerHost {
     @Optional() private readonly rulesSweep?: NotificationRulesSweepService,
     @Optional()
     private readonly scheduledLaunch?: CampaignScheduledLaunchService,
+    @Optional()
+    private readonly promotionSweep?: ServicePromotionSweepService,
   ) {
     super();
   }
@@ -189,6 +192,8 @@ export class PlatformProcessor extends WorkerHost {
         return this.processTrialEngagementSweep();
       case JOB.PLATFORM_TRIAL_MESSAGE:
         return this.processTrialMessage(job);
+      case JOB.PLATFORM_SERVICE_PROMOTION_SWEEP:
+        return this.processPromotionSweep();
       case JOB.PLATFORM_LOG_CLEANUP:
       default:
         // Default preserves the pre-existing behaviour for any job enqueued
@@ -253,6 +258,17 @@ export class PlatformProcessor extends WorkerHost {
   private processTrialMessage(job: Job) {
     const data = job.data as PlatformTrialMessageJob;
     return this.trialEngagement.deliver({ messageId: data.messageId });
+  }
+
+  /**
+   * No lock needed: the claim is a single conditional UPDATE, so concurrent or
+   * repeated runs can never claim the same promotion twice.
+   */
+  private async processPromotionSweep() {
+    if (!this.promotionSweep) return { skipped: true };
+    const result = await this.promotionSweep.sweep();
+    this.metrics.setWorkerHeartbeat('platform.servicePromotionSweep');
+    return result;
   }
 
   /** Same M5 shape as `processFreeAccessExpirySweep`: a skipped run logs and does not heartbeat; a completed run always does. */

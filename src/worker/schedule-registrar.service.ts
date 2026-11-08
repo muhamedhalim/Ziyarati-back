@@ -69,7 +69,9 @@ export class ScheduleRegistrarService
       await this.queue
         .pruneStaleRepeatables()
         .catch((e) =>
-          this.logger.warn(`Stale repeatable prune failed: ${(e as Error)?.message}`),
+          this.logger.warn(
+            `Stale repeatable prune failed: ${(e as Error)?.message}`,
+          ),
         );
       return true;
     } catch (err) {
@@ -333,6 +335,16 @@ export class ScheduleRegistrarService
         JOB.PLATFORM_TRIAL_ENGAGEMENT_SWEEP,
         { tenantId: null },
         '7,17,27,37,47,57 * * * *',
+      );
+      // Service promotion boundaries — every 2 minutes (the every-minute slot
+      // belongs to the scheduled-campaign launcher). Side effects only: the
+      // effective price never waits for it; the claim is idempotent, and a run
+      // with no ended promotion is one indexed no-op UPDATE.
+      await this.queue.addRepeatable(
+        QUEUE.PLATFORM,
+        JOB.PLATFORM_SERVICE_PROMOTION_SWEEP,
+        { tenantId: null },
+        '*/2 * * * *',
       );
       // Ready-made notification rules driven by the calendar (re-engagement):
       // hourly at :30 — each clinic acts at its own local hour. Off the :00/:05,

@@ -93,6 +93,10 @@ function build(options: { cached?: unknown } = {}) {
     trend: jest.fn().mockResolvedValue([]),
     totals: jest.fn().mockResolvedValue({ sales: 0, consultations: 0 }),
     unpaid: jest.fn().mockResolvedValue({ amount: 0, visits: 0 }),
+    collected: jest.fn().mockResolvedValue(0),
+    collection: jest.fn().mockResolvedValue({ collected: 0, fullyPaid: 0 }),
+    byPaymentMethod: jest.fn().mockResolvedValue([]),
+    byPaymentStatus: jest.fn().mockResolvedValue([]),
   };
 
   const cacheKeys: string[] = [];

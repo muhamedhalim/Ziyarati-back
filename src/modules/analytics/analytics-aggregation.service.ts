@@ -26,6 +26,7 @@ import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { AppError, ErrorCode } from '../../common/errors';
 import {
+  COLLECTED_AT_SQL,
   querySalesByBranch,
   querySalesByChannel,
 } from '../consultation-sales/consultation-sales.service';
@@ -172,7 +173,7 @@ export { COLLECTED_PAYMENT_STATUSES, NET_COLLECTED_SQL };
  * KPI still counts them), they fall back to `created_at`. The range check is
  * written as an OR so the `paid_at` index stays usable for normal rows.
  */
-export const PAID_AT_SQL = 'COALESCE(p.paid_at, p.created_at)';
+export const PAID_AT_SQL = COLLECTED_AT_SQL;
 
 /**
  * `tz` as a SQL string literal for `AT TIME ZONE`. Inlined rather than bound
@@ -828,13 +829,20 @@ export class AnalyticsAggregationService {
       .innerJoin('aps.service', 's')
       .innerJoin('a.tenant', 't')
       .innerJoin('a.branch', 'b')
+      // PSR-05: only SOLD visits (a Sales-ledger row), dated by when they were
+      // sold — a cancelled / no-show / not-yet-completed booking is not revenue.
+      .innerJoin(
+        'consultation_sales',
+        'cs',
+        'cs."appointmentId" = a.id AND cs."tenantId" = t.id',
+      )
       .select('s.id', 'serviceId')
       .addSelect('s.name', 'name')
       .addSelect('COUNT(*)', 'count')
       .addSelect('COALESCE(SUM(aps.price), 0)', 'revenue')
       .where('t.id = :tenantId', { tenantId })
       .andWhere('b.id = :branchId', { branchId })
-      .andWhere('a.start_at BETWEEN :start AND :end', { start, end })
+      .andWhere('cs.recognized_at BETWEEN :start AND :end', { start, end })
       .groupBy('s.id')
       .addGroupBy('s.name')
       .orderBy('count', 'DESC')

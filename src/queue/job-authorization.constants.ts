@@ -243,6 +243,9 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   [JOB.PLATFORM_TRIAL_MESSAGE]: SYSTEM,
   // Repeatable sweep — no per-invocation tenant identity.
   [JOB.PLATFORM_TRIAL_ENGAGEMENT_SWEEP]: SYSTEM,
+  // Repeatable sweep — no per-invocation tenant identity; the tenant of each
+  // claimed promotion comes from its own `services` row.
+  [JOB.PLATFORM_SERVICE_PROMOTION_SWEEP]: SYSTEM,
 };
 
 /**

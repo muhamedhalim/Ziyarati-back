@@ -262,35 +262,38 @@ export const METRIC_REGISTRY: Record<MetricKey, MetricDefinition> = {
     key: 'trends.sales',
     label: 'Sales trend',
     definition:
-      'Sales: the consultation fees the clinic has actually COLLECTED — a visit-linked BOOKING payment in a collected status (PAID / PARTIALLY_REFUNDED), whether confirmed at the counter ("Mark as paid", gateway `counter`) or paid online — worth what the clinic still holds (amount − refunded_amount). Bucketed by the clinic-local day, ISO week (Monday) or month of `paid_at`, the instant the money was taken. A completed consultation that has not been marked paid is NOT a sale (it is reported as summary.unpaid); neither is a scheduled booking, a fully refunded payment, or a payment not tied to a visit. One visit has at most one such payment, so it is never counted twice. Reported with the paid-consultation count, the average, the unpaid amount of completed visits, and the previous period of equal length for comparison. Payments in other currencies are listed in a visible exclusion notice, never added in.',
-    source: 'ConsultationSalesService.trend / totals / unpaid (AdvancedAnalyticsService.salesTrend)',
+      'SALES (value sold, not money collected): one row per visit COMPLETED with a positive price in the Sales ledger (`consultation_sales`), valued at the price approved at booking (`appointments.total_amount` — the offer price when an offer was active, never re-priced when an offer later expires or the catalogue price changes). Bucketed by the clinic-local day, ISO week (Monday) or month of completion (`recognized_at`). Independent of payment: unpaid, partly paid, cash and Tap sales count the same. Cancelled, no-show and not-yet-completed bookings are not sales. Exactly one row per visit (unique index). Reported with salesCount, average, `collected` (money collected in the window, see revenue.total), `unpaid` (remaining balance of the window’s sales) and the previous period. Sales in other currencies are listed in a visible exclusion notice, never added in. NET SALES (sales − refunds/discounts) is not computed yet.',
+    source:
+      'ConsultationSalesService.trend / totals / unpaid / collected (AdvancedAnalyticsService.salesTrend)',
   },
   'sales.summary': {
     key: 'sales.summary',
     label: 'Sales summary (today / week / month)',
     definition:
-      'The dashboard headline: collected Sales (see trends.sales) for TODAY, THIS WEEK (Monday to today) and THIS MONTH (the 1st to today) in the clinic timezone, each with the paid-consultation count, average, the UNPAID amount of completed visits in that span, and the same span one period earlier (yesterday; the same weekdays last week; the same days last month) with the % change. Computed by the same ledger calls as trends.sales, so it equals Analytics for the same dates.',
+      'The dashboard headline: Sales (see trends.sales) for TODAY, THIS WEEK (Monday to today) and THIS MONTH (the 1st to today) in the clinic timezone, each with salesCount, paidConsultations (sales fully collected), average, `collected` (Revenue in that span), the remaining UNPAID balance of that span’s sales, and the same span one period earlier with the % change. Same ledger calls as trends.sales, so it equals Analytics for the same dates and branch.',
     source: 'AdvancedAnalyticsService.salesSummary',
   },
   'sales.by_doctor': {
     key: 'sales.by_doctor',
     label: 'Revenue by doctor',
     definition:
-      'Collected Sales (see trends.sales) grouped by the provider of the visit, with the paid-consultation count and share of the total; rows add up to trends.sales. Visits with no provider fall in one unnamed row.',
-    source: 'ConsultationSalesService.byStaff (AdvancedAnalyticsService.salesBreakdown)',
+      'Sales (see trends.sales) grouped by the provider of the visit, with the sales count and share of the total; rows add up to trends.sales. Visits with no provider fall in one unnamed row.',
+    source:
+      'ConsultationSalesService.byStaff (AdvancedAnalyticsService.salesBreakdown)',
   },
   'sales.by_service': {
     key: 'sales.by_service',
     label: 'Revenue by service',
     definition:
-      'Collected Sales (see trends.sales) grouped by service. A visit with several services is split across them in proportion to each line price snapshot, so the rows add up to trends.sales (within one cent of rounding); the paid-consultation count is the number of visits that include the service.',
-    source: 'ConsultationSalesService.byService (AdvancedAnalyticsService.salesBreakdown)',
+      'Sales (see trends.sales) grouped by service. A visit with several services is split across them in proportion to each line price snapshot, so the rows add up to trends.sales (within one cent of rounding); the count is the number of sales that include the service.',
+    source:
+      'ConsultationSalesService.byService (AdvancedAnalyticsService.salesBreakdown)',
   },
   'sales.unpaid': {
     key: 'sales.unpaid',
     label: 'Unpaid completed visits',
     definition:
-      'Completed visits (by completion time) whose payment status is still UNPAID and that hold no collected payment — the fee waiting to be confirmed. Insured visits are excluded. Never part of any Sales figure.',
+      'Remaining balance of the window’s sales: for every sale not fully collected, sale value − money collected for that visit (net of refunds). Insured visits are excluded (settled outside the counter). Never part of any Sales figure.',
     source: 'ConsultationSalesService.unpaid',
   },
   'trends.revenue_daily': {

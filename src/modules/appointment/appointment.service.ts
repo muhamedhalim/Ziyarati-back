@@ -75,6 +75,8 @@ import { CancelAppointmentDto } from './dto/cancel-appointment.dto';
 import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto';
 import { AddAppointmentNoteDto } from './dto/add-appointment-note.dto';
 import { SetAppointmentServicesDto } from './dto/set-appointment-services.dto';
+import { resolveEffectivePrice, sumMoney } from '../services/service-pricing';
+import { recordSaleForCompletedVisit } from '../consultation-sales/consultation-sales.service';
 import {
   AppointmentAuditService,
   APPOINTMENT_AUDIT_ACTION,
@@ -142,7 +144,10 @@ const ALLOWED_TRANSITIONS: Record<AppointmentStatus, AppointmentStatus[]> = {
  */
 interface PricedService {
   service: Service;
+  /** EFFECTIVE price at booking time (offer price while one is active). */
   price: number;
+  /** ORIGINAL price (branch price, else base) — snapshotted beside `price`. */
+  originalPrice: number;
 }
 
 /** A single chronological entry in the unified appointment timeline. */
@@ -595,8 +600,7 @@ export class AppointmentsService {
         status,
         payment_status: paymentStatus,
         total_amount: totalAmount,
-        currency:
-          dto.currency ?? (await bookingSettings()).currency,
+        currency: dto.currency ?? (await bookingSettings()).currency,
         booked_timezone: branch.timezone,
         notes: dto.notes,
         source: dto.source ?? AppointmentSource.MANUAL,
@@ -810,6 +814,7 @@ export class AppointmentsService {
     await this.dataSource.transaction(async (manager) => {
       const appointment = await this.loadForWrite(manager, tenantId, id);
       this.assertNotTerminal(appointment, 'modified');
+      await this.assertNotPaid(manager, tenantId, appointment.id);
 
       // Priced at the appointment's OWN branch, so replacing the service set
       // never silently re-prices it off the clinic-wide `base_price`.
@@ -925,6 +930,11 @@ export class AppointmentsService {
         appointment.completed_at = new Date();
       }
       await manager.getRepository(Appointment).save(appointment);
+      // D1 (2026-11-08): a SALE is recognised when the visit is completed —
+      // same transaction, so a completed visit and its sale commit together.
+      if (dto.status === AppointmentStatus.COMPLETED) {
+        await this.recordSale(manager, tenantId, appointment.id, userId);
+      }
 
       await this.writeStatusLog(
         manager,
@@ -1366,11 +1376,7 @@ export class AppointmentsService {
   ): Promise<ReminderView[]> {
     await this.findOne(tenantId, id, caller);
 
-    return listAppointmentReminders(
-      this.scheduledNotifications,
-      tenantId,
-      id,
-    );
+    return listAppointmentReminders(this.scheduledNotifications, tenantId, id);
   }
 
   // ─────────────────── Payment outcome (system-triggered) ────────────────── //
@@ -1927,10 +1933,22 @@ export class AppointmentsService {
       });
     }
 
-    return services.map((service) => ({
-      service,
-      price: priceHere.get(service.id) ?? Number(service.base_price ?? 0),
-    }));
+    // Offers (services/service-pricing.ts) are evaluated against THIS instant,
+    // so a booking made inside an offer window is priced at the offer and the
+    // snapshot below keeps that price even after the offer expires (D2).
+    const at = new Date();
+    return services.map((service) => {
+      const priced = resolveEffectivePrice(
+        service,
+        at,
+        priceHere.get(service.id),
+      );
+      return {
+        service,
+        price: priced.effectivePrice ?? 0,
+        originalPrice: priced.originalPrice ?? 0,
+      };
+    });
   }
 
   /** Snapshots each service's BRANCH price + duration onto the appointment. */
@@ -1943,12 +1961,13 @@ export class AppointmentsService {
     if (!services.length) return;
 
     const repo = manager.getRepository(AppointmentServiceEntity);
-    const rows = services.map(({ service, price }) =>
+    const rows = services.map(({ service, price, originalPrice }) =>
       repo.create({
         appointment: { id: appointment.id } as Appointment,
         service: { id: service.id } as Service,
         tenant: { id: tenantId } as Tenant,
         price,
+        original_price: originalPrice,
         duration_minutes: service.duration_minutes,
       }),
     );
@@ -1967,8 +1986,10 @@ export class AppointmentsService {
     );
     // Branch-resolved prices, so the total is what the clinic actually charges
     // at THIS branch — and is derived server-side in every case.
+    // Summed in integer cents so `0.1 + 0.2` style float drift never reaches
+    // the stored total (PSR-07).
     const totalAmount = services.length
-      ? services.reduce((sum, { price }) => sum + price, 0)
+      ? sumMoney(services.map(({ price }) => price))
       : undefined;
 
     let endAt: Date;
@@ -2048,6 +2069,49 @@ export class AppointmentsService {
     if (enforceNotPast && startAt.getTime() < Date.now()) {
       throw new AppError(ErrorCode.BAD_REQUEST, {
         message: 'Appointment start time must not be in the past',
+      });
+    }
+  }
+
+  /**
+   * D1: the ONE writer of a sale (see `recordSaleForCompletedVisit`). Called
+   * inside `changeStatus(→ COMPLETED)`'s transaction with the appointment row
+   * already locked by `loadForWrite`.
+   */
+  private async recordSale(
+    manager: EntityManager,
+    tenantId: string,
+    appointmentId: string,
+    userId: string | null | undefined,
+  ): Promise<void> {
+    await recordSaleForCompletedVisit(manager, tenantId, appointmentId, userId);
+  }
+
+  /**
+   * PSR-06: a booking whose fee is already captured (counter or online) or
+   * held by an in-flight online charge must not be re-priced — its
+   * `total_amount` would drift from the money actually taken/requested. An
+   * abandoned PENDING attempt older than the in-flight window does not block.
+   */
+  private async assertNotPaid(
+    manager: EntityManager,
+    tenantId: string,
+    appointmentId: string,
+  ): Promise<void> {
+    const rows: unknown[] = await manager.query(
+      `SELECT 1 FROM payments
+        WHERE "tenantId" = $1 AND "appointmentId" = $2 AND deleted_at IS NULL
+          AND (status IN (${COLLECTED_PAYMENT_STATUSES_SQL})
+               OR (status = 'PENDING'
+                   AND created_at > now() - make_interval(mins => ${inFlightPaymentWindowMinutes()})))
+        LIMIT 1`,
+      [tenantId, appointmentId],
+    );
+    if (rows.length > 0) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message:
+          'This booking already has a payment, so its services and price can no longer be changed',
+        publicContext: { reason: 'APPOINTMENT_HAS_PAYMENT' },
       });
     }
   }

@@ -1,6 +1,21 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
-import { DURATION_MINUTES_MAX, MONEY_MAX } from '../../../common/validators/limits';
+import {
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsISO8601,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
+import {
+  DURATION_MINUTES_MAX,
+  MONEY_MAX,
+} from '../../../common/validators/limits';
 
 import { PricingType } from '../../../entities/Services/Service';
 
@@ -17,25 +32,36 @@ import { PricingType } from '../../../entities/Services/Service';
  * mapped to snake_case columns in the service layer.
  */
 export class CreateServiceDto {
-  @ApiProperty({ description: 'Service name (unique per tenant).', example: "Men's Haircut" })
+  @ApiProperty({
+    description: 'Service name (unique per tenant).',
+    example: "Men's Haircut",
+  })
   @IsString()
   @MaxLength(255)
   name!: string;
 
-  @ApiPropertyOptional({ description: 'Optional description.', example: 'Includes wash and styling.' })
+  @ApiPropertyOptional({
+    description: 'Optional description.',
+    example: 'Includes wash and styling.',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(2000)
   description?: string;
 
-  @ApiProperty({ description: 'Duration in minutes (must be greater than 0).', example: 30, minimum: 1 })
+  @ApiProperty({
+    description: 'Duration in minutes (must be greater than 0).',
+    example: 30,
+    minimum: 1,
+  })
   @IsInt()
   @Min(1)
   @Max(DURATION_MINUTES_MAX)
   durationMinutes!: number;
 
   @ApiPropertyOptional({
-    description: 'Pricing model. FIXED uses `basePrice`; VARIABLE is priced per booking.',
+    description:
+      'Pricing model. FIXED uses `basePrice`; VARIABLE is priced per booking.',
     enum: PricingType,
     example: PricingType.FIXED,
     default: PricingType.FIXED,
@@ -44,19 +70,62 @@ export class CreateServiceDto {
   @IsEnum(PricingType)
   pricingType?: PricingType;
 
-  @ApiPropertyOptional({ description: 'Base price (>= 0). Snapshotted onto appointments at booking.', example: 80, minimum: 0 })
+  @ApiPropertyOptional({
+    description: 'Base price (>= 0). Snapshotted onto appointments at booking.',
+    example: 80,
+    minimum: 0,
+  })
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(MONEY_MAX)
   basePrice?: number;
 
-  @ApiPropertyOptional({ description: 'Owning category UUID (must be active and tenant-owned).', format: 'uuid' })
+  @ApiPropertyOptional({
+    description:
+      'Optional time-boxed OFFER price. Must be > 0 and lower than `basePrice`, and requires `promoStartsAt` + `promoEndsAt`. `basePrice` stays the original price and is never changed by the offer. Send `null` (on update) to remove the offer. Rejected for services priced per branch.',
+    example: 400,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(MONEY_MAX)
+  promoPrice?: number | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Offer start (inclusive), ISO-8601 with offset, e.g. `2026-11-10T09:00:00+03:00`.',
+    format: 'date-time',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  promoStartsAt?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Offer end (exclusive), ISO-8601 with offset. Must be after `promoStartsAt` and in the future.',
+    format: 'date-time',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  promoEndsAt?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Owning category UUID (must be active and tenant-owned).',
+    format: 'uuid',
+  })
   @IsOptional()
   @IsUUID('4')
   categoryId?: string;
 
-  @ApiPropertyOptional({ description: 'Whether the service is active and bookable.', example: true, default: true })
+  @ApiPropertyOptional({
+    description: 'Whether the service is active and bookable.',
+    example: true,
+    default: true,
+  })
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;

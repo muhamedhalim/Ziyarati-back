@@ -2,8 +2,18 @@ import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import { round2 } from '../../common/utils/money.util';
-import { COLLECTED_PAYMENT_STATUSES_SQL } from '../payments/payment-status-sql';
-import { PAYMENT_PURPOSE } from '../payments/payments.constants';
+import {
+  CAPTURED_PAYMENT_STATUSES_SQL,
+  COLLECTED_PAYMENT_STATUSES_SQL,
+  NET_COLLECTED_SQL,
+} from '../payments/payment-status-sql';
+import {
+  CLINIC_REVENUE_PURPOSES,
+  COUNTER_PAYMENT_GATEWAY,
+  PAYMENT_PURPOSE,
+  isUuid,
+} from '../payments/payments.constants';
+import { CONSULTATION_SALE_SOURCE_COMPLETED } from '../../entities/Calendar&Appointments/ConsultationSale';
 
 /** How a sales trend is bucketed. Buckets are CLINIC-LOCAL calendar days / ISO weeks (Mon) / months. */
 export type SalesGranularity = 'day' | 'week' | 'month';
@@ -12,11 +22,14 @@ export interface SalesBucketRow {
   /** `YYYY-MM-DD` — the bucket's first (clinic-local) day. */
   bucket: string;
   sales: number;
+  /** Number of sales (completed visits) in the bucket. */
   consultations: number;
 }
 
 export interface SalesTotals {
+  /** Value sold: sum of the sales' approved prices. */
   sales: number;
+  /** Number of sales (completed visits with a positive value). */
   consultations: number;
 }
 
@@ -26,70 +39,72 @@ export interface SalesWindow {
   end: Date;
 }
 
-/** One row of a "revenue by …" table. `id`/`name` are null for the bucket with no doctor / no service. */
+/** One row of a "sales by …" table. `id`/`name` are null for the bucket with no doctor / no service. */
 export interface SalesBreakdownRow extends SalesTotals {
   id: string | null;
   name: string | null;
 }
 
-/** Completed visits whose fee has not been confirmed collected. */
+/** Outstanding value of the window's sales (sale − collected for it). Insured visits are not "unpaid". */
 export interface UnpaidTotals {
   amount: number;
   visits: number;
 }
 
+/** How the window's sales stand against the money collected FOR them. */
+export interface SalesCollection {
+  /** Collected (net of refunds) against these sales, capped at each sale's value. */
+  collected: number;
+  /** Sales whose value has been fully collected. */
+  fullyPaid: number;
+}
+
+/** A sales table keyed by a payment axis (method or status). */
+export interface SalesByKeyRow extends SalesTotals {
+  key: string;
+}
+
 /**
- * THE single source of truth for "Sales": **the consultation fees a clinic has
- * actually collected**. Everything that shows a Sales figure — the Advanced
- * analytics trend, the dashboard's Sales Trend and KPI cards, the branch and
- * channel tables, the doctor and service breakdowns, the Excel export — reads
- * through this class, so no two screens can disagree.
+ * THE single source of truth for "Sales" (decision D1/D4, 2026-11-08).
  *
- * WHAT COUNTS. A `payments` row that is
- *   - linked to a visit (`appointmentId`) with purpose BOOKING — the consultation
- *     fee, whether the clinic confirmed it at the counter ("Mark as paid",
- *     gateway `counter`) or the patient paid online;
- *   - in a COLLECTED status (PAID / PARTIALLY_REFUNDED) — see
- *     `payment-status-sql.ts`, the one definition of "holds money".
- * Its value is what the clinic still holds: `amount - refunded_amount`. It is
- * dated by `paid_at`, the instant the money was taken — never the booking date
- * and never the day the consultation happened.
+ * SALES — the value of services sold: one `consultation_sales` row per visit
+ * completed with a positive price, written once by
+ * `AppointmentsService.changeStatus(→ COMPLETED)` at the price approved at
+ * booking (`appointments.total_amount`, an offer price when one was active).
+ * Dated by `recognized_at` (completion). Independent of payment: a sold visit
+ * that is unpaid, partly paid, paid in cash or paid via Tap is the SAME sale.
  *
- * WHAT DOES NOT. A completed consultation with no confirmed payment is not a
- * sale (it is reported separately as UNPAID); neither is a booking that is
- * merely scheduled, a fully refunded one, a failed or pending online attempt,
- * or a manual payment that is not tied to a visit.
+ * COLLECTED (REVENUE) — money actually held, from `payments` under the ONE
+ * collected rule shared with `AnalyticsAggregationService`
+ * (`COLLECTED_REVENUE_*` below): PAID / PARTIALLY_REFUNDED, clinic purposes
+ * (BOOKING + MANUAL), `amount − refunded_amount`, dated by
+ * `COALESCE(paid_at, created_at)`, branch = payment's, else its visit's.
  *
- * One visit has at most one such payment (a database unique index for the
- * counter route, and the online flow refuses a second charge), so a visit is
- * never counted twice — and the queue and the appointments page, which both
- * confirm the SAME appointment, cannot add it twice either.
+ * The payment METHOD and STATUS are attributes of a sale (`byPaymentMethod`,
+ * `byPaymentStatus`), never a separate source of sales — so cash and Tap can
+ * never disagree about what was sold.
  *
- * NOTHING records a sale automatically: starting or completing a consultation
- * writes no sale. A sale exists only after an authorised user explicitly presses
- * "Mark as paid" (`VisitPaymentService`). The older `consultation_sales` table
- * (value of consultations STARTED) is no longer written or read.
+ * NET SALES is not implemented: `original_amount` on the ledger and the
+ * refund ledger are kept so it can be added later without touching this.
  */
 @Injectable()
 export class ConsultationSalesService {
   constructor(private readonly dataSource: DataSource) {}
 
-  // ─────────────────────────────────── READ ──────────────────────────────── //
-
   /**
    * The ONE currency every Sales figure is summed in (amounts in different
    * currencies are never added): the configured currency unless the clinic has
-   * collected sales but none in it, in which case the currency with the most.
+   * sales but none in it, in which case the currency with the most.
    */
   async resolveCurrency(
     tenantId: string,
     configuredCurrency: string,
   ): Promise<string> {
     const rows: { currency: string; n: string }[] = await this.dataSource.query(
-      `SELECT p."currency", COUNT(*)::text AS n
+      `SELECT cs."currency", COUNT(*)::text AS n
          ${SALES_FROM}
         WHERE ${SALES_BASE}
-        GROUP BY p."currency"`,
+        GROUP BY cs."currency"`,
       [tenantId],
     );
     if (
@@ -113,7 +128,7 @@ export class ConsultationSalesService {
     tz: string,
     granularity: SalesGranularity,
   ): Promise<SalesBucketRow[]> {
-    const local = `(p."paid_at" AT TIME ZONE $5)`;
+    const local = `(cs."recognized_at" AT TIME ZONE $5)`;
     const bucket =
       granularity === 'day'
         ? `to_char(${local}, 'YYYY-MM-DD')`
@@ -121,13 +136,11 @@ export class ConsultationSalesService {
     const rows: { bucket: string; sales: string; consultations: string }[] =
       await this.dataSource.query(
         `SELECT ${bucket} AS bucket,
-                COALESCE(SUM(${SALES_NET}), 0) AS sales,
+                COALESCE(SUM(cs."amount"), 0) AS sales,
                 COUNT(*) AS consultations
            ${SALES_FROM}
-          WHERE ${SALES_BASE}
-            AND p."currency" = $2
-            AND p."paid_at" BETWEEN $3 AND $4
-            AND ($6::uuid IS NULL OR a."branchId" = $6::uuid)
+          WHERE ${SALES_BASE} AND ${SALES_IN_WINDOW}
+            AND ($6::uuid IS NULL OR cs."branchId" = $6::uuid)
           GROUP BY 1
           ORDER BY 1`,
         [tenantId, currency, win.start, win.end, tz, branchId ?? null],
@@ -139,7 +152,7 @@ export class ConsultationSalesService {
     }));
   }
 
-  /** Total sales and number of paid consultations in the window. */
+  /** Total value sold and number of sales in the window. */
   async totals(
     tenantId: string,
     branchId: string | undefined,
@@ -181,7 +194,7 @@ export class ConsultationSalesService {
     );
   }
 
-  /** Sales grouped by the booking channel the appointment came from. */
+  /** Sales grouped by the booking channel the visit came from. */
   byChannel(
     tenantId: string,
     branchId: string | undefined,
@@ -197,7 +210,7 @@ export class ConsultationSalesService {
     );
   }
 
-  /** Sales grouped by the doctor (provider) of the visit; `id: null` = no provider. Highest first. */
+  /** Sales grouped by the doctor of the visit; `id: null` = no provider. Highest first. */
   async byStaff(
     tenantId: string,
     branchId: string | undefined,
@@ -205,16 +218,15 @@ export class ConsultationSalesService {
     win: SalesWindow,
   ): Promise<SalesBreakdownRow[]> {
     return this.breakdown(
-      `SELECT a."staffId" AS id,
+      `SELECT cs."staff_id" AS id,
               MAX(COALESCE(NULLIF(sp."title", ''), u."full_name")) AS name,
-              COALESCE(SUM(${SALES_NET}), 0) AS sales, COUNT(*) AS consultations
+              COALESCE(SUM(cs."amount"), 0) AS sales, COUNT(*) AS consultations
          ${SALES_FROM}
-         LEFT JOIN "staff_profiles" sp ON sp."id" = a."staffId"
+         LEFT JOIN "staff_profiles" sp ON sp."id" = cs."staff_id"
          LEFT JOIN "users" u ON u."id" = sp."user_id"
-        WHERE ${SALES_BASE} AND p."currency" = $2
-          AND p."paid_at" BETWEEN $3 AND $4
-          AND ($5::uuid IS NULL OR a."branchId" = $5::uuid)
-        GROUP BY a."staffId"
+        WHERE ${SALES_BASE} AND ${SALES_IN_WINDOW}
+          AND ($5::uuid IS NULL OR cs."branchId" = $5::uuid)
+        GROUP BY cs."staff_id"
         ORDER BY 3 DESC, 1 NULLS LAST`,
       [tenantId, currency, win.start, win.end, branchId ?? null],
     );
@@ -224,7 +236,7 @@ export class ConsultationSalesService {
    * Sales grouped by service. A visit with several services is split across
    * them in proportion to each line's price snapshot, so the rows add up to the
    * total (within a cent of rounding); a visit with no service lines is `id: null`.
-   * `consultations` counts the visits that include the service.
+   * `consultations` counts the sales that include the service.
    */
   async byService(
     tenantId: string,
@@ -233,26 +245,25 @@ export class ConsultationSalesService {
     win: SalesWindow,
   ): Promise<SalesBreakdownRow[]> {
     return this.breakdown(
-      `WITH visit AS (
-         SELECT p."id" AS payment_id, a."id" AS appointment_id, ${SALES_NET} AS net
+      `WITH sale AS (
+         SELECT cs."id" AS sale_id, cs."appointmentId" AS appointment_id, cs."amount" AS amount
            ${SALES_FROM}
-          WHERE ${SALES_BASE} AND p."currency" = $2
-            AND p."paid_at" BETWEEN $3 AND $4
-            AND ($5::uuid IS NULL OR a."branchId" = $5::uuid)
+          WHERE ${SALES_BASE} AND ${SALES_IN_WINDOW}
+            AND ($5::uuid IS NULL OR cs."branchId" = $5::uuid)
        ), lines AS (
-         SELECT v.payment_id, v.net, aps."serviceId" AS service_id, aps."price" AS price,
-                SUM(aps."price") OVER (PARTITION BY v.payment_id) AS price_sum,
-                COUNT(*)         OVER (PARTITION BY v.payment_id) AS line_count
-           FROM visit v
+         SELECT v.sale_id, v.amount, aps."serviceId" AS service_id, aps."price" AS price,
+                SUM(aps."price") OVER (PARTITION BY v.sale_id) AS price_sum,
+                COUNT(*)         OVER (PARTITION BY v.sale_id) AS line_count
+           FROM sale v
            LEFT JOIN "appointment_services" aps ON aps."appointmentId" = v.appointment_id
        )
        SELECT l.service_id AS id, MAX(sv."name") AS name,
               COALESCE(SUM(CASE
-                WHEN l.service_id IS NULL THEN l.net
-                WHEN l.price_sum > 0 THEN l.net * l.price / l.price_sum
-                ELSE l.net / l.line_count
+                WHEN l.service_id IS NULL THEN l.amount
+                WHEN l.price_sum > 0 THEN l.amount * l.price / l.price_sum
+                ELSE l.amount / l.line_count
               END), 0) AS sales,
-              COUNT(DISTINCT l.payment_id) AS consultations
+              COUNT(DISTINCT l.sale_id) AS consultations
          FROM lines l
          LEFT JOIN "services" sv ON sv."id" = l.service_id
         GROUP BY l.service_id
@@ -262,10 +273,75 @@ export class ConsultationSalesService {
   }
 
   /**
-   * Completed visits whose fee is still UNPAID (an insured visit and a visit
-   * that holds any collected payment are not unpaid), by the instant the visit
-   * was completed. Never part of any Sales figure — it is the amount waiting
-   * to become one.
+   * Sales by how they were collected: `counter:cash` / `counter:card` /
+   * `counter:bank_transfer`, `tap` (or another online gateway), `insurance`,
+   * or `unpaid`. The value is always the SALE value — the method is only an
+   * attribute, so cash and Tap sales of the same service add up identically.
+   */
+  async byPaymentMethod(
+    tenantId: string,
+    branchId: string | undefined,
+    currency: string,
+    win: SalesWindow,
+  ): Promise<SalesByKeyRow[]> {
+    return this.byKey(
+      `CASE WHEN col.method IS NOT NULL THEN col.method
+            WHEN a."payment_status" = 'INSURANCE' THEN 'insurance'
+            ELSE 'unpaid' END`,
+      tenantId,
+      branchId,
+      currency,
+      win,
+    );
+  }
+
+  /**
+   * Sales by collection status, computed from the payments themselves:
+   * PAID (fully collected), PARTIALLY_PAID, UNPAID, INSURANCE, REFUNDED
+   * (a payment was refunded and the sale is no longer fully held).
+   */
+  async byPaymentStatus(
+    tenantId: string,
+    branchId: string | undefined,
+    currency: string,
+    win: SalesWindow,
+  ): Promise<SalesByKeyRow[]> {
+    return this.byKey(
+      SALE_PAYMENT_STATUS_SQL,
+      tenantId,
+      branchId,
+      currency,
+      win,
+    );
+  }
+
+  /** How much of the window's sales has been collected, and how many are fully paid. */
+  async collection(
+    tenantId: string,
+    branchId: string | undefined,
+    currency: string,
+    win: SalesWindow,
+  ): Promise<SalesCollection> {
+    const [row]: { collected: string; fully_paid: string }[] =
+      await this.dataSource.query(
+        `SELECT COALESCE(SUM(LEAST(col.net, cs."amount")), 0) AS collected,
+                COUNT(*) FILTER (WHERE col.net >= cs."amount") AS fully_paid
+           ${SALES_FROM}
+           ${SALE_COLLECTION_JOIN}
+          WHERE ${SALES_BASE} AND ${SALES_IN_WINDOW}
+            AND ($5::uuid IS NULL OR cs."branchId" = $5::uuid)`,
+        [tenantId, currency, win.start, win.end, branchId ?? null],
+      );
+    return {
+      collected: round2(Number(row.collected)),
+      fullyPaid: Number(row.fully_paid),
+    };
+  }
+
+  /**
+   * Remaining balance of the window's sales: `sale − collected for it`, for
+   * every sale not fully collected. An insured visit is not unpaid (it is
+   * settled outside the clinic counter). Never part of any Sales total.
    */
   async unpaid(
     tenantId: string,
@@ -274,6 +350,53 @@ export class ConsultationSalesService {
     win: SalesWindow,
   ): Promise<UnpaidTotals> {
     return queryUnpaid(this.dataSource, tenantId, branchId, currency, win);
+  }
+
+  /**
+   * Money COLLECTED in the window (Revenue) under the one collected rule —
+   * by when the money was taken, not by when the visit was sold. Matches the
+   * Overview "Revenue" KPI and the revenue target for the same window.
+   */
+  async collected(
+    tenantId: string,
+    branchId: string | undefined,
+    currency: string,
+    win: SalesWindow,
+  ): Promise<number> {
+    return queryCollectedRevenue(
+      this.dataSource,
+      tenantId,
+      branchId,
+      currency,
+      win,
+    );
+  }
+
+  private async byKey(
+    keySql: string,
+    tenantId: string,
+    branchId: string | undefined,
+    currency: string,
+    win: SalesWindow,
+  ): Promise<SalesByKeyRow[]> {
+    const rows: { key: string; sales: string; consultations: string }[] =
+      await this.dataSource.query(
+        `SELECT ${keySql} AS key,
+                COALESCE(SUM(cs."amount"), 0) AS sales, COUNT(*) AS consultations
+           ${SALES_FROM}
+           JOIN "appointments" a ON a."id" = cs."appointmentId"
+           ${SALE_COLLECTION_JOIN}
+          WHERE ${SALES_BASE} AND ${SALES_IN_WINDOW}
+            AND ($5::uuid IS NULL OR cs."branchId" = $5::uuid)
+          GROUP BY 1
+          ORDER BY 2 DESC, 1`,
+        [tenantId, currency, win.start, win.end, branchId ?? null],
+      );
+    return rows.map((r) => ({
+      key: r.key,
+      sales: round2(Number(r.sales)),
+      consultations: Number(r.consultations),
+    }));
   }
 
   private async breakdown(
@@ -296,29 +419,108 @@ export class ConsultationSalesService {
 }
 
 // ─────────────────────────────────────────────────────────────────────────── //
-// The ledger SQL, as plain functions over anything that can `query()`. They
-// exist so `AnalyticsAggregationService` (whose constructor is built by hand in
-// several specs) reads the SAME SQL through its own manager instead of a second
-// copy of it. Every query shares the three fragments below, so "what is a
-// sale" is defined exactly once.
+// The ledger SQL, as plain functions over anything that can `query()`, so
+// `AnalyticsAggregationService` reads the SAME SQL through its own manager
+// instead of a second copy. "What is a sale" is defined exactly once, here.
+// Parameter convention: $1 tenant, $2 currency, $3/$4 window.
 // ─────────────────────────────────────────────────────────────────────────── //
 
-/** A collected consultation payment joined to its visit. */
-const SALES_FROM = `FROM "payments" p JOIN "appointments" a ON a."id" = p."appointmentId"`;
+/** The Sales ledger. */
+const SALES_FROM = `FROM "consultation_sales" cs`;
 
-/** Tenant ($1) + "this payment is a sale": a live, collected, visit-linked consultation payment. */
-const SALES_BASE = `p."tenantId" = $1
-          AND p."deleted_at" IS NULL
-          AND p."purpose" = '${PAYMENT_PURPOSE.BOOKING}'
-          AND p."paid_at" IS NOT NULL
-          AND p."status" IN (${COLLECTED_PAYMENT_STATUSES_SQL})`;
+/** Tenant ($1) scope of the ledger. */
+const SALES_BASE = `cs."tenantId" = $1`;
 
-/** What the clinic still holds of the payment. */
-const SALES_NET = `GREATEST(p."amount" - p."refunded_amount", 0)`;
+/** Currency ($2) + recognition window ($3..$4). */
+const SALES_IN_WINDOW = `cs."currency" = $2 AND cs."recognized_at" BETWEEN $3 AND $4`;
+
+/**
+ * Per sale (`cs`): the money collected FOR its visit — net of refunds, every
+ * captured consultation payment (cash counter or online) — whether any was
+ * refunded, and the method of the first one. Read-only attribute of the sale.
+ */
+const SALE_COLLECTION_JOIN = `LEFT JOIN LATERAL (
+    SELECT COALESCE(SUM(CASE WHEN p."status" IN (${COLLECTED_PAYMENT_STATUSES_SQL})
+                             THEN ${NET_COLLECTED_SQL} ELSE 0 END), 0) AS net,
+           BOOL_OR(p."refunded_amount" > 0) AS refunded,
+           (ARRAY_AGG(CASE WHEN p."gateway" = '${COUNTER_PAYMENT_GATEWAY}'
+                           THEN '${COUNTER_PAYMENT_GATEWAY}:' || COALESCE(p."payment_method", 'cash')
+                           ELSE LOWER(COALESCE(p."gateway", 'online')) END
+                      ORDER BY p."paid_at" ASC NULLS LAST))[1] AS method
+      FROM "payments" p
+     WHERE p."tenantId" = cs."tenantId"
+       AND p."appointmentId" = cs."appointmentId"
+       AND p."deleted_at" IS NULL
+       AND p."purpose" = '${PAYMENT_PURPOSE.BOOKING}'
+       AND p."status" IN (${CAPTURED_PAYMENT_STATUSES_SQL})
+  ) col ON true`;
+
+/** Collection status of a sale (needs `a` = its appointment and `col` above). */
+const SALE_PAYMENT_STATUS_SQL = `CASE
+    WHEN a."payment_status" = 'INSURANCE' AND col.net = 0 THEN 'INSURANCE'
+    WHEN col.net >= cs."amount" THEN 'PAID'
+    WHEN COALESCE(col.refunded, false) THEN 'REFUNDED'
+    WHEN col.net > 0 THEN 'PARTIALLY_PAID'
+    ELSE 'UNPAID' END`;
 
 /** Anything with a Postgres `query(sql, params)` — a DataSource, an EntityManager, a QueryRunner. */
 export interface SalesDb {
   query(sql: string, params?: unknown[]): Promise<any>;
+}
+
+// ─────────────────────────────── WRITE ─────────────────────────────────── //
+
+/**
+ * Records the sale of a COMPLETED visit — the ONE writer of the Sales ledger,
+ * called by `AppointmentsService.changeStatus(→ COMPLETED)` inside its own
+ * transaction (pass that transaction's manager), whatever the payment method:
+ * cash ("Mark as paid") and Tap only ever write `payments`.
+ *
+ *  - amount = the server-side price snapshot `appointments.total_amount` (the
+ *    price approved at booking — an offer that later expired, or a later
+ *    catalogue price change, never re-prices it; D2);
+ *  - original_amount = the undiscounted line total (groundwork for Net Sales);
+ *  - a visit with no positive value sold is not a sale (no row);
+ *  - EXACTLY ONCE: `UQ_consultation_sales_appointment` + ON CONFLICT DO
+ *    NOTHING, so a retry or a concurrent completion never adds a second sale.
+ * Returns true when this call wrote the row.
+ */
+export async function recordSaleForCompletedVisit(
+  db: SalesDb,
+  tenantId: string,
+  appointmentId: string,
+  userId: string | null | undefined,
+): Promise<boolean> {
+  const out = await db.query(
+    `INSERT INTO "consultation_sales"
+       ("tenantId", "branchId", "appointmentId", "staff_id", "service_id",
+        "amount", "original_amount", "currency", "source_channel",
+        "recognized_at", "recognized_by_user_id", "source")
+     SELECT a."tenantId", a."branchId", a."id", a."staffId",
+            (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(aps."serviceId"::text)::uuid END
+               FROM "appointment_services" aps WHERE aps."appointmentId" = a."id"),
+            a."total_amount",
+            (SELECT SUM(COALESCE(aps."original_price", aps."price"))
+               FROM "appointment_services" aps WHERE aps."appointmentId" = a."id"),
+            a."currency", a."source",
+            COALESCE(a."completed_at", now()), $3, $4
+       FROM "appointments" a
+      WHERE a."id" = $1 AND a."tenantId" = $2
+        AND a."status" = 'COMPLETED'
+        AND a."branchId" IS NOT NULL
+        AND COALESCE(a."total_amount", 0) > 0
+     ON CONFLICT ("tenantId", "appointmentId") DO NOTHING
+     RETURNING "id"`,
+    [
+      appointmentId,
+      tenantId,
+      // A system/worker actor is not a user row; the column is a plain uuid.
+      isUuid(userId) ? userId : null,
+      CONSULTATION_SALE_SOURCE_COMPLETED,
+    ],
+  );
+  const rows = Array.isArray(out) && Array.isArray(out[0]) ? out[0] : out;
+  return Array.isArray(rows) && rows.length > 0;
 }
 
 export async function querySalesTotals(
@@ -329,11 +531,10 @@ export async function querySalesTotals(
   win: SalesWindow,
 ): Promise<SalesTotals> {
   const [row]: { sales: string; consultations: string }[] = await db.query(
-    `SELECT COALESCE(SUM(${SALES_NET}), 0) AS sales, COUNT(*) AS consultations
+    `SELECT COALESCE(SUM(cs."amount"), 0) AS sales, COUNT(*) AS consultations
        ${SALES_FROM}
-      WHERE ${SALES_BASE} AND p."currency" = $2
-        AND p."paid_at" BETWEEN $3 AND $4
-        AND ($5::uuid IS NULL OR a."branchId" = $5::uuid)`,
+      WHERE ${SALES_BASE} AND ${SALES_IN_WINDOW}
+        AND ($5::uuid IS NULL OR cs."branchId" = $5::uuid)`,
     [tenantId, currency, win.start, win.end, branchId ?? null],
   );
   return {
@@ -350,11 +551,11 @@ export async function querySalesOtherCurrency(
   win: SalesWindow,
 ): Promise<{ count: number; amount: number }> {
   const [row]: { count: string; amount: string }[] = await db.query(
-    `SELECT COUNT(*) AS count, COALESCE(SUM(${SALES_NET}), 0) AS amount
+    `SELECT COUNT(*) AS count, COALESCE(SUM(cs."amount"), 0) AS amount
        ${SALES_FROM}
-      WHERE ${SALES_BASE} AND p."currency" <> $2
-        AND p."paid_at" BETWEEN $3 AND $4
-        AND ($5::uuid IS NULL OR a."branchId" = $5::uuid)`,
+      WHERE ${SALES_BASE} AND cs."currency" <> $2
+        AND cs."recognized_at" BETWEEN $3 AND $4
+        AND ($5::uuid IS NULL OR cs."branchId" = $5::uuid)`,
     [tenantId, currency, win.start, win.end, branchId ?? null],
   );
   return { count: Number(row.count), amount: round2(Number(row.amount)) };
@@ -369,12 +570,11 @@ export async function querySalesByBranch(
 ): Promise<Map<string, SalesTotals>> {
   const rows: { id: string; sales: string; consultations: string }[] =
     await db.query(
-      `SELECT a."branchId" AS id, COALESCE(SUM(${SALES_NET}), 0) AS sales, COUNT(*) AS consultations
+      `SELECT cs."branchId" AS id, COALESCE(SUM(cs."amount"), 0) AS sales, COUNT(*) AS consultations
          ${SALES_FROM}
-        WHERE ${SALES_BASE} AND p."currency" = $2
-          AND p."paid_at" BETWEEN $3 AND $4
-          AND ($5::uuid[] IS NULL OR a."branchId" = ANY($5::uuid[]))
-        GROUP BY a."branchId"`,
+        WHERE ${SALES_BASE} AND ${SALES_IN_WINDOW}
+          AND ($5::uuid[] IS NULL OR cs."branchId" = ANY($5::uuid[]))
+        GROUP BY cs."branchId"`,
       [
         tenantId,
         currency,
@@ -403,12 +603,11 @@ export async function querySalesByChannel(
 ): Promise<Map<string, SalesTotals>> {
   const rows: { id: string; sales: string; consultations: string }[] =
     await db.query(
-      `SELECT a."source" AS id, COALESCE(SUM(${SALES_NET}), 0) AS sales, COUNT(*) AS consultations
+      `SELECT cs."source_channel" AS id, COALESCE(SUM(cs."amount"), 0) AS sales, COUNT(*) AS consultations
          ${SALES_FROM}
-        WHERE ${SALES_BASE} AND p."currency" = $2
-          AND p."paid_at" BETWEEN $3 AND $4
-          AND ($5::uuid IS NULL OR a."branchId" = $5::uuid)
-        GROUP BY a."source"`,
+        WHERE ${SALES_BASE} AND ${SALES_IN_WINDOW}
+          AND ($5::uuid IS NULL OR cs."branchId" = $5::uuid)
+        GROUP BY cs."source_channel"`,
       [tenantId, currency, win.start, win.end, branchId ?? null],
     );
   return new Map(
@@ -430,20 +629,49 @@ export async function queryUnpaid(
   win: SalesWindow,
 ): Promise<UnpaidTotals> {
   const [row]: { amount: string; visits: string }[] = await db.query(
-    `SELECT COALESCE(SUM(a."total_amount"), 0) AS amount, COUNT(*) AS visits
-       FROM "appointments" a
-      WHERE a."tenantId" = $1
-        AND a."status" = 'COMPLETED'
-        AND a."payment_status" = 'UNPAID'
-        AND a."currency" = $2
-        AND COALESCE(a."total_amount", 0) > 0
-        AND COALESCE(a."completed_at", a."end_at") BETWEEN $3 AND $4
-        AND ($5::uuid IS NULL OR a."branchId" = $5::uuid)
-        AND NOT EXISTS (
-          SELECT 1 FROM "payments" p
-           WHERE p."appointmentId" = a."id" AND p."deleted_at" IS NULL
-             AND p."status" IN (${COLLECTED_PAYMENT_STATUSES_SQL}))`,
+    `SELECT COALESCE(SUM(cs."amount" - col.net), 0) AS amount, COUNT(*) AS visits
+       ${SALES_FROM}
+       JOIN "appointments" a ON a."id" = cs."appointmentId"
+       ${SALE_COLLECTION_JOIN}
+      WHERE ${SALES_BASE} AND ${SALES_IN_WINDOW}
+        AND ($5::uuid IS NULL OR cs."branchId" = $5::uuid)
+        AND a."payment_status" <> 'INSURANCE'
+        AND col.net < cs."amount"`,
     [tenantId, currency, win.start, win.end, branchId ?? null],
   );
   return { amount: round2(Number(row.amount)), visits: Number(row.visits) };
+}
+
+// ── Collected money (Revenue) — the ONE rule, shared with AnalyticsAggregationService ── //
+
+/** When a collected payment counts: `paid_at`, legacy rows without one by `created_at`. */
+export const COLLECTED_AT_SQL = 'COALESCE(p."paid_at", p."created_at")';
+
+/** A payment's branch: its own, else the branch of the visit it pays for (`a`). */
+export const COLLECTED_BRANCH_SQL = 'COALESCE(p."branchId", a."branchId")';
+
+/** Live, collected, clinic-owned payments of tenant $1 (alias `p`, visit `a` LEFT JOINed). */
+export const COLLECTED_REVENUE_FROM_WHERE = `FROM "payments" p
+       LEFT JOIN "appointments" a ON a."id" = p."appointmentId"
+      WHERE p."tenantId" = $1
+        AND p."deleted_at" IS NULL
+        AND p."status" IN (${COLLECTED_PAYMENT_STATUSES_SQL})
+        AND p."purpose" IN (${CLINIC_REVENUE_PURPOSES.map((x) => `'${x}'`).join(', ')})`;
+
+export async function queryCollectedRevenue(
+  db: SalesDb,
+  tenantId: string,
+  branchId: string | undefined,
+  currency: string,
+  win: SalesWindow,
+): Promise<number> {
+  const [row]: { sum: string }[] = await db.query(
+    `SELECT COALESCE(SUM(${NET_COLLECTED_SQL}), 0) AS sum
+       ${COLLECTED_REVENUE_FROM_WHERE}
+        AND p."currency" = $2
+        AND ${COLLECTED_AT_SQL} BETWEEN $3 AND $4
+        AND ($5::uuid IS NULL OR ${COLLECTED_BRANCH_SQL} = $5::uuid)`,
+    [tenantId, currency, win.start, win.end, branchId ?? null],
+  );
+  return round2(Number(row.sum));
 }

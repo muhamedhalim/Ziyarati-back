@@ -17,7 +17,10 @@ import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 
 import { SeedDataSource } from '../../seed/data-source';
-import { ConsultationSalesService } from '../consultation-sales/consultation-sales.service';
+import {
+  ConsultationSalesService,
+  recordSaleForCompletedVisit,
+} from '../consultation-sales/consultation-sales.service';
 import { AnalyticsAggregationService } from './analytics-aggregation.service';
 import { AdvancedAnalyticsService } from './advanced-analytics.service';
 import { dayRangeInZone } from './analytics.constants';
@@ -512,6 +515,17 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
           duration_minutes: 15,
         }),
       );
+      // D1: a completed visit is a sale at its booking price, dated by completion
+      // (here: its start), written by the real ledger writer.
+      await ds.query(
+        `UPDATE appointments SET total_amount = $2, completed_at = $3 WHERE id = $1`,
+        [
+          appt.id,
+          a.price,
+          a.status === AppointmentStatus.COMPLETED ? a.start : null,
+        ],
+      );
+      await recordSaleForCompletedVisit(ds, tenantId, appt.id, null);
       if (a.cancelledBy) {
         await r(AppointmentCancellation).save(
           r(AppointmentCancellation).create({
@@ -649,6 +663,7 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
   afterAll(async () => {
     for (const tid of tenants) {
       for (const table of [
+        'consultation_sales',
         'payments',
         'appointment_cancellations',
         'appointment_services',
@@ -714,23 +729,16 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
     expect(out.excludedOtherCurrency).toEqual({ count: 1, amount: 40 });
   });
 
-  /**
-   * Sales oracle: a sale is a COLLECTED, visit-linked BOOKING payment in the
-   * clinic's currency, worth what the clinic still holds (gross minus refunds),
-   * dated by when it was paid and attributed to its VISIT's branch / channel.
-   * Derived from the same independent PAYMENTS fixture as the revenue oracle.
-   */
-  const salesPays = () =>
-    PAYMENTS.filter(
-      (p) =>
-        isClinicRevenue(p, 'SAR') &&
-        inRange(p.paidAt) &&
-        p.appt !== undefined &&
-        p.purpose === 'BOOKING',
+  /** Sales oracle (D1): COMPLETED visits with a price, dated by completion (= start here). */
+  const soldAppts = () =>
+    APPOINTMENTS.filter(
+      (a) =>
+        a.status === AppointmentStatus.COMPLETED &&
+        a.price > 0 &&
+        inRange(a.start),
     );
-  const apptOf = (p: PayFixture) => apptByTag.get(p.appt!)!;
 
-  it('branch table SALES are collected visit payments and add up to the Sales Trend total (nothing unattributed)', async () => {
+  it('branch table SALES are completed visits at their booking price and add up to the Sales Trend total (nothing unattributed)', async () => {
     const out = await advanced.performanceBranches(tenantId, OWNER, {
       ...RANGE,
       page: 1,
@@ -739,7 +747,11 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
     if (out.empty) throw new Error('expected data');
     const row = (id: string) => out.data.find((b) => b.branchId === id);
     const salesOf = (branch: string) =>
-      sum(salesPays().filter((p) => apptOf(p).branch === branch).map(net));
+      sum(
+        soldAppts()
+          .filter((a) => a.branch === branch)
+          .map((a) => a.price),
+      );
     expect(row(ids.BR1)?.sales).toBe(salesOf('BR1'));
     expect(row(ids.BR2)?.sales).toBe(salesOf('BR2'));
     expect(row(ids.BR1)?.appointments).toBe(
@@ -748,16 +760,24 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
     const trend = await advanced.salesTrend(tenantId, OWNER, RANGE);
     if (trend.empty) throw new Error('expected sales');
     expect(sum(out.data.map((b) => b.sales))).toBe(trend.summary.totalSales);
-    expect(trend.summary.totalSales).toBe(sum(salesPays().map(net)));
+    expect(trend.summary.totalSales).toBe(sum(soldAppts().map((a) => a.price)));
+    // Collected (Revenue) is reported beside it, from the payments oracle.
+    expect(trend.summary.collected).toBe(
+      sum(
+        PAYMENTS.filter(
+          (p) => isClinicRevenue(p, 'SAR') && inRange(p.paidAt),
+        ).map(net),
+      ),
+    );
     expect(sum(out.data.map((b) => b.consultations))).toBe(
       trend.summary.consultations,
     );
-    expect(trend.summary.consultations).toBe(salesPays().length);
+    expect(trend.summary.consultations).toBe(soldAppts().length);
     // The other tenant's branch never appears.
     expect(out.data.some((b) => b.branchId === ids.otherBranch)).toBe(false);
   });
 
-  it('channel table SALES are collected visit payments and add up to the Sales Trend total', async () => {
+  it('channel table SALES are completed visits at their booking price and add up to the Sales Trend total', async () => {
     const out = await advanced.performanceChannels(tenantId, OWNER, {
       ...RANGE,
       page: 1,
@@ -767,9 +787,9 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
     for (const row of out.data) {
       expect(row.sales).toBe(
         sum(
-          salesPays()
-            .filter((p) => apptOf(p).source === row.source)
-            .map(net),
+          soldAppts()
+            .filter((a) => a.source === row.source)
+            .map((a) => a.price),
         ),
       );
       expect(row.appointments).toBe(

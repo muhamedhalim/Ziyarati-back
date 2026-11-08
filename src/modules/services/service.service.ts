@@ -27,6 +27,24 @@ import { QueryServicesDto } from './dto/query-services.dto';
 import { LookupServicesDto } from './dto/lookup-services.dto';
 import { AvailableServicesDto } from './dto/available-services.dto';
 import { ServiceCategoryService } from './service-category.service';
+import {
+  PromotionView,
+  promotionState,
+  promotionView,
+  resolveEffectivePrice,
+} from './service-pricing';
+
+/** Machine-readable reasons a promotion is refused (422 `publicContext.reason`). */
+export const PROMOTION_REFUSAL = {
+  INCOMPLETE: 'PROMOTION_INCOMPLETE',
+  NO_BASE_PRICE: 'PROMOTION_REQUIRES_BASE_PRICE',
+  NOT_BELOW_BASE: 'PROMOTION_PRICE_NOT_BELOW_BASE',
+  NON_POSITIVE: 'PROMOTION_PRICE_NOT_POSITIVE',
+  BAD_WINDOW: 'PROMOTION_END_NOT_AFTER_START',
+  ENDED: 'PROMOTION_END_IN_PAST',
+  BRANCH_PRICED: 'PROMOTION_BRANCH_PRICED_SERVICE',
+  VARIABLE: 'PROMOTION_VARIABLE_PRICING',
+} as const;
 
 /** Aggregate catalog counts for dashboards (avoids paginated list queries). */
 export interface ServiceStats {
@@ -50,8 +68,48 @@ const TERMINAL_APPOINTMENT_STATUSES = [
  */
 export type ServiceLookupItem = Pick<
   Service,
-  'id' | 'name' | 'duration_minutes' | 'base_price'
->;
+  | 'id'
+  | 'name'
+  | 'duration_minutes'
+  | 'base_price'
+  | 'promo_price'
+  | 'promo_starts_at'
+  | 'promo_ends_at'
+> &
+  ServicePricing;
+
+/**
+ * Additive pricing view on every catalog response. `base_price` stays the
+ * ORIGINAL price; `effective_price` is what a booking made now is charged
+ * (clinic-wide — a branch price, when configured, still wins at booking).
+ */
+export interface ServicePricing {
+  effective_price: number | null;
+  promotion: PromotionView | null;
+}
+
+/** Decorates a service row with `effective_price` + `promotion`, evaluated at `at`. */
+export function withPricing<
+  T extends Pick<
+    Service,
+    'base_price' | 'promo_price' | 'promo_starts_at' | 'promo_ends_at'
+  >,
+>(row: T, at: Date = new Date()): T & ServicePricing {
+  return Object.assign(row, {
+    effective_price: resolveEffectivePrice(row, at).effectivePrice,
+    promotion: promotionView(row, at),
+  });
+}
+
+const LOOKUP_SELECT = {
+  id: true,
+  name: true,
+  duration_minutes: true,
+  base_price: true,
+  promo_price: true,
+  promo_starts_at: true,
+  promo_ends_at: true,
+} as const;
 
 /**
  * Services — the central catalog of bookable offerings, and the single source of
@@ -111,7 +169,10 @@ export class ServiceService {
     );
   }
 
-  async create(tenantId: string, dto: CreateServiceDto): Promise<Service> {
+  async create(
+    tenantId: string,
+    dto: CreateServiceDto,
+  ): Promise<Service & ServicePricing> {
     await this.assertNameUnique(tenantId, dto.name);
     const saved = await this.insertService(tenantId, dto);
     if (!saved) {
@@ -120,7 +181,7 @@ export class ServiceService {
         message: 'A service with this name already exists',
       });
     }
-    return this.findOneOrThrow(tenantId, saved.id);
+    return withPricing(await this.findOneOrThrow(tenantId, saved.id));
   }
 
   /**
@@ -141,7 +202,10 @@ export class ServiceService {
     if (existing) return { created: false };
     const saved = await this.insertService(tenantId, dto);
     if (!saved) return { created: false };
-    return { created: true, service: await this.findOneOrThrow(tenantId, saved.id) };
+    return {
+      created: true,
+      service: await this.findOneOrThrow(tenantId, saved.id),
+    };
   }
 
   /** Inserts the row; returns undefined only when the (tenant, name) unique index rejected it. */
@@ -149,14 +213,17 @@ export class ServiceService {
     tenantId: string,
     dto: CreateServiceDto,
   ): Promise<Service | undefined> {
-    if (dto.categoryId) await this.assertCategoryUsable(tenantId, dto.categoryId);
+    if (dto.categoryId)
+      await this.assertCategoryUsable(tenantId, dto.categoryId);
 
     const MAX_SLUG_ATTEMPTS = 5;
     for (let attempt = 1; attempt <= MAX_SLUG_ATTEMPTS; attempt++) {
       const publicSlug = await this.generatePublicSlug(tenantId, dto.name);
       const service = this.services.create({
         tenant: { id: tenantId } as Tenant,
-        category: dto.categoryId ? ({ id: dto.categoryId } as ServiceCategory) : undefined,
+        category: dto.categoryId
+          ? ({ id: dto.categoryId } as ServiceCategory)
+          : undefined,
         name: dto.name,
         description: dto.description,
         duration_minutes: dto.durationMinutes,
@@ -165,12 +232,15 @@ export class ServiceService {
         is_active: dto.isActive ?? true,
         public_slug: publicSlug,
       });
+      // A new service has no `service_prices` rows yet, so it is never branch-priced.
+      this.applyPromotion(service, dto, false);
       try {
         return await this.services.save(service);
       } catch (error) {
         if (
           isUniqueViolation(error) &&
-          (error as { constraint?: string }).constraint === 'UQ_services_tenant_name'
+          (error as { constraint?: string }).constraint ===
+            'UQ_services_tenant_name'
         ) {
           return undefined;
         }
@@ -183,7 +253,11 @@ export class ServiceService {
     throw new Error('Could not allocate a unique public slug for the service');
   }
 
-  async update(tenantId: string, id: string, dto: UpdateServiceDto): Promise<Service> {
+  async update(
+    tenantId: string,
+    id: string,
+    dto: UpdateServiceDto,
+  ): Promise<Service & ServicePricing> {
     const service = await this.findOneOrThrow(tenantId, id);
 
     if (dto.name && dto.name !== service.name) {
@@ -199,13 +273,15 @@ export class ServiceService {
       }
     }
     if (dto.description !== undefined) service.description = dto.description;
-    if (dto.durationMinutes !== undefined) service.duration_minutes = dto.durationMinutes;
+    if (dto.durationMinutes !== undefined)
+      service.duration_minutes = dto.durationMinutes;
     if (dto.pricingType !== undefined) service.pricing_type = dto.pricingType;
     if (dto.basePrice !== undefined) service.base_price = dto.basePrice;
     if (dto.isActive !== undefined) service.is_active = dto.isActive;
+    this.applyPromotion(service, dto, await this.isBranchPriced(tenantId, id));
 
     await this.services.save(service);
-    return this.findOneOrThrow(tenantId, id);
+    return withPricing(await this.findOneOrThrow(tenantId, id));
   }
 
   /**
@@ -215,7 +291,10 @@ export class ServiceService {
    * Otherwise rejects with 409 and steers the caller to deactivate instead — the
    * normal lifecycle operation. Mirrors the category "owns services" guard.
    */
-  async remove(tenantId: string, id: string): Promise<{ id: string; deleted: boolean }> {
+  async remove(
+    tenantId: string,
+    id: string,
+  ): Promise<{ id: string; deleted: boolean }> {
     await this.findOneOrThrow(tenantId, id);
 
     const upcoming = await this.appointmentServices.count({
@@ -251,7 +330,11 @@ export class ServiceService {
     return { id, deleted: true };
   }
 
-  async setActive(tenantId: string, id: string, active: boolean): Promise<Service> {
+  async setActive(
+    tenantId: string,
+    id: string,
+    active: boolean,
+  ): Promise<Service> {
     const service = await this.findOneOrThrow(tenantId, id);
     service.is_active = active;
     await this.services.save(service);
@@ -264,7 +347,12 @@ export class ServiceService {
     if (query.categoryId) {
       // Filtering by a main category includes the services of its subcategories.
       where.category = {
-        id: In(await this.categoriesSvc.idsWithSubcategories(tenantId, query.categoryId)),
+        id: In(
+          await this.categoriesSvc.idsWithSubcategories(
+            tenantId,
+            query.categoryId,
+          ),
+        ),
       };
     }
     if (query.search) where.name = ILike(`%${query.search}%`);
@@ -284,26 +372,37 @@ export class ServiceService {
       skip: (query.page - 1) * query.limit,
       take: query.limit,
     });
-    return { data, total, page: query.page, limit: query.limit };
+    const at = new Date();
+    return {
+      data: data.map((r) => withPricing(r, at)),
+      total,
+      page: query.page,
+      limit: query.limit,
+    };
   }
 
   /**
    * Compact, active-only projection for service selectors (Appointments, Staff
    * assignment, and any future booking UI). Not paginated; capped via `limit`.
    */
-  async lookup(tenantId: string, dto: LookupServicesDto): Promise<ServiceLookupItem[]> {
+  async lookup(
+    tenantId: string,
+    dto: LookupServicesDto,
+  ): Promise<ServiceLookupItem[]> {
     const where: FindOptionsWhere<Service> = {
       tenant: { id: tenantId },
       is_active: true,
     };
     if (dto.search) where.name = ILike(`%${dto.search}%`);
 
-    return this.services.find({
+    const rows = await this.services.find({
       where,
-      select: { id: true, name: true, duration_minutes: true, base_price: true },
+      select: LOOKUP_SELECT,
       order: { name: 'ASC' },
       take: dto.limit,
     });
+    const at = new Date();
+    return rows.map((r) => withPricing(r, at));
   }
 
   /**
@@ -311,14 +410,22 @@ export class ServiceService {
    * a given staff member can perform (`staff_services`) and/or a category. The
    * preferred selector for Appointment / AI / WhatsApp booking flows.
    */
-  async available(tenantId: string, dto: AvailableServicesDto): Promise<ServiceLookupItem[]> {
+  async available(
+    tenantId: string,
+    dto: AvailableServicesDto,
+  ): Promise<ServiceLookupItem[]> {
     const where: FindOptionsWhere<Service> = {
       tenant: { id: tenantId },
       is_active: true,
     };
     if (dto.categoryId) {
       where.category = {
-        id: In(await this.categoriesSvc.idsWithSubcategories(tenantId, dto.categoryId)),
+        id: In(
+          await this.categoriesSvc.idsWithSubcategories(
+            tenantId,
+            dto.categoryId,
+          ),
+        ),
       };
     }
     if (dto.search) where.name = ILike(`%${dto.search}%`);
@@ -333,27 +440,34 @@ export class ServiceService {
       where.id = In(ids);
     }
 
-    return this.services.find({
+    const rows = await this.services.find({
       where,
-      select: { id: true, name: true, duration_minutes: true, base_price: true },
+      select: LOOKUP_SELECT,
       order: { name: 'ASC' },
       take: dto.limit,
     });
+    const at = new Date();
+    return rows.map((r) => withPricing(r, at));
   }
 
   /** Aggregate counts for dashboards — total / active / inactive / categories. */
   async stats(tenantId: string): Promise<ServiceStats> {
     const [total, active, categories] = await Promise.all([
       this.services.count({ where: { tenant: { id: tenantId } } }),
-      this.services.count({ where: { tenant: { id: tenantId }, is_active: true } }),
+      this.services.count({
+        where: { tenant: { id: tenantId }, is_active: true },
+      }),
       this.categoriesSvc.count(tenantId),
     ]);
     return { total, active, inactive: total - active, categories };
   }
 
   /** Detail view including the owning category. */
-  async getDetails(tenantId: string, id: string): Promise<Service> {
-    return this.findOneOrThrow(tenantId, id);
+  async getDetails(
+    tenantId: string,
+    id: string,
+  ): Promise<Service & ServicePricing> {
+    return withPricing(await this.findOneOrThrow(tenantId, id));
   }
 
   /** Bare ownership/existence check (includes the owning category). */
@@ -366,6 +480,155 @@ export class ServiceService {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Service not found' });
     }
     return service;
+  }
+
+  /**
+   * Applies and validates the offer fields of a create/update onto `service`
+   * (which already carries the request's `base_price`/`pricing_type`).
+   *
+   *  - `promoPrice: null` removes the offer (all three columns cleared);
+   *  - otherwise the MERGED state must be all-or-nothing, `0 < promo < base`,
+   *    `end > start`, and an offer being set or moved must end in the future;
+   *  - a branch-priced or VARIABLE service cannot carry an offer (D3);
+   *  - a `base_price` change is re-checked against a still-relevant offer.
+   * `base_price` itself is never written here. Moving the window re-arms the
+   * boundary sweep's claim marker. The DB check `CK_services_promotion_valid`
+   * is the backstop behind every rule except "ends in the future".
+   */
+  private applyPromotion(
+    service: Service,
+    dto: CreateServiceDto | UpdateServiceDto,
+    branchPriced: boolean,
+  ): void {
+    function fail(reason: string, message: string, field: string): never {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message,
+        publicContext: { reason, field },
+      });
+    }
+
+    const touched =
+      dto.promoPrice !== undefined ||
+      dto.promoStartsAt !== undefined ||
+      dto.promoEndsAt !== undefined;
+
+    if (dto.promoPrice === null) {
+      service.promo_price = null;
+      service.promo_starts_at = null;
+      service.promo_ends_at = null;
+      service.promo_ended_processed_at = null;
+      return;
+    }
+
+    if (touched) {
+      if (dto.promoPrice !== undefined) service.promo_price = dto.promoPrice;
+      if (dto.promoStartsAt !== undefined)
+        service.promo_starts_at = dto.promoStartsAt
+          ? new Date(dto.promoStartsAt)
+          : null;
+      if (dto.promoEndsAt !== undefined)
+        service.promo_ends_at = dto.promoEndsAt
+          ? new Date(dto.promoEndsAt)
+          : null;
+      service.promo_ended_processed_at = null;
+    }
+
+    const price =
+      service.promo_price == null ? null : Number(service.promo_price);
+    const start = service.promo_starts_at ?? null;
+    const end = service.promo_ends_at ?? null;
+    if (price == null && !start && !end) return;
+    if (price == null || !start || !end) {
+      fail(
+        PROMOTION_REFUSAL.INCOMPLETE,
+        'An offer needs a price, a start date and an end date',
+        price == null ? 'promoPrice' : !start ? 'promoStartsAt' : 'promoEndsAt',
+      );
+    }
+
+    // An EXPIRED offer no longer prices anything (sold visits keep their own
+    // snapshot). If an untouched expired offer now conflicts with the request
+    // (e.g. the original price was lowered below it), it is dropped rather than
+    // blocking the edit or tripping the DB check.
+    if (!touched && promotionState(service) === 'EXPIRED') {
+      const stillValid =
+        service.base_price != null &&
+        service.pricing_type !== PricingType.VARIABLE &&
+        Math.round(price * 100) < Math.round(Number(service.base_price) * 100);
+      if (!stillValid) {
+        service.promo_price = null;
+        service.promo_starts_at = null;
+        service.promo_ends_at = null;
+        service.promo_ended_processed_at = null;
+      }
+      return;
+    }
+
+    if (service.pricing_type === PricingType.VARIABLE) {
+      fail(
+        PROMOTION_REFUSAL.VARIABLE,
+        'A variable-priced service cannot have an offer',
+        'promoPrice',
+      );
+    }
+    if (branchPriced) {
+      fail(
+        PROMOTION_REFUSAL.BRANCH_PRICED,
+        'This service is priced per branch, so it cannot have an offer yet',
+        'promoPrice',
+      );
+    }
+    if (!(price > 0)) {
+      fail(
+        PROMOTION_REFUSAL.NON_POSITIVE,
+        'The offer price must be greater than zero',
+        'promoPrice',
+      );
+    }
+    if (service.base_price == null) {
+      fail(
+        PROMOTION_REFUSAL.NO_BASE_PRICE,
+        'Set the original price before adding an offer',
+        'basePrice',
+      );
+    }
+    if (
+      !(Math.round(price * 100) < Math.round(Number(service.base_price) * 100))
+    ) {
+      fail(
+        PROMOTION_REFUSAL.NOT_BELOW_BASE,
+        'The offer price must be lower than the original price',
+        touched ? 'promoPrice' : 'basePrice',
+      );
+    }
+    if (!(end.getTime() > start.getTime())) {
+      fail(
+        PROMOTION_REFUSAL.BAD_WINDOW,
+        'The offer must end after it starts',
+        'promoEndsAt',
+      );
+    }
+    if (touched && end.getTime() <= Date.now()) {
+      fail(
+        PROMOTION_REFUSAL.ENDED,
+        'The offer end date is already in the past',
+        'promoEndsAt',
+      );
+    }
+  }
+
+  /** True when the service has active per-branch prices (D3: no offers on those). */
+  private async isBranchPriced(
+    tenantId: string,
+    serviceId: string,
+  ): Promise<boolean> {
+    const rows: unknown[] = await this.dataSource.query(
+      `SELECT 1 FROM service_prices
+        WHERE "tenantId" = $1 AND "serviceId" = $2 AND is_active = true
+        LIMIT 1`,
+      [tenantId, serviceId],
+    );
+    return rows.length > 0;
   }
 
   /** Builds a Between / >= / <= operator from an optional min and max. */
@@ -392,8 +655,14 @@ export class ServiceService {
   }
 
   /** The category must exist in this tenant AND be active. */
-  private async assertCategoryUsable(tenantId: string, categoryId: string): Promise<void> {
-    const category = await this.categoriesSvc.findOneOrThrow(tenantId, categoryId);
+  private async assertCategoryUsable(
+    tenantId: string,
+    categoryId: string,
+  ): Promise<void> {
+    const category = await this.categoriesSvc.findOneOrThrow(
+      tenantId,
+      categoryId,
+    );
     if (!category.is_active) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: 'The selected service category is inactive',

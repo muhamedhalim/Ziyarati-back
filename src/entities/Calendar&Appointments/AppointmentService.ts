@@ -35,7 +35,21 @@ export class AppointmentService {
     scale: 2,
     transformer: decimalTransformer,
   })
+  /** The EFFECTIVE price charged for this line at booking (offer price when one was active). */
   price!: number;
+
+  /**
+   * The service's ORIGINAL (base / branch) price at booking. NULL for rows
+   * written before promotions existed — read those as `price`.
+   */
+  @Column({
+    type: 'decimal',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  original_price?: number | null;
 
   @Column()
   duration_minutes!: number;

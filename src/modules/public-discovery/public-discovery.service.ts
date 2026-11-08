@@ -1,3 +1,4 @@
+import { effectivePriceSql } from '../services/service-pricing';
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
@@ -368,7 +369,7 @@ export class PublicDiscoveryService {
         [clinicId],
       ),
       this.dataSource.query(
-        `SELECT id, name, base_price FROM services
+        `SELECT id, name, ${effectivePriceSql('services')} AS base_price FROM services
           WHERE "tenantId" = $1 AND is_active = true AND deleted_at IS NULL
           ORDER BY name LIMIT 50`,
         [clinicId],
@@ -507,7 +508,8 @@ export class PublicDiscoveryService {
         [clinicId],
       ),
       this.dataSource.query(
-        `SELECT id, public_slug, name, description, duration_minutes FROM services
+        `SELECT id, public_slug, name, description, duration_minutes,
+                ${effectivePriceSql('services')} AS base_price FROM services
             WHERE "tenantId" = $1 AND is_active = true AND deleted_at IS NULL
             ORDER BY name LIMIT $2 OFFSET $3`,
         [clinicId, sSize, (sPage - 1) * sSize],
@@ -657,7 +659,7 @@ export class PublicDiscoveryService {
   async listBranchServices(tenantId: string, branchId: string) {
     const rows = await this.dataSource.query(
       `SELECT s.id, s.name, s.description, s.duration_minutes,
-              COALESCE(sp.price, s.base_price) AS price,
+              COALESCE(sp.price, ${effectivePriceSql('s')}) AS price,
               s.pricing_type
          FROM services s
          LEFT JOIN service_prices sp
@@ -763,7 +765,7 @@ export class PublicDiscoveryService {
    */
   async listTenantServices(tenantId: string) {
     const rows = await this.dataSource.query(
-      `SELECT id, name, description, duration_minutes, base_price, pricing_type
+      `SELECT id, name, description, duration_minutes, ${effectivePriceSql('services')} AS base_price, pricing_type
          FROM services
         WHERE "tenantId" = $1 AND is_active = true AND deleted_at IS NULL
         ORDER BY name LIMIT 50`,
@@ -1640,7 +1642,7 @@ export class PublicDiscoveryService {
       // clinic.slug + slug addresses the service detail route). A service that
       // predates the slug backfill has none; that stays an honest `null`.
       this.dataSource.query(
-        `SELECT DISTINCT s.id, s.public_slug, s.name, s.duration_minutes, s.base_price
+        `SELECT DISTINCT s.id, s.public_slug, s.name, s.duration_minutes, ${effectivePriceSql('s')} AS base_price
            FROM staff_services stf
            JOIN services s ON s.id = stf."serviceId" AND s.is_active = true AND s.deleted_at IS NULL
           WHERE stf."staffId" = $1
@@ -1729,7 +1731,7 @@ export class PublicDiscoveryService {
     const [rows, [{ total }]] = await Promise.all([
       this.dataSource.query(
         `SELECT s.id, s.public_slug, s.name, s.description, s.duration_minutes,
-                COALESCE(sp.price, s.base_price) AS price, t.default_currency AS currency,
+                COALESCE(sp.price, ${effectivePriceSql('s')}) AS price, t.default_currency AS currency,
                 t.name AS clinic_name, t.slug AS clinic_slug,
                 b.id AS branch_id, b.name AS branch_name
            FROM services s
@@ -1797,7 +1799,7 @@ export class PublicDiscoveryService {
    */
   async serviceDetail(clinicSlug: string, serviceSlug: string) {
     const rows = await this.dataSource.query(
-      `SELECT s.id, s.public_slug, s.name, s.description, s.duration_minutes, s.base_price,
+      `SELECT s.id, s.public_slug, s.name, s.description, s.duration_minutes, ${effectivePriceSql('s')} AS base_price,
               spec.slug AS specialty_slug, spec.name_ar AS specialty_name_ar,
               spec.name_en AS specialty_name_en,
               t.id AS tenant_id, t.name AS tenant_name, t.slug AS tenant_slug,

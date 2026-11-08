@@ -14,15 +14,24 @@ import { Appointment } from './Appointment';
 import { AppointmentSource } from '../enums';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
 
-/** The only way a sale is recognised today. Kept as data so a future source can be told apart. */
+/** Legacy source: rows written by the 2026-11-05 "sale at consultation start" design (and its backfill). */
 export const CONSULTATION_SALE_SOURCE_STARTED = 'CONSULTATION_STARTED';
 
 /**
- * One row per appointment whose consultation has STARTED — the operational
- * "Sales" ledger behind the Sales Trend (analytics + dashboard).
+ * The live source (decision D1, 2026-11-08): a sale is recognised when the
+ * visit is COMPLETED — the price is final and a completed visit is terminal,
+ * so a recognised sale can never be followed by a cancellation.
+ */
+export const CONSULTATION_SALE_SOURCE_COMPLETED = 'CONSULTATION_COMPLETED';
+
+/**
+ * One row per COMPLETED visit — THE "Sales" ledger behind every Sales figure
+ * (analytics + dashboard). The only writer is `AppointmentsService.changeStatus`
+ * (→ COMPLETED), whatever the payment method: cash ("Mark as paid") and Tap
+ * write `payments`, never a sale.
  *
- * SALES ≠ COLLECTION. A row is written when the appointment moves to
- * `IN_PROGRESS` (queue "Start"), never when money moves. It records the value
+ * SALES ≠ COLLECTION. A row is written when the visit is completed, never when
+ * money moves. It records the value
  * of the service that has begun, taken from the server-side price snapshot
  * (`appointments.total_amount`); `payments` is neither read nor written.
  *
@@ -74,6 +83,20 @@ export class ConsultationSale {
   })
   amount!: number;
 
+  /**
+   * Undiscounted value of the visit (sum of the lines' original prices) —
+   * `amount` minus this is the offer discount. NULL on rows written before
+   * promotions existed. Groundwork for Net Sales; not summed anywhere yet.
+   */
+  @Column({
+    type: 'decimal',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  original_amount?: number | null;
+
   @Column({ type: 'char', length: 3 })
   currency!: string;
 
@@ -81,11 +104,11 @@ export class ConsultationSale {
   @Column({ type: 'varchar', length: 20 })
   source_channel!: AppointmentSource;
 
-  /** The moment the consultation started. The ONLY date sales are bucketed by. */
+  /** The moment the sale was recognised (visit completed; legacy rows: started). The ONLY date sales are bucketed by. */
   @Column({ type: 'timestamptz' })
   recognized_at!: Date;
 
-  /** The user who pressed Start. NULL for backfilled rows whose log carried no actor. */
+  /** The user who completed the visit. NULL for backfilled rows whose log carried no actor. */
   @Column({ type: 'uuid', nullable: true })
   recognized_by_user_id?: string | null;
 
