@@ -1,6 +1,7 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { FindOptionsWhere, IsNull, MoreThan, Repository } from 'typeorm';
+import { FindOptionsWhere, In, IsNull, MoreThan, Repository } from 'typeorm';
+import { toE164 } from '../../../common/utils/phone.util';
 import { plainToInstance, ClassConstructor } from 'class-transformer';
 import { validate } from 'class-validator';
 
@@ -983,8 +984,13 @@ export class IntegrationUpsertService {
       naturalMatch: async (tenantId, data) => {
         const phone = data.phone as string | undefined;
         if (!phone) return null;
+        // Match the canonical E.164 spelling as well as the raw one: customers
+        // are stored canonical, the external system may send a national form.
         const c = await this.customerRepo.findOne({
-          where: { tenant: { id: tenantId }, phone },
+          where: {
+            tenant: { id: tenantId },
+            phone: In([...new Set([toE164(phone) ?? phone, phone])]),
+          },
         });
         return c ? { id: c.id } : null;
       },

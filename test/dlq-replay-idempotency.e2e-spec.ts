@@ -148,6 +148,15 @@ async function parkCampaignJob(
   return job.id!;
 }
 
+/** Replayed recipient jobs (fresh ids) for a fixture. */
+async function replayJobs(queueService: QueueService, fixture: CampaignFixture) {
+  const prefix = `campaign-recipient-${fixture.run.id}-${fixture.recipient.id}-replay-`;
+  const jobs = await queueService
+    .queue(QUEUE.CAMPAIGNS_PROCESS)
+    .getJobs(['waiting', 'delayed', 'active', 'completed', 'failed'], 0, 500, false);
+  return jobs.filter((j) => String(j.id).startsWith(prefix));
+}
+
 /** Best-effort removal of every job this suite created, across all four queues it touches. */
 async function sweepQueues(e2e: E2eApp): Promise<void> {
   const queueService = e2e.app.get(QueueService);
@@ -371,10 +380,9 @@ describe('DLQ replay idempotency (Track B, container-backed) — real Redis + re
       // Deterministic job id: BullMQ itself would also collapse a duplicate
       // enqueue onto this one job — a second, independent layer behind the claim.
       const queueService = e2e.app.get(QueueService);
-      const recipientJob = await queueService
-        .queue(QUEUE.CAMPAIGNS_PROCESS)
-        .getJob(`campaign-recipient-${fixture.run.id}-${fixture.recipient.id}`);
-      expect(recipientJob).toBeTruthy();
+      // [IDM-03] replay uses a FRESH job id (the deterministic one may be held by
+      // the retained failed original), and exactly one is enqueued.
+      expect(await replayJobs(queueService, fixture)).toHaveLength(1);
     });
 
     it('an enqueue failure after a successful claim retains the parked entry and does not double-adjust counters on retry', async () => {
@@ -423,12 +431,52 @@ describe('DLQ replay idempotency (Track B, container-backed) — real Redis + re
       const refreshedRecipient = await recipients.findOneOrFail({ where: { id: fixture.recipient.id } });
       expect(refreshedRecipient.processing).toBe(RecipientProcessing.PENDING);
 
-      const recipientJob = await queueService
-        .queue(QUEUE.CAMPAIGNS_PROCESS)
-        .getJob(`campaign-recipient-${fixture.run.id}-${fixture.recipient.id}`);
-      expect(recipientJob).toBeTruthy(); // exactly one — enqueued only by the successful retry
+      expect(await replayJobs(queueService, fixture)).toHaveLength(1); // exactly one - enqueued only by the successful retry
 
       enqueueSpy.mockRestore();
+    });
+
+    it('[IDM-03] with the failed ORIGINAL still retained under the deterministic id, replay really enqueues a new job', async () => {
+      const marker = `${SUITE_MARKER}-camp-retained-${randomUUID().slice(0, 8)}`;
+      const fixture = await seedCampaignFixture(e2e, owner.tenantId, marker);
+      const jobId = await parkCampaignJob(e2e, owner.tenantId, fixture, marker);
+      const queueService = e2e.app.get(QueueService);
+      const origId = `campaign-recipient-${fixture.run.id}-${fixture.recipient.id}`;
+      // Reproduce production: a retained original already holds the deterministic id.
+      const orig = await queueService.queue(QUEUE.CAMPAIGNS_PROCESS).add(
+        JOB.CAMPAIGNS_PROCESS_RECIPIENT,
+        { tenantId: owner.tenantId, runId: fixture.run.id, recipientId: fixture.recipient.id } as never,
+        { jobId: origId, delay: 3_600_000 },
+      );
+      expect(orig.id).toBe(origId);
+
+      const res = await request(e2e.app.getHttpServer())
+        .post(`${API}/admin/campaigns/dlq/${jobId}/replay`)
+        .set(...authHeader(owner.token))
+        .send();
+      expect(res.status).toBe(201);
+      expect(await replayJobs(queueService, fixture)).toHaveLength(1);
+    });
+
+    it('[IDM-03] refuses to replay a recipient whose send outcome is unknown: 409, nothing enqueued, entry and counters untouched', async () => {
+      const marker = `${SUITE_MARKER}-camp-uncertain-${randomUUID().slice(0, 8)}`;
+      const fixture = await seedCampaignFixture(e2e, owner.tenantId, marker);
+      const jobId = await parkCampaignJob(e2e, owner.tenantId, fixture, marker);
+      const queueService = e2e.app.get(QueueService);
+      await e2e.dataSource
+        .getRepository(CampaignRecipient)
+        .update({ id: fixture.recipient.id }, { send_attempted: true, outcome_uncertain: true });
+
+      const res = await request(e2e.app.getHttpServer())
+        .post(`${API}/admin/campaigns/dlq/${jobId}/replay`)
+        .set(...authHeader(owner.token))
+        .send();
+      expect(res.status).toBe(409);
+      expect(await replayJobs(queueService, fixture)).toHaveLength(0);
+      expect(await queueService.queue(QUEUE.CAMPAIGNS_DLQ).getJob(jobId)).toBeTruthy();
+      const run = await e2e.dataSource.getRepository(CampaignRun).findOneOrFail({ where: { id: fixture.run.id } });
+      expect(run.failed).toBe(1);
+      expect(run.queued).toBe(0);
     });
   });
 });

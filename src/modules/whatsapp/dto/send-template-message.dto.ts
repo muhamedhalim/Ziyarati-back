@@ -7,6 +7,7 @@ import {
   MaxLength,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ValidWaId } from '../../../common/validators/phone';
 
 /**
  * Sends (or schedules) a template message. Provide exactly one recipient:
@@ -50,6 +51,7 @@ export class SendTemplateMessageDto {
   @IsOptional()
   @IsString()
   @MaxLength(20)
+  @ValidWaId()
   toWaId?: string;
 
   @ApiPropertyOptional({

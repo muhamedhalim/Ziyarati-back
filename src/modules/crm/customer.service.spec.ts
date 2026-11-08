@@ -354,6 +354,31 @@ describe('CustomerService', () => {
     });
   });
 
+  describe('phone is persisted canonical (import / integration / AI paths hand over raw rows)', () => {
+    it('create stores a national spelling as E.164', async () => {
+      customers.save.mockImplementationOnce(async (c: any) => c);
+      await service.create(TENANT, { phone: '0501234567', email: 'a@b.com' } as any);
+      expect(customers.create).toHaveBeenCalledWith(
+        expect.objectContaining({ phone: '+966501234567' }),
+      );
+    });
+
+    it('create keeps an unparseable value untouched (never repaired or truncated)', async () => {
+      customers.save.mockImplementationOnce(async (c: any) => c);
+      await service.create(TENANT, { phone: '+966500', email: 'a@b.com' } as any);
+      expect(customers.create).toHaveBeenCalledWith(
+        expect.objectContaining({ phone: '+966500' }),
+      );
+    });
+
+    it('update stores a national spelling as E.164', async () => {
+      customers.findOne.mockResolvedValueOnce({ id: 'c1', phone: '+966500' });
+      customers.save.mockImplementationOnce(async (c: any) => c);
+      const res = await service.update(TENANT, 'c1', { phone: '0551234567' } as any);
+      expect(res.phone).toBe('+966551234567');
+    });
+  });
+
   describe('update', () => {
     it('updates phone freely (not a uniqueness key) — no extra lookup beyond findOneOrThrow', async () => {
       customers.findOne.mockResolvedValueOnce({ id: 'c1', phone: '+966500' }); // findOneOrThrow only
@@ -764,7 +789,8 @@ describe('CustomerService', () => {
       expect(created).toHaveLength(1);
       expect(created[0]).toMatchObject({
         full_name: 'Someone Else',
-        phone: PHONE,
+        // Persisted canonical: the bare WhatsApp-style spelling gains its "+".
+        phone: `+${PHONE}`,
         source: 'public_ai',
       });
       expect(customers.update).not.toHaveBeenCalled();

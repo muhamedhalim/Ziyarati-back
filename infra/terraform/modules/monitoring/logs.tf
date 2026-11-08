@@ -48,6 +48,11 @@ locals {
         group   = group, metric = "Heartbeats-${role}"
         pattern = "{ $.event = \"app.heartbeat\" }"
       }
+      # [IDM] A WhatsApp send whose delivery outcome is unknown (never auto-resent).
+      "${role}-send-outcome-unknown" = {
+        group   = group, metric = "SendOutcomeUnknown"
+        pattern = "{ $.event = \"whatsapp.send.uncertain\" }"
+      }
       "${role}-payment-failures" = {
         group   = group, metric = "PaymentFailures"
         pattern = "{ ($.event = \"payment.processing.failed\") || ($.event = \"payment.webhook.failed\") || (($.event = \"payment.state.changed\") && ($.state = \"failed\")) }"
@@ -112,6 +117,11 @@ locals {
         metric = "PaymentFailures", dims = {}, stat = "Sum"
         op     = "GreaterThanOrEqualToThreshold", threshold = 5, period = 900, evals = 1, missing = "notBreaching"
         desc   = "L-06: >= 5 payment request/webhook failures or failed payments in 15 min. Query 'integration-failures'."
+      }
+      "warning-send-outcome-unknown" = {
+        metric = "SendOutcomeUnknown", dims = {}, stat = "Sum"
+        op     = "GreaterThanOrEqualToThreshold", threshold = 3, period = 900, evals = 1, missing = "notBreaching"
+        desc   = "IDM: >= 3 WhatsApp sends in 15 min have an unknown outcome (timeout/5xx after Meta may have accepted). They are NOT resent; check Meta status, then the SEND_UNCERTAIN rows / outcome_uncertain campaign recipients."
       }
       "warning-job-retry-storm" = {
         metric = "JobRetries", dims = {}, stat = "Sum"

@@ -1,4 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+
+import { MetricsService } from '../../metrics/metrics.service';
+import { reportSendUncertain } from '../whatsapp/send-uncertain.telemetry';
 
 import { WhatsappMessagingService } from '../whatsapp/whatsapp-messaging.service';
 import { WhatsappMessageRouter } from '../whatsapp/routing/whatsapp-message.router';
@@ -38,6 +41,7 @@ export class AgentWhatsappDispatcher {
     private readonly router: WhatsappMessageRouter,
     private readonly timeline: ConversationExecutionService,
     private readonly messageStatus: MessageStatusService,
+    @Optional() private readonly metrics?: MetricsService,
   ) {}
 
   /** True only when WhatsApp accepted the message. */
@@ -47,9 +51,30 @@ export class AgentWhatsappDispatcher {
     messageId: string,
     content: string,
   ): Promise<boolean> {
+    return (
+      (await this.dispatchWithOutcome(
+        tenantId,
+        conversation,
+        messageId,
+        content,
+      )) === 'sent'
+    );
+  }
+
+  /**
+   * `uncertain` = Meta may have accepted it (timeout / 5xx / no id). The reply
+   * is NOT marked FAILED: a FAILED reply invites the agent to resend, which would
+   * duplicate a message that may already have reached the patient [IDM-08].
+   */
+  async dispatchWithOutcome(
+    tenantId: string,
+    conversation: DispatchableConversation,
+    messageId: string,
+    content: string,
+  ): Promise<'sent' | 'failed' | 'uncertain'> {
     const to =
       conversation.customer?.whatsapp_id || conversation.customer?.phone;
-    if (!conversation.whatsapp_account || !to) return false;
+    if (!conversation.whatsapp_account || !to) return 'failed';
 
     try {
       const account = await this.router.resolveForSend(tenantId, {
@@ -75,7 +100,14 @@ export class AgentWhatsappDispatcher {
               ),
             );
         }
-        return true;
+        return 'sent';
+      }
+      if (res.ambiguous === true) {
+        reportSendUncertain(this.logger, this.metrics, 'staff_reply', {
+          tenantId,
+          recordId: messageId,
+        });
+        return 'uncertain';
       }
       this.logger.warn(`agent reply WhatsApp send failed: ${res.error}`);
     } catch (err) {
@@ -84,7 +116,7 @@ export class AgentWhatsappDispatcher {
       );
     }
     await this.markFailed(tenantId, messageId);
-    return false;
+    return 'failed';
   }
 
   private async markFailed(tenantId: string, messageId: string): Promise<void> {

@@ -6,6 +6,7 @@ import {
   MaxLength,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ValidOptionalPhone } from '../../../common/validators/phone';
 
 /**
  * Adopt a library template into the clinic's own (draft) templates.
@@ -31,10 +32,8 @@ export class AdoptLibraryTemplateDto {
   })
   @IsOptional()
   @IsString()
-  @MaxLength(20)
-  @Matches(/^\+?[\d\s()-]{8,20}$/, {
-    message: 'phoneNumber must look like a phone number',
-  })
+  @MaxLength(32)
+  @ValidOptionalPhone()
   phoneNumber?: string;
 
   @ApiPropertyOptional({

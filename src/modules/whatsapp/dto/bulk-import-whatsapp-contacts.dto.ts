@@ -7,17 +7,17 @@ import {
   IsString,
   IsUUID,
   MaxLength,
-  MinLength,
   ValidateNested,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ValidWaId } from '../../../common/validators/phone';
 
 /** One contact in a bulk import. */
 export class BulkWhatsappContactItemDto {
   @ApiProperty({ description: 'WhatsApp id / phone (E.164 digits).', example: '966501234567', maxLength: 100 })
   @IsString()
-  @MinLength(5)
   @MaxLength(100)
+  @ValidWaId()
   waId!: string;
 
   @ApiPropertyOptional({ description: 'Display name.', example: 'Sara Al-Amin', maxLength: 255 })

@@ -22,7 +22,7 @@ describe('StaffWhatsappReplyService', () => {
   let timeline: { sendMessage: jest.Mock };
   let takeover: { stampStaffReply: jest.Mock };
   let aiExecution: { recordStaffMessage: jest.Mock };
-  let dispatcher: { dispatch: jest.Mock };
+  let dispatcher: { dispatchWithOutcome: jest.Mock };
   let order: string[];
 
   beforeEach(() => {
@@ -47,9 +47,9 @@ describe('StaffWhatsappReplyService', () => {
       }),
     };
     dispatcher = {
-      dispatch: jest.fn().mockImplementation(async () => {
+      dispatchWithOutcome: jest.fn().mockImplementation(async () => {
         order.push('send');
-        return true;
+        return 'sent';
       }),
     };
     service = new StaffWhatsappReplyService(
@@ -80,7 +80,7 @@ describe('StaffWhatsappReplyService', () => {
         replayed: true,
       });
       expect(timeline.sendMessage).not.toHaveBeenCalled();
-      expect(dispatcher.dispatch).not.toHaveBeenCalled();
+      expect(dispatcher.dispatchWithOutcome).not.toHaveBeenCalled();
       expect(takeover.stampStaffReply).not.toHaveBeenCalled();
     });
 
@@ -104,7 +104,7 @@ describe('StaffWhatsappReplyService', () => {
         .mockResolvedValueOnce({ id: 'msg-w', wa_message_id: null });
       const result = await service.send(TENANT, USER, CONV, 'Hello', 'k3');
       expect(result).toMatchObject({ message: { id: 'msg-w' }, dispatchedToWhatsapp: false, replayed: true });
-      expect(dispatcher.dispatch).not.toHaveBeenCalled();
+      expect(dispatcher.dispatchWithOutcome).not.toHaveBeenCalled();
     });
 
     it('without a key nothing changes (no lookup)', async () => {
@@ -137,7 +137,7 @@ describe('StaffWhatsappReplyService', () => {
   it('hands the dispatcher the saved message, so a refusal can mark THAT message FAILED', async () => {
     await service.send(TENANT, USER, CONV, 'Hello');
 
-    expect(dispatcher.dispatch).toHaveBeenCalledWith(
+    expect(dispatcher.dispatchWithOutcome).toHaveBeenCalledWith(
       TENANT,
       expect.objectContaining({ id: CONV }),
       'msg-1',
@@ -146,12 +146,22 @@ describe('StaffWhatsappReplyService', () => {
   });
 
   it('reports a failed delivery without losing the saved reply', async () => {
-    dispatcher.dispatch.mockResolvedValue(false);
+    dispatcher.dispatchWithOutcome.mockResolvedValue('failed');
 
     await expect(
       service.send(TENANT, USER, CONV, 'Hello'),
     ).resolves.toMatchObject({
       dispatchedToWhatsapp: false,
+      message: { id: 'msg-1' },
+    });
+  });
+
+  it('[IDM-08] an unknown delivery outcome is flagged deliveryUncertain, not reported as a plain failure', async () => {
+    dispatcher.dispatchWithOutcome.mockResolvedValue('uncertain');
+    const result = await service.send(TENANT, USER, CONV, 'Hello');
+    expect(result).toMatchObject({
+      dispatchedToWhatsapp: false,
+      deliveryUncertain: true,
       message: { id: 'msg-1' },
     });
   });
@@ -183,7 +193,7 @@ describe('StaffWhatsappReplyService', () => {
       expect(conversations.findOne).toHaveBeenCalledWith(TENANT, 'foreign');
       expect(timeline.sendMessage).not.toHaveBeenCalled();
       expect(takeover.stampStaffReply).not.toHaveBeenCalled();
-      expect(dispatcher.dispatch).not.toHaveBeenCalled();
+      expect(dispatcher.dispatchWithOutcome).not.toHaveBeenCalled();
     });
 
     it('refuses a conversation handed to ANOTHER agent with 409 — nothing is saved, stamped or sent', async () => {
@@ -202,7 +212,7 @@ describe('StaffWhatsappReplyService', () => {
 
       expect(timeline.sendMessage).not.toHaveBeenCalled();
       expect(takeover.stampStaffReply).not.toHaveBeenCalled();
-      expect(dispatcher.dispatch).not.toHaveBeenCalled();
+      expect(dispatcher.dispatchWithOutcome).not.toHaveBeenCalled();
     });
 
     it('lets the agent the conversation is assigned to reply', async () => {
@@ -276,7 +286,7 @@ describe('StaffWhatsappReplyService', () => {
         dispatchedToWhatsapp: true,
       });
 
-      expect(dispatcher.dispatch).toHaveBeenCalled();
+      expect(dispatcher.dispatchWithOutcome).toHaveBeenCalled();
       const logged = warn.mock.calls.map((c) => String(c[0])).join('\n');
       expect(logged).not.toContain('Hello'); // never the message text
     });

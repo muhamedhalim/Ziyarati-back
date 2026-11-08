@@ -1,13 +1,11 @@
 import {
   Body,
   Controller,
-  Delete,
   Get,
   HttpCode,
   HttpStatus,
   Param,
   ParseUUIDPipe,
-  Patch,
   Post,
   Query,
   UseGuards,
@@ -15,7 +13,6 @@ import {
 import {
   ApiBearerAuth,
   ApiConflictResponse,
-  ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -26,8 +23,6 @@ import {
 } from '@nestjs/swagger';
 
 import { ServiceCategoryService } from './service-category.service';
-import { CreateServiceCategoryDto } from './dto/create-service-category.dto';
-import { UpdateServiceCategoryDto } from './dto/update-service-category.dto';
 import { QueryServiceCategoriesDto } from './dto/query-service-categories.dto';
 import { SetCategorySelectionDto } from './dto/set-category-selection.dto';
 
@@ -124,30 +119,6 @@ export class ServiceCategoryController {
   }
 
   @ApiOperation({
-    summary: 'Create a service category',
-    description:
-      '**Protected — `services.create`. Clinic active.** `name` is unique per tenant (409 on conflict).',
-  })
-  @ApiCreatedResponse({ description: 'Category created.' })
-  @ApiUnauthorizedResponse({
-    description: 'Missing or invalid access token.',
-    schema: S_ERROR,
-  })
-  @ApiForbiddenResponse({
-    description: 'Caller lacks `services.create`, or clinic inactive.',
-    schema: S_ERROR,
-  })
-  @ApiConflictResponse({
-    description: 'Duplicate category name.',
-    schema: S_ERROR,
-  })
-  @Post()
-  @RequirePermissions(PERMISSION.SERVICES_CREATE)
-  create(@Body() dto: CreateServiceCategoryDto) {
-    return this.categories.create(this.ctx.requireTenantId(), dto);
-  }
-
-  @ApiOperation({
     summary: 'Select / deselect categories for this clinic',
     description:
       "**Protected — `services.update`. Clinic active.** Bulk-sets the clinic's own selection from the specialty directory (stored as `is_active`). Selecting a subcategory also selects its main category; deselecting a main category also deselects its subcategories. 404 if any id is not this clinic's (nothing changes); 409 when deselecting a category that still owns services.",
@@ -180,79 +151,5 @@ export class ServiceCategoryController {
       dto.ids,
       dto.selected,
     );
-  }
-
-  @ApiOperation({
-    summary: 'Update a service category',
-    description:
-      '**Protected — `services.update`. Clinic active.** Partial update; name uniqueness re-checked when changed.',
-  })
-  @ApiParam({
-    name: 'id',
-    description: 'Category UUID',
-    type: 'string',
-    format: 'uuid',
-  })
-  @ApiOkResponse({ description: 'Category updated.' })
-  @ApiUnauthorizedResponse({
-    description: 'Missing or invalid access token.',
-    schema: S_ERROR,
-  })
-  @ApiForbiddenResponse({
-    description: 'Caller lacks `services.update`, or clinic inactive.',
-    schema: S_ERROR,
-  })
-  @ApiNotFoundResponse({
-    description: 'Category not found in this tenant.',
-    schema: S_ERROR,
-  })
-  @ApiConflictResponse({
-    description: 'Duplicate category name.',
-    schema: S_ERROR,
-  })
-  @Patch(':id')
-  @RequirePermissions(PERMISSION.SERVICES_UPDATE)
-  update(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: UpdateServiceCategoryDto,
-  ) {
-    return this.categories.update(this.ctx.requireTenantId(), id, dto);
-  }
-
-  @ApiOperation({
-    summary: 'Delete a service category (soft)',
-    description:
-      '**Protected — `services.delete`. Clinic active.** Soft-deletes the category. Rejected with 409 while the category still owns services.',
-  })
-  @ApiParam({
-    name: 'id',
-    description: 'Category UUID',
-    type: 'string',
-    format: 'uuid',
-  })
-  @ApiOkResponse({
-    description: 'Category soft-deleted: `{ id, deleted: true }`.',
-  })
-  @ApiUnauthorizedResponse({
-    description: 'Missing or invalid access token.',
-    schema: S_ERROR,
-  })
-  @ApiForbiddenResponse({
-    description: 'Caller lacks `services.delete`, or clinic inactive.',
-    schema: S_ERROR,
-  })
-  @ApiNotFoundResponse({
-    description: 'Category not found in this tenant.',
-    schema: S_ERROR,
-  })
-  @ApiConflictResponse({
-    description: 'Category still owns services.',
-    schema: S_ERROR,
-  })
-  @Delete(':id')
-  @HttpCode(HttpStatus.OK)
-  @RequirePermissions(PERMISSION.SERVICES_DELETE)
-  remove(@Param('id', ParseUUIDPipe) id: string) {
-    return this.categories.remove(this.ctx.requireTenantId(), id);
   }
 }

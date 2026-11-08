@@ -1,3 +1,4 @@
+import { ValidOptionalPhone } from '../../../common/validators/phone';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -61,7 +62,8 @@ export class WhatsappTemplateButtonDto {
   })
   @IsOptional()
   @IsString()
-  @MaxLength(20)
+  @MaxLength(32)
+  @ValidOptionalPhone()
   phoneNumber?: string;
 
   @ApiPropertyOptional({

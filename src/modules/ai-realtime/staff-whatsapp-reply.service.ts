@@ -17,6 +17,8 @@ export interface StaffWhatsappReplyResult {
   conversationId: string;
   /** True only when WhatsApp accepted it; false = saved but NOT delivered (the message is marked FAILED). */
   dispatchedToWhatsapp: boolean;
+  /** True when WhatsApp may have accepted it but we could not confirm (not marked FAILED, not resent). */
+  deliveryUncertain?: boolean;
   /** When the AI is silenced until, or `null` when automatic takeover is off. */
   aiPausedUntil: Date | null;
   /** True when this is the stored result of an earlier request with the same Idempotency-Key. */
@@ -138,7 +140,7 @@ export class StaffWhatsappReplyService {
         ),
       );
 
-    const dispatchedToWhatsapp = await this.dispatcher.dispatch(
+    const outcome = await this.dispatcher.dispatchWithOutcome(
       tenantId,
       conversation,
       message.id,
@@ -148,7 +150,8 @@ export class StaffWhatsappReplyService {
     return {
       message,
       conversationId,
-      dispatchedToWhatsapp,
+      dispatchedToWhatsapp: outcome === 'sent',
+      ...(outcome === 'uncertain' ? { deliveryUncertain: true } : {}),
       aiPausedUntil,
     };
   }

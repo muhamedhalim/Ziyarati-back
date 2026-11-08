@@ -4,11 +4,8 @@ import { FindOptionsWhere, ILike, In, IsNull, Repository } from 'typeorm';
 
 import { ServiceCategory } from '../../entities/Services/ServiceCategory';
 import { Service } from '../../entities/Services/Service';
-import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
 
-import { CreateServiceCategoryDto } from './dto/create-service-category.dto';
-import { UpdateServiceCategoryDto } from './dto/update-service-category.dto';
 import { QueryServiceCategoriesDto } from './dto/query-service-categories.dto';
 
 /** Escapes LIKE/ILIKE wildcards so a user's search text is matched literally. */
@@ -22,11 +19,9 @@ const escapeLike = (s: string): string => s.replace(/[\\%_]/g, '\\$&');
  * to either level. The tree is never deeper than two levels.
  *
  * Tenant isolation: every query filters `where: { tenant: { id: tenantId } }`
- * and the tenant always comes from TenantContext (never from input). Soft delete
- * via `deleted_at`; `name` is unique per (non-deleted) tenant AND PARENT — the
- * same subcategory name may sit under two different main categories. A category
- * cannot be deleted while it still owns services or subcategories — callers
- * must reassign or remove those first.
+ * and the tenant always comes from TenantContext (never from input). The directory
+ * is READ-ONLY through the API: clinics may only select / deselect entries
+ * (`setSelection`); entries are created by the directory seeder / importer.
  */
 @Injectable()
 export class ServiceCategoryService {
@@ -36,121 +31,6 @@ export class ServiceCategoryService {
     @InjectRepository(Service)
     private readonly services: Repository<Service>,
   ) {}
-
-  async create(
-    tenantId: string,
-    dto: CreateServiceCategoryDto,
-  ): Promise<ServiceCategory> {
-    const parentId = dto.parentId ?? null;
-    const parent = parentId
-      ? await this.assertParentUsable(tenantId, parentId)
-      : null;
-    await this.assertNameUnique(tenantId, dto.name, parentId);
-    const category = this.categories.create({
-      tenant: { id: tenantId } as Tenant,
-      name: dto.name,
-      description: dto.description,
-      is_active: dto.isActive ?? true,
-      parent_id: parentId,
-      sort_order: await this.nextSortOrder(tenantId, parentId),
-    });
-    const saved = await this.categories.save(category);
-    await this.keepParentSelected(parent, saved.is_active);
-    return saved;
-  }
-
-  async update(
-    tenantId: string,
-    id: string,
-    dto: UpdateServiceCategoryDto,
-  ): Promise<ServiceCategory> {
-    const category = await this.findOneOrThrow(tenantId, id);
-
-    const nextParentId =
-      dto.parentId === undefined ? (category.parent_id ?? null) : dto.parentId;
-    const parentChanged = nextParentId !== (category.parent_id ?? null);
-    const nextName = dto.name && dto.name !== category.name ? dto.name : null;
-
-    let nextParent: ServiceCategory | null = null;
-    if (parentChanged && nextParentId) {
-      nextParent = await this.assertParentUsable(tenantId, nextParentId, id);
-      // A category that already owns subcategories cannot itself become a sub.
-      const children = await this.categories.count({
-        where: { tenant: { id: tenantId }, parent_id: id },
-      });
-      if (children > 0) {
-        throw new AppError(ErrorCode.CONFLICT, {
-          message:
-            'A category that has subcategories cannot be moved under another category',
-          publicContext: { subcategories: children },
-        });
-      }
-    }
-    if (nextName || parentChanged) {
-      await this.assertNameUnique(
-        tenantId,
-        nextName ?? category.name,
-        nextParentId,
-        id,
-      );
-    }
-
-    if (nextName) category.name = nextName;
-    if (parentChanged) {
-      category.parent_id = nextParentId;
-      category.parent = undefined;
-      category.sort_order = await this.nextSortOrder(tenantId, nextParentId);
-    }
-    if (dto.description !== undefined) category.description = dto.description;
-    if (dto.isActive !== undefined) category.is_active = dto.isActive;
-
-    const saved = await this.categories.save(category);
-    // An active sub under an unselected main would be unreachable (tree, service
-    // form, Marketplace): selecting/moving a sub in keeps its main selected.
-    if (saved.parent_id && saved.is_active) {
-      await this.keepParentSelected(
-        nextParent ??
-          category.parent ??
-          (await this.categories.findOne({
-            where: { id: saved.parent_id, tenant: { id: tenantId } },
-          })),
-        true,
-      );
-    }
-    return saved;
-  }
-
-  async remove(
-    tenantId: string,
-    id: string,
-  ): Promise<{ id: string; deleted: boolean }> {
-    await this.findOneOrThrow(tenantId, id);
-
-    const subcategories = await this.categories.count({
-      where: { tenant: { id: tenantId }, parent_id: id },
-    });
-    if (subcategories > 0) {
-      throw new AppError(ErrorCode.CONFLICT, {
-        message:
-          'Cannot delete a category that still has subcategories. Delete or move its subcategories first.',
-        publicContext: { subcategories },
-      });
-    }
-
-    const owned = await this.services.count({
-      where: { tenant: { id: tenantId }, category: { id } },
-    });
-    if (owned > 0) {
-      throw new AppError(ErrorCode.CONFLICT, {
-        message:
-          'Cannot delete a category that still owns services. Reassign or remove its services first.',
-        publicContext: { services: owned },
-      });
-    }
-
-    await this.categories.softDelete(id);
-    return { id, deleted: true };
-  }
 
   /**
    * Select / deselect categories in bulk (the clinic owner's pick from the
@@ -402,81 +282,5 @@ export class ServiceCategoryService {
       });
     }
     return category;
-  }
-
-  /** Selects `parent` when an active child is attached to an unselected one. */
-  private async keepParentSelected(
-    parent: ServiceCategory | null | undefined,
-    childActive: boolean,
-  ): Promise<void> {
-    if (parent && childActive && !parent.is_active) {
-      await this.categories.update({ id: parent.id }, { is_active: true });
-      parent.is_active = true;
-    }
-  }
-
-  /** The parent must be a live MAIN category of the same clinic (two levels max). */
-  private async assertParentUsable(
-    tenantId: string,
-    parentId: string,
-    selfId?: string,
-  ): Promise<ServiceCategory> {
-    if (selfId && parentId === selfId) {
-      throw new AppError(ErrorCode.BAD_REQUEST, {
-        message: 'A category cannot be its own parent',
-      });
-    }
-    const parent = await this.categories.findOne({
-      where: { id: parentId, tenant: { id: tenantId } },
-    });
-    if (!parent) {
-      throw new AppError(ErrorCode.NOT_FOUND, {
-        message: 'Parent service category not found',
-      });
-    }
-    if (parent.parent_id) {
-      throw new AppError(ErrorCode.BAD_REQUEST, {
-        message:
-          'A subcategory cannot be used as a parent — categories are two levels deep',
-      });
-    }
-    return parent;
-  }
-
-  /** Next display position among the siblings of `parentId` (1-based append). */
-  private async nextSortOrder(
-    tenantId: string,
-    parentId: string | null,
-  ): Promise<number> {
-    const row = await this.categories
-      .createQueryBuilder('c')
-      .select('COALESCE(MAX(c.sort_order), 0)', 'max')
-      .where('c."tenantId" = :tenantId', { tenantId })
-      .andWhere(parentId ? 'c.parent_id = :parentId' : 'c.parent_id IS NULL', {
-        parentId,
-      })
-      .getRawOne<{ max: string | number }>();
-    return Number(row?.max ?? 0) + 1;
-  }
-
-  /** Name is unique among the siblings of one parent (or among main categories). */
-  private async assertNameUnique(
-    tenantId: string,
-    name: string,
-    parentId: string | null,
-    excludeId?: string,
-  ): Promise<void> {
-    const existing = await this.categories.findOne({
-      where: {
-        tenant: { id: tenantId },
-        name,
-        parent_id: parentId ?? IsNull(),
-      },
-    });
-    if (existing && existing.id !== excludeId) {
-      throw new AppError(ErrorCode.CONFLICT, {
-        message: 'A service category with this name already exists',
-      });
-    }
   }
 }

@@ -60,6 +60,7 @@ export const LOG_EVENT = {
   PROVIDER_REQUEST_COMPLETED: 'provider.request.completed',
   PROVIDER_REQUEST_FAILED: 'provider.request.failed',
   WHATSAPP_MESSAGE_FAILED: 'whatsapp.message.failed',
+  WHATSAPP_SEND_UNCERTAIN: 'whatsapp.send.uncertain',
   AI_REQUEST_FAILED: 'ai.request.failed',
   EMAIL_SEND_FAILED: 'email.send.failed',
 

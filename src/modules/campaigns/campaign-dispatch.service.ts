@@ -1,4 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { MetricsService } from '../../metrics/metrics.service';
+import { reportSendUncertain } from '../whatsapp/send-uncertain.telemetry';
 import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, IsNull, LessThan, Repository } from 'typeorm';
@@ -94,6 +96,8 @@ export class CampaignDispatchService {
     private readonly dataSource: DataSource,
     private readonly emailSuppression: EmailSuppressionService,
     private readonly reputationGuard: ReputationGuardService,
+    // Optional + last so direct-construction tests keep working.
+    @Optional() private readonly metrics?: MetricsService,
   ) {}
 
   async dispatch(
@@ -742,6 +746,9 @@ export class CampaignDispatchService {
     reason: string,
   ): Promise<void> {
     const text = scrubFailureReason(`META_OUTCOME_UNKNOWN: ${reason}`);
+    reportSendUncertain(this.logger, this.metrics, 'campaign', {
+      recordId: recipientId,
+    });
     await this.dataSource.transaction(async (mgr) => {
       const res = await mgr.update(
         CampaignRecipient,

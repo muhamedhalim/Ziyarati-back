@@ -78,18 +78,12 @@ export class RefundService {
     userId?: string,
     opts: { platformInitiated?: boolean } = {},
   ): Promise<Refund> {
-    // IDM-04: a refund request without a key (older client, double click, a retry
-    // after a lost response) must still collapse onto one refund. The derived key
-    // is self-namespaced by payment + amount and bucketed to the minute, exactly
-    // like the manual-payment key; `uq_refund_idem` is tenant-scoped.
-    if (!dto.idempotencyKey) {
-      const amountKey = dto.amount != null ? toCents(dto.amount) : 'full';
-      const minuteBucket = Math.floor(Date.now() / 60_000);
-      dto = {
-        ...dto,
-        idempotencyKey: `rf:${dto.paymentId}:${amountKey}:${minuteBucket}`,
-      };
-    }
+    // IDM-04: protection against a double submit / retry after a lost response
+    // is the CLIENT's Idempotency key (the staff UI now sends one per dialog).
+    // A key DERIVED here from payment + amount was tried and rejected: it cannot
+    // tell a double click from two deliberate refunds of the same amount, and
+    // would silently turn the second real refund into a replay of the first
+    // (a 201 with no money moved). Keyless callers keep the existing cap check.
     // C1: fast-path replay.
     if (dto.idempotencyKey) {
       const existing = await this.findByKey(tenantId, dto.idempotencyKey);

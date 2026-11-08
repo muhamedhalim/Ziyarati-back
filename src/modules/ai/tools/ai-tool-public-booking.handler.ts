@@ -1,4 +1,5 @@
 import { AppointmentSource } from '../../../entities/enums';
+import { toE164 } from '../../../common/utils/phone.util';
 import { isIsoInstant } from '../prompt/untrusted-text';
 import { type ToolResult } from './ai-tool-args';
 import { AI_PUBLIC_TOOL } from './ai-public-booking-tools.constants';
@@ -298,11 +299,21 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
     args: Record<string, unknown>,
   ): Promise<ToolResult> {
     const fullName = this.str(args.fullName);
-    const phone = this.str(args.phone);
-    if (!fullName || !phone) {
+    const rawPhone = this.str(args.phone);
+    if (!fullName || !rawPhone) {
       return {
         success: false,
         error: 'fullName and phone are required to book.',
+      };
+    }
+    // The model supplies this verbatim from the guest: hold it to the same
+    // country-aware rule as every other phone entry point.
+    const phone = toE164(rawPhone);
+    if (!phone) {
+      return {
+        success: false,
+        error:
+          'That phone number is not valid. Ask the guest for their mobile number including the country code (e.g. +966512345678).',
       };
     }
 

@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { scrubFailureReason } from '../../../common/utils/log-scrubber.util';
 
 import {
   WhatsappMessageProvider,
@@ -210,7 +211,9 @@ export class MetaWhatsappProvider implements WhatsappMessageProvider {
             };
       }
       const errMsg = json.error?.message ?? `Meta API HTTP ${res.status}`;
-      this.logger.warn(`Meta send failed (${res.status}): ${errMsg}`);
+      this.logger.warn(
+        `Meta send failed (${res.status}): ${scrubFailureReason(errMsg)}`,
+      );
       return {
         success: false,
         error: `${res.status}: ${errMsg}`,

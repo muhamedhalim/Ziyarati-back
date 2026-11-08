@@ -225,6 +225,17 @@ export class MetricsService {
   });
 
   /**
+   * Sends whose outcome is unknown (timeout after connect, 5xx, 2xx without an
+   * id). Never auto-resent. Closed label sets: provider, flow.
+   */
+  private readonly externalOutcomeUnknown = new Counter({
+    name: 'external_outcome_unknown_total',
+    help: 'External sends whose delivery outcome is unknown, by provider and flow.',
+    labelNames: ['provider', 'flow'] as const,
+    registers: [this.registry],
+  });
+
+  /**
    * Every Meta webhook unit the edge persisted (`WhatsappWebhookService`), by
    * what became of it: `accepted` (new row), `deduplicated` (a redelivery of a
    * row we already hold) or `no_tenant` (stored for diagnostics, phone_number_id
@@ -472,6 +483,10 @@ export class MetricsService {
     stage: 'pre_ai' | 'pre_send',
   ): void {
     this.whatsappAiDecisions.inc({ decision, reason, stage });
+  }
+
+  recordOutcomeUnknown(provider: 'meta', flow: string): void {
+    this.externalOutcomeUnknown.inc({ provider, flow });
   }
 
   recordWhatsappInboundEvent(

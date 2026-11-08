@@ -1,4 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { MetricsService } from '../../metrics/metrics.service';
+import { reportSendUncertain } from './send-uncertain.telemetry';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -100,6 +102,7 @@ export class WhatsappExecutionService {
     @Optional()
     @InjectRepository(WhatsappAccount)
     private readonly accountsRepo?: Repository<WhatsappAccount>,
+    @Optional() private readonly metrics?: MetricsService,
   ) {}
 
   /** No-op stand-in when the repository was not injected (direct constructions). */
@@ -458,6 +461,12 @@ export class WhatsappExecutionService {
         : definiteTransient
           ? WHATSAPP_DELIVERY_STATUS.QUEUED
           : WHATSAPP_DELIVERY_STATUS.FAILED;
+    if (rowStatus === WHATSAPP_DELIVERY_STATUS.UNCERTAIN) {
+      reportSendUncertain(this.logger, this.metrics, 'template', {
+        tenantId,
+        recordId: claim?.logId,
+      });
+    }
 
     // IDM-10: once Meta has accepted the message a failing log write must NOT
     // become a thrown error (callers would read it as a refusal and retry or

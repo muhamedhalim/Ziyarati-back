@@ -11,7 +11,7 @@ import {
 import { Customer } from '../../entities/CRM/Customer';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
-import { phoneDigits } from '../../common/utils/phone.util';
+import { phoneDigits, toE164 } from '../../common/utils/phone.util';
 import { StaffScopeService } from '../../core/staff-scope/staff-scope.service';
 
 import { CreateCustomerDto } from './dto/create-customer.dto';
@@ -36,6 +36,15 @@ export interface CustomerWriteContext {
 }
 
 export const CUSTOMER_CONSENT_AUDIT_ACTION = 'customer.consent.changed';
+
+/**
+ * Canonical E.164 for a phone about to be stored. The HTTP DTOs already
+ * normalise, but Excel import, the integration API and the AI booking tool
+ * validate a transformed copy and then hand the RAW row to this service - this
+ * is the single choke point that keeps what is persisted canonical. Anything
+ * unparseable is returned untouched (never repaired or truncated).
+ */
+const canonicalPhone = (phone: string): string => toE164(phone) ?? phone;
 
 /** How many same-phone rows are compared by name when a public booking arrives. */
 const SAME_PHONE_LOOKUP_LIMIT = 20;
@@ -129,7 +138,7 @@ export class CustomerService {
     const customer = this.customers.create({
       tenant: { id: tenantId } as Tenant,
       full_name: dto.full_name,
-      phone: dto.phone,
+      phone: canonicalPhone(dto.phone),
       email: dto.email,
       whatsapp_id: dto.whatsapp_id,
       whatsapp_name: dto.whatsapp_name,
@@ -234,7 +243,7 @@ export class CustomerService {
     tenantId: string,
     input: { fullName?: string; phone: string; email?: string },
   ): Promise<Customer> {
-    const phone = input.phone.trim();
+    const phone = canonicalPhone(input.phone.trim());
 
     const findSamePerson = (): Promise<Customer | undefined> =>
       this.findSamePatient(this.customers, tenantId, phone, input.fullName);
@@ -351,9 +360,13 @@ export class CustomerService {
     tenantId: string,
     id: string,
     customer: Customer,
-    dto: UpdateCustomerDto,
+    input: UpdateCustomerDto,
     ctx: CustomerWriteContext = {},
   ): Promise<Customer> {
+    const dto: UpdateCustomerDto =
+      typeof input.phone === 'string'
+        ? { ...input, phone: canonicalPhone(input.phone) }
+        : input;
     if (dto.national_id && dto.national_id !== customer.national_id) {
       await this.assertNationalIdUnique(tenantId, dto.national_id, id);
     }

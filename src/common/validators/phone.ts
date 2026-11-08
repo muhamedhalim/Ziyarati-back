@@ -7,8 +7,11 @@ import {
 } from 'class-validator';
 import {
   PHONE_INVALID_MESSAGE,
+  WA_ID_INVALID_MESSAGE,
   isValidE164,
+  isValidWaId,
   toE164,
+  toWaId,
 } from '../utils/phone.util';
 
 /**
@@ -53,5 +56,29 @@ export function ValidOptionalPhone(options?: ValidationOptions) {
       (_o: unknown, v: unknown) => v !== undefined && v !== null && v !== '',
     ),
     ValidPhone(options),
+  );
+}
+
+/**
+ * WhatsApp id (`wa_id`): a valid international number as digits, no "+". Any
+ * accepted spelling is normalised to that shape before validation; an
+ * un-parseable value is left as typed so it is rejected, never repaired.
+ */
+export function ValidWaId(options?: ValidationOptions) {
+  return applyDecorators(
+    Transform(({ value }) => {
+      if (typeof value !== 'string') return value;
+      const trimmed = value.trim();
+      return trimmed === '' ? trimmed : (toWaId(trimmed) ?? trimmed);
+    }),
+    function (object: object, propertyName: string) {
+      registerDecorator({
+        name: 'isWaId',
+        target: object.constructor,
+        propertyName,
+        options: { message: `$property ${WA_ID_INVALID_MESSAGE}`, ...options },
+        validator: { validate: (value: unknown) => isValidWaId(value) },
+      });
+    },
   );
 }

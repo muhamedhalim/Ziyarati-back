@@ -67,6 +67,30 @@ export function isValidE164(value: unknown): boolean {
   );
 }
 
+export const WA_ID_INVALID_MESSAGE =
+  'must be a valid international phone number (digits, e.g. 966512345678)';
+
+/**
+ * WhatsApp ids are a valid E.164 number WITHOUT the "+" (`966512345678`) — the
+ * shape Meta webhooks deliver and `whatsapp_contacts.wa_id` stores. Accepts any
+ * spelling `toE164` accepts and returns the digits, or `null` when invalid.
+ */
+export function toWaId(
+  raw: unknown,
+  defaultCountry: CountryCode = DEFAULT_PHONE_COUNTRY,
+): string | null {
+  const e164 = toE164(raw, defaultCountry);
+  return e164 ? e164.slice(1) : null;
+}
+
+export function isValidWaId(value: unknown): boolean {
+  return (
+    typeof value === 'string' &&
+    /^[1-9]\d{6,14}$/.test(value) &&
+    toWaId(`+${value}`) === value
+  );
+}
+
 /**
  * The digits of a phone number, for comparing two spellings of the same number
  * ("050 000 0000" vs "0500000000"). Never stored — only compared.

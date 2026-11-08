@@ -29,6 +29,20 @@ variables {
   api_domain                 = "api.example.test"
 }
 
+run "unknown_send_outcomes_are_alerted" {
+  command = plan
+
+  assert {
+    condition     = contains(keys(aws_cloudwatch_log_metric_filter.json), "api-send-outcome-unknown") && contains(keys(aws_cloudwatch_log_metric_filter.json), "worker-send-outcome-unknown")
+    error_message = "whatsapp.send.uncertain must be counted from both api and worker logs"
+  }
+
+  assert {
+    condition     = contains(keys(aws_cloudwatch_metric_alarm.logs), "warning-send-outcome-unknown")
+    error_message = "A burst of unknown WhatsApp send outcomes must raise an alarm"
+  }
+}
+
 run "backup_failures_are_alerted" {
   command = plan
 
