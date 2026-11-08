@@ -1,13 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import {
-  And,
-  In,
-  LessThan,
-  MoreThanOrEqual,
-  Not,
-  Repository,
-} from 'typeorm';
+import { And, In, LessThan, MoreThanOrEqual, Not, Repository } from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 
 import { QueueEntry } from '../../entities/Calendar&Appointments/QueueEntry';
@@ -16,7 +9,13 @@ import { Branch } from '../../entities/SaaS-Core/Branch';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { Customer } from '../../entities/CRM/Customer';
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
-import { AppointmentStatus, QueueState } from '../../entities/enums';
+import {
+  AppointmentStatus,
+  InvoicePaymentStatus,
+  QueueState,
+} from '../../entities/enums';
+import { fromCents, toCents } from '../../common/utils/money.util';
+import { balanceDueCents } from '../payments/invoice-collection';
 import { AppError, ErrorCode } from '../../common/errors';
 import {
   AppointmentsService,
@@ -52,6 +51,7 @@ const TERMINAL_APPOINTMENT_STATUSES: AppointmentStatus[] = [
 
 /** Unresolved-at-day-close states — see `closeUnresolvedEntries` (T174). */
 const UNRESOLVED_STATES: QueueState[] = [
+  QueueState.NOT_ARRIVED,
   QueueState.WAITING,
   QueueState.CALLED,
   QueueState.IN_CONSULTATION,
@@ -65,11 +65,18 @@ const TERMINAL_QUEUE_STATES: QueueState[] = [
   QueueState.NO_SHOW,
 ];
 
+/** Postgres unique_violation (23505), however the driver wraps it. */
+function isUniqueViolation(err: unknown): boolean {
+  const e = err as { code?: string; driverError?: { code?: string } };
+  return e?.code === '23505' || e?.driverError?.code === '23505';
+}
+
 export interface QueueEntryView {
   id: string;
   position: number | null;
   state: QueueState;
-  arrivedAt: Date;
+  /** NULL only for a patient skipped before arrival (`NOT_ARRIVED`). */
+  arrivedAt: Date | null;
   waitingMinutes: number;
   customer: { id: string; fullName: string };
   staff: { id: string; name: string } | null;
@@ -101,6 +108,16 @@ export interface QueueListResult {
   scope: { staff: 'ALL' | 'OWN' };
 }
 
+/** The visit's invoice, as far as the board needs it (financial — redacted for callers who may not see money). */
+export interface QueueDayInvoice {
+  id: string;
+  number: string;
+  paymentStatus: string;
+  total: number;
+  paid: number;
+  balanceDue: number;
+}
+
 export interface QueueDayRow {
   appointmentId: string;
   /** The live queue entry, if the patient has been marked arrived. */
@@ -108,6 +125,10 @@ export interface QueueDayRow {
   attendance: QueueAttendance;
   position: number | null;
   arrivedAt: Date | null;
+  /** Skipped: sits behind everyone not skipped (before AND after arrival). */
+  movedToBack: boolean;
+  /** The visit's live invoice, or null when none was issued yet. */
+  invoice: QueueDayInvoice | null;
   waitingMinutes: number;
   customer: { id: string; fullName: string };
   staff: { id: string; name: string } | null;
@@ -157,7 +178,6 @@ export interface QueueDayResult {
  */
 @Injectable()
 export class PatientQueueService {
-
   constructor(
     @InjectRepository(QueueEntry)
     private readonly entries: Repository<QueueEntry>,
@@ -235,18 +255,42 @@ export class PatientQueueService {
     // index over live states), mapped by the global TypeORM error mapper to
     // a clean 409 (`CONSTRAINT_MESSAGES` in typeorm-error.mapper.ts) — never
     // an application-level pre-check, which would race.
-    const saved = await this.entries.save(
-      this.entries.create({
-        tenant: { id: tenantId } as Tenant,
-        branch: { id: appointment.branch.id } as Branch,
-        appointment: { id: appointment.id } as Appointment,
-        customer: { id: appointment.customer.id } as Customer,
-        staff: { id: appointment.staff.id } as StaffProfile,
-        business_date: businessDate,
-        state: QueueState.WAITING,
-        arrived_at: arrivedAt,
-      }),
+    //
+    // A patient skipped BEFORE arriving already has a NOT_ARRIVED row: arriving
+    // converts it in place (keeping `moved_to_back_at`, so they join the back
+    // of the waiting line) rather than inserting a second live row.
+    let entryId = await this.convertNotArrived(
+      tenantId,
+      appointment.id,
+      arrivedAt,
     );
+    if (!entryId) {
+      try {
+        const saved = await this.entries.save(
+          this.entries.create({
+            tenant: { id: tenantId } as Tenant,
+            branch: { id: appointment.branch.id } as Branch,
+            appointment: { id: appointment.id } as Appointment,
+            customer: { id: appointment.customer.id } as Customer,
+            staff: { id: appointment.staff.id } as StaffProfile,
+            business_date: businessDate,
+            state: QueueState.WAITING,
+            arrived_at: arrivedAt,
+          }),
+        );
+        entryId = saved.id;
+      } catch (err) {
+        if (!isUniqueViolation(err)) throw err;
+        // A concurrent skip-before-arrival inserted the NOT_ARRIVED row
+        // between our two statements: convert it, else it really is a repeat.
+        entryId = await this.convertNotArrived(
+          tenantId,
+          appointment.id,
+          arrivedAt,
+        );
+        if (!entryId) throw err;
+      }
+    }
 
     // Re-fetch with full relations rather than building the view off `saved`
     // directly: `.save()` returns the entity with relations set to the bare
@@ -261,14 +305,38 @@ export class PatientQueueService {
       tenantId,
       action: QUEUE_AUDIT_ACTION.PATIENT_CHECKED_IN,
       entityType: 'QueueEntry',
-      entityId: saved.id,
+      entityId: entryId,
       actorUserId,
       branchId: appointment.branch.id,
       entityLabel: appointment.staff?.user?.full_name ?? null,
       after: { appointmentId: appointment.id, businessDate },
     });
 
-    return this.reload(tenantId, saved.id);
+    return this.reload(tenantId, entryId);
+  }
+
+  /**
+   * NOT_ARRIVED → WAITING for one appointment (the patient arrived after being
+   * skipped). One conditional UPDATE; returns the entry id, or null when the
+   * appointment has no NOT_ARRIVED row. `moved_to_back_at` is left untouched.
+   */
+  private async convertNotArrived(
+    tenantId: string,
+    appointmentId: string,
+    arrivedAt: Date,
+  ): Promise<string | null> {
+    const res = await this.entries
+      .createQueryBuilder()
+      .update(QueueEntry)
+      .set({ state: QueueState.WAITING, arrived_at: arrivedAt })
+      .where(
+        '"tenantId" = :tenantId AND "appointmentId" = :appointmentId AND state = :notArrived',
+        { tenantId, appointmentId, notArrived: QueueState.NOT_ARRIVED },
+      )
+      .returning('id')
+      .execute();
+    const rows = res.raw as Array<{ id: string }> | undefined;
+    return rows?.[0]?.id ?? null;
   }
 
   // ───────────────────────────── Read ────────────────────────────────────── //
@@ -325,6 +393,8 @@ export class PatientQueueService {
         tenant: { id: tenantId },
         branch: { id: branch.id },
         business_date: businessDate,
+        // A patient skipped before arrival is not in the live queue yet.
+        state: Not(QueueState.NOT_ARRIVED),
         ...(ownScoped
           ? { staff: { id: ownStaffId as string } }
           : dto.staffId
@@ -465,6 +535,11 @@ export class PatientQueueService {
       }
     }
 
+    const invoices = await this.invoicesByAppointment(
+      tenantId,
+      appts.map((a) => a.id),
+    );
+
     const ordered = orderDayRows(
       appts.map((a) => {
         const e = byAppt.get(a.id) ?? null;
@@ -492,6 +567,12 @@ export class PatientQueueService {
           attendance,
           position,
           arrivedAt: row.entry?.arrivedAt ?? null,
+          invoice: invoices.get(a.id) ?? null,
+          movedToBack:
+            row.entry !== null &&
+            !TERMINAL_QUEUE_STATES.includes(row.entry.state) &&
+            row.entry.state !== QueueState.IN_CONSULTATION &&
+            !!row.entry.movedToBackAt,
           waitingMinutes,
           customer: { id: a.customer.id, fullName: a.customer.full_name ?? '' },
           staff: a.staff
@@ -523,6 +604,52 @@ export class PatientQueueService {
     return { ...base, data, scope: { staff: ownScoped ? 'OWN' : 'ALL' } };
   }
 
+  /** The live (non-void) invoice of each visit, for the board's End-session / Collect button. */
+  private async invoicesByAppointment(
+    tenantId: string,
+    appointmentIds: string[],
+  ): Promise<Map<string, QueueDayInvoice>> {
+    if (appointmentIds.length === 0) return new Map();
+    const rows: Array<{
+      appointment_id: string;
+      id: string;
+      invoice_number: string;
+      payment_status: string;
+      total_amount: string;
+      paid_amount: string;
+    }> = await this.entries.manager.query(
+      `SELECT "appointmentId" AS appointment_id, "id", "invoice_number", "payment_status",
+              "total_amount", "paid_amount"
+         FROM "invoices"
+        WHERE "tenantId" = $1 AND "appointmentId" = ANY($2::uuid[])
+          AND "source" <> 'MANUAL' AND "status" <> 'VOID' AND "deleted_at" IS NULL`,
+      [tenantId, appointmentIds],
+    );
+    return new Map(
+      rows.map((r) => {
+        const total = toCents(r.total_amount);
+        const paid = toCents(r.paid_amount);
+        return [
+          r.appointment_id,
+          {
+            id: r.id,
+            number: r.invoice_number,
+            paymentStatus: r.payment_status,
+            total: fromCents(total),
+            paid: fromCents(paid),
+            balanceDue: fromCents(
+              balanceDueCents(
+                r.payment_status as InvoicePaymentStatus,
+                total,
+                paid,
+              ),
+            ),
+          },
+        ];
+      }),
+    );
+  }
+
   // ───────────────────── Reception attendance (by appointment) ────────────── //
 
   /**
@@ -537,7 +664,7 @@ export class PatientQueueService {
   ): Promise<Appointment> {
     const appointment = await this.appointments.findOne({
       where: { id: appointmentId, tenant: { id: tenantId } },
-      relations: { branch: true, staff: true },
+      relations: { branch: true, staff: true, customer: true },
     });
     if (!appointment) {
       throw new AppError(ErrorCode.NOT_FOUND, {
@@ -589,6 +716,10 @@ export class PatientQueueService {
     if (live.state === QueueState.SKIPPED) {
       return this.recall(tenantId, actorUserId, live.id);
     }
+    if (live.state === QueueState.NOT_ARRIVED) {
+      // Skipped before arrival: arriving converts that row (and keeps the skip).
+      return this.checkIn(tenantId, actorUserId, { appointmentId });
+    }
     throw new AppError(ErrorCode.CONFLICT, {
       message: 'Patient is already marked as arrived',
       publicContext: { reason: 'ALREADY_ARRIVED', state: live.state },
@@ -628,21 +759,89 @@ export class PatientQueueService {
     return { appointmentId, attendance: QueueState.NO_SHOW };
   }
 
-  /** تخطي — skip. Only for a patient who already arrived. */
+  /**
+   * تخطي — skip, whether or not the patient has arrived. It only stamps
+   * `moved_to_back_at` (sorts the patient behind everyone not skipped) and
+   * NEVER changes attendance: a patient who has not arrived stays "not
+   * arrived" (a `NOT_ARRIVED` row remembers the skip, so it persists once they
+   * do arrive). No invoice, sale or appointment-status change is involved.
+   *
+   * One atomic upsert on the partial unique index of live entries, so a double
+   * click or a retry can never create a second row; a repeat while the patient
+   * is already at the very back is a no-op.
+   */
   async markSkipped(
     tenantId: string,
     actorUserId: string,
     appointmentId: string,
   ): Promise<QueueEntryView> {
-    await this.loadForAttendance(tenantId, actorUserId, appointmentId);
+    const appointment = await this.loadForAttendance(
+      tenantId,
+      actorUserId,
+      appointmentId,
+    );
+    if (
+      TERMINAL_APPOINTMENT_STATUSES.includes(appointment.status) ||
+      appointment.status === AppointmentStatus.IN_PROGRESS
+    ) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: `A ${appointment.status} appointment cannot be skipped`,
+        publicContext: { reason: 'NOT_SKIPPABLE', state: appointment.status },
+      });
+    }
+
+    const businessDate = zonedYmd(
+      appointment.start_at,
+      safeZone(appointment.branch.timezone),
+    );
+    const terminal = TERMINAL_QUEUE_STATES.map((s) => `'${s}'`).join(', ');
+    await this.entries.manager.query(
+      `INSERT INTO "queue_entries"
+         ("tenantId", "branchId", "appointmentId", "customerId", "staffId",
+          "business_date", "state", "arrived_at", "moved_to_back_at")
+       VALUES ($1, $2, $3, $4, $5, $6, '${QueueState.NOT_ARRIVED}', NULL, clock_timestamp())
+       ON CONFLICT ("tenantId", "appointmentId") WHERE "state" NOT IN (${terminal})
+       DO UPDATE SET "moved_to_back_at" = clock_timestamp(), "updated_at" = now()
+        WHERE "queue_entries"."state" IN ('${QueueState.NOT_ARRIVED}', '${QueueState.WAITING}', '${QueueState.CALLED}')
+          AND ("queue_entries"."moved_to_back_at" IS NULL OR EXISTS (
+                SELECT 1 FROM "queue_entries" o
+                 WHERE o."tenantId" = "queue_entries"."tenantId"
+                   AND o."branchId" = "queue_entries"."branchId"
+                   AND o."business_date" = "queue_entries"."business_date"
+                   AND o."id" <> "queue_entries"."id"
+                   AND o."state" NOT IN (${terminal})
+                   AND o."moved_to_back_at" > "queue_entries"."moved_to_back_at"))`,
+      [
+        tenantId,
+        appointment.branch.id,
+        appointment.id,
+        appointment.customer.id,
+        appointment.staff?.id ?? null,
+        businessDate,
+      ],
+    );
+
+    // Whatever the upsert did (inserted, re-stamped or left alone as already
+    // last), the answer is the appointment's live row — or a clean 409 when it
+    // is one that must not be skipped.
     const live = await this.findLiveEntry(tenantId, appointmentId);
     if (!live) {
       throw new AppError(ErrorCode.CONFLICT, {
-        message: 'Only a patient who has arrived can be skipped',
-        publicContext: { reason: 'NOT_ARRIVED' },
+        message: 'The patient could not be skipped',
+        publicContext: { reason: 'NOT_SKIPPABLE' },
       });
     }
-    return this.skip(tenantId, actorUserId, live.id);
+    if (
+      live.state !== QueueState.NOT_ARRIVED &&
+      live.state !== QueueState.WAITING &&
+      live.state !== QueueState.CALLED
+    ) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: `Queue entry is "${live.state}" — only a patient who has not started can be skipped`,
+        publicContext: { state: live.state },
+      });
+    }
+    return this.reload(tenantId, live.id);
   }
 
   // ───────────────────────────── Transitions ─────────────────────────────── //
@@ -748,23 +947,41 @@ export class PatientQueueService {
       entryId,
     );
 
-    await this.claim(
-      tenantId,
-      entryId,
-      [QueueState.IN_CONSULTATION],
-      QueueState.COMPLETED,
-      { ended_at: () => 'now()' },
-    );
+    if (entry.state !== QueueState.IN_CONSULTATION) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: `Queue entry is "${entry.state}" — expected one of ${QueueState.IN_CONSULTATION}`,
+        publicContext: { state: entry.state },
+      });
+    }
 
-    await this.appointmentsService.changeStatus(
-      tenantId,
-      actorUserId,
-      entry.appointment.id,
-      {
-        status: AppointmentStatus.COMPLETED,
-        note: 'Consultation completed (queue)',
-      },
-    );
+    try {
+      // Completes the appointment AND closes this entry in ONE transaction
+      // (`closeLiveQueueEntry` inside `changeStatus`): a failure leaves the
+      // entry IN_CONSULTATION so Complete can be retried, never a COMPLETED
+      // row beside an unfinished visit.
+      await this.appointmentsService.changeStatus(
+        tenantId,
+        actorUserId,
+        entry.appointment.id,
+        {
+          status: AppointmentStatus.COMPLETED,
+          note: 'Consultation completed (queue)',
+        },
+      );
+    } catch (err) {
+      // A concurrent Complete won: report it as the same clean 409 the claim
+      // used to give, not the appointment's "same status" 400.
+      const current = await this.entries.findOne({
+        where: { id: entryId, tenant: { id: tenantId } },
+      });
+      if (current && current.state !== QueueState.IN_CONSULTATION) {
+        throw new AppError(ErrorCode.CONFLICT, {
+          message: `Queue entry is "${current.state}" — expected one of ${QueueState.IN_CONSULTATION}`,
+          publicContext: { state: current.state },
+        });
+      }
+      throw err;
+    }
 
     return this.reload(tenantId, entryId);
   }
@@ -782,7 +999,11 @@ export class PatientQueueService {
     entryId: string,
   ): Promise<QueueEntryView> {
     await this.assertEntryBranchAccess(tenantId, actorUserId, entryId);
-    const from = [QueueState.WAITING, QueueState.CALLED];
+    const from = [
+      QueueState.NOT_ARRIVED,
+      QueueState.WAITING,
+      QueueState.CALLED,
+    ];
     const result = await this.entries
       .createQueryBuilder()
       .update(QueueEntry)
@@ -844,7 +1065,12 @@ export class PatientQueueService {
     await this.claim(
       tenantId,
       entryId,
-      [QueueState.WAITING, QueueState.CALLED, QueueState.SKIPPED],
+      [
+        QueueState.NOT_ARRIVED,
+        QueueState.WAITING,
+        QueueState.CALLED,
+        QueueState.SKIPPED,
+      ],
       QueueState.NO_SHOW,
       { ended_at: () => 'now()' },
     );

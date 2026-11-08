@@ -1,3 +1,4 @@
+import { syncInvoiceBalance } from './invoice-collection';
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { EntityManager } from 'typeorm';
@@ -158,6 +159,16 @@ export class RefundCompletionService {
     payment.refund_status = fullyRefunded ? 'FULL' : 'PARTIAL';
     payment.refunded_at = new Date();
     await m.getRepository(Payment).save(payment);
+
+    // The patient invoice this payment settles follows its money: re-derive its
+    // paid amount / payment status from the payments (the one writer).
+    const [linked]: Array<{ invoiceId: string | null }> = await m.query(
+      `SELECT "invoiceId" FROM "payments" WHERE "id" = $1`,
+      [payment.id],
+    );
+    if (linked?.invoiceId) {
+      await syncInvoiceBalance(m, tenantId, linked.invoiceId);
+    }
 
     // REL-005: both consequences commit WITH the refund. REFUND_RECORDED reverses
     // an add-on's entitlement; REFUNDED tells the booking its payment is refunded

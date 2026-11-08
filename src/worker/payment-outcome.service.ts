@@ -3,7 +3,7 @@ import { UnrecoverableError } from 'bullmq';
 import { DataSource } from 'typeorm';
 
 import { Payment } from '../entities/Payments/Payment';
-import { PaymentStatus } from '../entities/enums';
+import { InvoiceSource, PaymentStatus } from '../entities/enums';
 import { PaymentsOutcomeJob } from '../queue/job-data.interface';
 import { AppointmentsService } from '../modules/appointment/appointment.service';
 import { BillingUpgradeEntitlementListener } from '../modules/billing-upgrades/billing-upgrade-entitlement.listener';
@@ -13,6 +13,14 @@ import {
   RECONCILIATION_KIND,
 } from '../modules/payments/payments.constants';
 import { PaymentLinkService } from '../modules/payments/payment-link.service';
+import {
+  bumpInvoiceDocumentVersion,
+  issueInvoiceForAppointment,
+  issueInvoiceForStandalonePayment,
+  syncInvoiceBalance,
+  type IssuedInvoice,
+} from '../modules/payments/invoice-collection';
+import { QueueService } from '../queue/queue.service';
 import { PAYMENT_OUTCOME } from '../modules/payments/payment-outcome.outbox';
 import { ReconciliationExceptionService } from '../modules/payments/reconciliation/reconciliation-exception.service';
 
@@ -65,6 +73,9 @@ export class PaymentOutcomeService {
     // outcome it rides on.
     @Optional()
     private readonly exceptions?: ReconciliationExceptionService,
+    // Optional for the same reason: the invoice PDF render is best effort.
+    @Optional()
+    private readonly queue?: QueueService,
   ) {}
 
   async process(job: PaymentsOutcomeJob): Promise<PaymentOutcomeResult> {
@@ -129,7 +140,12 @@ export class PaymentOutcomeService {
         return;
       default: {
         const appointmentId = payment.appointment?.id;
-        if (!appointmentId) return;
+        if (!appointmentId) {
+          // An online payment not tied to a visit still becomes an invoice.
+          await this.issueInvoiceForCapture(payment, null);
+          consumers.push('invoice');
+          return;
+        }
         // Replay what actually happened, in order: it was paid (this confirms the
         // booking); if a refund already landed before this job ran, reflect that
         // too. Both calls are idempotent.
@@ -155,10 +171,73 @@ export class PaymentOutcomeService {
           appointmentId,
         );
         consumers.push('payment-link');
+        // The captured money is a patient invoice in the same model as a counter
+        // visit (one per visit; a redelivered job finds it and writes nothing).
+        await this.issueInvoiceForCapture(payment, appointmentId);
+        consumers.push('invoice');
         // Two live captures for this booking means the payer was charged twice. Noticed
         // here, within seconds of the second one being applied, rather than at the next
         // daily report. Recorded for a human to refund; nothing is moved.
         await this.noticeDuplicateCapture(payment.id);
+      }
+    }
+  }
+
+  /**
+   * Issues (or finds) the invoice a captured online payment belongs to and
+   * links the payment to it. Idempotent: the visit's appointment row is locked,
+   * the live-invoice unique index backs the lookup, and a standalone payment is
+   * claimed with `invoiceId IS NULL`.
+   */
+  private async issueInvoiceForCapture(
+    payment: Payment,
+    appointmentId: string | null,
+  ): Promise<void> {
+    const tenantId = payment.tenant.id;
+    let invoiceId: string | null = null;
+    let documentVersion: number | null = null;
+    await this.dataSource.transaction(async (m) => {
+      let issued: IssuedInvoice | null;
+      if (appointmentId) {
+        await m.query(
+          `SELECT 1 FROM "appointments" WHERE "id" = $1 AND "tenantId" = $2 FOR UPDATE`,
+          [appointmentId, tenantId],
+        );
+        issued = await issueInvoiceForAppointment(m, {
+          tenantId,
+          appointmentId,
+          source: InvoiceSource.ONLINE_PAYMENT,
+          actorUserId: null,
+        });
+        // Adopts this payment (and any other captured booking money) and re-derives the state.
+        await syncInvoiceBalance(m, tenantId, issued.invoiceId);
+      } else {
+        issued = await issueInvoiceForStandalonePayment(m, {
+          tenantId,
+          paymentId: payment.id,
+        });
+      }
+      if (!issued) return;
+      invoiceId = issued.invoiceId;
+      if (issued.created) {
+        documentVersion = await bumpInvoiceDocumentVersion(
+          m,
+          tenantId,
+          issued.invoiceId,
+        );
+      }
+    });
+    if (invoiceId && documentVersion !== null && this.queue) {
+      try {
+        await this.queue.enqueueAnalyticsInvoiceDocument({
+          tenantId,
+          invoiceId,
+          documentVersion,
+        });
+      } catch (err) {
+        this.logger.warn(
+          `Invoice ${invoiceId} document render was not queued: ${(err as Error).message}`,
+        );
       }
     }
   }

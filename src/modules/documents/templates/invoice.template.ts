@@ -5,9 +5,10 @@ import { DocumentBlock, DocumentTemplate } from '../document-blocks';
  *
  * Renders from data the caller already assembled and authorized — this
  * template performs no data access of its own (no repository, no tenant
- * context). Every field in FR-I002 is laid out; NO tax or discount line is
- * ever produced (FR-I006 — the schema records neither, so none may be
- * invented). Line items carry no currency of their own (see `InvoiceItem`),
+ * context). Every field in FR-I002 is laid out; NO tax line is ever produced
+ * (FR-I006 — nothing records one, so none may be invented). A DISCOUNT line
+ * appears only on a visit invoice that actually carries one (a promotion that
+ * was applied when it was booked), together with the paid / balance lines. Line items carry no currency of their own (see `InvoiceItem`),
  * so every amount here is, by construction, already in `data.currency` —
  * there is nothing to reconcile (FR-I005b).
  */
@@ -32,8 +33,22 @@ export interface InvoiceDocumentItem {
   lineTotal: number;
 }
 
+/** Visit-invoice extras (all optional: a hand-made invoice has none of them). */
+export interface InvoiceDocumentVisit {
+  branchName?: string | null;
+  branchPhone?: string | null;
+  doctorName?: string | null;
+  subtotal?: number | null;
+  discount?: number | null;
+  paid?: number | null;
+  balanceDue?: number | null;
+  paymentStatus?: string | null;
+  paymentMethods?: string[] | null;
+}
+
 export interface InvoiceDocumentData {
   clinic: InvoiceDocumentClinic;
+  visit?: InvoiceDocumentVisit | null;
   patient?: InvoiceDocumentPatient | null;
   invoiceNumber: string;
   issuedAt: string;
@@ -58,6 +73,14 @@ const LABELS = {
     lineTotal: 'Line total',
     total: 'Total',
     currency: 'Currency',
+    branch: 'Branch',
+    doctor: 'Doctor',
+    subtotal: 'Subtotal',
+    discount: 'Discount',
+    paid: 'Paid',
+    balanceDue: 'Balance due',
+    paymentStatus: 'Payment status',
+    paymentMethod: 'Payment method',
   },
   ar: {
     legalName: 'الاسم القانوني',
@@ -73,6 +96,14 @@ const LABELS = {
     lineTotal: 'إجمالي البند',
     total: 'الإجمالي',
     currency: 'العملة',
+    branch: 'الفرع',
+    doctor: 'الطبيب',
+    subtotal: 'المجموع قبل الخصم',
+    discount: 'الخصم',
+    paid: 'المدفوع',
+    balanceDue: 'المتبقي',
+    paymentStatus: 'حالة الدفع',
+    paymentMethod: 'طريقة الدفع',
   },
 } as const;
 
@@ -122,6 +153,47 @@ export class InvoiceTemplate implements DocumentTemplate {
       });
     }
 
+    const v = data.visit ?? null;
+    if (v?.branchName) {
+      invoiceRows.push({
+        label: t.branch,
+        value: [v.branchName, v.branchPhone].filter(Boolean).join(' · '),
+      });
+    }
+    if (v?.doctorName)
+      invoiceRows.push({ label: t.doctor, value: v.doctorName });
+    if (v?.paymentStatus) {
+      invoiceRows.push({ label: t.paymentStatus, value: v.paymentStatus });
+    }
+    if (v?.paymentMethods?.length) {
+      invoiceRows.push({
+        label: t.paymentMethod,
+        value: v.paymentMethods.join(', '),
+      });
+    }
+
+    const totalRows: { label: string; value: string }[] = [];
+    if (v && (v.discount ?? 0) > 0 && v.subtotal != null) {
+      totalRows.push({
+        label: t.subtotal,
+        value: money(v.subtotal, data.currency),
+      });
+      totalRows.push({
+        label: t.discount,
+        value: `-${money(v.discount as number, data.currency)}`,
+      });
+    }
+    totalRows.push({ label: t.total, value: money(data.total, data.currency) });
+    if (v && v.paid != null) {
+      totalRows.push({ label: t.paid, value: money(v.paid, data.currency) });
+    }
+    if (v && v.balanceDue != null) {
+      totalRows.push({
+        label: t.balanceDue,
+        value: money(v.balanceDue, data.currency),
+      });
+    }
+
     return [
       { type: 'heading', text: data.clinic.name },
       { type: 'keyValue', rows: clinicRows },
@@ -139,10 +211,7 @@ export class InvoiceTemplate implements DocumentTemplate {
         ]),
       },
       { type: 'spacer' },
-      {
-        type: 'keyValue',
-        rows: [{ label: t.total, value: money(data.total, data.currency) }],
-      },
+      { type: 'keyValue', rows: totalRows },
     ];
   }
 }

@@ -59,6 +59,23 @@ export enum SubscriptionInvoiceKind {
   REACTIVATION = 'REACTIVATION',
 }
 
+/** Collection state of a patient invoice, derived from its payments by `syncInvoiceBalance`. */
+export enum InvoicePaymentStatus {
+  UNPAID = 'UNPAID',
+  PARTIALLY_PAID = 'PARTIALLY_PAID',
+  PAID = 'PAID',
+  PARTIALLY_REFUNDED = 'PARTIALLY_REFUNDED',
+  REFUNDED = 'REFUNDED',
+  INSURANCE = 'INSURANCE',
+}
+
+/** Where a patient invoice came from. MANUAL = hand-made via POST /invoices. */
+export enum InvoiceSource {
+  MANUAL = 'MANUAL',
+  VISIT = 'VISIT',
+  ONLINE_PAYMENT = 'ONLINE_PAYMENT',
+}
+
 export enum InvoiceStatus {
   DRAFT = 'DRAFT',
   OPEN = 'OPEN',
@@ -317,6 +334,12 @@ export enum WaitlistOfferState {
  * (`ALLOWED_TRANSITIONS`) is never widened (R10, FR-Q004).
  */
 export enum QueueState {
+  /**
+   * Skipped BEFORE arrival. The patient has not arrived (`arrived_at` is NULL) but
+   * the skip is remembered (`moved_to_back_at`) so that once they arrive they
+   * join the back of the waiting line. Never called, started or counted.
+   */
+  NOT_ARRIVED = 'NOT_ARRIVED',
   WAITING = 'WAITING',
   CALLED = 'CALLED',
   IN_CONSULTATION = 'IN_CONSULTATION',

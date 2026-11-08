@@ -323,13 +323,13 @@ jobs:
   # partitions the same suite list and every shard must pass (the `e2e` job below fails if any shard did not
   # succeed, and keeps the required-check name `e2e`).
   e2e-shard:
-    name: e2e-shard (${{ matrix.shard }}/6)
+    name: e2e-shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false # a red shard must not hide the verdict of the others
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, slow]
     services:
       postgres:
         image: pgvector/pgvector:pg17
@@ -397,17 +397,28 @@ jobs:
       # Still --runInBand inside a shard (the shard's suites share its one database and the Redis-outage specs
       # stop its Redis container). One Jest process per shard also keeps the heap bounded: 106 suites in ONE
       # process grew ~40 MB per suite (3.98 GB of 4 GB by the last suite, exit 134, late suites starved).
-      - name: e2e suite shard ${{ matrix.shard }}/6 (all suites except database-tls and integration-platform)
-        run: >-
-          npx jest --config ./test/jest-e2e.json --runInBand --ci --forceExit --shard=${{ matrix.shard }}/6
-          --testPathIgnorePatterns "database-tls\.e2e-spec\.ts$|integration-platform\.e2e-spec\.ts$"
+      # auth-abuse-reset-password alone took 334 s of the 536 s the slowest Jest-sharded leg needed (it waits
+      # out real rate-limit windows while Redis is down), so it gets its own leg and every other suite is
+      # sharded 5 ways. Legs 1-5 plus `slow` are exactly the suites of the old 4-way loop.
+      - name: e2e suite (leg ${{ matrix.shard }}; all suites except database-tls and integration-platform)
+        env:
+          LEG: ${{ matrix.shard }}
+        run: |
+          slow='auth-abuse-reset-password\.e2e-spec\.ts$'
+          skip='database-tls\.e2e-spec\.ts$|integration-platform\.e2e-spec\.ts$'
+          if [ "$LEG" = "slow" ]; then
+            npx jest --config ./test/jest-e2e.json --runInBand --ci --forceExit --testPathPatterns "$slow"
+          else
+            npx jest --config ./test/jest-e2e.json --runInBand --ci --forceExit --shard="$LEG/5" \
+              --testPathIgnorePatterns "$skip|$slow"
+          fi
 
       # Own config and a ~20 s cost, so it rides on shard 1 instead of being a job of its own.
       - name: Integration-platform e2e suite
         if: ${{ matrix.shard == 1 }}
         run: npx jest --config ./test/jest-e2e-integration-platform.json --ci
 
-  # The required check. Branch protection requires `e2e`; the matrix legs are named `e2e-shard (n/6)`.
+  # The required check. Branch protection requires `e2e`; the matrix legs are named `e2e-shard (<leg>)`.
   # Fails unless EVERY shard succeeded (failed, cancelled or skipped all count as not passed).
   e2e:
     needs: [e2e-shard]

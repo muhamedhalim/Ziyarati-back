@@ -1,14 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import {
-  Between,
-  DataSource,
-  EntityManager,
-  FindOptionsWhere,
-  LessThan,
-  MoreThanOrEqual,
-  Repository,
-} from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 
 import { Invoice } from '../../entities/Payments/Invoice';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
@@ -18,6 +10,11 @@ import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
 import { InvoiceStatus } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
 import { QueueService } from '../../queue/queue.service';
+import type { BranchScope } from '../../core/branch-scope/branch-scope.service';
+
+import { nextInvoiceNumber } from './invoice-collection';
+import { loadCustomerFinancials, listInvoiceRows } from './invoice-queries';
+import { loadInvoiceView } from './invoice-view';
 
 import { InvoiceItemService } from './invoice-item.service';
 import { CreateInvoiceDto } from './dto/create-invoice.dto';
@@ -32,6 +29,14 @@ import { QueryInvoicesDto } from './dto/query-invoices.dto';
  * constraint. Totals are auto-calculated from line items. The Invoice entity has
  * no inverse items relation, so detail views compose items via InvoiceItemService.
  */
+/** A null-branch (hand-made) invoice is visible only to a tenant-wide caller. */
+function isBranchAllowed(scope: BranchScope, branchId: string | null): boolean {
+  return (
+    scope.branchIds === null ||
+    (!!branchId && scope.branchIds.includes(branchId))
+  );
+}
+
 @Injectable()
 export class InvoiceService {
   constructor(
@@ -68,19 +73,23 @@ export class InvoiceService {
           .getRepository(Customer)
           .count({ where: { id: dto.customerId, tenant: { id: tenantId } } });
         if (!ok) {
-          throw new AppError(ErrorCode.NOT_FOUND, { message: 'Customer not found' });
+          throw new AppError(ErrorCode.NOT_FOUND, {
+            message: 'Customer not found',
+          });
         }
       }
       if (dto.appointmentId) {
-        const ok = await manager
-          .getRepository(Appointment)
-          .count({ where: { id: dto.appointmentId, tenant: { id: tenantId } } });
+        const ok = await manager.getRepository(Appointment).count({
+          where: { id: dto.appointmentId, tenant: { id: tenantId } },
+        });
         if (!ok) {
-          throw new AppError(ErrorCode.NOT_FOUND, { message: 'Appointment not found' });
+          throw new AppError(ErrorCode.NOT_FOUND, {
+            message: 'Appointment not found',
+          });
         }
       }
       const repo = manager.getRepository(Invoice);
-      const invoiceNumber = await this.nextInvoiceNumber(manager, tenantId);
+      const invoiceNumber = await nextInvoiceNumber(manager, tenantId);
       // FR-I005 (T093) — snapshotted once, at creation, mirroring how
       // `Appointment.currency`/`booked_timezone` already snapshot their
       // context. A later change to `tenant_settings.currency` must never
@@ -190,37 +199,34 @@ export class InvoiceService {
     return { state: 'pending' };
   }
 
-  async list(tenantId: string, query: QueryInvoicesDto) {
-    const where: FindOptionsWhere<Invoice> = { tenant: { id: tenantId } };
-    if (query.status) where.status = query.status;
-    if (query.customerId) where.customer = { id: query.customerId };
-    if (query.from && query.to) {
-      where.created_at = Between(new Date(query.from), new Date(query.to));
-    } else if (query.from) {
-      where.created_at = MoreThanOrEqual(new Date(query.from));
-    } else if (query.to) {
-      where.created_at = LessThan(new Date(query.to));
-    }
+  /**
+   * The Invoices tab: every invoice of the clinic (visit, online and hand-made),
+   * filtered and branch-scoped, with its payment state. Raw SQL — one query for
+   * the rows and their aggregates instead of N+1 relation loads.
+   */
+  async list(tenantId: string, query: QueryInvoicesDto, scope: BranchScope) {
+    return listInvoiceRows(this.dataSource, tenantId, query, scope);
+  }
 
-    const [data, total] = await this.invoices.findAndCount({
-      where,
-      // The list shows who the invoice is for; id + name only.
-      relations: { customer: true },
-      order: { created_at: 'DESC' },
-      skip: (query.page - 1) * query.limit,
-      take: query.limit,
-    });
-    return {
-      // Name only: the list does not need the customer's contact details.
-      data: data.map((i) =>
-        i.customer
-          ? { ...i, customer: { id: i.customer.id, full_name: i.customer.full_name } as typeof i.customer }
-          : i,
-      ),
-      total,
-      page: query.page,
-      limit: query.limit,
-    };
+  /**
+   * One invoice as the backend stores it: lines, totals, paid, balance and the
+   * full payment history. A foreign or out-of-branch invoice is a 404.
+   */
+  async getView(tenantId: string, id: string, scope: BranchScope) {
+    const view = await loadInvoiceView(this.dataSource, tenantId, id);
+    if (!isBranchAllowed(scope, view.branchId)) {
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Invoice not found' });
+    }
+    return view;
+  }
+
+  /** A patient's invoiced / paid / outstanding totals with their invoice and payment history. */
+  async customerFinancials(
+    tenantId: string,
+    customerId: string,
+    scope: BranchScope,
+  ) {
+    return loadCustomerFinancials(this.dataSource, tenantId, customerId, scope);
   }
 
   /** Invoice with its composed line items (entity has no inverse relation). */
@@ -238,32 +244,5 @@ export class InvoiceService {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Invoice not found' });
     }
     return invoice;
-  }
-
-  /**
-   * Tenant-scoped sequential number, e.g. `INV-2026-000001`.
-   *
-   * H1 fix: a monotonic per-tenant counter incremented atomically via
-   * `INSERT … ON CONFLICT DO UPDATE … RETURNING`. This serializes concurrent
-   * invoice creates on the counter row, so two requests can never compute the
-   * same number (the old `count(*)+1` raced and could also reuse numbers after
-   * voids/deletes). The `tenant_counters` table is created by
-   * PaymentsSchemaBootstrap / migration.
-   */
-  private async nextInvoiceNumber(
-    manager: EntityManager,
-    tenantId: string,
-  ): Promise<string> {
-    const rows: Array<{ seq: string }> = await manager.query(
-      `INSERT INTO tenant_counters (tenant_id, name, seq)
-       VALUES ($1, 'invoice', 1)
-       ON CONFLICT (tenant_id, name)
-       DO UPDATE SET seq = tenant_counters.seq + 1
-       RETURNING seq`,
-      [tenantId],
-    );
-    const seq = Number(rows[0]?.seq ?? 1);
-    const year = new Date().getFullYear();
-    return `INV-${year}-${String(seq).padStart(6, '0')}`;
   }
 }

@@ -144,6 +144,7 @@ function buildFactsCtes(opts: JourneyQueryOptions): FactsCtes {
       FROM queue_entries qe
       WHERE qe."tenantId" = ${tenantId}
         AND qe."appointmentId" IN (SELECT id FROM scope_appt)
+        AND qe.arrived_at IS NOT NULL -- a skip-before-arrival row (NOT_ARRIVED) is not a queue visit
       ORDER BY qe."appointmentId", (qe.state = 'COMPLETED') DESC, qe.arrived_at DESC
     ),
     sl AS (

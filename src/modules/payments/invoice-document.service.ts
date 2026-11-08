@@ -4,7 +4,8 @@ import { Repository } from 'typeorm';
 
 import { Invoice } from '../../entities/Payments/Invoice';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
-import { InvoiceStatus } from '../../entities/enums';
+import { InvoiceSource, InvoiceStatus } from '../../entities/enums';
+import { loadInvoiceView } from './invoice-view';
 import { AppError, ErrorCode } from '../../common/errors';
 import type { InvoiceDocumentData } from '../documents/templates/invoice.template';
 
@@ -69,7 +70,27 @@ export class InvoiceDocumentService {
 
     const items = await this.itemsService.listForInvoice(tenantId, invoiceId);
 
+    // A visit / online invoice also prints its branch, doctor, discount and how
+    // much has been paid — all read from the stored invoice, never recomputed.
+    const view =
+      invoice.source === InvoiceSource.MANUAL
+        ? null
+        : await loadInvoiceView(this.invoices.manager, tenantId, invoiceId);
+
     return {
+      visit: view
+        ? {
+            branchName: view.branch.name,
+            branchPhone: view.branch.phone,
+            doctorName: view.doctor.name,
+            subtotal: view.subtotal,
+            discount: view.discount,
+            paid: view.paid,
+            balanceDue: view.balanceDue,
+            paymentStatus: view.paymentStatus,
+            paymentMethods: [...new Set(view.payments.map((p) => p.method))],
+          }
+        : null,
       clinic: {
         name: invoice.tenant.name,
         legalName: invoice.tenant.legal_name,

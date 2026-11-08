@@ -43,6 +43,9 @@ describe('InvoiceController — document routes (T096, T097)', () => {
       ctx as unknown as TenantContextService,
       storage as unknown as StorageService,
       audit as unknown as InvoiceAuditService,
+      {
+        resolveCurrent: jest.fn().mockResolvedValue({ branchIds: null }),
+      } as never,
     );
   });
 

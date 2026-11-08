@@ -25,7 +25,7 @@ export interface DayAppointmentInput {
 export interface DayEntryInput {
   id: string;
   state: QueueState;
-  arrivedAt: Date;
+  arrivedAt: Date | null;
   movedToBackAt?: Date | null;
 }
 
@@ -53,6 +53,13 @@ export function deriveAttendance(
     return QueueState.IN_CONSULTATION;
   }
   return 'EXPECTED';
+}
+
+/** When a NOT_ARRIVED patient was skipped (ms), else null. */
+function skippedAt(entry: DayEntryInput | null): number | null {
+  return entry && entry.state === QueueState.NOT_ARRIVED && entry.movedToBackAt
+    ? entry.movedToBackAt.getTime()
+    : null;
 }
 
 export interface DayRowDraft {
@@ -118,6 +125,14 @@ export function orderDayRows<T extends DayRowDraft>(
     const rb = rank(b);
     if (ra !== rb) return ra - rb;
     if (ra === 0) return (a.position as number) - (b.position as number);
+    if (ra === 2) {
+      // Not arrived: a patient skipped before arrival sits at the very bottom,
+      // in the order they were skipped; everyone else keeps appointment order.
+      const ba = skippedAt(a.row.entry);
+      const bb = skippedAt(b.row.entry);
+      if ((ba === null) !== (bb === null)) return ba === null ? -1 : 1;
+      if (ba !== null && bb !== null && ba !== bb) return ba - bb;
+    }
     const d =
       a.row.appointment.startAt.getTime() - b.row.appointment.startAt.getTime();
     if (d !== 0) return d;

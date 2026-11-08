@@ -14,6 +14,7 @@ import { Tenant } from '../SaaS-Core/Tenant';
 import { Branch } from '../SaaS-Core/Branch';
 import { Appointment } from '../Calendar&Appointments/Appointment';
 import { Customer } from '../CRM/Customer';
+import { Invoice } from './Invoice';
 import { PaymentStatus, SettlementStatus } from '../enums';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
 import { COLLECTED_PAYMENT_STATUSES_SQL } from '../../modules/payments/payment-status-sql';
@@ -31,13 +32,12 @@ import { COLLECTED_PAYMENT_STATUSES_SQL } from '../../modules/payments/payment-s
 // Explicit name: the migration creates the same index, so a dev `synchronize`
 // boot recognises it instead of adding a differently-named duplicate.
 @Index('idx_payments_tenant_purpose_status', ['tenant', 'purpose', 'status'])
-// A clinic-counter ("Mark as paid") payment is recorded AT MOST ONCE per visit,
-// forever — including after a refund, so a refunded visit can never be
-// re-collected through the counter route. This index is the guarantee; the
-// service's row lock and idempotent re-read are the fast path in front of it.
-@Index('UQ_payments_counter_per_appointment', ['appointment'], {
-  unique: true,
-  where: `"gateway" = 'counter' AND "deleted_at" IS NULL`,
+// A visit may be paid in several counter instalments (partial payments), so
+// there is deliberately NO one-counter-payment-per-visit index any more: the
+// guarantees are the invoice row lock, the balance check and the unique
+// `idempotency_key` (migration InvoiceCollections dropped the old index).
+@Index('IDX_payments_invoice', ['invoice'], {
+  where: `"invoiceId" IS NOT NULL`,
 })
 // Sales reports: collected visit payments by the instant they were taken.
 @Index('IDX_payments_sales_paid_at', ['tenant', 'paid_at'], {
@@ -65,6 +65,14 @@ export class Payment {
   })
   customer?: Customer;
 
+  /** The patient invoice this payment settles (visit/online/instalment payments). */
+  @ManyToOne(() => Invoice, { nullable: true, onDelete: 'SET NULL' })
+  invoice?: Invoice | null;
+
+  /** The staff user who took a counter payment; NULL for gateway payments. */
+  @Column({ type: 'uuid', nullable: true })
+  collected_by_user_id?: string | null;
+
   @Column({
     type: 'decimal',
     precision: 14,
@@ -90,17 +98,17 @@ export class Payment {
   })
   gateway?: string;
 
-@Column({
-  nullable: true,
-  unique: true,
-})
-gateway_payment_id?: string;
+  @Column({
+    nullable: true,
+    unique: true,
+  })
+  gateway_payment_id?: string;
 
-@Column({
-  nullable: true,
-  unique: true,
-})
-idempotency_key?: string;
+  @Column({
+    nullable: true,
+    unique: true,
+  })
+  idempotency_key?: string;
 
   @Column({
     type: 'enum',

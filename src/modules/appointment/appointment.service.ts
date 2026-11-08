@@ -77,6 +77,7 @@ import { AddAppointmentNoteDto } from './dto/add-appointment-note.dto';
 import { SetAppointmentServicesDto } from './dto/set-appointment-services.dto';
 import { resolveEffectivePrice, sumMoney } from '../services/service-pricing';
 import { recordSaleForCompletedVisit } from '../consultation-sales/consultation-sales.service';
+import { closeLiveQueueEntry } from '../patient-queue/queue-entry-close';
 import {
   AppointmentAuditService,
   APPOINTMENT_AUDIT_ACTION,
@@ -892,68 +893,111 @@ export class AppointmentsService {
 
     let previousStatus: AppointmentStatus | undefined;
     await this.dataSource.transaction(async (manager) => {
-      const appointment = await this.loadForWrite(manager, tenantId, id);
-
-      // A provider (doctor: `appointments.status.update` without
-      // `appointments.update`/`appointments.read`) may only drive appointments
-      // assigned to them — the assigned `appointment.staff` is the source of
-      // truth. 404 for anyone else's, exactly like the own-scoped read. Not in
-      // `loadForWrite`: cancel/reschedule/update share that chokepoint and
-      // must not change behaviour. A non-confined caller (nurse, receptionist,
-      // owner, a worker with no principal) costs nothing here.
-      const ownScoped = await this.staffScope.assertMayDriveAppointment(
-        tenantId,
-        appointment.staff?.id,
-      );
-      // A confined provider drives the clinical lifecycle only. Manual
-      // CONFIRMED is excluded: this method never touches `payment_status`, so
-      // it would let a provider confirm a PENDING_PAYMENT booking unpaid.
-      if (
-        ownScoped &&
-        !OWN_STAFF_SETTABLE_APPOINTMENT_STATUSES.includes(dto.status)
-      ) {
-        throw new AppError(ErrorCode.FORBIDDEN, {
-          message: `You may only set an appointment to ${OWN_STAFF_SETTABLE_APPOINTMENT_STATUSES.join(', ')}`,
-        });
-      }
-
-      this.assertTransition(appointment.status, dto.status);
-
-      const previous = appointment.status;
-      previousStatus = previous;
-      appointment.status = dto.status;
-      // The anchor `ReviewRequestListener` computes post-visit review-request
-      // delays from — the actual end of the consultation, not `created_at`.
-      // Set once: COMPLETED is terminal (see TERMINAL_STATUSES), so this
-      // never changes after today.
-      if (dto.status === AppointmentStatus.COMPLETED) {
-        appointment.completed_at = new Date();
-      }
-      await manager.getRepository(Appointment).save(appointment);
-      // D1 (2026-11-08): a SALE is recognised when the visit is completed —
-      // same transaction, so a completed visit and its sale commit together.
-      if (dto.status === AppointmentStatus.COMPLETED) {
-        await this.recordSale(manager, tenantId, appointment.id, userId);
-      }
-
-      await this.writeStatusLog(
+      previousStatus = await this.applyStatusChangeInTx(
         manager,
         tenantId,
-        appointment,
-        dto.status,
         userId,
-      );
-      await this.writeHistory(
-        manager,
-        tenantId,
-        appointment,
-        previous,
-        dto.status,
-        userId,
-        dto.note ?? `Status changed ${previous} → ${dto.status}`,
+        id,
+        dto,
       );
     });
 
+    return this.afterStatusChange(
+      tenantId,
+      userId,
+      id,
+      dto.status,
+      previousStatus,
+    );
+  }
+
+  /**
+   * The transactional half of a status change: lock, scope checks, transition,
+   * `completed_at`, the sale, closing the visit's live queue entry, status log
+   * and history. Public so the visit checkout can run the SAME logic inside its
+   * own transaction (invoice + payment + completion commit together). Returns
+   * the previous status. Never emits events — call {@link afterStatusChange}
+   * after the transaction commits.
+   */
+  async applyStatusChangeInTx(
+    manager: EntityManager,
+    tenantId: string,
+    userId: string,
+    id: string,
+    dto: ChangeAppointmentStatusDto,
+  ): Promise<AppointmentStatus> {
+    const appointment = await this.loadForWrite(manager, tenantId, id);
+
+    // A provider (doctor: `appointments.status.update` without
+    // `appointments.update`/`appointments.read`) may only drive appointments
+    // assigned to them — the assigned `appointment.staff` is the source of
+    // truth. 404 for anyone else's, exactly like the own-scoped read. Not in
+    // `loadForWrite`: cancel/reschedule/update share that chokepoint and
+    // must not change behaviour. A non-confined caller (nurse, receptionist,
+    // owner, a worker with no principal) costs nothing here.
+    const ownScoped = await this.staffScope.assertMayDriveAppointment(
+      tenantId,
+      appointment.staff?.id,
+    );
+    // A confined provider drives the clinical lifecycle only. Manual
+    // CONFIRMED is excluded: this method never touches `payment_status`, so
+    // it would let a provider confirm a PENDING_PAYMENT booking unpaid.
+    if (
+      ownScoped &&
+      !OWN_STAFF_SETTABLE_APPOINTMENT_STATUSES.includes(dto.status)
+    ) {
+      throw new AppError(ErrorCode.FORBIDDEN, {
+        message: `You may only set an appointment to ${OWN_STAFF_SETTABLE_APPOINTMENT_STATUSES.join(', ')}`,
+      });
+    }
+
+    this.assertTransition(appointment.status, dto.status);
+
+    const previous = appointment.status;
+    appointment.status = dto.status;
+    // The anchor `ReviewRequestListener` computes post-visit review-request
+    // delays from — the actual end of the consultation, not `created_at`.
+    // Set once: COMPLETED is terminal (see TERMINAL_STATUSES), so this
+    // never changes after today.
+    if (dto.status === AppointmentStatus.COMPLETED) {
+      appointment.completed_at = new Date();
+    }
+    await manager.getRepository(Appointment).save(appointment);
+    // D1 (2026-11-08): a SALE is recognised when the visit is completed —
+    // same transaction, so a completed visit and its sale commit together.
+    if (dto.status === AppointmentStatus.COMPLETED) {
+      await this.recordSale(manager, tenantId, appointment.id, userId);
+      // The visit is over: its live row leaves the queue board with it.
+      await closeLiveQueueEntry(manager, tenantId, appointment.id);
+    }
+
+    await this.writeStatusLog(
+      manager,
+      tenantId,
+      appointment,
+      dto.status,
+      userId,
+    );
+    await this.writeHistory(
+      manager,
+      tenantId,
+      appointment,
+      previous,
+      dto.status,
+      userId,
+      dto.note ?? `Status changed ${previous} → ${dto.status}`,
+    );
+    return previous;
+  }
+
+  /** The post-commit half of a status change: re-read, audit, emit the event. */
+  async afterStatusChange(
+    tenantId: string,
+    userId: string,
+    id: string,
+    status: AppointmentStatus,
+    previousStatus: AppointmentStatus | undefined,
+  ): Promise<Appointment> {
     const updated = await this.findOne(tenantId, id);
     await this.recordAudit(
       APPOINTMENT_AUDIT_ACTION.STATUS_CHANGED,
@@ -964,7 +1008,7 @@ export class AppointmentsService {
       // read projection surfaces the changed KEY NAMES from before/after.
       { before: { status: previousStatus } },
     );
-    this.emitStatusEvent(tenantId, updated, dto.status);
+    this.emitStatusEvent(tenantId, updated, status);
     return updated;
   }
 

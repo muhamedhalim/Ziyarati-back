@@ -50,6 +50,9 @@ describe('PatientQueueService write actions — provider ownership', () => {
 
   const entry = (over: Record<string, unknown> = {}) => ({
     id: 'e1',
+    // Complete only runs on a consultation in progress; the other transitions
+    // are claimed (mocked) so their fixture state does not matter.
+    state: 'IN_CONSULTATION',
     branch: { id: BRANCH },
     // The appointment's CURRENT staff is the source of truth. `entry.staff` is
     // a snapshot taken at check-in — deliberately different here.
@@ -161,6 +164,50 @@ describe('PatientQueueService write actions — provider ownership', () => {
         expect.objectContaining({ state: 'CALLED', started_at: null }),
       );
       expect(qb.execute).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('complete — queue entry and appointment finish together', () => {
+    it('completes through the appointment (which closes the entry in the SAME transaction) and never claims the state first', async () => {
+      entries.findOne.mockResolvedValueOnce(entry());
+      await service.complete(TENANT, USER, 'e1');
+      expect(claim).not.toHaveBeenCalled();
+      expect(changeStatus).toHaveBeenCalledWith(
+        TENANT,
+        USER,
+        'a1',
+        expect.objectContaining({ status: 'COMPLETED' }),
+      );
+    });
+
+    it('refuses an entry that is not IN_CONSULTATION with a 409 and drives nothing', async () => {
+      entries.findOne.mockResolvedValueOnce(entry({ state: 'WAITING' }));
+      await expect(service.complete(TENANT, USER, 'e1')).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+        publicContext: { state: 'WAITING' },
+      });
+      expect(changeStatus).not.toHaveBeenCalled();
+    });
+
+    it('leaves the entry alone and rethrows when the appointment side fails (the entry is still IN_CONSULTATION, so Complete can be retried)', async () => {
+      entries.findOne
+        .mockResolvedValueOnce(entry())
+        .mockResolvedValueOnce({ id: 'e1', state: 'IN_CONSULTATION' });
+      changeStatus.mockRejectedValueOnce(new Error('sale could not be recorded'));
+      await expect(service.complete(TENANT, USER, 'e1')).rejects.toThrow(
+        'sale could not be recorded',
+      );
+    });
+
+    it('the loser of a concurrent Complete gets the same clean 409 (not the appointment’s same-status 400)', async () => {
+      entries.findOne
+        .mockResolvedValueOnce(entry())
+        .mockResolvedValueOnce({ id: 'e1', state: 'COMPLETED' });
+      changeStatus.mockRejectedValueOnce(new Error('same status'));
+      await expect(service.complete(TENANT, USER, 'e1')).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+        publicContext: { state: 'COMPLETED' },
+      });
     });
   });
 

@@ -80,8 +80,9 @@ export class QueueEntry {
   })
   state!: QueueState;
 
-  @Column({ type: 'timestamptz' })
-  arrived_at!: Date;
+  /** NULL only while `state = NOT_ARRIVED` (skipped before arrival). */
+  @Column({ type: 'timestamptz', nullable: true })
+  arrived_at!: Date | null;
 
   /** Set by Skip: sorts this entry after every non-skipped one. State is untouched. */
   @Column({ type: 'timestamptz', nullable: true })

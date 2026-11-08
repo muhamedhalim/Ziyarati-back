@@ -15,7 +15,7 @@
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { SeedDataSource } from '../../seed/data-source';
-import { VisitPaymentService } from '../appointment/visit-payment.service';
+import { VisitCheckoutService } from '../appointment/visit-checkout.service';
 import {
   ConsultationSalesService,
   recordSaleForCompletedVisit,
@@ -56,7 +56,7 @@ const IN_WIN = (day: number, hhmm = '09:00') =>
 
 describe('Sales ledger (D1/D4) — real Postgres', () => {
   let ds: DataSource;
-  let pay: VisitPaymentService;
+  let pay: VisitCheckoutService;
   let sales: ConsultationSalesService;
   let advanced: AdvancedAnalyticsService;
   const tenants: string[] = [];
@@ -167,11 +167,13 @@ describe('Sales ledger (D1/D4) — real Postgres', () => {
   beforeAll(async () => {
     ds = await SeedDataSource.initialize();
     sales = new ConsultationSalesService(ds);
-    pay = new VisitPaymentService(
+    pay = new VisitCheckoutService(
       ds,
       { resolveCurrent: async () => ({}), isAllowed: () => true } as never,
+      {} as never, // AppointmentsService: markPaid never completes a visit
       { record: async () => undefined } as never,
       { emit: () => undefined } as never,
+      { enqueueAnalyticsInvoiceDocument: async () => undefined } as never,
     );
     const mkTenant = async (tag: string) => {
       const t = await r(Tenant).save(

@@ -5,17 +5,35 @@ import {
   ManyToOne,
   CreateDateColumn,
   DeleteDateColumn,
+  Index,
   Unique,
 } from 'typeorm';
 
 import { Tenant } from '../SaaS-Core/Tenant';
 import { Appointment } from '../Calendar&Appointments/Appointment';
 import { Customer } from '../CRM/Customer';
-import { InvoiceStatus } from '../enums';
+import { Branch } from '../SaaS-Core/Branch';
+import { StaffProfile } from '../Staff/StaffProfile';
+import { InvoicePaymentStatus, InvoiceSource, InvoiceStatus } from '../enums';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
+
+/** Identity of the parties, frozen on a visit invoice when it is issued. */
+export interface InvoiceSnapshot {
+  clinicName: string | null;
+  clinicPhone: string | null;
+  branchName: string | null;
+  branchPhone: string | null;
+  patientName: string | null;
+  doctorName: string | null;
+}
 
 @Entity('invoices')
 @Unique(['tenant', 'invoice_number'])
+// A visit has at most ONE live visit/online invoice (hand-made ones are exempt).
+@Index('UQ_invoices_appointment_live', ['tenant', 'appointment'], {
+  unique: true,
+  where: `"appointmentId" IS NOT NULL AND "source" <> 'MANUAL' AND "status" <> 'VOID' AND "deleted_at" IS NULL`,
+})
 export class Invoice {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -71,6 +89,72 @@ export class Invoice {
     nullable: true,
   })
   paid_at?: Date;
+
+  // ── Visit invoices & partial payments (migration InvoiceCollections) ─────
+
+  /** The branch the visit happened at. NULL for hand-made invoices. */
+  @ManyToOne(() => Branch, { nullable: true, onDelete: 'SET NULL' })
+  branch?: Branch | null;
+
+  /** The practitioner of the visit. NULL for hand-made invoices. */
+  @ManyToOne(() => StaffProfile, { nullable: true, onDelete: 'SET NULL' })
+  staff?: StaffProfile | null;
+
+  @Column({
+    type: 'varchar',
+    length: 24,
+    default: InvoiceSource.MANUAL,
+  })
+  source!: InvoiceSource;
+
+  /** Σ undiscounted line totals; `total_amount` = subtotal − discount. NULL on hand-made invoices. */
+  @Column({
+    type: 'decimal',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  subtotal_amount?: number | null;
+
+  @Column({
+    type: 'decimal',
+    precision: 14,
+    scale: 2,
+    default: 0,
+    transformer: decimalTransformer,
+  })
+  discount_amount!: number;
+
+  /**
+   * Net money collected against this invoice. DERIVED from its `payments` rows
+   * and written ONLY by `syncInvoiceBalance` — never incremented elsewhere.
+   */
+  @Column({
+    type: 'decimal',
+    precision: 14,
+    scale: 2,
+    default: 0,
+    transformer: decimalTransformer,
+  })
+  paid_amount!: number;
+
+  @Column({
+    type: 'varchar',
+    length: 24,
+    default: InvoicePaymentStatus.UNPAID,
+  })
+  payment_status!: InvoicePaymentStatus;
+
+  @Column({ type: 'uuid', nullable: true })
+  issued_by_user_id?: string | null;
+
+  /**
+   * Who/where, frozen at issue time (clinic, branch, patient, doctor names and
+   * phones) so the document never changes when those records are later edited.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  snapshot?: InvoiceSnapshot | null;
 
   @CreateDateColumn()
   created_at!: Date;

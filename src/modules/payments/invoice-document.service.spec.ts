@@ -5,7 +5,7 @@ import { InvoiceDocumentService } from './invoice-document.service';
 import { InvoiceItemService } from './invoice-item.service';
 import { Invoice } from '../../entities/Payments/Invoice';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
-import { InvoiceStatus } from '../../entities/enums';
+import { InvoiceSource, InvoiceStatus } from '../../entities/enums';
 import { ErrorCode } from '../../common/errors';
 import {
   createMockRepository,
@@ -30,6 +30,7 @@ describe('InvoiceDocumentService (T091 — FR-I002, FR-I005, FR-I007, FR-I008)',
     id: 'inv-1',
     invoice_number: 'INV-2026-000001',
     status: InvoiceStatus.OPEN,
+    source: InvoiceSource.MANUAL,
     issued_at: new Date('2026-01-15T00:00:00.000Z'),
     created_at: new Date('2026-01-10T00:00:00.000Z'),
     currency: 'SAR',
@@ -186,6 +187,79 @@ describe('InvoiceDocumentService (T091 — FR-I002, FR-I005, FR-I007, FR-I008)',
       tenantSettings.findOne.mockResolvedValueOnce(null);
       await expect(service.localeFor(TENANT)).resolves.toBe('ar');
     });
+  });
+
+  it('a VISIT invoice also carries branch, doctor, discount, paid and balance — read from the stored invoice', async () => {
+    invoices.findOne.mockResolvedValueOnce(
+      finalizedInvoice({ source: InvoiceSource.VISIT, total_amount: 800 }),
+    );
+    const query = jest
+      .fn()
+      // invoice row
+      .mockResolvedValueOnce([
+        {
+          id: 'inv-1',
+          invoice_number: 'INV-2026-000001',
+          source: 'VISIT',
+          status: 'OPEN',
+          payment_status: 'PARTIALLY_PAID',
+          currency: 'SAR',
+          total_amount: '800.00',
+          subtotal_amount: '1000.00',
+          discount_amount: '200.00',
+          paid_amount: '300.00',
+          issued_at: null,
+          appointmentId: 'a1',
+          customerId: 'c1',
+          branchId: 'b1',
+          snapshot: {
+            clinicName: 'Ziyarati Clinic',
+            clinicPhone: '+966500000000',
+            branchName: 'Olaya',
+            branchPhone: '+966112222222',
+            patientName: 'Sara',
+            doctorName: 'Dr. Ali',
+          },
+          appt_payment_status: 'UNPAID',
+        },
+      ])
+      // lines
+      .mockResolvedValueOnce([])
+      // payments
+      .mockResolvedValueOnce([
+        {
+          id: 'p1',
+          amount: '300.00',
+          refunded_amount: '0.00',
+          status: 'PAID',
+          gateway: 'counter',
+          payment_method: 'card',
+          paid_at: null,
+          collected_by_name: 'Reception',
+        },
+      ]);
+    (invoices as unknown as { manager: unknown }).manager = { query };
+
+    const data = await service.buildDocumentData(TENANT, 'inv-1');
+
+    expect(data.visit).toEqual({
+      branchName: 'Olaya',
+      branchPhone: '+966112222222',
+      doctorName: 'Dr. Ali',
+      subtotal: 1000,
+      discount: 200,
+      paid: 300,
+      balanceDue: 500,
+      paymentStatus: 'PARTIALLY_PAID',
+      paymentMethods: ['card'],
+    });
+    expect(data.total).toBe(800);
+  });
+
+  it('a hand-made invoice has no visit extras', async () => {
+    invoices.findOne.mockResolvedValueOnce(finalizedInvoice());
+    const data = await service.buildDocumentData(TENANT, 'inv-1');
+    expect(data.visit).toBeNull();
   });
 
   it('handles a walk-in invoice with no linked customer (patient is null, not a crash)', async () => {

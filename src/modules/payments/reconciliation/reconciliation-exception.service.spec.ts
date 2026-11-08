@@ -238,7 +238,7 @@ describe('ReconciliationExceptionService', () => {
       expect(repo.findAndCount.mock.calls[1][0].where).toEqual({});
     });
 
-    it("names the clinic on each row — one query for the page, none when no row has a clinic", async () => {
+    it('names the clinic on each row — one query for the page, none when no row has a clinic', async () => {
       repo.findAndCount.mockResolvedValueOnce([
         [
           { id: 'e1', tenant_id: 't1' },
@@ -247,7 +247,9 @@ describe('ReconciliationExceptionService', () => {
         ],
         3,
       ]);
-      dataSource.query.mockResolvedValueOnce([{ id: 't1', name: 'Clinic One' }]);
+      dataSource.query.mockResolvedValueOnce([
+        { id: 't1', name: 'Clinic One' },
+      ]);
 
       const res = await service.list({ page: 1, limit: 20 });
 
@@ -260,7 +262,10 @@ describe('ReconciliationExceptionService', () => {
       expect(dataSource.query.mock.calls[0][1]).toEqual([['t1']]);
 
       dataSource.query.mockClear();
-      repo.findAndCount.mockResolvedValueOnce([[{ id: 'e4', tenant_id: null }], 1]);
+      repo.findAndCount.mockResolvedValueOnce([
+        [{ id: 'e4', tenant_id: null }],
+        1,
+      ]);
       await service.list({ page: 1, limit: 20 });
       expect(dataSource.query).not.toHaveBeenCalled();
     });
@@ -374,6 +379,8 @@ describe('ReconciliationExceptionService', () => {
       gateway: 'tap',
       gateway_payment_id: gw,
       amount: '250.00',
+      net: '250.00',
+      owed: '250.00',
       appointment_id: 'appt-1',
       ...over,
     });
@@ -392,6 +399,32 @@ describe('ReconciliationExceptionService', () => {
       expect(sql).toContain("p.status IN ('PAID', 'PARTIALLY_REFUNDED')");
       expect(sql).toContain("p.purpose IN ('BOOKING', 'MANUAL')");
       expect(sql).toContain('ORDER BY p.paid_at ASC NULLS LAST, p.id ASC');
+    });
+
+    it('instalments of ONE invoice (together within what is owed) are NOT a duplicate', async () => {
+      const part = { net: '125.00', owed: '250.00' };
+      dataSource.query.mockResolvedValue([
+        live('p1', null, part),
+        live('p2', null, part),
+      ]);
+      const raise = jest
+        .spyOn(service, 'raiseQuietly')
+        .mockResolvedValue(undefined);
+      expect(await service.checkDuplicateBookingCapture('p2')).toBe(0);
+      expect(raise).not.toHaveBeenCalled();
+    });
+
+    it('only the payment that pushes the total past what is owed is raised', async () => {
+      dataSource.query.mockResolvedValue([
+        live('p1', null, { net: '100.00', owed: '250.00' }),
+        live('p2', null, { net: '100.00', owed: '250.00' }),
+        live('p3', null, { net: '100.00', owed: '250.00' }),
+      ]);
+      const raise = jest
+        .spyOn(service, 'raiseQuietly')
+        .mockResolvedValue(undefined);
+      expect(await service.checkDuplicateBookingCapture('p3')).toBe(1);
+      expect(raise.mock.calls[0][0].paymentId).toBe('p3');
     });
 
     it('raises DUPLICATE_CAPTURE for every payment after the first, keyed by the gateway charge id', async () => {

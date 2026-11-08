@@ -61,6 +61,10 @@ describe('PatientQueueService — daily board + attendance', () => {
     appointments = createMockRepository();
     branches = createMockRepository();
     branchUsers = createMockRepository();
+    // Raw SQL (the skip upsert, the board's invoice summary) goes through the repo's manager.
+    (entries as unknown as { manager: unknown }).manager = {
+      query: jest.fn().mockResolvedValue([]),
+    };
     staffScope = {
       resolveOwnStaffId: jest.fn(),
       assertMayDriveAppointment: jest.fn().mockResolvedValue(false),
@@ -273,28 +277,116 @@ describe('PatientQueueService — daily board + attendance', () => {
       expect(checkIn).not.toHaveBeenCalled();
     });
 
-    it('skip requires an arrived patient', async () => {
+    const skipQuery = () =>
+      (entries as unknown as { manager: { query: jest.Mock } }).manager.query;
+    const fullEntry = (state: QueueState, over: Record<string, unknown> = {}) => ({
+      id: 'qe1',
+      state,
+      arrived_at: state === QueueState.NOT_ARRIVED ? null : new Date(),
+      moved_to_back_at: new Date(),
+      customer: { id: 'c-a1', full_name: 'Patient a1' },
+      staff: null,
+      appointment: { id: 'a1', start_at: new Date(), status: AppointmentStatus.CONFIRMED, payment_status: AppointmentPaymentStatus.UNPAID },
+      ...over,
+    });
+
+    it('skip BEFORE arrival stores a NOT_ARRIVED row with the skip stamped — never an arrival', async () => {
       loadToday();
-      entries.findOne.mockResolvedValueOnce(null);
+      entries.findOne
+        .mockResolvedValueOnce({ id: 'qe1', state: QueueState.NOT_ARRIVED }) // findLiveEntry
+        .mockResolvedValueOnce(fullEntry(QueueState.NOT_ARRIVED)); // reload
+      const checkIn = jest.spyOn(service, 'checkIn');
+
+      const view = await service.markSkipped(TENANT, USER, 'a1');
+
+      const [sql, params] = skipQuery().mock.calls[0];
+      expect(sql).toContain("'NOT_ARRIVED'");
+      expect(sql).toContain('ON CONFLICT ("tenantId", "appointmentId")');
+      expect(sql).toContain('clock_timestamp()');
+      expect(params.slice(0, 5)).toEqual([TENANT, BRANCH, 'a1', 'c-a1', 's1']);
+      expect(view.state).toBe(QueueState.NOT_ARRIVED);
+      expect(view.arrivedAt).toBeNull();
+      expect(checkIn).not.toHaveBeenCalled();
+      // No attendance, invoice or sale side effects: the appointment is untouched.
+      expect(appts.changeStatus).not.toHaveBeenCalled();
+    });
+
+    it('skip AFTER arrival goes through the same upsert and keeps the state', async () => {
+      loadToday();
+      entries.findOne
+        .mockResolvedValueOnce({ id: 'qe1', state: QueueState.WAITING })
+        .mockResolvedValueOnce(fullEntry(QueueState.WAITING));
+      const view = await service.markSkipped(TENANT, USER, 'a1');
+      expect(skipQuery()).toHaveBeenCalledTimes(1);
+      expect(view.state).toBe(QueueState.WAITING);
+      expect(appts.changeStatus).not.toHaveBeenCalled();
+    });
+
+    it('a repeated skip while already last is answered from the stored row (the upsert re-stamps nothing)', async () => {
+      loadToday();
+      entries.findOne
+        .mockResolvedValueOnce({ id: 'qe1', state: QueueState.NOT_ARRIVED })
+        .mockResolvedValueOnce(fullEntry(QueueState.NOT_ARRIVED));
+      const view = await service.markSkipped(TENANT, USER, 'a1');
+      expect(view.id).toBe('qe1');
+      // The no-op rule lives in the statement's DO UPDATE ... WHERE.
+      expect(skipQuery().mock.calls[0][0]).toContain('o."moved_to_back_at" > "queue_entries"."moved_to_back_at"');
+    });
+
+    it('skip of a patient already IN_CONSULTATION is a clean 409', async () => {
+      loadToday();
+      entries.findOne.mockResolvedValueOnce({
+        id: 'qe1',
+        state: QueueState.IN_CONSULTATION,
+      });
       await expect(
         service.markSkipped(TENANT, USER, 'a1'),
       ).rejects.toMatchObject({
         code: ErrorCode.CONFLICT,
-        publicContext: { reason: 'NOT_ARRIVED' },
+        publicContext: { state: QueueState.IN_CONSULTATION },
       });
     });
 
-    it('skip of an arrived patient delegates to the existing skip transition', async () => {
+    it.each([
+      AppointmentStatus.COMPLETED,
+      AppointmentStatus.CANCELLED,
+      AppointmentStatus.NO_SHOW,
+      AppointmentStatus.IN_PROGRESS,
+    ])('skip of a %s appointment is refused and writes nothing', async (status) => {
+      loadToday({ status });
+      await expect(
+        service.markSkipped(TENANT, USER, 'a1'),
+      ).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+        publicContext: { reason: 'NOT_SKIPPABLE' },
+      });
+      expect(skipQuery()).not.toHaveBeenCalled();
+    });
+
+    it('arrived on a patient skipped before arrival converts that row via check-in (keeps the skip)', async () => {
       loadToday();
       entries.findOne.mockResolvedValueOnce({
         id: 'qe1',
-        state: QueueState.WAITING,
+        state: QueueState.NOT_ARRIVED,
       });
-      const skip = jest
-        .spyOn(service, 'skip')
+      const checkIn = jest
+        .spyOn(service, 'checkIn')
         .mockResolvedValueOnce({ id: 'qe1' } as any);
-      await service.markSkipped(TENANT, USER, 'a1');
-      expect(skip).toHaveBeenCalledWith(TENANT, USER, 'qe1');
+      await service.markArrived(TENANT, USER, 'a1');
+      expect(checkIn).toHaveBeenCalledWith(TENANT, USER, { appointmentId: 'a1' });
+    });
+
+    it('absent on a patient skipped before arrival closes that row as NO_SHOW', async () => {
+      loadToday();
+      entries.findOne.mockResolvedValueOnce({
+        id: 'qe1',
+        state: QueueState.NOT_ARRIVED,
+      });
+      const noShow = jest
+        .spyOn(service, 'noShow')
+        .mockResolvedValueOnce({ id: 'qe1' } as any);
+      await service.markAbsent(TENANT, USER, 'a1');
+      expect(noShow).toHaveBeenCalledWith(TENANT, USER, 'qe1');
     });
 
     it('absent with NO entry records NO_SHOW on the appointment once', async () => {

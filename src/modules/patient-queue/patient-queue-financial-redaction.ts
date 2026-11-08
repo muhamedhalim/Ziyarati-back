@@ -17,8 +17,7 @@ export function redactQueueEntryFinancials(
   canView: boolean,
 ): QueueEntryView {
   if (canView) return view;
-  delete (view.appointment as unknown as Record<string, unknown>)
-    .paymentStatus;
+  delete (view.appointment as unknown as Record<string, unknown>).paymentStatus;
   return view;
 }
 
@@ -41,6 +40,8 @@ export function redactQueueDayFinancials(
     delete appointment.paymentStatus;
     delete appointment.totalAmount;
     delete appointment.currency;
+    // The invoice is money: withheld (absent), never an empty object.
+    delete (row as unknown as Record<string, unknown>).invoice;
   }
   return result;
 }

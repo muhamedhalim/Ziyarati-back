@@ -15,6 +15,7 @@ import {
   ReconciliationKind,
 } from '../payments.constants';
 import { COLLECTED_PAYMENT_STATUSES_SQL } from '../payment-status-sql';
+import { toCents } from '../../../common/utils/money.util';
 
 export interface RaiseExceptionInput {
   kind: ReconciliationKind;
@@ -176,6 +177,10 @@ export class ReconciliationExceptionService {
    * legitimately has two payments but only one live. The EARLIEST stays the
    * reference; every later one is raised (idempotently — the daily report raises
    * the same row, keyed by the charge id). Nothing is refunded or changed here.
+   *
+   * Several live payments are NOT a double charge when they are instalments of
+   * one invoice: only a payment that takes the visit's live total past what is
+   * owed (the invoice total, else the booking's price) is raised.
    */
   async checkDuplicateBookingCapture(paymentId: string): Promise<number> {
     const rows: Array<{
@@ -184,9 +189,19 @@ export class ReconciliationExceptionService {
       gateway: string | null;
       gateway_payment_id: string | null;
       amount: string;
+      net: string;
+      owed: string | null;
       appointment_id: string;
     }> = await this.dataSource.query(
       `SELECT p.id, p."tenantId" AS tenant_id, p.gateway, p.gateway_payment_id, p.amount,
+              GREATEST(p.amount - p.refunded_amount, 0) AS net,
+              COALESCE(
+                (SELECT i.total_amount FROM invoices i
+                  WHERE i."tenantId" = p."tenantId" AND i."appointmentId" = p."appointmentId"
+                    AND i.source <> 'MANUAL' AND i.status <> 'VOID' AND i.deleted_at IS NULL
+                  LIMIT 1),
+                (SELECT a.total_amount FROM appointments a WHERE a.id = p."appointmentId")
+              ) AS owed,
               p."appointmentId" AS appointment_id
          FROM payments p
         WHERE p."appointmentId" = (SELECT "appointmentId" FROM payments WHERE id = $1)
@@ -198,7 +213,20 @@ export class ReconciliationExceptionService {
     );
     if (rows.length < 2) return 0;
 
-    const [first, ...extras] = rows;
+    const [first] = rows;
+    // Walk the payments in the order they landed; whatever pushes the running
+    // total past what is owed is the surplus (a legacy price-less visit has no
+    // ceiling, so every later payment counts, as before).
+    const owedCents = rows[0].owed == null ? null : toCents(rows[0].owed);
+    let runningCents = 0;
+    const extras: typeof rows = [];
+    for (const row of rows) {
+      runningCents += toCents(row.net);
+      if (owedCents === null ? row !== first : runningCents > owedCents) {
+        extras.push(row);
+      }
+    }
+    if (extras.length === 0) return 0;
     for (const extra of extras) {
       await this.raiseQuietly({
         kind: RECONCILIATION_KIND.DUPLICATE_CAPTURE,

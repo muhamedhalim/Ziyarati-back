@@ -53,25 +53,35 @@ describe('clinic list projections (payments tabs)', () => {
     expect(res.data[0].payment).toEqual({ id: 'pay-1', currency: 'USD' });
   });
 
-  it('invoice list loads the customer but exposes only id and full_name', async () => {
-    const repo = {
-      findAndCount: jest.fn().mockResolvedValue([
-        [
-          {
-            id: 'i1',
-            customer: { id: 'c1', full_name: 'Sara', phone: '+966500000000', email: 'a@b.c' },
-          },
-          { id: 'i2', customer: null },
-        ],
-        2,
-      ]),
-    };
-    const svc = new InvoiceService(repo as any, {} as any, {} as any, {} as any, {} as any);
-    const res = await svc.list('t1', { page: 1, limit: 10 } as any);
-    expect(repo.findAndCount).toHaveBeenCalledWith(
-      expect.objectContaining({ relations: { customer: true } }),
-    );
+  it('invoice list reads the customer through SQL that selects only id and full_name', async () => {
+    const query = jest
+      .fn()
+      .mockResolvedValueOnce([{ count: '2' }])
+      .mockResolvedValueOnce([
+        {
+          id: 'i1',
+          invoice_number: 'INV-2026-000001',
+          currency: 'SAR',
+          total_amount: '100.00',
+          subtotal_amount: '100.00',
+          discount_amount: '0.00',
+          paid_amount: '0.00',
+          status: 'OPEN',
+          payment_status: 'UNPAID',
+          source: 'VISIT',
+          customer_id: 'c1',
+          customer_name: 'Sara',
+          methods: null,
+        },
+        { id: 'i2', invoice_number: 'INV-2026-000002', currency: 'SAR', total_amount: '0.00', discount_amount: '0.00', paid_amount: '0.00', status: 'OPEN', payment_status: 'PAID', source: 'VISIT', customer_id: null, methods: [] },
+      ]);
+    const svc = new InvoiceService({} as any, {} as any, { query } as any, {} as any, {} as any);
+    const res = await svc.list('t1', { page: 1, limit: 10 } as any, { branchIds: null });
+    const sql = String(query.mock.calls[1][0]);
+    expect(sql).not.toMatch(/c."phone"|c."email"/);
     expect(res.data[0].customer).toEqual({ id: 'c1', full_name: 'Sara' });
     expect(res.data[1].customer).toBeNull();
+    // The patient's contact details never reach the list (the clinic's own phone is not the patient's).
+    expect(JSON.stringify(res.data.map((r) => r.customer))).not.toMatch(/phone|email/);
   });
 });

@@ -1,6 +1,7 @@
 import { UnrecoverableError } from 'bullmq';
 
 import { PaymentOutcomeService } from './payment-outcome.service';
+import * as invoiceCollection from '../modules/payments/invoice-collection';
 import { Payment } from '../entities/Payments/Payment';
 import { PaymentStatus } from '../entities/enums';
 import { PaymentsOutcomeJob } from '../queue/job-data.interface';
@@ -10,6 +11,16 @@ import {
   type MockDataSource,
   type MockRepository,
 } from '../../test/utils/mock-factories';
+
+// The invoice core is covered by its own spec / real-PG e2e: here only WHEN the
+// consumer asks for an invoice matters.
+jest.mock('../modules/payments/invoice-collection', () => ({
+  issueInvoiceForAppointment: jest.fn(),
+  issueInvoiceForStandalonePayment: jest.fn(),
+  syncInvoiceBalance: jest.fn(),
+  bumpInvoiceDocumentVersion: jest.fn(),
+}));
+const invoices = invoiceCollection as jest.Mocked<typeof invoiceCollection>;
 
 const TENANT = 'tenant-1';
 const PAYMENT_ID = 'pay-1';
@@ -53,6 +64,16 @@ describe('PaymentOutcomeService (REL-005)', () => {
   });
 
   beforeEach(() => {
+    invoices.issueInvoiceForAppointment.mockReset().mockResolvedValue({
+      invoiceId: 'inv-1',
+      created: true,
+    });
+    invoices.issueInvoiceForStandalonePayment.mockReset().mockResolvedValue({
+      invoiceId: 'inv-2',
+      created: true,
+    });
+    invoices.syncInvoiceBalance.mockReset().mockResolvedValue({} as never);
+    invoices.bumpInvoiceDocumentVersion.mockReset().mockResolvedValue(1);
     payments = createMockRepository();
     dataSource = createMockDataSource();
     dataSource.getRepository.mockImplementation((entity: unknown) =>
@@ -124,7 +145,7 @@ describe('PaymentOutcomeService (REL-005)', () => {
       expect(billing.applyPaid).not.toHaveBeenCalled();
       expect(res).toMatchObject({
         applied: true,
-        consumers: ['appointment', 'payment-link'],
+        consumers: ['appointment', 'payment-link', 'invoice'],
       });
     });
 
@@ -187,11 +208,15 @@ describe('PaymentOutcomeService (REL-005)', () => {
       await expect(service.process(job())).rejects.toThrow('db down');
     });
 
-    it('MANUAL with an appointment is treated like a booking; without one it is a no-op', async () => {
+    it('MANUAL with an appointment is treated like a booking; without one it only becomes a standalone invoice', async () => {
       withPayment({ purpose: 'MANUAL', appointment: undefined });
       const res = await service.process(job());
       expect(appointments.applyPaymentOutcome).not.toHaveBeenCalled();
-      expect(res).toMatchObject({ applied: true, consumers: [] });
+      expect(invoices.issueInvoiceForStandalonePayment).toHaveBeenCalledWith(
+        expect.anything(),
+        { tenantId: TENANT, paymentId: PAYMENT_ID },
+      );
+      expect(res).toMatchObject({ applied: true, consumers: ['invoice'] });
     });
 
     it('ADDON → grants the purchase only', async () => {
@@ -430,6 +455,70 @@ describe('PaymentOutcomeService (REL-005)', () => {
       await expect(bare.process(job())).resolves.toMatchObject({
         applied: true,
       });
+    });
+  });
+
+  describe('invoice for a captured online payment', () => {
+    it('BOOKING capture → issues the visit invoice once (ONLINE_PAYMENT) and re-derives its balance', async () => {
+      withPayment({ purpose: 'BOOKING' });
+      await service.process(job());
+      expect(invoices.issueInvoiceForAppointment).toHaveBeenCalledTimes(1);
+      expect(invoices.issueInvoiceForAppointment).toHaveBeenCalledWith(
+        expect.anything(),
+        {
+          tenantId: TENANT,
+          appointmentId: APPOINTMENT,
+          source: 'ONLINE_PAYMENT',
+          actorUserId: null,
+        },
+      );
+      expect(invoices.syncInvoiceBalance).toHaveBeenCalledWith(
+        expect.anything(),
+        TENANT,
+        'inv-1',
+      );
+    });
+
+    it('a redelivered job finds the existing invoice and does not bump its document again', async () => {
+      invoices.issueInvoiceForAppointment.mockResolvedValue({
+        invoiceId: 'inv-1',
+        created: false,
+      });
+      withPayment({ purpose: 'BOOKING' });
+      await service.process(job());
+      expect(invoices.bumpInvoiceDocumentVersion).not.toHaveBeenCalled();
+    });
+
+    it('a payment that landed on a CANCELLED booking gets NO invoice', async () => {
+      withPayment({ purpose: 'BOOKING' });
+      appointments.applyPaymentOutcome.mockResolvedValueOnce('booking_closed');
+      exceptions.raiseQuietly = jest.fn().mockResolvedValue(undefined);
+      await service.process(job());
+      expect(invoices.issueInvoiceForAppointment).not.toHaveBeenCalled();
+    });
+
+    it('a FAILED or still-PENDING payment gets NO invoice', async () => {
+      withPayment({ purpose: 'BOOKING', status: PaymentStatus.FAILED });
+      await service.process(job({ outcome: 'failed' }));
+      withPayment({ purpose: 'BOOKING', status: PaymentStatus.PENDING });
+      await service.process(job());
+      expect(invoices.issueInvoiceForAppointment).not.toHaveBeenCalled();
+      expect(invoices.issueInvoiceForStandalonePayment).not.toHaveBeenCalled();
+    });
+
+    it('an add-on / billing-upgrade payment (clinic → platform) is never a patient invoice', async () => {
+      withPayment({ purpose: 'ADDON', appointment: undefined });
+      await service.process(job());
+      withPayment({ purpose: 'BILLING_UPGRADE', appointment: undefined });
+      await service.process(job());
+      expect(invoices.issueInvoiceForAppointment).not.toHaveBeenCalled();
+      expect(invoices.issueInvoiceForStandalonePayment).not.toHaveBeenCalled();
+    });
+
+    it('an invoice failure fails the job so BullMQ retries it (the booking is already confirmed)', async () => {
+      invoices.issueInvoiceForAppointment.mockRejectedValueOnce(new Error('db down'));
+      withPayment({ purpose: 'BOOKING' });
+      await expect(service.process(job())).rejects.toThrow('db down');
     });
   });
 });

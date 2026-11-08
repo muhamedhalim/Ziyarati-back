@@ -22,7 +22,8 @@ export interface OrderableQueueEntry {
   id: string;
   state: QueueState;
   appointmentStartAt: Date;
-  arrivedAt: Date;
+  /** NULL for a patient skipped before arrival (never in the active order). */
+  arrivedAt: Date | null;
   /** Set by Skip: sorts after every entry without it (in-consultation excepted). */
   movedToBackAt?: Date | null;
 }
@@ -57,7 +58,9 @@ export function orderQueueEntries<T extends OrderableQueueEntry>(
     const startDiff =
       a.appointmentStartAt.getTime() - b.appointmentStartAt.getTime();
     if (startDiff !== 0) return startDiff;
-    const arrivedDiff = a.arrivedAt.getTime() - b.arrivedAt.getTime();
+    const arrivedDiff =
+      (a.arrivedAt?.getTime() ?? Infinity) -
+      (b.arrivedAt?.getTime() ?? Infinity);
     if (arrivedDiff !== 0) return arrivedDiff;
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
@@ -65,10 +68,12 @@ export function orderQueueEntries<T extends OrderableQueueEntry>(
   let position = 0;
   return sorted.map((entry) => {
     const inActiveOrder = ACTIVE_QUEUE_ORDER_STATES.includes(entry.state);
-    const waitingMinutes = Math.max(
-      0,
-      Math.round((now.getTime() - entry.arrivedAt.getTime()) / 60_000),
-    );
+    const waitingMinutes = entry.arrivedAt
+      ? Math.max(
+          0,
+          Math.round((now.getTime() - entry.arrivedAt.getTime()) / 60_000),
+        )
+      : 0;
     return {
       entry,
       position: inActiveOrder ? ++position : null,

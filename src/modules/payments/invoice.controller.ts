@@ -38,6 +38,8 @@ import { StorageService } from '../storage/storage.service';
 import { AppError, ErrorCode } from '../../common/errors';
 
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { RequireAnyPermission } from '../auth/decorators/require-any-permission.decorator';
+import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
@@ -73,6 +75,7 @@ export class InvoiceController {
     private readonly ctx: TenantContextService,
     private readonly storage: StorageService,
     private readonly audit: InvoiceAuditService,
+    private readonly branchScope: BranchScopeService,
   ) {}
 
   @ApiOperation({
@@ -184,8 +187,65 @@ export class InvoiceController {
   })
   @Get()
   @RequirePermissions(PERMISSION.INVOICES_READ)
-  list(@Query() query: QueryInvoicesDto) {
-    return this.invoices.list(this.ctx.requireTenantId(), query);
+  async list(@Query() query: QueryInvoicesDto) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.invoices.list(
+      tenantId,
+      query,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
+  }
+
+  @ApiOperation({
+    summary: 'A patient’s invoices, payments and balance',
+    description:
+      '**Protected — `invoices.read` or `appointments.payment.collect`. Clinic active.** Invoiced / paid / outstanding totals per currency, plus the patient’s invoice and payment history (method, date, who collected). Tenant and branch scoped; another tenant’s customer returns 404.',
+  })
+  @ApiParam({ name: 'customerId', type: 'string', format: 'uuid' })
+  @ApiOkResponse({ description: 'The patient’s financial summary.' })
+  @ApiNotFoundResponse({
+    description: 'Customer not found in this tenant.',
+    schema: S_ERROR,
+  })
+  @Get('customer/:customerId/summary')
+  @RequireAnyPermission(
+    PERMISSION.INVOICES_READ,
+    PERMISSION.APPOINTMENTS_PAYMENT_COLLECT,
+  )
+  async customerSummary(
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+  ) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.invoices.customerFinancials(
+      tenantId,
+      customerId,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
+  }
+
+  @ApiOperation({
+    summary: 'Get an invoice with its totals, balance and payment history',
+    description:
+      '**Protected — `invoices.read` or `appointments.payment.collect`. Clinic active.** The invoice exactly as stored: lines, discount, total, paid, balance due and every payment (method, amount, date, who collected). Another tenant’s (or branch’s) invoice returns 404.',
+  })
+  @ApiParam({ name: 'id', type: 'string', format: 'uuid' })
+  @ApiOkResponse({ description: 'The invoice view.' })
+  @ApiNotFoundResponse({
+    description: 'Invoice not found in this tenant / branch scope.',
+    schema: S_ERROR,
+  })
+  @Get(':id/detail')
+  @RequireAnyPermission(
+    PERMISSION.INVOICES_READ,
+    PERMISSION.APPOINTMENTS_PAYMENT_COLLECT,
+  )
+  async detail(@Param('id', ParseUUIDPipe) id: string) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.invoices.getView(
+      tenantId,
+      id,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
   }
 
   @ApiOperation({

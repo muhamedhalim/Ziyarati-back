@@ -29,7 +29,8 @@ import { AppointmentsService } from './appointment.service';
 import { AppointmentReviewService } from './appointment-review.service';
 import { AppointmentPaymentListener } from './appointment-payment.listener';
 import { AppointmentAuditService } from './appointment-audit.service';
-import { VisitPaymentService } from './visit-payment.service';
+import { VisitCheckoutService } from './visit-checkout.service';
+import { VisitCheckoutController } from './visit-checkout.controller';
 import { AppointmentController } from './appointment.controller';
 import { ReviewController } from './review.controller';
 
@@ -72,7 +73,7 @@ import { ReviewController } from './review.controller';
     // AppointmentAuditService delegates to.
     ActivityLogModule,
   ],
-  controllers: [AppointmentController, ReviewController],
+  controllers: [AppointmentController, ReviewController, VisitCheckoutController],
   // AppointmentPaymentListener bridges verified payment events → booking
   // confirmation (the ONLY payment-driven confirmation path; no redirects).
   providers: [
@@ -80,7 +81,7 @@ import { ReviewController } from './review.controller';
     AppointmentReviewService,
     AppointmentPaymentListener,
     AppointmentAuditService,
-    VisitPaymentService,
+    VisitCheckoutService,
   ],
   exports: [
     AppointmentsService,

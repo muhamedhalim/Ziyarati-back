@@ -72,3 +72,83 @@ describe('orderDayRows', () => {
     expect(out.map((o) => o.position)).toEqual([1, 2, null, null]);
   });
 });
+
+describe('skip before arrival (NOT_ARRIVED)', () => {
+  const skipped = (id: string, skippedAt: Date | number) => ({
+    id,
+    state: QueueState.NOT_ARRIVED,
+    arrivedAt: null,
+    movedToBackAt: typeof skippedAt === 'number' ? at(skippedAt) : skippedAt,
+  });
+
+  it('a NOT_ARRIVED entry still reads as EXPECTED — skipping never marks arrival', () => {
+    expect(deriveAttendance(appt('a', 9), skipped('e', 8))).toBe('EXPECTED');
+  });
+
+  it('a patient skipped before arrival sits at the very bottom, in skip order; the others keep appointment order', () => {
+    const rows = [
+      { appointment: appt('skipFirst', 8), entry: skipped('e1', 7) },
+      { appointment: appt('exp10', 10), entry: null },
+      { appointment: appt('skipSecond', 9), entry: skipped('e2', new Date(at(7).getTime() + 30 * 60_000)) },
+      { appointment: appt('exp11', 11), entry: null },
+      {
+        appointment: appt('w', 12),
+        entry: entry('e3', QueueState.WAITING, 12),
+      },
+    ];
+    const out = orderDayRows(rows, at(13));
+    expect(out.map((o) => o.row.appointment.id)).toEqual([
+      'w',
+      'exp10',
+      'exp11',
+      'skipFirst',
+      'skipSecond',
+    ]);
+    // Not arrived → no queue position, ever.
+    expect(out.map((o) => o.position)).toEqual([1, null, null, null, null]);
+  });
+
+  it('after arrival they join the arrived patients BEHIND everyone who was not skipped — not at their appointment-time place', () => {
+    const rows = [
+      {
+        // Appointment at 8 (earliest) but skipped → must NOT be first.
+        appointment: appt('wasSkipped', 8),
+        entry: {
+          id: 'e1',
+          state: QueueState.WAITING,
+          arrivedAt: at(12),
+          movedToBackAt: at(7),
+        },
+      },
+      {
+        appointment: appt('later', 11),
+        entry: entry('e2', QueueState.WAITING, 11),
+      },
+      {
+        appointment: appt('latest', 12),
+        entry: entry('e3', QueueState.WAITING, 12),
+      },
+    ];
+    const out = orderDayRows(rows, at(13));
+    expect(out.map((o) => o.row.appointment.id)).toEqual([
+      'later',
+      'latest',
+      'wasSkipped',
+    ]);
+    expect(out.map((o) => o.position)).toEqual([1, 2, 3]);
+  });
+
+  it('the relative order of the patients who were not skipped never changes', () => {
+    const base = [
+      { appointment: appt('a', 9), entry: entry('e1', QueueState.WAITING, 9) },
+      { appointment: appt('b', 10), entry: entry('e2', QueueState.WAITING, 10) },
+      { appointment: appt('c', 11), entry: entry('e3', QueueState.WAITING, 11) },
+    ];
+    const withSkip = [
+      ...base,
+      { appointment: appt('x', 8), entry: skipped('e4', 7) },
+    ];
+    const ids = (r: typeof base) => orderDayRows(r, at(13)).map((o) => o.row.appointment.id);
+    expect(ids(withSkip as never).filter((i) => i !== 'x')).toEqual(ids(base));
+  });
+});

@@ -43,7 +43,7 @@ import { SetAppointmentServicesDto } from './dto/set-appointment-services.dto';
 import { CreateReviewDto } from './dto/create-review.dto';
 import { SetFollowUpDto } from './dto/set-follow-up.dto';
 import { MarkVisitPaidDto } from './dto/mark-visit-paid.dto';
-import { VisitPaymentService } from './visit-payment.service';
+import { VisitCheckoutService } from './visit-checkout.service';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
@@ -238,7 +238,7 @@ export class AppointmentController {
     private readonly appointments: AppointmentsService,
     private readonly reviews: AppointmentReviewService,
     private readonly ctx: TenantContextService,
-    private readonly visitPayments: VisitPaymentService,
+    private readonly visitPayments: VisitCheckoutService,
   ) {}
 
   // ───────────────────────────── Create ──────────────────────────────────── //

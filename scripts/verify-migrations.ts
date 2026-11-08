@@ -1045,6 +1045,173 @@ async function verify(ds: DataSource) {
     );
     check('ConsultationSales: a negative amount is refused (23514)', negative);
   }
+
+  // ── InvoiceCollections: visit invoices + partial payments ──────────────────
+  // Additive columns/indexes on invoices, invoice_items, payments; the one
+  // deliberate drop is the one-counter-payment-per-visit index.
+  check(
+    'InvoiceCollections: new columns + live-invoice index exist; counter-per-visit index is gone',
+    (await colExists('invoices', 'paid_amount')) &&
+      (await colExists('invoices', 'payment_status')) &&
+      (await colExists('invoices', 'snapshot')) &&
+      (await colExists('invoice_items', 'original_unit_price')) &&
+      (await colExists('payments', 'invoiceId')) &&
+      (await colExists('payments', 'collected_by_user_id')) &&
+      (await idxExists('UQ_invoices_appointment_live')) &&
+      !(await idxExists('UQ_payments_counter_per_appointment')),
+  );
+  {
+    const T = '00000000-0000-4000-8000-0000000000d1';
+    const A = '00000000-0000-4000-8000-0000000000d2';
+    const qrI = ds.createQueryRunner();
+    await qrI.connect();
+    let secondVisitInvoiceRefused = false;
+    let manualAllowed = false;
+    let badStatusRefused = false;
+    try {
+      await qrI.query(`SET session_replication_role = replica`);
+      const ins = (n: string, source: string, payStatus = 'UNPAID') =>
+        qrI.query(
+          `INSERT INTO "invoices" ("tenantId","appointmentId","invoice_number","currency","total_amount","status","source","payment_status")
+           VALUES ($1,$2,$3,'SAR',100,'OPEN',$4,$5)`,
+          [T, A, n, source, payStatus],
+        );
+      await ins('INV-V-1', 'VISIT');
+      try {
+        await ins('INV-V-2', 'ONLINE_PAYMENT');
+      } catch (e) {
+        secondVisitInvoiceRefused = (e as { code?: string }).code === '23505';
+      }
+      try {
+        await ins('INV-M-1', 'MANUAL');
+        await ins('INV-M-2', 'MANUAL');
+        manualAllowed = true;
+      } catch {
+        manualAllowed = false;
+      }
+      try {
+        await ins('INV-X-1', 'MANUAL', 'NOPE');
+      } catch (e) {
+        badStatusRefused = (e as { code?: string }).code === '23514';
+      }
+      // Two counter payments for one visit are now legal (partial payments).
+      for (const k of ['k1', 'k2']) {
+        await qrI.query(
+          `INSERT INTO "payments" ("tenantId","appointmentId","amount","currency","status","gateway","purpose","settlement_mode","idempotency_key","paid_at")
+           VALUES ($1,$2,50,'SAR','PAID','counter','BOOKING','NONE',$3,now())`,
+          [T, A, `vm-${k}`],
+        );
+      }
+    } finally {
+      await qrI.release();
+    }
+    check(
+      'InvoiceCollections: a second live visit/online invoice for one visit is refused (23505)',
+      secondVisitInvoiceRefused,
+    );
+    check('InvoiceCollections: hand-made (MANUAL) invoices are exempt', manualAllowed);
+    check('InvoiceCollections: an unknown payment_status is refused (23514)', badStatusRefused);
+
+    let refused = false;
+    try {
+      await revert('InvoiceCollections1730161100000');
+    } catch {
+      refused = true;
+    }
+    check(
+      'InvoiceCollections down REFUSES (nothing deleted) while a visit has several counter payments',
+      refused &&
+        (await colExists('invoices', 'paid_amount')) &&
+        (
+          await q(`SELECT 1 FROM payments WHERE "appointmentId"=$1`, [A])
+        ).length === 2,
+    );
+    await q(`DELETE FROM payments WHERE "appointmentId"=$1 AND idempotency_key='vm-k2'`, [A]);
+    await revert('InvoiceCollections1730161100000');
+    check(
+      'InvoiceCollections down removes only what up added; legacy rows survive; counter index restored',
+      !(await colExists('invoices', 'paid_amount')) &&
+        !(await colExists('payments', 'invoiceId')) &&
+        (await idxExists('UQ_payments_counter_per_appointment')) &&
+        (await q(`SELECT 1 FROM invoices WHERE "invoice_number" LIKE 'INV-M-%'`))
+          .length === 2,
+    );
+    await ds.runMigrations();
+    check(
+      'InvoiceCollections re-applied; second up is idempotent',
+      (await colExists('invoices', 'paid_amount')) &&
+        !(await idxExists('UQ_payments_counter_per_appointment')),
+    );
+    await ds.runMigrations();
+    await q(`DELETE FROM payments WHERE "tenantId"=$1`, [T]);
+    await q(`DELETE FROM invoices WHERE "tenantId"=$1`, [T]);
+  }
+
+  // ── QueueEntryNotArrived: skip before arrival ───────────────────────────────
+  check(
+    'QueueEntryNotArrived: arrived_at is nullable and guarded by the CHECK',
+    (await q(
+      `SELECT 1 FROM information_schema.columns WHERE table_name='queue_entries' AND column_name='arrived_at' AND is_nullable='YES'`,
+    )).length > 0 && (await conExists('CHK_queue_entries_arrived_at')),
+  );
+  {
+    const ids = {
+      t: '00000000-0000-4000-8000-0000000000e1',
+      b: '00000000-0000-4000-8000-0000000000e2',
+      c: '00000000-0000-4000-8000-0000000000e3',
+    };
+    const qrQ = ds.createQueryRunner();
+    await qrQ.connect();
+    let notArrivedOk = false;
+    let waitingWithoutArrivalRefused = false;
+    try {
+      await qrQ.query(`SET session_replication_role = replica`);
+      const ins = (appt: string, state: string) =>
+        qrQ.query(
+          `INSERT INTO "queue_entries" ("tenantId","branchId","appointmentId","customerId","business_date","state","arrived_at")
+           VALUES ($1,$2,$3,$4,'2030-01-01',$5,NULL)`,
+          [ids.t, ids.b, appt, ids.c, state],
+        );
+      await ins('00000000-0000-4000-8000-0000000000f1', 'NOT_ARRIVED');
+      await ins('00000000-0000-4000-8000-0000000000f2', 'CANCELLED');
+      notArrivedOk = true;
+      try {
+        await ins('00000000-0000-4000-8000-0000000000f3', 'WAITING');
+      } catch (e) {
+        waitingWithoutArrivalRefused = (e as { code?: string }).code === '23514';
+      }
+    } finally {
+      await qrQ.release();
+    }
+    check(
+      'QueueEntryNotArrived: NOT_ARRIVED / CANCELLED may lack an arrival; WAITING may not (23514)',
+      notArrivedOk && waitingWithoutArrivalRefused,
+    );
+    let refusedQ = false;
+    try {
+      await revert('QueueEntryNotArrived1730161200000');
+    } catch {
+      refusedQ = true;
+    }
+    check(
+      'QueueEntryNotArrived down REFUSES (no invented arrival times) while unarrived rows exist',
+      refusedQ,
+    );
+    await q(`DELETE FROM queue_entries WHERE "tenantId"=$1`, [ids.t]);
+    await revert('QueueEntryNotArrived1730161200000');
+    check(
+      'QueueEntryNotArrived down restores NOT NULL once no unarrived row remains',
+      (await q(
+        `SELECT 1 FROM information_schema.columns WHERE table_name='queue_entries' AND column_name='arrived_at' AND is_nullable='NO'`,
+      )).length > 0 && !(await conExists('CHK_queue_entries_arrived_at')),
+    );
+    await ds.runMigrations();
+    check(
+      'QueueEntryNotArrived re-applied; second up is idempotent',
+      await conExists('CHK_queue_entries_arrived_at'),
+    );
+    await ds.runMigrations();
+  }
 }
 
 main().catch((e) => {
