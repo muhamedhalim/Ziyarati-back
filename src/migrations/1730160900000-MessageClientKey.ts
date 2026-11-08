@@ -37,7 +37,15 @@ export class MessageClientKey1730160900000 implements MigrationInterface {
   }
 
   public async down(q: QueryRunner): Promise<void> {
-    await q.query(`DROP INDEX CONCURRENTLY IF EXISTS "UQ_messages_tenant_client_key"`);
+    // TypeORM's `undoLastMigration` can open a transaction even for a
+    // `transaction = false` migration, and CONCURRENTLY cannot run in one. Inside
+    // it, a plain DROP (a brief lock, only on rollback) is used instead - the same
+    // rule as NotificationAppointmentLookupIndexes1730159100000.
+    await q.query(
+      q.isTransactionActive
+        ? `DROP INDEX IF EXISTS "UQ_messages_tenant_client_key"`
+        : `DROP INDEX CONCURRENTLY IF EXISTS "UQ_messages_tenant_client_key"`,
+    );
     await q.query(`ALTER TABLE "messages" DROP COLUMN IF EXISTS "client_key"`);
   }
 }

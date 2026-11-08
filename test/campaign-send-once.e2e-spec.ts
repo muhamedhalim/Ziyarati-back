@@ -11,6 +11,8 @@
  */
 import { randomUUID } from 'node:crypto';
 
+import type { DeepPartial } from 'typeorm';
+
 import {
   createE2eApp,
   cleanupTenant,
@@ -57,9 +59,9 @@ describe('Campaign send-once - real Postgres, fake provider (IDM-01/02)', () => 
         name: `send-once ${MARK}`,
         lifecycle: CampaignLifecycle.ACTIVE,
         channel: 'WHATSAPP',
-      } as never),
+      } as DeepPartial<Campaign>),
     );
-    campaignId = (campaign as Campaign).id;
+    campaignId = campaign.id;
     const run = await e2e.dataSource.getRepository(CampaignRun).save(
       e2e.dataSource.getRepository(CampaignRun).create({
         tenant: { id: tenantId },
@@ -67,9 +69,9 @@ describe('Campaign send-once - real Postgres, fake provider (IDM-01/02)', () => 
         execution: CampaignExecution.PROCESSING,
         total_recipients: 0,
         idempotency_key: randomUUID(),
-      } as never),
+      } as DeepPartial<CampaignRun>),
     );
-    runId = (run as CampaignRun).id;
+    runId = run.id;
   }, 60_000);
 
   afterAll(async () => {
@@ -90,15 +92,15 @@ describe('Campaign send-once - real Postgres, fake provider (IDM-01/02)', () => 
         phone: `+9665${Math.floor(10000000 + Math.random() * 89999999)}`,
         marketing_opt_in: true,
         is_active: true,
-      } as never),
+      } as DeepPartial<Customer>),
     );
     return e2e.dataSource.getRepository(CampaignRecipient).save(
       e2e.dataSource.getRepository(CampaignRecipient).create({
         run: { id: runId },
         campaign: { id: campaignId },
-        customer: { id: (customer as Customer).id },
+        customer: { id: customer.id },
         processing: RecipientProcessing.PENDING,
-      } as never),
+      } as DeepPartial<CampaignRecipient>),
     );
   }
   const reload = (id: string) =>

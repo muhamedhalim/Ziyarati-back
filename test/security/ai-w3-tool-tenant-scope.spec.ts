@@ -310,7 +310,7 @@ describe('W3 — mutating tools, correct role, FOREIGN tenant resource (T091)', 
     const ctx: ToolContext = { tenantId: seed.discoveryTenantId, aiConversationId: conv.id, principal: seed.guestA, permissions: [] };
     const result = await dispatch.execute(ctx, scriptedToolCall(AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT, {
       fullName: 'T091 Probe Visitor',
-      phone: '+15558880000',
+      phone: '+966555880000',
     }));
 
     const afterB = await harness.dataSource.query(`SELECT COUNT(*)::int AS n FROM appointments WHERE "tenantId" = $1`, [seed.tenantB.id]);
@@ -328,7 +328,7 @@ describe('W3 — mutating tools, correct role, FOREIGN tenant resource (T091)', 
     await harness.dataSource.query(`DELETE FROM payment_links WHERE "appointmentId" = $1`, [appointmentId]).catch(() => undefined);
     await harness.dataSource.query(`DELETE FROM appointment_services WHERE "appointmentId" = $1`, [appointmentId]).catch(() => undefined);
     await harness.dataSource.query(`DELETE FROM appointments WHERE id = $1`, [appointmentId]);
-    await harness.dataSource.query(`DELETE FROM customers WHERE "tenantId" = $1 AND phone = $2`, [seed.tenantA.id, '+15558880000']);
+    await harness.dataSource.query(`DELETE FROM customers WHERE "tenantId" = $1 AND phone = $2`, [seed.tenantA.id, '+966555880000']);
 
     await harness.dataSource.query(`DELETE FROM ai_conversations WHERE id = $1`, [conv.id]);
   }, 20_000);

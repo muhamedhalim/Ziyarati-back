@@ -63,7 +63,7 @@ import { JOB } from '../src/queue/queue.constants';
 const API = '/api/v1';
 const uniq = () => randomUUID().slice(0, 8);
 const phone = (n: number) =>
-  `+9665${String((Date.now() + n) % 100000000).padStart(8, '0')}`;
+  `+96655${String((Date.now() + n) % 10_000_000).padStart(7, '0')}`; // 55 prefix: always a valid Saudi mobile
 const email = () => `sim-${uniq()}@example.test`;
 
 async function cleanupSimTenant(e2e: E2eApp, tenantId: string): Promise<void> {

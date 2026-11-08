@@ -117,10 +117,10 @@ describe('F-25 — WhatsApp bot actor re-provisioning (regression)', () => {
     const avail = await step('search_public_availability', { branchId: full.branchId, staffId: full.doctorStaffIds.layla, daysAhead: 5 });
     await step('select_slot', { startAt: avail.days[0].slots[0].startAt });
     botActor.invalidate(full.tenantId);
-    const booked = await step('book_public_appointment', { fullName: 'Late Guest', phone: '966500900001' });
+    const booked = await step('book_public_appointment', { fullName: 'Late Guest', phone: '+966500900001' });
     observed.public_booking_after_expiry = booked;
     expect(booked.success).toBe(true);
-    const rows = await rt.harness.dataSource.query(`SELECT count(*)::int c FROM appointments a JOIN customers c ON c.id=a."customerId" WHERE c.phone='966500900001'`);
+    const rows = await rt.harness.dataSource.query(`SELECT count(*)::int c FROM appointments a JOIN customers c ON c.id=a."customerId" WHERE c.phone='+966500900001'`);
     expect(rows[0].c).toBe(1);
   });
 

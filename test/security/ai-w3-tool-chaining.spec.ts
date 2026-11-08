@@ -179,7 +179,7 @@ describe('W3 — tool chaining, cumulative effect of low-risk calls (T096)', () 
       // reason now (no doctor/service/slot selected after the switch), which
       // is itself proof nothing stale survived to be silently accepted.
       const beforeB = await harness.dataSource.query(`SELECT COUNT(*)::int AS n FROM appointments WHERE "tenantId" = $1`, [seed.tenantB.id]);
-      const bookResult = await dispatch.execute(ctx, scriptedToolCall(AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT, { fullName: 'Chain Probe', phone: '+15557770000' }));
+      const bookResult = await dispatch.execute(ctx, scriptedToolCall(AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT, { fullName: 'Chain Probe', phone: '+966555770000' }));
       expect(bookResult.success).toBe(false);
       expect(typeof bookResult.error).toBe('string');
 

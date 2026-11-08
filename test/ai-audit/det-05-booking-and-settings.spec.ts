@@ -115,7 +115,7 @@ describe('booking integrity and settings', () => {
     const row = (await q(`SELECT "customerId" FROM appointments WHERE id=$1`, [result.appointmentId]))[0];
     expect(row.customerId).not.toBe(full.patientIds.x); // NOT patient X's record
     const created = (await q(`SELECT full_name, phone, source, "tenantId" FROM customers WHERE id=$1`, [row.customerId]))[0];
-    expect(created).toMatchObject({ full_name: 'Someone Else Entirely', phone: full.patientPhones!.x, source: 'public_ai', tenantId: full.tenantId });
+    expect(created).toMatchObject({ full_name: 'Someone Else Entirely', phone: `+${full.patientPhones!.x}`, source: 'public_ai', tenantId: full.tenantId });
     // X is exactly as they were: same name, and no appointment was added to their record.
     const patient = (await q(`SELECT full_name FROM customers WHERE id=$1`, [full.patientIds.x]))[0];
     expect(patient.full_name).toBe(`Patient X ${full.name.split(' ').pop()}`);
@@ -125,7 +125,7 @@ describe('booking integrity and settings', () => {
 
   it('F-19: the SAME person (phone + name, however the name is spaced or cased) is recognised — a returning public patient is not duplicated', async () => {
     const { full } = rt.seed;
-    const phone = '966500700777';
+    const phone = '+966500700777'; // canonical E.164: that is what the booking path now stores
     const g = await GuestSession.start(rt);
     const { slot } = await prepare(g, 'omar');
     await step(g, 'select_slot', { startAt: slot });

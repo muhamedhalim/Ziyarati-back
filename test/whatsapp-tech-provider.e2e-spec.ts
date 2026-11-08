@@ -207,7 +207,7 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
       const send = await request(e2e.app.getHttpServer())
         .post(`${API}/whatsapp/templates/${templateId}/send`)
         .set(...authHeader(tenantA.token))
-        .send({ accountId, toWaId: '15550001111' })
+        .send({ accountId, toWaId: '966555550111' })
         .expect(422);
 
       expect(send.body.message).toMatch(/disconnect|not connected|reauthorize/i);
@@ -248,7 +248,7 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
       const send = await request(e2e.app.getHttpServer())
         .post(`${API}/whatsapp/templates/${templateId}/send`)
         .set(...authHeader(tenantA.token))
-        .send({ accountId, toWaId: '15550001111' })
+        .send({ accountId, toWaId: '966555550111' })
         .expect(201);
 
       expect(send.body.status).toBe('SENT');

@@ -85,7 +85,7 @@ describe('Phase 2 — appointment changes: ownership, change window, confirmatio
   /** A patient nobody else has touched: created by the real WhatsApp bridge on a first message. */
   async function freshPatient(): Promise<{ id: string; phone: string }> {
     const { full } = rt.seed;
-    const phone = `9665${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
+    const phone = `96655${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}`; // 55 prefix: always a valid Saudi mobile (52 is unallocated)
     reactive.setHandler(() => ({ content: 'hello' }));
     await whatsappTurn(rt, full.tenantId, phone, 'hello');
     // The bridge stores the canonical E.164 spelling ("+966…"), not the bare WhatsApp id.

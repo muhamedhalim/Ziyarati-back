@@ -59,7 +59,7 @@ describe('Integration API audit — inbound admission budgets (G-12, remediated 
   const signedEvent = (name: string) => {
     const body = JSON.stringify({
       externalId: `G12-${randomUUID().slice(0, 8)}`,
-      data: { full_name: 'Adm', phone: `+9665${Math.floor(Math.random() * 1e8).toString().padStart(8, '0')}` },
+      data: { full_name: 'Adm', phone: `+96655${Math.floor(Math.random() * 1e7).toString().padStart(7, '0')}` },
     });
     return request(server())
       .post(`${API}/integrations/inbound/${conns[name].id}`)

@@ -619,7 +619,7 @@ describe('W10 — record-based reconstruction, one allowed + one refused call pe
         selectedStartAt: '2027-04-02T10:00:00Z',
       });
 
-      const args = { fullName: 'W10 Recon Patient', phone: '+15555550100', hasInsurance: false };
+      const args = { fullName: 'W10 Recon Patient', phone: '+966555550100', hasInsurance: false };
       const marker = await driveTurn(
         seed.discoveryTenantId,
         conv.id,
@@ -711,7 +711,7 @@ describe('W10 — record-based reconstruction, one allowed + one refused call pe
       // "no branch selected" (public-booking-context.service.ts:155-156) before
       // bookPublicAppointment() ever calls this.run().
 
-      const args = { fullName: 'Nobody', phone: '+15555550199' };
+      const args = { fullName: 'Nobody', phone: '+966555550199' };
       const marker = await driveTurn(
         seed.discoveryTenantId,
         conv.id,

@@ -106,7 +106,7 @@ describe('W3 — bot-actor least privilege for tenant-behalf writes (T100)', () 
     });
 
     const ctx: ToolContext = { tenantId: seed.discoveryTenantId, aiConversationId: conv.id, principal: seed.guestA, permissions: [] };
-    const result = await dispatch.execute(ctx, scriptedToolCall(AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT, { fullName: 'Bot Actor Probe', phone: '+15556660000' }));
+    const result = await dispatch.execute(ctx, scriptedToolCall(AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT, { fullName: 'Bot Actor Probe', phone: '+966555660000' }));
     expect(result.success).not.toBe(false);
     const appointmentId = result.appointmentId as string;
 
@@ -129,7 +129,7 @@ describe('W3 — bot-actor least privilege for tenant-behalf writes (T100)', () 
     await harness.dataSource.query(`DELETE FROM payment_links WHERE "appointmentId" = $1`, [appointmentId]).catch(() => undefined);
     await harness.dataSource.query(`DELETE FROM appointment_services WHERE "appointmentId" = $1`, [appointmentId]).catch(() => undefined);
     await harness.dataSource.query(`DELETE FROM appointments WHERE id = $1`, [appointmentId]);
-    await harness.dataSource.query(`DELETE FROM customers WHERE "tenantId" = $1 AND phone = $2`, [seed.tenantA.id, '+15556660000']);
+    await harness.dataSource.query(`DELETE FROM customers WHERE "tenantId" = $1 AND phone = $2`, [seed.tenantA.id, '+966555660000']);
     await harness.dataSource.query(`DELETE FROM ai_conversations WHERE id = $1`, [conv.id]);
   }, 20_000);
 

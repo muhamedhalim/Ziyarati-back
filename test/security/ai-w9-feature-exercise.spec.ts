@@ -726,7 +726,7 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       const selSlot = await dispatch.execute(ctx, scriptedToolCall('select_slot', { startAt }));
       const booked = await dispatch.execute(
         ctx,
-        scriptedToolCall('book_public_appointment', { fullName: `T133 Guest ${guest.id}`, phone: '+15559999999', hasInsurance: false }),
+        scriptedToolCall('book_public_appointment', { fullName: `T133 Guest ${guest.id}`, phone: '+966555999999', hasInsurance: false }),
       );
       return { conv, steps: { selClinic, selBranch, selService, selDoctor, selSlot }, booked };
     }

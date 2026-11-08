@@ -91,7 +91,8 @@ const API = '/api/v1';
 type Res = request.Response;
 const uniq = () => randomUUID().slice(0, 8);
 let phoneSeq = 0;
-const phoneBase = 500_000_000 + Math.floor(Math.random() * 90_000_000);
+// 55xxxxxxx only: the integration API now rejects invalid numbers and prefix 52 is unallocated.
+const phoneBase = 550_000_000 + Math.floor(Math.random() * 9_000_000);
 const phone = () =>
   `+966${String(phoneBase + ++phoneSeq).padStart(9, '0')}`;
 const email = () => `audit-${uniq()}@example.test`;

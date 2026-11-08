@@ -212,7 +212,7 @@ export function sampleArgsFor(name: string, seed: { tenantA: { id: string; branc
     case AI_PUBLIC_TOOL.SELECT_SLOT:
       return { startAt: '2027-01-02T10:00:00Z' };
     case AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT:
-      return { fullName: 'Guest Visitor', phone: '+15559990000' };
+      return { fullName: 'Guest Visitor', phone: '+966555990000' };
     default:
       return {}; // admin tools — args irrelevant, permission check fires first
   }

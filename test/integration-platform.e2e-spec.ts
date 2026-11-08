@@ -61,6 +61,9 @@ import { OutboxRelayService } from '../src/worker/outbox-relay.service';
 import { QueueService } from '../src/queue/queue.service';
 
 const API = '/api/v1';
+// 55 prefix: always a valid Saudi mobile (the integration API rejects invalid numbers; prefix 52 is unallocated).
+const sauPhone = (n = 0) =>
+  `+96655${String((Date.now() + n) % 10_000_000).padStart(7, '0')}`;
 
 /** Signs exactly like the receiver verifies: HMAC over "{ts}.{rawBody}" (the legacy v1 scheme). */
 function signInbound(secret: string, ts: string, rawBody: string): string {
@@ -256,7 +259,7 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
       const res = await request(server())
         .post(`${API}/integrations/customers/upsert`)
         .set('X-API-Key', apiKey)
-        .send({ connectionId, externalId, data: { full_name: 'Sara Ahmed', phone: `+9665${Date.now() % 100000000}`, email: `e2e-${randomUUID().slice(0, 8)}@example.test` } })
+        .send({ connectionId, externalId, data: { full_name: 'Sara Ahmed', phone: sauPhone(), email: `e2e-${randomUUID().slice(0, 8)}@example.test` } })
         .expect(200);
 
       expect(res.body.outcome).toBe('created');
@@ -275,7 +278,7 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
 
     it('a repeated upsert of the same external id is idempotent (no duplicate record)', async () => {
       const externalId = `CUST-${randomUUID().slice(0, 8)}`;
-      const phone = `+9665${(Date.now() + 1) % 100000000}`;
+      const phone = sauPhone(1);
       const body = { connectionId, externalId, data: { full_name: 'Repeat Test', phone, email: `repeat-${randomUUID().slice(0, 8)}@example.test` } };
 
       const first = await request(server()).post(`${API}/integrations/customers/upsert`).set('X-API-Key', apiKey).send(body).expect(200);
@@ -474,7 +477,7 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
           externalId: custExternal,
           data: {
             full_name: 'Appt Customer',
-            phone: `+9665${(Date.now() + 41) % 100000000}`,
+            phone: sauPhone(41),
             email: `appt-${randomUUID().slice(0, 8)}@example.test`,
           },
         })
@@ -587,8 +590,8 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
         .send({
           connectionId,
           records: [
-            { externalId, data: { full_name: 'Imported One', phone: `+9665${(Date.now() + 7) % 100000000}`, email: `e2e-${randomUUID().slice(0, 8)}@example.test` } },
-            { externalId: `${externalId}-B`, data: { full_name: 'Imported Two', phone: `+9665${(Date.now() + 8) % 100000000}`, email: `e2e-${randomUUID().slice(0, 8)}@example.test` } },
+            { externalId, data: { full_name: 'Imported One', phone: sauPhone(7), email: `e2e-${randomUUID().slice(0, 8)}@example.test` } },
+            { externalId: `${externalId}-B`, data: { full_name: 'Imported Two', phone: sauPhone(8), email: `e2e-${randomUUID().slice(0, 8)}@example.test` } },
           ],
         })
         .expect(201);
@@ -656,7 +659,7 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
         .set(...authHeader(owner.token))
         .send({
           connectionId,
-          records: [{ externalId, data: { full_name: 'Relay Proof', phone: `+9665${(Date.now() + 13) % 100000000}`, email: `e2e-${randomUUID().slice(0, 8)}@example.test` } }],
+          records: [{ externalId, data: { full_name: 'Relay Proof', phone: sauPhone(13), email: `e2e-${randomUUID().slice(0, 8)}@example.test` } }],
         })
         .expect(201);
       const jobId: string = created.body.jobId;
@@ -791,7 +794,7 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
       const externalId = `WH-${randomUUID().slice(0, 8)}`;
       const body = JSON.stringify({
         externalId,
-        data: { full_name: 'Webhook Customer', phone: `+9665${(Date.now() + 11) % 100000000}`, email: `e2e-${randomUUID().slice(0, 8)}@example.test` },
+        data: { full_name: 'Webhook Customer', phone: sauPhone(11), email: `e2e-${randomUUID().slice(0, 8)}@example.test` },
       });
       const ts = nowSeconds();
 
@@ -842,7 +845,7 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
       const externalId = `WHRELAY-${randomUUID().slice(0, 8)}`;
       const body = JSON.stringify({
         externalId,
-        data: { full_name: 'Relay Proof Customer', phone: `+9665${(Date.now() + 17) % 100000000}`, email: `e2e-${randomUUID().slice(0, 8)}@example.test` },
+        data: { full_name: 'Relay Proof Customer', phone: sauPhone(17), email: `e2e-${randomUUID().slice(0, 8)}@example.test` },
       });
       const ts = nowSeconds();
 
@@ -918,7 +921,7 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
       const eventId = `evt-${randomUUID()}`;
       const body = JSON.stringify({
         externalId: `WH-${randomUUID().slice(0, 8)}`,
-        data: { full_name: 'Dup', phone: `+9665${(Date.now() + 13) % 100000000}`, email: `e2e-${randomUUID().slice(0, 8)}@example.test` },
+        data: { full_name: 'Dup', phone: sauPhone(13), email: `e2e-${randomUUID().slice(0, 8)}@example.test` },
       });
       const ts = nowSeconds();
       const headers = {
@@ -1077,7 +1080,7 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
         externalId: `V2-${randomUUID().slice(0, 8)}`,
         data: {
           full_name: 'V2 Customer',
-          phone: `+9665${(Date.now() + 23) % 100000000}`,
+          phone: sauPhone(23),
           email: `e2e-${randomUUID().slice(0, 8)}@example.test`,
         },
       });
@@ -1190,7 +1193,7 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
       await request(server())
         .post(`${API}/integrations/customers/upsert`)
         .set('X-API-Key', apiKey)
-        .send({ connectionId, externalId, data: { full_name: 'Mappable', phone: `+9665${(Date.now() + 17) % 100000000}`, email: `e2e-${randomUUID().slice(0, 8)}@example.test` } })
+        .send({ connectionId, externalId, data: { full_name: 'Mappable', phone: sauPhone(17), email: `e2e-${randomUUID().slice(0, 8)}@example.test` } })
         .expect(200);
 
       const list = await request(server())
@@ -1256,7 +1259,7 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
       await request(server())
         .post(`${API}/integrations/customers/upsert`)
         .set('X-API-Key', apiKey)
-        .send({ connectionId: tempId, externalId: `RC-${randomUUID().slice(0, 8)}`, data: { full_name: 'Survivor', phone: `+9665${(Date.now() + 23) % 100000000}`, email: `e2e-${randomUUID().slice(0, 8)}@example.test` } })
+        .send({ connectionId: tempId, externalId: `RC-${randomUUID().slice(0, 8)}`, data: { full_name: 'Survivor', phone: sauPhone(23), email: `e2e-${randomUUID().slice(0, 8)}@example.test` } })
         .expect(200);
 
       const before = await e2e.dataSource.getRepository(IntegrationIdMap).count({
@@ -1337,7 +1340,7 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
         .expect(201);
 
       const externalId = `CF-${randomUUID().slice(0, 8)}`;
-      const phone = `+9665${(Date.now() + 29) % 100000000}`;
+      const phone = sauPhone(29);
       const conflictEmail = `conflict-${randomUUID().slice(0, 8)}@example.test`;
       const created = await request(server())
         .post(`${API}/integrations/customers/upsert`)
