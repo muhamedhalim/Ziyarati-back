@@ -12,7 +12,6 @@ import { AppError, ErrorCode } from '../../common/errors';
 import { toCents } from '../../common/utils/money.util';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { QueueService } from '../../queue/queue.service';
-import { PERMISSION } from '../../rbac/rbac.constants';
 import {
   VISIT_PAYMENT_EVENT,
   VisitPaymentCollectedEvent,
@@ -37,7 +36,7 @@ import {
   APPOINTMENT_AUDIT_ACTION,
   AppointmentAuditService,
 } from './appointment-audit.service';
-import { AppointmentCaller, AppointmentsService } from './appointment.service';
+import { AppointmentCaller } from './appointment.service';
 
 /** Re-exported for callers that map a refusal reason (the same strings as before). */
 export const VISIT_PAYMENT_REFUSAL = INVOICE_REFUSAL;
@@ -57,8 +56,8 @@ export interface CheckoutPaymentInput {
 export interface VisitCheckoutPreview {
   appointmentId: string;
   appointmentStatus: AppointmentStatus;
-  /** This caller may end the session (the visit is CONFIRMED / IN_PROGRESS). */
-  completable: boolean;
+  /** No invoice exists yet and the consultation is concluded: the modal can issue it. */
+  issuable: boolean;
   /** A payment can be taken now (a balance is due and the visit is not insured). */
   collectable: boolean;
   /** Why the session cannot be ended / paid right now, when it cannot. */
@@ -69,8 +68,6 @@ export interface VisitCheckoutPreview {
 
 export interface VisitCheckoutResult {
   appointmentId: string;
-  /** `true` when THIS call ended the session. */
-  completed: boolean;
   /** `true` when THIS call issued the invoice. */
   invoiceCreated: boolean;
   payment: {
@@ -112,21 +109,15 @@ interface LockedVisit {
   branchId: string | null;
 }
 
-const COMPLETABLE: readonly AppointmentStatus[] = [
+/** A visit whose consultation the doctor has not concluded yet. */
+const OPEN_CONSULTATION: readonly AppointmentStatus[] = [
   AppointmentStatus.CONFIRMED,
   AppointmentStatus.IN_PROGRESS,
 ];
 
-/** Ending a session moves the visit to COMPLETED — same rule as the status route. */
-function mayCompleteVisit(permissions: readonly string[]): boolean {
-  return (
-    permissions.includes(PERMISSION.APPOINTMENTS_UPDATE) ||
-    permissions.includes(PERMISSION.APPOINTMENTS_STATUS_UPDATE)
-  );
-}
-
 /**
- * THE visit checkout: "end the session, issue the invoice, take the money" —
+ * THE visit checkout: "issue the invoice, take the money" for a visit whose
+ * consultation the doctor ALREADY concluded —
  * ONE backend use case behind the appointments page, the queue board, the
  * `mark-paid` shortcut and the further-payment route, so no screen carries its
  * own copy of the rules.
@@ -135,9 +126,10 @@ function mayCompleteVisit(permissions: readonly string[]): boolean {
  * appointments), however many instalments pay it. In one transaction it:
  *
  *  1. locks the appointment and applies tenant + branch scope (404 otherwise);
- *  2. ends the session through `AppointmentsService.applyStatusChangeInTx` —
- *     the same status logic as every other completion (sale ledger, queue entry
- *     closed, status log, history) — when the visit is CONFIRMED / IN_PROGRESS;
+ *  2. refuses a visit that is not COMPLETED (409 CONSULTATION_NOT_CONCLUDED):
+ *     checkout NEVER changes the appointment status or any clinical timestamp
+ *     (started_at / completed_at feed consultation duration and doctor
+ *     evaluation), only the doctor's existing completion flow does;
  *  3. issues the invoice from backend data only (`issueInvoiceForAppointment`);
  *  4. records the counter payment (`recordCounterPayment`) when one is due;
  *
@@ -154,7 +146,6 @@ export class VisitCheckoutService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly branchScope: BranchScopeService,
-    private readonly appointments: AppointmentsService,
     private readonly audit: AppointmentAuditService,
     private readonly emitter: EventEmitter2,
     private readonly queue: QueueService,
@@ -165,7 +156,7 @@ export class VisitCheckoutService {
   /** What the invoice modal shows: backend figures, nothing written. */
   async preview(
     tenantId: string,
-    caller: AppointmentCaller,
+    _caller: AppointmentCaller,
     appointmentId: string,
   ): Promise<VisitCheckoutPreview> {
     const visit = await this.readVisit(
@@ -179,12 +170,7 @@ export class VisitCheckoutService {
       appointmentId,
     );
 
-    const completable =
-      COMPLETABLE.includes(visit.status) &&
-      mayCompleteVisit(caller.permissions);
-    const endable =
-      visit.status === AppointmentStatus.COMPLETED ||
-      COMPLETABLE.includes(visit.status);
+    const endable = visit.status === AppointmentStatus.COMPLETED;
 
     let invoice: InvoiceView;
     if (liveInvoiceId) {
@@ -205,9 +191,6 @@ export class VisitCheckoutService {
     let reason: string | null = null;
     if (!endable)
       reason = this.notEndable(visit.status).publicContext?.reason as string;
-    else if (COMPLETABLE.includes(visit.status) && !completable) {
-      reason = 'NOT_PERMITTED_TO_COMPLETE';
-    }
     const collectable =
       reason === null &&
       !invoice.insured &&
@@ -217,7 +200,7 @@ export class VisitCheckoutService {
     return {
       appointmentId,
       appointmentStatus: visit.status,
-      completable,
+      issuable: !liveInvoiceId && endable,
       collectable,
       reason,
       invoice,
@@ -232,8 +215,6 @@ export class VisitCheckoutService {
     appointmentId: string,
     input: { payment?: CheckoutPaymentInput; idempotencyKey: string },
   ): Promise<VisitCheckoutResult> {
-    let previousStatus: AppointmentStatus | undefined;
-    let completed = false;
     let invoiceCreated = false;
     let payment: CounterPaymentResult | null = null;
     let invoiceId = '';
@@ -244,26 +225,10 @@ export class VisitCheckoutService {
       const visit = await this.lockVisit(manager, tenantId, appointmentId);
       branchId = visit.branchId;
 
-      // 1. End the session — the shared status logic — when it is still open.
-      if (COMPLETABLE.includes(visit.status)) {
-        if (!mayCompleteVisit(caller.permissions)) {
-          throw new AppError(ErrorCode.FORBIDDEN, {
-            message: 'You may not end this session',
-            publicContext: { reason: 'NOT_PERMITTED_TO_COMPLETE' },
-          });
-        }
-        previousStatus = await this.appointments.applyStatusChangeInTx(
-          manager,
-          tenantId,
-          caller.id,
-          appointmentId,
-          {
-            status: AppointmentStatus.COMPLETED,
-            note: 'Session ended (checkout)',
-          },
-        );
-        completed = true;
-      } else if (visit.status !== AppointmentStatus.COMPLETED) {
+      // 1. Invoicing never ends a consultation: only a visit the doctor has
+      //    already completed can be invoiced. No status change, no clinical
+      //    timestamp write happens anywhere below.
+      if (visit.status !== AppointmentStatus.COMPLETED) {
         throw this.notEndable(visit.status);
       }
 
@@ -307,16 +272,7 @@ export class VisitCheckoutService {
       }
     });
 
-    // After the commit: status audit + event, payment audit + event, PDF.
-    if (completed) {
-      await this.appointments.afterStatusChange(
-        tenantId,
-        caller.id,
-        appointmentId,
-        AppointmentStatus.COMPLETED,
-        previousStatus,
-      );
-    }
+    // After the commit: payment audit + event, PDF.
     const paid = payment as CounterPaymentResult | null;
     if (paid && !paid.replay) {
       await this.afterPayment(
@@ -332,7 +288,6 @@ export class VisitCheckoutService {
 
     return {
       appointmentId,
-      completed,
       invoiceCreated,
       payment: paid ? this.toPayment(paid) : null,
       invoice: await loadInvoiceView(this.dataSource, tenantId, invoiceId),
@@ -629,6 +584,13 @@ export class VisitCheckoutService {
   }
 
   private notEndable(status: AppointmentStatus): AppError {
+    if (OPEN_CONSULTATION.includes(status)) {
+      return new AppError(ErrorCode.CONFLICT, {
+        message:
+          'The consultation has not been concluded yet; it cannot be invoiced',
+        publicContext: { reason: 'CONSULTATION_NOT_CONCLUDED', state: status },
+      });
+    }
     return status === AppointmentStatus.PENDING_PAYMENT
       ? new AppError(ErrorCode.CONFLICT, {
           message:

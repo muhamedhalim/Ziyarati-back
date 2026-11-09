@@ -170,7 +170,6 @@ describe('Sales ledger (D1/D4) — real Postgres', () => {
     pay = new VisitCheckoutService(
       ds,
       { resolveCurrent: async () => ({}), isAllowed: () => true } as never,
-      {} as never, // AppointmentsService: markPaid never completes a visit
       { record: async () => undefined } as never,
       { emit: () => undefined } as never,
       { enqueueAnalyticsInvoiceDocument: async () => undefined } as never,
