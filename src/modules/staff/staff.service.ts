@@ -26,7 +26,7 @@ import { UpdateStaffDto } from './dto/update-staff.dto';
 import { QueryStaffDto } from './dto/query-staff.dto';
 import { AssignServicesDto } from './dto/assign-services.dto';
 import { AssignBranchesDto } from './dto/assign-branches.dto';
-import { CreateStaffWithNewUserDto } from './dto/create-staff-with-new-user.dto';
+import { CreateStaffWithNewUserDto, isTitleRequired } from './dto/create-staff-with-new-user.dto';
 
 import { AuthService } from '../auth/auth.service';
 import { RolesService } from '../auth/roles.service';
@@ -475,7 +475,8 @@ export class StaffService {
           manager.getRepository(StaffProfile).create({
             tenant: { id: tenantId } as Tenant,
             user: { id: user.id } as User,
-            title: dto.title,
+            // A receptionist has no public job title: ignore any value sent.
+            title: isTitleRequired(assignedRole.slug) ? dto.title : undefined,
             bio: dto.bio,
             avatar_storage_key: dto.avatarStorageKey,
             employee_number: dto.employeeNumber?.trim() || null,

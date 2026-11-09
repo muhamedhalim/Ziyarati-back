@@ -33,6 +33,8 @@ import { WorkingHoursController } from './working-hours.controller';
 import { AuthModule } from '../auth/auth.module';
 import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
 import { StorageModule } from '../storage/storage.module';
+import { StaffImportController } from './staff-import.controller';
+import { StaffImportService } from './staff-import.service';
 
 /**
  * Staff Domain.
@@ -78,9 +80,10 @@ import { StorageModule } from '../storage/storage.module';
     SubscriptionBillingModule,
     StorageModule,
   ],
-  controllers: [StaffController, WorkingHoursController],
+  controllers: [StaffImportController, StaffController, WorkingHoursController],
   providers: [
     StaffService,
+    StaffImportService,
     StaffAccessService,
     StaffScheduleService,
     StaffTimeOffService,

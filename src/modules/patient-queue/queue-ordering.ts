@@ -26,6 +26,31 @@ export interface OrderableQueueEntry {
   arrivedAt: Date | null;
   /** Set by Skip: sorts after every entry without it (in-consultation excepted). */
   movedToBackAt?: Date | null;
+  /**
+   * When the turn concluded (read-only, never written here). Concluded entries
+   * sit at the bottom ordered by it, so the latest finisher is last.
+   */
+  endedAt?: Date | null;
+}
+
+/** Turns that are over: they leave the order and sink to the bottom. */
+export const CONCLUDED_QUEUE_STATES: readonly QueueState[] = [
+  QueueState.COMPLETED,
+  QueueState.NO_SHOW,
+  QueueState.CANCELLED,
+];
+
+/**
+ * Display tier. The patient being seen right now is always on top, the rest of
+ * the live line follows, anything neither live nor over (a legacy SKIPPED row)
+ * comes next, and concluded turns close the list. Derived at read time only —
+ * a status change re-sorts the very next read, nothing is stored or renumbered.
+ */
+function tier(state: QueueState): number {
+  if (state === QueueState.IN_CONSULTATION) return 0;
+  if (ACTIVE_QUEUE_ORDER_STATES.includes(state)) return 1;
+  if (CONCLUDED_QUEUE_STATES.includes(state)) return 3;
+  return 2;
 }
 
 export interface OrderedQueueEntry<T extends OrderableQueueEntry> {
@@ -51,6 +76,14 @@ export function orderQueueEntries<T extends OrderableQueueEntry>(
       ? e.movedToBackAt.getTime()
       : null;
   const sorted = [...entries].sort((a, b) => {
+    const ta = tier(a.state);
+    const tb = tier(b.state);
+    if (ta !== tb) return ta - tb;
+    if (ta === 3) {
+      const ea = (a.endedAt ?? a.appointmentStartAt).getTime();
+      const eb = (b.endedAt ?? b.appointmentStartAt).getTime();
+      if (ea !== eb) return ea - eb;
+    }
     const ba = backAt(a);
     const bb = backAt(b);
     if ((ba === null) !== (bb === null)) return ba === null ? -1 : 1;

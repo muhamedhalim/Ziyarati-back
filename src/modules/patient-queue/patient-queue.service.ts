@@ -411,6 +411,7 @@ export class PatientQueueService {
         appointmentStartAt: row.appointment.start_at,
         arrivedAt: row.arrived_at,
         movedToBackAt: row.moved_to_back_at ?? null,
+        endedAt: row.ended_at ?? null,
         row,
       }),
     );
@@ -551,6 +552,7 @@ export class PatientQueueService {
                 state: e.state,
                 arrivedAt: e.arrived_at,
                 movedToBackAt: e.moved_to_back_at ?? null,
+                endedAt: e.ended_at ?? null,
               }
             : null,
           a,

@@ -123,3 +123,21 @@ describe('orderQueueEntries (T171, FR-Q008)', () => {
     ]);
   });
 });
+
+describe('orderQueueEntries — turn tiers', () => {
+  it('in-consultation first; concluded last by end time; positions only for the live line', () => {
+    const a = entry('a-wait', QueueState.WAITING, '09:00', '08:50');
+    const b = entry('b-live', QueueState.IN_CONSULTATION, '10:00', '09:30');
+    const c = {
+      ...entry('c-done', QueueState.COMPLETED, '08:00', '07:50'),
+      endedAt: new Date('2032-04-14T09:00:00.000Z'),
+    };
+    const d = {
+      ...entry('d-done', QueueState.COMPLETED, '07:00', '06:50'),
+      endedAt: new Date('2032-04-14T09:30:00.000Z'),
+    };
+    const r = orderQueueEntries([c, a, d, b]);
+    expect(r.map((x) => x.entry.id)).toEqual(['b-live', 'a-wait', 'c-done', 'd-done']);
+    expect(r.map((x) => x.position)).toEqual([1, 2, null, null]);
+  });
+});

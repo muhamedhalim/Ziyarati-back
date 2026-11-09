@@ -162,3 +162,56 @@ describe('skip before arrival (NOT_ARRIVED)', () => {
     expect(ids(withSkip as never).filter((i) => i !== 'x')).toEqual(ids(base));
   });
 });
+
+describe('turn-status ordering (in-consultation on top, concluded at the bottom)', () => {
+  const COMPLETED = AppointmentStatus.COMPLETED;
+  const ids = (rows: ReturnType<typeof orderDayRows>) =>
+    rows.map((o) => o.row.appointment.id);
+
+  it('the patient being seen moves to the top even when they were booked later', () => {
+    const rows = [
+      { appointment: appt('w1', 9), entry: entry('e1', QueueState.WAITING, 9) },
+      {
+        appointment: appt('now', 10, AppointmentStatus.IN_PROGRESS),
+        entry: entry('e2', QueueState.IN_CONSULTATION, 10),
+      },
+      { appointment: appt('w2', 11), entry: entry('e3', QueueState.WAITING, 11) },
+    ];
+    const out = orderDayRows(rows, at(12));
+    expect(ids(out)).toEqual(['now', 'w1', 'w2']);
+    expect(out.map((o) => o.position)).toEqual([1, 2, 3]);
+  });
+
+  it('a concluded turn sinks below everyone, expected patients included', () => {
+    const rows = [
+      { appointment: appt('done', 8, COMPLETED), entry: entry('e0', QueueState.COMPLETED, 8) },
+      { appointment: appt('exp', 14), entry: null },
+      { appointment: appt('w1', 9), entry: entry('e1', QueueState.WAITING, 9) },
+    ];
+    const out = orderDayRows(rows, at(12));
+    expect(ids(out)).toEqual(['w1', 'exp', 'done']);
+    expect(out[2].position).toBeNull();
+  });
+
+  it('several concluded turns: the latest finisher is last, and no time is rewritten', () => {
+    const first = { ...entry('e1', QueueState.COMPLETED, 8), endedAt: at(9) };
+    const second = { ...entry('e2', QueueState.COMPLETED, 8), endedAt: at(10) };
+    const rows = [
+      { appointment: appt('b', 8, COMPLETED), entry: second },
+      { appointment: appt('a', 9, COMPLETED), entry: first },
+    ];
+    expect(ids(orderDayRows(rows, at(12)))).toEqual(['a', 'b']);
+    expect(first.endedAt).toEqual(at(9));
+    expect(second.arrivedAt).toEqual(at(8));
+  });
+
+  it('re-sorts on the next read when status changes: WAITING → IN_CONSULTATION → COMPLETED', () => {
+    const board = (s1: QueueState, a1: AppointmentStatus) => [
+      { appointment: appt('p1', 9, a1), entry: entry('e1', s1, 9) },
+      { appointment: appt('p2', 10), entry: entry('e2', QueueState.WAITING, 10) },
+    ];
+    expect(ids(orderDayRows(board(QueueState.WAITING, AppointmentStatus.CONFIRMED), at(12)))).toEqual(['p1', 'p2']);
+    expect(ids(orderDayRows(board(QueueState.IN_CONSULTATION, AppointmentStatus.IN_PROGRESS), at(12)))).toEqual(['p1', 'p2']);
+    expect(ids(orderDayRows(board(QueueState.COMPLETED, COMPLETED), at(12)))).toEqual(['p2', 'p1']);
+  });
+});

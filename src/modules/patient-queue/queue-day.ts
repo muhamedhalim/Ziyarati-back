@@ -27,6 +27,8 @@ export interface DayEntryInput {
   state: QueueState;
   arrivedAt: Date | null;
   movedToBackAt?: Date | null;
+  /** When the turn concluded; only used to order concluded rows. */
+  endedAt?: Date | null;
 }
 
 /**
@@ -102,6 +104,7 @@ export function orderDayRows<T extends DayRowDraft>(
       appointmentStartAt: r.row.appointment.startAt,
       arrivedAt: (r.row.entry as DayEntryInput).arrivedAt,
       movedToBackAt: (r.row.entry as DayEntryInput).movedToBackAt ?? null,
+      endedAt: (r.row.entry as DayEntryInput).endedAt ?? null,
     })),
     now,
   );
@@ -117,8 +120,16 @@ export function orderDayRows<T extends DayRowDraft>(
     };
   });
 
+  // Live line first (in-consultation on top), then patients still expected,
+  // and concluded turns (completed / no-show / cancelled) closing the board.
   const rank = (r: DayRowOrdered<T>): number =>
-    r.position !== null ? 0 : r.attendance === 'EXPECTED' ? 2 : 1;
+    r.position !== null
+      ? 0
+      : r.attendance === QueueState.SKIPPED
+        ? 1
+        : r.attendance === 'EXPECTED'
+          ? 2
+          : 3;
 
   return result.sort((a, b) => {
     const ra = rank(a);
@@ -132,6 +143,12 @@ export function orderDayRows<T extends DayRowDraft>(
       const bb = skippedAt(b.row.entry);
       if ((ba === null) !== (bb === null)) return ba === null ? -1 : 1;
       if (ba !== null && bb !== null && ba !== bb) return ba - bb;
+    }
+    if (ra === 3) {
+      // Concluded: the latest finisher is last. Read-only — no time is written.
+      const ea = (a.row.entry?.endedAt ?? a.row.appointment.startAt).getTime();
+      const eb = (b.row.entry?.endedAt ?? b.row.appointment.startAt).getTime();
+      if (ea !== eb) return ea - eb;
     }
     const d =
       a.row.appointment.startAt.getTime() - b.row.appointment.startAt.getTime();

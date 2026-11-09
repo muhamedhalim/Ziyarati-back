@@ -1,4 +1,4 @@
-import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsEmail, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsEmail, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { BULK_IDS_MAX, MEDIUM_TEXT_MAX } from '../../../common/validators/limits';
 import { ValidOptionalPhone } from '../../../common/validators/phone';
 import {
@@ -21,6 +21,10 @@ import { CUSTOM_ROLE_SENTINEL, ROLE } from '../../../rbac/rbac.constants';
  * Tenant scoping: no `tenantId`. The tenant comes from the authenticated
  * principal.
  */
+/** `roleSlug` omitted means `receptionist` (the documented default). */
+export const isTitleRequired = (roleSlug?: string): boolean =>
+  (roleSlug ?? ROLE.RECEPTIONIST) !== ROLE.RECEPTIONIST;
+
 export class CreateStaffWithNewUserDto {
   // ── Account ──────────────────────────────────────────────────────────── //
 
@@ -78,13 +82,15 @@ export class CreateStaffWithNewUserDto {
   // ── Professional profile ─────────────────────────────────────────────── //
 
   @ApiProperty({
-    description: 'Professional title shown to customers.',
+    description:
+      'Professional title shown to customers. Required for every role except `receptionist` (front-desk staff have no public job title; a value sent for a receptionist is ignored).',
     example: 'Senior Dermatologist',
     maxLength: 255,
   })
+  @ValidateIf((o: CreateStaffWithNewUserDto) => isTitleRequired(o.roleSlug))
   @IsString()
   @MaxLength(255)
-  title!: string;
+  title?: string;
 
   @ApiPropertyOptional({
     description: 'Short biography / profile description.',
