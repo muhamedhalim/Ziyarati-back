@@ -9,6 +9,7 @@ import { Customer } from '../../../entities/CRM/Customer';
 import { Service } from '../../../entities/Services/Service';
 import { StaffProfile } from '../../../entities/Staff/StaffProfile';
 import { Appointment } from '../../../entities/Calendar&Appointments/Appointment';
+import { AppointmentSource } from '../../../entities/enums';
 import { AppError, ErrorCode } from '../../../common/errors';
 import { CustomerService } from '../../crm/customer.service';
 import { CreateCustomerDto } from '../../crm/dto/create-customer.dto';
@@ -1177,6 +1178,12 @@ export class IntegrationUpsertService {
           endAt: data.endAt,
           serviceIds,
           notes: data.notes,
+          // Provenance is decided HERE, by the trusted integration path — never
+          // by the payload (`source` is a protected field, rejected with 422 in
+          // source-of-truth.ts). Every external booking — API-key upsert,
+          // inbound webhook event, bulk import job, conflict re-apply — funnels
+          // through this one adapter, so one stamp covers all of them.
+          source: AppointmentSource.PLATFORM,
         } as unknown as CreateAppointmentDto);
         return { id: created.id };
       },

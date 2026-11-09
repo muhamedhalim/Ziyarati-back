@@ -8,6 +8,7 @@ import {
   UPSERT_OUTCOME,
 } from '../integration-platform.constants';
 import { AppError, ErrorCode } from '../../../common/errors';
+import { AppointmentSource } from '../../../entities/enums';
 
 const TENANT = 't-1';
 const CONN = 'c-1';
@@ -307,6 +308,30 @@ describe('F10 / F11 — timestamps and no-op detection on appointments', () => {
         TENANT, USER, expect.objectContaining({ startAt: '2026-10-28T07:00:00.000Z', branchId: 'br-1' }),
       );
     }
+  });
+
+  it('stamps every externally created appointment with source PLATFORM (never MANUAL)', async () => {
+    const t = build({ mapping: null, extraMaps: { [`${CUSTOMER}:EXT-CU`]: 'cu-1', 'staff:EXT-ST': 'st-1' } });
+    await t.svc.upsertOne(
+      TENANT, APPT, CONN, CONFLICT_POLICY.REJECT_AND_REPORT, 'EXT-NEW',
+      { startAt: '2026-10-28T10:00:00+03:00', branchId: 'br-1', customerExternalId: 'EXT-CU', staffExternalId: 'EXT-ST', serviceIds: ['sv-1'] },
+      ACTOR, { safe: false },
+    );
+    expect(t.appointmentsSvc.create).toHaveBeenCalledWith(
+      TENANT, USER, expect.objectContaining({ source: AppointmentSource.PLATFORM }),
+    );
+  });
+
+  it('ignores a client-supplied source: the payload is rejected (422) and nothing is created', async () => {
+    const t = build({ mapping: null, extraMaps: { [`${CUSTOMER}:EXT-CU`]: 'cu-1', 'staff:EXT-ST': 'st-1' } });
+    await expect(
+      t.svc.upsertOne(
+        TENANT, APPT, CONN, CONFLICT_POLICY.REJECT_AND_REPORT, 'EXT-NEW',
+        { startAt: '2026-10-28T10:00:00+03:00', branchId: 'br-1', customerExternalId: 'EXT-CU', staffExternalId: 'EXT-ST', serviceIds: ['sv-1'], source: 'WHATSAPP_BOT' },
+        ACTOR, { safe: false },
+      ),
+    ).rejects.toBeInstanceOf(AppError);
+    expect(t.appointmentsSvc.create).not.toHaveBeenCalled();
   });
 
   it('F05: branchExternalId is not a thing — a missing branchId is a 422 missing_dependency', async () => {
