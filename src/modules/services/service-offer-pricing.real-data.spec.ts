@@ -21,10 +21,7 @@ import { SeedDataSource } from '../../seed/data-source';
 import { AppointmentsService } from '../appointment/appointment.service';
 import { ServiceService } from './service.service';
 import { effectivePriceSql, resolveEffectivePrice } from './service-pricing';
-import {
-  buildVisitInvoiceDraft,
-  issueInvoiceForAppointment,
-} from '../payments/invoice-collection';
+import { issueInvoiceForAppointment } from '../payments/invoice-collection';
 import { recordSaleForCompletedVisit } from '../consultation-sales/consultation-sales.service';
 import { CreateAppointmentDto } from '../appointment/dto/create-appointment.dto';
 import { CreateServiceDto } from './dto/create-service.dto';

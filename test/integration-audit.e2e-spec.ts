@@ -390,7 +390,9 @@ describe('Integration API — E2E audit (documented contract vs implementation)'
         email: staffEmail,
         fullName: 'Audit Dentist',
         title: 'Audit Dentist',
-        roleSlug: 'receptionist',
+        // A bookable clinician: a receptionist has no public job title, so the
+        // staff listing (and the title lookup below) would not carry one.
+        roleSlug: 'doctor',
         branchIds: [branchId],
         primaryBranchId: branchId,
       },
