@@ -117,6 +117,10 @@ describe('Visit checkout — HTTP e2e', () => {
     return { id: appt.id, customerId: customer.id, doctorToken: staff.token };
   };
 
+  /** Checkout never ends a consultation: only a visit the doctor already COMPLETED can be invoiced. */
+  const makeCompleted = (total: number) =>
+    makeVisit(total, AppointmentStatus.COMPLETED);
+
   const http = () => request(e2e.app.getHttpServer());
   const post = (tok: string, url: string, body: object = {}, key?: string) => {
     const r = http()
@@ -198,15 +202,15 @@ describe('Visit checkout — HTTP e2e', () => {
   });
 
   describe('end session + partial payments', () => {
-    it('the preview shows the DATABASE fee; the receptionist ends the session with a part payment, then pays the rest on the SAME invoice', async () => {
-      const v = await makeVisit(1000);
+    it('the preview shows the DATABASE fee; the receptionist invoices the completed visit with a part payment, then pays the rest on the SAME invoice', async () => {
+      const v = await makeCompleted(1000);
 
       const pv = await get(
         receptionist,
         `/appointments/${v.id}/checkout`,
       ).expect(200);
       const preview = pv.body.data ?? pv.body;
-      expect(preview.completable).toBe(true);
+      expect(preview).toMatchObject({ issuable: true, reason: null });
       expect(preview.invoice).toMatchObject({
         id: null,
         total: 1000,
@@ -220,7 +224,7 @@ describe('Visit checkout — HTTP e2e', () => {
         'e2e-1',
       ).expect(200);
       const a = first.body.data ?? first.body;
-      expect(a.completed).toBe(true);
+      expect(a.invoiceCreated).toBe(true);
       expect(a.invoice).toMatchObject({
         total: 1000,
         paid: 400,
@@ -266,7 +270,7 @@ describe('Visit checkout — HTTP e2e', () => {
     });
 
     it('the Idempotency-Key is REQUIRED, and a repeat with the same key returns the same payment', async () => {
-      const v = await makeVisit(200);
+      const v = await makeCompleted(200);
       await post(receptionist, `/appointments/${v.id}/checkout`, {
         payment: { method: 'cash', amount: '200.00' },
       }).expect(400);
@@ -296,7 +300,7 @@ describe('Visit checkout — HTTP e2e', () => {
     });
 
     it('a burst of identical requests records ONE payment and ONE invoice', async () => {
-      const v = await makeVisit(300);
+      const v = await makeCompleted(300);
       const body = { payment: { method: 'cash', amount: '300.00' } };
       const results = await Promise.all(
         Array.from({ length: 6 }, () =>
@@ -313,7 +317,7 @@ describe('Visit checkout — HTTP e2e', () => {
     });
 
     it('the request cannot set a price: extra fields are rejected and a malformed amount is a 400', async () => {
-      const v = await makeVisit(500);
+      const v = await makeCompleted(500);
       await post(
         receptionist,
         `/appointments/${v.id}/checkout`,
@@ -351,8 +355,8 @@ describe('Visit checkout — HTTP e2e', () => {
       ).toBe(0);
     });
 
-    it('an amount above the fee is a 422 and the session is NOT ended', async () => {
-      const v = await makeVisit(250);
+    it('an amount above the fee is a 422 and nothing is recorded', async () => {
+      const v = await makeCompleted(250);
       await post(
         receptionist,
         `/appointments/${v.id}/checkout`,
@@ -362,13 +366,42 @@ describe('Visit checkout — HTTP e2e', () => {
       const row = await e2e.dataSource
         .getRepository(Appointment)
         .findOneByOrFail({ id: v.id });
+      expect(row.status).toBe(AppointmentStatus.COMPLETED);
+      const n = await e2e.dataSource.query(
+        `SELECT (SELECT count(*) FROM payments WHERE "appointmentId" = $1)::int AS p,
+                (SELECT count(*) FROM invoices WHERE "appointmentId" = $1)::int AS i`,
+        [v.id],
+      );
+      expect(n[0]).toEqual({ p: 0, i: 0 });
+    });
+
+    it('a visit the doctor has not concluded is refused (409) and checkout changes nothing', async () => {
+      const v = await makeVisit(400); // CONFIRMED: consultation still open
+      await get(receptionist, `/appointments/${v.id}/checkout`).expect(409);
+      const res = await post(
+        receptionist,
+        `/appointments/${v.id}/checkout`,
+        { payment: { method: 'cash', amount: '400.00' } },
+        'open-1',
+      ).expect(409);
+      expect(JSON.stringify(res.body)).toContain('CONSULTATION_NOT_CONCLUDED');
+      const row = await e2e.dataSource
+        .getRepository(Appointment)
+        .findOneByOrFail({ id: v.id });
       expect(row.status).toBe(AppointmentStatus.CONFIRMED);
+      expect(row.completed_at ?? null).toBeNull();
+      const n = await e2e.dataSource.query(
+        `SELECT (SELECT count(*) FROM payments WHERE "appointmentId" = $1)::int AS p,
+                (SELECT count(*) FROM invoices WHERE "appointmentId" = $1)::int AS i`,
+        [v.id],
+      );
+      expect(n[0]).toEqual({ p: 0, i: 0 });
     });
   });
 
   describe('invoice reads', () => {
     it('the receptionist reads an invoice and a patient summary (collect permission) but not the clinic-wide list; the owner reads all; another clinic gets 404', async () => {
-      const v = await makeVisit(700);
+      const v = await makeCompleted(700);
       const done = await post(
         receptionist,
         `/appointments/${v.id}/checkout`,
