@@ -125,14 +125,24 @@ resource "aws_ecs_task_definition" "api" {
   }
 
   container_definitions = jsonencode([{
-    name                   = "api"
-    image                  = local.image
-    essential              = true
-    portMappings           = [{ containerPort = var.container_port, protocol = "tcp", name = "http" }]
-    environment            = local.to_env.api
-    secrets                = local.api_secrets
-    logConfiguration       = local.log_options.api
-    stopTimeout            = 60
+    name             = "api"
+    image            = local.image
+    essential        = true
+    portMappings     = [{ containerPort = var.container_port, protocol = "tcp", name = "http" }]
+    environment      = local.to_env.api
+    secrets          = local.api_secrets
+    logConfiguration = local.log_options.api
+    stopTimeout      = 60
+    # T-305 (audit F-23): ECS ignores the Dockerfile HEALTHCHECK, so without this a wedged process that still
+    # holds its port is only noticed by the ALB. /api/v1/health is the raw liveness handler in main.ts (no DB,
+    # no Redis), so a dependency blip cannot restart every task. Opt-in: flip after reviewing the plan.
+    healthCheck = var.api_container_health_check ? {
+      command     = ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:'+(process.env.PORT||${var.container_port})+'/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval    = 30
+      timeout     = 10
+      retries     = 3
+      startPeriod = 90
+    } : null
     readonlyRootFilesystem = local.readonly_root
     mountPoints            = local.tmp_mount
     linuxParameters        = { initProcessEnabled = var.enable_execute_command }

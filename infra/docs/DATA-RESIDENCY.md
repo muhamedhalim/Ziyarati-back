@@ -43,7 +43,7 @@ official verification, `VC` needs vendor confirmation, `CV` needs code verificat
 
 | Area | Fact | How verified |
 |---|---|---|
-| Database | RDS `zt-production-pg`, PostgreSQL 17.9, Multi-AZ, storage encrypted with a KMS key, not publicly accessible, 14-day automated backups, 8 automated snapshots, Performance Insights on. Instance class is `db.t3.medium` | `rds describe-db-instances`, `describe-db-snapshots` |
+| Database | RDS `zt-production-pg`, PostgreSQL 17.9, **single-AZ** (`MultiAZ=false`, owner-approved cost cut 2026-10-16; audit F-14), storage encrypted with a KMS key, not publicly accessible, 35-day point-in-time recovery plus a daily AWS Backup plan (8 recovery points), Performance Insights on. Instance class is `db.t3.small` | `rds describe-db-instances`, `describe-db-snapshots` |
 | Database host in use | The `zt/production/database-url` secret points at `zt-production-pg.…eu-central-1.rds.amazonaws.com` | Secrets Manager (host only read) |
 | Cache / queue | ElastiCache Valkey `zt-production-valkey` (replication group), Multi-AZ, at-rest and in-transit encryption on, `cache.t4g.small`; the `redis-url` secret points at `….euc1.cache.amazonaws.com` | `elasticache describe-replication-groups`, Secrets Manager |
 | Compute | ECS cluster `zt-production`, API task definition `zt-production-api:16`; `STORAGE_PROVIDER=s3`, `EMAIL_PROVIDER=ses`, `PAYMENT_PROVIDER=tap`, `TAP_ENV=live`, `S3_BUCKET=zt-production-uploads-270370109141` | `ecs describe-task-definition` |
@@ -68,7 +68,7 @@ official verification, `VC` needs vendor confirmation, `CV` needs code verificat
 | Single-Region KMS keys, no S3/RDS/Valkey/secret replication constructs | yes, module tests | consistent with A.2 (single-Region resources); replication not observed |
 | Organisation SCP module | yes, tested | **not applied** (no Organization) |
 | Application minimisation (AI minimiser, vision gate, WhatsApp/e-mail policy, job and log scrubbing) | yes, `npx jest` | code is deployed; effective flag values in the running task were **not** all read (AI flags use code defaults unless set) |
-| Backup copy to another Region | gated by `approved_dr_destinations` (empty) | none: no AWS Backup plan found, no cross-Region copy |
+| Backup copy to another Region | gated by `approved_dr_destinations` (empty) | none: an in-Region AWS Backup plan (RDS only) exists, no cross-Region copy |
 
 ### A.4 Not verified / still open (read this before relying on the document)
 
@@ -210,7 +210,7 @@ Column 2 shows what 2026-10-15 evidence exists for `eu-central-1`.
 
 | Check | `eu-central-1` evidence |
 |---|---|
-| RDS PostgreSQL (major version, Multi-AZ, PITR, backups) | Verified: PG 17.9, Multi-AZ, 14-day backups |
+| RDS PostgreSQL (major version, Multi-AZ, PITR, backups) | Verified 2026-11-09: PG 17.9, **single-AZ**, 35-day PITR, daily AWS Backup |
 | ECS + Fargate | Verified: cluster and services exist |
 | ElastiCache Valkey (TLS, Multi-AZ) | Verified |
 | S3 (versioning), KMS, Secrets Manager | Verified (versioning enabled, SSE-KMS, secrets present) |
@@ -218,7 +218,7 @@ Column 2 shows what 2026-10-15 evidence exists for `eu-central-1`.
 | ALB, regional WAF, ACM | Verified: ALB resolves, web ACL `zt-production-api`, certificate issued |
 | ECR, SQS, SNS, EventBridge, GuardDuty | Verified: all exist. IAM Access Analyzer not checked |
 | SES | Verified: domain verified, DKIM success, production access on |
-| AWS Backup for RDS | **Not in use**: no backup plan found (RDS native automated backups only) |
+| AWS Backup for RDS | In use (verified 2026-11-09): daily plan, 8 recovery points, vault in the same account and KMS key (audit F-05); the uploads bucket is not in the selection yet |
 | VPC interface endpoints (`interface_endpoint_services`) | Not verified (opt-in; SES endpoint name unverified) |
 | Three usable Availability Zones | Not verified |
 | Service-managed storage documented as in-Region (snapshots, Performance Insights, ElastiCache snapshots) | Not verified against AWS documentation |
@@ -255,7 +255,7 @@ PD personal · SD sensitive identifiers · HD health · AU authentication · PY 
 | F2 | Browser → Vercel → backend `/api/*` | **every REST body** (PD, SD, HD, AU, PY) | yes | `vercel` | Direct API routing exists: with `NEXT_PUBLIC_API_BASE_URL` set the browser calls the API host and no `/api` rewrite is registered. **Whether the Vercel project sets it is not verified**; the default is the proxy | built, off; **Not verified** |
 | F3 | Browser → Vercel Analytics | URL paths, device data | yes | `vercel` | Mounted on public routes only | built; `CV` that public URLs carry no identifiers |
 | F4 | Browser → backend WebSocket (AI chat) | chat turns (PD, HD) | yes (API is in Frankfurt) | `aws` | Origin / Fetch-Metadata admission, guest room isolation | built; hosting open |
-| F5 | Backend → PostgreSQL | system of record, embeddings | yes (`eu-central-1`) | `aws` | RDS Multi-AZ, KMS at rest, TLS, 14-day backups (**Verified**) | live; hosting decision open (L1/L2) |
+| F5 | Backend → PostgreSQL | system of record, embeddings | yes (`eu-central-1`) | `aws` | RDS single-AZ, KMS at rest, TLS, 35-day PITR + daily AWS Backup (**Verified** 2026-11-09) | live; hosting decision open (L1/L2) |
 | F6 | Backend → Redis / BullMQ | job payloads: recipient + variables, AI text | yes (`eu-central-1`) | `aws` | ElastiCache with in-transit and at-rest encryption (**Verified**); PII redaction for jobs; failed PII jobs kept 6 h, completed 1 h. Payloads already queued are not rewritten | live; residual gap in Part E |
 | F7 | Backend → object storage | patient documents, guest attachments (PD, SD, HD) | yes (`eu-central-1`) | `aws` (S3) | `STORAGE_PROVIDER=s3`; bucket SSE-KMS, versioned, 4 objects (**Verified**). No lifecycle on current objects (L12). R2 path still in code (A.5); R2 contents not verified | live; R2 deletion **not verified** |
 | F8 | Backend → OpenAI chat | prompts, turns, tool arguments and results, retrieved chunks | yes | `openai` | `AiMinimizer` tokenises names, phones, e-mails and booking refs; IDs, cards, DOB removed; tool-result allow-list. Default on. Per-tenant residency switch fails closed, off by default | built; live flags not read; vendor terms `VC` |
@@ -266,7 +266,7 @@ PD personal · SD sensitive identifiers · HD health · AU authentication · PY 
 | F13 | Backend → Tap | payer name/contact, amount; card entered on Tap's page | `VC` | `tap` | Only Tap ids, brand, scheme and last four stored; no card number or CVV. `PAYMENT_PROVIDER=tap`, `TAP_ENV=live` in the running task | live; booking payments flag set false in tfvars |
 | F14 | Backend → e-mail provider | recipient, subject, body variables | yes | `aws` (SES) | `EMAIL_PROVIDER=ses`, domain verified (**Verified**). The Resend code path was removed 2026-10-17 (SES is the only provider). Minimal appointment notices; identifiers redacted from free text | live; real-inbox delivery not verified |
 | F15 | Backend → logs | request metadata, errors, `failedReason` | yes (`eu-central-1`) | `aws` | CloudWatch Logs, KMS, 30-day retention on application groups (**Verified**); redacting logger and scrubbers; no bodies, tokens, prompts or message text. DLQ `originalData` is the replay payload, kept until its stamped expiry (WhatsApp DLQ 6 h; other DLQs ids only) | live |
-| F16 | DB → backups | full database | yes (`eu-central-1`); no DR copy | `aws` | RDS automated snapshots (8 found, **Verified**); no AWS Backup plan; backup copy only into `approved_dr_destinations` (empty) | live; DR open (L13) |
+| F16 | DB → backups | full database | yes (`eu-central-1`); no DR copy | `aws` | RDS automated snapshots and a daily AWS Backup plan (8 recovery points, **Verified** 2026-11-09); backup copy only into `approved_dr_destinations` (empty) | live; DR open (L13) |
 | F17 | AWS → `us-east-1` | — | — | — | **Removed 2026-10-15**: no alarm, topic or subscription exists in `us-east-1` (**Verified**) | closed |
 | F18 | CI → AWS | images, plans, state reads | yes | `github` | OIDC, no patient data in CI; plan artifacts treated as D6 | built; `CV` |
 

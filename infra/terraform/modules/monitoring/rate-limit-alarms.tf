@@ -112,7 +112,7 @@ resource "aws_cloudwatch_metric_alarm" "outbox_paused" {
 }
 
 resource "aws_cloudwatch_metric_alarm" "waf_rate_rule" {
-  for_each            = local.waf_rate_rule_metrics
+  for_each            = var.minimal_alarms ? {} : local.waf_rate_rule_metrics
   alarm_name          = "${var.name}-warning-waf-${each.key}"
   alarm_description   = "RL-09: WAF rule ${each.key} ${var.waf_mode == "block" ? "blocked" : "counted"} > ${var.waf_rate_rule_threshold} requests in 5 min (14-day baseline: 0 matches). Check the WAF log group for the source."
   namespace           = "AWS/WAFV2"

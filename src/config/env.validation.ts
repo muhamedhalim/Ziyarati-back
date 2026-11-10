@@ -1094,6 +1094,9 @@ export const validate = (config: Record<string, unknown>) => {
       .integer()
       .min(1),
     RETENTION_AI_TRANSCRIPTS_DAYS: Joi.number().integer().min(1),
+    // T-303: the weekly worker sweep only REPORTS (dry run) unless this is "true". Flip it after the
+    // first reviewed dry-run report (infra/runbooks/phase3-operator-steps.md).
+    RETENTION_SWEEP_APPLY: Joi.string().valid('true', 'false'),
 
     // Residency plan P13 — response deadline for a data-subject request, in days.
     // No default: the legal period is a counsel input. Unset = no due date is set.

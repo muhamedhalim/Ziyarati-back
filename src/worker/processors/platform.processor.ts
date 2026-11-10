@@ -18,6 +18,7 @@ import {
 } from '../../queue/distributed-lock.service';
 import { MetricsService } from '../../metrics/metrics.service';
 import { PlatformMaintenanceService } from '../../modules/platform/platform-maintenance.service';
+import { RetentionService } from '../../modules/data-governance/retention.service';
 import { AuthTokenMaintenanceService } from '../../modules/auth/auth-token-maintenance.service';
 import { WaitlistService } from '../../modules/waitlist/waitlist.service';
 import { WaitlistOfferService } from '../../modules/waitlist/waitlist-offer.service';
@@ -162,6 +163,7 @@ export class PlatformProcessor extends WorkerHost {
     private readonly scheduledLaunch?: CampaignScheduledLaunchService,
     @Optional()
     private readonly promotionSweep?: ServicePromotionSweepService,
+    @Optional() private readonly retention?: RetentionService,
   ) {
     super();
   }
@@ -170,6 +172,8 @@ export class PlatformProcessor extends WorkerHost {
     switch (job.name) {
       case JOB.PLATFORM_AUTH_TOKEN_CLEANUP:
         return this.authTokens.purgeExpiredTokens();
+      case JOB.PLATFORM_RETENTION_SWEEP:
+        return this.retention?.scheduledRun();
       case JOB.PLATFORM_WAITLIST_EVALUATE:
         return this.processWaitlistEvaluate(job);
       case JOB.PLATFORM_WAITLIST_EXPIRY:

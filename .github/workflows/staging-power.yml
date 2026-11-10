@@ -1,0 +1,90 @@
+name: Staging power
+
+# On-demand staging (infra/docs/STAGING-ON-DEMAND.md). STAGING ONLY: infra/scripts/staging-power.sh refuses any other
+# account, region, directory or state bucket. Start/stop are manual and run in the protected `infra-staging` environment
+# (required reviewer = you). The scheduled run is the safety net: it stops a forgotten session after STAGING_MAX_HOURS and
+# re-stops an RDS instance AWS restarted (a stopped RDS restarts itself after 7 days).
+#
+# Repository variables (Settings > Variables): STAGING_TF_ROLE_ARN (OIDC role that may manage the staging stack only),
+# STAGING_TFSTATE_BUCKET, STAGING_TFSTATE_KMS_KEY_ARN, STAGING_MAX_HOURS (optional, default 8).
+# Repository secret (optional): STAGING_EDGE_PROXY_TOKEN. Nothing here uses production roles or secrets.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "What to do"
+        type: choice
+        options: [status, start, stop, dns-sync]
+        required: true
+      dry_run:
+        description: "Plan and verify only; make no change"
+        type: boolean
+        default: true
+  schedule:
+    - cron: "17 */6 * * *"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: staging-power
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  PLATFORM_REGION: eu-central-1
+
+jobs:
+  power:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: infra-staging
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Region must be the platform region
+        run: test "$AWS_REGION" = "$PLATFORM_REGION"
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ vars.STAGING_TF_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: backend.hcl (staging state only)
+        working-directory: infra/terraform/environments/staging
+        run: |
+          printf 'bucket     = "%s"\nregion     = "%s"\nkey        = "platform/%s/terraform.tfstate"\nkms_key_id = "%s"\n' \
+            "${{ vars.STAGING_TFSTATE_BUCKET }}" "$AWS_REGION" "$AWS_REGION" "${{ vars.STAGING_TFSTATE_KMS_KEY_ARN }}" > backend.hcl
+      - name: staging-power ${{ inputs.action }}
+        env:
+          TF_VAR_edge_proxy_token: ${{ secrets.STAGING_EDGE_PROXY_TOKEN }}
+          STAGING_MAX_HOURS: ${{ vars.STAGING_MAX_HOURS || '8' }}
+        run: |
+          flags=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then flags="--dry-run"; fi
+          bash infra/scripts/staging-power.sh "${{ inputs.action }}" $flags
+
+  guard:
+    if: github.event_name == 'schedule' && vars.STAGING_TF_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Region must be the platform region
+        run: test "$AWS_REGION" = "$PLATFORM_REGION"
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: ${{ vars.STAGING_TF_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: backend.hcl (staging state only)
+        working-directory: infra/terraform/environments/staging
+        run: |
+          printf 'bucket     = "%s"\nregion     = "%s"\nkey        = "platform/%s/terraform.tfstate"\nkms_key_id = "%s"\n' \
+            "${{ vars.STAGING_TFSTATE_BUCKET }}" "$AWS_REGION" "$AWS_REGION" "${{ vars.STAGING_TFSTATE_KMS_KEY_ARN }}" > backend.hcl
+      - name: guard
+        env:
+          TF_VAR_edge_proxy_token: ${{ secrets.STAGING_EDGE_PROXY_TOKEN }}
+          STAGING_MAX_HOURS: ${{ vars.STAGING_MAX_HOURS || '8' }}
+        run: bash infra/scripts/staging-power.sh guard

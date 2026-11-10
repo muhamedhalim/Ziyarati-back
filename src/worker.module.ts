@@ -82,6 +82,7 @@ import { SubscriptionsProcessor } from './worker/processors/subscriptions.proces
 import { RefundsProcessor } from './worker/processors/refunds.processor';
 import { StoragePurgeProcessor } from './worker/processors/storage-purge.processor';
 import { PaymentsProcessor } from './worker/processors/payments.processor';
+import { RetentionService } from './modules/data-governance/retention.service';
 import { PlatformProcessor } from './worker/processors/platform.processor';
 import { EmailProcessor } from './worker/processors/email.processor';
 import { UsageReportProcessor } from './worker/processors/usage-report.processor';
@@ -200,6 +201,8 @@ const CRITICAL_PROCESSORS = [
   StoragePurgeProcessor,
   PaymentsProcessor,
   PlatformProcessor,
+  // T-303: weekly retention sweep (dry run unless RETENTION_SWEEP_APPLY=true).
+  RetentionService,
   EmailProcessor,
   UsageReportProcessor,
   WorkflowProcessor,

@@ -66,6 +66,19 @@ module "platform" {
   vpc_cidr                 = var.vpc_cidr
   nat_gateway_count        = var.nat_gateway_count
 
+  # Staging shares AWS account 270370109141 with production (owner decision 2026-11-10). Two consequences,
+  # both pinned here so a plan can never touch production's account-wide singletons or share its images:
+  #  - CloudTrail, GuardDuty, Access Analyzer and Budgets are owned by the production stack: never create them again.
+  #  - its own ECR repository, so staging never pulls or overwrites a production image.
+  enable_account_baseline = false
+
+  # On-demand, $20/month ceiling: no per-alarm charges, no account-wide duplicate alerts, no external health check
+  # (it would report DOWN every time staging is stopped).
+  minimal_alarms               = true
+  enable_security_event_rules  = false
+  enable_external_health_check = false
+  ecr_repository_name     = "ziyaratech-staging/backend"
+
   domain       = var.domain
   email_domain = var.domain
   # Cookie scope. Same-origin proxy (default): all three staff cookies on the parent

@@ -175,6 +175,11 @@ export const JOB = {
    * repeat key, so this stays single-flight across worker replicas.
    */
   PLATFORM_AUTH_TOKEN_CLEANUP: 'platform.authTokenCleanup',
+  /**
+   * T-303 (audit F-37) - weekly data-retention sweep (`RetentionService.scheduledRun`). A DRY RUN
+   * unless `RETENTION_SWEEP_APPLY=true`, and inert while no `RETENTION_*_DAYS` value is set.
+   */
+  PLATFORM_RETENTION_SWEEP: 'platform.retentionSweep',
   EMAIL_SEND: 'email.send',
   USAGE_REPORT_TICK: 'usageReport.tick',
   USAGE_REPORT_RUN: 'usageReport.run',

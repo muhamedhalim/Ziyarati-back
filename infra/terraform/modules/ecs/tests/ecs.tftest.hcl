@@ -134,8 +134,8 @@ run "worker_has_a_container_health_check" {
   }
 
   assert {
-    condition     = !can(jsondecode(aws_ecs_task_definition.api.container_definitions)[0].healthCheck)
-    error_message = "The API is health-checked by the ALB; do not double up in the task definition"
+    condition     = jsondecode(aws_ecs_task_definition.api.container_definitions)[0].healthCheck == null
+    error_message = "The API container health check is opt-in (api_container_health_check); the ALB check covers it by default"
   }
 }
 
@@ -306,5 +306,27 @@ run "field_encryption_grant_is_bound_to_the_encryption_context" {
       alltrue([for c in s.condition : c.variable == "kms:EncryptionContext:purpose" && contains(c.values, "patient-identifiers")])
     ])
     error_message = "The grant must be bound to the purpose encryption context and carry no wildcard action"
+  }
+}
+
+run "api_container_health_check_is_opt_in" {
+  command = plan
+
+  assert {
+    condition     = !strcontains(aws_ecs_task_definition.api.container_definitions, "healthCheck\":{")
+    error_message = "The API container health check must be absent by default"
+  }
+}
+
+run "api_container_health_check_uses_the_liveness_path" {
+  command = plan
+
+  variables {
+    api_container_health_check = true
+  }
+
+  assert {
+    condition     = strcontains(aws_ecs_task_definition.api.container_definitions, "/api/v1/health") && !strcontains(aws_ecs_task_definition.api.container_definitions, "/readiness")
+    error_message = "The API container health check must probe the dependency-free liveness path"
   }
 }

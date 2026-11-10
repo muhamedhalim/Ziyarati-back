@@ -296,6 +296,30 @@ variable "worker_health_requires_200" {
   default     = false
 }
 
+variable "minimal_alarms" {
+  description = "On-demand environments (staging): create no operational metric alarms (billed per month, and a stopped stack reads as breaching). Default false."
+  type        = bool
+  default     = false
+}
+
+variable "enable_security_event_rules" {
+  description = "EventBridge tamper/destructive-call rules. They are ACCOUNT-wide; in a shared account only one stack should own them (production does), so staging sets false."
+  type        = bool
+  default     = true
+}
+
+variable "ecr_repository_name" {
+  description = "ECR repository for the backend image. The default is the production name; a second environment in the SAME account (staging) must use its own so the two never share images."
+  type        = string
+  default     = "ziyaratech/backend"
+}
+
+variable "api_container_health_check" {
+  description = "T-305: ECS container health check on the API task (liveness only). Default false; see modules/ecs."
+  type        = bool
+  default     = false
+}
+
 variable "restrict_api_version_purge" {
   description = "P2-05: take s3:DeleteObjectVersion / ListBucketVersions away from the API task role (the worker keeps them). Default false; flip only after infra/docs/STORAGE-PURGE-ROLLOUT.md is satisfied."
   type        = bool

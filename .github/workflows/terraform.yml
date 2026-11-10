@@ -86,6 +86,9 @@ jobs:
       - name: Offline test - bounded migration wait (wait-ecs-task.sh)
         run: bash infra/scripts/tests/wait-ecs-task.test.sh
 
+      - name: Offline test - staging on-demand power switch (staging-power.sh)
+        run: bash infra/scripts/tests/staging-power.test.sh
+
       - name: Offline test - pre-migration recovery point (predeploy-recovery-point.sh)
         run: bash infra/scripts/tests/predeploy-recovery-point.test.sh
 

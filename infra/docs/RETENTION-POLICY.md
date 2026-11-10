@@ -40,7 +40,11 @@ Never aged out by a schedule:
 
 ## Infrastructure (planned stack, nothing applied)
 
-CloudWatch Logs 30 days (production) / 14 (staging) · ALB and WAF logs 30 days · CloudTrail 365 days · S3 non-current versions 30 days · RDS point-in-time recovery 14 days · **no expiry on current uploaded objects** until L12 is answered. See `SECURITY.md` section 6 and `DISASTER-RECOVERY.md` section 2.
+CloudWatch Logs 30 days (production) / 14 (staging) · ALB and WAF logs 30 days · CloudTrail 365 days · S3 non-current versions 30 days · RDS point-in-time recovery 35 days (production, `backup_retention_days`) · **no expiry on current uploaded objects** until L12 is answered. See `SECURITY.md` section 6 and `DISASTER-RECOVERY.md` section 2.
+
+## Scheduled sweep (T-303, audit F-37)
+
+The worker runs `platform.retentionSweep` every **Sunday 02:30 UTC** (`RetentionService.scheduledRun`). It is a **dry run** (counts only, writes nothing, no evidence row) unless `RETENTION_SWEEP_APPLY=true`, and it selects nothing while no `RETENTION_*_DAYS` value is set, so deploying it changes no data. Procedure once counsel approves a value (L12): set the `RETENTION_*_DAYS` value, read the next weekly dry-run result in the worker log (`would delete N ...`), compare with `node dist/src/retention-run.js` on demand, then set `RETENTION_SWEEP_APPLY=true`. See `infra/runbooks/phase3-operator-steps.md`.
 
 ## Deletion paths (not schedules)
 
@@ -49,7 +53,7 @@ CloudWatch Logs 30 days (production) / 14 (staging) · ALB and WAF logs 30 days 
 | Patient erase / anonymise (`POST /privacy/requests/:id/erase`) | per `subject-erasure.registry.ts` | `deletion_evidence` record |
 | Tenant offboarding (operator CLI `src/tenant-offboard.ts`; tenant must already be inactive; dry-run available) | every tenant-owned table, computed from the schema, in one transaction; then every stored object version under `<tenantId>/` | `deletion_evidence` record, including the gaps below |
 | Not reached by offboarding, reported in each evidence record | database backups and PITR (age out with the backup window), queue payloads and Redis keys (expire; failed PII jobs 6 h), logs (age out), copies held by processors (a separate manual request to each) | listed in `GAPS` in `tenant-offboarding.service.ts` |
-| Backups of removed data | age out with PITR (14 days planned); not selectively erasable | state it in the notice to the requester |
+| Backups of removed data | age out with PITR (35 days in production); not selectively erasable | state it in the notice to the requester |
 
 ## Open
 

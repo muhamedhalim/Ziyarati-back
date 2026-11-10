@@ -2,16 +2,20 @@
 # single-AZ where that only costs availability. SYNTHETIC DATA ONLY — never
 # restore production data here (SECURITY.md §5).
 #
-# Separate registrable domain on purpose: with COOKIE_DOMAIN=ziyaratech.com
-# in production, any *.ziyaratech.com staging host would receive production
-# auth cookies (ARCHITECTURE.md §2.3). Replace with the domain chosen in D-2.
+# Owner decision 2026-11-10: staging lives at ziyaratech-staging.ziyaratech.com (a subdomain of the production
+# domain). Known consequence: production cookies scoped to ziyaratech.com ARE sent to this host by a browser that is also
+# signed in to production. Mitigations: staging cookies are scoped to THIS host only (never the parent), test in a browser
+# profile that is not signed in to production, and the unit guard staging-isolation.spec.ts pins both.
 
 # Regions this environment may be deployed to. EMPTY ON PURPOSE: no hosting
 # location is approved yet (infra/docs/SECURITY.md §6, decision D-1). With an
 # empty list every plan fails closed (modules/platform variable validation and
 # infra/scripts/region-gate.sh). Add a region ONLY after the hosting-location
 # decision is approved in writing; aws_region below must then be a member.
-approved_regions = []
+approved_regions = ["eu-central-1"] # owner approval 2026-11-10: eu-central-1 for staging, same as production
+
+# Shared with production by owner decision (2026-11-10); infra/scripts/staging-power.sh refuses any other account.
+account_id = "270370109141"
 
 # eu-central-1 is the platform's only region (D-1, 2026-10-08); staging follows production.
 # approved_regions stays empty, so staging still fails closed until it is deliberately approved.
@@ -20,9 +24,9 @@ availability_zone_ids = ["euc1-az1", "euc1-az2"]
 vpc_cidr              = "10.30.0.0/16"
 nat_gateway_count     = 1
 
-domain           = "ziyaratech-staging.com"
-frontend_origins = ["https://www.ziyaratech-staging.com"]
-app_url          = "https://www.ziyaratech-staging.com"
+domain           = "ziyaratech-staging.ziyaratech.com"
+frontend_origins = ["https://www.ziyaratech-staging.ziyaratech.com"]
+app_url          = "https://www.ziyaratech-staging.ziyaratech.com"
 
 image_tag = "bootstrap"
 
@@ -65,10 +69,10 @@ redis = {
 }
 
 waf_mode  = "count"
-dmarc_rua = "dmarc@ziyaratech-staging.com"
+dmarc_rua = "dmarc@ziyaratech.com"
 
 app_environment = {
-  EMAIL_FROM                           = "no-reply@ziyaratech-staging.com"
+  EMAIL_FROM                           = "no-reply@ziyaratech-staging.ziyaratech.com"
   EMAIL_FROM_NAME                      = "ZiyaraTech Staging"
   EMAIL_ENABLED                        = "true"
   PAYMENT_PROVIDER                     = "tap" # Tap TEST (sandbox) key in zt/staging/app
@@ -79,7 +83,7 @@ app_environment = {
 
   # Tap — staging runs on sandbox keys first (runbook §4).
   TAP_ENV                      = "sandbox"
-  TAP_WEBHOOK_URL              = "https://api.ziyaratech-staging.com/api/v1/payments/webhooks/tap"
+  TAP_WEBHOOK_URL              = "https://api.ziyaratech-staging.ziyaratech.com/api/v1/payments/webhooks/tap"
   TAP_RECURRING_ENABLED        = "false"
   TAP_BOOKING_PAYMENTS_ENABLED = "false"
   # PHASE 8 FLIP: the dashboard "Merchant ID" (an identifier, not a secret):
@@ -103,5 +107,5 @@ app_secret_keys = [
 ]
 
 alert_emails       = ["alerts@ziyaratech.com"]
-monthly_budget_usd = 200
+monthly_budget_usd = 20 # owner ceiling 2026-11-10 (alerts only; the account-level Budget belongs to production)
 dr_backup_region   = ""

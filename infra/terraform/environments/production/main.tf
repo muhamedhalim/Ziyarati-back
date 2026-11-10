@@ -97,9 +97,10 @@ module "platform" {
   db    = var.db
   redis = var.redis
 
-  waf_mode                  = var.waf_mode
-  waf_rate_rules_block      = var.waf_rate_rules_block
-  waf_rate_rules_block_only = var.waf_rate_rules_block_only
+  waf_mode                   = var.waf_mode
+  waf_rate_rules_block       = var.waf_rate_rules_block
+  api_container_health_check = var.api_container_health_check
+  waf_rate_rules_block_only  = var.waf_rate_rules_block_only
 
   external_health_check_regions = var.external_health_check_regions
 
