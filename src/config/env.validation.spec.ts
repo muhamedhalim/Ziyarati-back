@@ -101,7 +101,10 @@ describe('env.validation', () => {
 
     it('accepts it with the explicit acknowledgement', () => {
       expect(() =>
-        validate({ ...publicDev, ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true' }),
+        validate({
+          ...publicDev,
+          ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
+        }),
       ).not.toThrow();
     });
 
@@ -123,12 +126,18 @@ describe('env.validation', () => {
       'https://clinic.localhost',
       'https://app.test',
     ])('never trips on a local address (%s)', (APP_URL) => {
-      expect(() => validate({ ...base, NODE_ENV: 'development', APP_URL })).not.toThrow();
+      expect(() =>
+        validate({ ...base, NODE_ENV: 'development', APP_URL }),
+      ).not.toThrow();
     });
 
     it('does not apply to the test environment', () => {
       expect(() =>
-        validate({ ...base, NODE_ENV: 'test', APP_URL: 'https://app.example-clinic.com' }),
+        validate({
+          ...base,
+          NODE_ENV: 'test',
+          APP_URL: 'https://app.example-clinic.com',
+        }),
       ).not.toThrow();
     });
   });
@@ -412,25 +421,26 @@ describe('env.validation', () => {
     it('rejects a leading dot on COOKIE_DOMAIN — infra must emit a bare hostname', () => {
       // Real finding (residency plan P9): the Terraform platform module used to
       // emit ".<domain>", which fails here and would have kept the task from booting.
-      expect(() => validate({ ...base, COOKIE_DOMAIN: '.example.com' })).toThrow(
-        /COOKIE_DOMAIN/,
-      );
+      expect(() =>
+        validate({ ...base, COOKIE_DOMAIN: '.example.com' }),
+      ).toThrow(/COOKIE_DOMAIN/);
     });
 
     describe('CSRF_COOKIE_DOMAIN (residency plan P9)', () => {
       it('accepts a bare hostname and is optional', () => {
-        expect(validate({ ...base, CSRF_COOKIE_DOMAIN: 'example.com' }).CSRF_COOKIE_DOMAIN).toBe(
-          'example.com',
-        );
+        expect(
+          validate({ ...base, CSRF_COOKIE_DOMAIN: 'example.com' })
+            .CSRF_COOKIE_DOMAIN,
+        ).toBe('example.com');
         expect(validate({ ...base }).CSRF_COOKIE_DOMAIN).toBeUndefined();
       });
 
       it.each(['.example.com', 'https://example.com', 'not a hostname!'])(
         'rejects %s',
         (value) => {
-          expect(() => validate({ ...base, CSRF_COOKIE_DOMAIN: value })).toThrow(
-            /CSRF_COOKIE_DOMAIN/,
-          );
+          expect(() =>
+            validate({ ...base, CSRF_COOKIE_DOMAIN: value }),
+          ).toThrow(/CSRF_COOKIE_DOMAIN/);
         },
       );
     });
@@ -523,6 +533,9 @@ describe('env.validation', () => {
       ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
       CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
       AUTH_REGISTER_OWNER_ENDPOINT_CEILING: PROD_REGISTER_OWNER_CEILING,
+      // Production refuses JWT secrets under 32 characters (F-24).
+      JWT_ACCESS_SECRET: 'prod-access-secret-0123456789abcdef0123456789',
+      JWT_REFRESH_SECRET: 'prod-refresh-secret-0123456789abcdef012345678',
     };
 
     it('both are optional outside production', () => {
@@ -608,58 +621,120 @@ describe('env.validation', () => {
 
     // CR-10: the simulator and the silent sandbox default must not be reachable by accident.
     describe('production guards (CR-10, CR-28)', () => {
-      const prod = { ...prodBase, CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY };
+      const prod = {
+        ...prodBase,
+        CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
+      };
 
       it('refuses PAYMENT_PROVIDER=noop in production without the explicit acknowledgement', () => {
         const { ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: _ack, ...noAck } = prod;
-        expect(() => validate({ ...noAck, PAYMENT_PROVIDER: 'noop' })).toThrow(/PAYMENT_PROVIDER=noop/);
-        expect(() => validate({ ...noAck, PAYMENT_PROVIDER: 'noop', ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'false' })).toThrow(
+        expect(() => validate({ ...noAck, PAYMENT_PROVIDER: 'noop' })).toThrow(
           /PAYMENT_PROVIDER=noop/,
         );
+        expect(() =>
+          validate({
+            ...noAck,
+            PAYMENT_PROVIDER: 'noop',
+            ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'false',
+          }),
+        ).toThrow(/PAYMENT_PROVIDER=noop/);
       });
 
       it('accepts noop in production only with ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION=true', () => {
         expect(
-          validate({ ...prod, PAYMENT_PROVIDER: 'noop', ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true' }).PAYMENT_PROVIDER,
+          validate({
+            ...prod,
+            PAYMENT_PROVIDER: 'noop',
+            ALLOW_PAYMENT_SIMULATOR_IN_PRODUCTION: 'true',
+          }).PAYMENT_PROVIDER,
         ).toBe('noop');
       });
 
       it('is not enforced outside production', () => {
-        expect(() => validate({ ...base, PAYMENT_PROVIDER: 'noop' })).not.toThrow();
+        expect(() =>
+          validate({ ...base, PAYMENT_PROVIDER: 'noop' }),
+        ).not.toThrow();
       });
 
       it('requires TAP_ENV to be chosen when production uses tap', () => {
-        expect(() => validate({ ...prod, PAYMENT_PROVIDER: 'tap' })).toThrow(/TAP_ENV is not set/);
-        expect(() => validate({ ...prod, PAYMENT_PROVIDER: 'tap', TAP_ENV: '' })).toThrow(/TAP_ENV is not set/);
-        expect(() => validate({ ...prod, PAYMENT_PROVIDER: 'tap', TAP_ENV: 'sandbox' })).not.toThrow();
-        expect(() => validate({ ...prod, PAYMENT_PROVIDER: 'tap', TAP_ENV: 'live' })).not.toThrow();
+        expect(() => validate({ ...prod, PAYMENT_PROVIDER: 'tap' })).toThrow(
+          /TAP_ENV is not set/,
+        );
+        expect(() =>
+          validate({ ...prod, PAYMENT_PROVIDER: 'tap', TAP_ENV: '' }),
+        ).toThrow(/TAP_ENV is not set/);
+        expect(() =>
+          validate({ ...prod, PAYMENT_PROVIDER: 'tap', TAP_ENV: 'sandbox' }),
+        ).not.toThrow();
+        expect(() =>
+          validate({ ...prod, PAYMENT_PROVIDER: 'tap', TAP_ENV: 'live' }),
+        ).not.toThrow();
       });
 
       it('refuses the no-network test OAuth provider in production', () => {
-        expect(() => validate({ ...prod, INTEGRATION_OAUTH_TEST_PROVIDER: 'true' })).toThrow(
-          /INTEGRATION_OAUTH_TEST_PROVIDER/,
-        );
-        expect(() => validate({ ...base, INTEGRATION_OAUTH_TEST_PROVIDER: 'true' })).not.toThrow();
+        expect(() =>
+          validate({ ...prod, INTEGRATION_OAUTH_TEST_PROVIDER: 'true' }),
+        ).toThrow(/INTEGRATION_OAUTH_TEST_PROVIDER/);
+        expect(() =>
+          validate({ ...base, INTEGRATION_OAUTH_TEST_PROVIDER: 'true' }),
+        ).not.toThrow();
       });
 
       it('refuses identical access and refresh secrets in production', () => {
         const same = 'same-secret-0123456789abcdef0123456789abcdef';
-        expect(() => validate({ ...prod, JWT_ACCESS_SECRET: same, JWT_REFRESH_SECRET: same })).toThrow(
-          /must be different values/,
-        );
-        expect(() => validate({ ...base, JWT_ACCESS_SECRET: same, JWT_REFRESH_SECRET: same })).not.toThrow();
+        expect(() =>
+          validate({
+            ...prod,
+            JWT_ACCESS_SECRET: same,
+            JWT_REFRESH_SECRET: same,
+          }),
+        ).toThrow(/must be different values/);
+        expect(() =>
+          validate({
+            ...base,
+            JWT_ACCESS_SECRET: same,
+            JWT_REFRESH_SECRET: same,
+          }),
+        ).not.toThrow();
       });
 
-      it('warns (without echoing the value) when a production JWT secret is shorter than 32 characters', () => {
-        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      it('T-202: refuses ENFORCE_PASSWORD_CHANGE=false in production, accepts it elsewhere', () => {
+        expect(() => validate({ ...prod, ENFORCE_PASSWORD_CHANGE: 'false' })).toThrow(/ENFORCE_PASSWORD_CHANGE/);
+        expect(() => validate({ ...prod, ENFORCE_PASSWORD_CHANGE: 'true' })).not.toThrow();
+        expect(() => validate({ ...base, ENFORCE_PASSWORD_CHANGE: 'false' })).not.toThrow();
+      });
+
+      it('refuses (without echoing the value) a production JWT secret shorter than 32 characters', () => {
+        let message = '';
         try {
           validate({ ...prod, JWT_ACCESS_SECRET: 'short-secret-value' });
-          const text = warn.mock.calls.map((c) => String(c[0])).join(' ');
-          expect(text).toContain('JWT_ACCESS_SECRET');
-          expect(text).not.toContain('short-secret-value');
-        } finally {
-          warn.mockRestore();
+        } catch (e) {
+          message = (e as Error).message;
         }
+        expect(message).toContain('JWT_ACCESS_SECRET');
+        expect(message).toContain('shorter than 32');
+        expect(message).not.toContain('short-secret-value');
+        expect(() => validate({ ...prod, JWT_REFRESH_SECRET: 'tiny' })).toThrow(
+          /JWT_REFRESH_SECRET/,
+        );
+      });
+
+      it('accepts the 47-character secrets measured in production, and does not apply outside production', () => {
+        const measured = 'x'.repeat(47);
+        expect(() =>
+          validate({
+            ...prod,
+            JWT_ACCESS_SECRET: measured,
+            JWT_REFRESH_SECRET: `${measured}y`,
+          }),
+        ).not.toThrow();
+        expect(() =>
+          validate({
+            ...base,
+            JWT_ACCESS_SECRET: 'short',
+            JWT_REFRESH_SECRET: 'short2',
+          }),
+        ).not.toThrow();
       });
     });
 
@@ -692,7 +767,9 @@ describe('env.validation', () => {
       });
 
       it('still boots once the Tap variables are provided later', () => {
-        expect(validate({ ...tapProd, TAP_ENV: 'live' }).PAYMENT_PROVIDER).toBe('tap');
+        expect(validate({ ...tapProd, TAP_ENV: 'live' }).PAYMENT_PROVIDER).toBe(
+          'tap',
+        );
         expect(validate({ ...sandboxOk }).TAP_TEST_SECRET_KEY).toBeDefined();
       });
 
@@ -723,11 +800,14 @@ describe('env.validation', () => {
         ['another host', 'https://tap-proxy.example.com'],
         ['plain http', 'http://api.tap.company'],
         ['a lookalike host', 'https://api.tap.company.evil.test'],
-      ])('rejects TAP_API_BASE with the live key in production: %s', (_label, base) => {
-        expect(() => validate({ ...liveOk, TAP_API_BASE: base })).toThrow(
-          /TAP_API_BASE must be unset or https:\/\/api\.tap\.company/,
-        );
-      });
+      ])(
+        'rejects TAP_API_BASE with the live key in production: %s',
+        (_label, base) => {
+          expect(() => validate({ ...liveOk, TAP_API_BASE: base })).toThrow(
+            /TAP_API_BASE must be unset or https:\/\/api\.tap\.company/,
+          );
+        },
+      );
 
       it('accepts TAP_API_BASE unset, empty or exactly Tap with the live key in production', () => {
         expect(() => validate({ ...liveOk })).not.toThrow();
@@ -749,9 +829,14 @@ describe('env.validation', () => {
       });
 
       it('accepts GEOAPIFY_API_BASE unset, empty or exactly Geoapify in production', () => {
-        expect(() => validate({ ...liveOk, GEOAPIFY_API_BASE: '' })).not.toThrow();
         expect(() =>
-          validate({ ...liveOk, GEOAPIFY_API_BASE: 'https://api.geoapify.com/' }),
+          validate({ ...liveOk, GEOAPIFY_API_BASE: '' }),
+        ).not.toThrow();
+        expect(() =>
+          validate({
+            ...liveOk,
+            GEOAPIFY_API_BASE: 'https://api.geoapify.com/',
+          }),
         ).not.toThrow();
       });
 
@@ -763,21 +848,40 @@ describe('env.validation', () => {
 
       it('Tap variables are NOT required when payments are explicitly disabled, even in production', () => {
         expect(() =>
-          validate({ ...prodBase, CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY, PAYMENT_PROVIDER: 'noop' }),
+          validate({
+            ...prodBase,
+            CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
+            PAYMENT_PROVIDER: 'noop',
+          }),
         ).not.toThrow();
       });
 
       it('is not enforced outside production (dev can run keyless)', () => {
-        expect(() => validate({ ...base, PAYMENT_PROVIDER: 'tap' })).not.toThrow();
+        expect(() =>
+          validate({ ...base, PAYMENT_PROVIDER: 'tap' }),
+        ).not.toThrow();
       });
 
       it('TAP_RECURRING_ENABLED is optional, defaults to unset, and accepts only true/false', () => {
         expect(() => validate({ ...sandboxOk })).not.toThrow();
-        expect(validate({ ...sandboxOk }).TAP_RECURRING_ENABLED).toBeUndefined();
-        expect(validate({ ...sandboxOk, TAP_RECURRING_ENABLED: 'true' }).TAP_RECURRING_ENABLED).toBe(true);
-        expect(validate({ ...sandboxOk, TAP_RECURRING_ENABLED: 'false' }).TAP_RECURRING_ENABLED).toBe(false);
-        expect(validate({ ...sandboxOk, TAP_RECURRING_ENABLED: '' }).TAP_RECURRING_ENABLED).toBeUndefined();
-        expect(() => validate({ ...sandboxOk, TAP_RECURRING_ENABLED: 'maybe' })).toThrow(/TAP_RECURRING_ENABLED/);
+        expect(
+          validate({ ...sandboxOk }).TAP_RECURRING_ENABLED,
+        ).toBeUndefined();
+        expect(
+          validate({ ...sandboxOk, TAP_RECURRING_ENABLED: 'true' })
+            .TAP_RECURRING_ENABLED,
+        ).toBe(true);
+        expect(
+          validate({ ...sandboxOk, TAP_RECURRING_ENABLED: 'false' })
+            .TAP_RECURRING_ENABLED,
+        ).toBe(false);
+        expect(
+          validate({ ...sandboxOk, TAP_RECURRING_ENABLED: '' })
+            .TAP_RECURRING_ENABLED,
+        ).toBeUndefined();
+        expect(() =>
+          validate({ ...sandboxOk, TAP_RECURRING_ENABLED: 'maybe' }),
+        ).toThrow(/TAP_RECURRING_ENABLED/);
       });
     });
 
@@ -787,17 +891,20 @@ describe('env.validation', () => {
         ['TAP_TEST_SECRET_KEY', 'pk_test_ThisIsAPublicKeyNotSecret'],
         ['TAP_LIVE_SECRET_KEY', 'sk_test_LooksLikeATestKeyValue0000'],
         ['TAP_LIVE_SECRET_KEY', 'garbage'],
-      ])('rejects %s=%s — naming the variable, never echoing the value', (name, value) => {
-        try {
-          validate({ ...base, [name]: value });
-          fail('expected validation to throw');
-        } catch (err) {
-          const m = (err as Error).message;
-          expect(m).toContain(name);
-          expect(m).toMatch(/must start with/);
-          expect(m).not.toContain(value);
-        }
-      });
+      ])(
+        'rejects %s=%s — naming the variable, never echoing the value',
+        (name, value) => {
+          try {
+            validate({ ...base, [name]: value });
+            fail('expected validation to throw');
+          } catch (err) {
+            const m = (err as Error).message;
+            expect(m).toContain(name);
+            expect(m).toMatch(/must start with/);
+            expect(m).not.toContain(value);
+          }
+        },
+      );
 
       it('accepts correctly-prefixed keys, and blank ones (unset)', () => {
         expect(() =>
@@ -807,12 +914,22 @@ describe('env.validation', () => {
             TAP_LIVE_SECRET_KEY: 'sk_live_ok',
           }),
         ).not.toThrow();
-        expect(() => validate({ ...base, TAP_TEST_SECRET_KEY: '', TAP_LIVE_SECRET_KEY: '' })).not.toThrow();
+        expect(() =>
+          validate({
+            ...base,
+            TAP_TEST_SECRET_KEY: '',
+            TAP_LIVE_SECRET_KEY: '',
+          }),
+        ).not.toThrow();
       });
 
       it('the prefix check applies even when Tap is not the selected provider (the key is still wrong)', () => {
         expect(() =>
-          validate({ ...base, PAYMENT_PROVIDER: 'noop', TAP_TEST_SECRET_KEY: 'sk_live_wrongSlot000000' }),
+          validate({
+            ...base,
+            PAYMENT_PROVIDER: 'noop',
+            TAP_TEST_SECRET_KEY: 'sk_live_wrongSlot000000',
+          }),
         ).toThrow(/TAP_TEST_SECRET_KEY/);
       });
     });
@@ -828,7 +945,11 @@ describe('env.validation', () => {
 
       it('warns in development, naming the variable and never the value — and still boots', () => {
         expect(() =>
-          validate({ ...base, NODE_ENV: 'development', TAP_LIVE_SECRET_KEY: LIVE }),
+          validate({
+            ...base,
+            NODE_ENV: 'development',
+            TAP_LIVE_SECRET_KEY: LIVE,
+          }),
         ).not.toThrow();
         expect(warn).toHaveBeenCalledTimes(1);
         const msg = String(warn.mock.calls[0][0]);
@@ -860,14 +981,24 @@ describe('env.validation', () => {
 
     describe('SUBSCRIPTION_PENDING_PAYMENT_TTL_DAYS', () => {
       it('defaults to 7 days', () => {
-        expect(validate({ ...base }).SUBSCRIPTION_PENDING_PAYMENT_TTL_DAYS).toBe(7);
+        expect(
+          validate({ ...base }).SUBSCRIPTION_PENDING_PAYMENT_TTL_DAYS,
+        ).toBe(7);
       });
 
       it('accepts 0 (sweep off) up to a year, and rejects a fraction, a negative, or more', () => {
-        expect(validate({ ...base, SUBSCRIPTION_PENDING_PAYMENT_TTL_DAYS: '0' }).SUBSCRIPTION_PENDING_PAYMENT_TTL_DAYS).toBe(0);
-        expect(validate({ ...base, SUBSCRIPTION_PENDING_PAYMENT_TTL_DAYS: '365' }).SUBSCRIPTION_PENDING_PAYMENT_TTL_DAYS).toBe(365);
+        expect(
+          validate({ ...base, SUBSCRIPTION_PENDING_PAYMENT_TTL_DAYS: '0' })
+            .SUBSCRIPTION_PENDING_PAYMENT_TTL_DAYS,
+        ).toBe(0);
+        expect(
+          validate({ ...base, SUBSCRIPTION_PENDING_PAYMENT_TTL_DAYS: '365' })
+            .SUBSCRIPTION_PENDING_PAYMENT_TTL_DAYS,
+        ).toBe(365);
         for (const bad of ['1.5', '-1', '366', 'soon']) {
-          expect(() => validate({ ...base, SUBSCRIPTION_PENDING_PAYMENT_TTL_DAYS: bad })).toThrow(/Env validation error/);
+          expect(() =>
+            validate({ ...base, SUBSCRIPTION_PENDING_PAYMENT_TTL_DAYS: bad }),
+          ).toThrow(/Env validation error/);
         }
       });
     });
@@ -876,45 +1007,106 @@ describe('env.validation', () => {
       it('accepts sandbox | live (or unset) for TAP_ENV and rejects anything else', () => {
         expect(validate({ ...base, TAP_ENV: 'live' }).TAP_ENV).toBe('live');
         expect(validate({ ...base, TAP_ENV: '' }).TAP_ENV).toBeUndefined();
-        expect(() => validate({ ...base, TAP_ENV: 'production' })).toThrow(/Env validation error/);
+        expect(() => validate({ ...base, TAP_ENV: 'production' })).toThrow(
+          /Env validation error/,
+        );
       });
 
-      it('bounds the charge-expiry window to Tap\'s 5–60 minutes', () => {
-        expect(validate({ ...base, TAP_CHARGE_EXPIRY_MINUTES: '45' }).TAP_CHARGE_EXPIRY_MINUTES).toBe(45);
-        expect(() => validate({ ...base, TAP_CHARGE_EXPIRY_MINUTES: '4' })).toThrow(/Env validation error/);
-        expect(() => validate({ ...base, TAP_CHARGE_EXPIRY_MINUTES: '61' })).toThrow(/Env validation error/);
+      it("bounds the charge-expiry window to Tap's 5–60 minutes", () => {
+        expect(
+          validate({ ...base, TAP_CHARGE_EXPIRY_MINUTES: '45' })
+            .TAP_CHARGE_EXPIRY_MINUTES,
+        ).toBe(45);
+        expect(() =>
+          validate({ ...base, TAP_CHARGE_EXPIRY_MINUTES: '4' }),
+        ).toThrow(/Env validation error/);
+        expect(() =>
+          validate({ ...base, TAP_CHARGE_EXPIRY_MINUTES: '61' }),
+        ).toThrow(/Env validation error/);
       });
 
       it('bounds the request timeout', () => {
-        expect(validate({ ...base, TAP_REQUEST_TIMEOUT_MS: '8000' }).TAP_REQUEST_TIMEOUT_MS).toBe(8000);
-        expect(() => validate({ ...base, TAP_REQUEST_TIMEOUT_MS: '10' })).toThrow(/Env validation error/);
+        expect(
+          validate({ ...base, TAP_REQUEST_TIMEOUT_MS: '8000' })
+            .TAP_REQUEST_TIMEOUT_MS,
+        ).toBe(8000);
+        expect(() =>
+          validate({ ...base, TAP_REQUEST_TIMEOUT_MS: '10' }),
+        ).toThrow(/Env validation error/);
       });
 
       it('an EMPTY PAYMENT_PROVIDER line means "unset" (default), not an invalid value that refuses to boot', () => {
-        expect(validate({ ...base, PAYMENT_PROVIDER: '' }).PAYMENT_PROVIDER).toBe('tap');
+        expect(
+          validate({ ...base, PAYMENT_PROVIDER: '' }).PAYMENT_PROVIDER,
+        ).toBe('tap');
       });
 
       it('accepts tap as a provider', () => {
-        expect(validate({ ...base, PAYMENT_PROVIDER: 'tap' }).PAYMENT_PROVIDER).toBe('tap');
+        expect(
+          validate({ ...base, PAYMENT_PROVIDER: 'tap' }).PAYMENT_PROVIDER,
+        ).toBe('tap');
       });
     });
 
     describe('Tap booking payments (Phase 4)', () => {
       it('TAP_BOOKING_PAYMENTS_ENABLED is optional, defaults to unset, and accepts only true/false', () => {
-        expect(validate({ ...base }).TAP_BOOKING_PAYMENTS_ENABLED).toBeUndefined();
-        expect(validate({ ...base, TAP_BOOKING_PAYMENTS_ENABLED: '' }).TAP_BOOKING_PAYMENTS_ENABLED).toBeUndefined();
-        expect(validate({ ...base, TAP_BOOKING_PAYMENTS_ENABLED: 'false' }).TAP_BOOKING_PAYMENTS_ENABLED).toBe(false);
-        expect(() => validate({ ...base, TAP_BOOKING_PAYMENTS_ENABLED: 'maybe' })).toThrow(
-          /TAP_BOOKING_PAYMENTS_ENABLED/,
+        expect(
+          validate({ ...base }).TAP_BOOKING_PAYMENTS_ENABLED,
+        ).toBeUndefined();
+        expect(
+          validate({ ...base, TAP_BOOKING_PAYMENTS_ENABLED: '' })
+            .TAP_BOOKING_PAYMENTS_ENABLED,
+        ).toBeUndefined();
+        expect(
+          validate({ ...base, TAP_BOOKING_PAYMENTS_ENABLED: 'false' })
+            .TAP_BOOKING_PAYMENTS_ENABLED,
+        ).toBe(false);
+        expect(() =>
+          validate({ ...base, TAP_BOOKING_PAYMENTS_ENABLED: 'maybe' }),
+        ).toThrow(/TAP_BOOKING_PAYMENTS_ENABLED/);
+      });
+
+      it('PAY-001: production refuses patient payments without strict merchant checking, and accepts them with it', () => {
+        const liveOk = {
+          ...prodBase,
+          CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY,
+          PAYMENT_PROVIDER: 'tap',
+          TAP_ENV: 'live',
+          TAP_MERCHANT_ID: '1234567',
+          TAP_LIVE_SECRET_KEY: 'sk_live_LiveKeyNotARealSecretValue',
+          TAP_WEBHOOK_URL:
+            'https://api.example.com/api/v1/payments/webhooks/tap',
+        };
+        const withPlatform = {
+          ...liveOk,
+          TAP_BOOKING_PAYMENTS_ENABLED: 'true',
+          TAP_PLATFORM_ID: 'plat_1',
+        };
+        expect(() => validate(withPlatform)).toThrow(
+          /TAP_STRICT_MERCHANT_ECHO/,
         );
+        expect(() =>
+          validate({ ...withPlatform, TAP_STRICT_MERCHANT_ECHO: 'false' }),
+        ).toThrow(/TAP_STRICT_MERCHANT_ECHO/);
+        expect(() =>
+          validate({ ...withPlatform, TAP_STRICT_MERCHANT_ECHO: 'true' }),
+        ).not.toThrow();
+        // Flag off: nothing changes for the live subscription flow.
+        expect(() => validate(liveOk)).not.toThrow();
       });
 
       it('refuses to boot with the flag ON and no TAP_PLATFORM_ID — every clinic charge would be refused at run time', () => {
-        expect(() => validate({ ...base, TAP_BOOKING_PAYMENTS_ENABLED: 'true' })).toThrow(
+        expect(() =>
+          validate({ ...base, TAP_BOOKING_PAYMENTS_ENABLED: 'true' }),
+        ).toThrow(
           /TAP_BOOKING_PAYMENTS_ENABLED is true but TAP_PLATFORM_ID is not set/,
         );
         expect(() =>
-          validate({ ...base, TAP_BOOKING_PAYMENTS_ENABLED: 'true', TAP_PLATFORM_ID: '  ' }),
+          validate({
+            ...base,
+            TAP_BOOKING_PAYMENTS_ENABLED: 'true',
+            TAP_PLATFORM_ID: '  ',
+          }),
         ).toThrow(/TAP_PLATFORM_ID/);
       });
 
@@ -929,7 +1121,11 @@ describe('env.validation', () => {
 
       it('the segment key follows the ACTIVE environment — a live key in a sandbox deployment must not boot, and the value is never echoed', () => {
         try {
-          validate({ ...base, TAP_ENV: 'sandbox', TAP_SEGMENT_SECRET_KEY: 'sk_live_WrongEnvironment0' });
+          validate({
+            ...base,
+            TAP_ENV: 'sandbox',
+            TAP_SEGMENT_SECRET_KEY: 'sk_live_WrongEnvironment0',
+          });
           fail('expected validation to throw');
         } catch (err) {
           const m = (err as Error).message;
@@ -938,14 +1134,32 @@ describe('env.validation', () => {
           expect(m).not.toContain('sk_live_WrongEnvironment0');
         }
         expect(() =>
-          validate({ ...base, TAP_ENV: 'live', TAP_SEGMENT_SECRET_KEY: 'sk_test_WrongEnvironment0' }),
+          validate({
+            ...base,
+            TAP_ENV: 'live',
+            TAP_SEGMENT_SECRET_KEY: 'sk_test_WrongEnvironment0',
+          }),
         ).toThrow(/must start with "sk_live_"/);
       });
 
       it('accepts a matching segment key (or none)', () => {
-        expect(() => validate({ ...base, TAP_ENV: 'sandbox', TAP_SEGMENT_SECRET_KEY: 'sk_test_ok' })).not.toThrow();
-        expect(() => validate({ ...base, TAP_ENV: 'live', TAP_SEGMENT_SECRET_KEY: 'sk_live_ok' })).not.toThrow();
-        expect(() => validate({ ...base, TAP_SEGMENT_SECRET_KEY: '' })).not.toThrow();
+        expect(() =>
+          validate({
+            ...base,
+            TAP_ENV: 'sandbox',
+            TAP_SEGMENT_SECRET_KEY: 'sk_test_ok',
+          }),
+        ).not.toThrow();
+        expect(() =>
+          validate({
+            ...base,
+            TAP_ENV: 'live',
+            TAP_SEGMENT_SECRET_KEY: 'sk_live_ok',
+          }),
+        ).not.toThrow();
+        expect(() =>
+          validate({ ...base, TAP_SEGMENT_SECRET_KEY: '' }),
+        ).not.toThrow();
       });
     });
 
@@ -1250,7 +1464,9 @@ describe('env.validation', () => {
       ['AUTH_RESET_PASSWORD_INVALID_CEILING', 0],
       ['AUTH_REGISTER_OWNER_MAX_PER_IDENTITY', 0],
     ])('rejects a zero/below-minimum %s', (key, invalid) => {
-      expect(() => validate({ ...base, [key]: invalid })).toThrow(/Env validation error/);
+      expect(() => validate({ ...base, [key]: invalid })).toThrow(
+        /Env validation error/,
+      );
     });
 
     it.each([
@@ -1258,7 +1474,9 @@ describe('env.validation', () => {
       ['AUTH_RESET_PASSWORD_WINDOW_SECONDS', 59],
       ['AUTH_REGISTER_OWNER_WINDOW_SECONDS', 59],
     ])('rejects a below-minimum %s (boundary: 60)', (key, invalid) => {
-      expect(() => validate({ ...base, [key]: invalid })).toThrow(/Env validation error/);
+      expect(() => validate({ ...base, [key]: invalid })).toThrow(
+        /Env validation error/,
+      );
     });
 
     it.each([
@@ -1266,7 +1484,9 @@ describe('env.validation', () => {
       ['AUTH_RESET_PASSWORD_WINDOW_SECONDS', 86401],
       ['AUTH_REGISTER_OWNER_WINDOW_SECONDS', 86401],
     ])('rejects an above-maximum %s (boundary: 86400)', (key, invalid) => {
-      expect(() => validate({ ...base, [key]: invalid })).toThrow(/Env validation error/);
+      expect(() => validate({ ...base, [key]: invalid })).toThrow(
+        /Env validation error/,
+      );
     });
 
     it.each([
@@ -1291,7 +1511,9 @@ describe('env.validation', () => {
       'AUTH_REGISTER_OWNER_WINDOW_SECONDS',
       'AUTH_ABUSE_FALLBACK_WIDTH',
     ])('rejects a non-integer value for %s', (key) => {
-      expect(() => validate({ ...base, [key]: 1.5 })).toThrow(/Env validation error/);
+      expect(() => validate({ ...base, [key]: 1.5 })).toThrow(
+        /Env validation error/,
+      );
     });
 
     it('accepts a configured override for every one of the ten optional variables', () => {
@@ -1322,15 +1544,15 @@ describe('env.validation', () => {
 
     describe('AUTH_ABUSE_DEGRADED_FACTOR', () => {
       it('rejects zero (must be greater than 0)', () => {
-        expect(() => validate({ ...base, AUTH_ABUSE_DEGRADED_FACTOR: 0 })).toThrow(
-          /Env validation error/,
-        );
+        expect(() =>
+          validate({ ...base, AUTH_ABUSE_DEGRADED_FACTOR: 0 }),
+        ).toThrow(/Env validation error/);
       });
 
       it('rejects a value above 1 (degraded mode must never be more permissive than healthy mode)', () => {
-        expect(() => validate({ ...base, AUTH_ABUSE_DEGRADED_FACTOR: 1.5 })).toThrow(
-          /Env validation error/,
-        );
+        expect(() =>
+          validate({ ...base, AUTH_ABUSE_DEGRADED_FACTOR: 1.5 }),
+        ).toThrow(/Env validation error/);
       });
 
       it('accepts exactly 1 (degraded == healthy is the permitted upper boundary)', () => {
@@ -1341,20 +1563,26 @@ describe('env.validation', () => {
 
     describe('AUTH_ABUSE_FALLBACK_WIDTH', () => {
       it('rejects below the 256 floor', () => {
-        expect(() => validate({ ...base, AUTH_ABUSE_FALLBACK_WIDTH: 255 })).toThrow(
-          /Env validation error/,
-        );
+        expect(() =>
+          validate({ ...base, AUTH_ABUSE_FALLBACK_WIDTH: 255 }),
+        ).toThrow(/Env validation error/);
       });
 
       it('rejects above the 65536 ceiling', () => {
-        expect(() => validate({ ...base, AUTH_ABUSE_FALLBACK_WIDTH: 65537 })).toThrow(
-          /Env validation error/,
-        );
+        expect(() =>
+          validate({ ...base, AUTH_ABUSE_FALLBACK_WIDTH: 65537 }),
+        ).toThrow(/Env validation error/);
       });
 
       it('accepts both boundary values', () => {
-        expect(validate({ ...base, AUTH_ABUSE_FALLBACK_WIDTH: 256 }).AUTH_ABUSE_FALLBACK_WIDTH).toBe(256);
-        expect(validate({ ...base, AUTH_ABUSE_FALLBACK_WIDTH: 65536 }).AUTH_ABUSE_FALLBACK_WIDTH).toBe(65536);
+        expect(
+          validate({ ...base, AUTH_ABUSE_FALLBACK_WIDTH: 256 })
+            .AUTH_ABUSE_FALLBACK_WIDTH,
+        ).toBe(256);
+        expect(
+          validate({ ...base, AUTH_ABUSE_FALLBACK_WIDTH: 65536 })
+            .AUTH_ABUSE_FALLBACK_WIDTH,
+        ).toBe(65536);
       });
     });
 
@@ -1369,7 +1597,8 @@ describe('env.validation', () => {
       // missing-value case, so they build a prodBase-derived object with the
       // field explicitly stripped back out.
       const prodBaseNoCeiling = (() => {
-        const { AUTH_REGISTER_OWNER_ENDPOINT_CEILING: _omit, ...rest } = prodBase;
+        const { AUTH_REGISTER_OWNER_ENDPOINT_CEILING: _omit, ...rest } =
+          prodBase;
         return rest;
       })();
 
@@ -1379,7 +1608,9 @@ describe('env.validation', () => {
       });
 
       it('boots in development/test with no value set at all — never blocked', () => {
-        expect(() => validate({ ...base, NODE_ENV: 'development' })).not.toThrow();
+        expect(() =>
+          validate({ ...base, NODE_ENV: 'development' }),
+        ).not.toThrow();
         expect(() => validate({ ...base, NODE_ENV: 'test' })).not.toThrow();
       });
 
@@ -1404,7 +1635,9 @@ describe('env.validation', () => {
           });
           fail('expected validation to throw');
         } catch (err) {
-          expect((err as Error).message).toContain('AUTH_REGISTER_OWNER_ENDPOINT_CEILING');
+          expect((err as Error).message).toContain(
+            'AUTH_REGISTER_OWNER_ENDPOINT_CEILING',
+          );
           expect((err as Error).message).toMatch(/do not guess/i);
         }
       });
@@ -1474,15 +1707,15 @@ describe('env.validation', () => {
       expect(value.TYPEORM_LOGGING).toBe('false');
     });
 
-    it('boots outside production even when TYPEORM_LOGGING=true — including this repository\'s own current development value', () => {
+    it("boots outside production even when TYPEORM_LOGGING=true — including this repository's own current development value", () => {
       const value = validate({ ...base, TYPEORM_LOGGING: 'true' });
       expect(value.TYPEORM_LOGGING).toBe('true');
     });
 
     it('rejects a non-boolean-string value for TYPEORM_LOGGING', () => {
-      expect(() =>
-        validate({ ...base, TYPEORM_LOGGING: 'verbose' }),
-      ).toThrow(/Env validation error/);
+      expect(() => validate({ ...base, TYPEORM_LOGGING: 'verbose' })).toThrow(
+        /Env validation error/,
+      );
     });
   });
 
@@ -1497,16 +1730,18 @@ describe('env.validation', () => {
         expect(validate({ ...base }).AI_TOOL_CALL_RETENTION_DAYS).toBe(90);
       });
       it('rejects a value below 1', () => {
-        expect(() => validate({ ...base, AI_TOOL_CALL_RETENTION_DAYS: 0 })).toThrow(
-          /Env validation error/,
-        );
+        expect(() =>
+          validate({ ...base, AI_TOOL_CALL_RETENTION_DAYS: 0 }),
+        ).toThrow(/Env validation error/);
       });
       it('names only the variable on rejection', () => {
         try {
           validate({ ...base, AI_TOOL_CALL_RETENTION_DAYS: -5 });
           fail('expected validation to throw');
         } catch (err) {
-          expect((err as Error).message).toContain('AI_TOOL_CALL_RETENTION_DAYS');
+          expect((err as Error).message).toContain(
+            'AI_TOOL_CALL_RETENTION_DAYS',
+          );
           expect((err as Error).message).not.toContain('-5');
         }
       });
@@ -1555,7 +1790,7 @@ describe('env.validation', () => {
           validate({ ...base, AI_PROMPT_SIMILARITY_THRESHOLD: -0.1 }),
         ).toThrow(/Env validation error/);
       });
-      it('rejects a shingle span below 3 — SD-1\'s hold-back window derives from it, so it cannot be degenerately small', () => {
+      it("rejects a shingle span below 3 — SD-1's hold-back window derives from it, so it cannot be degenerately small", () => {
         expect(() =>
           validate({ ...base, AI_PROMPT_SIMILARITY_SHINGLE_SPAN: 2 }),
         ).toThrow(/Env validation error/);
@@ -1654,7 +1889,9 @@ describe('env.validation', () => {
 
     it('accepts SES_REGION in place of AWS_REGION', () => {
       expect(() =>
-        validate(prodEmail({ AWS_REGION: undefined, SES_REGION: 'eu-central-1' })),
+        validate(
+          prodEmail({ AWS_REGION: undefined, SES_REGION: 'eu-central-1' }),
+        ),
       ).not.toThrow();
     });
 
@@ -1737,21 +1974,37 @@ describe('client-address trust (SEC-02)', () => {
   });
 
   it('accepts 1 hop (the ALB)', () => {
-    expect(validate({ ...base, TRUST_PROXY_HOPS: '1' }).TRUST_PROXY_HOPS).toBe(1);
+    expect(validate({ ...base, TRUST_PROXY_HOPS: '1' }).TRUST_PROXY_HOPS).toBe(
+      1,
+    );
   });
 
-  it.each([2, 3, -1, 1.5, 'true'])('rejects TRUST_PROXY_HOPS=%s (would trust a caller-controlled entry)', (v) => {
-    expect(() => validate({ ...base, TRUST_PROXY_HOPS: v })).toThrow(/Env validation error/);
-  });
+  it.each([2, 3, -1, 1.5, 'true'])(
+    'rejects TRUST_PROXY_HOPS=%s (would trust a caller-controlled entry)',
+    (v) => {
+      expect(() => validate({ ...base, TRUST_PROXY_HOPS: v })).toThrow(
+        /Env validation error/,
+      );
+    },
+  );
 
   it('accepts an edge token only together with 1 hop', () => {
-    expect(validate({ ...base, TRUST_PROXY_HOPS: 1, EDGE_PROXY_TOKEN: TOKEN }).EDGE_PROXY_TOKEN).toBe(TOKEN);
-    expect(() => validate({ ...base, EDGE_PROXY_TOKEN: TOKEN })).toThrow(/TRUST_PROXY_HOPS/);
-    expect(() => validate({ ...base, TRUST_PROXY_HOPS: 0, EDGE_PROXY_TOKEN: TOKEN })).toThrow(/TRUST_PROXY_HOPS/);
+    expect(
+      validate({ ...base, TRUST_PROXY_HOPS: 1, EDGE_PROXY_TOKEN: TOKEN })
+        .EDGE_PROXY_TOKEN,
+    ).toBe(TOKEN);
+    expect(() => validate({ ...base, EDGE_PROXY_TOKEN: TOKEN })).toThrow(
+      /TRUST_PROXY_HOPS/,
+    );
+    expect(() =>
+      validate({ ...base, TRUST_PROXY_HOPS: 0, EDGE_PROXY_TOKEN: TOKEN }),
+    ).toThrow(/TRUST_PROXY_HOPS/);
   });
 
   it('rejects a short edge token', () => {
-    expect(() => validate({ ...base, TRUST_PROXY_HOPS: 1, EDGE_PROXY_TOKEN: 'short' })).toThrow(/Env validation error/);
+    expect(() =>
+      validate({ ...base, TRUST_PROXY_HOPS: 1, EDGE_PROXY_TOKEN: 'short' }),
+    ).toThrow(/Env validation error/);
   });
 });
 
@@ -1768,14 +2021,20 @@ describe('AI data minimisation and residency settings (residency plan P2-P4)', (
   });
 
   it('rejects a non-boolean value for either switch', () => {
-    expect(() => validate({ ...base, AI_VISION_ENABLED: 'yes' })).toThrow(/Env validation error/);
-    expect(() => validate({ ...base, AI_MINIMIZER_ENABLED: '1' })).toThrow(/Env validation error/);
+    expect(() => validate({ ...base, AI_VISION_ENABLED: 'yes' })).toThrow(
+      /Env validation error/,
+    );
+    expect(() => validate({ ...base, AI_MINIMIZER_ENABLED: '1' })).toThrow(
+      /Env validation error/,
+    );
   });
 
   it('refuses to boot in production when required-residency features are listed but the master switch is off', () => {
     expect(() =>
       validate({ ...prodOk, AI_RESIDENCY_REQUIRED_FEATURES: 'chat' }),
-    ).toThrow(/AI_RESIDENCY_REQUIRED_FEATURES is set but AI_DATA_RESIDENCY_ENABLED/);
+    ).toThrow(
+      /AI_RESIDENCY_REQUIRED_FEATURES is set but AI_DATA_RESIDENCY_ENABLED/,
+    );
   });
 
   it('boots in production when the list is empty, or the switch is on', () => {
@@ -1805,9 +2064,19 @@ describe('WhatsApp and email content settings (residency plan P5, P8)', () => {
   });
 
   it('accepts monitor and off, rejects anything else', () => {
-    expect(validate({ ...base, WHATSAPP_CONTENT_POLICY: 'monitor' }).WHATSAPP_CONTENT_POLICY).toBe('monitor');
-    expect(validate({ ...base, WHATSAPP_CONTENT_POLICY: 'off' }).WHATSAPP_CONTENT_POLICY).toBe('off');
-    expect(() => validate({ ...base, WHATSAPP_CONTENT_POLICY: 'warn' })).toThrow(/Env validation error/);
-    expect(() => validate({ ...base, EMAIL_INCLUDE_HEALTH_DETAIL: 'yes' })).toThrow(/Env validation error/);
+    expect(
+      validate({ ...base, WHATSAPP_CONTENT_POLICY: 'monitor' })
+        .WHATSAPP_CONTENT_POLICY,
+    ).toBe('monitor');
+    expect(
+      validate({ ...base, WHATSAPP_CONTENT_POLICY: 'off' })
+        .WHATSAPP_CONTENT_POLICY,
+    ).toBe('off');
+    expect(() =>
+      validate({ ...base, WHATSAPP_CONTENT_POLICY: 'warn' }),
+    ).toThrow(/Env validation error/);
+    expect(() =>
+      validate({ ...base, EMAIL_INCLUDE_HEALTH_DETAIL: 'yes' }),
+    ).toThrow(/Env validation error/);
   });
 });

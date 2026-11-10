@@ -250,3 +250,34 @@ resource "aws_iam_role" "migrate" {
   assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
   tags               = local.tags
 }
+
+# ── Patient-identifier envelope encryption (F-20) ────────────────────────────
+# Both services read and write patient identifiers (the API on requests, the worker in imports and the
+# backfill task), so both get the same narrow grant: the one key, the one encryption context.
+data "aws_iam_policy_document" "field_encryption" {
+  count = var.field_encryption_key_arn == null ? 0 : 1
+  statement {
+    sid       = "PatientIdentifierDataKeys"
+    actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
+    resources = [var.field_encryption_key_arn]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:EncryptionContext:purpose"
+      values   = ["patient-identifiers"]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "api_field_encryption" {
+  count  = var.field_encryption_key_arn == null ? 0 : 1
+  name   = "field-encryption"
+  role   = aws_iam_role.api.id
+  policy = data.aws_iam_policy_document.field_encryption[0].json
+}
+
+resource "aws_iam_role_policy" "worker_field_encryption" {
+  count  = var.field_encryption_key_arn == null ? 0 : 1
+  name   = "field-encryption"
+  role   = aws_iam_role.worker.id
+  policy = data.aws_iam_policy_document.field_encryption[0].json
+}

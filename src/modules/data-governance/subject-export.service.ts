@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { FieldEncryptionService } from '../../common/crypto/field-encryption.service';
+import { Injectable, Optional } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
@@ -37,7 +38,11 @@ interface Section {
  */
 @Injectable()
 export class SubjectExportService {
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    // F-20: raw SQL bypasses the entity transformer, so the export decrypts national_id itself.
+    @Optional() private readonly fieldCrypto?: FieldEncryptionService,
+  ) {}
 
   private sections(): Section[] {
     const mine = `"customerId" = $1 AND "tenantId" = $2`;
@@ -130,6 +135,11 @@ export class SubjectExportService {
       if (rows.length > EXPORT_SECTION_LIMIT) {
         truncated.push(s.name);
         rows.length = EXPORT_SECTION_LIMIT;
+      }
+      if (s.name === 'identity' && this.fieldCrypto) {
+        for (const r of rows as Array<{ national_id?: string | null }>) {
+          r.national_id = this.fieldCrypto.decrypt(r.national_id) ?? null;
+        }
       }
       sections[s.name] = rows;
       counts[s.name] = rows.length;

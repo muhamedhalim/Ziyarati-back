@@ -68,6 +68,9 @@ const CONSTRAINT_MESSAGES: Record<string, string> = {
   // reuse) — again, same name, so this mapping is unchanged.
   UQ_customers_tenant_national_id:
     'A customer with this ID number already exists',
+  // F-20: the same rule on the blind index, once identifiers are encrypted.
+  UQ_customers_tenant_national_id_bidx:
+    'A customer with this ID number already exists',
   // FND-032/M-04: a second concurrent request lost the race to open a new
   // invoice for a subscription that already has one OPEN.
   UQ_sub_invoice_open_per_subscription:

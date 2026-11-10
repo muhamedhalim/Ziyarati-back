@@ -630,10 +630,10 @@ describe('AuthService', () => {
       mockPrincipal(users, principalRow()); // buildAuthenticatedUser
       bcryptCompare.mockResolvedValueOnce(true);
 
-      const result = await service.login({
+      const result = (await service.login({
         email: 'owner@clinic.com',
         password: 'pw',
-      } as any) as AuthResult;
+      } as any)) as AuthResult;
 
       // P1.2 — a targeted UPDATE of last_login_at, not a full-entity save
       // (which would re-write the password_hash validateCredentials just
@@ -1036,10 +1036,13 @@ describe('AuthService', () => {
 
     describe('MFA enforcement on refresh', () => {
       const withEnforcement = (enrolmentRequired: boolean) => {
-        (config.get as jest.Mock).mockImplementation((key: string, def?: unknown) =>
-          key === 'MFA_ENFORCE_FROM' ? '2000-01-01' : def,
+        (config.get as jest.Mock).mockImplementation(
+          (key: string, def?: unknown) =>
+            key === 'MFA_ENFORCE_FROM' ? '2000-01-01' : def,
         );
-        const mfa = { enrolmentRequired: jest.fn().mockResolvedValue(enrolmentRequired) };
+        const mfa = {
+          enrolmentRequired: jest.fn().mockResolvedValue(enrolmentRequired),
+        };
         (service as unknown as { mfa: unknown }).mfa = mfa;
         return mfa;
       };
@@ -1049,7 +1052,9 @@ describe('AuthService', () => {
         claimWins();
         mockPrincipal(users, principalRow());
         const mfa = withEnforcement(true);
-        const revoke = jest.spyOn(service, 'revokeFamily').mockResolvedValue(undefined);
+        const revoke = jest
+          .spyOn(service, 'revokeFamily')
+          .mockResolvedValue(undefined);
 
         await expect(service.refresh('rt')).rejects.toMatchObject({
           code: ErrorCode.INVALID_REFRESH_TOKEN,
@@ -1538,8 +1543,9 @@ describe('AuthService', () => {
       users.findOne.mockResolvedValueOnce({
         id: 'user-1',
         password_hash: 'old',
+        must_change_password: true,
       });
-      bcryptCompare.mockResolvedValueOnce(true);
+      bcryptCompare.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
 
       await service.changePassword('user-1', {
         currentPassword: 'old',
@@ -1547,9 +1553,28 @@ describe('AuthService', () => {
       } as any);
 
       expect(users.save).toHaveBeenCalledWith(
-        expect.objectContaining({ password_hash: 'hashed-password' }),
+        expect.objectContaining({
+          password_hash: 'hashed-password',
+          must_change_password: false, // T-202: the temporary-credential gate lifts
+        }),
       );
       expect(refreshTokens.update).toHaveBeenCalled();
+    });
+
+    it('T-202: refuses a "new" password equal to the current one (the temporary credential must go)', async () => {
+      users.findOne.mockResolvedValueOnce({
+        id: 'user-1',
+        password_hash: 'old',
+        must_change_password: true,
+      });
+      bcryptCompare.mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+      await expect(
+        service.changePassword('user-1', {
+          currentPassword: 'old',
+          newPassword: 'old',
+        } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+      expect(users.save).not.toHaveBeenCalled();
     });
 
     it('rejects when the user is missing', async () => {
@@ -2003,10 +2028,10 @@ describe('AuthService', () => {
         JWT_ACCESS_TTL: '900',
         JWT_REFRESH_TTL: '7d',
       });
-      const result = await svc.login({
+      const result = (await svc.login({
         email: 'a@b.com',
         password: 'pw',
-      } as any) as AuthResult;
+      } as any)) as AuthResult;
       // 900s → 900_000ms base, jittered ±10% (P1.2 / MS-008 — de-synchronizes
       // a cohort's token expiry so a mass session-expiry event doesn't
       // produce a mass-reauth burst). Exact 900 is no longer expected.
@@ -2023,10 +2048,10 @@ describe('AuthService', () => {
       const seen = new Set<number>();
       for (let i = 0; i < 20; i++) {
         primeLogin();
-        const result = await svc.login({
+        const result = (await svc.login({
           email: 'a@b.com',
           password: 'pw',
-        } as any) as AuthResult;
+        } as any)) as AuthResult;
         seen.add(result.expiresIn);
       }
       // Overwhelmingly unlikely to collapse to a single value across 20
@@ -2041,10 +2066,10 @@ describe('AuthService', () => {
         JWT_ACCESS_TTL: 'not-a-duration',
         JWT_REFRESH_TTL: '7d',
       });
-      const result = await svc.login({
+      const result = (await svc.login({
         email: 'a@b.com',
         password: 'pw',
-      } as any) as AuthResult;
+      } as any)) as AuthResult;
       expect(result.expiresIn).toBe(0);
     });
   });

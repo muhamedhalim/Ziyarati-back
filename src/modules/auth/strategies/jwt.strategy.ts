@@ -34,6 +34,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     super({
       jwtFromRequest: ExtractJwt.fromExtractors(extractors),
       ignoreExpiration: false,
+      algorithms: ['HS256'],
       secretOrKey: config.getOrThrow<string>('JWT_ACCESS_SECRET'),
       passReqToCallback: true,
     });
@@ -77,6 +78,8 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       });
     }
     (req as PreloadedTenantRequest).preloadedTenant = tenant;
+    // The VERIFIED session id, for CsrfGuard's session-bound token check (T-203).
+    (req as Request & { sessionId?: string }).sessionId = payload.sid;
     return principal;
   }
 }

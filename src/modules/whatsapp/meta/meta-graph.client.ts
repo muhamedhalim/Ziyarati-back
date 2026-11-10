@@ -736,10 +736,29 @@ export class MetaGraphClient {
     token: string,
     maxBytes: number,
   ): Promise<{ buffer: Buffer; mimeType?: string }> {
-    const res = await this.fetchWithTimeout(url, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    // F-41: the bearer token is only ever sent to a Meta-owned host, and a redirect is followed
+    // by hand (at most twice) with the same check, so a poisoned `url` or a redirect to an
+    // arbitrary host cannot receive the tenant's token or turn this into an internal fetch.
+    let target = assertMetaMediaUrl(url);
+    let res: Response | undefined;
+    for (let hop = 0; hop <= 2; hop += 1) {
+      res = await this.fetchWithTimeout(target, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+        redirect: 'manual',
+      });
+      const location = res.headers.get('location');
+      if (res.status >= 300 && res.status < 400 && location) {
+        target = assertMetaMediaUrl(new URL(location, target).toString());
+        continue;
+      }
+      break;
+    }
+    if (!res || (res.status >= 300 && res.status < 400)) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'Meta media download redirected too many times.',
+      });
+    }
 
     if (!res.ok) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
@@ -892,4 +911,38 @@ export class MetaGraphClient {
   private redact(path: string): string {
     return path.split('?')[0];
   }
+}
+
+/** Hosts Meta serves WhatsApp media from. Anything else never receives the tenant's token. */
+const META_MEDIA_HOST_SUFFIXES = [
+  '.fbcdn.net',
+  '.fbsbx.com',
+  '.facebook.com',
+  '.whatsapp.net',
+  '.whatsapp.com',
+];
+
+/** Returns the URL when it is https on a Meta media host; throws otherwise. Exported for tests. */
+export function assertMetaMediaUrl(raw: string): string {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+      message: 'Meta media URL is not valid.',
+    });
+  }
+  const host = url.hostname.toLowerCase();
+  const ok =
+    url.protocol === 'https:' &&
+    !url.username &&
+    !url.password &&
+    (url.port === '' || url.port === '443') &&
+    META_MEDIA_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
+  if (!ok) {
+    throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+      message: 'Meta media URL is not on a Meta media host.',
+    });
+  }
+  return url.toString();
 }

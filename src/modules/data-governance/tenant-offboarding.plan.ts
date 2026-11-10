@@ -55,6 +55,7 @@ export const GLOBAL_TABLES: ReadonlySet<string> = new Set([
   'feature_dependencies',
   'feature_plans',
   'system_settings',
+  'data_encryption_keys', // F-20: platform-level wrapped data keys, carry no clinic data
 ]);
 
 /**

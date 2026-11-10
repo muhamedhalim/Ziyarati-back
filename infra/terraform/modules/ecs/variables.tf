@@ -245,3 +245,9 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "field_encryption_key_arn" {
+  description = "F-20: ARN of the patient-identifier KMS key. When set, the API and worker task roles may GenerateDataKey/Decrypt with it (encryption context purpose=patient-identifiers only)."
+  type        = string
+  default     = null
+}

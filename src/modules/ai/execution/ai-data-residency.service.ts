@@ -8,6 +8,7 @@ import { EncryptionService } from '../../../common/crypto/encryption.service';
 import { AppError, ErrorCode } from '../../../common/errors';
 import { AI_COMPLIANCE_ROUTE_UNAVAILABLE } from './ai-execution.constants';
 import {
+  assertDeploymentHostResolvesPublic,
   assertSafeDeploymentBaseUrl,
   isValidRegion,
   isValidProject,
@@ -118,6 +119,7 @@ export class AiDataResidencyService {
     if (baseUrl) {
       try {
         assertSafeDeploymentBaseUrl(baseUrl);
+        await assertDeploymentHostResolvesPublic(baseUrl);
       } catch (err) {
         this.failClosed(tenantId, `unsafe base URL: ${(err as Error).message}`);
       }

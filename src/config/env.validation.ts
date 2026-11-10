@@ -568,7 +568,11 @@ export const validate = (config: Record<string, unknown>) => {
       .empty(''),
     // Decision D-2: minutes after which a booking still waiting for payment is cancelled
     // to release its slot. 0 switches the sweep off.
-    UNPAID_BOOKING_TTL_MINUTES: Joi.number().integer().min(0).max(1440).default(15),
+    UNPAID_BOOKING_TTL_MINUTES: Joi.number()
+      .integer()
+      .min(0)
+      .max(1440)
+      .default(15),
     // FIN-P4: strict equality between the merchant Tap echoes and the clinic's merchant.
     TAP_STRICT_MERCHANT_ECHO: Joi.boolean()
       .truthy('true')
@@ -682,6 +686,21 @@ export const validate = (config: Record<string, unknown>) => {
     CREDENTIALS_ENCRYPTION_KEY: Joi.string().allow('', null),
     // Retired key, decrypt-only, set during a key rotation until every row is re-encrypted.
     CREDENTIALS_ENCRYPTION_KEY_PREVIOUS: Joi.string().allow('', null),
+    // F-20: envelope encryption of patient identifiers. Off until an operator provisions the KMS
+    // key and the blind-index key; see infra/runbooks/field-encryption-rollout.md.
+    FIELD_ENCRYPTION_MODE: Joi.string().valid('on', 'off').empty(''),
+    FIELD_ENCRYPTION_KMS_KEY_ID: Joi.string().allow('', null),
+    FIELD_ENCRYPTION_LOCAL_KEK: Joi.string().allow('', null),
+    FIELD_BLIND_INDEX_KEY: Joi.string().allow('', null),
+    FIELD_BLIND_INDEX_KEY_PREVIOUS: Joi.string().allow('', null),
+    // T-203: accept CSRF tokens issued before session binding shipped. Set 'false' once every old
+    // session has refreshed (one JWT_REFRESH_TTL) to make session binding mandatory.
+    // T-201: per-user / per-clinic upload+import throttle (requests per minute; 0 disables a layer).
+    UPLOAD_RATE_LIMIT_PER_USER: Joi.number().integer().min(0).empty(''),
+    UPLOAD_RATE_LIMIT_PER_TENANT: Joi.number().integer().min(0).empty(''),
+    // T-202: test-harness switch for the temporary-credential gate. Refused in production.
+    ENFORCE_PASSWORD_CHANGE: Joi.string().valid('true', 'false').empty(''),
+    CSRF_ALLOW_LEGACY_TOKEN: Joi.string().valid('true', 'false').empty(''),
 
     // ── AI / OpenAI + pgvector RAG ────────────────────────────────────────
     // All optional: with no key the AI falls back to the Noop provider and RAG
@@ -1025,7 +1044,14 @@ export const validate = (config: Record<string, unknown>) => {
     // logger reads these before ConfigModule exists (log-config.ts applies
     // and re-validates the defaults itself, so a bad value can never reach a
     // log line). LOG_FORMAT is forced to json in deployed environments.
-    LOG_LEVEL: Joi.string().valid('debug', 'info', 'warn', 'error', 'fatal', 'silent'),
+    LOG_LEVEL: Joi.string().valid(
+      'debug',
+      'info',
+      'warn',
+      'error',
+      'fatal',
+      'silent',
+    ),
     LOG_FORMAT: Joi.string().valid('json', 'pretty'),
     LOG_ACCESS_CLIENT_IP: Joi.string().valid('full', 'truncated', 'off'),
     LOG_HEARTBEAT_INTERVAL_MS: Joi.number().integer().min(0),
@@ -1034,7 +1060,9 @@ export const validate = (config: Record<string, unknown>) => {
     APP_VERSION: Joi.string().pattern(/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/),
     OTEL_ENABLED: Joi.string().valid('true', 'false'),
     OTEL_TRACES_SAMPLER_ARG: Joi.number().min(0).max(1),
-    OTEL_EXPORTER_OTLP_ENDPOINT: Joi.string().uri({ scheme: ['http', 'https'] }).allow(''),
+    OTEL_EXPORTER_OTLP_ENDPOINT: Joi.string()
+      .uri({ scheme: ['http', 'https'] })
+      .allow(''),
     // LSA-03: tracing.ts refuses to start in production/staging unless the
     // endpoint is https:// AND its host is listed here (comma-separated).
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: Joi.string()
@@ -1332,10 +1360,12 @@ export const validate = (config: Record<string, unknown>) => {
     }
     for (const name of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET'] as const) {
       if (String(value[name] ?? '').length < 32) {
-        // A warning, not a refusal: the deployed secrets' length has not been read yet, and refusing
-        // to boot on a rule that has never been checked against them would risk an outage.
-        console.warn(
-          `⚠️  ${name} is shorter than 32 characters. Rotate it to at least 32 random characters.`,
+        // F-24 / T-206: a refusal in production. The deployed secrets were measured on 2026-11-10
+        // (47 characters each), so this cannot trip on the current configuration; a rotation that
+        // produced a shorter value would fail the NEW tasks' boot and the ECS circuit breaker would
+        // keep the old ones serving. The runbook generates 48 random bytes (64 characters).
+        throw new Error(
+          `❌ Env validation error: ${name} is shorter than 32 characters. Rotate it to at least 32 random characters (infra/runbooks/secret-rotation.md).`,
         );
       }
     }
@@ -1419,6 +1449,19 @@ export const validate = (config: Record<string, unknown>) => {
       );
     }
 
+    // PAY-001 / F-22: patient money must not be able to land on the wrong merchant. The code checks
+    // the merchant Tap echoes in every path (create, webhook, confirm, sweep) when
+    // TAP_STRICT_MERCHANT_ECHO is on; in production that is therefore mandatory for patient payments.
+    if (
+      value.NODE_ENV === 'production' &&
+      value.TAP_BOOKING_PAYMENTS_ENABLED === true &&
+      value.TAP_STRICT_MERCHANT_ECHO !== true
+    ) {
+      tapProblems.push(
+        'TAP_BOOKING_PAYMENTS_ENABLED is true but TAP_STRICT_MERCHANT_ECHO is not: production patient payments require strict merchant checking (PAY-001)',
+      );
+    }
+
     // Tap credentials are OPTIONAL at boot: an absent value must never stop the
     // app from starting. A Tap operation that needs them fails with an
     // actionable error at call time (PaymentGatewayFactory). Only a value that
@@ -1495,6 +1538,42 @@ export const validate = (config: Record<string, unknown>) => {
           `It stays unused unless TAP_ENV=live — remove live keys from development environments.`,
       );
     }
+  }
+
+  if (value.NODE_ENV === 'production' && value.ENFORCE_PASSWORD_CHANGE === 'false') {
+    throw new Error(
+      '❌ Env validation error: ENFORCE_PASSWORD_CHANGE=false is not allowed in production (temporary credentials must be replaced).',
+    );
+  }
+
+  // ── Field encryption (F-20): refuse unsafe combinations before anything boots ─────────────
+  if (value.FIELD_ENCRYPTION_MODE === 'on') {
+    const kms = String(value.FIELD_ENCRYPTION_KMS_KEY_ID ?? '').trim();
+    const local = String(value.FIELD_ENCRYPTION_LOCAL_KEK ?? '').trim();
+    const blind = String(value.FIELD_BLIND_INDEX_KEY ?? '').trim();
+    if (!kms && !local) {
+      throw new Error(
+        '❌ Env validation error: FIELD_ENCRYPTION_MODE=on needs FIELD_ENCRYPTION_KMS_KEY_ID.',
+      );
+    }
+    if (!blind) {
+      throw new Error(
+        '❌ Env validation error: FIELD_ENCRYPTION_MODE=on needs FIELD_BLIND_INDEX_KEY (base64, 32 bytes).',
+      );
+    }
+    if (value.NODE_ENV === 'production' && !kms) {
+      throw new Error(
+        '❌ Env validation error: production field encryption must be wrapped by AWS KMS (FIELD_ENCRYPTION_KMS_KEY_ID); FIELD_ENCRYPTION_LOCAL_KEK is for development only.',
+      );
+    }
+  }
+  if (
+    value.NODE_ENV === 'production' &&
+    String(value.FIELD_ENCRYPTION_LOCAL_KEK ?? '').trim()
+  ) {
+    throw new Error(
+      '❌ Env validation error: FIELD_ENCRYPTION_LOCAL_KEK must not be set in production.',
+    );
   }
 
   // ── Credential-encryption fail-fast (production only, HRD-001) ────────────

@@ -445,3 +445,27 @@ variable "enable_last_good_sha_parameter" {
   type        = bool
   default     = false
 }
+
+variable "enable_field_encryption_key" {
+  description = "F-20: create the dedicated KMS key for patient-identifier envelope encryption and grant the API/worker task roles use of it. Default false."
+  type        = bool
+  default     = false
+}
+
+variable "waf_rate_rules_block_only" {
+  description = "T-201: staged rate-rule enforcement. null = all rate rules follow waf_rate_rules_block. A list of rule names = only those block (see modules/waf)."
+  type        = list(string)
+  default     = null
+}
+
+variable "dmarc_policy" {
+  description = "F-40: DMARC policy published in the SES DNS record output (none, quarantine, reject). See modules/ses."
+  type        = string
+  default     = "none"
+}
+
+variable "dmarc_pct" {
+  description = "F-40: DMARC pct while ramping a quarantine/reject policy."
+  type        = number
+  default     = 100
+}

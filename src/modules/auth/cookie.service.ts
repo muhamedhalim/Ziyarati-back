@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'crypto';
 import type { CookieOptions, Response } from 'express';
 import { ttlToMs } from '../../common/utils/ttl';
+import { issueBoundCsrfToken, unverifiedSid } from './csrf-token.util';
 
 /**
  * Centralises all auth cookie handling so the controller never hand-rolls
@@ -65,6 +66,11 @@ export class CookieService {
     return this.config.get<string>('CSRF_COOKIE_DOMAIN') || this.domain;
   }
 
+  /** Key for session-bound CSRF tokens, derived from (never equal to) the access-token secret. */
+  csrfSecret(): string {
+    return `${this.config.getOrThrow<string>('JWT_ACCESS_SECRET')}:csrf`;
+  }
+
   /** Shared options for the HttpOnly auth cookies. */
   private httpOnlyBase(): CookieOptions {
     return {
@@ -80,6 +86,8 @@ export class CookieService {
     res: Response,
     tokens: { accessToken: string; refreshToken: string },
   ): void {
+    // The CSRF token set right after this is bound to this session (T-203).
+    if (res.locals) res.locals.csrfSid = unverifiedSid(tokens.accessToken);
     res.cookie(CookieService.ACCESS_COOKIE, tokens.accessToken, {
       ...this.httpOnlyBase(),
       path: '/',
@@ -99,7 +107,10 @@ export class CookieService {
    * Returns the value (handy for tests / immediate use).
    */
   setCsrfCookie(res: Response): string {
-    const token = randomBytes(32).toString('hex');
+    const sid = (res.locals as { csrfSid?: string } | undefined)?.csrfSid;
+    const token = sid
+      ? issueBoundCsrfToken(this.csrfSecret(), sid)
+      : randomBytes(32).toString('hex');
     res.cookie(CookieService.CSRF_COOKIE, token, {
       httpOnly: false,
       secure: this.secure,

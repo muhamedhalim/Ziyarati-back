@@ -124,8 +124,16 @@ export class HealthController implements OnModuleDestroy {
   @ApiOkResponse({ description: 'Process is alive.' })
   @Public()
   @Get('liveness')
-  liveness() {
-    return { status: 'ok', timestamp: new Date().toISOString(), revision: getAppRevision() };
+  liveness(@Req() req: Request) {
+    // F-28: the build identity is shown to an operator (metrics bearer), not to the open internet.
+    // Outside production with no METRICS_TOKEN set, hasMetricsAccess is true, so local runs still show it.
+    return {
+      status: 'ok',
+      timestamp: new Date().toISOString(),
+      ...(hasMetricsAccess(this.config, req.headers.authorization)
+        ? { revision: getAppRevision() }
+        : {}),
+    };
   }
 
   /**

@@ -384,3 +384,87 @@ describe('MetaGraphClient — Coexistence', () => {
     });
   });
 });
+
+describe('MetaGraphClient.downloadMedia — token only ever reaches Meta hosts (F-41)', () => {
+  let client: MetaGraphClient;
+  let fetchMock: jest.Mock;
+  const config = {
+    graphVersion: 'v21.0',
+    httpTimeoutMs: 10_000,
+    graphUrl: (p: string) => `https://graph.facebook.com/v21.0/${p}`,
+  } as unknown as MetaConfig;
+  const bytes = new Uint8Array([1, 2, 3]);
+  const okBody = () => ({
+    ok: true,
+    status: 200,
+    headers: new Headers({ 'content-type': 'image/jpeg' }),
+    arrayBuffer: async () => bytes.buffer,
+  });
+  const redirect = (to: string) => ({
+    ok: false,
+    status: 302,
+    headers: new Headers({ location: to }),
+    arrayBuffer: async () => new ArrayBuffer(0),
+  });
+
+  beforeEach(() => {
+    fetchMock = jest.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
+    client = new MetaGraphClient(config);
+  });
+
+  it('downloads from a Meta media host with the bearer token and never auto-follows redirects', async () => {
+    fetchMock.mockResolvedValueOnce(okBody());
+    const out = await client.downloadMedia(
+      'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1',
+      'tok',
+      1000,
+    );
+    expect(out.buffer.byteLength).toBe(3);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({
+      redirect: 'manual',
+      headers: { Authorization: 'Bearer tok' },
+    });
+  });
+
+  it.each([
+    'http://lookaside.fbsbx.com/x',
+    'https://attacker.example/x',
+    'https://169.254.169.254/latest/meta-data',
+    'https://user:pw@lookaside.fbsbx.com/x',
+    'https://lookaside.fbsbx.com.attacker.example/x',
+    'https://lookaside.fbsbx.com:8443/x',
+  ])('refuses %s without sending the token anywhere', async (url) => {
+    await expect(client.downloadMedia(url, 'tok', 1000)).rejects.toMatchObject({
+      code: ErrorCode.UNPROCESSABLE_ENTITY,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('follows a redirect to another Meta host but refuses one to an arbitrary host', async () => {
+    fetchMock
+      .mockResolvedValueOnce(redirect('https://scontent.xx.fbcdn.net/v/abc'))
+      .mockResolvedValueOnce(okBody());
+    await expect(
+      client.downloadMedia('https://lookaside.fbsbx.com/x', 'tok', 1000),
+    ).resolves.toBeDefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValueOnce(redirect('https://attacker.example/steal'));
+    await expect(
+      client.downloadMedia('https://lookaside.fbsbx.com/x', 'tok', 1000),
+    ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+    expect(fetchMock).toHaveBeenCalledTimes(1); // the second hop never left
+  });
+
+  it('gives up after two redirects', async () => {
+    fetchMock.mockResolvedValue(
+      redirect('https://scontent.xx.fbcdn.net/v/next'),
+    );
+    await expect(
+      client.downloadMedia('https://lookaside.fbsbx.com/x', 'tok', 1000),
+    ).rejects.toBeDefined();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});

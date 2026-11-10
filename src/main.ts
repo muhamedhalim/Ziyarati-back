@@ -9,7 +9,10 @@ import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { GlobalValidationPipe } from './common/pipes/global-validation.pipe';
 import { createRootLogger } from './common/logging/structured-logger';
-import { createHttpObservabilityMiddleware, type ClientIpMode } from './common/logging/http-access-log';
+import {
+  createHttpObservabilityMiddleware,
+  type ClientIpMode,
+} from './common/logging/http-access-log';
 import { installProviderInstrumentation } from './common/logging/provider-instrumentation';
 import { installFatalHandlers } from './common/logging/process-handlers';
 import { startHeartbeat } from './common/logging/heartbeat';
@@ -27,6 +30,7 @@ import { RedisIoAdapter } from './modules/ai-realtime/redis-io.adapter';
 import { runClustered } from './cluster-bootstrap';
 import { advertisedApiDocs, mountApiDocs } from './config/api-docs';
 import { getAppRevision } from './common/utils/app-revision.util';
+import { hasMetricsAccess } from './metrics/metrics-auth.guard';
 import { registerSecurityHeaders } from './config/security-headers';
 import { buildCorsOptions, parseAllowedOrigins } from './config/cors-origins';
 import {
@@ -44,7 +48,10 @@ async function bootstrap() {
   // Installed before the app exists so boot failures are logged too; until
   // then there is nothing to close and shutdown resolves immediately.
   let closeApp: (reason: string) => Promise<void> = async () => undefined;
-  installFatalHandlers({ logger: rootLogger, shutdown: () => closeApp('fatal_error') });
+  installFatalHandlers({
+    logger: rootLogger,
+    shutdown: () => closeApp('fatal_error'),
+  });
   // Outbound provider latency/outcome (undici diagnostics channel) — before any client is built.
   installProviderInstrumentation();
   const app = await NestFactory.create(AppModule, {
@@ -57,7 +64,10 @@ async function bootstrap() {
   // the legacy socket-peer behaviour; 1 trusts exactly the AWS ALB (set by
   // Terraform) so `req.ip` stops being the load balancer's own address for
   // every caller. A hop COUNT, never `true` — see src/config/trust-proxy.ts.
-  applyTrustProxy(app, Number(app.get(ConfigService).get('TRUST_PROXY_HOPS') ?? 0));
+  applyTrustProxy(
+    app,
+    Number(app.get(ConfigService).get('TRUST_PROXY_HOPS') ?? 0),
+  );
   // RL-19: one resolved client address per request (edge-proven client, else
   // req.ip) for the lockout, session rows and logs — see getClientAddress().
   app.use(
@@ -80,8 +90,9 @@ async function bootstrap() {
   app.use(
     createHttpObservabilityMiddleware({
       metrics,
-      clientIpMode: (app.get(ConfigService).get<string>('LOG_ACCESS_CLIENT_IP') ??
-        'truncated') as ClientIpMode,
+      clientIpMode: (app
+        .get(ConfigService)
+        .get<string>('LOG_ACCESS_CLIENT_IP') ?? 'truncated') as ClientIpMode,
     }),
   );
 
@@ -177,13 +188,18 @@ async function bootstrap() {
   registerSecurityHeaders(app);
 
   // ---------------- Health Route ----------------
-  app.use('/api/v1/health', (_req, res) => {
+  app.use('/api/v1/health', (req, res) => {
     res.status(200).json({
       status: 'ok',
       timestamp: new Date().toISOString(),
-      // Commit id of the running build (validated SHA or "unknown") so a
-      // deployment can be tied to the revision that was tested.
-      revision: getAppRevision(),
+      // Commit id of the running build (validated SHA or "unknown") so a deployment can be tied to
+      // the revision that was tested. F-28: only for a caller holding the operator bearer token
+      // (METRICS_TOKEN); the open internet gets status and time. Deploy verification reads it with
+      // the token (infra/scripts/verify-deployed-image.sh remains the authority: it compares the
+      // task-definition image digest, which needs no public endpoint).
+      ...(hasMetricsAccess(app.get(ConfigService), req.headers.authorization)
+        ? { revision: getAppRevision() }
+        : {}),
     });
   });
 
@@ -226,16 +242,31 @@ async function bootstrap() {
     if (shuttingDown) return;
     shuttingDown = true;
     const startedAt = Date.now();
-    rootLogger.event('info', LOG_EVENT.APP_SHUTDOWN_STARTED, `Received ${reason}; closing HTTP server and cleaning up`, { reason });
+    rootLogger.event(
+      'info',
+      LOG_EVENT.APP_SHUTDOWN_STARTED,
+      `Received ${reason}; closing HTTP server and cleaning up`,
+      { reason },
+    );
     try {
       await app.close(); // runs onModuleDestroy on every module, incl. ProducerQueues
       await shutdownTracing(); // flush buffered spans (bounded; no-op when tracing is off)
-      rootLogger.event('info', LOG_EVENT.APP_SHUTDOWN_COMPLETED, 'API shut down cleanly', {
-        reason,
-        duration_ms: Date.now() - startedAt,
-      });
+      rootLogger.event(
+        'info',
+        LOG_EVENT.APP_SHUTDOWN_COMPLETED,
+        'API shut down cleanly',
+        {
+          reason,
+          duration_ms: Date.now() - startedAt,
+        },
+      );
     } catch (err) {
-      rootLogger.event('error', LOG_EVENT.APP_SHUTDOWN_FAILED, 'Error during shutdown', { reason, error: err });
+      rootLogger.event(
+        'error',
+        LOG_EVENT.APP_SHUTDOWN_FAILED,
+        'Error during shutdown',
+        { reason, error: err },
+      );
       throw err;
     }
   };
@@ -269,7 +300,9 @@ async function bootstrap() {
     tracing_enabled: isTracingEnabled(),
     cluster_workers: Number(process.env.API_CLUSTER_WORKERS ?? 1),
     dependencies: {
-      database: safeStatus(() => (app.get(DataSource).isInitialized ? 'up' : 'down')),
+      database: safeStatus(() =>
+        app.get(DataSource).isInitialized ? 'up' : 'down',
+      ),
       redis: safeStatus(() => app.get(AppRedisService).application.status),
     },
   });

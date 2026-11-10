@@ -137,14 +137,17 @@ export class WsAuthService {
 
     // Real principal: reuse the EXACT same lookup JwtStrategy uses for REST, so
     // WS and HTTP see identical roles/permissions (live, not stale token claims).
+    let user;
     try {
-      return {
-        user: await this.auth.buildAuthenticatedUser(payload.sub),
-        expiresAt,
-      };
+      user = await this.auth.buildAuthenticatedUser(payload.sub);
     } catch {
       throw new UnauthorizedException('User is inactive or no longer exists');
     }
+    // T-202: an account still holding a temporary credential gets no realtime channel either.
+    if (user.mustChangePassword) {
+      throw new UnauthorizedException('Password change required');
+    }
+    return { user, expiresAt };
   }
 
   /**

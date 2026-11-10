@@ -26,7 +26,10 @@ import { UpdateStaffDto } from './dto/update-staff.dto';
 import { QueryStaffDto } from './dto/query-staff.dto';
 import { AssignServicesDto } from './dto/assign-services.dto';
 import { AssignBranchesDto } from './dto/assign-branches.dto';
-import { CreateStaffWithNewUserDto, isTitleRequired } from './dto/create-staff-with-new-user.dto';
+import {
+  CreateStaffWithNewUserDto,
+  isTitleRequired,
+} from './dto/create-staff-with-new-user.dto';
 
 import { AuthService } from '../auth/auth.service';
 import { RolesService } from '../auth/roles.service';
@@ -394,6 +397,13 @@ export class StaffService {
           dto.roleSlug ?? ROLE.RECEPTIONIST,
           tenantId,
         );
+    if (catalogueRole) {
+      await this.rolesService.assertCatalogueRoleGrantable(
+        catalogueRole,
+        tenantId,
+        callerPermissions,
+      );
+    }
     const customPerms = isCustom
       ? await this.rolesService.validateCustomPermissions(
           dto.permissionSlugs,
@@ -449,6 +459,7 @@ export class StaffService {
             password: temporaryPassword,
             fullName: dto.fullName,
             phone: dto.phone,
+            mustChangePassword: true,
           },
           assignedRole,
           tenantId,
@@ -463,7 +474,10 @@ export class StaffService {
         // path surfaces as an ordinary failed request the caller retries,
         // not a silent data-integrity issue.
         const publicSlug = await this.generatePublicSlug(dto.fullName);
-        const identity = this.resolveIdentity({ number: null, type: null }, dto);
+        const identity = this.resolveIdentity(
+          { number: null, type: null },
+          dto,
+        );
         // Public-booking exclusion (write-time invariant) — `assignedRole`
         // is resolved above, in THIS same transaction, so it is always the
         // role the new profile is about to hold.
@@ -908,6 +922,12 @@ export class StaffService {
     }
 
     const userId = profile.user.id;
+    // F-39: nobody changes their own role (self-promotion, or a demotion that strands a clinic).
+    if (actorUserId && actorUserId === userId) {
+      throw new AppError(ErrorCode.FORBIDDEN, {
+        message: 'You cannot change your own role',
+      });
+    }
     const currentRoles = await this.rolesService.listUserRoles(
       userId,
       tenantId,
@@ -929,6 +949,13 @@ export class StaffService {
     const catalogueRole = isCustom
       ? null
       : await this.rolesService.findAssignableRoleBySlug(roleSlug, tenantId);
+    if (catalogueRole) {
+      await this.rolesService.assertCatalogueRoleGrantable(
+        catalogueRole,
+        tenantId,
+        callerPermissions,
+      );
+    }
     const customPerms = isCustom
       ? await this.rolesService.validateCustomPermissions(
           permissionSlugs,

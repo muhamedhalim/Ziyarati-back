@@ -1,3 +1,4 @@
+import { UploadRateLimit } from '../../common/throttler/upload-rate-limit.guard';
 import {
   Controller,
   Get,
@@ -129,6 +130,7 @@ export class ServiceImportController {
   })
   @Post('preview')
   @RequirePermissions(PERMISSION.SERVICES_CREATE)
+  @UploadRateLimit()
   @UseInterceptors(FileInterceptor('file', { limits: IMPORT_UPLOAD_LIMITS }))
   preview(@UploadedFile() file: UploadedFileLike | undefined) {
     return this.importService.validateFile(this.ctx.requireTenantId(), file);
@@ -154,6 +156,7 @@ export class ServiceImportController {
   })
   @Post('commit')
   @RequirePermissions(PERMISSION.SERVICES_CREATE)
+  @UploadRateLimit()
   @UseInterceptors(FileInterceptor('file', { limits: IMPORT_UPLOAD_LIMITS }))
   commit(@UploadedFile() file: UploadedFileLike | undefined) {
     return this.importService.commit(this.ctx.requireTenantId(), file);

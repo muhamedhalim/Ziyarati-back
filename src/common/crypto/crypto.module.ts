@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
 import { EncryptionService } from './encryption.service';
+import { FieldEncryptionService } from './field-encryption.service';
 
 /**
  * Credential encryption primitives.
@@ -13,7 +14,7 @@ import { EncryptionService } from './encryption.service';
 @Global()
 @Module({
   imports: [ConfigModule],
-  providers: [EncryptionService],
-  exports: [EncryptionService],
+  providers: [EncryptionService, FieldEncryptionService],
+  exports: [EncryptionService, FieldEncryptionService],
 })
 export class CryptoModule {}

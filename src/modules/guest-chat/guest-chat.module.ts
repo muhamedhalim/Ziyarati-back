@@ -6,6 +6,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AiConversation } from '../../entities/AI Agent/AiConversation';
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
+import { Customer } from '../../entities/CRM/Customer';
 import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
 import { AiMemoryModule } from '../ai-memory/ai-memory.module';
 
@@ -20,7 +21,7 @@ import { GuestChatController } from './guest-chat.controller';
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Tenant, AiConversation, AuditLog]),
+    TypeOrmModule.forFeature([Tenant, AiConversation, AuditLog, Customer]),
     SubscriptionBillingModule,
     AiMemoryModule,
     JwtModule.registerAsync({
@@ -28,6 +29,9 @@ import { GuestChatController } from './guest-chat.controller';
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         secret: config.getOrThrow<string>('JWT_ACCESS_SECRET'),
+        // Pin the algorithm so a token with another `alg` is refused (audit F-24).
+        signOptions: { algorithm: 'HS256' as const },
+        verifyOptions: { algorithms: ['HS256' as const] },
       }),
     }),
   ],

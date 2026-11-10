@@ -27,10 +27,14 @@ async function codeOf(p: Promise<unknown>): Promise<string> {
 
 describe('knowledge-extraction', () => {
   it('reads UTF-8 text and refuses binary / invalid UTF-8', async () => {
-    await expect(extractKnowledgeText(Buffer.from('Hello مرحبا'), 'TXT')).resolves.toBe('Hello مرحبا');
-    expect(await codeOf(extractKnowledgeText(Buffer.from([0xff, 0xfe, 0x00, 0x41]), 'TXT'))).toBe(
-      'INVALID_TEXT_ENCODING',
-    );
+    await expect(
+      extractKnowledgeText(Buffer.from('Hello مرحبا'), 'TXT'),
+    ).resolves.toBe('Hello مرحبا');
+    expect(
+      await codeOf(
+        extractKnowledgeText(Buffer.from([0xff, 0xfe, 0x00, 0x41]), 'TXT'),
+      ),
+    ).toBe('INVALID_TEXT_ENCODING');
   });
 
   it('extracts paragraphs, tabs and table cells from a DOCX', async () => {
@@ -54,38 +58,90 @@ describe('knowledge-extraction', () => {
       'word/document.xml': doc('<w:p><w:r><w:t>x</w:t></w:r></w:p>'),
       'word/vbaProject.bin': 'MZ',
     });
-    expect(await codeOf(extractKnowledgeText(macro, 'DOCX'))).toBe('MACRO_DOCUMENT_REJECTED');
+    expect(await codeOf(extractKnowledgeText(macro, 'DOCX'))).toBe(
+      'MACRO_DOCUMENT_REJECTED',
+    );
     const notDocx = await docx({ 'hello.txt': 'hi' });
-    expect(await codeOf(extractKnowledgeText(notDocx, 'DOCX'))).toBe('INVALID_DOCX');
-    expect(await codeOf(extractKnowledgeText(Buffer.from('PK not a zip'), 'DOCX'))).toBe('INVALID_DOCX');
+    expect(await codeOf(extractKnowledgeText(notDocx, 'DOCX'))).toBe(
+      'INVALID_DOCX',
+    );
+    expect(
+      await codeOf(extractKnowledgeText(Buffer.from('PK not a zip'), 'DOCX')),
+    ).toBe('INVALID_DOCX');
   });
 
   it('refuses a DOCX whose parts declare an oversized uncompressed size (zip bomb)', async () => {
-    const huge = '<w:p><w:r><w:t>' + 'A'.repeat(26 * 1024 * 1024) + '</w:t></w:r></w:p>';
+    const huge =
+      '<w:p><w:r><w:t>' + 'A'.repeat(26 * 1024 * 1024) + '</w:t></w:r></w:p>';
     const zip = new JSZip();
     zip.file('[Content_Types].xml', CONTENT_TYPES);
     zip.file('word/document.xml', doc(huge));
-    const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    const buf = await zip.generateAsync({
+      type: 'nodebuffer',
+      compression: 'DEFLATE',
+    });
     expect(buf.length).toBeLessThan(1024 * 1024); // tiny on disk…
-    expect(await codeOf(extractKnowledgeText(buf, 'DOCX'))).toBe('ARCHIVE_TOO_LARGE'); // …refused before inflating
+    expect(await codeOf(extractKnowledgeText(buf, 'DOCX'))).toBe(
+      'ARCHIVE_TOO_LARGE',
+    ); // …refused before inflating
+  });
+
+  it('refuses a DOCX that UNDER-declares its sizes but inflates past the cap (F-35)', async () => {
+    const zip = new JSZip();
+    zip.file('[Content_Types].xml', CONTENT_TYPES);
+    zip.file('word/document.xml', doc('<w:p><w:r><w:t>x</w:t></w:r></w:p>'));
+    zip.file('word/media/bomb.bin', Buffer.alloc(60 * 1024 * 1024, 0x41));
+    const buf = await zip.generateAsync({
+      type: 'nodebuffer',
+      compression: 'DEFLATE',
+    });
+    expect(buf.length).toBeLessThan(1024 * 1024);
+    // Forge every central-directory "uncompressed size" down to 10 bytes.
+    for (let i = 0; i + 46 < buf.length; i += 1) {
+      if (buf.readUInt32LE(i) === 0x02014b50) buf.writeUInt32LE(10, i + 24);
+    }
+    expect(await codeOf(extractKnowledgeText(buf, 'DOCX'))).toBe(
+      'ARCHIVE_TOO_LARGE',
+    );
   });
 
   it('refuses PDFs that are not PDFs, are encrypted, or carry active content', async () => {
-    expect(await codeOf(extractKnowledgeText(Buffer.from('hello world, not a pdf'), 'PDF'))).toBe('INVALID_PDF');
     expect(
-      await codeOf(extractKnowledgeText(Buffer.from('%PDF-1.7\n1 0 obj << /Encrypt 5 0 R >>'), 'PDF')),
+      await codeOf(
+        extractKnowledgeText(Buffer.from('hello world, not a pdf'), 'PDF'),
+      ),
+    ).toBe('INVALID_PDF');
+    expect(
+      await codeOf(
+        extractKnowledgeText(
+          Buffer.from('%PDF-1.7\n1 0 obj << /Encrypt 5 0 R >>'),
+          'PDF',
+        ),
+      ),
     ).toBe('ENCRYPTED_PDF');
     expect(
       await codeOf(
-        extractKnowledgeText(Buffer.from('%PDF-1.7\n1 0 obj << /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >>'), 'PDF'),
+        extractKnowledgeText(
+          Buffer.from(
+            '%PDF-1.7\n1 0 obj << /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >>',
+          ),
+          'PDF',
+        ),
       ),
     ).toBe('ACTIVE_CONTENT_REJECTED');
     expect(
-      await codeOf(extractKnowledgeText(Buffer.from('%PDF-1.7\n<< /Type /Action /S /Launch /F (cmd.exe) >>'), 'PDF')),
+      await codeOf(
+        extractKnowledgeText(
+          Buffer.from('%PDF-1.7\n<< /Type /Action /S /Launch /F (cmd.exe) >>'),
+          'PDF',
+        ),
+      ),
     ).toBe('ACTIVE_CONTENT_REJECTED');
   });
 
   it('decodes XML entities safely', () => {
-    expect(docxXmlToText('<w:t>a &lt;b&gt; &#1605; &#x41; &#0; &#99999999;</w:t>')).toBe('a <b> م A  ');
+    expect(
+      docxXmlToText('<w:t>a &lt;b&gt; &#1605; &#x41; &#0; &#99999999;</w:t>'),
+    ).toBe('a <b> م A  ');
   });
 });

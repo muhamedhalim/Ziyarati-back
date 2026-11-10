@@ -19,3 +19,9 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "enable_field_encryption_key" {
+  description = "F-20: create the dedicated KMS key that wraps the application's patient-identifier data keys. Default false; see infra/runbooks/field-encryption-rollout.md."
+  type        = bool
+  default     = false
+}

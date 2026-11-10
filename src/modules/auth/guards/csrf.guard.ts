@@ -3,12 +3,19 @@ import {
   ExecutionContext,
   ForbiddenException,
   Injectable,
+  Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { CookieService } from '../cookie.service';
 import { IS_SKIP_CSRF_KEY } from '../decorators/skip-csrf.decorator';
 import { constantTimeEqual } from '../../../common/utils/constant-time.util';
+import {
+  isBoundCsrfToken,
+  unverifiedSid,
+  verifyBoundCsrfToken,
+} from '../csrf-token.util';
 
 /**
  * Double-submit-cookie CSRF guard for cookie-based auth.
@@ -39,13 +46,12 @@ import { constantTimeEqual } from '../../../common/utils/constant-time.util';
  */
 @Injectable()
 export class CsrfGuard implements CanActivate {
-  private static readonly SAFE_METHODS = new Set([
-    'GET',
-    'HEAD',
-    'OPTIONS',
-  ]);
+  private static readonly SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-  constructor(private readonly reflector: Reflector) {}
+  constructor(
+    private readonly reflector: Reflector,
+    @Optional() private readonly config?: ConfigService,
+  ) {}
 
   canActivate(context: ExecutionContext): boolean {
     const req = context.switchToHttp().getRequest<Request>();
@@ -61,22 +67,57 @@ export class CsrfGuard implements CanActivate {
     const cookies = (req.cookies ?? {}) as Record<string, string | undefined>;
 
     // No auth cookie → not a cookie-authenticated request → no CSRF surface.
-      const hasAuthCookie =
-        cookies[CookieService.ACCESS_COOKIE] ||
-        cookies[CookieService.REFRESH_COOKIE];
+    const hasAuthCookie =
+      cookies[CookieService.ACCESS_COOKIE] ||
+      cookies[CookieService.REFRESH_COOKIE];
 
-      if (!hasAuthCookie) {
-        return true;
-      }
-      
-    const cookieToken = cookies[CookieService.CSRF_COOKIE];
-    const headerToken = req.headers['x-csrf-token'];
-    const headerValue = Array.isArray(headerToken) ? headerToken[0] : headerToken;
-
-    if (cookieToken && headerValue && constantTimeEqual(cookieToken, headerValue)) {
+    if (!hasAuthCookie) {
       return true;
     }
 
+    const cookieToken = cookies[CookieService.CSRF_COOKIE];
+    const headerToken = req.headers['x-csrf-token'];
+    const headerValue = Array.isArray(headerToken)
+      ? headerToken[0]
+      : headerToken;
+
+    if (
+      cookieToken &&
+      headerValue &&
+      constantTimeEqual(cookieToken, headerValue)
+    ) {
+      return this.sessionBindingHolds(req, cookies, cookieToken);
+    }
+
+    throw new ForbiddenException('CSRF token missing or invalid');
+  }
+
+  /**
+   * T-203 / F-17: the token must be one the server issued for THIS session. The session id is
+   * the verified access token's `sid` (set by JwtStrategy) or, where no principal exists yet
+   * (refresh), the `sid` claim of the access cookie. With no session id to bind to, the plain
+   * double-submit result stands. Legacy unbound tokens (issued before this shipped) are accepted
+   * only while `CSRF_ALLOW_LEGACY_TOKEN` is not `false`; set it to `false` once every old session
+   * has been refreshed (one refresh-token lifetime) to make binding mandatory.
+   */
+  private sessionBindingHolds(
+    req: Request,
+    cookies: Record<string, string | undefined>,
+    cookieToken: string,
+  ): boolean {
+    if (!this.config) return true;
+    const sid =
+      (req as Request & { sessionId?: string }).sessionId ??
+      unverifiedSid(cookies[CookieService.ACCESS_COOKIE]);
+    if (!sid) return true;
+    if (!isBoundCsrfToken(cookieToken)) {
+      if (this.config.get<string>('CSRF_ALLOW_LEGACY_TOKEN') === 'false') {
+        throw new ForbiddenException('CSRF token missing or invalid');
+      }
+      return true;
+    }
+    const secret = `${this.config.getOrThrow<string>('JWT_ACCESS_SECRET')}:csrf`;
+    if (verifyBoundCsrfToken(secret, cookieToken, sid)) return true;
     throw new ForbiddenException('CSRF token missing or invalid');
   }
 }

@@ -218,7 +218,11 @@ export class AuthService {
 
       // Starter service categories (clinic specialty directory). Best-effort
       // inside a savepoint: never blocks onboarding.
-      await seedServiceCategoryDirectoryBestEffort(manager, tenant.id, this.logger);
+      await seedServiceCategoryDirectoryBestEffort(
+        manager,
+        tenant.id,
+        this.logger,
+      );
 
       // Owner ALWAYS gets the owner role; if this fails the tenant+user roll back.
       const ownerRole = await this.resolveSystemRole(manager, ROLE.OWNER);
@@ -349,6 +353,8 @@ export class AuthService {
       phone?: string;
       /** M-08 — the locale the user was created/registering from, if known. NULL (omitted) correctly means "no explicit choice yet", not a guess. */
       locale?: string;
+      /** T-202 — the password is a temporary credential the user must replace before using the app. */
+      mustChangePassword?: boolean;
     },
     role: Role,
     tenantId: string | null,
@@ -371,6 +377,7 @@ export class AuthService {
           is_active: true,
           tenant: tenantId ? ({ id: tenantId } as Tenant) : undefined,
           preferred_locale: input.locale,
+          must_change_password: input.mustChangePassword === true,
         }),
       );
     } catch (err) {
@@ -466,7 +473,10 @@ export class AuthService {
         if (await this.mfa.enrolmentRequired(user.id, principal)) {
           return {
             mfaEnrollmentRequired: true,
-            challengeToken: await this.mfa.issueChallenge(user.id, 'mfa_enroll'),
+            challengeToken: await this.mfa.issueChallenge(
+              user.id,
+              'mfa_enroll',
+            ),
           };
         }
       }
@@ -507,7 +517,10 @@ export class AuthService {
   }
 
   /** Completes a login whose password (and, if required, second factor) is proven. */
-  async finishLogin(userId: string, context?: TokenContext): Promise<AuthResult> {
+  async finishLogin(
+    userId: string,
+    context?: TokenContext,
+  ): Promise<AuthResult> {
     await this.users.update({ id: userId }, { last_login_at: new Date() });
 
     const result = await this.issueAuthResult(userId, context);
@@ -1476,7 +1489,7 @@ export class AuthService {
       await manager.update(
         User,
         { id: reset.user.id },
-        { password_hash: passwordHash },
+        { password_hash: passwordHash, must_change_password: false },
       );
       // Any other outstanding invitation / reset link would let a stale email
       // set the password again after this one, so they die with it.
@@ -1497,7 +1510,7 @@ export class AuthService {
     // since this is a legitimate site that needs to compare it.
     const user = await this.users.findOne({
       where: { id: userId },
-      select: { id: true, password_hash: true },
+      select: { id: true, password_hash: true, must_change_password: true },
     });
     if (!user || !user.password_hash) {
       throw new AppError(ErrorCode.INVALID_CREDENTIALS);
@@ -1513,7 +1526,14 @@ export class AuthService {
       });
     }
 
+    if (await bcrypt.compare(dto.newPassword, user.password_hash)) {
+      // T-202: the replacement must actually be new, or the temporary credential never goes away.
+      throw new AppError(ErrorCode.VALIDATION_ERROR, {
+        message: 'The new password must be different from the current one',
+      });
+    }
     user.password_hash = await bcrypt.hash(dto.newPassword, BCRYPT_ROUNDS);
+    user.must_change_password = false;
     await this.users.save(user);
     await this.revokeAllForUser(userId);
     this.logger.log({
@@ -1559,6 +1579,19 @@ export class AuthService {
     return { principal, tenant };
   }
 
+  /**
+   * T-202: the temporary-credential gate is always on in production. Outside production it can be
+   * switched off with ENFORCE_PASSWORD_CHANGE=false, which only the e2e harness does: its fixtures
+   * create staff through the API and then act as them without ever changing the generated password.
+   * Env validation refuses the switch in production, and this check ignores it there as well.
+   */
+  private passwordChangeEnforced(): boolean {
+    return (
+      this.config.get<string>('NODE_ENV') === 'production' ||
+      this.config.get<string>('ENFORCE_PASSWORD_CHANGE') !== 'false'
+    );
+  }
+
   private async loadPrincipal(
     userId: string,
   ): Promise<{ tenant: Tenant | null; principal: AuthenticatedUser }> {
@@ -1567,6 +1600,7 @@ export class AuthService {
       userIsActive: boolean;
       userEmail: string | null;
       userFullName: string | null;
+      userMustChangePassword: boolean;
       tenantId: string | null;
       tenantName: string | null;
       tenantSlug: string | null;
@@ -1604,6 +1638,7 @@ export class AuthService {
       .addSelect('u.is_active', 'userIsActive')
       .addSelect('u.email', 'userEmail')
       .addSelect('u.full_name', 'userFullName')
+      .addSelect('u.must_change_password', 'userMustChangePassword')
       .addSelect('t.id', 'tenantId')
       .addSelect('t.name', 'tenantName')
       .addSelect('t.slug', 'tenantSlug')
@@ -1674,6 +1709,9 @@ export class AuthService {
         tenantId: tenant?.id ?? null,
         email: first.userEmail ?? null,
         fullName: first.userFullName ?? null,
+        ...(first.userMustChangePassword && this.passwordChangeEnforced()
+          ? { mustChangePassword: true }
+          : {}),
         roles: [...roleSlugs],
         permissions: [...permissionSlugs],
       },

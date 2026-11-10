@@ -31,6 +31,19 @@ function build() {
       const i = rows.findIndex((r) => r.user_id === w.user_id);
       if (i >= 0) rows.splice(i, 1);
     }),
+    // Atomic failed-attempt increment (F-38): mirrors the SQL in MfaService.verify.
+    query: jest.fn(async (_sql: string, [id, max]: [string, number]) => {
+      const r = rows.find((x) => x.id === id);
+      if (!r) return [];
+      const next = r.failed_attempts + 1;
+      if (next >= max) {
+        r.failed_attempts = 0;
+        r.locked_until = new Date(Date.now() + 15 * 60_000);
+      } else r.failed_attempts = next;
+      return [
+        { locked: !!r.locked_until && r.locked_until.getTime() > Date.now() },
+      ];
+    }),
     createQueryBuilder: () => {
       let set: any;
       let params: any;

@@ -219,3 +219,62 @@ run "ip_reputation_exempts_only_the_integration_api" {
     error_message = "ip-reputation must still block everything else in block mode"
   }
 }
+
+# T-201: staged enforcement. Only the named rate rules block; everything else stays COUNT.
+run "staged_block_enforces_only_the_named_rules" {
+  command = plan
+
+  variables {
+    mode                  = "block"
+    rate_rules_block      = true
+    rate_rules_block_only = ["rate-auth", "rate-auth-source-ip"]
+  }
+
+  assert {
+    condition = alltrue([
+      for r in aws_wafv2_web_acl.this.rule :
+      length(r.action[0].block) == 1
+      if r.name == "rate-auth" || r.name == "rate-auth-source-ip"
+    ])
+    error_message = "The named rules must block"
+  }
+
+  assert {
+    condition = alltrue([
+      for r in aws_wafv2_web_acl.this.rule :
+      length(r.action[0].count) == 1
+      if startswith(r.name, "rate-") && r.name != "rate-auth" && r.name != "rate-auth-source-ip"
+    ])
+    error_message = "Rate rules that are not named must stay COUNT"
+  }
+}
+
+run "staged_block_is_off_when_the_list_is_empty" {
+  command = plan
+
+  variables {
+    mode                  = "block"
+    rate_rules_block      = true
+    rate_rules_block_only = []
+  }
+
+  assert {
+    condition = alltrue([
+      for r in aws_wafv2_web_acl.this.rule :
+      length(r.action[0].count) == 1
+      if startswith(r.name, "rate-")
+    ])
+    error_message = "An empty list means no rate rule blocks"
+  }
+}
+
+run "staged_block_rejects_an_unknown_rule_name" {
+  command = plan
+
+  variables {
+    mode                  = "block"
+    rate_rules_block_only = ["rate-nope"]
+  }
+
+  expect_failures = [var.rate_rules_block_only]
+}

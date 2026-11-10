@@ -276,3 +276,35 @@ run "worker_health_check_can_require_a_real_200" {
     error_message = "The probe must target /healthz, which is unauthenticated liveness"
   }
 }
+
+# F-20: only with a key ARN do the task roles get the narrow, context-bound KMS grant.
+run "field_encryption_grant_absent_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_iam_role_policy.api_field_encryption) == 0 && length(aws_iam_role_policy.worker_field_encryption) == 0
+    error_message = "No field-encryption grant without a key"
+  }
+}
+
+run "field_encryption_grant_is_bound_to_the_encryption_context" {
+  command = plan
+
+  variables {
+    field_encryption_key_arn = "arn:aws:kms:me-central-1:123456789012:key/99999999-2222-3333-4444-555555555555"
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.api_field_encryption) == 1 && length(aws_iam_role_policy.worker_field_encryption) == 1
+    error_message = "Both task roles must get the field-encryption grant"
+  }
+
+  assert {
+    condition = alltrue([
+      for s in data.aws_iam_policy_document.field_encryption[0].statement :
+      toset(s.actions) == toset(["kms:GenerateDataKey", "kms:Decrypt"]) &&
+      alltrue([for c in s.condition : c.variable == "kms:EncryptionContext:purpose" && contains(c.values, "patient-identifiers")])
+    ])
+    error_message = "The grant must be bound to the purpose encryption context and carry no wildcard action"
+  }
+}

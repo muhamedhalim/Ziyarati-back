@@ -1,23 +1,37 @@
 import { ConfigService } from '@nestjs/config';
 
 import { CookieService } from './cookie.service';
+import { isBoundCsrfToken, verifyBoundCsrfToken } from './csrf-token.util';
 import { createMockConfigService } from '../../../test/utils/mock-factories';
 
 describe('CookieService', () => {
-  const buildRes = () => ({ cookie: jest.fn(), clearCookie: jest.fn() });
+  const buildRes = () => ({
+    cookie: jest.fn(),
+    clearCookie: jest.fn(),
+    locals: {} as Record<string, unknown>,
+  });
 
   const build = (overrides: Record<string, unknown> = {}) =>
-    new CookieService(createMockConfigService(overrides) as unknown as ConfigService);
+    new CookieService(
+      createMockConfigService(overrides) as unknown as ConfigService,
+    );
 
   describe('setAuthCookies', () => {
     it('sets HttpOnly access + refresh cookies scoped to their paths', () => {
       const res = buildRes();
-      build().setAuthCookies(res as any, { accessToken: 'AT', refreshToken: 'RT' });
+      build().setAuthCookies(res as any, {
+        accessToken: 'AT',
+        refreshToken: 'RT',
+      });
 
       expect(res.cookie).toHaveBeenCalledWith(
         CookieService.ACCESS_COOKIE,
         'AT',
-        expect.objectContaining({ httpOnly: true, path: '/', maxAge: expect.any(Number) }),
+        expect.objectContaining({
+          httpOnly: true,
+          path: '/',
+          maxAge: expect.any(Number),
+        }),
       );
       // Refresh cookie is restricted to the auth path only.
       expect(res.cookie).toHaveBeenCalledWith(
@@ -72,10 +86,10 @@ describe('CookieService', () => {
   describe('configurable attributes', () => {
     it('honours an explicit SameSite override and cookie domain', () => {
       const res = buildRes();
-      build({ COOKIE_SAMESITE: 'strict', COOKIE_DOMAIN: '.clinic.app' }).setAuthCookies(
-        res as any,
-        { accessToken: 'AT', refreshToken: 'RT' },
-      );
+      build({
+        COOKIE_SAMESITE: 'strict',
+        COOKIE_DOMAIN: '.clinic.app',
+      }).setAuthCookies(res as any, { accessToken: 'AT', refreshToken: 'RT' });
       expect(res.cookie).toHaveBeenCalledWith(
         CookieService.ACCESS_COOKIE,
         'AT',
@@ -154,6 +168,41 @@ describe('CookieService', () => {
         CookieService.CSRF_COOKIE,
         expect.objectContaining({ path: '/' }),
       );
+    });
+  });
+
+  describe('session-bound CSRF cookie (T-203)', () => {
+    const jwtWithSid = (sid: string) => {
+      const b64 = (o: object) =>
+        Buffer.from(JSON.stringify(o)).toString('base64url');
+      return `${b64({ alg: 'HS256' })}.${b64({ sid })}.sig`;
+    };
+    const csrfValue = (res: ReturnType<typeof buildRes>) =>
+      res.cookie.mock.calls.find(
+        (c) => c[0] === CookieService.CSRF_COOKIE,
+      )?.[1] as string;
+
+    it('binds the csrf token to the session of the access token just issued', () => {
+      const res = buildRes();
+      const svc = build({ JWT_ACCESS_SECRET: 'secret' });
+      svc.setAuthCookies(res as any, {
+        accessToken: jwtWithSid('sid-1'),
+        refreshToken: 'RT',
+      });
+      svc.setCsrfCookie(res as any);
+      expect(isBoundCsrfToken(csrfValue(res))).toBe(true);
+      expect(verifyBoundCsrfToken('secret:csrf', csrfValue(res), 'sid-1')).toBe(
+        true,
+      );
+      expect(verifyBoundCsrfToken('secret:csrf', csrfValue(res), 'sid-2')).toBe(
+        false,
+      );
+    });
+
+    it('falls back to a plain random token when no session id is known', () => {
+      const res = buildRes();
+      build({ JWT_ACCESS_SECRET: 'secret' }).setCsrfCookie(res as any);
+      expect(csrfValue(res)).toMatch(/^[0-9a-f]{64}$/);
     });
   });
 });

@@ -12,6 +12,12 @@ type DeploymentRow = {
   allowed_regions?: string[] | null;
 };
 
+jest.mock('./deployment-validation', () => ({
+  ...jest.requireActual('./deployment-validation'),
+  // F-41: real DNS is not available (or wanted) in a unit test; resolution is covered in deployment-validation.spec.
+  assertDeploymentHostResolvesPublic: jest.fn().mockResolvedValue(undefined),
+}));
+
 describe('AiDataResidencyService', () => {
   const encryption = { decrypt: jest.fn((v: string) => v.replace('enc:', '')) };
 
@@ -40,64 +46,138 @@ describe('AiDataResidencyService', () => {
   });
 
   it('is not enforced when the deployment exists but is disabled', async () => {
-    const { service } = make({ AI_DATA_RESIDENCY_ENABLED: 'true' }, {
-      id: 'd1', enabled: false, region: 'eu',
-    });
+    const { service } = make(
+      { AI_DATA_RESIDENCY_ENABLED: 'true' },
+      {
+        id: 'd1',
+        enabled: false,
+        region: 'eu',
+      },
+    );
     expect((await service.resolve('tenant-1')).enforced).toBe(false);
   });
 
   it('FAILS CLOSED when an enabled deployment has no region', async () => {
-    const { service } = make({ AI_DATA_RESIDENCY_ENABLED: 'true' }, {
-      id: 'd1', enabled: true, region: null, api_key_ciphertext: 'enc:key',
-    });
-    await expect(service.resolve('tenant-1')).rejects.toThrow(/data residency/i);
+    const { service } = make(
+      { AI_DATA_RESIDENCY_ENABLED: 'true' },
+      {
+        id: 'd1',
+        enabled: true,
+        region: null,
+        api_key_ciphertext: 'enc:key',
+      },
+    );
+    await expect(service.resolve('tenant-1')).rejects.toThrow(
+      /data residency/i,
+    );
   });
 
   it('FAILS CLOSED when the region is not in the allow-list', async () => {
-    const { service } = make({ AI_DATA_RESIDENCY_ENABLED: 'true' }, {
-      id: 'd1', enabled: true, region: 'eu', allowed_regions: ['us'], api_key_ciphertext: 'enc:key',
-    });
+    const { service } = make(
+      { AI_DATA_RESIDENCY_ENABLED: 'true' },
+      {
+        id: 'd1',
+        enabled: true,
+        region: 'eu',
+        allowed_regions: ['us'],
+        api_key_ciphertext: 'enc:key',
+      },
+    );
     await expect(service.resolve('tenant-1')).rejects.toThrow();
   });
 
   it('FAILS CLOSED when the enabled deployment has no API key', async () => {
-    const { service } = make({ AI_DATA_RESIDENCY_ENABLED: 'true' }, {
-      id: 'd1', enabled: true, region: 'eu', api_key_ciphertext: null,
-    });
+    const { service } = make(
+      { AI_DATA_RESIDENCY_ENABLED: 'true' },
+      {
+        id: 'd1',
+        enabled: true,
+        region: 'eu',
+        api_key_ciphertext: null,
+      },
+    );
     await expect(service.resolve('tenant-1')).rejects.toThrow();
   });
 
   it('never redirects to the global region on failure (no silent fallback)', async () => {
-    const { service } = make({ AI_DATA_RESIDENCY_ENABLED: 'true' }, {
-      id: 'd1', enabled: true, region: 'eu', api_key_ciphertext: null,
-    });
+    const { service } = make(
+      { AI_DATA_RESIDENCY_ENABLED: 'true' },
+      {
+        id: 'd1',
+        enabled: true,
+        region: 'eu',
+        api_key_ciphertext: null,
+      },
+    );
     // The contract is "throw", never "return { enforced: false }".
     await expect(service.resolve('tenant-1')).rejects.toBeDefined();
   });
 
   it('FAILS CLOSED (SSRF) when the base URL points at an internal host', async () => {
-    const { service } = make({ AI_DATA_RESIDENCY_ENABLED: 'true' }, {
-      id: 'd1', enabled: true, region: 'eu', api_key_ciphertext: 'enc:key',
-      base_url: 'https://169.254.169.254/latest', allowed_regions: ['eu'],
-    });
+    const { service } = make(
+      { AI_DATA_RESIDENCY_ENABLED: 'true' },
+      {
+        id: 'd1',
+        enabled: true,
+        region: 'eu',
+        api_key_ciphertext: 'enc:key',
+        base_url: 'https://169.254.169.254/latest',
+        allowed_regions: ['eu'],
+      },
+    );
     await expect(service.resolve('tenant-1')).rejects.toThrow();
   });
 
+  it('FAILS CLOSED (F-41) when a public-looking base URL resolves to an internal address', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const validation = require('./deployment-validation') as {
+      assertDeploymentHostResolvesPublic: jest.Mock;
+    };
+    validation.assertDeploymentHostResolvesPublic.mockRejectedValueOnce(
+      new Error('resolves to a blocked address'),
+    );
+    const { service } = make(
+      { AI_DATA_RESIDENCY_ENABLED: 'true' },
+      {
+        id: 'd1',
+        enabled: true,
+        region: 'eu',
+        api_key_ciphertext: 'enc:key',
+        base_url: 'https://rebind.example/v1',
+        allowed_regions: ['eu'],
+      },
+    );
+    await expect(service.resolve('tenant-1')).rejects.toBeDefined();
+  });
+
   it('surfaces the AI_COMPLIANCE_ROUTE_UNAVAILABLE reason on fail-closed', async () => {
-    const { service } = make({ AI_DATA_RESIDENCY_ENABLED: 'true' }, {
-      id: 'd1', enabled: true, region: null, api_key_ciphertext: 'enc:key',
-    });
+    const { service } = make(
+      { AI_DATA_RESIDENCY_ENABLED: 'true' },
+      {
+        id: 'd1',
+        enabled: true,
+        region: null,
+        api_key_ciphertext: 'enc:key',
+      },
+    );
     await expect(service.resolve('tenant-1')).rejects.toMatchObject({
       publicContext: { reason: 'AI_COMPLIANCE_ROUTE_UNAVAILABLE' },
     });
   });
 
   it('enforces a valid deployment and returns decrypted, region-pinned options', async () => {
-    const { service } = make({ AI_DATA_RESIDENCY_ENABLED: 'true' }, {
-      id: 'd1', enabled: true, region: 'eu', allowed_regions: ['eu', 'us'],
-      base_url: 'https://eu.api.example.com/v1', openai_project: 'proj_eu',
-      api_key_ciphertext: 'enc:secret-key',
-    });
+    const { service } = make(
+      { AI_DATA_RESIDENCY_ENABLED: 'true' },
+      {
+        id: 'd1',
+        enabled: true,
+        region: 'eu',
+        allowed_regions: ['eu', 'us'],
+        base_url: 'https://eu.api.example.com/v1',
+        openai_project: 'proj_eu',
+        api_key_ciphertext: 'enc:secret-key',
+      },
+    );
     const decision = await service.resolve('tenant-1');
     expect(decision.enforced).toBe(true);
     expect(decision.region).toBe('eu');

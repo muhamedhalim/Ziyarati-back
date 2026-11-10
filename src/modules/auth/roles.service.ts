@@ -351,6 +351,35 @@ export class RolesService {
   }
 
   /**
+   * F-39: a caller may only hand out a CATALOGUE role if every administrative permission it
+   * grants is one the caller holds too. "Administrative" = a slug ending `.manage`, `.delete` or
+   * `.export`. Every other gap is allowed on purpose: a Manager legitimately assigns Receptionist
+   * (which can collect payments, which Manager cannot), Doctor and Nurse (clinical permissions that
+   * are reserved from DELEGATION into custom roles but are the very point of those system roles; the
+   * Owner does not even hold `clinical.records.nursing`). What this stops is a staff.manage holder
+   * assigning a tenant role that carries e.g. `payments.manage` they do not hold themselves.
+   * Wildcard (super admin) callers are unrestricted.
+   */
+  async assertCatalogueRoleGrantable(
+    role: Role,
+    tenantId: string,
+    callerPermissions: string[],
+  ): Promise<void> {
+    if (callerPermissions.includes('*')) return;
+    const full = await this.findOne(role.id, tenantId);
+    const held = new Set(callerPermissions);
+    const escalating = (full.rolePermissions ?? [])
+      .map((rp) => rp.permission?.slug)
+      .filter((slug): slug is string => !!slug && !held.has(slug))
+      .filter((slug) => /\.(manage|delete|export)$/.test(slug));
+    if (escalating.length > 0) {
+      throw new AppError(ErrorCode.FORBIDDEN, {
+        message: `You cannot assign the "${role.slug}" role: it grants permissions you do not hold (${escalating.slice(0, 5).join(', ')})`,
+      });
+    }
+  }
+
+  /**
    * The FULL permission set granted by a role assignable to staff — same
    * visibility + {@link NON_STAFF_ROLE_SLUGS} guard as
    * {@link findAssignableForStaff}, so this can only ever return permissions

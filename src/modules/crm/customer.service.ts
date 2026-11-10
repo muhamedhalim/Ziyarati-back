@@ -1,9 +1,12 @@
+import { FieldEncryptionService } from '../../common/crypto/field-encryption.service';
 import { Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
+  Brackets,
   EntityManager,
   FindOptionsWhere,
   ILike,
+  In,
   Raw,
   Repository,
 } from 'typeorm';
@@ -118,6 +121,8 @@ export class CustomerService {
     // Optional: records consent changes. Built without it, consent is still
     // stamped on the row, just not written to the activity trail.
     @Optional() private readonly audit?: ActivityAuditService,
+    // F-20: encrypts national_id and computes its blind index. Absent in narrow unit setups.
+    @Optional() private readonly fieldCrypto?: FieldEncryptionService,
   ) {}
 
   async create(
@@ -147,6 +152,8 @@ export class CustomerService {
         ? new Date(dto.date_of_birth)
         : undefined,
       national_id: dto.national_id,
+      national_id_bidx:
+        this.fieldCrypto?.blindIndex(tenantId, dto.national_id) ?? null,
       source: dto.source,
       marketing_opt_in: dto.marketing_opt_in ?? false,
       is_active: dto.is_active ?? true,
@@ -395,6 +402,13 @@ export class CustomerService {
         ? new Date(date_of_birth)
         : undefined;
     }
+    // F-20: keep the blind index in step with the identifier (also upgrades a legacy plaintext row
+    // the first time it is saved with encryption on).
+    if (this.fieldCrypto?.enabled) {
+      customer.national_id_bidx = customer.national_id
+        ? this.fieldCrypto.blindIndex(tenantId, customer.national_id)
+        : null;
+    }
     this.applyChronicDiseasesRule(customer);
 
     // A consent change is recorded with when, how and by whom. Withdrawing keeps
@@ -578,11 +592,29 @@ export class CustomerService {
     let where: FindOptionsWhere<Customer> | FindOptionsWhere<Customer>[] = base;
     if (dto.q) {
       const term = `%${dto.q}%`;
+      const nationalIdCandidates =
+        this.fieldCrypto?.blindIndexCandidates(tenantId, dto.q) ?? [];
       where = [
         { ...base, full_name: ILike(term) },
         { ...base, email: ILike(term) },
         { ...base, phone: ILike(term) },
-        { ...base, national_id: ILike(term) },
+        ...(this.fieldCrypto?.enabled
+          ? [
+              // Encryption on: legacy (not yet encrypted) rows keep the partial match, and Raw
+              // bypasses the column transformer that would otherwise encrypt the LIKE pattern...
+              {
+                ...base,
+                national_id: Raw((alias) => `${alias} ILIKE :nidTerm`, {
+                  nidTerm: term,
+                }),
+              },
+              // ...while encrypted rows match the WHOLE identifier only (HMAC blind index):
+              // partial matching would need the plaintext in the database.
+              ...(nationalIdCandidates.length
+                ? [{ ...base, national_id_bidx: In(nationalIdCandidates) }]
+                : []),
+            ]
+          : [{ ...base, national_id: ILike(term) }]),
       ];
     }
 
@@ -761,10 +793,37 @@ export class CustomerService {
     nationalId: string,
     excludeId?: string,
   ): Promise<void> {
-    const existing = await this.customers.findOne({
-      where: { tenant: { id: tenantId }, national_id: nationalId },
-    });
-    if (existing && existing.id !== excludeId) {
+    if (!this.fieldCrypto?.enabled) {
+      const existing = await this.customers.findOne({
+        where: { tenant: { id: tenantId }, national_id: nationalId },
+      });
+      if (existing && existing.id !== excludeId) {
+        throw new AppError(ErrorCode.CONFLICT, {
+          message: 'A customer with this ID number already exists',
+        });
+      }
+      return;
+    }
+    // F-20: an encrypted row is found through its blind index; a legacy plaintext row through the
+    // column itself. Query-builder parameters bypass the column transformer, so the plaintext
+    // comparison below really is plaintext-vs-plaintext.
+    const candidates =
+      this.fieldCrypto?.blindIndexCandidates(tenantId, nationalId) ?? [];
+    const qb = this.customers
+      .createQueryBuilder('c')
+      .select('c.id', 'id')
+      .where('c."tenantId" = :tenantId', { tenantId })
+      .andWhere(
+        new Brackets((b) => {
+          b.where('c.national_id = :plain', { plain: nationalId });
+          if (candidates.length) {
+            b.orWhere('c.national_id_bidx IN (:...candidates)', { candidates });
+          }
+        }),
+      )
+      .limit(2);
+    const rows = await qb.getRawMany<{ id: string }>();
+    if (rows.some((r) => r.id !== excludeId)) {
       throw new AppError(ErrorCode.CONFLICT, {
         message: 'A customer with this ID number already exists',
       });

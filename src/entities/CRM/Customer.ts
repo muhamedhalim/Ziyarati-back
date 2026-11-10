@@ -1,3 +1,4 @@
+import { encryptedFieldTransformer } from '../../common/crypto/field-cipher.registry';
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -40,6 +41,11 @@ import { CustomerTagRelation } from '../CRM/CustomerTagRelation';
   unique: true,
   where: '"national_id" IS NOT NULL AND "deleted_at" IS NULL',
 })
+// F-20: uniqueness on the blind index once identifiers are encrypted (migration 1730170200000).
+@Index('UQ_customers_tenant_national_id_bidx', ['tenant', 'national_id_bidx'], {
+  unique: true,
+  where: '"national_id_bidx" IS NOT NULL AND "deleted_at" IS NULL',
+})
 export class Customer {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -79,8 +85,18 @@ export class Customer {
    * partial index above. Age is deliberately NOT stored anywhere: it is
    * always derived from `date_of_birth` at read time, so it never drifts.
    */
-  @Column({ type: 'varchar', length: 50, nullable: true })
+  // F-20: stored as an `enc:v2:` envelope once FIELD_ENCRYPTION_MODE=on (see FieldEncryptionService);
+  // legacy plaintext rows read through unchanged until the backfill has run.
+  @Column({
+    type: 'text',
+    nullable: true,
+    transformer: encryptedFieldTransformer,
+  })
   national_id?: string | null;
+
+  /** HMAC blind index of `national_id` for exact-match lookup and uniqueness; NULL while encryption is off. */
+  @Column({ type: 'varchar', length: 80, nullable: true })
+  national_id_bidx?: string | null;
 
   @Column({ nullable: true })
   source?: string;
