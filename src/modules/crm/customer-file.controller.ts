@@ -1,3 +1,4 @@
+import { UploadRateLimit } from '../../common/throttler/upload-rate-limit.guard';
 import {
   Body,
   Controller,
@@ -123,6 +124,7 @@ export class CustomerFileController {
   })
   @Post()
   @RequirePermissions(PERMISSION.CRM_FILES_MANAGE)
+  @UploadRateLimit()
   @UseInterceptors(FileInterceptor('file', { limits: UPLOAD_LIMITS }))
   upload(
     @Param('customerId', ParseUUIDPipe) customerId: string,

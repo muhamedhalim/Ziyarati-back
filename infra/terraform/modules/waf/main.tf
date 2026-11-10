@@ -19,6 +19,16 @@ locals {
   blocking = var.mode == "block"
   # P0.6: managed groups can enforce while the rate rules stay COUNT.
   rate_blocking = local.blocking && var.rate_rules_block
+  # T-201: staged rollout. null = every rate rule follows rate_blocking (the original behaviour);
+  # a list = only those rules enforce, the rest stay COUNT. Rule names are the `name` of each rule below.
+  rate_rule_names = [
+    "rate-auth", "rate-auth-source-ip", "rate-public", "rate-public-source-ip",
+    "rate-socketio", "rate-global-forwarded", "rate-source-ip-flood",
+  ]
+  rate_blocks = {
+    for n in local.rate_rule_names :
+    n => local.rate_blocking && (var.rate_rules_block_only == null || contains(coalesce(var.rate_rules_block_only, []), n))
+  }
 
   # RL-01/RL-02: header-aware rules only once the edge token exists. Whether it
   # is set is not secret, so it may drive dynamic blocks.
@@ -228,11 +238,11 @@ resource "aws_wafv2_web_acl" "this" {
 
     action {
       dynamic "block" {
-        for_each = local.rate_blocking ? [1] : []
+        for_each = local.rate_blocks["rate-auth"] ? [1] : []
         content {}
       }
       dynamic "count" {
-        for_each = local.rate_blocking ? [] : [1]
+        for_each = local.rate_blocks["rate-auth"] ? [] : [1]
         content {}
       }
     }
@@ -317,11 +327,11 @@ resource "aws_wafv2_web_acl" "this" {
 
     action {
       dynamic "block" {
-        for_each = local.rate_blocking ? [1] : []
+        for_each = local.rate_blocks["rate-auth-source-ip"] ? [1] : []
         content {}
       }
       dynamic "count" {
-        for_each = local.rate_blocking ? [] : [1]
+        for_each = local.rate_blocks["rate-auth-source-ip"] ? [] : [1]
         content {}
       }
     }
@@ -402,11 +412,11 @@ resource "aws_wafv2_web_acl" "this" {
 
     action {
       dynamic "block" {
-        for_each = local.rate_blocking ? [1] : []
+        for_each = local.rate_blocks["rate-public"] ? [1] : []
         content {}
       }
       dynamic "count" {
-        for_each = local.rate_blocking ? [] : [1]
+        for_each = local.rate_blocks["rate-public"] ? [] : [1]
         content {}
       }
     }
@@ -492,11 +502,11 @@ resource "aws_wafv2_web_acl" "this" {
 
       action {
         dynamic "block" {
-          for_each = local.rate_blocking ? [1] : []
+          for_each = local.rate_blocks["rate-public-source-ip"] ? [1] : []
           content {}
         }
         dynamic "count" {
-          for_each = local.rate_blocking ? [] : [1]
+          for_each = local.rate_blocks["rate-public-source-ip"] ? [] : [1]
           content {}
         }
       }
@@ -561,11 +571,11 @@ resource "aws_wafv2_web_acl" "this" {
 
     action {
       dynamic "block" {
-        for_each = local.rate_blocking ? [1] : []
+        for_each = local.rate_blocks["rate-socketio"] ? [1] : []
         content {}
       }
       dynamic "count" {
-        for_each = local.rate_blocking ? [] : [1]
+        for_each = local.rate_blocks["rate-socketio"] ? [] : [1]
         content {}
       }
     }
@@ -606,11 +616,11 @@ resource "aws_wafv2_web_acl" "this" {
 
     action {
       dynamic "block" {
-        for_each = local.rate_blocking ? [1] : []
+        for_each = local.rate_blocks["rate-global-forwarded"] ? [1] : []
         content {}
       }
       dynamic "count" {
-        for_each = local.rate_blocking ? [] : [1]
+        for_each = local.rate_blocks["rate-global-forwarded"] ? [] : [1]
         content {}
       }
     }
@@ -666,11 +676,11 @@ resource "aws_wafv2_web_acl" "this" {
 
     action {
       dynamic "block" {
-        for_each = local.rate_blocking && local.edge_aware ? [1] : []
+        for_each = local.rate_blocks["rate-source-ip-flood"] && local.edge_aware ? [1] : []
         content {}
       }
       dynamic "count" {
-        for_each = local.rate_blocking && local.edge_aware ? [] : [1]
+        for_each = local.rate_blocks["rate-source-ip-flood"] && local.edge_aware ? [] : [1]
         content {}
       }
     }

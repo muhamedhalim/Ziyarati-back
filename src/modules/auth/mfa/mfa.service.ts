@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { IsNull, Repository } from 'typeorm';
 
 import { AppError } from '../../../common/errors/app-error';
@@ -11,6 +11,7 @@ import { ErrorCode } from '../../../common/errors/error-code';
 import { EncryptionService } from '../../../common/crypto/encryption.service';
 import { AuditLog } from '../../../entities/Auth&RBAC/AuditLog';
 import { User } from '../../../entities/Auth&RBAC/User';
+import { MfaChallenge } from '../../../entities/Auth&RBAC/MfaChallenge';
 import { UserMfa } from '../../../entities/Auth&RBAC/UserMfa';
 import { UserMfaRecoveryCode } from '../../../entities/Auth&RBAC/UserMfaRecoveryCode';
 import { RefreshToken } from '../../../entities/Auth&RBAC/RefreshToken';
@@ -47,6 +48,9 @@ export class MfaService {
     private readonly crypto: EncryptionService,
     private readonly jwt: JwtService,
     @Optional() private readonly config?: ConfigService,
+    @Optional()
+    @InjectRepository(MfaChallenge)
+    private readonly challenges?: Repository<MfaChallenge>,
   ) {}
 
   async isEnabled(userId: string): Promise<boolean> {
@@ -93,32 +97,101 @@ export class MfaService {
     return `${this.config?.getOrThrow<string>('JWT_ACCESS_SECRET')}:mfa-challenge`;
   }
 
+  /**
+   * Issues a signed challenge token AND its server-side row (F-38). The row is what makes the
+   * challenge single-use and attempt-limited; the JWT alone could be replayed until it expires.
+   */
   async issueChallenge(
     userId: string,
     purpose: MfaChallengePurpose,
   ): Promise<string> {
+    const jti = randomUUID();
+    if (this.challenges) {
+      await this.challenges.insert({
+        jti,
+        user_id: userId,
+        purpose,
+        expires_at: new Date(Date.now() + CHALLENGE_TTL_SECONDS * 1000),
+      });
+    }
     return this.jwt.signAsync(
-      { sub: userId, type: purpose },
+      { sub: userId, type: purpose, jti },
       { secret: this.challengeSecret(), expiresIn: CHALLENGE_TTL_SECONDS },
     );
+  }
+
+  /** Verifies the token and the challenge row; returns the user and the challenge id. */
+  async openChallenge(
+    token: string,
+    purpose: MfaChallengePurpose,
+  ): Promise<{ userId: string; jti: string }> {
+    const expired = () =>
+      new AppError(ErrorCode.UNAUTHORIZED, {
+        message: 'The verification step expired. Please sign in again.',
+      });
+    let p: { sub: string; type: string; jti?: string };
+    try {
+      p = await this.jwt.verifyAsync<{
+        sub: string;
+        type: string;
+        jti?: string;
+      }>(token, { secret: this.challengeSecret() });
+    } catch {
+      throw expired();
+    }
+    if (p.type !== purpose || !p.sub || !p.jti) throw expired();
+    if (this.challenges) {
+      const row = await this.challenges.findOne({ where: { jti: p.jti } });
+      if (
+        !row ||
+        row.user_id !== p.sub ||
+        row.purpose !== purpose ||
+        row.consumed_at ||
+        row.expires_at.getTime() <= Date.now() ||
+        row.failed_attempts >= MAX_FAILED_ATTEMPTS
+      ) {
+        throw expired();
+      }
+    }
+    return { userId: p.sub, jti: p.jti };
   }
 
   async parseChallenge(
     token: string,
     purpose: MfaChallengePurpose,
   ): Promise<string> {
-    try {
-      const p = await this.jwt.verifyAsync<{ sub: string; type: string }>(
-        token,
-        { secret: this.challengeSecret() },
-      );
-      if (p.type !== purpose || !p.sub) throw new Error('wrong type');
-      return p.sub;
-    } catch {
+    return (await this.openChallenge(token, purpose)).userId;
+  }
+
+  /** Atomically spends a challenge. Exactly one caller can win; a replay gets 401. */
+  async consumeChallenge(jti: string): Promise<void> {
+    if (!this.challenges) return;
+    const res = await this.challenges
+      .createQueryBuilder()
+      .update(MfaChallenge)
+      .set({ consumed_at: () => 'now()' })
+      .where(
+        'jti = :jti AND consumed_at IS NULL AND expires_at > now() AND failed_attempts < :max',
+        { jti, max: MAX_FAILED_ATTEMPTS },
+      )
+      .execute();
+    if ((res.affected ?? 0) !== 1) {
       throw new AppError(ErrorCode.UNAUTHORIZED, {
         message: 'The verification step expired. Please sign in again.',
       });
     }
+  }
+
+  /** Counts one failed attempt on the challenge (atomic); the fifth burns it. */
+  private async failChallenge(jti: string): Promise<void> {
+    if (!this.challenges) return;
+    await this.challenges.query(
+      `UPDATE "mfa_challenges"
+          SET "failed_attempts" = "failed_attempts" + 1,
+              "consumed_at" = CASE WHEN "failed_attempts" + 1 >= $2 THEN now() ELSE "consumed_at" END
+        WHERE "jti" = $1`,
+      [jti, MAX_FAILED_ATTEMPTS],
+    );
   }
 
   // ── enrolment ────────────────────────────────────────────────────────────
@@ -146,7 +219,11 @@ export class MfaService {
   }
 
   /** Confirms the first code, enables the factor, returns the one-time recovery codes. */
-  async confirmSetup(userId: string, code: string): Promise<string[]> {
+  async confirmSetup(
+    userId: string,
+    code: string,
+    challengeJti?: string,
+  ): Promise<string[]> {
     const row = await this.mfa.findOne({ where: { user_id: userId } });
     if (!row || row.enabled) {
       throw new AppError(ErrorCode.VALIDATION_ERROR, {
@@ -155,10 +232,12 @@ export class MfaService {
     }
     const step = matchStep(this.crypto.decrypt(row.secret_enc), code);
     if (step === null) {
+      if (challengeJti) await this.failChallenge(challengeJti);
       throw new AppError(ErrorCode.INVALID_CREDENTIALS, {
         message: 'Invalid verification code.',
       });
     }
+    if (challengeJti) await this.consumeChallenge(challengeJti);
     await this.mfa.update(
       { id: row.id },
       {
@@ -200,6 +279,7 @@ export class MfaService {
   async verify(
     userId: string,
     input: { code?: string; recoveryCode?: string },
+    challengeJti?: string,
   ): Promise<void> {
     const row = await this.mfa.findOne({ where: { user_id: userId } });
     if (!row?.enabled) {
@@ -239,17 +319,19 @@ export class MfaService {
     }
 
     if (!ok) {
-      const failed = row.failed_attempts + 1;
-      const lock = failed >= MAX_FAILED_ATTEMPTS;
-      await this.mfa.update(
-        { id: row.id },
-        {
-          failed_attempts: lock ? 0 : failed,
-          locked_until: lock
-            ? new Date(Date.now() + LOCK_MINUTES * 60_000)
-            : null,
-        },
+      // Atomic increment (F-38): concurrent wrong codes can no longer both read the same count
+      // and slip past the limit. The fifth failure locks the factor and resets the counter.
+      const res: Array<{ locked: boolean }> = await this.mfa.query(
+        `UPDATE "user_mfa"
+            SET "failed_attempts" = CASE WHEN "failed_attempts" + 1 >= $2 THEN 0 ELSE "failed_attempts" + 1 END,
+                "locked_until" = CASE WHEN "failed_attempts" + 1 >= $2
+                                      THEN now() + ($3 * interval '1 minute') ELSE "locked_until" END
+          WHERE "id" = $1
+        RETURNING ("locked_until" IS NOT NULL AND "locked_until" > now()) AS "locked"`,
+        [row.id, MAX_FAILED_ATTEMPTS, LOCK_MINUTES],
       );
+      const lock = Array.isArray(res) && (res[0] as any)?.locked === true;
+      if (challengeJti) await this.failChallenge(challengeJti);
       this.logger.warn({
         event: 'auth.mfa.failed',
         user_id: userId,
@@ -261,6 +343,8 @@ export class MfaService {
         message: 'Invalid verification code.',
       });
     }
+    // Single use: a valid code spends its challenge; a replay of the same challenge loses here.
+    if (challengeJti) await this.consumeChallenge(challengeJti);
     await this.mfa.update(
       { id: row.id },
       { failed_attempts: 0, locked_until: null },
@@ -319,7 +403,11 @@ export class MfaService {
         }),
       );
     } catch (err) {
-      this.logger.warn({ event: 'auth.mfa.audit_write_failed', action, err: String(err) });
+      this.logger.warn({
+        event: 'auth.mfa.audit_write_failed',
+        action,
+        err: String(err),
+      });
     }
   }
 

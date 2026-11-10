@@ -56,6 +56,11 @@ export class User {
   @Column({ type: 'timestamptz', nullable: true })
   last_login_at?: Date;
 
+  // T-202: true while the account still holds a temporary credential. Enforced by
+  // PasswordChangeGuard; cleared by a password change or reset.
+  @Column({ type: 'boolean', default: false })
+  must_change_password!: boolean;
+
   // M-08 (CAP-I18N) — NULL means "no explicit choice; fall back to the AD-09
   // detection rule (URL segment -> cookie -> Accept-Language -> default)",
   // never backfilled to a guess. Read by backend-generated content (emails,

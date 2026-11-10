@@ -1,10 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository, QueryFailedError } from 'typeorm';
+import { Brackets, In, Repository, QueryFailedError } from 'typeorm';
 import { plainToInstance } from 'class-transformer';
 import { validate, ValidationError } from 'class-validator';
 
 import { Customer } from '../../entities/CRM/Customer';
+import { FieldEncryptionService } from '../../common/crypto/field-encryption.service';
 import { AppError, mapTypeOrmError } from '../../common/errors';
 import { CreateCustomerDto } from './dto/create-customer.dto';
 import { CustomerService } from './customer.service';
@@ -88,6 +89,8 @@ export class CustomerImportService {
     @InjectRepository(Customer)
     private readonly customers: Repository<Customer>,
     private readonly customerService: CustomerService,
+    // F-20: blind-index lookup of encrypted identifiers. Absent in narrow unit setups.
+    @Optional() private readonly fieldCrypto?: FieldEncryptionService,
   ) {}
 
   /** Parses + validates an uploaded workbook. Never writes to the database. */
@@ -311,10 +314,7 @@ export class CustomerImportService {
           })
         : Promise.resolve([]),
       nationalIds.length
-        ? this.customers.find({
-            where: { tenant: { id: tenantId }, national_id: In(nationalIds) },
-            select: { national_id: true },
-          })
+        ? this.existingByNationalId(tenantId, nationalIds)
         : Promise.resolve([]),
     ]);
     const emailSet = new Set(
@@ -338,6 +338,39 @@ export class CustomerImportService {
         row.valid = false;
       }
     }
+  }
+
+  /**
+   * Existing customers holding any of these identifiers. Encrypted rows are found through their
+   * blind index, legacy plaintext rows through the column (query-builder parameters bypass the
+   * column transformer). The returned `national_id` is decrypted by the transformer on load.
+   */
+  private async existingByNationalId(
+    tenantId: string,
+    nationalIds: string[],
+  ): Promise<Array<{ national_id?: string | null }>> {
+    if (!this.fieldCrypto?.enabled) {
+      return this.customers.find({
+        where: { tenant: { id: tenantId }, national_id: In(nationalIds) },
+        select: { national_id: true },
+      });
+    }
+    const candidates = nationalIds.flatMap(
+      (n) => this.fieldCrypto?.blindIndexCandidates(tenantId, n) ?? [],
+    );
+    return this.customers
+      .createQueryBuilder('c')
+      .select(['c.id', 'c.national_id'])
+      .where('c."tenantId" = :tenantId', { tenantId })
+      .andWhere(
+        new Brackets((b) => {
+          b.where('c.national_id IN (:...plain)', { plain: nationalIds });
+          if (candidates.length) {
+            b.orWhere('c.national_id_bidx IN (:...candidates)', { candidates });
+          }
+        }),
+      )
+      .getMany();
   }
 
   private messageFor(err: unknown, row: number): string {

@@ -1,3 +1,4 @@
+import { UploadRateLimit } from '../../common/throttler/upload-rate-limit.guard';
 import {
   Body,
   Controller,
@@ -113,6 +114,7 @@ export class UploadsController {
   })
   @Post()
   @Roles(ROLE.OWNER, ROLE.MANAGER)
+  @UploadRateLimit()
   @UseInterceptors(FileInterceptor('file', { limits: UPLOAD_LIMITS }))
   async upload(
     @UploadedFile() file: UploadedFileLike | undefined,

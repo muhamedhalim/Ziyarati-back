@@ -57,6 +57,9 @@ import { AiWsRateLimitService } from './ai-ws-rate-limit.service';
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         secret: config.getOrThrow<string>('JWT_ACCESS_SECRET'),
+        // Pin the algorithm so a token with another `alg` is refused (audit F-24).
+        signOptions: { algorithm: 'HS256' as const },
+        verifyOptions: { algorithms: ['HS256' as const] },
       }),
     }),
   ],

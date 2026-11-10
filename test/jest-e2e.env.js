@@ -30,6 +30,10 @@ process.env.DB_NAME = DB_NAME;
 process.env.DATABASE_URL = `postgres://${USER}:${encodeURIComponent(PASSWORD)}@${HOST}:${PORT}/${DB_NAME}`;
 process.env.TYPEORM_SYNCHRONIZE = 'false';
 
+// T-202: fixtures create staff through the API and then act as them with a minted token, never
+// changing the generated password. The gate has its own e2e (auth-temp-password) that turns it on.
+if (process.env.ENFORCE_PASSWORD_CHANGE === undefined) process.env.ENFORCE_PASSWORD_CHANGE = 'false';
+
 /**
  * Same rationale as the DB override above, for Redis (009-auth-abuse-
  * resistance, FR-058): `.env`'s `REDIS_URL` targets whatever Redis the

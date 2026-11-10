@@ -54,6 +54,7 @@ describe('StaffService', () => {
   let rolesService: {
     findAssignableForStaff: jest.Mock;
     findAssignableRoleBySlug: jest.Mock;
+    assertCatalogueRoleGrantable: jest.Mock;
     findAssignableRolePermissions: jest.Mock;
     findGrantableForCaller: jest.Mock;
     validateCustomPermissions: jest.Mock;
@@ -91,6 +92,7 @@ describe('StaffService', () => {
     email = { sendStaffCredentials: jest.fn().mockResolvedValue(undefined) };
     rolesService = {
       findAssignableForStaff: jest.fn().mockResolvedValue([]),
+      assertCatalogueRoleGrantable: jest.fn().mockResolvedValue(undefined),
       findAssignableRoleBySlug: jest.fn().mockResolvedValue({
         id: 'role-receptionist',
         slug: ROLE.RECEPTIONIST,
@@ -467,9 +469,14 @@ describe('StaffService', () => {
         TENANT,
       );
       expect(staff.save).toHaveBeenCalledWith(
-        expect.objectContaining({ avatar_storage_key: `${TENANT}/staff_avatar/new-key.jpg` }),
+        expect.objectContaining({
+          avatar_storage_key: `${TENANT}/staff_avatar/new-key.jpg`,
+        }),
       );
-      expect(storage.deleteObject).toHaveBeenCalledWith(`${TENANT}/staff_avatar/old-key.jpg`, TENANT);
+      expect(storage.deleteObject).toHaveBeenCalledWith(
+        `${TENANT}/staff_avatar/old-key.jpg`,
+        TENANT,
+      );
     });
 
     it('update refuses to point the avatar at a non-avatar object and saves nothing (CR-37)', async () => {
@@ -484,7 +491,9 @@ describe('StaffService', () => {
         } as any),
       ).rejects.toBeDefined();
       await expect(
-        service.update(TENANT, 'staff-1', { avatarStorageKey: 'OTHER-TENANT/staff_avatar/x.jpg' } as any),
+        service.update(TENANT, 'staff-1', {
+          avatarStorageKey: 'OTHER-TENANT/staff_avatar/x.jpg',
+        } as any),
       ).rejects.toBeDefined();
       expect(staff.save).not.toHaveBeenCalled();
       expect(storage.deleteObject).not.toHaveBeenCalled();
@@ -498,7 +507,9 @@ describe('StaffService', () => {
         })
         .mockResolvedValueOnce({ id: 'staff-1', avatar_storage_key: null });
 
-      await service.update(TENANT, 'staff-1', { avatarStorageKey: null } as any);
+      await service.update(TENANT, 'staff-1', {
+        avatarStorageKey: null,
+      } as any);
 
       expect(staff.save).toHaveBeenCalledWith(
         expect.objectContaining({ avatar_storage_key: null }),
@@ -524,7 +535,10 @@ describe('StaffService', () => {
       expect(staff.save).toHaveBeenCalledWith(
         expect.objectContaining({ avatar_storage_key: null }),
       );
-      expect(storage.deleteObject).toHaveBeenCalledWith(`${TENANT}/staff_avatar/old-key.jpg`, TENANT);
+      expect(storage.deleteObject).toHaveBeenCalledWith(
+        `${TENANT}/staff_avatar/old-key.jpg`,
+        TENANT,
+      );
     });
 
     it('update leaves the avatar untouched when avatarStorageKey is omitted', async () => {
@@ -1057,6 +1071,37 @@ describe('StaffService', () => {
         ]),
       ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
       expect(rolesService.findAssignableRoleBySlug).not.toHaveBeenCalled();
+    });
+
+    it('F-39: refuses a caller changing their OWN role', async () => {
+      staff.findOne.mockResolvedValue(loadedProfile);
+      await expect(
+        service.update(
+          TENANT,
+          'staff-1',
+          { roleSlug: ROLE.MANAGER } as any,
+          [PERMISSION.STAFF_MANAGE],
+          'u1',
+        ),
+      ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+      expect(rolesService.findAssignableRoleBySlug).not.toHaveBeenCalled();
+    });
+
+    it('F-39: propagates the escalation refusal for a role the caller may not grant', async () => {
+      staff.findOne.mockResolvedValue(loadedProfile);
+      rolesService.listUserRoles.mockResolvedValueOnce([]);
+      rolesService.assertCatalogueRoleGrantable.mockRejectedValueOnce(
+        Object.assign(new Error('escalation'), { code: ErrorCode.FORBIDDEN }),
+      );
+      await expect(
+        service.update(
+          TENANT,
+          'staff-1',
+          { roleSlug: ROLE.DOCTOR } as any,
+          [PERMISSION.STAFF_MANAGE],
+          'someone-else',
+        ),
+      ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
     });
 
     it('refuses to change the role of an owner/super_admin-held account', async () => {

@@ -1,3 +1,4 @@
+import { UploadRateLimit } from '../../common/throttler/upload-rate-limit.guard';
 import {
   Controller,
   Get,
@@ -97,6 +98,7 @@ export class StaffImportController {
   @ApiOkResponse({ description: 'Row-by-row validation preview.' })
   @Post('preview')
   @RequirePermissions(PERMISSION.STAFF_CREATE)
+  @UploadRateLimit()
   @UseInterceptors(FileInterceptor('file', { limits: IMPORT_UPLOAD_LIMITS }))
   preview(@UploadedFile() file: UploadedFileLike | undefined) {
     return this.importService.validateFile(this.ctx.requireTenantId(), file);
@@ -112,6 +114,7 @@ export class StaffImportController {
   @ApiOkResponse({ description: 'Import summary with per-row errors.' })
   @Post('commit')
   @RequirePermissions(PERMISSION.STAFF_CREATE)
+  @UploadRateLimit()
   @UseInterceptors(FileInterceptor('file', { limits: IMPORT_UPLOAD_LIMITS }))
   commit(
     @UploadedFile() file: UploadedFileLike | undefined,

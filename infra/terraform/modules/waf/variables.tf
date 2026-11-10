@@ -25,6 +25,20 @@ variable "rate_rules_block" {
   default     = true
 }
 
+variable "rate_rules_block_only" {
+  description = "T-201: staged enforcement. null = every rate rule follows rate_rules_block. A list of rule names (rate-auth, rate-auth-source-ip, rate-public, rate-public-source-ip, rate-socketio, rate-global-forwarded, rate-source-ip-flood) = only those block, the others stay COUNT. Needs mode = \"block\" and rate_rules_block = true."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition = var.rate_rules_block_only == null || alltrue([
+      for n in coalesce(var.rate_rules_block_only, []) :
+      contains(["rate-auth", "rate-auth-source-ip", "rate-public", "rate-public-source-ip", "rate-socketio", "rate-global-forwarded", "rate-source-ip-flood"], n)
+    ])
+    error_message = "rate_rules_block_only may only name existing rate rules."
+  }
+}
+
 variable "rate_limit_auth_per_5min" {
   description = "Requests per 5 min per forwarded client IP on /api/v1/auth/*"
   type        = number

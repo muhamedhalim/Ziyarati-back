@@ -1,3 +1,4 @@
+import { PasswordChangeGuard } from './modules/auth/guards/password-change.guard';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
@@ -265,6 +266,11 @@ import { validate } from './config/env.validation';
     {
       provide: APP_GUARD,
       useClass: CsrfGuard,
+    },
+    // T-202: an account still holding a temporary credential may only change its password.
+    {
+      provide: APP_GUARD,
+      useClass: PasswordChangeGuard,
     },
     // Blocks all non-super-admin requests when platform.maintenance_mode is enabled.
     // Runs after JWT so req.user is populated; super-admins bypass the gate.

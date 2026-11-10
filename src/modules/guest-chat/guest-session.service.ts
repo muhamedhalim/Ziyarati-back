@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AiConversation } from '../../entities/AI Agent/AiConversation';
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
+import { Customer } from '../../entities/CRM/Customer';
 import { User } from '../../entities/Auth&RBAC/User';
 import { TenantApprovalStatus } from '../../entities/enums';
 import { FreeAccessOverrideService } from '../subscription-billing/free-access-override.service';
@@ -80,6 +81,8 @@ export class GuestSessionService {
     private readonly conversations: Repository<AiConversation>,
     @InjectRepository(AuditLog)
     private readonly auditLogs: Repository<AuditLog>,
+    @InjectRepository(Customer)
+    private readonly customers: Repository<Customer>,
   ) {}
 
   /** Find-or-create the guest discovery tenant + ensure it is unmetered. Cached. */
@@ -173,7 +176,8 @@ export class GuestSessionService {
     } catch {
       throw this.notFound();
     }
-    if (!claims?.guest || !claims.sub || !claims.tenantId) throw this.notFound();
+    if (!claims?.guest || !claims.sub || !claims.tenantId)
+      throw this.notFound();
     const discoveryTenantId = await this.ensureDiscoveryTenant();
     if (claims.tenantId !== discoveryTenantId) throw this.notFound();
     return { guestId: claims.sub, tenantId: discoveryTenantId };
@@ -301,6 +305,15 @@ export class GuestSessionService {
       conversation.session as { guestSubject?: string } | null
     )?.guestSubject;
     if (!boundSubject || boundSubject !== claims.sub) throw this.notFound();
+
+    // (6b) F-39: a caller-supplied customer must belong to the TARGET tenant. Without this the
+    // summary memory could be attached to another clinic's customer id. Same uniform not-found.
+    if (customerId) {
+      const known = await this.customers.exists({
+        where: { id: customerId, tenant: { id: targetTenantId } },
+      });
+      if (!known) throw this.notFound();
+    }
 
     // (7) Claim the conversion atomically. A conditional UPDATE — never
     // `save()`, which is a read-modify-write and would lose the update under

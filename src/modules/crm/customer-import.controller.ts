@@ -1,3 +1,4 @@
+import { UploadRateLimit } from '../../common/throttler/upload-rate-limit.guard';
 import {
   Controller,
   Get,
@@ -127,6 +128,7 @@ export class CustomerImportController {
   })
   @Post('preview')
   @RequirePermissions(PERMISSION.CRM_CUSTOMERS_MANAGE)
+  @UploadRateLimit()
   @UseInterceptors(FileInterceptor('file', { limits: IMPORT_UPLOAD_LIMITS }))
   preview(@UploadedFile() file: UploadedFileLike | undefined) {
     return this.importService.validateFile(this.ctx.requireTenantId(), file);
@@ -152,6 +154,7 @@ export class CustomerImportController {
   })
   @Post('commit')
   @RequirePermissions(PERMISSION.CRM_CUSTOMERS_MANAGE)
+  @UploadRateLimit()
   @UseInterceptors(FileInterceptor('file', { limits: IMPORT_UPLOAD_LIMITS }))
   commit(@UploadedFile() file: UploadedFileLike | undefined) {
     return this.importService.commit(this.ctx.requireTenantId(), file);

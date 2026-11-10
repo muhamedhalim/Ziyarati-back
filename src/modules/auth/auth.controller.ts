@@ -1,3 +1,4 @@
+import { AllowPasswordChangePending } from './decorators/allow-password-change-pending.decorator';
 import {
   Body,
   Controller,
@@ -585,6 +586,7 @@ super-admin).
     description: 'Missing or invalid access token.',
     schema: S_ERROR,
   })
+  @AllowPasswordChangePending()
   @Post('change-password')
   @HttpCode(HttpStatus.NO_CONTENT)
   changePassword(
@@ -622,6 +624,7 @@ them in local state across reloads.
     description: 'Missing or invalid access token.',
     schema: S_ERROR,
   })
+  @AllowPasswordChangePending()
   @Get('me')
   me(@CurrentUser() user: AuthenticatedUser) {
     return user;

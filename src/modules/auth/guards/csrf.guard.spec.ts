@@ -3,6 +3,7 @@ import { Reflector } from '@nestjs/core';
 
 import { CsrfGuard } from './csrf.guard';
 import { CookieService } from '../cookie.service';
+import { issueBoundCsrfToken } from '../csrf-token.util';
 import * as constantTimeUtil from '../../../common/utils/constant-time.util';
 import {
   createMockExecutionContext,
@@ -25,12 +26,17 @@ describe('CsrfGuard (double-submit cookie)', () => {
     headers?: Record<string, string | string[]>;
   }) => createMockExecutionContext({ headers: {}, cookies: {}, ...req });
 
-  it.each(['GET', 'HEAD', 'OPTIONS'])('allows safe method %s without checks', (method) => {
-    expect(guard.canActivate(ctx({ method }))).toBe(true);
-  });
+  it.each(['GET', 'HEAD', 'OPTIONS'])(
+    'allows safe method %s without checks',
+    (method) => {
+      expect(guard.canActivate(ctx({ method }))).toBe(true);
+    },
+  );
 
   it('allows a state-changing request that carries no auth cookie (bearer/webhook)', () => {
-    expect(guard.canActivate(ctx({ method: 'POST', cookies: {}, headers: {} }))).toBe(true);
+    expect(
+      guard.canActivate(ctx({ method: 'POST', cookies: {}, headers: {} })),
+    ).toBe(true);
   });
 
   it('allows when the CSRF header matches the CSRF cookie', () => {
@@ -48,7 +54,10 @@ describe('CsrfGuard (double-submit cookie)', () => {
   it('rejects a cookie-authed mutation with a missing CSRF header', () => {
     const req = ctx({
       method: 'POST',
-      cookies: { [CookieService.ACCESS_COOKIE]: 'access', [CookieService.CSRF_COOKIE]: 'tok-123' },
+      cookies: {
+        [CookieService.ACCESS_COOKIE]: 'access',
+        [CookieService.CSRF_COOKIE]: 'tok-123',
+      },
       headers: {},
     });
     expect(() => guard.canActivate(req)).toThrow(ForbiddenException);
@@ -57,7 +66,10 @@ describe('CsrfGuard (double-submit cookie)', () => {
   it('rejects a cookie-authed mutation with a mismatched, different-length CSRF token', () => {
     const req = ctx({
       method: 'POST',
-      cookies: { [CookieService.ACCESS_COOKIE]: 'access', [CookieService.CSRF_COOKIE]: 'tok-123' },
+      cookies: {
+        [CookieService.ACCESS_COOKIE]: 'access',
+        [CookieService.CSRF_COOKIE]: 'tok-123',
+      },
       headers: { 'x-csrf-token': 'attacker' },
     });
     expect(() => guard.canActivate(req)).toThrow(ForbiddenException);
@@ -66,7 +78,10 @@ describe('CsrfGuard (double-submit cookie)', () => {
   it('rejects a cookie-authed mutation with a mismatched, SAME-length CSRF token (ZT-H01)', () => {
     const req = ctx({
       method: 'POST',
-      cookies: { [CookieService.ACCESS_COOKIE]: 'access', [CookieService.CSRF_COOKIE]: 'tok-123' },
+      cookies: {
+        [CookieService.ACCESS_COOKIE]: 'access',
+        [CookieService.CSRF_COOKIE]: 'tok-123',
+      },
       headers: { 'x-csrf-token': 'tok-456' }, // same length as 'tok-123', different content
     });
     expect(() => guard.canActivate(req)).toThrow(ForbiddenException);
@@ -76,7 +91,10 @@ describe('CsrfGuard (double-submit cookie)', () => {
     const spy = jest.spyOn(constantTimeUtil, 'constantTimeEqual');
     const req = ctx({
       method: 'POST',
-      cookies: { [CookieService.ACCESS_COOKIE]: 'access', [CookieService.CSRF_COOKIE]: 'tok-123' },
+      cookies: {
+        [CookieService.ACCESS_COOKIE]: 'access',
+        [CookieService.CSRF_COOKIE]: 'tok-123',
+      },
       headers: { 'x-csrf-token': 'tok-123' },
     });
     expect(guard.canActivate(req)).toBe(true);
@@ -90,7 +108,10 @@ describe('CsrfGuard (double-submit cookie)', () => {
   it('accepts the first value when the CSRF header arrives as an array', () => {
     const req = ctx({
       method: 'PUT',
-      cookies: { [CookieService.ACCESS_COOKIE]: 'access', [CookieService.CSRF_COOKIE]: 'tok-123' },
+      cookies: {
+        [CookieService.ACCESS_COOKIE]: 'access',
+        [CookieService.CSRF_COOKIE]: 'tok-123',
+      },
       headers: { 'x-csrf-token': ['tok-123', 'second'] },
     });
     expect(guard.canActivate(req)).toBe(true);
@@ -117,5 +138,64 @@ describe('CsrfGuard (double-submit cookie)', () => {
       headers: {},
     });
     expect(guard.canActivate(req)).toBe(true);
+  });
+
+  describe('session binding (T-203 / F-17)', () => {
+    const SECRET = 'jwt-access-secret';
+    const makeGuard = (allowLegacy?: string) => {
+      const r = createMockReflector();
+      r.getAllAndOverride.mockReturnValue(false);
+      const config = {
+        get: (k: string) =>
+          k === 'CSRF_ALLOW_LEGACY_TOKEN' ? allowLegacy : undefined,
+        getOrThrow: () => SECRET,
+      };
+      return new CsrfGuard(r as unknown as Reflector, config as never);
+    };
+    const reqWith = (token: string, sessionId?: string, accessSid?: string) => {
+      const b64 = (o: object) =>
+        Buffer.from(JSON.stringify(o)).toString('base64url');
+      return createMockExecutionContext({
+        method: 'POST',
+        sessionId,
+        cookies: {
+          [CookieService.ACCESS_COOKIE]: accessSid
+            ? `${b64({})}.${b64({ sid: accessSid })}.sig`
+            : 'access',
+          [CookieService.CSRF_COOKIE]: token,
+        },
+        headers: { 'x-csrf-token': token },
+      });
+    };
+
+    it('accepts a token bound to the verified session', () => {
+      const t = issueBoundCsrfToken(`${SECRET}:csrf`, 'sid-1');
+      expect(makeGuard().canActivate(reqWith(t, 'sid-1'))).toBe(true);
+    });
+
+    it('rejects a planted token: cookie and header match, but it is bound to another session', () => {
+      const planted = issueBoundCsrfToken(`${SECRET}:csrf`, 'attacker-sid');
+      expect(() =>
+        makeGuard().canActivate(reqWith(planted, 'victim-sid')),
+      ).toThrow(ForbiddenException);
+    });
+
+    it('uses the access cookie sid where no principal exists yet (refresh)', () => {
+      const t = issueBoundCsrfToken(`${SECRET}:csrf`, 'sid-9');
+      expect(makeGuard().canActivate(reqWith(t, undefined, 'sid-9'))).toBe(
+        true,
+      );
+      expect(() =>
+        makeGuard().canActivate(reqWith(t, undefined, 'sid-10')),
+      ).toThrow(ForbiddenException);
+    });
+
+    it('accepts a legacy unbound token during the transition, refuses it once CSRF_ALLOW_LEGACY_TOKEN=false', () => {
+      const legacy = 'a'.repeat(64);
+      expect(makeGuard().canActivate(reqWith(legacy, 'sid-1'))).toBe(true);
+      expect(() =>
+        makeGuard('false').canActivate(reqWith(legacy, 'sid-1')),
+      ).toThrow(ForbiddenException);
+    });
   });
 });

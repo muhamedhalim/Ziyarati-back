@@ -9,6 +9,11 @@ export interface AuthenticatedUser {
   email?: string | null;
   /** Populated from `users.full_name`. Used for ticket-event actor attribution etc. */
   fullName?: string | null;
+  /**
+   * T-202: present (true) only while the account holds a temporary credential. `PasswordChangeGuard`
+   * blocks everything except changing the password, reading /auth/me and signing out.
+   */
+  mustChangePassword?: boolean;
   roles: string[]; // role slugs
   permissions: string[]; // permission slugs
   /**

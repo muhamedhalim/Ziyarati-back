@@ -112,4 +112,66 @@ describe('MFA login (P0.5)', () => {
       .set('Authorization', `Bearer ${body.challengeToken}`);
     expect(me.status).toBe(401);
   });
+  it('F-38: a challenge burns after 5 wrong codes, so even a correct code is then refused', async () => {
+    const { body } = await login(user);
+    const verify = (code: string) =>
+      request(e2e.app.getHttpServer())
+        .post(`${API}/auth/mfa/verify`)
+        .send({ challengeToken: body.challengeToken, code });
+    for (let i = 0; i < 5; i += 1) {
+      const bad = await verify('000000');
+      expect([401, 429]).toContain(bad.status);
+    }
+    const good = await verify(totpAt(secret, currentStep() + 2));
+    expect(good.status).toBe(401);
+    expect(hasAuthCookie(good)).toBe(false);
+  });
+
+  it('F-38: two concurrent verifies with the same challenge and a valid code yield exactly one session', async () => {
+    // Fresh user: the shared one may be locked by the test above.
+    const racer = await createLoginableUser(e2e, 'mfarace');
+    try {
+      const s = await mfa.startSetup(racer.userId, racer.email);
+      await mfa.confirmSetup(racer.userId, totpAt(s.secret, currentStep()));
+      const { body } = await login(racer);
+      const code = totpAt(s.secret, currentStep() + 1);
+      const send = () =>
+        request(e2e.app.getHttpServer())
+          .post(`${API}/auth/mfa/verify`)
+          .send({ challengeToken: body.challengeToken, code });
+      const [a, b] = await Promise.all([send(), send()]);
+      expect([a.status, b.status].sort()).toEqual([200, 401]);
+    } finally {
+      await cleanupTenant(e2e, racer.tenantId).catch(() => undefined);
+    }
+  });
+
+  it('F-38: the 5th failure locks the factor atomically even under concurrency', async () => {
+    const victim = await createLoginableUser(e2e, 'mfalock');
+    try {
+      const s = await mfa.startSetup(victim.userId, victim.email);
+      await mfa.confirmSetup(victim.userId, totpAt(s.secret, currentStep()));
+      // 8 parallel wrong guesses, each on its own fresh challenge.
+      const challenges = await Promise.all(
+        Array.from(
+          { length: 8 },
+          async () => (await login(victim)).body.challengeToken as string,
+        ),
+      );
+      await Promise.all(
+        challenges.map((challengeToken) =>
+          request(e2e.app.getHttpServer())
+            .post(`${API}/auth/mfa/verify`)
+            .send({ challengeToken, code: '000000' }),
+        ),
+      );
+      const row = await e2e.dataSource.query(
+        `SELECT locked_until FROM user_mfa WHERE user_id = $1`,
+        [victim.userId],
+      );
+      expect(row[0].locked_until).not.toBeNull();
+    } finally {
+      await cleanupTenant(e2e, victim.tenantId).catch(() => undefined);
+    }
+  });
 });

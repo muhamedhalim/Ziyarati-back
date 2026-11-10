@@ -1,3 +1,4 @@
+import { UploadRateLimit } from '../../common/throttler/upload-rate-limit.guard';
 import {
   Body,
   Controller,
@@ -72,7 +73,9 @@ const FILE_BODY_SCHEMA = {
 export class SalesAssignmentImportController {
   constructor(private readonly imports: SalesAssignmentImportService) {}
 
-  @ApiOperation({ summary: 'Download the assignment import template (super admin)' })
+  @ApiOperation({
+    summary: 'Download the assignment import template (super admin)',
+  })
   @Get('assignments/import/template')
   async template(@Res() res: Response): Promise<void> {
     const buffer = await this.imports.buildTemplate();
@@ -85,7 +88,8 @@ export class SalesAssignmentImportController {
   }
 
   @ApiOperation({
-    summary: 'Validate an assignment import file — writes nothing (super admin)',
+    summary:
+      'Validate an assignment import file — writes nothing (super admin)',
     description:
       'Every row gets one status. Max 2,000 rows / 5 MB. The employee comes from the path.',
   })
@@ -93,6 +97,7 @@ export class SalesAssignmentImportController {
   @ApiBody({ schema: FILE_BODY_SCHEMA })
   @HttpCode(HttpStatus.OK)
   @Post('employees/:id/assignments/import/preview')
+  @UploadRateLimit()
   @UseInterceptors(FileInterceptor('file', { limits: UPLOAD_LIMITS }))
   preview(
     @Param('id', ParseUUIDPipe) id: string,
@@ -110,6 +115,7 @@ export class SalesAssignmentImportController {
   @ApiConsumes('multipart/form-data')
   @ApiBody({ schema: FILE_BODY_SCHEMA })
   @Post('employees/:id/assignments/import/commit')
+  @UploadRateLimit()
   @UseInterceptors(FileInterceptor('file', { limits: UPLOAD_LIMITS }))
   commit(
     @Param('id', ParseUUIDPipe) id: string,

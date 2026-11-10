@@ -44,7 +44,7 @@ output "dns_records" {
       {
         name  = "_dmarc.${var.domain}"
         type  = "TXT"
-        value = "v=DMARC1; p=none; rua=mailto:${var.dmarc_rua}; fo=1"
+        value = "v=DMARC1; p=${var.dmarc_policy};${var.dmarc_policy == "none" ? "" : " pct=${var.dmarc_pct};"} rua=mailto:${var.dmarc_rua}; fo=1"
       },
     ],
   )

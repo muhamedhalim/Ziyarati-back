@@ -15,6 +15,7 @@ import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { Patient } from '../../entities/Patients/Patient';
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
 import { UserMfa } from '../../entities/Auth&RBAC/UserMfa';
+import { MfaChallenge } from '../../entities/Auth&RBAC/MfaChallenge';
 import { UserMfaRecoveryCode } from '../../entities/Auth&RBAC/UserMfaRecoveryCode';
 import { MfaService } from './mfa/mfa.service';
 import { MfaController } from './mfa/mfa.controller';
@@ -54,13 +55,17 @@ import { PlatformModule } from '../platform/platform.module';
       AuditLog,
       UserMfa,
       UserMfaRecoveryCode,
+      MfaChallenge,
     ]),
     PassportModule,
     // Per-operation secrets/TTLs are passed explicitly when signing (access vs
     // refresh use different secrets), so the module registration stays empty.
     JwtModule.registerAsync({
       inject: [ConfigService],
-      useFactory: () => ({}),
+      useFactory: () => ({
+        signOptions: { algorithm: 'HS256' as const },
+        verifyOptions: { algorithms: ['HS256' as const] },
+      }),
     }),
     ConfigModule,
     // Provides UsageService for plan-limit enforcement (max_users).
@@ -68,7 +73,12 @@ import { PlatformModule } from '../platform/platform.module';
     // Provides SystemSettingService for registration gate (allow_tenant_registration).
     PlatformModule,
   ],
-  controllers: [AuthController, MfaController, RolesController, PermissionsController],
+  controllers: [
+    AuthController,
+    MfaController,
+    RolesController,
+    PermissionsController,
+  ],
   providers: [
     AuthService,
     PrincipalCacheService,

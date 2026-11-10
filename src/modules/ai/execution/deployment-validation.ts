@@ -1,3 +1,5 @@
+import { resolveSafeWebhookTarget } from '../../platform/webhook-url-guard';
+
 /**
  * Validation for per-tenant regional AI deployment settings (Data Residency).
  *
@@ -74,4 +76,32 @@ export function assertSafeDeploymentBaseUrl(raw: string): void {
   }
   if (host.startsWith('fc') || host.startsWith('fd'))
     throw new Error('base URL host is IPv6 ULA');
+}
+
+const RESOLVED_OK_TTL_MS = 60_000;
+const resolvedOk = new Map<string, number>();
+
+/**
+ * F-41: the string checks above cannot see a public-looking name that resolves to an internal
+ * address (`internal.attacker.example` -> 10.0.0.5, or a DNS rebinding record). This resolves every
+ * A/AAAA record with the same resolver and rules the webhook guard uses and refuses the host if ANY
+ * answer is private/loopback/link-local. A pass is cached for 60 s so it adds no latency to a chat
+ * turn. The SDK still connects by name, so a record that changes within the cache window is the
+ * residual risk; the base URL is a platform-admin setting, which bounds who can plant one.
+ */
+export async function assertDeploymentHostResolvesPublic(
+  raw: string,
+): Promise<void> {
+  const url = new URL(raw);
+  const key = url.hostname.toLowerCase();
+  const until = resolvedOk.get(key);
+  if (until && until > Date.now()) return;
+  await resolveSafeWebhookTarget(url);
+  if (resolvedOk.size > 256) resolvedOk.clear();
+  resolvedOk.set(key, Date.now() + RESOLVED_OK_TTL_MS);
+}
+
+/** Test hook: forget cached passes. */
+export function resetDeploymentHostCache(): void {
+  resolvedOk.clear();
 }

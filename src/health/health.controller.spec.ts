@@ -63,10 +63,40 @@ describe('HealthController', () => {
   afterEach(() => jest.useRealTimers());
 
   it('liveness always returns ok with no dependency checks', () => {
-    const res = controller.liveness();
+    const res = controller.liveness({ headers: {} } as never);
     expect(res.status).toBe('ok');
     expect(createReadinessClient).not.toHaveBeenCalled();
     expect(queues.redisPing).not.toHaveBeenCalled();
+  });
+
+  describe('liveness build identity (F-28)', () => {
+    const withToken = (nodeEnv: string) => {
+      config.get.mockImplementation((key: string) =>
+        key === 'METRICS_TOKEN'
+          ? 'ops-token-value'
+          : key === 'NODE_ENV'
+            ? nodeEnv
+            : undefined,
+      );
+    };
+
+    it('hides the revision from an anonymous caller in production', () => {
+      withToken('production');
+      const res = controller.liveness({ headers: {} } as never);
+      expect(res).not.toHaveProperty('revision');
+      const wrong = controller.liveness({
+        headers: { authorization: 'Bearer nope' },
+      } as never);
+      expect(wrong).not.toHaveProperty('revision');
+    });
+
+    it('shows the revision to the operator bearer token', () => {
+      withToken('production');
+      const res = controller.liveness({
+        headers: { authorization: 'Bearer ops-token-value' },
+      } as never);
+      expect(res).toHaveProperty('revision');
+    });
   });
 
   describe('readiness', () => {

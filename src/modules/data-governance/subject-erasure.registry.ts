@@ -336,7 +336,7 @@ export const ERASURE_STEPS: readonly ErasureStep[] = [
     set:
       `"full_name" = 'Erased patient', "phone" = 'ERASED', "whatsapp_id" = NULL, "whatsapp_name" = NULL, ` +
       `"email" = 'erased-' || "id"::text || '@erased.invalid', "gender" = NULL, "date_of_birth" = NULL, ` +
-      `"national_id" = NULL, "source" = NULL, "marketing_opt_in" = false, ` +
+      `"national_id" = NULL, "national_id_bidx" = NULL, "source" = NULL, "marketing_opt_in" = false, ` +
       `"opted_out_at" = COALESCE("opted_out_at", now()), "opt_out_source" = COALESCE("opt_out_source", 'erasure'), ` +
       `"preferred_locale" = NULL, "is_active" = false, "deleted_at" = COALESCE("deleted_at", now()), "updated_at" = now()`,
     where: `"id" = :customer AND "tenantId" = :tenant`,

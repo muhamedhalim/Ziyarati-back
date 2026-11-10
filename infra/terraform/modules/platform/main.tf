@@ -91,6 +91,8 @@ module "kms" {
   region                  = var.aws_region
   deletion_window_in_days = var.kms_deletion_window_days
   tags                    = local.tags
+
+  enable_field_encryption_key = var.enable_field_encryption_key
 }
 
 module "network" {
@@ -144,6 +146,7 @@ module "waf" {
   alb_arn                       = module.alb.alb_arn
   mode                          = var.waf_mode
   rate_rules_block              = var.waf_rate_rules_block
+  rate_rules_block_only         = var.waf_rate_rules_block_only
   edge_proxy_token              = var.edge_proxy_token
   rate_limit_auth_per_5min      = var.waf_rate_limits.auth
   rate_limit_public_per_5min    = var.waf_rate_limits.public
@@ -198,14 +201,16 @@ module "s3_uploads" {
 }
 
 module "ses" {
-  source      = "../ses"
-  name        = local.name
-  region      = var.aws_region
-  domain      = var.email_domain
-  dmarc_rua   = var.dmarc_rua
-  tls_policy  = var.ses_tls_policy
-  kms_key_arn = module.kms.key_arn
-  tags        = local.tags
+  source       = "../ses"
+  name         = local.name
+  region       = var.aws_region
+  domain       = var.email_domain
+  dmarc_rua    = var.dmarc_rua
+  dmarc_policy = var.dmarc_policy
+  dmarc_pct    = var.dmarc_pct
+  tls_policy   = var.ses_tls_policy
+  kms_key_arn  = module.kms.key_arn
+  tags         = local.tags
 }
 
 module "secrets" {
@@ -250,6 +255,7 @@ module "ecs" {
   migrate_app_secret_keys = var.migrate_app_secret_keys
 
   kms_key_arn               = module.kms.key_arn
+  field_encryption_key_arn  = module.kms.field_key_arn
   uploads_bucket_arn        = module.s3_uploads.bucket_arn
   ses_identity_arn          = module.ses.identity_arn
   ses_configuration_set_arn = module.ses.configuration_set_arn

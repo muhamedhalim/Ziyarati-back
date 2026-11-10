@@ -197,3 +197,21 @@ variable "db_access_operator_arns" {
   type        = list(string)
   default     = []
 }
+
+variable "waf_rate_rules_block_only" {
+  description = "T-201: staged rate-rule enforcement (names of the rate rules that block; the rest stay COUNT). null = all follow waf_rate_rules_block."
+  type        = list(string)
+  default     = null
+}
+
+variable "dmarc_policy" {
+  description = "F-40: DMARC policy (none, quarantine, reject). Stage it after reviewing aggregate reports."
+  type        = string
+  default     = "none"
+}
+
+variable "dmarc_pct" {
+  description = "F-40: DMARC pct while ramping a quarantine/reject policy."
+  type        = number
+  default     = 100
+}

@@ -5,7 +5,11 @@ import type { Request, Response } from 'express';
 import type { Server } from 'http';
 import type { AddressInfo } from 'node:net';
 
-import { registerSecurityHeaders, API_CONTENT_SECURITY_POLICY, HSTS_MAX_AGE_SECONDS } from './security-headers';
+import {
+  registerSecurityHeaders,
+  API_CONTENT_SECURITY_POLICY,
+  HSTS_MAX_AGE_SECONDS,
+} from './security-headers';
 
 /**
  * Bare, business-module-free Nest app (mirrors `api-docs.spec.ts`'s own
@@ -20,7 +24,9 @@ async function bootWithHeaders() {
   const app = await NestFactory.create(EmptyTestModule, { logger: false });
   registerSecurityHeaders(app);
   const instance = app.getHttpAdapter().getInstance();
-  instance.get('/probe', (_req: Request, res: Response) => res.status(200).json({ ok: true }));
+  instance.get('/probe', (_req: Request, res: Response) =>
+    res.status(200).json({ ok: true }),
+  );
   await app.listen(0);
   const port = (app.getHttpServer() as Server).address() as AddressInfo | null;
   return { app, baseUrl: `http://127.0.0.1:${port?.port}` };
@@ -43,18 +49,24 @@ describe('registerSecurityHeaders (ZT-003, contracts/backend-api-headers.md)', (
       expect(API_CONTENT_SECURITY_POLICY).not.toMatch(/script-src/);
       expect(API_CONTENT_SECURITY_POLICY).not.toMatch(/style-src/);
       expect(API_CONTENT_SECURITY_POLICY).not.toMatch(/nonce-/);
-      expect(API_CONTENT_SECURITY_POLICY).not.toMatch(/upgrade-insecure-requests/);
+      expect(API_CONTENT_SECURITY_POLICY).not.toMatch(
+        /upgrade-insecure-requests/,
+      );
     });
 
     it('is exactly the default-src none policy the contract names', () => {
-      expect(API_CONTENT_SECURITY_POLICY).toBe("default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+      expect(API_CONTENT_SECURITY_POLICY).toBe(
+        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+      );
     });
 
     it('emits that exact policy, plus every other approved header, on a real response', async () => {
       const { app, baseUrl } = await bootWithHeaders();
       try {
         const res = await request(baseUrl).get('/probe').expect(200);
-        expect(res.headers['content-security-policy']).toBe(API_CONTENT_SECURITY_POLICY);
+        expect(res.headers['content-security-policy']).toBe(
+          API_CONTENT_SECURITY_POLICY,
+        );
         expect(res.headers['x-content-type-options']).toBe('nosniff');
         expect(res.headers['referrer-policy']).toBe('no-referrer');
         expect(res.headers['x-frame-options']).toBe('DENY');
@@ -65,16 +77,19 @@ describe('registerSecurityHeaders (ZT-003, contracts/backend-api-headers.md)', (
   });
 
   describe('T093 — production HSTS value (FR-019, FR-020, SC-004a)', () => {
-    it('carries max-age from the source constant, no includeSubDomains, no preload', async () => {
+    it('carries max-age from the source constant plus includeSubDomains (F-25), never preload', async () => {
       const { app, baseUrl } = await bootWithHeaders();
       try {
         await withEnv('production', async () => {
-          const res = await request(baseUrl).get('/probe').set('X-Forwarded-Proto', 'https').expect(200);
+          const res = await request(baseUrl)
+            .get('/probe')
+            .set('X-Forwarded-Proto', 'https')
+            .expect(200);
           const hsts = res.headers['strict-transport-security'];
           expect(hsts).toBeDefined();
           const tokens = (hsts as string).split(';').map((t) => t.trim());
           expect(tokens).toContain(`max-age=${HSTS_MAX_AGE_SECONDS}`);
-          expect(tokens).not.toContain('includeSubDomains');
+          expect(tokens).toContain('includeSubDomains');
           expect(tokens).not.toContain('preload');
         });
       } finally {
@@ -91,7 +106,10 @@ describe('registerSecurityHeaders (ZT-003, contracts/backend-api-headers.md)', (
           const httpRes = await request(baseUrl).get('/probe').expect(200);
           expect(httpRes.headers['strict-transport-security']).toBeUndefined();
 
-          const httpsRes = await request(baseUrl).get('/probe').set('X-Forwarded-Proto', 'https').expect(200);
+          const httpsRes = await request(baseUrl)
+            .get('/probe')
+            .set('X-Forwarded-Proto', 'https')
+            .expect(200);
           expect(httpsRes.headers['strict-transport-security']).toBeUndefined();
         });
       } finally {

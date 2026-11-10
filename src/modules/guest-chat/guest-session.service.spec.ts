@@ -52,6 +52,7 @@ describe('GuestSessionService.convert — FND-001', () => {
     createQueryBuilder: jest.Mock;
   };
   let auditLogs: { create: jest.Mock; save: jest.Mock };
+  let customers: { exists: jest.Mock };
   let updateResult: { affected: number };
 
   /** Builds a conversation row as the repository would return it. */
@@ -100,6 +101,7 @@ describe('GuestSessionService.convert — FND-001', () => {
         execute: jest.fn().mockImplementation(async () => updateResult),
       }),
     };
+    customers = { exists: jest.fn().mockResolvedValue(true) };
     auditLogs = {
       create: jest.fn().mockImplementation((entry) => entry),
       save: jest.fn().mockResolvedValue(undefined),
@@ -113,10 +115,23 @@ describe('GuestSessionService.convert — FND-001', () => {
       memory as never,
       conversationRepo as never,
       auditLogs as never,
+      customers as never,
     );
   });
 
   afterEach(() => jest.clearAllMocks());
+
+  it('F-39: refuses a customerId that does not belong to the target tenant (uniform not-found)', async () => {
+    customers.exists.mockResolvedValue(false);
+    const token = await guestToken(jwt, GUEST_A, DISCOVERY_TENANT);
+    await expect(
+      service.convert(CONV_A, TENANT_A, token, 'customer-of-another-tenant'),
+    ).rejects.toThrow();
+    expect(customers.exists).toHaveBeenCalledWith({
+      where: { id: 'customer-of-another-tenant', tenant: { id: TENANT_A } },
+    });
+    expect(memory.summarizeConversation).not.toHaveBeenCalled();
+  });
 
   /** Asserts a rejection is the uniform not-found, disclosing nothing (SR-011). */
   const expectUniformRejection = async (promise: Promise<unknown>) => {
@@ -220,6 +235,7 @@ describe('GuestSessionService.convert — FND-001', () => {
         memory as never,
         conversationRepo as never,
         auditLogs as never,
+        customers as never,
       );
       await expect(svc.resolveSession()).rejects.toThrow(/JWT_ACCESS_SECRET/);
     });
@@ -233,6 +249,7 @@ describe('GuestSessionService.convert — FND-001', () => {
         memory as never,
         conversationRepo as never,
         auditLogs as never,
+        customers as never,
       );
       const token = await guestToken(jwt, GUEST_A, DISCOVERY_TENANT);
       await expect(
@@ -482,6 +499,7 @@ describe('GuestSessionService.convert — FND-001', () => {
         memory as never,
         conversationRepo as never,
         undefined as never,
+        customers as never,
       );
       const token = await guestToken(jwt, GUEST_A, DISCOVERY_TENANT);
 
@@ -554,6 +572,7 @@ describe('GuestSessionService.resolveSession — idempotent guest identity', () 
       { summarizeConversation: jest.fn() } as never,
       { findOne: jest.fn(), createQueryBuilder: jest.fn() } as never,
       { create: jest.fn(), save: jest.fn() } as never,
+      { exists: jest.fn().mockResolvedValue(true) } as never,
     );
   });
 
@@ -635,6 +654,7 @@ describe('GuestSessionService.resolveSession — idempotent guest identity', () 
         { summarizeConversation: jest.fn() } as never,
         { findOne: jest.fn(), createQueryBuilder: jest.fn() } as never,
         { create: jest.fn(), save: jest.fn() } as never,
+        { exists: jest.fn().mockResolvedValue(true) } as never,
       );
       const result = await svc.resolveSession(undefined);
       expect(result.maxAgeMs).toBe(12 * 60 * 60 * 1000);
@@ -652,6 +672,7 @@ describe('GuestSessionService.resolveSession — idempotent guest identity', () 
         { summarizeConversation: jest.fn() } as never,
         { findOne: jest.fn(), createQueryBuilder: jest.fn() } as never,
         { create: jest.fn(), save: jest.fn() } as never,
+        { exists: jest.fn().mockResolvedValue(true) } as never,
       );
       const result = await svc.resolveSession(undefined);
       expect(result.maxAgeMs).toBe(24 * 60 * 60 * 1000); // falls back to '1d'

@@ -30,3 +30,26 @@ run "data_key_is_single_region_and_rotating" {
     error_message = "A scheduled key deletion crypto-shreds every backup; keep the 30-day window"
   }
 }
+
+# F-20: the patient-identifier key is opt-in, single-Region and rotating.
+run "field_key_absent_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_kms_key.field) == 0
+    error_message = "The patient-identifier key must not exist unless enable_field_encryption_key = true"
+  }
+}
+
+run "field_key_is_single_region_and_rotating_when_enabled" {
+  command = plan
+
+  variables {
+    enable_field_encryption_key = true
+  }
+
+  assert {
+    condition     = aws_kms_key.field[0].multi_region == false && aws_kms_key.field[0].enable_key_rotation
+    error_message = "The patient-identifier key must be single-Region and rotate"
+  }
+}

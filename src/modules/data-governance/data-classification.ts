@@ -98,6 +98,8 @@ const ROWS: Row[] = [
   ['password_resets', 'D6', S, 'Hashed password-reset tokens'],
   ['user_mfa', 'D6', S, 'Encrypted TOTP seed and lockout state for staff MFA'],
   ['user_mfa_recovery_codes', 'D6', S, 'Hashed single-use MFA recovery codes'],
+  ['mfa_challenges', 'D6', S, 'Single-use MFA login/enrolment challenges (ids and attempt counters only)'],
+  ['data_encryption_keys', 'D6', '', 'KMS-wrapped data keys for field encryption (no key material in the clear)'],
   ['api_keys', 'D6', C, 'Hashed integration API keys'],
   ['api_logs', 'D8', S, 'API request log; stores client IP'],
   // ── Audit ───────────────────────────────────────────────────────────────

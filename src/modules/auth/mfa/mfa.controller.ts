@@ -83,14 +83,15 @@ export class MfaController {
         message: 'A verification code or recovery code is required.',
       });
     }
-    const userId = await this.mfa.parseChallenge(
+    const { userId, jti } = await this.mfa.openChallenge(
       dto.challengeToken,
       'mfa_verify',
     );
-    await this.mfa.verify(userId, {
-      code: dto.code,
-      recoveryCode: dto.recoveryCode,
-    });
+    await this.mfa.verify(
+      userId,
+      { code: dto.code, recoveryCode: dto.recoveryCode },
+      jti,
+    );
     return { user: await this.login(userId, req, res) };
   }
 
@@ -116,11 +117,11 @@ export class MfaController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const userId = await this.mfa.parseChallenge(
+    const { userId, jti } = await this.mfa.openChallenge(
       dto.challengeToken,
       'mfa_enroll',
     );
-    const recoveryCodes = await this.mfa.confirmSetup(userId, dto.code);
+    const recoveryCodes = await this.mfa.confirmSetup(userId, dto.code, jti);
     return { user: await this.login(userId, req, res), recoveryCodes };
   }
 

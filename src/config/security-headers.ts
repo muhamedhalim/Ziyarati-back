@@ -35,7 +35,8 @@ export const HSTS_MAX_AGE_SECONDS = 31536000; // 365 days
  * loads nothing, and a different response class from the document policy
  * `proxy.ts` owns — no conflict with FR-002 (contracts/backend-api-headers.md).
  */
-export const API_CONTENT_SECURITY_POLICY = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+export const API_CONTENT_SECURITY_POLICY =
+  "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
 
 /**
  * True only when the current request arrived over HTTPS. Reads the
@@ -51,8 +52,13 @@ export const API_CONTENT_SECURITY_POLICY = "default-src 'none'; frame-ancestors 
  */
 function isHttpsRequest(req: Request): boolean {
   const forwardedProto = req.headers['x-forwarded-proto'];
-  const value = Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto;
-  return typeof value === 'string' && value.toLowerCase().split(',')[0].trim() === 'https';
+  const value = Array.isArray(forwardedProto)
+    ? forwardedProto[0]
+    : forwardedProto;
+  return (
+    typeof value === 'string' &&
+    value.toLowerCase().split(',')[0].trim() === 'https'
+  );
 }
 
 /**
@@ -109,7 +115,11 @@ export function registerSecurityHeaders(app: INestApplication): void {
     // outage that survives reverting the code (research.md R6). No
     // `includeSubDomains`, no `preload` (D2 — both excluded from 010).
     if (process.env.NODE_ENV === 'production' && isHttpsRequest(req)) {
-      res.setHeader('Strict-Transport-Security', `max-age=${HSTS_MAX_AGE_SECONDS}`);
+      // F-25: includeSubDomains from api.* covers only hosts below api.* (none exist). No preload.
+      res.setHeader(
+        'Strict-Transport-Security',
+        `max-age=${HSTS_MAX_AGE_SECONDS}; includeSubDomains`,
+      );
     }
 
     next();

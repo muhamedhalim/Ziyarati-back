@@ -1,3 +1,4 @@
+import { UploadRateLimit } from '../../common/throttler/upload-rate-limit.guard';
 import {
   Body,
   Controller,
@@ -114,7 +115,8 @@ export class AiTrainingFileController {
   ) {}
 
   @ApiOperation({
-    summary: 'Upload a knowledge file (TXT, Markdown, PDF or DOCX) to private storage',
+    summary:
+      'Upload a knowledge file (TXT, Markdown, PDF or DOCX) to private storage',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -128,6 +130,7 @@ export class AiTrainingFileController {
     },
   })
   @Post('upload')
+  @UploadRateLimit()
   @UseInterceptors(FileInterceptor('file', { limits: UPLOAD_LIMITS }))
   @UseGuards(RolesGuard)
   @Roles(ROLE.OWNER)
@@ -154,8 +157,14 @@ export class AiTrainingFileController {
     summary: 'Add a manual text knowledge source',
     description: `**Protected — OWNER role + \`ai.training.manage\`.** Stores the text encrypted and processes it (clean → chunk → embed) in the background.`,
   })
-  @ApiCreatedResponse({ description: 'Text source created (PENDING).', schema: S_FILE })
-  @ApiForbiddenResponse({ description: 'Caller is not the clinic owner.', schema: S_ERROR })
+  @ApiCreatedResponse({
+    description: 'Text source created (PENDING).',
+    schema: S_FILE,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller is not the clinic owner.',
+    schema: S_ERROR,
+  })
   @Post('text')
   @UseGuards(RolesGuard)
   @Roles(ROLE.OWNER)

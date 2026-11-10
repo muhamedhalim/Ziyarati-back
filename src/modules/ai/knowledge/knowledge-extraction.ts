@@ -15,6 +15,11 @@
  *    disabled and font loading off — we only read text items.
  */
 
+import {
+  assertZipInflationBounded,
+  ZipInflationError,
+} from '../../../common/import/zip-inflation-bound';
+
 export type ExtractableType = 'TXT' | 'MD' | 'PDF' | 'DOCX';
 
 export class KnowledgeExtractionError extends Error {
@@ -38,6 +43,8 @@ export class KnowledgeExtractionError extends Error {
 
 const MAX_ZIP_ENTRIES = 2_000;
 const MAX_DOCX_XML_BYTES = 25 * 1024 * 1024;
+/** Real inflated size of the WHOLE package (media included), checked before JSZip builds anything. */
+const MAX_DOCX_PACKAGE_BYTES = 50 * 1024 * 1024;
 const MAX_PDF_PAGES = 500;
 
 /** Name tokens that make a PDF active rather than a document. */
@@ -78,15 +85,43 @@ function extractUtf8(buffer: Buffer): string {
 async function extractDocx(buffer: Buffer): Promise<string> {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const JSZip = require('jszip') as typeof import('jszip');
+  // Zip-bomb guard (audit F-35): the declared sizes below are attacker-controlled, so the
+  // REAL inflated size is bounded first, with a hard output cap per entry.
+  try {
+    assertZipInflationBounded(buffer, {
+      maxUncompressedBytes: MAX_DOCX_PACKAGE_BYTES,
+      maxEntries: MAX_ZIP_ENTRIES,
+    });
+  } catch (err) {
+    if (err instanceof ZipInflationError) {
+      if (err.reason === 'too_large' || err.reason === 'too_many_entries') {
+        throw new KnowledgeExtractionError(
+          'ARCHIVE_TOO_LARGE',
+          'The document is too large to read.',
+        );
+      }
+      throw new KnowledgeExtractionError(
+        'INVALID_DOCX',
+        'The file is not a valid Word document.',
+      );
+    }
+    throw err;
+  }
   let zip: import('jszip');
   try {
     zip = await JSZip.loadAsync(buffer, { checkCRC32: false });
   } catch {
-    throw new KnowledgeExtractionError('INVALID_DOCX', 'The file is not a valid Word document.');
+    throw new KnowledgeExtractionError(
+      'INVALID_DOCX',
+      'The file is not a valid Word document.',
+    );
   }
   const names = Object.keys(zip.files);
   if (names.length > MAX_ZIP_ENTRIES) {
-    throw new KnowledgeExtractionError('ARCHIVE_TOO_LARGE', 'The document has too many parts.');
+    throw new KnowledgeExtractionError(
+      'ARCHIVE_TOO_LARGE',
+      'The document has too many parts.',
+    );
   }
   if (names.some((n) => /vbaProject\.bin$/i.test(n) || /activeX/i.test(n))) {
     throw new KnowledgeExtractionError(
@@ -96,12 +131,17 @@ async function extractDocx(buffer: Buffer): Promise<string> {
   }
   const main = zip.file('word/document.xml');
   if (!zip.file('[Content_Types].xml') || !main) {
-    throw new KnowledgeExtractionError('INVALID_DOCX', 'The file is not a valid Word document.');
+    throw new KnowledgeExtractionError(
+      'INVALID_DOCX',
+      'The file is not a valid Word document.',
+    );
   }
   const parts = [
     main,
     ...names
-      .filter((n) => /^word\/(?:header|footer|footnotes|endnotes)\d*\.xml$/i.test(n))
+      .filter((n) =>
+        /^word\/(?:header|footer|footnotes|endnotes)\d*\.xml$/i.test(n),
+      )
       .map((n) => zip.file(n)!)
       .filter(Boolean),
   ];
@@ -114,7 +154,10 @@ async function extractDocx(buffer: Buffer): Promise<string> {
     declared += typeof size === 'number' ? size : 0;
   }
   if (declared > MAX_DOCX_XML_BYTES) {
-    throw new KnowledgeExtractionError('ARCHIVE_TOO_LARGE', 'The document is too large to read.');
+    throw new KnowledgeExtractionError(
+      'ARCHIVE_TOO_LARGE',
+      'The document is too large to read.',
+    );
   }
   const texts: string[] = [];
   let produced = 0;
@@ -122,7 +165,10 @@ async function extractDocx(buffer: Buffer): Promise<string> {
     const xml = await part.async('string');
     produced += xml.length;
     if (produced > MAX_DOCX_XML_BYTES) {
-      throw new KnowledgeExtractionError('ARCHIVE_TOO_LARGE', 'The document is too large to read.');
+      throw new KnowledgeExtractionError(
+        'ARCHIVE_TOO_LARGE',
+        'The document is too large to read.',
+      );
     }
     texts.push(docxXmlToText(xml));
   }
@@ -143,17 +189,24 @@ export function docxXmlToText(xml: string): string {
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
     .replace(/&#(\d+);/g, (_m, d: string) => safeCodePoint(Number(d)))
-    .replace(/&#x([0-9a-f]+);/gi, (_m, h: string) => safeCodePoint(parseInt(h, 16)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, h: string) =>
+      safeCodePoint(parseInt(h, 16)),
+    )
     .replace(/&amp;/g, '&');
 }
 
 function safeCodePoint(cp: number): string {
-  return Number.isInteger(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+  return Number.isInteger(cp) && cp > 0 && cp <= 0x10ffff
+    ? String.fromCodePoint(cp)
+    : '';
 }
 
 async function extractPdf(buffer: Buffer): Promise<string> {
   if (buffer.subarray(0, 5).toString('latin1') !== '%PDF-') {
-    throw new KnowledgeExtractionError('INVALID_PDF', 'The file is not a valid PDF.');
+    throw new KnowledgeExtractionError(
+      'INVALID_PDF',
+      'The file is not a valid PDF.',
+    );
   }
   // Raw scan for active-content name tokens (uncompressed dictionaries).
   const raw = buffer.toString('latin1');
@@ -182,9 +235,15 @@ async function extractPdf(buffer: Buffer): Promise<string> {
   } catch (err) {
     const name = (err as { name?: string }).name ?? '';
     if (/Password/i.test(name)) {
-      throw new KnowledgeExtractionError('ENCRYPTED_PDF', 'Password-protected PDFs cannot be read.');
+      throw new KnowledgeExtractionError(
+        'ENCRYPTED_PDF',
+        'Password-protected PDFs cannot be read.',
+      );
     }
-    throw new KnowledgeExtractionError('INVALID_PDF', 'The PDF could not be read.');
+    throw new KnowledgeExtractionError(
+      'INVALID_PDF',
+      'The PDF could not be read.',
+    );
   }
   try {
     if (pdf.numPages > MAX_PDF_PAGES) {
@@ -199,7 +258,10 @@ async function extractPdf(buffer: Buffer): Promise<string> {
       const content = await page.getTextContent();
       let line = '';
       const lines: string[] = [];
-      for (const item of content.items as Array<{ str?: string; hasEOL?: boolean }>) {
+      for (const item of content.items as Array<{
+        str?: string;
+        hasEOL?: boolean;
+      }>) {
         if (typeof item.str !== 'string') continue;
         line += item.str;
         if (item.hasEOL) {

@@ -1,3 +1,4 @@
+import { UploadRateLimit } from '../../common/throttler/upload-rate-limit.guard';
 import {
   Body,
   Controller,
@@ -89,6 +90,7 @@ export class ClinicImportController {
   @ApiBody({ schema: FILE_BODY_SCHEMA })
   @HttpCode(HttpStatus.OK)
   @Post('preview')
+  @UploadRateLimit()
   @UseInterceptors(FileInterceptor('file', { limits: UPLOAD_LIMITS }))
   preview(@UploadedFile() file: UploadedFileLike | undefined) {
     return this.imports.preview(file);
@@ -102,6 +104,7 @@ export class ClinicImportController {
   @ApiConsumes('multipart/form-data')
   @ApiBody({ schema: FILE_BODY_SCHEMA })
   @Post('commit')
+  @UploadRateLimit()
   @UseInterceptors(FileInterceptor('file', { limits: UPLOAD_LIMITS }))
   commit(
     @UploadedFile() file: UploadedFileLike | undefined,
