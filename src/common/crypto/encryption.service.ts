@@ -45,6 +45,8 @@ const AUTH_TAG_BYTES = 16;
 export class EncryptionService implements OnModuleInit {
   private readonly logger = new Logger('EncryptionService');
   private key: Buffer | null = null;
+  /** Retired key, accepted for DECRYPT only during a rotation window (never used to encrypt). */
+  private previousKey: Buffer | null = null;
 
   constructor(private readonly config: ConfigService) {}
 
@@ -53,6 +55,7 @@ export class EncryptionService implements OnModuleInit {
     // per-request surprise. Services that never touch secrets are unaffected
     // because `configured` stays false and only encrypt/decrypt throw.
     this.key = this.loadKey();
+    this.previousKey = this.loadKey('CREDENTIALS_ENCRYPTION_KEY_PREVIOUS');
     if (this.key) {
       this.logger.log('Credential encryption is ACTIVE (aes-256-gcm)');
     } else {
@@ -60,6 +63,26 @@ export class EncryptionService implements OnModuleInit {
         'CREDENTIALS_ENCRYPTION_KEY is not set — provider credentials cannot be encrypted or read. ' +
           'Set it to a 32-byte base64 or hex key.',
       );
+    }
+  }
+
+  /**
+   * Whether `value` is encrypted under the CURRENT key (used by the re-encrypt job
+   * to find rows still protected only by the retired key).
+   */
+  isDecryptableWithCurrentKey(value: string): boolean {
+    if (!this.isEncrypted(value)) return false;
+    const [ivB64, tagB64, dataB64] = value.slice(ENVELOPE_V1.length).split(':');
+    const key = this.key;
+    if (!key || !ivB64 || !tagB64 || !dataB64) return false;
+    try {
+      const d = createDecipheriv(ALGORITHM, key, Buffer.from(ivB64, 'base64'));
+      d.setAuthTag(Buffer.from(tagB64, 'base64'));
+      d.update(Buffer.from(dataB64, 'base64'));
+      d.final();
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -121,24 +144,24 @@ export class EncryptionService implements OnModuleInit {
       });
     }
 
-    try {
-      const decipher = createDecipheriv(
-        ALGORITHM,
-        key,
-        Buffer.from(ivB64, 'base64'),
-      );
-      decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
-      return Buffer.concat([
-        decipher.update(Buffer.from(dataB64, 'base64')),
-        decipher.final(),
-      ]).toString('utf8');
-    } catch {
-      // Authentication failure = wrong key or tampered ciphertext. Never echo
-      // the value or the underlying error (both leak information about the key).
-      throw new AppError(ErrorCode.INTERNAL_ERROR, {
-        message: 'Stored credential could not be decrypted (wrong key or tampered data)',
-      });
+    const ivBuf = Buffer.from(ivB64, 'base64');
+    const tagBuf = Buffer.from(tagB64, 'base64');
+    const dataBuf = Buffer.from(dataB64, 'base64');
+    // Rotation window: try the current key, then the retired one. Both failing =
+    // wrong key or tampered ciphertext; never echo the value or the underlying error.
+    const candidates = [key, this.previousKey].filter((k): k is Buffer => k !== null);
+    for (const candidate of candidates) {
+      try {
+        const decipher = createDecipheriv(ALGORITHM, candidate, ivBuf);
+        decipher.setAuthTag(tagBuf);
+        return Buffer.concat([decipher.update(dataBuf), decipher.final()]).toString('utf8');
+      } catch {
+        // try the next key
+      }
     }
+    throw new AppError(ErrorCode.INTERNAL_ERROR, {
+      message: 'Stored credential could not be decrypted (wrong key or tampered data)',
+    });
   }
 
   /** True if `value` carries this service's envelope (i.e. is already encrypted). */
@@ -162,8 +185,8 @@ export class EncryptionService implements OnModuleInit {
   }
 
   /** Parses the configured key, accepting base64 or hex. Null when unset. */
-  private loadKey(): Buffer | null {
-    const raw = this.config.get<string>('CREDENTIALS_ENCRYPTION_KEY')?.trim();
+  private loadKey(name = 'CREDENTIALS_ENCRYPTION_KEY'): Buffer | null {
+    const raw = this.config.get<string>(name)?.trim();
     if (!raw) return null;
 
     const decoded = /^[0-9a-fA-F]{64}$/.test(raw)
@@ -173,7 +196,7 @@ export class EncryptionService implements OnModuleInit {
     if (decoded.length !== KEY_BYTES) {
       // Fail loudly at boot rather than encrypting under a weak/short key.
       throw new Error(
-        `CREDENTIALS_ENCRYPTION_KEY must decode to exactly ${KEY_BYTES} bytes ` +
+        `${name} must decode to exactly ${KEY_BYTES} bytes ` +
           `(got ${decoded.length}). Generate one with: openssl rand -base64 32`,
       );
     }

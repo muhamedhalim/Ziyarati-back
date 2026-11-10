@@ -680,6 +680,8 @@ export const validate = (config: Record<string, unknown>) => {
     // cannot silently downgrade storage back to plaintext) but REQUIRED in
     // production — see the fail-fast check below (HRD-001).
     CREDENTIALS_ENCRYPTION_KEY: Joi.string().allow('', null),
+    // Retired key, decrypt-only, set during a key rotation until every row is re-encrypted.
+    CREDENTIALS_ENCRYPTION_KEY_PREVIOUS: Joi.string().allow('', null),
 
     // ── AI / OpenAI + pgvector RAG ────────────────────────────────────────
     // All optional: with no key the AI falls back to the Noop provider and RAG

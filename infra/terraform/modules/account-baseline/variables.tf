@@ -48,8 +48,8 @@ variable "audited_bucket_arns" {
 
 variable "enable_security_log_alarms" {
   description = <<-EOT
-    Root-login / IAM-change / console-without-MFA alarms WITHOUT any us-east-1 resource.
-    IAM, STS and console sign-in events are global: EventBridge only sees them in us-east-1, which this
+    Root-login / IAM-change / console-without-MFA alarms WITHOUT any resource outside the platform region.
+    IAM, STS and console sign-in events are global: EventBridge only sees them in the AWS global-events region, which this
     platform does not use (DATA-RESIDENCY.md A.2b). A multi-Region CloudTrail trail does record them and can
     stream them to a CloudWatch Logs group in the trail's HOME Region, so this creates a second,
     management-events-only trail (KMS data events excluded) -> log group -> metric filters -> alarms, all in var.region.

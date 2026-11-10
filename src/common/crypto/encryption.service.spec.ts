@@ -161,3 +161,41 @@ describe('EncryptionService', () => {
     });
   });
 });
+
+describe('EncryptionService key rotation window', () => {
+  function makeRotating(current: string, previous?: string): EncryptionService {
+    const config = {
+      get: (name: string) =>
+        name === 'CREDENTIALS_ENCRYPTION_KEY'
+          ? current
+          : name === 'CREDENTIALS_ENCRYPTION_KEY_PREVIOUS'
+            ? previous
+            : undefined,
+    } as unknown as ConfigService;
+    const service = new EncryptionService(config);
+    service.onModuleInit();
+    return service;
+  }
+
+  it('reads rows written under the retired key and always writes under the current key', () => {
+    const legacy = makeService(OTHER_KEY_B64).encrypt('provider-token');
+    const rotating = makeRotating(KEY_B64, OTHER_KEY_B64);
+
+    expect(rotating.decrypt(legacy)).toBe('provider-token');
+    expect(rotating.isDecryptableWithCurrentKey(legacy)).toBe(false);
+
+    const rewritten = rotating.encrypt(rotating.decrypt(legacy));
+    expect(rotating.isDecryptableWithCurrentKey(rewritten)).toBe(true);
+    // Once the window closes (no previous key) the rewritten row still reads.
+    expect(makeService(KEY_B64).decrypt(rewritten)).toBe('provider-token');
+  });
+
+  it('refuses retired-key rows once the previous key is removed', () => {
+    const legacy = makeService(OTHER_KEY_B64).encrypt('provider-token');
+    expect(() => makeRotating(KEY_B64).decrypt(legacy)).toThrow(AppError);
+  });
+
+  it('rejects a malformed previous key at boot, naming the variable', () => {
+    expect(() => makeRotating(KEY_B64, 'c2hvcnQ=')).toThrow(/CREDENTIALS_ENCRYPTION_KEY_PREVIOUS/);
+  });
+});
