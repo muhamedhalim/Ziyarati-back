@@ -193,6 +193,28 @@ describe('RetentionService', () => {
     expect(r.evidenceId).toBeUndefined();
   });
 
+  it('the weekly scheduled run is a DRY RUN unless RETENTION_SWEEP_APPLY=true (T-303)', async () => {
+    const dry = build({ RETENTION_EMAIL_LOGS_DAYS: '30' });
+    const r1 = await dry.svc.scheduledRun();
+    expect(r1.dryRun).toBe(true);
+    expect(dry.repo.save).not.toHaveBeenCalled();
+    expect(
+      dry.query.mock.calls.every((c) => /^SELECT count/.test(String(c[0]))),
+    ).toBe(true);
+
+    const off = build({
+      RETENTION_EMAIL_LOGS_DAYS: '30',
+      RETENTION_SWEEP_APPLY: 'false',
+    });
+    expect((await off.svc.scheduledRun()).dryRun).toBe(true);
+
+    const live = build({
+      RETENTION_EMAIL_LOGS_DAYS: '30',
+      RETENTION_SWEEP_APPLY: 'true',
+    });
+    expect((await live.svc.scheduledRun()).dryRun).toBe(false);
+  });
+
   it('a dry run counts, changes nothing and writes no evidence', async () => {
     const { svc, query, repo } = build({ RETENTION_EMAIL_LOGS_DAYS: '30' });
     const r = await svc.run({ dryRun: true, now: NOW });

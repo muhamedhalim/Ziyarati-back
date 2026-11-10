@@ -49,9 +49,9 @@ export interface RetentionRunResult {
  * exactly what a real run would remove. A real run works in bounded batches and
  * leaves a `RETENTION` deletion-evidence row.
  *
- * It is invoked on demand (`npm run retention:run`), not on a timer: with no
- * policy values decided there is nothing to schedule, and scheduling should be
- * added together with the first approved value.
+ * It runs on demand (`npm run retention:run`) AND weekly in the worker
+ * (`platform.retentionSweep` -> `scheduledRun`, T-303). The weekly job only
+ * reports (dry run) until `RETENTION_SWEEP_APPLY=true` is set.
  */
 @Injectable()
 export class RetentionService {
@@ -101,6 +101,15 @@ export class RetentionService {
     } finally {
       await qr.release();
     }
+  }
+
+  /**
+   * Entry point of the weekly worker job (T-303). Reports only, unless the operator has set
+   * `RETENTION_SWEEP_APPLY=true` after reviewing a dry-run report. Inert with no `RETENTION_*_DAYS`.
+   */
+  async scheduledRun(): Promise<RetentionRunResult> {
+    const apply = this.config.get<string>('RETENTION_SWEEP_APPLY') === 'true';
+    return this.run({ dryRun: !apply });
   }
 
   async run(options: {

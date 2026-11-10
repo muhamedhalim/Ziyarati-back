@@ -169,6 +169,8 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   // purely temporal — there is no per-tenant variant of "this row expired a
   // week ago", and no tenant should be able to trigger it.
   [JOB.PLATFORM_AUTH_TOKEN_CLEANUP]: SYSTEM,
+  // Platform-wide retention policy sweep (T-303); no tenant owns it.
+  [JOB.PLATFORM_RETENTION_SWEEP]: SYSTEM,
   // Both platform-level (no tenant — e.g. a security alert to a platform
   // admin) and tenant-scoped senders exist under this one job name.
   [JOB.EMAIL_SEND]: SYSTEM_OR_TENANT,

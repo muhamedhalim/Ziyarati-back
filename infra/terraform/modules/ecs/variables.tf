@@ -165,6 +165,12 @@ variable "worker_health_requires_200" {
   default     = false
 }
 
+variable "api_container_health_check" {
+  description = "T-305 / F-23: attach an ECS container health check (liveness, GET /api/v1/health) to the API task. Default false so the first apply changes nothing; set true once the plan is reviewed."
+  type        = bool
+  default     = false
+}
+
 variable "restrict_api_version_purge" {
   description = <<-EOT
     P2-05. true = the API task role loses s3:DeleteObjectVersion and s3:ListBucketVersions (only the worker

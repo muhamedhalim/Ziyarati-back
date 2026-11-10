@@ -123,7 +123,7 @@ module "db_access" {
 
 module "ecr" {
   source          = "../ecr"
-  repository_name = "ziyaratech/backend"
+  repository_name = var.ecr_repository_name
   kms_key_arn     = module.kms.key_arn
   tags            = local.tags
 }
@@ -226,6 +226,7 @@ module "ecs" {
   source                     = "../ecs"
   restrict_api_version_purge = var.restrict_api_version_purge
   worker_health_requires_200 = var.worker_health_requires_200
+  api_container_health_check = var.api_container_health_check
   name                       = local.name
   environment                = var.environment
   region                     = var.aws_region
@@ -309,6 +310,8 @@ module "monitoring" {
   external_health_check_regions   = var.external_health_check_regions
   waf_mode                        = var.waf_rate_rules_block ? var.waf_mode : "count" # alarms track the rate rules
   enable_backup_freshness_alarm   = var.enable_backup_freshness_alarm
+  minimal_alarms                  = var.minimal_alarms
+  enable_security_event_rules     = var.enable_security_event_rules
   tags                            = local.tags
 }
 

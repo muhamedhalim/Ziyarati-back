@@ -174,6 +174,12 @@ variable "enable_log_data_protection" {
   default     = true
 }
 
+variable "api_container_health_check" {
+  description = "T-305 / F-23: ECS container health check on the API task (liveness only). Default false; flip after the plan is reviewed."
+  type        = bool
+  default     = false
+}
+
 variable "waf_rate_rules_block" {
   description = "With waf_mode = block, also enforce the rate rules. false keeps them COUNT."
   type        = bool

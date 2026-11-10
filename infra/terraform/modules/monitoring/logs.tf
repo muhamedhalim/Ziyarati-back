@@ -147,7 +147,7 @@ locals {
 }
 
 resource "aws_cloudwatch_metric_alarm" "logs" {
-  for_each = local.log_alarms
+  for_each = var.minimal_alarms ? {} : local.log_alarms
 
   alarm_name          = "${var.name}-${each.key}"
   alarm_description   = each.value.desc

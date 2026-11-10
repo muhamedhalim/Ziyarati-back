@@ -118,3 +118,25 @@ run "security_event_rules_can_be_switched_off" {
     error_message = "enable_security_event_rules=false must remove the rules"
   }
 }
+
+run "operational_alarms_exist_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.simple) > 0 && length(aws_cloudwatch_metric_alarm.alb_5xx_rate) == 2 && length(aws_cloudwatch_metric_alarm.logs) > 0
+    error_message = "Production behaviour: the operational alarm catalogue must exist unless minimal_alarms is set"
+  }
+}
+
+run "minimal_alarms_removes_the_catalogue_for_on_demand_environments" {
+  command = plan
+
+  variables {
+    minimal_alarms = true
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.simple) == 0 && length(aws_cloudwatch_metric_alarm.alb_5xx_rate) == 0 && length(aws_cloudwatch_metric_alarm.logs) == 0 && length(aws_cloudwatch_metric_alarm.waf_rate_rule) == 0
+    error_message = "minimal_alarms must create no catalogue alarm (billed per month; a stopped stack reads as breaching)"
+  }
+}

@@ -223,6 +223,12 @@ variable "enable_provider_reconcile_alarm" {
   default     = false
 }
 
+variable "minimal_alarms" {
+  description = "Create no metric alarms from the operational catalogue (simple, 5xx-rate, log and WAF-rate alarms). For an on-demand environment (staging): every alarm is billed per month and treats a stopped stack as breaching. Default false = unchanged behaviour."
+  type        = bool
+  default     = false
+}
+
 variable "enable_security_event_rules" {
   description = "P1-04: EventBridge rules that alert on destructive/tamper API calls (KMS, CloudTrail/GuardDuty, Backup, RDS, S3, Secrets Manager, security groups). Regional events only; IAM/root events are global (global-events region) and not covered."
   type        = bool

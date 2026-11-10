@@ -23,13 +23,14 @@ API_URL="${3:?api base url, e.g. https://api.ziyaratech.com}"
 
 CLUSTER="zt-${ENV}"
 REGION="${AWS_REGION:?AWS_REGION must be set}"
+ECR_REPOSITORY="${ECR_REPOSITORY:-ziyaratech/backend}" # staging (shared account) uses ziyaratech-staging/backend
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
-IMAGE="${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com/ziyaratech/backend:${TAG}"
+IMAGE="${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com/${ECR_REPOSITORY}:${TAG}"
 
 log() { printf '[deploy %s] %s\n' "$ENV" "$*"; }
 
 # Confirm the image exists before touching anything, and pin everything below to its DIGEST.
-IMAGE_DIGEST="$(aws ecr describe-images --repository-name ziyaratech/backend --image-ids imageTag="$TAG"   --query 'imageDetails[0].imageDigest' --output text)"
+IMAGE_DIGEST="$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$TAG"   --query 'imageDetails[0].imageDigest' --output text)"
 if ! [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
   log "image tag ${TAG} not found in ECR (got '${IMAGE_DIGEST}')"
   exit 1

@@ -26,12 +26,12 @@ EXPECTED_DIGEST="${3:-}"
 CLUSTER="zt-${ENV}"
 REGION="${AWS_REGION:?AWS_REGION must be set}"
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
-WANT_IMAGE="${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com/ziyaratech/backend:${TAG}"
+WANT_IMAGE="${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com/${ECR_REPOSITORY:-ziyaratech/backend}:${TAG}"
 
 log()  { printf '[verify %s] %s\n' "$ENV" "$*"; }
 fail() { log "FAIL: $*"; exit 1; }
 
-ECR_DIGEST="$(aws ecr describe-images --repository-name ziyaratech/backend --image-ids imageTag="$TAG" \
+ECR_DIGEST="$(aws ecr describe-images --repository-name "${ECR_REPOSITORY:-ziyaratech/backend}" --image-ids imageTag="$TAG" \
   --query 'imageDetails[0].imageDigest' --output text)"
 [[ "$ECR_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "tag ${TAG} not found in ECR"
 if [[ -n "$EXPECTED_DIGEST" && "$ECR_DIGEST" != "$EXPECTED_DIGEST" ]]; then

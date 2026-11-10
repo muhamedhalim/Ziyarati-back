@@ -62,3 +62,15 @@ Restore from backup only after the entry path is closed (`DISASTER-RECOVERY.md` 
 ## 8. Exercise
 
 Run one tabletop with a P1 scenario before production (gate item `incident-response-runbook`); record date, participants and gaps found. Re-run after any change to section 1.
+
+### Tabletop script (30-45 minutes, P1 scenario)
+
+Participants: incident commander, technical lead, counsel/DPO contact, one clinic-facing person. Record the date and the gaps in the incident record location from section 1.
+
+1. **Inject (minute 0).** "GuardDuty reports the production task role credentials used from an unknown IP; 20 minutes later support reports a clinic seeing another clinic's patient list." Who is paged, by what route, and how long did it take? (Section 2, section 3.)
+2. **Scope (minute 10).** Which tenants, which data classes, which flow? Use `clinical_access_logs`, CloudTrail and `DATA-CLASSIFICATION.md`. Which query do you run first, and who has the access to run it?
+3. **Contain (minute 20).** Pick an action from section 4 (revoke the role sessions, rotate with `infra/runbooks/secret-rotation.md`, suspend a tenant). Who approves, and can they do it without the compromised credential?
+4. **Notify (minute 30).** Fill the section 6 table with the names and deadlines from section 1. Stop at the first blank: that blank is the gap to close.
+5. **Recover and close (minute 40).** Which recovery point would you restore from (`DISASTER-RECOVERY.md`), and what is the measured time (16.5 min database restore, without application cut-over)?
+
+Outputs: dated record, participants, every blank found, owner and due date per gap. The gate item `incident-response-runbook` can be marked satisfied only with that record attached.

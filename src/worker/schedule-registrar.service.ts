@@ -212,6 +212,14 @@ export class ScheduleRegistrarService
         { tenantId: null },
         '45 3 * * *',
       );
+      // T-303: data-retention sweep - Sundays 02:30 UTC. A DRY RUN unless RETENTION_SWEEP_APPLY=true, and a
+      // no-op while no RETENTION_*_DAYS value is configured.
+      await this.queue.addRepeatable(
+        QUEUE.PLATFORM,
+        JOB.PLATFORM_RETENTION_SWEEP,
+        { tenantId: null },
+        '30 2 * * 0',
+      );
       // Scheduled usage-report tick — hourly (runs schedules that are due).
       await this.queue.addRepeatable(
         QUEUE.USAGE_REPORT,

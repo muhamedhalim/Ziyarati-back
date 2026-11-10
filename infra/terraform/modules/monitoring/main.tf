@@ -367,7 +367,7 @@ locals {
 }
 
 resource "aws_cloudwatch_metric_alarm" "simple" {
-  for_each = local.simple_alarms
+  for_each = var.minimal_alarms ? {} : local.simple_alarms
 
   alarm_name          = "${var.name}-${each.key}"
   alarm_description   = each.value.desc
@@ -389,7 +389,7 @@ resource "aws_cloudwatch_metric_alarm" "simple" {
 # 5xx RATE, not count: ignore periods with < 50 requests so 1 error at 3 am
 # does not page anyone.
 resource "aws_cloudwatch_metric_alarm" "alb_5xx_rate" {
-  for_each = { warning = 1, critical = 5 }
+  for_each = var.minimal_alarms ? {} : { warning = 1, critical = 5 }
 
   alarm_name          = "${var.name}-${each.key}-api-5xx-rate"
   alarm_description   = "S-06: API 5xx > ${each.value}% of requests (min 50 req/min)"
