@@ -309,7 +309,7 @@ variable "enable_backup_freshness_alarm" {
 }
 
 variable "enable_security_log_alarms" {
-  description = "Root-login / IAM-change / console-without-MFA alarms via a management-only CloudTrail trail -> CloudWatch Logs in the platform region (no us-east-1 resources). See modules/account-baseline/security-log-alarms.tf for cost and coverage limits. Default off until approved."
+  description = "Root-login / IAM-change / console-without-MFA alarms via a management-only CloudTrail trail -> CloudWatch Logs in the platform region (no resources outside the platform region). See modules/account-baseline/security-log-alarms.tf for cost and coverage limits. Default off until approved."
   type        = bool
   default     = false
 }

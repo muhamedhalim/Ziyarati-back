@@ -97,6 +97,7 @@ locals {
             "PutBucketPublicAccessBlock", "DeleteBucketPublicAccessBlock", "PutBucketAcl",
             "DeleteBucketEncryption", "PutBucketLifecycle", "PutBucketLifecycleConfiguration",
             "PutBucketReplication", "PutBucketOwnershipControls",
+            "PutBucketEncryption", "PutObjectLockConfiguration",
           ]
         }
       }

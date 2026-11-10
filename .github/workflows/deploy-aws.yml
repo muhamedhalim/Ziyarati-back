@@ -126,9 +126,9 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24.22.1
           cache: npm
@@ -175,7 +175,7 @@ jobs:
           docker save "backend:${GITHUB_SHA}" | gzip -1 > image.tar.gz
 
       - if: ${{ github.event_name != 'pull_request' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: backend-image
           path: image.tar.gz
@@ -206,7 +206,7 @@ jobs:
       contents: read
       id-token: write # OIDC → zt-production-github-deploy (trust pinned to this repo + the production Environment)
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # Residency plan section 16. Skipped for a rollback so a regressed evidence item can never
       # block recovery; `compliance/README.md`.
@@ -220,13 +220,13 @@ jobs:
           PRODUCTION_GATE_ALLOW_DEFERRALS: "true"
         run: node infra/scripts/production-gate.cjs enforce
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
           role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID_PRODUCTION }}:role/zt-production-github-deploy
           aws-region: ${{ env.AWS_REGION }}
 
       - id: ecr
-        uses: aws-actions/amazon-ecr-login@v2
+        uses: aws-actions/amazon-ecr-login@03f1aad4c6c7ffd436567f42f9384779290529bd # v2
 
       - name: Resolve tag
         id: tag
@@ -242,7 +242,7 @@ jobs:
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
       - if: ${{ needs.build.result == 'success' }}
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: backend-image
 
