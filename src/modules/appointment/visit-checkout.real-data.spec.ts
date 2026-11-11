@@ -72,8 +72,9 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
   const audited: unknown[] = [];
   let allowedBranches: string[] | null = null; // null = unrestricted
   const suffix = randomUUID().slice(0, 8);
+  let slotSeq = 0;
 
-  const r = <T extends object>(e: new () => T) => ds.getRepository(e);
+  const r =<T extends object>(e: new () => T) => ds.getRepository(e);
 
   const mkAppt = async (o: {
     status?: AppointmentStatus;
@@ -87,9 +88,11 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
   }): Promise<string> => {
     const start =
       o.start ??
+      // A unique half-hour slot per call. A random slot out of 10,000 collided on the same
+      // doctor's `appointments_no_overlap` exclusion constraint often enough to fail CI
+      // (birthday paradox over the ~100 appointments this file creates).
       new Date(
-        new Date('2032-05-10T09:00:00Z').getTime() +
-          Math.floor(Math.random() * 10_000) * 30 * 60_000,
+        new Date('2032-05-10T09:00:00Z').getTime() + slotSeq++ * 30 * 60_000,
       );
     const a = await r(Appointment).save(
       r(Appointment).create({

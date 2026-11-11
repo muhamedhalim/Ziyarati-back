@@ -34,7 +34,8 @@ test('the plugin cache directory is created and written to GITHUB_ENV', () => {
 
 test('static job disables the setup-terraform wrapper (it never closes stdin, hanging terraform console)', () => {
   const job = staticJob();
-  assert.match(job, /uses: hashicorp\/setup-terraform@v3[\s\S]*?terraform_wrapper: false/);
+  // Actions are pinned to a 40-char commit SHA (with a `# v3` comment); accept either form.
+  assert.match(job, /uses: hashicorp\/setup-terraform@(?:v3|[0-9a-f]{40})[\s\S]*?terraform_wrapper: false/);
   assert.ok(
     job.indexOf('terraform_wrapper: false') < job.indexOf('scp-semantics.test.cjs'),
     'the wrapper must be off before the SCP semantics step runs',
