@@ -23,7 +23,7 @@
 # 24.22.1 = the Node.js 2026-10-21 security release (CVE-2026-111497 Brotli, the
 # TLS/DNS hostname CVEs, et al.). It is not published on alpine3.22, hence 3.23;
 # bcrypt's musl prebuild was re-verified on this base (2026-10-25).
-ARG NODE_IMAGE=node:24.22.1-alpine3.23
+ARG NODE_IMAGE=node:24.22.1-alpine3.23@sha256:0468540aa58203ff9e40c2aab3907c52644ab818af6176b1c70a026137dc92a2
 # Amazon RDS trust anchors. Production refuses to connect to Postgres without
 # validating the server certificate (database-ssl.ts, ZT-012); the ECS task sets
 # DB_SSL_CA=/app/certs/rds-global-bundle.pem. Public CA bundle, not a secret.

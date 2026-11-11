@@ -28,7 +28,7 @@ domain           = "ziyaratech-staging.ziyaratech.com"
 frontend_origins = ["https://www.ziyaratech-staging.ziyaratech.com"]
 app_url          = "https://www.ziyaratech-staging.ziyaratech.com"
 
-image_tag = "bootstrap"
+image_tag = "37d76fc6a065"
 
 api = {
   cpu           = 512
@@ -87,7 +87,7 @@ app_environment = {
   TAP_RECURRING_ENABLED        = "false"
   TAP_BOOKING_PAYMENTS_ENABLED = "false"
   # PHASE 8 FLIP: the dashboard "Merchant ID" (an identifier, not a secret):
-  # TAP_MERCHANT_ID = "<numeric id>"
+  TAP_MERCHANT_ID = "68076090"
 }
 
 app_secret_keys = [
@@ -103,7 +103,7 @@ app_secret_keys = [
   "EMAIL_UNSUBSCRIBE_SECRET",
   # PHASE 8 FLIP — add ONLY after the key is stored in zt/staging/app (a listed key that is absent
   # from the JSON stops every ECS task from starting). Staging carries the TEST key only.
-  # "TAP_TEST_SECRET_KEY",
+  "TAP_TEST_SECRET_KEY",
 ]
 
 alert_emails       = ["alerts@ziyaratech.com"]
