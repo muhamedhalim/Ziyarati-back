@@ -46,6 +46,7 @@
     "DELETE /staff/:param",
     "DELETE /staff/:param/schedules/:param",
     "DELETE /staff/:param/time-off/:param",
+    "DELETE /tenants/me/logo",
     "DELETE /uploads",
     "DELETE /waitlist/:param",
     "DELETE /whatsapp/accounts/:param",
@@ -367,6 +368,7 @@
     "GET /public/discovery/cities",
     "GET /public/discovery/clinics",
     "GET /public/discovery/clinics/:param",
+    "GET /public/discovery/clinics/:param/logo",
     "GET /public/discovery/clinics/:param/services/:param",
     "GET /public/discovery/doctors",
     "GET /public/discovery/doctors/:param",
@@ -450,6 +452,7 @@
     "GET /tenants/:param",
     "GET /tenants/:param/approval-events",
     "GET /tenants/me",
+    "GET /tenants/me/logo",
     "GET /tenants/me/settings",
     "GET /tenants/me/targets",
     "GET /tenants/me/targets/changes",
@@ -901,6 +904,7 @@
     "PUT /staff/:param/branches",
     "PUT /staff/:param/services",
     "PUT /subscriptions/trial-feedback",
+    "PUT /tenants/me/logo",
     "PUT /whatsapp/templates/:param/variable-mapping"
   ]
 }

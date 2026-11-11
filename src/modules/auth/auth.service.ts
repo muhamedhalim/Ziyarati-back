@@ -377,7 +377,7 @@ export class AuthService {
           is_active: true,
           tenant: tenantId ? ({ id: tenantId } as Tenant) : undefined,
           preferred_locale: input.locale,
-          must_change_password: input.mustChangePassword === true,
+          must_change_password: input.mustChangePassword ?? false,
         }),
       );
     } catch (err) {

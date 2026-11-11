@@ -70,6 +70,11 @@
     "reason": "Public clinic-discovery detail page — intentionally open marketing/discovery surface, no tenant-private data."
   },
   {
+    "method": "GET",
+    "path": "/public/discovery/clinics/:id/logo",
+    "reason": "Public marketing/discovery read: streams a clinic's logo through the API (never a redirect or presigned storage URL); raster image types only (SVG refused), eligibility is re-checked per request and an ineligible clinic, unknown id/slug and no-logo are the same 404. Read-only; every lookup is restricted to the ELIGIBLE_CLINIC predicate (APPROVED, active, undeleted, public_booking_enabled) and only the stored object key of a managed logo is served (legacy external URLs are never fetched). Per-route @Throttle (same budget as the doctor avatar proxy). No tenant principal exists to authenticate; not JWT."
+  },
+  {
     "method": "POST",
     "path": "/integrations/inbound/:connectionId",
     "reason": "External clinic-system webhook ingestion — authenticated per-connection by its own inbound signature scheme (HMAC, timestamp-bound), not JWT."

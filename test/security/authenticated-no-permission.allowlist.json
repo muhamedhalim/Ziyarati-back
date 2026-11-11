@@ -26,6 +26,11 @@
   },
   {
     "method": "GET",
+    "path": "/tenants/me/logo",
+    "reason": "Self-service: streams the caller's OWN clinic logo for the dashboard shell (tenant resolved from the authenticated context, no id or key parameter, so another clinic's logo cannot be addressed); raster image types only, private object streamed through the API, never a bucket URL. Every staff role renders it, like GET /tenants/me."
+  },
+  {
+    "method": "GET",
     "path": "/branches",
     "reason": "Clinic reference data every staff role needs to pick a branch; tenant-scoped from the principal, ActiveTenantGuard enforced, and branch-restricted roles are narrowed by the branch-scope service."
   },

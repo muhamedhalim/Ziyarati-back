@@ -49,6 +49,9 @@ describe('Security configuration invariants (FR-035…FR-041)', () => {
     const prodBase = {
       ...base,
       NODE_ENV: 'production',
+      // Production refuses JWT secrets under 32 characters (F-24); same fixture values as env.validation.spec.ts.
+      JWT_ACCESS_SECRET: 'prod-access-secret-0123456789abcdef0123456789',
+      JWT_REFRESH_SECRET: 'prod-refresh-secret-0123456789abcdef012345678',
       FRONTEND_ORIGIN: 'https://example.test',
       DB_SSL_CA: '/etc/ssl/certs/db-ca.pem',
       AUTH_REGISTER_OWNER_ENDPOINT_CEILING: 1000,

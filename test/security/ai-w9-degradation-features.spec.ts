@@ -27,6 +27,14 @@ import { seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/a
 import {
   AiExecutionPolicyService,
 } from '../../src/modules/ai/execution/ai-execution-policy.service';
+// The residency service re-resolves the deployment host's DNS at the point of use (SSRF / rebinding
+// guard). The "fully valid deployment" case uses a reserved `.test` hostname that can never resolve, so
+// stub ONLY the DNS step; the synchronous URL/IP checks stay real (the metadata-IP case above still
+// fails closed) and resolution itself is covered in deployment-validation.spec.ts.
+jest.mock('../../src/modules/ai/execution/deployment-validation', () => ({
+  ...jest.requireActual('../../src/modules/ai/execution/deployment-validation'),
+  assertDeploymentHostResolvesPublic: jest.fn().mockResolvedValue(undefined),
+}));
 import { AiModelRouterService } from '../../src/modules/ai/routing/ai-model-router.service';
 import { AiDataResidencyService } from '../../src/modules/ai/execution/ai-data-residency.service';
 import { AiBatchService } from '../../src/modules/ai/batch/ai-batch.service';
