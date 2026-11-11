@@ -158,7 +158,9 @@ export class TenantService {
     Object.assign(tenant, {
       name: dto.name ?? tenant.name,
       legal_name: this.optionalText(dto.legalName, tenant.legal_name),
-      logo_url: dto.logoUrl ?? tenant.logo_url,
+      // logo_url is NOT writable here: the logo is managed only through
+      // TenantLogoService (PUT/DELETE /tenants/me/logo), so a profile PATCH can
+      // never point it at another tenant's key or orphan the stored object.
       contact_email: dto.contactEmail ?? tenant.contact_email,
       contact_phone: this.optionalText(dto.contactPhone, tenant.contact_phone),
       country_id: dto.countryId ?? tenant.country_id,

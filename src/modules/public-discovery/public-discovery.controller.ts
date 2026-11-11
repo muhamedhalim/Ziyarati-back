@@ -282,6 +282,48 @@ export class PublicDiscoveryController {
 
   @Public()
   @ApiOperation({
+    summary: "A clinic's logo image",
+    description:
+      'STREAMS the private S3 object (never a redirect / presigned URL). Addressed by clinic id or slug. ' +
+      'Eligibility is re-checked on every request; unknown, ineligible and logo-less clinics are the SAME 404. ' +
+      'The URL handed out by the clinic endpoints carries a `?v=` version that changes on every upload, so it is cached `immutable`.',
+  })
+  @Throttle(PUBLIC_DISCOVERY_DOCTOR_AVATAR_THROTTLE)
+  @Get('clinics/:id/logo')
+  async clinicLogo(
+    @Param('id') id: string,
+    @Res({ passthrough: false }) res: Response,
+  ): Promise<void> {
+    const source = await this.discovery.resolveClinicLogoSource(id);
+    if (!source) {
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Logo not found' });
+    }
+    const { body, contentType, contentLength, etag } =
+      await this.storage.getObjectStream(source.storageKey, source.tenantId);
+    // Anonymous + CDN-cached: raster only (SVG can carry script).
+    if (!/^image\/(jpeg|png|webp)$/i.test(contentType)) {
+      (body as import('stream').Readable).destroy?.();
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Logo not found' });
+    }
+    res.status(200);
+    res.setHeader('Content-Type', contentType);
+    if (contentLength !== undefined)
+      res.setHeader('Content-Length', String(contentLength));
+    if (etag) res.setHeader('ETag', etag);
+    // Versioned URL (?v=<object uuid>) => safe to cache hard; a new upload is a new URL.
+    // An unversioned request gets a short cache so a replaced logo shows up quickly.
+    res.setHeader(
+      'Cache-Control',
+      res.req?.query?.v
+        ? 'public, max-age=31536000, immutable'
+        : 'public, max-age=60, s-maxage=60, stale-while-revalidate=300',
+    );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    (body as import('stream').Readable).pipe(res);
+  }
+
+  @Public()
+  @ApiOperation({
     summary: "A doctor's avatar image",
     description:
       'Contract C12. STREAMS the private S3 object — never a redirect, never the presigned URL ' +

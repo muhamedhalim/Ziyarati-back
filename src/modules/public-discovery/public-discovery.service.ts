@@ -26,6 +26,11 @@ const WEEKDAYS = [
 /** Postgres `time` comes back as 'HH:MM:SS'; nobody needs the seconds. */
 const hhmm = (t: string | null | undefined): string => (t ?? '').slice(0, 5);
 
+import {
+  isStoredLogoKey,
+  publicClinicLogoUrl,
+} from '../tenant/tenant-logo.util';
+
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -287,7 +292,7 @@ export class PublicDiscoveryService {
       id: r.id as string,
       name: r.name as string,
       slug: r.slug as string,
-      logoUrl: (r.logo_url as string) ?? null,
+      logoUrl: publicClinicLogoUrl(r.id as string, r.logo_url as string),
       branchCount: n(r.branches),
       services: (r.services as string) ?? null,
     }));
@@ -394,7 +399,10 @@ export class PublicDiscoveryService {
         id: tenant[0].id,
         name: tenant[0].name,
         slug: tenant[0].slug,
-        logoUrl: tenant[0].logo_url ?? null,
+        logoUrl: publicClinicLogoUrl(
+          tenant[0].id as string,
+          tenant[0].logo_url,
+        ),
       },
       branches: branches.map((b: Record<string, unknown>) => ({
         id: b.id as string,
@@ -579,7 +587,10 @@ export class PublicDiscoveryService {
         id: tenant.id as string,
         name: tenant.name as string,
         slug: tenant.slug as string,
-        logoUrl: (tenant.logo_url as string) ?? null,
+        logoUrl: publicClinicLogoUrl(
+          tenant.id as string,
+          tenant.logo_url as string,
+        ),
         phone: (tenant.contact_phone as string) ?? null,
         currency: tenant.default_currency as string,
         timezone: tenant.default_timezone as string,
@@ -1474,7 +1485,7 @@ export class PublicDiscoveryService {
           id: r.id as string,
           name: r.name as string,
           slug: r.slug as string,
-          logoUrl: (r.logo_url as string) ?? null,
+          logoUrl: publicClinicLogoUrl(r.id as string, r.logo_url as string),
           branchCount: n(r.branches),
         })),
         total: n(clinicTotal),
@@ -1962,6 +1973,28 @@ export class PublicDiscoveryService {
       | undefined;
     if (!row || !row.avatar_storage_key) return null;
     return { tenantId: row.tenant_id, storageKey: row.avatar_storage_key };
+  }
+
+  /**
+   * Stored logo key of a clinic that is publicly listed RIGHT NOW, addressed by id or slug.
+   * Eligibility is re-checked on every request; unknown / ineligible / no-logo / legacy
+   * external-URL clinics are all the same null (-> one indistinguishable 404).
+   */
+  async resolveClinicLogoSource(
+    idOrSlug: string,
+  ): Promise<{ tenantId: string; storageKey: string } | null> {
+    const trimmed = idOrSlug.trim();
+    const rows = await this.dataSource.query(
+      `SELECT t.id, t.logo_url
+         FROM tenants t
+         LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
+        WHERE ${isUuid(trimmed) ? 't.id = $1::uuid' : 't.slug = $1'}
+          AND ${ELIGIBLE_CLINIC}`,
+      [trimmed],
+    );
+    const row = rows[0] as { id: string; logo_url: string | null } | undefined;
+    if (!row || !isStoredLogoKey(row.logo_url)) return null;
+    return { tenantId: row.id, storageKey: row.logo_url as string };
   }
 
   /** Owning tenant of a branch that is publicly bookable RIGHT NOW. Fails closed. */

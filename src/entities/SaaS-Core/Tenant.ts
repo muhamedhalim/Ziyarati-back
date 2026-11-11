@@ -31,7 +31,7 @@ export class Tenant {
   slug!: string;
 
   @Column({ nullable: true })
-  logo_url?: string;
+  logo_url?: string | null;
 
   @Column({ nullable: true })
   commercial_registration_number?: string;

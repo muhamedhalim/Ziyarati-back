@@ -573,7 +573,7 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       )[0],
     });
 
-    it('an OPEN consultation is refused 409 CONSULTATION_NOT_CONCLUDED: no invoice, no payment, no sale, status / queue untouched', async () => {
+    it('an IN-PROGRESS consultation CAN be invoiced and paid: ONE invoice, no duplicate on retry, status / times / queue untouched, no sale yet', async () => {
       const id = await mkAppt({
         status: AppointmentStatus.IN_PROGRESS,
         total: 800,
@@ -584,29 +584,51 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
         [tenantId, br1, id, customerId],
       );
       const before = await clinicalSnapshot(id);
-      await expectAppError(
-        checkout.checkout(tenantId, reception, id, {
-          payment: { method: 'cash', amount: 300 },
-          idempotencyKey: 'k-open',
-        }),
-        ErrorCode.CONFLICT,
-        'CONSULTATION_NOT_CONCLUDED',
-      );
-      await expectAppError(
-        checkout.preview(tenantId, reception, id),
-        ErrorCode.CONFLICT,
-        'CONSULTATION_NOT_CONCLUDED',
-      );
+      const prev = await checkout.preview(tenantId, reception, id);
+      expect(prev).toMatchObject({ issuable: true, reason: null });
+      const res = await checkout.checkout(tenantId, reception, id, {
+        payment: { method: 'cash', amount: 300 },
+        idempotencyKey: 'k-inprog',
+      });
+      expect(res.invoiceCreated).toBe(true);
+      // retry (same key) and a second issue (new key, no payment) → same invoice
+      const again = await checkout.checkout(tenantId, reception, id, {
+        payment: { method: 'cash', amount: 300 },
+        idempotencyKey: 'k-inprog',
+      });
+      expect(again.payment?.replay).toBe(true);
+      const second = await checkout.checkout(tenantId, reception, id, {
+        idempotencyKey: 'k-inprog-2',
+      });
+      expect(second.invoiceCreated).toBe(false);
       expect(await clinicalSnapshot(id)).toEqual(before);
       expect(before.appt.status).toBe('IN_PROGRESS');
       expect(before.appt.completed_at).toBeNull();
-      expect(await invoicesOf(id)).toHaveLength(0);
+      expect(await invoicesOf(id)).toHaveLength(1);
+      expect(await payments(id)).toHaveLength(1);
       expect(
         await ds.query(
           `SELECT 1 FROM consultation_sales WHERE "appointmentId" = $1`,
           [id],
         ),
       ).toHaveLength(0);
+    });
+
+    it('a CONFIRMED (not started) visit can be invoiced WITHOUT a payment: invoice issued UNPAID, status untouched', async () => {
+      const id = await mkAppt({
+        status: AppointmentStatus.CONFIRMED,
+        total: 500,
+      });
+      const before = await clinicalSnapshot(id);
+      const res = await checkout.checkout(tenantId, reception, id, {
+        idempotencyKey: 'k-pre',
+      });
+      expect(res.invoiceCreated).toBe(true);
+      expect(res.payment).toBeNull();
+      expect(await invoicesOf(id)).toHaveLength(1);
+      expect(await payments(id)).toHaveLength(0);
+      expect(await clinicalSnapshot(id)).toEqual(before);
+      expect((await apptRow(id)).status).toBe('CONFIRMED');
     });
 
     it('after the doctor concluded: issues ONE invoice with the backend figures and leaves the appointment times, completed_at and the queue entry unchanged', async () => {
@@ -767,24 +789,19 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       expect(await payments(id)).toHaveLength(1);
     });
 
-    it('with no payment while a balance is due, NOTHING happens: the session stays open and no invoice is issued (one transaction)', async () => {
+    it('with no payment while a balance is due, the invoice is issued UNPAID (collected later); status unchanged', async () => {
       const id = await mkAppt({
         status: AppointmentStatus.COMPLETED,
         total: 300,
       });
-      await expectAppError(
-        checkout.checkout(tenantId, reception, id, { idempotencyKey: 'r1' }),
-        ErrorCode.UNPROCESSABLE_ENTITY,
-        'PAYMENT_REQUIRED',
-      );
+      const res = await checkout.checkout(tenantId, reception, id, {
+        idempotencyKey: 'r1',
+      });
+      expect(res.invoiceCreated).toBe(true);
+      expect(res.payment).toBeNull();
       expect((await apptRow(id)).status).toBe('COMPLETED');
-      expect(await invoicesOf(id)).toHaveLength(0);
-      expect(
-        await ds.query(
-          `SELECT 1 FROM consultation_sales WHERE "appointmentId" = $1`,
-          [id],
-        ),
-      ).toHaveLength(0);
+      expect(await invoicesOf(id)).toHaveLength(1);
+      expect(await payments(id)).toHaveLength(0);
     });
 
     it('a payment above the fee rolls back the completion too', async () => {
@@ -975,7 +992,7 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       expect(new Set(numbers).size).toBe(6);
     });
 
-    it('an OPEN consultation is refused for everyone (409) — a collect-only user can only collect on a completed one', async () => {
+    it('a collect-only user can invoice an open AND a completed consultation, never touching the status', async () => {
       const collectOnly = {
         id: userId,
         permissions: [PERMISSION.APPOINTMENTS_PAYMENT_COLLECT],
@@ -984,14 +1001,12 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
         status: AppointmentStatus.CONFIRMED,
         total: 80,
       });
-      await expectAppError(
+      await expect(
         checkout.checkout(tenantId, collectOnly, open, {
           payment: { method: 'cash', amount: 80 },
           idempotencyKey: 'f1',
         }),
-        ErrorCode.CONFLICT,
-        'CONSULTATION_NOT_CONCLUDED',
-      );
+      ).resolves.toBeDefined();
       expect((await apptRow(open)).status).toBe('CONFIRMED');
       const done = await mkAppt({
         status: AppointmentStatus.COMPLETED,
@@ -1614,7 +1629,7 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       await expectAppError(skip(done), ErrorCode.CONFLICT, 'NOT_SKIPPABLE');
     });
 
-    it('checkout of a skipped, never-arrived patient whose consultation is still open is refused and leaves their queue row alone', async () => {
+    it('checkout of a skipped, never-arrived patient whose consultation is still open issues the invoice and leaves their queue row alone', async () => {
       const id = await qAppt({
         status: AppointmentStatus.CONFIRMED,
         total: 60,
@@ -1622,14 +1637,10 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       });
       await skip(id);
       const before = await entryOf(id);
-      await expectAppError(
-        checkout.checkout(tenantId, reception, id, {
-          payment: { method: 'cash', amount: 60 },
-          idempotencyKey: 'q1',
-        }),
-        ErrorCode.CONFLICT,
-        'CONSULTATION_NOT_CONCLUDED',
-      );
+      await checkout.checkout(tenantId, reception, id, {
+        payment: { method: 'cash', amount: 60 },
+        idempotencyKey: 'q1',
+      });
       expect(await entryOf(id)).toEqual(before);
       expect((await apptRow(id)).status).toBe('CONFIRMED');
     });

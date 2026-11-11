@@ -358,3 +358,30 @@ function matchesSignature(buf: Buffer, mime: string): boolean {
       return false;
   }
 }
+
+// ─── Clinic logo ────────────────────────────────────────────────────────────
+
+/** docType (and therefore object-key segment `clinic_logo`) for a clinic's public logo. */
+export const CLINIC_LOGO_DOC_TYPE = 'clinic-logo';
+
+/**
+ * A clinic logo is shown to anonymous visitors, so it is restricted to raster
+ * formats we can fully verify (PNG/JPEG/WEBP — never SVG, which can carry
+ * script, and never PDF). Every format is magic-byte verified.
+ */
+export const CLINIC_LOGO_UPLOAD_POLICY: UploadPolicy = {
+  name: 'clinic logo',
+  allowedTypes: [
+    { mime: 'image/png', extensions: ['png'] },
+    { mime: 'image/jpeg', extensions: ['jpg', 'jpeg'] },
+    { mime: 'image/webp', extensions: ['webp'] },
+  ],
+  requireMagicBytes: true,
+  requireExtensionMatch: true,
+};
+
+/** Logo size cap (2 MB) — far tighter than the generic 10 MB document cap. */
+export const CLINIC_LOGO_MAX_BYTES = 2 * 1024 * 1024;
+/** Smallest / largest accepted pixel edge. */
+export const CLINIC_LOGO_MIN_DIMENSION = 64;
+export const CLINIC_LOGO_MAX_DIMENSION = 4096;

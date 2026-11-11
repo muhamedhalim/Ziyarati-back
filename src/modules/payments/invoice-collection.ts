@@ -138,6 +138,7 @@ interface InvoiceRow {
   branchId: string | null;
   customerId: string | null;
   appt_payment_status: AppointmentPaymentStatus | null;
+  appt_status: AppointmentStatus | null;
 }
 
 async function lockInvoice(
@@ -148,7 +149,7 @@ async function lockInvoice(
   const rows: InvoiceRow[] = await manager.query(
     `SELECT i."id", i."total_amount", i."status", i."payment_status", i."paid_at",
             i."currency", i."appointmentId", i."branchId", i."customerId",
-            a."payment_status" AS appt_payment_status
+            a."payment_status" AS appt_payment_status, a."status" AS appt_status
        FROM "invoices" i
        LEFT JOIN "appointments" a ON a."id" = i."appointmentId"
       WHERE i."id" = $1 AND i."tenantId" = $2 AND i."deleted_at" IS NULL
@@ -716,8 +717,10 @@ export async function recordCounterPayment(
         appointment: { id: inv.appointmentId } as Appointment,
         tenant: { id: tenantId } as Tenant,
         changed_by: isUuid(actorUserId) ? actorUserId : undefined,
-        old_status: AppointmentStatus.COMPLETED,
-        new_status: AppointmentStatus.COMPLETED,
+        // A payment may now be taken before the consultation ends: record the
+        // visit's REAL status (unchanged), never a made-up COMPLETED.
+        old_status: inv.appt_status ?? AppointmentStatus.COMPLETED,
+        new_status: inv.appt_status ?? AppointmentStatus.COMPLETED,
         note: `Payment of ${amount.toFixed(2)} ${inv.currency} collected at the clinic (${method})`,
       }),
     );

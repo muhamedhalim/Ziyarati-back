@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -8,9 +9,24 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
+  Res,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
+import { ApiBody, ApiConsumes } from '@nestjs/swagger';
+import { UploadRateLimit } from '../../common/throttler/upload-rate-limit.guard';
+import { TenantLogoService, type LogoFile } from './tenant-logo.service';
+import { StorageService } from '../storage/storage.service';
+import {
+  CLINIC_LOGO_MAX_BYTES,
+  type MulterLimitsWithNestingDepth,
+} from '../storage/storage.constants';
+import { AppError, ErrorCode } from '../../common/errors';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -224,6 +240,13 @@ const S_TENANT_LIST = {
  *
  * `/me*` routes are declared before `/:id` so they are matched literally.
  */
+const LOGO_UPLOAD_LIMITS: MulterLimitsWithNestingDepth = {
+  fileSize: CLINIC_LOGO_MAX_BYTES,
+  files: 1,
+  fieldNestingDepth: 5,
+  fields: 2,
+};
+
 @ApiTags('Tenants')
 @NoEntitlementRequired(FeatureKey.CORE_WORKSPACE)
 @Controller('tenants')
@@ -235,6 +258,8 @@ export class TenantController {
     private readonly ctx: TenantContextService,
     private readonly verification: TenantVerificationService,
     private readonly targetsService: TenantTargetsService,
+    private readonly logos: TenantLogoService,
+    private readonly storage: StorageService,
   ) {}
 
   // ─────────────────────────── Platform admin ────────────────────────────── //
@@ -411,6 +436,77 @@ Updates the mutable profile fields of the caller's own clinic.
   @Roles(ROLE.OWNER)
   updateMyTenant(@Body() dto: UpdateTenantDto) {
     return this.tenantService.updateProfile(this.ctx.requireTenantId(), dto);
+  }
+
+  @ApiOperation({
+    summary: "Upload / replace my clinic's logo (owner self-service)",
+    description:
+      'Owner only. `multipart/form-data` with an image under `file` (PNG, JPEG or WEBP, max 2 MB, 64-4096 px per side). ' +
+      "The clinic is always the caller's own tenant - there is no id or key in the request, so another clinic's logo cannot be addressed. " +
+      'The previous logo is deleted only after the new one is saved.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
+  @ApiOkResponse({
+    description: 'Updated clinic profile.',
+    schema: S_TENANT_DETAIL,
+  })
+  @Put('me/logo')
+  @Roles(ROLE.OWNER)
+  @UploadRateLimit()
+  @UseInterceptors(FileInterceptor('file', { limits: LOGO_UPLOAD_LIMITS }))
+  uploadMyLogo(@UploadedFile() file: LogoFile | undefined) {
+    return this.logos.setLogo(this.ctx.requireTenantId(), file);
+  }
+
+  @ApiOperation({
+    summary: "Remove my clinic's logo (owner self-service)",
+    description:
+      'Owner only. The public booking site reverts to its placeholder.',
+  })
+  @ApiOkResponse({
+    description: 'Updated clinic profile.',
+    schema: S_TENANT_DETAIL,
+  })
+  @Delete('me/logo')
+  @Roles(ROLE.OWNER)
+  deleteMyLogo() {
+    return this.logos.clearLogo(this.ctx.requireTenantId());
+  }
+
+  @ApiOperation({
+    summary: "Stream my clinic's logo (dashboard preview)",
+    description:
+      "Any authenticated tenant user; always the caller's own clinic. Streams the private object - never a bucket URL.",
+  })
+  @Get('me/logo')
+  async streamMyLogo(
+    @Res({ passthrough: false }) res: Response,
+  ): Promise<void> {
+    const tenantId = this.ctx.requireTenantId();
+    const key = await this.logos.getOwnLogoKey(tenantId);
+    if (!key) {
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'No logo' });
+    }
+    const { body, contentType, contentLength } =
+      await this.storage.getObjectStream(key, tenantId);
+    if (!/^image\/(jpeg|png|webp)$/i.test(contentType)) {
+      (body as import('stream').Readable).destroy?.();
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'No logo' });
+    }
+    res.status(200);
+    res.setHeader('Content-Type', contentType);
+    if (contentLength !== undefined)
+      res.setHeader('Content-Length', String(contentLength));
+    res.setHeader('Cache-Control', 'private, no-cache');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    (body as import('stream').Readable).pipe(res);
   }
 
   @ApiOperation({

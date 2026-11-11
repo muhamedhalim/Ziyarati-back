@@ -109,10 +109,16 @@ interface LockedVisit {
   branchId: string | null;
 }
 
-/** A visit whose consultation the doctor has not concluded yet. */
-const OPEN_CONSULTATION: readonly AppointmentStatus[] = [
+/**
+ * The statuses a visit can be invoiced in: confirmed (before the consultation
+ * begins), in progress, or completed. Invoicing is a FINANCIAL step that is
+ * independent of the consultation lifecycle — it never reads or writes the
+ * status, the clinical timestamps or the queue entry.
+ */
+const INVOICEABLE: readonly AppointmentStatus[] = [
   AppointmentStatus.CONFIRMED,
   AppointmentStatus.IN_PROGRESS,
+  AppointmentStatus.COMPLETED,
 ];
 
 /**
@@ -170,7 +176,7 @@ export class VisitCheckoutService {
       appointmentId,
     );
 
-    const endable = visit.status === AppointmentStatus.COMPLETED;
+    const endable = INVOICEABLE.includes(visit.status);
 
     let invoice: InvoiceView;
     if (liveInvoiceId) {
@@ -225,10 +231,10 @@ export class VisitCheckoutService {
       const visit = await this.lockVisit(manager, tenantId, appointmentId);
       branchId = visit.branchId;
 
-      // 1. Invoicing never ends a consultation: only a visit the doctor has
-      //    already completed can be invoiced. No status change, no clinical
-      //    timestamp write happens anywhere below.
-      if (visit.status !== AppointmentStatus.COMPLETED) {
+      // 1. Invoicing is independent of the consultation: a confirmed, in
+      //    progress or completed visit can be invoiced. No status change, no
+      //    clinical timestamp write, no queue write happens anywhere below.
+      if (!INVOICEABLE.includes(visit.status)) {
         throw this.notEndable(visit.status);
       }
 
@@ -253,15 +259,9 @@ export class VisitCheckoutService {
           idempotencyKey: input.idempotencyKey,
           actorUserId: caller.id,
         });
-      } else if (state.balanceDue > 0) {
-        throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-          message: 'A payment is required to end this session',
-          publicContext: {
-            reason: 'PAYMENT_REQUIRED',
-            balanceDue: state.balanceDue,
-          },
-        });
       }
+      // No payment sent: the invoice is simply issued and stays UNPAID /
+      // PARTIALLY_PAID; it is collected later (invoices/:id/payments).
 
       if (invoiceCreated || (payment && !payment.replay)) {
         documentVersion = await bumpInvoiceDocumentVersion(
@@ -584,13 +584,6 @@ export class VisitCheckoutService {
   }
 
   private notEndable(status: AppointmentStatus): AppError {
-    if (OPEN_CONSULTATION.includes(status)) {
-      return new AppError(ErrorCode.CONFLICT, {
-        message:
-          'The consultation has not been concluded yet; it cannot be invoiced',
-        publicContext: { reason: 'CONSULTATION_NOT_CONCLUDED', state: status },
-      });
-    }
     return status === AppointmentStatus.PENDING_PAYMENT
       ? new AppError(ErrorCode.CONFLICT, {
           message:

@@ -176,25 +176,44 @@ describe('VisitCheckoutService', () => {
       });
     });
 
-    it.each([AppointmentStatus.CONFIRMED, AppointmentStatus.IN_PROGRESS])(
-      'a %s visit (consultation not concluded) is refused 409 and NOTHING is written — it is never completed by invoicing',
+    it.each([
+      AppointmentStatus.CONFIRMED,
+      AppointmentStatus.IN_PROGRESS,
+      AppointmentStatus.COMPLETED,
+    ])(
+      'a %s visit CAN be invoiced and paid, and the appointment row is never written (status / started_at / completed_at / queue untouched)',
       async (status) => {
         visitRow.status = status;
+        const manager = (
+          service as never as { dataSource: { manager: { query: jest.Mock } } }
+        ).dataSource.manager;
         await expect(
           service.checkout(TENANT, RECEPTION, APPT, {
             payment,
             idempotencyKey: 'k1',
           }),
-        ).rejects.toMatchObject({
-          code: ErrorCode.CONFLICT,
-          publicContext: { reason: 'CONSULTATION_NOT_CONCLUDED' },
-        });
-        expect(c.issueInvoiceForAppointment).not.toHaveBeenCalled();
-        expect(c.recordCounterPayment).not.toHaveBeenCalled();
-        expect(audit.record).not.toHaveBeenCalled();
-        expect(emitter.emit).not.toHaveBeenCalled();
+        ).resolves.toMatchObject({ invoiceCreated: true });
+        expect(c.issueInvoiceForAppointment).toHaveBeenCalledTimes(1);
+        const writes = manager.query.mock.calls
+          .map((c0: unknown[]) => String(c0[0]))
+          .filter((q: string) =>
+            /(UPDATE|INSERT\s+INTO)\s+"?(appointments|patient_queue|queue)/i.test(
+              q,
+            ),
+          );
+        expect(writes).toEqual([]);
       },
     );
+
+    it('an OPEN consultation can be invoiced WITHOUT a payment (issue only)', async () => {
+      visitRow.status = AppointmentStatus.IN_PROGRESS;
+      const res = await service.checkout(TENANT, RECEPTION, APPT, {
+        idempotencyKey: 'k1',
+      });
+      expect(res).toMatchObject({ invoiceCreated: true, payment: null });
+      expect(c.recordCounterPayment).not.toHaveBeenCalled();
+      expect(c.bumpInvoiceDocumentVersion).toHaveBeenCalledTimes(1);
+    });
 
     it('checkout on a completed visit never touches the appointment row (no status / started_at / completed_at write)', async () => {
       const manager = (service as never as { dataSource: { manager: { query: jest.Mock } } }).dataSource.manager;
@@ -267,15 +286,12 @@ describe('VisitCheckoutService', () => {
       expect(c.issueInvoiceForAppointment).not.toHaveBeenCalled();
     });
 
-    it('a balance is due and no payment was sent → 422 PAYMENT_REQUIRED (the transaction rolls the invoice back)', async () => {
-      await expect(
-        service.checkout(TENANT, RECEPTION, APPT, { idempotencyKey: 'k1' }),
-      ).rejects.toMatchObject({
-        code: ErrorCode.UNPROCESSABLE_ENTITY,
-        publicContext: { reason: 'PAYMENT_REQUIRED', balanceDue: 1000 },
+    it('a balance is due and no payment was sent → the invoice is issued UNPAID (collected later), no payment audit/event', async () => {
+      const res = await service.checkout(TENANT, RECEPTION, APPT, {
+        idempotencyKey: 'k1',
       });
+      expect(res).toMatchObject({ invoiceCreated: true, payment: null });
       expect(c.recordCounterPayment).not.toHaveBeenCalled();
-      // Nothing after the commit ran: the throw left the transaction.
       expect(audit.record).not.toHaveBeenCalled();
       expect(emitter.emit).not.toHaveBeenCalled();
     });
@@ -458,14 +474,34 @@ describe('VisitCheckoutService', () => {
       expect(c.issueInvoiceForAppointment).not.toHaveBeenCalled();
     });
 
-    it('an open consultation cannot be previewed for invoicing (409, nothing drafted)', async () => {
-      visitRow.status = AppointmentStatus.IN_PROGRESS;
-      c.buildVisitInvoiceDraft.mockClear();
+    it.each([AppointmentStatus.CONFIRMED, AppointmentStatus.IN_PROGRESS])(
+      'a %s visit is previewed as issuable (no consultation gate), nothing written',
+      async (status) => {
+        visitRow.status = status;
+        c.buildVisitInvoiceDraft.mockResolvedValue({} as never);
+        v.draftInvoiceView.mockReturnValue({
+          id: null,
+          paymentStatus: InvoicePaymentStatus.UNPAID,
+          insured: false,
+          balanceDue: 1000,
+        } as never);
+        const res = await service.preview(TENANT, RECEPTION, APPT);
+        expect(res).toMatchObject({
+          appointmentStatus: status,
+          issuable: true,
+          collectable: true,
+          reason: null,
+        });
+        expect(c.issueInvoiceForAppointment).not.toHaveBeenCalled();
+      },
+    );
+
+    it('a cancelled visit cannot be previewed for invoicing (409)', async () => {
+      visitRow.status = AppointmentStatus.CANCELLED;
       await expect(service.preview(TENANT, RECEPTION, APPT)).rejects.toMatchObject({
         code: ErrorCode.CONFLICT,
-        publicContext: { reason: 'CONSULTATION_NOT_CONCLUDED' },
+        publicContext: { reason: 'VISIT_NOT_ENDABLE' },
       });
-      expect(c.buildVisitInvoiceDraft).not.toHaveBeenCalled();
     });
 
     it('an insured visit is never collectable', async () => {

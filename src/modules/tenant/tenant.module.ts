@@ -21,6 +21,7 @@ import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { BranchService } from './branch.service';
 import { BranchCityService } from './branch-city.service';
 import { TenantVerificationService } from './tenant-verification.service';
+import { TenantLogoService } from './tenant-logo.service';
 
 import { TenantController } from './tenant.controller';
 import { BranchController } from './branch.controller';
@@ -86,6 +87,7 @@ import { ActivityLogModule } from '../activity-log/activity-log.module';
     BranchService,
     BranchCityService,
     TenantVerificationService,
+    TenantLogoService,
   ],
   exports: [TenantService, BranchService, TenantVerificationService],
 })
