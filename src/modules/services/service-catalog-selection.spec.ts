@@ -86,11 +86,7 @@ describe('ServiceService — catalog selection (mainCategoryId)', () => {
     ['parent mismatch', { mainCategoryId: OTHER_MAIN }, sub()],
     ['not a subcategory', {}, sub({ parent_id: null, parent: null })],
     ['inactive subcategory', {}, sub({ is_active: false })],
-    [
-      'inactive parent',
-      {},
-      sub({ parent: { id: MAIN, is_active: false } }),
-    ],
+    ['inactive parent', {}, sub({ parent: { id: MAIN, is_active: false } })],
   ])('rejects %s with 422 and saves nothing', async (_n, dtoOver, found) => {
     categories.findOneOrThrow.mockResolvedValue(found);
     await expect(service.create(TENANT, body(dtoOver))).rejects.toMatchObject({

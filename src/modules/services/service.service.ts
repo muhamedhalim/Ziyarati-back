@@ -684,7 +684,8 @@ export class ServiceService {
     }
     if (sub.parent_id !== dto.mainCategoryId) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-        message: 'The subcategory does not belong to the selected main category',
+        message:
+          'The subcategory does not belong to the selected main category',
       });
     }
     if (!sub.is_active || !sub.parent.is_active) {
