@@ -1,0 +1,33 @@
+# Phase 4 / T-401: weekly, grouped dependency updates. Security updates are raised immediately by GitHub
+# regardless of this schedule. Every update PR still has to pass backend-ci and the security-scan workflow.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+  - package-ecosystem: terraform
+    directories:
+      - /infra/terraform/environments/production
+      - /infra/terraform/environments/staging
+    schedule:
+      interval: weekly
+      day: monday

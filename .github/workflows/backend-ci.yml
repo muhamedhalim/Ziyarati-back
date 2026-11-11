@@ -71,6 +71,11 @@ jobs:
           bash scripts/ci/check-tracked-secrets.sh --self-test
           bash scripts/ci/check-tracked-secrets.sh
 
+      - name: Workflows are SHA-pinned with least-privilege permissions; Dockerfile base image is digest-pinned
+        run: |
+          bash scripts/ci/check-workflow-security.sh --self-test
+          bash scripts/ci/check-workflow-security.sh
+
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ env.NODE_VERSION }}
