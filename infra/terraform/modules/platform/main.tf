@@ -197,6 +197,7 @@ module "s3_uploads" {
   name                 = local.name
   kms_key_arn          = module.kms.key_arn
   cors_allowed_origins = var.uploads_cors_allowed_origins
+  enable_malware_scan  = var.enable_malware_scan
   tags                 = local.tags
 }
 

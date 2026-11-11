@@ -102,6 +102,15 @@ app_environment = {
   ENABLE_INTEGRATION_DOCS  = "false"
   PLATFORM_API_LOG_ENABLED = "false"
 
+  # F-37 / R2-9 retention schedule. PROPOSED durations for operational records only (no clinical or
+  # financial records); counsel confirms them before RETENTION_SWEEP_APPLY is ever set. While that
+  # flag is unset the weekly worker sweep only REPORTS what it would remove (a dry run), so applying
+  # this block deletes nothing. Procedure: infra/runbooks/retention-schedule.md.
+  RETENTION_EMAIL_LOGS_DAYS                       = "365"
+  RETENTION_WHATSAPP_WEBHOOKS_DAYS                = "90"
+  RETENTION_SCHEDULED_NOTIFICATION_VARIABLES_DAYS = "90"
+  RETENTION_AI_TRANSCRIPTS_DAYS                   = "365"
+
   # P0.9 (2026-10-31, PROPOSED, not applied): pin the AI privacy flags to the
   # values the code already defaults to, so a missing variable can never loosen
   # them. AI_DATA_RESIDENCY_ENABLED is deliberately NOT pinned - owner decision (G-D).

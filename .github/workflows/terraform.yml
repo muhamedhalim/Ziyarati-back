@@ -103,9 +103,12 @@ jobs:
           node infra/scripts/production-gate.cjs validate
           node --test infra/scripts/tests/production-gate.test.cjs
 
+  # F-36: the live plan role trusts only refs/heads/master, so the plan runs on push to master and
+  # never on a pull request (a PR's Terraform must not execute with read access to the account).
+  # Pull requests still get every offline check in `static` above.
   plan:
     needs: static
-    if: ${{ github.event_name != 'workflow_dispatch' }}
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     permissions: { contents: read, pull-requests: read, id-token: write }
     timeout-minutes: 30
