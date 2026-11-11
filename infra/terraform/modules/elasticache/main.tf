@@ -72,7 +72,10 @@ resource "aws_elasticache_replication_group" "this" {
   transit_encryption_enabled = true
   transit_encryption_mode    = "required"
   auth_token                 = random_password.auth.result
-  auth_token_update_strategy = "ROTATE"
+  # Resting state is SET (the token in use is the only valid one). A rotation temporarily sets ROTATE together
+  # with a new random_password, then returns here (runbooks/valkey-token-rotation.md). The state holds SET since
+  # the 2026-11-11 rotation; keeping ROTATE here showed a perpetual in-place diff.
+  auth_token_update_strategy = "SET"
 
   snapshot_retention_limit   = var.snapshot_retention_days
   snapshot_window            = var.snapshot_window

@@ -62,7 +62,7 @@ Functional checks (no secrets printed):
 
 Only after step 2 is green on every task. Two options:
 
-**A (Terraform, preferred, state stays truthful):** temporarily set `auth_token_update_strategy = "SET"` in `modules/elasticache/main.tf`, plan with the same `-target=module.platform.module.elasticache` flags, apply, then revert the line to `"ROTATE"` in a PR (a later plain apply would show no change because the strategy is not stored remotely).
+**A (Terraform, preferred, state stays truthful):** with the module at its resting value `"SET"` (the repo default since 2026-11-11), the sequence is: set `"ROTATE"` and generate the new `random_password`, apply (both tokens valid), roll the services, then set `"SET"` again, plan with the same `-target=module.platform.module.elasticache` flags and apply. The resting value must be `"SET"` so a plain apply shows no change.
 
 **B (CLI, no code change):** read the new token from the secret into a variable without printing it and call `modify-replication-group --auth-token-update-strategy SET`. Prefer A; B risks shell history exposure.
 
