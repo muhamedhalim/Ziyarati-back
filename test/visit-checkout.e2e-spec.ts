@@ -375,16 +375,23 @@ describe('Visit checkout — HTTP e2e', () => {
       expect(n[0]).toEqual({ p: 0, i: 0 });
     });
 
-    it('a visit the doctor has not concluded is refused (409) and checkout changes nothing', async () => {
-      const v = await makeVisit(400); // CONFIRMED: consultation still open
-      await get(receptionist, `/appointments/${v.id}/checkout`).expect(409);
-      const res = await post(
+    it('a visit whose consultation is still open CAN be invoiced and paid by the receptionist; the consultation is untouched', async () => {
+      const v = await makeVisit(400); // CONFIRMED: consultation not started
+      await get(receptionist, `/appointments/${v.id}/checkout`).expect(200);
+      await post(
         receptionist,
         `/appointments/${v.id}/checkout`,
-        { payment: { method: 'cash', amount: '400.00' } },
+        { payment: { method: 'cash', amount: '150.00' } },
         'open-1',
-      ).expect(409);
-      expect(JSON.stringify(res.body)).toContain('CONSULTATION_NOT_CONCLUDED');
+      ).expect(200);
+      // a retry, and a second issue with no payment, never create a 2nd invoice
+      await post(
+        receptionist,
+        `/appointments/${v.id}/checkout`,
+        { payment: { method: 'cash', amount: '150.00' } },
+        'open-1',
+      ).expect(200);
+      await post(owner.token, `/appointments/${v.id}/checkout`, {}, 'open-2').expect(200);
       const row = await e2e.dataSource
         .getRepository(Appointment)
         .findOneByOrFail({ id: v.id });
@@ -395,7 +402,18 @@ describe('Visit checkout — HTTP e2e', () => {
                 (SELECT count(*) FROM invoices WHERE "appointmentId" = $1)::int AS i`,
         [v.id],
       );
-      expect(n[0]).toEqual({ p: 0, i: 0 });
+      expect(n[0]).toEqual({ p: 1, i: 1 });
+    });
+
+    it('a doctor can neither preview nor issue an invoice (403), even on their own visit', async () => {
+      const v = await makeVisit(400);
+      await get(v.doctorToken, `/appointments/${v.id}/checkout`).expect(403);
+      await post(v.doctorToken, `/appointments/${v.id}/checkout`, {}, 'doc-1').expect(403);
+      const n = await e2e.dataSource.query(
+        `SELECT count(*)::int AS i FROM invoices WHERE "appointmentId" = $1`,
+        [v.id],
+      );
+      expect(n[0].i).toBe(0);
     });
   });
 

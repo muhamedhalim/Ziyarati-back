@@ -30,7 +30,11 @@ export class Tenant {
   @Column({ unique: true })
   slug!: string;
 
-  @Column({ nullable: true })
+  // Explicit type is REQUIRED: `string | null` makes TypeScript emit
+  // `design:type` = Object, which TypeORM cannot map and which aborts
+  // DataSource.initialize() (and so every migration run). Matches the
+  // baseline `character varying` column.
+  @Column({ type: 'varchar', nullable: true })
   logo_url?: string | null;
 
   @Column({ nullable: true })
