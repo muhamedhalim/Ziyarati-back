@@ -65,6 +65,8 @@ const MAX_ALTERNATIVE_DAYS = 3;
  */
 const AVAILABILITY_REASON_TEXT: Record<string, string> = {
   not_working_that_day: 'The doctor is not rostered to work that day.',
+  schedule_unknown:
+    "This staff member's working hours have not been set up, so their availability is UNKNOWN. Do not guess or state any hours; tell the patient the clinic will confirm.",
   fully_booked: 'The doctor works that day but every slot is already taken.',
   holiday: 'The clinic is closed that day for a holiday.',
   time_off: 'The doctor is on leave that day.',

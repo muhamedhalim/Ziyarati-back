@@ -198,7 +198,7 @@ export const AI_TOOLS: AiToolDefinition[] = [
   {
     name: AI_TOOL.CHECK_AVAILABILITY,
     description:
-      'REAL bookable appointment times for a staff member at a branch. Returns one entry PER DAY, each with concrete slots and, when a day has none, a `reason` (not_working_that_day, fully_booked, holiday, time_off, no_gap_long_enough). ' +
+      'REAL bookable appointment times for a staff member at a branch. Returns one entry PER DAY, each with concrete slots and, when a day has none, a `reason` (not_working_that_day, schedule_unknown, fully_booked, holiday, time_off, no_gap_long_enough). ' +
       'When the requested day has nothing, the tool searches forward and returns the next days that do under `nextAvailable` — offer those instead of reporting a dead end. Omit `date` for "when is this person next free?". Call before booking to find a slot the customer can choose.',
     parameters: {
       type: 'object',

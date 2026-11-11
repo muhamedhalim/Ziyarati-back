@@ -419,6 +419,19 @@ export class AvailabilityService {
     // had nothing else to offer, which is exactly how the same sentence gets
     // repeated at a patient turn after turn.
     if (positive.length === 0) {
+      // No schedule rows AT ALL for this person (nor calendar slots): their
+      // working hours are UNKNOWN, which is not the same as "off today". The
+      // AI/booking UI must not invent hours nor claim a day off.
+      const hasSchedule = await this.staffSchedule.hasAnySchedule(
+        tenantId,
+        q.staffId!,
+      );
+      if (!hasSchedule) {
+        return empty(
+          'schedule_unknown',
+          BookabilityReason.OUTSIDE_WORKING_HOURS,
+        );
+      }
       return empty(
         'not_working_that_day',
         BookabilityReason.OUTSIDE_WORKING_HOURS,
