@@ -33,10 +33,11 @@ data "aws_partition" "current" {}
 
 locals {
   state_bucket = "zt-${var.environment}-tfstate-${var.account_id}"
-  # Plans run on pull requests and on pushes to the default branch only — not on
-  # arbitrary branches/tags/environments of the repository.
+  # F-36 / R1-3: the live plan role is assumable ONLY from the default branch. It used to also trust
+  # `pull_request`, which let any PR's Terraform run under a role that reads every resource and the
+  # WAF edge-token. Pull requests are checked offline (fmt, validate, tests); the live plan runs
+  # after merge, on master.
   gh_sub_plan = [
-    "repo:${var.github_repository}:pull_request",
     "repo:${var.github_repository}:ref:refs/heads/master",
   ]
   gh_sub_apply = "repo:${var.github_repository}:environment:infra-${var.environment}"
@@ -153,8 +154,8 @@ data "aws_iam_policy_document" "tf_plan_assume" {
       variable = "token.actions.githubusercontent.com:aud"
       values   = ["sts.amazonaws.com"]
     }
-    # Plans run on PRs and on master; PR-supplied Terraform executes under this
-    # role, so it is read-only AND denied log/object content (see tf_plan_deny).
+    # Plans run on master only (never on a PR), so unreviewed Terraform cannot execute under this
+    # role; it is also read-only AND denied log/object content (see tf_plan_deny).
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"

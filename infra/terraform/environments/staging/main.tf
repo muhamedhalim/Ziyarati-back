@@ -77,7 +77,7 @@ module "platform" {
   minimal_alarms               = true
   enable_security_event_rules  = false
   enable_external_health_check = false
-  ecr_repository_name     = "ziyaratech-staging/backend"
+  ecr_repository_name          = "ziyaratech-staging/backend"
 
   domain       = var.domain
   email_domain = var.domain
@@ -118,9 +118,11 @@ module "platform" {
   monthly_budget_usd = var.monthly_budget_usd
   dr_backup_region   = var.dr_backup_region
 
-  log_retention_days     = 14
-  deletion_protection    = false
-  enable_execute_command = true
+  log_retention_days  = 14
+  deletion_protection = false
+  # R2-6 / F-47: staging shares the production account; an interactive shell into its tasks is
+  # opt-in for a debugging session (set true, apply, set back), never the default.
+  enable_execute_command = false
 
   github_oidc_provider_arn = "arn:aws:iam::${var.account_id}:oidc-provider/token.actions.githubusercontent.com"
   github_repository        = var.github_repository

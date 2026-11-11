@@ -54,6 +54,19 @@ export const AUTH_ABUSE_ENDPOINT_WIDE_SUBJECT = 'all';
  */
 export const AUTH_ABUSE_TEST_RELAXED_LIMIT = 1_000_000;
 
+/**
+ * F-50 / R2-1: per-client ceilings on the two credential endpoints, tighter than the app-wide
+ * 300/min. Login is below a clinic's realistic burst (shared NAT); refresh is higher because every
+ * signed-in user calls it about every 15 minutes and a morning start-up lands in one minute.
+ * The per-account lockout (LoginProtectionService) is unchanged; this bounds one client address.
+ */
+export const LOGIN_THROTTLE = {
+  default: { limit: relaxedLimit(20), ttl: 60_000 },
+};
+export const REFRESH_THROTTLE = {
+  default: { limit: relaxedLimit(60), ttl: 60_000 },
+};
+
 export function isTestEnvironment(): boolean {
   return process.env.NODE_ENV === 'test';
 }

@@ -86,6 +86,15 @@ waf_mode = "block"
 waf_rate_rules_block = false
 dmarc_rua            = "dmarc@ziyaratech.com"
 
+# R3-3 / F-23 release safety (proposed 2026-11-11, NOT applied). The first two only grant
+# the CI deploy role narrow permissions; the health check rolls the API service once.
+# GitHub repository variables PREDEPLOY_* and LAST_GOOD_SHA_PARAM are the owner's step
+# (infra/runbooks/phase3-operator-steps.md section 1). enable_malware_scan stays false
+# until infra/runbooks/malware-scan.md is followed.
+api_container_health_check      = true
+enable_predeploy_recovery_point = true
+enable_last_good_sha_parameter  = true
+
 # Non-secret application config. Fixed platform keys (NODE_ENV, DB_SSL_CA,
 # STORAGE_PROVIDER, S3_BUCKET, SES_CONFIGURATION_SET, ...) are set by the platform module.
 app_environment = {
@@ -101,6 +110,15 @@ app_environment = {
   ENABLE_API_DOCS          = "false"
   ENABLE_INTEGRATION_DOCS  = "false"
   PLATFORM_API_LOG_ENABLED = "false"
+
+  # F-37 / R2-9 retention schedule. PROPOSED durations for operational records only (no clinical or
+  # financial records); counsel confirms them before RETENTION_SWEEP_APPLY is ever set. While that
+  # flag is unset the weekly worker sweep only REPORTS what it would remove (a dry run), so applying
+  # this block deletes nothing. Procedure: infra/runbooks/retention-schedule.md.
+  RETENTION_EMAIL_LOGS_DAYS                       = "365"
+  RETENTION_WHATSAPP_WEBHOOKS_DAYS                = "90"
+  RETENTION_SCHEDULED_NOTIFICATION_VARIABLES_DAYS = "90"
+  RETENTION_AI_TRANSCRIPTS_DAYS                   = "365"
 
   # P0.9 (2026-10-31, PROPOSED, not applied): pin the AI privacy flags to the
   # values the code already defaults to, so a missing variable can never loosen

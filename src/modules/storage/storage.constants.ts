@@ -59,6 +59,17 @@ export const ALLOWED_EXTENSIONS: readonly string[] =
 /** Default hard cap on a single upload (10 MB). Override with `UPLOAD_MAX_BYTES`. */
 export const DEFAULT_MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
+/** Lower-case slug safe for an object path segment: the segment `buildKey` derives from a docType. */
+export function docTypeSlug(value: string): string {
+  return (
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 60) || 'document'
+  );
+}
+
 /**
  * Resolved upload size cap. Read from `UPLOAD_MAX_BYTES` at module load so it can
  * be referenced both in the multer interceptor limit (decorator-time) and in the

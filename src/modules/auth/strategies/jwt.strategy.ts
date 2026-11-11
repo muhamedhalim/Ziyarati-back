@@ -12,6 +12,7 @@ import { CookieService } from '../cookie.service';
 import { AuthenticatedUser } from '../interfaces/authenticated-user.interface';
 import { JwtPayload } from '../interfaces/jwt-payload.interface';
 import { AppError, ErrorCode } from '../../../common/errors';
+import { pickSecretForToken, secretWindow } from '../jwt-secret-window';
 import type { PreloadedTenantRequest } from '../../../core/tenant-context/preloaded-tenant.types';
 
 @Injectable()
@@ -35,7 +36,15 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       jwtFromRequest: ExtractJwt.fromExtractors(extractors),
       ignoreExpiration: false,
       algorithms: ['HS256'],
-      secretOrKey: config.getOrThrow<string>('JWT_ACCESS_SECRET'),
+      // R1-5: during a rotation window the previous secret is also accepted (never for signing).
+      secretOrKeyProvider: (_req, rawJwt, done) => {
+        try {
+          const secrets = secretWindow(config, 'JWT_ACCESS_SECRET');
+          done(null, pickSecretForToken(String(rawJwt ?? ''), secrets));
+        } catch (err) {
+          done(err as Error);
+        }
+      },
       passReqToCallback: true,
     });
   }

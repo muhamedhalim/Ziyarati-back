@@ -27,6 +27,8 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 
+import { Throttle } from '@nestjs/throttler';
+import { LOGIN_THROTTLE, REFRESH_THROTTLE } from './auth-abuse.constants';
 import { AuthService, TokenContext, isMfaPending } from './auth.service';
 import { RegisterOwnerDto } from './dto/register-owner.dto';
 import { RegisterUserDto } from './dto/register-user.dto';
@@ -334,6 +336,7 @@ token row for security audit purposes.
   })
   @Public()
   @SkipCsrf()
+  @Throttle(LOGIN_THROTTLE)
   @Post('login')
   @HttpCode(HttpStatus.OK)
   async login(
@@ -393,6 +396,7 @@ on other endpoints — it will be rejected (\`type !== "access"\`).
     schema: S_ERROR,
   })
   @Public()
+  @Throttle(REFRESH_THROTTLE)
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   async refresh(

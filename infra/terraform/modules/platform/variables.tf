@@ -470,6 +470,12 @@ variable "enable_last_good_sha_parameter" {
   default     = false
 }
 
+variable "enable_malware_scan" {
+  description = "F-51 / R2-5: scan new uploads with GuardDuty Malware Protection for S3 (tags each object with its verdict). Default false; see infra/runbooks/malware-scan.md."
+  type        = bool
+  default     = false
+}
+
 variable "enable_field_encryption_key" {
   description = "F-20: create the dedicated KMS key for patient-identifier envelope encryption and grant the API/worker task roles use of it. Default false."
   type        = bool

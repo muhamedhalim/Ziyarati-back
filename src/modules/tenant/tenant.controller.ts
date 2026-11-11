@@ -22,6 +22,7 @@ import { ApiBody, ApiConsumes } from '@nestjs/swagger';
 import { UploadRateLimit } from '../../common/throttler/upload-rate-limit.guard';
 import { TenantLogoService, type LogoFile } from './tenant-logo.service';
 import { StorageService } from '../storage/storage.service';
+import { streamToResponse } from '../storage/stream-to-response';
 import {
   CLINIC_LOGO_MAX_BYTES,
   type MulterLimitsWithNestingDepth,
@@ -506,7 +507,7 @@ Updates the mutable profile fields of the caller's own clinic.
       res.setHeader('Content-Length', String(contentLength));
     res.setHeader('Cache-Control', 'private, no-cache');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    (body as import('stream').Readable).pipe(res);
+    streamToResponse(body, res);
   }
 
   @ApiOperation({

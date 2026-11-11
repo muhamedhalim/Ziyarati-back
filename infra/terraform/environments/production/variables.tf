@@ -180,6 +180,24 @@ variable "api_container_health_check" {
   default     = false
 }
 
+variable "enable_predeploy_recovery_point" {
+  description = "R3-3 / F-23: let the CI deploy role START (never delete) an AWS Backup recovery point before a migration. Set the PREDEPLOY_* repository variables to use it."
+  type        = bool
+  default     = false
+}
+
+variable "enable_last_good_sha_parameter" {
+  description = "R3-3 / F-23: let the CI deploy role write the single last-good-sha SSM parameter (rollback pointer). Set LAST_GOOD_SHA_PARAM to use it."
+  type        = bool
+  default     = false
+}
+
+variable "enable_malware_scan" {
+  description = "R2-5 / F-51: GuardDuty Malware Protection for S3 on the uploads bucket. Default false; see infra/runbooks/malware-scan.md."
+  type        = bool
+  default     = false
+}
+
 variable "waf_rate_rules_block" {
   description = "With waf_mode = block, also enforce the rate rules. false keeps them COUNT."
   type        = bool

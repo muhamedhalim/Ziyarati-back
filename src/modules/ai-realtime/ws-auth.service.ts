@@ -5,6 +5,7 @@ import type { Socket } from 'socket.io';
 
 import { AppError, ErrorCode } from '../../common/errors';
 import { AuthService } from '../auth/auth.service';
+import { secretWindow, verifyWithWindow } from '../auth/jwt-secret-window';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 
 /**
@@ -59,7 +60,7 @@ export class WsAuthService {
     // Resolved BEFORE the try/catch (ZT-007) so a missing configuration
     // value fails loudly instead of surfacing as an indistinguishable
     // "Invalid access token".
-    const accessSecret = this.config.getOrThrow<string>('JWT_ACCESS_SECRET');
+    const accessSecrets = secretWindow(this.config, 'JWT_ACCESS_SECRET');
 
     // Candidates are already in privilege order (see `extractTokens`), so the
     // first one that authenticates wins and a lower-privilege fallback is only
@@ -68,7 +69,7 @@ export class WsAuthService {
     let lastError: unknown;
     for (const token of candidates) {
       try {
-        return await this.authenticateToken(token, accessSecret);
+        return await this.authenticateToken(token, accessSecrets);
       } catch (err) {
         lastError = err;
       }
@@ -78,7 +79,7 @@ export class WsAuthService {
 
   private async authenticateToken(
     token: string,
-    accessSecret: string,
+    accessSecrets: string[],
   ): Promise<WsSession> {
     let payload: {
       sub?: string;
@@ -89,7 +90,9 @@ export class WsAuthService {
       sid?: string;
     };
     try {
-      payload = await this.jwt.verifyAsync(token, { secret: accessSecret });
+      payload = await verifyWithWindow(accessSecrets, (secret) =>
+        this.jwt.verifyAsync(token, { secret }),
+      );
     } catch {
       throw new UnauthorizedException('Invalid access token');
     }

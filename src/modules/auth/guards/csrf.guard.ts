@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { CookieService } from '../cookie.service';
+import { secretWindow } from '../jwt-secret-window';
 import { IS_SKIP_CSRF_KEY } from '../decorators/skip-csrf.decorator';
 import { constantTimeEqual } from '../../../common/utils/constant-time.util';
 import {
@@ -116,8 +117,11 @@ export class CsrfGuard implements CanActivate {
       }
       return true;
     }
-    const secret = `${this.config.getOrThrow<string>('JWT_ACCESS_SECRET')}:csrf`;
-    if (verifyBoundCsrfToken(secret, cookieToken, sid)) return true;
+    // R1-5: tokens minted under the previous access secret stay valid for the rotation window.
+    const holds = secretWindow(this.config, 'JWT_ACCESS_SECRET').some((s) =>
+      verifyBoundCsrfToken(`${s}:csrf`, cookieToken, sid),
+    );
+    if (holds) return true;
     throw new ForbiddenException('CSRF token missing or invalid');
   }
 }

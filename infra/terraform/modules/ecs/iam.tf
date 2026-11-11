@@ -98,7 +98,8 @@ data "aws_iam_policy_document" "storage_and_email" {
     # it. With restrict_api_version_purge = false (default, the pre-P2-05 state) the shared document still
     # grants it to the API too, because the API-side code change has not been verified in production yet.
     # Flip the variable ONLY after the checklist in infra/docs/STORAGE-PURGE-ROLLOUT.md passes.
-    actions   = concat(["s3:PutObject", "s3:GetObject", "s3:DeleteObject"], var.restrict_api_version_purge ? [] : ["s3:DeleteObjectVersion"])
+    # s3:GetObjectTagging: read the GuardDuty malware verdict tag before serving an object (F-51).
+    actions   = concat(["s3:PutObject", "s3:GetObject", "s3:GetObjectTagging", "s3:DeleteObject"], var.restrict_api_version_purge ? [] : ["s3:DeleteObjectVersion"])
     resources = ["${var.uploads_bucket_arn}/*"]
   }
   statement {

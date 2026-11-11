@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService, JwtSignOptions } from '@nestjs/jwt';
 import { MfaService } from './mfa/mfa.service';
+import { secretWindow, verifyWithWindow } from './jwt-secret-window';
 import { PrincipalCacheService } from './principal-cache.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes, randomUUID } from 'crypto';
@@ -706,12 +707,12 @@ export class AuthService {
     // error, and must never also swallow a missing-configuration error
     // (ZT-007, FR-020) into the same generic shape — the two are different
     // failures an operator needs to tell apart.
-    const refreshSecret = this.config.getOrThrow<string>('JWT_REFRESH_SECRET');
+    const refreshSecrets = secretWindow(this.config, 'JWT_REFRESH_SECRET');
     let payload: RefreshTokenPayload;
     try {
-      payload = await this.jwt.verifyAsync<RefreshTokenPayload>(refreshToken, {
-        secret: refreshSecret,
-      });
+      payload = await verifyWithWindow(refreshSecrets, (secret) =>
+        this.jwt.verifyAsync<RefreshTokenPayload>(refreshToken, { secret }),
+      );
     } catch {
       throw new AppError(ErrorCode.INVALID_REFRESH_TOKEN);
     }
@@ -1101,12 +1102,12 @@ export class AuthService {
     // Same reasoning as refresh() above: resolved before the try/catch so a
     // missing secret fails loudly instead of being swallowed into the
     // "logging out with a bad token is a no-op" branch.
-    const refreshSecret = this.config.getOrThrow<string>('JWT_REFRESH_SECRET');
+    const refreshSecrets = secretWindow(this.config, 'JWT_REFRESH_SECRET');
     let payload: RefreshTokenPayload;
     try {
-      payload = await this.jwt.verifyAsync<RefreshTokenPayload>(refreshToken, {
-        secret: refreshSecret,
-      });
+      payload = await verifyWithWindow(refreshSecrets, (secret) =>
+        this.jwt.verifyAsync<RefreshTokenPayload>(refreshToken, { secret }),
+      );
     } catch {
       return; // logging out with a bad token is a no-op
     }
