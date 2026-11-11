@@ -15,6 +15,41 @@ function pick(props: Props, keys: string[], max = 200): string | null {
   return null;
 }
 
+/** Geoapify keys that can carry a neighbourhood, most specific first. */
+const DISTRICT_KEYS = [
+  'suburb',
+  'neighbourhood',
+  'neighborhood',
+  'district',
+  'quarter',
+  'city_district',
+  'borough',
+  'residential',
+];
+/** `result_type` values whose own `name` IS the neighbourhood. */
+const DISTRICT_RESULT_TYPES = new Set([
+  'suburb',
+  'district',
+  'neighbourhood',
+  'quarter',
+]);
+
+/**
+ * Neighbourhood for a feature. Saudi results frequently omit `suburb` and put
+ * the name in `neighbourhood`/`district`/`city_district`, or (when the point
+ * resolves to the neighbourhood itself) only in `name`. The city/region is
+ * never accepted as a neighbourhood.
+ */
+function pickDistrict(props: Props): string | null {
+  const direct = pick(props, DISTRICT_KEYS, 150);
+  if (direct) return direct;
+  const type = props.result_type;
+  if (typeof type === 'string' && DISTRICT_RESULT_TYPES.has(type)) {
+    return pick(props, ['name'], 150);
+  }
+  return null;
+}
+
 function finite(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
@@ -75,11 +110,7 @@ export function normalizeGeoapifyFeature(
       ['city', 'town', 'village', 'municipality', 'county'],
       100,
     ),
-    district: pick(
-      props,
-      ['suburb', 'district', 'neighbourhood', 'quarter'],
-      150,
-    ),
+    district: pickDistrict(props),
     street: pick(props, ['street'], 200),
     houseNumber: pick(props, ['housenumber'], 30),
     postalCode: pick(props, ['postcode'], 20),

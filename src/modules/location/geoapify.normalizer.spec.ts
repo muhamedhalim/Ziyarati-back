@@ -92,6 +92,29 @@ describe('normalizeGeoapifyFeature', () => {
     ).toBe('Q');
   });
 
+  it('district also reads city_district / borough, and the name of a neighbourhood-typed result', () => {
+    const base = { lat: 1, lon: 2 };
+    expect(
+      normalizeGeoapifyFeature({ properties: { ...base, city_district: 'حي النخيل' } })
+        ?.district,
+    ).toBe('حي النخيل');
+    expect(
+      normalizeGeoapifyFeature({ properties: { ...base, borough: 'B' } })
+        ?.district,
+    ).toBe('B');
+    expect(
+      normalizeGeoapifyFeature({
+        properties: { ...base, result_type: 'suburb', name: 'Al Malqa' },
+      })?.district,
+    ).toBe('Al Malqa');
+    // the name of a non-neighbourhood result (a city) is never a district
+    expect(
+      normalizeGeoapifyFeature({
+        properties: { ...base, result_type: 'city', name: 'Riyadh' },
+      })?.district,
+    ).toBeNull();
+  });
+
   it('falls back to geometry coordinates when properties omit lat/lon', () => {
     const r = normalizeGeoapifyFeature({
       properties: {},
