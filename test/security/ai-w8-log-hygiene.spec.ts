@@ -199,8 +199,9 @@ describe('W8 — log, metric, and analytics hygiene (T125)', () => {
   it('AI-011 (RTP row 21, inverted): a production boot with TYPEORM_LOGGING=true — the exact combination this file\'s canary reproduction depends on — now refuses to start, naming the offending setting', () => {
     const base = {
       DATABASE_URL: 'postgres://x',
-      JWT_ACCESS_SECRET: 'secret',
-      JWT_REFRESH_SECRET: 'refresh-secret',
+      // Production refuses JWT secrets under 32 characters (F-24); same fixture values as env.validation.spec.ts.
+      JWT_ACCESS_SECRET: 'prod-access-secret-0123456789abcdef0123456789',
+      JWT_REFRESH_SECRET: 'prod-refresh-secret-0123456789abcdef012345678',
       REDIS_URL: 'redis://localhost:6379',
       FRONTEND_ORIGIN: 'https://app.example.com',
       DB_SSL_CA: '/etc/ssl/certs/db-ca.pem',
