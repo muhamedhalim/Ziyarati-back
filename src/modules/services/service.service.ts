@@ -171,8 +171,9 @@ export class ServiceService {
 
   async create(
     tenantId: string,
-    dto: CreateServiceDto,
+    input: CreateServiceDto,
   ): Promise<Service & ServicePricing> {
+    const dto = await this.applyCatalogSelection(tenantId, input);
     await this.assertNameUnique(tenantId, dto.name);
     const saved = await this.insertService(tenantId, dto);
     if (!saved) {
@@ -256,9 +257,10 @@ export class ServiceService {
   async update(
     tenantId: string,
     id: string,
-    dto: UpdateServiceDto,
+    input: UpdateServiceDto,
   ): Promise<Service & ServicePricing> {
     const service = await this.findOneOrThrow(tenantId, id);
+    const dto = await this.applyCatalogSelection(tenantId, input);
 
     if (dto.name && dto.name !== service.name) {
       await this.assertNameUnique(tenantId, dto.name, id);
@@ -652,6 +654,45 @@ export class ServiceService {
         message: 'A service with this name already exists',
       });
     }
+  }
+
+  /**
+   * Catalog mode (`mainCategoryId` sent): the service IS a subcategory of the
+   * clinic's catalog. The server resolves the subcategory itself, requires it
+   * (and its parent) to be active, requires its stored parent to equal
+   * `mainCategoryId`, and overrides `name` with the subcategory's name — the
+   * client's relationship claim and name are never trusted. Without
+   * `mainCategoryId` the DTO passes through untouched (legacy callers).
+   */
+  private async applyCatalogSelection<
+    T extends { name?: string; categoryId?: string; mainCategoryId?: string },
+  >(tenantId: string, dto: T): Promise<T> {
+    if (!dto.mainCategoryId) return dto;
+    if (!dto.categoryId) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'A subcategory is required when a main category is given',
+      });
+    }
+    const sub = await this.categoriesSvc.findOneOrThrow(
+      tenantId,
+      dto.categoryId,
+    );
+    if (!sub.parent_id || !sub.parent) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'The selected category is not a subcategory',
+      });
+    }
+    if (sub.parent_id !== dto.mainCategoryId) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'The subcategory does not belong to the selected main category',
+      });
+    }
+    if (!sub.is_active || !sub.parent.is_active) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'The selected service category is inactive',
+      });
+    }
+    return { ...dto, name: sub.name };
   }
 
   /** The category must exist in this tenant AND be active. */

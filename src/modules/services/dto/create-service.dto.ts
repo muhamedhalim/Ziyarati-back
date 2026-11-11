@@ -122,6 +122,15 @@ export class CreateServiceDto {
   categoryId?: string;
 
   @ApiPropertyOptional({
+    description:
+      'Catalog selection mode. When sent, `categoryId` MUST be an active SUBCATEGORY whose parent is exactly this main category (the server re-checks the parent link itself), and `name` is taken from that subcategory. Omit to keep the legacy free-form behaviour.',
+    format: 'uuid',
+  })
+  @IsOptional()
+  @IsUUID('4')
+  mainCategoryId?: string;
+
+  @ApiPropertyOptional({
     description: 'Whether the service is active and bookable.',
     example: true,
     default: true,
