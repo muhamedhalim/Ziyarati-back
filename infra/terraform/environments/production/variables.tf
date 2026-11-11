@@ -204,6 +204,12 @@ variable "enable_malware_scan" {
   default     = false
 }
 
+variable "enable_field_encryption_key" {
+  description = "R2-3 / F-20: create the KMS key that wraps the patient/staff identifier data keys. Default false; see infra/runbooks/field-encryption-rollout.md."
+  type        = bool
+  default     = false
+}
+
 variable "waf_rate_rules_block" {
   description = "With waf_mode = block, also enforce the rate rules. false keeps them COUNT."
   type        = bool

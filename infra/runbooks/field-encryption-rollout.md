@@ -27,7 +27,9 @@ Check: `aws kms describe-key --key-id alias/zt-production-patient-identifiers --
 PowerShell, without printing it:
 
 ```powershell
-$b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Fill($b)
+# Windows PowerShell 5.1 has no RandomNumberGenerator.Fill: calling it fails and leaves $b all zeros.
+$b = New-Object byte[] 32; $r = [Security.Cryptography.RandomNumberGenerator]::Create(); $r.GetBytes($b); $r.Dispose()
+if (($b | Where-Object { $_ -ne 0 }).Count -lt 20) { throw "RNG failed" }
 $cur = aws secretsmanager get-secret-value --region eu-central-1 --secret-id zt/production/app --query SecretString --output text | ConvertFrom-Json
 $cur | Add-Member -NotePropertyName FIELD_BLIND_INDEX_KEY -NotePropertyValue ([Convert]::ToBase64String($b)) -Force
 aws secretsmanager put-secret-value --region eu-central-1 --secret-id zt/production/app --secret-string ($cur | ConvertTo-Json -Compress)

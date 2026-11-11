@@ -291,6 +291,7 @@ run "field_encryption_grant_is_bound_to_the_encryption_context" {
   command = plan
 
   variables {
+    field_encryption_enabled = true
     field_encryption_key_arn = "arn:aws:kms:me-central-1:123456789012:key/99999999-2222-3333-4444-555555555555"
   }
 

@@ -395,6 +395,8 @@ export class StorageService {
     maxBytes: number,
   ): Promise<Buffer> {
     this.assertKeyBelongsToTenant(key, tenantId);
+    // F-51: the indexing read is a read like any other; an unscanned or infected file is not parsed.
+    await this.assertNotQuarantined(key);
     const head = await this.getClient().send(
       new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
     );

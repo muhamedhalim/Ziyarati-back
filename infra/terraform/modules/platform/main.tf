@@ -257,6 +257,7 @@ module "ecs" {
   migrate_app_secret_keys = var.migrate_app_secret_keys
 
   kms_key_arn               = module.kms.key_arn
+  field_encryption_enabled  = var.enable_field_encryption_key
   field_encryption_key_arn  = module.kms.field_key_arn
   uploads_bucket_arn        = module.s3_uploads.bucket_arn
   ses_identity_arn          = module.ses.identity_arn

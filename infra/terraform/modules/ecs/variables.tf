@@ -252,6 +252,12 @@ variable "tags" {
   default     = {}
 }
 
+variable "field_encryption_enabled" {
+  description = "F-20: create the field-encryption grants. A plain bool because the key ARN is unknown until the key is created, and count cannot depend on an unknown value."
+  type        = bool
+  default     = false
+}
+
 variable "field_encryption_key_arn" {
   description = "F-20: ARN of the patient-identifier KMS key. When set, the API and worker task roles may GenerateDataKey/Decrypt with it (encryption context purpose=patient-identifiers only)."
   type        = string

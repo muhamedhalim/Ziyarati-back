@@ -105,6 +105,7 @@ module "platform" {
   enable_predeploy_recovery_point = var.enable_predeploy_recovery_point
   enable_last_good_sha_parameter  = var.enable_last_good_sha_parameter
   enable_malware_scan             = var.enable_malware_scan
+  enable_field_encryption_key     = var.enable_field_encryption_key
   enable_security_log_alarms      = var.enable_security_log_alarms
 
   external_health_check_regions = var.external_health_check_regions

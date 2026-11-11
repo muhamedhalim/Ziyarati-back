@@ -256,7 +256,7 @@ resource "aws_iam_role" "migrate" {
 # Both services read and write patient identifiers (the API on requests, the worker in imports and the
 # backfill task), so both get the same narrow grant: the one key, the one encryption context.
 data "aws_iam_policy_document" "field_encryption" {
-  count = var.field_encryption_key_arn == null ? 0 : 1
+  count = var.field_encryption_enabled ? 1 : 0
   statement {
     sid       = "PatientIdentifierDataKeys"
     actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
@@ -270,14 +270,14 @@ data "aws_iam_policy_document" "field_encryption" {
 }
 
 resource "aws_iam_role_policy" "api_field_encryption" {
-  count  = var.field_encryption_key_arn == null ? 0 : 1
+  count  = var.field_encryption_enabled ? 1 : 0
   name   = "field-encryption"
   role   = aws_iam_role.api.id
   policy = data.aws_iam_policy_document.field_encryption[0].json
 }
 
 resource "aws_iam_role_policy" "worker_field_encryption" {
-  count  = var.field_encryption_key_arn == null ? 0 : 1
+  count  = var.field_encryption_enabled ? 1 : 0
   name   = "field-encryption"
   role   = aws_iam_role.worker.id
   policy = data.aws_iam_policy_document.field_encryption[0].json

@@ -100,6 +100,12 @@ enable_last_good_sha_parameter  = true
 # infra/runbooks/security-log-alarms.md and the plan before applying; do the live IAM test afterwards.
 enable_security_log_alarms = true
 
+# 2026-11-11 owner-requested: GuardDuty malware scan on the uploads bucket (R2-5) and the KMS key
+# that wraps identifier data keys (R2-3). Application switches (MALWARE_SCAN_MODE,
+# FIELD_ENCRYPTION_MODE) are separate, later steps; see the two runbooks.
+enable_malware_scan         = true
+enable_field_encryption_key = true
+
 # Non-secret application config. Fixed platform keys (NODE_ENV, DB_SSL_CA,
 # STORAGE_PROVIDER, S3_BUCKET, SES_CONFIGURATION_SET, ...) are set by the platform module.
 app_environment = {
@@ -130,6 +136,15 @@ app_environment = {
   # them. AI_DATA_RESIDENCY_ENABLED is deliberately NOT pinned - owner decision (G-D).
   AI_MINIMIZER_ENABLED = "true"
   AI_VISION_ENABLED    = "false"
+
+  # R2-5 / F-51: refuse files whose GuardDuty verdict is not NO_THREATS_FOUND (pending, failed, unsupported
+  # and infected all answer 404). Rollback: set "off" and redeploy. infra/runbooks/malware-scan.md.
+  MALWARE_SCAN_MODE = "require-clean"
+
+  # R2-3 / F-20: encrypt staff (and new customer) identifiers before they reach the database.
+  # infra/runbooks/field-encryption-rollout.md. Rollback: decrypt-all first, then "off".
+  FIELD_ENCRYPTION_MODE       = "on"
+  FIELD_ENCRYPTION_KMS_KEY_ID = "alias/zt-production-patient-identifiers"
 
   # MFA rollout (approved policy). NOT ENFORCED while these are commented out.
   # Uncomment ONLY after infra/runbooks/mfa-rollout.md preconditions 1-5 are verified, then
@@ -181,11 +196,14 @@ app_secret_keys = [
   # restricted in the Geoapify dashboard to the NAT gateway EIP. Deploy ORDER: the key must
   # already be in the JSON (it is) before this list ships, or every task fails to start.
   "GEOAPIFY_API_KEY",
+  # R2-3: HMAC key for the identifier blind index. Added to zt/production/app on 2026-11-11 (random 32 bytes,
+  # value never in git/state). Required by FIELD_ENCRYPTION_MODE=on; boot refuses mode on without it.
+  "FIELD_BLIND_INDEX_KEY",
 ]
 
-# The live SNS alert topics had ONE confirmed subscriber (below) and no Terraform-managed one; list both so a
-# human receives alerts even if the shared mailbox is unattended. Keep at least one monitored address here.
-alert_emails       = ["alerts@ziyaratech.com", "mohamedhalemm40@gmail.com"]
+# Owner decision 2026-11-11: alerts go to this one confirmed mailbox. alerts@ziyaratech.com was removed: ziyaratech.com
+# has no MX record, so its subscription could never be confirmed. Add a second address only once it is reachable.
+alert_emails       = ["mohamedhalemm40@gmail.com"]
 monthly_budget_usd = 450 # GROSS usage (credits excluded since 2026-10); was 650 incl. credits, which never alerted
 
 # Decision D-1 — OPEN (DISASTER-RECOVERY.md). Do NOT fill this in without the
