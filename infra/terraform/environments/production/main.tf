@@ -102,6 +102,10 @@ module "platform" {
   api_container_health_check = var.api_container_health_check
   waf_rate_rules_block_only  = var.waf_rate_rules_block_only
 
+  enable_predeploy_recovery_point = var.enable_predeploy_recovery_point
+  enable_last_good_sha_parameter  = var.enable_last_good_sha_parameter
+  enable_malware_scan             = var.enable_malware_scan
+
   external_health_check_regions = var.external_health_check_regions
 
   edge_proxy_token = var.edge_proxy_token

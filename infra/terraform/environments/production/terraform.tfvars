@@ -86,6 +86,15 @@ waf_mode = "block"
 waf_rate_rules_block = false
 dmarc_rua            = "dmarc@ziyaratech.com"
 
+# R3-3 / F-23 release safety (proposed 2026-11-11, NOT applied). The first two only grant
+# the CI deploy role narrow permissions; the health check rolls the API service once.
+# GitHub repository variables PREDEPLOY_* and LAST_GOOD_SHA_PARAM are the owner's step
+# (infra/runbooks/phase3-operator-steps.md section 1). enable_malware_scan stays false
+# until infra/runbooks/malware-scan.md is followed.
+api_container_health_check      = true
+enable_predeploy_recovery_point = true
+enable_last_good_sha_parameter  = true
+
 # Non-secret application config. Fixed platform keys (NODE_ENV, DB_SSL_CA,
 # STORAGE_PROVIDER, S3_BUCKET, SES_CONFIGURATION_SET, ...) are set by the platform module.
 app_environment = {
