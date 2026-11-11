@@ -71,6 +71,17 @@ export class ReportExportController {
     private readonly ctx: TenantContextService,
   ) {}
 
+  /** The caller's id: export jobs are visible only to their requester (F-49). */
+  private requireUserId(): string {
+    const user = this.ctx.getUser();
+    if (!user) {
+      throw new AppError(ErrorCode.FORBIDDEN, {
+        message: 'An authenticated user is required',
+      });
+    }
+    return user.id;
+  }
+
   @ApiOperation({
     summary: 'Request a report export',
     description:
@@ -155,7 +166,7 @@ export class ReportExportController {
   @RequirePermissions(PERMISSION.REPORTS_EXPORT)
   async getStatus(@Param('jobId', ParseUUIDPipe) jobId: string) {
     const tenantId = this.ctx.requireTenantId();
-    return this.exports.getStatus(tenantId, jobId);
+    return this.exports.getStatus(tenantId, jobId, this.requireUserId());
   }
 
   @ApiOperation({
@@ -184,7 +195,11 @@ export class ReportExportController {
     @Res() res: Response,
   ) {
     const tenantId = this.ctx.requireTenantId();
-    const result = await this.exports.getDownload(tenantId, jobId);
+    const result = await this.exports.getDownload(
+      tenantId,
+      jobId,
+      this.requireUserId(),
+    );
     if (result.pending) {
       res.status(HttpStatus.ACCEPTED).json({ state: result.state });
       return;

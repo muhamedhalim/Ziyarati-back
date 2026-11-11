@@ -13,6 +13,7 @@ import {
   Unique,
 } from 'typeorm';
 
+import { encryptedFieldTransformer } from '../../common/crypto/field-cipher.registry';
 import { User } from '../Auth&RBAC/User';
 import { Tenant } from '../SaaS-Core/Tenant';
 import { StaffService } from './StaffService';
@@ -81,8 +82,18 @@ export class StaffProfile {
   @Column({ type: 'varchar', length: 50, nullable: true })
   employee_number?: string | null;
 
-  /** Optional national ID. Sensitive PII — never exposed on public routes. */
-  @Column({ type: 'varchar', length: 50, nullable: true })
+  /**
+   * Optional national ID. Sensitive PII — never exposed on public routes.
+   * F-20 / R2-3: encrypted at rest through the same envelope as `customers.national_id` once
+   * FIELD_ENCRYPTION_MODE=on (legacy plaintext still reads). `text` because an envelope is longer
+   * than 50 characters. No blind index: nothing looks staff up by this value (not unique, not
+   * searchable), so exact-match support would add a correlation surface for no use.
+   */
+  @Column({
+    type: 'text',
+    nullable: true,
+    transformer: encryptedFieldTransformer,
+  })
   national_id?: string | null;
 
   /**

@@ -269,6 +269,14 @@ export const validate = (config: Record<string, unknown>) => {
 
     JWT_ACCESS_SECRET: Joi.string().required(),
     JWT_REFRESH_SECRET: Joi.string().required(),
+    // F-51 / R2-5: refuse to serve objects GuardDuty Malware Protection flagged. `off` until the
+    // scan plan and the API role's s3:GetObjectTagging are applied (infra/runbooks/malware-scan.md).
+    MALWARE_SCAN_MODE: Joi.string()
+      .valid('off', 'block-infected', 'require-clean')
+      .default('off'),
+    // R1-5: optional rotation window; the previous value is accepted for verification only.
+    JWT_ACCESS_SECRET_PREVIOUS: Joi.string().allow('').optional(),
+    JWT_REFRESH_SECRET_PREVIOUS: Joi.string().allow('').optional(),
 
     JWT_ACCESS_TTL: Joi.string().default('15m'),
     JWT_REFRESH_TTL: Joi.string().default('7d'),
@@ -1361,8 +1369,16 @@ export const validate = (config: Record<string, unknown>) => {
     if (problems.length > 0) {
       throw new Error(`❌ Env validation error: ${problems.join('; ')}.`);
     }
-    for (const name of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET'] as const) {
-      if (String(value[name] ?? '').length < 32) {
+    for (const name of [
+      'JWT_ACCESS_SECRET',
+      'JWT_REFRESH_SECRET',
+      'JWT_ACCESS_SECRET_PREVIOUS',
+      'JWT_REFRESH_SECRET_PREVIOUS',
+    ] as const) {
+      const optional = name.endsWith('_PREVIOUS');
+      const len = String(value[name] ?? '').length;
+      if (optional && len === 0) continue;
+      if (len < 32) {
         // F-24 / T-206: a refusal in production. The deployed secrets were measured on 2026-11-10
         // (47 characters each), so this cannot trip on the current configuration; a rotation that
         // produced a shorter value would fail the NEW tasks' boot and the ECS circuit breaker would
@@ -1520,30 +1536,33 @@ export const validate = (config: Record<string, unknown>) => {
       );
     }
 
+    // A LIVE secret key has no business outside production: a copy lying in a developer .env is one
+    // typo from a real charge, and a workstation is the easiest place to lose it (audit F-03). It must
+    // not boot. Names only, never the value. Test runs (NODE_ENV=test) are exempt because they never
+    // reach Tap.
+    if (
+      tapLiveKey &&
+      value.NODE_ENV !== 'production' &&
+      value.NODE_ENV !== 'test'
+    ) {
+      tapProblems.push(
+        `TAP_LIVE_SECRET_KEY must not be set when NODE_ENV=${value.NODE_ENV ?? 'unset'} (live keys belong only in production; use the sandbox key ` +
+          'TAP_TEST_SECRET_KEY locally)',
+      );
+    }
+
     if (tapProblems.length > 0) {
       throw new Error(
         `❌ Env validation error: ${tapProblems.join('; ')}. ` +
           `Set the variable(s) correctly or remove them.`,
       );
     }
-
-    // A LIVE secret key has no business in a development machine: the TAP_ENV and
-    // prefix checks keep it unused, but a copy of it lying in a dev .env is one typo
-    // from a real charge. A warning, never a failure (names only, no value); silent
-    // in production and under test.
-    if (
-      tapLiveKey &&
-      value.NODE_ENV !== 'production' &&
-      value.NODE_ENV !== 'test'
-    ) {
-      console.warn(
-        `⚠️  TAP_LIVE_SECRET_KEY is set while NODE_ENV=${value.NODE_ENV ?? 'unset'}. ` +
-          `It stays unused unless TAP_ENV=live — remove live keys from development environments.`,
-      );
-    }
   }
 
-  if (value.NODE_ENV === 'production' && value.ENFORCE_PASSWORD_CHANGE === 'false') {
+  if (
+    value.NODE_ENV === 'production' &&
+    value.ENFORCE_PASSWORD_CHANGE === 'false'
+  ) {
     throw new Error(
       '❌ Env validation error: ENFORCE_PASSWORD_CHANGE=false is not allowed in production (temporary credentials must be replaced).',
     );

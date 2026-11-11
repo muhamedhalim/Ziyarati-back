@@ -107,7 +107,7 @@ describe('ReportExportController (T184)', () => {
       });
       const result = await controller.getStatus('job-1');
       expect(result).toEqual({ state: ExportJobState.READY, rowCount: 5 });
-      expect(exports.getStatus).toHaveBeenCalledWith(TENANT, 'job-1');
+      expect(exports.getStatus).toHaveBeenCalledWith(TENANT, 'job-1', USER.id);
     });
   });
 

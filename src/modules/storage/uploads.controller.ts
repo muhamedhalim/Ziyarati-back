@@ -23,6 +23,10 @@ import {
 } from '@nestjs/swagger';
 
 import { StorageService } from './storage.service';
+import {
+  isGenericUploadDocType,
+  isGenericUploadKey,
+} from './generic-upload-doc-types';
 import { UploadObjectDto } from './dto/upload-object.dto';
 import { ObjectKeyDto } from './dto/object-key.dto';
 import {
@@ -84,6 +88,13 @@ export class UploadsController {
     return this.ctx.getUser()?.roles?.[0];
   }
 
+  /** 404 (never 403) for a key outside the generic gateway's segments: it must not confirm the object exists. */
+  private assertGenericKey(key: string): void {
+    if (!isGenericUploadKey(key)) {
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Object not found' });
+    }
+  }
+
   @ApiOperation({
     summary: 'Upload a private file to storage (owner/manager)',
     description:
@@ -131,6 +142,15 @@ export class UploadsController {
     if (file.size > MAX_UPLOAD_BYTES) {
       throw new AppError(ErrorCode.BAD_REQUEST, {
         message: `File exceeds the ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)} MB limit.`,
+      });
+    }
+
+    // F-43: this gateway may only store the kinds of object it is the access path for.
+    // Module-owned kinds (customer files, exports, knowledge files, logos, ...) go through
+    // their own endpoints, which apply that module's permission and branch scope.
+    if (!isGenericUploadDocType(dto.docType)) {
+      throw new AppError(ErrorCode.BAD_REQUEST, {
+        message: 'Unsupported docType for the generic upload gateway.',
       });
     }
 
@@ -188,6 +208,9 @@ export class UploadsController {
     @Headers('user-agent') userAgent: string,
   ) {
     const superAdmin = this.ctx.isSuperAdmin();
+    // F-43: a tenant caller may sign only the object kinds this gateway owns. Any other
+    // segment is "not found", exactly like another tenant's key. Super-admins are unchanged.
+    if (!superAdmin) this.assertGenericKey(query.key);
     const tenantId = superAdmin ? '' : this.ctx.requireTenantId();
     // Super-admins are not scoped to one tenant, so the "owning" tenant is
     // derived from the key itself — assertKeyBelongsToTenant still blocks
@@ -226,6 +249,8 @@ export class UploadsController {
     @Ip() ip: string,
     @Headers('user-agent') userAgent: string,
   ) {
+    // F-43: same boundary as signing; module-owned objects are deleted through their module.
+    this.assertGenericKey(query.key);
     const tenantId = this.ctx.requireTenantId();
     await this.storage.deleteObject(query.key, tenantId);
 

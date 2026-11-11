@@ -3,6 +3,13 @@ import { PublicDiscoveryController } from './public-discovery.controller';
 import { PublicDiscoveryService } from './public-discovery.service';
 import { StorageService } from '../storage/storage.service';
 import { ErrorCode } from '../../common/errors';
+import { streamToResponse } from '../storage/stream-to-response';
+
+// The controller hands the object stream to a shared helper (pipeline + error handling, F-48);
+// the helper has its own spec, so here we only assert the hand-off.
+jest.mock('../storage/stream-to-response', () => ({
+  streamToResponse: jest.fn(),
+}));
 
 /** Contract C12 (T099). No storage URL in any body/header (SC-019); ineligible
  *  and unknown doctors are indistinguishable; cache headers present. */
@@ -163,10 +170,10 @@ describe('PublicDiscoveryController.doctorAvatar', () => {
         storageKey: 't1/staff-avatar/a.jpg',
       }),
     };
-    const pipe = jest.fn();
+    const body = { marker: 'object-body' };
     const storage = {
       getObjectStream: jest.fn().mockResolvedValue({
-        body: { pipe },
+        body,
         contentType: 'image/jpeg',
         contentLength: 999,
         etag: '"e"',
@@ -189,7 +196,7 @@ describe('PublicDiscoveryController.doctorAvatar', () => {
     expect(res.headers['ETag']).toBe('"e"');
     // No storage URL anywhere in what was sent to the client (SC-019).
     expect(Object.values(res.headers).join(' ')).not.toMatch(/^https?:\/\//);
-    expect(pipe).toHaveBeenCalledWith(res);
+    expect(streamToResponse).toHaveBeenCalledWith(body, res);
   });
 
   it.each(['application/pdf', 'image/svg+xml', 'text/html', 'application/octet-stream'])(
@@ -201,11 +208,11 @@ describe('PublicDiscoveryController.doctorAvatar', () => {
           storageKey: 't1/customer_files/patient-scan.pdf',
         }),
       };
-      const pipe = jest.fn();
+      (streamToResponse as jest.Mock).mockClear();
       const destroy = jest.fn();
       const storage = {
         getObjectStream: jest.fn().mockResolvedValue({
-          body: { pipe, destroy },
+          body: { destroy },
           contentType,
           contentLength: 10,
         }),
@@ -216,7 +223,7 @@ describe('PublicDiscoveryController.doctorAvatar', () => {
       await expect(controller.doctorAvatar('dr-x', res as never)).rejects.toMatchObject({
         code: ErrorCode.NOT_FOUND,
       });
-      expect(pipe).not.toHaveBeenCalled();
+      expect(streamToResponse).not.toHaveBeenCalled();
       expect(destroy).toHaveBeenCalled();
       expect(res.status).not.toHaveBeenCalled();
     },

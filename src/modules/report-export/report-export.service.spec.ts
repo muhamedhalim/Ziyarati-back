@@ -456,10 +456,27 @@ describe('ReportExportService (T181/T183/T184)', () => {
     it('throws NOT_FOUND for an unknown or cross-tenant job id', async () => {
       exportJobs.findOne.mockResolvedValueOnce(null);
       await expect(
-        service.getStatus('tenant-1', 'missing'),
+        service.getStatus('tenant-1', 'missing', 'user-1'),
       ).rejects.toMatchObject({
         code: ErrorCode.NOT_FOUND,
       });
+    });
+
+    it('looks the job up by tenant AND requester, so another user in the same tenant gets the same 404 (F-49)', async () => {
+      exportJobs.findOne.mockResolvedValueOnce(null);
+      await expect(
+        service.getDownload('tenant-1', 'job-of-someone-else', 'user-2'),
+      ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+      expect(exportJobs.findOne).toHaveBeenLastCalledWith({
+        where: {
+          id: 'job-of-someone-else',
+          tenant: { id: 'tenant-1' },
+          requestedBy: { id: 'user-2' },
+        },
+      });
+      await expect(
+        service.getStatus('tenant-1', 'job-of-someone-else', 'user-2'),
+      ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
     });
 
     it('returns a signed URL for a READY job', async () => {
@@ -468,7 +485,7 @@ describe('ReportExportService (T181/T183/T184)', () => {
         state: ExportJobState.READY,
         storage_key: 'tenant-1/exports/x.xlsx',
       });
-      const result = await service.getDownload('tenant-1', 'job-1');
+      const result = await service.getDownload('tenant-1', 'job-1', 'user-1');
       expect(result).toEqual({
         pending: false,
         url: 'https://signed.example/x',
@@ -480,7 +497,7 @@ describe('ReportExportService (T181/T183/T184)', () => {
         id: 'job-1',
         state: ExportJobState.RUNNING,
       });
-      const result = await service.getDownload('tenant-1', 'job-1');
+      const result = await service.getDownload('tenant-1', 'job-1', 'user-1');
       expect(result).toEqual({ pending: true, state: ExportJobState.RUNNING });
     });
 
@@ -490,7 +507,7 @@ describe('ReportExportService (T181/T183/T184)', () => {
         state: ExportJobState.EXPIRED,
       });
       await expect(
-        service.getDownload('tenant-1', 'job-1'),
+        service.getDownload('tenant-1', 'job-1', 'user-1'),
       ).rejects.toMatchObject({
         code: ErrorCode.CONFLICT,
         publicContext: { state: ExportJobState.EXPIRED },
@@ -503,7 +520,7 @@ describe('ReportExportService (T181/T183/T184)', () => {
         state: ExportJobState.FAILED,
       });
       await expect(
-        service.getDownload('tenant-1', 'job-1'),
+        service.getDownload('tenant-1', 'job-1', 'user-1'),
       ).rejects.toMatchObject({
         code: ErrorCode.CONFLICT,
         publicContext: { state: ExportJobState.FAILED },

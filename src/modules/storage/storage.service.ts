@@ -9,6 +9,7 @@ import {
   GetObjectCommand,
   ListObjectsV2Command,
   ListObjectVersionsCommand,
+  GetObjectTaggingCommand,
   type GetObjectCommandOutput,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -21,11 +22,16 @@ import {
   DOCUMENT_UPLOAD_POLICY,
   UploadPolicy,
   assertPolicyContent,
+  docTypeSlug,
   extensionMatchesMimeForPolicy,
   policyAllowsMime,
   policyExtensionForMime,
   sha256Hex,
 } from './storage.constants';
+
+type MalwareScanMode = 'off' | 'block-infected' | 'require-clean';
+/** Object tag GuardDuty Malware Protection for S3 writes after each scan. */
+const MALWARE_SCAN_TAG = 'GuardDutyMalwareScanStatus';
 
 export interface PutObjectInput {
   tenantId: string;
@@ -69,6 +75,7 @@ export class StorageService {
   private readonly bucket: string;
   private readonly region: string;
   private readonly signedUrlTtl: number;
+  private readonly malwareScanMode: MalwareScanMode;
 
   constructor(
     config: ConfigService,
@@ -84,6 +91,53 @@ export class StorageService {
     this.signedUrlTtl =
       config.get<number>('SIGNED_URL_EXPIRES_SECONDS') ??
       DEFAULT_SIGNED_URL_TTL_SECONDS;
+    const mode = config.get<string>('MALWARE_SCAN_MODE');
+    this.malwareScanMode =
+      mode === 'block-infected' || mode === 'require-clean' ? mode : 'off';
+  }
+
+  /**
+   * F-51 / R2-5: GuardDuty Malware Protection for S3 tags every new object with
+   * `GuardDutyMalwareScanStatus`. Reads honour it so an infected upload is never handed out:
+   *  - `off` (default): no check, no extra S3 call;
+   *  - `block-infected`: refuse only `THREATS_FOUND`;
+   *  - `require-clean`: refuse everything except `NO_THREATS_FOUND` (a not-yet-scanned object is
+   *    unavailable for the few seconds the scan takes).
+   * A refused object answers exactly like a missing one. If the tag cannot be read the read fails
+   * closed (the API role needs `s3:GetObjectTagging` before the mode is switched on).
+   */
+  private async assertNotQuarantined(key: string): Promise<void> {
+    if (this.malwareScanMode === 'off') return;
+    let status: string | undefined;
+    try {
+      const out = await this.getClient().send(
+        new GetObjectTaggingCommand({ Bucket: this.bucket, Key: key }),
+      );
+      status = out.TagSet?.find((t) => t.Key === MALWARE_SCAN_TAG)?.Value;
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'NoSuchKey') {
+        throw new AppError(ErrorCode.NOT_FOUND, {
+          message: 'Object not found',
+        });
+      }
+      this.logger.error(
+        `malware-scan tag unreadable for ${key}: ${(err as Error)?.message}`,
+      );
+      throw new AppError(ErrorCode.INTERNAL_ERROR, {
+        message: 'Could not verify the file is safe to serve.',
+        cause: err,
+      });
+    }
+    const refuse =
+      status === 'THREATS_FOUND' ||
+      (this.malwareScanMode === 'require-clean' &&
+        status !== 'NO_THREATS_FOUND');
+    if (refuse) {
+      this.logger.warn(
+        `object refused by malware-scan policy (${status ?? 'not scanned'}): ${key}`,
+      );
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Object not found' });
+    }
   }
 
   /** Configured signed-URL lifetime (seconds). */
@@ -117,13 +171,7 @@ export class StorageService {
 
   /** Lower-case slug safe for an object path segment. */
   private slug(value: string): string {
-    return (
-      value
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '_')
-        .replace(/^_+|_+$/g, '')
-        .slice(0, 60) || 'document'
-    );
+    return docTypeSlug(value);
   }
 
   /** Strip any path component + unsafe chars from a user-supplied filename. */
@@ -280,6 +328,7 @@ export class StorageService {
     expiresIn: number = this.signedUrlTtl,
   ): Promise<string> {
     this.assertKeyBelongsToTenant(key, tenantId);
+    await this.assertNotQuarantined(key);
     return getSignedUrl(
       this.getClient(),
       new GetObjectCommand({ Bucket: this.bucket, Key: key }),
@@ -543,6 +592,7 @@ export class StorageService {
     etag?: string;
   }> {
     this.assertKeyBelongsToTenant(key, tenantId);
+    await this.assertNotQuarantined(key);
     let result: GetObjectCommandOutput;
     try {
       result = await this.getClient().send(

@@ -10,6 +10,7 @@ import { Throttle } from '@nestjs/throttler';
 
 import { PublicDiscoveryService } from './public-discovery.service';
 import { StorageService } from '../storage/storage.service';
+import { streamToResponse } from '../storage/stream-to-response';
 import { Public } from '../auth/decorators/public.decorator';
 import { AppError, ErrorCode } from '../../common/errors';
 import {
@@ -319,7 +320,7 @@ export class PublicDiscoveryController {
         : 'public, max-age=60, s-maxage=60, stale-while-revalidate=300',
     );
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    (body as import('stream').Readable).pipe(res);
+    streamToResponse(body, res);
   }
 
   @Public()
@@ -361,7 +362,7 @@ export class PublicDiscoveryController {
       'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400',
     );
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    (body as import('stream').Readable).pipe(res);
+    streamToResponse(body, res);
   }
 
   @Public()

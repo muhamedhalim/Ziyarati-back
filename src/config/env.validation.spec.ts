@@ -907,9 +907,11 @@ describe('env.validation', () => {
       );
 
       it('accepts correctly-prefixed keys, and blank ones (unset)', () => {
+        // NODE_ENV=test: a live key is refused outside production, except under test (see the next block).
         expect(() =>
           validate({
             ...base,
+            NODE_ENV: 'test',
             TAP_TEST_SECRET_KEY: 'sk_test_ok',
             TAP_LIVE_SECRET_KEY: 'sk_live_ok',
           }),
@@ -934,7 +936,7 @@ describe('env.validation', () => {
       });
     });
 
-    describe('a LIVE Tap key outside production (warn, never fail)', () => {
+    describe('a LIVE Tap key outside production is refused at boot (audit F-03)', () => {
       let warn: jest.SpyInstance;
       beforeEach(() => {
         warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -943,19 +945,23 @@ describe('env.validation', () => {
 
       const LIVE = 'sk_live_NotARealSecretValue0000';
 
-      it('warns in development, naming the variable and never the value — and still boots', () => {
-        expect(() =>
-          validate({
-            ...base,
-            NODE_ENV: 'development',
-            TAP_LIVE_SECRET_KEY: LIVE,
-          }),
-        ).not.toThrow();
-        expect(warn).toHaveBeenCalledTimes(1);
-        const msg = String(warn.mock.calls[0][0]);
-        expect(msg).toContain('TAP_LIVE_SECRET_KEY');
-        expect(msg).not.toContain(LIVE);
-      });
+      it.each(['development', undefined])(
+        'refuses NODE_ENV=%s, naming the variable and never the value',
+        (nodeEnv) => {
+          let message = '';
+          try {
+            validate({
+              ...base,
+              ...(nodeEnv === undefined ? {} : { NODE_ENV: nodeEnv }),
+              TAP_LIVE_SECRET_KEY: LIVE,
+            });
+          } catch (e) {
+            message = (e as Error).message;
+          }
+          expect(message).toContain('TAP_LIVE_SECRET_KEY must not be set');
+          expect(message).not.toContain(LIVE);
+        },
+      );
 
       it('is silent in production (live keys belong there) and under test', () => {
         validate({

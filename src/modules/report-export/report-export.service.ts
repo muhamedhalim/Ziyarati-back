@@ -380,8 +380,12 @@ export class ReportExportService {
 
   // ─────────────────────────── Status / download (T184) ─────────────────── //
 
-  async getStatus(tenantId: string, jobId: string): Promise<ExportStatusView> {
-    const job = await this.findOwnedJob(tenantId, jobId);
+  async getStatus(
+    tenantId: string,
+    jobId: string,
+    requesterId: string,
+  ): Promise<ExportStatusView> {
+    const job = await this.findOwnedJob(tenantId, jobId, requesterId);
     return {
       state: job.state,
       rowCount: job.row_count ?? undefined,
@@ -403,10 +407,11 @@ export class ReportExportService {
   async getDownload(
     tenantId: string,
     jobId: string,
+    requesterId: string,
   ): Promise<
     { pending: true; state: ExportJobState } | { pending: false; url: string }
   > {
-    const job = await this.findOwnedJob(tenantId, jobId);
+    const job = await this.findOwnedJob(tenantId, jobId, requesterId);
 
     if (
       job.state === ExportJobState.PENDING ||
@@ -440,12 +445,23 @@ export class ReportExportService {
     return { pending: false, url };
   }
 
+  /**
+   * A job is visible only to the user who requested it, inside their tenant (F-49). The file may hold
+   * a frozen branch scope or the whole tenant's data, so a same-tenant user who is not the requester
+   * (for example a branch-restricted colleague holding `reports.export`) gets the same 404 as an
+   * unknown id.
+   */
   private async findOwnedJob(
     tenantId: string,
     jobId: string,
+    requesterId: string,
   ): Promise<ExportJob> {
     const job = await this.exportJobs.findOne({
-      where: { id: jobId, tenant: { id: tenantId } },
+      where: {
+        id: jobId,
+        tenant: { id: tenantId },
+        requestedBy: { id: requesterId },
+      },
     });
     if (!job) {
       throw new AppError(ErrorCode.NOT_FOUND, {
