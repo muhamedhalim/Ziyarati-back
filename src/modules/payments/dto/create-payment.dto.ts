@@ -67,12 +67,6 @@ export class CreatePaymentDto {
   @MaxLength(255)
   description?: string;
 
-  @ApiPropertyOptional({ description: 'Return URL after a hosted/3DS payment.' })
-  @IsOptional()
-  @IsString()
-  @MaxLength(1024)
-  callbackUrl?: string;
-
   @ApiPropertyOptional({
     description: 'Idempotency key — makes create safe to retry (per tenant).',
   })
