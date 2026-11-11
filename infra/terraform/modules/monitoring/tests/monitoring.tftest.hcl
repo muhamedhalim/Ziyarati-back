@@ -140,3 +140,63 @@ run "minimal_alarms_removes_the_catalogue_for_on_demand_environments" {
     error_message = "minimal_alarms must create no catalogue alarm (billed per month; a stopped stack reads as breaching)"
   }
 }
+
+# R0-5: the reconciliation heartbeat needs a window that survives a late run and a freshly created filter.
+run "provider_reconcile_alarm_has_a_30_hour_window" {
+  command = plan
+
+  variables {
+    enable_provider_reconcile_alarm = true
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.provider_reconcile_missing[0].period == 21600 &&
+      aws_cloudwatch_metric_alarm.provider_reconcile_missing[0].evaluation_periods == 5 &&
+      aws_cloudwatch_metric_alarm.provider_reconcile_missing[0].datapoints_to_alarm == 5 &&
+      aws_cloudwatch_metric_alarm.provider_reconcile_missing[0].treat_missing_data == "breaching"
+    )
+    error_message = "The daily 03:00 UTC run must stay inside a 30 h window (5 x 6 h, all breaching); a 24 h single period flaps and false-alarms on creation"
+  }
+}
+
+run "provider_reconcile_alarm_is_off_without_live_tap" {
+  command = plan
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.provider_reconcile_missing) == 0
+    error_message = "No reconcile alarm unless Tap is the live provider"
+  }
+}
+
+# R1-6: MFA events the application logs are counted and alarmed exactly once each.
+run "mfa_security_events_are_counted_and_alarmed" {
+  command = plan
+
+  assert {
+    condition = (
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "api-mfa-failed") &&
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "api-mfa-removed") &&
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "api-mfa-recovery-code-used") &&
+      contains(keys(aws_cloudwatch_metric_alarm.logs), "warning-mfa-failure-burst") &&
+      contains(keys(aws_cloudwatch_metric_alarm.logs), "warning-mfa-factor-removed") &&
+      contains(keys(aws_cloudwatch_metric_alarm.logs), "warning-mfa-recovery-code-used")
+    )
+    error_message = "auth.mfa.failed, auth.mfa.removed and auth.mfa.recovery_code_used need a metric filter and an alarm"
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.logs["warning-mfa-failure-burst"].threshold == 10
+    error_message = "MFA brute-force alarm defaults to 10 failures per 5 minutes"
+  }
+}
+
+# No two metric filters may feed the same metric from the same log group (double counting).
+run "no_duplicate_json_filters_per_group_and_metric" {
+  command = plan
+
+  assert {
+    condition     = length(distinct([for k, f in aws_cloudwatch_log_metric_filter.json : "${f.log_group_name}|${f.metric_transformation[0].name}"])) == length(aws_cloudwatch_log_metric_filter.json)
+    error_message = "Two filters on one log group must not write the same metric name"
+  }
+}

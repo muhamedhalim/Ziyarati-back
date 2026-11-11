@@ -346,15 +346,6 @@ locals {
         desc = "API TLS certificate expires in < 21 days — ACM could not renew; is the DNS validation CNAME (Vercel DNS) still present?"
       }
     },
-    # PAY-017: the daily Tap provider reconciliation (03:00 UTC) did not log its summary for 24 h.
-    # Only where Tap is the live provider (the sweep logs nothing when Tap is not active).
-    !var.enable_provider_reconcile_alarm ? {} : {
-      "critical-provider-reconcile-missing" = {
-        ns   = "ZiyaraTech/${var.environment}", metric = "ProviderReconcileRuns", stat = "Sum", dims = {}
-        op   = "LessThanThreshold", threshold = 1, period = 86400, evals = 1, missing = "breaching"
-        desc = "PAY-017: the daily Tap provider reconciliation did not run in the last 24 h - fees, payouts and discrepancies are not being compared with Tap. Check the worker, the payments queue and Redis, then re-run payments.providerReconcile"
-      }
-    },
     !var.enable_ses_queue_alarm ? {} : {
       "warning-ses-feedback-queue-age" = {
         ns   = "AWS/SQS", metric = "ApproximateAgeOfOldestMessage", stat = "Maximum"
@@ -381,6 +372,33 @@ resource "aws_cloudwatch_metric_alarm" "simple" {
   period              = each.value.period
   evaluation_periods  = each.value.evals
   treat_missing_data  = each.value.missing
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+  tags                = local.tags
+}
+
+# PAY-017: the daily Tap provider reconciliation (03:00 UTC) did not log its summary for 30 h.
+# Only where Tap is the live provider (the sweep logs nothing when Tap is not active).
+# R0-5: this was one 24 h period, which (a) fired the moment the alarm was created, because the metric
+# filter was created AFTER that day's 03:00 run (2026-11-11: run 03:00 UTC, filter and alarm 06:22 UTC), and
+# (b) can flap around 03:00-03:03 UTC while the new day's datapoint is still being ingested. Five 6-hour
+# periods, ALL of which must be empty, give a 30 h window: a daily run a few hours late does not alarm, a
+# missed day does. A separate resource because it needs datapoints_to_alarm, which the shared catalogue
+# (one uniform object type) does not carry.
+resource "aws_cloudwatch_metric_alarm" "provider_reconcile_missing" {
+  count = var.enable_provider_reconcile_alarm && !var.minimal_alarms ? 1 : 0
+
+  alarm_name          = "${var.name}-critical-provider-reconcile-missing"
+  alarm_description   = "PAY-017: the daily Tap provider reconciliation did not run in the last 30 h - fees, payouts and discrepancies are not being compared with Tap. Check the worker, the payments queue and Redis, then re-run payments.providerReconcile"
+  namespace           = "ZiyaraTech/${var.environment}"
+  metric_name         = "ProviderReconcileRuns"
+  statistic           = "Sum"
+  comparison_operator = "LessThanThreshold"
+  threshold           = 1
+  period              = 21600
+  evaluation_periods  = 5
+  datapoints_to_alarm = 5
+  treat_missing_data  = "breaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]
   ok_actions          = [aws_sns_topic.alerts.arn]
   tags                = local.tags
@@ -721,4 +739,10 @@ resource "aws_cloudwatch_metric_alarm" "backup_freshness" {
   treat_missing_data  = "breaching"
   alarm_actions       = [aws_sns_topic.infra_events.arn]
   tags                = local.tags
+}
+
+# R0-5: the alarm moved out of the shared catalogue; keep the existing alarm instead of replacing it.
+moved {
+  from = aws_cloudwatch_metric_alarm.simple["critical-provider-reconcile-missing"]
+  to   = aws_cloudwatch_metric_alarm.provider_reconcile_missing[0]
 }

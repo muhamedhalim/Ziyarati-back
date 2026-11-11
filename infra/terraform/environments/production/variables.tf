@@ -192,6 +192,12 @@ variable "enable_last_good_sha_parameter" {
   default     = false
 }
 
+variable "enable_security_log_alarms" {
+  description = "R1-6 / F-04: management-only CloudTrail trail -> CloudWatch Logs -> root/IAM/console alarms in the platform region. Default false; see infra/runbooks/security-log-alarms.md."
+  type        = bool
+  default     = false
+}
+
 variable "enable_malware_scan" {
   description = "R2-5 / F-51: GuardDuty Malware Protection for S3 on the uploads bucket. Default false; see infra/runbooks/malware-scan.md."
   type        = bool

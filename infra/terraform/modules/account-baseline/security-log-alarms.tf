@@ -29,18 +29,32 @@ locals {
     root-usage = {
       description = "CRITICAL: the AWS root user signed in or made an API call. Verify it was you; if not, treat as account compromise (audit plan scenario U)."
       pattern     = "{ $.userIdentity.type = \"Root\" && $.userIdentity.invokedBy NOT EXISTS && $.eventType != \"AwsServiceEvent\" }"
+      threshold   = 1
     }
     console-login-without-mfa = {
       description = "HIGH: an IAM user signed in to the console without MFA."
       pattern     = "{ $.eventName = \"ConsoleLogin\" && $.additionalEventData.MFAUsed != \"Yes\" && $.userIdentity.type = \"IAMUser\" && $.responseElements.ConsoleLogin = \"Success\" }"
+      threshold   = 1
     }
     iam-identity-or-credential-change = {
       description = "HIGH: IAM user/role/access key/login profile/trust policy/MFA device/OIDC provider changed. Fires on approved Terraform applies too."
       pattern     = "{ $.eventSource = \"iam.amazonaws.com\" && ($.eventName = \"CreateUser\" || $.eventName = \"CreateAccessKey\" || $.eventName = \"UpdateAccessKey\" || $.eventName = \"CreateLoginProfile\" || $.eventName = \"UpdateLoginProfile\" || $.eventName = \"CreateRole\" || $.eventName = \"UpdateAssumeRolePolicy\" || $.eventName = \"DeactivateMFADevice\" || $.eventName = \"DeleteVirtualMFADevice\" || $.eventName = \"CreateOpenIDConnectProvider\" || $.eventName = \"UpdateOpenIDConnectProviderThumbprint\") }"
+      threshold   = 1
     }
     iam-policy-change = {
       description = "HIGH: an IAM policy was created, versioned, attached, detached or deleted. Fires on approved Terraform applies too."
       pattern     = "{ $.eventSource = \"iam.amazonaws.com\" && ($.eventName = \"DeleteGroupPolicy\" || $.eventName = \"DeleteRolePolicy\" || $.eventName = \"DeleteUserPolicy\" || $.eventName = \"PutGroupPolicy\" || $.eventName = \"PutRolePolicy\" || $.eventName = \"PutUserPolicy\" || $.eventName = \"CreatePolicy\" || $.eventName = \"DeletePolicy\" || $.eventName = \"CreatePolicyVersion\" || $.eventName = \"DeletePolicyVersion\" || $.eventName = \"SetDefaultPolicyVersion\" || $.eventName = \"AttachRolePolicy\" || $.eventName = \"DetachRolePolicy\" || $.eventName = \"AttachUserPolicy\" || $.eventName = \"DetachUserPolicy\" || $.eventName = \"AttachGroupPolicy\" || $.eventName = \"DetachGroupPolicy\") }"
+      threshold   = 1
+    }
+    console-login-failures = {
+      description = "HIGH: repeated failed AWS console sign-ins (password guessing against an IAM user). Threshold var.console_login_failure_threshold per 5 min."
+      pattern     = "{ $.eventName = \"ConsoleLogin\" && $.responseElements.ConsoleLogin = \"Failure\" }"
+      threshold   = var.console_login_failure_threshold
+    }
+    unauthorized-api-calls = {
+      description = "MEDIUM: a burst of AccessDenied / UnauthorizedOperation API calls (a stolen credential probing what it may do, or a broken deployment). Threshold var.unauthorized_api_call_threshold per 5 min; tune after the first weeks of data."
+      pattern     = "{ $.errorCode = \"*UnauthorizedOperation\" || $.errorCode = \"AccessDenied*\" }"
+      threshold   = var.unauthorized_api_call_threshold
     }
   } : {}
 }
@@ -144,7 +158,7 @@ resource "aws_cloudwatch_metric_alarm" "security" {
   statistic           = "Sum"
   period              = 300
   evaluation_periods  = 1
-  threshold           = 1
+  threshold           = each.value.threshold
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [var.alerts_topic_arn]

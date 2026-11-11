@@ -65,3 +65,15 @@ variable "security_log_retention_days" {
   type        = number
   default     = 90
 }
+
+variable "console_login_failure_threshold" {
+  description = "Failed AWS console sign-ins in 5 minutes that raise the console-login-failures alarm (R1-6). Only relevant while enable_security_log_alarms = true."
+  type        = number
+  default     = 3
+}
+
+variable "unauthorized_api_call_threshold" {
+  description = "AccessDenied / UnauthorizedOperation calls in 5 minutes that raise the unauthorized-api-calls alarm (R1-6). Starting value; tune after observing normal noise (health checks, Terraform plans)."
+  type        = number
+  default     = 25
+}

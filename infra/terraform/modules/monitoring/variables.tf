@@ -169,6 +169,12 @@ variable "failed_login_burst_threshold" {
   default     = 20
 }
 
+variable "mfa_failure_burst_threshold" {
+  description = "Failed MFA codes in 5 minutes, across all users, that raise the MFA brute-force alarm (R1-6). One mistyped code is normal."
+  type        = number
+  default     = 10
+}
+
 variable "failed_login_ip_threshold" {
   description = "Failed logins in 5 minutes from ONE source address that raise L-03b."
   type        = number

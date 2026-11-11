@@ -29,6 +29,19 @@ locals {
         group   = var.api_log_group_name, metric = "AuthRefreshReuse"
         pattern = "{ $.event = \"auth.refresh.reuse_detected\" }"
       }
+      # R1-6: MFA events the application already logs (mfa.service.ts) but nothing counted.
+      "api-mfa-failed" = {
+        group   = var.api_log_group_name, metric = "MfaFailures"
+        pattern = "{ $.event = \"auth.mfa.failed\" }"
+      }
+      "api-mfa-removed" = {
+        group   = var.api_log_group_name, metric = "MfaRemoved"
+        pattern = "{ $.event = \"auth.mfa.removed\" }"
+      }
+      "api-mfa-recovery-code-used" = {
+        group   = var.api_log_group_name, metric = "MfaRecoveryCodeUsed"
+        pattern = "{ $.event = \"auth.mfa.recovery_code_used\" }"
+      }
       # Server-side booking failures only; a 409 slot conflict is normal traffic.
       "api-booking-failures" = {
         group   = var.api_log_group_name, metric = "BookingServerFailures"
@@ -107,6 +120,21 @@ locals {
         metric = "AuthRefreshReuse", dims = {}, stat = "Sum"
         op     = "GreaterThanOrEqualToThreshold", threshold = 1, period = 300, evals = 1, missing = "notBreaching"
         desc   = "L-04: a rotated refresh token was replayed (possible token theft); the family was revoked. Check the user_id / client_ip on the auth.refresh.reuse_detected line."
+      }
+      "warning-mfa-failure-burst" = {
+        metric = "MfaFailures", dims = {}, stat = "Sum"
+        op     = "GreaterThanOrEqualToThreshold", threshold = var.mfa_failure_burst_threshold, period = 300, evals = 1, missing = "notBreaching"
+        desc   = "R1-6: >= ${var.mfa_failure_burst_threshold} failed MFA codes in 5 min across all users (a password was guessed and the second factor is being brute-forced, or a client is broken). Query auth.mfa.failed by user_id / client_ip."
+      }
+      "warning-mfa-factor-removed" = {
+        metric = "MfaRemoved", dims = {}, stat = "Sum"
+        op     = "GreaterThanOrEqualToThreshold", threshold = 1, period = 300, evals = 1, missing = "notBreaching"
+        desc   = "R1-6: a user's MFA factor was removed. Expected after a support-assisted reset; otherwise treat as account takeover and check who did it (auth.mfa.removed)."
+      }
+      "warning-mfa-recovery-code-used" = {
+        metric = "MfaRecoveryCodeUsed", dims = {}, stat = "Sum"
+        op     = "GreaterThanOrEqualToThreshold", threshold = 1, period = 300, evals = 1, missing = "notBreaching"
+        desc   = "R1-6: an MFA recovery code was used to sign in. Legitimate when a device is lost; confirm with the user (auth.mfa.recovery_code_used)."
       }
       "warning-booking-server-failures" = {
         metric = "BookingServerFailures", dims = {}, stat = "Sum"

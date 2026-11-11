@@ -138,3 +138,20 @@ run "security_log_alarms_cover_root_and_iam_in_region" {
     error_message = "A stalled log feed must alarm, otherwise a silent trail looks like a quiet account"
   }
 }
+
+run "security_log_alarms_cover_console_failures_and_unauthorized_calls" {
+  command = plan
+
+  variables {
+    enable_security_log_alarms = true
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.security["console-login-failures"].threshold == 3 &&
+      aws_cloudwatch_metric_alarm.security["unauthorized-api-calls"].threshold == 25 &&
+      aws_cloudwatch_metric_alarm.security["root-usage"].threshold == 1
+    )
+    error_message = "Burst alarms use their own thresholds; root/IAM alarms stay at a single event"
+  }
+}

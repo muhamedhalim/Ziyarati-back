@@ -95,6 +95,11 @@ api_container_health_check      = true
 enable_predeploy_recovery_point = true
 enable_last_good_sha_parameter  = true
 
+# R1-6 / F-04 (proposed 2026-11-11, NOT applied): second management-only trail -> CloudWatch Logs ->
+# root-usage, IAM-change, console-login-failure and unauthorized-call alarms. Read
+# infra/runbooks/security-log-alarms.md and the plan before applying; do the live IAM test afterwards.
+enable_security_log_alarms = true
+
 # Non-secret application config. Fixed platform keys (NODE_ENV, DB_SSL_CA,
 # STORAGE_PROVIDER, S3_BUCKET, SES_CONFIGURATION_SET, ...) are set by the platform module.
 app_environment = {
