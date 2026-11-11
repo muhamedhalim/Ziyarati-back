@@ -72,7 +72,9 @@ docs
 # compares the generated tables in the first three with the code registers, so CI needs them,
 # and the rest are reviewed with them. Other files in infra/docs/ stay ignored as before.
 !infra/docs/
-infra/docs/*
+# R2-7 / F-52: the whole of infra/docs is tracked now (the repo is private and a secret scan of every
+# file in it came back clean on 2026-11-11), so the security runbooks and reports live in version
+# control, not on one workstation. Never put a secret value in these files.
 !infra/docs/SUBPROCESSORS.md
 !infra/docs/DATA-CLASSIFICATION.md
 !infra/docs/RETENTION-POLICY.md
@@ -117,7 +119,12 @@ scripts/perf/load/*.txt
 # NOTE: files already tracked stay tracked (CI deploy-aws.yml / terraform.yml and
 # compliance-docs.spec.ts depend on them); this only stops NEW, untracked files
 # under infra/ from being picked up by `git add .` — use `git add -f` for those.
-/infra/
+/infra/*
+# R2-7: runbooks are tracked (see the infra/docs note above).
+!/infra/runbooks/
+!/infra/docs/
+# Terraform plan renderings and SQL transcripts from a past review: working artefacts, not documentation.
+/infra/docs/db-access-review/
 
 # Local scratch copy of infra/ and scripts/ (broken relative imports; breaks tsc / nest build).
 /local/
