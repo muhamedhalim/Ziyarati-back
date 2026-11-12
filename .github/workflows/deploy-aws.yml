@@ -138,6 +138,7 @@ jobs:
       # Redis on the port the specs default to (identical to backend-ci.yml).
       - name: Start Redis (zt-e2e-redis :63790)
         run: |
+          bash scripts/ci/pull-image.sh redis:7-alpine
           docker run -d --name zt-e2e-redis -p 63790:6379 redis:7-alpine
           bash scripts/ci/wait-for-redis.sh zt-e2e-redis 63790 30
 
