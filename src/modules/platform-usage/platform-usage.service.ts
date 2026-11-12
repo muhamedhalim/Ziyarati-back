@@ -1,3 +1,4 @@
+import { monthlyUsagePerClinic } from '../subscription-billing/usage-rollup';
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
@@ -318,15 +319,16 @@ export class PlatformUsageService {
          COALESCE(SUM(ai_tokens_used),0)::bigint AS ai_tokens,
          COALESCE(SUM(whatsapp_messages_used),0)::bigint AS messages,
          COALESCE(SUM(appointments_used),0)::bigint AS bookings
-       FROM subscription_usage WHERE period_month = $1`,
+       FROM ${monthlyUsagePerClinic('$1')} per_clinic`,
       [period],
     );
     const [counts] = await this.dataSource.query(
       `SELECT
          (SELECT COUNT(*) FROM api_logs WHERE created_at >= date_trunc('month', now())) AS api_calls,
-         (SELECT COALESCE(SUM(file_size),0) FROM file_uploads) AS storage_bytes,
-         (SELECT COUNT(*) FROM file_uploads) AS uploads,
-         (SELECT COUNT(*) FROM customers) AS customers,
+         -- SUB-09: bytes the server actually stored (the storage ledger), not declared sizes.
+         (SELECT COALESCE(SUM(size_bytes),0) FROM tenant_storage_objects WHERE state IN ('RESERVED','LIVE')) AS storage_bytes,
+         (SELECT COUNT(*) FROM tenant_storage_objects WHERE state IN ('RESERVED','LIVE')) AS uploads,
+         (SELECT COUNT(*) FROM customers WHERE deleted_at IS NULL) AS customers,
          (SELECT COUNT(*) FROM tenants WHERE deleted_at IS NULL) AS tenants`,
     );
     const [subs] = await this.dataSource.query(
@@ -861,6 +863,10 @@ export class PlatformUsageService {
   async executiveInsights(periodMonth?: string) {
     const period = periodMonth ?? currentPeriodMonth();
 
+    // The storage ledger's live objects, exposed with the `"tenantId"` column the helpers below join on.
+    const LIVE_STORAGE_OBJECTS = `(SELECT tenant_id AS "tenantId", size_bytes, created_at
+                                    FROM tenant_storage_objects WHERE state IN ('RESERVED','LIVE'))`;
+
     const topConsumers = (table: string, measure: string, extraJoin = '', where = '') =>
       this.dataSource.query(
         `SELECT t.id, t.name, ${measure} AS value
@@ -892,7 +898,7 @@ export class PlatformUsageService {
       apiIncrease,
       storageIncrease,
     ] = await Promise.all([
-      topConsumers('file_uploads', 'COALESCE(SUM(x.file_size),0)'),
+      topConsumers(LIVE_STORAGE_OBJECTS, 'COALESCE(SUM(x.size_bytes),0)'),
       topConsumers('api_logs', 'COUNT(*)', '', `WHERE x.created_at >= now() - interval '30 days'`),
       topConsumers('ai_usage_logs', 'COALESCE(SUM(x.total_tokens),0)'),
       this.dataSource.query(
@@ -919,7 +925,7 @@ export class PlatformUsageService {
           ORDER BY pl.price DESC LIMIT 10`,
       ),
       largestIncrease('api_logs', 'COUNT(*)'),
-      largestIncrease('file_uploads', 'SUM(x.file_size)'),
+      largestIncrease(LIVE_STORAGE_OBJECTS, 'SUM(x.size_bytes)'),
     ]);
 
     const mapC = (rows: Record<string, unknown>[]) =>
@@ -1202,7 +1208,7 @@ export class PlatformUsageService {
     let used = 0;
     if (def.kind === 'quota' && meteredCol[def.key]) {
       const [r] = await this.dataSource.query(
-        `SELECT COALESCE(SUM(${meteredCol[def.key]}),0) AS v FROM subscription_usage WHERE period_month = $1`,
+        `SELECT COALESCE(SUM(${meteredCol[def.key]}),0) AS v FROM ${monthlyUsagePerClinic('$1')} per_clinic`,
         [period],
       );
       used = n(r?.v);
@@ -1301,8 +1307,8 @@ export class PlatformUsageService {
   ): Promise<{ label: string; value: number }[] | undefined> {
     const spec: Record<string, { expr: string; measure?: string }> = {
       apiCalls: { expr: 'status_code' },
-      storageBytes: { expr: 'file_type', measure: 'COALESCE(SUM(file_size),0)' },
-      uploadedFiles: { expr: 'file_type', measure: 'COALESCE(SUM(file_size),0)' },
+      storageBytes: { expr: 'doc_type', measure: 'COALESCE(SUM(size_bytes),0)' },
+      uploadedFiles: { expr: 'doc_type', measure: 'COALESCE(SUM(size_bytes),0)' },
       payments: { expr: 'status' },
       appointments: { expr: 'status' },
       emails: { expr: 'status' },
@@ -1318,6 +1324,8 @@ export class PlatformUsageService {
       params.push(tenantId);
       where.push(`${s.tenantColumn} = $1${s.tenantIsText ? '::text' : ''}`);
     }
+    // The metric's own counting rule (e.g. a deleted object is not storage) applies here too.
+    if (s.where) where.push(s.where);
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const rows = await this.dataSource.query(
       `SELECT COALESCE(${b.expr}::text, '—') AS label, ${measure} AS value

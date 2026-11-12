@@ -55,6 +55,7 @@ describe('AiTrainingFileService — text & template knowledge sources', () => {
         return [...rows.values()].find((r) => r.file_type === where.file_type) ?? null;
       }),
       remove: jest.fn(async (v: any) => rows.delete(v.id)),
+      manager: { query: jest.fn().mockResolvedValue([{ n: '0' }]) },
       createQueryBuilder: jest.fn(() => qb({})),
     };
     const ingestion = {
@@ -75,7 +76,10 @@ describe('AiTrainingFileService — text & template knowledge sources', () => {
     const usage = {
       assertResourceWithinLimit: jest.fn().mockResolvedValue(undefined),
       withCountCap: jest.fn(async (_t: any, _c: any, count: any, write: any) => {
-        const manager = { getRepository: () => files };
+        const manager = {
+          getRepository: () => files,
+          query: jest.fn().mockResolvedValue([{ n: '0' }]),
+        };
         await count(manager);
         return write(manager);
       }),

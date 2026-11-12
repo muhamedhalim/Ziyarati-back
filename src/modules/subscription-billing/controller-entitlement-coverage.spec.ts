@@ -192,7 +192,7 @@ const OPEN_WHEN_LOCKED: Record<string, string> = {
   'storage/uploads.controller.ts':
     'Generic gateway restricted to verification-document types (F-43); pending clinics upload through it BEFORE they are approved, so a subscription gate would break onboarding.',
   'data-governance/data-subject-request.controller.ts':
-    'A clinic must be able to honour a patient data-subject request even when its subscription has lapsed (documented legal obligation). OWNER DECISION PENDING: closing it is a compliance call, not a billing one.',
+    'A locked clinic keeps the legal duty to honour a patient data-subject request. The one deliberate exception to a full lock, narrowed by PrivacyLockPolicyGuard: only the OWNER, only privacy/requests, only for a billing lock (docs/PRIVACY-REQUESTS-LOCK-POLICY.md).',
 };
 
 /** `FeatureKey.BRANCHES` → `'branches'`; anything unrecognised → null. */

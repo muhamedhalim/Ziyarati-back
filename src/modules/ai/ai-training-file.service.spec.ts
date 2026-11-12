@@ -23,6 +23,8 @@ describe('AiTrainingFileService physical indexing', () => {
       create: jest.fn((v) => v),
       findAndCount: jest.fn(),
       remove: jest.fn(),
+      // The cap's byte count goes through the shared counting rule (a raw query on the manager).
+      manager: { query: jest.fn().mockResolvedValue([{ n: '0' }]) },
       createQueryBuilder: jest.fn(() => ({
         innerJoin: jest.fn().mockReturnThis(),
         where: jest.fn().mockReturnThis(),
@@ -85,7 +87,10 @@ describe('AiTrainingFileService physical indexing', () => {
             count: (m: unknown) => Promise<number>,
             write: (m: unknown) => Promise<unknown>,
           ) => {
-            const manager = { getRepository: () => files };
+            const manager = {
+              getRepository: () => files,
+              query: jest.fn().mockResolvedValue([{ n: '0' }]),
+            };
             await count(manager);
             return write(manager);
           },

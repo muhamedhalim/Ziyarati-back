@@ -16,6 +16,10 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'node:crypto';
 
 import { AppError, ErrorCode } from '../../common/errors';
+import {
+  StorageLedgerService,
+  StorageQuotaMode,
+} from './storage-ledger.service';
 import { StoragePurgeService } from './storage-purge.service';
 import {
   DEFAULT_SIGNED_URL_TTL_SECONDS,
@@ -41,6 +45,12 @@ export interface PutObjectInput {
   mimeType: string;
   size: number;
   buffer: Buffer;
+  /**
+   * SUB-09. `enforce` (default): refused when it would exceed the clinic's storage plan.
+   * `exempt`: counted but never refused - for objects the system writes on the clinic's behalf
+   * or that must succeed regardless of billing (see {@link StorageQuotaMode}).
+   */
+  quota?: StorageQuotaMode;
 }
 
 export interface StoredObject {
@@ -84,6 +94,11 @@ export class StorageService {
      * database; without it `discardOrphan` can only log the leak.
      */
     @Optional() private readonly purgeQueue?: StoragePurgeService,
+    /**
+     * SUB-09: the per-tenant storage ledger. Optional like the purge queue, so callers that only sign
+     * or read need no database; without it uploads are neither counted nor limited.
+     */
+    @Optional() private readonly ledger?: StorageLedgerService,
   ) {
     this.bucket = config.get<string>('S3_BUCKET') ?? '';
     this.region =
@@ -303,17 +318,45 @@ export class StorageService {
     // caller declared — every size recorded or checked downstream comes from here.
     const size = input.buffer.length;
 
-    await this.getClient().send(
-      new PutObjectCommand({
-        Bucket: this.bucket,
-        Key: key,
-        Body: input.buffer,
-        ContentType: input.mimeType,
-        ContentLength: size,
-        // Store the digest as object metadata for integrity checks / dedup.
-        Metadata: { sha256 },
-      }),
-    );
+    // SUB-09: hold the bytes BEFORE writing, under the clinic's lock, so concurrent uploads cannot
+    // all pass on the same stale total; an over-limit upload is refused before anything is stored.
+    await this.ledger?.reserve({
+      tenantId: input.tenantId,
+      key,
+      size,
+      docType: input.docType,
+      sha256,
+      quota: input.quota ?? 'enforce',
+    });
+
+    try {
+      await this.getClient().send(
+        new PutObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          Body: input.buffer,
+          ContentType: input.mimeType,
+          ContentLength: size,
+          // Store the digest as object metadata for integrity checks / dedup.
+          Metadata: { sha256 },
+        }),
+      );
+    } catch (err) {
+      // Nothing was stored: give the reserved bytes back. A failure to release is only logged - the
+      // reservation sweep resolves it against the bucket - and never hides the real error.
+      await this.ledger?.release(key).catch((releaseErr: unknown) => {
+        this.logger.error(
+          `LEDGER_RELEASE_FAILED ${key}: ${(releaseErr as Error)?.message}`,
+        );
+      });
+      throw err;
+    }
+    await this.ledger?.confirm(key).catch((confirmErr: unknown) => {
+      // The object IS stored and counted (RESERVED counts the same as LIVE); the sweep promotes it.
+      this.logger.error(
+        `LEDGER_CONFIRM_FAILED ${key}: ${(confirmErr as Error)?.message}`,
+      );
+    });
 
     return {
       storageKey: key,
@@ -450,6 +493,16 @@ export class StorageService {
     await this.getClient().send(
       new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
     );
+    await this.recordDeleted(key, tenantId);
+  }
+
+  /** SUB-09: the object is gone, so its bytes stop counting. Never fails the delete that already happened. */
+  private async recordDeleted(key: string, tenantId: string): Promise<void> {
+    await this.ledger?.recordDeleted(key, tenantId).catch((err: unknown) => {
+      this.logger.error(
+        `LEDGER_DELETE_FAILED ${key}: ${(err as Error)?.message} (the reconciliation job repairs it)`,
+      );
+    });
   }
 
   /**
@@ -480,8 +533,10 @@ export class StorageService {
       await this.getClient().send(
         new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
       );
+      await this.recordDeleted(key, tenantId);
       return { versionsRemoved: 1 };
     }
+    await this.recordDeleted(key, tenantId);
     return { versionsRemoved: removed };
   }
 
@@ -504,7 +559,10 @@ export class StorageService {
     }
     const prefix = `${tenantId}/`;
     const removed = await this.purgeVersionedPrefix(prefix, false);
-    if (removed !== null) return { versionsRemoved: removed };
+    if (removed !== null) {
+      await this.ledger?.clearTenant(tenantId);
+      return { versionsRemoved: removed };
+    }
 
     // No version listing: list current objects and delete them.
     const client = this.getClient();
@@ -525,6 +583,7 @@ export class StorageService {
       }
       token = page.IsTruncated ? page.NextContinuationToken : undefined;
     } while (token);
+    await this.ledger?.clearTenant(tenantId);
     return { versionsRemoved: total };
   }
 
@@ -594,6 +653,81 @@ export class StorageService {
         });
       }
     }
+  }
+
+  /**
+   * SUB-09: the real size of an object in the bucket, or null when it is not there. Used by the
+   * reconciliation job (unlike {@link objectSize} it takes no tenant and does not throw on a miss).
+   */
+  async headObjectSize(key: string): Promise<number | null> {
+    try {
+      const head = await this.getClient().send(
+        new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
+      );
+      return Number(head.ContentLength ?? 0);
+    } catch (err) {
+      const status = (err as { $metadata?: { httpStatusCode?: number } })
+        ?.$metadata?.httpStatusCode;
+      if (status === 404) return null;
+      throw err;
+    }
+  }
+
+  /**
+   * SUB-09: one page of the CURRENT objects under `<tenantId>/` (keys and sizes, straight from the
+   * bucket). Non-current versions and delete markers are not listed: they are retention internals,
+   * not something the clinic stored.
+   */
+  async listTenantObjects(
+    tenantId: string,
+    continuationToken?: string,
+    pageSize = 1000,
+  ): Promise<{
+    objects: { key: string; size: number }[];
+    next?: string;
+  }> {
+    if (!/^[0-9a-f-]{36}$/i.test(tenantId)) {
+      throw new AppError(ErrorCode.BAD_REQUEST, {
+        message: 'A tenant id is required to list a storage prefix.',
+      });
+    }
+    const page = await this.getClient().send(
+      new ListObjectsV2Command({
+        Bucket: this.bucket,
+        Prefix: `${tenantId}/`,
+        ContinuationToken: continuationToken,
+        MaxKeys: pageSize,
+      }),
+    );
+    return {
+      objects: (page.Contents ?? [])
+        .filter((o) => o.Key)
+        .map((o) => ({ key: o.Key as string, size: Number(o.Size ?? 0) })),
+      next: page.IsTruncated ? page.NextContinuationToken : undefined,
+    };
+  }
+
+  /** SUB-09: the top-level prefixes of the bucket (tenant ids, plus anything that should not be there). */
+  async listTopLevelPrefixes(): Promise<string[]> {
+    const client = this.getClient();
+    const out: string[] = [];
+    let token: string | undefined;
+    do {
+      const page = await client.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucket,
+          Delimiter: '/',
+          ContinuationToken: token,
+        }),
+      );
+      for (const p of page.CommonPrefixes ?? []) {
+        if (p.Prefix) out.push(p.Prefix.replace(/\/$/, ''));
+      }
+      // Objects directly at the root have no tenant prefix at all.
+      for (const o of page.Contents ?? []) if (o.Key) out.push(o.Key);
+      token = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (token);
+    return out;
   }
 
   /**

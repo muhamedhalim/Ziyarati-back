@@ -193,6 +193,9 @@ export class WhatsappMediaService {
         // WhatsApp media often has no filename; the media id keeps the record
         // identifiable either way.
         originalName: job.filename ?? job.mediaId,
+        // SUB-09: a patient sent this - refusing it would drop part of the conversation. Counted,
+        // so the clinic's own uploads feel the weight, but never refused here.
+        quota: 'exempt',
       },
       WHATSAPP_MEDIA_UPLOAD_POLICY,
     );

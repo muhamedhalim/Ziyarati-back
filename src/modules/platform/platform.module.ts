@@ -24,6 +24,7 @@ import { WebhookDeliveryService } from './webhook-delivery.service';
 import { WebhookAuditService } from './webhook-audit.service';
 import { WebhookEventListener } from './webhook-event.listener';
 import { FileUploadService } from './file-upload.service';
+import { StorageModule } from '../storage/storage.module';
 import { SystemSettingService } from './system-setting.service';
 import { PlatformMaintenanceService } from './platform-maintenance.service';
 import { MaintenanceGuard } from './guards/maintenance.guard';
@@ -94,6 +95,8 @@ import { ApiLoggingInterceptor } from './interceptors/api-logging.interceptor';
     // the supported resolution and is already used between WhatsappModule and
     // NotificationsModule for the same reason.
     forwardRef(() => SubscriptionBillingModule),
+    // SUB-09: `FileUploadService` judges storage on the ledger's real bytes.
+    StorageModule,
   ],
   controllers: [
     ApiKeyController,

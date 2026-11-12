@@ -23,6 +23,7 @@ import { QueryCustomersDto } from './dto/query-customers.dto';
 import { SearchCustomersDto } from './dto/search-customers.dto';
 import { UsageService } from '../subscription-billing/usage.service';
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
+import { countResource } from '../subscription-billing/resource-counts';
 
 /** How a consent change reached us — recorded with the date, never inferred later. */
 export type ConsentSource =
@@ -188,10 +189,8 @@ export class CustomerService {
     const saved = await this.usage.withCountCap(
       tenantId,
       ctx.allowOverPlanCap ? [] : [{ resource: 'customers' }],
-      (manager) =>
-        manager
-          .getRepository(Customer)
-          .count({ where: { tenant: { id: tenantId } } }),
+      // The one counting rule (resource-counts.ts) the usage dashboards read too.
+      (manager) => countResource(manager, tenantId, 'customers'),
       (manager) =>
         this.withPatientIdentityLock(
           tenantId,

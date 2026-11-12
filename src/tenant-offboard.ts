@@ -20,6 +20,7 @@ import { ConfigService } from '@nestjs/config';
 
 import dataSource from './config/data-source';
 import { validate } from './config/env.validation';
+import { StorageLedgerService } from './modules/storage/storage-ledger.service';
 import { StorageService } from './modules/storage/storage.service';
 import { TenantOffboardingService } from './modules/data-governance/tenant-offboarding.service';
 
@@ -50,7 +51,12 @@ async function main(): Promise<number> {
   try {
     const service = new TenantOffboardingService(
       dataSource,
-      new StorageService(config),
+      // SUB-09: the ledger is told the prefix was purged.
+      new StorageService(
+        config,
+        undefined,
+        new StorageLedgerService(dataSource),
+      ),
     );
     const result = await service.offboard(tenant, {
       confirm,

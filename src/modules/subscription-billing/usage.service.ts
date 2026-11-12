@@ -5,7 +5,6 @@ import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialE
 
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
 import { SubscriptionUsage } from '../../entities/SaaS-Core/SubscriptionUsage';
-import { User } from '../../entities/Auth&RBAC/User';
 import { SubscriptionStatus } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
 import { AccessControlService } from './access-control.service';
@@ -14,6 +13,7 @@ import { TenantEntitlementLedgerService } from './tenant-entitlement-ledger.serv
 import { TenantMetricCreditsService } from './tenant-metric-credits.service';
 import { SystemSettingService } from '../platform/system-setting.service';
 import { SettingKey } from '../platform/settings.registry';
+import { countResource } from './resource-counts';
 import {
   COUNT_LIMIT_FEATURE,
   ENFORCED_RESOURCE_LIMITS,
@@ -282,7 +282,9 @@ export class UsageService {
    * subscribing again in the same month used to start every counter at zero — a
    * clinic could reset its monthly quota by re-subscribing. A NEW row for a real
    * subscription is therefore seeded with what the clinic's EARLIER subscriptions
-   * already consumed that month. Only subscription rows count: a trial's
+   * already consumed that month - the LARGEST earlier figure, not their sum: each
+   * row was itself seeded from the one before it, so the newest earlier row already
+   * contains the others (A=100, B=100+20=120, then C starts at 120, not 220). Only subscription rows count: a trial's
    * unsubscribed usage (`subscription_id IS NULL`) is settled by the activation
    * quote (D3), not carried into the plan. A subscription-less row starts at 0.
    */
@@ -295,7 +297,7 @@ export class UsageService {
     const carried = (column: string) => () =>
       subscriptionId === null
         ? '0'
-        : `(SELECT COALESCE(SUM("p"."${column}"), 0) FROM "subscription_usage" "p"
+        : `(SELECT COALESCE(MAX("p"."${column}"), 0) FROM "subscription_usage" "p"
              WHERE "p"."tenant_id" = :seedTid AND "p"."period_month" = :seedPm
                AND "p"."subscription_id" IS NOT NULL
                AND "p"."subscription_id"::text <> :seedSid)`;
@@ -756,13 +758,7 @@ export class UsageService {
     // must not eat the clinic's seats (a 1-seat plan would be full on day one).
     // Deactivated staff still count: reactivation is not seat-checked, so
     // freeing the seat would let a clinic exceed its plan by toggling.
-    const currentUsers = await manager
-      .getRepository(User)
-      .createQueryBuilder('u')
-      .where('"u"."tenantId" = :tenantId', { tenantId })
-      .andWhere("u.email NOT LIKE '%@bot.internal'")
-      .andWhere("u.email NOT LIKE 'integrations+%@service.invalid'")
-      .getCount();
+    const currentUsers = await countResource(manager, tenantId, 'employees');
     if (currentUsers + amount > limit) {
       throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
         message: `Plan limit reached for max_users (${currentUsers}/${limit})`,
@@ -989,6 +985,43 @@ export class UsageService {
       );
     }
     return out;
+  }
+
+  /**
+   * SUB-09 — the byte ceiling the storage LEDGER enforces on an upload, or null when no
+   * plan quota applies (free mode, trial, admin grant, a clinic that is not yet approved):
+   *
+   *   plan    = min(storageBytes cap, uploadedFiles cap), each = max(plan, admin override) + purchased capacity
+   *   ceiling = uploads.tenant_quota_gb (the platform's hard safety cap)
+   *   result  = min(plan, ceiling)    — the ceiling binds even a plan with no byte cap
+   *
+   * Both plan columns are byte caps compared with the SAME real total (the ledger), so the lower
+   * one binds. The same `countCapLimit` that every other count cap uses does the plan arithmetic.
+   */
+  async storageCap(
+    tenantId: string,
+    manager?: EntityManager,
+  ): Promise<{ limit: number; limitColumn: string } | null> {
+    const subscription = await this.enforcedPlan(
+      tenantId,
+      [RESOURCE_LIMIT_FEATURE.storageBytes],
+      'resource:storageBytes',
+      manager,
+    );
+    if (!subscription) return null;
+    const caps: { limit: number; limitColumn: string }[] = [];
+    for (const resource of ['storageBytes', 'uploadedFiles'] as const) {
+      const cap = await this.countCapLimit(tenantId, { resource }, manager);
+      if (cap) caps.push(cap);
+    }
+    const tenantQuotaGb = await this.platformSettings.getTyped<number>(
+      SettingKey.TENANT_QUOTA_GB,
+    );
+    caps.push({
+      limit: tenantQuotaGb * 1024 * 1024 * 1024,
+      limitColumn: SettingKey.TENANT_QUOTA_GB,
+    });
+    return caps.reduce((min, c) => (c.limit < min.limit ? c : min));
   }
 
   /**

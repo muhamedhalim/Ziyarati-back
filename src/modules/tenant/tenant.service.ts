@@ -5,6 +5,7 @@ import {
   EntityManager,
   FindOptionsWhere,
   ILike,
+  IsNull,
   Repository,
 } from 'typeorm';
 
@@ -19,11 +20,15 @@ import { CreateTenantDto } from './dto/create-tenant.dto';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
 import { ListTenantsQueryDto } from './dto/list-tenants.query.dto';
 import { UpdateTenantSettingsDto } from './dto/update-tenant-settings.dto';
-import { AppError, ErrorCode } from '../../common/errors';
+import { AppError, ErrorCode, isUniqueViolation } from '../../common/errors';
 import { AccessControlService } from '../subscription-billing/access-control.service';
 import { FeatureKey } from '../subscription-billing/feature-registry';
 import { TenantTrialService } from '../subscription-billing/tenant-trial.service';
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
+import { User } from '../../entities/Auth&RBAC/User';
+import { RefreshToken } from '../../entities/Auth&RBAC/RefreshToken';
+import { PasswordReset } from '../../entities/Auth&RBAC/PasswordReset';
+import { ROLE } from '../../rbac/rbac.constants';
 
 export interface Paginated<T> {
   data: T[];
@@ -148,11 +153,40 @@ export class TenantService {
     return tenant;
   }
 
-  async updateProfile(id: string, dto: UpdateTenantDto): Promise<Tenant> {
+  /**
+   * Updates the clinic profile. The clinic contact email is also the owner's
+   * LOGIN identifier (registration stores the same address in both
+   * `tenants.contact_email` and `users.email`), so a change here is applied to
+   * both in ONE transaction; otherwise the form says "saved" while login keeps
+   * accepting only the old address.
+   *
+   * Policy:
+   *  - the address is canonicalised (trim + lower-case), like login does;
+   *  - the account that is re-keyed is the clinic owner whose login email
+   *    equals the OLD contact email (case-insensitive). A clinic whose contact
+   *    email was never its login keeps that separation;
+   *  - the new address must be free in `tenants.contact_email` AND `users.email`
+   *    (case-insensitive); the unique indexes stay the final guard;
+   *  - the OLD address stops working for login (replaced, not aliased);
+   *  - after commit all refresh-token families of that user are revoked, and
+   *    unused password-setup links (mailed to the old address) are burned in
+   *    the transaction. The principal cache drops the user via the User
+   *    subscriber on the committed update.
+   */
+  async updateProfile(
+    id: string,
+    dto: UpdateTenantDto,
+    actorUserId?: string,
+  ): Promise<Tenant> {
     const tenant = await this.findById(id);
 
-    if (dto.contactEmail && dto.contactEmail !== tenant.contact_email) {
-      await this.assertContactEmailAvailable(dto.contactEmail);
+    const oldEmail = tenant.contact_email ?? null;
+    const newEmail = dto.contactEmail?.trim().toLowerCase();
+    const emailChanged =
+      !!newEmail && newEmail !== (oldEmail ?? '').trim().toLowerCase();
+
+    if (emailChanged) {
+      await this.assertContactEmailAvailable(newEmail, tenant.id);
     }
 
     Object.assign(tenant, {
@@ -161,7 +195,7 @@ export class TenantService {
       // logo_url is NOT writable here: the logo is managed only through
       // TenantLogoService (PUT/DELETE /tenants/me/logo), so a profile PATCH can
       // never point it at another tenant's key or orphan the stored object.
-      contact_email: dto.contactEmail ?? tenant.contact_email,
+      contact_email: emailChanged ? newEmail : tenant.contact_email,
       contact_phone: this.optionalText(dto.contactPhone, tenant.contact_phone),
       country_id: dto.countryId ?? tenant.country_id,
       default_currency: dto.defaultCurrency ?? tenant.default_currency,
@@ -171,7 +205,96 @@ export class TenantService {
         tenant.commercial_registration_number,
     });
 
-    return this.tenants.save(tenant);
+    if (!emailChanged) {
+      return this.tenants.save(tenant);
+    }
+
+    let rekeyedUserId: string | null = null;
+    const saved = await this.dataSource
+      .transaction(async (manager) => {
+        const result = await manager.save(tenant);
+        rekeyedUserId = await this.syncOwnerLoginEmail(
+          manager,
+          tenant.id,
+          oldEmail,
+          newEmail,
+        );
+        return result;
+      })
+      .catch((err: unknown) => {
+        if (isUniqueViolation(err)) {
+          throw new AppError(ErrorCode.CONFLICT, {
+            message: 'This email is already registered to another account',
+            cause: err,
+          });
+        }
+        throw err;
+      });
+
+    if (rekeyedUserId) {
+      // After commit: the owner signs in again with the new address.
+      await this.dataSource.getRepository(RefreshToken).update(
+        { user: { id: rekeyedUserId }, revoked_at: IsNull() },
+        { revoked_at: new Date() },
+      );
+    }
+    await this.activityAudit.record({
+      tenantId: tenant.id,
+      actorUserId,
+      action: 'tenant.contact_email_changed',
+      entityType: 'tenants',
+      entityId: tenant.id,
+      before: { email: oldEmail, loginUserUpdated: rekeyedUserId !== null },
+      after: { email: newEmail, loginUserUpdated: rekeyedUserId !== null },
+    });
+    return saved;
+  }
+
+  /**
+   * Re-keys the owner login that matched the old contact email on the caller's
+   * transaction. Returns that user's id, or null when no login matched.
+   */
+  private async syncOwnerLoginEmail(
+    manager: EntityManager,
+    tenantId: string,
+    oldEmail: string | null,
+    newEmail: string,
+  ): Promise<string | null> {
+    if (!oldEmail) return null;
+
+    const rows: Array<{ id: string }> = await manager.query(
+      `SELECT u.id FROM users u
+         INNER JOIN user_roles ur ON ur."userId" = u.id
+         INNER JOIN roles r ON r.id = ur."roleId"
+        WHERE u."tenantId" = $1 AND r.slug = $2
+          AND LOWER(u.email) = $3 AND u.deleted_at IS NULL
+        LIMIT 1 FOR UPDATE OF u`,
+      [tenantId, ROLE.OWNER, oldEmail.trim().toLowerCase()],
+    );
+    const ownerId = rows[0]?.id;
+    if (!ownerId) return null;
+
+    const clash = await manager
+      .getRepository(User)
+      .createQueryBuilder('o')
+      .select('o.id')
+      .where('LOWER(o.email) = :email', { email: newEmail })
+      .andWhere('o.id <> :id', { id: ownerId })
+      .getOne();
+    if (clash) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: 'This email is already registered to another account',
+      });
+    }
+
+    await manager.getRepository(User).update({ id: ownerId }, { email: newEmail });
+    await manager
+      .createQueryBuilder()
+      .update(PasswordReset)
+      .set({ used_at: new Date() })
+      .where('"userId" = :userId AND used_at IS NULL', { userId: ownerId })
+      .execute();
+    return ownerId;
   }
 
   // ----------------------------------------------------------------------- //
@@ -472,11 +595,16 @@ export class TenantService {
     }
   }
 
-  private async assertContactEmailAvailable(email: string): Promise<void> {
-    const exists = await this.tenants.findOne({
-      where: { contact_email: email },
-    });
-    if (exists) {
+  private async assertContactEmailAvailable(
+    email: string,
+    exceptTenantId?: string,
+  ): Promise<void> {
+    const qb = this.tenants
+      .createQueryBuilder('t')
+      .select('t.id')
+      .where('LOWER(t.contact_email) = :email', { email: email.toLowerCase() });
+    if (exceptTenantId) qb.andWhere('t.id <> :id', { id: exceptTenantId });
+    if (await qb.getOne()) {
       throw new AppError(ErrorCode.CONFLICT, {
         message: 'This contact email is already in use',
       });

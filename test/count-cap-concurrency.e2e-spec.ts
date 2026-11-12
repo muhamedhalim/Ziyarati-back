@@ -32,6 +32,8 @@ import {
 import { CustomerService } from '../src/modules/crm/customer.service';
 import { BranchService } from '../src/modules/tenant/branch.service';
 import { FileUploadService } from '../src/modules/platform/file-upload.service';
+import { StorageService } from '../src/modules/storage/storage.service';
+import { installInMemoryS3 } from './utils/in-memory-s3';
 
 const PARALLEL = 10;
 const FREE_SLOTS = 2;
@@ -41,6 +43,7 @@ describe('Count-cap concurrency (BAO-06, container-backed) — real Postgres', (
   let customers: CustomerService;
   let branches: BranchService;
   let files: FileUploadService;
+  let storage: StorageService;
 
   beforeAll(async () => {
     e2e = await createE2eApp();
@@ -50,6 +53,9 @@ describe('Count-cap concurrency (BAO-06, container-backed) — real Postgres', (
     customers = get(CustomerService);
     branches = get(BranchService);
     files = get(FileUploadService);
+    // SUB-09: storage is metered on the bytes actually stored, so the upload path is the real one.
+    installInMemoryS3(e2e.app);
+    storage = get(StorageService);
   }, 90_000);
 
   afterAll(async () => {
@@ -145,27 +151,65 @@ describe('Count-cap concurrency (BAO-06, container-backed) — real Postgres', (
     await cleanup(owner);
   });
 
-  it('uploaded files (bytes): ten concurrent registrations with room for two admit exactly two', async () => {
+  it('stored bytes: ten concurrent uploads with room for two admit exactly two', async () => {
     const owner = await createSubscribedOwnerFixture(e2e, 'cap-files', {});
     const size = 1000;
     await setPlan(owner.planId, 'max_storage_bytes', size * FREE_SLOTS);
     await setPlan(owner.planId, 'max_uploaded_files', size * FREE_SLOTS);
+    const pdf = () => {
+      const b = Buffer.alloc(size, 0x20);
+      Buffer.from(`%PDF-1.4
+%${randomUUID()}
+`).copy(b);
+      return b;
+    };
 
     const { ok, refused, other } = await settle(
-      Array.from({ length: PARALLEL }, (_, i) =>
-        files.register(owner.tenantId, {
-          file_name: `cap-${i}.pdf`,
-          file_url: `https://files.example.com/${randomUUID()}.pdf`,
-          file_type: 'application/pdf',
-          file_size: size,
-        } as never),
+      Array.from({ length: PARALLEL }, () =>
+        storage.upload({
+          tenantId: owner.tenantId,
+          docType: 'cap_files',
+          originalName: 'cap.pdf',
+          mimeType: 'application/pdf',
+          size,
+          buffer: pdf(),
+        }),
       ),
     );
 
     expect(other.map((o) => (o as PromiseRejectedResult).reason)).toEqual([]);
     expect(ok).toBe(FREE_SLOTS);
     expect(refused).toBe(PARALLEL - FREE_SLOTS);
-    expect(await count('file_uploads', owner.tenantId)).toBe(FREE_SLOTS);
+    expect(
+      Number(
+        (
+          await e2e.dataSource.query(
+            `SELECT bytes FROM tenant_storage_usage WHERE tenant_id = $1`,
+            [owner.tenantId],
+          )
+        )[0].bytes,
+      ),
+    ).toBe(size * FREE_SLOTS);
+    await cleanup(owner);
+  });
+
+  it('registered files: the declared size is not a way to consume or dodge the cap', async () => {
+    const owner = await createSubscribedOwnerFixture(e2e, 'cap-register', {});
+    await setPlan(owner.planId, 'max_storage_bytes', 1000);
+    await setPlan(owner.planId, 'max_uploaded_files', 1000);
+    const results = await settle(
+      Array.from({ length: PARALLEL }, (_, i) =>
+        files.register(owner.tenantId, {
+          file_name: `ref-${i}.pdf`,
+          file_url: `https://files.example.com/${randomUUID()}.pdf`,
+          file_type: 'application/pdf',
+          file_size: 40_000_000, // far over the cap, but nothing is stored by it
+        } as never),
+      ),
+    );
+    expect(results.other.map((o) => (o as PromiseRejectedResult).reason)).toEqual([]);
+    expect(results.ok).toBe(PARALLEL);
+    expect(await count('file_uploads', owner.tenantId)).toBe(PARALLEL);
     await cleanup(owner);
   });
 

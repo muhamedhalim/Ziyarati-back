@@ -69,8 +69,35 @@ export function installInMemoryS3(app: INestApplication): InMemoryS3 {
         }
         case 'ListObjectsV2Command': {
           const prefix = String(input.Prefix ?? '');
-          const keys = [...state.objects.keys()].filter((k) => k.startsWith(prefix));
-          return { Contents: keys.map((Key) => ({ Key })), IsTruncated: false, KeyCount: keys.length };
+          const delimiter = input.Delimiter as string | undefined;
+          const all = [...state.objects.keys()].filter((k) => k.startsWith(prefix)).sort();
+          if (delimiter) {
+            // Top-level listing: folders collapse into CommonPrefixes, loose objects stay in Contents.
+            const folders = new Set<string>();
+            const loose: string[] = [];
+            for (const k of all) {
+              const rest = k.slice(prefix.length);
+              const at = rest.indexOf(delimiter);
+              if (at === -1) loose.push(k);
+              else folders.add(prefix + rest.slice(0, at + 1));
+            }
+            return {
+              CommonPrefixes: [...folders].map((Prefix) => ({ Prefix })),
+              Contents: loose.map((Key) => ({ Key, Size: state.objects.get(Key)!.body.length })),
+              IsTruncated: false,
+            };
+          }
+          // Paged like the real API so a resumable listing can be exercised: the token is the offset.
+          const start = Number(input.ContinuationToken ?? 0);
+          const size = Number(input.MaxKeys ?? 1000);
+          const page = all.slice(start, start + size);
+          const more = start + size < all.length;
+          return {
+            Contents: page.map((Key) => ({ Key, Size: state.objects.get(Key)!.body.length })),
+            IsTruncated: more,
+            NextContinuationToken: more ? String(start + size) : undefined,
+            KeyCount: page.length,
+          };
         }
         case 'ListObjectVersionsCommand': {
           const prefix = String(input.Prefix ?? '');

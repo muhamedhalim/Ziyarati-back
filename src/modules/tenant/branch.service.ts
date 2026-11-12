@@ -16,6 +16,7 @@ import { COUNT_LIMIT } from '../subscription-billing/usage-metric';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { BranchCity, BranchCityService } from './branch-city.service';
+import { countResource } from '../subscription-billing/resource-counts';
 
 /** A branch plus its resolved city (`null` when none is recorded). */
 export type BranchWithCity = Branch & { city: BranchCity | null };
@@ -79,10 +80,8 @@ export class BranchService {
     const saved = await this.usage.withCountCap(
       tenantId,
       [{ column: COUNT_LIMIT.BRANCHES }],
-      (manager) =>
-        manager
-          .getRepository(Branch)
-          .count({ where: { tenant: { id: tenantId } } }),
+      // The one counting rule (resource-counts.ts) the usage dashboards read too.
+      (manager) => countResource(manager, tenantId, 'branches'),
       (manager) => manager.getRepository(Branch).save(branch),
     );
     return this.withCity(saved);

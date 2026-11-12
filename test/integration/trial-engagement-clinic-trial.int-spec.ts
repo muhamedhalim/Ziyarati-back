@@ -979,3 +979,90 @@ describe('clinic trial — the provider’s answer reaches the ledger (SUB-11)',
     },
   );
 });
+
+// ═════════════════════════════════════════════════════════════════════════════
+
+describe('clinic trial — after the one-time paid activation (SUB-01 / D4)', () => {
+  /** The two writes the activation makes for a clinic that must be given a fresh window. */
+  async function activate(tenantId: string) {
+    await ds.query(
+      `UPDATE tenants SET trial_started_at = $2, trial_ends_at = $3 WHERE id = $1`,
+      [tenantId, T0, at(14)],
+    );
+    await ds.query(
+      `DELETE FROM trial_engagement_messages WHERE tenant_id = $1 AND subscription_id IS NULL`,
+      [tenantId],
+    );
+  }
+
+  runIf(
+    'an existing clinic whose old window already sent everything gets the whole calendar again for its new window',
+    async () => {
+      const oldStart = at(-60);
+      const c = await seedWindowClinic({
+        window: { startsAt: oldStart, endsAt: new Date(oldStart.getTime() + 14 * DAY_MS) },
+      });
+      // Its earlier window ran its course (the ledger now holds the whole old sequence as SENT).
+      for (let step = 0; step <= 30; step++) {
+        const now = new Date(oldStart.getTime() + (0.01 + step * 0.5) * DAY_MS);
+        await service.sweep({ now });
+        await deliverPending(now);
+      }
+      expect(stagesOf(await winLedger(c.tenantId))).toEqual(['WELCOME', 'DAY_7', 'DAY_10', 'DAY_13', 'ENDED']);
+      queued.length = 0;
+
+      await activate(c.tenantId);
+
+      for (let step = 0; step <= 30; step++) {
+        const now = at(0.01 + step * 0.5);
+        await service.sweep({ now });
+        await deliverPending(now);
+      }
+      const rows = await winLedger(c.tenantId);
+      expect(stagesOf(rows)).toEqual(['WELCOME', 'DAY_7', 'DAY_10', 'DAY_13', 'ENDED']);
+      expect(rows.every((r: { status: string }) => r.status === 'SENT')).toBe(true);
+      // Due on the NEW window's days, not the old ones.
+      expect(rows.map((r: { due_at: Date }) => (new Date(r.due_at).getTime() - T0.getTime()) / DAY_MS)).toEqual([
+        0, 7, 10, 13, 14,
+      ]);
+      expect(queued.map((q) => q.variables.stage)).toEqual(['WELCOME', 'REMINDER', 'ENDING', 'ENDING', 'ENDED']);
+    },
+  );
+
+  runIf(
+    'without clearing the old rows the new window would get nothing - the reason the activation clears them',
+    async () => {
+      const oldStart = at(-60);
+      const c = await seedWindowClinic({
+        window: { startsAt: oldStart, endsAt: new Date(oldStart.getTime() + 14 * DAY_MS) },
+      });
+      for (let step = 0; step <= 30; step++) {
+        const now = new Date(oldStart.getTime() + (0.01 + step * 0.5) * DAY_MS);
+        await service.sweep({ now });
+        await deliverPending(now);
+      }
+      queued.length = 0;
+      // Window restarted, ledger left as it was:
+      await ds.query(`UPDATE tenants SET trial_started_at = $2, trial_ends_at = $3 WHERE id = $1`, [c.tenantId, T0, at(14)]);
+      for (let step = 0; step <= 30; step++) {
+        const now = at(0.01 + step * 0.5);
+        await service.sweep({ now });
+        await deliverPending(now);
+      }
+      expect(queued).toHaveLength(0);
+    },
+  );
+
+  runIf(
+    'a clinic the activation did not give a window (it holds a paid plan, or a grant) gets no trial messages',
+    async () => {
+      const c = await seedWindowClinic({ window: null });
+      for (let step = 0; step <= 30; step++) {
+        const now = at(0.01 + step * 0.5);
+        await service.sweep({ now });
+        await deliverPending(now);
+      }
+      expect(await winLedger(c.tenantId)).toHaveLength(0);
+    },
+  );
+});

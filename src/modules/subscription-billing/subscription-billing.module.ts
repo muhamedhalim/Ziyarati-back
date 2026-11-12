@@ -68,6 +68,8 @@ import { PublicPlansController } from './public-plans.controller';
 import { FeatureGuard } from './guards/feature.guard';
 import { SubscriptionAccessGuard } from './guards/subscription-access.guard';
 import { PlatformBillingBootstrap } from './platform-billing.bootstrap';
+import { StorageModule } from '../storage/storage.module';
+import { StorageQuotaBinding } from './storage-quota.binding';
 import {
   PAYMENT_PROVIDER,
   type PaymentProvider,
@@ -135,6 +137,8 @@ export function resolveSubscriptionPaymentProvider(
     // `FileUploadService` applies the plan's `max_storage_bytes` /
     // `max_uploaded_files` caps via `UsageService`.
     forwardRef(() => PlatformModule),
+    // SUB-09: the storage ledger whose byte ceiling this module supplies (StorageQuotaBinding).
+    StorageModule,
     // PaymentsConfig + the single TapApiClient. A module of its own because
     // PaymentsModule imports THIS module (it settles invoices from webhooks).
     PaymentsCoreModule,
@@ -172,6 +176,7 @@ export function resolveSubscriptionPaymentProvider(
     PendingPaymentExpiryService,
     ScheduledPlanChangeService,
     UsageService,
+    StorageQuotaBinding,
     TenantUsageLimitOverrideService,
     FeatureFlagService,
     FeatureCatalogService,

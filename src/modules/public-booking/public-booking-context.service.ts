@@ -16,6 +16,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { describeToday } from '../ai/prompt/turn-clock';
 import { isIsoInstant, promptLine } from '../ai/prompt/untrusted-text';
 import { safeZone } from '../scheduling/timezone.util';
+import { CLINIC_HAS_PLATFORM_ACCESS } from '../public-discovery/public-eligibility';
 
 /** How far the caller needs the selection to have progressed. */
 export type BookingStep =
@@ -176,6 +177,7 @@ export class PublicBookingContextService {
           AND t.is_active = true
           AND t.deleted_at IS NULL
           AND COALESCE(ts.public_booking_enabled, false) = true
+          AND ${CLINIC_HAS_PLATFORM_ACCESS}
         LIMIT 1`,
       [branchId],
     );
@@ -218,6 +220,7 @@ export class PublicBookingContextService {
           AND t.is_active = true
           AND t.deleted_at IS NULL
           AND COALESCE(ts.public_booking_enabled, false) = true
+          AND ${CLINIC_HAS_PLATFORM_ACCESS}
         LIMIT 1`,
       [clinicId],
     );
@@ -458,6 +461,7 @@ export class PublicBookingContextService {
           AND t.is_active = true
           AND t.deleted_at IS NULL
           AND COALESCE(ts.public_booking_enabled, false) = true
+          AND ${CLINIC_HAS_PLATFORM_ACCESS}
         LIMIT 1`,
       [branchId],
     );
@@ -485,6 +489,7 @@ export class PublicBookingContextService {
           AND t.is_active = true
           AND t.deleted_at IS NULL
           AND COALESCE(ts.public_booking_enabled, false) = true
+          AND ${CLINIC_HAS_PLATFORM_ACCESS}
         LIMIT 1`,
       [clinicId],
     );

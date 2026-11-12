@@ -24,6 +24,7 @@ import { AiKnowledgeIngestionService } from './ingestion/ai-knowledge-ingestion.
 import { splitIntoChunks } from './ingestion/text-splitter';
 import { AiBatchService } from './batch/ai-batch.service';
 import { resolveDefaultAgentId } from './default-agent.util';
+import { countResource } from '../subscription-billing/resource-counts';
 import { AiExecutionPolicyService } from './execution/ai-execution-policy.service';
 import {
   AI_EXECUTION_MODE,
@@ -169,19 +170,16 @@ export class AiTrainingFileService {
     );
   }
 
-  /** Sum of `file_size` across this tenant's training files — mirrors `FileUploadService.usedBytes`. */
-  private async usedBytes(
+  /** Bytes of this tenant's training sources, by the one counting rule the usage dashboards read too. */
+  private usedBytes(
     tenantId: string,
     manager?: EntityManager,
   ): Promise<number> {
-    const repo = manager ? manager.getRepository(AiTrainingFile) : this.files;
-    const row = await repo
-      .createQueryBuilder('f')
-      .innerJoin('f.tenant', 't')
-      .where('t.id = :tenantId', { tenantId })
-      .select('COALESCE(SUM(f.file_size), 0)', 'bytes')
-      .getRawOne<{ bytes: string }>();
-    return Number(row?.bytes ?? 0);
+    return countResource(
+      manager ?? this.files.manager,
+      tenantId,
+      'trainingFiles',
+    );
   }
 
   async upload(
@@ -273,7 +271,8 @@ export class AiTrainingFileService {
         fileName: (file.originalname || stored.filename).slice(0, 255),
         fileUrl: stored.storageKey,
         fileType: MIME_TO_TYPE[file.mimetype] ?? 'TXT',
-        fileSize: file.size,
+        // SUB-09: the size of what was stored, as measured by the storage gateway.
+        fileSize: stored.size,
         agentId,
       });
     } catch (err) {

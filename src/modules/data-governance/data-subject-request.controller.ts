@@ -22,6 +22,7 @@ import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
+import { PrivacyLockPolicyGuard } from './privacy-lock-policy.guard';
 
 import { DataSubjectRequestService } from './data-subject-request.service';
 import {
@@ -38,7 +39,8 @@ import {
  * OWNER / MANAGER only, on top of the CRM permission: erasing a patient is not a
  * front-desk action. A clinic must be able to honour a request even when its
  * subscription has lapsed, so this is `CORE_WORKSPACE` (always on), not a
- * togglable capability.
+ * togglable capability - but only for the OWNER while the clinic is locked for
+ * billing (`PrivacyLockPolicyGuard`: the one narrow exception to a full lock).
  *
  * Every call takes the tenant from the authenticated context — never from the
  * request — and the service re-checks that the patient belongs to it.
@@ -47,7 +49,12 @@ import {
 @ApiBearerAuth('JWT-auth')
 @NoEntitlementRequired(FeatureKey.CORE_WORKSPACE)
 @Controller('privacy/requests')
-@UseGuards(RolesGuard, PermissionsGuard, ActiveTenantGuard)
+@UseGuards(
+  RolesGuard,
+  PermissionsGuard,
+  ActiveTenantGuard,
+  PrivacyLockPolicyGuard,
+)
 @Roles(ROLE.OWNER, ROLE.MANAGER)
 export class DataSubjectRequestController {
   constructor(

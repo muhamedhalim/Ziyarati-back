@@ -21,6 +21,7 @@ import {
 
 import { AccessControlService } from './access-control.service';
 import { BillingService } from './billing.service';
+import { findPlanMisfits } from './plan-fit';
 import { computeNextPeriodEnd } from './subscription-period.util';
 import {
   graceEndsAtOf,
@@ -104,6 +105,32 @@ export class RenewalService {
     @Optional() private readonly access?: AccessControlService,
   ) {}
 
+  /**
+   * The plan the next period runs on: a scheduled downgrade wins - unless the clinic has grown past
+   * that plan since it was scheduled (SUB-17: a plan's caps only refuse NEW rows, so applying it would
+   * leave the clinic silently above its limits). Then the current plan keeps billing, the downgrade
+   * stays scheduled, and it goes through on the first renewal at which the clinic fits.
+   */
+  private async nextPeriodPlan(
+    subscription: Subscription,
+  ): Promise<Subscription['plan']> {
+    const pending = subscription.pending_plan;
+    const tenantId = subscription.tenant?.id;
+    if (!pending || !tenantId) return pending ?? subscription.plan;
+    const misfits = await findPlanMisfits(
+      this.subscriptions.manager,
+      tenantId,
+      pending,
+    );
+    if (misfits.length === 0) return pending;
+    this.logger.warn(
+      `Scheduled downgrade not applied on subscription ${subscription.id}: the clinic no longer fits "${pending.name}" (${misfits
+        .map((m) => `${m.limit} ${m.current}/${m.max}`)
+        .join(', ')}).`,
+    );
+    return subscription.plan;
+  }
+
   private graceDurationDays(): number {
     return resolveGraceDays(this.config);
   }
@@ -175,7 +202,7 @@ export class RenewalService {
   ): Promise<'settled' | 'declined' | 'pending' | 'skipped'> {
     // FIN-S4: a plan that costs nothing has nothing to charge. Issuing a 0.00
     // invoice only produced failed-payment mail and a slide into GRACE_EXPIRED.
-    const billedPlan = subscription.pending_plan ?? subscription.plan;
+    const billedPlan = await this.nextPeriodPlan(subscription);
     if (billedPlan && !(Number(billedPlan.price) > 0)) {
       return (await this.extendFreePeriod(subscription, billedPlan))
         ? 'settled'
@@ -289,7 +316,7 @@ export class RenewalService {
     );
 
     // The plan the next period runs on: a scheduled downgrade wins.
-    const billedPlan = subscription.pending_plan ?? subscription.plan!;
+    const billedPlan = (await this.nextPeriodPlan(subscription))!;
     const currency = await this.platformSettings.getTyped<string>(
       SettingKey.DEFAULT_CURRENCY,
     );

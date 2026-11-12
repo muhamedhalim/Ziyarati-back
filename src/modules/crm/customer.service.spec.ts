@@ -61,7 +61,13 @@ describe('CustomerService', () => {
           write: (m: unknown) => Promise<unknown>,
         ) => {
           const manager = {
-            query: identityLock,
+            // The cap count goes through the shared counting rule (a raw query on the manager);
+            // answer it from the mock repository's count, forward everything else (the lock).
+            query: jest.fn(async (sql: string, params?: unknown[]) =>
+              /FROM "customers"/.test(sql)
+                ? [{ n: String(await customers.count()) }]
+                : identityLock(sql, params),
+            ),
             getRepository: () => customers,
           };
           await count(manager);
@@ -99,10 +105,8 @@ describe('CustomerService', () => {
         expect.any(Function),
         expect.any(Function),
       );
-      // The count is read through the transaction's own repository.
-      expect(customers.count).toHaveBeenCalledWith({
-        where: { tenant: { id: TENANT } },
-      });
+      // The count is read by the shared counting rule, on the transaction's own manager.
+      expect(customers.count).toHaveBeenCalledTimes(1);
     });
 
     it('SUB-15: a bot-driven booking applies no patient cap, but still runs through the same transaction', async () => {

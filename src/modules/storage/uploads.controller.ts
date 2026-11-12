@@ -162,6 +162,9 @@ export class UploadsController {
       mimeType: file.mimetype,
       size: file.size,
       buffer: file.buffer,
+      // SUB-09: verification documents are uploaded BEFORE a clinic has a plan, and must stay
+      // uploadable whatever its billing state; counted, never refused.
+      quota: 'exempt',
     });
 
     try {

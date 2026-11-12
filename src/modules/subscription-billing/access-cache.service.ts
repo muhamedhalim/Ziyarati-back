@@ -192,12 +192,37 @@ export class AccessCacheService
   invalidate(tenantId: string): void {
     this.entries.delete(tenantId);
     this.publish(tenantId);
+    this.notify(tenantId);
   }
 
   /** Drops everything — for platform-wide changes such as billing mode. */
   invalidateAll(): void {
     this.entries.clear();
     this.publish('*');
+    this.notify('*');
+  }
+
+  /**
+   * Lets a derived read model (e.g. the public-discovery eligibility table) re-derive itself when
+   * a decision may have changed - on this replica for a local write, and for a remote one
+   * (`'*'` = everything). Listener errors never reach the mutation that triggered the bust.
+   */
+  onInvalidate(listener: (tenantId: string | '*') => void): void {
+    this.listeners.push(listener);
+  }
+
+  private readonly listeners: Array<(tenantId: string | '*') => void> = [];
+
+  private notify(tenantId: string | '*'): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(tenantId);
+      } catch (err) {
+        this.logger.warn(
+          `access invalidation listener failed: ${(err as Error)?.message}`,
+        );
+      }
+    }
   }
 
   private publish(tenantId: string): void {
@@ -215,8 +240,10 @@ export class AccessCacheService
   private applyRemoteInvalidation(payload: string): void {
     if (payload === '*') {
       this.entries.clear();
+      this.notify('*');
       return;
     }
     this.entries.delete(payload);
+    this.notify(payload);
   }
 }

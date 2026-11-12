@@ -1,6 +1,6 @@
 import { forwardRef, Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, FindOptionsWhere, Repository } from 'typeorm';
+import { FindOptionsWhere, Repository } from 'typeorm';
 
 import { FileUpload } from '../../entities/System/FileUpload';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
@@ -12,6 +12,7 @@ import { QueryFileUploadsDto } from './dto/query-file-uploads.dto';
 import { SystemSettingService } from './system-setting.service';
 import { SettingKey } from './settings.registry';
 import { UsageService } from '../subscription-billing/usage.service';
+import { StorageLedgerService } from '../storage/storage-ledger.service';
 
 /**
  * File upload METADATA tracking (`file_uploads`).
@@ -22,6 +23,10 @@ import { UsageService } from '../subscription-billing/usage.service';
  *
  * Limits (max file size, per-tenant quota) are read from the typed settings
  * registry at call time so they can be changed without a restart.
+ *
+ * SUB-09: `file_size` here is a number the CLIENT declared about a reference we do
+ * not hold, so it never counts toward a clinic's storage quota. The quota is judged
+ * on the storage ledger — the bytes the server actually put in the bucket.
  */
 @Injectable()
 export class FileUploadService {
@@ -38,6 +43,7 @@ export class FileUploadService {
     // already used between WhatsappModule and NotificationsModule.
     @Inject(forwardRef(() => UsageService))
     private readonly usage: UsageService,
+    private readonly ledger: StorageLedgerService,
   ) {}
 
   async register(
@@ -59,10 +65,9 @@ export class FileUploadService {
         message: `File size exceeds the ${maxFileSizeMb} MB limit`,
       });
     }
-    // Best-effort quota: size is client-claimed (no storage integration here), so
-    // this is an advisory cap until a real storage provider reports actual bytes.
-    const used = await this.usedBytes(tenantId);
-    if (used + size > tenantQuotaBytes) {
+    // The platform ceiling, on REAL stored bytes (the claimed size above is never added).
+    const used = await this.ledger.usedBytes(tenantId);
+    if (used > tenantQuotaBytes) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: 'Tenant storage quota exceeded',
         publicContext: { usedBytes: used, quotaBytes: tenantQuotaBytes },
@@ -78,13 +83,14 @@ export class FileUploadService {
     //
     // `uploadedFiles` is also a byte-size cap (Pricing Catalog: priced per GB) —
     // same bytes as `storageBytes`, just a separately-configurable plan ceiling,
-    // so ONE count serves both caps. Counted UNDER a per-tenant lock with the insert
-    // in the same transaction (BAO-06): concurrent uploads cannot all pass on
-    // the same stale total.
+    // so ONE count serves both caps: the ledger's real total. Counted UNDER a
+    // per-tenant lock with the insert in the same transaction (BAO-06). This row
+    // stores nothing (the file lives wherever `file_url` points), so it adds 0 bytes
+    // — it is refused only when the clinic's real storage is already over its cap.
     return this.usage.withCountCap(
       tenantId,
       [{ resource: 'storageBytes' }, { resource: 'uploadedFiles' }],
-      (manager) => this.usedBytes(tenantId, manager),
+      (manager) => this.ledger.usedBytes(tenantId, manager),
       (manager) => {
         const repo = manager.getRepository(FileUpload);
         return repo.save(
@@ -98,7 +104,7 @@ export class FileUploadService {
           }),
         );
       },
-      size,
+      0,
     );
   }
 
@@ -122,20 +128,6 @@ export class FileUploadService {
         message: 'file_url host is not allowed',
       });
     }
-  }
-
-  private async usedBytes(
-    tenantId: string,
-    manager?: EntityManager,
-  ): Promise<number> {
-    const repo = manager ? manager.getRepository(FileUpload) : this.files;
-    const row = await repo
-      .createQueryBuilder('f')
-      .innerJoin('f.tenant', 't')
-      .where('t.id = :tenantId', { tenantId })
-      .select('COALESCE(SUM(f.file_size), 0)', 'bytes')
-      .getRawOne<{ bytes: string }>();
-    return Number(row?.bytes ?? 0);
   }
 
   async remove(tenantId: string, id: string) {
@@ -193,7 +185,10 @@ export class FileUploadService {
 
     return {
       totalFiles: Number(totals?.count ?? 0),
-      totalBytes: Number(totals?.bytes ?? 0),
+      // SUB-09: the bytes the server actually stored (the ledger), not the sum of declared sizes.
+      totalBytes: await this.ledger.usedBytes(tenantId),
+      // What the registered references CLAIM — informational only, never used for a limit.
+      declaredBytes: Number(totals?.bytes ?? 0),
       byType: byType.map((r) => ({
         fileType: r.fileType,
         count: Number(r.count),

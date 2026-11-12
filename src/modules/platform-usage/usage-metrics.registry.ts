@@ -22,7 +22,9 @@
  * (single source of truth) — this registry only supplies counts + presentation.
  */
 
+import { RESOURCE_COUNT_RULES } from '../subscription-billing/resource-counts';
 import { RESOURCE_LIMIT_MAP } from '../subscription-billing/usage-metric';
+import type { ResourceMetric } from '../subscription-billing/usage-metric';
 
 export type MetricKind = 'quota' | 'count' | 'activity';
 export type MetricUnit = 'tokens' | 'count' | 'bytes';
@@ -70,6 +72,23 @@ export interface UsageMetricDef {
 // Relation FK convention (TypeORM default): `@ManyToOne(() => Tenant)` → "tenantId".
 const T = '"tenantId"';
 
+/**
+ * The live-count source of a plan-capped resource, taken from the SAME rule the enforcement seam
+ * applies (`RESOURCE_COUNT_RULES`), so the dashboard can never show a different figure than the one
+ * a create is refused on.
+ */
+function enforcedSource(metric: ResourceMetric): MetricSource {
+  const rule = RESOURCE_COUNT_RULES[metric];
+  if (!rule) throw new Error(`no count rule for resource "${metric}"`);
+  return {
+    table: rule.table,
+    tenantColumn: rule.tenantColumn,
+    measure: rule.measure,
+    timeColumn: rule.timeColumn,
+    where: rule.where,
+  };
+}
+
 export const USAGE_METRICS: Record<string, UsageMetricDef> = {
   // ── Metered quotas (subscription_usage accumulators) ─────────────────────
   aiTokens: {
@@ -100,15 +119,15 @@ export const USAGE_METRICS: Record<string, UsageMetricDef> = {
   },
   branches: {
     key: 'branches', label: 'Branches', kind: 'count', unit: 'count', drilldown: false, countable: true,
-    source: { table: 'branches', tenantColumn: T, measure: 'COUNT(*)', timeColumn: 'created_at' },
+    source: enforcedSource('branches'),
   },
   employees: {
     key: 'employees', label: 'Employees', kind: 'count', unit: 'count', drilldown: false, countable: true,
-    source: { table: 'users', tenantColumn: T, measure: 'COUNT(*)', timeColumn: 'created_at' },
+    source: enforcedSource('employees'),
   },
   customers: {
     key: 'customers', label: 'Active Customers', kind: 'count', unit: 'count', drilldown: true, countable: true,
-    source: { table: 'customers', tenantColumn: T, measure: 'COUNT(*)', timeColumn: 'created_at' },
+    source: enforcedSource('customers'),
   },
   crmContacts: {
     key: 'crmContacts', label: 'CRM Contacts', kind: 'count', unit: 'count', drilldown: true, countable: true,
@@ -120,11 +139,11 @@ export const USAGE_METRICS: Record<string, UsageMetricDef> = {
   },
   storageBytes: {
     key: 'storageBytes', label: 'Storage Used', kind: 'count', unit: 'bytes', drilldown: true, countable: true,
-    source: { table: 'file_uploads', tenantColumn: T, measure: 'COALESCE(SUM(file_size),0)', timeColumn: 'created_at' },
+    source: enforcedSource('storageBytes'),
   },
   uploadedFiles: {
     key: 'uploadedFiles', label: 'Uploaded Files', kind: 'count', unit: 'bytes', drilldown: true, countable: true,
-    source: { table: 'file_uploads', tenantColumn: T, measure: 'COALESCE(SUM(file_size),0)', timeColumn: 'created_at' },
+    source: enforcedSource('uploadedFiles'),
   },
   apiCalls: {
     key: 'apiCalls', label: 'API Calls', kind: 'count', unit: 'count', drilldown: true, countable: true,
@@ -149,11 +168,11 @@ export const USAGE_METRICS: Record<string, UsageMetricDef> = {
   },
   knowledgeBaseFiles: {
     key: 'knowledgeBaseFiles', label: 'Knowledge Base Files', kind: 'count', unit: 'count', drilldown: true, countable: true,
-    source: { table: 'ai_knowledge_bases', tenantColumn: T, measure: 'COUNT(*)', timeColumn: 'created_at' },
+    source: enforcedSource('knowledgeBaseFiles'),
   },
   trainingFiles: {
     key: 'trainingFiles', label: 'Training Files', kind: 'count', unit: 'bytes', drilldown: true, countable: true,
-    source: { table: 'ai_training_files', tenantColumn: T, measure: 'COALESCE(SUM(file_size),0)', timeColumn: 'created_at' },
+    source: enforcedSource('trainingFiles'),
   },
 };
 

@@ -1,4 +1,11 @@
-import { Controller, Get, Param, Query, Res } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  Query,
+  Res,
+  UseInterceptors,
+} from '@nestjs/common';
 import type { Response } from 'express';
 import {
   ApiOkResponse,
@@ -9,6 +16,7 @@ import {
 import { Throttle } from '@nestjs/throttler';
 
 import { PublicDiscoveryService } from './public-discovery.service';
+import { PublicDiscoveryFreshnessInterceptor } from './public-discovery-freshness.interceptor';
 import { StorageService } from '../storage/storage.service';
 import { streamToResponse } from '../storage/stream-to-response';
 import { Public } from '../auth/decorators/public.decorator';
@@ -37,6 +45,7 @@ const AVATAR_SERVABLE_CONTENT_TYPE = /^image\/(jpeg|png|webp|gif)$/i;
  * discovery flow (find clinic → branches → doctors → services). No private data.
  */
 @ApiTags('Public Discovery')
+@UseInterceptors(PublicDiscoveryFreshnessInterceptor)
 @Controller('public/discovery')
 export class PublicDiscoveryController {
   constructor(

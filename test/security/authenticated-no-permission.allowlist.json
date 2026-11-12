@@ -103,5 +103,10 @@
     "method": "POST",
     "path": "/auth/mfa/disable",
     "reason": "Self-service: removes the caller's OWN factor; requires a currently valid code."
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/access-state",
+    "reason": "Self-service: the caller's OWN clinic's platform-access state (trial / active / grace / locked), resolved from the authenticated tenant context with no id parameter. Every signed-in clinic user needs it to render the lock screen, so it must work for a clinic that has NO access."
   }
 ]

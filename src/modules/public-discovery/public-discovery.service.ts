@@ -1,11 +1,13 @@
 import { effectivePriceSql } from '../services/service-pricing';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import { AppError, ErrorCode } from '../../common/errors';
 import { slugify } from '../../common/utils/slugify.util';
 import { AvailabilityService } from '../scheduling/availability.service';
 import { DEFAULT_CHANGE_WINDOW_HOURS } from '../patient-actions/patient-change-window.service';
+import { CLINIC_HAS_PLATFORM_ACCESS } from './public-eligibility';
+import { PublicDiscoveryAccessService } from './public-discovery-access.service';
 
 const n = (v: unknown): number => {
   const x = Number(v);
@@ -45,7 +47,9 @@ const isUuid = (value: string): boolean => UUID_RE.test(value.trim());
 
 /**
  * The eligibility predicate every public query shares: an APPROVED, active,
- * non-deleted clinic that has explicitly opted in to public booking.
+ * non-deleted clinic that has explicitly opted in to public booking AND currently
+ * has operational platform access (a locked clinic - trial ended, subscription
+ * lapsed - is not offered to patients; SUB-18).
  *
  * `COALESCE(ts.public_booking_enabled, false)` makes a MISSING settings row mean
  * "not opted in" rather than "unset, therefore allowed" — the same fail-closed
@@ -55,7 +59,8 @@ const isUuid = (value: string): boolean => UUID_RE.test(value.trim());
 const ELIGIBLE_CLINIC = `t.approval_status = 'APPROVED'
    AND t.is_active = true
    AND t.deleted_at IS NULL
-   AND COALESCE(ts.public_booking_enabled, false) = true`;
+   AND COALESCE(ts.public_booking_enabled, false) = true
+   AND ${CLINIC_HAS_PLATFORM_ACCESS}`;
 
 /**
  * "Explicit configuration wins" — the branch-scoped service rule (D1).
@@ -133,7 +138,20 @@ export class PublicDiscoveryService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly availability: AvailabilityService,
+    /**
+     * Re-checks the REAL access decision for the one clinic a page or booking is about, so direct
+     * access to a locked clinic never waits on the eligibility table. Optional so unit tests that
+     * construct the service without billing keep working.
+     */
+    @Optional() private readonly clinicAccess?: PublicDiscoveryAccessService,
   ) {}
+
+  /** 404 - exactly like an unknown clinic - when this clinic is locked right now. */
+  private async assertClinicOpen(tenantId: string): Promise<void> {
+    if (this.clinicAccess && !(await this.clinicAccess.hasAccess(tenantId))) {
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Clinic not found' });
+    }
+  }
 
   /**
    * Cities that actually have something bookable in them — the first step of
@@ -355,6 +373,7 @@ export class PublicDiscoveryService {
     );
     if (!tenant[0])
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Clinic not found' });
+    await this.assertClinicOpen(tenant[0].id as string);
 
     // Every downstream query in this method is keyed on the RESOLVED uuid, not
     // the caller-supplied identifier — a slug lookup must not leak into the
@@ -493,6 +512,7 @@ export class PublicDiscoveryService {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Clinic not found' });
 
     const clinicId = tenant.id as string;
+    await this.assertClinicOpen(clinicId);
 
     const [
       branchRows,

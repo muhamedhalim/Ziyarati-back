@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 
+import { StorageLedgerReconcileService } from './storage-ledger-reconcile.service';
+import { StorageLedgerService } from './storage-ledger.service';
 import { StoragePurgeService } from './storage-purge.service';
 import { StorageService } from './storage.service';
 import { UploadsController } from './uploads.controller';
@@ -16,7 +18,18 @@ import { VerificationAuditModule } from '../verification-audit/verification-audi
 @Module({
   imports: [VerificationAuditModule],
   controllers: [UploadsController],
-  providers: [StoragePurgeService, StorageService],
-  exports: [StorageService, StoragePurgeService],
+  // SUB-09: the per-tenant storage ledger (real bytes) sits in front of every upload.
+  providers: [
+    StoragePurgeService,
+    StorageLedgerService,
+    StorageLedgerReconcileService,
+    StorageService,
+  ],
+  exports: [
+    StorageService,
+    StoragePurgeService,
+    StorageLedgerService,
+    StorageLedgerReconcileService,
+  ],
 })
 export class StorageModule {}

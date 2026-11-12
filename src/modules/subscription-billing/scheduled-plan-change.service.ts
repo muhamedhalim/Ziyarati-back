@@ -11,6 +11,7 @@ import {
 } from 'typeorm';
 
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
+import { SubscriptionPlan } from '../../entities/SaaS-Core/SubscriptionPlan';
 import { SubscriptionStatus } from '../../entities/enums';
 import { SubscriptionPlanChangedEvent } from '../../events/subscription.events';
 import {
@@ -19,6 +20,7 @@ import {
 } from '../platform/platform-admin-audit.service';
 
 import { AccessControlService } from './access-control.service';
+import { findPlanMisfits } from './plan-fit';
 
 /** Bounds one page of the sweep. Applied rows leave the filter; skipped ones are passed by id. */
 const PAGE_SIZE = 200;
@@ -132,6 +134,31 @@ export class ScheduledPlanChangeService {
     const toPlanId = s.pending_plan?.id;
     if (!toPlanId) return false;
     const fromPlanId = s.plan?.id;
+
+    // SUB-17: the downgrade was checked when it was scheduled; the clinic may have grown since. A plan's
+    // caps only refuse NEW rows, so applying it now would leave the clinic silently above its limits.
+    // Not applied (it stays scheduled and is re-checked by the next sweep).
+    const tenant = s.tenant?.id;
+    if (tenant) {
+      const target = await this.subscriptions.manager
+        .getRepository(SubscriptionPlan)
+        .findOne({ where: { id: toPlanId } });
+      if (target) {
+        const misfits = await findPlanMisfits(
+          this.subscriptions.manager,
+          tenant,
+          target,
+        );
+        if (misfits.length > 0) {
+          this.logger.warn(
+            `Scheduled downgrade not applied on subscription ${s.id}: the clinic no longer fits "${target.name}" (${misfits
+              .map((m) => `${m.limit} ${m.current}/${m.max}`)
+              .join(', ')}).`,
+          );
+          return false;
+        }
+      }
+    }
 
     const res = await this.subscriptions
       .createQueryBuilder()

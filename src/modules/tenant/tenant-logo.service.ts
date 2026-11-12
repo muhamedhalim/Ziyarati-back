@@ -91,6 +91,8 @@ export class TenantLogoService {
         mimeType: file.mimetype,
         size: file.size,
         buffer: file.buffer,
+        // SUB-09: counted, never refused - a logo must be settable regardless of billing.
+        quota: 'exempt',
       },
       CLINIC_LOGO_UPLOAD_POLICY,
     );

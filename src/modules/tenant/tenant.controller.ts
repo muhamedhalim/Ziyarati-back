@@ -436,7 +436,11 @@ Updates the mutable profile fields of the caller's own clinic.
   @Patch('me')
   @Roles(ROLE.OWNER)
   updateMyTenant(@Body() dto: UpdateTenantDto) {
-    return this.tenantService.updateProfile(this.ctx.requireTenantId(), dto);
+    return this.tenantService.updateProfile(
+      this.ctx.requireTenantId(),
+      dto,
+      this.ctx.getUser()?.id,
+    );
   }
 
   @ApiOperation({
@@ -778,7 +782,7 @@ must use the dedicated \`approve\`/\`reject\`/\`suspend\` actions.
   @Patch(':id')
   @Roles(ROLE.SUPER_ADMIN)
   update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateTenantDto) {
-    return this.tenantService.updateProfile(id, dto);
+    return this.tenantService.updateProfile(id, dto, this.ctx.getUser()?.id);
   }
 
   @ApiOperation({

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { createHash, randomUUID } from 'node:crypto';
@@ -15,6 +15,10 @@ import { cacheKeyPrefix } from '../../../queue/queue.constants';
 import { MetricsService } from '../../../metrics/metrics.service';
 import { AiCostLedgerService } from '../cost/ai-cost-ledger.service';
 import { scrubForEmbedding } from '../minimization/ai-minimizer';
+import { AppError, ErrorCode } from '../../../common/errors';
+import { UsageService } from '../../subscription-billing/usage.service';
+import { USAGE_METRIC } from '../../subscription-billing/usage-metric';
+import { estimateEmbeddingTokens } from './embedding-usage';
 
 /**
  * Binary Float32 encoding for a cached embedding vector (M5 —
@@ -71,6 +75,12 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
     // Optional (unit tests construct this provider without it); `MetricsModule`
     // is global, so Nest's real DI container always supplies a real instance.
     private readonly metrics?: MetricsService,
+    /**
+     * Embedding tokens are AI tokens: they are metered against the clinic's monthly `max_ai_tokens`
+     * allowance, in the same counter as chat (see `embedding-usage.ts` for the policy). Optional so
+     * unit tests can construct the provider without billing.
+     */
+    @Optional() private readonly usage?: UsageService,
   ) {
     const apiKey = config.get<string>('OPENAI_API_KEY');
     this.model = config.get<string>(
@@ -174,6 +184,46 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
     let tokens = 0;
     let providerAttempts = 0;
     const uniqueMisses = [...misses.values()];
+
+    // Embedding usage policy (see embedding-usage.ts). A clinic-initiated INDEXING call (kind CONTENT)
+    // reserves an estimate of its tokens atomically BEFORE the provider is paid, and is refused with
+    // USAGE_LIMIT_EXCEEDED when the allowance cannot cover it; the reservation is trued up to the
+    // provider's real count afterwards. A QUERY / MEMORY embedding belongs to a turn that was already
+    // admitted, so it is never refused - it is metered after the fact.
+    let reserved = 0;
+    let fundedBy: 'plan' | 'credit' | 'none' = 'plan';
+    if (uniqueMisses.length && this.usage && context.kind === 'CONTENT') {
+      reserved = estimateEmbeddingTokens(uniqueMisses.map((m) => m.text));
+      const admission = await this.usage.incrementIfWithinLimit(
+        tenantId,
+        USAGE_METRIC.AI_TOKENS,
+        reserved,
+      );
+      if (!admission.applied) {
+        throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
+          message: `Usage limit reached for ${USAGE_METRIC.AI_TOKENS} (${admission.used}/${admission.limit})`,
+          publicContext: {
+            metric: USAGE_METRIC.AI_TOKENS,
+            used: admission.used,
+            limit: admission.limit,
+            requested: reserved,
+          },
+        });
+      }
+      fundedBy = admission.fundedBy;
+    }
+    const releaseReservation = async (): Promise<void> => {
+      if (reserved <= 0 || !this.usage) return;
+      const amount = reserved;
+      reserved = 0;
+      await this.usage
+        .release(tenantId, USAGE_METRIC.AI_TOKENS, amount, fundedBy)
+        .catch((err: unknown) =>
+          this.logger.error(
+            `embedding reservation release failed: ${(err as Error)?.message}`,
+          ),
+        );
+    };
     if (uniqueMisses.length) {
       let res: Awaited<ReturnType<OpenAI['embeddings']['create']>>;
       let attempts: number;
@@ -220,14 +270,17 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
             costMicrousd: null,
           },
         });
+        await releaseReservation();
         throw err;
       }
       tokens = res.usage?.total_tokens ?? 0;
       providerAttempts = attempts;
       for (let i = 0; i < uniqueMisses.length; i += 1) {
         const vector = res.data[i]?.embedding as number[] | undefined;
-        if (!vector)
+        if (!vector) {
+          await releaseReservation();
           throw new Error('Embedding provider returned an incomplete batch');
+        }
         for (const index of uniqueMisses[i].indexes) vectors[index] = vector;
         await this.cacheSet(
           uniqueMisses[i].key,
@@ -238,7 +291,7 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
     }
 
     const quote = this.costs.quoteEmbedding(this.model, tokens);
-    await this.costs.record({
+    const ledgerWrite = await this.costs.record({
       tenantId,
       aiConversationId: context.aiConversationId,
       idempotencyKey: operationKey,
@@ -255,6 +308,7 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
       success: true,
       quote,
     });
+    await this.settleUsage(tenantId, tokens, reserved, fundedBy, ledgerWrite);
     if (providerAttempts > 1) {
       await this.costs.record({
         tenantId,
@@ -286,6 +340,45 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
       cacheMisses: uniqueMisses.length,
       providerAttempts,
     };
+  }
+
+  /**
+   * Bring the AI-token meter to what this operation really used. The cost ledger is idempotent per
+   * operation key, so an operation that was ALREADY recorded (a retried or replayed job with a stable
+   * key) is not charged twice; a ledger write that merely FAILED does not make the provider's bill
+   * disappear, so that is still charged. Never throws: the vectors are already paid for.
+   */
+  private async settleUsage(
+    tenantId: string,
+    tokens: number,
+    reserved: number,
+    fundedBy: 'plan' | 'credit' | 'none',
+    ledgerWrite: { inserted: boolean; failed?: boolean },
+  ): Promise<void> {
+    if (!this.usage || (tokens <= 0 && reserved <= 0)) return;
+    try {
+      const charge = ledgerWrite.inserted || ledgerWrite.failed ? tokens : 0;
+      const delta = charge - reserved;
+      if (delta > 0) {
+        await this.usage.increment(tenantId, USAGE_METRIC.AI_TOKENS, delta);
+        if (fundedBy === 'credit') {
+          await this.usage
+            .settleCreditRemainder(tenantId, USAGE_METRIC.AI_TOKENS, delta)
+            .catch(() => undefined);
+        }
+      } else if (delta < 0) {
+        await this.usage.release(
+          tenantId,
+          USAGE_METRIC.AI_TOKENS,
+          -delta,
+          fundedBy,
+        );
+      }
+    } catch (err) {
+      this.logger.error(
+        `embedding usage settlement failed (tenant ${tenantId}, ${tokens} tokens): ${(err as Error)?.message}`,
+      );
+    }
   }
 
   /**

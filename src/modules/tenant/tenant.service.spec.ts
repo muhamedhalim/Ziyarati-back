@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { DataSource } from 'typeorm';
+import { DataSource, QueryFailedError } from 'typeorm';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { TenantService } from './tenant.service';
@@ -16,6 +16,7 @@ import {
   createMockRepository,
   createMockEntityManager,
   createMockDataSource,
+  createMockQueryBuilder,
   MockRepository,
   MockDataSource,
   MockEntityManager,
@@ -88,7 +89,9 @@ describe('TenantService', () => {
 
     it('rejects a contact email already in use', async () => {
       tenants.findOne.mockResolvedValueOnce(null); // slug free
-      tenants.findOne.mockResolvedValueOnce({ id: 'existing' }); // email taken
+      const qb = createMockQueryBuilder();
+      qb.getOne.mockResolvedValueOnce({ id: 'existing' }); // email taken
+      tenants.createQueryBuilder.mockReturnValueOnce(qb);
       await expect(service.create(dto, 'admin-1')).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
     });
   });
@@ -386,6 +389,69 @@ describe('TenantService', () => {
       tenants.save.mockImplementationOnce(async (t: any) => t);
       const res = await service.updateProfile('ten-1', { name: 'New' } as any);
       expect(res).toEqual(expect.objectContaining({ name: 'New' }));
+    });
+
+    describe('contact email change also re-keys the owner login', () => {
+      const tenantRow = () => ({ id: 'ten-1', name: 'C', contact_email: 'Old@X.com' });
+      let refreshTokens: MockRepository;
+      let userRepo: MockRepository;
+
+      beforeEach(() => {
+        refreshTokens = createMockRepository();
+        userRepo = createMockRepository();
+        (dataSource as any).getRepository = jest.fn(() => refreshTokens);
+        manager.getRepository.mockImplementation(() => userRepo);
+        tenants.findOne.mockResolvedValueOnce(tenantRow());
+        manager.save.mockImplementation(async (t: any) => t);
+      });
+
+      it('writes a canonical email to the tenant AND the owner user, then revokes sessions', async () => {
+        manager.query.mockResolvedValueOnce([{ id: 'owner-1' }]);
+        const res = await service.updateProfile('ten-1', { contactEmail: ' New@X.com ' } as any, 'owner-1');
+
+        expect(res.contact_email).toBe('new@x.com');
+        expect(userRepo.update).toHaveBeenCalledWith({ id: 'owner-1' }, { email: 'new@x.com' });
+        expect(refreshTokens.update).toHaveBeenCalledTimes(1);
+      });
+
+      it('leaves the login untouched when no owner logs in with the old contact email', async () => {
+        manager.query.mockResolvedValueOnce([]);
+        await service.updateProfile('ten-1', { contactEmail: 'new@x.com' } as any, 'owner-1');
+
+        expect(userRepo.update).not.toHaveBeenCalled();
+        expect(refreshTokens.update).not.toHaveBeenCalled();
+      });
+
+      it('refuses an email already registered to another user and revokes nothing', async () => {
+        manager.query.mockResolvedValueOnce([{ id: 'owner-1' }]);
+        const qb = createMockQueryBuilder();
+        qb.getOne.mockResolvedValueOnce({ id: 'someone-else' });
+        userRepo.createQueryBuilder.mockReturnValueOnce(qb);
+
+        await expect(
+          service.updateProfile('ten-1', { contactEmail: 'taken@x.com' } as any, 'owner-1'),
+        ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+        expect(userRepo.update).not.toHaveBeenCalled();
+        expect(refreshTokens.update).not.toHaveBeenCalled();
+      });
+
+      it('maps a raced unique violation to a 409', async () => {
+        manager.query.mockResolvedValueOnce([{ id: 'owner-1' }]);
+        userRepo.update.mockRejectedValueOnce(
+          new QueryFailedError('UPDATE users', [], Object.assign(new Error('dup'), { code: '23505' }) as any),
+        );
+
+        await expect(
+          service.updateProfile('ten-1', { contactEmail: 'race@x.com' } as any, 'owner-1'),
+        ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+        expect(refreshTokens.update).not.toHaveBeenCalled();
+      });
+
+      it('is a plain profile save when the email only differs by case', async () => {
+        await service.updateProfile('ten-1', { contactEmail: 'old@x.com', name: 'N' } as any);
+        expect(dataSource.transaction).not.toHaveBeenCalled();
+        expect(tenants.save).toHaveBeenCalled();
+      });
     });
 
     it('returns the approval-event history', async () => {

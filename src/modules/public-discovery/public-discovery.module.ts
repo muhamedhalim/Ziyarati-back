@@ -2,7 +2,10 @@ import { Module } from '@nestjs/common';
 
 import { SchedulingModule } from '../scheduling/scheduling.module';
 import { StorageModule } from '../storage/storage.module';
+import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
 
+import { PublicDiscoveryAccessService } from './public-discovery-access.service';
+import { PublicDiscoveryFreshnessInterceptor } from './public-discovery-freshness.interceptor';
 import { PublicDiscoveryService } from './public-discovery.service';
 import { PublicDiscoveryController } from './public-discovery.controller';
 
@@ -12,12 +15,21 @@ import { PublicDiscoveryController } from './public-discovery.controller';
  * new entities, no business-logic duplication. Free-slot lookups reuse the
  * tenant's own AvailabilityService (SchedulingModule). `StorageModule` backs
  * the Marketplace avatar proxy (T099, contract C12) — streams private R2
- * bytes, never a presigned URL.
+ * bytes, never a presigned URL. `SubscriptionBillingModule` backs the
+ * eligibility read model: a clinic without platform access is not offered (SUB-18).
  */
 @Module({
-  imports: [SchedulingModule, StorageModule],
+  imports: [SchedulingModule, StorageModule, SubscriptionBillingModule],
   controllers: [PublicDiscoveryController],
-  providers: [PublicDiscoveryService],
-  exports: [PublicDiscoveryService],
+  providers: [
+    PublicDiscoveryService,
+    PublicDiscoveryAccessService,
+    PublicDiscoveryFreshnessInterceptor,
+  ],
+  exports: [
+    PublicDiscoveryService,
+    PublicDiscoveryAccessService,
+    PublicDiscoveryFreshnessInterceptor,
+  ],
 })
 export class PublicDiscoveryModule {}

@@ -2,6 +2,8 @@ import type { DataSource, EntityManager } from 'typeorm';
 
 import { AppError, ErrorCode } from '../../common/errors';
 import type { SubscriptionPlan } from '../../entities/SaaS-Core/SubscriptionPlan';
+import type { ResourceMetric } from './usage-metric';
+import { PLAN_COLUMN_COUNT_METRIC, countResource } from './resource-counts';
 
 /**
  * SUB-17 — whether a clinic's CURRENT holdings fit inside a plan it is moving to.
@@ -24,23 +26,12 @@ export interface PlanMisfit {
 
 type Db = DataSource | EntityManager;
 
-const COUNTED: ReadonlyArray<{ column: string; sql: string }> = [
-  {
-    column: 'max_branches',
-    sql: `SELECT count(*) AS n FROM "branches" WHERE "tenantId" = $1 AND "deleted_at" IS NULL`,
-  },
-  {
-    column: 'max_users',
-    sql: `SELECT count(*) AS n FROM "users"
-           WHERE "tenantId" = $1 AND "deleted_at" IS NULL
-             AND "email" NOT LIKE '%@bot.internal'
-             AND "email" NOT LIKE 'integrations+%@service.invalid'`,
-  },
-  {
-    column: 'max_customers',
-    sql: `SELECT count(*) AS n FROM "customers" WHERE "tenantId" = $1 AND "deleted_at" IS NULL`,
-  },
-];
+/** The plan count columns checked here, each counted by the SAME rule enforcement and the dashboards use. */
+const COUNTED: ReadonlyArray<{ column: string; metric: ResourceMetric }> =
+  Object.entries(PLAN_COLUMN_COUNT_METRIC).map(([column, metric]) => ({
+    column,
+    metric,
+  }));
 
 /** Every count limit of `plan` the clinic already exceeds. Empty = it fits. */
 export async function findPlanMisfits(
@@ -50,11 +41,10 @@ export async function findPlanMisfits(
 ): Promise<PlanMisfit[]> {
   const limits = plan as unknown as Record<string, unknown>;
   const out: PlanMisfit[] = [];
-  for (const { column, sql } of COUNTED) {
+  for (const { column, metric } of COUNTED) {
     const raw = limits[column];
     if (raw === null || raw === undefined) continue; // unlimited
-    const rows: Array<{ n: string }> = await db.query(sql, [tenantId]);
-    const current = Number(rows[0]?.n ?? 0);
+    const current = await countResource(db, tenantId, metric);
     const max = Number(raw);
     if (current > max) out.push({ limit: column, current, max });
   }

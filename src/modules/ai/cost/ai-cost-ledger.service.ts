@@ -96,7 +96,9 @@ export class AiCostLedgerService {
   }
 
   /** Idempotent append + monthly aggregate update in one transaction. */
-  async record(input: AiCostRecordInput): Promise<{ inserted: boolean; costMicrousd: bigint | null }> {
+  async record(
+    input: AiCostRecordInput,
+  ): Promise<{ inserted: boolean; costMicrousd: bigint | null; failed?: boolean }> {
     try {
       return await this.dataSource.transaction((m) => this.write(m, input));
     } catch (err) {
@@ -111,7 +113,9 @@ export class AiCostLedgerService {
         tenantId: input.tenantId, feature: input.feature, requestKind: input.requestKind,
         executionMode: input.executionMode ?? AI_EXECUTION_MODE.STANDARD,
       });
-      return { inserted: false, costMicrousd: input.quote.costMicrousd };
+      // `failed` tells a caller that also meters usage apart "this operation was already recorded"
+      // (inserted:false, nothing to do) from "the write itself failed" (the operation is NOT recorded).
+      return { inserted: false, costMicrousd: input.quote.costMicrousd, failed: true };
     }
   }
 

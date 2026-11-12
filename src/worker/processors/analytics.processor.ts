@@ -169,6 +169,8 @@ export class AnalyticsProcessor extends WorkerHost {
       mimeType: 'application/pdf',
       size: buffer.length,
       buffer,
+      // SUB-09: a system-rendered invoice PDF; counted, never refused.
+      quota: 'exempt',
     });
     await this.invoiceDocuments.markRendered(
       data.tenantId,

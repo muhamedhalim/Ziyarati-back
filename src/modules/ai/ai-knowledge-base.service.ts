@@ -13,6 +13,7 @@ import { AiKnowledgeIngestionService } from './ingestion/ai-knowledge-ingestion.
 import { UsageService } from '../subscription-billing/usage.service';
 import { resolveDefaultAgentId } from './default-agent.util';
 import { KnowledgeContentCipher } from './knowledge/knowledge-content-cipher.service';
+import { countResource } from '../subscription-billing/resource-counts';
 
 /** Upper bound of chunks scanned by an in-memory keyword search. */
 const SEARCH_SCAN_LIMIT = 5000;
@@ -71,13 +72,8 @@ export class AiKnowledgeBaseService {
     const { row, created, hash } = await this.usage.withCountCap(
       tenantId,
       [{ resource: 'knowledgeBaseFiles' }],
-      (manager) =>
-        manager
-          .getRepository(AiKnowledgeBase)
-          .createQueryBuilder('k')
-          .where('k."tenantId" = :tenantId', { tenantId })
-          .andWhere("k.source_type IS DISTINCT FROM 'training_file'")
-          .getCount(),
+      // The one counting rule (resource-counts.ts) the usage dashboards read too.
+      (manager) => countResource(manager, tenantId, 'knowledgeBaseFiles'),
       (manager) =>
         this.ingestion.insertChunk(
           manager,

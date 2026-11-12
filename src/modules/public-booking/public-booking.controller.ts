@@ -8,6 +8,7 @@ import {
   Query,
   Req,
   Res,
+  UseInterceptors,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiTags } from '@nestjs/swagger';
@@ -18,6 +19,7 @@ import { Public } from '../auth/decorators/public.decorator';
 import { SkipCsrf } from '../auth/decorators/skip-csrf.decorator';
 
 import { GuestSessionService } from '../guest-chat/guest-session.service';
+import { PublicDiscoveryFreshnessInterceptor } from '../public-discovery/public-discovery-freshness.interceptor';
 import { readGuestTokenCookie } from '../guest-chat/guest-token.util';
 
 import { PublicBookingContextService } from './public-booking-context.service';
@@ -56,6 +58,7 @@ const BOOKING_SESSION_COOKIE = 'booking_session_id';
  * `controller-entitlement-coverage.spec.ts`.
  */
 @ApiTags('Public — Booking')
+@UseInterceptors(PublicDiscoveryFreshnessInterceptor)
 @Controller('public/booking')
 export class PublicBookingController {
   constructor(

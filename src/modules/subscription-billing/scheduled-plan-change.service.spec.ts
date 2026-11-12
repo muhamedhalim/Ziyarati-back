@@ -25,6 +25,8 @@ describe('ScheduledPlanChangeService', () => {
   let access: { invalidate: jest.Mock };
   let audit: { record: jest.Mock };
   let emitter: { emit: jest.Mock };
+  let planRow: Record<string, unknown>;
+  let counts: { n: string };
 
   const NOW = new Date('2026-11-01T02:00:00.000Z');
   const ENDS = new Date('2026-10-31T18:00:00.000Z');
@@ -42,6 +44,13 @@ describe('ScheduledPlanChangeService', () => {
     subscriptions = createMockRepository();
     qb = createMockQueryBuilder();
     subscriptions.createQueryBuilder.mockReturnValue(qb);
+    // SUB-17: the target plan and the clinic's holdings are re-checked before a downgrade is applied.
+    planRow = { id: 'p-lite', name: 'Lite', max_branches: null, max_users: null, max_customers: null };
+    counts = { n: '0' };
+    (subscriptions as unknown as { manager: unknown }).manager = {
+      getRepository: () => ({ findOne: jest.fn(async () => planRow) }),
+      query: jest.fn(async () => [counts]),
+    };
     access = { invalidate: jest.fn() };
     audit = { record: jest.fn().mockResolvedValue(undefined) };
     emitter = { emit: jest.fn() };
@@ -119,6 +128,19 @@ describe('ScheduledPlanChangeService', () => {
       SubscriptionPlanChangedEvent.eventName,
       expect.objectContaining({ tenantId: 't1', newPlanId: 'p-lite' }),
     );
+  });
+
+  it('SUB-17: a clinic that has grown past the smaller plan keeps its current plan; nothing is updated or emitted', async () => {
+    planRow = { ...planRow, max_branches: 1 };
+    counts = { n: '3' }; // 3 live branches against a 1-branch plan
+    subscriptions.find.mockResolvedValueOnce([due()]);
+
+    const res = await service.applyDueDowngrades(NOW);
+
+    expect(res).toEqual({ scanned: 1, applied: 0, skipped: 1 });
+    expect(qb.execute).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+    expect(emitter.emit).not.toHaveBeenCalled();
   });
 
   it('a duplicate / retried run (the row was already applied, or auto-renew came back on) changes nothing and emits nothing', async () => {
