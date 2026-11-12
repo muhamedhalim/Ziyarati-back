@@ -13,7 +13,6 @@
  * Docker gating follows redis-resilience.int-spec.ts: no daemon → skipped locally, a hard
  * failure when CI=true / REQUIRE_TESTCONTAINERS=true.
  */
-import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import {
@@ -31,19 +30,10 @@ import { ErrorCode } from '../../src/common/errors';
 import { StorageService } from '../../src/modules/storage/storage.service';
 import type { StoragePurgeService } from '../../src/modules/storage/storage-purge.service';
 import { MAX_UPLOAD_BYTES } from '../../src/modules/storage/storage.constants';
+import { probeDockerDaemon } from '../utils/docker-daemon';
 
-function dockerDaemonReachable(): boolean {
-  try {
-    execFileSync('docker', ['info', '--format', '{{.ServerVersion}}'], {
-      stdio: ['ignore', 'ignore', 'ignore'],
-      timeout: 5000,
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-const DOCKER_AVAILABLE = dockerDaemonReachable();
+const DOCKER_PROBE = probeDockerDaemon();
+const DOCKER_AVAILABLE = DOCKER_PROBE.available;
 const REQUIRE_DOCKER =
   process.env.CI === 'true' ||
   process.env.REQUIRE_TESTCONTAINERS === 'true' ||
@@ -77,7 +67,7 @@ describeIfDocker(
     beforeAll(async () => {
       if (!DOCKER_AVAILABLE) {
         throw new Error(
-          'REQUIRE_TESTCONTAINERS / CI is set but the Docker daemon is unreachable - this suite must run, not skip.',
+          `REQUIRE_TESTCONTAINERS / CI is set but the Docker daemon is unreachable - this suite must run, not skip. Probe: ${DOCKER_PROBE.reason}`,
         );
       }
       container = await new GenericContainer(S3MOCK_IMAGE)

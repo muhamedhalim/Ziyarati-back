@@ -40,7 +40,7 @@
  * daemon WAS reachable and something else is genuinely wrong.
  */
 import 'dotenv/config';
-import { execFileSync } from 'node:child_process';
+import { probeDockerDaemon } from '../utils/docker-daemon';
 import { GenericContainer, StartedTestContainer } from 'testcontainers';
 import { ConfigService } from '@nestjs/config';
 import { Queue, Worker } from 'bullmq';
@@ -52,20 +52,8 @@ import {
   applicationConnectionOptions,
 } from '../../src/queue/redis.config';
 
-/** Synchronous, bounded probe — runs at module scope, before any test registers. */
-function dockerDaemonReachable(): boolean {
-  try {
-    execFileSync('docker', ['info', '--format', '{{.ServerVersion}}'], {
-      stdio: ['ignore', 'ignore', 'ignore'],
-      timeout: 5000,
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const DOCKER_AVAILABLE = dockerDaemonReachable();
+const DOCKER_PROBE = probeDockerDaemon();
+const DOCKER_AVAILABLE = DOCKER_PROBE.available;
 const REQUIRE_DOCKER = process.env.CI === 'true' || process.env.REQUIRE_TESTCONTAINERS === 'true';
 
 if (!DOCKER_AVAILABLE && !REQUIRE_DOCKER) {
