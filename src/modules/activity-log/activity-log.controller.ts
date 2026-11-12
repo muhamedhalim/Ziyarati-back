@@ -14,6 +14,7 @@ import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
+import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 
@@ -43,9 +44,15 @@ const S_ERROR = {
  * togglable capability would be a gate that always opens. See
  * `controller-entitlement-coverage.spec.ts`'s own decision table, which
  * already documents this controller/decorator pairing.
+ *
+ * `@RequireActiveSubscription()` is the other half: always-on means no
+ * togglable capability, NOT free after the trial. The log lists patients and
+ * staff actions, so it closes with the rest of the clinic's operational data
+ * once platform access is gone (SUB-06).
  */
 @ApiTags('Activity Log')
 @ApiBearerAuth('JWT-auth')
+@RequireActiveSubscription()
 @NoEntitlementRequired(FeatureKey.CORE_WORKSPACE)
 @Controller('activity')
 @UseGuards(PermissionsGuard, ActiveTenantGuard)

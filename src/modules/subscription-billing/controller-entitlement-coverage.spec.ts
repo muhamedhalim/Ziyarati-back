@@ -80,6 +80,10 @@ const PLATFORM_AND_PUBLIC_SURFACES = new Set([
   'rbac-audit/rbac-audit.controller.ts',
   'support-tickets/platform-support-ticket.controller.ts',
   'subscription-billing/platform-billing-admin.controller.ts',
+  // Super admin managing ONE clinic's subscription / trial (SUB-07) — RolesGuard, SUPER_ADMIN only.
+  'subscription-billing/platform-tenant-subscription.controller.ts',
+  // The one-time FREE → PAID switch (SUB-01) — RolesGuard, SUPER_ADMIN only.
+  'subscription-billing/platform-paid-activation.controller.ts',
   'subscription-billing/platform-feature-flag.controller.ts',
   'resource-pricing/platform-resource-catalog.controller.ts',
 
@@ -156,6 +160,41 @@ function controllerFiles(dir: string, out: string[] = []): string[] {
 const relative = (file: string) =>
   path.relative(MODULES_DIR, file).split(path.sep).join('/');
 
+/**
+ * A controller's source WITHOUT comments. These checks match decorators as
+ * text, so a decorator that only appears in a comment (a doc block naming
+ * `@RequireFeature(...)`, a commented-out line) used to count as real and let a
+ * controller with no gate pass (SUB-20, e.g. `internal-notification.controller`).
+ * Stripping comments first means only code can satisfy a check.
+ */
+function readSource(file: string): string {
+  return fs
+    .readFileSync(file, 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+}
+
+/**
+ * SUB-06. `@NoEntitlementRequired(FeatureKey.CORE_WORKSPACE)` records that a
+ * controller belongs to the always-on shell — it does NOT make its data free
+ * after the trial ends: `NoEntitlementRequired` is metadata only and no guard
+ * reads it. So every CORE_WORKSPACE controller must either carry
+ * `@RequireActiveSubscription()` (closed when the clinic has no platform
+ * access) or be listed here, with the reason it must stay reachable.
+ */
+const OPEN_WHEN_LOCKED: Record<string, string> = {
+  'auth/mfa/mfa.controller.ts':
+    'Sign-in security: a locked clinic must still be able to log in and manage MFA.',
+  'notifications/internal/internal-notification.controller.ts':
+    'A locked clinic is exactly the one that must read CLINIC_SUSPENDED / SUBSCRIPTION_ENTERED_GRACE: the inbox explains the outage, so it cannot sit behind it.',
+  'tenant/tenant.controller.ts':
+    'Clinic profile and settings (`tenants/me`): the lock screen and billing flow depend on it.',
+  'storage/uploads.controller.ts':
+    'Generic gateway restricted to verification-document types (F-43); pending clinics upload through it BEFORE they are approved, so a subscription gate would break onboarding.',
+  'data-governance/data-subject-request.controller.ts':
+    'A clinic must be able to honour a patient data-subject request even when its subscription has lapsed (documented legal obligation). OWNER DECISION PENDING: closing it is a compliance call, not a billing one.',
+};
+
 /** `FeatureKey.BRANCHES` → `'branches'`; anything unrecognised → null. */
 function resolveMember(expression: string): FeatureKey | null {
   const member = expression.trim().replace(/^FeatureKey\./, '');
@@ -167,7 +206,7 @@ function resolveMember(expression: string): FeatureKey | null {
 function requireFeatureArgs(files: string[]): { file: string; arg: string }[] {
   const out: { file: string; arg: string }[] = [];
   for (const file of files) {
-    const src = fs.readFileSync(file, 'utf8');
+    const src = readSource(file);
     for (const [, arg] of src.matchAll(/@RequireFeature\(([^)]*)\)/g)) {
       out.push({ file: relative(file), arg: arg.trim() });
     }
@@ -179,7 +218,7 @@ function requireFeatureArgs(files: string[]): { file: string; arg: string }[] {
 function ungatedRationales(files: string[]): { file: string; arg: string }[] {
   const out: { file: string; arg: string }[] = [];
   for (const file of files) {
-    const src = fs.readFileSync(file, 'utf8');
+    const src = readSource(file);
     for (const [, arg] of src.matchAll(/@NoEntitlementRequired\(([^)]*)\)/g)) {
       out.push({ file: relative(file), arg: arg.trim() });
     }
@@ -196,7 +235,7 @@ describe('every controller has an explicit entitlement policy', () => {
 
   it('leaves no controller silently ungated', () => {
     const unaccounted = files.filter((file) => {
-      const src = fs.readFileSync(file, 'utf8');
+      const src = readSource(file);
       const annotated =
         src.includes('@RequireFeature(') ||
         src.includes('@NoEntitlementRequired(');
@@ -212,7 +251,7 @@ describe('every controller has an explicit entitlement policy', () => {
     const present = new Set(files.map(relative));
     const stale = [...PLATFORM_AND_PUBLIC_SURFACES].filter((rel) => {
       if (!present.has(rel)) return true;
-      const src = fs.readFileSync(path.join(MODULES_DIR, rel), 'utf8');
+      const src = readSource(path.join(MODULES_DIR, rel));
       return (
         src.includes('@RequireFeature(') ||
         src.includes('@NoEntitlementRequired(')
@@ -254,6 +293,21 @@ describe('every controller has an explicit entitlement policy', () => {
       .map(({ file, arg }) => `${file}: ${arg || '(no rationale)'}`);
 
     expect(offenders).toEqual([]);
+  });
+
+  it('closes every always-on workspace controller once the clinic has no platform access (SUB-06)', () => {
+    const open = files.filter((file) => {
+      const src = readSource(file);
+      return (
+        /@NoEntitlementRequired\(\s*FeatureKey\.CORE_WORKSPACE\s*\)/.test(src) &&
+        !src.includes('@RequireActiveSubscription(')
+      );
+    });
+
+    // Only the documented exceptions may stay open…
+    expect(open.map(relative).sort()).toEqual(
+      Object.keys(OPEN_WHEN_LOCKED).sort(),
+    );
   });
 
   it('leaves no registry capability without a surface that uses it', () => {

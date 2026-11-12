@@ -415,9 +415,10 @@ export interface PlatformWaitlistEvaluateJob extends BaseJobData {
 /**
  * Free-trial message delivery (`platform.trialMessage`). SYSTEM tier —
  * `tenantId` is always null; `TrialEngagementService.deliver()` re-reads the
- * ledger row's tenant and subscription from the database. `messageId` is the
- * `trial_engagement_messages` row id, itself unique per (subscription, stage,
- * sequence), so the job is safe to retry.
+ * ledger row's tenant and (for a plan trial) subscription from the database.
+ * `messageId` is the `trial_engagement_messages` row id, itself unique per
+ * (subscription, stage, sequence) — or per (tenant, stage, sequence) for a
+ * clinic's automatic trial — so the job is safe to retry.
  */
 export interface PlatformTrialMessageJob extends BaseJobData {
   tenantId: null;

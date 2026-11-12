@@ -21,6 +21,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { FeatureKey } from '../subscription-billing/feature-registry';
 import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
+import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import {
   StaffTargetsQueryDto,
   UpsertStaffTargetDto,
@@ -38,6 +39,9 @@ import { StaffTargetsService } from './staff-targets.service';
  * `me` is declared before `:id` so it matches literally.
  */
 @ApiTags('Staff Targets')
+// Operational data (staff revenue/appointment results): closed once the clinic
+// has no platform access, even though it belongs to the always-on shell (SUB-06).
+@RequireActiveSubscription()
 @NoEntitlementRequired(FeatureKey.CORE_WORKSPACE)
 @Controller('staff-targets')
 @ApiBearerAuth('JWT-auth')

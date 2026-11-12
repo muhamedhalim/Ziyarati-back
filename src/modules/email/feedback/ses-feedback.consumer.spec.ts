@@ -23,6 +23,7 @@ const complaint = (messageId = 'ses-msg-1') =>
 describe('SesFeedbackConsumer', () => {
   let delivery: { recordDeliveryTrusted: jest.Mock };
   let suppression: { suppress: jest.Mock };
+  let emailLogs: { recordProviderFeedback: jest.Mock };
   let consumer: SesFeedbackConsumer;
 
   beforeEach(() => {
@@ -35,10 +36,14 @@ describe('SesFeedbackConsumer', () => {
         .mockResolvedValue({ updated: true, tenantId: 't-1', email: 'p@example.com' }),
     };
     suppression = { suppress: jest.fn().mockResolvedValue(undefined) };
+    emailLogs = {
+      recordProviderFeedback: jest.fn().mockResolvedValue(true),
+    };
     consumer = new SesFeedbackConsumer(
       config({ SES_FEEDBACK_QUEUE_URL: QUEUE, AWS_REGION: 'me-central-1' }),
       delivery as never,
       suppression as never,
+      emailLogs as never,
     );
   });
 
@@ -49,6 +54,33 @@ describe('SesFeedbackConsumer', () => {
       await expect(consumer.handle({ Body: bounce('Permanent') })).resolves.toBe('suppressed');
       expect(delivery.recordDeliveryTrusted).toHaveBeenCalledWith('ses-msg-1', RecipientDelivery.BOUNCED);
       expect(suppression.suppress).toHaveBeenCalledWith('t-1', 'p@example.com', 'BOUNCE', 'ses');
+    });
+
+    // SUB-11: transactional mail (a free-trial message) has no campaign row, yet
+    // its bounce must still reach `email_logs` and the trial ledger.
+    it('records a permanent bounce on the email log even with no campaign row', async () => {
+      delivery.recordDeliveryTrusted.mockResolvedValueOnce({ updated: false });
+      await expect(consumer.handle({ Body: bounce('Permanent') })).resolves.toBe(
+        'no-matching-send',
+      );
+      expect(emailLogs.recordProviderFeedback).toHaveBeenCalledWith(
+        'ses-msg-1',
+        'BOUNCED',
+      );
+      expect(suppression.suppress).not.toHaveBeenCalled();
+    });
+
+    it('records a complaint on the email log', async () => {
+      await consumer.handle({ Body: complaint() });
+      expect(emailLogs.recordProviderFeedback).toHaveBeenCalledWith(
+        'ses-msg-1',
+        'COMPLAINED',
+      );
+    });
+
+    it('records nothing for a soft bounce', async () => {
+      await consumer.handle({ Body: bounce('Transient') });
+      expect(emailLogs.recordProviderFeedback).not.toHaveBeenCalled();
     });
 
     it('suppresses on a complaint', async () => {
@@ -137,7 +169,12 @@ describe('SesFeedbackConsumer', () => {
   });
 
   it('does not start without SES_FEEDBACK_QUEUE_URL', () => {
-    const idle = new SesFeedbackConsumer(config({}), delivery as never, suppression as never);
+    const idle = new SesFeedbackConsumer(
+      config({}),
+      delivery as never,
+      suppression as never,
+      emailLogs as never,
+    );
     idle.onApplicationBootstrap();
     expect(sqsSend).not.toHaveBeenCalled();
   });

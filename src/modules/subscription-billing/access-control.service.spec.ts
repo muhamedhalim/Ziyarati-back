@@ -188,8 +188,10 @@ describe('AccessControlService', () => {
       expect((await service.resolve('t1')).allowed).toBe(true);
     });
 
-    // FR-B007d: reads survive grace expiry; only isBillableAllowed refuses.
-    it('a GRACE_EXPIRED subscription still has read access', async () => {
+    // Owner decision D2 (2026-11-11): once the grace window has run out the
+    // clinic is FULLY locked, like an ended trial. FR-B007d (reads survive
+    // grace expiry) no longer applies.
+    it('a GRACE_EXPIRED subscription is a FULL lock — reads are denied too (D2)', async () => {
       billingMode.isPaidMode.mockResolvedValue(true);
       subscriptions.findOne.mockResolvedValue({
         ...activeSub,
@@ -197,7 +199,9 @@ describe('AccessControlService', () => {
         ends_at: past,
         grace_started_at: longAgo,
       });
-      expect((await service.resolve('t1')).allowed).toBe(true);
+      const d = await service.resolve('t1');
+      expect(d.allowed).toBe(false);
+      expect(d.lapsed).toBe(true);
     });
 
     // Tap migration D2 — a paid subscription whose first payment has not been
@@ -704,10 +708,10 @@ describe('AccessControlService', () => {
 
   // ───────────── graceExpired on the decision + meteringPlan (BAO-01) ──────
 
-  describe('graceExpired (billing-restricted) decisions', () => {
+  describe('lapsed (billing-restricted) decisions', () => {
     const site = { surface: 'service' as const, detail: 'test' };
 
-    it('is set — with access still ALLOWED — once the grace window has run out', async () => {
+    it('is set on a DENIAL — a full lock, D2 — once the grace window has run out', async () => {
       billingMode.isPaidMode.mockResolvedValue(true);
       subscriptions.findOne.mockResolvedValue({
         ...activeSub,
@@ -715,9 +719,32 @@ describe('AccessControlService', () => {
         ends_at: past,
       });
       const d = await service.resolve('t1', FeatureKey.APPOINTMENTS);
-      expect(d.allowed).toBe(true);
-      expect(d.source).toBe(AccessSource.ACTIVE_SUBSCRIPTION);
-      expect(d.graceExpired).toBe(true);
+      expect(d.allowed).toBe(false);
+      expect(d.source).toBe(AccessSource.DENIED);
+      expect(d.lapsed).toBe(true);
+    });
+
+    it('the denial a client sees carries lapsed: true in its public context', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      subscriptions.findOne.mockResolvedValue({
+        ...activeSub,
+        status: SubscriptionStatus.GRACE_EXPIRED,
+        ends_at: past,
+      });
+      await expect(
+        service.assertAccess('t1', FeatureKey.APPOINTMENTS),
+      ).rejects.toMatchObject({
+        code: ErrorCode.NO_ACTIVE_SUBSCRIPTION,
+        publicContext: expect.objectContaining({ lapsed: true }),
+      });
+    });
+
+    it('is NOT set for a tenant that merely never subscribed', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      subscriptions.findOne.mockResolvedValue(null);
+      const d = await service.resolve('t1', FeatureKey.APPOINTMENTS);
+      expect(d.allowed).toBe(false);
+      expect(d.lapsed).toBeUndefined();
     });
 
     it.each([
@@ -736,7 +763,7 @@ describe('AccessControlService', () => {
       subscriptions.findOne.mockResolvedValue(make());
       const d = await service.resolve('t1', FeatureKey.APPOINTMENTS);
       expect(d.allowed).toBe(true);
-      expect(d.graceExpired).toBe(false);
+      expect(d.lapsed).toBeUndefined();
     });
 
     it('meteringPlan refuses a grace-expired tenant with SUBSCRIPTION_GRACE_EXPIRED', async () => {

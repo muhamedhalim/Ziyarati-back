@@ -482,3 +482,109 @@ describe('EMAIL_TEMPLATES — trial_engagement: client safety, RTL, escaping, re
     expect(Object.keys(EMAIL_TEMPLATES)).toContain('trial_engagement');
   });
 });
+
+// Owner decision D4 — the clinic's AUTOMATIC trial adds three copy variants.
+describe('EMAIL_TEMPLATES — trial_engagement: the automatic-trial stages (REMINDER / ENDING / ENDED)', () => {
+  type Stage = 'REMINDER' | 'ENDING' | 'ENDED';
+  const STAGES: Stage[] = ['REMINDER', 'ENDING', 'ENDED'];
+  const vars = (stage: Stage, over: Record<string, unknown> = {}) => ({
+    stage,
+    name: 'Sara',
+    clinicName: 'Noor Clinic',
+    daysRemaining: 7,
+    durationDays: 14,
+    progressPercent: 50,
+    endsOn: '2026-06-15',
+    ...over,
+  });
+  const render = (stage: Stage, ctx: RenderContext, over: Record<string, unknown> = {}) =>
+    renderEmail('trial_engagement', vars(stage, over), ctx);
+
+  it.each(STAGES)('%s renders in both languages with a distinct subject and the clinic named', (stage) => {
+    const en = render(stage, enCtx);
+    const ar = render(stage, arCtx);
+    expect(en.subject).not.toBe(ar.subject);
+    expect(ar.subject).toMatch(/[؀-ۿ]/);
+    expect(en.html).toContain('Noor Clinic');
+    expect(ar.html).toContain('dir="rtl"');
+  });
+
+  it.each(STAGES)('%s has NO satisfaction question — a clinic trial has no feedback record to attach it to', (stage) => {
+    const { html, text } = render(stage, enCtx);
+    expect(html).not.toContain('/app/trial-feedback');
+    expect(text).not.toContain('/app/trial-feedback');
+  });
+
+  it('REMINDER (day 7) shows the real days left and points at the dashboard', () => {
+    const en = render('REMINDER', enCtx, { daysRemaining: 7 });
+    expect(en.subject).toBe('7 days left in your free trial');
+    expect(en.html).toContain('https://app.test/app/dashboard');
+  });
+
+  it('ENDING (days 10 and 13) reads true for any days left and points at billing', () => {
+    expect(render('ENDING', enCtx, { daysRemaining: 4 }).subject).toBe(
+      'Your free trial ends in 4 days',
+    );
+    expect(render('ENDING', enCtx, { daysRemaining: 1 }).subject).toBe(
+      'Your free trial ends in 1 day',
+    );
+    expect(render('ENDING', enCtx).html).toContain('https://app.test/app/billing');
+  });
+
+  it('ENDED says "subscribe now" in both languages, links to billing and shows no countdown', () => {
+    const en = render('ENDED', enCtx, { daysRemaining: 0, progressPercent: 100 });
+    expect(en.subject).toBe('Your free trial has ended — subscribe now');
+    expect(en.html).toContain('Subscribe now');
+    expect(en.html).toContain('https://app.test/app/billing');
+    expect(en.html).toContain('15 June 2026');
+    // no "0 days left" card and no full progress bar
+    expect(en.html).not.toContain('days left');
+    expect(en.html).not.toContain('of your trial has passed');
+    expect(en.text).not.toContain('days left');
+
+    const ar = render('ENDED', arCtx, { daysRemaining: 0, progressPercent: 100 });
+    expect(ar.subject).toBe('انتهت فترتك التجريبية — اشترك الآن');
+    expect(ar.html).toContain('اشترك الآن');
+  });
+
+  it('never prints undefined / NaN for any stage with no variables at all', () => {
+    for (const stage of STAGES) {
+      for (const ctx of [enCtx, arCtx]) {
+        const out = renderEmail('trial_engagement', { stage }, ctx);
+        for (const part of [out.subject, out.html, out.text]) {
+          expect(part).not.toContain('undefined');
+          expect(part).not.toContain('NaN');
+        }
+      }
+    }
+  });
+});
+
+// SUB-19 — the lock points that used to pass in silence, and a corrected warning.
+describe('EMAIL_TEMPLATES — the lock notices and the corrected grace warning (D2)', () => {
+  it('grace_expired tells the clinic it is locked and links to billing', () => {
+    const en = renderEmail('subscription_grace_expired', { name: 'Sara', graceEndsAt: '2026-06-15' }, enCtx);
+    expect(en.subject).toBe('Your grace period has ended — access is locked');
+    expect(en.html).toContain('locked');
+    expect(en.html).toContain('https://app.test/app/billing');
+    expect(renderEmail('subscription_grace_expired', { name: 'Sara' }, arCtx).subject).toContain('مُقفل');
+  });
+
+  it('subscription_ended names the plan and says subscribe again', () => {
+    const en = renderEmail('subscription_ended', { name: 'Sara', planName: 'Pro', endsAt: '2026-06-15' }, enCtx);
+    expect(en.html).toContain('Pro');
+    expect(en.html).toContain('Subscribe now');
+  });
+
+  it('grace_ending_soon no longer promises read access or "paused billable actions" — after grace it is a full lock', () => {
+    for (const ctx of [enCtx, arCtx]) {
+      const out = renderEmail('subscription_grace_ending_soon', { name: 'Sara', graceEndsAt: '2026-06-15' }, ctx);
+      expect(out.html).not.toContain('fully accessible');
+      expect(out.html).not.toContain('billable actions');
+      expect(out.html).not.toContain('متاحة بالكامل');
+    }
+    expect(
+      renderEmail('subscription_grace_ending_soon', { name: 'Sara', graceEndsAt: '2026-06-15' }, enCtx).html,
+    ).toContain('locked');
+  });
+});

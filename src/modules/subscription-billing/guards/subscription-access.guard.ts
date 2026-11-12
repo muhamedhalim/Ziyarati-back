@@ -90,9 +90,9 @@ export class SubscriptionAccessGuard implements CanActivate {
       throw accessDeniedError(decision, featureKey);
     }
 
-    // FND-031/T082: narrower write-specific gate — read access (and DELETE,
-    // which never increases usage) is preserved even once grace-expired; only
-    // a genuinely billable/usage-increasing write is refused here.
+    // FND-031/T082: a lapsed subscription (D2) is already denied above under
+    // `enforce`. This is what still refuses its writes when the rollout switch
+    // is `shadow` and the denial above was only recorded.
     if (BILLABLE_METHODS.has(request.method.toUpperCase())) {
       if (!(await this.access.isBillableAllowed(user.tenantId))) {
         throw new AppError(ErrorCode.SUBSCRIPTION_GRACE_EXPIRED);

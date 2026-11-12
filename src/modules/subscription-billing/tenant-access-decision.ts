@@ -108,14 +108,15 @@ export interface TenantAccessDecision {
   /** When the grant lapses (override end / subscription end), if bounded. */
   expiresAt?: Date | null;
   /**
-   * True only when `source === ACTIVE_SUBSCRIPTION` and the subscription's
-   * grace window has run out (GRACE_EXPIRED). The tenant keeps READ access
-   * (FR-B007d) — `allowed` stays true — but nothing billable or outbound may
-   * run for it: see {@link isBillingRestricted}. Absent/false for every other
-   * source, because a free mode, a trial or an admin grant has no unpaid plan
-   * behind it to be restricted by.
+   * True only on a DENIAL whose cause is a paid subscription that has run past
+   * its grace window (GRACE_EXPIRED) — owner decision D2: that is a FULL lock,
+   * like an ended trial, no longer the read-only state FR-B007d used to keep.
+   * Absent for every other denial (never subscribed, cancelled, suspended, a
+   * trial that ended), so the client and the access-state endpoint can tell
+   * "your subscription lapsed" from "you have not subscribed". A running trial,
+   * an admin grant or free mode outrank a lapsed row, so none of them carry it.
    */
-  graceExpired?: boolean;
+  lapsed?: boolean;
   /**
    * Present only when access was refused because the CLINIC ITSELF is not in
    * good standing — never approved, rejected, suspended, deactivated or gone —
@@ -129,19 +130,21 @@ export interface TenantAccessDecision {
 }
 
 /**
- * Whether billable / outbound actions are refused although access is allowed.
- * The ONE statement of that rule: HTTP writes (`isBillableAllowed`), metered
- * admission (`meteringPlan`), the worker gate and the automation sweeps all
+ * Whether the tenant's paid subscription has lapsed (ran past its grace
+ * window), so nothing billable or outbound may run for it. The ONE statement of
+ * that rule: the HTTP write gate (`isBillableAllowed`) and the automation sweeps
  * ask this of the same decision, so they cannot disagree.
+ *
+ * Since D2 a lapsed tenant is also DENIED outright (`allowed === false`), so the
+ * guards and the worker gate normally refuse it before this is reached. It stays
+ * as the explicit answer for the callers that must refuse a lapsed tenant even
+ * when the rollout switch is `shadow` and a plain denial would only be logged:
+ * lapsed means unpaid, not "being rolled out".
  */
 export function isBillingRestricted(
-  decision: Pick<TenantAccessDecision, 'allowed' | 'source' | 'graceExpired'>,
+  decision: Pick<TenantAccessDecision, 'lapsed'>,
 ): boolean {
-  return (
-    decision.allowed &&
-    decision.source === AccessSource.ACTIVE_SUBSCRIPTION &&
-    decision.graceExpired === true
-  );
+  return decision.lapsed === true;
 }
 
 /**

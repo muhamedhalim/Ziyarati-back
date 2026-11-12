@@ -13,6 +13,7 @@ import { EmailProviderFactory } from './providers/email-provider.factory';
 import { EMAIL_BRAND_NAME, resolveEmailConfig } from './email.config';
 import { renderEmail } from './email.templates';
 import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
+import { parseTrialMessageEmailKey } from '../subscription-billing/trial-engagement-keys';
 
 /** Keys stripped from stored metadata (never persist tokens/links/PII). */
 const SENSITIVE = /token|url|password|secret|code|otp/i;
@@ -113,6 +114,13 @@ export class EmailDeliveryService {
     });
 
     await this.record(job, rendered.subject, provider.name, ctx.locale, toAddr, result, claimedKey);
+    await this.reflectOnTrialLedger(claimedKey, result.success
+      ? { status: 'SENT', providerMessageId: result.providerMessageId }
+      : {
+          status: 'FAILED',
+          permanent: !result.transient,
+          error: scrubFailureReason(result.error ?? 'unknown provider error', 300),
+        });
 
     if (!result.success) {
       // A provider error can echo the recipient address; this reason ends up in
@@ -174,6 +182,87 @@ export class EmailDeliveryService {
       // Logging failure must never break delivery.
       this.logger.warn(`email_log write failed: ${(err as Error)?.message}`);
     }
+  }
+
+  // ── Provider outcome → free-trial ledger (SUB-11) ─────────────────────────
+
+  /**
+   * A free-trial message's ledger row only knows its email was HANDED TO THE
+   * QUEUE; what the provider then did is here, in `email_logs`. For a trial
+   * email (recognised by its idempotency key — every other email is untouched)
+   * the real outcome is copied back onto the ledger row, so "SENT" there can be
+   * read as provider acceptance and carries the time and provider id.
+   *
+   * Best-effort and never throws: the email is already sent (or failed) and
+   * recorded in `email_logs`; a failure to mirror it must not fail the job.
+   * A permanent failure also moves the message itself to FAILED, since nothing
+   * will retry it.
+   */
+  private async reflectOnTrialLedger(
+    claimedKey: string | null,
+    outcome:
+      | { status: 'SENT'; providerMessageId?: string }
+      | { status: 'FAILED'; permanent: boolean; error: string },
+  ): Promise<void> {
+    const messageId = parseTrialMessageEmailKey(claimedKey);
+    if (!messageId) return;
+    try {
+      if (outcome.status === 'SENT') {
+        await this.dataSource.query(
+          `UPDATE trial_engagement_messages
+              SET email_status = 'SENT', sent_at = now(), provider_message_id = $2
+            WHERE id = $1 AND email_status NOT IN ('BOUNCED','COMPLAINED')`,
+          [messageId, outcome.providerMessageId ?? null],
+        );
+        return;
+      }
+      await this.dataSource.query(
+        `UPDATE trial_engagement_messages
+            SET email_status = 'FAILED',
+                status = CASE WHEN $2::boolean AND status <> 'CANCELLED' THEN 'FAILED' ELSE status END,
+                last_error = CASE WHEN $2::boolean THEN $3 ELSE last_error END,
+                processed_at = CASE WHEN $2::boolean THEN COALESCE(processed_at, now()) ELSE processed_at END
+          WHERE id = $1 AND email_status <> 'SENT'`,
+        [messageId, outcome.permanent, outcome.error],
+      );
+    } catch (err) {
+      this.logger.warn(
+        `trial ledger email outcome not recorded: ${(err as Error)?.message}`,
+      );
+    }
+  }
+
+  /**
+   * Records an asynchronous provider verdict on an email already accepted
+   * (SES feedback: a permanent bounce or a complaint), matched by the provider's
+   * message id. Until now nothing recorded it for transactional mail — `email_logs`
+   * kept saying SENT for an email that never reached anyone. Returns whether a
+   * log row was updated. Idempotent: only a row still SENT is moved.
+   */
+  async recordProviderFeedback(
+    providerMessageId: string,
+    kind: 'BOUNCED' | 'COMPLAINED',
+  ): Promise<boolean> {
+    const result: unknown = await this.dataSource.query(
+      `UPDATE email_logs SET status = $2
+        WHERE provider_message_id = $1 AND status = 'SENT'
+        RETURNING idempotency_key`,
+      [providerMessageId, kind],
+    );
+    // The postgres driver answers an UPDATE … RETURNING with `[rows, affected]`.
+    const rows = (
+      Array.isArray(result) && Array.isArray(result[0]) ? result[0] : result
+    ) as { idempotency_key: string | null }[];
+
+    for (const row of rows) {
+      const messageId = parseTrialMessageEmailKey(row.idempotency_key);
+      if (!messageId) continue;
+      await this.dataSource.query(
+        `UPDATE trial_engagement_messages SET email_status = $2 WHERE id = $1`,
+        [messageId, kind],
+      );
+    }
+    return rows.length > 0;
   }
 
   // ── Read side (observability) ────────────────────────────────────────────

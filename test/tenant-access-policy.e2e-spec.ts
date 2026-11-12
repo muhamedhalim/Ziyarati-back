@@ -464,10 +464,11 @@ describe('Tenant access policy — real Postgres', () => {
   // ═════════ 2c. BAO-01: a grace-expired subscription sends nothing ═══════ //
 
   /**
-   * GRACE_EXPIRED keeps READ access (FR-B007d) but nothing billable or outbound
-   * may run. HTTP writes were already refused; this proves the same tenant is
-   * refused at the metering seam and by the worker gate, while ingest and the
-   * still-in-grace PAST_DUE state keep working.
+   * Owner decision D2 (2026-11-11): GRACE_EXPIRED is a FULL lock — like an ended
+   * trial, no read-only mode (this used to be FR-B007d: reads survive, only
+   * billable actions are refused). Proves the tenant is DENIED by the access
+   * decision, refused at the metering seam and by the worker gate, while the
+   * still-in-grace PAST_DUE state keeps full access.
    */
   describe('grace-expired subscription (BAO-01)', () => {
     let owner: SubscribedOwnerFixture;
@@ -477,7 +478,10 @@ describe('Tenant access policy — real Postgres', () => {
         e2e,
         'access-bao01',
         { max_appointments: 100, max_whatsapp_messages: 100 },
-        [FeatureKey.WHATSAPP],
+        // No feature grant: a per-feature super-admin grant (rule 5) admits the
+        // clinic for that capability whatever its subscription says, which would
+        // hide the lock this block proves. Only the subscription may decide here.
+        [],
       );
     });
     afterAll(async () => {
@@ -513,13 +517,15 @@ describe('Tenant access policy — real Postgres', () => {
       return rows[0].n;
     };
 
-    it('still ALLOWS access (read) but marks the decision billing-restricted', async () => {
+    it('DENIES access outright (a full lock, D2) and marks the decision lapsed', async () => {
       await setSub('GRACE_EXPIRED');
-      const d = await access.resolve(owner.tenantId, FeatureKey.WHATSAPP);
-      expect(d.allowed).toBe(true);
-      expect(d.source).toBe(AccessSource.ACTIVE_SUBSCRIPTION);
-      expect(d.graceExpired).toBe(true);
+      const d = await access.resolve(owner.tenantId, FeatureKey.NOTIFICATIONS);
+      expect(d.allowed).toBe(false);
+      expect(d.source).toBe(AccessSource.DENIED);
+      expect(d.lapsed).toBe(true);
       expect(await access.isBillableAllowed(owner.tenantId)).toBe(false);
+      // The tenant-wide question is denied too — no read-only mode.
+      expect((await access.resolve(owner.tenantId)).allowed).toBe(false);
     });
 
     it('refuses metered admission and records NOTHING', async () => {
@@ -535,24 +541,26 @@ describe('Tenant access policy — real Postgres', () => {
       expect(await used()).toBe(before);
     });
 
-    it('is refused by the worker for outbound jobs, and still serves ingest/exports', async () => {
+    it('is refused by the worker for outbound AND capability-gated jobs (a full lock, like an ended trial)', async () => {
       await expect(
-        workerAuth.assertAuthorized(JOB.WHATSAPP_SEND, {
+        workerAuth.assertAuthorized(JOB.NOTIFICATIONS_DISPATCH, {
           tenantId: owner.tenantId,
         }),
       ).rejects.toBeInstanceOf(UnrecoverableError);
+      // (Notifications is default-on, so a refusal here is the lock, not a missing flag.) Both gated by
+      // the same capability, refused exactly like any denied tenant.
       await expect(
-        workerAuth.assertAuthorized(JOB.WHATSAPP_MEDIA_DOWNLOAD, {
+        workerAuth.assertAuthorized(JOB.REMINDERS_SCHEDULE, {
           tenantId: owner.tenantId,
         }),
-      ).resolves.toBeUndefined();
+      ).rejects.toBeInstanceOf(UnrecoverableError);
     });
 
     it('a PAST_DUE subscription still inside its grace window is NOT restricted (regression)', async () => {
       await setSub('PAST_DUE', 2, 1);
-      const d = await access.resolve(owner.tenantId, FeatureKey.WHATSAPP);
+      const d = await access.resolve(owner.tenantId, FeatureKey.NOTIFICATIONS);
       expect(d.allowed).toBe(true);
-      expect(d.graceExpired).toBe(false);
+      expect(d.lapsed).toBeUndefined();
       const r = await usage.incrementIfWithinLimit(
         owner.tenantId,
         USAGE_METRIC.APPOINTMENTS,
@@ -560,33 +568,37 @@ describe('Tenant access policy — real Postgres', () => {
       );
       expect(r.applied).toBe(true);
       await expect(
-        workerAuth.assertAuthorized(JOB.WHATSAPP_SEND, {
+        workerAuth.assertAuthorized(JOB.NOTIFICATIONS_DISPATCH, {
           tenantId: owner.tenantId,
         }),
       ).resolves.toBeUndefined();
     });
 
-    it('a PAST_DUE row whose window has elapsed is restricted LIVE, without waiting for the sweep', async () => {
+    it('a PAST_DUE row whose window has elapsed is locked LIVE, without waiting for the sweep', async () => {
       await setSub('PAST_DUE', 40, 30);
-      const d = await access.resolve(owner.tenantId, FeatureKey.WHATSAPP);
-      expect(d.graceExpired).toBe(true);
+      const d = await access.resolve(owner.tenantId, FeatureKey.NOTIFICATIONS);
+      expect(d.allowed).toBe(false);
+      expect(d.lapsed).toBe(true);
     });
 
     // BAO-07: the window is counted from ends_at, so a worker that was down (or
     // an unswept row) can neither extend it nor delay the restriction.
     it('a late sweep stamp does not stretch the grace window (BAO-07)', async () => {
       await setSub('PAST_DUE', 20, 2); // term ended 20d ago; the sweep only stamped 2d ago
-      const d = await access.resolve(owner.tenantId, FeatureKey.WHATSAPP);
-      expect(d.graceExpired).toBe(true);
+      const d = await access.resolve(owner.tenantId, FeatureKey.NOTIFICATIONS);
+      expect(d.allowed).toBe(false);
+      expect(d.lapsed).toBe(true);
     });
 
     it('an ACTIVE row nobody has swept reaches GRACE_EXPIRED on its own (BAO-07)', async () => {
       await setSub('ACTIVE', 15);
-      expect((await access.resolve(owner.tenantId)).graceExpired).toBe(true);
+      const locked = await access.resolve(owner.tenantId);
+      expect(locked.allowed).toBe(false);
+      expect(locked.lapsed).toBe(true);
       await setSub('ACTIVE', 10);
       const d = await access.resolve(owner.tenantId);
       expect(d.allowed).toBe(true);
-      expect(d.graceExpired).toBe(false);
+      expect(d.lapsed).toBeUndefined();
     });
   });
 
@@ -641,7 +653,7 @@ describe('Tenant access policy — real Postgres', () => {
       await setSub('ACTIVE', false, 3600);
       const d = await access.resolve(owner.tenantId);
       expect(d.allowed).toBe(true);
-      expect(d.graceExpired).toBe(false);
+      expect(d.lapsed).toBeUndefined();
       await lifecycle.endNonRenewing(); // global sweep: other fixtures may be due
       expect(await stored()).toBe('ACTIVE');
     });
@@ -693,7 +705,7 @@ describe('Tenant access policy — real Postgres', () => {
       await setSub('ACTIVE', true, -1);
       const d = await access.resolve(owner.tenantId);
       expect(d.allowed).toBe(true);
-      expect(d.graceExpired).toBe(false);
+      expect(d.lapsed).toBeUndefined();
       await lifecycle.endNonRenewing();
       expect(await stored()).toBe('ACTIVE');
       expect(await lifecycle.transitionToGrace()).toBeGreaterThanOrEqual(1);

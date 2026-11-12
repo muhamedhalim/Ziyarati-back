@@ -28,11 +28,17 @@ describe('TenantService', () => {
   let approvalEvents: MockRepository;
   let dataSource: MockDataSource;
   let manager: MockEntityManager;
-  let tenantTrial: { startOnFirstApproval: jest.Mock };
+  let tenantTrial: {
+    startOnFirstApproval: jest.Mock;
+    claimWelcomeOnApproval: jest.Mock;
+  };
   let access: { assertAccess: jest.Mock; invalidate: jest.Mock };
 
   beforeEach(async () => {
-    tenantTrial = { startOnFirstApproval: jest.fn().mockResolvedValue(true) };
+    tenantTrial = {
+      startOnFirstApproval: jest.fn().mockResolvedValue(true),
+      claimWelcomeOnApproval: jest.fn().mockResolvedValue(true),
+    };
     access = { assertAccess: jest.fn(), invalidate: jest.fn() };
     tenants = createMockRepository();
     settings = createMockRepository();
@@ -106,6 +112,36 @@ describe('TenantService', () => {
         'ten-1',
         TenantApprovalStatus.PENDING_VERIFICATION,
       );
+    });
+
+    // Owner decision D4: the welcome / "trial started" message is claimed on the
+    // SAME transaction as the approval, and only when a trial window was written.
+    it('claims the welcome message on the approval transaction when a trial started', async () => {
+      manager.findOne.mockResolvedValueOnce({
+        id: 'ten-1',
+        approval_status: TenantApprovalStatus.PENDING_APPROVAL,
+        is_active: false,
+      });
+
+      await service.approve('ten-1', 'admin-1');
+
+      expect(tenantTrial.claimWelcomeOnApproval).toHaveBeenCalledWith(
+        manager,
+        'ten-1',
+      );
+    });
+
+    it('claims no welcome when no trial window was written (a re-approval)', async () => {
+      tenantTrial.startOnFirstApproval.mockResolvedValueOnce(false);
+      manager.findOne.mockResolvedValueOnce({
+        id: 'ten-1',
+        approval_status: TenantApprovalStatus.SUSPENDED,
+        is_active: false,
+      });
+
+      await service.approve('ten-1', 'admin-1');
+
+      expect(tenantTrial.claimWelcomeOnApproval).not.toHaveBeenCalled();
     });
 
     it('drops the cached access decision only after the transition has committed', async () => {

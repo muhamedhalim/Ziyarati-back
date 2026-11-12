@@ -299,6 +299,9 @@ export class StorageService {
       policy,
     );
     const sha256 = sha256Hex(input.buffer);
+    // SUB-09: the size of what is stored is what the server holds, never what the
+    // caller declared — every size recorded or checked downstream comes from here.
+    const size = input.buffer.length;
 
     await this.getClient().send(
       new PutObjectCommand({
@@ -306,7 +309,7 @@ export class StorageService {
         Key: key,
         Body: input.buffer,
         ContentType: input.mimeType,
-        ContentLength: input.size,
+        ContentLength: size,
         // Store the digest as object metadata for integrity checks / dedup.
         Metadata: { sha256 },
       }),
@@ -316,7 +319,7 @@ export class StorageService {
       storageKey: key,
       filename: this.sanitizeFilename(input.originalName),
       mimeType: input.mimeType,
-      size: input.size,
+      size,
       sha256,
     };
   }
@@ -334,6 +337,24 @@ export class StorageService {
       new GetObjectCommand({ Bucket: this.bucket, Key: key }),
       { expiresIn },
     );
+  }
+
+  /**
+   * The real size in bytes of an object this tenant owns, from storage itself
+   * (SUB-09) — for callers that were handed a key plus a client-declared size and
+   * must not trust the latter. Throws 404 when the object is not there.
+   */
+  async objectSize(key: string, tenantId: string): Promise<number> {
+    this.assertKeyBelongsToTenant(key, tenantId);
+    if (!(await this.objectExists(key))) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Stored file not found.',
+      });
+    }
+    const head = await this.getClient().send(
+      new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
+    return Number(head.ContentLength ?? 0);
   }
 
   async objectExists(key: string): Promise<boolean> {

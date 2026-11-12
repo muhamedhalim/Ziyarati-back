@@ -1,10 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, IsNull, Not, Repository } from 'typeorm';
+import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
 import { SubscriptionUsage } from '../../entities/SaaS-Core/SubscriptionUsage';
-import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { User } from '../../entities/Auth&RBAC/User';
 import { SubscriptionStatus } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
@@ -60,7 +60,9 @@ const COLUMN_TO_RESOURCE_METRIC: Record<CountLimitColumn, ResourceMetric> = {
 };
 
 /** A count cap, named either by the resource it limits or by its plan column. */
-export type CountCap = { resource: ResourceMetric } | { column: CountLimitColumn };
+export type CountCap =
+  | { resource: ResourceMetric }
+  | { column: CountLimitColumn };
 
 interface ResolvedCountCap {
   limit: number;
@@ -232,21 +234,7 @@ export class UsageService {
     // Ensure the (subscription, period) row exists first — same idempotent
     // upsert `increment()` uses. Harmless under concurrency (ON CONFLICT DO
     // NOTHING); the atomic decision happens in the UPDATE below, not here.
-    await repo
-      .createQueryBuilder()
-      .insert()
-      .into(SubscriptionUsage)
-      .values({
-        tenant_id: tenantId,
-        subscription_id: subscription.id,
-        period_month: period,
-        ai_tokens_used: '0',
-        whatsapp_messages_used: 0,
-        appointments_used: 0,
-        campaigns_used: 0,
-      })
-      .orIgnore()
-      .execute();
+    await this.insertUsageRow(repo, tenantId, subscription.id, period);
 
     const result = await repo
       .createQueryBuilder()
@@ -286,6 +274,53 @@ export class UsageService {
     return { applied: false, used, limit, fundedBy: 'none' };
   }
 
+  /**
+   * Creates the (subscription, month) usage row if missing — idempotent under
+   * concurrency (ON CONFLICT DO NOTHING).
+   *
+   * SUB-12: monthly meters are keyed on the subscription row, so cancelling and
+   * subscribing again in the same month used to start every counter at zero — a
+   * clinic could reset its monthly quota by re-subscribing. A NEW row for a real
+   * subscription is therefore seeded with what the clinic's EARLIER subscriptions
+   * already consumed that month. Only subscription rows count: a trial's
+   * unsubscribed usage (`subscription_id IS NULL`) is settled by the activation
+   * quote (D3), not carried into the plan. A subscription-less row starts at 0.
+   */
+  private async insertUsageRow(
+    repo: Repository<SubscriptionUsage>,
+    tenantId: string,
+    subscriptionId: string | null,
+    period: string,
+  ): Promise<void> {
+    const carried = (column: string) => () =>
+      subscriptionId === null
+        ? '0'
+        : `(SELECT COALESCE(SUM("p"."${column}"), 0) FROM "subscription_usage" "p"
+             WHERE "p"."tenant_id" = :seedTid AND "p"."period_month" = :seedPm
+               AND "p"."subscription_id" IS NOT NULL
+               AND "p"."subscription_id"::text <> :seedSid)`;
+    await repo
+      .createQueryBuilder()
+      .insert()
+      .into(SubscriptionUsage)
+      .values({
+        tenant_id: tenantId,
+        subscription_id: subscriptionId,
+        period_month: period,
+        ai_tokens_used: carried('ai_tokens_used'),
+        whatsapp_messages_used: carried('whatsapp_messages_used'),
+        appointments_used: carried('appointments_used'),
+        campaigns_used: carried('campaigns_used'),
+      } as unknown as QueryDeepPartialEntity<SubscriptionUsage>)
+      .setParameters({
+        seedTid: tenantId,
+        seedPm: period,
+        seedSid: subscriptionId ?? '',
+      })
+      .orIgnore()
+      .execute();
+  }
+
   /** Shared increment body, repo-parametrized so `incrementIfWithinLimit` can target a caller's manager. */
   private async rawIncrement(
     repo: Repository<SubscriptionUsage>,
@@ -321,21 +356,12 @@ export class UsageService {
 
     // Idempotent upsert: harmless under concurrency (ON CONFLICT DO NOTHING),
     // and covered by the partial unique index on the subscription-less path.
-    await repo
-      .createQueryBuilder()
-      .insert()
-      .into(SubscriptionUsage)
-      .values({
-        tenant_id: tenantId,
-        subscription_id: scope.subscriptionId,
-        period_month: scope.period,
-        ai_tokens_used: '0',
-        whatsapp_messages_used: 0,
-        appointments_used: 0,
-        campaigns_used: 0,
-      })
-      .orIgnore()
-      .execute();
+    await this.insertUsageRow(
+      repo,
+      tenantId,
+      scope.subscriptionId,
+      scope.period,
+    );
 
     const expression =
       direction === 'add'
@@ -517,7 +543,11 @@ export class UsageService {
     amount = 1,
     manager?: EntityManager,
   ): Promise<void> {
-    const cap = await this.countCapLimit(tenantId, { resource: metric }, manager);
+    const cap = await this.countCapLimit(
+      tenantId,
+      { resource: metric },
+      manager,
+    );
     if (cap) this.assertUnderCap(cap, currentCount, amount);
   }
 
@@ -721,9 +751,18 @@ export class UsageService {
         capacityMap.get('employees') ?? 0,
       ),
     );
+    // SUB-16: a seat is a person. The AI bot actor and the integration service
+    // account are created by the platform, not invited by the clinic, so they
+    // must not eat the clinic's seats (a 1-seat plan would be full on day one).
+    // Deactivated staff still count: reactivation is not seat-checked, so
+    // freeing the seat would let a clinic exceed its plan by toggling.
     const currentUsers = await manager
       .getRepository(User)
-      .count({ where: { tenant: { id: tenantId } as Tenant } });
+      .createQueryBuilder('u')
+      .where('"u"."tenantId" = :tenantId', { tenantId })
+      .andWhere("u.email NOT LIKE '%@bot.internal'")
+      .andWhere("u.email NOT LIKE 'integrations+%@service.invalid'")
+      .getCount();
     if (currentUsers + amount > limit) {
       throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
         message: `Plan limit reached for max_users (${currentUsers}/${limit})`,

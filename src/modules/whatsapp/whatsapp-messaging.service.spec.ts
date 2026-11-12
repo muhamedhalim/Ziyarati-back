@@ -94,14 +94,14 @@ describe('WhatsappMessagingService.sendSession — entitlement + metering seam',
     expect(provider.sendSession).toHaveBeenCalled();
   });
 
-  // BAO-01: allowed is not billable. A grace-expired subscription keeps read
-  // access, but nothing is sent on its behalf — returned as a RESULT, because
-  // this seam's callers never expect a throw.
-  it('refuses a grace-expired subscription without reaching the provider or the meter', async () => {
+  // Owner decision D2: a lapsed subscription is a full lock, so nothing is sent
+  // on its behalf — returned as a RESULT, because this seam's callers never
+  // expect a throw, and not softened by the shadow rollout mode.
+  it('refuses a lapsed subscription without reaching the provider or the meter', async () => {
     access.resolve.mockResolvedValueOnce({
-      allowed: true,
-      source: 'subscription',
-      graceExpired: true,
+      allowed: false,
+      source: 'none',
+      lapsed: true,
     });
 
     const res = await service.sendSession(PAYLOAD);

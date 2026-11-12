@@ -18,7 +18,15 @@ import { AppError, ErrorCode } from '../../common/errors';
 
 import { BillingService } from './billing.service';
 import { BillingModeService } from './billing-mode.service';
+import { assertPlanFits } from './plan-fit';
 import { TenantTrialService } from './tenant-trial.service';
+import { TrialUsageService, type ActivationQuote } from './trial-usage.service';
+import { fromMinor, toMinor } from './activation-quote';
+import { insertInvoiceLines } from './invoice-lines';
+import {
+  ClinicAccessState,
+  deriveClinicAccessState,
+} from './clinic-access-state';
 import { computeNextPeriodEnd } from './subscription-period.util';
 import {
   effectiveSubscriptionStatus,
@@ -177,7 +185,38 @@ export class SubscriptionService {
     // Optional for the same reason as `billingMode`: provided by this module,
     // absent only in unit tests that build the service by hand.
     @Optional() private readonly tenantTrial?: TenantTrialService,
+    // Prices what the clinic used in its free trial above the plan's limits
+    // (SUB-04). Optional for the same reason as the two above.
+    @Optional() private readonly trialUsage?: TrialUsageService,
   ) {}
+
+  /**
+   * What activating `planId` costs this clinic right now: the plan price plus
+   * the trial overage, itemised (D3). Computed on the server from the clinic's
+   * own usage — `create` runs the very same computation when it issues the
+   * invoice, so the amount shown here is the amount charged.
+   */
+  async getActivationQuote(
+    tenantId: string,
+    planId: string,
+  ): Promise<ActivationQuote> {
+    const plan = await this.getActivePlan(planId);
+    if (!this.trialUsage) {
+      return {
+        plan: { id: plan.id, name: plan.name, priceMinor: toMinor(plan.price) },
+        currency: await this.platformSettings.getTyped<string>(
+          SettingKey.DEFAULT_CURRENCY,
+        ),
+        trial: null,
+        overageSkipped: 'NO_TRIAL',
+        lines: [],
+        notCharged: [],
+        overageMinor: 0,
+        totalMinor: toMinor(plan.price),
+      };
+    }
+    return this.trialUsage.quote(tenantId, plan);
+  }
 
   // ───────────────────────────── Plans ───────────────────────────────────── //
 
@@ -379,10 +418,19 @@ export class SubscriptionService {
         const currency = await this.platformSettings.getTyped<string>(
           SettingKey.DEFAULT_CURRENCY,
         );
-        await this.billing.generateInvoice(
+        // SUB-04 / D3: leaving the free trial costs the plan price plus what the
+        // trial used above the plan's limits. Priced HERE, on the server, from the
+        // clinic's own rows — never from a figure the client sends.
+        // Only where a payment is actually taken (`awaitsPayment`): the overage is
+        // settled, and its capacity granted, by the payment of THIS invoice.
+        const quote =
+          this.trialUsage && awaitsPayment
+            ? await this.trialUsage.quote(tenantId, plan, startsAt)
+            : null;
+        const invoice = await this.billing.generateInvoice(
           tenantId,
           subscription.id,
-          Number(plan.price),
+          quote ? fromMinor(quote.totalMinor) : Number(plan.price),
           startsAt,
           endsAt,
           currency,
@@ -395,6 +443,9 @@ export class SubscriptionService {
               }
             : {},
         );
+        // The breakdown is written with the invoice and must add up to it.
+        if (quote)
+          await insertInvoiceLines(this.subscriptions.manager, invoice, quote);
       } catch (err) {
         // FIN-S8: never leave a subscription without its invoice — a PENDING one
         // would have nothing to pay for a week. The row was created a moment ago
@@ -496,6 +547,9 @@ export class SubscriptionService {
       });
     }
     const newPlan = await this.getActivePlan(dto.planId);
+    // SUB-17: never move a clinic onto a plan its current branches / seats /
+    // patients already exceed — those caps only refuse NEW rows.
+    await assertPlanFits(this.subscriptions.manager, tenantId, newPlan);
 
     if (!this.billing.supportsCheckout) {
       await this.assertPaidPlanChargeable(newPlan);
@@ -637,18 +691,47 @@ export class SubscriptionService {
   }
 
   /**
-   * Read access is preserved in EVERY non-terminal state (FR-B007d) — only
-   * CANCELLED/SUSPENDED, and a subscription that has not been paid for yet
-   * (PENDING_PAYMENT), are not usable. Distinct from
-   * `assertBillableActionAllowed`, which is the narrower, write-specific gate.
+   * Whether the subscription alone grants platform access. Mirrors
+   * `AccessControlService`'s own rule (the authority): since owner decision D2
+   * a subscription past its grace window (GRACE_EXPIRED) is a FULL lock, so it
+   * is not usable — alongside CANCELLED/SUSPENDED and a subscription that has
+   * not been paid for yet (PENDING_PAYMENT). Distinct from
+   * `assertBillableActionAllowed`, the lapsed-tenant write refusal.
    */
   isUsable(subscription: Subscription, graceDurationDays?: number): boolean {
     const effective = this.getEffectiveStatus(subscription, graceDurationDays);
     return (
+      effective !== SubscriptionStatus.GRACE_EXPIRED &&
       effective !== SubscriptionStatus.CANCELLED &&
       effective !== SubscriptionStatus.SUSPENDED &&
       effective !== SubscriptionStatus.PENDING_PAYMENT
     );
+  }
+
+  /**
+   * The ONE named state the clinic UI renders its lock screen and countdown
+   * banner from (SUB-03) — derived from the access decision, never re-derived by
+   * the client. Tenant-scoped; callable by any staff member of the clinic.
+   */
+  async getAccessState(tenantId: string): Promise<ClinicAccessState> {
+    const [decision, trialWindow, current] = await Promise.all([
+      this.access.resolve(tenantId, null),
+      this.tenantTrial?.getWindow(tenantId) ?? Promise.resolve(null),
+      this.subscriptions.findOne({
+        where: { tenant: { id: tenantId }, deleted_at: IsNull() },
+        order: { created_at: 'DESC' },
+      }),
+    ]);
+    const graceDays = resolveGraceDays(this.config);
+    return deriveClinicAccessState({
+      decision,
+      trialWindow,
+      currentSubscriptionStatus: current
+        ? this.getEffectiveStatus(current, graceDays)
+        : null,
+      graceDays,
+      now: new Date(),
+    });
   }
 
   /**

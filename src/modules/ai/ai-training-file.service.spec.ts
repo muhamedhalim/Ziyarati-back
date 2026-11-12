@@ -45,6 +45,8 @@ describe('AiTrainingFileService physical indexing', () => {
         .mockResolvedValue(Buffer.from('Arabic العربية\nEnglish FAQ')),
       assertKeyBelongsToTenant: jest.fn(),
       assertKeyInDocType: jest.fn(),
+      // SUB-09: the registered size is read from storage, not trusted from the client.
+      objectSize: jest.fn().mockResolvedValue(0),
     };
     // Batch OFF + small file → the policy resolves to the synchronous STANDARD path.
     const batch = { isConfigured: jest.fn().mockReturnValue(false) };
@@ -89,12 +91,26 @@ describe('AiTrainingFileService physical indexing', () => {
           },
         ),
       } as any,
-      { seal: (s: string) => s, open: (s: string) => s, isSealed: () => false, active: false } as any,
+      {
+        seal: (s: string) => s,
+        open: (s: string) => s,
+        isSealed: () => false,
+        active: false,
+      } as any,
       { extract: jest.fn() } as any,
       // Atomic PENDING/FAILED → PROCESSING claim: one row claimed.
       dataSource as any,
     );
-    return { service, file, files, statuses, ingestion, storage, agents, dataSource };
+    return {
+      service,
+      file,
+      files,
+      statuses,
+      ingestion,
+      storage,
+      agents,
+      dataSource,
+    };
   }
 
   it('does not become INDEXED until fetch, extraction, chunking, embedding, and persistence complete', async () => {
@@ -215,7 +231,10 @@ describe('AiTrainingFileService physical indexing', () => {
 
       await service.remove('tenant-1', 'file-1');
 
-      expect(ingestion.cleanupSource).toHaveBeenCalledWith('tenant-1', 'file-1');
+      expect(ingestion.cleanupSource).toHaveBeenCalledWith(
+        'tenant-1',
+        'file-1',
+      );
       expect(files.remove).toHaveBeenCalledWith(file);
     });
 

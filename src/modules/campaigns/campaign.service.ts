@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   DataSource,
+  EntityManager,
   FindOptionsWhere,
   ILike,
   IsNull,
@@ -80,23 +81,7 @@ export class CampaignService {
     // — a rollback (any failure below) undoes the increment too, and a second
     // concurrent request blocks on the usage row's lock until this one commits.
     const saved = await this.dataSource.transaction(async (manager) => {
-      const admission = await this.usage.incrementIfWithinLimit(
-        tenantId,
-        USAGE_METRIC.CAMPAIGNS,
-        1,
-        manager,
-      );
-      if (!admission.applied) {
-        throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
-          message: `Usage limit reached for ${USAGE_METRIC.CAMPAIGNS} (${admission.used}/${admission.limit})`,
-          publicContext: {
-            metric: USAGE_METRIC.CAMPAIGNS,
-            used: admission.used,
-            limit: admission.limit,
-            requested: 1,
-          },
-        });
-      }
+      await this.admitCampaign(tenantId, manager);
 
       const campaign = manager.getRepository(Campaign).create({
         tenant: { id: tenantId } as Tenant,
@@ -262,7 +247,48 @@ export class CampaignService {
     id: string,
   ): Promise<Campaign> {
     const source = await this.findOne(tenantId, id);
-    const copy = this.campaigns.create({
+    // SUB-08: a copy is a new campaign and counts against the monthly cap exactly
+    // like `create` — same atomic admission, same transaction as the insert.
+    await this.subscriptions.assertBillableActionAllowed(tenantId);
+    const saved = await this.dataSource.transaction(async (manager) => {
+      await this.admitCampaign(tenantId, manager);
+      return manager
+        .getRepository(Campaign)
+        .save(this.cloneOf(tenantId, userId, source));
+    });
+    return this.findOne(tenantId, saved.id);
+  }
+
+  /** Atomic quota admission for one new campaign (FND-034); throws 422 at the cap. */
+  private async admitCampaign(
+    tenantId: string,
+    manager: EntityManager,
+  ): Promise<void> {
+    const admission = await this.usage.incrementIfWithinLimit(
+      tenantId,
+      USAGE_METRIC.CAMPAIGNS,
+      1,
+      manager,
+    );
+    if (!admission.applied) {
+      throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
+        message: `Usage limit reached for ${USAGE_METRIC.CAMPAIGNS} (${admission.used}/${admission.limit})`,
+        publicContext: {
+          metric: USAGE_METRIC.CAMPAIGNS,
+          used: admission.used,
+          limit: admission.limit,
+          requested: 1,
+        },
+      });
+    }
+  }
+
+  private cloneOf(
+    tenantId: string,
+    userId: string,
+    source: Campaign,
+  ): Campaign {
+    return this.campaigns.create({
       tenant: { id: tenantId } as Tenant,
       type: source.type,
       name: `${source.name} (Copy)`,
@@ -283,8 +309,6 @@ export class CampaignService {
       monthly_cap: source.monthly_cap,
       created_by: { id: userId } as User,
     });
-    const saved = await this.campaigns.save(copy);
-    return this.findOne(tenantId, saved.id);
   }
 
   private async assertTemplate(

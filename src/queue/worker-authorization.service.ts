@@ -175,24 +175,23 @@ export class WorkerAuthorizationService {
         `Entitlement check failed for job "${jobName}" (tenant=${tenantId}, feature=${featureKey}): ${(err as Error)?.message}`,
       );
     }
-    if (decision?.allowed) {
-      // Allowed is not the same as billable: a grace-expired subscription keeps
-      // read access, but outbound automation (sends, reminders, campaigns, AI,
-      // workflows) is refused. Permanent, like every other entitlement refusal,
-      // and not subject to the rollout switch — the HTTP write gate never was.
-      if (
-        OUTBOUND_JOBS.has(jobName as JobName) &&
-        isBillingRestricted(decision)
-      ) {
-        this.logger.warn(
-          `Rejecting job "${jobName}": tenant ${tenantId} subscription grace period has expired`,
-        );
-        throw new UnrecoverableError(
-          `Job "${jobName}" is outbound automation and this tenant's subscription grace period has expired — job permanently rejected`,
-        );
-      }
-      return;
+    // A lapsed paid subscription (D2) — outbound automation (sends, reminders,
+    // campaigns, AI, workflows) is refused. Permanent, like every other
+    // entitlement refusal, and not subject to the rollout switch: shadow mode
+    // exists to observe NEW denials, not to let an unpaid clinic keep sending.
+    if (
+      decision &&
+      OUTBOUND_JOBS.has(jobName as JobName) &&
+      isBillingRestricted(decision)
+    ) {
+      this.logger.warn(
+        `Rejecting job "${jobName}": tenant ${tenantId} subscription grace period has expired`,
+      );
+      throw new UnrecoverableError(
+        `Job "${jobName}" is outbound automation and this tenant's subscription grace period has expired — job permanently rejected`,
+      );
     }
+    if (decision?.allowed) return;
 
     // Rollout switch (plan §18): shadow mode records the would-be rejection and
     // lets the job run. A decision that could not be resolved AT ALL is never

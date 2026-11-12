@@ -280,7 +280,33 @@ describe('notification catalog', () => {
     'TRIAL_STARTED',
     'TRIAL_FOLLOW_UP',
     'TRIAL_ENDING',
+    // The clinic's automatic trial (owner decision D4): same emitter, mapped from
+    // the ledger stage in `trial-engagement.service.ts#CATALOG_KEY`.
+    'TRIAL_REMINDER',
+    'TRIAL_ENDED',
   ];
+
+  it('every trial key is mapped from a ledger stage by the engine that emits it', () => {
+    const engine = readFileSync(
+      join(
+        __dirname,
+        '..',
+        '..',
+        'subscription-billing',
+        'trial-engagement.service.ts',
+      ),
+      'utf8',
+    );
+    for (const key of [
+      'TRIAL_STARTED',
+      'TRIAL_FOLLOW_UP',
+      'TRIAL_ENDING',
+      'TRIAL_REMINDER',
+      'TRIAL_ENDED',
+    ] as const) {
+      expect(engine).toContain(`'${key}'`);
+    }
+  });
 
   it('emits every key it declares — no orphaned catalog entries', () => {
     const listener = readFileSync(

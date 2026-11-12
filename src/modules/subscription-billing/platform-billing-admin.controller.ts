@@ -19,7 +19,10 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
+import { AppError, ErrorCode } from '../../common/errors';
 import { BillingModeService } from './billing-mode.service';
+import { BillingMode } from './platform-billing.constants';
+import { PaidActivationService } from './paid-activation.service';
 import { BillingService } from './billing.service';
 import { SubscriptionInvoiceRefundService } from './subscription-invoice-refund.service';
 import { RefundInvoiceDto } from './dto/refund-invoice.dto';
@@ -32,6 +35,7 @@ import { ListFreeAccessOverviewQueryDto } from './dto/list-free-access-overview.
 import {
   ListTrialEngagementQueryDto,
   ListTrialFeedbackQueryDto,
+  ListTrialMessagesQueryDto,
 } from './dto/list-trial-engagement.query.dto';
 import { TrialEngagementAdminService } from './trial-engagement-admin.service';
 
@@ -64,6 +68,7 @@ export class PlatformBillingAdminController {
     private readonly invoiceRefunds: SubscriptionInvoiceRefundService,
     private readonly trialEngagement: TrialEngagementAdminService,
     private readonly ctx: TenantContextService,
+    private readonly activation: PaidActivationService,
   ) {}
 
   // ─────────────────────────── Global billing mode ────────────────────────── //
@@ -84,7 +89,20 @@ export class PlatformBillingAdminController {
   @Put('mode')
   @UseGuards(MfaStepUpGuard)
   @HttpCode(HttpStatus.OK)
-  setMode(@Body() dto: SetBillingModeDto) {
+  async setMode(@Body() dto: SetBillingModeDto) {
+    // SUB-01: the first switch to paid goes through the activation command, which
+    // gives the existing clinics their trial window in the same transaction. A bare
+    // flip would lock all of them at once. After the activation (and any rollback to
+    // free) this switch may move the mode freely in both directions.
+    if (
+      dto.mode === BillingMode.PAID &&
+      !(await this.activation.getStamp())
+    ) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message:
+          'The first switch to paid mode must use POST /platform/billing/paid-activation, which protects existing clinics from being locked out.',
+      });
+    }
     return this.mode.set(dto.mode);
   }
 
@@ -100,6 +118,7 @@ export class PlatformBillingAdminController {
   @ApiOperation({ summary: 'Create a subscription plan' })
   @ApiOkResponse({ description: 'Plan created.' })
   @Post('plans')
+  @UseGuards(MfaStepUpGuard)
   createPlan(@Body() dto: CreatePlanDto) {
     return this.plans.create(dto);
   }
@@ -120,6 +139,7 @@ export class PlatformBillingAdminController {
   })
   @ApiOkResponse({ description: 'Plan updated.' })
   @Patch('plans/:id')
+  @UseGuards(MfaStepUpGuard)
   updatePlan(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdatePlanDto,
@@ -130,6 +150,7 @@ export class PlatformBillingAdminController {
   @ApiOperation({ summary: 'Activate a plan (show in catalogue)' })
   @ApiOkResponse({ description: 'Plan activated.' })
   @Post('plans/:id/activate')
+  @UseGuards(MfaStepUpGuard)
   @HttpCode(HttpStatus.OK)
   activatePlan(@Param('id', ParseUUIDPipe) id: string) {
     return this.plans.setActive(id, true);
@@ -142,6 +163,7 @@ export class PlatformBillingAdminController {
   })
   @ApiOkResponse({ description: 'Plan deactivated.' })
   @Post('plans/:id/deactivate')
+  @UseGuards(MfaStepUpGuard)
   @HttpCode(HttpStatus.OK)
   deactivatePlan(@Param('id', ParseUUIDPipe) id: string) {
     return this.plans.setActive(id, false);
@@ -152,14 +174,16 @@ export class PlatformBillingAdminController {
   @ApiOperation({
     summary: "Get a tenant's active free-access override and lifecycle summary",
     description:
-      '`override` is the tenant\'s currently ACTIVE, time-valid override (null ' +
+      "`override` is the tenant's currently ACTIVE, time-valid override (null " +
       "if none). `summary` is the tenant's overall free-access lifecycle — the " +
       'latest override of ANY status (so a just-expired or just-revoked one ' +
       'still shows), with server-computed elapsed/remaining days and notice ' +
-      "delivery status. `summary.lifecycle` is `NONE` if the tenant has never " +
+      'delivery status. `summary.lifecycle` is `NONE` if the tenant has never ' +
       'had an override.',
   })
-  @ApiOkResponse({ description: 'Active override (or null) and lifecycle summary.' })
+  @ApiOkResponse({
+    description: 'Active override (or null) and lifecycle summary.',
+  })
   @Get('tenants/:tenantId/override')
   async getOverride(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
     const [override, summary] = await Promise.all([
@@ -170,7 +194,8 @@ export class PlatformBillingAdminController {
   }
 
   @ApiOperation({
-    summary: 'Cross-clinic free-access lifecycle overview (for the admin table)',
+    summary:
+      'Cross-clinic free-access lifecycle overview (for the admin table)',
     description:
       'One paginated, searchable, lifecycle-filtered listing across every ' +
       'clinic — every tenant appears, even one that has never had an ' +
@@ -178,7 +203,8 @@ export class PlatformBillingAdminController {
       '`/platform/feature-flags` without an N+1 query per clinic.',
   })
   @ApiOkResponse({
-    description: 'A page of free-access lifecycle summaries plus the server clock.',
+    description:
+      'A page of free-access lifecycle summaries plus the server clock.',
   })
   @Get('overview')
   listOverview(@Query() query: ListFreeAccessOverviewQueryDto) {
@@ -190,12 +216,23 @@ export class PlatformBillingAdminController {
   @ApiOperation({
     summary: 'Live free trials with their messaging status',
     description:
-      'One row per TRIAL subscription (soonest to end first): days left, the latest message with per-channel status, the next scheduled message and the owner rating. "Sent" means accepted by the email provider, not delivered.',
+      'One row per live trial — a TRIAL subscription (kind PLAN) or the automatic clinic trial (kind CLINIC, including ones that ended in the last 7 days) — soonest to end first: days left, the latest message with per-channel status, the next scheduled message and the owner rating. "Sent" means accepted by the email provider, not delivered.',
   })
   @ApiOkResponse({ description: 'A page of trials plus the server clock.' })
   @Get('trial-engagement')
   listTrialEngagement(@Query() query: ListTrialEngagementQueryDto) {
     return this.trialEngagement.listTrials(query);
+  }
+
+  @ApiOperation({
+    summary: 'Every trial message with its real delivery outcome',
+    description:
+      'One row per ledger message (newest due first), for plan trials and the automatic clinic trial. Filters: clinic, kind, stage, status, per-channel outcome, due-date range. Each row carries the send time, the provider message id, the cancel reason and the failure reason; the summary counts the whole filtered set. "Sent" means accepted by the email provider, not delivered.',
+  })
+  @ApiOkResponse({ description: 'A page of messages plus status counts.' })
+  @Get('trial-messages')
+  listTrialMessages(@Query() query: ListTrialMessagesQueryDto) {
+    return this.trialEngagement.listMessages(query);
   }
 
   @ApiOperation({
@@ -290,7 +327,9 @@ export class PlatformBillingAdminController {
     description:
       'Platform-only. The platform refunds a subscription payment it collected: the invoice moves PAID → REFUNDED once the provider confirms. The refund may be asynchronous: a **pending** result means the provider accepted it but has not completed it — the webhook or the sweep finishes it, and repeating this call never starts a second refund. The subscription itself is not changed.',
   })
-  @ApiOkResponse({ description: '{ status: "refunded" | "pending", invoice }.' })
+  @ApiOkResponse({
+    description: '{ status: "refunded" | "pending", invoice }.',
+  })
   @Post('invoices/:id/refund')
   @UseGuards(MfaStepUpGuard)
   @HttpCode(HttpStatus.OK)

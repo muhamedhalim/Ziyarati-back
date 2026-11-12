@@ -90,7 +90,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingKey, SettingDefinition>> 
     category: 'billing',
     label: 'Free-Trial Messages',
     description:
-      'Automatically send clinic owners a welcome message when a free trial starts, follow-ups during it, and a final message shortly before it ends (email and in-app, with the days remaining and a feedback link). Off by default; turning it on only affects trials still running.',
+      'Automatically message clinic owners during their free trial, by email and in-app: a welcome when the trial starts (at the clinic’s approval), reminders on days 7, 10 and 13, and a "trial ended — subscribe now" notice when it ends. Only sent while the platform is in paid mode. Off by default; turning it on only affects trials still running — a message whose moment has already passed is recorded as missed, never sent late.',
     default: false,
   },
   [SettingKey.TRIAL_FOLLOWUP_INTERVAL_DAYS]: {
@@ -98,7 +98,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingKey, SettingDefinition>> 
     type: 'number',
     category: 'billing',
     label: 'Trial Follow-up Interval',
-    description: `Days between automatic follow-up messages during a free trial, counted from the day it starts. The final message is sent ${TRIAL_FINAL_WINDOW_DAYS} days before the trial ends, and trials shorter than that only get the welcome message.`,
+    description: `Days between automatic follow-up messages during a plan trial (a trial started from a subscription), counted from the day it starts. The final message is sent ${TRIAL_FINAL_WINDOW_DAYS} days before the trial ends, and trials shorter than that only get the welcome message. A clinic's automatic trial does not use this: it is messaged on the fixed days 7, 10 and 13.`,
     default: TRIAL_FOLLOW_UP_INTERVAL.DEFAULT,
     min: TRIAL_FOLLOW_UP_INTERVAL.MIN,
     max: TRIAL_FOLLOW_UP_INTERVAL.MAX,

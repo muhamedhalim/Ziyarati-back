@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -32,6 +33,7 @@ import { SubmitTrialFeedbackDto } from './dto/trial-feedback.dto';
 import { TRIAL_FEEDBACK_THROTTLE } from './trial-feedback.throttle';
 import { CreateSubscriptionDto } from './dto/create-subscription.dto';
 import { ChangePlanDto } from './dto/change-plan.dto';
+import { ActivationQuoteQueryDto } from './dto/activation-quote.query.dto';
 import { CancelSubscriptionDto } from './dto/cancel-subscription.dto';
 
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
@@ -138,7 +140,7 @@ const S_SUBSCRIPTION = {
       type: 'boolean',
       example: true,
       description:
-        'Read access — true for every state except CANCELLED/SUSPENDED (FR-B007d).',
+        'Whether this subscription alone grants platform access — false for GRACE_EXPIRED (a full lock since owner decision D2), CANCELLED, SUSPENDED and PENDING_PAYMENT.',
     },
     accessState: {
       type: 'string',
@@ -376,6 +378,57 @@ when), \`ALREADY_SUBSCRIBED\`, \`TRIAL_USED\` (one trial per clinic, ever) or
   }
 
   @ApiOperation({
+    summary: 'What it costs to subscribe to a plan, itemised',
+    description: `
+**Protected — requires \`subscription.read\`.**
+
+The activation quote (subscription audit SUB-04): the plan price plus what the
+clinic's free trial used ABOVE that plan's limits, priced at the catalog unit
+price, line by line, in minor units. Computed on the server from the clinic's own
+records — nothing comes from the client — and re-computed by the server when the
+invoice is issued, so the total shown here is the amount charged. The trial's own
+usage is never reset or deleted.
+
+\`overageSkipped\` says why a clinic pays the plan price alone: \`NO_TRIAL\`
+(it never had a trial window), \`FREE_PLAN\`, or \`ALREADY_PAID\` (its trial was
+settled with an earlier payment). \`notCharged\` lists items over the limit that
+have no active price in the platform's currency: they are shown, not billed.
+`,
+  })
+  @ApiOkResponse({
+    description: 'The itemised quote.',
+    schema: {
+      type: 'object',
+      properties: {
+        plan: { type: 'object' },
+        currency: { type: 'string' },
+        trial: { type: 'object', nullable: true },
+        overageSkipped: { type: 'string', nullable: true },
+        lines: { type: 'array', items: { type: 'object' } },
+        notCharged: { type: 'array', items: { type: 'object' } },
+        overageMinor: { type: 'integer' },
+        totalMinor: { type: 'integer' },
+      },
+    },
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `subscription.read`.',
+    schema: S_ERROR,
+  })
+  @Get('activation-quote')
+  @RequirePermissions(PERMISSION.SUBSCRIPTION_READ)
+  getActivationQuote(@Query() query: ActivationQuoteQueryDto) {
+    return this.subscriptions.getActivationQuote(
+      this.ctx.requireTenantId(),
+      query.planId,
+    );
+  }
+
+  @ApiOperation({
     summary: "Get the clinic's free-trial feedback state",
     description: `
 **Protected — requires \`subscription.manage\`.**
@@ -477,6 +530,57 @@ passed) and an \`isUsable\` flag the frontend can use to gate UI.
   @RequirePermissions(PERMISSION.SUBSCRIPTION_READ)
   getCurrent() {
     return this.subscriptions.getCurrent(this.ctx.requireTenantId());
+  }
+
+  @ApiOperation({
+    summary: "The clinic's platform-access state (drives the lock screen)",
+    description: `
+**Protected — any authenticated clinic user.** Deliberately NOT behind
+\`subscription.read\`: a receptionist of a locked clinic must be able to learn
+that the clinic is locked, not just see a wall of errors.
+
+Returns ONE named \`state\` — \`not_approved\`, \`free_mode\`, \`free_access\`,
+\`trial\`, \`active\`, \`grace\`, \`trial_ended\`, \`lapsed\`, \`no_subscription\` —
+plus \`hasAccess\`, the access \`source\`, \`expiresAt\`, \`trialEndsAt\` and, only in
+\`grace\`, \`graceEndsAt\`. It is derived from the same decision every guard
+enforces, so the client never re-derives it. Reachable in EVERY state, including
+the locked ones.
+    `.trim(),
+  })
+  @ApiOkResponse({
+    description: 'The clinic access state.',
+    schema: {
+      type: 'object',
+      properties: {
+        state: {
+          type: 'string',
+          enum: [
+            'not_approved',
+            'free_mode',
+            'free_access',
+            'trial',
+            'active',
+            'grace',
+            'trial_ended',
+            'lapsed',
+            'no_subscription',
+          ],
+        },
+        hasAccess: { type: 'boolean' },
+        source: { type: 'string' },
+        expiresAt: { type: 'string', format: 'date-time', nullable: true },
+        trialEndsAt: { type: 'string', format: 'date-time', nullable: true },
+        graceEndsAt: { type: 'string', format: 'date-time', nullable: true },
+      },
+    },
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @Get('access-state')
+  getAccessState() {
+    return this.subscriptions.getAccessState(this.ctx.requireTenantId());
   }
 
   @ApiOperation({

@@ -273,11 +273,13 @@ describe('SubscriptionsProcessor', () => {
       expect(result.enteredGrace).toBe(1);
     });
 
-    it('transitions a PAST_DUE subscription whose grace window elapsed into GRACE_EXPIRED and audits (no separate notification)', async () => {
+    it('transitions a PAST_DUE subscription whose grace window elapsed into GRACE_EXPIRED, audits, and tells the clinic it is locked', async () => {
+      const endedAt = new Date(Date.now() - (GRACE_DAYS + 1) * 86_400_000);
       const sub = {
         id: 'sub-2',
         status: SubscriptionStatus.PAST_DUE,
-        grace_started_at: new Date(Date.now() - (GRACE_DAYS + 1) * 86_400_000),
+        ends_at: endedAt,
+        grace_started_at: endedAt,
         tenant: TENANT,
       };
       primeEmptyExcept({ 5: [sub] });
@@ -299,6 +301,14 @@ describe('SubscriptionsProcessor', () => {
         }),
       );
       expect(result.graceExpired).toBe(1);
+      // SUB-19 / owner decision D2: the end of grace IS the lock, so it is announced.
+      expect(email.sendSubscriptionNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'grace_expired',
+          to: TENANT.contact_email,
+          tenantId: TENANT.id,
+        }),
+      );
     });
 
     it('CR-08: a renewal settled after the sweep read the row is NOT reverted to PAST_DUE (no audit, no email)', async () => {

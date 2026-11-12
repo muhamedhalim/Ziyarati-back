@@ -394,16 +394,18 @@ describe('WorkerAuthorizationService', () => {
       ).rejects.toBeInstanceOf(UnrecoverableError);
     });
 
-    // BAO-01: allowed is not billable. A grace-expired subscription keeps READ
-    // access, but outbound automation must not run for it.
-    describe('grace-expired subscription (allowed, but billing-restricted)', () => {
+    // Owner decision D2: a subscription past its grace window is a FULL lock
+    // (it used to keep READ access, FR-B007d). The decision is a denial marked
+    // `lapsed`; outbound automation is refused even in shadow mode.
+    describe('lapsed subscription (GRACE_EXPIRED — a full lock, D2)', () => {
       const graceExpired = (featureKey: FeatureKey) => ({
-        allowed: true,
+        allowed: false,
         tenantId: 't1',
         featureKey,
-        source: AccessSource.ACTIVE_SUBSCRIPTION,
-        quotaPolicy: QuotaPolicy.PLAN_ENFORCED,
-        graceExpired: true,
+        source: AccessSource.DENIED,
+        quotaPolicy: QuotaPolicy.BLOCKED,
+        reason: 'Subscription is not active (status: GRACE_EXPIRED)',
+        lapsed: true,
       });
 
       it.each([
@@ -436,19 +438,22 @@ describe('WorkerAuthorizationService', () => {
         [JOB.INTEGRATION_IMPORT, FeatureKey.INTEGRATIONS],
         [JOB.ANALYTICS_EXPORT_GENERATE, FeatureKey.ANALYTICS],
         [JOB.WHATSAPP_MEDIA_DOWNLOAD, FeatureKey.WHATSAPP],
-      ])('still runs non-outbound job %s (ingest / export keep working)', async (job, key) => {
+      ])('also refuses non-outbound job %s — a full lock, like an ended trial', async (job, key) => {
         tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
         access.resolve.mockResolvedValueOnce(graceExpired(key));
         await expect(
           service.assertAuthorized(job, { tenantId: 't1' }),
-        ).resolves.toBeUndefined();
+        ).rejects.toBeInstanceOf(UnrecoverableError);
       });
 
-      it('runs an outbound job when the decision is allowed and NOT restricted', async () => {
+      it('runs an outbound job when the decision is allowed and not lapsed', async () => {
         tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
         access.resolve.mockResolvedValueOnce({
           ...graceExpired(FeatureKey.WHATSAPP),
-          graceExpired: false,
+          allowed: true,
+          source: AccessSource.ACTIVE_SUBSCRIPTION,
+          quotaPolicy: QuotaPolicy.PLAN_ENFORCED,
+          lapsed: undefined,
         });
         await expect(
           service.assertAuthorized(JOB.WHATSAPP_SEND, { tenantId: 't1' }),

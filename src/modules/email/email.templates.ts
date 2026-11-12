@@ -35,6 +35,8 @@ export type EmailTemplateKey =
   | 'subscription_expiring_soon'
   | 'subscription_entered_grace'
   | 'subscription_grace_ending_soon'
+  | 'subscription_grace_expired'
+  | 'subscription_ended'
   | 'free_access_started'
   | 'free_access_expiring'
   | 'staff_invitation'
@@ -48,6 +50,22 @@ export type EmailTemplateKey =
   // footer. No transactional template gains unsubscribe semantics (FR-E009 —
   // a marketing unsubscribe must never affect a reminder/receipt/confirmation).
   | 'campaign_marketing';
+
+/**
+ * The copy variants of the `trial_engagement` template. WELCOME / FOLLOW_UP /
+ * FINAL belong to a plan trial; REMINDER (day 7), ENDING (days 10 and 13) and
+ * ENDED belong to the clinic's automatic trial. An unknown value renders as
+ * FOLLOW_UP, as it always has.
+ */
+export const TRIAL_COPY_STAGES = [
+  'WELCOME',
+  'FOLLOW_UP',
+  'FINAL',
+  'REMINDER',
+  'ENDING',
+  'ENDED',
+] as const;
+export type TrialCopyStage = (typeof TRIAL_COPY_STAGES)[number];
 
 export interface RenderedEmail {
   subject: string;
@@ -436,9 +454,11 @@ export const EMAIL_TEMPLATES: Record<
    * schedule module — this template only displays them.
    */
   trial_engagement: (v, ctx) => {
-    const stage = ((): 'WELCOME' | 'FOLLOW_UP' | 'FINAL' => {
+    const stage = ((): TrialCopyStage => {
       const raw = s(v.stage);
-      return raw === 'WELCOME' || raw === 'FINAL' ? raw : 'FOLLOW_UP';
+      return (TRIAL_COPY_STAGES as readonly string[]).includes(raw)
+        ? (raw as TrialCopyStage)
+        : 'FOLLOW_UP';
     })();
     const locale = isArabic(ctx) ? 'ar' : 'en';
     const days = Math.max(0, Math.round(Number(v.daysRemaining) || 0));
@@ -515,6 +535,69 @@ export const EMAIL_TEMPLATES: Record<
         ),
         ask: true,
       },
+      // ── The clinic's AUTOMATIC trial (owner decision D4) ──
+      // Same skeleton, no satisfaction question: that link belongs to a plan
+      // trial's own feedback record, which a clinic trial does not have.
+      REMINDER: {
+        title: t(
+          ctx,
+          'Your free trial is under way',
+          'فترتك التجريبية جارية',
+        ),
+        intro: t(
+          ctx,
+          `You have ${daysPhrase} left in your free trial. Make the most of it — set up ${clinic}, invite your team and take bookings. You can choose a plan whenever you are ready.`,
+          `متبقٍ لك ${daysPhrase} في فترتك التجريبية. استفد منها — جهّز ${clinic} وادعُ فريقك واستقبل الحجوزات. يمكنك اختيار باقة في أي وقت.`,
+        ),
+        cta: {
+          label: t(ctx, 'Continue in your dashboard', 'تابع من لوحة التحكم'),
+          url: dashboardUrl,
+        },
+        subject: t(
+          ctx,
+          `${daysPhrase} left in your free trial`,
+          `متبقٍ ${daysPhrase} في فترتك التجريبية`,
+        ),
+        ask: false,
+      },
+      ENDING: {
+        title: t(
+          ctx,
+          'Your free trial ends soon',
+          'فترتك التجريبية على وشك الانتهاء',
+        ),
+        intro: t(
+          ctx,
+          `Your free trial ends on ${endsOn} — ${daysPhrase} from now. Choose a plan to keep ${clinic} running without interruption.`,
+          `تنتهي فترتك التجريبية في ${endsOn} — بعد ${daysPhrase}. اختر باقة لتستمر ${clinic} دون انقطاع.`,
+        ),
+        cta: { label: t(ctx, 'Choose a plan', 'اختر باقة'), url: billingUrl },
+        subject: t(
+          ctx,
+          `Your free trial ends in ${daysPhrase}`,
+          `تنتهي فترتك التجريبية بعد ${daysPhrase}`,
+        ),
+        ask: false,
+      },
+      ENDED: {
+        title: t(
+          ctx,
+          'Your free trial has ended',
+          'انتهت فترتك التجريبية',
+        ),
+        intro: t(
+          ctx,
+          `Your free trial ended on ${endsOn}, so ${clinic} is now locked. Subscribe to a plan to get back in — your data is kept safe and will be there when you return.`,
+          `انتهت فترتك التجريبية في ${endsOn}، لذا أُقفلت ${clinic} الآن. اشترك في باقة للعودة — بياناتك محفوظة وستجدها كما هي عند عودتك.`,
+        ),
+        cta: { label: t(ctx, 'Subscribe now', 'اشترك الآن'), url: billingUrl },
+        subject: t(
+          ctx,
+          'Your free trial has ended — subscribe now',
+          'انتهت فترتك التجريبية — اشترك الآن',
+        ),
+        ask: false,
+      },
     }[stage];
 
     const question = t(
@@ -544,18 +627,20 @@ export const EMAIL_TEMPLATES: Record<
       h(copy.title) +
       p(esc(greet(v, ctx))) +
       p(esc(copy.intro)) +
-      statCard(
-        String(days),
-        formatDaysLeftCaption(locale, days),
-        endsOn
-          ? t(
-              ctx,
-              `Trial ends ${endsOn}`,
-              `تنتهي الفترة التجريبية في ${endsOn}`,
-            )
-          : undefined,
-      ) +
-      progressBar(Number(v.progressPercent), progressCaption) +
+      // "0 days left" and a full progress bar say nothing the ENDED copy does not.
+      (stage === 'ENDED'
+        ? ''
+        : statCard(
+            String(days),
+            formatDaysLeftCaption(locale, days),
+            endsOn
+              ? t(
+                  ctx,
+                  `Trial ends ${endsOn}`,
+                  `تنتهي الفترة التجريبية في ${endsOn}`,
+                )
+              : undefined,
+          ) + progressBar(Number(v.progressPercent), progressCaption)) +
       (copy.ask
         ? p(`<strong>${esc(question)}</strong>`) +
           ratingRow(feedbackUrl, lowLabel, highLabel, isArabic(ctx))
@@ -577,7 +662,9 @@ export const EMAIL_TEMPLATES: Record<
       '',
       greet(v, ctx),
       copy.intro,
-      `${days} ${formatDaysLeftCaption(locale, days)}${endsOn ? ` — ${endsOn}` : ''}`,
+      stage === 'ENDED'
+        ? ''
+        : `${days} ${formatDaysLeftCaption(locale, days)}${endsOn ? ` — ${endsOn}` : ''}`,
       copy.ask ? `\n${question}\n${feedbackUrl}` : '',
       `\n${copy.cta.label}: ${copy.cta.url}`,
       `\n${t(ctx, 'Notification settings', 'إعدادات الإشعارات')}: ${prefsUrl}`,
@@ -691,11 +778,56 @@ export const EMAIL_TEMPLATES: Record<
       greet(v, ctx),
       t(
         ctx,
-        `Your grace period ends on ${s(v.graceEndsAt)}. After that, new billable actions will be paused until you renew — your existing data stays fully accessible.`,
-        `تنتهي فترة السماح بتاريخ ${s(v.graceEndsAt)}. بعد ذلك، ستُعلَّق الإجراءات القابلة للفوترة الجديدة حتى تجدّد اشتراكك — تظل بياناتك الحالية متاحة بالكامل.`,
+        `Your grace period ends on ${s(v.graceEndsAt)}. After that, access to your clinic will be locked until you renew — your data is kept safe and returns the moment you renew.`,
+        `تنتهي فترة السماح بتاريخ ${s(v.graceEndsAt)}. بعد ذلك سيُقفل الوصول إلى عيادتك حتى تجدّد اشتراكك — بياناتك محفوظة وتعود فور التجديد.`,
       ),
       {
         label: t(ctx, 'Renew now', 'جدّد الآن'),
+        url: `${ctx.appUrl}/app/billing`,
+      },
+      '',
+      ctx,
+    ),
+
+  // The two points that used to pass in silence: the grace window ran out, or a
+  // subscription that does not renew reached its end. Under owner decision D2
+  // both are a FULL lock, so the clinic is told, and told how to get back in.
+  subscription_grace_expired: (v, ctx) =>
+    action(
+      t(
+        ctx,
+        'Your grace period has ended — access is locked',
+        'انتهت فترة السماح — الوصول مُقفل',
+      ),
+      greet(v, ctx),
+      t(
+        ctx,
+        `Your grace period ended${v.graceEndsAt ? ` on ${s(v.graceEndsAt)}` : ''} and your clinic is now locked. Renew your subscription to get back in — your data is kept safe and returns the moment you renew.`,
+        `انتهت فترة السماح${v.graceEndsAt ? ` بتاريخ ${s(v.graceEndsAt)}` : ''} وأُقفلت عيادتك الآن. جدّد اشتراكك للعودة — بياناتك محفوظة وتعود فور التجديد.`,
+      ),
+      {
+        label: t(ctx, 'Renew now', 'جدّد الآن'),
+        url: `${ctx.appUrl}/app/billing`,
+      },
+      '',
+      ctx,
+    ),
+
+  subscription_ended: (v, ctx) =>
+    action(
+      t(
+        ctx,
+        'Your subscription has ended — access is locked',
+        'انتهى اشتراكك — الوصول مُقفل',
+      ),
+      greet(v, ctx),
+      t(
+        ctx,
+        `Your ${s(v.planName, '')} subscription ended${v.endsAt ? ` on ${s(v.endsAt)}` : ''} and your clinic is now locked. Subscribe again to get back in — your data is kept safe and returns the moment you do.`,
+        `انتهى اشتراكك في باقة ${s(v.planName, '')}${v.endsAt ? ` بتاريخ ${s(v.endsAt)}` : ''} وأُقفلت عيادتك الآن. اشترك مجددًا للعودة — بياناتك محفوظة وتعود فور الاشتراك.`,
+      ),
+      {
+        label: t(ctx, 'Subscribe now', 'اشترك الآن'),
         url: `${ctx.appUrl}/app/billing`,
       },
       '',

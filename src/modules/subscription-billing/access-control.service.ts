@@ -67,8 +67,8 @@ interface BaseAccess {
   planId?: string;
   reason?: string;
   expiresAt?: Date | null;
-  /** See {@link TenantAccessDecision.graceExpired}. */
-  graceExpired?: boolean;
+  /** See {@link TenantAccessDecision.lapsed}. */
+  lapsed?: boolean;
   /** See {@link TenantAccessDecision.tenantBlock}. */
   tenantBlock?: { approvalStatus: string | null; isActive: boolean };
 }
@@ -303,14 +303,17 @@ export class AccessControlService {
     }
 
     // 6. Denied.
-    return deniedDecision(
-      tenantId,
-      featureKey,
-      base.allowed
-        ? `Subscription does not include "${featureKey}", and no administrative grant exists`
-        : (base.reason ??
-            'No active subscription, free-access override, or free platform mode'),
-    );
+    return {
+      ...deniedDecision(
+        tenantId,
+        featureKey,
+        base.allowed
+          ? `Subscription does not include "${featureKey}", and no administrative grant exists`
+          : (base.reason ??
+              'No active subscription, free-access override, or free platform mode'),
+      ),
+      ...(base.lapsed ? { lapsed: true } : {}),
+    };
   }
 
   /**
@@ -359,6 +362,12 @@ export class AccessControlService {
     const key = this.firstKnownKey(featureKey);
     const decision = await this.resolve(tenantId, key, manager);
     if (!decision.allowed) {
+      // A lapsed paid subscription (D2) refuses consumption outright — not
+      // subject to the rollout switch, which exists to observe NEW denials, not
+      // to let an unpaid clinic keep spending.
+      if (isBillingRestricted(decision)) {
+        throw new AppError(ErrorCode.SUBSCRIPTION_GRACE_EXPIRED);
+      }
       if (this.shouldBlock(decision, site)) {
         throw accessDeniedError(decision, key);
       }
@@ -369,11 +378,6 @@ export class AccessControlService {
       !decision.subscriptionId
     ) {
       return null;
-    }
-    // Read access survives grace expiry; consuming a billable unit does not.
-    // Not subject to the rollout switch — the HTTP write gate never was.
-    if (isBillingRestricted(decision)) {
-      throw new AppError(ErrorCode.SUBSCRIPTION_GRACE_EXPIRED);
     }
     return { subscriptionId: decision.subscriptionId };
   }
@@ -443,10 +447,14 @@ export class AccessControlService {
   }
 
   /**
-   * FND-031/T082 — the NARROW, write-specific gate: true unless the tenant's
-   * effective state is GRACE_EXPIRED. Deliberately separate from the access
-   * decision, which governs reads too: read access must survive grace expiry
-   * (FR-B007d), so this must never be folded into `resolve`.
+   * FND-031/T082 — the write-specific gate: false only when the tenant's paid
+   * subscription has LAPSED (GRACE_EXPIRED with nothing higher-ranking — free
+   * mode, an admin grant or a running trial — covering it).
+   *
+   * Since D2 a lapsed tenant is denied by `resolve` itself, so the enforcing
+   * guards refuse it first. This stays as the answer the shadow rollout mode
+   * cannot soften: the guard and the service-level billable seams ask it so a
+   * lapsed clinic is refused even while a plain denial is only being logged.
    */
   async isBillableAllowed(
     tenantId: string,
@@ -457,6 +465,21 @@ export class AccessControlService {
     // trial or an admin grant outranks a stale GRACE_EXPIRED subscription row,
     // and a tenant with no usable subscription at all is `resolve`'s concern.
     return !isBillingRestricted(await this.resolve(tenantId, null, manager));
+  }
+
+  /**
+   * Whether the clinic's newest subscription would let it in under PAID mode —
+   * rule 4 of the decision and nothing else (no mode, trial or admin grant). The
+   * paid-activation command (SUB-01) asks it to find the clinics that would be
+   * locked the moment enforcement starts; it shares `findCurrent`/`isUsable`
+   * with `resolveBase`, so the two cannot disagree.
+   */
+  async holdsUsableSubscription(
+    tenantId: string,
+    manager?: EntityManager,
+  ): Promise<boolean> {
+    const subscription = await this.findCurrent(tenantId, manager);
+    return !!subscription && this.isUsable(subscription);
   }
 
   // ──────────────────────────── Private helpers ──────────────────────────── //
@@ -525,19 +548,21 @@ export class AccessControlService {
         subscriptionId: subscription.id,
         planId: subscription.plan?.id,
         expiresAt: subscription.ends_at,
-        // Read access survives grace expiry (FR-B007d); billable actions do not.
-        graceExpired:
-          this.effective(subscription) === SubscriptionStatus.GRACE_EXPIRED,
       };
     }
 
+    const effective = subscription ? this.effective(subscription) : null;
     return {
       allowed: false,
       source: AccessSource.DENIED,
       quotaPolicy: QuotaPolicy.BLOCKED,
       reason: subscription
-        ? `Subscription is not active (status: ${this.effective(subscription)})`
+        ? `Subscription is not active (status: ${effective})`
         : 'No active subscription, free-access override, or free platform mode',
+      // D2: a paid subscription that has run past its grace window is a FULL
+      // lock, like an ended trial. The marker lets the access-state endpoint and
+      // the client tell "your subscription lapsed" from "you never subscribed".
+      ...(effective === SubscriptionStatus.GRACE_EXPIRED ? { lapsed: true } : {}),
     };
   }
 
@@ -684,18 +709,23 @@ export class AccessControlService {
   }
 
   /**
-   * FND-031 — usable (the BROAD platform-access gate) means anything
-   * non-terminal: ACTIVE, TRIAL, PAST_DUE ("expired-in-grace" — full
-   * capabilities, unchanged), AND GRACE_EXPIRED (read access preserved —
-   * FR-B007d; only billable actions are refused there, via
-   * `isBillableAllowed`, never here). Only CANCELLED/SUSPENDED — and a
+   * Usable (the BROAD platform-access gate) means ACTIVE, TRIAL or PAST_DUE —
+   * PAST_DUE being "expired-in-grace": full capabilities, unchanged, for the
+   * grace window.
+   *
+   * Owner decision D2 (subscription audit 2026-11-11): once the grace window has
+   * run out (GRACE_EXPIRED) the clinic is FULLY locked, exactly like an ended
+   * trial — no read-only mode. This used to be "usable" (FR-B007d: read access
+   * preserved, billable writes refused), which left a clinic that never pays with
+   * permanent read access and let writes through every route that carries only
+   * `@RequireFeature`. Not usable: GRACE_EXPIRED, CANCELLED, SUSPENDED, and a
    * subscription whose first payment has not been captured yet (PENDING_PAYMENT,
-   * Tap migration D2) — are not usable. That is an ADDITION to the not-usable
-   * set: it does not re-derive the precedence chain above.
+   * Tap migration D2).
    */
   private isUsable(subscription: Subscription): boolean {
     const status = this.effective(subscription);
     return (
+      status !== SubscriptionStatus.GRACE_EXPIRED &&
       status !== SubscriptionStatus.CANCELLED &&
       status !== SubscriptionStatus.SUSPENDED &&
       status !== SubscriptionStatus.PENDING_PAYMENT

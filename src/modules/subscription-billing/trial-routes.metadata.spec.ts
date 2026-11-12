@@ -82,7 +82,11 @@ describe('free-trial routes — authorization metadata', () => {
         string,
         object
       >;
-    for (const name of ['listTrialEngagement', 'listTrialFeedback']) {
+    for (const name of [
+      'listTrialEngagement',
+      'listTrialMessages',
+      'listTrialFeedback',
+    ]) {
       // Not opened up per-method: no method-level roles that could override the class's.
       expect(Reflect.getMetadata(ROLES_KEY, adminProto[name])).toBeUndefined();
     }

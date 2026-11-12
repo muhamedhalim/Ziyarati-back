@@ -610,6 +610,64 @@ export class AiRealtimeGateway
       }
       client.data.user = fresh;
       await this.reconcileRooms(client, fresh);
+      await this.reconcileEntitlement(client);
+    }
+  }
+
+  /**
+   * Platform access for the clinic behind a STAFF socket — the tenant-wide
+   * question, not a capability (`resolve(tenantId, null)`): the live inbox
+   * channel is part of the clinic's operational surface, so it closes with the
+   * rest of it when the trial ends or the plan lapses.
+   *
+   * Never throws; fails CLOSED on an unreadable decision. Honours the rollout
+   * switch like every other enforcement point.
+   */
+  private async tenantHasAccess(
+    tenantId: string,
+    event: string,
+  ): Promise<boolean> {
+    try {
+      const decision = await this.entitlements.resolve(tenantId, null);
+      if (decision.allowed) return true;
+      if (
+        !this.entitlements.shouldBlock(decision, {
+          surface: 'websocket',
+          detail: event,
+        })
+      ) {
+        return true; // ACCESS_POLICY_MODE=shadow — recorded, not enforced
+      }
+      this.logger.warn(
+        `Refusing "${event}" for tenant ${tenantId}: no platform access (source=${decision.source})`,
+      );
+    } catch (err) {
+      this.logger.error(
+        `Platform-access check failed for "${event}" (tenant=${tenantId}) — refusing (fail closed): ${(err as Error)?.message}`,
+      );
+    }
+    return false;
+  }
+
+  /**
+   * Takes a still-connected STAFF socket out of every room once its clinic has
+   * lost platform access. Only ever removes, like {@link reconcileRooms}: a
+   * clinic that pays again is picked up at the next connect.
+   */
+  private async reconcileEntitlement(client: Socket): Promise<void> {
+    const user = client.data.user as AuthenticatedUser | undefined;
+    const tenantId = client.data.tenantId as string | undefined;
+    if (!user || user.guest || !tenantId) return;
+    if (await this.tenantHasAccess(tenantId, 'revalidate')) return;
+    client.leave(room.tenant(tenantId));
+    const prefix = room.conversation('');
+    for (const joined of [...client.rooms]) {
+      if (joined.startsWith(prefix)) client.leave(joined);
+    }
+    if (client.data.presenceRegistered) {
+      client.data.presenceRegistered = false;
+      const p = await this.presence.disconnect(tenantId, user.id);
+      if (p) client.to(room.tenant(tenantId)).emit(AI_EVENT.PRESENCE, p);
     }
   }
 
@@ -676,11 +734,23 @@ export class AiRealtimeGateway
       // strangers: guest A received guest B's conversation id and handover
       // reason. Only inbox staff, who are entitled to those, join it.
       const inbox = isInboxStaff(user);
-      if (inbox) client.join(room.tenant(user.tenantId!));
+      // SUB-18: a clinic with no platform access (ended trial, lapsed plan) must
+      // not keep receiving the inbox's live signals. Staff sockets only — guests
+      // are minted into the shared discovery tenant, which has no plan of its
+      // own and is gated per-event (`mayUseAi`) instead.
+      const inboxEntitled =
+        inbox && (await this.tenantHasAccess(user.tenantId!, 'connect'));
+      if (inboxEntitled) client.join(room.tenant(user.tenantId!));
       client.emit(AI_EVENT.CONNECTED, {
         userId: user.id,
         tenantId: user.tenantId,
       });
+      if (inbox && !inboxEntitled) {
+        client.emit(AI_EVENT.ERROR, {
+          code: ErrorCode.NO_ACTIVE_SUBSCRIPTION,
+          message: 'Live updates are not available for this clinic',
+        });
+      }
 
       // Presence: only meaningful for real staff users (guests/patients aren't
       // "agents"), gated on the same permission the Agent Inbox itself needs.
@@ -689,7 +759,7 @@ export class AiRealtimeGateway
       // that may have changed since. Set BEFORE the await, not after: a socket
       // that disconnects while its own `connect` is still in flight must still
       // release, or the count it is about to add is never taken back.
-      if (inbox) {
+      if (inboxEntitled) {
         client.data.presenceRegistered = true;
         const p = await this.presence.connect(user.tenantId!, user.id);
         client.to(room.tenant(user.tenantId!)).emit(AI_EVENT.PRESENCE, p);
@@ -732,6 +802,18 @@ export class AiRealtimeGateway
       client.emit(AI_EVENT.ERROR, {
         code: ErrorCode.FORBIDDEN,
         message: 'Forbidden',
+      });
+      return { joined: null };
+    }
+    // SUB-18: a staff member of a clinic with no platform access cannot join a
+    // conversation room. Guests are exempt (see `handleConnection`).
+    if (
+      !(client.data.user as AuthenticatedUser).guest &&
+      !(await this.tenantHasAccess(client.data.tenantId as string, 'ai:join'))
+    ) {
+      client.emit(AI_EVENT.ERROR, {
+        code: ErrorCode.NO_ACTIVE_SUBSCRIPTION,
+        message: 'Live updates are not available for this clinic',
       });
       return { joined: null };
     }

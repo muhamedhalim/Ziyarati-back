@@ -107,7 +107,7 @@ export class SubscriptionLifecycleService {
           deleted_at: IsNull(),
         },
       ],
-      relations: { tenant: true },
+      relations: { tenant: true, plan: true },
     });
     let ended = 0;
     for (const s of due) {
@@ -146,6 +146,22 @@ export class SubscriptionLifecycleService {
           ended_at: s.ends_at.toISOString(),
         },
       });
+
+      // A PAID term that ended without renewing is now a full lock (owner
+      // decision D2), so say so (SUB-19). A legacy plan TRIAL is excluded: the
+      // trial-message engine owns the trial's ending notices.
+      if (s.status !== SubscriptionStatus.TRIAL) {
+        await this.notify(
+          s,
+          'ended',
+          {
+            endsAt: s.ends_at.toISOString(),
+            planName: s.plan?.name,
+            idempotencyKey: `subscription:${s.id}:ended:${s.ends_at.toISOString()}`,
+          },
+          { operators: false },
+        );
+      }
     }
     return ended;
   }
@@ -256,7 +272,10 @@ export class SubscriptionLifecycleService {
         endsAt: s.ends_at.toISOString(),
         graceEndsAt: graceEndsAt.toISOString(),
         planName: s.plan?.name,
-        idempotencyKey: `subscription:${s.id}:entered-grace:${now.toISOString()}`,
+        // Keyed on the term that just ended — NOT on this sweep's clock, which
+        // made every re-entry of the same transition a "new" notice. A later
+        // renewal and lapse has a new `ends_at`, so it still notifies.
+        idempotencyKey: `subscription:${s.id}:entered-grace:${s.ends_at.toISOString()}`,
       });
     }
     return entered;
@@ -291,8 +310,9 @@ export class SubscriptionLifecycleService {
     return due.length;
   }
 
-  // ── The PAST_DUE -> GRACE_EXPIRED transition (no separate notification — ──
-  // ── the "before grace end" warning above already covers this boundary) ──
+  // ── The PAST_DUE -> GRACE_EXPIRED transition. It is the moment the clinic is ──
+  // ── LOCKED (owner decision D2), so it now says so — the "before grace end" ──
+  // ── warning above only announced it (SUB-19). ──
 
   async transitionGraceExpired(): Promise<number> {
     const now = new Date();
@@ -336,16 +356,37 @@ export class SubscriptionLifecycleService {
           grace_expired_at: now.toISOString(),
         },
       });
+
+      await this.notify(
+        s,
+        'grace_expired',
+        {
+          graceEndsAt: graceEndsAtOf(graceStartOf(s), graceDays).toISOString(),
+          idempotencyKey: `subscription:${s.id}:grace-expired:${s.ends_at.toISOString()}`,
+        },
+        { operators: false },
+      );
     }
     return expired;
   }
 
   // ── Shared: notify BOTH the tenant and platform operators (FR-B007e) ──
 
+  /**
+   * `operators: false` sends to the clinic only. The new lock notices
+   * (`grace_expired`, `ended`) are addressed to the clinic that was locked; the
+   * existing three keep their platform-operator fan-out unchanged.
+   */
   private async notify(
     subscription: Subscription,
-    event: 'expiring_soon' | 'entered_grace' | 'grace_ending_soon',
+    event:
+      | 'expiring_soon'
+      | 'entered_grace'
+      | 'grace_ending_soon'
+      | 'grace_expired'
+      | 'ended',
     variables: { idempotencyKey: string } & Record<string, unknown>,
+    opts: { operators?: boolean } = {},
   ): Promise<void> {
     // FR-H014/T156 gap-closure: map recipient -> locale (not just a flat
     // Set<string>) so each recipient's own preference (M-08) reaches the
@@ -356,7 +397,7 @@ export class SubscriptionLifecycleService {
     if (subscription.tenant?.contact_email) {
       recipients.set(subscription.tenant.contact_email, undefined);
     }
-    const operators = await this.users
+    const operators = opts.operators === false ? [] : await this.users
       .createQueryBuilder('u')
       .innerJoin('user_roles', 'ur', 'ur."userId" = u.id')
       .innerJoin(

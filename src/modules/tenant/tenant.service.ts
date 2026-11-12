@@ -395,11 +395,16 @@ export class TenantService {
       // never at registration (it cannot use the product while pending) and
       // never again on a re-approval after SUSPENDED. FREE and PAID mode alike.
       if (opts.status === TenantApprovalStatus.APPROVED) {
-        await this.tenantTrial.startOnFirstApproval(
+        const trialStarted = await this.tenantTrial.startOnFirstApproval(
           manager,
           tenant.id,
           previousStatus,
         );
+        // Owner decision D4: the welcome / "trial started" message is claimed in
+        // this same transaction (no-op unless trial messaging is live).
+        if (trialStarted) {
+          await this.tenantTrial.claimWelcomeOnApproval(manager, tenant.id);
+        }
       }
 
       // Auto-provision a default branch the first time a tenant becomes

@@ -14,6 +14,7 @@ import {
 
 import { RecipientDelivery } from '../../../entities/enums';
 import { RecipientDeliveryService } from '../../campaigns/recipient-delivery.service';
+import { EmailDeliveryService } from '../email-delivery.service';
 import { EmailSuppressionService } from '../email-suppression.service';
 
 export type SesFeedbackOutcome =
@@ -68,6 +69,7 @@ export class SesFeedbackConsumer
     config: ConfigService,
     private readonly delivery: RecipientDeliveryService,
     private readonly suppression: EmailSuppressionService,
+    private readonly emailLogs: EmailDeliveryService,
   ) {
     this.queueUrl = config.get<string>('SES_FEEDBACK_QUEUE_URL') ?? '';
     this.region =
@@ -157,6 +159,13 @@ export class SesFeedbackConsumer
     const result = await this.delivery.recordDeliveryTrusted(
       providerRef,
       RecipientDelivery.BOUNCED,
+    );
+    // Transactional mail (a free-trial message, a receipt) has no campaign row:
+    // record the verdict on its own `email_logs` row — and, for a trial message,
+    // on the ledger — so it stops reading "SENT" for mail that never arrived.
+    await this.emailLogs.recordProviderFeedback(
+      providerRef,
+      type === 'Bounce' ? 'BOUNCED' : 'COMPLAINED',
     );
     if (!result.tenantId || !result.email) return 'no-matching-send';
 

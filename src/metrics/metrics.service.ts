@@ -305,8 +305,10 @@ export class MetricsService {
 
   /**
    * Free-trial messages (`TrialEngagementService`). `stage`: welcome |
-   * follow_up | final. `channel`: sweep (a message claimed into the ledger) |
-   * in_app | email. `outcome`: claimed | sent (email: handed to the queue) |
+   * follow_up | final (plan trial) | day_7 | day_10 | day_13 | ended (clinic
+   * trial). `channel`: sweep (a message claimed into the ledger) |
+   * in_app | email. `outcome`: claimed | missed (too old — recorded CANCELLED,
+   * never sent) | sent (email: handed to the queue) |
    * duplicate | stale (trial changed before delivery) | failed | no_recipient |
    * muted | skipped (email: no/invalid address, suppressed, or opted out).
    */
@@ -522,10 +524,18 @@ export class MetricsService {
   }
 
   recordTrialMessage(
-    stage: 'welcome' | 'follow_up' | 'final',
+    stage:
+      | 'welcome'
+      | 'follow_up'
+      | 'final'
+      | 'day_7'
+      | 'day_10'
+      | 'day_13'
+      | 'ended',
     channel: 'sweep' | 'in_app' | 'email',
     outcome:
       | 'claimed'
+      | 'missed'
       | 'sent'
       | 'duplicate'
       | 'stale'

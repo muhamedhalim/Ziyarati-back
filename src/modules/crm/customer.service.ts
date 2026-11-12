@@ -36,6 +36,13 @@ export type ConsentSource =
 export interface CustomerWriteContext {
   actorUserId?: string;
   source?: ConsentSource;
+  /**
+   * SUB-15: skip the plan's `max_customers` refusal. Set ONLY by the bot-driven
+   * booking flows (public AI / WhatsApp), where refusing would turn a billing
+   * limit into a lost appointment for a patient already talking to the clinic.
+   * The row is still created and counted; the dashboard shows the overage.
+   */
+  allowOverPlanCap?: boolean;
 }
 
 export const CUSTOMER_CONSENT_AUDIT_ACTION = 'customer.consent.changed';
@@ -180,7 +187,7 @@ export class CustomerService {
     // identity lock (the booking flow takes only the latter).
     const saved = await this.usage.withCountCap(
       tenantId,
-      [{ resource: 'customers' }],
+      ctx.allowOverPlanCap ? [] : [{ resource: 'customers' }],
       (manager) =>
         manager
           .getRepository(Customer)
@@ -259,12 +266,16 @@ export class CustomerService {
     if (existing) return existing;
 
     const createWith = (email?: string) =>
-      this.create(tenantId, {
-        full_name: input.fullName,
-        phone,
-        email,
-        source: 'public_ai',
-      } as CreateCustomerDto);
+      this.create(
+        tenantId,
+        {
+          full_name: input.fullName,
+          phone,
+          email,
+          source: 'public_ai',
+        } as CreateCustomerDto,
+        { allowOverPlanCap: true },
+      );
 
     // No address supplied => the column stays NULL (it is nullable, and NULLs
     // are distinct in the tenant-scoped unique index).

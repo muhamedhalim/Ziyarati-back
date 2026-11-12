@@ -44,6 +44,7 @@ import { BillingModeService } from './billing-mode.service';
 import { FreeAccessOverrideService } from './free-access-override.service';
 import { AccessControlService } from './access-control.service';
 import { TenantTrialService } from './tenant-trial.service';
+import { TrialUsageService } from './trial-usage.service';
 import { AccessCacheService } from './access-cache.service';
 import { AccessPolicyModeService } from './access-policy-mode.service';
 import { PlanAdminService } from './plan-admin.service';
@@ -58,6 +59,10 @@ import { UsageController } from './usage.controller';
 import { FeatureFlagController } from './feature-flag.controller';
 import { PlatformFeatureFlagController } from './platform-feature-flag.controller';
 import { PlatformBillingAdminController } from './platform-billing-admin.controller';
+import { PlatformTenantSubscriptionController } from './platform-tenant-subscription.controller';
+import { PlatformSubscriptionAdminService } from './platform-subscription-admin.service';
+import { PlatformPaidActivationController } from './platform-paid-activation.controller';
+import { PaidActivationService } from './paid-activation.service';
 import { PublicPlansController } from './public-plans.controller';
 
 import { FeatureGuard } from './guards/feature.guard';
@@ -141,6 +146,8 @@ export function resolveSubscriptionPaymentProvider(
     FeatureFlagController,
     PlatformFeatureFlagController,
     PlatformBillingAdminController,
+    PlatformTenantSubscriptionController,
+    PlatformPaidActivationController,
     PublicPlansController,
   ],
   providers: [
@@ -175,6 +182,11 @@ export function resolveSubscriptionPaymentProvider(
     AccessCacheService,
     AccessPolicyModeService,
     TenantTrialService,
+    // SUB-04: prices what the free trial used above a plan's limits (activation quote).
+    TrialUsageService,
+    PlatformSubscriptionAdminService,
+    // SUB-01: the one-time, atomic FREE → PAID switch.
+    PaidActivationService,
     AccessControlService,
     PlanAdminService,
     PlanLimitStatusService,

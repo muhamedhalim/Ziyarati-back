@@ -30,6 +30,12 @@ import {
 
 import { AccessControlService } from './access-control.service';
 import { PaymentMethodService } from './payment-method.service';
+import { TenantTrialService } from './tenant-trial.service';
+import {
+  LEDGER_REASON,
+  TenantEntitlementLedgerService,
+  type LedgerMetric,
+} from './tenant-entitlement-ledger.service';
 import { computeNextPeriodEnd } from './subscription-period.util';
 import type { SavedPaymentMethodInfo } from './payment/payment-provider.interface';
 
@@ -138,6 +144,11 @@ export class InvoiceSettlementService {
     // a discrepancy is bookkeeping and never a reason for a settle to fail.
     @Optional()
     private readonly exceptions?: ReconciliationExceptionService,
+    // SUB-04/SUB-13: activation closes the clinic's running free trial and grants the
+    // capacity its trial overage paid for. Optional like the above: a unit that
+    // builds this by hand and does not care about either simply omits them.
+    @Optional() private readonly tenantTrial?: TenantTrialService,
+    @Optional() private readonly ledger?: TenantEntitlementLedgerService,
   ) {}
 
   async settleInvoicePaid(
@@ -441,6 +452,9 @@ export class InvoiceSettlementService {
           return unapplied(`subscription_${status.toLowerCase()}`);
         }
         this.startFreshPeriod(sub, plan, paidAt, inv);
+        if (inv.kind === SubscriptionInvoiceKind.INITIAL) {
+          await this.applyTrialActivation(manager, inv);
+        }
         if (inv.kind === SubscriptionInvoiceKind.REACTIVATION) {
           sub.auto_renew = true;
         }
@@ -510,6 +524,53 @@ export class InvoiceSettlementService {
         changed: true,
       },
     };
+  }
+
+  /**
+   * First activation of a clinic that was on its free trial (SUB-04 / SUB-13),
+   * inside the settlement transaction so it lands with the payment or not at all:
+   *  1. a still-running trial window is closed — the clinic is now on its plan and
+   *     the plan's limits (access rule 3b would otherwise keep the free window
+   *     winning over the subscription);
+   *  2. the capacity the invoice's overage lines paid for is granted, so the clinic
+   *     does not start over its own limit. Metered overage (appointments, messages,
+   *     …) was already consumed: it is only paid for, nothing is granted.
+   * Idempotent: a replayed settlement finds its grant (keyed in the note) and adds
+   * nothing.
+   */
+  private async applyTrialActivation(
+    manager: EntityManager,
+    inv: SubscriptionInvoice,
+  ): Promise<void> {
+    await this.tenantTrial?.closeOnActivation(manager, inv.tenant_id);
+    if (!this.ledger) return;
+
+    const lines: Array<{ item_key: string; overage: string }> =
+      await manager.query(
+        `SELECT item_key, overage FROM "subscription_invoice_lines"
+        WHERE "invoice_id" = $1 AND "kind" = 'TRIAL_OVERAGE' AND "item_kind" = 'capacity'`,
+        [inv.id],
+      );
+    for (const line of lines) {
+      const amountUnits = Number(line.overage);
+      if (!(amountUnits > 0)) continue;
+      const note = `trial-overage:${inv.id}:${line.item_key}`;
+      const already: unknown[] = await manager.query(
+        `SELECT 1 FROM "tenant_entitlement_ledger"
+          WHERE "tenantId" = $1 AND "note" = $2 AND "direction" = 'grant' LIMIT 1`,
+        [inv.tenant_id, note],
+      );
+      if (already.length > 0) continue;
+      await this.ledger.grant({
+        tenantId: inv.tenant_id,
+        metric: line.item_key as LedgerMetric,
+        kind: 'capacity',
+        amountUnits,
+        reason: LEDGER_REASON.TRIAL_OVERAGE,
+        note,
+        manager,
+      });
+    }
   }
 
   /** A fresh, full period counted from the payment (no proration — decision D4). */

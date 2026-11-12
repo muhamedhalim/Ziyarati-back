@@ -5,8 +5,10 @@ import { DataSource } from 'typeorm';
 import { MetricsService } from '../../metrics/metrics.service';
 import { OutboxJob } from '../../entities/Campaigns/OutboxJob';
 import {
+  TRIAL_CANCEL_REASON,
   TRIAL_MESSAGE_STAGE,
   TRIAL_MESSAGE_STATUS,
+  TrialCancelReason,
   TrialMessageStage,
 } from '../../entities/SaaS-Core/TrialEngagementMessage';
 import { JOB, QUEUE } from '../../queue/queue.constants';
@@ -36,6 +38,11 @@ import {
   slotKey,
   trialDurationDays,
 } from './trial-engagement.schedule';
+import {
+  WINDOW_SWEEP_HORIZON_MS,
+  classifyDueSlots,
+} from './trial-window.schedule';
+import { claimWindowMessage } from './trial-window-ledger';
 
 /**
  * A tenant a trial message may go to: not deleted, and neither rejected nor
@@ -60,32 +67,85 @@ const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 const IN_APP_DONE = ['CREATED', 'DUPLICATE', 'MUTED', 'NO_RECIPIENT'];
 const EMAIL_DONE = [
   'QUEUED',
+  // The email job already ran and recorded the provider's answer.
+  'SENT',
+  'BOUNCED',
+  'COMPLAINED',
   'SKIPPED_NO_ADDRESS',
   'SKIPPED_INVALID',
   'SKIPPED_SUPPRESSED',
   'SKIPPED_OPTED_OUT',
 ];
 
+/** The in-app catalog key a ledger stage renders as. */
 const CATALOG_KEY: Record<
   TrialMessageStage,
-  'TRIAL_STARTED' | 'TRIAL_FOLLOW_UP' | 'TRIAL_ENDING'
+  | 'TRIAL_STARTED'
+  | 'TRIAL_FOLLOW_UP'
+  | 'TRIAL_ENDING'
+  | 'TRIAL_REMINDER'
+  | 'TRIAL_ENDED'
 > = {
   WELCOME: 'TRIAL_STARTED',
   FOLLOW_UP: 'TRIAL_FOLLOW_UP',
   FINAL: 'TRIAL_ENDING',
+  DAY_7: 'TRIAL_REMINDER',
+  DAY_10: 'TRIAL_ENDING',
+  DAY_13: 'TRIAL_ENDING',
+  ENDED: 'TRIAL_ENDED',
 };
+
+/** The `trial_engagement` email template's copy variant for a ledger stage. */
+const TEMPLATE_STAGE: Record<
+  TrialMessageStage,
+  'WELCOME' | 'FOLLOW_UP' | 'FINAL' | 'REMINDER' | 'ENDING' | 'ENDED'
+> = {
+  WELCOME: 'WELCOME',
+  FOLLOW_UP: 'FOLLOW_UP',
+  FINAL: 'FINAL',
+  DAY_7: 'REMINDER',
+  DAY_10: 'ENDING',
+  DAY_13: 'ENDING',
+  ENDED: 'ENDED',
+};
+
+/**
+ * The stages an owner may mute: the satisfaction follow-up and the day-7 check-in.
+ * Everything else is a service message about the clinic's own access.
+ */
+const OPTIONAL_STAGES: ReadonlySet<TrialMessageStage> = new Set([
+  TRIAL_MESSAGE_STAGE.FOLLOW_UP,
+  TRIAL_MESSAGE_STAGE.DAY_7,
+]);
 
 const METRIC_STAGE: Record<
   TrialMessageStage,
-  'welcome' | 'follow_up' | 'final'
+  'welcome' | 'follow_up' | 'final' | 'day_7' | 'day_10' | 'day_13' | 'ended'
 > = {
   WELCOME: 'welcome',
   FOLLOW_UP: 'follow_up',
   FINAL: 'final',
+  DAY_7: 'day_7',
+  DAY_10: 'day_10',
+  DAY_13: 'day_13',
+  ENDED: 'ended',
 };
+
+/**
+ * "This clinic holds a paid subscription" — one that is, or just was, being paid
+ * for (ACTIVE, or PAST_DUE inside its grace). Such a clinic must not be told its
+ * trial is running out. Written once for the sweep's candidate query and
+ * `deliver()`'s staleness check.
+ */
+export const paidSubscriptionExistsSql = (tenantRef: string): string =>
+  `SELECT 1 FROM subscriptions ps
+    WHERE ps."tenantId" = ${tenantRef} AND ps.deleted_at IS NULL
+      AND ps.status IN ('ACTIVE','PAST_DUE')`;
 
 export interface TrialSweepResult {
   claimed: number;
+  /** Clinic-trial messages recorded CANCELLED/MISSED (too old to send) — never silently skipped. */
+  missed?: number;
   batches: number;
   /** Set when the sweep did nothing on purpose. */
   skipped?: 'disabled' | 'free_mode';
@@ -112,20 +172,32 @@ interface CandidateRow {
   ends_at: Date;
 }
 
+/** A clinic whose AUTOMATIC trial (`tenants.trial_*`) may owe it messages. */
+interface WindowCandidateRow {
+  tenant_id: string;
+  starts_at: Date;
+  ends_at: Date;
+}
+
 interface DeliverableRow {
   id: string;
   tenant_id: string;
-  subscription_id: string;
+  /** NULL for a message about the clinic's automatic trial. */
+  subscription_id: string | null;
   stage: TrialMessageStage;
   sequence: number;
   status: string;
   in_app_status: string;
   email_status: string;
   trial_ends_at: Date;
-  sub_status: string;
+  sub_status: string | null;
   sub_deleted_at: Date | null;
+  /** The plan trial's dates, or the clinic's own window for a clinic-trial row. */
   starts_at: Date;
   ends_at: Date;
+  /** The clinic's CURRENT `tenants.trial_ends_at` (null if it has no window). */
+  tenant_trial_ends_at: Date | null;
+  has_paid_subscription: boolean;
   tenant_name: string;
   contact_email: string | null;
   default_timezone: string | null;
@@ -226,13 +298,156 @@ export class TrialEngagementService {
       if (!lastBatchFull) break;
     }
 
-    if (lastBatchFull && batches >= maxBatches) {
+    // The clinic's AUTOMATIC trial (owner decision D4) — a second source feeding
+    // the same ledger and the same delivery path.
+    const windows = await this.sweepWindows(now, batchSize, maxBatches);
+    claimed += windows.claimed;
+
+    if ((lastBatchFull && batches >= maxBatches) || windows.truncated) {
       this.logger.warn(
         `trial engagement sweep stopped at maxBatches=${maxBatches} with live trials left unread — raise the cap`,
       );
-      return { claimed, batches, truncated: true };
+      return {
+        claimed,
+        ...(windows.missed ? { missed: windows.missed } : {}),
+        batches: batches + windows.batches,
+        truncated: true,
+      };
     }
-    return { claimed, batches };
+    return {
+      claimed,
+      ...(windows.missed ? { missed: windows.missed } : {}),
+      batches: batches + windows.batches,
+    };
+  }
+
+  /**
+   * The clinics whose automatic trial may owe a message: a window that has
+   * started, whose end is not further in the past than the ENDED notice stays
+   * relevant, held by an eligible clinic that has NOT bought a paid subscription.
+   * Keyset-paged on the clinic id; reads `tenants` only (one row per clinic).
+   */
+  private async sweepWindows(
+    now: Date,
+    batchSize: number,
+    maxBatches: number,
+  ): Promise<{
+    claimed: number;
+    missed: number;
+    batches: number;
+    truncated: boolean;
+  }> {
+    const horizon = new Date(now.getTime() - WINDOW_SWEEP_HORIZON_MS);
+    let claimed = 0;
+    let missed = 0;
+    let batches = 0;
+    let cursor = NIL_UUID;
+    let lastBatchFull = false;
+
+    while (batches < maxBatches) {
+      const rows: WindowCandidateRow[] = await this.dataSource.query(
+        `SELECT t.id AS tenant_id, t.trial_started_at AS starts_at, t.trial_ends_at AS ends_at
+           FROM tenants t
+          WHERE t.trial_started_at IS NOT NULL
+            AND t.trial_started_at <= $1
+            AND t.trial_ends_at > $2
+            AND ${tenantEligibleSql('t')}
+            AND NOT EXISTS (${paidSubscriptionExistsSql('t.id')})
+            AND t.id > $3::uuid
+          ORDER BY t.id
+          LIMIT $4`,
+        [now, horizon, cursor, batchSize],
+      );
+      // An empty probe is not counted: `batches` keeps meaning "batches that held
+      // work", so a platform with no clinic trial in flight reports what it always did.
+      if (rows.length === 0) break;
+      batches++;
+      cursor = rows[rows.length - 1].tenant_id;
+
+      const counts = await this.claimDueWindows(rows, now);
+      claimed += counts.claimed;
+      missed += counts.missed;
+      lastBatchFull = rows.length === batchSize;
+      if (!lastBatchFull) break;
+    }
+    return {
+      claimed,
+      missed,
+      batches,
+      truncated: lastBatchFull && batches >= maxBatches,
+    };
+  }
+
+  /**
+   * Works out every due message of each clinic trial, drops the ones already in
+   * the ledger and claims the rest in one transaction. A message too old to be
+   * worth sending is recorded CANCELLED (MISSED), so a worker that was down (or
+   * a feature that was just switched on) leaves a visible trace, not a gap.
+   */
+  private async claimDueWindows(
+    rows: WindowCandidateRow[],
+    now: Date,
+  ): Promise<{ claimed: number; missed: number }> {
+    const planned = rows.flatMap((row) =>
+      classifyDueSlots(
+        { startsAt: new Date(row.starts_at), endsAt: new Date(row.ends_at) },
+        now,
+      ).map((c) => ({ row, ...c })),
+    );
+    if (planned.length === 0) return { claimed: 0, missed: 0 };
+
+    // One lookup for the batch (no N+1) — an optimisation only; the partial
+    // unique index inside `claimWindowMessage` is what guarantees uniqueness.
+    const existing: { tenant_id: string; stage: string; sequence: number }[] =
+      await this.dataSource.query(
+        `SELECT tenant_id, stage, sequence
+           FROM trial_engagement_messages
+          WHERE subscription_id IS NULL AND tenant_id = ANY($1::uuid[])`,
+        [[...new Set(planned.map((p) => p.row.tenant_id))]],
+      );
+    const have = new Set(
+      existing.map(
+        (e) =>
+          `${e.tenant_id}|${slotKey(e as { stage: TrialMessageStage; sequence: number })}`,
+      ),
+    );
+    const fresh = planned.filter(
+      (p) => !have.has(`${p.row.tenant_id}|${slotKey(p.slot)}`),
+    );
+    if (fresh.length === 0) return { claimed: 0, missed: 0 };
+
+    return this.dataSource.transaction(async (manager) => {
+      let claimed = 0;
+      let missed = 0;
+      for (const { row, slot, action } of fresh) {
+        const id = await claimWindowMessage(manager, {
+          tenantId: row.tenant_id,
+          stage: slot.stage,
+          sequence: slot.sequence,
+          dueAt: slot.dueAt,
+          trialEndsAt: new Date(row.ends_at),
+          cancelReason:
+            action === 'send' ? null : TRIAL_CANCEL_REASON.MISSED,
+        });
+        if (!id) continue; // another sweep (or the approval hook) claimed it first
+        if (action === 'send') {
+          claimed++;
+          this.metrics.recordTrialMessage(
+            METRIC_STAGE[slot.stage],
+            'sweep',
+            'claimed',
+          );
+        } else {
+          missed++;
+          this.metrics.recordTrialMessage(
+            METRIC_STAGE[slot.stage],
+            'sweep',
+            'missed',
+          );
+        }
+      }
+      return { claimed, missed };
+    });
   }
 
   /** Works out each row's due message, drops the ones already in the ledger, and claims the rest in one transaction. */
@@ -347,11 +562,14 @@ export class TrialEngagementService {
       this.settings,
       this.billingMode,
     );
-    if (this.isStale(row, now, cfg)) {
-      await this.finish(row.id, TRIAL_MESSAGE_STATUS.CANCELLED);
+    const staleReason = this.staleReason(row, now, cfg);
+    if (staleReason) {
+      await this.finish(row.id, TRIAL_MESSAGE_STATUS.CANCELLED, staleReason);
       this.metrics.recordTrialMessage(metricStage, 'in_app', 'stale');
       this.metrics.recordTrialMessage(metricStage, 'email', 'stale');
-      this.logger.log(`trial message ${row.id} stage=${stage} outcome=stale`);
+      this.logger.log(
+        `trial message ${row.id} stage=${stage} outcome=stale reason=${staleReason}`,
+      );
       return;
     }
 
@@ -439,7 +657,11 @@ export class TrialEngagementService {
         daysRemaining: String(facts.daysRemaining),
         endsOn: facts.endsOn,
       },
-      refs: { messageId: row.id, subscriptionId: row.subscription_id },
+      refs: {
+        messageId: row.id,
+        // A clinic-trial message has no subscription behind it.
+        ...(row.subscription_id ? { subscriptionId: row.subscription_id } : {}),
+      },
     });
 
     if (result.error) {
@@ -493,10 +715,11 @@ export class TrialEngagementService {
     if (await this.suppression.isSuppressed(row.tenant_id, to)) {
       return skip('SKIPPED_SUPPRESSED');
     }
-    // Only the follow-up is optional; the welcome and the final notice are
-    // service messages about the clinic's own access.
+    // Only the follow-up and the day-7 check-in are optional; the welcome, the
+    // ending reminders and the ended notice are service messages about the
+    // clinic's own access.
     if (
-      row.stage === TRIAL_MESSAGE_STAGE.FOLLOW_UP &&
+      OPTIONAL_STAGES.has(row.stage) &&
       owner &&
       (await this.hasMutedTrial(owner.id))
     ) {
@@ -506,7 +729,7 @@ export class TrialEngagementService {
     const dispatched = await this.email.sendTrialEngagement({
       to,
       name: owner?.full_name ?? undefined,
-      stage: row.stage,
+      stage: TEMPLATE_STAGE[row.stage],
       clinicName: facts.clinicName,
       daysRemaining: facts.daysRemaining,
       durationDays: facts.durationDays,
@@ -521,9 +744,15 @@ export class TrialEngagementService {
       this.metrics.recordTrialMessage(metricStage, 'email', 'failed');
       throw new Error('email could not be queued');
     }
-    // "QUEUED" = handed to the email queue. Whether the provider accepted it is
-    // `email_logs.status`, which the admin view joins by this key.
-    await this.setChannel(row.id, 'email_status', 'QUEUED');
+    // "QUEUED" = handed to the email queue. The email job then copies the
+    // provider's real answer (SENT / FAILED, later BOUNCED / COMPLAINED) onto this
+    // row (`EmailDeliveryService`), so this write must NEVER overwrite it: a fast
+    // worker can finish the email before this line runs.
+    await this.dataSource.query(
+      `UPDATE trial_engagement_messages SET email_status = 'QUEUED'
+        WHERE id = $1 AND email_status IN ('PENDING','FAILED')`,
+      [row.id],
+    );
     this.metrics.recordTrialMessage(metricStage, 'email', 'sent');
   }
 
@@ -535,12 +764,15 @@ export class TrialEngagementService {
         `SELECT m.id, m.tenant_id, m.subscription_id, m.stage, m.sequence, m.status,
                 m.in_app_status, m.email_status, m.trial_ends_at,
                 s.status::text AS sub_status, s.deleted_at AS sub_deleted_at,
-                s.starts_at, s.ends_at,
+                COALESCE(s.starts_at, t.trial_started_at) AS starts_at,
+                COALESCE(s.ends_at, t.trial_ends_at) AS ends_at,
+                t.trial_ends_at AS tenant_trial_ends_at,
+                EXISTS (${paidSubscriptionExistsSql('m.tenant_id')}) AS has_paid_subscription,
                 t.name AS tenant_name, t.contact_email, t.default_timezone,
                 ts.default_language,
                 (${tenantEligibleSql('t')}) AS tenant_eligible
          FROM trial_engagement_messages m
-         JOIN subscriptions s ON s.id = m.subscription_id
+         LEFT JOIN subscriptions s ON s.id = m.subscription_id
          JOIN tenants t ON t.id = m.tenant_id
          LEFT JOIN tenant_settings ts ON ts.tenant_id = m.tenant_id
          WHERE m.id = $1`,
@@ -588,35 +820,62 @@ export class TrialEngagementService {
     );
   }
 
-  private async finish(id: string, status: string): Promise<void> {
+  private async finish(
+    id: string,
+    status: string,
+    cancelReason: TrialCancelReason | null = null,
+  ): Promise<void> {
     await this.dataSource.query(
       `UPDATE trial_engagement_messages
-       SET status = $2, processed_at = now(), last_error = NULL
+       SET status = $2, processed_at = now(), last_error = NULL, cancel_reason = $3
        WHERE id = $1 AND status NOT IN ('SENT','CANCELLED')`,
-      [id, status],
+      [id, status, cancelReason],
     );
   }
 
   /**
-   * Something true when the message was claimed no longer holds, so sending
-   * would describe a state that is gone: the trial was upgraded, cancelled or
-   * deleted, its end moved or passed, the clinic became ineligible, or the
-   * feature was switched off / the platform left paid mode.
+   * Why the message must NOT be sent — something true when it was claimed no
+   * longer holds, so sending would describe a state that is gone — or `null`
+   * when it still describes reality. The reason is recorded on the ledger row.
+   *
+   * Both kinds of trial: the feature was switched off / the platform left paid
+   * mode, or the clinic became ineligible (rejected, suspended, deactivated).
+   * A PLAN trial: the subscription was upgraded, cancelled or deleted, its end
+   * moved or passed. A CLINIC trial: the clinic bought a paid subscription, its
+   * window's end moved (an extension), or — for every stage but ENDED — it is
+   * already over, so "N days left" would be false.
    */
-  private isStale(
+  private staleReason(
     row: DeliverableRow,
     now: Date,
     cfg: TrialEngagementConfig,
-  ): boolean {
-    if (!cfg.active) return true;
-    if (row.sub_status !== 'TRIAL' || row.sub_deleted_at !== null) return true;
-    if (new Date(row.ends_at).getTime() <= now.getTime()) return true;
-    if (
-      new Date(row.ends_at).getTime() !== new Date(row.trial_ends_at).getTime()
-    )
-      return true;
-    if (!row.tenant_eligible) return true;
-    return false;
+  ): TrialCancelReason | null {
+    if (!cfg.active) return TRIAL_CANCEL_REASON.ENGINE_INACTIVE;
+    if (!row.tenant_eligible) return TRIAL_CANCEL_REASON.INELIGIBLE;
+
+    const endsMs = new Date(row.ends_at).getTime();
+    const snapshotMs = new Date(row.trial_ends_at).getTime();
+
+    if (row.subscription_id === null) {
+      if (row.has_paid_subscription) return TRIAL_CANCEL_REASON.PAID;
+      if (
+        row.tenant_trial_ends_at === null ||
+        new Date(row.tenant_trial_ends_at).getTime() !== snapshotMs
+      ) {
+        return TRIAL_CANCEL_REASON.WINDOW_CHANGED;
+      }
+      if (row.stage !== TRIAL_MESSAGE_STAGE.ENDED && endsMs <= now.getTime()) {
+        return TRIAL_CANCEL_REASON.TRIAL_OVER;
+      }
+      return null;
+    }
+
+    if (row.sub_status !== 'TRIAL' || row.sub_deleted_at !== null) {
+      return TRIAL_CANCEL_REASON.NOT_TRIAL;
+    }
+    if (endsMs <= now.getTime()) return TRIAL_CANCEL_REASON.TRIAL_OVER;
+    if (endsMs !== snapshotMs) return TRIAL_CANCEL_REASON.WINDOW_CHANGED;
+    return null;
   }
 }
 

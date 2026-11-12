@@ -25,3 +25,19 @@ export function trialMessageNotificationDedupe(messageId: string): string {
 export function trialMessageEmailKey(messageId: string): string {
   return `trial-msg:${messageId}:email`;
 }
+
+const EMAIL_KEY_RE =
+  /^trial-msg:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):email$/i;
+
+/**
+ * The inverse of {@link trialMessageEmailKey}: the ledger row an
+ * `email_logs.idempotency_key` belongs to, or `null` for any other email. Lets
+ * the email delivery path copy the provider's real outcome back onto the ledger
+ * without knowing anything else about trial messages.
+ */
+export function parseTrialMessageEmailKey(
+  idempotencyKey: string | null | undefined,
+): string | null {
+  const m = idempotencyKey ? EMAIL_KEY_RE.exec(idempotencyKey) : null;
+  return m ? m[1].toLowerCase() : null;
+}

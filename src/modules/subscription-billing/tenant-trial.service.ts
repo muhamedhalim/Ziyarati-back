@@ -1,9 +1,13 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 
 import { TenantApprovalStatus } from '../../entities/enums';
+import { TRIAL_MESSAGE_STAGE } from '../../entities/SaaS-Core/TrialEngagementMessage';
 import { SettingKey } from '../platform/settings.registry';
 import { SystemSettingService } from '../platform/system-setting.service';
+import { BillingModeService } from './billing-mode.service';
+import { resolveTrialEngagementConfig } from './trial-engagement.config';
+import { claimWindowMessage } from './trial-window-ledger';
 
 /** A clinic's own free-trial window (`tenants.trial_started_at` / `trial_ends_at`). */
 export interface TenantTrialWindow {
@@ -113,7 +117,57 @@ export class TenantTrialService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly settings: SystemSettingService,
+    /** Optional so a caller that never claims a welcome (and its unit tests) need not provide it. */
+    @Optional() private readonly billingMode?: BillingModeService,
   ) {}
+
+  /**
+   * Claims the clinic's WELCOME / "your trial has started" message on the
+   * APPROVAL transaction — the ledger row and the outbox job that delivers it
+   * are written atomically with the approval, so an approved clinic is never
+   * left without its welcome and a rolled-back approval leaves none.
+   *
+   * Only while trial messaging is live (switch on AND paid mode — the same
+   * `resolveTrialEngagementConfig` the sweep and the deliverer use): in FREE
+   * mode a countdown to the trial's end would be misleading, and nothing here
+   * changes what production does today. When messaging is off, the sweep claims
+   * the welcome later if it is still fresh, or records it MISSED.
+   *
+   * Idempotent by the ledger's own unique index, so it is safe next to the
+   * sweep: whichever claims first wins, the other is a no-op. Returns whether
+   * this call wrote the message.
+   */
+  async claimWelcomeOnApproval(
+    manager: EntityManager,
+    tenantId: string,
+  ): Promise<boolean> {
+    if (!this.billingMode) return false;
+    const cfg = await resolveTrialEngagementConfig(
+      this.settings,
+      this.billingMode,
+    );
+    if (!cfg.active) return false;
+
+    const rows: { trial_started_at: Date; trial_ends_at: Date }[] =
+      await manager.query(
+        `SELECT "trial_started_at", "trial_ends_at"
+           FROM "tenants"
+          WHERE "id" = $1 AND "trial_started_at" IS NOT NULL`,
+        [tenantId],
+      );
+    const window = rows[0];
+    if (!window) return false;
+
+    const id = await claimWindowMessage(manager, {
+      tenantId,
+      stage: TRIAL_MESSAGE_STAGE.WELCOME,
+      sequence: 0,
+      dueAt: new Date(window.trial_started_at),
+      trialEndsAt: new Date(window.trial_ends_at),
+      cancelReason: null,
+    });
+    return id !== null;
+  }
 
   /**
    * Start the clinic's trial on the APPROVAL transaction (so a rolled-back
@@ -235,7 +289,12 @@ export class TenantTrialService {
     );
     const row = rows[0];
     if (!row) {
-      return { exists: false, approvalStatus: null, isActive: false, trial: null };
+      return {
+        exists: false,
+        approvalStatus: null,
+        isActive: false,
+        trial: null,
+      };
     }
     return {
       exists: true,
@@ -248,6 +307,110 @@ export class TenantTrialService {
               endsAt: new Date(row.trial_ends_at),
             }
           : null,
+    };
+  }
+
+  /**
+   * The clinic's trial window whether it is still running or already spent, else
+   * null when it never had one. {@link getActive} answers "may it use the
+   * platform"; this answers "when did / does the trial end" for the lock screen.
+   */
+  async getWindow(tenantId: string): Promise<TenantTrialWindow | null> {
+    const rows: {
+      trial_started_at: Date | null;
+      trial_ends_at: Date | null;
+    }[] = await this.dataSource.query(
+      `SELECT "trial_started_at", "trial_ends_at"
+           FROM "tenants"
+          WHERE "id" = $1 AND "deleted_at" IS NULL`,
+      [tenantId],
+    );
+    const row = rows[0];
+    return row?.trial_started_at && row.trial_ends_at
+      ? {
+          startedAt: new Date(row.trial_started_at),
+          endsAt: new Date(row.trial_ends_at),
+        }
+      : null;
+  }
+
+  /**
+   * Ends a RUNNING trial now, inside the caller's transaction (decision A5): a
+   * clinic that has just paid for a plan is on that plan, with that plan's
+   * limits — the free window must not keep shadowing it (SUB-13; access rule 3b
+   * lets a running trial win over any subscription). A spent or absent window is
+   * left alone; the start is never touched. Returns whether a window was closed.
+   */
+  async closeOnActivation(
+    manager: EntityManager,
+    tenantId: string,
+  ): Promise<boolean> {
+    const rows: unknown[] = await manager.query(
+      `UPDATE "tenants"
+          SET "trial_ends_at" = now()
+        WHERE "id" = $1
+          AND "trial_started_at" IS NOT NULL
+          AND "trial_ends_at" > now()
+        RETURNING "id"`,
+      [tenantId],
+    );
+    return firstResultSet(rows).length > 0;
+  }
+
+  /**
+   * Super-admin extension (SUB-07), inside the caller's transaction: adds `days`
+   * whole days to the window, counted from the current end while it is still
+   * running and from NOW when it has already ended (a reopened trial). A clinic
+   * that never had a window is given one starting now — the only other place a
+   * window is ever written besides {@link startOnFirstApproval}, and only by an
+   * explicit admin act. `trial_started_at` of an existing window is never moved,
+   * so what the clinic already used stays inside it (decision D3).
+   *
+   * The row is locked first so two concurrent extensions add up instead of one
+   * overwriting the other, and the previous end is read under that lock for the
+   * audit record. Returns null when the clinic does not exist.
+   */
+  async extend(
+    manager: EntityManager,
+    tenantId: string,
+    days: number,
+  ): Promise<{
+    startedAt: Date;
+    endsAt: Date;
+    previousEndsAt: Date | null;
+    granted: boolean;
+  } | null> {
+    const locked: { trial_ends_at: Date | null }[] = await manager.query(
+      `SELECT "trial_ends_at" FROM "tenants"
+        WHERE "id" = $1 AND "deleted_at" IS NULL
+        FOR UPDATE`,
+      [tenantId],
+    );
+    if (locked.length === 0) return null;
+    const previous = locked[0].trial_ends_at
+      ? new Date(locked[0].trial_ends_at)
+      : null;
+
+    const rows: { trial_started_at: Date; trial_ends_at: Date }[] =
+      await manager.query(
+        `UPDATE "tenants"
+            SET "trial_started_at" = COALESCE("trial_started_at", now()),
+                "trial_ends_at" =
+                  GREATEST(COALESCE("trial_ends_at", now()), now())
+                  + make_interval(hours => $2::int * 24)
+          WHERE "id" = $1
+        RETURNING "trial_started_at", "trial_ends_at"`,
+        [tenantId, days],
+      );
+    const row = firstResultSet(rows)[0] as
+      | { trial_started_at: Date; trial_ends_at: Date }
+      | undefined;
+    if (!row) return null;
+    return {
+      startedAt: new Date(row.trial_started_at),
+      endsAt: new Date(row.trial_ends_at),
+      previousEndsAt: previous,
+      granted: previous === null,
     };
   }
 

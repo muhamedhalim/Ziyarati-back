@@ -21,18 +21,34 @@ describe('AiKnowledgeBaseService — Knowledge without an Admin-provisioned agen
     };
     const ingestion = {
       ingestChunk: jest.fn().mockResolvedValue({ id: 'kb-1', content: 'hi' }),
+      insertChunk: jest.fn().mockResolvedValue({
+        row: { id: 'kb-1', content: 'hi' },
+        created: true,
+        hash: 'h',
+      }),
+      embedChunk: jest.fn().mockResolvedValue(undefined),
       reembedAgent: jest.fn().mockResolvedValue({ chunks: 0, embedded: 0 }),
       reembedChunk: jest.fn().mockResolvedValue(undefined),
     };
     const usage = {
       assertResourceWithinLimit: jest.fn().mockResolvedValue(undefined),
+      // SUB-14: the cap and the insert run in one transaction (`withCountCap`).
+      withCountCap: jest.fn(
+        async (_t: unknown, _c: unknown, _count: unknown, write: any) =>
+          write({}),
+      ),
     };
     const service = new AiKnowledgeBaseService(
       kb as any,
       agents as any,
       ingestion as any,
       usage as any,
-      { seal: (s: string) => s, open: (s: string) => s, isSealed: () => false, active: false } as any,
+      {
+        seal: (s: string) => s,
+        open: (s: string) => s,
+        isSealed: () => false,
+        active: false,
+      } as any,
     );
     return { service, kb, agents, ingestion, usage };
   }
@@ -46,7 +62,8 @@ describe('AiKnowledgeBaseService — Knowledge without an Admin-provisioned agen
       } as any),
     ).resolves.toMatchObject({ id: 'kb-1' });
 
-    expect(ingestion.ingestChunk).toHaveBeenCalledWith(
+    expect(ingestion.insertChunk).toHaveBeenCalledWith(
+      expect.anything(),
       'tenant-1',
       null,
       'Our clinic is open 9am-9pm',
@@ -59,7 +76,8 @@ describe('AiKnowledgeBaseService — Knowledge without an Admin-provisioned agen
 
     await service.create('tenant-1', { content: 'hi' } as any);
 
-    expect(ingestion.ingestChunk).toHaveBeenCalledWith(
+    expect(ingestion.insertChunk).toHaveBeenCalledWith(
+      expect.anything(),
       'tenant-1',
       'agent-1',
       'hi',

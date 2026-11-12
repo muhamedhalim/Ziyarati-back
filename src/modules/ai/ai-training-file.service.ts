@@ -1,6 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, EntityManager, FindOptionsWhere, Repository } from 'typeorm';
+import {
+  DataSource,
+  EntityManager,
+  FindOptionsWhere,
+  Repository,
+} from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { OnEvent } from '@nestjs/event-emitter';
 import { createHash } from 'node:crypto';
@@ -113,7 +118,9 @@ export class AiTrainingFileService {
    * is recovered by `reconcileProcessing` (PROCESSING_INTERRUPTED → retry).
    */
   private kick(tenantId: string, id: string): void {
-    if (String(this.config.get('AI_KNOWLEDGE_AUTO_PROCESS', 'true')) === 'false') {
+    if (
+      String(this.config.get('AI_KNOWLEDGE_AUTO_PROCESS', 'true')) === 'false'
+    ) {
       return;
     }
     setImmediate(() => {
@@ -140,6 +147,28 @@ export class AiTrainingFileService {
     );
   }
 
+  /**
+   * SUB-14: saves a source whose size grows by `delta` bytes, with the byte cap
+   * checked UNDER the per-tenant lock in the same transaction as the write — the
+   * old "check, then save" let concurrent edits each pass on the same stale total.
+   * A write that does not grow the source (delta <= 0) is never refused: shrinking
+   * must stay possible for a clinic that is already over its allowance.
+   */
+  private saveWithQuota(
+    tenantId: string,
+    file: AiTrainingFile,
+    delta: number,
+  ): Promise<AiTrainingFile> {
+    if (delta <= 0) return this.files.save(file);
+    return this.usage.withCountCap(
+      tenantId,
+      [{ resource: 'trainingFiles' }],
+      (manager) => this.usedBytes(tenantId, manager),
+      (manager) => manager.getRepository(AiTrainingFile).save(file),
+      delta,
+    );
+  }
+
   /** Sum of `file_size` across this tenant's training files — mirrors `FileUploadService.usedBytes`. */
   private async usedBytes(
     tenantId: string,
@@ -159,7 +188,6 @@ export class AiTrainingFileService {
     tenantId: string,
     dto: UploadTrainingFileDto,
   ): Promise<AiTrainingFile> {
-    const size = dto.fileSize ?? 0;
     // Agents/models are Admin-managed platform config, invisible to the
     // clinic owner — the upload UI never sends an `agentId`. When one IS
     // supplied (e.g. a direct API caller), it is validated as before;
@@ -172,6 +200,9 @@ export class AiTrainingFileService {
     // The key must be one the training-file upload produced (docType `ai_training`), not any other
     // object under the tenant prefix such as a patient document (CR-40).
     this.storage.assertKeyInDocType(dto.fileUrl, tenantId, 'ai_training');
+    // SUB-09: the byte quota is measured against what storage really holds, not the
+    // `fileSize` the client declared (it could claim 0 for any object it uploaded).
+    const size = await this.storage.objectSize(dto.fileUrl, tenantId);
     const file = this.files.create({
       tenant: { id: tenantId } as Tenant,
       agent: agentId ? ({ id: agentId } as AiAgent) : undefined,
@@ -318,18 +349,19 @@ export class AiTrainingFileService {
         message: 'This source is being processed. Try again in a moment.',
       });
     }
-    if (input.title !== undefined) file.file_name = input.title.trim().slice(0, 255);
+    if (input.title !== undefined)
+      file.file_name = input.title.trim().slice(0, 255);
+    let delta = 0;
     if (input.content !== undefined) {
       const content = this.assertTextContent(input.content);
       const size = Buffer.byteLength(content, 'utf8');
-      const delta = size - Number(file.file_size ?? 0);
-      if (delta > 0) await this.assertTrainingFileQuota(tenantId, delta);
+      delta = size - Number(file.file_size ?? 0);
       file.source_text = this.cipher.seal(content);
       file.file_size = size;
     }
     file.status = TRAINING_FILE_STATUS.PENDING;
     file.error_code = undefined;
-    const saved = await this.files.save(file);
+    const saved = await this.saveWithQuota(tenantId, file, delta);
     delete saved.source_text;
     this.kick(tenantId, saved.id);
     return saved;
@@ -359,7 +391,10 @@ export class AiTrainingFileService {
   }
 
   /** Validates, encrypts and stores the answers, then re-processes the template. */
-  async saveTemplate(tenantId: string, answers: unknown): Promise<AiTrainingFile> {
+  async saveTemplate(
+    tenantId: string,
+    answers: unknown,
+  ): Promise<AiTrainingFile> {
     const normalized = normalizeTemplateAnswers(answers);
     const body = JSON.stringify(normalized);
     const size = Buffer.byteLength(body, 'utf8');
@@ -370,7 +405,6 @@ export class AiTrainingFileService {
       });
     }
     const delta = size - Number(existing?.file_size ?? 0);
-    if (delta > 0) await this.assertTrainingFileQuota(tenantId, delta);
 
     let saved: AiTrainingFile;
     if (existing) {
@@ -378,11 +412,12 @@ export class AiTrainingFileService {
       existing.file_size = size;
       existing.status = TRAINING_FILE_STATUS.PENDING;
       existing.error_code = undefined;
-      saved = await this.files.save(existing);
+      saved = await this.saveWithQuota(tenantId, existing, delta);
     } else {
       const agentId = await resolveDefaultAgentId(this.agents, tenantId);
       try {
-        saved = await this.files.save(
+        saved = await this.saveWithQuota(
+          tenantId,
           this.files.create({
             tenant: { id: tenantId } as Tenant,
             agent: agentId ? ({ id: agentId } as AiAgent) : undefined,
@@ -393,6 +428,7 @@ export class AiTrainingFileService {
             status: TRAINING_FILE_STATUS.PENDING,
             source_text: this.cipher.seal(body),
           }),
+          delta,
         );
       } catch (err) {
         // Two first saves raced; the partial unique index kept one row.
@@ -418,7 +454,9 @@ export class AiTrainingFileService {
   private assertTextContent(content: string): string {
     const text = String(content ?? '').trim();
     if (!text) {
-      throw new AppError(ErrorCode.BAD_REQUEST, { message: 'Content is required' });
+      throw new AppError(ErrorCode.BAD_REQUEST, {
+        message: 'Content is required',
+      });
     }
     if (text.length > MAX_KNOWLEDGE_TEXT_CHARS) {
       throw new AppError(ErrorCode.BAD_REQUEST, {
@@ -428,7 +466,10 @@ export class AiTrainingFileService {
     return text;
   }
 
-  private async loadWithText(tenantId: string, id: string): Promise<AiTrainingFile> {
+  private async loadWithText(
+    tenantId: string,
+    id: string,
+  ): Promise<AiTrainingFile> {
     const file = await this.files
       .createQueryBuilder('f')
       .addSelect('f.source_text')
@@ -438,7 +479,9 @@ export class AiTrainingFileService {
       .andWhere('t.id = :tenantId', { tenantId })
       .getOne();
     if (!file) {
-      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Training file not found' });
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Training file not found',
+      });
     }
     return file;
   }
@@ -513,10 +556,15 @@ export class AiTrainingFileService {
     file: AiTrainingFile,
     type: string,
   ): Promise<string | string[]> {
-    if (type === KNOWLEDGE_SOURCE_TYPE.TEXT || type === KNOWLEDGE_SOURCE_TYPE.TEMPLATE) {
+    if (
+      type === KNOWLEDGE_SOURCE_TYPE.TEXT ||
+      type === KNOWLEDGE_SOURCE_TYPE.TEMPLATE
+    ) {
       const withText = await this.loadWithText(tenantId, file.id);
       if (type === KNOWLEDGE_SOURCE_TYPE.TEMPLATE) {
-        return renderTemplateDocuments(this.parseTemplate(withText.source_text));
+        return renderTemplateDocuments(
+          this.parseTemplate(withText.source_text),
+        );
       }
       const body = this.cipher.open(withText.source_text) ?? '';
       // The title travels with every chunk so a cut chunk still says what it is.
@@ -531,7 +579,11 @@ export class AiTrainingFileService {
     const maxBytes = Number(
       this.config.get('AI_TRAINING_FILE_MAX_BYTES', 10 * 1024 * 1024),
     );
-    const buffer = await this.storage.downloadObject(file.file_url, tenantId, maxBytes);
+    const buffer = await this.storage.downloadObject(
+      file.file_url,
+      tenantId,
+      maxBytes,
+    );
     const text = await this.extraction.extract(buffer, type as ExtractableType);
     return `${file.file_name}\n${text}`;
   }
@@ -607,7 +659,8 @@ export class AiTrainingFileService {
       // silently fan a very large file out synchronously (that FAILS with a clear
       // error rather than risking a huge single request / unexpected cost).
       const chunkCount = docs.reduce(
-        (n, d) => n + splitIntoChunks(d, { maxTokens: 500, overlapTokens: 60 }).length,
+        (n, d) =>
+          n + splitIntoChunks(d, { maxTokens: 500, overlapTokens: 60 }).length,
         0,
       );
       const canBatch =
@@ -869,7 +922,11 @@ export class AiTrainingFileService {
     )
       return;
     const job = await this.batchJobs.findOne({
-      where: { tenant_id: tenantId, source_type: 'training_file', source_id: fileId },
+      where: {
+        tenant_id: tenantId,
+        source_type: 'training_file',
+        source_id: fileId,
+      },
     });
     if (job) return;
     await this.ingestion.cleanupSource(tenantId, fileId).catch(() => undefined);

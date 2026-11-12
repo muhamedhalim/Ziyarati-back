@@ -1581,19 +1581,19 @@ describe('SubscriptionService', () => {
     // request is admitted by the guard and refused deeper in. Access is now
     // asserted through AccessControlService with a FeatureKey in hand.
 
-    // FR-B007d: read access (isUsable) is preserved in EVERY non-terminal
-    // state, including grace-expired — only CANCELLED/SUSPENDED, and a
-    // subscription not paid for yet (PENDING_PAYMENT), are not usable.
+    // Owner decision D2: GRACE_EXPIRED is a FULL lock (it used to keep read
+    // access, FR-B007d) — only ACTIVE / TRIAL / PAST_DUE (inside the grace
+    // window) are usable.
     it.each([
       [SubscriptionStatus.ACTIVE, true],
       [SubscriptionStatus.TRIAL, true],
       [SubscriptionStatus.PAST_DUE, true],
-      [SubscriptionStatus.GRACE_EXPIRED, true],
+      [SubscriptionStatus.GRACE_EXPIRED, false],
       [SubscriptionStatus.CANCELLED, false],
       [SubscriptionStatus.SUSPENDED, false],
       [SubscriptionStatus.PENDING_PAYMENT, false],
     ])(
-      'isUsable(%s) === %s (read access preserved through grace)',
+      'isUsable(%s) === %s (GRACE_EXPIRED is a full lock, D2)',
       (status, expected) => {
         expect(service.isUsable({ status, ends_at: future } as any)).toBe(
           expected,

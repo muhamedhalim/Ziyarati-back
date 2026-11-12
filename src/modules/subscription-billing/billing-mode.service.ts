@@ -116,6 +116,17 @@ export class BillingModeService {
     return { mode };
   }
 
+  /**
+   * Refreshes this replica after the mode was written by someone else's
+   * transaction (the paid-activation command writes `billing.mode` together with
+   * the clinics' trial windows, atomically). Call it AFTER that commit; it does
+   * not write, so a rolled-back activation never leaves a stale cache behind.
+   */
+  adoptCommitted(mode: BillingMode): void {
+    this.cached = { mode, at: Date.now() };
+    this.accessCache.invalidateAll();
+  }
+
   private async read(manager?: EntityManager): Promise<BillingMode> {
     const repo = manager ? manager.getRepository(SystemSetting) : this.settings;
     const setting = await repo.findOne({

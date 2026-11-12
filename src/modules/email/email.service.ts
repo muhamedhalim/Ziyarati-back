@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { QueueService } from '../../queue/queue.service';
 import { EmailSendJob } from '../../queue/job-data.interface';
 import { EmailDeliveryService } from './email-delivery.service';
-import { EmailTemplateKey } from './email.templates';
+import { EmailTemplateKey, TrialCopyStage } from './email.templates';
 
 /**
  * Idempotency key for a message that carries a one-time credential
@@ -266,7 +266,8 @@ export class EmailService {
   sendTrialEngagement(p: {
     to: string;
     name?: string;
-    stage: 'WELCOME' | 'FOLLOW_UP' | 'FINAL';
+    /** The template's copy variant — see `TRIAL_COPY_STAGES`. */
+    stage: TrialCopyStage;
     clinicName?: string;
     daysRemaining: number;
     durationDays: number;
@@ -346,7 +347,11 @@ export class EmailService {
       // FND-031 — the three grace-lifecycle notification points.
       | 'expiring_soon'
       | 'entered_grace'
-      | 'grace_ending_soon';
+      | 'grace_ending_soon'
+      // Subscription audit 2026-11-11 (SUB-19): the two lock points that used to
+      // pass in silence — the grace window ran out, a non-renewing term ended.
+      | 'grace_expired'
+      | 'ended';
     planName?: string;
     nextRenewal?: string;
     endsAt?: string;
@@ -363,6 +368,8 @@ export class EmailService {
         expiring_soon: 'subscription_expiring_soon',
         entered_grace: 'subscription_entered_grace',
         grace_ending_soon: 'subscription_grace_ending_soon',
+        grace_expired: 'subscription_grace_expired',
+        ended: 'subscription_ended',
       } as const
     )[p.event];
     return this.send({

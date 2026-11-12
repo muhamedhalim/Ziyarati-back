@@ -603,6 +603,72 @@ export const NOTIFICATION_CATALOG = {
     },
   },
 
+  /**
+   * Day 7 of the clinic's automatic trial (owner decision D4). Optional — a
+   * check-in, not a deadline — so it lives in the mutable TRIAL category like the
+   * follow-up, but with NO satisfaction link: a clinic trial has no feedback record.
+   */
+  TRIAL_REMINDER: {
+    scope: NOTIFICATION_SCOPE.TENANT,
+    category: NOTIFICATION_CATEGORY.TRIAL,
+    priority: NOTIFICATION_PRIORITY.NORMAL,
+    recipients: tenantPermission(PERMISSION.SUBSCRIPTION_MANAGE),
+    mandatory: false,
+    variables: ['daysRemaining'],
+    dedupe: (ctx) => {
+      const messageId = ref(ctx, 'messageId');
+      return messageId ? trialMessageNotificationDedupe(messageId) : null;
+    },
+    link: () => '/app/dashboard',
+    entity: (ctx) => ({
+      type: 'TrialEngagementMessage',
+      id: ref(ctx, 'messageId') ?? undefined,
+    }),
+    render: {
+      en: (v) => ({
+        title: `${formatDaysPhrase('en', v.daysRemaining)} left in your free trial`,
+        body: 'Make the most of it — set up your services, invite your team and take bookings. You can choose a plan whenever you are ready.',
+      }),
+      ar: (v) => ({
+        title: `متبقٍ ${formatDaysPhrase('ar', v.daysRemaining)} في فترتك التجريبية`,
+        body: 'استفد منها — جهّز خدماتك وادعُ فريقك واستقبل الحجوزات. يمكنك اختيار باقة في أي وقت.',
+      }),
+    },
+  },
+
+  /**
+   * The clinic's automatic trial has ended and the clinic is locked (owner
+   * decision D4: "trial ended — subscribe now"). Mandatory: it is the notice of
+   * the lock itself, and it points at the one place that can lift it.
+   */
+  TRIAL_ENDED: {
+    scope: NOTIFICATION_SCOPE.TENANT,
+    category: NOTIFICATION_CATEGORY.BILLING,
+    priority: NOTIFICATION_PRIORITY.HIGH,
+    recipients: tenantPermission(PERMISSION.SUBSCRIPTION_MANAGE),
+    mandatory: true,
+    variables: ['endsOn'],
+    dedupe: (ctx) => {
+      const messageId = ref(ctx, 'messageId');
+      return messageId ? trialMessageNotificationDedupe(messageId) : null;
+    },
+    link: () => '/app/billing',
+    entity: (ctx) => ({
+      type: 'TrialEngagementMessage',
+      id: ref(ctx, 'messageId') ?? undefined,
+    }),
+    render: {
+      en: (v) => ({
+        title: 'Your free trial has ended',
+        body: `Your trial ended on ${formatCalendarDate('en', v.endsOn)} and your clinic is locked. Subscribe now to get back in — your data is kept safe.`,
+      }),
+      ar: (v) => ({
+        title: 'انتهت فترتك التجريبية',
+        body: `انتهت فترتك التجريبية في ${formatCalendarDate('ar', v.endsOn)} وأُقفلت عيادتك. اشترك الآن للعودة — بياناتك محفوظة.`,
+      }),
+    },
+  },
+
   TRIAL_ENDING: {
     scope: NOTIFICATION_SCOPE.TENANT,
     category: NOTIFICATION_CATEGORY.BILLING,

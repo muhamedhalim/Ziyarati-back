@@ -15,7 +15,10 @@ import { TenantAccessDecision } from './tenant-access-decision';
  *    state stays in `internalContext` (server logs) and is never returned.
  */
 export function accessDeniedError(
-  decision: Pick<TenantAccessDecision, 'source' | 'reason' | 'tenantBlock'>,
+  decision: Pick<
+    TenantAccessDecision,
+    'source' | 'reason' | 'tenantBlock' | 'lapsed'
+  >,
   featureKey: FeatureKey | null,
 ): AppError {
   if (decision.tenantBlock) {
@@ -29,7 +32,14 @@ export function accessDeniedError(
     });
   }
   return new AppError(ErrorCode.NO_ACTIVE_SUBSCRIPTION, {
-    publicContext: { source: decision.source, featureKey },
+    // `lapsed` is only present when a PAID subscription ran out of grace (D2),
+    // so the client can say "renew" instead of "choose a plan". Same code, so
+    // every existing client handler keeps working.
+    publicContext: {
+      source: decision.source,
+      featureKey,
+      ...(decision.lapsed ? { lapsed: true } : {}),
+    },
     internalContext: { reason: decision.reason },
   });
 }

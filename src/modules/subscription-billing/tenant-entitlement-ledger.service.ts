@@ -41,6 +41,8 @@ export const LEDGER_REASON = {
   ADMIN_GRANT: 'admin_grant',
   ADMIN_REVOKE: 'admin_revoke',
   CONSUMPTION_OVERSHOOT: 'consumption_overshoot',
+  /** Capacity paid for at activation because the free trial used more than the plan includes (SUB-04). */
+  TRIAL_OVERAGE: 'trial_overage',
 } as const;
 export type LedgerReason = (typeof LEDGER_REASON)[keyof typeof LEDGER_REASON];
 

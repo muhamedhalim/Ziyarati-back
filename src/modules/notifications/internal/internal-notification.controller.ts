@@ -22,6 +22,8 @@ import {
 } from '@nestjs/swagger';
 
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { NoEntitlementRequired } from '../../subscription-billing/decorators/no-entitlement-required.decorator';
+import { FeatureKey } from '../../subscription-billing/feature-registry';
 import { InternalNotificationReadService } from './internal-notification-read.service';
 import { InternalNotificationPreferenceService } from './internal-notification-preference.service';
 import { InboxFilterDto } from './dto/inbox-filter.dto';
@@ -102,9 +104,16 @@ const S_PREFERENCES = {
  *
  * Serves BOTH tenant staff and platform operators from one set of routes; the
  * scope is already carried by the principal.
+ *
+ * `@NoEntitlementRequired(CORE_WORKSPACE)` records that omission as a checked
+ * decision instead of a sentence in this comment (SUB-20: the entitlement
+ * coverage spec used to read this very comment's mention of `@RequireFeature(`
+ * as a real decorator and let the controller through unrecorded). It is on the
+ * spec's open-when-locked list, with the reason above.
  */
 @ApiTags('Notification Inbox')
 @ApiBearerAuth('JWT-auth')
+@NoEntitlementRequired(FeatureKey.CORE_WORKSPACE)
 @ApiUnauthorizedResponse({ description: 'Missing or invalid access token.' })
 @Controller('notifications/inbox')
 export class InternalNotificationController {

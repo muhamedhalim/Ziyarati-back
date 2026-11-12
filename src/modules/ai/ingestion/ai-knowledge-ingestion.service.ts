@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, IsNull, Repository } from 'typeorm';
+import { DataSource, EntityManager, IsNull, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'node:crypto';
 
@@ -188,6 +188,64 @@ export class AiKnowledgeIngestionService {
       [tenantId, ids],
     ) as Array<{ id: string; content: string }>;
     return new Map(rows.map((r) => [r.id, this.cipher.open(r.content)]));
+  }
+
+  /**
+   * SUB-14: the DATABASE half of {@link ingestChunk}, on the caller's manager, so
+   * a plan cap can be checked and the row inserted in ONE transaction. No
+   * embedding happens here (it is a network call, and the caller holds a lock):
+   * a new row must be passed to {@link embedChunk} AFTER the transaction commits.
+   * An identical chunk already stored is returned with `created: false`.
+   */
+  async insertChunk(
+    manager: EntityManager,
+    tenantId: string,
+    agentId: string | null,
+    content: string,
+    source?: { type?: string; id?: string },
+  ): Promise<{ row: AiKnowledgeBase; created: boolean; hash: string }> {
+    const kb = manager.getRepository(AiKnowledgeBase);
+    const { hash, version } = this.hashContent(content);
+    const existing = await kb.findOne({
+      where: {
+        tenant: { id: tenantId },
+        agent: agentId ? { id: agentId } : IsNull(),
+        content_hash: hash,
+      },
+    });
+    if (existing) {
+      existing.content = this.cipher.open(existing.content);
+      return { row: existing, created: false, hash };
+    }
+    const row = await kb.save(
+      kb.create({
+        tenant: { id: tenantId } as Tenant,
+        agent: agentId ? ({ id: agentId } as AiAgent) : undefined,
+        content: this.cipher.seal(content), content_hash: hash, embedding_version: version,
+        source_type: source?.type, source_id: source?.id,
+      }),
+    );
+    row.content = content;
+    return { row, created: true, hash };
+  }
+
+  /** Best-effort embedding of a chunk {@link insertChunk} just created (never throws). */
+  async embedChunk(
+    tenantId: string,
+    agentId: string | null,
+    row: AiKnowledgeBase,
+    hash: string,
+  ): Promise<void> {
+    if (!this.canEmbed()) return;
+    try {
+      const { vectors } = await this.embedder.embed(tenantId, [row.content], {
+        kind: 'CONTENT', feature: 'knowledge_index', route: 'ai.knowledge.create',
+        idempotencyKey: `kb:${tenantId}:${agentId}:${hash}`,
+      });
+      await this.upsertEmbedding(row.id, tenantId, agentId, vectors[0]);
+    } catch (err) {
+      this.logger.warn(`Embedding failed for chunk ${row.id}: ${(err as Error).message}`);
+    }
   }
 
   /** Create one chunk and (best-effort) embed it. `agentId` is null when the tenant has no Admin-provisioned agent yet. */

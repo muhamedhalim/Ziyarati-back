@@ -9,6 +9,8 @@ import { Tenant } from '../../entities/SaaS-Core/Tenant';
 /** FND-015 — additive action values only; never repurpose an existing one (Principle XX). */
 export const PLATFORM_ADMIN_AUDIT_ACTION = {
   BILLING_MODE_SET: 'platform_admin.billing_mode.set',
+  /** SUB-01: the one-time, atomic switch of the platform from FREE to PAID. */
+  PAID_ACTIVATE: 'platform_admin.billing_mode.paid_activate',
   PLAN_CREATE: 'platform_admin.plan.create',
   PLAN_UPDATE: 'platform_admin.plan.update',
   PLAN_UPDATE_REJECTED: 'platform_admin.plan.update_rejected',
@@ -100,6 +102,15 @@ export const PLATFORM_ADMIN_AUDIT_ACTION = {
     'platform_admin.reconciliation.exception_ignored',
   RECONCILIATION_REPORT_IMPORTED:
     'platform_admin.reconciliation.report_imported',
+  // Subscription audit 2026-11-11 (SUB-07) — the super admin managing a
+  // clinic's subscription / trial directly. `tenantId` is the CLINIC.
+  SUBSCRIPTION_ADMIN_ASSIGN: 'platform_admin.subscription.assign',
+  SUBSCRIPTION_ADMIN_CHANGE_PLAN: 'platform_admin.subscription.change_plan',
+  SUBSCRIPTION_ADMIN_RENEW: 'platform_admin.subscription.renew',
+  SUBSCRIPTION_ADMIN_CANCEL: 'platform_admin.subscription.cancel',
+  SUBSCRIPTION_ADMIN_SUSPEND: 'platform_admin.subscription.suspend',
+  SUBSCRIPTION_ADMIN_UNSUSPEND: 'platform_admin.subscription.unsuspend',
+  TRIAL_ADMIN_EXTEND: 'platform_admin.trial.extend',
   // Super Admin user directory — correcting a user's login email.
   USER_EMAIL_CHANGED: 'platform_admin.user.email_changed',
 } as const;

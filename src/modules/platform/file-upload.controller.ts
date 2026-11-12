@@ -33,6 +33,7 @@ import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
+import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
 
 const S_ERROR = {
@@ -54,6 +55,10 @@ const S_ERROR = {
 @ApiBearerAuth('JWT-auth')
 // Storage and file counts are capped under CORE_WORKSPACE
 // (`RESOURCE_LIMIT_FEATURE.storageBytes` / `.uploadedFiles`), which is always-on.
+// Always-on does not mean free after the trial: registering files consumes the
+// plan's storage, so the route closes with the rest of the clinic's operational
+// surface once platform access is gone (SUB-06).
+@RequireActiveSubscription()
 @NoEntitlementRequired(FeatureKey.CORE_WORKSPACE)
 @Controller('platform/files')
 @UseGuards(PermissionsGuard, ActiveTenantGuard)

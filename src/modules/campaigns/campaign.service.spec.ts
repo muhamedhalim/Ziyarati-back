@@ -460,5 +460,42 @@ describe('CampaignService', () => {
       expect(copy.name).toBe('Promo (Copy)');
       expect(copy.lifecycle).toBe(CampaignLifecycle.DRAFT);
     });
+
+    it('SUB-08: a duplicate is admitted against the monthly cap inside the insert transaction', async () => {
+      campaigns.findOne
+        .mockResolvedValueOnce({
+          id: 'camp1',
+          name: 'Promo',
+          type: 'PROMOTION',
+        })
+        .mockResolvedValueOnce({ id: 'camp2' });
+      campaigns.save.mockResolvedValueOnce({ id: 'camp2' });
+      await service.duplicate(TENANT, USER, 'camp1');
+      expect(usage.incrementIfWithinLimit).toHaveBeenCalledWith(
+        TENANT,
+        'CAMPAIGNS',
+        1,
+        expect.anything(),
+      );
+    });
+
+    it('SUB-08: at the cap nothing is copied and the refusal is a 422', async () => {
+      usage.incrementIfWithinLimit.mockResolvedValueOnce({
+        applied: false,
+        used: 100,
+        limit: 100,
+      });
+      campaigns.findOne.mockResolvedValueOnce({
+        id: 'camp1',
+        name: 'Promo',
+        type: 'PROMOTION',
+      });
+      await expect(
+        service.duplicate(TENANT, USER, 'camp1'),
+      ).rejects.toMatchObject({
+        code: ErrorCode.USAGE_LIMIT_EXCEEDED,
+      });
+      expect(campaigns.save).not.toHaveBeenCalled();
+    });
   });
 });

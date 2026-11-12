@@ -146,6 +146,11 @@ export class SystemSettingService {
     });
   }
 
+  /** Drops this replica's cached value after a setting was written by another transaction. */
+  forget(key: SettingKey): void {
+    this.typedCache.delete(key);
+  }
+
   /** Returns the full registry definition for the frontend to introspect. */
   getRegistry(): typeof SETTINGS_REGISTRY {
     return SETTINGS_REGISTRY;

@@ -170,6 +170,7 @@ describe('Free-trial messaging — owner & platform endpoints (real guards, real
       ['PUT', '/subscriptions/trial-feedback'],
       ['GET', '/platform/billing/trial-engagement'],
       ['GET', '/platform/billing/trial-feedback'],
+      ['GET', '/platform/billing/trial-messages'],
     ])('%s %s', async (method, path) => {
       const req = http()[method === 'PUT' ? 'put' : 'get'](`${API}${path}`);
       const res = method === 'PUT' ? await req.send({ rating: 5 }) : await req;
@@ -208,10 +209,11 @@ describe('Free-trial messaging — owner & platform endpoints (real guards, real
       expect(put.status).toBe(403);
     });
 
-    it('a clinic owner is refused on both platform trial endpoints', async () => {
+    it('a clinic owner is refused on every platform trial endpoint', async () => {
       for (const path of [
         '/platform/billing/trial-engagement',
         '/platform/billing/trial-feedback',
+        '/platform/billing/trial-messages',
       ]) {
         const res = await http()
           .get(`${API}${path}`)
@@ -221,10 +223,15 @@ describe('Free-trial messaging — owner & platform endpoints (real guards, real
     });
 
     it('a clinic staff role is refused on the platform endpoints too', async () => {
-      const res = await http()
-        .get(`${API}/platform/billing/trial-engagement`)
-        .set(...authHeader(receptionist.token));
-      expect(res.status).toBe(403);
+      for (const path of [
+        '/platform/billing/trial-engagement',
+        '/platform/billing/trial-messages',
+      ]) {
+        const res = await http()
+          .get(`${API}${path}`)
+          .set(...authHeader(receptionist.token));
+        expect(res.status).toBe(403);
+      }
     });
   });
 
@@ -490,6 +497,70 @@ describe('Free-trial messaging — owner & platform endpoints (real guards, real
       ]) {
         const res = await http()
           .get(`${API}/platform/billing/trial-feedback`)
+          .query(query)
+          .set(...authHeader(superAdmin.token));
+        expect(res.status).toBe(400);
+      }
+    });
+
+    it('the message log lists a clinic\'s messages with their channel outcomes and filters them', async () => {
+      const all = await http()
+        .get(`${API}/platform/billing/trial-messages`)
+        .query({ tenantId: ownerA.tenantId })
+        .set(...authHeader(superAdmin.token));
+      expect(all.status).toBe(200);
+      expect(all.body.total).toBeGreaterThanOrEqual(1);
+      expect(all.body.data[0]).toMatchObject({
+        kind: 'PLAN',
+        tenant: { id: ownerA.tenantId },
+        stage: expect.any(String),
+        status: expect.any(String),
+        inAppStatus: expect.any(String),
+        emailStatus: expect.any(String),
+        attempts: expect.any(Number),
+      });
+      expect(all.body.summary.byStatus).toEqual(expect.any(Object));
+
+      const welcome = await http()
+        .get(`${API}/platform/billing/trial-messages`)
+        .query({ tenantId: ownerA.tenantId, stage: 'WELCOME', kind: 'PLAN' })
+        .set(...authHeader(superAdmin.token));
+      expect(welcome.status).toBe(200);
+      expect(
+        welcome.body.data.every((m: { stage: string }) => m.stage === 'WELCOME'),
+      ).toBe(true);
+
+      const none = await http()
+        .get(`${API}/platform/billing/trial-messages`)
+        .query({ tenantId: ownerA.tenantId, kind: 'CLINIC' })
+        .set(...authHeader(superAdmin.token));
+      expect(none.body.total).toBe(0);
+    });
+
+    it('the message log exposes no owner contact data', async () => {
+      const res = await http()
+        .get(`${API}/platform/billing/trial-messages`)
+        .query({ limit: 100 })
+        .set(...authHeader(superAdmin.token));
+      const body = JSON.stringify(res.body);
+      expect(body).not.toContain('@example.test');
+      expect(body).not.toContain('contact_email');
+    });
+
+    it('the message log refuses unknown values, bad dates and an inverted range (400)', async () => {
+      for (const query of [
+        { stage: 'NOPE' },
+        { status: 'NOPE' },
+        { emailStatus: 'NOPE' },
+        { kind: 'OTHER' },
+        { tenantId: 'x' },
+        { from: 'yesterday' },
+        { limit: 101 },
+        { from: '2026-02-01T00:00:00Z', to: '2026-01-01T00:00:00Z' },
+        { notAFilter: 1 },
+      ]) {
+        const res = await http()
+          .get(`${API}/platform/billing/trial-messages`)
           .query(query)
           .set(...authHeader(superAdmin.token));
         expect(res.status).toBe(400);

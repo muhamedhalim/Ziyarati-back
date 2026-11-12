@@ -105,12 +105,13 @@ describe('BirthdayGreetingSweepService', () => {
     );
   });
 
-  it('sends no greetings for a grace-expired subscription (read access is not send access)', async () => {
+  it('sends no greetings for a lapsed subscription (a full lock, D2) — even in shadow mode', async () => {
     access.resolve.mockResolvedValue({
-      allowed: true,
-      source: 'subscription',
-      graceExpired: true,
+      allowed: false,
+      source: 'none',
+      lapsed: true,
     });
+    access.shouldBlock.mockReturnValue(false);
     wire([{ id: T1, tz: 'Asia/Riyadh' }], { [T1]: ['c1'] });
 
     const res = await service.sweep(NOW);

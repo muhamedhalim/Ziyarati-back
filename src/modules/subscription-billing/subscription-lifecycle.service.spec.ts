@@ -166,7 +166,7 @@ describe('SubscriptionLifecycleService — ends at ends_at (BAO-02) and grace fr
     }
   });
 
-  it('closes a cancelled-at-period-end subscription with a conditional UPDATE, an audit row and NO notice', async () => {
+  it('closes a cancelled-at-period-end subscription with a conditional UPDATE, an audit row and an "ended" notice to the clinic', async () => {
     const row = ended(SubscriptionStatus.ACTIVE, false);
     const { service, subscriptions, audit, email } = build2([row]);
     await expect(service.endNonRenewing()).resolves.toBe(1);
@@ -180,6 +180,43 @@ describe('SubscriptionLifecycleService — ends at ends_at (BAO-02) and grace fr
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({ entityId: 's1', tenantId: 't1' }),
     );
+    // SUB-19 + owner decision D2: the term's end is now a full lock, so the clinic
+    // is told — once, to the clinic only (no platform-operator fan-out).
+    expect(email.sendSubscriptionNotification).toHaveBeenCalledTimes(1);
+    expect(email.sendSubscriptionNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'ended',
+        to: 'c@clinic.test',
+        tenantId: 't1',
+        idempotencyKey: `subscription:s1:ended:${row.ends_at.toISOString()}:c@clinic.test`,
+      }),
+    );
+  });
+
+  it('sends the "ended" notice to the clinic ONLY — never to the super admins', async () => {
+    const { service, email } = build2([ended(SubscriptionStatus.ACTIVE, false)]);
+    // build2 has no operators; prove the operator query is not even issued.
+    const usersCall = jest.spyOn(
+      (service as unknown as { users: { createQueryBuilder: jest.Mock } }).users,
+      'createQueryBuilder',
+    );
+    await service.endNonRenewing();
+    expect(usersCall).not.toHaveBeenCalled();
+    expect(email.sendSubscriptionNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it('a legacy TRIAL row that ends sends no "ended" notice (the trial engine owns its notices)', async () => {
+    const { service, email } = build2([ended(SubscriptionStatus.TRIAL, true)]);
+    await service.endNonRenewing();
+    expect(email.sendSubscriptionNotification).not.toHaveBeenCalled();
+  });
+
+  it('a row that changed since it was read sends no notice', async () => {
+    const { service, email } = build2(
+      [ended(SubscriptionStatus.ACTIVE, false)],
+      0,
+    );
+    await service.endNonRenewing();
     expect(email.sendSubscriptionNotification).not.toHaveBeenCalled();
   });
 
@@ -229,6 +266,78 @@ describe('SubscriptionLifecycleService — ends at ends_at (BAO-02) and grace fr
     expect(new Date(sent.graceEndsAt).getTime()).toBe(
       endsAt.getTime() + 14 * DAY,
     );
+  });
+
+  // SUB-19: the entered-grace key used the sweep's clock, so the same transition
+  // could never dedupe. It is now the term that ended — stable, and still new for
+  // the next renewal-and-lapse cycle.
+  it('the entered-grace idempotency key is stable: it names the term that ended, not the sweep clock', async () => {
+    const endsAt = new Date(Date.now() - DAY);
+    const row = {
+      id: 's1',
+      status: SubscriptionStatus.ACTIVE,
+      auto_renew: true,
+      ends_at: endsAt,
+      tenant: { id: 't1', contact_email: 'c@clinic.test' },
+      plan: { name: 'Pro' },
+    };
+    const first = build2([row]);
+    await first.service.transitionToGrace();
+    const second = build2([row]);
+    await new Promise((r) => setTimeout(r, 5)); // a different "now"
+    await second.service.transitionToGrace();
+
+    const key = (e: ReturnType<typeof build2>['email']) =>
+      (e.sendSubscriptionNotification.mock.calls[0][0] as { idempotencyKey: string })
+        .idempotencyKey;
+    expect(key(first.email)).toBe(key(second.email));
+    expect(key(first.email)).toBe(
+      `subscription:s1:entered-grace:${endsAt.toISOString()}:c@clinic.test`,
+    );
+  });
+
+  it('transitionGraceExpired tells the clinic it is now locked (and only the clinic)', async () => {
+    const endsAt = new Date(Date.now() - 20 * DAY);
+    const { service, email, subscriptions } = build2([
+      {
+        id: 's1',
+        status: SubscriptionStatus.PAST_DUE,
+        ends_at: endsAt,
+        grace_started_at: endsAt,
+        tenant: { id: 't1', contact_email: 'c@clinic.test' },
+      },
+    ]);
+    await expect(service.transitionGraceExpired()).resolves.toBe(1);
+    expect(subscriptions.update).toHaveBeenCalledTimes(1);
+    expect(email.sendSubscriptionNotification).toHaveBeenCalledTimes(1);
+    const sent = email.sendSubscriptionNotification.mock.calls[0][0] as {
+      event: string;
+      graceEndsAt: string;
+      idempotencyKey: string;
+    };
+    expect(sent.event).toBe('grace_expired');
+    expect(new Date(sent.graceEndsAt).getTime()).toBe(endsAt.getTime() + 14 * DAY);
+    expect(sent.idempotencyKey).toBe(
+      `subscription:s1:grace-expired:${endsAt.toISOString()}:c@clinic.test`,
+    );
+  });
+
+  it('transitionGraceExpired sends nothing when a payment settled since the read', async () => {
+    const endsAt = new Date(Date.now() - 20 * DAY);
+    const { service, email } = build2(
+      [
+        {
+          id: 's1',
+          status: SubscriptionStatus.PAST_DUE,
+          ends_at: endsAt,
+          grace_started_at: endsAt,
+          tenant: { id: 't1', contact_email: 'c@clinic.test' },
+        },
+      ],
+      0,
+    );
+    await expect(service.transitionGraceExpired()).resolves.toBe(0);
+    expect(email.sendSubscriptionNotification).not.toHaveBeenCalled();
   });
 
   it('transitionGraceExpired counts the window from ends_at', async () => {

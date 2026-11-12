@@ -60,7 +60,10 @@ describe('CustomerService', () => {
           count: (m: unknown) => Promise<number>,
           write: (m: unknown) => Promise<unknown>,
         ) => {
-          const manager = { query: identityLock, getRepository: () => customers };
+          const manager = {
+            query: identityLock,
+            getRepository: () => customers,
+          };
           await count(manager);
           return write(manager);
         },
@@ -102,9 +105,27 @@ describe('CustomerService', () => {
       });
     });
 
+    it('SUB-15: a bot-driven booking applies no patient cap, but still runs through the same transaction', async () => {
+      customers.findOne.mockResolvedValueOnce(null);
+      await service.create(
+        TENANT,
+        { phone: '+966500', email: 'a@b.com' } as any,
+        { allowOverPlanCap: true },
+      );
+      expect(usage.withCountCap).toHaveBeenCalledWith(
+        TENANT,
+        [],
+        expect.any(Function),
+        expect.any(Function),
+      );
+    });
+
     it('the insert and the same-patient check join the cap transaction instead of opening a nested one', async () => {
       customers.save.mockResolvedValueOnce({ id: 'c1' });
-      await service.create(TENANT, { phone: '+966500', email: 'a@b.com' } as any);
+      await service.create(TENANT, {
+        phone: '+966500',
+        email: 'a@b.com',
+      } as any);
       expect(
         (customers as unknown as { manager: { transaction: jest.Mock } })
           .manager.transaction,
@@ -357,7 +378,10 @@ describe('CustomerService', () => {
   describe('phone is persisted canonical (import / integration / AI paths hand over raw rows)', () => {
     it('create stores a national spelling as E.164', async () => {
       customers.save.mockImplementationOnce(async (c: any) => c);
-      await service.create(TENANT, { phone: '0501234567', email: 'a@b.com' } as any);
+      await service.create(TENANT, {
+        phone: '0501234567',
+        email: 'a@b.com',
+      } as any);
       expect(customers.create).toHaveBeenCalledWith(
         expect.objectContaining({ phone: '+966501234567' }),
       );
@@ -365,7 +389,10 @@ describe('CustomerService', () => {
 
     it('create keeps an unparseable value untouched (never repaired or truncated)', async () => {
       customers.save.mockImplementationOnce(async (c: any) => c);
-      await service.create(TENANT, { phone: '+966500', email: 'a@b.com' } as any);
+      await service.create(TENANT, {
+        phone: '+966500',
+        email: 'a@b.com',
+      } as any);
       expect(customers.create).toHaveBeenCalledWith(
         expect.objectContaining({ phone: '+966500' }),
       );
@@ -374,7 +401,9 @@ describe('CustomerService', () => {
     it('update stores a national spelling as E.164', async () => {
       customers.findOne.mockResolvedValueOnce({ id: 'c1', phone: '+966500' });
       customers.save.mockImplementationOnce(async (c: any) => c);
-      const res = await service.update(TENANT, 'c1', { phone: '0551234567' } as any);
+      const res = await service.update(TENANT, 'c1', {
+        phone: '0551234567',
+      } as any);
       expect(res.phone).toBe('+966551234567');
     });
   });

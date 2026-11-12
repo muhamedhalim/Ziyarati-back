@@ -59,17 +59,36 @@ export class AiKnowledgeBaseService {
     // `max_knowledge_base_files` is a real plan cap and this is a deliberate
     // clinic action, so it is enforced here. Scoped to AI_ASSISTANT, so a
     // tenant on a super-admin AI grant is UNMETERED_BY_PLAN and passes.
-    await this.usage.assertResourceWithinLimit(
-      tenantId,
-      'knowledgeBaseFiles',
-      await this.kb.count({ where: { tenant: { id: tenantId } } }),
-    );
+    //
+    // SUB-14: counted UNDER the per-tenant lock with the insert in the same
+    // transaction (`withCountCap`), so concurrent creates cannot all pass on one
+    // stale total. Only entries the clinic wrote by hand count: the chunks of an
+    // uploaded training file are bounded by `max_training_files`, and counting
+    // them here let one big file fill — or exceed — the knowledge-base allowance.
+    // The embedding (a network call) runs after the lock is released.
     const agentId = await this.resolveAgentId(tenantId, dto.agentId);
-    // Creates the chunk AND (best-effort) its embedding in the pgvector sidecar.
-    return this.ingestion.ingestChunk(tenantId, agentId, dto.content, {
-      type: dto.sourceType,
-      id: dto.sourceId,
-    });
+    const source = { type: dto.sourceType, id: dto.sourceId };
+    const { row, created, hash } = await this.usage.withCountCap(
+      tenantId,
+      [{ resource: 'knowledgeBaseFiles' }],
+      (manager) =>
+        manager
+          .getRepository(AiKnowledgeBase)
+          .createQueryBuilder('k')
+          .where('k."tenantId" = :tenantId', { tenantId })
+          .andWhere("k.source_type IS DISTINCT FROM 'training_file'")
+          .getCount(),
+      (manager) =>
+        this.ingestion.insertChunk(
+          manager,
+          tenantId,
+          agentId,
+          dto.content,
+          source,
+        ),
+    );
+    if (created) await this.ingestion.embedChunk(tenantId, agentId, row, hash);
+    return row;
   }
 
   async findAll(tenantId: string, filter: KnowledgeBaseFilterDto) {

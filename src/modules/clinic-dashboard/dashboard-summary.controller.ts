@@ -14,6 +14,7 @@ import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { PrivateCache } from '../../common/http/private-cache.decorator';
 import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
+import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
 
 import {
@@ -87,11 +88,17 @@ const SUMMARY_MAX_AGE_SECONDS = 30;
  * Note this is metadata only — no guard reads it — and it does NOT weaken the
  * per-metric gating above. The AI capability is still resolved at runtime
  * before the handover count is included; see the service.
+ *
+ * "alwaysOn" is NOT "free after the trial ends": the KPI counts are operational
+ * data, so `@RequireActiveSubscription()` closes this route for a clinic with
+ * no platform access (SUB-06). The shell the clinic needs in order to pay
+ * (billing, settings, support) stays on its own always-on routes.
  */
 @ApiTags('Clinic Dashboard')
 @ApiBearerAuth('JWT-auth')
 @Controller('dashboard')
 @UseGuards(ActiveTenantGuard)
+@RequireActiveSubscription()
 @NoEntitlementRequired(FeatureKey.CORE_WORKSPACE)
 export class DashboardSummaryController {
   constructor(
