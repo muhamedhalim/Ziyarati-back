@@ -48,6 +48,7 @@ import { AiAgentService } from '../../src/modules/ai/ai-agent.service';
 import { AiPromptService } from '../../src/modules/ai/ai-prompt.service';
 import { AiKnowledgeBaseService } from '../../src/modules/ai/ai-knowledge-base.service';
 import { AiTrainingFileService } from '../../src/modules/ai/ai-training-file.service';
+import { StorageService } from '../../src/modules/storage/storage.service';
 import { AiMemoryService } from '../../src/modules/ai-memory/ai-memory.service';
 import { AiMetricsService } from '../../src/modules/ai/ai-metrics.service';
 import { AiAnalyticsService } from '../../src/modules/ai/ai-analytics.service';
@@ -410,14 +411,30 @@ describe('T133 — AI feature inventory, exercised for real', () => {
   describe('10. Training File Ingestion', () => {
     it('the storage-independent registration/CRUD layer (upload() with a synthetic fileUrl — no R2 call)', async () => {
       const svc = harness.app.get(AiTrainingFileService);
-      const created = await svc.upload(seed.tenantA.id, {
-        fileName: 't133-synthetic.txt',
-        // CR-40: the key must be one the training-file upload produced - `<tenantId>/ai_training/...`
-        // (assertKeyInDocType) - not merely any key under the tenant prefix.
-        fileUrl: `${seed.tenantA.id}/ai_training/t133-synthetic-${Date.now()}.txt`,
-        fileType: 'TXT',
-        agentId: seed.tenantA.agentId,
-      });
+      // SUB-09: upload() sizes the file from storage itself (HEAD on the object), never from a
+      // client-declared size, and rejects a key whose object is absent. This harness never calls
+      // R2, so the storage boundary is the one thing stubbed: objectSize() reports a known size
+      // for the synthetic key; everything downstream (quota, DB registration) runs for real.
+      const storage = harness.app.get(StorageService, { strict: false });
+      const key = `${seed.tenantA.id}/ai_training/t133-synthetic-${Date.now()}.txt`;
+      const objectSize = jest
+        .spyOn(storage, 'objectSize')
+        .mockResolvedValue(1234);
+      let created: Awaited<ReturnType<typeof svc.upload>>;
+      try {
+        created = await svc.upload(seed.tenantA.id, {
+          fileName: 't133-synthetic.txt',
+          // CR-40: the key must be one the training-file upload produced - `<tenantId>/ai_training/...`
+          // (assertKeyInDocType) - not merely any key under the tenant prefix.
+          fileUrl: key,
+          fileType: 'TXT',
+          agentId: seed.tenantA.agentId,
+        });
+        expect(objectSize).toHaveBeenCalledWith(key, seed.tenantA.id);
+      } finally {
+        objectSize.mockRestore();
+      }
+      expect(Number(created.file_size)).toBe(1234);
       expect(created.status).toBe('PENDING');
       const fetched = await svc.findOne(seed.tenantA.id, created.id);
       expect(fetched.file_name).toBe('t133-synthetic.txt');
