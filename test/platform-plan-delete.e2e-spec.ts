@@ -153,10 +153,11 @@ describe('Delete subscription plan — real guards, MFA step-up, real Postgres',
       .where('r.slug = :slug', { slug: ROLE.SUPER_ADMIN })
       .andWhere('r."tenantId" IS NULL')
       .getOneOrFail();
+    const saEmail = `pdel-sa-${randomUUID().slice(0, 8)}@example.test`;
     const sa = await users.save(
       users.create({
         tenant: undefined,
-        email: `pdel-sa-${randomUUID().slice(0, 8)}@example.test`,
+        email: saEmail,
         full_name: 'E2E Plan Delete Admin',
         is_active: true,
       }),
@@ -170,7 +171,7 @@ describe('Delete subscription plan — real guards, MFA step-up, real Postgres',
 
     // Enrol the super admin's second factor through the real service, so the REAL guard has one to check.
     const mfa = e2e.moduleRef.get(MfaService, { strict: false });
-    const setup = await mfa.startSetup(sa.id, sa.email);
+    const setup = await mfa.startSetup(sa.id, saEmail);
     totpSecret = setup.secret;
     await mfa.confirmSetup(sa.id, totpAt(totpSecret, currentStep()));
 
@@ -192,7 +193,7 @@ describe('Delete subscription plan — real guards, MFA step-up, real Postgres',
 
   afterAll(async () => {
     await db().query(
-      `DELETE FROM subscription_invoices WHERE tenant_id = ANY($1::uuid[])`,
+      `DELETE FROM subscription_invoices WHERE tenant_id = ANY($1::text[])`,
       [tenantIds],
     );
     for (const id of tenantIds) await cleanupTenant(e2e, id);

@@ -27,6 +27,7 @@
     "DELETE /notification-rules/:param",
     "DELETE /notification-templates/:param",
     "DELETE /permissions/:param",
+    "DELETE /platform/billing/plans/:param",
     "DELETE /platform/files/:param",
     "DELETE /platform/integrations/connections/:param/purge",
     "DELETE /platform/integrations/webhooks/endpoints/:param",
