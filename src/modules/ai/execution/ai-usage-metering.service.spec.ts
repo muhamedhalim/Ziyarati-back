@@ -10,7 +10,11 @@ import { AI_MESSAGE_ROLE, currentPeriodMonth } from '../ai.constants';
 
 describe('AiUsageMeteringService', () => {
   const TENANT = 'tenant-1';
-  let usage: { increment: jest.Mock; settleCreditRemainder: jest.Mock };
+  let usage: {
+    increment: jest.Mock;
+    settleCreditRemainder: jest.Mock;
+    release: jest.Mock;
+  };
   let manager: { query: jest.Mock; getRepository: jest.Mock };
   let repo: { create: jest.Mock; save: jest.Mock };
   let dataSource: { transaction: jest.Mock };
