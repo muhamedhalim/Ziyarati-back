@@ -13,7 +13,6 @@
  * S3Mock does not enforce SigV4/KMS/IAM, so those are proven only on real AWS (see report).
  * Docker gating: skipped without a daemon, hard failure when CI/REQUIRE_TESTCONTAINERS is set.
  */
-import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import {
@@ -35,6 +34,7 @@ import {
   type E2eApp,
   type OwnerFixture,
 } from './utils/whatsapp-e2e-app';
+import { probeDockerDaemon } from './utils/docker-daemon';
 import { StorageService } from '../src/modules/storage/storage.service';
 import { objectPurgeDedupeKey } from '../src/modules/storage/storage-purge.service';
 import { JOB, QUEUE } from '../src/queue/queue.constants';
@@ -46,18 +46,10 @@ import { Customer } from '../src/entities/CRM/Customer';
 import { CustomerFileService } from '../src/modules/crm/customer-file.service';
 import { User } from '../src/entities/Auth&RBAC/User';
 
-function dockerDaemonReachable(): boolean {
-  try {
-    execFileSync('docker', ['info', '--format', '{{.ServerVersion}}'], {
-      stdio: 'ignore',
-      timeout: 5000,
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-const DOCKER = dockerDaemonReachable();
+// Shared bounded probe (3 attempts, 20 s each, keeps the reason). The previous single 5 s `docker info`
+// reported a healthy daemon as unreachable on a loaded runner (run #211, e2e-shard 2; same as run #206).
+const DOCKER_PROBE = probeDockerDaemon();
+const DOCKER = DOCKER_PROBE.available;
 const REQUIRE_DOCKER =
   process.env.CI === 'true' ||
   process.env.REQUIRE_TESTCONTAINERS === 'true' ||
@@ -130,7 +122,7 @@ describeIfDocker('Upload over HTTP against a real S3 protocol endpoint', () => {
   beforeAll(async () => {
     if (!DOCKER)
       throw new Error(
-        'CI / REQUIRE_TESTCONTAINERS is set but the Docker daemon is unreachable.',
+        `CI / REQUIRE_TESTCONTAINERS is set but the Docker daemon is unreachable. Probe: ${DOCKER_PROBE.reason}`,
       );
     container = await new GenericContainer(S3MOCK_IMAGE)
       .withExposedPorts(9090)

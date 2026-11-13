@@ -17,7 +17,10 @@ import { join } from 'node:path';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 
-import { runDemoDataReset } from '../../src/maintenance/demo-reset/demo-data-reset';
+import {
+  runDemoDataReset,
+  type ResetOptions,
+} from '../../src/maintenance/demo-reset/demo-data-reset';
 import { loadPlannerSchema } from '../../src/modules/data-governance/tenant-offboarding.catalog';
 import { buildTenantDeletionPlan } from '../../src/modules/data-governance/tenant-offboarding.plan';
 import { PgFactory, type World } from './support/pg-factory';
@@ -166,7 +169,9 @@ describe('Demo data reset against real PostgreSQL', () => {
         await Promise.all(b.created.map((r) => present(r.table, r.id)))
       ).filter(Boolean).length;
 
-      const base = {
+      // Typed as ResetOptions (not `as const`): `as const` turns the id arrays into readonly tuples,
+      // which ResetOptions' mutable `string[]` fields reject (TS2345 in the `static` job).
+      const base: Omit<ResetOptions, 'mode'> = {
         database: TEST_DB,
         keepTenantIds: [tenantB],
         storage: null,
@@ -174,7 +179,7 @@ describe('Demo data reset against real PostgreSQL', () => {
         backupAttested: 'integration',
         // the factory's gateway-looking rows are not proven test data: release explicitly, as an operator would
         releaseHeldTenantIds: [tenantA],
-      } as const;
+      };
 
       const dry = await runDemoDataReset(ds!, { ...base, mode: 'dry-run' });
       expect(dry.selection.selectedIds).toEqual([tenantA]);
