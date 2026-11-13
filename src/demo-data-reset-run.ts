@@ -37,7 +37,6 @@ import {
   StorageServiceAdapter,
   type ResetStorage,
 } from './maintenance/demo-reset/storage';
-import { StorageLedgerService } from './modules/storage/storage-ledger.service';
 import { StorageService } from './modules/storage/storage.service';
 
 const KNOWN_FLAGS = [
@@ -81,11 +80,10 @@ function looksLikeProduction(url: string | undefined): boolean {
 function buildStorage(): ResetStorage | null {
   const bucket = process.env.S3_BUCKET;
   if (!bucket) return null;
-  const storage = new StorageService(
-    new ConfigService({}),
-    undefined,
-    new StorageLedgerService(dataSource),
-  );
+  // No storage ledger on purpose: the reset deletes the clinics' ledger rows itself, and a ledger
+  // `clearTenant` after that would re-insert a usage row for a clinic that no longer exists (FK 23503),
+  // which made a fully successful purge report PARTIAL on the first production run.
+  const storage = new StorageService(new ConfigService({}));
   return new StorageServiceAdapter(storage, bucket);
 }
 
