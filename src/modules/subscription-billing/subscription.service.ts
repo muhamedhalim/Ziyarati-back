@@ -223,7 +223,9 @@ export class SubscriptionService {
   /** Active plans available to subscribe to (global catalogue, not tenant-scoped). */
   listPlans(): Promise<SubscriptionPlan[]> {
     return this.plans.find({
-      where: { is_active: true },
+      // Custom (negotiated) plans are assigned by a super admin and never
+      // self-served: not listed, not subscribable by a clinic.
+      where: { is_active: true, is_custom: false },
       order: { price: 'ASC' },
     });
   }
@@ -1159,7 +1161,15 @@ export class SubscriptionService {
     if (status === SubscriptionStatus.PENDING_PAYMENT) return reload();
 
     const now = new Date();
-    if (status === SubscriptionStatus.CANCELLED && subscription.ends_at > now) {
+    // "Period still paid" must be PROVEN by a PAID invoice covering `ends_at`.
+    // A never-paid subscription keeps its provisional dates after a cancel, so
+    // the dates alone would hand out a free period (subscribe -> cancel ->
+    // reactivate). A refunded invoice does not count either.
+    if (
+      status === SubscriptionStatus.CANCELLED &&
+      subscription.ends_at > now &&
+      (await this.hasPaidInvoiceCovering(subscription))
+    ) {
       // The period was already paid for — nothing to charge, simply resume.
       const written = await this.patch(
         subscription,
@@ -1236,6 +1246,21 @@ export class SubscriptionService {
   }
 
   // ──────────────────────────── Private helpers ──────────────────────────── //
+
+  /** A PAID (not refunded) invoice whose period reaches the subscription's current `ends_at`. */
+  private async hasPaidInvoiceCovering(
+    subscription: Subscription,
+  ): Promise<boolean> {
+    const rows: unknown[] = await this.subscriptions.manager.query(
+      `SELECT 1 FROM "subscription_invoices"
+        WHERE "subscription_id" = $1::text
+          AND "status" = 'PAID'
+          AND "period_end" >= $2::timestamptz - interval '1 second'
+        LIMIT 1`,
+      [subscription.id, subscription.ends_at],
+    );
+    return rows.length > 0;
+  }
 
   private isPaid(plan: SubscriptionPlan): boolean {
     return Number(plan.price) > 0;
@@ -1431,7 +1456,7 @@ export class SubscriptionService {
     if (!plan) {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Plan not found' });
     }
-    if (!plan.is_active) {
+    if (!plan.is_active || plan.is_custom) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: 'This plan is not available for subscription',
       });

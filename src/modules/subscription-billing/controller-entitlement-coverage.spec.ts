@@ -91,7 +91,6 @@ const PLATFORM_AND_PUBLIC_SURFACES = new Set([
   // of, any entitlement.
   'auth/auth.controller.ts',
   'auth/permissions.controller.ts',
-  'auth/roles.controller.ts',
 
   // The tenant's own billing surface. Gating these would strand a blocked
   // clinic with no way to see or buy a plan — the denial would have no exit.
@@ -188,7 +187,7 @@ const OPEN_WHEN_LOCKED: Record<string, string> = {
   'notifications/internal/internal-notification.controller.ts':
     'A locked clinic is exactly the one that must read CLINIC_SUSPENDED / SUBSCRIPTION_ENTERED_GRACE: the inbox explains the outage, so it cannot sit behind it.',
   'tenant/tenant.controller.ts':
-    'Clinic profile and settings (`tenants/me`): the lock screen and billing flow depend on it.',
+    'Clinic profile and settings (`tenants/me`): the lock screen and billing flow depend on it. Only `PATCH me/targets` is locked (method-level).',
   'storage/uploads.controller.ts':
     'Generic gateway restricted to verification-document types (F-43); pending clinics upload through it BEFORE they are approved, so a subscription gate would break onboarding.',
   'data-governance/data-subject-request.controller.ts':
@@ -300,7 +299,9 @@ describe('every controller has an explicit entitlement policy', () => {
       const src = readSource(file);
       return (
         /@NoEntitlementRequired\(\s*FeatureKey\.CORE_WORKSPACE\s*\)/.test(src) &&
-        !src.includes('@RequireActiveSubscription(')
+        // CLASS-level only: a single locked route (tenants/me/targets) does not close
+        // the controller, whose profile/settings routes must stay reachable.
+        !/^@RequireActiveSubscription\(/m.test(src)
       );
     });
 

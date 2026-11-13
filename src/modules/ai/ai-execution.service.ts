@@ -249,6 +249,9 @@ export type AiToolProgressListener = (event: AiToolProgressEvent) => void;
  * and cost rows are stamped with the tenant; tool execution is tenant-bound from
  * context (never from model arguments).
  */
+/** Tokens reserved atomically at admission, settled to the real cost afterwards. */
+const DEFAULT_AI_TOKEN_RESERVE = 1500;
+
 @Injectable()
 export class AiExecutionService {
   private readonly logger = new Logger('AiExecutionService');
@@ -645,11 +648,28 @@ export class AiExecutionService {
     // cost (totalTokens) is only known after the provider call completes, so the
     // final tally adds the REMAINDER (totalTokens - 1), and `failTurn` releases
     // this reservation if the turn fails before reaching that point.
-    const admission = await this.usage.incrementIfWithinLimit(
+    // Reserve a realistic estimate up front (AI_TOKEN_RESERVE, default 1500) so
+    // concurrent turns cannot all slip under the cap on a 1-token reservation.
+    // In the tail of the allowance (less than the estimate left) fall back to
+    // the old 1-token admission, so the last tokens stay usable.
+    const reserve = Math.max(
+      1,
+      Number(process.env.AI_TOKEN_RESERVE ?? DEFAULT_AI_TOKEN_RESERVE) || 1,
+    );
+    let admission = await this.usage.incrementIfWithinLimit(
       tenantId,
       USAGE_METRIC.AI_TOKENS,
-      1,
+      reserve,
     );
+    state.quotaReservedUnits = reserve;
+    if (!admission.applied && reserve > 1) {
+      admission = await this.usage.incrementIfWithinLimit(
+        tenantId,
+        USAGE_METRIC.AI_TOKENS,
+        1,
+      );
+      state.quotaReservedUnits = 1;
+    }
     if (!admission.applied) {
       throw new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED, {
         message: `Usage limit reached for ${USAGE_METRIC.AI_TOKENS} (${admission.used}/${admission.limit})`,
@@ -1099,6 +1119,7 @@ export class AiExecutionService {
       tenantId,
       totalTokens,
       state.quotaFundedBy,
+      state.quotaReservedUnits,
     );
 
     // Mirror the bot reply into the unified timeline (after the assistant row is
@@ -1199,7 +1220,12 @@ export class AiExecutionService {
       // reservation was never topped up or consumed — release it. Best-effort: a
       // release failure must not mask the real error.
       await this.usage
-        .release(tenantId, USAGE_METRIC.AI_TOKENS, 1, state.quotaFundedBy)
+        .release(
+          tenantId,
+          USAGE_METRIC.AI_TOKENS,
+          state.quotaReservedUnits,
+          state.quotaFundedBy,
+        )
         .catch(() => undefined);
     }
     if (state.providerStarted) {

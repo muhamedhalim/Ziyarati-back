@@ -46,6 +46,8 @@ export interface TurnState {
   providerStarted: boolean;
   /** The 1-token quota reservation is held and must be released on failure. */
   quotaReserved: boolean;
+  /** Units held by the reservation (an up-front estimate, 1 in the tail of the allowance). */
+  quotaReservedUnits: number;
   quotaFundedBy: 'plan' | 'credit' | 'none';
   routeForMetric: string;
   /** The logical AI_FEATURE for the turn (coarse, policy-facing). */
@@ -65,6 +67,7 @@ export function newTurnState(tenantId: string): TurnState {
     requestClaimed: false,
     providerStarted: false,
     quotaReserved: false,
+    quotaReservedUnits: 1,
     quotaFundedBy: 'plan',
     routeForMetric: 'ai.chat.api',
     featureForMetric: AI_FEATURE.CHAT,

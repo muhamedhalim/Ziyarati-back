@@ -74,16 +74,21 @@ export class AiUsageMeteringService {
     tenantId: string,
     totalTokens: number,
     fundedBy: AiQuotaFundedBy,
+    reservedUnits = 1,
   ): Promise<void> {
-    await this.usage.increment(
-      tenantId,
-      USAGE_METRIC.AI_TOKENS,
-      totalTokens - 1,
-    );
-    if (fundedBy === 'credit') {
-      // FIN-011: the credit-funded turn pays its real cost, not 1 unit.
+    const delta = totalTokens - reservedUnits;
+    if (delta > 0) {
+      await this.usage.increment(tenantId, USAGE_METRIC.AI_TOKENS, delta);
+      if (fundedBy === 'credit') {
+        // FIN-011: the credit-funded turn pays its real cost, not the reservation.
+        await this.usage
+          .settleCreditRemainder(tenantId, USAGE_METRIC.AI_TOKENS, delta)
+          .catch(() => undefined);
+      }
+    } else if (delta < 0) {
+      // The estimate was higher than the real cost: hand the surplus back.
       await this.usage
-        .settleCreditRemainder(tenantId, USAGE_METRIC.AI_TOKENS, totalTokens - 1)
+        .release(tenantId, USAGE_METRIC.AI_TOKENS, -delta, fundedBy)
         .catch(() => undefined);
     }
   }

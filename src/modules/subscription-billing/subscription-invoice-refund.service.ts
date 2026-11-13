@@ -1,4 +1,5 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { AccessControlService } from './access-control.service';
+import { Optional, Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 
@@ -76,6 +77,7 @@ export class SubscriptionInvoiceRefundService {
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
     private readonly dataSource: DataSource,
     private readonly audit: PlatformAdminAuditService,
+    @Optional() private readonly access?: AccessControlService,
   ) {}
 
   // ───────────────────────────── the admin's request ───────────────────────────── //
@@ -236,6 +238,7 @@ export class SubscriptionInvoiceRefundService {
     invoiceId: string,
     reference: string | undefined,
   ): Promise<SubscriptionInvoice> {
+    let endedTenant: string | null = null;
     await this.dataSource.transaction(async (m) => {
       const repo = m.getRepository(SubscriptionInvoice);
       const locked = await repo.findOne({
@@ -249,7 +252,23 @@ export class SubscriptionInvoiceRefundService {
       if (reference && !locked.refund_reference)
         locked.refund_reference = reference;
       await repo.save(locked);
+
+      // Money returned = the period it bought is no longer paid for. When this
+      // invoice is the one covering the subscription's CURRENT period, the
+      // subscription ends now instead of keeping access it has no payment for.
+      const ended: unknown[] = await m.query(
+        `UPDATE "subscriptions"
+            SET "status" = 'CANCELLED', "auto_renew" = false, "pending_plan_id" = NULL
+          WHERE "id"::text = $1
+            AND "status" IN ('ACTIVE', 'PAST_DUE', 'GRACE_EXPIRED')
+            AND "ends_at" <= $2::timestamptz + interval '1 second'
+          RETURNING "id"`,
+        [locked.subscription_id, locked.period_end],
+      );
+      const rows = Array.isArray(ended[0]) ? (ended[0] as unknown[]) : ended;
+      if (rows.length > 0) endedTenant = locked.tenant_id;
     });
+    if (endedTenant) this.access?.invalidate(endedTenant);
     return this.invoices.findOneOrFail({ where: { id: invoiceId } });
   }
 

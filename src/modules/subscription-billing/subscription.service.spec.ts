@@ -1278,12 +1278,26 @@ describe('SubscriptionService', () => {
       expect(subscriptions.save).not.toHaveBeenCalled();
     });
 
-    it('CANCELLED but the paid period is still running: resumes at once, no charge', async () => {
+    it('CANCELLED but never paid (no PAID invoice covers the period): NOT resumed — a REACTIVATION invoice is issued instead', async () => {
       const sub = liveSub({
         status: SubscriptionStatus.CANCELLED,
         ends_at: future,
         auto_renew: false,
       });
+      (subscriptions as any).manager = { query: jest.fn().mockResolvedValue([]) };
+      const res = await service.reactivate(TENANT);
+      expect(sub.status).toBe(SubscriptionStatus.PENDING_PAYMENT);
+      expect(res.isUsable).toBe(false);
+      expect(billing.generateInvoice).toHaveBeenCalledTimes(1);
+    });
+
+    it('CANCELLED but the PAID period is still running: resumes at once, no charge', async () => {
+      const sub = liveSub({
+        status: SubscriptionStatus.CANCELLED,
+        ends_at: future,
+        auto_renew: false,
+      });
+      (subscriptions as any).manager = { query: jest.fn().mockResolvedValue([{ '?column?': 1 }]) };
       const res = await service.reactivate(TENANT);
       expect(sub.status).toBe(SubscriptionStatus.ACTIVE);
       expect(sub.auto_renew).toBe(true);

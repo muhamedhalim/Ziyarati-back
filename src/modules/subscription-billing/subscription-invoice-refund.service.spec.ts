@@ -64,7 +64,7 @@ describe('SubscriptionInvoiceRefundService', () => {
         1,
       ]),
       transaction: jest.fn(async (cb: any) =>
-        cb({ getRepository: () => locked }),
+        cb({ getRepository: () => locked, query: jest.fn().mockResolvedValue([[], 0]) }),
       ),
     };
     provider = {

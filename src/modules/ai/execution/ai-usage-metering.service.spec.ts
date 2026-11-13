@@ -20,6 +20,7 @@ describe('AiUsageMeteringService', () => {
     usage = {
       increment: jest.fn().mockResolvedValue(undefined),
       settleCreditRemainder: jest.fn().mockResolvedValue(undefined),
+      release: jest.fn().mockResolvedValue(undefined),
     };
     repo = {
       create: jest.fn((v: Record<string, unknown>) => ({ ...v })),
@@ -75,16 +76,19 @@ describe('AiUsageMeteringService', () => {
       expect(usage.settleCreditRemainder).not.toHaveBeenCalled();
     });
 
-    it.each([
-      [1, 0],
-      [0, -1],
-    ])(
-      'a %i-token turn passes %i to increment (relies on increment() ignoring non-positive amounts)',
-      async (total, expected) => {
-        await svc.settleTokens(TENANT, total, 'plan');
-        expect(usage.increment).toHaveBeenCalledWith(TENANT, USAGE_METRIC.AI_TOKENS, expected);
-      },
-    );
+    it('a 1-token turn against the 1-token tail reservation changes nothing', async () => {
+      await svc.settleTokens(TENANT, 1, 'plan');
+      expect(usage.increment).not.toHaveBeenCalled();
+      expect(usage.release).not.toHaveBeenCalled();
+    });
+
+    it('settles against the reserved estimate: tops up above it, hands back the surplus below it', async () => {
+      await svc.settleTokens(TENANT, 2000, 'plan', 1500);
+      expect(usage.increment).toHaveBeenCalledWith(TENANT, USAGE_METRIC.AI_TOKENS, 500);
+
+      await svc.settleTokens(TENANT, 300, 'plan', 1500);
+      expect(usage.release).toHaveBeenCalledWith(TENANT, USAGE_METRIC.AI_TOKENS, 1200, 'plan');
+    });
   });
 
   describe('recordUsage', () => {

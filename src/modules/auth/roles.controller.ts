@@ -12,6 +12,9 @@ import {
   Put,
   UseGuards,
 } from '@nestjs/common';
+import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
+import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
+import { FeatureKey } from '../subscription-billing/feature-registry';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -104,6 +107,8 @@ const S_USER_ROLE_ITEM = {
  * to keep tenants isolated.
  */
 @ApiTags('Roles & RBAC')
+@RequireActiveSubscription()
+@NoEntitlementRequired(FeatureKey.CORE_WORKSPACE)
 @Controller('roles')
 @ApiBearerAuth('JWT-auth')
 @UseGuards(PermissionsGuard)

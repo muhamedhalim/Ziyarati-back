@@ -16,6 +16,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { ApiBody, ApiConsumes } from '@nestjs/swagger';
@@ -700,6 +701,7 @@ the recomputed progress for that month/scope.
     schema: S_ERROR,
   })
   @Patch('me/targets')
+  @RequireActiveSubscription()
   @Roles(ROLE.OWNER)
   updateMyTargets(
     @Body() dto: UpdateTenantTargetsDto,

@@ -4,7 +4,7 @@
  *
  * A subscription payment is platform revenue, so refunding one is the platform's
  * decision (super admin only — there is no clinic-facing route), always the full
- * invoice, and it never touches the subscription's status.
+ * invoice, and a refund of the invoice that covers the CURRENT period cancels the subscription.
  *
  *  A. a synchronous refund: what Tap is sent, the invoice, the audit trail, idempotency;
  *  B. asynchronous (Tap PENDING): in flight, never started twice, completed by the
@@ -182,9 +182,11 @@ describe('Subscription invoice refunds over Tap (Phase 5) — real Postgres + Re
       expect(after.refund_reference).toMatch(/^re_/);
       expect(after.refund_attempts).toBe(1);
       expect(after.refund_reason).toBe('duplicate signup');
-      // no new business rule: the subscription keeps its status and period
+      // audit 2026-11-13: the refunded invoice covered the current period, so the
+      // subscription ends with it (no access for money that was returned); dates kept
       const subAfter = await subOf(subscriptionId);
-      expect(subAfter.status).toBe(SubscriptionStatus.ACTIVE);
+      expect(subAfter.status).toBe(SubscriptionStatus.CANCELLED);
+      expect(subAfter.auto_renew).toBe(false);
       expect(subAfter.ends_at!.getTime()).toBe(subBefore.ends_at!.getTime());
       // the refund's own trail, after the payment's (`subscription.payment_settled`)
       expect(

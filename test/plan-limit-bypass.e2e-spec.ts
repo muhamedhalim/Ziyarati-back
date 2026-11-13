@@ -327,33 +327,33 @@ describe('Plan-limit bypasses (Phase 7) — real Postgres', () => {
 
   // ─────────────────────────────── SUB-15 ─────────────────────────────── //
 
-  it('SUB-15: a bot-driven booking is not refused at the patient cap; staff "add patient" is', async () => {
+  it('SUB-15 (audit 2026-11-13): the public booking flow obeys the patient cap too; an existing patient is still booked', async () => {
     const o = await owner('cust-cap', { max_customers: 1 });
     const customers = get(CustomerService);
-    await customers.create(o.tenantId, {
+    const first = await customers.create(o.tenantId, {
       full_name: 'First Patient',
       phone: '+966550001001',
     } as never);
 
-    // Staff adding a second patient hits the cap…
+    // A NEW patient through the unauthenticated booking flow is refused at the cap…
     await expect(
-      customers.create(o.tenantId, {
-        full_name: 'Second Patient',
-        phone: '+966550001002',
-      } as never),
+      customers.findOrCreateForBooking(o.tenantId, {
+        fullName: 'Booking Patient',
+        phone: '+966550001003',
+      }),
     ).rejects.toMatchObject({ code: 'USAGE_LIMIT_EXCEEDED' });
 
-    // …but the public AI / WhatsApp booking flow still gets its patient.
-    const booked = await customers.findOrCreateForBooking(o.tenantId, {
-      fullName: 'Booking Patient',
-      phone: '+966550001003',
+    // …while the clinic's existing patient can still book.
+    const again = await customers.findOrCreateForBooking(o.tenantId, {
+      fullName: 'First Patient',
+      phone: '+966550001001',
     });
-    expect(booked.id).toBeTruthy();
+    expect(again.id).toBe(first.id);
     const n = await db().query(
       `SELECT count(*)::int AS n FROM customers WHERE "tenantId" = $1`,
       [o.tenantId],
     );
-    expect(n[0].n).toBe(2); // recorded and counted, not hidden
+    expect(n[0].n).toBe(1);
   });
 
   // ─────────────────────────────── SUB-16 ─────────────────────────────── //

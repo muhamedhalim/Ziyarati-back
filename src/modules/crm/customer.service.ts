@@ -273,7 +273,10 @@ export class CustomerService {
           email,
           source: 'public_ai',
         } as CreateCustomerDto,
-        { allowOverPlanCap: true },
+        // The public booking link is unauthenticated: the plan's patient cap applies
+        // to it like any other new patient. An EXISTING patient is still found above
+        // and booked normally.
+        {},
       );
 
     // No address supplied => the column stays NULL (it is nullable, and NULLs
@@ -282,6 +285,10 @@ export class CustomerService {
     try {
       return await createWith(supplied);
     } catch (err) {
+      // A plan cap is a real refusal, not a race: never retried or swallowed.
+      if (err instanceof AppError && err.code === ErrorCode.USAGE_LIMIT_EXCEEDED) {
+        throw err;
+      }
       // Concurrent insert won the race — re-read rather than failing the booking.
       const raced = await findSamePerson();
       if (raced) return raced;

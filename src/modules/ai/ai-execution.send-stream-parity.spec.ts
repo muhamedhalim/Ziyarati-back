@@ -1,3 +1,6 @@
+// These scenarios assert the legacy 1-token reservation; the estimate-based
+// reservation has its own coverage (ai-usage-metering.service.spec.ts).
+process.env.AI_TOKEN_RESERVE = '1';
 import { ConfigService } from '@nestjs/config';
 
 import { AiExecutionService } from './ai-execution.service';
