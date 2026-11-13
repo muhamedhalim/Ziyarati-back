@@ -62,7 +62,7 @@ export class CreatePlanDto {
   @Max(INT_MAX) // integer column
   maxBranches?: number | null;
 
-  @ApiPropertyOptional({ description: 'Max users (null = unlimited).', type: 'integer', nullable: true })
+  @ApiPropertyOptional({ description: 'Max staff seats — non-deleted users excluding platform bot/integration accounts (null = unlimited).', type: 'integer', nullable: true })
   @IsOptional()
   @IsInt()
   @IsPositive()
@@ -113,6 +113,13 @@ export class CreatePlanDto {
   @Max(INT_MAX) // integer column
   maxCampaigns?: number | null;
 
+  // The admin plan form manages exactly six limits, every one enforced at a
+  // write seam: maxStorageBytes, maxAiTokens, maxUsers (staff seats),
+  // maxCampaigns, maxBranches, maxAppointments (an appointment and its invoice
+  // are one unit — there is no separate invoice cap). The fields below this line
+  // stay accepted for API compatibility and so existing plan rows keep their
+  // values, but the form neither shows nor sends them.
+  //
   // ── Count-based resource caps ────────────────────────────────────────────
   // These 13 columns have existed on `subscription_plans` since migration
   // 1730002000000 but were unreachable from this DTO, `PlanAdminService` and
@@ -154,7 +161,7 @@ export class CreatePlanDto {
 
   @ApiPropertyOptional({
     description:
-      'Max storage in BYTES (null = unlimited). The platform-wide `uploads.tenant_quota_gb` safety cap still applies and the lower of the two binds.',
+      'Max storage in BYTES (null = unlimited), compared with the bytes the server actually stored. The platform-wide `uploads.tenant_quota_gb` safety cap still applies and the lower of the two binds.',
     type: 'integer',
     nullable: true,
   })

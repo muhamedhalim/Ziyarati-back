@@ -103,6 +103,10 @@ export const PLAN_COLUMN_COUNT_METRIC: Readonly<
   max_branches: 'branches',
   max_users: 'employees',
   max_customers: 'customers',
+  // Storage accumulates by itself and is measured from the server-side ledger
+  // (see RESOURCE_COUNT_RULES.storageBytes), so a smaller plan must not be
+  // accepted while the clinic already holds more bytes than it allows.
+  max_storage_bytes: 'storageBytes',
 };
 
 /** A clinic's current figure for one resource, by the shared rule. */

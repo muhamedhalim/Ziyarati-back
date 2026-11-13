@@ -47,7 +47,9 @@ describe('PlanAdminService', () => {
     (subscriptions as unknown as { metadata: unknown }).metadata = {
       name: 'Subscription',
       findRelationWithPropertyPath: (path: string) =>
-        path === 'plan' ? { joinColumns: [{ databaseName: 'planId' }] } : undefined,
+        path === 'plan'
+          ? { joinColumns: [{ databaseName: 'planId' }] }
+          : undefined,
     };
     audit = { record: jest.fn().mockResolvedValue(undefined) };
     tenantContext = {
@@ -276,7 +278,9 @@ describe('PlanAdminService', () => {
      */
     function mockGroupedUsage(planIdsInUse: string[]) {
       const qb = createMockQueryBuilder();
-      qb.getRawMany = jest.fn(async () => planIdsInUse.map((id) => ({ planId: id })));
+      qb.getRawMany = jest.fn(async () =>
+        planIdsInUse.map((id) => ({ planId: id })),
+      );
       subscriptions.createQueryBuilder.mockReturnValueOnce(qb);
       return qb;
     }
@@ -388,11 +392,84 @@ describe('PlanAdminService', () => {
       // it must come from the query builder's own soft-delete handling, so
       // this spec asserts it is NEVER present in a manually-added predicate.
       const whereCalls = [...qb.where.mock.calls, ...qb.andWhere.mock.calls];
-      expect(whereCalls.some(([sql]) => /deleted_at/i.test(String(sql)))).toBe(false);
+      expect(whereCalls.some(([sql]) => /deleted_at/i.test(String(sql)))).toBe(
+        false,
+      );
     });
   });
 
   // Phase 0.2 — limitDeclarations (plan §8)
+  describe('plan form limits (six managed limits)', () => {
+    it('create() stores all six form limits in their columns (bigint ones as strings)', async () => {
+      plans.save.mockImplementationOnce(async (p: any) => p);
+      await service.create({
+        name: 'Pro',
+        price: 10,
+        billingCycle: 'MONTHLY',
+        maxStorageBytes: 5368709120,
+        maxAiTokens: 2000000,
+        maxUsers: 10,
+        maxCampaigns: 20,
+        maxBranches: 3,
+        maxAppointments: 500,
+      } as any);
+      expect(plans.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          max_storage_bytes: '5368709120',
+          max_ai_tokens: '2000000',
+          max_users: 10,
+          max_campaigns: 20,
+          max_branches: 3,
+          max_appointments: 500,
+        }),
+      );
+    });
+
+    it('create() stores unlimited as NULL plus a declaration, and leaves hidden legacy columns undefined', async () => {
+      plans.save.mockImplementationOnce(async (p: any) => p);
+      await service.create({
+        name: 'Enterprise',
+        price: 10,
+        billingCycle: 'MONTHLY',
+        maxUsers: null,
+        maxStorageBytes: null,
+        limitDeclarations: {
+          maxUsers: 'unlimited',
+          maxStorageBytes: 'unlimited',
+        },
+      } as any);
+      const arg = plans.create.mock.calls[0][0];
+      expect(arg.max_users).toBeNull();
+      expect(arg.max_storage_bytes).toBeNull();
+      expect(arg.limit_declarations).toEqual({
+        max_users: 'unlimited',
+        max_storage_bytes: 'unlimited',
+      });
+      expect(arg.max_whatsapp_messages).toBeUndefined();
+    });
+
+    it('update() of only the six form limits leaves hidden legacy columns untouched', async () => {
+      plans.findOne.mockResolvedValueOnce(
+        plan({
+          max_whatsapp_messages: 777,
+          max_customers: 42,
+          max_invoices: 9,
+        }),
+      );
+      subscriptions.count.mockResolvedValueOnce(0);
+      plans.save.mockImplementationOnce(async (p: any) => p);
+      const result = await service.update('plan-1', {
+        maxUsers: 8,
+        maxCampaigns: null,
+      } as any);
+      expect(result.max_users).toBe(8);
+      expect((result as any).max_campaigns).toBeNull();
+      expect((result as any).max_whatsapp_messages).toBe(777);
+      expect((result as any).max_customers).toBe(42);
+      expect((result as any).max_invoices).toBe(9);
+    });
+  });
+
   describe('limitDeclarations (Phase 0.2)', () => {
     it('create() translates a camelCase DTO key to its snake_case column', async () => {
       plans.save.mockImplementationOnce(async (p: any) => p);
@@ -465,7 +542,12 @@ describe('PlanAdminService', () => {
 
     it('update() replaces the full declaration set rather than merging', async () => {
       plans.findOne.mockResolvedValueOnce(
-        plan({ limit_declarations: { max_branches: 'unlimited', max_users: 'unlimited' } }),
+        plan({
+          limit_declarations: {
+            max_branches: 'unlimited',
+            max_users: 'unlimited',
+          },
+        }),
       );
       plans.save.mockImplementationOnce(async (p: any) => p);
 

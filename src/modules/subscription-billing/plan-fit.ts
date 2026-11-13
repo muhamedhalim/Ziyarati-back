@@ -11,8 +11,9 @@ import { PLAN_COLUMN_COUNT_METRIC, countResource } from './resource-counts';
  * A plan's `max_*` columns only ever refuse NEW rows, so moving to a smaller plan
  * used to leave a clinic silently above its limits (3 branches on a 1-branch
  * plan). Only the resources a clinic can accumulate by itself are checked — the
- * count caps. Monthly meters reset and storage is not measurable per tenant yet,
- * so neither can "not fit" in this sense.
+ * count caps and stored bytes (measured from the server-side storage ledger).
+ * Monthly meters (AI tokens, appointments, campaigns) reset every period, so
+ * they can never "not fit" in this sense.
  *
  * One definition of "a seat" with `UsageService.assertUserSeatWithinLimit`
  * (platform-created bot / integration accounts are not seats).
