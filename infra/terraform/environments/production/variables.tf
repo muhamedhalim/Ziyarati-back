@@ -157,6 +157,12 @@ variable "monthly_budget_usd" {
   type = number
 }
 
+variable "enable_air_gapped_backup" {
+  description = "P0-3 / BDR-01: copy recovery points into a logically air-gapped vault in the primary Region"
+  type        = bool
+  default     = false
+}
+
 variable "dr_backup_region" {
   description = "Decision D-1 — empty until residency sign-off"
   type        = string

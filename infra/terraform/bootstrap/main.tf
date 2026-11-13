@@ -311,3 +311,104 @@ resource "aws_iam_role_policy" "tf_apply_no_unmask" {
   role   = aws_iam_role.tf_apply.id
   policy = data.aws_iam_policy_document.tf_apply_no_unmask.json
 }
+
+# ── P0-1 / SEC-01: MFA-gated human access ───────────────────────────────────
+# The only human credential used to be one long-lived AdministratorAccess key with no MFA.
+# Humans now work through this role: it can be assumed only with a fresh MFA code, the
+# session lasts one hour and log unmasking stays denied. The key itself is deleted by the
+# owner after the role is proven (runbooks/phase1-operator-steps.md), not by Terraform.
+data "aws_iam_policy_document" "operator_assume" {
+  count = length(var.operator_principal_arns) > 0 ? 1 : 0
+
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "AWS"
+      identifiers = var.operator_principal_arns
+    }
+    condition {
+      test     = "Bool"
+      variable = "aws:MultiFactorAuthPresent"
+      values   = ["true"]
+    }
+    condition {
+      test     = "NumericLessThan"
+      variable = "aws:MultiFactorAuthAge"
+      values   = ["3600"]
+    }
+  }
+}
+
+resource "aws_iam_role" "operator" {
+  count = length(var.operator_principal_arns) > 0 ? 1 : 0
+
+  name                 = "zt-${var.environment}-operator"
+  assume_role_policy   = data.aws_iam_policy_document.operator_assume[0].json
+  max_session_duration = 3600
+}
+
+resource "aws_iam_role_policy_attachment" "operator_admin" {
+  count = length(var.operator_principal_arns) > 0 ? 1 : 0
+
+  role       = aws_iam_role.operator[0].name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AdministratorAccess"
+}
+
+resource "aws_iam_role_policy" "operator_no_unmask" {
+  count = length(var.operator_principal_arns) > 0 ? 1 : 0
+
+  name   = "deny-log-unmask"
+  role   = aws_iam_role.operator[0].id
+  policy = data.aws_iam_policy_document.tf_apply_no_unmask.json
+}
+
+# Deny everything except MFA self-service and AssumeRole while the session has no MFA. With
+# this attached to the human group, a leaked access key alone can do nothing.
+data "aws_iam_policy_document" "require_mfa" {
+  statement {
+    sid    = "AllowOwnMfaAndPasswordSetup"
+    effect = "Allow"
+    actions = [
+      "iam:CreateVirtualMFADevice",
+      "iam:EnableMFADevice",
+      "iam:ListMFADevices",
+      "iam:ListVirtualMFADevices",
+      "iam:ResyncMFADevice",
+      "iam:GetUser",
+      "iam:ChangePassword",
+    ]
+    resources = ["*"]
+  }
+  statement {
+    sid    = "DenyAllExceptMfaSetupWithoutMfa"
+    effect = "Deny"
+    not_actions = [
+      "iam:CreateVirtualMFADevice",
+      "iam:EnableMFADevice",
+      "iam:ListMFADevices",
+      "iam:ListVirtualMFADevices",
+      "iam:ResyncMFADevice",
+      "iam:GetUser",
+      "iam:ChangePassword",
+      "sts:GetCallerIdentity",
+    ]
+    resources = ["*"]
+    condition {
+      test     = "BoolIfExists"
+      variable = "aws:MultiFactorAuthPresent"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_iam_policy" "require_mfa" {
+  name   = "zt-${var.environment}-require-mfa"
+  policy = data.aws_iam_policy_document.require_mfa.json
+}
+
+resource "aws_iam_group_policy_attachment" "require_mfa" {
+  for_each = toset(var.mfa_enforced_group_names)
+
+  group      = each.value
+  policy_arn = aws_iam_policy.require_mfa.arn
+}

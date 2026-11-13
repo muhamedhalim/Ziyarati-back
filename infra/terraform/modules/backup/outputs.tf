@@ -15,6 +15,11 @@ output "dr_vault_arn" {
   value       = try(aws_backup_vault.dr[0].arn, null)
 }
 
+output "air_gapped_vault_arn" {
+  description = "Null unless enable_air_gapped_copy"
+  value       = try(aws_backup_logically_air_gapped_vault.isolated[0].arn, null)
+}
+
 output "vault_locked" {
   value = var.vault_lock_enabled
 }

@@ -81,7 +81,7 @@ describe('platform subscription controls — authorization metadata', () => {
     }
   });
 
-  it('creating, editing, activating and deactivating a plan need the MFA step-up too (SUB-21)', () => {
+  it('creating, editing, activating, deactivating and DELETING a plan need the MFA step-up too (SUB-21)', () => {
     const planRoutes = routes(PlatformBillingAdminController).filter((r) =>
       /^plans/.test(r.path),
     );
@@ -90,6 +90,7 @@ describe('platform subscription controls — authorization metadata', () => {
       mutations.map((r) => `${RequestMethod[r.method!]} ${r.path}`).sort(),
     ).toEqual(
       [
+        'DELETE plans/:id',
         'PATCH plans/:id',
         'POST plans',
         'POST plans/:id/activate',

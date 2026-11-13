@@ -16,6 +16,12 @@ export const PLATFORM_ADMIN_AUDIT_ACTION = {
   PLAN_UPDATE_REJECTED: 'platform_admin.plan.update_rejected',
   PLAN_ACTIVATE: 'platform_admin.plan.activate',
   PLAN_DEACTIVATE: 'platform_admin.plan.deactivate',
+  /** Plan physically removed — nothing referenced it. */
+  PLAN_DELETE: 'platform_admin.plan.delete',
+  /** Plan with history deleted by archiving (`deleted_at`) — the row is kept. */
+  PLAN_ARCHIVE: 'platform_admin.plan.archive',
+  /** A delete refused because live subscriptions / financial records use the plan. */
+  PLAN_DELETE_REJECTED: 'platform_admin.plan.delete_rejected',
   OVERRIDE_GRANT: 'platform_admin.override.grant',
   OVERRIDE_GRANT_REJECTED: 'platform_admin.override.grant_rejected',
   OVERRIDE_EXTEND: 'platform_admin.override.extend',

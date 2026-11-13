@@ -78,6 +78,19 @@ resource "aws_backup_vault" "dr" {
   tags        = local.tags
 }
 
+# P0-3 / BDR-01: logically air-gapped vault IN THE PRIMARY REGION. Recovery points copied
+# here are encrypted with an AWS-owned key and sit behind a compliance-style lock owned by
+# AWS Backup, so a stolen or misused admin credential cannot delete or re-key them. No data
+# leaves the Region or the account (cross-account sharing is a separate, later decision).
+resource "aws_backup_logically_air_gapped_vault" "isolated" {
+  count = var.enable_air_gapped_copy ? 1 : 0
+
+  name               = "${var.name}-isolated"
+  min_retention_days = var.air_gapped_min_retention_days
+  max_retention_days = var.air_gapped_max_retention_days
+  tags               = local.tags
+}
+
 data "aws_iam_policy_document" "backup_assume" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -142,7 +155,7 @@ resource "aws_backup_plan" "this" {
   name = "${var.name}-daily-dr"
 
   rule {
-    rule_name         = var.enable_dr_copy ? "daily-with-dr-copy" : "daily-in-region"
+    rule_name         = var.enable_dr_copy ? "daily-with-dr-copy" : (var.enable_air_gapped_copy ? "daily-with-isolated-copy" : "daily-in-region")
     target_vault_name = aws_backup_vault.primary.name
     schedule          = var.schedule
     start_window      = 60
@@ -150,6 +163,16 @@ resource "aws_backup_plan" "this" {
 
     lifecycle {
       delete_after = var.retention_days
+    }
+
+    dynamic "copy_action" {
+      for_each = var.enable_air_gapped_copy ? [1] : []
+      content {
+        destination_vault_arn = aws_backup_logically_air_gapped_vault.isolated[0].arn
+        lifecycle {
+          delete_after = var.retention_days
+        }
+      }
     }
 
     dynamic "copy_action" {

@@ -119,6 +119,8 @@ module "platform" {
   monthly_budget_usd = var.monthly_budget_usd
   dr_backup_region   = var.dr_backup_region
 
+  enable_air_gapped_backup = var.enable_air_gapped_backup
+
   log_retention_days     = 30
   deletion_protection    = true
   enable_execute_command = false

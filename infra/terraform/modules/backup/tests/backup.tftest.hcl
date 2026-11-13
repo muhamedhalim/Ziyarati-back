@@ -124,3 +124,40 @@ run "lock_can_be_disabled_explicitly" {
     error_message = "vault_lock_enabled=false must remove the lock resource"
   }
 }
+
+run "air_gapped_copy_is_in_region_and_off_by_default" {
+  command = plan
+
+  providers = {
+    aws    = aws
+    aws.dr = aws.dr
+  }
+
+  assert {
+    condition     = length(aws_backup_logically_air_gapped_vault.isolated) == 0
+    error_message = "No air-gapped vault unless enable_air_gapped_copy is set"
+  }
+}
+
+run "air_gapped_copy_adds_one_copy_action_and_no_dr" {
+  command = plan
+
+  variables {
+    enable_air_gapped_copy = true
+  }
+
+  providers = {
+    aws    = aws
+    aws.dr = aws.dr
+  }
+
+  assert {
+    condition     = length(aws_backup_logically_air_gapped_vault.isolated) == 1 && length(aws_backup_vault.dr) == 0
+    error_message = "The isolated vault must exist and no DR vault may be created"
+  }
+
+  assert {
+    condition     = length(one(aws_backup_plan.this.rule).copy_action) == 1
+    error_message = "Exactly one copy action (to the isolated vault) is expected"
+  }
+}

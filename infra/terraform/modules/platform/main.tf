@@ -350,7 +350,10 @@ module "backup" {
   rds_arn        = module.rds.arn
   retention_days = var.db.backup_retention_days
   enable_dr_copy = var.dr_backup_region != ""
-  tags           = local.tags
+
+  enable_air_gapped_copy        = var.enable_air_gapped_backup
+  air_gapped_max_retention_days = max(35, var.db.backup_retention_days)
+  tags                          = local.tags
 }
 
 data "aws_caller_identity" "current" {}

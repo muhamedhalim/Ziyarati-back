@@ -376,6 +376,12 @@ variable "dr_backup_region" {
   }
 }
 
+variable "enable_air_gapped_backup" {
+  description = "P0-3: copy every AWS Backup recovery point into a logically air-gapped vault in the primary Region (no data leaves the Region)."
+  type        = bool
+  default     = false
+}
+
 variable "log_retention_days" {
   type    = number
   default = 30

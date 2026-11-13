@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Delete,
   HttpCode,
   HttpStatus,
   Param,
@@ -29,6 +30,7 @@ import { RefundInvoiceDto } from './dto/refund-invoice.dto';
 import { FreeAccessOverrideService } from './free-access-override.service';
 import { PlanAdminService } from './plan-admin.service';
 import { CreatePlanDto, UpdatePlanDto } from './dto/upsert-plan.dto';
+import { DeletePlanDto } from './dto/delete-plan.dto';
 import { GrantOverrideDto, ExtendOverrideDto } from './dto/grant-override.dto';
 import { SetBillingModeDto } from './dto/set-billing-mode.dto';
 import { ListFreeAccessOverviewQueryDto } from './dto/list-free-access-overview.query.dto';
@@ -167,6 +169,24 @@ export class PlatformBillingAdminController {
   @HttpCode(HttpStatus.OK)
   deactivatePlan(@Param('id', ParseUUIDPipe) id: string) {
     return this.plans.setActive(id, false);
+  }
+
+  @ApiOperation({
+    summary: 'Permanently delete a plan',
+    description:
+      'Super admin + MFA step-up. Requires `reason` (audited) and `confirmName` (the plan name, typed back). ' +
+      'Refused with 409 while live subscriptions or any subscription invoice reference the plan — financial records are never deleted. ' +
+      'A plan that only has history (cancelled subscriptions) is archived (`mode: "archived"`); a plan nothing ever used is removed (`mode: "deleted"`).',
+  })
+  @ApiOkResponse({ description: '{ id, name, mode: "deleted" | "archived" }.' })
+  @Delete('plans/:id')
+  @UseGuards(MfaStepUpGuard)
+  @HttpCode(HttpStatus.OK)
+  deletePlan(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DeletePlanDto,
+  ) {
+    return this.plans.remove(id, dto);
   }
 
   // ─────────────────────────── Free-access overrides ──────────────────────── //

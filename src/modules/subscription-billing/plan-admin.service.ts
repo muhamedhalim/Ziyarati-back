@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Not, Repository } from 'typeorm';
+import { EntityManager, IsNull, Not, Repository } from 'typeorm';
 
 import { SubscriptionPlan } from '../../entities/SaaS-Core/SubscriptionPlan';
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
@@ -14,6 +14,26 @@ import {
 import { AccessCacheService } from './access-cache.service';
 
 import { CreatePlanDto, UpdatePlanDto } from './dto/upsert-plan.dto';
+import { DeletePlanDto } from './dto/delete-plan.dto';
+
+/** What still points at a plan — the whole input to the delete decision. */
+export interface PlanReferences {
+  /** Non-cancelled, non-deleted subscriptions on the plan (or with it scheduled next). */
+  activeSubscriptions: number;
+  /** Subscription invoices billing this plan (`target_plan_id`) or issued on a subscription of it. */
+  invoices: number;
+  /** EVERY subscription row that ever used the plan, cancelled and soft-deleted included. */
+  subscriptionHistory: number;
+}
+
+export type PlanDeleteMode = 'deleted' | 'archived';
+
+export interface PlanDeleteResult {
+  id: string;
+  name: string;
+  /** `deleted` = the row was removed; `archived` = history kept it, so it was hidden instead. */
+  mode: PlanDeleteMode;
+}
 
 /** DTO keys carrying a plain numeric limit — the only keys the map below may name. */
 type NumericPlanDtoKey = {
@@ -152,12 +172,18 @@ export class PlanAdminService {
    * whether price/cycle/limits will be editable or frozen for that row.
    */
   async listAll(): Promise<Array<SubscriptionPlan & { is_in_use: boolean }>> {
-    const plans = await this.plans.find({ order: { price: 'ASC' } });
+    // Archived plans (deleted_at set) are gone as far as the admin is concerned.
+    const plans = await this.plans.find({
+      where: { deleted_at: IsNull() },
+      order: { price: 'ASC' },
+    });
     return this.withUsageFlag(plans);
   }
 
   async get(id: string): Promise<SubscriptionPlan> {
-    const plan = await this.plans.findOne({ where: { id } });
+    const plan = await this.plans.findOne({
+      where: { id, deleted_at: IsNull() },
+    });
     if (!plan) {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Plan not found' });
     }
@@ -348,6 +374,171 @@ export class PlanAdminService {
       after: { isActive },
     });
     return result;
+  }
+
+  /**
+   * Permanently delete a plan (super admin; MFA step-up at the controller).
+   *
+   * Decision, made inside ONE transaction under a row lock on the plan (a
+   * concurrent subscribe needs a key-share lock on that row for its FK check, so
+   * it waits for us instead of slipping in between the count and the delete):
+   *
+   *  1. live subscriptions OR any subscription invoice reference it → REFUSED
+   *     (409). Money records are never deleted, and a live customer is never
+   *     orphaned. A `…delete_rejected` audit row is written for the attempt.
+   *  2. only HISTORY references it (cancelled / soft-deleted subscriptions,
+   *     usage rows, trial messages) → ARCHIVED: `deleted_at` stamped and
+   *     `is_active` forced off. The row stays, so historical reports and the
+   *     `NO ACTION` FK keep working, and the catalogue stops listing it.
+   *  3. nothing references it → the row is physically deleted.
+   *
+   * The success audit row (who, why, the plan's full snapshot, which of the two
+   * it was) is written in the SAME transaction: no audit row, no delete.
+   *
+   * `feature_plans` has no FK to the plan. A feature restricted to ONLY this
+   * plan keeps its row on a hard delete — dropping it would flip the feature
+   * from "restricted" to "available on every plan". Features that also list
+   * another plan simply lose this plan's row.
+   */
+  async remove(id: string, dto: DeletePlanDto): Promise<PlanDeleteResult> {
+    const actor = this.actorId();
+    const reason = dto.reason.trim();
+
+    const outcome = await this.plans.manager.transaction(async (manager) => {
+      const plan = await manager
+        .getRepository(SubscriptionPlan)
+        .createQueryBuilder('p')
+        .setLock('pessimistic_write')
+        .where('p.id = :id', { id })
+        .andWhere('p.deleted_at IS NULL')
+        .getOne();
+      if (!plan) {
+        throw new AppError(ErrorCode.NOT_FOUND, { message: 'Plan not found' });
+      }
+      if (dto.confirmName.trim() !== plan.name.trim()) {
+        throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+          message: 'The confirmation name does not match the plan name.',
+        });
+      }
+
+      const refs = await this.countReferences(manager, id);
+      if (refs.activeSubscriptions > 0 || refs.invoices > 0) {
+        return { kind: 'blocked' as const, plan, refs };
+      }
+
+      const before = this.snapshot(plan);
+      const mode: PlanDeleteMode =
+        refs.subscriptionHistory > 0 ? 'archived' : 'deleted';
+
+      if (mode === 'archived') {
+        await manager.getRepository(SubscriptionPlan).update(id, {
+          is_active: false,
+          deleted_at: new Date(),
+        });
+      } else {
+        await manager.query(
+          `DELETE FROM "feature_plans" fp
+            WHERE fp."plan_id" = $1
+              AND EXISTS (SELECT 1 FROM "feature_plans" o
+                           WHERE o."feature_key" = fp."feature_key" AND o."plan_id" <> $1)`,
+          [id],
+        );
+        await manager.getRepository(SubscriptionPlan).delete(id);
+      }
+
+      await this.audit.record(
+        {
+          action:
+            mode === 'archived'
+              ? PLATFORM_ADMIN_AUDIT_ACTION.PLAN_ARCHIVE
+              : PLATFORM_ADMIN_AUDIT_ACTION.PLAN_DELETE,
+          userId: actor,
+          entityType: 'subscription_plan',
+          entityId: id,
+          before,
+          after: { result: mode, reason, ...refs },
+        },
+        manager,
+      );
+      return { kind: 'done' as const, plan, mode };
+    });
+
+    if (outcome.kind === 'blocked') {
+      const { plan, refs } = outcome;
+      const reasons: string[] = [];
+      if (refs.activeSubscriptions > 0) reasons.push('ACTIVE_SUBSCRIPTIONS');
+      if (refs.invoices > 0) reasons.push('FINANCIAL_RECORDS');
+      await this.audit.record({
+        action: PLATFORM_ADMIN_AUDIT_ACTION.PLAN_DELETE_REJECTED,
+        userId: actor,
+        entityType: 'subscription_plan',
+        entityId: id,
+        before: this.snapshot(plan),
+        after: { result: 'rejected', reason, reasons, ...refs },
+      });
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: this.blockedMessage(refs),
+        publicContext: {
+          reason: 'PLAN_IN_USE',
+          reasons,
+          activeSubscriptions: refs.activeSubscriptions,
+          invoices: refs.invoices,
+        },
+      });
+    }
+
+    this.accessCache.invalidateAll();
+    return { id, name: outcome.plan.name, mode: outcome.mode };
+  }
+
+  private blockedMessage(refs: PlanReferences): string {
+    const parts: string[] = [];
+    if (refs.activeSubscriptions > 0) {
+      parts.push(
+        `${refs.activeSubscriptions} active subscription(s) still use it`,
+      );
+    }
+    if (refs.invoices > 0) {
+      parts.push(
+        `${refs.invoices} subscription invoice(s) are recorded against it`,
+      );
+    }
+    return `This plan cannot be deleted: ${parts.join(' and ')}. Financial records are never deleted; deactivate the plan instead to hide it from the catalogue.`;
+  }
+
+  /**
+   * Counts, on the caller's transaction, everything that references the plan.
+   * Raw SQL on purpose: TypeORM's soft-delete filter would hide exactly the
+   * soft-deleted subscriptions this check has to see. (`subscription_invoices
+   * .subscription_id` is a varchar with no FK, hence the `::text` join.)
+   */
+  private async countReferences(
+    manager: EntityManager,
+    planId: string,
+  ): Promise<PlanReferences> {
+    const [subs] = await manager.query<
+      Array<{ active: number; history: number }>
+    >(
+      `SELECT
+         count(*) FILTER (WHERE s."status" <> 'CANCELLED' AND s."deleted_at" IS NULL)::int AS active,
+         count(*)::int AS history
+       FROM "subscriptions" s
+       WHERE s."planId" = $1 OR s."pending_plan_id" = $1`,
+      [planId],
+    );
+    const [inv] = await manager.query<Array<{ n: number }>>(
+      `SELECT count(*)::int AS n
+         FROM "subscription_invoices" si
+        WHERE si."target_plan_id" = $1
+           OR EXISTS (SELECT 1 FROM "subscriptions" s
+                       WHERE s."id"::text = si."subscription_id"::text AND s."planId" = $1)`,
+      [planId],
+    );
+    return {
+      activeSubscriptions: Number(subs?.active ?? 0),
+      subscriptionHistory: Number(subs?.history ?? 0),
+      invoices: Number(inv?.n ?? 0),
+    };
   }
 
   /** How many non-cancelled subscriptions reference this plan (compat check). */

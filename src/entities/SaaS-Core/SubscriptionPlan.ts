@@ -101,4 +101,14 @@ export class SubscriptionPlan {
 
   @Column({ default: false })
   is_custom!: boolean;
+
+  /**
+   * Set when a super admin deletes a plan that history still points at
+   * (cancelled subscriptions, usage, trial messages): the row is archived
+   * instead of removed. A plain column on purpose — NOT `@DeleteDateColumn`,
+   * which would make `subscription.plan` joins drop the plan of old
+   * subscriptions. Migration 1730178000000.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  deleted_at?: Date | null;
 }

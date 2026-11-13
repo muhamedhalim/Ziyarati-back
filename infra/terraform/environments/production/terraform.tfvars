@@ -212,6 +212,11 @@ monthly_budget_usd = 450 # GROSS usage (credits excluded since 2026-10); was 650
 # recorded in writing). Must differ from aws_region.
 dr_backup_region = ""
 
+# P0-3 / BDR-01 (infra audit 2026-11-13): a logically air-gapped vault in eu-central-1. Every daily
+# recovery point is also copied there, outside the reach of the production vault and of any admin
+# credential. Data stays in the account and the Region, so this needs no residency sign-off.
+enable_air_gapped_backup = true
+
 # Route 53 health-check probe locations (audit P3-1). The default is all ~15
 # locations: ~1,800 probes/hour = ~95 % of ALB requests, which makes the ALB
 # request/latency metrics unreadable. Three locations is the AWS minimum.
