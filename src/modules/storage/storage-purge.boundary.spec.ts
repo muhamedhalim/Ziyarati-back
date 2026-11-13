@@ -16,6 +16,8 @@ const ALLOWED_CALLERS = new Set([
   'worker/processors/storage-purge.processor.ts',
   // operator CLI (`src/tenant-offboard.ts`) - runs with the operator's credentials, not the API role
   'modules/data-governance/tenant-offboarding.service.ts',
+  // operator CLI (`src/demo-data-reset-run.ts`): the one-time demo-data reset purges each deleted clinic's prefix
+  'maintenance/demo-reset/storage.ts',
 ]);
 
 function walk(dir: string, out: string[] = []): string[] {

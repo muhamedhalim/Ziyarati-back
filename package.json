@@ -23,6 +23,8 @@
     "retention:run": "node dist/src/retention-run.js",
     "field-encryption": "node dist/src/field-encryption-run.js",
     "tenant:offboard": "node dist/src/tenant-offboard.js",
+    "trial-plans:cleanup": "node dist/src/trial-plan-cleanup-run.js",
+    "demo-data:reset": "node dist/src/demo-data-reset-run.js",
     "storage:ledger": "node dist/src/storage-ledger.js",
     "migration:verify": "ts-node -r tsconfig-paths/register scripts/verify-migrations.ts",
     "start:worker:dev": "ts-node -r tsconfig-paths/register src/worker.ts",

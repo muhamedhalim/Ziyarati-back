@@ -15,6 +15,10 @@ export interface Queryable {
  * built from metadata missed `api_logs -> api_keys` — found by the real-database
  * test — and would have failed a real offboarding half-way (and rolled back).
  *
+ * Column lists are aggregated as `text[]` (`attname::text`): `attname` is the `name`
+ * type, whose array the pg driver returns as the raw string `{a,b}` — which silently
+ * disabled ownership inheritance through foreign keys (143 of 163 tables planned).
+ *
  * Only the `public` schema is read; `pg_catalog` / `information_schema` are not
  * tenant data.
  */
@@ -36,8 +40,8 @@ export async function loadPlannerSchema(
   const fks = (await db.query(
     `SELECT cl.relname AS table_name,
             fcl.relname AS referenced_table,
-            array_agg(att.attname ORDER BY k.ord) AS columns,
-            array_agg(fatt.attname ORDER BY k.ord) AS referenced_columns
+            array_agg(att.attname::text ORDER BY k.ord) AS columns,
+            array_agg(fatt.attname::text ORDER BY k.ord) AS referenced_columns
        FROM pg_constraint con
        JOIN pg_class cl ON cl.oid = con.conrelid
        JOIN pg_class fcl ON fcl.oid = con.confrelid
