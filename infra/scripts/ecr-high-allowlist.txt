@@ -1,0 +1,1 @@
+# CVE id | reason | expiry (YYYY-MM-DD). Expired entries are ignored.
