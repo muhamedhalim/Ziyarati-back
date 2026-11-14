@@ -56,18 +56,32 @@ type NumericPlanDtoKey = {
  * stringified on the way in so the immutability comparison in `update()` (which
  * compares with `String(...)`) matches what came out of the database.
  */
-export const PLAN_LIMIT_FIELDS = [
-  { dto: 'maxBranches', column: 'max_branches' },
-  { dto: 'maxUsers', column: 'max_users' },
+export const PLAN_WRITABLE_LIMIT_FIELDS = [
+  { dto: 'maxStorageBytes', column: 'max_storage_bytes', bigint: true },
   { dto: 'maxAiTokens', column: 'max_ai_tokens', bigint: true },
-  { dto: 'maxWhatsappMessages', column: 'max_whatsapp_messages' },
-  { dto: 'maxAppointments', column: 'max_appointments' },
+  { dto: 'maxUsers', column: 'max_users' },
   { dto: 'maxCampaigns', column: 'max_campaigns' },
+  { dto: 'maxBranches', column: 'max_branches' },
+  { dto: 'maxAppointments', column: 'max_appointments' },
+] as const satisfies ReadonlyArray<{
+  dto: NumericPlanDtoKey;
+  column: keyof SubscriptionPlan;
+  bigint?: boolean;
+}>;
+
+/**
+ * READ-ONLY legacy limit columns. They still exist on `subscription_plans`
+ * (historical values, and a few are still read by enforcement / usage /
+ * public-pricing code), but a plan can no longer be created or edited with
+ * them: they are absent from `CreatePlanDto`, so the global validation pipe
+ * (`forbidNonWhitelisted`) answers 400 to any request that names one.
+ */
+export const PLAN_LEGACY_LIMIT_FIELDS = [
+  { dto: 'maxWhatsappMessages', column: 'max_whatsapp_messages' },
   { dto: 'maxAiRequests', column: 'max_ai_requests' },
   { dto: 'maxCustomers', column: 'max_customers' },
   { dto: 'maxCrmContacts', column: 'max_crm_contacts' },
   { dto: 'maxConversations', column: 'max_conversations' },
-  { dto: 'maxStorageBytes', column: 'max_storage_bytes', bigint: true },
   { dto: 'maxUploadedFiles', column: 'max_uploaded_files', bigint: true },
   { dto: 'maxApiCalls', column: 'max_api_calls', bigint: true },
   { dto: 'maxEmails', column: 'max_emails' },
@@ -77,10 +91,37 @@ export const PLAN_LIMIT_FIELDS = [
   { dto: 'maxKnowledgeBaseFiles', column: 'max_knowledge_base_files' },
   { dto: 'maxTrainingFiles', column: 'max_training_files', bigint: true },
 ] as const satisfies ReadonlyArray<{
-  dto: NumericPlanDtoKey;
+  dto: string;
   column: keyof SubscriptionPlan;
   bigint?: boolean;
 }>;
+
+/**
+ * Every limit column the system can still READ (audit snapshot, limit status,
+ * public pricing). Only {@link PLAN_WRITABLE_LIMIT_FIELDS} may be written.
+ */
+const ALL_LIMIT_FIELDS = [
+  ...PLAN_WRITABLE_LIMIT_FIELDS,
+  ...PLAN_LEGACY_LIMIT_FIELDS,
+] as const;
+
+/** The catalogue's historical display order (public pricing renders in it). */
+const LIMIT_COLUMN_ORDER: readonly string[] = [
+  'max_branches', 'max_users', 'max_ai_tokens', 'max_whatsapp_messages',
+  'max_appointments', 'max_campaigns', 'max_ai_requests', 'max_customers',
+  'max_crm_contacts', 'max_conversations', 'max_storage_bytes',
+  'max_uploaded_files', 'max_api_calls', 'max_emails', 'max_invoices',
+  'max_payments', 'max_transactions', 'max_knowledge_base_files',
+  'max_training_files',
+];
+
+export const PLAN_LIMIT_FIELDS = [...ALL_LIMIT_FIELDS].sort(
+  (a, b) => LIMIT_COLUMN_ORDER.indexOf(a.column) - LIMIT_COLUMN_ORDER.indexOf(b.column),
+) as unknown as typeof ALL_LIMIT_FIELDS;
+
+const WRITABLE_COLUMNS: ReadonlySet<string> = new Set(
+  PLAN_WRITABLE_LIMIT_FIELDS.map((f) => f.column),
+);
 
 /**
  * A limit value as it must be written to the entity (bigint columns are
@@ -121,7 +162,7 @@ function toColumnDeclarations(
   if (dtoDeclarations === undefined) return undefined;
   const out: Record<string, 'unlimited'> = {};
   for (const [dtoKey, value] of Object.entries(dtoDeclarations)) {
-    const field = PLAN_LIMIT_FIELDS.find((f) => f.dto === dtoKey);
+    const field = PLAN_WRITABLE_LIMIT_FIELDS.find((f) => f.dto === dtoKey);
     if (!field) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: `Unknown limit field "${dtoKey}" in limitDeclarations.`,
@@ -244,7 +285,7 @@ export class PlanAdminService {
 
   async create(dto: CreatePlanDto): Promise<SubscriptionPlan> {
     const limits: Record<string, string | number | null | undefined> = {};
-    for (const field of PLAN_LIMIT_FIELDS) {
+    for (const field of PLAN_WRITABLE_LIMIT_FIELDS) {
       limits[field.column] = limitValue(isBigIntColumn(field), dto[field.dto]);
     }
     const isCustomCycle = dto.billingCycle === BillingCycle.CUSTOM;
@@ -316,7 +357,17 @@ export class PlanAdminService {
     // editable on an in-use plan. Full-object replace, not a merge: the
     // admin form always submits the complete desired declaration set.
     if (dto.limitDeclarations !== undefined) {
-      plan.limit_declarations = toColumnDeclarations(dto.limitDeclarations) ?? null;
+      // Stored declarations on legacy (no-longer-editable) columns are
+      // historical data the form cannot see; carry them over untouched.
+      const kept: Record<string, 'unlimited'> = {};
+      for (const [col, v] of Object.entries(plan.limit_declarations ?? {})) {
+        if (!WRITABLE_COLUMNS.has(col)) kept[col] = v;
+      }
+      const merged = {
+        ...kept,
+        ...(toColumnDeclarations(dto.limitDeclarations) ?? {}),
+      };
+      plan.limit_declarations = Object.keys(merged).length > 0 ? merged : null;
     }
     // Term edits are only reachable here when the plan is NOT in use.
     if (dto.price !== undefined) plan.price = dto.price.toFixed(2);
@@ -331,7 +382,7 @@ export class PlanAdminService {
     }
     if (dto.customCycleValue !== undefined) plan.custom_cycle_value = dto.customCycleValue;
     if (dto.customCycleUnit !== undefined) plan.custom_cycle_unit = dto.customCycleUnit;
-    for (const field of PLAN_LIMIT_FIELDS) {
+    for (const field of PLAN_WRITABLE_LIMIT_FIELDS) {
       const raw = dto[field.dto];
       if (raw === undefined) continue;
       (plan as unknown as Record<string, unknown>)[field.column] = limitValue(
@@ -568,8 +619,8 @@ export class PlanAdminService {
 
   /**
    * Compact, audit-safe snapshot of a plan's economically-relevant fields.
-   * Covers all 19 limit columns — the 13 count-based caps used to be absent
-   * here, so a change to one was invisible in the audit trail.
+   * Covers all 19 limit columns (6 writable + 13 read-only legacy) so the
+   * audit trail always shows the full stored state.
    */
   private snapshot(plan: SubscriptionPlan): Record<string, unknown> {
     const limits: Record<string, unknown> = {};
@@ -602,7 +653,7 @@ export class PlanAdminService {
     dto: UpdatePlanDto,
   ): Partial<Record<keyof SubscriptionPlan, unknown>> {
     const limits: Partial<Record<keyof SubscriptionPlan, unknown>> = {};
-    for (const field of PLAN_LIMIT_FIELDS) {
+    for (const field of PLAN_WRITABLE_LIMIT_FIELDS) {
       limits[field.column] = limitValue(isBigIntColumn(field), dto[field.dto]);
     }
     return {

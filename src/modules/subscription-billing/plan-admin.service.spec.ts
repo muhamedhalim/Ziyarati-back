@@ -471,6 +471,36 @@ describe('PlanAdminService', () => {
   });
 
   describe('limitDeclarations (Phase 0.2)', () => {
+    it('create() rejects a declaration on a legacy limit', async () => {
+      await expect(
+        service.create({
+          name: 'Starter',
+          price: 99,
+          billingCycle: 'MONTHLY',
+          limitDeclarations: { maxCustomers: 'unlimited' },
+        } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+      expect(plans.save).not.toHaveBeenCalled();
+    });
+
+    it('update() rejects a legacy declaration but keeps stored legacy declarations', async () => {
+      plans.findOne.mockResolvedValueOnce(
+        plan({ limit_declarations: { max_customers: 'unlimited', max_branches: 'unlimited' } }),
+      );
+      plans.save.mockImplementationOnce(async (p: any) => p);
+      const result = await service.update('plan-1', {
+        limitDeclarations: { maxUsers: 'unlimited' },
+      } as any);
+      expect(result.limit_declarations).toEqual({
+        max_customers: 'unlimited',
+        max_users: 'unlimited',
+      });
+      plans.findOne.mockResolvedValueOnce(plan());
+      await expect(
+        service.update('plan-1', { limitDeclarations: { maxEmails: 'unlimited' } } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+    });
+
     it('create() translates a camelCase DTO key to its snake_case column', async () => {
       plans.save.mockImplementationOnce(async (p: any) => p);
 

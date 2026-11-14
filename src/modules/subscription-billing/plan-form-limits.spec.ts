@@ -4,7 +4,7 @@ import { validate } from 'class-validator';
 
 import { SubscriptionPlan } from '../../entities/SaaS-Core/SubscriptionPlan';
 import { CreatePlanDto, UpdatePlanDto } from './dto/upsert-plan.dto';
-import { PLAN_LIMIT_FIELDS } from './plan-admin.service';
+import { PLAN_LIMIT_FIELDS, PLAN_WRITABLE_LIMIT_FIELDS } from './plan-admin.service';
 import { findPlanMisfits } from './plan-fit';
 import { ENFORCED_RESOURCE_LIMITS } from './feature-registry';
 import {
@@ -97,6 +97,38 @@ describe('plan form limits — DTO contract', () => {
         },
       }),
     ).toEqual([]);
+  });
+});
+
+const LEGACY_LIMITS = [
+  'maxWhatsappMessages', 'maxAiRequests', 'maxCustomers', 'maxCrmContacts',
+  'maxConversations', 'maxUploadedFiles', 'maxApiCalls', 'maxEmails',
+  'maxInvoices', 'maxPayments', 'maxTransactions', 'maxKnowledgeBaseFiles',
+  'maxTrainingFiles',
+];
+
+describe('plan form limits — legacy limits are rejected', () => {
+  // Same flags as GlobalValidationPipe (whitelist + forbidNonWhitelisted).
+  const strict = async (body: Record<string, unknown>, cls: new () => object) =>
+    (
+      await validate(plainToInstance(cls, { ...base, ...body }), {
+        whitelist: true,
+        forbidNonWhitelisted: true,
+      })
+    ).map((e) => e.property);
+
+  it.each(LEGACY_LIMITS)('%s is refused on create and update', async (key) => {
+    expect(await strict({ [key]: 5 }, CreatePlanDto)).toContain(key);
+    expect(await strict({ [key]: 5 }, UpdatePlanDto)).toContain(key);
+    expect(await strict({ [key]: null }, CreatePlanDto)).toContain(key);
+  });
+
+  it('the DTO declares no legacy property', () => {
+    const dto = Object.keys(plainToInstance(CreatePlanDto, {}));
+    for (const key of LEGACY_LIMITS) expect(dto).not.toContain(key);
+    expect(PLAN_WRITABLE_LIMIT_FIELDS.map((f) => f.dto).sort()).toEqual(
+      FORM_LIMITS.map((l) => l.dto).sort(),
+    );
   });
 });
 
