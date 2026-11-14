@@ -22,3 +22,8 @@ COPY tls/server.key /etc/postgresql/tls/server.key
 RUN chown -R postgres:postgres /etc/postgresql/tls \
  && chmod 600 /etc/postgresql/tls/server.key \
  && chmod 644 /etc/postgresql/tls/server.crt
+
+# Run as the image's own `postgres` user, not root (Trivy AVD-DS-0002). The entrypoint
+# supports a non-root start when PGDATA is owned by that user, which it is in this image
+# and in the named volume docker-compose.prod.yml mounts there.
+USER postgres
