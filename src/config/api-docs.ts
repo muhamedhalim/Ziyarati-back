@@ -4,6 +4,8 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 
 import { IntegrationModule } from '../modules/integration/integration.module';
 import { INTEGRATION_API_GUIDE } from './integration-api-guide';
+import { DeveloperDocsRegistry } from '../modules/platform/developer-docs/developer-docs.registry';
+import { buildDeveloperDocs } from '../modules/platform/developer-docs/developer-docs.builder';
 
 /**
  * Mounts the two API documentation surfaces, each gated by its own
@@ -85,30 +87,51 @@ export function mountApiDocs(
   // an API key (never the JWT bearer scheme above), so it gets its own
   // security scheme rather than reusing 'JWT-auth'.
   if (enableIntegrationDocs) {
-    const integrationSwaggerConfig = new DocumentBuilder()
-      .setTitle('Ziyarati Integration API')
-      // The full partner guide (auth, limits, errors, both webhook directions
-      // and their signature schemes) lives in its own module so its claims can
-      // be pinned to the runtime constants by a spec.
-      .setDescription(INTEGRATION_API_GUIDE)
-      .setVersion('1.0')
-      .addApiKey(
-        { type: 'apiKey', name: 'X-API-Key', in: 'header' },
-        'ApiKey-auth',
-      )
-      .build();
-
-    const integrationSwaggerDocument = SwaggerModule.createDocument(
-      app,
-      integrationSwaggerConfig,
-      { include: [IntegrationModule] },
-    );
-    integrationSwaggerDocument.security = [{ 'ApiKey-auth': [] }];
+    const integrationSwaggerDocument = buildIntegrationOpenApi(app);
 
     SwaggerModule.setup(INTEGRATION_DOCS_PATH.slice(1), app, integrationSwaggerDocument, {
       swaggerOptions: {
         persistAuthorization: true,
       },
     });
+  }
+}
+
+/**
+ * The integration-only OpenAPI document — the ONE description of the external API.
+ * Both the (flag-gated) public Swagger page and the dashboard's developer docs are
+ * built from it, so the two can never disagree about what exists.
+ */
+export function buildIntegrationOpenApi(app: INestApplication) {
+  const integrationSwaggerConfig = new DocumentBuilder()
+    .setTitle('Ziyarati Integration API')
+    // The full partner guide (auth, limits, errors, both webhook directions
+    // and their signature schemes) lives in its own module so its claims can
+    // be pinned to the runtime constants by a spec.
+    .setDescription(INTEGRATION_API_GUIDE)
+    .setVersion('1.0')
+    .addApiKey({ type: 'apiKey', name: 'X-API-Key', in: 'header' }, 'ApiKey-auth')
+    .build();
+
+  const document = SwaggerModule.createDocument(app, integrationSwaggerConfig, {
+    include: [IntegrationModule],
+  });
+  document.security = [{ 'ApiKey-auth': [] }];
+  return document;
+}
+
+/**
+ * Publishes the developer-documentation bundle to the authenticated
+ * `GET /api/v1/platform/developer-docs` endpoint. Runs regardless of
+ * `ENABLE_INTEGRATION_DOCS`: that flag controls the PUBLIC page only. A failure
+ * here must not stop the API from booting — the endpoint then answers 503.
+ */
+export function registerDeveloperDocs(app: INestApplication): void {
+  try {
+    const registry = app.get(DeveloperDocsRegistry, { strict: false });
+    registry.set(buildDeveloperDocs(buildIntegrationOpenApi(app)));
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('[developer-docs] could not build the developer documentation bundle:', err);
   }
 }

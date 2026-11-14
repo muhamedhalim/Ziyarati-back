@@ -73,9 +73,12 @@ export const ApiIntegrationReadErrors = () => ApiIntegrationErrors(400, 401, 403
 /** `/me`: no inputs, so no 400/404. */
 export const ApiIntegrationMeErrors = () => ApiIntegrationErrors(401, 403, 429, 503);
 
-/** Upserts: the full set, plus the typed 200. */
-export const ApiIntegrationWriteErrors = () =>
-  applyDecorators(
-    ApiOkResponse({ description: 'Applied (or a no-op).', type: IntegrationUpsertResultDto }),
-    ApiIntegrationErrors(400, 401, 403, 404, 409, 413, 422, 429, 503),
-  );
+/**
+ * The typed 200 of an upsert. Must be applied on the HANDLER: the handler's `@HttpCode(200)` makes Nest
+ * register an untyped default 200 for the method, which wins over a class-level `@ApiOkResponse`.
+ */
+export const ApiIntegrationUpsertOk = () =>
+  ApiOkResponse({ description: 'Applied (or a no-op).', type: IntegrationUpsertResultDto });
+
+/** Upserts: the full error set (class level; pair with `@ApiIntegrationUpsertOk()` on the handler). */
+export const ApiIntegrationWriteErrors = () => ApiIntegrationErrors(400, 401, 403, 404, 409, 413, 422, 429, 503);

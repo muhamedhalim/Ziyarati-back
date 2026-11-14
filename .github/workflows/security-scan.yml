@@ -56,6 +56,11 @@ jobs:
         with:
           scan-type: config
           scan-ref: .
+          # Same reviewed exceptions terraform.yml applies (path-scoped, each with a statement). The `*modules*`
+          # globs in the file match from the repo root as well as from infra/terraform.
+          trivyignores: infra/terraform/.trivyignore.yaml
+          # Same trivy as terraform.yml (0.57.1): the ignore file's AVD-* ids and path globs are written for it.
+          version: v0.57.1
           severity: HIGH,CRITICAL
           exit-code: "1"
           format: sarif

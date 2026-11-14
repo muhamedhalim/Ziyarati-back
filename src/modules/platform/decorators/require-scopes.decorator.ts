@@ -1,4 +1,5 @@
-import { SetMetadata } from '@nestjs/common';
+import { applyDecorators, SetMetadata } from '@nestjs/common';
+import { ApiExtension } from '@nestjs/swagger';
 import type { IntegrationScope } from '../integration-scopes.constants';
 
 export const REQUIRE_SCOPES_KEY = 'integrationScopes';
@@ -11,7 +12,13 @@ export const REQUIRE_SCOPES_KEY = 'integrationScopes';
  * granted integration scopes. The two are never mixed on the same route.
  */
 export const RequireScopes = (...scopes: IntegrationScope[]) =>
-  SetMetadata(REQUIRE_SCOPES_KEY, scopes);
+  applyDecorators(
+    SetMetadata(REQUIRE_SCOPES_KEY, scopes),
+    // Documentation only: lets the generated OpenAPI document (and the in-app
+    // developer docs built from it) state the scopes from the SAME metadata the
+    // guard enforces, instead of a hand-maintained copy.
+    ApiExtension('x-required-scopes', scopes),
+  );
 
 export const REQUIRE_ANY_SCOPE_KEY = 'integrationAnyScope';
 
@@ -22,4 +29,7 @@ export const REQUIRE_ANY_SCOPE_KEY = 'integrationAnyScope';
  * (no scopes) so the key is still authenticated and tenant-checked.
  */
 export const RequireAnyScope = (...scopes: IntegrationScope[]) =>
-  SetMetadata(REQUIRE_ANY_SCOPE_KEY, scopes);
+  applyDecorators(
+    SetMetadata(REQUIRE_ANY_SCOPE_KEY, scopes),
+    ApiExtension('x-required-any-scope', scopes),
+  );

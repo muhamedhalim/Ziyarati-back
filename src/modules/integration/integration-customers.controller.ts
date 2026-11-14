@@ -14,6 +14,7 @@ import { TenantContextService } from '../../core/tenant-context/tenant-context.s
 import { toIntegrationCustomer } from './integration.mappers';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { ApiIntegrationReadErrors } from './integration-api-docs';
+import { IntegrationCustomerDto, IntegrationCustomerPage } from './dto/integration-response.dto';
 import { FeatureKey } from '../subscription-billing/feature-registry';
 
 /**
@@ -39,7 +40,7 @@ export class IntegrationCustomersController {
     description:
       'Requires scope `integration.customers.read`. Paginated (max 100/page).',
   })
-  @ApiOkResponse({ description: 'Paginated customers.' })
+  @ApiOkResponse({ description: 'Paginated customers.', type: IntegrationCustomerPage })
   @ApiKeyProtected(INTEGRATION_SCOPE.CUSTOMERS_READ)
   @Get()
   async list(@Query() query: QueryCustomersDto) {
@@ -52,7 +53,7 @@ export class IntegrationCustomersController {
     description:
       'Requires scope `integration.customers.read`. A customer from another tenant returns 404.',
   })
-  @ApiOkResponse({ description: 'Customer detail.' })
+  @ApiOkResponse({ description: 'Customer detail.', type: IntegrationCustomerDto })
   @ApiKeyProtected(INTEGRATION_SCOPE.CUSTOMERS_READ)
   @Get(':id')
   async get(@Param('id', ParseUUIDPipe) id: string) {

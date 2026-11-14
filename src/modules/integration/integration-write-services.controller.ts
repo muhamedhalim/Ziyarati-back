@@ -16,7 +16,7 @@ import { IntegrationWriteService } from '../integration-platform/write/integrati
 import { INTEGRATION_RESOURCE } from '../integration-platform/integration-platform.constants';
 import { UpsertRecordDto } from '../integration-platform/dto/upsert-record.dto';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
-import { ApiIntegrationWriteErrors } from './integration-api-docs';
+import { ApiIntegrationUpsertOk, ApiIntegrationWriteErrors } from './integration-api-docs';
 import { FeatureKey } from '../subscription-billing/feature-registry';
 
 /**
@@ -44,6 +44,7 @@ export class IntegrationWriteServicesController {
     required: false,
     description: 'Retry-safe write key (unique per clinic, 1-255 printable ASCII characters, honoured for 24 hours).',
   })
+  @ApiIntegrationUpsertOk()
   @ApiKeyProtected(INTEGRATION_SCOPE.SERVICES_WRITE)
   @Post('upsert')
   @HttpCode(HttpStatus.OK)

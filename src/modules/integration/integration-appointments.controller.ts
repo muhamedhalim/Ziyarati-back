@@ -15,6 +15,7 @@ import { toIntegrationAppointment } from './integration.mappers';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { ApiIntegrationReadErrors } from './integration-api-docs';
+import { IntegrationAppointmentDto, IntegrationAppointmentPage } from './dto/integration-response.dto';
 import { FeatureKey } from '../subscription-billing/feature-registry';
 
 /**
@@ -52,7 +53,7 @@ export class IntegrationAppointmentsController {
     description:
       'Requires scope `integration.appointments.read`. Paginated (max 100/page); filter by status/branch/staff/customer/date range.',
   })
-  @ApiOkResponse({ description: 'Paginated appointments.' })
+  @ApiOkResponse({ description: 'Paginated appointments.', type: IntegrationAppointmentPage })
   @ApiKeyProtected(INTEGRATION_SCOPE.APPOINTMENTS_READ)
   @Get()
   async list(@Query() query: QueryAppointmentsDto) {
@@ -69,7 +70,7 @@ export class IntegrationAppointmentsController {
     description:
       'Requires scope `integration.appointments.read`. An appointment from another tenant returns 404.',
   })
-  @ApiOkResponse({ description: 'Appointment detail.' })
+  @ApiOkResponse({ description: 'Appointment detail.', type: IntegrationAppointmentDto })
   @ApiKeyProtected(INTEGRATION_SCOPE.APPOINTMENTS_READ)
   @Get(':id')
   async get(@Param('id', ParseUUIDPipe) id: string) {
