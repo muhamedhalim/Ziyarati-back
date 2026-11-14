@@ -106,8 +106,17 @@ ENV NODE_ENV=production \
 # CRITICAL/HIGH (2026-10-08: openssl 3.5.4 -> CVE-2026-31789 et al.; fixed in 3.5.9). This
 # trades bit-for-bit base reproducibility for current OS security patches; the base tag
 # stays pinned and the vulnerability gate in scripts/ecs-deploy.sh is the check.
+#
+# npm stays in the runtime image (one-off ECS tasks run `npm run <script>`, e.g.
+# infra/runbooks/field-encryption-rollout.md), but the copy bundled with the base lags
+# too: npm 11.19.1 ships undici 6.28.0 (CVE-2026-109383 et al., fixed 6.29.1) and
+# brace-expansion 5.0.9 (CVE-2026-102276, fixed 5.0.10). 11.21.2 bundles undici 6.29.1
+# and brace-expansion 5.0.12 (verified on this base, 2026-11-14). Exact version, no range.
+ARG NPM_VERSION=11.21.2
 RUN apk upgrade --no-cache \
  && apk add --no-cache tini \
+ && npm install -g "npm@${NPM_VERSION}" --no-audit --no-fund \
+ && npm cache clean --force \
  && mkdir -p /app/certs && chmod 0755 /app/certs
 
 # Non-root. The `node` user (uid/gid 1000) ships with the base image. Nothing in

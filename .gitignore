@@ -115,14 +115,26 @@ scripts/perf/load/*.txt
 # Local run markers written by dev scripts
 .*-start-time.txt
 
-# Root-level infra/ (anchored: does NOT match local/infra or any nested infra/).
-# NOTE: files already tracked stay tracked (CI deploy-aws.yml / terraform.yml and
-# compliance-docs.spec.ts depend on them); this only stops NEW, untracked files
-# under infra/ from being picked up by `git add .` — use `git add -f` for those.
-/infra/*
-# R2-7: runbooks are tracked (see the infra/docs note above).
-!/infra/runbooks/
-!/infra/docs/
+# infra/ is SOURCE and is tracked in full: Terraform, scripts, their tests, runbooks, docs.
+# It used to be ignored wholesale (`/infra/*`), which silently kept NEW required files out of
+# `git add .`: a7226020 shipped code that referenced p1-alarms.tf, detection.tf and the
+# security-scan / ECR gate scripts while they existed only on one laptop, and CI went red.
+# Ignore only LOCAL ARTEFACTS, by type. infra/scripts/tests/gitignore-infra.test.sh guards both
+# directions (sources visible, artefacts ignored) and runs in terraform.yml `static`.
+# Terraform working dirs, local state (holds secrets in plain text) and plans.
+/infra/**/.terraform/
+/infra/**/*.tfstate
+/infra/**/*.tfstate.*
+/infra/**/.terraform.tfstate.lock.info
+/infra/**/*.tfplan
+/infra/**/tfplan
+/infra/**/crash.log
+/infra/**/crash.*.log
+# Per-environment backend config (account-specific bucket names). CI passes -backend-config instead.
+/infra/**/backend.hcl
+# Built by archive_file in modules/monitoring/p1-canary.tf on every plan.
+/infra/**/.canary.zip
+/infra/**/__pycache__/
 # Terraform plan renderings and SQL transcripts from a past review: working artefacts, not documentation.
 /infra/docs/db-access-review/
 

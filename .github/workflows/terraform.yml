@@ -8,12 +8,13 @@ name: Terraform
 
 on:
   pull_request:
-    paths: ["infra/terraform/**", "infra/scripts/**", "compliance/**", ".github/workflows/terraform.yml"]
+    paths: ["infra/terraform/**", "infra/scripts/**", "compliance/**", ".github/workflows/terraform.yml", ".gitignore", "infra/.gitignore"]
   # Same paths as pull_request: a push that only touches this workflow or its test
   # scripts must still be checked (push runs static + read-only plan, never apply).
+  # .gitignore: a rule there can hide required infra files from `git add` (a7226020); the guard below checks it.
   push:
     branches: [master]
-    paths: ["infra/terraform/**", "infra/scripts/**", "compliance/**", ".github/workflows/terraform.yml"]
+    paths: ["infra/terraform/**", "infra/scripts/**", "compliance/**", ".github/workflows/terraform.yml", ".gitignore", "infra/.gitignore"]
   workflow_dispatch:
     inputs:
       environment:
@@ -91,6 +92,8 @@ jobs:
         run: bash infra/scripts/tests/ecr-high-gate.test.sh
       - name: Offline test - security-scan gate (require-security-scan.sh)
         run: bash infra/scripts/tests/require-security-scan.test.sh
+      - name: Offline test - .gitignore keeps infra source visible and local state / plans / backend.hcl ignored
+        run: bash infra/scripts/tests/gitignore-infra.test.sh
       - name: Offline test - bounded migration wait (wait-ecs-task.sh)
         run: bash infra/scripts/tests/wait-ecs-task.test.sh
 

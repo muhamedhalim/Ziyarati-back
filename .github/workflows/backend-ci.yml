@@ -26,13 +26,20 @@ name: Backend CI
 # on master. Until then this workflow only reports.
 
 on:
+  # infra/ and compliance/ are NOT ignored: specs read them (p1-alarm-events.spec.ts reads
+  # infra/terraform/modules/monitoring/p1-alarms.tf, compliance-docs.spec.ts reads infra/docs), so an
+  # infra-only change can break the backend suite. a7226020 did exactly that and nothing ran the tests.
   pull_request:
     branches: [master]
     paths-ignore:
-      - "infra/**"
-      - "compliance/**"
       - "docs/**"
       - "**/*.md"
+  # deploy-aws.yml ignores infra/** and compliance/** on push, so a push that touches only those would
+  # otherwise run no backend tests at all. Validation only: this workflow never deploys. (A push that also
+  # touches app code runs the suite twice: once here, once through deploy-aws.yml's workflow_call.)
+  push:
+    branches: [master]
+    paths: ["infra/**", "compliance/**"]
   workflow_call:
 
 permissions:
