@@ -13,7 +13,12 @@ import { QUEUE, JOB } from '../../queue/queue.constants';
 
 import { WebhookEndpointService } from './webhook-endpoint.service';
 import { QueryWebhookDeliveriesDto } from './dto/query-webhook-deliveries.dto';
-import { WEBHOOK_DELIVERY_STATUS, WEBHOOK_TEST_EVENT } from './webhook.constants';
+import {
+  WEBHOOK_DELIVERY_DEFAULT_BACKOFF_MS,
+  WEBHOOK_DELIVERY_DEFAULT_MAX_ATTEMPTS,
+  WEBHOOK_DELIVERY_STATUS,
+  WEBHOOK_TEST_EVENT,
+} from './webhook.constants';
 import { WebhookAuditService, WEBHOOK_AUDIT_ACTION } from './webhook-audit.service';
 
 export interface WebhookDeliveryActor {
@@ -382,10 +387,10 @@ export class WebhookDeliveryService {
 
   private deliverJobOptions() {
     return {
-      attempts: this.config.get<number>('WEBHOOK_DELIVERY_MAX_ATTEMPTS', 6) ?? 6,
+      attempts: this.config.get<number>('WEBHOOK_DELIVERY_MAX_ATTEMPTS', WEBHOOK_DELIVERY_DEFAULT_MAX_ATTEMPTS) ?? WEBHOOK_DELIVERY_DEFAULT_MAX_ATTEMPTS,
       backoff: {
         type: 'exponential' as const,
-        delay: this.config.get<number>('WEBHOOK_DELIVERY_BACKOFF_MS', 5000) ?? 5000,
+        delay: this.config.get<number>('WEBHOOK_DELIVERY_BACKOFF_MS', WEBHOOK_DELIVERY_DEFAULT_BACKOFF_MS) ?? WEBHOOK_DELIVERY_DEFAULT_BACKOFF_MS,
       },
     };
   }

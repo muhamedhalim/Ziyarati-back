@@ -14,6 +14,7 @@ import { QueueService } from '../../queue/queue.service';
 import { WebhookEndpointService } from '../../modules/platform/webhook-endpoint.service';
 import { WebhookDeliveryService } from '../../modules/platform/webhook-delivery.service';
 import {
+  WEBHOOK_DELIVERY_DEFAULT_TIMEOUT_MS,
   WEBHOOK_HEADER,
   WEBHOOK_PAYLOAD_MAX_BYTES,
   computeWebhookSignature,
@@ -64,7 +65,7 @@ export class WebhookDeliveryProcessor extends WorkerHost {
   ) {
     super();
     this.timeoutMs =
-      config.get<number>('WEBHOOK_DELIVERY_TIMEOUT_MS', 10_000) ?? 10_000;
+      config.get<number>('WEBHOOK_DELIVERY_TIMEOUT_MS', WEBHOOK_DELIVERY_DEFAULT_TIMEOUT_MS) ?? WEBHOOK_DELIVERY_DEFAULT_TIMEOUT_MS;
   }
 
   async process(job: Job<WebhookDeliverJob>): Promise<void> {

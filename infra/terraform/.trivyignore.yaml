@@ -7,11 +7,14 @@
 # matches; the `*modules*` glob matches that form. Verified in the CI image.
 misconfigurations:
   - id: AVD-AWS-0053
-    paths: ["modules/alb/main.tf", "*modules*alb/main.tf"]
+    paths: ["modules/alb/main.tf", "*modules*alb/main.tf", "infra/terraform/modules/alb/main.tf"]
     statement: "The API ALB is the public entry point by design (browsers' WebSockets, Vercel rewrite, Meta/Tap webhooks). Protected by WAF, TLS 1.3 policy, SG-chained backends."
   - id: AVD-AWS-0132
-    paths: ["modules/alb/main.tf", "*modules*alb/main.tf"]
+    paths: ["modules/alb/main.tf", "*modules*alb/main.tf", "infra/terraform/modules/alb/main.tf"]
     statement: "ALB access-log delivery supports only SSE-S3 (AES256); a CMK is not accepted by the service."
   - id: AVD-AWS-0132
-    paths: ["modules/network/flow_logs.tf", "*modules*network/flow_logs.tf"]
+    paths: ["modules/network/flow_logs.tf", "*modules*network/flow_logs.tf", "infra/terraform/modules/network/flow_logs.tf"]
     statement: "REJECT-only flow logs hold IPs/ports/byte counts, no payload or PHI; SSE-S3 avoids a second key policy for delivery.logs.amazonaws.com. Revisit if flow logs ever widen to ACCEPT."
+  - id: AVD-AWS-0104
+    paths: ["modules/network/security_groups.tf", "*modules*network/security_groups.tf", "infra/terraform/modules/network/security_groups.tf"]
+    statement: "api/worker tasks must reach Tap, OpenAI, Meta/WhatsApp, AWS APIs and tenant-configured webhook endpoints over HTTPS, none of which publish stable CIDRs. Egress is limited to tcp/443 (+ Postgres/Valkey by SG reference), tasks have no public IP (NAT only) and in-app SSRF guards apply. Reviewed 2026-11-14 (P1 security scan gate)."

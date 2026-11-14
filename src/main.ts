@@ -28,7 +28,7 @@ import cookieParser from 'cookie-parser';
 import compression from 'compression';
 import { RedisIoAdapter } from './modules/ai-realtime/redis-io.adapter';
 import { runClustered } from './cluster-bootstrap';
-import { advertisedApiDocs, mountApiDocs } from './config/api-docs';
+import { advertisedApiDocs, mountApiDocs, registerDeveloperDocs } from './config/api-docs';
 import { getAppRevision } from './common/utils/app-revision.util';
 import { hasMetricsAccess } from './metrics/metrics-auth.guard';
 import { registerSecurityHeaders } from './config/security-headers';
@@ -174,6 +174,8 @@ async function bootstrap() {
   // config/api-docs.ts for why gating skips the mount entirely rather than
   // guarding a mounted route.
   mountApiDocs(app, app.get(ConfigService));
+  // The AUTHENTICATED in-app developer docs (Developer page). Independent of the public flags above.
+  registerDeveloperDocs(app);
 
   // ---------------- Security headers + framework disclosure (ZT-003, ZT-H07) ----------------
   // Registered before the raw `/` and `/api/v1/health` handlers below so

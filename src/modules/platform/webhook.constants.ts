@@ -62,6 +62,15 @@ export type WebhookDeliveryStatus =
 
 export const WEBHOOK_SECRET_PREFIX = 'whsec';
 
+/**
+ * Delivery defaults (each overridable per deployment by the env var named next
+ * to it). Exported so the partner documentation states the numbers the worker
+ * really uses instead of repeating them.
+ */
+export const WEBHOOK_DELIVERY_DEFAULT_MAX_ATTEMPTS = 6; // WEBHOOK_DELIVERY_MAX_ATTEMPTS
+export const WEBHOOK_DELIVERY_DEFAULT_BACKOFF_MS = 5000; // WEBHOOK_DELIVERY_BACKOFF_MS (exponential base)
+export const WEBHOOK_DELIVERY_DEFAULT_TIMEOUT_MS = 10_000; // WEBHOOK_DELIVERY_TIMEOUT_MS
+
 /** Generate a new webhook signing secret. */
 export function generateWebhookSecret(): string {
   return `${WEBHOOK_SECRET_PREFIX}_${randomBytes(32).toString('base64url')}`;

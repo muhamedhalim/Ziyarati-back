@@ -14,6 +14,7 @@ import { TenantContextService } from '../../core/tenant-context/tenant-context.s
 import { toIntegrationStaff } from './integration.mappers';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { ApiIntegrationReadErrors } from './integration-api-docs';
+import { IntegrationStaffDto, IntegrationStaffPage } from './dto/integration-response.dto';
 import { FeatureKey } from '../subscription-billing/feature-registry';
 
 /**
@@ -38,7 +39,7 @@ export class IntegrationStaffController {
     description:
       'Requires scope `integration.staff.read`. Paginated (max 100/page). Returns a directory projection only.',
   })
-  @ApiOkResponse({ description: 'Paginated staff.' })
+  @ApiOkResponse({ description: 'Paginated staff.', type: IntegrationStaffPage })
   @ApiKeyProtected(INTEGRATION_SCOPE.STAFF_READ)
   @Get()
   async list(@Query() query: QueryStaffDto) {
@@ -51,7 +52,7 @@ export class IntegrationStaffController {
     description:
       'Requires scope `integration.staff.read`. A staff member from another tenant returns 404.',
   })
-  @ApiOkResponse({ description: 'Staff detail.' })
+  @ApiOkResponse({ description: 'Staff detail.', type: IntegrationStaffDto })
   @ApiKeyProtected(INTEGRATION_SCOPE.STAFF_READ)
   @Get(':id')
   async get(@Param('id', ParseUUIDPipe) id: string) {

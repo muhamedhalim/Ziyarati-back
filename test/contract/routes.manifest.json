@@ -245,6 +245,7 @@
     "GET /platform/dashboard/alerts",
     "GET /platform/dashboard/snapshot",
     "GET /platform/dashboard/summary",
+    "GET /platform/developer-docs",
     "GET /platform/email-logs",
     "GET /platform/email-logs/stats",
     "GET /platform/feature-flags/definitions",

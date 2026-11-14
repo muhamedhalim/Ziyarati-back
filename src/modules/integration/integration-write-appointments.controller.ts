@@ -16,7 +16,7 @@ import { IntegrationWriteService } from '../integration-platform/write/integrati
 import { INTEGRATION_RESOURCE } from '../integration-platform/integration-platform.constants';
 import { UpsertRecordDto } from '../integration-platform/dto/upsert-record.dto';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
-import { ApiIntegrationWriteErrors } from './integration-api-docs';
+import { ApiIntegrationUpsertOk, ApiIntegrationWriteErrors } from './integration-api-docs';
 import { FeatureKey } from '../subscription-billing/feature-registry';
 
 /**
@@ -31,8 +31,8 @@ import { FeatureKey } from '../subscription-billing/feature-registry';
  * produced through this endpoint.
  *
  * Read-only hints in `data` resolve dependencies from THIS connection's
- * mappings: `customerExternalId`, `staffExternalId`, `branchExternalId`,
- * `serviceExternalIds`. Lifecycle intent comes from `action`
+ * mappings: `customerExternalId`, `staffExternalId`, `serviceExternalIds`. Branches have
+ * no external id: `branchId` is the internal id from `GET /integrations/branches`. Lifecycle intent comes from `action`
  * (`reschedule` | `cancel`); anything else is treated as create-or-no-op.
  *
  * Status, ownership, payment, settlement, platform-fee, refund and provider
@@ -64,6 +64,7 @@ export class IntegrationWriteAppointmentsController {
     required: false,
     description: 'Retry-safe write key (unique per clinic, 1-255 printable ASCII characters, honoured for 24 hours).',
   })
+  @ApiIntegrationUpsertOk()
   @ApiKeyProtected(INTEGRATION_SCOPE.APPOINTMENTS_WRITE)
   @Post('upsert')
   @HttpCode(HttpStatus.OK)

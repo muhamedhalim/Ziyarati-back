@@ -15,6 +15,7 @@ import { TenantContextService } from '../../core/tenant-context/tenant-context.s
 import { AppError, ErrorCode } from '../../common/errors';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { ApiIntegrationMeErrors } from './integration-api-docs';
+import { IntegrationMeDto } from './dto/integration-response.dto';
 import { FeatureKey } from '../subscription-billing/feature-registry';
 
 /** `ApiKeyAuthGuard` builds the principal id as `apikey:<keyId>`. */
@@ -52,6 +53,7 @@ export class IntegrationMeController {
   @ApiOkResponse({
     description:
       '`{ keyId, keyPrefix, name, tenantName, scopes, expiresAt, lastUsedAt }`.',
+    type: IntegrationMeDto,
   })
   @ApiUnauthorizedResponse({
     description: 'Missing, invalid, expired or revoked API key.',

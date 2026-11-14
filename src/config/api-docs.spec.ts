@@ -5,7 +5,7 @@ import request from 'supertest';
 import type { Server } from 'http';
 import type { AddressInfo } from 'node:net';
 
-import { advertisedApiDocs, mountApiDocs } from './api-docs';
+import { advertisedApiDocs, mountApiDocs, registerDeveloperDocs } from './api-docs';
 
 /**
  * ZT-001 boot-mode coverage — the five combinations from
@@ -124,6 +124,26 @@ describe('advertisedApiDocs — CR-35 root payload tells the truth', () => {
         await request(baseUrl).get(path).expect(200);
       }
     } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('registerDeveloperDocs — the authenticated in-app docs never depend on the public flags', () => {
+  it('does not mount any public path and does not throw when the registry is absent (fail-soft)', async () => {
+    // abortOnError:false — without it Nest calls process.exit(1) when a provider is missing instead of throwing.
+    const app = await NestFactory.create(EmptyTestModule, { logger: false, abortOnError: false });
+    mountApiDocs(app, fakeConfig({}));
+    await app.listen(0);
+    const baseUrl = `http://127.0.0.1:${((app.getHttpServer() as Server).address() as AddressInfo).port}`;
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(() => registerDeveloperDocs(app)).not.toThrow();
+      await request(baseUrl).get('/docs/integrations').expect(404);
+      await request(baseUrl).get('/docs/integrations-json').expect(404);
+      await request(baseUrl).get('/docs').expect(404);
+    } finally {
+      spy.mockRestore();
       await app.close();
     }
   });

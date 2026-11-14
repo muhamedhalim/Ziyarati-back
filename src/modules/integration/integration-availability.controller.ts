@@ -13,6 +13,7 @@ import { INTEGRATION_SCOPE } from '../platform/integration-scopes.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { ApiIntegrationReadErrors } from './integration-api-docs';
+import { IntegrationDayWindowsDto } from './dto/integration-response.dto';
 import { FeatureKey } from '../subscription-billing/feature-registry';
 
 /**
@@ -38,7 +39,7 @@ export class IntegrationAvailabilityController {
     description:
       'Requires scope `integration.availability.read`. Requires `branchId`, `staffId`, and `date` (YYYY-MM-DD).',
   })
-  @ApiOkResponse({ description: 'Free windows for the requested day.' })
+  @ApiOkResponse({ description: 'Free windows for the requested day.', type: IntegrationDayWindowsDto })
   @ApiKeyProtected(INTEGRATION_SCOPE.AVAILABILITY_READ)
   @Get()
   windows(@Query() query: AvailabilityQueryDto) {

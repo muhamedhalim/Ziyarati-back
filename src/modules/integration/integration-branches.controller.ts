@@ -10,6 +10,7 @@ import { toIntegrationBranch } from './integration.mappers';
 import { QueryIntegrationBranchesDto } from './dto/query-integration-branches.dto';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { ApiIntegrationReadErrors } from './integration-api-docs';
+import { IntegrationBranchDto, IntegrationBranchPage } from './dto/integration-response.dto';
 import { FeatureKey } from '../subscription-billing/feature-registry';
 
 /**
@@ -40,7 +41,7 @@ export class IntegrationBranchesController {
     description:
       "Requires ONE of the scopes `integration.availability.read`, `integration.appointments.read` or `integration.appointments.write`. Returns the clinic's own branches (`id`, `name`, `timezone`, `isActive`) so a `branchId` can be used for availability and appointment upserts. Paginated (max 100/page).",
   })
-  @ApiOkResponse({ description: "Paginated branches of the key's clinic." })
+  @ApiOkResponse({ description: "Paginated branches of the key's clinic.", type: IntegrationBranchPage })
   @ApiKeyProtected()
   @RequireAnyScope(
     INTEGRATION_SCOPE.AVAILABILITY_READ,
@@ -64,7 +65,7 @@ export class IntegrationBranchesController {
     description:
       'Same scopes as the list. A branch of another clinic, or an unknown id, returns 404.',
   })
-  @ApiOkResponse({ description: 'Branch detail.' })
+  @ApiOkResponse({ description: 'Branch detail.', type: IntegrationBranchDto })
   @ApiKeyProtected()
   @RequireAnyScope(
     INTEGRATION_SCOPE.AVAILABILITY_READ,

@@ -38,6 +38,8 @@ import { WebhookDeliveryController } from './webhook-delivery.controller';
 import { FileUploadController } from './file-upload.controller';
 import { SystemSettingController } from './system-setting.controller';
 import { PlatformSpecialtiesController } from './platform-specialties.controller';
+import { DeveloperDocsController } from './developer-docs/developer-docs.controller';
+import { DeveloperDocsRegistry } from './developer-docs/developer-docs.registry';
 
 import { ApiKeyAuthGuard } from './guards/api-key-auth.guard';
 import { IntegrationScopeGuard } from './guards/integration-scope.guard';
@@ -107,6 +109,7 @@ import { ApiLoggingInterceptor } from './interceptors/api-logging.interceptor';
     FileUploadController,
     SystemSettingController,
     PlatformSpecialtiesController,
+    DeveloperDocsController,
   ],
   providers: [
     ApiKeyService,
@@ -123,6 +126,7 @@ import { ApiLoggingInterceptor } from './interceptors/api-logging.interceptor';
     PlatformMaintenanceService,
     MaintenanceGuard,
     PlatformSpecialtiesService,
+    DeveloperDocsRegistry,
     ApiKeyAuthGuard,
     IntegrationScopeGuard,
     { provide: APP_INTERCEPTOR, useClass: ApiLoggingInterceptor },
