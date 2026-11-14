@@ -1,9 +1,14 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThan, Repository } from 'typeorm';
 
 import { ContactLead } from '../../entities/Sales/ContactLead';
+import {
+  CONTACT_LEAD_EVENT,
+  ContactLeadReceivedEvent,
+} from '../../events/contact-lead.events';
 import { EmailService } from '../email/email.service';
 import { SubmitContactDto } from './dto/submit-contact.dto';
 import { CONTACT_DUPLICATE_WINDOW_MS } from './public-contact.constants';
@@ -16,36 +21,74 @@ export class ContactLeadService {
     @InjectRepository(ContactLead) private readonly leads: Repository<ContactLead>,
     private readonly email: EmailService,
     private readonly config: ConfigService,
+    private readonly emitter: EventEmitter2,
   ) {}
 
   /**
-   * Stores the enquiry, then (best effort) tells the sales inbox. The row is the source of truth: a
-   * mail failure never loses a lead and never fails the visitor's submit.
+   * Stores the enquiry, then (best effort) tells the platform. The row is the source of truth: a
+   * failed SAVE is logged and rethrown so the controller answers 5xx and the visitor is never told
+   * "received" for a message that was not stored; a failed NOTIFICATION never loses the lead and
+   * never fails the submit.
    */
   async submit(dto: SubmitContactDto): Promise<void> {
-    // A double-click or a retry after a flaky network must not create two leads or two emails.
-    const duplicate = await this.leads.count({
-      where: {
-        email: dto.email,
-        message: dto.message,
-        created_at: MoreThan(new Date(Date.now() - CONTACT_DUPLICATE_WINDOW_MS)),
-      },
-    });
-    if (duplicate > 0) return;
+    let lead: ContactLead;
+    try {
+      // A double-click or a retry after a flaky network must not create two leads or two emails.
+      const duplicate = await this.leads.count({
+        where: {
+          email: dto.email,
+          message: dto.message,
+          created_at: MoreThan(new Date(Date.now() - CONTACT_DUPLICATE_WINDOW_MS)),
+        },
+      });
+      if (duplicate > 0) return;
 
-    const lead = await this.leads.save(
-      this.leads.create({
-        full_name: dto.fullName,
-        email: dto.email,
-        phone: dto.phone ?? null,
-        facility_name: dto.facilityName ?? null,
-        subject: dto.subject,
-        message: dto.message,
-        locale: dto.locale ?? 'en',
-      }),
-    );
+      lead = await this.leads.save(
+        this.leads.create({
+          full_name: dto.fullName,
+          email: dto.email,
+          phone: dto.phone ?? null,
+          facility_name: dto.facilityName ?? null,
+          subject: dto.subject,
+          message: dto.message,
+          locale: dto.locale ?? 'en',
+        }),
+      );
+    } catch (err) {
+      this.logger.error(
+        `Contact enquiry could NOT be stored (subject=${dto.subject}, locale=${dto.locale ?? 'en'}): ${(err as Error)?.message}`,
+        (err as Error)?.stack,
+      );
+      throw err;
+    }
 
-    await this.notify(lead);
+    // In-app notification to customer service + super admin (the internal catalog owns recipients).
+    // `emit` never throws on a listener failure, but a synchronous emitter error must still not
+    // reach the visitor: the lead is already stored.
+    try {
+      await this.emitter.emitAsync(
+        CONTACT_LEAD_EVENT.RECEIVED,
+        new ContactLeadReceivedEvent(
+          lead.id,
+          lead.full_name,
+          lead.subject,
+          lead.facility_name ?? null,
+          lead.message,
+        ),
+      );
+    } catch (err) {
+      this.logger.error(
+        `Contact lead ${lead.id} stored but the in-app notification failed: ${(err as Error)?.message}`,
+      );
+    }
+
+    try {
+      await this.notify(lead);
+    } catch (err) {
+      this.logger.error(
+        `Contact lead ${lead.id} stored but the notification email failed: ${(err as Error)?.message}`,
+      );
+    }
   }
 
   private async notify(lead: ContactLead): Promise<void> {

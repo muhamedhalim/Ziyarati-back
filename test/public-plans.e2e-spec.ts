@@ -44,7 +44,6 @@ interface PublicPlanRow {
   name: string;
   price: string;
   billingCycle: string;
-  isCustom: boolean;
   limits: Array<{ key: string; value: number | null }>;
   features: unknown[];
 }
@@ -195,8 +194,8 @@ describe('Public plan catalogue follows /platform/subscriptions — real Postgre
       name,
       price: '149.50',
       billingCycle: 'MONTHLY',
-      isCustom: false,
     });
+    expect(p).not.toHaveProperty('isCustom');
     expect(p!.limits).toContainEqual({ key: 'maxUsers', value: 12 });
   });
 

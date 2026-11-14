@@ -612,6 +612,8 @@ export const validate = (config: Record<string, unknown>) => {
     EMAIL_FROM: Joi.string().allow('', null),
     EMAIL_FROM_NAME: Joi.string().allow('', null),
     EMAIL_REPLY_TO: Joi.string().allow('', null),
+    // Optional extra email copy of public Contact Us enquiries (in-app notification is always sent).
+    CONTACT_LEADS_TO: Joi.string().allow('', null),
     EMAIL_DEFAULT_LOCALE: Joi.string().default('en'),
     // Base URL used to build links inside emails (falls back to FRONTEND_ORIGIN).
     APP_URL: Joi.string().allow('', null),

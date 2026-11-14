@@ -12,18 +12,27 @@ function dto(over: Partial<SubmitContactDto> = {}): SubmitContactDto {
   });
 }
 
-function make(opts: { duplicates?: number; to?: string } = {}) {
+function make(opts: { duplicates?: number; to?: string; saveError?: Error; emitError?: Error } = {}) {
   const leads = {
     count: jest.fn().mockResolvedValue(opts.duplicates ?? 0),
     create: jest.fn((x) => ({ ...x })),
-    save: jest.fn(async (x) => ({ ...x, id: 'lead-1' })),
+    save: jest.fn(async (x) => {
+      if (opts.saveError) throw opts.saveError;
+      return { ...x, id: 'lead-1' };
+    }),
     update: jest.fn(),
     findAndCount: jest.fn(),
   };
   const email = { send: jest.fn().mockResolvedValue(undefined) };
   const config = { get: jest.fn((k: string) => (k === 'CONTACT_LEADS_TO' ? opts.to : undefined)) };
-  const svc = new ContactLeadService(leads as never, email as never, config as never);
-  return { svc, leads, email };
+  const emitter = {
+    emitAsync: jest.fn(async () => {
+      if (opts.emitError) throw opts.emitError;
+      return [];
+    }),
+  };
+  const svc = new ContactLeadService(leads as never, email as never, config as never, emitter as never);
+  return { svc, leads, email, emitter };
 }
 
 describe('ContactLeadService (CR-05)', () => {
@@ -75,5 +84,35 @@ describe('ContactLeadService (CR-05)', () => {
     email.send.mockResolvedValueOnce(undefined);
     await expect(svc.submit(dto())).resolves.toBeUndefined();
     expect(leads.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('announces the stored lead so customer service + super admin get an in-app notification', async () => {
+    const { svc, emitter } = make();
+    await svc.submit(dto({ facilityName: 'Noor Clinic' }));
+    expect(emitter.emitAsync).toHaveBeenCalledWith(
+      'contact_lead.received',
+      expect.objectContaining({ leadId: 'lead-1', fullName: 'Layla Hassan', subject: 'demo' }),
+    );
+  });
+
+  it('REJECTS (never reports success) when the lead cannot be stored, and notifies nobody', async () => {
+    const { svc, emitter, email } = make({ to: 'sales@ziyaratech.test', saveError: new Error('db down') });
+    await expect(svc.submit(dto())).rejects.toThrow('db down');
+    expect(emitter.emitAsync).not.toHaveBeenCalled();
+    expect(email.send).not.toHaveBeenCalled();
+  });
+
+  it('still succeeds when the in-app notification fails after the lead is stored', async () => {
+    const { svc, leads, email } = make({ to: 'sales@ziyaratech.test', emitError: new Error('listener blew up') });
+    await expect(svc.submit(dto())).resolves.toBeUndefined();
+    expect(leads.save).toHaveBeenCalledTimes(1);
+    expect(email.send).toHaveBeenCalled(); // the email path is independent
+  });
+
+  it('a duplicate double-submit neither re-stores nor re-notifies', async () => {
+    const { svc, leads, emitter } = make({ duplicates: 1 });
+    await svc.submit(dto());
+    expect(leads.save).not.toHaveBeenCalled();
+    expect(emitter.emitAsync).not.toHaveBeenCalled();
   });
 });

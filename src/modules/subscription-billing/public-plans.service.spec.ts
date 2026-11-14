@@ -70,7 +70,7 @@ describe('PublicPlansService', () => {
     expect((await service.getCatalog()).currency).toBe('USD');
   });
 
-  it('projects name, price, cycle and custom flag straight from the stored plan', async () => {
+  it('projects name, price and cycle straight from the stored plan', async () => {
     const { service } = build({
       plans: [
         plan({
@@ -79,7 +79,6 @@ describe('PublicPlansService', () => {
           billing_cycle: BillingCycle.CUSTOM,
           custom_cycle_value: 3,
           custom_cycle_unit: CustomCycleUnit.MONTH,
-          is_custom: true,
         }),
       ],
     });
@@ -91,8 +90,9 @@ describe('PublicPlansService', () => {
       billingCycle: BillingCycle.CUSTOM,
       customCycleValue: 3,
       customCycleUnit: CustomCycleUnit.MONTH,
-      isCustom: true,
     });
+    // Private plans are filtered out upstream; the public projection carries no such flag.
+    expect(p).not.toHaveProperty('isCustom');
   });
 
   it('never leaks internals: no is_active, no raw limit columns, no declarations blob', async () => {

@@ -4,6 +4,7 @@
  */
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
+import { getRepositoryToken } from '@nestjs/typeorm';
 
 import {
   createE2eApp,
@@ -18,6 +19,8 @@ import { User } from '../src/entities/Auth&RBAC/User';
 import { UserRole } from '../src/entities/Auth&RBAC/UserRole';
 import { Role } from '../src/entities/Auth&RBAC/Role';
 import { ROLE } from '../src/rbac/rbac.constants';
+import { ContactLead } from '../src/entities/Sales/ContactLead';
+import { InAppNotification } from '../src/entities/Notifications/InAppNotification';
 
 const API = '/api/v1';
 
@@ -25,6 +28,7 @@ describe('POST /public/contact - website enquiries (CR-05) - real Postgres', () 
   let e2e: E2eApp;
   let owner: OwnerFixture;
   let superAdmin: { userId: string; token: string };
+  let support: { userId: string; token: string };
   const marker = `cr05-${randomUUID().slice(0, 8)}`;
   const email = `${marker}@prospect.test`;
 
@@ -44,41 +48,44 @@ describe('POST /public/contact - website enquiries (CR-05) - real Postgres', () 
     e2e = await createE2eApp();
     owner = await createOwnerFixture(e2e, 'contact-owner');
 
-    const role = await e2e.dataSource
-      .getRepository(Role)
-      .createQueryBuilder('r')
-      .where('r.slug = :slug', { slug: ROLE.SUPER_ADMIN })
-      .andWhere('r."tenantId" IS NULL')
-      .getOne();
-    if (!role) throw new Error('Seeded super_admin role not found');
-    const user = await e2e.dataSource.getRepository(User).save(
-      e2e.dataSource.getRepository(User).create({
-        tenant: undefined,
-        email: `${marker}-sa@example.test`,
-        full_name: `E2E ${marker}`,
-        is_active: true,
-      }),
-    );
-    await e2e.dataSource.getRepository(UserRole).save(
-      e2e.dataSource
-        .getRepository(UserRole)
-        .create({ user: { id: user.id } as User, role: { id: role.id } as Role }),
-    );
-    const token = await e2e.jwt.signAsync(
-      { sub: user.id, tenantId: null, type: 'access' },
-      { secret: e2e.config.get<string>('JWT_ACCESS_SECRET', 'dev-access-secret'), expiresIn: '15m' },
-    );
-    superAdmin = { userId: user.id, token };
+    const mkPlatformUser = async (slug: string, tag: string) => {
+      const role = await e2e.dataSource
+        .getRepository(Role)
+        .createQueryBuilder('r')
+        .where('r.slug = :slug', { slug })
+        .andWhere('r."tenantId" IS NULL')
+        .getOne();
+      if (!role) throw new Error(`Seeded ${slug} role not found`);
+      const user = await e2e.dataSource.getRepository(User).save(
+        e2e.dataSource.getRepository(User).create({
+          tenant: undefined,
+          email: `${marker}-${tag}@example.test`,
+          full_name: `E2E ${marker} ${tag}`,
+          is_active: true,
+        }),
+      );
+      await e2e.dataSource.getRepository(UserRole).save(
+        e2e.dataSource
+          .getRepository(UserRole)
+          .create({ user: { id: user.id } as User, role: { id: role.id } as Role }),
+      );
+      const token = await e2e.jwt.signAsync(
+        { sub: user.id, tenantId: null, type: 'access' },
+        { secret: e2e.config.get<string>('JWT_ACCESS_SECRET', 'dev-access-secret'), expiresIn: '15m' },
+      );
+      return { userId: user.id, token };
+    };
+    superAdmin = await mkPlatformUser(ROLE.SUPER_ADMIN, 'sa');
+    support = await mkPlatformUser(ROLE.PLATFORM_SUPPORT, 'cs');
   }, 90_000);
 
   afterAll(async () => {
     await e2e.dataSource.query(`DELETE FROM contact_leads WHERE email = $1`, [email]).catch(() => undefined);
-    if (superAdmin) {
-      await e2e.dataSource
-        .getRepository(UserRole)
-        .delete({ user: { id: superAdmin.userId } })
-        .catch(() => undefined);
-      await e2e.dataSource.getRepository(User).delete({ id: superAdmin.userId }).catch(() => undefined);
+    for (const u of [superAdmin, support]) {
+      if (!u) continue;
+      await e2e.dataSource.query(`DELETE FROM in_app_notifications WHERE recipient_user_id = $1`, [u.userId]).catch(() => undefined);
+      await e2e.dataSource.getRepository(UserRole).delete({ user: { id: u.userId } }).catch(() => undefined);
+      await e2e.dataSource.getRepository(User).delete({ id: u.userId }).catch(() => undefined);
     }
     if (owner) await cleanupTenant(e2e, owner.tenantId).catch(() => undefined);
     await e2e.app.close();
@@ -129,7 +136,7 @@ describe('POST /public/contact - website enquiries (CR-05) - real Postgres', () 
     expect(await rows()).toHaveLength(2);
   });
 
-  it('the list is super-admin only', async () => {
+  it('the list is for platform customer service and super admin only', async () => {
     expect((await http().get(`${API}/platform/contact-leads`)).status).toBe(401);
     expect(
       (await http().get(`${API}/platform/contact-leads`).set(...authHeader(owner.token))).status,
@@ -138,13 +145,73 @@ describe('POST /public/contact - website enquiries (CR-05) - real Postgres', () 
     const res = await http().get(`${API}/platform/contact-leads?limit=100`).set(...authHeader(superAdmin.token));
     expect(res.status).toBe(200);
     expect(res.body.data.filter((l: { email: string }) => l.email === email)).toHaveLength(2);
+
+    // Platform customer service (platform_support) can read them too.
+    const cs = await http().get(`${API}/platform/contact-leads?limit=100`).set(...authHeader(support.token));
+    expect(cs.status).toBe(200);
+    expect(cs.body.data.filter((l: { email: string }) => l.email === email)).toHaveLength(2);
   });
 
-  it('a super-admin can mark an enquiry handled; an unknown id is 404', async () => {
+  it('routes every stored enquiry to customer service AND super admin as an in-app notification, never to a clinic user', async () => {
+    const forUser = async (userId: string) => {
+      const deadline = Date.now() + 10_000;
+      let rows: InAppNotification[] = [];
+      while (Date.now() < deadline) {
+        rows = (await e2e.dataSource
+          .getRepository(InAppNotification)
+          .createQueryBuilder('n')
+          .where('n.recipient_user_id = :userId', { userId })
+          .andWhere('n.key = :key', { key: 'CONTACT_LEAD_RECEIVED' })
+          .getMany()).filter((n) => JSON.stringify(n).includes(marker));
+        if (rows.length >= 2) return rows;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      return rows;
+    };
+    for (const who of [superAdmin, support]) {
+      const rows = await forUser(who.userId);
+      // two distinct leads were stored (first submit + signed-in submit) -> two notifications, no duplicate for the double-click
+      expect(rows).toHaveLength(2);
+      expect(rows[0].link_url).toBe('/support-desk/contact-leads');
+    }
+    const clinicRows = await e2e.dataSource.query(
+      `SELECT 1 FROM in_app_notifications WHERE recipient_user_id = $1 AND key = 'CONTACT_LEAD_RECEIVED'`,
+      [owner.userId],
+    );
+    expect(clinicRows).toHaveLength(0);
+  });
+
+  it('does NOT report success when the enquiry cannot be stored: 5xx, nothing saved, nobody notified', async () => {
+    const repo = e2e.app.get(getRepositoryToken(ContactLead));
+    const spy = jest.spyOn(repo, 'save').mockRejectedValueOnce(new Error('simulated db outage'));
+    const failMsg = `${marker} this one must fail`;
+    const notifBefore = await e2e.dataSource.query(
+      `SELECT count(*)::int AS n FROM in_app_notifications WHERE key = 'CONTACT_LEAD_RECEIVED' AND recipient_user_id = $1`,
+      [superAdmin.userId],
+    );
+    const res = await http().post(`${API}/public/contact`).send(body({ message: failMsg }));
+    spy.mockRestore();
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(res.body).not.toEqual({ received: true });
+    const stored = await e2e.dataSource.query(`SELECT 1 FROM contact_leads WHERE message = $1`, [failMsg]);
+    expect(stored).toHaveLength(0);
+    await new Promise((r) => setTimeout(r, 500));
+    const notifAfter = await e2e.dataSource.query(
+      `SELECT count(*)::int AS n FROM in_app_notifications WHERE key = 'CONTACT_LEAD_RECEIVED' AND recipient_user_id = $1`,
+      [superAdmin.userId],
+    );
+    expect(notifAfter[0].n).toBe(notifBefore[0].n);
+  });
+
+  it('customer service and a super-admin can mark an enquiry handled; an unknown id is 404', async () => {
     const [row] = await rows();
     const ok = await http().post(`${API}/platform/contact-leads/${row.id}/handled`).set(...authHeader(superAdmin.token));
     expect([200, 201]).toContain(ok.status);
     expect((await rows())[0].status).toBe('handled');
+    const [second] = (await rows()).filter((r: { status: string }) => r.status === 'new');
+    const viaCs = await http().post(`${API}/platform/contact-leads/${second.id}/handled`).set(...authHeader(support.token));
+    expect([200, 201]).toContain(viaCs.status);
+    expect((await http().post(`${API}/platform/contact-leads/${second.id}/handled`).set(...authHeader(owner.token))).status).toBe(403);
 
     const missing = await http()
       .post(`${API}/platform/contact-leads/${randomUUID()}/handled`)

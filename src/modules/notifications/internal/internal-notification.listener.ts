@@ -11,6 +11,11 @@ import {
 } from '../../../events/support-ticket.events';
 
 import {
+  CONTACT_LEAD_EVENT,
+  type ContactLeadReceivedEvent,
+} from '../../../events/contact-lead.events';
+
+import {
   TENANT_EVENT,
   type TenantVerificationSubmittedEvent,
 } from '../../../events/tenant.events';
@@ -53,6 +58,23 @@ import { preview } from './notification-catalog';
 @Injectable()
 export class InternalNotificationListener {
   constructor(private readonly notifications: InternalNotificationService) {}
+
+  // ───────────────────────────── Public contact form ──────────────────────── //
+
+  @OnEvent(CONTACT_LEAD_EVENT.RECEIVED)
+  async onContactLeadReceived(event: ContactLeadReceivedEvent): Promise<void> {
+    await this.notifications.emit('CONTACT_LEAD_RECEIVED', {
+      // PLATFORM scope: a prospect belongs to no clinic.
+      tenantId: null,
+      actorUserId: null,
+      variables: {
+        senderName: event.fullName,
+        subject: event.subject,
+        preview: preview(event.message),
+      },
+      refs: { leadId: event.leadId },
+    });
+  }
 
   // ───────────────────────────── Support tickets ──────────────────────────── //
 

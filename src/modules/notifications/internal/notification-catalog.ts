@@ -278,6 +278,41 @@ export const NOTIFICATION_CATALOG = {
     },
   },
 
+  /**
+   * A visitor submitted the public Contact Us form. Before this key the only signal was an email
+   * to `CONTACT_LEADS_TO` — an env var that no environment template sets — so the enquiry sat in
+   * `contact_leads` with nobody told. Recipients are the same set as a new ticket: platform
+   * customer service (`platform_support`) and super admin (wildcard).
+   */
+  CONTACT_LEAD_RECEIVED: {
+    scope: NOTIFICATION_SCOPE.PLATFORM,
+    category: NOTIFICATION_CATEGORY.SUPPORT,
+    priority: NOTIFICATION_PRIORITY.NORMAL,
+    recipients: platformPermission(PERMISSION.PLATFORM_SUPPORT_TICKETS_READ),
+    // A prospect has no other channel: a muted lead is a lost lead.
+    mandatory: true,
+    variables: ['senderName', 'subject', 'preview'],
+    dedupe: (ctx) => {
+      const leadId = ref(ctx, 'leadId');
+      return leadId ? `contact-lead:${leadId}` : null;
+    },
+    link: () => '/support-desk/contact-leads',
+    entity: (ctx) => ({
+      type: 'ContactLead',
+      id: ref(ctx, 'leadId') ?? undefined,
+    }),
+    render: {
+      en: (v) => ({
+        title: `New website enquiry from ${v.senderName}`,
+        body: `Subject: ${v.subject} — ${v.preview}`,
+      }),
+      ar: (v) => ({
+        title: `رسالة جديدة من الموقع من ${v.senderName}`,
+        body: `الموضوع: ${v.subject} — ${v.preview}`,
+      }),
+    },
+  },
+
   /** A clinic replying is waiting on support, exactly as support replying is. */
   SUPPORT_TICKET_CUSTOMER_REPLIED: {
     scope: NOTIFICATION_SCOPE.PLATFORM,

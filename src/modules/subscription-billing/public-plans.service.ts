@@ -40,8 +40,6 @@ export interface PublicPlan {
   billingCycle: BillingCycle;
   customCycleValue: number | null;
   customCycleUnit: CustomCycleUnit | null;
-  /** Negotiated / enterprise plan — the site points these at sales, not checkout. */
-  isCustom: boolean;
   limits: PublicPlanLimit[];
   features: PublicPlanFeature[];
 }
@@ -125,7 +123,6 @@ export class PublicPlansService {
       billingCycle: plan.billing_cycle,
       customCycleValue: plan.custom_cycle_value ?? null,
       customCycleUnit: plan.custom_cycle_unit ?? null,
-      isCustom: plan.is_custom,
       limits: this.limits(plan),
       features: defs
         .filter((d) => {
