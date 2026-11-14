@@ -51,20 +51,16 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # HIGH/CRITICAL misconfigurations in Terraform and the Dockerfile fail the job. A reviewed exception goes
-      # in .trivyignore with a comment saying why (never a blanket skip).
-      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: config
-          scan-ref: .
-          # Same reviewed exceptions terraform.yml applies (path-scoped, each with a statement). The `*modules*`
-          # globs in the file match from the repo root as well as from infra/terraform.
-          trivyignores: infra/terraform/.trivyignore.yaml
-          # Same trivy as terraform.yml (0.57.1): the ignore file's AVD-* ids and path globs are written for it.
-          version: v0.57.1
-          severity: HIGH,CRITICAL
-          exit-code: "1"
-          format: sarif
-          output: trivy-config.sarif
+      # in infra/terraform/.trivyignore.yaml with a statement saying why (never a blanket skip).
+      # Same trivy as terraform.yml (0.57.1): the ignore file's AVD-* ids and path globs are written for it. It is run
+      # from the Docker Hub image, NOT through trivy-action's `version:` input: that installs the binary from GitHub
+      # Releases, and the v0.57.1 release assets are gone (404), so the install step failed before any scan ran.
+      - name: IaC misconfiguration scan (HIGH/CRITICAL fail the job)
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src aquasec/trivy:0.57.1 config . \
+            --ignorefile infra/terraform/.trivyignore.yaml \
+            --severity HIGH,CRITICAL --exit-code 1 \
+            --format sarif --output trivy-config.sarif
       - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         if: always() && hashFiles('trivy-config.sarif') != ''
         with:
@@ -86,6 +82,9 @@ jobs:
         with:
           image-ref: zt-backend:scan
           severity: HIGH,CRITICAL
+          # Without this, SARIF output reports ALL severities and `exit-code` then fails the job on a MEDIUM/LOW
+          # finding too; the policy is HIGH/CRITICAL only (lower severities still reach code scanning).
+          limit-severities-for-sarif: true
           ignore-unfixed: true
           exit-code: "1"
           format: sarif

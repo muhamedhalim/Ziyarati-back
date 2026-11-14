@@ -110,3 +110,5 @@ e0ed8c849650d935b3b5b7ca167a3ac8becc5fbb:test/utils/tap-e2e-booking.setup.ts:str
 f7105967e73e882c7787b942863fd60fe4a9c9e7:infra/terraform/modules/log-protection/tests/log-protection.tftest.hcl:jwt:81
 f7105967e73e882c7787b942863fd60fe4a9c9e7:src/modules/notifications/notification-log.service.spec.ts:jwt:27
 fba265167540ac4a95f369d24a9e1822856d488e:tests/load/lab/shim-run.mjs:generic-api-key:43
+# Reviewed 2026-11-14: developer-docs.examples.ts:20 `key: '0c1d2e3f-4a5b-4c6d-8e7f-8091a2b3c4d5'` is a fabricated sequential-hex example UUID in the public API docs examples (not a credential).
+7b7bc16530a88b843d16df327f8ff4e03a4dd426:src/modules/platform/developer-docs/developer-docs.examples.ts:generic-api-key:20
