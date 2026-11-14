@@ -251,7 +251,9 @@ describe('EmailService — credential tokens never leak into job ids, logs or em
       tenantId: 't1',
     });
 
-    const line = String(err.mock.calls[0][0]);
+    // P2-1: the failure is now a structured record ({ event, message, ... }), not a bare string.
+    const line = JSON.stringify(err.mock.calls[0][0]);
+    expect(line).toContain('email.send.failed');
     expect(line).toContain('redis down');
     expect(line).not.toContain('secret.person@clinic.com');
     expect(line).not.toContain(RAW);

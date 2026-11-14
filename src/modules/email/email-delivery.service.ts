@@ -12,6 +12,7 @@ import { EmailSendJob } from '../../queue/job-data.interface';
 import { EmailProviderFactory } from './providers/email-provider.factory';
 import { EMAIL_BRAND_NAME, resolveEmailConfig } from './email.config';
 import { renderEmail } from './email.templates';
+import { LOG_EVENT } from '../../common/logging/log-events';
 import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
 import { parseTrialMessageEmailKey } from '../subscription-billing/trial-engagement-keys';
 
@@ -126,6 +127,14 @@ export class EmailDeliveryService {
       // A provider error can echo the recipient address; this reason ends up in
       // BullMQ's failedReason (Redis) and the logs, so it is scrubbed first.
       const reason = scrubFailureReason(result.error ?? 'unknown provider error', 300);
+      // P2-1 / MON-07: the declared-but-never-emitted event. No recipient address, template and provider only.
+      this.logger.warn({
+        event: LOG_EVENT.EMAIL_SEND_FAILED,
+        message: `Email delivery failed (template=${job.template}, provider=${provider.name}, transient=${Boolean(result.transient)})`,
+        template: job.template,
+        provider: provider.name,
+        transient: Boolean(result.transient),
+      });
       if (result.transient) {
         // Re-throw so BullMQ retries with the configured backoff.
         throw new Error(scrubFailureReason(result.error ?? 'Transient email delivery failure'));

@@ -71,14 +71,19 @@ describe('ReputationGuardService (T135, FR-E019)', () => {
       await expect(service.assertNotSuspended('t1')).resolves.toBeUndefined();
     });
 
-    it('throws (blocking dispatch) for a suspended tenant, and logs an "ALERT" for the platform', async () => {
+    it('throws (blocking dispatch) for a suspended tenant and logs a structured event WITHOUT the payments "ALERT:" token', async () => {
       setup(100, 20, 0);
-      const errorSpy = jest.spyOn((service as any).logger, 'error');
+      const warnSpy = jest.spyOn((service as any).logger, 'warn');
 
       await expect(service.assertNotSuspended('t1')).rejects.toBeInstanceOf(
         AppError,
       );
-      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('ALERT'));
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ event: 'campaign.sending.suspended' }),
+      );
+      // MON-06: the payments alarm filter matches the literal text "ALERT:" on every log line.
+      const logged = JSON.stringify(warnSpy.mock.calls);
+      expect(logged).not.toContain('ALERT:');
     });
   });
 });

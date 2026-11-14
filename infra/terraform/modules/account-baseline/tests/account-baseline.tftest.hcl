@@ -155,3 +155,52 @@ run "security_log_alarms_cover_console_failures_and_unauthorized_calls" {
     error_message = "Burst alarms use their own thresholds; root/IAM alarms stay at a single event"
   }
 }
+
+run "p2_detection_services_are_opt_in" {
+  command = plan
+
+  assert {
+    condition     = length(aws_config_configuration_recorder.this) == 0 && length(aws_securityhub_account.this) == 0 && length(aws_inspector2_enabler.ecr) == 0
+    error_message = "Config, Security Hub and Inspector must stay off unless enable_detection_services is set"
+  }
+}
+
+run "p2_detection_services_when_enabled_record_a_scoped_set_only" {
+  command = plan
+
+  variables {
+    enable_detection_services = true
+  }
+
+  assert {
+    condition     = length(aws_config_configuration_recorder.this) == 1 && one(aws_config_configuration_recorder.this[0].recording_group).all_supported == false
+    error_message = "The Config recorder must be scoped, not 'all resources'"
+  }
+
+  assert {
+    condition     = one(aws_securityhub_account.this).enable_default_standards == false
+    error_message = "Only the explicitly subscribed standard may be enabled"
+  }
+}
+
+run "p3_cost_allocation_tags_are_opt_in_and_cover_the_three_keys" {
+  command = plan
+
+  assert {
+    condition     = length(aws_ce_cost_allocation_tag.this) == 0
+    error_message = "Cost-allocation tags are opt-in"
+  }
+}
+
+run "p3_cost_allocation_tags_when_enabled" {
+  command = plan
+
+  variables {
+    enable_cost_allocation_tags = true
+  }
+
+  assert {
+    condition     = toset(keys(aws_ce_cost_allocation_tag.this)) == toset(["Project", "Environment", "Component"])
+    error_message = "Project, Environment and Component must be activated"
+  }
+}

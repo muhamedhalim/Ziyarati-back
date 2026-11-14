@@ -1,6 +1,6 @@
 # Bounded migrations (P3-03)
 
-Status: code complete, unit- and script-tested offline. **`MIGRATIONS_ON_BOOT` is NOT switched off in production.**
+Status: code complete, unit- and script-tested offline. **`MIGRATIONS_ON_BOOT=false` is set in `environments/production/terraform.tfvars` (P1-8, 2026-11-14) and takes effect with the next gated Terraform apply.** The 2026-11-12 deploy ran the migrate task (exit 0) and the roll end to end, which is this document's own precondition below.
 
 ## What was wrong (W11)
 

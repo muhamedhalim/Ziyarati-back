@@ -83,6 +83,9 @@ resource "aws_elasticache_replication_group" "this" {
   auto_minor_version_upgrade = true
   apply_immediately          = false
 
+  # P1-6 / MON-05: failover, replacement and snapshot events reach the infra-events topic.
+  notification_topic_arn = var.notification_topic_arn
+
   log_delivery_configuration {
     destination      = aws_cloudwatch_log_group.slow.name
     destination_type = "cloudwatch-logs"

@@ -246,3 +246,51 @@ variable "enable_backup_freshness_alarm" {
   type        = bool
   default     = false
 }
+
+# ── P1 additions (infra audit 2026-11-13) ───────────────────────────────────
+variable "enable_renewal_alarms" {
+  description = "P1-4 / MON-03: alarm when the daily subscription renewal run is missing and on declined renewals. Enable together with TAP_RECURRING_ENABLED, AFTER the image that emits subscription.renewal.* is live (a missing event is treated as breaching)."
+  type        = bool
+  default     = false
+}
+
+variable "enable_queue_emf_alarms" {
+  description = "P1-3 / A6: alarm on the QueueWaiting*/QueueOldestWaitingAgeSeconds metrics the worker emits (EMF). Enable only after the worker image that emits them is live."
+  type        = bool
+  default     = false
+}
+
+variable "queue_backlog_warning" {
+  description = "A6: waiting jobs in the busiest queue that raise the backlog warning (3 consecutive 5-minute periods)."
+  type        = number
+  default     = 500
+}
+
+variable "queue_oldest_age_seconds" {
+  description = "A6: age in seconds of the oldest waiting job that raises the critical alarm (2 consecutive 5-minute periods)."
+  type        = number
+  default     = 600
+}
+
+variable "enable_synthetics_canary" {
+  description = "P1-5 / A9: CloudWatch Synthetics canary that calls the public health and readiness endpoints every 5 minutes (about USD 10/month)."
+  type        = bool
+  default     = false
+}
+
+variable "canary_runtime_version" {
+  description = "Synthetics runtime. Verify it is still offered (aws synthetics describe-runtime-versions) before applying."
+  type        = string
+  default     = "syn-nodejs-puppeteer-9.1"
+}
+
+variable "canary_health_path" {
+  type    = string
+  default = "/api/v1/health"
+}
+
+variable "canary_readiness_path" {
+  description = "Readiness endpoint (database + Redis). Must be reachable without credentials."
+  type        = string
+  default     = "/api/v1/system/health/readiness"
+}

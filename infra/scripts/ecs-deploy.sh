@@ -13,6 +13,8 @@
 # 4. verify-deployed-image.sh: both services run exactly this tag (single COMPLETED
 #    deployment, all tasks up, ECR digest == the digest CI pushed).
 # 5. Smoke-test liveness + readiness through the public ALB.
+#    If step 4 or 5 fails, both services are put back on the revisions that were running before
+#    (rollback_services; ROLLBACK_ON_FAILURE=off disables it).
 #
 # Needs: aws cli v2, jq, curl. Credentials: the zt-<env>-github-deploy role.
 set -euo pipefail
@@ -49,6 +51,12 @@ log "image ${IMAGE} (${IMAGE_DIGEST})"
 #   warn              - the same conditions are reported but do not block
 #   skip              - set by the workflow when an existing image_tag is redeployed (rollback)
 bash "$(dirname "$0")/ecr-scan-gate.sh" "$IMAGE_DIGEST" "${IMAGE_SCAN_GATE:-enforce}"
+
+# P2-8 / SEC-05: HIGH findings, against the reviewed allow-list (ecr-high-allowlist.txt). IMAGE_HIGH_GATE is
+# off | warn | enforce; the workflow starts it at "warn". Skipped for a rollback, like the CRITICAL gate.
+if [[ "${IMAGE_SCAN_GATE:-enforce}" != "skip" ]]; then
+  bash "$(dirname "$0")/ecr-high-gate.sh" "$IMAGE_DIGEST" "${IMAGE_HIGH_GATE:-off}"
+fi
 
 register_with_image() {
   local family="$1"
@@ -116,6 +124,43 @@ elif [[ "$MIGRATE_RC" != "0" ]]; then
 fi
 log "migrations applied"
 
+# P1-8 / CICD-01: remember what is running NOW, so a failure AFTER the rollout (digest check, smoke test)
+# can put it back. The ECS circuit breaker only covers tasks that never become healthy; a revision that
+# starts fine but fails readiness would otherwise stay live. Disable with ROLLBACK_ON_FAILURE=off.
+PREV_API_TD="$(aws ecs describe-services --cluster "$CLUSTER" --services "${CLUSTER}-api" \
+  --query 'services[0].taskDefinition' --output text 2>/dev/null || true)"
+PREV_WORKER_TD="$(aws ecs describe-services --cluster "$CLUSTER" --services "${CLUSTER}-worker" \
+  --query 'services[0].taskDefinition' --output text 2>/dev/null || true)"
+
+# Re-point both services at the revisions captured above and wait (bounded) until they are PRIMARY +
+# COMPLETED. Migrations are NOT undone: every migration must stay backward-compatible with the previous image.
+rollback_services() {
+  local why="$1"
+  if [[ "${ROLLBACK_ON_FAILURE:-on}" != "on" ]]; then
+    log "${why} - ROLLBACK_ON_FAILURE is off; the new revision stays live."
+    return 1
+  fi
+  if ! [[ "$PREV_API_TD" == arn:* && "$PREV_WORKER_TD" == arn:* ]]; then
+    log "${why} - no previous revision was captured; cannot roll back automatically."
+    return 1
+  fi
+  if [[ "$PREV_API_TD" == "$API_TD" && "$PREV_WORKER_TD" == "$WORKER_TD" ]]; then
+    log "${why} - the previous revisions are the ones that just failed; nothing to roll back to."
+    return 1
+  fi
+  log "${why} - ROLLING BACK to ${PREV_API_TD##*/} / ${PREV_WORKER_TD##*/}"
+  aws ecs update-service --cluster "$CLUSTER" --service "${CLUSTER}-api" \
+    --task-definition "$PREV_API_TD" --query 'service.serviceName' --output text >/dev/null
+  aws ecs update-service --cluster "$CLUSTER" --service "${CLUSTER}-worker" \
+    --task-definition "$PREV_WORKER_TD" --query 'service.serviceName' --output text >/dev/null
+  if bash "$(dirname "$0")/wait-ecs-rollout.sh" "$CLUSTER" "${CLUSTER}-api=${PREV_API_TD}" "${CLUSTER}-worker=${PREV_WORKER_TD}"; then
+    log "ROLLBACK COMPLETE: back on ${PREV_API_TD##*/} / ${PREV_WORKER_TD##*/}. This deploy still FAILED."
+  else
+    log "ROLLBACK DID NOT COMPLETE - act now: aws ecs describe-services --cluster ${CLUSTER} --services ${CLUSTER}-api ${CLUSTER}-worker"
+  fi
+  return 0
+}
+
 # ── Roll services ───────────────────────────────────────────────────────────
 aws ecs update-service --cluster "$CLUSTER" --service "${CLUSTER}-api" \
   --task-definition "$API_TD" --query 'service.serviceName' --output text >/dev/null
@@ -150,14 +195,21 @@ fi
 
 # ── Prove ECS runs the image this run shipped (tag, completed rollout, digest) ──
 # EXPECTED_IMAGE_DIGEST is exported by the workflow after the push; empty on a rollback.
-bash "$(dirname "$0")/verify-deployed-image.sh" "$ENV" "$TAG" "${EXPECTED_IMAGE_DIGEST:-}"
+if ! bash "$(dirname "$0")/verify-deployed-image.sh" "$ENV" "$TAG" "${EXPECTED_IMAGE_DIGEST:-}"; then
+  rollback_services "IMAGE VERIFICATION FAILED" || true
+  exit 1
+fi
 
 # ── Smoke test through the public entry point ───────────────────────────────
-curl -fsS --retry 5 --retry-delay 5 "${API_URL}/api/v1/health" >/dev/null
-READY="$(curl -fsS --retry 5 --retry-delay 5 "${API_URL}/api/v1/system/health/readiness")"
-STATUS="$(jq -r '.status // .data.status // empty' <<<"$READY")"
+if ! curl -fsS --retry 5 --retry-delay 5 "${API_URL}/api/v1/health" >/dev/null; then
+  rollback_services "SMOKE TEST FAILED (liveness unreachable)" || true
+  exit 1
+fi
+READY="$(curl -fsS --retry 5 --retry-delay 5 "${API_URL}/api/v1/system/health/readiness" || true)"
+STATUS="$(jq -r '.status // .data.status // empty' <<<"$READY" 2>/dev/null || true)"
 if [[ "$STATUS" != "ok" && "$STATUS" != "busy" ]]; then
-  log "readiness not ok: ${READY}"
+  log "readiness not ok: ${READY:-<no response>}"
+  rollback_services "SMOKE TEST FAILED (readiness)" || true
   exit 1
 fi
 log "deployed ${TAG} — readiness ${STATUS}"

@@ -85,6 +85,28 @@ function assertKnownNodeEnv(): void {
   }
 }
 
+/**
+ * P2-3 / LOG-02: one JSON object per line, like the API and worker, so the migrate task's log group can be
+ * searched and alarmed the same way. The human-readable text stays in `message`.
+ */
+function emit(
+  level: 'info' | 'error',
+  event: string,
+  message: string,
+  fields: Record<string, unknown> = {},
+): void {
+  const line = JSON.stringify({
+    timestamp: new Date().toISOString(),
+    level,
+    service: 'migrate',
+    event,
+    message,
+    ...fields,
+  });
+  if (level === 'error') console.error(line);
+  else console.log(line);
+}
+
 async function main(): Promise<void> {
   const command = parseCommand(process.argv);
   assertKnownNodeEnv();
@@ -93,8 +115,11 @@ async function main(): Promise<void> {
     throw new Error('DATABASE_URL is not set — cannot run migrations.');
   }
 
-  console.log(
+  emit(
+    'info',
+    'migrate.started',
     `[migrate] command=${command} database=${safeTarget()} nodeEnv=${process.env.NODE_ENV ?? 'undefined'}`,
+    { command },
   );
 
   await AppDataSource.initialize();
@@ -103,10 +128,13 @@ async function main(): Promise<void> {
       // `showMigrations()` prints the applied/pending table itself and returns
       // true when at least one migration is still pending.
       const pending = await AppDataSource.showMigrations();
-      console.log(
+      emit(
+        'info',
+        'migrate.status',
         pending
           ? '[migrate] result: PENDING migrations exist.'
           : '[migrate] result: schema is up to date, nothing pending.',
+        { pending },
       );
       return;
     }
@@ -115,7 +143,7 @@ async function main(): Promise<void> {
       await withMigrationAdvisoryLock(AppDataSource, () =>
         AppDataSource.undoLastMigration(),
       );
-      console.log('[migrate] reverted the most recently applied migration.');
+      emit('info', 'migrate.reverted', '[migrate] reverted the most recently applied migration.');
       return;
     }
 
@@ -123,12 +151,12 @@ async function main(): Promise<void> {
       AppDataSource.runMigrations(),
     );
     if (applied.length === 0) {
-      console.log('[migrate] no pending migrations — schema already current.');
+      emit('info', 'migrate.applied', '[migrate] no pending migrations — schema already current.', { applied: 0 });
     } else {
       for (const migration of applied) {
-        console.log(`[migrate]   applied ${migration.name}`);
+        emit('info', 'migrate.migration_applied', `[migrate]   applied ${migration.name}`, { migration: migration.name });
       }
-      console.log(`[migrate] applied ${applied.length} migration(s).`);
+      emit('info', 'migrate.applied', `[migrate] applied ${applied.length} migration(s).`, { applied: applied.length });
     }
   } finally {
     await AppDataSource.destroy();
@@ -137,13 +165,14 @@ async function main(): Promise<void> {
 
 main()
   .then(() => {
-    console.log('[migrate] done.');
+    emit('info', 'migrate.completed', '[migrate] done.');
     process.exit(0);
   })
   .catch((err: unknown) => {
     // LSA-01/LSA-12: a driver message can quote a row value
     // (`invalid input syntax …: "<value>"`) — scrub by shape before printing.
-    console.error(`[migrate] FAILED: ${scrubFailureReason(err, 2_000)}`);
-    if (err instanceof Error && err.stack) console.error(scrubText(err.stack));
+    emit('error', 'migrate.failed', `[migrate] FAILED: ${scrubFailureReason(err, 2_000)}`, {
+      stack: err instanceof Error && err.stack ? scrubText(err.stack) : undefined,
+    });
     process.exit(1);
   });

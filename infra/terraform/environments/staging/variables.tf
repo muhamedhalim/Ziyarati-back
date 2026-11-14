@@ -173,3 +173,9 @@ variable "external_health_check_regions" {
   type        = list(string)
   default     = []
 }
+
+variable "enable_aws_backup_plan" {
+  description = "P3-3: AWS Backup plan for the database (off in staging: the instance is stopped most of the time)"
+  type        = bool
+  default     = true
+}

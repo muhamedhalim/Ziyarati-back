@@ -17,6 +17,7 @@ import { eventsConnectionOptions } from '../queue/redis.config';
 import { QueueService } from '../queue/queue.service';
 import { MetricsService } from '../metrics/metrics.service';
 import { LOG_EVENT } from '../common/logging/log-events';
+import { resolveLogEnv } from '../common/logging/log-config';
 
 /**
  * Centralized queue observability via BullMQ QueueEvents. One listener per queue
@@ -129,16 +130,80 @@ export class QueueMonitorService implements OnModuleInit, OnModuleDestroy {
   private async reportQueueDepths(): Promise<void> {
     try {
       const counts = await this.queue.queueCounts();
+      let waitingTotal = 0;
+      let waitingMax = 0;
       for (const [name, byState] of Object.entries(counts)) {
         for (const [state, value] of Object.entries(byState)) {
           this.metrics.setQueueDepth(name, state, value);
         }
+        if (!DLQ_QUEUES.includes(name as QueueName)) {
+          const waiting = byState.waiting ?? 0;
+          waitingTotal += waiting;
+          waitingMax = Math.max(waitingMax, waiting);
+        }
       }
+      const oldestAgeSeconds = await this.oldestWaitingAgeSeconds();
+      this.emitQueueMetrics(waitingTotal, waitingMax, oldestAgeSeconds);
     } catch (err) {
       this.logger.error(
         `Queue depth metrics poll failed: ${(err as Error)?.message}`,
       );
     }
+  }
+
+  /**
+   * Age in seconds of the oldest job still waiting in any processed queue (0 when none).
+   * One LRANGE-sized read per queue; DLQ parks are excluded (nothing consumes them).
+   */
+  private async oldestWaitingAgeSeconds(): Promise<number> {
+    let oldest = 0;
+    const now = Date.now();
+    for (const name of QueueMonitorService.EVENT_QUEUES) {
+      try {
+        // BullMQ pushes new waiting jobs at the head, so the last entry is the oldest.
+        const [job] = await this.queue.queue(name).getWaiting(-1, -1);
+        if (job?.timestamp) {
+          oldest = Math.max(oldest, Math.max(0, (now - job.timestamp) / 1000));
+        }
+      } catch {
+        // a single queue failing to answer must not hide the others
+      }
+    }
+    return Math.round(oldest);
+  }
+
+  /**
+   * CloudWatch Embedded Metric Format line (P1-3 / A6). Three account-wide metrics with NO dimension,
+   * so the cost stays at three custom metrics instead of one per queue.
+   */
+  private emitQueueMetrics(
+    waitingTotal: number,
+    waitingMax: number,
+    oldestAgeSeconds: number,
+  ): void {
+    // Off in unit tests (no CloudWatch agent there) and when explicitly disabled.
+    if (process.env.QUEUE_EMF_METRICS === 'false' || resolveLogEnv() === 'test') return;
+    const line = {
+      _aws: {
+        Timestamp: Date.now(),
+        CloudWatchMetrics: [
+          {
+            Namespace: `ZiyaraTech/${resolveLogEnv()}`,
+            Dimensions: [[]],
+            Metrics: [
+              { Name: 'QueueWaitingTotal', Unit: 'Count' },
+              { Name: 'QueueWaitingMax', Unit: 'Count' },
+              { Name: 'QueueOldestWaitingAgeSeconds', Unit: 'Seconds' },
+            ],
+          },
+        ],
+      },
+      QueueWaitingTotal: waitingTotal,
+      QueueWaitingMax: waitingMax,
+      QueueOldestWaitingAgeSeconds: oldestAgeSeconds,
+    };
+    process.stdout.write(`${JSON.stringify(line)}
+`);
   }
 
   /** Polls every DLQ this worker parks jobs into (all four — see `DLQ_QUEUES`). */

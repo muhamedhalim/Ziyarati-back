@@ -161,3 +161,59 @@ run "air_gapped_copy_adds_one_copy_action_and_no_dr" {
     error_message = "Exactly one copy action (to the isolated vault) is expected"
   }
 }
+
+run "uploads_backup_and_restore_testing_are_opt_in" {
+  command = plan
+
+  providers = {
+    aws    = aws
+    aws.dr = aws.dr
+  }
+
+  assert {
+    condition     = length(aws_backup_plan.s3) == 0 && length(aws_backup_restore_testing_plan.rds) == 0
+    error_message = "S3 backup and restore testing must be off by default"
+  }
+}
+
+run "uploads_backup_has_its_own_plan_without_a_copy_rule" {
+  command = plan
+
+  variables {
+    s3_bucket_arns         = ["arn:aws:s3:::zt-test-uploads"]
+    enable_restore_testing = true
+  }
+
+  providers = {
+    aws    = aws
+    aws.dr = aws.dr
+  }
+
+  assert {
+    condition     = length(aws_backup_plan.s3) == 1 && length(one(aws_backup_plan.s3[0].rule).copy_action) == 0
+    error_message = "The uploads plan must exist and carry no copy action"
+  }
+
+  assert {
+    condition     = length(aws_backup_restore_testing_plan.rds) == 1 && one(aws_backup_restore_testing_plan.rds[0].recovery_point_selection).algorithm == "LATEST_WITHIN_WINDOW"
+    error_message = "The restore-testing plan must restore the latest recovery point"
+  }
+}
+
+run "p3_protect_rds_false_keeps_plan_but_selects_nothing" {
+  command = plan
+
+  variables {
+    protect_rds = false
+  }
+
+  providers = {
+    aws    = aws
+    aws.dr = aws.dr
+  }
+
+  assert {
+    condition     = length(aws_backup_selection.rds) == 0 && aws_backup_plan.this.name == "zt-test-daily-dr"
+    error_message = "The plan and vault must remain, with no RDS selection"
+  }
+}

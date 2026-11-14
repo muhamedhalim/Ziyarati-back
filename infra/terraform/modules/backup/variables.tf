@@ -54,6 +54,36 @@ variable "air_gapped_max_retention_days" {
   default     = 35
 }
 
+variable "protect_rds" {
+  description = "P3-3: select the RDS instance in the daily plan. False leaves the plan and vault in place with nothing selected (an on-demand environment whose database is stopped)."
+  type        = bool
+  default     = true
+}
+
+variable "s3_bucket_arns" {
+  description = "P2-4 / BDR-04: buckets (patient uploads) to back up with AWS Backup into the primary vault. Empty = none. Versioning must be enabled on each."
+  type        = list(string)
+  default     = []
+}
+
+variable "enable_restore_testing" {
+  description = "P2-4 / BDR-02: monthly AWS Backup restore test of the latest RDS recovery point into a throwaway instance (needs restore_testing_subnet_group_name and restore_testing_security_group_ids)."
+  type        = bool
+  default     = false
+}
+
+variable "restore_testing_subnet_group_name" {
+  description = "DB subnet group the throwaway restore lands in (the private data subnets)."
+  type        = string
+  default     = ""
+}
+
+variable "restore_testing_security_group_ids" {
+  description = "Security groups for the throwaway restore (the RDS security group: no inbound from the internet)."
+  type        = list(string)
+  default     = []
+}
+
 variable "vault_lock_enabled" {
   description = "Apply a governance-mode vault lock to the primary vault (reversible; no changeable_for_days)."
   type        = bool

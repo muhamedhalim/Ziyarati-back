@@ -505,3 +505,45 @@ variable "dmarc_pct" {
   type        = number
   default     = 100
 }
+
+variable "enable_queue_emf_alarms" {
+  description = "P1-3 / A6: alarm on the queue backlog metrics the worker emits (EMF). Safe before the image is live (missing data does not breach)."
+  type        = bool
+  default     = false
+}
+
+variable "enable_synthetics_canary" {
+  description = "P1-5 / A9: external Synthetics canary on the health and readiness endpoints (about USD 10/month)."
+  type        = bool
+  default     = false
+}
+
+variable "enable_uploads_backup" {
+  description = "P2-4 / BDR-04: back up the patient-uploads bucket with AWS Backup (daily, same retention as the database)."
+  type        = bool
+  default     = false
+}
+
+variable "enable_backup_restore_testing" {
+  description = "P2-4 / BDR-02: monthly AWS Backup restore test of the latest RDS recovery point."
+  type        = bool
+  default     = false
+}
+
+variable "enable_detection_services" {
+  description = "P2-8 / SEC-05: scoped Config recorder, Security Hub and Inspector ECR (recurring cost, estimate USD 10-25/month)."
+  type        = bool
+  default     = false
+}
+
+variable "enable_aws_backup_plan" {
+  description = "P3-3 / MON-09: the AWS Backup vault and daily plan. Turn off for an on-demand environment (staging) whose database is stopped most of the time: a backup job against a stopped instance FAILS every night. The vault and plan stay (a locked vault cannot simply be deleted); only the database selection is removed. RDS automated backups and PITR (db.backup_retention_days) stay on."
+  type        = bool
+  default     = true
+}
+
+variable "enable_cost_allocation_tags" {
+  description = "P3-1 / COST-01: activate Project/Environment/Component cost-allocation tags (free; enable from one root per account)."
+  type        = bool
+  default     = false
+}

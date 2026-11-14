@@ -200,3 +200,75 @@ run "no_duplicate_json_filters_per_group_and_metric" {
     error_message = "Two filters on one log group must not write the same metric name"
   }
 }
+
+# P1 (infra audit 2026-11-13): count-based 5xx alarms must exist at ANY traffic level (MON-01).
+run "p1_count_based_5xx_and_queue_alarms_exist" {
+  command = plan
+
+  assert {
+    condition     = alltrue([for k in ["warning-app-5xx-count", "critical-app-5xx-count", "critical-alb-target-5xx-count", "warning-alb-elb-5xx-count", "critical-dlq-depth-high", "warning-job-stalled", "critical-rds-no-connections"] : contains(keys(aws_cloudwatch_metric_alarm.p1), k)])
+    error_message = "The P1 count-based 5xx, queue and database alarms must exist"
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.p1["warning-app-5xx-count"].threshold == 5 && aws_cloudwatch_metric_alarm.p1["critical-app-5xx-count"].threshold == 20
+    error_message = "A1 thresholds must stay 5 (warning) and 20 (critical)"
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.sns_delivery_failed) == 1 && aws_cloudwatch_metric_alarm.sns_delivery_failed[0].metric_name == "NumberOfNotificationsFailed"
+    error_message = "An SNS delivery-failure alarm must exist (it pages through the infra-events topic)"
+  }
+
+  assert {
+    condition     = length(aws_synthetics_canary.api) == 0 && length(aws_cloudwatch_metric_alarm.renewal_run_missing) == 0
+    error_message = "Canary and renewal alarms are opt-in"
+  }
+}
+
+run "p1_renewal_queue_and_canary_alarms_when_enabled" {
+  command = plan
+
+  variables {
+    enable_renewal_alarms    = true
+    enable_queue_emf_alarms  = true
+    enable_synthetics_canary = true
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.renewal_run_missing) == 1 && aws_cloudwatch_metric_alarm.renewal_run_missing[0].treat_missing_data == "breaching"
+    error_message = "A missed renewal run must breach"
+  }
+
+  assert {
+    condition     = contains(keys(aws_cloudwatch_metric_alarm.p1), "critical-queue-oldest-job-age") && contains(keys(aws_cloudwatch_metric_alarm.p1), "warning-renewal-declines")
+    error_message = "Queue age and renewal decline alarms must exist when enabled"
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.canary_failing) == 1
+    error_message = "The canary needs its alarm"
+  }
+}
+
+run "p1_minimal_alarms_creates_none" {
+  command = plan
+
+  variables {
+    minimal_alarms = true
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.p1) == 0 && length(aws_cloudwatch_metric_alarm.sns_delivery_failed) == 0
+    error_message = "minimal_alarms (staging) must create no P1 alarms"
+  }
+}
+
+run "p2_failure_event_alarms_exist_and_payments_alert_is_not_shared" {
+  command = plan
+
+  assert {
+    condition     = alltrue([for k in ["warning-email-send-failures", "warning-webhook-processing-failures", "warning-campaign-sending-suspended"] : contains(keys(aws_cloudwatch_metric_alarm.p1), k)])
+    error_message = "A14 and the campaign-suspended alarm must exist"
+  }
+}

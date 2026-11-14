@@ -83,6 +83,14 @@ jobs:
 
       - name: ECS rollout wait (offline test of success / in-progress / failed / rolled back / superseded / timeout / AWS-error outcomes)
         run: bash infra/scripts/tests/wait-ecs-rollout.test.sh
+      - name: Offline test - rollback after a failed smoke test (ecs-deploy.sh)
+        run: bash infra/scripts/tests/ecs-deploy-rollback.test.sh
+      - name: Offline test - database-access bastion power switch (db-access-power.sh)
+        run: bash infra/scripts/tests/db-access-power.test.sh
+      - name: Offline test - HIGH image findings gate (ecr-high-gate.sh)
+        run: bash infra/scripts/tests/ecr-high-gate.test.sh
+      - name: Offline test - security-scan gate (require-security-scan.sh)
+        run: bash infra/scripts/tests/require-security-scan.test.sh
       - name: Offline test - bounded migration wait (wait-ecs-task.sh)
         run: bash infra/scripts/tests/wait-ecs-task.test.sh
 
@@ -164,6 +172,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       summary: ${{ steps.plan.outputs.summary }}
+      changes: ${{ steps.plan.outputs.changes }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
@@ -194,9 +203,13 @@ jobs:
           terraform init -input=false -backend-config="bucket=zt-${{ inputs.environment }}-tfstate-${{ steps.acct.outputs.id }}" \
             -backend-config="region=${{ env.AWS_REGION }}" \
             -backend-config="key=platform/${{ env.AWS_REGION }}/terraform.tfstate"
-          terraform plan -input=false -lock=false -no-color | tee plan.txt
+          terraform plan -input=false -lock=false -no-color -out=preview.tfplan | tee plan.txt
           SUMMARY="$(grep -E '^Plan:|^No changes' plan.txt | head -1 || true)"
           echo "summary=${SUMMARY}" >> "$GITHUB_OUTPUT"
+          # P3-5 / CICD-07: fingerprint of WHAT changes (address + action), not just the "Plan: N to add" line,
+          # so a different change with the same counts cannot be applied under this review.
+          CHANGES="$(terraform show -json preview.tfplan | jq -r '.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"]) | "\(.address) \(.change.actions | join(","))"' | sort | sha256sum | cut -d' ' -f1)"
+          echo "changes=${CHANGES}" >> "$GITHUB_OUTPUT"
           {
             echo "### Review before approving — ${{ inputs.environment }}"
             echo '```'
@@ -241,6 +254,7 @@ jobs:
         env:
           TF_VAR_account_id: ${{ steps.acct.outputs.id }}
           REVIEWED: ${{ needs.preview.outputs.summary }}
+          REVIEWED_CHANGES: ${{ needs.preview.outputs.changes }}
         run: |
           terraform init -input=false -backend-config="bucket=zt-${{ inputs.environment }}-tfstate-${{ steps.acct.outputs.id }}" \
             -backend-config="region=${{ env.AWS_REGION }}" \
@@ -249,6 +263,11 @@ jobs:
           NOW="$(grep -E '^Plan:|^No changes' plan.txt | head -1 || true)"
           if [ "$NOW" != "$REVIEWED" ]; then
             echo "::error::The change set differs from the one reviewed (reviewed: '${REVIEWED}', now: '${NOW}'). Re-run the workflow and review again."
+            exit 1
+          fi
+          NOW_CHANGES="$(terraform show -json tfplan | jq -r '.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"]) | "\(.address) \(.change.actions | join(","))"' | sort | sha256sum | cut -d' ' -f1)"
+          if [ -n "$REVIEWED_CHANGES" ] && [ "$NOW_CHANGES" != "$REVIEWED_CHANGES" ]; then
+            echo "::error::The resources being changed differ from the reviewed preview (same counts, different changes). Re-run the workflow and review again."
             exit 1
           fi
           terraform apply -input=false tfplan

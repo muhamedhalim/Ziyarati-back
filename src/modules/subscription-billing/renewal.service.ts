@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Not, Repository } from 'typeorm';
 
+import { LOG_EVENT } from '../../common/logging/log-events';
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
 import { SubscriptionInvoice } from '../../entities/SaaS-Core/SubscriptionInvoice';
 import {
@@ -166,11 +167,20 @@ export class RenewalService {
 
       for (const subscription of page) {
         const outcome = await this.processOne(subscription).catch((err) => {
-          this.logger.warn(
-            `renewalBill: subscription ${subscription.id} failed unexpectedly: ${(err as Error)?.message}`,
-          );
+          this.logger.warn({
+            event: LOG_EVENT.SUBSCRIPTION_RENEWAL_FAILED,
+            message: `renewalBill: subscription ${subscription.id} failed unexpectedly: ${(err as Error)?.message}`,
+            subscription_id: subscription.id,
+          });
           return 'skipped' as const;
         });
+        if (outcome === 'declined') {
+          this.logger.warn({
+            event: LOG_EVENT.SUBSCRIPTION_RENEWAL_DECLINED,
+            message: `renewalBill: charge declined for subscription ${subscription.id}`,
+            subscription_id: subscription.id,
+          });
+        }
         if (
           outcome === 'settled' ||
           outcome === 'declined' ||
@@ -183,10 +193,19 @@ export class RenewalService {
       if (page.length < RENEWAL_BILL_PAGE_SIZE) break;
     }
 
-    this.logger.log(
-      `renewalBill: ${result.due} PAST_DUE due, ${result.attempted} attempted ` +
+    // One line per completed daily run: the CloudWatch "run missing" alarm (A7) counts this event.
+    this.logger.log({
+      event: LOG_EVENT.SUBSCRIPTION_RENEWAL_COMPLETED,
+      message:
+        `renewalBill: ${result.due} PAST_DUE due, ${result.attempted} attempted ` +
         `(${result.settled} settled, ${result.declined} declined, ${result.pending} pending), ${result.skipped} skipped`,
-    );
+      due: result.due,
+      attempted: result.attempted,
+      settled: result.settled,
+      declined: result.declined,
+      pending: result.pending,
+      skipped: result.skipped,
+    });
     return result;
   }
 

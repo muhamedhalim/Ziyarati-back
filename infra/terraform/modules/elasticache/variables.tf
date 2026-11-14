@@ -68,3 +68,9 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "notification_topic_arn" {
+  description = "SNS topic that receives ElastiCache events (failover, node replacement). null = no notifications."
+  type        = string
+  default     = null
+}

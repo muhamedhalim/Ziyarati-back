@@ -189,6 +189,7 @@ module "elasticache" {
   num_cache_clusters      = var.redis.num_cache_clusters
   snapshot_retention_days = var.redis.snapshot_retention_days
   log_retention_days      = var.log_retention_days
+  notification_topic_arn  = module.monitoring.infra_events_topic_arn
   tags                    = local.tags
 }
 
@@ -312,6 +313,9 @@ module "monitoring" {
   external_health_check_regions   = var.external_health_check_regions
   waf_mode                        = var.waf_rate_rules_block ? var.waf_mode : "count" # alarms track the rate rules
   enable_backup_freshness_alarm   = var.enable_backup_freshness_alarm
+  enable_renewal_alarms           = lookup(var.app_environment, "TAP_RECURRING_ENABLED", "false") == "true"
+  enable_queue_emf_alarms         = var.enable_queue_emf_alarms
+  enable_synthetics_canary        = var.enable_synthetics_canary
   minimal_alarms                  = var.minimal_alarms
   enable_security_event_rules     = var.enable_security_event_rules
   tags                            = local.tags
@@ -320,6 +324,9 @@ module "monitoring" {
 module "account_baseline" {
   source = "../account-baseline"
   count  = var.enable_account_baseline ? 1 : 0
+
+  enable_detection_services   = var.enable_detection_services
+  enable_cost_allocation_tags = var.enable_cost_allocation_tags
 
   name               = local.name
   region             = var.aws_region
@@ -351,9 +358,17 @@ module "backup" {
   retention_days = var.db.backup_retention_days
   enable_dr_copy = var.dr_backup_region != ""
 
-  enable_air_gapped_copy        = var.enable_air_gapped_backup
-  air_gapped_max_retention_days = max(35, var.db.backup_retention_days)
-  tags                          = local.tags
+  # P3-3: staging keeps the vault (it may hold recovery points under a vault lock) but selects nothing, so no job runs.
+  protect_rds = var.enable_aws_backup_plan
+
+  enable_air_gapped_copy = var.enable_air_gapped_backup
+  s3_bucket_arns         = var.enable_uploads_backup ? [module.s3_uploads.bucket_arn] : []
+  enable_restore_testing = var.enable_backup_restore_testing
+
+  restore_testing_subnet_group_name  = "${local.name}-data"
+  restore_testing_security_group_ids = [module.network.security_group_ids.rds]
+  air_gapped_max_retention_days      = max(35, var.db.backup_retention_days)
+  tags                               = local.tags
 }
 
 data "aws_caller_identity" "current" {}

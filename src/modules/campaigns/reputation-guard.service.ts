@@ -5,6 +5,7 @@ import { MoreThan, Repository } from 'typeorm';
 import { EmailSuppression } from '../../entities/System/EmailSuppression';
 import { CampaignRecipient } from '../../entities/Campaigns/CampaignRecipient';
 import { AppError, ErrorCode } from '../../common/errors';
+import { LOG_EVENT } from '../../common/logging/log-events';
 
 /** Rolling window over which bounce/complaint rate is computed. */
 const WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -117,9 +118,13 @@ export class ReputationGuardService {
     // No dedicated platform-alerting integration is wired here (out of scope
     // for this task); this is the same posture existing best-effort audit/
     // security logging in this codebase uses.
-    this.logger.error(
-      `ALERT: tenant ${tenantId} marketing email sending SUSPENDED (reputation guard, FR-E019): ${snap.reason}`,
-    );
+    // P2-1 / MON-06: structured event, and NOT the literal "ALERT:" text - that token is the payments alarm's
+    // filter (modules/monitoring/main.tf), so this line used to page `critical-payments-alert` for a non-payment event.
+    this.logger.warn({
+      event: LOG_EVENT.CAMPAIGN_SENDING_SUSPENDED,
+      message: `Tenant ${tenantId} marketing email sending SUSPENDED (reputation guard, FR-E019): ${snap.reason}`,
+      tenant_id: tenantId,
+    });
 
     throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
       message:

@@ -77,3 +77,21 @@ variable "unauthorized_api_call_threshold" {
   type        = number
   default     = 25
 }
+
+variable "enable_detection_services" {
+  description = "P2-8 / SEC-05: scoped AWS Config recorder, Security Hub (AWS Foundational standard) and Inspector ECR scanning. Adds a recurring cost (estimate USD 10-25/month). Import an existing Config recorder first."
+  type        = bool
+  default     = false
+}
+
+variable "enable_cost_allocation_tags" {
+  description = "P3-1 / COST-01: activate the cost-allocation tags so Cost Explorer can group by them. Free. Enable from ONE root per account."
+  type        = bool
+  default     = false
+}
+
+variable "cost_allocation_tag_keys" {
+  description = "Tag keys to activate (they must already be applied to resources, which default_tags does)."
+  type        = list(string)
+  default     = ["Project", "Environment", "Component"]
+}

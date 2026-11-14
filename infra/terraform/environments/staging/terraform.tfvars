@@ -109,3 +109,7 @@ app_secret_keys = [
 alert_emails       = ["alerts@ziyaratech.com"]
 monthly_budget_usd = 20 # owner ceiling 2026-11-10 (alerts only; the account-level Budget belongs to production)
 dr_backup_region   = ""
+
+# P3-3 / MON-09 (2026-11-14): staging's RDS is stopped most of the time, so the nightly AWS Backup job FAILED
+# (2026-11-11, 2026-11-12) into a topic nobody confirms. RDS automated backups (7 days) stay on.
+enable_aws_backup_plan = false

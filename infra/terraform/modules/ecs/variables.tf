@@ -23,6 +23,11 @@ variable "image_tag" {
   type        = string
 }
 
+# P2-2 / MON-08 DECISION RECORD (2026-11-14): kept "disabled" in production and staging. Container Insights costs about
+# USD 18-20/month here (83 custom metrics) and the platform alarms on CPU/memory (AWS/ECS), ALB healthy-host counts, the
+# EventBridge task-failure rule and the app heartbeat instead. What it would add is per-task restart counts and
+# RunningTaskCount. Revisit when the task count grows or after an incident that needed them; turn on with
+# container_insights = "enabled" in the module call (Terraform apply, no data loss).
 variable "container_insights" {
   description = "ECS Container Insights: disabled | enabled | enhanced. Costs about $18-20/month at this size (83 custom metrics) and nothing in the platform alarms on it (perf/cost audit P1-1); turn it on temporarily for an investigation."
   type        = string

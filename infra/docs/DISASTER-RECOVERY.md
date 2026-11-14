@@ -1,10 +1,12 @@
 # Disaster recovery (K, §19)
 
+> **Corrected 2026-11-14 (infra audit BDR-03).** This runbook now uses the names that exist in AWS today: region `eu-central-1`, DB instance `zt-production-pg`, subnet group `zt-production-data`, secrets under `zt/production/`, vault `zt-production-primary` and, once the P0-3 apply has run, the air-gapped vault `zt-production-isolated`. The earlier text assumed `me-central-1` and Multi-AZ failover as the baseline. **Multi-AZ is set back to `true` in code (P1-7) but was Single-AZ until that apply: check `aws rds describe-db-instances --db-instance-identifier zt-production-pg --query 'DBInstances[0].MultiAZ'` before relying on any failover row below.**
+
 > **Status of the numbers below (Ziyarati-back/infra/docs/INFRASTRUCTURE-AUDITS.md (Part C) REL-03/REL-04):** the **in-region database restore** has now been measured (2026-11-02, see "Measured restore drill" in §2). Every other RTO/RPO in §1 (Multi-AZ failover, region loss, DR copy) is still a DESIGN TARGET. Do not quote those externally until their own drill records a number.
 
 > **Data-boundary constraint (residency plan section 17).** Backups and any DR copy are patient data: their location follows the same boundary and the same unanswered legal question (L1/L2/L13). A cross-Region copy is blocked by default (`approved_dr_destinations` is empty; the SCP data-copy guard denies backup copy outside approved vault ARNs). DR-5 below and the Phase 2 / Phase 3 columns describe **options that are not approved**; do not enable ECR or S3 replication, cross-Region snapshot copy or a DR environment without the written decision in section 5.
 
-**Why this region needs more than Multi-AZ.** On 1 March 2026, strikes on facilities in `me-central-1` impaired **two of three AZs** (`mec1-az2`, `mec1-az3`) for ~17 h, and Bahrain (`me-south-1`) was also affected. A design that only survives one AZ would have been down.
+**Background (historic).** The platform first targeted `me-central-1`. On 1 March 2026, strikes on facilities in `me-central-1` impaired **two of three AZs** (`mec1-az2`, `mec1-az3`) for ~17 h, and Bahrain (`me-south-1`) was also affected. A design that only survives one AZ would have been down.
 
 ## 1. Targets — only what the architecture supports
 
@@ -12,10 +14,10 @@
 |---|---|---|---|---|
 | Single task/container failure | 0 | < 2 min (automatic) | same | same |
 | Bad deployment | 0 | 5–10 min (circuit-breaker rollback) | same | same |
-| One AZ lost | **0** (RDS Multi-AZ sync) · Redis: seconds, DB-re-driven | **5–15 min** (automatic) | same | same |
+| One AZ lost | **0** with Multi-AZ (after the P1-7 apply); **Single-AZ: ≤ 5 min (PITR), manual** · Redis: seconds, DB-re-driven | **Multi-AZ: 1–2 min (automatic, not yet measured). Single-AZ: ≥ 13.5 min measured restore + repoint (≈ 5 min)** | same | same |
 | Two AZs lost (March 2026 case) | 0 if the RDS standby is in the survivor, otherwise ≤ 5 min (PITR) | 15 min (automatic failover) to **1–3 h** (PITR restore into the surviving AZ) | same | same |
 | Accidental data deletion / bad migration | ≤ **5 min** (PITR log shipping) | **1–3 h** (restore to new instance + repoint secret) | same | same |
-| S3 object deleted/overwritten | 0 (versioning, 30 days) | minutes per object | same | same |
+| S3 object deleted/overwritten | 0 (versioning, 30 days; AWS Backup copy once the P2-4 apply has run) | minutes per object | same | same |
 | **Region lost** — DR copy **disabled** (default until D-1) | **unbounded** (data waits for the region) | = region recovery time | — | — |
 | **Region lost** — DR copy **enabled** | ≤ **24 h** (daily AWS Backup copy) | **8–24 h** (Terraform the env in the DR region + restore) | ≤ 24 h, with S3 CRR for uploads | **minutes** (cross-region read replica), RTO **~1 h** |
 | Compromised credentials | depends on actions taken; backups protected by separate KMS/vault permissions | hours (rotate + audit) | Vault Lock | same |
@@ -39,17 +41,18 @@ How to apply the decision (no other change is needed): set `dr_backup_region` in
 | Asset | Mechanism | Retention |
 |---|---|---|
 | RDS | automated backups + PITR (5-min log shipping), encrypted | **35 days** prod (raised from 14 on 2026-11-02) / 7 staging |
+| RDS | AWS Backup **isolated copy** (P0-3): logically air-gapped vault `zt-production-isolated`, same region and account, copy rule on the daily plan, 35 days. A credential that can delete from the primary vault cannot touch this one. | 35 days |
 | RDS | AWS Backup, **in-region** vault `zt-production-primary`, daily 00:30 UTC (03:30 KSA), vault lock in **governance** mode (min retention 7 d; reversible by an admin, compliance mode deferred until counsel decides on backups vs patient erasure) | 35 days |
 | RDS | final snapshot on delete; deletion protection on | until deleted by hand |
 | RDS (DR) | AWS Backup daily 00:30 UTC → copy to DR vault (when D-1 = yes) | 14 days |
-| S3 uploads | versioning; noncurrent versions 30 days | 30 days |
+| S3 uploads | versioning; noncurrent versions 30 days; **AWS Backup continuous (PITR) of the uploads bucket** (P2-4, after the apply) | 30 days |
 | S3 (DR) | Cross-Region Replication (Phase 2) | — |
 | ElastiCache | daily snapshot | 7 days — **convenience only; Postgres is authoritative** |
 | Terraform state | S3 versioning | 90 days noncurrent |
 | Secrets | Secrets Manager versions; **keep an offline sealed copy of `CREDENTIALS_ENCRYPTION_KEY`** — losing it makes stored tenant credentials unrecoverable even with a perfect DB restore | — |
 | Images | ECR, last 30 images | — |
 
-**Restore tests:** quarterly, restore the latest snapshot into the **production account** (never staging — patient data), run `P0.3_PRODUCTION_VERIFICATION.sql`, record duration = measured RTO, delete. An untested backup isn't a backup.
+**Restore tests:** an AWS Backup restore-testing plan (P2-4) restores the latest RDS recovery point monthly into a throwaway instance, validates it and deletes it; in addition, quarterly, restore the latest snapshot into the **production account** (never staging — patient data), run `P0.3_PRODUCTION_VERIFICATION.sql`, record duration = measured RTO, delete. An untested backup isn't a backup.
 
 **Measured restore drill — 2026-11-02** (production account, db.t3.small single-AZ, 21 MB database, instances tagged/named `zt-production-pg-drill-20261102-{a,b}`, deleted afterwards):
 
@@ -65,23 +68,23 @@ What the numbers do and do not say: the database is tiny, so these times are dom
 ## 3. Recovery procedures
 
 ### DR-1 Database failure (instance or AZ)
-1. Multi-AZ fails over automatically (1–2 min). The pg pool reconnects; readiness shows `ok` again.
-2. If both instances are impaired: `aws rds restore-db-instance-to-point-in-time --source-db-instance-identifier zt-prod-pg --target-db-instance-identifier zt-prod-pg-r1 --use-latest-restorable-time --db-subnet-group-name zt-prod-data --vpc-security-group-ids <rds-sg> --multi-az` (the subnet group spans all 3 AZs).
-3. Update the `zt/prod/database-url` secret host → force a new deployment of API + worker (tasks re-read secrets at start).
-4. Import the restored instance into Terraform state (`terraform import`) or swap the identifier in tfvars. Delete the old instance only after verification.
+1. With Multi-AZ, RDS fails over automatically (1–2 min, not yet measured here). The pg pool reconnects; readiness shows `ok` again. With a Single-AZ instance there is no automatic failover: go straight to step 2.
+2. If both instances are impaired: `aws rds restore-db-instance-to-point-in-time --source-db-instance-identifier zt-production-pg --target-db-instance-identifier zt-production-pg-r1 --use-latest-restorable-time --db-subnet-group-name zt-production-data --db-parameter-group-name zt-production-pg17 --vpc-security-group-ids <rds-sg> --multi-az` (the subnet group spans all 3 AZs; take `<rds-sg>` from `aws rds describe-db-instances`; pass the parameter group now, it costs a reboot later). Measured 2026-11-02: connectable in 9–10 min, `available` in about 13.5 min.
+3. Update the `zt/production/database-url` secret host → force a new deployment of API + worker (tasks re-read secrets at start).
+4. Run a smoke read through the readiness endpoint, then import the restored instance into Terraform state (`terraform import`) or swap the identifier in tfvars. Delete the old instance only after verification.
 
 ### DR-2 ECS failure / bad deployment
-- The circuit breaker rolls back automatically.
+- The circuit breaker rolls back automatically for tasks that never become healthy. Since P1-8, `ecs-deploy.sh` also rolls both services back by itself when the image check or smoke test fails after the rollout.
 - Manual: run the `deploy` workflow with input `image_tag=<previous sha>`.
 - Migrations are forward-only and must stay backward-compatible for one release (expand → migrate → contract). `migrate.js revert` exists for a single-step emergency revert.
 
 ### DR-3 Redis failure
-- Automatic failover to the replica.
-- Total loss: `terraform apply` recreates it; the `redis-url` secret is rewritten by TF; redeploy.
+- Automatic failover to the replica (`zt-production-valkey`; failover events reach the infra-events topic since P1-6).
+- Total loss: a gated `terraform apply` recreates it; the `redis-url` secret is rewritten by TF; redeploy.
 - Queue state comes back from Postgres: the reaper re-queues due reminders within 1 min, the outbox relay re-publishes, the worker re-registers repeatables, and `email_logs FAILED` rows are re-drivable. **Expect:** duplicate-safe re-sends and ≤1-min reminder lateness.
 
 ### DR-4 S3
-- Deleted object: `aws s3api list-object-versions --prefix <key>` → copy the previous version back.
+- Deleted object (bucket `zt-production-uploads-*`; list it with `aws s3api list-buckets`): `aws s3api list-object-versions --prefix <key>` → copy the previous version back.
 - Bucket-level regional outage: uploads/downloads fail with errors; the app otherwise runs.
 
 ### DR-5 Region lost
@@ -95,6 +98,7 @@ What the numbers do and do not say: the database is tiny, so these times are dom
 PITR to a **new** instance at T-1 min → `pg_dump` the affected tenant/table → import into production → record in the incident log. Never restore over production.
 
 ### DR-7 Compromised credentials
+0. Humans reach AWS through the MFA-required role `zt-production-operator` (P0-1); a leaked long-lived key must not be trusted. Check `aws iam list-access-keys --user-name ziyarati-terraform` first.
 1. GuardDuty finding → alarm.
 2. Identify the principal in CloudTrail; disable it (Identity Center / delete the role session via `aws iam put-role-policy` deny-all with `aws:TokenIssueTime` condition).
 3. Rotate the affected secrets: DB app password (`ALTER ROLE` + secret), Redis AUTH (`auth_token_update_strategy=ROTATE`), JWT secrets (forces re-login), and Meta/Tap/OpenAI keys at the provider.
@@ -126,5 +130,7 @@ None is selected. Until one is chosen, **Region loss means waiting for AWS**, an
 | 3. Primary + a foreign DR Region | written legal approval; destination-side CMK (consider client-side encryption with a key that stays in the Kingdom); documented residual-risk assessment; destination added to `approved_dr_destinations` and to the SCP vault list | cross-border transfer of backups | not approved |
 
 Decision owner: the business owner, informed by counsel (L13). Record the decision, its date and the residual risk accepted, and reference it from `compliance/production-gate.yaml`.
+
+**End-to-end drill (open):** the 2026-11-02 drill proved the database restore only. The end-to-end path (restore, repoint `zt/production/database-url`, roll both services, readiness green, measured RTO and RPO) has never been timed. Record it in `infra/runbooks/dr-drill-record.md` (template there).
 
 **Restore drill:** required in staging before production (gate item `restore-drill-record`). None has been run. The record must state the scenario drilled, the snapshot used, the measured RTO and RPO, and any step that needed manual intervention.

@@ -205,18 +205,31 @@ jobs:
     environment: production # required reviewer gate (must be configured in GitHub)
     permissions:
       contents: read
+      actions: read # P1-8: require-security-scan.sh reads the security-scan.yml result for this commit
       id-token: write # OIDC → zt-production-github-deploy (trust pinned to this repo + the production Environment)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # P1-8 / CICD-04: the security scan (CodeQL, Trivy, gitleaks history) of THIS commit must be green.
+      # Skipped for a rollback of an already-deployed image. SECURITY_SCAN_GATE=warn (repository variable)
+      # downgrades it to a warning in an emergency.
+      - name: security scan of this commit is green
+        if: ${{ inputs.image_tag == '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SECURITY_SCAN_GATE: ${{ vars.SECURITY_SCAN_GATE || 'enforce' }}
+        run: bash infra/scripts/require-security-scan.sh "${GITHUB_SHA}"
 
       # Residency plan section 16. Skipped for a rollback so a regressed evidence item can never
       # block recovery; `compliance/README.md`.
       - name: production gate (every legal / document item evidenced)
         if: ${{ inputs.image_tag == '' }}
         env:
-          # TEMPORARY (2026-10-10, review by 2026-11-10): honour the time-boxed `deferred_*` entries in
-          # compliance/production-gate.yaml. Deferred items stay `open` and are logged as warnings on every
-          # run; technical items and anything not deferred still block. Delete this env block (or the
+          # TEMPORARY (2026-10-10; the entries were re-dated to 2026-12-10, owner still UNASSIGNED - assign one in
+          # compliance/production-gate.yaml): honour the time-boxed `deferred_*` entries. Removing this block makes
+          # the 7 open legal/document items block EVERY deploy, so do it only when they are evidenced. Deferred
+          # items stay `open` and are logged as warnings on every run; technical items and anything not deferred still block. Delete this env block (or the
           # manifest's deferred_* lines) to restore strict enforcement. terraform.yml is intentionally NOT opted in.
           PRODUCTION_GATE_ALLOW_DEFERRALS: "true"
         run: node infra/scripts/production-gate.cjs enforce
@@ -274,6 +287,9 @@ jobs:
       - name: Migrate + deploy + verify + smoke
         env:
           # New image: block on CRITICAL findings. Redeploying an existing tag (rollback) is never blocked.
+          # P2-8: HIGH findings vs infra/scripts/ecr-high-allowlist.txt. Starts at warn; set the repository variable
+          # IMAGE_HIGH_GATE=enforce once a warn run shows no unexpected findings.
+          IMAGE_HIGH_GATE: ${{ vars.IMAGE_HIGH_GATE || 'warn' }}
           IMAGE_SCAN_GATE: ${{ inputs.image_tag != '' && 'skip' || (vars.ALLOW_CRITICAL_IMAGE_FINDINGS == 'true' && 'warn' || 'enforce') }}
           # The digest this run pushed; ecs-deploy.sh requires ECR and ECS to agree with it.
           EXPECTED_IMAGE_DIGEST: ${{ steps.push.outputs.digest }}

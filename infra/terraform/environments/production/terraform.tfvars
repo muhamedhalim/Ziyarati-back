@@ -56,7 +56,7 @@ db = {
   instance_class       = "db.t3.small" # TRIAL-PHASE cost cut 2026-10-16 (was db.t3.medium live; db.t4g.medium was proposed, never applied). 2 vCPU burstable / 2 GB.
   # 2026-10-08 note said t4g.medium was not orderable here; DescribeOrderableDBInstanceOptions (PostgreSQL 17.9, gp3, Multi-AZ,
   # eu-central-1a/b/c) lists it on 2026-10-15. The modify call fails fast, before any change, if the account still cannot order it.
-  multi_az                 = false # 2026-10-16: owner-approved cost cut (was true)
+  multi_az                 = true # P1-7 / REL-01 (2026-11-14): re-enabled, about +USD 30/month; the 2026-10-16 cut left one AZ as a single point of failure. Rollback: false (a second modification).
   max_connections          = 300
   allocated_storage_gb     = 50
   max_allocated_storage_gb = 200
@@ -76,18 +76,20 @@ redis = {
 # with acceptable counts (see docs/RATE-LIMITING-DOS-AUDIT.md G.9 step 5).
 # Already in place for block mode: NoUserAgent_HEADER pinned to COUNT, and
 # /api/v1/integrations/* exempt from ip-reputation.
-# P0.6 (2026-10-31): PROPOSED flip, NOT APPLIED. 7-day Logs Insights review
+# P0.6 (2026-10-31): flip APPLIED (waf_mode = "block" below; the managed groups block, verified live 2026-11-12). 7-day Logs Insights review
 # (docs/security-compliance/assessment/P0-6-WAF-OBSERVATION.md) found the only
 # counted traffic was scanner noise; no real route, webhook or clinic hit.
 # Rollback = set back to "count". rate-source-ip-flood stays COUNT while the
 # edge token is unset (module logic); SizeRestrictions_BODY stays COUNT.
 waf_mode = "block"
-# Rate rules stay COUNT in the first apply; flip to true after thresholds are reviewed.
+# P1-9 / SEC-04: the 6 rate rules are still COUNT. Flip to true only after the 14-day review in
+# runbooks/waf-rate-rules-review.md shows no legitimate route counted (CloudWatch Logs Insights, count-only queries).
 waf_rate_rules_block = false
 dmarc_rua            = "dmarc@ziyaratech.com"
 
-# R3-3 / F-23 release safety (proposed 2026-11-11, NOT applied). The first two only grant
-# the CI deploy role narrow permissions; the health check rolls the API service once.
+# R3-3 / F-23 release safety. api_container_health_check is APPLIED (live task definition has the health check,
+# verified 2026-11-12). The two flags after it were still PENDING an apply on 2026-11-12 (no last-good-SHA parameter
+# existed yet); they only grant the CI deploy role narrow permissions.
 # GitHub repository variables PREDEPLOY_* and LAST_GOOD_SHA_PARAM are the owner's step
 # (infra/runbooks/phase3-operator-steps.md section 1). enable_malware_scan stays false
 # until infra/runbooks/malware-scan.md is followed.
@@ -95,7 +97,7 @@ api_container_health_check      = true
 enable_predeploy_recovery_point = true
 enable_last_good_sha_parameter  = true
 
-# R1-6 / F-04 (proposed 2026-11-11, NOT applied): second management-only trail -> CloudWatch Logs ->
+# R1-6 / F-04 (APPLIED: the root-usage and IAM-change alarms fired on 2026-11-11): second management-only trail -> CloudWatch Logs ->
 # root-usage, IAM-change, console-login-failure and unauthorized-call alarms. Read
 # infra/runbooks/security-log-alarms.md and the plan before applying; do the live IAM test afterwards.
 enable_security_log_alarms = true
@@ -113,7 +115,8 @@ app_environment = {
   EMAIL_FROM_NAME                      = "ZiyaraTech"
   EMAIL_ENABLED                        = "true"
   PAYMENT_PROVIDER                     = "tap"
-  AUTH_REGISTER_OWNER_ENDPOINT_CEILING = "60" # RL-07: owner-approved 2026-10-22 (was 1000); 1 sign-up in 14 days
+  MIGRATIONS_ON_BOOT                   = "false" # P1-8 / CICD-03 (2026-11-14): the deploy migrate task owns schema changes (verified by the 2026-11-12 deploy). A from-scratch rebuild must run ecs-deploy.sh right after apply.
+  AUTH_REGISTER_OWNER_ENDPOINT_CEILING = "60"    # RL-07: owner-approved 2026-10-22 (was 1000); 1 sign-up in 14 days
   # RL-07 FLIP — owner-approved 5/h per client; uncomment ONLY after RL-01 is
   # live (before that, browser sign-ups share Vercel's egress addresses).
   # AUTH_REGISTER_OWNER_MAX_PER_CLIENT = "5"
@@ -203,7 +206,9 @@ app_secret_keys = [
 
 # Owner decision 2026-11-11: alerts go to this one confirmed mailbox. alerts@ziyaratech.com was removed: ziyaratech.com
 # has no MX record, so its subscription could never be confirmed. Add a second address only once it is reachable.
-alert_emails       = ["mohamedhalemm40@gmail.com"]
+# 2026-11-14 (P1-1): Dev@ziyaratech.com added at the owner's request. It stays PendingConfirmation until ziyaratech.com
+# has an MX record (or the address is moved to a mailbox that can receive mail); check with: nslookup -type=mx ziyaratech.com
+alert_emails       = ["mohamedhalemm40@gmail.com", "Dev@ziyaratech.com"]
 monthly_budget_usd = 450 # GROSS usage (credits excluded since 2026-10); was 650 incl. credits, which never alerted
 
 # Decision D-1 — OPEN (DISASTER-RECOVERY.md). Do NOT fill this in without the
@@ -224,3 +229,15 @@ external_health_check_regions = ["eu-west-1", "us-east-1", "ap-southeast-1"]
 
 enable_db_access        = true
 db_access_operator_arns = ["arn:aws:iam::270370109141:user/ziyarati-terraform"]
+
+# P1-3 / P1-5 (2026-11-14). The queue backlog alarms are safe before the worker image that emits the metrics is live
+# (missing data does not breach). The canary adds about USD 10/month.
+enable_queue_emf_alarms  = true
+enable_synthetics_canary = true
+
+# P2-4 (2026-11-14): patient uploads in AWS Backup (BDR-04) and a monthly restore test of the latest RDS recovery point (BDR-02).
+enable_uploads_backup         = true
+enable_backup_restore_testing = true
+
+# P3-1 / COST-01 (2026-11-14): free; lets Cost Explorer group by Project / Environment / Component (new usage only).
+enable_cost_allocation_tags = true

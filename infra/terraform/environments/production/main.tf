@@ -119,7 +119,13 @@ module "platform" {
   monthly_budget_usd = var.monthly_budget_usd
   dr_backup_region   = var.dr_backup_region
 
-  enable_air_gapped_backup = var.enable_air_gapped_backup
+  enable_air_gapped_backup      = var.enable_air_gapped_backup
+  enable_queue_emf_alarms       = var.enable_queue_emf_alarms
+  enable_cost_allocation_tags   = var.enable_cost_allocation_tags
+  enable_detection_services     = var.enable_detection_services
+  enable_uploads_backup         = var.enable_uploads_backup
+  enable_backup_restore_testing = var.enable_backup_restore_testing
+  enable_synthetics_canary      = var.enable_synthetics_canary
 
   log_retention_days     = 30
   deletion_protection    = true

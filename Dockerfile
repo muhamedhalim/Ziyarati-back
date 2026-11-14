@@ -28,6 +28,11 @@ ARG NODE_IMAGE=node:24.22.1-alpine3.23@sha256:0468540aa58203ff9e40c2aab3907c5264
 # validating the server certificate (database-ssl.ts, ZT-012); the ECS task sets
 # DB_SSL_CA=/app/certs/rds-global-bundle.pem. Public CA bundle, not a secret.
 ARG RDS_CA_BUNDLE_URL=https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+# P3-4 / SEC-09: the bundle is the trust anchor for every database connection, so the build verifies its hash
+# (first pinned 2026-11-14 from the AWS truststore). When AWS publishes a new bundle the build FAILS here on
+# purpose: check the change on https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.SSL.html, then
+# update this value (or pass --build-arg RDS_CA_BUNDLE_SHA256=...).
+ARG RDS_CA_BUNDLE_SHA256=90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b
 
 # ─────────────────────────── Stage 1: dependencies ──────────────────────────
 # `npm ci` (not `npm install`) so the lockfile is the single source of truth and
@@ -114,7 +119,8 @@ COPY --from=build     --chown=node:node /app/dist         ./dist
 COPY               --chown=node:node package.json         ./package.json
 # (A pre-FROM ARG is only visible to FROM lines — re-declare it for this stage.)
 ARG RDS_CA_BUNDLE_URL
-ADD --chmod=644 ${RDS_CA_BUNDLE_URL} /app/certs/rds-global-bundle.pem
+ARG RDS_CA_BUNDLE_SHA256
+ADD --chmod=644 --checksum=sha256:${RDS_CA_BUNDLE_SHA256} ${RDS_CA_BUNDLE_URL} /app/certs/rds-global-bundle.pem
 
 # Commit SHA the image was built from (CI: --build-arg APP_REVISION=$GITHUB_SHA).
 # Read by getAppRevision(): the `version` of every log line, /api/v1/health and

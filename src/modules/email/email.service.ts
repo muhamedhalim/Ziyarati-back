@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { QueueService } from '../../queue/queue.service';
 import { EmailSendJob } from '../../queue/job-data.interface';
 import { EmailDeliveryService } from './email-delivery.service';
+import { LOG_EVENT } from '../../common/logging/log-events';
 import { EmailTemplateKey, TrialCopyStage } from './email.templates';
 
 /**
@@ -96,9 +97,12 @@ export class EmailService {
       else await this.queue.enqueueEmail(job);
       return true;
     } catch (err) {
-      this.logger.error(
-        `Failed to dispatch email "${input.template}" (tenant=${input.tenantId ?? '-'}, key=${job.idempotencyKey}): ${(err as Error)?.message}`,
-      );
+      this.logger.error({
+        event: LOG_EVENT.EMAIL_SEND_FAILED,
+        message: `Failed to dispatch email "${input.template}" (tenant=${input.tenantId ?? '-'}, key=${job.idempotencyKey}): ${(err as Error)?.message}`,
+        template: input.template,
+        stage: 'dispatch',
+      });
       return false;
     }
   }

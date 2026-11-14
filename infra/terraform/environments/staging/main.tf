@@ -118,6 +118,8 @@ module "platform" {
   monthly_budget_usd = var.monthly_budget_usd
   dr_backup_region   = var.dr_backup_region
 
+  enable_aws_backup_plan = var.enable_aws_backup_plan
+
   log_retention_days  = 14
   deletion_protection = false
   # R2-6 / F-47: staging shares the production account; an interactive shell into its tasks is

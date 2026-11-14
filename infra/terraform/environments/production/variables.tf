@@ -257,3 +257,39 @@ variable "dmarc_pct" {
   type        = number
   default     = 100
 }
+
+variable "enable_queue_emf_alarms" {
+  description = "P1-3 / A6"
+  type        = bool
+  default     = false
+}
+
+variable "enable_synthetics_canary" {
+  description = "P1-5 / A9"
+  type        = bool
+  default     = false
+}
+
+variable "enable_uploads_backup" {
+  description = "P2-4 / BDR-04"
+  type        = bool
+  default     = false
+}
+
+variable "enable_backup_restore_testing" {
+  description = "P2-4 / BDR-02"
+  type        = bool
+  default     = false
+}
+
+variable "enable_detection_services" {
+  description = "P2-8 / SEC-05"
+  type        = bool
+  default     = false
+}
+
+variable "enable_cost_allocation_tags" {
+  description = "P3-1 / COST-01"
+  type        = bool
+  default     = false
+}

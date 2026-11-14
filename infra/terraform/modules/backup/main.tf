@@ -189,9 +189,103 @@ resource "aws_backup_plan" "this" {
   tags = local.tags
 }
 
+# ── P2-4 / BDR-04: patient uploads in AWS Backup ─────────────────────────────
+# The uploads bucket was protected only by 30-day versioning inside the same bucket, so deleting the bucket or
+# its versions (or a credential that can) lost every patient document. A separate daily plan, no copy rule: the
+# copy to the air-gapped vault is for the database; S3 support there is not assumed.
+resource "aws_iam_role_policy_attachment" "s3_backup" {
+  count = length(var.s3_bucket_arns) > 0 ? 1 : 0
+
+  role       = aws_iam_role.backup.name
+  policy_arn = "arn:aws:iam::aws:policy/AWSBackupServiceRolePolicyForS3Backup"
+}
+
+resource "aws_iam_role_policy_attachment" "s3_restore" {
+  count = length(var.s3_bucket_arns) > 0 ? 1 : 0
+
+  role       = aws_iam_role.backup.name
+  policy_arn = "arn:aws:iam::aws:policy/AWSBackupServiceRolePolicyForS3Restore"
+}
+
+resource "aws_backup_plan" "s3" {
+  count = length(var.s3_bucket_arns) > 0 ? 1 : 0
+
+  name = "${var.name}-uploads-daily"
+
+  rule {
+    rule_name         = "daily-uploads"
+    target_vault_name = aws_backup_vault.primary.name
+    schedule          = "cron(30 1 * * ? *)"
+    start_window      = 60
+    completion_window = 480
+
+    lifecycle {
+      delete_after = var.retention_days
+    }
+  }
+
+  tags = local.tags
+}
+
+resource "aws_backup_selection" "s3" {
+  count = length(var.s3_bucket_arns) > 0 ? 1 : 0
+
+  name         = "${var.name}-uploads"
+  plan_id      = aws_backup_plan.s3[0].id
+  iam_role_arn = aws_iam_role.backup.arn
+  resources    = var.s3_bucket_arns
+}
+
+# ── P2-4 / BDR-02: recurring restore test ────────────────────────────────────
+# AWS restores the newest RDS recovery point of the primary vault into a throwaway instance on the 1st of each month,
+# keeps it for the validation window, then deletes it. It never touches the production instance. This proves the
+# recovery points restore; it does NOT time the end-to-end recovery (secret repoint + service roll): that is the
+# quarterly drill in runbooks/dr-drill-record.md.
+resource "aws_backup_restore_testing_plan" "rds" {
+  count = var.enable_restore_testing ? 1 : 0
+
+  name                         = replace("${var.name}_rds_monthly", "-", "_")
+  schedule_expression          = "cron(0 5 1 * ? *)"
+  schedule_expression_timezone = "UTC"
+  start_window_hours           = 4
+
+  recovery_point_selection {
+    algorithm             = "LATEST_WITHIN_WINDOW"
+    include_vaults        = [aws_backup_vault.primary.arn]
+    recovery_point_types  = ["SNAPSHOT"]
+    selection_window_days = 7
+  }
+
+  tags = local.tags
+}
+
+resource "aws_backup_restore_testing_selection" "rds" {
+  count = var.enable_restore_testing ? 1 : 0
+
+  name                      = replace("${var.name}_rds", "-", "_")
+  restore_testing_plan_name = aws_backup_restore_testing_plan.rds[0].name
+  protected_resource_type   = "RDS"
+  iam_role_arn              = aws_iam_role.backup.arn
+  protected_resource_arns   = [var.rds_arn]
+  validation_window_hours   = 1
+
+  restore_metadata_overrides = {
+    dbsubnetgroupname   = var.restore_testing_subnet_group_name
+    vpcsecuritygroupids = jsonencode(var.restore_testing_security_group_ids)
+  }
+}
+
 resource "aws_backup_selection" "rds" {
+  count = var.protect_rds ? 1 : 0
+
   name         = "${var.name}-rds"
   plan_id      = aws_backup_plan.this.id
   iam_role_arn = aws_iam_role.backup.arn
   resources    = [var.rds_arn]
+}
+
+# P3-3: the selection gained `count`; keep the existing production object instead of destroying and recreating it.
+moved {
+  from = aws_backup_selection.rds
+  to   = aws_backup_selection.rds[0]
 }

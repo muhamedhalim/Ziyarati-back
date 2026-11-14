@@ -8,6 +8,10 @@ terraform {
       source  = "hashicorp/aws"
       version = ">= 6.0"
     }
+    archive = {
+      source  = "hashicorp/archive"
+      version = ">= 2.4"
+    }
   }
 }
 
@@ -616,6 +620,22 @@ resource "aws_sns_topic_subscription" "infra_events_email" {
 }
 
 data "aws_iam_policy_document" "infra_events" {
+  # P1-6: ElastiCache publishes failover / node-replacement events straight to the topic.
+  statement {
+    sid       = "AllowElastiCacheEvents"
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.infra_events.arn]
+    principals {
+      type        = "Service"
+      identifiers = ["elasticache.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+  }
+
   statement {
     sid       = "AllowEventBridgeRules"
     actions   = ["sns:Publish"]

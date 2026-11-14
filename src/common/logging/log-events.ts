@@ -73,6 +73,15 @@ export const LOG_EVENT = {
   JOB_STALLED: 'job.stalled',
   QUEUE_DLQ_DEPTH_HIGH: 'queue.dlq.depth_high',
 
+  // Campaign sending guard (P2-1 / MON-06): replaces the shared "ALERT:" text that used to page the payments alarm.
+  CAMPAIGN_SENDING_SUSPENDED: 'campaign.sending.suspended',
+
+  // Subscription renewal (P1-4 / MON-03): pinned by renewal.service.spec.ts and the CloudWatch filters in
+  // infra/terraform/modules/monitoring/p1-alarms.tf.
+  SUBSCRIPTION_RENEWAL_COMPLETED: 'subscription.renewal.completed',
+  SUBSCRIPTION_RENEWAL_DECLINED: 'subscription.renewal.declined',
+  SUBSCRIPTION_RENEWAL_FAILED: 'subscription.renewal.failed',
+
   // Database
   DATABASE_OPERATION_FAILED: 'database.operation.failed',
   DATABASE_QUERY_FAILED: 'database.query.failed',

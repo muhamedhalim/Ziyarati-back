@@ -6,6 +6,15 @@ name: Backend CI
 #   - workflow_call -> deploy-aws.yml calls this and `deploy-production` WAITS for it, so a
 #                      production deploy cannot start from a commit that has not passed it.
 #
+# SOFT GATES (P3-5 / CICD-07, 2026-11-14): everything below that does NOT block a merge on purpose, and what turns it into a
+# blocking gate. Review this list when a gate changes; an undocumented soft gate is how a check quietly rots.
+#   - Lint: added lines only (scripts/ci/lint-changed.mjs). Whole-tree lint is not clean yet (CRLF and about 77 older rule
+#     errors). Becomes whole-tree once those are fixed.
+#   - Coverage: report-only (`npm run coverage:report`). Blocks with COVERAGE_ENFORCE=1 once owner decision D13 is taken.
+#   - Redis resilience (Testcontainers): `continue-on-error`. Drop it after the first green run on a Linux runner.
+#   - e2e: `database-tls` (needs a hand-built TLS Postgres) and `integration-platform` are excluded from the shards; run
+#     them by hand before a release that touches the datastore connection code.
+#
 # Before this workflow existed the only thing between a push and production was `npx jest`
 # (deploy-aws.yml); the e2e, security and dependency gates lived in the FRONTEND repo's CI and
 # never ran for backend changes. Everything here is real infrastructure (pgvector Postgres 17 +
@@ -64,6 +73,9 @@ jobs:
           node scripts/ci/check-migration-safety.cjs --self-test
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             node scripts/ci/check-migration-safety.cjs --base "origin/${{ github.base_ref }}"
+          elif [ "${{ github.event_name }}" = "push" ] && [ -n "${{ github.event.before }}" ] && ! echo "${{ github.event.before }}" | grep -qE '^0+$'; then
+            # P1-8 / CICD-04: a direct push to master used to skip this check. Compare with where master pointed before the push.
+            node scripts/ci/check-migration-safety.cjs --base "${{ github.event.before }}"
           fi
 
       - name: No credential-bearing files are tracked (state files, saved plans, keys, .env)
