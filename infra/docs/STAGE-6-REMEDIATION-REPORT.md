@@ -160,7 +160,7 @@ One blocker found: a production apply of the new alarms cannot exclude the postp
 | MFA devices of the user | one, enabled (above); root's device `mfa/mohamed` is separate |
 | User policies | none attached, none inline; permissions come only from the group |
 | Group `terraform-deployers` | one member (`ziyarati-terraform`), one managed policy `AdministratorAccess`, no inline policies |
-| Access key | `AKIAT542QO3K4RIT6FI2`, Active, created 2026-10-05; untouched |
+| Access key | `AKIA…6FI2`, Active, created 2026-10-05; untouched |
 | `zt-production-operator` role | does not exist yet; 13 other `zt-production-*` roles exist |
 | Effective permissions today | full administrator, no MFA required |
 
@@ -178,7 +178,7 @@ Change in place: `aws_iam_role.tf_plan` (GitHub trust narrows from pull_request+
 
 ## 13. Phase A APPLIED (2026-11-16, owner approval "Approve Phase A bootstrap")
 
-Applied the exact saved plan: **8 added, 2 changed, 0 destroyed**. Confirmed by AWS afterwards: `zt-production-operator` exists (MFA + MFA age under 3600 s trust, user `ziyarati-terraform` only, 1 h sessions, AdministratorAccess); group `terraform-deployers` has `AdministratorAccess`, `zt-production-assume-operator`, `zt-production-mfa-self-service`; the access key `AKIAT542QO3K4RIT6FI2` is still Active; `zt-production-tf-plan` GitHub trust is now master only; a follow-up bootstrap plan reports "No changes". State copies: `terraform.tfstate.backup-20261116-172315` (before), `terraform.tfstate.after-phaseA-20261116` (after), both git-ignored.
+Applied the exact saved plan: **8 added, 2 changed, 0 destroyed**. Confirmed by AWS afterwards: `zt-production-operator` exists (MFA + MFA age under 3600 s trust, user `ziyarati-terraform` only, 1 h sessions, AdministratorAccess); group `terraform-deployers` has `AdministratorAccess`, `zt-production-assume-operator`, `zt-production-mfa-self-service`; the access key `AKIA…6FI2` is still Active; `zt-production-tf-plan` GitHub trust is now master only; a follow-up bootstrap plan reports "No changes". State copies: `terraform.tfstate.backup-20261116-172315` (before), `terraform.tfstate.after-phaseA-20261116` (after), both git-ignored.
 
 **Still NOT done:** the operator role login test with a real MFA code (owner), Phase B (remove AdministratorAccess), key deactivation or deletion, production alarm apply, commit. Remediation is NOT claimed: standing administrator access still exists until Phase B.
 
@@ -186,7 +186,7 @@ Applied the exact saved plan: **8 added, 2 changed, 0 destroyed**. Confirmed by 
 
 **Owner-reported test (not independently observable by the assistant, needs an MFA code):** assumed `zt-production-operator` with MFA through `operator-session.ps1`; `aws sts get-caller-identity` returned the assumed-role ARN; the bootstrap Terraform plan ran with no changes. **Independently verified by the assistant:** AssumeRole without MFA returns AccessDenied.
 
-**Live AWS re-check before preparing Phase B:** group `terraform-deployers` = `zt-production-assume-operator`, `zt-production-mfa-self-service`, `AdministratorAccess`; no inline policies; user has no direct or inline policies and no permissions boundary; MFA device present; key `AKIAT542QO3K4RIT6FI2` Active; operator role has AdministratorAccess; roles operator, tf-plan, tf-apply, github-deploy exist.
+**Live AWS re-check before preparing Phase B:** group `terraform-deployers` = `zt-production-assume-operator`, `zt-production-mfa-self-service`, `AdministratorAccess`; no inline policies; user has no direct or inline policies and no permissions boundary; MFA device present; key `AKIA…6FI2` Active; operator role has AdministratorAccess; roles operator, tf-plan, tf-apply, github-deploy exist.
 
 **Change prepared (file only):** `infra/terraform/bootstrap/production.tfvars` now sets `deployer_group_keeps_admin = false` and `operator_role_proven = true`. **Phase B plan: 0 to add, 1 to change, 0 to destroy**: only `aws_iam_group_policy_attachments_exclusive.deployers[0]` changes, removing `AdministratorAccess` (remaining: assume-operator, mfa-self-service). No other resource, no destroy, no OIDC role, no key touched. State hash unchanged by planning. Tests 12/12.
 

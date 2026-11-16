@@ -45,8 +45,16 @@ export class PaymentChildForeignKeyIndexes1730180000000 implements MigrationInte
   }
 
   public async down(q: QueryRunner): Promise<void> {
+    // TypeORM's `undoLastMigration` (and so `migration:revert`, `migration:verify` and the specs that
+    // take migrations back off) opens a transaction even for a `transaction = false` migration, and
+    // CONCURRENTLY cannot run in one. Inside it, a plain DROP (a brief lock, only on rollback) is used
+    // instead - the same rule as NotificationAppointmentLookupIndexes1730159100000 and MessageClientKey1730160900000.
     for (const { name } of INDEXES) {
-      await q.query(`DROP INDEX CONCURRENTLY IF EXISTS "${name}"`);
+      await q.query(
+        q.isTransactionActive
+          ? `DROP INDEX IF EXISTS "${name}"`
+          : `DROP INDEX CONCURRENTLY IF EXISTS "${name}"`,
+      );
     }
   }
 }

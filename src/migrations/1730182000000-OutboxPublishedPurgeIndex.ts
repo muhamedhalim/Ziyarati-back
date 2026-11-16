@@ -33,6 +33,13 @@ export class OutboxPublishedPurgeIndex1730182000000 implements MigrationInterfac
   }
 
   public async down(q: QueryRunner): Promise<void> {
-    await q.query(`DROP INDEX CONCURRENTLY IF EXISTS "${NAME}"`);
+    // TypeORM's `undoLastMigration` opens a transaction even for a `transaction = false` migration, and
+    // CONCURRENTLY cannot run in one. Inside it, a plain DROP (a brief lock, only on rollback) is used
+    // instead - the same rule as NotificationAppointmentLookupIndexes1730159100000.
+    await q.query(
+      q.isTransactionActive
+        ? `DROP INDEX IF EXISTS "${NAME}"`
+        : `DROP INDEX CONCURRENTLY IF EXISTS "${NAME}"`,
+    );
   }
 }

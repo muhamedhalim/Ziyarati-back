@@ -47,6 +47,7 @@ import {
   AppointmentPaymentStatus,
 } from '../src/entities/enums';
 import { PERMISSION } from '../src/rbac/rbac.constants';
+import { publicBookingIso } from './utils/public-booking-window';
 import type { AuthenticatedUser } from '../src/modules/auth/interfaces/authenticated-user.interface';
 
 const SUITE = `pbf-${randomUUID().slice(0, 8)}`;
@@ -61,8 +62,11 @@ const phoneTail = (n: number): string =>
 const SUITE_PHONE_TAIL = phoneTail(7);
 const HTTP_PHONE_TAIL = phoneTail(7);
 
-/** 15:00 Asia/Riyadh, comfortably inside the 08:00–20:00 schedule below. */
-const SLOT_START = '2027-03-15T12:00:00.000Z';
+/**
+ * 15:00 Asia/Riyadh, comfortably inside the 08:00–20:00 schedule below. Relative to now, never a fixed date: the
+ * public channel only books inside its offer horizon (GAP-05), see test/utils/public-booking-window.ts.
+ */
+const SLOT_START = publicBookingIso(7, 12);
 
 interface Clinic {
   tenantId: string;
@@ -350,7 +354,7 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
     const windows = (await call(AI_TOOL.SEARCH_PUBLIC_AVAILABILITY, {
       branchId: clinic.branchId,
       staffId: clinic.staffId,
-      date: '2027-03-15',
+      date: SLOT_START.slice(0, 10),
     })) as any;
     expect(windows.success).not.toBe(false);
 
@@ -495,7 +499,7 @@ describe('Public booking — deterministic HTTP path (T063, US4)', () => {
   let e2e: E2eApp;
   const API = '/api/v1';
   const HTTP_SUITE = `pbf-http-${randomUUID().slice(0, 8)}`;
-  const HTTP_SLOT_START = '2027-03-17T12:00:00.000Z'; // Wednesday, well inside 08:00–20:00
+  const HTTP_SLOT_START = publicBookingIso(9, 12); // 15:00 Riyadh, well inside 08:00–20:00 (every weekday is scheduled)
 
   let cityId: string;
   let httpClinic: Clinic;
@@ -769,7 +773,7 @@ describe('Public booking — deterministic HTTP path (T063, US4)', () => {
       phone: `+96650${HTTP_PHONE_TAIL.slice(-6)}9`,
       branchId: otherHttpClinic.branchId,
       staffId: otherHttpClinic.staffId,
-      startAt: '2027-03-18T12:00:00.000Z',
+      startAt: publicBookingIso(10, 12),
     });
 
     // Global `forbidNonWhitelisted` refuses the request outright — the
@@ -793,7 +797,7 @@ describe('Public booking — deterministic HTTP path (T063, US4)', () => {
    * a concurrent request committed first"). Two independent `agent()`
    * cookie jars, so neither request carries the other's session.
    */
-  const RACE_SLOT_START = '2027-03-17T14:00:00.000Z';
+  const RACE_SLOT_START = publicBookingIso(9, 14); // 17:00 Riyadh
 
   it('exactly one of two concurrent confirms for the same slot wins', async () => {
     const clientA = agent();

@@ -93,9 +93,14 @@ async function insertTenant(ds: DataSource, name: string, slug: string, phone: s
 async function insertSettings(ds: DataSource, tenantId: string, extra: { cancellationHours?: number } = {}) {
   await q(
     ds,
-    `INSERT INTO tenant_settings (tenant_id, public_booking_enabled, bot_enabled, cancellation_hours)
-     VALUES ($1,true,true,COALESCE($2::int, 24))
-     ON CONFLICT (tenant_id) DO UPDATE SET public_booking_enabled = true, bot_enabled = true`,
+    // self_cancellation_enabled / self_reschedule_enabled: GAP-18 gates the assistant's cancel / reschedule tools on the
+    // clinic's self-service switches (both default OFF), exactly as the signed patient link is gated. These audit
+    // clinics are ones that DO let patients change their own appointments, so the change-window / confirmation
+    // behaviour under test is reachable; the switched-off case is det-09's GAP-18 test.
+    `INSERT INTO tenant_settings (tenant_id, public_booking_enabled, bot_enabled, cancellation_hours, self_cancellation_enabled, self_reschedule_enabled)
+     VALUES ($1,true,true,COALESCE($2::int, 24),true,true)
+     ON CONFLICT (tenant_id) DO UPDATE SET public_booking_enabled = true, bot_enabled = true,
+       self_cancellation_enabled = true, self_reschedule_enabled = true`,
     [tenantId, extra.cancellationHours ?? null],
   );
 }

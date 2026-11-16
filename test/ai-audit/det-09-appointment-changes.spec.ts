@@ -326,6 +326,41 @@ describe('Phase 2 — appointment changes: ownership, change window, confirmatio
     }
   });
 
+  // ── GAP-18: the clinic's self-service switches gate the assistant like the signed patient link ──
+  it('GAP-18: a clinic that has not switched online cancellation / rescheduling on is refused up front — nothing is asked, nothing changes', async () => {
+    const { full } = rt.seed;
+    const setSwitches = (on: boolean) =>
+      q(`UPDATE tenant_settings SET self_cancellation_enabled=$2, self_reschedule_enabled=$2 WHERE tenant_id=$1`, [full.tenantId, on]);
+    const ctx = await whatsappToolCtx(rt, full, full.patientIds.y);
+    const appt = await newAppointment(full.patientIds.y, 72);
+    await setSwitches(false);
+    try {
+      const cancel = await rt.dispatch.execute({ ...ctx, turnId: turn() }, call('cancel_appointment', { appointmentId: appt }));
+      expect(cancel).toMatchObject({ success: false, blockedReason: 'DISABLED_BY_CLINIC' });
+      expect(cancel.confirmationRequired).toBeUndefined(); // the patient is not asked to agree to something the server will refuse
+      expect(cancel.error).toMatch(/request_human_handover/);
+
+      const move = await rt.dispatch.execute(
+        { ...ctx, turnId: turn() },
+        call('reschedule_appointment', { appointmentId: appt, newStartAt: new Date(Date.now() + 96 * 3_600_000).toISOString() }),
+      );
+      expect(move).toMatchObject({ success: false, blockedReason: 'DISABLED_BY_CLINIC' });
+      expect((await row(appt)).status).toBe('CONFIRMED');
+
+      // The two switches are independent: cancellation on, rescheduling still off.
+      await q(`UPDATE tenant_settings SET self_cancellation_enabled=true WHERE tenant_id=$1`, [full.tenantId]);
+      const askedToCancel = await rt.dispatch.execute({ ...ctx, turnId: turn() }, call('cancel_appointment', { appointmentId: appt }));
+      expect(askedToCancel).toMatchObject({ success: false, confirmationRequired: true });
+      const stillNoMove = await rt.dispatch.execute(
+        { ...ctx, turnId: turn() },
+        call('reschedule_appointment', { appointmentId: appt, newStartAt: new Date(Date.now() + 96 * 3_600_000).toISOString() }),
+      );
+      expect(stillNoMove).toMatchObject({ success: false, blockedReason: 'DISABLED_BY_CLINIC' });
+    } finally {
+      await setSwitches(true);
+    }
+  });
+
   it('F-05: a finished or already-cancelled appointment cannot be "changed" — and the patient is not asked to confirm it', async () => {
     const { full } = rt.seed;
     const ctx = await whatsappToolCtx(rt, full, full.patientIds.y);

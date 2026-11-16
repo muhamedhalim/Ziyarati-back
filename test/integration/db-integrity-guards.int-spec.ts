@@ -239,12 +239,17 @@ describe('payments', () => {
   });
 
   runIf('records a gateway webhook event once however many times it is delivered', async () => {
+    // A transaction always belongs to a clinic: GAP-03 (1730179000000) made transactions."tenantId" NOT NULL, and
+    // TransactionService.recordWebhookOnce always supplies it. Without a tenant every insert fails with 23502 and
+    // this race would have no winner at all, proving nothing about the dedup index.
+    const w = await clinic();
+    const tenantId = w.get('tenants');
     const eventId = `evt_${randomUUID()}`;
     const outcomes = await Promise.all(
       Array.from({ length: BURST }, () =>
         attempt(
-          `INSERT INTO transactions (id, gateway_transaction_id, type, amount, status) VALUES ($1,$2,'webhook',10,'received')`,
-          [randomUUID(), eventId],
+          `INSERT INTO transactions (id, "tenantId", gateway_transaction_id, type, amount, status) VALUES ($1,$2,$3,'webhook',10,'received')`,
+          [randomUUID(), tenantId, eventId],
         ),
       ),
     );
@@ -254,8 +259,8 @@ describe('payments', () => {
 
     // The dedup is for webhook rows: other transaction types may legitimately share a gateway id.
     const other = await attempt(
-      `INSERT INTO transactions (id, gateway_transaction_id, type, amount, status) VALUES ($1,$2,'charge',10,'ok')`,
-      [randomUUID(), eventId],
+      `INSERT INTO transactions (id, "tenantId", gateway_transaction_id, type, amount, status) VALUES ($1,$2,$3,'charge',10,'ok')`,
+      [randomUUID(), tenantId, eventId],
     );
     expect(other.ok).toBe(true);
   });

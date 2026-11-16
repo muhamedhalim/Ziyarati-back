@@ -24,6 +24,7 @@ import {
 import { AnalyticsAggregationService } from './analytics-aggregation.service';
 import { AdvancedAnalyticsService } from './advanced-analytics.service';
 import { dayRangeInZone } from './analytics.constants';
+import { DEFAULT_TENANT_TIMEZONE } from '../tenant/tenant-locale.defaults';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { ErrorCode } from '../../common/errors';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -1013,8 +1014,17 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
 
   it('reporting timezone: majority branch zone, else the clinic default, else UTC', async () => {
     expect(await agg.resolveReportingTimezone(tenantId)).toBe('Asia/Riyadh');
-    // No branches at all → the tenant's own default_timezone (column default UTC).
-    expect(await agg.resolveReportingTimezone(eurTenantId)).toBe('UTC');
+    // No branches at all → the tenant's own default_timezone. A clinic created with no locale gets the
+    // column default, which GAP-06 (migration 1730181000000) moved from UTC to Riyadh time.
+    expect(await agg.resolveReportingTimezone(eurTenantId)).toBe(
+      DEFAULT_TENANT_TIMEZONE,
+    );
+    // …and an explicit choice wins. A zone that is neither the column default nor the UTC fallback, so
+    // this can only pass by reading the tenant's own value.
+    await ds
+      .getRepository(Tenant)
+      .update(eurTenantId, { default_timezone: 'Africa/Cairo' });
+    expect(await agg.resolveReportingTimezone(eurTenantId)).toBe('Africa/Cairo');
   });
 
   it('sanity: the range bounds the oracle uses are the ones the service uses', () => {

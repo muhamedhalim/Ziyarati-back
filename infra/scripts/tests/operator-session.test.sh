@@ -8,6 +8,14 @@ trap 'rm -rf "$tmp"' EXIT
 fail=0
 check() { if [[ "$2" == "$3" ]]; then echo "ok   - $1"; else echo "FAIL - $1 (got '$2', want '$3')"; fail=1; fi; }
 
+# 0. the script is documented to be RUN directly (`eval "$(infra/scripts/operator-session.sh 123456)"`), so it must be
+# committed executable. A Windows checkout cannot show the bit, so a missing +x only surfaces on a Linux runner as
+# "Permission denied" and every check below failing with an empty output. Skipped outside a git checkout.
+mode="$(git -C "$here" ls-files -s -- ../operator-session.sh 2>/dev/null | cut -d' ' -f1)"
+if [[ -n "$mode" ]]; then
+  check "operator-session.sh is committed executable (git mode)" "$mode" "100755"
+fi
+
 # fake aws: records its arguments, prints canned credentials as `--output text` would
 cat >"$tmp/aws" <<'EOF'
 #!/usr/bin/env bash

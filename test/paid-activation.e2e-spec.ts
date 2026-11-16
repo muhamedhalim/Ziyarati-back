@@ -35,6 +35,7 @@ import {
 } from './utils/subscription-e2e-fixtures';
 import { FreeAccessOverrideService } from '../src/modules/subscription-billing/free-access-override.service';
 import { PAID_ACTIVATED_SETTING_KEY } from '../src/modules/subscription-billing/paid-activation.service';
+import { FeatureKey } from '../src/modules/subscription-billing/feature-registry';
 import { SubscriptionPlan } from '../src/entities/SaaS-Core/SubscriptionPlan';
 import { User } from '../src/entities/Auth&RBAC/User';
 import { UserRole } from '../src/entities/Auth&RBAC/UserRole';
@@ -150,6 +151,13 @@ describe('Paid activation (SUB-01) — real guards, real Postgres', () => {
         is_custom: false,
       }),
     );
+    // GAP-10: paid mode is refused while NO plan→feature row exists (every plan would then include every feature
+    // and the cheapest plan would unlock everything). A configured platform always has a matrix, so give this
+    // suite's plan one real row, on a feature none of its scenarios exercises. Removed again in afterAll.
+    await db().query(
+      `INSERT INTO feature_plans (feature_key, plan_id) VALUES ($1, $2)`,
+      [FeatureKey.REVIEWS, plan.id],
+    );
 
     const users = db().getRepository(User);
     const adminRole = await db()
@@ -235,6 +243,7 @@ describe('Paid activation (SUB-01) — real guards, real Postgres', () => {
       superAdmin.userId,
     ]);
     await db().query(`DELETE FROM users WHERE id = $1`, [superAdmin.userId]);
+    await db().query(`DELETE FROM feature_plans WHERE plan_id = $1`, [plan.id]);
     await db().query(`DELETE FROM subscription_plans WHERE id = $1`, [plan.id]);
     await resetPlatform();
     await e2e.app.close();
@@ -329,6 +338,33 @@ describe('Paid activation (SUB-01) — real guards, real Postgres', () => {
         `UPDATE subscription_plans SET is_active = true WHERE id = ANY($1::uuid[])`,
         [active.map((p) => p.id)],
       );
+    }
+  });
+
+  it('does nothing when no plan/feature matrix is configured (422): every plan would include every feature (GAP-10)', async () => {
+    const r = await readiness();
+    const raw: any = await db().query(
+      `DELETE FROM feature_plans RETURNING feature_key, plan_id`,
+    );
+    const removed: { feature_key: string; plan_id: string }[] = Array.isArray(
+      raw[0],
+    )
+      ? raw[0]
+      : raw;
+    try {
+      const res = await activate(r.clinics.needingWindow);
+      expect(res.status).toBe(422);
+      expect(JSON.stringify(res.body)).toMatch(/plan\/feature matrix/);
+      expect(await mode()).toBe('free');
+      expect((await windowOf(windowless.tenantId)).trial_started_at).toBeNull();
+      expect((await readiness()).activation).toBeNull();
+    } finally {
+      for (const row of removed) {
+        await db().query(
+          `INSERT INTO feature_plans (feature_key, plan_id) VALUES ($1, $2)`,
+          [row.feature_key, row.plan_id],
+        );
+      }
     }
   });
 

@@ -54,13 +54,18 @@ import {
   WaitlistState,
 } from '../src/entities/enums';
 import { PatientActionLinkService } from '../src/modules/patient-actions/patient-action-link.service';
+import { nextPublicBookingWeekday } from './utils/public-booking-window';
 
 const API = '/api/v1';
 const CONCURRENCY = 5; // same rationale as patient-reschedule-concurrency.e2e-spec.ts
 
-/** Far-future Wednesday so nothing collides with other suites; UTC branch. */
-const DAY = '2032-04-14';
 const WEDNESDAY = 3;
+/**
+ * The next Wednesday (the only scheduled weekday below), UTC branch. Not a far-future date: accepting an offer
+ * books through the public channel, which only books inside its offer horizon (GAP-05), see
+ * test/utils/public-booking-window.ts. Nothing collides with other suites: this tenant is its own.
+ */
+const DAY = nextPublicBookingWeekday(WEDNESDAY);
 
 describe('Waitlist offer safety (T154, US9, FR-W009/FR-W011)', () => {
   let e2e: E2eApp;
