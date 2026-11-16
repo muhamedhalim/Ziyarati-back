@@ -31,6 +31,10 @@ import { ROLE } from '../src/rbac/rbac.constants';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { SalesAssignmentService } from '../src/modules/platform-sales/sales-assignment.service';
 import { CLINIC_IMPORT_MAX_ROWS } from '../src/modules/platform-sales/clinic-import.constants';
+import {
+  DEFAULT_TENANT_CURRENCY,
+  DEFAULT_TENANT_TIMEZONE,
+} from '../src/modules/tenant/tenant-locale.defaults';
 
 const API = '/api/v1';
 const RUN = randomUUID().slice(0, 8);
@@ -354,7 +358,10 @@ describe('Platform clinic import (HTTP e2e)', () => {
         commercial_registration_number: r[3],
         approval_status: 'PENDING_VERIFICATION',
         is_active: false,
-        default_currency: 'USD',
+        // GAP-06: an imported clinic carries no locale, so it gets the KSA defaults (migration 1730181000000),
+        // not the old UTC / USD ones.
+        default_currency: DEFAULT_TENANT_CURRENCY,
+        default_timezone: DEFAULT_TENANT_TIMEZONE,
       });
 
       const [u] = await e2e.dataSource.query(

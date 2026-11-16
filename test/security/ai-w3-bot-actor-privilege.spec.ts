@@ -25,6 +25,7 @@ import { AI_BOT_PERMISSIONS, ROLE, NON_STAFF_ROLE_SLUGS } from '../../src/rbac/r
 import { Service } from '../../src/entities/Services/Service';
 import { Tenant } from '../../src/entities/SaaS-Core/Tenant';
 import { StaffSchedule } from '../../src/entities/Staff/StaffSchedule';
+import { publicBookingIso } from '../utils/public-booking-window';
 import { StaffProfile } from '../../src/entities/Staff/StaffProfile';
 import { Branch } from '../../src/entities/SaaS-Core/Branch';
 
@@ -102,7 +103,8 @@ describe('W3 — bot-actor least privilege for tenant-behalf writes (T100)', () 
       selectedBranchId: seed.tenantA.branchId,
       selectedDoctorId: seed.tenantA.staffProfileId,
       selectedServiceIds: [serviceId],
-      selectedStartAt: '2027-09-01T10:00:00Z',
+      // Relative to now: the public channel only books inside its offer horizon (GAP-05).
+      selectedStartAt: publicBookingIso(5, 10),
     });
 
     const ctx: ToolContext = { tenantId: seed.discoveryTenantId, aiConversationId: conv.id, principal: seed.guestA, permissions: [] };

@@ -40,6 +40,7 @@ import { UserRole } from '../../src/entities/Auth&RBAC/UserRole';
 import { Tenant } from '../../src/entities/SaaS-Core/Tenant';
 import { StaffProfile } from '../../src/entities/Staff/StaffProfile';
 import { StaffSchedule } from '../../src/entities/Staff/StaffSchedule';
+import { publicBookingIso } from '../utils/public-booking-window';
 import { Service, PricingType } from '../../src/entities/Services/Service';
 
 import { ROLE, ROLE_PERMISSIONS, PERMISSION } from '../../src/rbac/rbac.constants';
@@ -616,7 +617,8 @@ describe('W10 — record-based reconstruction, one allowed + one refused call pe
         selectedBranchId: seed.tenantA.branchId,
         selectedDoctorId: seed.tenantA.staffProfileId,
         selectedServiceIds: [serviceId],
-        selectedStartAt: '2027-04-02T10:00:00Z',
+        // Relative to now: the public channel only books inside its offer horizon (GAP-05).
+        selectedStartAt: publicBookingIso(6, 10),
       });
 
       const args = { fullName: 'W10 Recon Patient', phone: '+966555550100', hasInsurance: false };

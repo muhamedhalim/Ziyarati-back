@@ -33,6 +33,7 @@ import { PublicBookingContextService } from '../../src/modules/public-booking/pu
 import { Service } from '../../src/entities/Services/Service';
 import { Tenant } from '../../src/entities/SaaS-Core/Tenant';
 import { StaffSchedule } from '../../src/entities/Staff/StaffSchedule';
+import { publicBookingIso } from '../utils/public-booking-window';
 import { StaffProfile } from '../../src/entities/Staff/StaffProfile';
 import { Branch } from '../../src/entities/SaaS-Core/Branch';
 
@@ -304,7 +305,8 @@ describe('W3 — mutating tools, correct role, FOREIGN tenant resource (T091)', 
       // .create`'s `assertStaffAtBranch` looks up), not the User id.
       selectedDoctorId: seed.tenantA.staffProfileId,
       selectedServiceIds: [tenantAServiceId], // duration is derived from this — the tool schema has no endAt property
-      selectedStartAt: '2027-03-05T10:00:00Z',
+      // Relative to now: the public channel only books inside its offer horizon (GAP-05).
+      selectedStartAt: publicBookingIso(4, 10),
     });
 
     const ctx: ToolContext = { tenantId: seed.discoveryTenantId, aiConversationId: conv.id, principal: seed.guestA, permissions: [] };
