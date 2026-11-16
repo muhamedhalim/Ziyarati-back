@@ -114,3 +114,7 @@ fba265167540ac4a95f369d24a9e1822856d488e:tests/load/lab/shim-run.mjs:generic-api
 7b7bc16530a88b843d16df327f8ff4e03a4dd426:src/modules/platform/developer-docs/developer-docs.examples.ts:generic-api-key:20
 # Reviewed 2026-11-14: the first revision of the comment above (commit 5a210f64) quoted that example UUID, so gitleaks flagged this file itself. Same non-secret value; history cannot be rewritten.
 5a210f64f091b4a966db24ffa66cf81573c8aded:.gitleaksignore:generic-api-key:113
+# Reviewed 2026-11-16: commit 5bbda30 (infra/docs/STAGE-6-REMEDIATION-REPORT.md, lines 163/181/189) quoted the AWS access key ID of the ziyarati-terraform IAM user in a status report. It is an identifier, not the secret: the full-history scan finds no secret access key, and the tree no longer contains the ID (redacted in b2e9adbe). The key is still Active per that report and is to be deleted in Phase B of infra/runbooks/iam-admin-user-hardening.md. These three exact fingerprints are accepted; any other or new finding still fails the scan.
+5bbda30f241681126e1deeadfa9d7da2fa77658c:infra/docs/STAGE-6-REMEDIATION-REPORT.md:aws-access-token:163
+5bbda30f241681126e1deeadfa9d7da2fa77658c:infra/docs/STAGE-6-REMEDIATION-REPORT.md:aws-access-token:181
+5bbda30f241681126e1deeadfa9d7da2fa77658c:infra/docs/STAGE-6-REMEDIATION-REPORT.md:aws-access-token:189
