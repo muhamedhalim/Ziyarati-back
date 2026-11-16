@@ -38,7 +38,31 @@ autoscaler actually scales out. Choose one before growth, with the run below as 
    freeable memory (min), CPU credit balance, 5xx count.
 6. `bash infra/scripts/staging-power.sh stop`.
 
+### 3b. Worker burst (GAP-15) - queue concurrency versus the worker's pool
+
+Each worker task runs one consumer per queue, each up to `WORKER_CONCURRENCY` (default 5) jobs, plus
+`CAMPAIGN_DISPATCH_CONCURRENCY` (default 25) for campaign recipients, against `worker_db_pool_max = 10` connections.
+That is an upper bound of about 130 simultaneous jobs on 10 connections. Most jobs wait on a provider rather than
+the database, so it is not a prediction, but nothing had measured where it breaks. The worker now logs the figures
+on start (`app.startup.completed`: `worker_max_concurrent_jobs`, `worker_db_pool_max`,
+`worker_pool_oversubscription_ratio`) and two alarms count the symptoms (`warning-db-pool-saturated`,
+`warning-db-connection-timeouts`).
+
+Run on staging after step 4, with the worker at its normal size:
+
+1. Enqueue a burst across several queues at once: a campaign of about 2,000 recipients plus a reminder sweep and an
+   analytics refresh (the campaign tooling in `tests/load/` can drive the recipients).
+2. Watch `DbPoolSaturated` and `DbConnectionTimeouts` in the `ZiyaraTech/staging` namespace, queue age, and
+   `JobRetries`.
+3. If `DbConnectionTimeouts` is above zero, or the pool warning repeats for more than 10 minutes, lower
+   `WORKER_CONCURRENCY` (and `CAMPAIGN_DISPATCH_CONCURRENCY`) in `app_environment` and repeat; if throughput is then too
+   low, that is the evidence for splitting the dispatch queue (`WORKER_ROLE=dispatch`) or adding connection pooling
+   (decision D-11). Do not simply raise `worker_db_pool_max`: the pool budget in section 1 is 220 of the 240 connections allowed, so
+there is little headroom.
+
 ## 4. Pass criteria
+
+- During the worker burst there were no `DbConnectionTimeouts`, and `DbPoolSaturated` cleared within 10 minutes.
 
 - The API scaled out at least once and back in after the load stopped (cooldowns: out 60 s, in 300 s).
 - p95 stayed under 1 s while scaling (alarm threshold `warning-api-p95-latency`).

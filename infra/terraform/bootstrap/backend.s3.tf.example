@@ -1,0 +1,19 @@
+# GAP-14 / task 3.3 - move the bootstrap's own state off the operator's laptop.
+#
+# DO NOT rename this to backend.tf for a FIRST bootstrap of a new account: the bucket below does not
+# exist until the first apply has created it, so that apply must use local state. Copy this file to
+# backend.tf only AFTER it, then follow infra/runbooks/bootstrap-state-to-s3.md (it migrates the state
+# with `terraform init -migrate-state`). Terraform ignores files that do not end in .tf, so this example
+# changes nothing until it is copied.
+#
+# Everything environment-specific goes in backend.hcl (git-ignored, no secrets in it):
+#   bucket     = "<terraform output state_bucket>"          # zt-<env>-tfstate-<account id>
+#   key        = "bootstrap/terraform.tfstate"              # the platform stack uses platform/<region>/...
+#   region     = "eu-central-1"
+#   kms_key_id = "<terraform output state_kms_key_arn>"
+terraform {
+  backend "s3" {
+    encrypt      = true
+    use_lockfile = true # native S3 lockfile, same as the platform stack; no DynamoDB table
+  }
+}

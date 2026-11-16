@@ -161,6 +161,30 @@ rollback_services() {
   return 0
 }
 
+# deep_smoke_probe NAME PATH EXPECTED_STATUS [JQ_FILTER]
+# 0 when ${API_URL}PATH answers EXPECTED_STATUS (and, when given, the JSON body satisfies the jq filter).
+# Three attempts, so a task that is still warming a cache does not roll back a good release.
+deep_smoke_probe() {
+  local name="$1" path="$2" want="$3" filter="${4:-}" attempt code body_file
+  body_file="$(mktemp)"
+  for attempt in 1 2 3; do
+    code="$(curl -sS -o "$body_file" -w '%{http_code}' --max-time 15 "${API_URL}${path}" 2>/dev/null || true)"
+    code="${code:-000}"
+    if [[ "$code" == "$want" ]]; then
+      if [[ -z "$filter" ]] || jq -e "$filter" "$body_file" >/dev/null 2>&1; then
+        rm -f "$body_file"
+        return 0
+      fi
+      log "smoke ${name}: HTTP ${code} but the body did not satisfy the check (attempt ${attempt}/3)"
+    else
+      log "smoke ${name}: expected HTTP ${want}, got ${code} (attempt ${attempt}/3)"
+    fi
+    [[ "$attempt" -lt 3 ]] && sleep "${DEEP_SMOKE_RETRY_DELAY:-3}"
+  done
+  rm -f "$body_file"
+  return 1
+}
+
 # ── Roll services ───────────────────────────────────────────────────────────
 aws ecs update-service --cluster "$CLUSTER" --service "${CLUSTER}-api" \
   --task-definition "$API_TD" --query 'service.serviceName' --output text >/dev/null
@@ -211,6 +235,31 @@ if [[ "$STATUS" != "ok" && "$STATUS" != "busy" ]]; then
   log "readiness not ok: ${READY:-<no response>}"
   rollback_services "SMOKE TEST FAILED (readiness)" || true
   exit 1
+fi
+
+# ── Deeper smoke (GAP-36 / task 3.6) ────────────────────────────────────────
+# Liveness and readiness prove the process is up and can reach its dependencies; they do not prove it can
+# still SERVE. These three anonymous calls go through the same ALB/WAF path a clinic or patient uses and
+# touch the pieces a bad release breaks first: the global guard chain, the database read path, and the
+# error path. Any failure rolls the deploy back exactly like a failed readiness check.
+#   DEEP_SMOKE=off skips them (emergency switch only; the skip is logged as a warning).
+if [[ "${DEEP_SMOKE:-on}" == "off" ]]; then
+  log "WARNING: deep smoke checks skipped (DEEP_SMOKE=off)"
+else
+  if ! deep_smoke_probe "public plans (database read)" "/api/v1/public/plans" 200 '(.plans // .data.plans) | type == "array"'; then
+    rollback_services "SMOKE TEST FAILED (public plans)" || true
+    exit 1
+  fi
+  if ! deep_smoke_probe "public discovery cities (marketplace read path)" "/api/v1/public/discovery/cities" 200 '.'; then
+    rollback_services "SMOKE TEST FAILED (public discovery)" || true
+    exit 1
+  fi
+  # No cookie, so the auth guard must answer 401. A 5xx here means the guard chain itself is broken, and a
+  # 200 would mean an authenticated route has become public.
+  if ! deep_smoke_probe "auth guard rejects an anonymous caller" "/api/v1/auth/me" 401; then
+    rollback_services "SMOKE TEST FAILED (auth guard)" || true
+    exit 1
+  fi
 fi
 log "deployed ${TAG} — readiness ${STATUS}"
 

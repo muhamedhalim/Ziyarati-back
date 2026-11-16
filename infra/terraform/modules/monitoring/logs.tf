@@ -54,6 +54,26 @@ locals {
         group   = var.worker_log_group_name, metric = "IntegrityGuardMissing"
         pattern = "{ $.message = \"INTEGRITY GUARD*\" }"
       }
+      # GAP-15: the worker can run far more jobs than it has DB connections (worker-pool-budget.ts logs the
+      # ratio at start-up). DbPoolMetricsService warns when callers keep waiting for a connection for three
+      # consecutive samples, and node-postgres rejects a wait longer than DB_POOL_CONNECTION_TIMEOUT with
+      # "timeout exceeded when trying to connect". pg_stat_activity cannot see either, so count the log lines.
+      "api-db-pool-saturated" = {
+        group   = var.api_log_group_name, metric = "DbPoolSaturated"
+        pattern = "{ $.message = \"DB pool saturated*\" }"
+      }
+      "worker-db-pool-saturated" = {
+        group   = var.worker_log_group_name, metric = "DbPoolSaturated"
+        pattern = "{ $.message = \"DB pool saturated*\" }"
+      }
+      "api-db-connection-timeout" = {
+        group   = var.api_log_group_name, metric = "DbConnectionTimeouts"
+        pattern = "{ ($.message = \"*timeout exceeded when trying to connect*\") || ($.error.message = \"*timeout exceeded when trying to connect*\") }"
+      }
+      "worker-db-connection-timeout" = {
+        group   = var.worker_log_group_name, metric = "DbConnectionTimeouts"
+        pattern = "{ ($.message = \"*timeout exceeded when trying to connect*\") || ($.error.message = \"*timeout exceeded when trying to connect*\") }"
+      }
       # GAP-08: the anonymous marketplace chat spends one platform-wide daily budget
       # (ai-ws-rate-limit.service.ts). Both events fire once per day each.
       "api-ai-guest-budget-warning" = {
@@ -152,6 +172,16 @@ locals {
         metric = "IntegrityGuardMissing", dims = {}, stat = "Sum"
         op     = "GreaterThanOrEqualToThreshold", threshold = 1, period = 300, evals = 1, missing = "notBreaching"
         desc   = "GAP-12: a required database integrity guard (INTEGRITY GUARD NOT INSTALLED / BLOCKED in the api or worker log) is missing or altered, so PostgreSQL is no longer enforcing a rule such as no double-booking or payment idempotency. Read the log line for the guard name; docs: tests/load/reports/P0.3_REPAIR_RUNBOOK.md. Logged at task start, so this fires on every deploy or restart until fixed."
+      }
+      "warning-db-pool-saturated" = {
+        metric = "DbPoolSaturated", dims = {}, stat = "Sum"
+        op     = "GreaterThanOrEqualToThreshold", threshold = 1, period = 900, evals = 1, missing = "notBreaching"
+        desc   = "GAP-15: callers have been waiting for a database connection across several consecutive samples in the api or the worker (one warning per 5 minutes while it lasts). Find which task from the log stream, then the queue or route that is busy ('failed-jobs', 'route-latency'). The worker's start-up line app.startup.completed carries worker_pool_oversubscription_ratio. Runbook: infra/runbooks/capacity-proof.md."
+      }
+      "warning-db-connection-timeouts" = {
+        metric = "DbConnectionTimeouts", dims = {}, stat = "Sum"
+        op     = "GreaterThanOrEqualToThreshold", threshold = 5, period = 300, evals = 1, missing = "notBreaching"
+        desc   = "GAP-15: >= 5 requests or jobs gave up waiting for a database connection in 5 min ('timeout exceeded when trying to connect'). Jobs retry and add load, so a burst can feed itself. Check queue age and the worker's pool ratio; consider lowering WORKER_CONCURRENCY."
       }
       "warning-ai-guest-budget-80" = {
         metric = "AiGuestBudgetWarning", dims = {}, stat = "Sum"

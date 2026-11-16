@@ -172,18 +172,19 @@ export const SUBPROCESSORS: readonly Subprocessor[] = [
   proc({
     id: 'aws',
     name: 'Amazon Web Services',
-    purpose: 'Hosting (planned), SES email, S3 storage, SQS feedback queue',
-    state: 'planned',
+    purpose:
+      'Production hosting (ECS Fargate, RDS PostgreSQL, ElastiCache, ALB and WAF), SES email, S3 storage, KMS, SQS feedback queue, backups',
+    state: 'active',
     dataClasses: ['D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8'],
     flows: ['F5', 'F6', 'F7', 'F14', 'F15', 'F16', 'F17'],
     healthData: true,
     egressHosts: ['*.amazonaws.com'],
     region:
-      'Not decided - no KSA Region exists; see the residency plan and L1/L2',
+      'eu-central-1 (Frankfurt), approved by the owner on 2026-10-08 (D-1); no KSA Region exists. Legal basis for hosting health data outside the Kingdom is NOT recorded - L1/L2',
     retention:
-      'Configured by us (backups 14 days planned; clinical retention undefined - L12)',
+      'Configured by us: database backups and point-in-time recovery 35 days, the isolated backup vault copy keeps the same 35 days; clinical retention undefined - L12',
     control:
-      'Region allow-list, single-Region keys, replication denied, SCPs (written, not applied)',
+      'Region allow-list (approved_regions), single-Region KMS keys, cross-Region copy off (dr_backup_region empty); organisation SCPs are written, whether they are applied is not verified',
   }),
   proc({
     id: 'cloudflare-r2',
@@ -203,16 +204,17 @@ export const SUBPROCESSORS: readonly Subprocessor[] = [
   proc({
     id: 'railway',
     name: 'Railway',
-    purpose: 'Compute, PostgreSQL and Redis today',
-    state: 'active',
+    purpose:
+      'Former compute, PostgreSQL and Redis host; production runtime moved to AWS (eu-central-1)',
+    state: 'legacy',
     dataClasses: ['D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8'],
     flows: ['F5', 'F6', 'F15', 'F16'],
     healthData: true,
     egressHosts: [],
     region: 'VC',
-    retention: 'VC',
+    retention: 'VC - whether the old database and volumes were deleted is not evidenced',
     control:
-      'Infrastructure host; no code path calls it. To be decommissioned with deletion evidence.',
+      'Infrastructure host; no code path calls it and production no longer runs there. Deletion of the old database, volumes and credentials still needs evidence (railway-to-aws-migration.md Part D)',
   }),
   proc({
     id: 'vercel',

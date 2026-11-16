@@ -1119,6 +1119,8 @@ export const validate = (config: Record<string, unknown>) => {
     PLATFORM_API_LOG_ERROR_PER_MIN: Joi.number().integer().min(0),
     PLATFORM_API_LOG_RETENTION_DAYS: Joi.number().integer().min(1),
     PLATFORM_WEBHOOK_LOG_RETENTION_DAYS: Joi.number().integer().min(1),
+    // Published outbox rows older than this are purged nightly. Keep it well above the longest retry window.
+    OUTBOX_PUBLISHED_RETENTION_DAYS: Joi.number().integer().min(2),
 
     // Tenant access-policy rollout control (access-policy-mode.service.ts). An
     // unrecognised value is already treated as `enforce` at runtime so a typo

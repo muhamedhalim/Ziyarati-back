@@ -205,6 +205,23 @@ run "missing_integrity_guard_is_alarmed" {
   }
 }
 
+# GAP-15: pg_stat_activity cannot see callers waiting for a pool connection, so the log lines are counted.
+run "db_pool_saturation_and_connection_timeouts_are_counted_and_alarmed" {
+  command = plan
+
+  assert {
+    condition = (
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "api-db-pool-saturated") &&
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "worker-db-pool-saturated") &&
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "api-db-connection-timeout") &&
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "worker-db-connection-timeout") &&
+      contains(keys(aws_cloudwatch_metric_alarm.logs), "warning-db-pool-saturated") &&
+      contains(keys(aws_cloudwatch_metric_alarm.logs), "warning-db-connection-timeouts")
+    )
+    error_message = "DB pool saturation and connection-wait timeouts from the api and the worker need metric filters and alarms"
+  }
+}
+
 # GAP-08: exhausting the platform-wide anonymous AI budget switches marketplace chat off for every clinic.
 run "ai_guest_budget_levels_are_counted_and_alarmed" {
   command = plan

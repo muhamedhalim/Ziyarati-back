@@ -1,6 +1,8 @@
 # Run ONCE per AWS account, by an admin, with LOCAL state (it creates the
 # remote-state bucket everything else uses). Keep the resulting
 # terraform.tfstate out of git (see infra/.gitignore); it holds no secrets.
+# After the first apply, move that state into the bucket this creates so it is not
+# kept only on one machine: infra/runbooks/bootstrap-state-to-s3.md (backend.s3.tf.example).
 #
 #   terraform -chdir=infra/terraform/bootstrap init
 #   terraform -chdir=infra/terraform/bootstrap apply -var-file=production.tfvars

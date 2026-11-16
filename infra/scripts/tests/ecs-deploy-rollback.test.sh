@@ -64,6 +64,42 @@ run_fn "$NEW_API" "$NEW_WRK"
 ROLLBACK_ON_FAILURE=off run_fn "$PREV_API" "$PREV_WRK"
 [[ "$RC" == "1" && ! -s "$TMP/calls" ]] && ok "ROLLBACK_ON_FAILURE=off touches nothing" || { fail "off switch"; echo "$OUT"; }
 
+# 2b. deep_smoke_probe() — extracted and run against a fake curl whose status/body the test controls.
+sed -n '/^deep_smoke_probe() {/,/^}/p' "$DEPLOY" > "$TMP/probe.sh"
+[[ -s "$TMP/probe.sh" ]] && ok "deep_smoke_probe() exists in ecs-deploy.sh" || { fail "deep_smoke_probe() missing"; exit 1; }
+cat > "$TMP/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+# Fake curl: writes $FAKE_BODY to the -o file and prints $FAKE_CODE (the -w '%{http_code}' value).
+out=""
+while [[ $# -gt 0 ]]; do case "$1" in -o) out="$2"; shift 2;; *) shift;; esac; done
+echo "curl" >> "$CALLS"
+[[ -n "$out" ]] && printf '%s' "${FAKE_BODY:-}" > "$out"
+printf '%s' "${FAKE_CODE:-200}"
+[[ "${FAKE_CODE:-200}" == "000" ]] && exit 7
+exit 0
+EOF
+chmod +x "$TMP/bin/curl"
+probe() { # code body name path want [filter] -> sets RC and OUT; $TMP/calls counts attempts
+  : > "$TMP/calls"
+  OUT="$(PATH="$TMP/bin:$PATH" CALLS="$TMP/calls" FAKE_CODE="$1" FAKE_BODY="$2" DEEP_SMOKE_RETRY_DELAY=0 \
+    bash -c 'API_URL=https://api.example.test; log() { printf "%s\n" "$*"; }; source "'"$TMP"'/probe.sh"; deep_smoke_probe "$@"' _ "$3" "$4" "$5" "${6:-}" 2>&1)"
+  RC=$?
+}
+probe 200 '{"plans":[]}' plans /api/v1/public/plans 200 '(.plans // .data.plans) | type == "array"'
+[[ "$RC" == "0" && "$(wc -l < "$TMP/calls")" == "1" ]] && ok "probe passes on the first good answer" || { fail "probe happy path (rc $RC)"; echo "$OUT"; }
+probe 200 '{"data":{"plans":[]}}' plans /api/v1/public/plans 200 '(.plans // .data.plans) | type == "array"'
+[[ "$RC" == "0" ]] && ok "probe accepts the enveloped response shape" || { fail "enveloped shape"; echo "$OUT"; }
+probe 500 '{}' plans /api/v1/public/plans 200
+[[ "$RC" == "1" && "$(wc -l < "$TMP/calls")" == "3" && "$OUT" == *"got 500"* ]] && ok "a 5xx is retried three times, then fails" || { fail "5xx handling (rc $RC)"; echo "$OUT"; }
+probe 200 '{"plans":"nope"}' plans /api/v1/public/plans 200 '(.plans // .data.plans) | type == "array"'
+[[ "$RC" == "1" && "$OUT" == *"did not satisfy"* ]] && ok "right status but wrong body fails" || { fail "body check"; echo "$OUT"; }
+probe 000 '' plans /api/v1/public/plans 200
+[[ "$RC" == "1" && "$OUT" == *"got 000"* ]] && ok "an unreachable endpoint fails" || { fail "unreachable"; echo "$OUT"; }
+probe 401 '{"message":"Unauthorized"}' auth /api/v1/auth/me 401
+[[ "$RC" == "0" ]] && ok "an anonymous call to an authenticated route must be 401" || { fail "401 expectation"; echo "$OUT"; }
+probe 200 '{"id":"u1"}' auth /api/v1/auth/me 401
+[[ "$RC" == "1" ]] && ok "a 200 where 401 is required fails (route went public)" || { fail "public route not detected"; echo "$OUT"; }
+
 # 3. Ordering inside ecs-deploy.sh itself.
 line() { grep -n "$1" "$DEPLOY" | head -1 | cut -d: -f1; }
 cap="$(line '^PREV_API_TD=')"; upd="$(line 'update-service --cluster "\$CLUSTER" --service "\${CLUSTER}-api" \\$' )"
@@ -72,6 +108,11 @@ first_update="$(grep -n 'task-definition "\$API_TD"' "$DEPLOY" | head -1 | cut -
 grep -q 'rollback_services "IMAGE VERIFICATION FAILED"' "$DEPLOY" && ok "image verification failure triggers the rollback" || fail "verify failure not wired"
 grep -q 'rollback_services "SMOKE TEST FAILED (readiness)"' "$DEPLOY" && ok "readiness failure triggers the rollback" || fail "readiness failure not wired"
 grep -q 'rollback_services "SMOKE TEST FAILED (liveness' "$DEPLOY" && ok "liveness failure triggers the rollback" || fail "liveness failure not wired"
+for what in "public plans" "public discovery" "auth guard"; do
+  grep -q "rollback_services \"SMOKE TEST FAILED ($what)\"" "$DEPLOY" && ok "deep smoke failure '$what' triggers the rollback" || fail "deep smoke '$what' not wired to the rollback"
+done
+deep="$(line 'SMOKE TEST FAILED (public plans)')"; ready="$(line 'SMOKE TEST FAILED (readiness)')"; last_good="$(line 'LAST_GOOD_SHA_PARAM:-')"
+[[ -n "$deep" && "$ready" -lt "$deep" && "$deep" -lt "$last_good" ]] && ok "deep smoke runs after readiness and before the last-good SHA is recorded" || fail "deep smoke ordering (ready=$ready deep=$deep last_good=$last_good)"
 last_good="$(line 'LAST_GOOD_SHA_PARAM:-')"; smoke="$(line 'SMOKE TEST FAILED (readiness)')"
 [[ -n "$last_good" && "$smoke" -lt "$last_good" ]] && ok "last-good SHA is recorded only after the smoke test" || fail "last-good SHA ordering"
 

@@ -13,6 +13,7 @@ import { WebhookDelivery } from '../../entities/System/WebhookDelivery';
 import { FileUpload } from '../../entities/System/FileUpload';
 import { SystemSetting } from '../../entities/System&Lookup/SystemSetting';
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
+import { OutboxJob } from '../../entities/Campaigns/OutboxJob';
 
 import { ApiKeyService } from './api-key.service';
 import { ApiKeyAuditService } from './api-key-audit.service';
@@ -89,6 +90,7 @@ import { ApiLoggingInterceptor } from './interceptors/api-logging.interceptor';
       FileUpload,
       SystemSetting,
       AuditLog,
+      OutboxJob,
     ]),
     // MUTUAL by necessity: SubscriptionBillingModule imports this module for
     // SystemSettingService, and `FileUploadService` needs `UsageService` to

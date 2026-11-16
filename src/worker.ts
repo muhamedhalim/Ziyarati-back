@@ -14,6 +14,8 @@ import { installFatalHandlers } from './common/logging/process-handlers';
 import { startHeartbeat } from './common/logging/heartbeat';
 import { LOG_EVENT } from './common/logging/log-events';
 import { isTracingEnabled, shutdownTracing } from './common/logging/tracing';
+import { resolveWorkerRole } from './queue/queue.constants';
+import { estimateWorkerPoolBudget } from './queue/worker-pool-budget';
 import { MetricsService } from './metrics/metrics.service';
 import { startMetricsHttpServer } from './metrics/start-metrics-http-server';
 
@@ -94,13 +96,30 @@ async function bootstrap(): Promise<void> {
   process.on('SIGINT', () => shutdown('SIGINT'));
 
   startHeartbeat(rootLogger); // unref'd timer; never holds the process open
+  // GAP-15: record how far job concurrency exceeds the DB pool, so a connection-wait
+  // incident can be read against the configuration without opening the code.
+  const poolBudget = estimateWorkerPoolBudget({
+    role: resolveWorkerRole(),
+    poolMax: Number(
+      app.get(ConfigService).get<number>('WORKER_DB_POOL_MAX') ??
+        app.get(ConfigService).get<number>('DB_POOL_MAX', 15) ??
+        15,
+    ),
+  });
   rootLogger.event('info', LOG_EVENT.APP_STARTUP_COMPLETED, 'Worker started; consuming BullMQ jobs', {
     node_version: process.version,
     log_level: rootLogger.config.level,
     log_format: rootLogger.config.format,
     tracing_enabled: isTracingEnabled(),
     worker_role: process.env.WORKER_ROLE ?? 'all',
+    worker_queues: poolBudget.queues,
+    worker_max_concurrent_jobs: poolBudget.maxConcurrentJobs,
+    worker_db_pool_max: poolBudget.poolMax,
+    worker_pool_oversubscription_ratio: poolBudget.oversubscriptionRatio,
   });
+  if (poolBudget.warning) {
+    rootLogger.event('warn', LOG_EVENT.APP_STARTUP_COMPLETED, poolBudget.warning);
+  }
 }
 
 void bootstrap();

@@ -417,7 +417,7 @@ export const KNOWN_GAPS: ReadonlyArray<{ target: string; reason: string }> = [
   {
     target: 'database backups and point-in-time recovery',
     reason:
-      'Erased rows persist in backups until the backup retention window passes (14 days planned). Backups are not edited.',
+      'Erased rows persist in backups until the backup retention window passes (35 days in production, including the isolated backup vault copy). Backups are not edited.',
   },
   {
     target: 'queue payloads in Redis (queued or failed jobs)',
