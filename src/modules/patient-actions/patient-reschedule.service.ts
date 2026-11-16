@@ -146,15 +146,30 @@ export class PatientRescheduleService {
     await this.changeWindow.assertWithinWindow(tenantId, appointment.start_at);
     const previousStartAt = appointment.start_at;
 
-    const rescheduled = await this.appointments.reschedule(
-      tenantId,
-      null,
-      appointment.id,
-      { newStartAt: startAt },
-      AppointmentActionOrigin.PATIENT,
-    );
+    // GAP-20: claim the single-use link BEFORE moving anything. `consume` is a
+    // conditional UPDATE, so of two concurrent requests with the same link only
+    // one gets 1 row back; the other is refused here instead of moving the
+    // appointment a second time.
+    if ((await this.links.consume(link.id)) !== 1) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: 'This link has already been used',
+      });
+    }
 
-    await this.links.consume(link.id);
+    let rescheduled: Appointment;
+    try {
+      rescheduled = await this.appointments.reschedule(
+        tenantId,
+        null,
+        appointment.id,
+        { newStartAt: startAt },
+        AppointmentActionOrigin.PATIENT,
+      );
+    } catch (err) {
+      // Nothing moved (slot taken, past time, …) — the patient may try again.
+      await this.links.release(link.id);
+      throw err;
+    }
 
     // T045 (FR-R012) — attributable in the one existing audit trail, with
     // the previous and new times. Never the token, its digest, or patient

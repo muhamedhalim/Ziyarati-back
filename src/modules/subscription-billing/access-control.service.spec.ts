@@ -144,7 +144,48 @@ describe('AccessControlService', () => {
       const d = await service.resolve('t1');
       expect(d.source).toBe(AccessSource.ADMIN_FREE_ACCESS);
       expect(d.quotaPolicy).toBe(QuotaPolicy.UNMETERED_ADMIN_GRANT);
-      expect(subscriptions.findOne).not.toHaveBeenCalled();
+    });
+
+    // GAP-10 — "suspend" is documented as "blocks the clinic's access"; it used to
+    // be outranked by an admin grant or a running trial, so it did nothing.
+    describe('a platform SUSPENSION outranks every grant below it (GAP-10)', () => {
+      const suspended = { ...activeSub, status: SubscriptionStatus.SUSPENDED };
+
+      it('outranks an active admin free-access grant', async () => {
+        billingMode.isPaidMode.mockResolvedValue(true);
+        subscriptions.findOne.mockResolvedValue(suspended);
+        overrides.getActive.mockResolvedValue({ ends_at: future });
+        const d = await service.resolve('t1');
+        expect(d.allowed).toBe(false);
+        expect(d.source).toBe(AccessSource.DENIED);
+        expect(d.quotaPolicy).toBe(QuotaPolicy.BLOCKED);
+        expect(d.reason).toContain('SUSPENDED');
+      });
+
+      it('outranks a running clinic trial', async () => {
+        billingMode.isPaidMode.mockResolvedValue(true);
+        subscriptions.findOne.mockResolvedValue(suspended);
+        tenantTrial.getActive.mockResolvedValue({ endsAt: future });
+        const d = await service.resolve('t1');
+        expect(d.allowed).toBe(false);
+        expect(d.source).toBe(AccessSource.DENIED);
+      });
+
+      it('does not apply in FREE mode, where billing is not enforced at all', async () => {
+        billingMode.isPaidMode.mockResolvedValue(false);
+        subscriptions.findOne.mockResolvedValue(suspended);
+        const d = await service.resolve('t1');
+        expect(d.source).toBe(AccessSource.PLATFORM_FREE_MODE);
+      });
+
+      it('a non-suspended subscription leaves the grant in force', async () => {
+        billingMode.isPaidMode.mockResolvedValue(true);
+        subscriptions.findOne.mockResolvedValue(activeSub);
+        overrides.getActive.mockResolvedValue({ ends_at: future });
+        expect((await service.resolve('t1')).source).toBe(
+          AccessSource.ADMIN_FREE_ACCESS,
+        );
+      });
     });
 
     it('a usable subscription grants access, carrying plan and quota policy', async () => {
@@ -535,7 +576,6 @@ describe('AccessControlService', () => {
       billingMode.isPaidMode.mockResolvedValue(true);
       overrides.getActive.mockResolvedValue({ ends_at: future });
       expect(await service.isBillableAllowed('t1')).toBe(true);
-      expect(subscriptions.findOne).not.toHaveBeenCalled();
     });
 
     // BAO-01: a stale GRACE_EXPIRED subscription row must not restrict a

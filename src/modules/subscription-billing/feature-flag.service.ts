@@ -81,6 +81,20 @@ export class FeatureFlagService {
       where: { tenant: { id: tenantId }, feature_key: featureKey },
     });
     if (flag) {
+      // GAP-24: the (tenant, feature) row is unique, so a clinic's own toggle
+      // (source TENANT, a preference the access policy ignores) used to OVERWRITE
+      // a platform grant's source and silently revoke the grant. A tenant write
+      // never replaces an authoritative row; it is told so instead.
+      if (
+        opts.source === FeatureFlagSource.TENANT &&
+        AUTHORITATIVE_FLAG_SOURCES.includes(flag.source)
+      ) {
+        throw new AppError(ErrorCode.CONFLICT, {
+          message:
+            'This capability is managed by the platform and cannot be changed from the clinic',
+          publicContext: { featureKey },
+        });
+      }
       flag.is_enabled = isEnabled;
       flag.source = opts.source;
       flag.updated_by = opts.actorId ?? null;

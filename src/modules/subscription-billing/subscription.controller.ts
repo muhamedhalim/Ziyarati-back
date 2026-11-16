@@ -267,7 +267,8 @@ comparison view.
   @Get('plans/:id')
   @RequirePermissions(PERMISSION.SUBSCRIPTION_READ)
   getPlan(@Param('id', ParseUUIDPipe) id: string) {
-    return this.subscriptions.getPlan(id);
+    // GAP-24: a negotiated (custom) plan is only visible to the clinic it was assigned to.
+    return this.subscriptions.getPlanForTenant(this.ctx.requireTenantId(), id);
   }
 
   // ─────────────────────────── Subscription ──────────────────────────────── //

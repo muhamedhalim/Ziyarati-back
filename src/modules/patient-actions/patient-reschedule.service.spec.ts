@@ -26,7 +26,7 @@ describe('PatientRescheduleService', () => {
   let tenantSettings: MockRepository;
   let appointments: { reschedule: jest.Mock };
   let availability: { publicWindows: jest.Mock };
-  let links: { consume: jest.Mock };
+  let links: { consume: jest.Mock; release: jest.Mock };
   let appointmentAudit: { record: jest.Mock };
 
   const linkFor = (appointmentOverrides: Record<string, unknown> = {}) =>
@@ -60,7 +60,10 @@ describe('PatientRescheduleService', () => {
         .fn()
         .mockResolvedValue({ timezone: 'UTC', windows: [] }),
     };
-    links = { consume: jest.fn().mockResolvedValue(1) };
+    links = {
+      consume: jest.fn().mockResolvedValue(1),
+      release: jest.fn().mockResolvedValue(undefined),
+    };
     appointmentAudit = { record: jest.fn().mockResolvedValue(undefined) };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
@@ -168,13 +171,41 @@ describe('PatientRescheduleService', () => {
     );
   });
 
-  it('consumes the link after a successful reschedule', async () => {
+  it('claims the link BEFORE moving the appointment (GAP-20)', async () => {
     await service.rescheduleViaLink(
       TENANT,
       linkFor(),
       '2031-02-01T10:00:00.000Z',
     );
     expect(links.consume).toHaveBeenCalledWith('link-1');
+    expect(links.consume.mock.invocationCallOrder[0]).toBeLessThan(
+      appointments.reschedule.mock.invocationCallOrder[0],
+    );
+    expect(links.release).not.toHaveBeenCalled();
+  });
+
+  it('GAP-20: a second concurrent use of the same link is refused and moves nothing', async () => {
+    links.consume.mockResolvedValue(0); // another request already claimed it
+    await expect(
+      service.rescheduleViaLink(
+        TENANT,
+        linkFor(),
+        '2031-02-01T10:00:00.000Z',
+      ),
+    ).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(appointments.reschedule).not.toHaveBeenCalled();
+  });
+
+  it('GAP-20: gives the link back when the move itself fails, so the patient can retry', async () => {
+    appointments.reschedule.mockRejectedValue(new Error('slot taken'));
+    await expect(
+      service.rescheduleViaLink(
+        TENANT,
+        linkFor(),
+        '2031-02-01T10:00:00.000Z',
+      ),
+    ).rejects.toThrow('slot taken');
+    expect(links.release).toHaveBeenCalledWith('link-1');
   });
 
   it('T045: audits with the appointment id, PATIENT origin, and previous/new times — no token/contact detail', async () => {

@@ -17,6 +17,7 @@ import { PERMISSION } from '../../rbac/rbac.constants';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { BranchCity, BranchCityService } from './branch-city.service';
 import { countResource } from '../subscription-billing/resource-counts';
+import { DEFAULT_TENANT_TIMEZONE } from './tenant-locale.defaults';
 
 /** A branch plus its resolved city (`null` when none is recorded). */
 export type BranchWithCity = Branch & { city: BranchCity | null };
@@ -70,7 +71,8 @@ export class BranchService {
       whatsapp_phone: dto.whatsappPhone,
       // The branch form no longer asks for a timezone, so an unspecified one
       // inherits the clinic's own default rather than a hard-coded 'UTC'.
-      timezone: dto.timezone ?? tenant?.default_timezone ?? 'UTC',
+      timezone:
+        dto.timezone ?? tenant?.default_timezone ?? DEFAULT_TENANT_TIMEZONE,
       is_active: true,
     });
     // Plan limit: max_branches. The tenant's existing (non-deleted) branches are

@@ -423,6 +423,49 @@ describe('AvailabilityService.assertBookable', () => {
       enforceWorkingHours(false);
       await expect(assert()).resolves.toBeUndefined();
     });
+
+    // GAP-05 — the anonymous public channel is only ever offered configured slots.
+    describe('requirePositiveAvailability (public channel)', () => {
+      it('rejects a staff member with NO schedule even though the clinic default is permissive', async () => {
+        nothingConfigured();
+        staffSchedule.hasAnySchedule.mockResolvedValue(false);
+        enforceWorkingHours(false);
+        await expect(
+          service.assertBookable(TENANT, BRANCH, STAFF, START, END, {
+            requirePositiveAvailability: true,
+          }),
+        ).rejects.toMatchObject({
+          code: ErrorCode.STAFF_NOT_AVAILABLE,
+          publicContext: {
+            reasonCodes: [BookabilityReason.OUTSIDE_WORKING_HOURS],
+          },
+        });
+      });
+
+      it('still allows a slot inside a configured window', async () => {
+        fullDaySlot();
+        await expect(
+          service.assertBookable(TENANT, BRANCH, STAFF, START, END, {
+            requirePositiveAvailability: true,
+          }),
+        ).resolves.toBeUndefined();
+      });
+
+      it('rejects a start beyond the 14-day public horizon', async () => {
+        fullDaySlot();
+        const far = new Date(Date.now() + 40 * 86_400_000);
+        await expect(
+          service.assertBookable(
+            TENANT,
+            BRANCH,
+            STAFF,
+            far,
+            new Date(far.getTime() + 30 * 60_000),
+            { requirePositiveAvailability: true },
+          ),
+        ).rejects.toMatchObject({ code: ErrorCode.STAFF_NOT_AVAILABLE });
+      });
+    });
   });
 
   describe('read endpoints', () => {

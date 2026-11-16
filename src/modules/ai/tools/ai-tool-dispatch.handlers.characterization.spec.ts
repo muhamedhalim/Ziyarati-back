@@ -39,7 +39,14 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
         id, start_at: 'S', end_at: 'E',
       })),
     };
-    const tenants = { getSettings: jest.fn(async () => ({ cancellation_hours: 24 })) };
+    // GAP-18: the clinic's self-service switches gate the assistant too; these tests run a clinic that enabled both.
+    const tenants = {
+      getSettings: jest.fn(async () => ({
+        cancellation_hours: 24,
+        self_cancellation_enabled: true,
+        self_reschedule_enabled: true,
+      })),
+    };
     const discovery = {
       cityCoverage: jest.fn(),
       clinicDetail: jest.fn(),
@@ -114,7 +121,7 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
 
       const later = await call('cancel_appointment', { appointmentId: UUID }, { ...STAFF, turnId: 'turn-2' });
       expect(later).toEqual({ success: true, appointmentId: UUID, status: 'CANCELLED' });
-      expect(appointments.cancel).toHaveBeenCalledWith('t1', 'u1', UUID, { reason: undefined });
+      expect(appointments.cancel).toHaveBeenCalledWith('t1', 'u1', UUID, { reason: undefined }, 'STAFF');
     });
 
     it('a patient-bound turn can only touch the patient\'s own appointment', async () => {
@@ -193,7 +200,34 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
       expect(first).toMatchObject({ confirmationRequired: true });
       const done = await call('reschedule_appointment', { appointmentId: UUID, newStartAt: iso }, { ...STAFF, turnId: 'turn-2' });
       expect(done).toEqual({ success: true, appointmentId: UUID, startAt: 'S', endAt: 'E' });
-      expect(appointments.reschedule).toHaveBeenCalledWith('t1', 'u1', UUID, { newStartAt: iso, reason: undefined });
+      expect(appointments.reschedule).toHaveBeenCalledWith('t1', 'u1', UUID, { newStartAt: iso, reason: undefined }, 'STAFF');
+    });
+
+    it('GAP-18: a patient-bound move is a PATIENT action, and is refused outright when the clinic has not enabled online rescheduling', async () => {
+      const { call, appointments, tenants } = build();
+      const iso = FUTURE().toISOString();
+      const OWN = { ...STAFF, customerId: 'cust-1' };
+      appointments.findOne.mockResolvedValue(appt());
+
+      await call('reschedule_appointment', { appointmentId: UUID, newStartAt: iso }, OWN);
+      await call('reschedule_appointment', { appointmentId: UUID, newStartAt: iso }, { ...OWN, turnId: 'turn-2' });
+      expect(appointments.reschedule).toHaveBeenCalledWith('t1', 'u1', UUID, { newStartAt: iso, reason: undefined }, 'PATIENT');
+
+      appointments.reschedule.mockClear();
+      tenants.getSettings.mockResolvedValue({ cancellation_hours: 24, self_cancellation_enabled: true, self_reschedule_enabled: false });
+      const other = new Date(Date.now() + 96 * 3_600_000).toISOString();
+      const r = await call('reschedule_appointment', { appointmentId: UUID, newStartAt: other }, OWN);
+      expect(r).toMatchObject({ success: false, blockedReason: 'DISABLED_BY_CLINIC' });
+      expect(appointments.reschedule).not.toHaveBeenCalled();
+    });
+
+    it('GAP-18: cancel is refused for a patient when online cancellation is off, even if rescheduling is on', async () => {
+      const { call, appointments, tenants } = build();
+      appointments.findOne.mockResolvedValue(appt());
+      tenants.getSettings.mockResolvedValue({ cancellation_hours: 24, self_cancellation_enabled: false, self_reschedule_enabled: true });
+      const r = await call('cancel_appointment', { appointmentId: UUID }, { ...STAFF, customerId: 'cust-1' });
+      expect(r).toMatchObject({ success: false, blockedReason: 'DISABLED_BY_CLINIC' });
+      expect(appointments.cancel).not.toHaveBeenCalled();
     });
   });
 

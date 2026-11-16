@@ -118,6 +118,15 @@ export interface AssertBookableOptions {
     StaffProfile,
     'is_available_for_booking' | 'booking_buffer_minutes'
   >;
+  /**
+   * GAP-05 — "nothing is configured for this day" means NOT bookable, regardless
+   * of the clinic's `enforce_staff_working_hours`. Set for the anonymous public
+   * channel, whose slot list (`publicWindows`) already offers nothing for a
+   * person without hours ("schedule_unknown"); without this the write accepted a
+   * time that the display path would never have offered (03:00, a closed day).
+   * Staff booking keeps the permissive default.
+   */
+  requirePositiveAvailability?: boolean;
 }
 
 /** Everything {@link AvailabilityService.rangeWindows} reads once per range. */
@@ -827,13 +836,26 @@ export class AvailabilityService {
     if (positive.length > 0) {
       outsideAvailability =
         subtractIntervals({ start, end }, positive).length > 0;
-    } else if (enforceWhenUndefined || staffHasSchedule) {
+    } else if (
+      enforceWhenUndefined ||
+      staffHasSchedule ||
+      opts.requirePositiveAvailability
+    ) {
       // Nothing configured for THIS day. If the clinic enforces working hours
       // tenant-wide, or if this specific staff member has an explicit
       // working-days schedule configured (on other days), an uncovered day is
       // a working-days violation, not an unconfigured/unrestricted staff
       // member — see `hasAnySchedule`. A staff member with no schedule at all
       // keeps the original unrestricted default.
+      outsideAvailability = true;
+    }
+    // GAP-05: the public channel is only ever OFFERED the next
+    // PUBLIC_AVAILABILITY_HORIZON_DAYS days; a hand-crafted start beyond that is
+    // not a slot it was shown.
+    if (
+      opts.requirePositiveAvailability &&
+      start.getTime() > Date.now() + PUBLIC_AVAILABILITY_HORIZON_DAYS * 86_400_000
+    ) {
       outsideAvailability = true;
     }
 

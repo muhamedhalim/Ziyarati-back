@@ -52,10 +52,12 @@ export class Tenant {
   @Column({ type: 'smallint', nullable: true })
   country_id?: number;
 
-  @Column({ default: 'USD' })
+  // GAP-06: KSA defaults (see tenant-locale.defaults.ts). Existing rows keep
+  // whatever they hold; migration 1730181000000 moves only the column defaults.
+  @Column({ default: 'SAR' })
   default_currency!: string;
 
-  @Column({ default: 'UTC' })
+  @Column({ default: 'Asia/Riyadh' })
   default_timezone!: string;
 
   @Column({

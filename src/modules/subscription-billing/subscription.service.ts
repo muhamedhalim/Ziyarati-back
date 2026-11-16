@@ -238,6 +238,33 @@ export class SubscriptionService {
     return plan;
   }
 
+  /**
+   * Plan detail for a CLINIC (GAP-24). The catalogue lists only public plans, but
+   * `getPlan(id)` answered for any id — so any clinic user could read another
+   * clinic's negotiated price and limits. A custom plan is returned only to a
+   * tenant that currently holds a subscription to it, and answers 404 (the same
+   * as an unknown id, so its existence is not disclosed) to everyone else.
+   */
+  async getPlanForTenant(
+    tenantId: string,
+    id: string,
+  ): Promise<SubscriptionPlan> {
+    const plan = await this.getPlan(id);
+    if (!plan.is_custom) return plan;
+    const mine = await this.subscriptions.findOne({
+      where: {
+        tenant: { id: tenantId },
+        plan: { id },
+        deleted_at: IsNull(),
+      },
+      select: { id: true },
+    });
+    if (!mine) {
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Plan not found' });
+    }
+    return plan;
+  }
+
   // ─────────────────────────── Subscription ──────────────────────────────── //
 
   /**

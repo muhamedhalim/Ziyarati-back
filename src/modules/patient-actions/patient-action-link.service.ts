@@ -120,6 +120,20 @@ export class PatientActionLinkService {
   }
 
   /**
+   * Gives a link back after a claimed action failed before changing anything
+   * (GAP-20), so the patient can retry with the same link. Only a link that
+   * was consumed moments ago by this very attempt should be released.
+   */
+  async release(id: string): Promise<void> {
+    await this.links
+      .createQueryBuilder()
+      .update(PatientActionLink)
+      .set({ consumed_at: () => 'NULL' })
+      .where('id = :id AND consumed_at IS NOT NULL', { id })
+      .execute();
+  }
+
+  /**
    * Invalidates every still-usable link for an appointment that has reached
    * a state where no patient action remains available (e.g. already
    * cancelled). Marks them consumed rather than deleting, so the row still

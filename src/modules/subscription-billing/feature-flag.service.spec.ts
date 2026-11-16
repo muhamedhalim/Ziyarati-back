@@ -80,6 +80,39 @@ describe('FeatureFlagService', () => {
     expect(flags.create).not.toHaveBeenCalled();
   });
 
+  // GAP-24 — the (tenant, feature) row is unique, so a clinic's own toggle used to
+  // overwrite a platform grant's source and silently revoke the grant.
+  describe('a clinic toggle never replaces a platform grant (GAP-24)', () => {
+    const TENANT_WRITE = { source: FeatureFlagSource.TENANT, actorId: 'owner-1' };
+
+    it.each([FeatureFlagSource.PLATFORM_ADMIN, FeatureFlagSource.BILLING_UPGRADE])(
+      'refuses a TENANT write over an existing %s row and saves nothing',
+      async (source) => {
+        flags.findOne.mockResolvedValueOnce({
+          feature_key: KEY,
+          is_enabled: true,
+          source,
+        });
+        await expect(
+          service.set(TENANT, KEY, false, TENANT_WRITE),
+        ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+        expect(flags.save).not.toHaveBeenCalled();
+        expect(accessCache.invalidate).not.toHaveBeenCalled();
+      },
+    );
+
+    it('still lets a clinic change its own preference row', async () => {
+      flags.findOne.mockResolvedValueOnce({
+        feature_key: KEY,
+        is_enabled: true,
+        source: FeatureFlagSource.TENANT,
+      });
+      flags.save.mockImplementationOnce(async (f: unknown) => f);
+      const res = await service.set(TENANT, KEY, false, TENANT_WRITE);
+      expect(res.is_enabled).toBe(false);
+    });
+  });
+
   /**
    * Plan §16. A grant or a suspension that is still cached has not taken
    * effect. The suspension case matters most: it is the incident kill-switch,

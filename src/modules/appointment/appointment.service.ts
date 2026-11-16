@@ -49,7 +49,10 @@ import { AppError, ErrorCode } from '../../common/errors';
 import { assertFollowUpDate } from './follow-up-date.util';
 import { AvailabilityService } from '../scheduling/availability.service';
 import { UsageService } from '../subscription-billing/usage.service';
-import { USAGE_METRIC } from '../subscription-billing/usage-metric';
+import {
+  currentPeriodMonth,
+  USAGE_METRIC,
+} from '../subscription-billing/usage-metric';
 import { SubscriptionService } from '../subscription-billing/subscription.service';
 import {
   APPOINTMENT_EMPLOYEE_ROLES,
@@ -530,7 +533,12 @@ export class AppointmentsService {
       dto.staffId,
       startAt,
       endAt,
-      { preloadedBranch: branch, preloadedStaff: staff },
+      {
+        preloadedBranch: branch,
+        preloadedStaff: staff,
+        // GAP-05: the anonymous channel may only book what it was offered.
+        requirePositiveAvailability: dto.source === AppointmentSource.PUBLIC_AI,
+      },
     );
 
     // Insured patients are never charged online — see AppointmentPaymentStatus.INSURANCE.
@@ -1091,6 +1099,7 @@ export class AppointmentsService {
     origin: AppointmentActionOrigin = AppointmentActionOrigin.STAFF,
   ): Promise<Appointment> {
     let previousStatus: AppointmentStatus | undefined;
+    let bookedAt: Date | undefined;
     await this.dataSource.transaction(async (manager) => {
       const appointment = await this.loadForWrite(manager, tenantId, id);
 
@@ -1102,6 +1111,7 @@ export class AppointmentsService {
 
       const previous = appointment.status;
       previousStatus = previous;
+      bookedAt = appointment.created_at;
       appointment.status = AppointmentStatus.CANCELLED;
       // Reflect a recorded refund on the payment axis — but only when no ONLINE payment
       // backs this booking. If one does, "refunded" must come from a refund that really
@@ -1154,12 +1164,13 @@ export class AppointmentsService {
       );
     });
 
+    await this.releaseBookingUnit(tenantId, bookedAt);
     const cancelled = await this.findOne(tenantId, id);
     // STAFF origin only — a patient cancelling through their signed link goes
     // through `PatientCancellationService`, which records
     // `appointment.cancelled_by_patient` itself. Emitting here too would show
     // one cancellation twice.
-    if (origin === AppointmentActionOrigin.STAFF) {
+    if (origin === AppointmentActionOrigin.STAFF || userId) {
       await this.recordAudit(
         APPOINTMENT_AUDIT_ACTION.CANCELLED,
         tenantId,
@@ -1223,7 +1234,14 @@ export class AppointmentsService {
       const newEnd = dto.newEndAt
         ? new Date(dto.newEndAt)
         : new Date(newStart.getTime() + durationMs);
-      this.assertChronological(newStart, newEnd);
+      // GAP-19: moving an appointment into the past is never a patient or
+      // assistant intent. Staff keep the deliberate backdating that `create`
+      // also permits them.
+      this.assertChronological(
+        newStart,
+        newEnd,
+        origin === AppointmentActionOrigin.PATIENT,
+      );
 
       // Re-validate the NEW window through the single availability engine
       // (working hours, slots, blocks, holidays, time off, conflicts) inside the
@@ -1268,7 +1286,9 @@ export class AppointmentsService {
     const rescheduled = await this.findOne(tenantId, id);
     // STAFF origin only — the patient-facing path records
     // `appointment.rescheduled_by_patient` itself (same reasoning as cancel).
-    if (origin === AppointmentActionOrigin.STAFF) {
+    // An identified actor (the assistant's bot user acting for a patient, GAP-18)
+    // is still audited here; a signed-link patient has no actor and audits itself.
+    if (origin === AppointmentActionOrigin.STAFF || userId) {
       await this.recordAudit(
         APPOINTMENT_AUDIT_ACTION.RESCHEDULED,
         tenantId,
@@ -1583,6 +1603,7 @@ export class AppointmentsService {
   ): Promise<boolean> {
     const reason = `Not paid within ${ttlMinutes} minutes`;
     let expired = false;
+    let bookedAt: Date | undefined;
     await this.dataSource.transaction(async (manager) => {
       const appointment = await this.loadForWrite(manager, tenantId, id);
       if (
@@ -1591,6 +1612,7 @@ export class AppointmentsService {
       ) {
         return;
       }
+      bookedAt = appointment.created_at;
       const captured: unknown[] = await manager.query(
         `SELECT 1 FROM payments
           WHERE "appointmentId" = $1
@@ -1624,6 +1646,7 @@ export class AppointmentsService {
     });
 
     if (expired) {
+      await this.releaseBookingUnit(tenantId, bookedAt);
       const cancelled = await this.findOne(tenantId, id);
       this.emitter.emit(
         AppointmentCancelledEvent.eventName,
@@ -1636,6 +1659,35 @@ export class AppointmentsService {
       );
     }
     return expired;
+  }
+
+  /**
+   * GAP-04 — gives the monthly appointment unit back when a booking is cancelled
+   * or its payment hold expires. `create` consumes one unit up front; without
+   * this a script (or an ordinary no-pay visitor) burned a clinic's monthly
+   * quota permanently, with nothing ever returned.
+   *
+   * Only a booking made in the CURRENT usage month is returned: usage is counted
+   * per calendar month, so a unit consumed in an earlier month is already part of
+   * that closed month, and releasing it now would wrongly lower this month's
+   * count. Runs after the cancellation committed (a cancellation is terminal, so
+   * this happens at most once per booking) and is best-effort — a failure here
+   * must never undo or fail a cancellation that already took effect.
+   */
+  private async releaseBookingUnit(
+    tenantId: string,
+    bookedAt: Date | undefined,
+  ): Promise<void> {
+    if (!bookedAt || currentPeriodMonth(bookedAt) !== currentPeriodMonth()) {
+      return;
+    }
+    try {
+      await this.usage.release(tenantId, USAGE_METRIC.APPOINTMENTS, 1);
+    } catch (err) {
+      this.logger.warn(
+        `releaseBookingUnit: tenant ${tenantId} could not be refunded its appointment unit: ${(err as Error).message}`,
+      );
+    }
   }
 
   // ───────────────────────────── Delete ──────────────────────────────────── //

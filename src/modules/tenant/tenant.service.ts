@@ -29,6 +29,10 @@ import { User } from '../../entities/Auth&RBAC/User';
 import { RefreshToken } from '../../entities/Auth&RBAC/RefreshToken';
 import { PasswordReset } from '../../entities/Auth&RBAC/PasswordReset';
 import { ROLE } from '../../rbac/rbac.constants';
+import {
+  DEFAULT_TENANT_CURRENCY,
+  DEFAULT_TENANT_TIMEZONE,
+} from './tenant-locale.defaults';
 
 export interface Paginated<T> {
   data: T[];
@@ -97,8 +101,9 @@ export class TenantService {
         legal_name: dto.legalName,
         logo_url: dto.logoUrl,
         country_id: dto.countryId,
-        default_currency: dto.defaultCurrency ?? 'USD',
-        default_timezone: dto.defaultTimezone ?? 'UTC',
+        // GAP-06: KSA defaults when the caller chose nothing.
+        default_currency: dto.defaultCurrency ?? DEFAULT_TENANT_CURRENCY,
+        default_timezone: dto.defaultTimezone ?? DEFAULT_TENANT_TIMEZONE,
       }),
     );
 
@@ -545,7 +550,7 @@ export class TenantService {
             manager.create(Branch, {
               tenant,
               name: 'Main Branch',
-              timezone: tenant.default_timezone || 'UTC',
+              timezone: tenant.default_timezone || DEFAULT_TENANT_TIMEZONE,
               is_active: true,
             }),
           );

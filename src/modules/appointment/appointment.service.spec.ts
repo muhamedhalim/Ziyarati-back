@@ -57,6 +57,7 @@ describe('AppointmentsService', () => {
     assertWithinLimit: jest.Mock;
     increment: jest.Mock;
     incrementIfWithinLimit: jest.Mock;
+    release: jest.Mock;
   };
   let subscriptions: { assertBillableActionAllowed: jest.Mock };
   let notesRepo: MockRepository;
@@ -100,6 +101,7 @@ describe('AppointmentsService', () => {
       incrementIfWithinLimit: jest
         .fn()
         .mockResolvedValue({ applied: true, used: 0, limit: 100 }),
+      release: jest.fn().mockResolvedValue(undefined),
     };
     subscriptions = {
       assertBillableActionAllowed: jest.fn().mockResolvedValue(undefined),
@@ -253,6 +255,7 @@ describe('AppointmentsService', () => {
         {
           preloadedBranch: { id: 'b1', timezone: 'Asia/Riyadh' },
           preloadedStaff: { id: 's1', is_available_for_booking: true },
+          requirePositiveAvailability: false,
         },
       );
       // New bookings start UNPAID / PENDING_PAYMENT (the two axes are independent).
@@ -1076,6 +1079,30 @@ describe('AppointmentsService', () => {
       );
     });
 
+    it('GAP-04: an expired unpaid hold gives the clinic its monthly appointment unit back', async () => {
+      found();
+      repo(Appointment).findOne.mockResolvedValueOnce(
+        pending({ created_at: new Date() }),
+      );
+      manager.query.mockResolvedValueOnce([]);
+
+      await service.expireUnpaidBookings(15);
+
+      expect(usage.release).toHaveBeenCalledWith(TENANT, 'APPOINTMENTS', 1);
+    });
+
+    it('GAP-04: nothing is returned when the hold was NOT expired (money captured meanwhile)', async () => {
+      found();
+      repo(Appointment).findOne.mockResolvedValueOnce(
+        pending({ created_at: new Date() }),
+      );
+      manager.query.mockResolvedValueOnce([{ '?column?': 1 }]);
+
+      await service.expireUnpaidBookings(15);
+
+      expect(usage.release).not.toHaveBeenCalled();
+    });
+
     it('leaves it alone when money was captured (or an attempt opened) between the scan and the lock', async () => {
       found();
       repo(Appointment).findOne.mockResolvedValueOnce(pending());
@@ -1149,6 +1176,31 @@ describe('AppointmentsService', () => {
       await expect(
         service.cancel(TENANT, USER, 'appt-1', {} as any),
       ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+      expect(usage.release).not.toHaveBeenCalled();
+    });
+
+    // GAP-04 — `create` takes one monthly appointment unit; a cancelled booking gives it back.
+    describe('returns the monthly appointment unit (GAP-04)', () => {
+      it('releases one unit for a booking made this month', async () => {
+        loadAppointment({ created_at: new Date() });
+        await service.cancel(TENANT, USER, 'appt-1', { reason: 'x' } as any);
+        expect(usage.release).toHaveBeenCalledTimes(1);
+        expect(usage.release).toHaveBeenCalledWith(TENANT, 'APPOINTMENTS', 1);
+      });
+
+      it('does NOT release for a booking made in an earlier month — that month is closed', async () => {
+        loadAppointment({ created_at: new Date('2020-01-15T10:00:00Z') });
+        await service.cancel(TENANT, USER, 'appt-1', { reason: 'x' } as any);
+        expect(usage.release).not.toHaveBeenCalled();
+      });
+
+      it('never fails the cancellation when the refund of the unit fails', async () => {
+        loadAppointment({ created_at: new Date() });
+        usage.release.mockRejectedValueOnce(new Error('usage row locked'));
+        await expect(
+          service.cancel(TENANT, USER, 'appt-1', { reason: 'x' } as any),
+        ).resolves.toBeDefined();
+      });
     });
 
     // ── T019 (spec 014): origin persisted on the audit row ────────────
@@ -1236,18 +1288,44 @@ describe('AppointmentsService', () => {
       );
     });
 
+    // A patient-origin reschedule refuses a past time (GAP-19), so these use a
+    // moment that is always in the future rather than a fixed calendar date.
+    const inAWeek = () => new Date(Date.now() + 7 * 86_400_000).toISOString();
+
     it('T019: persists PATIENT origin when the caller supplies it', async () => {
       loadForReschedule();
       await service.reschedule(
         TENANT,
         USER,
         'appt-1',
-        { newStartAt: '2026-07-02T12:00:00.000Z' } as any,
+        { newStartAt: inAWeek() } as any,
         AppointmentActionOrigin.PATIENT,
       );
       expect(repo(AppointmentReschedule).create).toHaveBeenCalledWith(
         expect.objectContaining({ origin: AppointmentActionOrigin.PATIENT }),
       );
+    });
+
+    it('GAP-19: a patient-origin reschedule into the past is refused and writes nothing', async () => {
+      loadForReschedule();
+      await expect(
+        service.reschedule(
+          TENANT,
+          null,
+          'appt-1',
+          { newStartAt: new Date(Date.now() - 3_600_000).toISOString() } as any,
+          AppointmentActionOrigin.PATIENT,
+        ),
+      ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+      expect(repo(AppointmentReschedule).create).not.toHaveBeenCalled();
+    });
+
+    it('GAP-19: staff keep deliberate backdating (a past time is still accepted for STAFF)', async () => {
+      loadForReschedule();
+      await service.reschedule(TENANT, USER, 'appt-1', {
+        newStartAt: '2026-07-02T12:00:00.000Z',
+      } as any);
+      expect(repo(AppointmentReschedule).create).toHaveBeenCalled();
     });
 
     it('a null userId (patient-initiated, no staff actor) omits rescheduled_by rather than storing a placeholder id', async () => {
@@ -1256,7 +1334,7 @@ describe('AppointmentsService', () => {
         TENANT,
         null,
         'appt-1',
-        { newStartAt: '2026-07-02T12:00:00.000Z' } as any,
+        { newStartAt: inAWeek() } as any,
         AppointmentActionOrigin.PATIENT,
       );
       const created = repo(AppointmentReschedule).create.mock.calls[0][0];

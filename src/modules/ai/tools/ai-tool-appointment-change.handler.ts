@@ -1,6 +1,9 @@
 import { AppError } from '../../../common/errors';
 import { Appointment } from '../../../entities/Calendar&Appointments/Appointment';
-import { AppointmentStatus } from '../../../entities/enums';
+import {
+  AppointmentActionOrigin,
+  AppointmentStatus,
+} from '../../../entities/enums';
 import { QueryAppointmentsDto } from '../../appointment/dto/query-appointments.dto';
 import { DEFAULT_CHANGE_WINDOW_HOURS, isWithinChangeWindow } from '../../patient-actions/patient-change-window.service';
 import { safeZone, zonedYmd } from '../../scheduling/timezone.util';
@@ -138,6 +141,10 @@ export class AppointmentChangeToolHandler extends AiToolHandlerBase {
             newStartAt,
             reason: this.str(args.reason),
           },
+          // GAP-18: a patient-bound turn is a PATIENT action (the actor stays the bot user).
+          ctx.customerId
+            ? AppointmentActionOrigin.PATIENT
+            : AppointmentActionOrigin.STAFF,
         );
         return {
           appointmentId: appt.id,
@@ -237,6 +244,9 @@ export class AppointmentChangeToolHandler extends AiToolHandlerBase {
         {
           reason: this.str(args.reason),
         },
+        ctx.customerId
+          ? AppointmentActionOrigin.PATIENT
+          : AppointmentActionOrigin.STAFF,
       );
       return {
         appointmentId: appt.id,
@@ -351,6 +361,25 @@ export class AppointmentChangeToolHandler extends AiToolHandlerBase {
         .replace('_', ' ')} and can no longer be changed.`;
       await this.recordAttempt(ctx, tool, args, 'REFUSED', reason);
       return { success: false, error: reason };
+    }
+    // GAP-18: the clinic's self-service switches gate the assistant exactly as
+    // they gate the signed patient link — a clinic that never enabled online
+    // cancellation / rescheduling must not have the bot do it on a patient's behalf.
+    const settings = await this.tenants.getSettings(ctx.tenantId);
+    const switchOn =
+      tool === AI_TOOL.CANCEL_APPOINTMENT
+        ? settings.self_cancellation_enabled
+        : settings.self_reschedule_enabled;
+    if (!switchOn) {
+      const what =
+        tool === AI_TOOL.CANCEL_APPOINTMENT ? 'cancelled' : 'rescheduled';
+      const reason = `Clinic policy: this clinic does not allow appointments to be ${what} online.`;
+      await this.recordAttempt(ctx, tool, args, 'REFUSED', reason);
+      return {
+        success: false,
+        blockedReason: 'DISABLED_BY_CLINIC',
+        error: `${reason} Do not retry. Tell the patient, and offer to connect them with the clinic team (request_human_handover).`,
+      };
     }
     const hours = await this.changeWindowHours(ctx.tenantId);
     if (!isWithinChangeWindow(appointment.start_at, hours)) {

@@ -252,6 +252,24 @@ describe('TenantService', () => {
       );
     });
 
+    // GAP-06 — a clinic that never chose a timezone must not default to UTC (3 h off Saudi time).
+    it('falls back to Asia/Riyadh, not UTC, when the clinic has no timezone recorded', async () => {
+      manager.findOne.mockResolvedValueOnce({
+        id: 'ten-1',
+        approval_status: TenantApprovalStatus.PENDING_VERIFICATION,
+        is_active: false,
+        default_timezone: '',
+      });
+      manager.count.mockResolvedValueOnce(0);
+
+      await service.approve('ten-1', 'admin-1');
+
+      expect(manager.create).toHaveBeenCalledWith(
+        Branch,
+        expect.objectContaining({ timezone: 'Asia/Riyadh' }),
+      );
+    });
+
     it('does not create a second default branch on re-approval (idempotent)', async () => {
       manager.findOne.mockResolvedValueOnce({
         id: 'ten-1',

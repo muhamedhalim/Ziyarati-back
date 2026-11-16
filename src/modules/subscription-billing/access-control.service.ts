@@ -519,6 +519,24 @@ export class AccessControlService {
       };
     }
 
+    // GAP-10 — a platform SUSPENSION outranks every grant below it. "Suspend"
+    // is documented as "blocks the clinic's access"; it used to only write the
+    // status, which a running trial or an admin free-access override then
+    // silently outranked, so the block did nothing. Read once here and reused
+    // for rule 4. (FREE mode, above, still wins: there billing is not enforced.)
+    const subscription = await this.findCurrent(tenantId, manager);
+    if (
+      subscription &&
+      this.effective(subscription) === SubscriptionStatus.SUSPENDED
+    ) {
+      return {
+        allowed: false,
+        source: AccessSource.DENIED,
+        quotaPolicy: QuotaPolicy.BLOCKED,
+        reason: `Subscription is not active (status: ${SubscriptionStatus.SUSPENDED})`,
+      };
+    }
+
     const override = await this.overrides.getActive(tenantId, manager);
     if (override) {
       return {
@@ -539,7 +557,6 @@ export class AccessControlService {
       };
     }
 
-    const subscription = await this.findCurrent(tenantId, manager);
     if (subscription && this.isUsable(subscription)) {
       return {
         allowed: true,

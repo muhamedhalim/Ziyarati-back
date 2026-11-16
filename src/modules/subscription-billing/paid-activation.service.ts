@@ -178,6 +178,19 @@ export class PaidActivationService {
             'No active subscription plan exists: locked clinics would have nothing to buy. Activate a plan first.',
         });
       }
+      // GAP-10: with no plan→feature rows every plan includes every feature
+      // (`AccessControlService.planIncludes`), so the paid tiers would be
+      // indistinguishable and a clinic could buy the cheapest and get it all.
+      // Entering paid mode without a matrix is therefore refused, not warned about.
+      const [{ n: matrixRows }] = (await manager.query(
+        `SELECT count(*)::int AS n FROM "feature_plans"`,
+      )) as Array<{ n: number }>;
+      if (matrixRows === 0) {
+        throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+          message:
+            'No plan/feature matrix is configured: every plan would include every feature. Assign features to plans before activating paid mode.',
+        });
+      }
       if (report.clinics.needingWindow !== input.expectedClinics) {
         throw new AppError(ErrorCode.CONFLICT, {
           message: `The number of clinics that need a trial window changed from ${input.expectedClinics} to ${report.clinics.needingWindow}. Re-read the readiness report and confirm again.`,
