@@ -204,6 +204,18 @@ variable "enable_security_log_alarms" {
   default     = false
 }
 
+variable "legacy_admin_user_name" {
+  description = "IAM user whose long-lived key is being retired (ziyarati-terraform). When set, any API call by it raises an alarm. Leave empty until the cutover to the MFA-gated operator role (runbook iam-admin-user-hardening.md)."
+  type        = string
+  default     = ""
+}
+
+variable "protected_bucket_names" {
+  description = "Extra S3 bucket names (for example the Terraform state bucket) whose policy, ACL, Block Public Access, lifecycle or replication changes raise the log-bucket-policy-change alarm, in addition to the CloudTrail bucket."
+  type        = list(string)
+  default     = []
+}
+
 variable "enable_malware_scan" {
   description = "R2-5 / F-51: GuardDuty Malware Protection for S3 on the uploads bucket. Default false; see infra/runbooks/malware-scan.md."
   type        = bool

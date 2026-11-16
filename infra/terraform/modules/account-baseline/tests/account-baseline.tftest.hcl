@@ -156,6 +156,107 @@ run "security_log_alarms_cover_console_failures_and_unauthorized_calls" {
   }
 }
 
+# Stage 6 IAM hardening (2026-11-16): guardrail, logging, GuardDuty, log-bucket and cross-region copy alarms.
+run "stage6_guardrail_alarms_exist_and_fit_the_filter_limit" {
+  command = plan
+
+  variables {
+    enable_security_log_alarms = true
+    protected_bucket_names     = ["zt-test-tfstate-123456789012"]
+  }
+
+  assert {
+    condition = alltrue([
+      for k in [
+        "iam-membership-boundary-or-deletion", "admin-role-assumed", "cloudtrail-config-change",
+        "guardduty-config-change", "log-bucket-policy-change", "backup-copy-or-share-change",
+        "snapshot-copy-share-or-export",
+      ] : contains(keys(aws_cloudwatch_metric_alarm.security), k)
+    ])
+    error_message = "Every Stage 6 guardrail alarm must exist (IAM membership/boundary, operator role use, CloudTrail, GuardDuty, log bucket, backup copy, snapshot copy)"
+  }
+
+  # CloudWatch Logs rejects a metric filter pattern longer than 1024 characters, and the failure only shows at apply time.
+  assert {
+    condition     = alltrue([for k, f in aws_cloudwatch_log_metric_filter.security : length(f.pattern) <= 1024])
+    error_message = "A metric filter pattern exceeds 1024 characters: split the filter"
+  }
+
+  assert {
+    condition = (
+      length(regexall("zt-test-tfstate-123456789012", aws_cloudwatch_log_metric_filter.security["log-bucket-policy-change"].pattern)) == 1 &&
+      length(regexall("DeleteBucketPolicy", aws_cloudwatch_log_metric_filter.security["log-bucket-policy-change"].pattern)) == 1
+    )
+    error_message = "The log-bucket alarm must name the extra protected bucket and watch DeleteBucketPolicy"
+  }
+
+  assert {
+    condition = (
+      length(regexall("StopLogging", aws_cloudwatch_log_metric_filter.security["cloudtrail-config-change"].pattern)) == 1 &&
+      length(regexall("DeleteDetector", aws_cloudwatch_log_metric_filter.security["guardduty-config-change"].pattern)) == 1 &&
+      length(regexall("StartCopyJob", aws_cloudwatch_log_metric_filter.security["backup-copy-or-share-change"].pattern)) == 1 &&
+      length(regexall("CopyDBSnapshot", aws_cloudwatch_log_metric_filter.security["snapshot-copy-share-or-export"].pattern)) == 1 &&
+      length(regexall("AddUserToGroup", aws_cloudwatch_log_metric_filter.security["iam-membership-boundary-or-deletion"].pattern)) == 1
+    )
+    error_message = "Each Stage 6 filter must match its own critical API names"
+  }
+
+  assert {
+    condition = (
+      length(regexall("zt-test-operator", aws_cloudwatch_log_metric_filter.security["admin-role-assumed"].pattern)) == 1 &&
+      length(regexall("zt-test-tf-apply", aws_cloudwatch_log_metric_filter.security["admin-role-assumed"].pattern)) == 1
+    )
+    error_message = "The admin-role alarm must watch the operator role and the CI apply role of this environment"
+  }
+
+  assert {
+    condition     = alltrue([for k, a in aws_cloudwatch_metric_alarm.security : contains(a.alarm_actions, "arn:aws:sns:me-central-1:123456789012:zt-test-alerts")])
+    error_message = "Every security alarm must notify the alerts topic"
+  }
+}
+
+run "stage6_legacy_admin_alarm_is_opt_in_and_names_the_user" {
+  command = plan
+
+  variables {
+    enable_security_log_alarms = true
+  }
+
+  assert {
+    condition     = !contains(keys(aws_cloudwatch_metric_alarm.security), "legacy-admin-user-activity")
+    error_message = "The legacy-key alarm must not exist until legacy_admin_user_name is set (it would fire on every workstation call)"
+  }
+}
+
+run "stage6_legacy_admin_alarm_matches_only_that_iam_user" {
+  command = plan
+
+  variables {
+    enable_security_log_alarms = true
+    legacy_admin_user_name     = "ziyarati-terraform"
+  }
+
+  assert {
+    condition = (
+      contains(keys(aws_cloudwatch_metric_alarm.security), "legacy-admin-user-activity") &&
+      length(regexall("ziyarati-terraform", aws_cloudwatch_log_metric_filter.security["legacy-admin-user-activity"].pattern)) == 1 &&
+      length(regexall("IAMUser", aws_cloudwatch_log_metric_filter.security["legacy-admin-user-activity"].pattern)) == 1
+    )
+    error_message = "The legacy-key alarm must match API calls of that IAM user only"
+  }
+}
+
+run "stage6_pattern_injection_in_names_is_rejected" {
+  command = plan
+
+  variables {
+    enable_security_log_alarms = true
+    legacy_admin_user_name     = "x\" || $.eventName = \"*"
+  }
+
+  expect_failures = [var.legacy_admin_user_name]
+}
+
 run "p2_detection_services_are_opt_in" {
   command = plan
 

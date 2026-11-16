@@ -107,6 +107,8 @@ module "platform" {
   enable_malware_scan             = var.enable_malware_scan
   enable_field_encryption_key     = var.enable_field_encryption_key
   enable_security_log_alarms      = var.enable_security_log_alarms
+  legacy_admin_user_name          = var.legacy_admin_user_name
+  protected_bucket_names          = var.protected_bucket_names
 
   external_health_check_regions = var.external_health_check_regions
 

@@ -39,3 +39,32 @@ variable "mfa_enforced_group_names" {
   type        = list(string)
   default     = []
 }
+
+variable "deployer_group_name" {
+  description = "Stage 6: existing IAM group (created by hand, 'terraform-deployers') whose managed-policy attachments Terraform now owns exclusively. Empty = the group is not managed and nothing about it changes."
+  type        = string
+  default     = ""
+}
+
+variable "deployer_group_keeps_admin" {
+  description = "Stage 6 phase switch. true (default) = the group keeps AdministratorAccess. false = AdministratorAccess is detached; refused unless operator_role_proven is true."
+  type        = bool
+  default     = true
+}
+
+variable "operator_role_proven" {
+  description = "Owner attestation, set to true ONLY after the MFA operator role was assumed with an MFA code and a real command succeeded through it (runbooks/iam-admin-user-hardening.md step 3). Gates removing AdministratorAccess and enforcing MFA on the deployer group."
+  type        = bool
+  default     = false
+}
+
+variable "operator_source_ips" {
+  description = "Optional CIDR list (for example [\"203.0.113.7/32\"]) the operator role may be assumed from. Empty = MFA is the only condition. Use only with a stable egress address."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.operator_source_ips : can(cidrhost(c, 0))])
+    error_message = "operator_source_ips must be valid CIDR blocks."
+  }
+}

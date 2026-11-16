@@ -339,6 +339,8 @@ module "account_baseline" {
 
   # Root-login / IAM-change alarms from CloudTrail -> CloudWatch Logs in THIS region (no us-east-1).
   enable_security_log_alarms = var.enable_security_log_alarms
+  legacy_admin_user_name     = var.legacy_admin_user_name
+  protected_bucket_names     = var.protected_bucket_names
   tags                       = local.tags
 }
 

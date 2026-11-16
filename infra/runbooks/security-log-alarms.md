@@ -22,7 +22,15 @@ Files: `infra/terraform/modules/account-baseline/security-log-alarms.tf` (+ poli
 | `<name>-sec-console-login-without-mfa` | successful IAM-user console login with no MFA |
 | `<name>-sec-iam-identity-or-credential-change` | CreateUser/AccessKey/LoginProfile/Role, trust-policy update, MFA deactivation, OIDC provider change |
 | `<name>-sec-iam-policy-change` | policy create/version/attach/detach/delete, inline policy put/delete |
-| `<name>-sec-log-delivery-stalled` | **no** events reached the log group for 2 h (the feed is broken and the other four are blind) |
+| `<name>-sec-iam-membership-boundary-or-deletion` | AddUserToGroup/RemoveUserFromGroup, group/user/role/key/login-profile deletion, permissions-boundary changes, OIDC provider changes, password policy changes, EnableMFADevice (Stage 6, 2026-11-16) |
+| `<name>-sec-admin-role-assumed` | the MFA operator role assumed, or the CI apply role assumed through GitHub OIDC |
+| `<name>-sec-cloudtrail-config-change` | StopLogging, DeleteTrail, UpdateTrail, PutEventSelectors, PutInsightSelectors (log-based twin of the EventBridge rule `audit-trail-tamper`) |
+| `<name>-sec-guardduty-config-change` | detector deleted/updated, members removed, findings archived, filters or IP sets created/changed |
+| `<name>-sec-log-bucket-policy-change` | policy/ACL/Block Public Access/versioning/encryption/lifecycle/object lock/replication/deletion of the CloudTrail bucket and every bucket in `protected_bucket_names` (the Terraform state bucket) |
+| `<name>-sec-backup-copy-or-share-change` | backup vault or plan created/changed, a copy job started by a person (scheduled AWS Backup copies are excluded), vault policy set |
+| `<name>-sec-snapshot-copy-share-or-export` | RDS/EBS snapshot copied, shared or exported, cross-region replica or automated-backup replication, S3 replication configured |
+| `<name>-sec-legacy-admin-user-activity` | only when `legacy_admin_user_name` is set: any API call by the retired administrator IAM user. Enable it in the same change that deactivates the key; before that it would fire on every workstation call |
+| `<name>-sec-log-delivery-stalled` | **no** events reached the log group for 2 h (the feed is broken and every other alarm here is blind) |
 
 These also fire on approved Terraform applies. That is intended.
 

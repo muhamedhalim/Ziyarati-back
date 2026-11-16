@@ -25,7 +25,17 @@ locals {
   security_log_group_name = "/aws/cloudtrail/${var.name}-security"
 
   # CIS-style filters. Each is one metric -> one alarm.
-  security_log_filters = var.enable_security_log_alarms ? {
+  protected_log_buckets = distinct(concat([aws_s3_bucket.trail.bucket], var.protected_bucket_names))
+
+  legacy_admin_filter = var.legacy_admin_user_name == "" ? {} : {
+    legacy-admin-user-activity = {
+      description = "CRITICAL: the retired long-lived administrator IAM user (${var.legacy_admin_user_name}) made an API call. After the cutover to the MFA-gated operator role nothing legitimate uses that key: either an old workstation profile or a stolen key."
+      pattern     = "{ $.userIdentity.type = \"IAMUser\" && $.userIdentity.userName = \"${var.legacy_admin_user_name}\" }"
+      threshold   = 1
+    }
+  }
+
+  security_log_filters = var.enable_security_log_alarms ? merge({
     root-usage = {
       description = "CRITICAL: the AWS root user signed in or made an API call. Verify it was you; if not, treat as account compromise (audit plan scenario U)."
       pattern     = "{ $.userIdentity.type = \"Root\" && $.userIdentity.invokedBy NOT EXISTS && $.eventType != \"AwsServiceEvent\" }"
@@ -46,6 +56,44 @@ locals {
       pattern     = "{ $.eventSource = \"iam.amazonaws.com\" && ($.eventName = \"DeleteGroupPolicy\" || $.eventName = \"DeleteRolePolicy\" || $.eventName = \"DeleteUserPolicy\" || $.eventName = \"PutGroupPolicy\" || $.eventName = \"PutRolePolicy\" || $.eventName = \"PutUserPolicy\" || $.eventName = \"CreatePolicy\" || $.eventName = \"DeletePolicy\" || $.eventName = \"CreatePolicyVersion\" || $.eventName = \"DeletePolicyVersion\" || $.eventName = \"SetDefaultPolicyVersion\" || $.eventName = \"AttachRolePolicy\" || $.eventName = \"DetachRolePolicy\" || $.eventName = \"AttachUserPolicy\" || $.eventName = \"DetachUserPolicy\" || $.eventName = \"AttachGroupPolicy\" || $.eventName = \"DetachGroupPolicy\") }"
       threshold   = 1
     }
+    # ── Stage 6 / IAM hardening (2026-11-16): guardrail and exfiltration changes ───────────────────────────
+    # A CloudWatch Logs metric filter pattern is limited to 1024 characters: keep each one short and split
+    # rather than grow it (tests/account-baseline.tftest.hcl asserts the limit).
+    iam-membership-boundary-or-deletion = {
+      description = "CRITICAL: IAM group membership, permissions boundary, user/role/key/login-profile deletion, OIDC provider or account password policy changed. Group membership is how the admin group and the MFA gate are bypassed. Fires on approved Terraform applies too."
+      pattern     = "{ $.eventSource = \"iam.amazonaws.com\" && ($.eventName = \"AddUserToGroup\" || $.eventName = \"RemoveUserFromGroup\" || $.eventName = \"CreateGroup\" || $.eventName = \"DeleteGroup\" || $.eventName = \"DeleteUser\" || $.eventName = \"DeleteRole\" || $.eventName = \"DeleteAccessKey\" || $.eventName = \"DeleteLoginProfile\" || $.eventName = \"EnableMFADevice\" || $.eventName = \"PutUserPermissionsBoundary\" || $.eventName = \"PutRolePermissionsBoundary\" || $.eventName = \"DeleteUserPermissionsBoundary\" || $.eventName = \"DeleteRolePermissionsBoundary\" || $.eventName = \"DeleteOpenIDConnectProvider\" || $.eventName = \"AddClientIDToOpenIDConnectProvider\" || $.eventName = \"RemoveClientIDFromOpenIDConnectProvider\" || $.eventName = \"UpdateAccountPasswordPolicy\" || $.eventName = \"DeleteAccountPasswordPolicy\") }"
+      threshold   = 1
+    }
+    admin-role-assumed = {
+      description = "HIGH: the MFA-gated operator role was assumed, or the CI apply role was assumed through GitHub OIDC. Every use of administrator power is announced; confirm each one was you or a reviewed apply."
+      pattern     = "{ ($.eventName = \"AssumeRole\" && $.requestParameters.roleArn = \"*:role/${var.name}-operator\") || ($.eventName = \"AssumeRoleWithWebIdentity\" && $.requestParameters.roleArn = \"*:role/${var.name}-tf-apply\") }"
+      threshold   = 1
+    }
+    cloudtrail-config-change = {
+      description = "CRITICAL: CloudTrail was stopped, deleted, re-pointed or had its event selectors changed. Log-based copy of the in-region EventBridge rule audit-trail-tamper, so one path failing does not blind the other. Fires on approved Terraform applies too."
+      pattern     = "{ $.eventSource = \"cloudtrail.amazonaws.com\" && ($.eventName = \"StopLogging\" || $.eventName = \"DeleteTrail\" || $.eventName = \"UpdateTrail\" || $.eventName = \"PutEventSelectors\" || $.eventName = \"PutInsightSelectors\" || $.eventName = \"PutEventConfiguration\") }"
+      threshold   = 1
+    }
+    guardduty-config-change = {
+      description = "CRITICAL: GuardDuty detector deleted or changed, members removed, findings archived, or trusted-IP / suppression filters created or changed (the usual ways to silence it). Fires on approved Terraform applies too."
+      pattern     = "{ $.eventSource = \"guardduty.amazonaws.com\" && ($.eventName = \"DeleteDetector\" || $.eventName = \"UpdateDetector\" || $.eventName = \"DeleteMembers\" || $.eventName = \"DisassociateFromMasterAccount\" || $.eventName = \"DisassociateFromAdministratorAccount\" || $.eventName = \"DisableOrganizationAdminAccount\" || $.eventName = \"StopMonitoringMembers\" || $.eventName = \"ArchiveFindings\" || $.eventName = \"CreateFilter\" || $.eventName = \"UpdateFilter\" || $.eventName = \"CreateIPSet\" || $.eventName = \"UpdateIPSet\" || $.eventName = \"DeleteIPSet\" || $.eventName = \"CreateThreatIntelSet\" || $.eventName = \"UpdateThreatIntelSet\") }"
+      threshold   = 1
+    }
+    log-bucket-policy-change = {
+      description = "CRITICAL: policy, ACL, Block Public Access, ownership, versioning, encryption, lifecycle, object lock or replication of the CloudTrail bucket (or a bucket in protected_bucket_names) changed, or the bucket was deleted. This is how an attacker makes the audit trail deletable or readable. Fires on approved Terraform applies too."
+      pattern     = "{ $.eventSource = \"s3.amazonaws.com\" && ($.eventName = \"PutBucketPolicy\" || $.eventName = \"DeleteBucketPolicy\" || $.eventName = \"PutBucketAcl\" || $.eventName = \"PutBucketPublicAccessBlock\" || $.eventName = \"DeletePublicAccessBlock\" || $.eventName = \"PutBucketOwnershipControls\" || $.eventName = \"DeleteBucketOwnershipControls\" || $.eventName = \"PutBucketVersioning\" || $.eventName = \"PutBucketEncryption\" || $.eventName = \"DeleteBucketEncryption\" || $.eventName = \"PutBucketLifecycle\" || $.eventName = \"PutBucketLifecycleConfiguration\" || $.eventName = \"DeleteBucketLifecycle\" || $.eventName = \"PutObjectLockConfiguration\" || $.eventName = \"PutBucketReplication\" || $.eventName = \"DeleteBucketReplication\" || $.eventName = \"DeleteBucket\") && (${join(" || ", [for b in local.protected_log_buckets : "$.requestParameters.bucketName = \"${b}\""])}) }"
+      threshold   = 1
+    }
+    backup-copy-or-share-change = {
+      description = "CRITICAL: a backup vault was created, a backup plan created or changed (a plan edit is how a cross-region copy rule is added), a copy job started by a person, or a vault access policy set. Scheduled copies run by AWS Backup itself are excluded. Fires on approved Terraform applies too."
+      pattern     = "{ $.eventSource = \"backup.amazonaws.com\" && $.userIdentity.type != \"AWSService\" && ($.eventName = \"StartCopyJob\" || $.eventName = \"CreateBackupVault\" || $.eventName = \"CreateLogicallyAirGappedBackupVault\" || $.eventName = \"CreateBackupPlan\" || $.eventName = \"UpdateBackupPlan\" || $.eventName = \"PutBackupVaultAccessPolicy\" || $.eventName = \"StartRestoreJob\") }"
+      threshold   = 1
+    }
+    snapshot-copy-share-or-export = {
+      description = "CRITICAL: an RDS or EBS snapshot was copied, shared with another account, exported, or a cross-region read replica or automated-backup replication was created; or S3 replication was configured. These move patient data out of the approved region and account. Fires on approved Terraform applies too."
+      pattern     = "{ ($.eventSource = \"rds.amazonaws.com\" && ($.eventName = \"CopyDBSnapshot\" || $.eventName = \"CopyDBClusterSnapshot\" || $.eventName = \"ModifyDBSnapshotAttribute\" || $.eventName = \"ModifyDBClusterSnapshotAttribute\" || $.eventName = \"StartExportTask\" || $.eventName = \"CreateDBInstanceReadReplica\" || $.eventName = \"StartDBInstanceAutomatedBackupsReplication\")) || ($.eventSource = \"ec2.amazonaws.com\" && ($.eventName = \"CopySnapshot\" || $.eventName = \"ModifySnapshotAttribute\" || $.eventName = \"CopyImage\" || $.eventName = \"ModifyImageAttribute\")) || ($.eventSource = \"s3.amazonaws.com\" && ($.eventName = \"PutBucketReplication\")) }"
+      threshold   = 1
+    }
     console-login-failures = {
       description = "HIGH: repeated failed AWS console sign-ins (password guessing against an IAM user). Threshold var.console_login_failure_threshold per 5 min."
       pattern     = "{ $.eventName = \"ConsoleLogin\" && $.responseElements.ConsoleLogin = \"Failure\" }"
@@ -56,7 +104,7 @@ locals {
       pattern     = "{ $.errorCode = \"*UnauthorizedOperation\" || $.errorCode = \"AccessDenied*\" }"
       threshold   = var.unauthorized_api_call_threshold
     }
-  } : {}
+  }, local.legacy_admin_filter) : {}
 }
 
 resource "aws_cloudwatch_log_group" "security" {

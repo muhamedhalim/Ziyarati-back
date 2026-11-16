@@ -75,6 +75,12 @@ jobs:
             terraform -chdir="infra/terraform/modules/$m" init -backend=false -input=false
             terraform -chdir="infra/terraform/modules/$m" test
           done
+      - name: terraform test - bootstrap IAM hardening (mocked AWS; phased removal of standing admin, MFA operator role)
+        run: |
+          terraform -chdir=infra/terraform/bootstrap init -backend=false -input=false
+          terraform -chdir=infra/terraform/bootstrap test
+      - name: Offline test - operator MFA session script (operator-session.sh)
+        run: bash infra/scripts/tests/operator-session.test.sh
 
       - name: SCP semantics (rendered service control policies evaluated against concrete API requests)
         run: node --test infra/scripts/tests/scp-semantics.test.cjs

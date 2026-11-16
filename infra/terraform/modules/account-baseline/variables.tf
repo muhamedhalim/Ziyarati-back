@@ -66,6 +66,28 @@ variable "security_log_retention_days" {
   default     = 90
 }
 
+variable "legacy_admin_user_name" {
+  description = "IAM user whose long-lived key is being retired (ziyarati-terraform). When set, ANY API call by that user raises the legacy-admin-user-activity alarm, so a key still in use, or stolen, is seen after the cutover to the MFA-gated operator role. Leave empty until the cutover: while the workstation still uses the key the alarm would fire constantly."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.legacy_admin_user_name == "" || can(regex("^[A-Za-z0-9+=,.@_-]{1,64}$", var.legacy_admin_user_name))
+    error_message = "legacy_admin_user_name must be empty or a valid IAM user name (it is placed inside a CloudWatch Logs filter pattern)."
+  }
+}
+
+variable "protected_bucket_names" {
+  description = "Extra S3 bucket NAMES whose policy / ACL / Block-Public-Access / lifecycle / replication changes raise the log-bucket-policy-change alarm, in addition to the CloudTrail bucket of this module (for example the Terraform state bucket and the WAF/log archive buckets)."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for b in var.protected_bucket_names : can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", b))])
+    error_message = "protected_bucket_names must be valid S3 bucket names (they are placed inside a CloudWatch Logs filter pattern)."
+  }
+}
+
 variable "console_login_failure_threshold" {
   description = "Failed AWS console sign-ins in 5 minutes that raise the console-login-failures alarm (R1-6). Only relevant while enable_security_log_alarms = true."
   type        = number

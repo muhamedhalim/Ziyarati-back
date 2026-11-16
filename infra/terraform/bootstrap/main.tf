@@ -43,6 +43,9 @@ locals {
     "repo:${var.github_repository}:ref:refs/heads/master",
   ]
   gh_sub_apply = "repo:${var.github_repository}:environment:infra-${var.environment}"
+
+  operator_enabled      = length(var.operator_principal_arns) > 0
+  manage_deployer_group = var.deployer_group_name != ""
 }
 
 # ── State encryption key ─────────────────────────────────────────────────────
@@ -338,6 +341,17 @@ data "aws_iam_policy_document" "operator_assume" {
       variable = "aws:MultiFactorAuthAge"
       values   = ["3600"]
     }
+    # Optional: only from the owner's registered egress addresses. Empty (the default) = no address
+    # restriction, because a home or mobile address changes and a wrong list locks the owner out of the
+    # role. MFA and the one-hour MFA age stay mandatory either way.
+    dynamic "condition" {
+      for_each = length(var.operator_source_ips) > 0 ? [1] : []
+      content {
+        test     = "IpAddress"
+        variable = "aws:SourceIp"
+        values   = var.operator_source_ips
+      }
+    }
   }
 }
 
@@ -364,23 +378,37 @@ resource "aws_iam_role_policy" "operator_no_unmask" {
   policy = data.aws_iam_policy_document.tf_apply_no_unmask.json
 }
 
-# Deny everything except MFA self-service and AssumeRole while the session has no MFA. With
-# this attached to the human group, a leaked access key alone can do nothing.
-data "aws_iam_policy_document" "require_mfa" {
+# Own-MFA self-service. Scoped to the caller's own user and MFA device (the previous version allowed
+# these actions on "*", i.e. enrolling or resyncing a device for ANY user). Listing devices needs "*".
+data "aws_iam_policy_document" "mfa_self_service" {
   statement {
-    sid    = "AllowOwnMfaAndPasswordSetup"
-    effect = "Allow"
+    sid       = "ListMfaDevices"
+    actions   = ["iam:ListMFADevices", "iam:ListVirtualMFADevices", "iam:GetUser"]
+    resources = ["*"]
+  }
+  statement {
+    sid = "ManageOwnMfaAndPassword"
     actions = [
       "iam:CreateVirtualMFADevice",
       "iam:EnableMFADevice",
-      "iam:ListMFADevices",
-      "iam:ListVirtualMFADevices",
       "iam:ResyncMFADevice",
-      "iam:GetUser",
       "iam:ChangePassword",
     ]
-    resources = ["*"]
+    resources = [
+      "arn:${data.aws_partition.current.partition}:iam::${var.account_id}:user/$${aws:username}",
+      "arn:${data.aws_partition.current.partition}:iam::${var.account_id}:mfa/$${aws:username}",
+    ]
   }
+}
+
+resource "aws_iam_policy" "mfa_self_service" {
+  name   = "zt-${var.environment}-mfa-self-service"
+  policy = data.aws_iam_policy_document.mfa_self_service.json
+}
+
+# Deny everything except MFA self-service while the session has no MFA. With this attached to the human
+# group, a leaked access key alone can do nothing: even AssumeRole needs the MFA code in the same call.
+data "aws_iam_policy_document" "require_mfa" {
   statement {
     sid    = "DenyAllExceptMfaSetupWithoutMfa"
     effect = "Deny"
@@ -408,9 +436,65 @@ resource "aws_iam_policy" "require_mfa" {
   policy = data.aws_iam_policy_document.require_mfa.json
 }
 
+# Groups other than the managed deployer group (that one is handled by the exclusive attachment below,
+# which would remove a separately attached policy).
 resource "aws_iam_group_policy_attachment" "require_mfa" {
-  for_each = toset(var.mfa_enforced_group_names)
+  for_each = setsubtract(toset(var.mfa_enforced_group_names), local.manage_deployer_group ? toset([var.deployer_group_name]) : toset([]))
 
   group      = each.value
   policy_arn = aws_iam_policy.require_mfa.arn
+}
+
+# ── Stage 6 / IAM hardening (2026-11-16): retire standing AdministratorAccess from the human group ────
+# The human IAM user's group (terraform-deployers) used to carry AdministratorAccess with no MFA. Humans now
+# get only sts:AssumeRole on the MFA-gated operator role above plus own-MFA self-service. CI never used the
+# user: every workflow assumes a GitHub OIDC role (tf-plan, tf-apply, github-deploy).
+#
+# Rollout is PHASED so no step can remove the only way in:
+#   phase A (default)  deployer_group_keeps_admin = true   the group keeps AdministratorAccess AND gains the
+#                      assume-operator and MFA self-service policies. Nothing is removed. The owner enrols
+#                      MFA and proves the role (runbooks/iam-admin-user-hardening.md).
+#   phase B            deployer_group_keeps_admin = false  AdministratorAccess is detached. Refused unless the
+#                      operator role exists AND operator_role_proven = true (the owner's attestation that
+#                      the role was assumed with MFA and a real command succeeded through it).
+#   phase C            add the group to mfa_enforced_group_names: a leaked key without the MFA code can do
+#                      nothing at all.
+# Recovery if every step above fails: the root user (MFA enabled, no access keys) can re-attach the policy.
+data "aws_iam_policy_document" "assume_operator" {
+  count = local.operator_enabled ? 1 : 0
+
+  statement {
+    sid       = "AssumeOperatorRole"
+    actions   = ["sts:AssumeRole"]
+    resources = [aws_iam_role.operator[0].arn]
+  }
+}
+
+resource "aws_iam_policy" "assume_operator" {
+  count = local.operator_enabled ? 1 : 0
+
+  name   = "zt-${var.environment}-assume-operator"
+  policy = data.aws_iam_policy_document.assume_operator[0].json
+}
+
+resource "aws_iam_group_policy_attachments_exclusive" "deployers" {
+  count = local.manage_deployer_group ? 1 : 0
+
+  group_name = var.deployer_group_name
+  policy_arns = concat(
+    var.deployer_group_keeps_admin ? ["arn:${data.aws_partition.current.partition}:iam::aws:policy/AdministratorAccess"] : [],
+    local.operator_enabled ? [aws_iam_policy.assume_operator[0].arn, aws_iam_policy.mfa_self_service.arn] : [],
+    contains(var.mfa_enforced_group_names, var.deployer_group_name) ? [aws_iam_policy.require_mfa.arn] : [],
+  )
+
+  lifecycle {
+    precondition {
+      condition     = var.deployer_group_keeps_admin || (local.operator_enabled && var.operator_role_proven)
+      error_message = "Refusing to detach AdministratorAccess: set operator_principal_arns (so the MFA operator role exists) AND operator_role_proven = true after you have assumed the role with MFA and run a real command through it."
+    }
+    precondition {
+      condition     = !contains(var.mfa_enforced_group_names, var.deployer_group_name) || (local.operator_enabled && var.operator_role_proven)
+      error_message = "Refusing to enforce MFA on the deployer group before the operator role exists and is proven (operator_role_proven = true): the long-lived key would be locked out with no way in."
+    }
+  }
 }

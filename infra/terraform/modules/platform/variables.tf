@@ -338,6 +338,18 @@ variable "enable_security_log_alarms" {
   default     = false
 }
 
+variable "legacy_admin_user_name" {
+  description = "IAM user whose long-lived key is being retired (ziyarati-terraform). When set, any API call by it raises an alarm. Leave empty until the cutover to the MFA-gated operator role (bootstrap runbook iam-admin-user-hardening.md)."
+  type        = string
+  default     = ""
+}
+
+variable "protected_bucket_names" {
+  description = "Extra S3 bucket names (for example the Terraform state bucket) whose policy, ACL, Block Public Access, lifecycle or replication changes raise the log-bucket-policy-change alarm, in addition to the CloudTrail bucket."
+  type        = list(string)
+  default     = []
+}
+
 variable "enable_external_health_check" {
   type    = bool
   default = true

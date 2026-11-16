@@ -56,7 +56,7 @@ db = {
   instance_class       = "db.t3.small" # TRIAL-PHASE cost cut 2026-10-16 (was db.t3.medium live; db.t4g.medium was proposed, never applied). 2 vCPU burstable / 2 GB.
   # 2026-10-08 note said t4g.medium was not orderable here; DescribeOrderableDBInstanceOptions (PostgreSQL 17.9, gp3, Multi-AZ,
   # eu-central-1a/b/c) lists it on 2026-10-15. The modify call fails fast, before any change, if the account still cannot order it.
-  multi_az                 = true # P1-7 / REL-01 (2026-11-14): re-enabled, about +USD 30/month; the 2026-10-16 cut left one AZ as a single point of failure. Rollback: false (a second modification).
+  multi_az                 = false # OWNER DECISION 2026-11-16 (V-1): Multi-AZ postponed, accepted risk, matches live Single-AZ. Was true since P1-7 / REL-01 (2026-11-14, about +USD 30/month, one AZ is a single point of failure). To enable later: set true in its own reviewed change.
   max_connections          = 300
   allocated_storage_gb     = 50
   max_allocated_storage_gb = 200
@@ -101,6 +101,13 @@ enable_last_good_sha_parameter  = true
 # root-usage, IAM-change, console-login-failure and unauthorized-call alarms. Read
 # infra/runbooks/security-log-alarms.md and the plan before applying; do the live IAM test afterwards.
 enable_security_log_alarms = true
+
+# Stage 6 IAM hardening (2026-11-16): bucket NAMES whose policy / lifecycle / replication changes alarm (the
+# CloudTrail bucket is always included). The legacy key alarm stays empty until the owner has cut over to the
+# MFA operator role and deactivated the key (runbooks/iam-admin-user-hardening.md): set it to
+# "ziyarati-terraform" in that same change, otherwise it fires on every workstation call.
+protected_bucket_names = ["zt-production-tfstate-270370109141"]
+legacy_admin_user_name = ""
 
 # 2026-11-11 owner-requested: GuardDuty malware scan on the uploads bucket (R2-5) and the KMS key
 # that wraps identifier data keys (R2-3). Application switches (MALWARE_SCAN_MODE,
