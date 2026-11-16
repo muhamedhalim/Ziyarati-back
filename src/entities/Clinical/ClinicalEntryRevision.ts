@@ -26,7 +26,7 @@ export class ClinicalEntryRevision {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @ManyToOne(() => Tenant)
+  @ManyToOne(() => Tenant, { nullable: false })
   tenant!: Tenant;
 
   @ManyToOne(() => ClinicalEntry, { onDelete: 'CASCADE' })

@@ -116,6 +116,26 @@ export class BillingService {
   }
 
   /**
+   * GAP-02: whether the subscription owes a RENEWAL invoice for a term that has
+   * already begun (OPEN, `period_start` not in the future). Such a clinic is
+   * using a term it has not paid for, so it must pay or cancel — never switch to
+   * a free plan, which voids that invoice and erases the debt.
+   */
+  async hasOverdueRenewalInvoice(
+    subscriptionId: string,
+    now: Date = new Date(),
+  ): Promise<boolean> {
+    const count = await this.invoices
+      .createQueryBuilder('i')
+      .where('i.subscription_id = :subscriptionId', { subscriptionId })
+      .andWhere('i.status = :open', { open: InvoiceStatus.OPEN })
+      .andWhere('i.kind = :kind', { kind: SubscriptionInvoiceKind.RENEWAL })
+      .andWhere('i.period_start <= :now', { now })
+      .getCount();
+    return count > 0;
+  }
+
+  /**
    * Voids every OPEN invoice of a subscription (a superseded quote, a cancelled
    * pending payment). VOID frees both unique indexes: `UQ_sub_invoice_period`
    * ignores VOID rows and `UQ_sub_invoice_open_per_subscription` only counts OPEN.

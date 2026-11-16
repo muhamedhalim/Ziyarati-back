@@ -99,7 +99,7 @@ export class Appointment {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @ManyToOne(() => Tenant)
+  @ManyToOne(() => Tenant, { nullable: false })
   tenant!: Tenant;
 
   @ManyToOne(() => Branch)

@@ -11,7 +11,7 @@ export class CustomerProfile {
   @JoinColumn({ name: 'customer_id' })
   customer!: Customer;
 
-  @ManyToOne(() => Tenant)
+  @ManyToOne(() => Tenant, { nullable: false })
   tenant!: Tenant;
 
   @Column({ type: 'text', nullable: true })

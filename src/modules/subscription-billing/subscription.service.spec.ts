@@ -44,6 +44,7 @@ describe('SubscriptionService', () => {
     generateInvoice: jest.Mock;
     findOpenInvoice: jest.Mock;
     voidOpenInvoices: jest.Mock;
+    hasOverdueRenewalInvoice: jest.Mock;
     voidSupersededOpenInvoices: jest.Mock;
     isPaymentInFlight: jest.Mock;
     reconcileHostedCheckout: jest.Mock;
@@ -116,6 +117,7 @@ describe('SubscriptionService', () => {
       generateInvoice: jest.fn().mockResolvedValue({ id: 'inv-new' }),
       findOpenInvoice: jest.fn().mockResolvedValue(null),
       voidOpenInvoices: jest.fn().mockResolvedValue(0),
+      hasOverdueRenewalInvoice: jest.fn().mockResolvedValue(false),
       voidSupersededOpenInvoices: jest.fn().mockResolvedValue(0),
       isPaymentInFlight: jest.fn().mockReturnValue(false),
       reconcileHostedCheckout: jest.fn().mockResolvedValue('none'),

@@ -26,7 +26,7 @@ export class AppointmentService {
   @ManyToOne(() => Service)
   service!: Service;
 
-  @ManyToOne(() => Tenant)
+  @ManyToOne(() => Tenant, { nullable: false })
   tenant!: Tenant;
 
   @Column({

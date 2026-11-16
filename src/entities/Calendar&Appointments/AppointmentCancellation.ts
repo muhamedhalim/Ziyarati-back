@@ -24,7 +24,7 @@ export class AppointmentCancellation {
   })
   appointment!: Appointment;
 
-  @ManyToOne(() => Tenant)
+  @ManyToOne(() => Tenant, { nullable: false })
   tenant!: Tenant;
 
   @Column({

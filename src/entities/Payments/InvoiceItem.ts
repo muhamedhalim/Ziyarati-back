@@ -1,10 +1,12 @@
-import { Entity, PrimaryGeneratedColumn, Column, ManyToOne } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, Index } from 'typeorm';
 
 import { Invoice } from './Invoice';
 import { Tenant } from '../SaaS-Core/Tenant';
 import { Service } from '../Services/Service';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
 
+// GAP-44: Postgres does not index FK columns; the invoice list subquery and the cascade need this.
+@Index('IDX_invoice_items_invoice', ['invoice'])
 @Entity('invoice_items')
 export class InvoiceItem {
   @PrimaryGeneratedColumn('uuid')
@@ -15,7 +17,7 @@ export class InvoiceItem {
   })
   invoice!: Invoice;
 
-  @ManyToOne(() => Tenant)
+  @ManyToOne(() => Tenant, { nullable: false })
   tenant!: Tenant;
 
   @Column()

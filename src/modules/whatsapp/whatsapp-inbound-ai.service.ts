@@ -1338,15 +1338,23 @@ export class WhatsappInboundAiService {
     if (match) return match;
 
     try {
-      return await this.customers.create(tenantId, {
-        full_name: displayName,
-        // Canonical E.164 so this row matches the same patient entered at the
-        // front desk (a bare "966…" would be a second spelling of the number).
-        phone: toE164(`+${waId}`) ?? waId,
-        whatsapp_id: waId,
-        whatsapp_name: displayName,
-        source: 'whatsapp',
-      });
+      return await this.customers.create(
+        tenantId,
+        {
+          full_name: displayName,
+          // Canonical E.164 so this row matches the same patient entered at the
+          // front desk (a bare "966…" would be a second spelling of the number).
+          phone: toE164(`+${waId}`) ?? waId,
+          whatsapp_id: waId,
+          whatsapp_name: displayName,
+          source: 'whatsapp',
+        },
+        // GAP-17 / SUB-15: a person writing to the clinic's WhatsApp line is
+        // already talking to it. Refusing the new patient at `max_customers`
+        // failed the whole ingest, so the first message never reached the inbox.
+        // The row is still created and counted; the dashboard shows the overage.
+        { allowOverPlanCap: true },
+      );
     } catch (err) {
       // A patient's first two messages are picked up by different workers at
       // once; both find no customer and both insert. Re-search and adopt the

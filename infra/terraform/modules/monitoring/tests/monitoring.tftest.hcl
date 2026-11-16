@@ -191,6 +191,35 @@ run "mfa_security_events_are_counted_and_alarmed" {
   }
 }
 
+# GAP-12: readiness stays 200 when a DB integrity guard is missing, so the log line must raise an alarm.
+run "missing_integrity_guard_is_alarmed" {
+  command = plan
+
+  assert {
+    condition = (
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "api-integrity-guard-missing") &&
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "worker-integrity-guard-missing") &&
+      contains(keys(aws_cloudwatch_metric_alarm.logs), "critical-integrity-guard-missing")
+    )
+    error_message = "INTEGRITY GUARD log lines from the api and the worker need a metric filter and an alarm"
+  }
+}
+
+# GAP-08: exhausting the platform-wide anonymous AI budget switches marketplace chat off for every clinic.
+run "ai_guest_budget_levels_are_counted_and_alarmed" {
+  command = plan
+
+  assert {
+    condition = (
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "api-ai-guest-budget-warning") &&
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "api-ai-guest-budget-exhausted") &&
+      contains(keys(aws_cloudwatch_metric_alarm.logs), "warning-ai-guest-budget-80") &&
+      contains(keys(aws_cloudwatch_metric_alarm.logs), "critical-ai-guest-budget-exhausted")
+    )
+    error_message = "ai.guest_budget.warning and ai.guest_budget.exhausted need a metric filter and an alarm"
+  }
+}
+
 # No two metric filters may feed the same metric from the same log group (double counting).
 run "no_duplicate_json_filters_per_group_and_metric" {
   command = plan

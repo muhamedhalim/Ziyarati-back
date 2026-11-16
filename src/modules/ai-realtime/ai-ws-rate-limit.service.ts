@@ -157,6 +157,7 @@ export class AiWsRateLimitService {
         String(ttl),
       );
       this.degradedLog.recordSuccess();
+      if (tier === 'guest-day') this.announceGuestBudgetLevel(count, threshold);
       if (count > threshold) {
         return {
           allowed: false,
@@ -169,6 +170,33 @@ export class AiWsRateLimitService {
       return { allowed: true };
     } catch (err) {
       return this.degradedCheckAndRecord(key, tier, err);
+    }
+  }
+
+  /**
+   * GAP-08: every anonymous visitor of every clinic spends ONE platform-wide daily
+   * budget (they all live under the single guest-discovery tenant, so no per-clinic
+   * split exists at this layer). When it runs out, marketplace chat booking is off
+   * for everyone until the next UTC day, and nothing used to say so.
+   *
+   * `count` comes from an atomic INCR, so each value is seen by exactly one turn:
+   * equality therefore fires each level exactly once per day with no extra state.
+   * The warnings below feed the `ai-guest-budget` CloudWatch metric filter.
+   */
+  private announceGuestBudgetLevel(count: number, limit: number): void {
+    if (count === Math.ceil(limit * 0.8)) {
+      this.logger.warn({
+        event: 'ai.guest_budget.warning',
+        message: `AI guest daily budget at 80% (${count}/${limit} turns); anonymous marketplace chat stops at ${limit} until 00:00 UTC`,
+        count,
+        limit,
+      });
+    } else if (count === limit + 1) {
+      this.logger.error({
+        event: 'ai.guest_budget.exhausted',
+        message: `AI guest daily budget exhausted (${limit} turns); anonymous marketplace chat refuses every visitor until 00:00 UTC`,
+        limit,
+      });
     }
   }
 

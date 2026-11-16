@@ -20,7 +20,7 @@ export class AppointmentNote {
   })
   appointment!: Appointment;
 
-  @ManyToOne(() => Tenant)
+  @ManyToOne(() => Tenant, { nullable: false })
   tenant!: Tenant;
 
   @ManyToOne(() => User, {

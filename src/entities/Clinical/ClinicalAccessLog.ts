@@ -29,7 +29,7 @@ export class ClinicalAccessLog {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @ManyToOne(() => Tenant)
+  @ManyToOne(() => Tenant, { nullable: false })
   tenant!: Tenant;
 
   /** Whose record was read. */

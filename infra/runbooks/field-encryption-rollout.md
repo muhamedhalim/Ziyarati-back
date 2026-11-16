@@ -68,6 +68,8 @@ Idempotent and resumable; run it again after an interruption. Exit code 1 means 
 ## 6. Rotation
 
 - **Data key** (routine, yearly or after any suspicion): `field-encryption-run.js rotate-key --apply`, then `reencrypt --apply`. Old keys stay readable until every row has moved; do not delete rows from `data_encryption_keys`.
+  - Running API and worker tasks load data keys at boot, then reload them every 60 s and, at most once per 5 s, when a read meets an unknown key id (GAP-43). So a read of a re-encrypted row can fail for a few seconds on a task that has not reloaded yet, and then recovers without a restart. Expect a short burst of `Stored identifier cannot be decrypted` errors and a `field_encryption.key_refresh_failed` warning only if KMS or the database is unreachable.
+  - To avoid even that burst, run `rotate-key --apply`, wait two minutes (or force a rolling restart of the API and worker services), and only then run `reencrypt --apply`.
 - **KMS key material:** automatic (rotation is on); nothing to do.
 - **Blind-index key:** set the old value as `FIELD_BLIND_INDEX_KEY_PREVIOUS`, the new one as `FIELD_BLIND_INDEX_KEY`, deploy, run `reencrypt --apply --all-blind`, then remove `..._PREVIOUS`.
 

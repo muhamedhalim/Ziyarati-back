@@ -5,6 +5,7 @@ import {
   ManyToOne,
   CreateDateColumn,
   Check,
+  Index,
 } from 'typeorm';
 
 import { Tenant } from '../SaaS-Core/Tenant';
@@ -12,13 +13,15 @@ import { Payment } from './Payment';
 import { User } from '../Auth&RBAC/User';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
 
+// GAP-44: refund lookups by payment and the cascade from `payments` scan this FK.
+@Index('IDX_refunds_payment', ['payment'])
 @Entity('refunds')
 @Check('CHK_refunds_amount_positive', '"amount" > 0')
 export class Refund {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @ManyToOne(() => Tenant)
+  @ManyToOne(() => Tenant, { nullable: false })
   tenant!: Tenant;
 
   @ManyToOne(() => Payment)

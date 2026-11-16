@@ -528,6 +528,9 @@ export class SubscriptionService {
     dto: ChangePlanDto,
   ): Promise<ChangePlanResult> {
     const current = await this.getActiveSubscription(tenantId);
+    // GAP-02: a platform suspension outranks every clinic-driven change, on every
+    // path (with or without a checkout provider, free or paid target plan).
+    this.assertNotSuspended(current);
     if (current.plan.id === dto.planId) {
       // Re-selecting the current plan withdraws a scheduled downgrade; with
       // nothing scheduled it is still the same conflict as before.
@@ -663,6 +666,9 @@ export class SubscriptionService {
     // through payment like any other lapsed subscription — never by merely
     // switching auto-renew back on.
     await this.closeIfEnded(tenantId, subscription);
+    // GAP-02: the free-plan / no-checkout branch below goes straight to ACTIVE, so
+    // the suspension must be refused BEFORE branching, not only on the paid path.
+    this.assertNotSuspended(subscription);
     if (subscription.status === SubscriptionStatus.ACTIVE) {
       return this.resumeAutoRenew(tenantId, subscription);
     }
@@ -1030,6 +1036,15 @@ export class SubscriptionService {
     newPlan: SubscriptionPlan,
   ): Promise<ChangePlanResult> {
     const now = new Date();
+    // GAP-02: voiding the open invoices below would also erase an unpaid RENEWAL
+    // for a term the clinic is already using (PAST_DUE / grace). It must pay it,
+    // or cancel — not escape it by moving to a zero-price plan.
+    if (await this.billing.hasOverdueRenewalInvoice(current.id, now)) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message:
+          'An unpaid renewal invoice is outstanding — pay it or cancel the subscription before switching plans',
+      });
+    }
     await this.billing.voidOpenInvoices(
       current.id,
       'Superseded by a plan change',
@@ -1462,6 +1477,15 @@ export class SubscriptionService {
       });
     }
     return plan;
+  }
+
+  /** GAP-02: one refusal for every clinic-driven path a platform suspension must block. */
+  private assertNotSuspended(subscription: Subscription): void {
+    if (subscription.status === SubscriptionStatus.SUSPENDED) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: 'This subscription is suspended — contact support',
+      });
+    }
   }
 
   private async getActiveSubscription(tenantId: string): Promise<Subscription> {

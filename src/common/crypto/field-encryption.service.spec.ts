@@ -122,6 +122,31 @@ describe('FieldEncryptionService (F-20)', () => {
     expect(before.split(':')[2]).not.toBe(after.split(':')[2]);
   });
 
+  it('GAP-43: a running replica reloads keys another replica created, so a read recovers without a restart', async () => {
+    const db = fakeDb();
+    const a = await build(ON, db);
+    const b = await build(ON, db);
+    await b.svc.rotateDataKey();
+    const rotated = b.svc.encrypt('1098765432') as string;
+
+    // A has never seen the new key: this read fails, and asks for a reload.
+    expect(() => a.svc.decrypt(rotated)).toThrow(/cannot be decrypted/);
+    await a.svc.settleKeyRefresh();
+    expect(a.svc.decrypt(rotated)).toBe('1098765432');
+    a.svc.onApplicationShutdown();
+    b.svc.onApplicationShutdown();
+  });
+
+  it('GAP-43: a malformed envelope never triggers a key reload', async () => {
+    const db = fakeDb();
+    const { svc } = await build(ON, db);
+    const before = db.query.mock.calls.length;
+    expect(() => svc.decrypt(`${FIELD_ENVELOPE_PREFIX}garbage`)).toThrow();
+    await svc.settleKeyRefresh();
+    expect(db.query.mock.calls.length).toBe(before);
+    svc.onApplicationShutdown();
+  });
+
   it('a restarted process unwraps the stored key and reads existing ciphertext', async () => {
     const db = fakeDb();
     const first = await build(ON, db);

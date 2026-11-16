@@ -10,7 +10,7 @@ export class CustomerAddress {
   @ManyToOne(() => Customer, (customer) => customer.addresses)
   customer!: Customer;
 
-  @ManyToOne(() => Tenant)
+  @ManyToOne(() => Tenant, { nullable: false })
   tenant!: Tenant;
 
   @Column({ nullable: true })

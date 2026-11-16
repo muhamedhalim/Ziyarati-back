@@ -154,6 +154,13 @@ export class FieldEncryptionService
   private wrapper: DataKeyWrapper | null = null;
   private blindKeys: Buffer[] = [];
   private mode: 'on' | 'off' = 'off';
+  /** GAP-43: other replicas rotate/re-encrypt under keys this process has not loaded yet. */
+  private refreshTimer: NodeJS.Timeout | null = null;
+  private refreshInFlight: Promise<void> | null = null;
+  private lastRefreshAt = 0;
+  /** An unknown key id triggers at most one reload per this window. */
+  private static readonly MISS_REFRESH_MIN_INTERVAL_MS = 5_000;
+  private static readonly PERIODIC_REFRESH_MS = 60_000;
 
   constructor(
     private readonly config: ConfigService,
@@ -183,6 +190,7 @@ export class FieldEncryptionService
     if (this.wrapper) {
       await this.loadKeys();
       if (this.mode === 'on' && !this.activeId) await this.createActiveKey();
+      this.startPeriodicRefresh();
     }
     this.logger.log(
       `Field encryption ${this.mode.toUpperCase()} (${this.wrapper?.kekId === 'local' ? 'local KEK' : this.wrapper ? 'KMS' : 'no key provider'}, ${this.keys.size} data key(s))`,
@@ -190,6 +198,8 @@ export class FieldEncryptionService
   }
 
   onApplicationShutdown(): void {
+    if (this.refreshTimer) clearInterval(this.refreshTimer);
+    this.refreshTimer = null;
     if (FieldCipherRegistry.current() === this) FieldCipherRegistry.clear();
     for (const k of this.keys.values()) k.key.fill(0);
     this.keys.clear();
@@ -238,6 +248,12 @@ export class FieldEncryptionService
       .split(':');
     const loaded = id ? this.keys.get(id) : undefined;
     if (!loaded || !ivB64 || !tagB64 || !ctB64) {
+      // GAP-43: `decrypt` is synchronous (it runs inside the ORM column
+      // transformer), so it cannot load a key itself. A well-formed envelope under
+      // an id this process has never seen means another replica rotated or
+      // re-encrypted: reload in the background so the NEXT read succeeds, instead
+      // of failing until every task is restarted.
+      if (id && ivB64 && tagB64 && ctB64) this.requestKeyRefresh();
       throw new Error(
         'Stored identifier cannot be decrypted (unknown data key or malformed value)',
       );
@@ -337,6 +353,44 @@ export class FieldEncryptionService
       keys.push(buf);
     }
     return keys;
+  }
+
+  private startPeriodicRefresh(): void {
+    if (this.refreshTimer) return;
+    this.refreshTimer = setInterval(
+      () => this.requestKeyRefresh(true),
+      FieldEncryptionService.PERIODIC_REFRESH_MS,
+    );
+    this.refreshTimer.unref();
+  }
+
+  /** Fire-and-forget reload of the data keys; rate-limited and never throws. */
+  private requestKeyRefresh(periodic = false): void {
+    if (!this.wrapper || this.refreshInFlight) return;
+    const now = Date.now();
+    if (
+      !periodic &&
+      now - this.lastRefreshAt <
+        FieldEncryptionService.MISS_REFRESH_MIN_INTERVAL_MS
+    ) {
+      return;
+    }
+    this.lastRefreshAt = now;
+    this.refreshInFlight = this.loadKeys()
+      .catch((err: unknown) => {
+        this.logger.warn({
+          event: 'field_encryption.key_refresh_failed',
+          error: err instanceof Error ? err.message : String(err),
+        });
+      })
+      .finally(() => {
+        this.refreshInFlight = null;
+      });
+  }
+
+  /** Test seam: resolves when a requested background reload has finished. */
+  async settleKeyRefresh(): Promise<void> {
+    await this.refreshInFlight;
   }
 
   private async loadKeys(): Promise<void> {

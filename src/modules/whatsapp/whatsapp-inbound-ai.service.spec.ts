@@ -2340,6 +2340,19 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
       expect(dto.email).toBeUndefined();
       expect(JSON.stringify(dto)).not.toContain('bot.internal');
     });
+
+    it('is created over the plan patient cap (GAP-17): the first message must still reach the inbox', async () => {
+      contacts.findOne.mockResolvedValue(null);
+      customers.search.mockResolvedValue({ data: [] });
+      customers.create.mockResolvedValue({ id: 'cust-new' });
+      contacts.save.mockImplementation(async (c: unknown) => c);
+
+      await service.findOrCreateContact(TENANT, '966500000001', 'Lina');
+
+      expect(customers.create.mock.calls[0][2]).toEqual({
+        allowOverPlanCap: true,
+      });
+    });
   });
 
   describe('matching an inbound number to the patient already in the CRM', () => {

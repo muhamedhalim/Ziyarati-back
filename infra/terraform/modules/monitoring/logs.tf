@@ -42,6 +42,28 @@ locals {
         group   = var.api_log_group_name, metric = "MfaRecoveryCodeUsed"
         pattern = "{ $.event = \"auth.mfa.recovery_code_used\" }"
       }
+      # GAP-12: SchemaGuardRegistry logs this ERROR when a DB-enforced integrity rule
+      # (double-booking exclusion, payment idempotency, ...) is absent or has the wrong
+      # definition. Readiness still answers 200 unless SCHEMA_GUARD_FAIL_READINESS=true,
+      # so without this metric nobody would ever hear about it.
+      "api-integrity-guard-missing" = {
+        group   = var.api_log_group_name, metric = "IntegrityGuardMissing"
+        pattern = "{ $.message = \"INTEGRITY GUARD*\" }"
+      }
+      "worker-integrity-guard-missing" = {
+        group   = var.worker_log_group_name, metric = "IntegrityGuardMissing"
+        pattern = "{ $.message = \"INTEGRITY GUARD*\" }"
+      }
+      # GAP-08: the anonymous marketplace chat spends one platform-wide daily budget
+      # (ai-ws-rate-limit.service.ts). Both events fire once per day each.
+      "api-ai-guest-budget-warning" = {
+        group   = var.api_log_group_name, metric = "AiGuestBudgetWarning"
+        pattern = "{ $.event = \"ai.guest_budget.warning\" }"
+      }
+      "api-ai-guest-budget-exhausted" = {
+        group   = var.api_log_group_name, metric = "AiGuestBudgetExhausted"
+        pattern = "{ $.event = \"ai.guest_budget.exhausted\" }"
+      }
       # Server-side booking failures only; a 409 slot conflict is normal traffic.
       "api-booking-failures" = {
         group   = var.api_log_group_name, metric = "BookingServerFailures"
@@ -125,6 +147,21 @@ locals {
         metric = "MfaFailures", dims = {}, stat = "Sum"
         op     = "GreaterThanOrEqualToThreshold", threshold = var.mfa_failure_burst_threshold, period = 300, evals = 1, missing = "notBreaching"
         desc   = "R1-6: >= ${var.mfa_failure_burst_threshold} failed MFA codes in 5 min across all users (a password was guessed and the second factor is being brute-forced, or a client is broken). Query auth.mfa.failed by user_id / client_ip."
+      }
+      "critical-integrity-guard-missing" = {
+        metric = "IntegrityGuardMissing", dims = {}, stat = "Sum"
+        op     = "GreaterThanOrEqualToThreshold", threshold = 1, period = 300, evals = 1, missing = "notBreaching"
+        desc   = "GAP-12: a required database integrity guard (INTEGRITY GUARD NOT INSTALLED / BLOCKED in the api or worker log) is missing or altered, so PostgreSQL is no longer enforcing a rule such as no double-booking or payment idempotency. Read the log line for the guard name; docs: tests/load/reports/P0.3_REPAIR_RUNBOOK.md. Logged at task start, so this fires on every deploy or restart until fixed."
+      }
+      "warning-ai-guest-budget-80" = {
+        metric = "AiGuestBudgetWarning", dims = {}, stat = "Sum"
+        op     = "GreaterThanOrEqualToThreshold", threshold = 1, period = 300, evals = 1, missing = "notBreaching"
+        desc   = "GAP-08: anonymous marketplace chat has used 80% of its platform-wide daily AI budget (AI_GUEST_DAILY_TURN_BUDGET). Look at the guest-source tier for a flood from a few addresses; raise the budget or block the sources before it runs out."
+      }
+      "critical-ai-guest-budget-exhausted" = {
+        metric = "AiGuestBudgetExhausted", dims = {}, stat = "Sum"
+        op     = "GreaterThanOrEqualToThreshold", threshold = 1, period = 300, evals = 1, missing = "notBreaching"
+        desc   = "GAP-08: the platform-wide daily AI budget for anonymous visitors is exhausted. Marketplace chat booking is refusing EVERY visitor until 00:00 UTC. Check for abuse, then raise AI_GUEST_DAILY_TURN_BUDGET if the traffic is real."
       }
       "warning-mfa-factor-removed" = {
         metric = "MfaRemoved", dims = {}, stat = "Sum"
