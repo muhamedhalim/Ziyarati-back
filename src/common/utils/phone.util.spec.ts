@@ -1,7 +1,7 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
-import { PHONE_PATTERN, phoneDigits } from './phone.util';
+import { PHONE_PATTERN, phoneDigits, phoneSearchDigits } from './phone.util';
 import { CreateCustomerDto } from '../../modules/crm/dto/create-customer.dto';
 import { UpdateCustomerDto } from '../../modules/crm/dto/update-customer.dto';
 import { CreateStaffWithNewUserDto } from '../../modules/staff/dto/create-staff-with-new-user.dto';
@@ -84,5 +84,22 @@ describe('the rule is enforced on every person-phone the API accepts', () => {
     expect(
       await phoneErrors(ConfirmBookingDto, { phone: '0500000000' }),
     ).toHaveLength(0);
+  });
+});
+
+describe('phoneSearchDigits', () => {
+  it.each([
+    ['0501234567', '501234567'],
+    ['050 123', '50123'],
+    ['+966 50 123 4567', '966501234567'],
+    ['00966501234567', '966501234567'],
+    ['966501', '966501'],
+  ])('%s → %s (a substring of the stored E.164 digits)', (term, digits) => {
+    expect(phoneSearchDigits(term)).toBe(digits);
+    expect('966501234567'.includes(digits!)).toBe(true);
+  });
+
+  it.each(['sara', '05a1', '05', '0', '', 'x 050'])('%s is not a phone search', (term) => {
+    expect(phoneSearchDigits(term)).toBeNull();
   });
 });

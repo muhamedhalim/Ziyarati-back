@@ -14,7 +14,12 @@ import {
 import { Customer } from '../../entities/CRM/Customer';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
-import { phoneDigits, toE164 } from '../../common/utils/phone.util';
+import {
+  phoneDigits,
+  phoneSearchDigits,
+  toE164,
+} from '../../common/utils/phone.util';
+import { containsPattern } from '../../common/utils/like.util';
 import { StaffScopeService } from '../../core/staff-scope/staff-scope.service';
 
 import { CreateCustomerDto } from './dto/create-customer.dto';
@@ -286,7 +291,10 @@ export class CustomerService {
       return await createWith(supplied);
     } catch (err) {
       // A plan cap is a real refusal, not a race: never retried or swallowed.
-      if (err instanceof AppError && err.code === ErrorCode.USAGE_LIMIT_EXCEEDED) {
+      if (
+        err instanceof AppError &&
+        err.code === ErrorCode.USAGE_LIMIT_EXCEEDED
+      ) {
         throw err;
       }
       // Concurrent insert won the race — re-read rather than failing the booking.
@@ -607,14 +615,34 @@ export class CustomerService {
     }
 
     let where: FindOptionsWhere<Customer> | FindOptionsWhere<Customer>[] = base;
-    if (dto.q) {
-      const term = `%${dto.q}%`;
+    const q = dto.q?.trim();
+    if (q) {
+      // Literal substring: `%`/`_` typed by the user are not wildcards.
+      const term = containsPattern(q);
       const nationalIdCandidates =
-        this.fieldCrypto?.blindIndexCandidates(tenantId, dto.q) ?? [];
+        this.fieldCrypto?.blindIndexCandidates(tenantId, q) ?? [];
+      // Phones are stored E.164 (`+9665…`) while staff type `05…`; compare
+      // digits so every common spelling (and a partial one) finds the patient.
+      const digits = phoneSearchDigits(q);
       where = [
         { ...base, full_name: ILike(term) },
+        // WhatsApp-originated patients often have only this name — it is what
+        // the picker displays for them, so it must be searchable too.
+        { ...base, whatsapp_name: ILike(term) },
         { ...base, email: ILike(term) },
         { ...base, phone: ILike(term) },
+        ...(digits
+          ? [
+              {
+                ...base,
+                phone: Raw(
+                  (alias) =>
+                    `regexp_replace(${alias}, '\\D', '', 'g') LIKE :phoneDigits`,
+                  { phoneDigits: `%${digits}%` },
+                ),
+              },
+            ]
+          : []),
         ...(this.fieldCrypto?.enabled
           ? [
               // Encryption on: legacy (not yet encrypted) rows keep the partial match, and Raw

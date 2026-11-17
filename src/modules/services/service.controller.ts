@@ -120,11 +120,11 @@ export class ServiceController {
   @ApiOperation({
     summary: 'Available services (booking selector)',
     description:
-      '**Protected — `services.read`. Clinic active.** Active services narrowed for booking. Filters: `staffId` (only services that staff can perform, via `staff_services`), `categoryId`, `search`, `limit` (≤200). Returns the compact `{ id, name, duration_minutes, base_price }[]` projection. Preferred over the full catalog for Appointment / AI / WhatsApp booking. `branchId` is not yet supported (no service↔branch model).',
+      '**Protected — `services.read`. Clinic active.** Active services narrowed for booking. Filters: `staffId` (only services that staff can perform, via `staff_services`), `categoryId`, `search`, `limit` (≤200). Services whose category (or its main category) is not selected in Services → Categories are excluded; uncategorised services stay bookable. `categoryId` of a main category also matches its subcategories. Returns the compact projection `{ id, name, duration_minutes, pricing_type, base_price, effective_price, promotion, category }[]`. Preferred over the full catalog for Appointment / AI / WhatsApp booking. `branchId` is not yet supported (no service↔branch model).',
   })
   @ApiOkResponse({
     description:
-      'Array of `{ id, name, duration_minutes, base_price }` (active, booking-eligible).',
+      'Array of `{ id, name, duration_minutes, pricing_type, base_price, effective_price, promotion, category }` (active, booking-eligible, selected category).',
   })
   @ApiUnauthorizedResponse({
     description: 'Missing or invalid access token.',

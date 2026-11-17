@@ -27,6 +27,7 @@ import { QueryServicesDto } from './dto/query-services.dto';
 import { LookupServicesDto } from './dto/lookup-services.dto';
 import { AvailableServicesDto } from './dto/available-services.dto';
 import { ServiceCategoryService } from './service-category.service';
+import { containsPattern } from '../../common/utils/like.util';
 import {
   PromotionView,
   promotionState,
@@ -77,6 +78,21 @@ export type ServiceLookupItem = Pick<
   | 'promo_ends_at'
 > &
   ServicePricing;
+
+/**
+ * Booking-selector row (`GET /services/available`): the lookup projection plus
+ * what a booking form needs to render and gate a pick — the pricing type
+ * (VARIABLE is not bookable at booking time) and the category path.
+ */
+export type BookableServiceItem = ServiceLookupItem &
+  Pick<Service, 'pricing_type'> & {
+    category?: {
+      id: string;
+      name: string;
+      parent_id?: string | null;
+      parent?: { id: string; name: string } | null;
+    } | null;
+  };
 
 /**
  * Additive pricing view on every catalog response. `base_price` stays the
@@ -415,41 +431,72 @@ export class ServiceService {
   async available(
     tenantId: string,
     dto: AvailableServicesDto,
-  ): Promise<ServiceLookupItem[]> {
-    const where: FindOptionsWhere<Service> = {
-      tenant: { id: tenantId },
-      is_active: true,
-    };
-    if (dto.categoryId) {
-      where.category = {
-        id: In(
-          await this.categoriesSvc.idsWithSubcategories(
-            tenantId,
-            dto.categoryId,
-          ),
-        ),
-      };
-    }
-    if (dto.search) where.name = ILike(`%${dto.search}%`);
-
+  ): Promise<BookableServiceItem[]> {
+    let staffServiceIds: string[] | null = null;
     if (dto.staffId) {
       const assigned = await this.staffServices.find({
         where: { tenant: { id: tenantId }, staff: { id: dto.staffId } },
         relations: { service: true },
       });
-      const ids = assigned.map((a) => a.service.id);
-      if (ids.length === 0) return [];
-      where.id = In(ids);
+      staffServiceIds = assigned.map((a) => a.service.id);
+      if (staffServiceIds.length === 0) return [];
     }
 
-    const rows = await this.services.find({
-      where,
-      select: LOOKUP_SELECT,
-      order: { name: 'ASC' },
-      take: dto.limit,
-    });
+    // A category the clinic has NOT selected in Services → Categories
+    // (`is_active = false`), or a subcategory under an unselected main, takes
+    // its services out of booking. Uncategorised services stay bookable. Done
+    // in SQL (not by the client after pagination) so `limit` counts only rows
+    // that can actually be offered.
+    const qb = this.services
+      .createQueryBuilder('s')
+      .leftJoin('s.category', 'c')
+      .leftJoin('c.parent', 'p')
+      .select([
+        's.id',
+        's.name',
+        's.duration_minutes',
+        's.pricing_type',
+        's.base_price',
+        's.promo_price',
+        's.promo_starts_at',
+        's.promo_ends_at',
+        'c.id',
+        'c.name',
+        'c.parent_id',
+        'p.id',
+        'p.name',
+      ])
+      .where('s."tenantId" = :tenantId', { tenantId })
+      .andWhere('s.is_active = true')
+      .andWhere(
+        '(c.id IS NULL OR (c.is_active = true AND (p.id IS NULL OR p.is_active = true)))',
+      );
+
+    if (dto.categoryId) {
+      // A main category matches its own services and those of its
+      // subcategories; a subcategory matches only itself.
+      qb.andWhere('(c.id = :categoryId OR c.parent_id = :categoryId)', {
+        categoryId: dto.categoryId,
+      });
+    }
+    if (dto.search?.trim()) {
+      qb.andWhere('s.name ILIKE :search', {
+        search: containsPattern(dto.search.trim()),
+      });
+    }
+    if (staffServiceIds) {
+      qb.andWhere('s.id IN (:...staffServiceIds)', { staffServiceIds });
+    }
+
+    const rows = await qb
+      .orderBy('s.name', 'ASC')
+      .addOrderBy('s.id', 'ASC')
+      // Only many-to-one joins, so rows never multiply: a plain LIMIT is exact
+      // (`take` would add a second DISTINCT-id query for nothing).
+      .limit(dto.limit)
+      .getMany();
     const at = new Date();
-    return rows.map((r) => withPricing(r, at));
+    return rows.map((r) => withPricing(r, at)) as BookableServiceItem[];
   }
 
   /** Aggregate counts for dashboards — total / active / inactive / categories. */

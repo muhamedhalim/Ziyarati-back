@@ -98,3 +98,22 @@ export function isValidWaId(value: unknown): boolean {
 export function phoneDigits(raw: string | null | undefined): string {
   return String(raw ?? '').replace(/\D/g, '');
 }
+
+/**
+ * The digits a phone SEARCH should look for inside stored numbers, or `null`
+ * when the term is not phone-shaped (letters, or fewer than 3 digits).
+ *
+ * Patients are stored in E.164 (`+966501234567`) but a front desk types the
+ * national spelling (`0501234567`, `050 123`) or the international one with
+ * `00`. Dropping the `00` / single trunk `0` prefix leaves digits that are a
+ * substring of the stored number's digits in every one of those spellings,
+ * including partial input while the user is still typing.
+ */
+export function phoneSearchDigits(term: string): string | null {
+  const value = term.trim();
+  if (!/^\+?[\d\s().-]+$/.test(value)) return null;
+  let digits = phoneDigits(value);
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  else if (digits.startsWith('0')) digits = digits.slice(1);
+  return digits.length >= 3 ? digits : null;
+}

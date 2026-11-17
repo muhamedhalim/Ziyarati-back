@@ -13,6 +13,7 @@ import {
   createMockEntityManager,
   createMockDataSource,
   MockRepository,
+  createMockQueryBuilder,
 } from '../../../test/utils/mock-factories';
 
 const T = 'tenant-1';
@@ -218,20 +219,69 @@ describe('ServiceService', () => {
   });
 
   describe('available', () => {
+    const run = async (dto: object, rows: unknown[] = []) => {
+      const qb = createMockQueryBuilder();
+      qb.getMany.mockResolvedValueOnce(rows);
+      services.createQueryBuilder.mockReturnValueOnce(qb);
+      const out = await svc.available(T, { limit: 50, ...dto } as never);
+      const conditions = qb.andWhere.mock.calls.map((c: unknown[]) => c[0] as string);
+      return { qb, out, conditions };
+    };
+
     it('returns nothing when the staff member performs no services (never everything)', async () => {
       staffServices.find.mockResolvedValueOnce([]);
       await expect(svc.available(T, { staffId: 'st1' } as never)).resolves.toEqual([]);
-      expect(services.find).not.toHaveBeenCalled();
+      expect(services.createQueryBuilder).not.toHaveBeenCalled();
     });
 
-    it('narrows to the staff member\'s services, active only, in this clinic', async () => {
+    it("narrows to the staff member's services, active only, in this clinic", async () => {
       staffServices.find.mockResolvedValueOnce([{ service: { id: 'a' } }, { service: { id: 'b' } }]);
-      await svc.available(T, { staffId: 'st1' } as never);
-      const where = services.find.mock.calls[0][0].where;
-      expect(where.tenant).toEqual({ id: T });
-      expect(where.is_active).toBe(true);
-      expect(where.id).toEqual(In(['a', 'b']));
+      const { qb, conditions } = await run({ staffId: 'st1' });
+      expect(qb.where).toHaveBeenCalledWith('s."tenantId" = :tenantId', { tenantId: T });
+      expect(conditions).toContain('s.is_active = true');
+      expect(qb.andWhere).toHaveBeenCalledWith('s.id IN (:...staffServiceIds)', {
+        staffServiceIds: ['a', 'b'],
+      });
       expect(staffServices.find.mock.calls[0][0].where.tenant).toEqual({ id: T });
+    });
+
+    it('excludes services under a deselected category or a deselected main category; keeps uncategorised ones', async () => {
+      const { qb, conditions } = await run({});
+      expect(qb.leftJoin).toHaveBeenCalledWith('s.category', 'c');
+      expect(qb.leftJoin).toHaveBeenCalledWith('c.parent', 'p');
+      expect(conditions).toContain(
+        '(c.id IS NULL OR (c.is_active = true AND (p.id IS NULL OR p.is_active = true)))',
+      );
+    });
+
+    it('matches a main category with its subcategories (one SQL condition, no extra lookup)', async () => {
+      const { qb } = await run({ categoryId: 'cat-1' });
+      expect(qb.andWhere).toHaveBeenCalledWith('(c.id = :categoryId OR c.parent_id = :categoryId)', {
+        categoryId: 'cat-1',
+      });
+      expect(categories.idsWithSubcategories).not.toHaveBeenCalled();
+    });
+
+    it('searches the name literally (LIKE wildcards escaped) and caps with LIMIT', async () => {
+      const { qb } = await run({ search: ' 50%_off ', limit: 7 });
+      expect(qb.andWhere).toHaveBeenCalledWith('s.name ILIKE :search', { search: '%50\\%\\_off%' });
+      expect(qb.limit).toHaveBeenCalledWith(7);
+      expect(qb.take).not.toHaveBeenCalled();
+    });
+
+    it('returns pricing type, category path and the offer-aware price', async () => {
+      const { out } = await run({}, [
+        {
+          id: 'a', name: 'Cut', duration_minutes: 30, pricing_type: 'FIXED', base_price: '100.00',
+          promo_price: null, promo_starts_at: null, promo_ends_at: null,
+          category: { id: 's1', name: 'Sub', parent_id: 'm1', parent: { id: 'm1', name: 'Main' } },
+        },
+      ]);
+      expect(out[0]).toMatchObject({
+        pricing_type: 'FIXED',
+        effective_price: 100,
+        category: { id: 's1', parent: { id: 'm1', name: 'Main' } },
+      });
     });
   });
 

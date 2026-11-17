@@ -1051,7 +1051,28 @@ describe('CustomerService', () => {
       } as any);
       const arg = customers.findAndCount.mock.calls[0][0];
       expect(Array.isArray(arg.where)).toBe(true);
-      expect(arg.where).toHaveLength(4);
+      // name, WhatsApp name, email, phone, national_id (no digit branch: not phone-shaped)
+      expect(arg.where).toHaveLength(5);
+    });
+
+    it('search finds a patient stored in E.164 by the national spelling staff type (05…)', async () => {
+      customers.findAndCount.mockResolvedValueOnce([[], 0]);
+      await service.search(TENANT, { page: 1, limit: 10, q: '050 123' } as any);
+      const where = customers.findAndCount.mock.calls[0][0].where as any[];
+      const digitBranch = where.find(
+        (w) => w.phone?.type === 'raw' || w.phone?._type === 'raw',
+      );
+      expect(digitBranch).toBeDefined();
+      // Trunk 0 dropped → "50123" is a substring of the digits of +96650123….
+      expect(digitBranch.phone.objectLiteralParameters).toEqual({ phoneDigits: '%50123%' });
+    });
+
+    it('search matches the WhatsApp name and treats % and _ literally', async () => {
+      customers.findAndCount.mockResolvedValueOnce([[], 0]);
+      await service.search(TENANT, { page: 1, limit: 10, q: ' 50%_x ' } as any);
+      const where = customers.findAndCount.mock.calls[0][0].where as any[];
+      const wa = where.find((w) => 'whatsapp_name' in w);
+      expect(wa.whatsapp_name.value).toBe('%50\\%\\_x%');
     });
 
     it('search matches national_id with the same partial ILIKE term as name/email/phone', async () => {
@@ -1060,19 +1081,21 @@ describe('CustomerService', () => {
       const where = customers.findAndCount.mock.calls[0][0].where as any[];
 
       const fieldOf = (w: any) =>
-        ['full_name', 'email', 'phone', 'national_id'].find((f) => f in w);
+        ['full_name', 'whatsapp_name', 'email', 'phone', 'national_id'].find((f) => f in w);
       expect(where.map(fieldOf)).toEqual([
         'full_name',
+        'whatsapp_name',
         'email',
         'phone',
+        'phone', // digits-only branch: "29801" is phone-shaped too
         'national_id',
       ]);
-      // Every branch carries the identical parameterized term — no per-field
-      // divergence, and the raw term is never interpolated into anything.
-      const terms = where.map((w) => w[fieldOf(w)!]);
-      expect(new Set(terms.map((t) => JSON.stringify(t))).size).toBe(1);
-      expect(terms[3].type).toBe('ilike');
-      expect(terms[3].value).toBe('%29801%');
+      // Every ILIKE branch carries the identical parameterized term — no
+      // per-field divergence, and the raw term is never interpolated.
+      const ilikes = where.map((w) => w[fieldOf(w)!]).filter((t) => t.type === 'ilike');
+      expect(ilikes).toHaveLength(5);
+      expect(new Set(ilikes.map((t) => JSON.stringify(t))).size).toBe(1);
+      expect(ilikes[4].value).toBe('%29801%');
     });
 
     it('search applies tenant, active and tag filters to the national_id branch exactly as to the others', async () => {
