@@ -62,6 +62,18 @@ describe('CampaignScheduledLaunchService', () => {
     expect(params[1]).toEqual(new Date(NOW.getTime() - 24 * 3_600_000)); // not older than a day
   });
 
+  it('excludes locked clinics inside the batch query so they cannot starve other clinics', async () => {
+    rows([]);
+    await service.sweep(NOW);
+    const [sql] = dataSource.query.mock.calls[0];
+    expect(sql).toContain('public_discovery_locked');
+    expect(sql).toContain('pdl.tenant_id = t.id');
+    // The batch is still bounded and ordered; the filter must precede the LIMIT.
+    expect(sql.indexOf('public_discovery_locked')).toBeLessThan(
+      sql.indexOf('LIMIT'),
+    );
+  });
+
   it('launches through the same service a person’s click uses, as that campaign’s tenant', async () => {
     rows(due(2));
     const out = await service.sweep(NOW);

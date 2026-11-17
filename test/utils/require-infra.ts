@@ -8,6 +8,8 @@
  * Actions sets it) or `REQUIRE_TESTCONTAINERS=true|1` (the existing opt-in used by
  * `redis-resilience.int-spec.ts`).
  */
+import { appendFileSync } from 'fs';
+
 const TRUE = new Set(['true', '1']);
 
 export const INFRA_REQUIRED =
@@ -25,4 +27,23 @@ export function infraUnavailable(what: string, detail?: string): void {
     );
   }
   console.warn(`SKIPPED (not a pass): ${message}`);
+  recordSkip(what);
+}
+
+/**
+ * Tells `test/reporters/skipped-infra.reporter.js` (when it is registered) that this suite skipped
+ * itself, so the end-of-run summary can say how many suites tested nothing. Never throws: a
+ * missing reporter or an unwritable file must not change a test result.
+ */
+function recordSkip(what: string): void {
+  const file = process.env.JEST_INFRA_SKIP_FILE;
+  if (!file) return;
+  try {
+    const suite = (expect.getState().testPath ?? 'unknown suite')
+      .split(/[\\/]/)
+      .pop();
+    appendFileSync(file, `${suite} (${what})\n`);
+  } catch {
+    /* summary only — ignore */
+  }
 }

@@ -281,7 +281,9 @@ describe('SubscriptionService', () => {
       });
 
       it('a FREE plan needs no payment: ACTIVE at once, as before', async () => {
-        plans.findOne.mockResolvedValueOnce(plan({ price: 0 }));
+        plans.findOne.mockResolvedValueOnce(
+          plan({ price: 0, is_public_free_tier: true }),
+        );
         created(SubscriptionStatus.ACTIVE);
         await service.create(TENANT, { planId: 'p1' } as any);
         expect(subscriptions.create).toHaveBeenCalledWith(
@@ -817,7 +819,9 @@ describe('SubscriptionService', () => {
 
     it('a FREE target plan switches at once — nothing to charge', async () => {
       const sub = liveSub({ plan: plan({ id: 'p1', price: 100 }) });
-      plans.findOne.mockResolvedValueOnce(plan({ id: 'pf', price: 0 }));
+      plans.findOne.mockResolvedValueOnce(
+        plan({ id: 'pf', price: 0, is_public_free_tier: true }),
+      );
 
       const res = await service.changePlan(TENANT, { planId: 'pf' } as any);
 

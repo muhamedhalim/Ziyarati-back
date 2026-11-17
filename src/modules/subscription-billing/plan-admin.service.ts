@@ -300,6 +300,7 @@ export class PlanAdminService {
         limit_declarations: toColumnDeclarations(dto.limitDeclarations) ?? null,
         is_active: dto.isActive ?? true,
         is_custom: dto.isCustom ?? false,
+        is_public_free_tier: dto.isPublicFreeTier ?? false,
       }),
     );
     await this.audit.record({
@@ -391,6 +392,8 @@ export class PlanAdminService {
       );
     }
     if (dto.isCustom !== undefined) plan.is_custom = dto.isCustom;
+    if (dto.isPublicFreeTier !== undefined)
+      plan.is_public_free_tier = dto.isPublicFreeTier;
 
     const result = await this.plans.save(plan);
     // `is_active` and the limit columns feed the decision (and the quota
@@ -639,6 +642,7 @@ export class PlanAdminService {
       limitDeclarations: plan.limit_declarations ?? null,
       isActive: plan.is_active,
       isCustom: plan.is_custom,
+      isPublicFreeTier: plan.is_public_free_tier,
     };
   }
 

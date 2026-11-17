@@ -189,6 +189,33 @@ describe('RolesService', () => {
       ).resolves.toEqual({ id: 'ur1' });
     });
 
+    it('R-11: refuses a role that grants administrative permissions the caller does not hold', async () => {
+      users.findOne.mockResolvedValueOnce({ id: 'u1', tenant: { id: TENANT } });
+      roles.findOne.mockResolvedValueOnce(assignableRole);
+      const grantable = jest
+        .spyOn(service, 'assertCatalogueRoleGrantable')
+        .mockRejectedValueOnce(new Error('cannot grant'));
+
+      await expect(
+        service.assignRoleToUser('u1', 'r-rec', TENANT, ['roles.manage']),
+      ).rejects.toThrow('cannot grant');
+      expect(grantable).toHaveBeenCalledWith(assignableRole, TENANT, [
+        'roles.manage',
+      ]);
+      expect(userRoles.save).not.toHaveBeenCalled();
+    });
+
+    it('R-11: skips the caller check when no caller permissions are supplied (internal callers)', async () => {
+      users.findOne.mockResolvedValueOnce({ id: 'u1', tenant: { id: TENANT } });
+      roles.findOne.mockResolvedValueOnce(assignableRole);
+      userRoles.findOne.mockResolvedValueOnce(null);
+      userRoles.save.mockResolvedValueOnce({ id: 'ur1' });
+      const grantable = jest.spyOn(service, 'assertCatalogueRoleGrantable');
+
+      await service.assignRoleToUser('u1', 'r-rec', TENANT);
+      expect(grantable).not.toHaveBeenCalled();
+    });
+
     it('BLOCKS assigning a privileged role (owner) through the API', async () => {
       users.findOne.mockResolvedValueOnce({ id: 'u1', tenant: { id: TENANT } });
       roles.findOne.mockResolvedValueOnce({

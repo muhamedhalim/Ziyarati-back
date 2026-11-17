@@ -191,6 +191,10 @@
       "lcov"
     ],
     "coverageDirectory": "../coverage",
+    "reporters": [
+      "default",
+      "<rootDir>/../test/reporters/skipped-infra.reporter.js"
+    ],
     "testEnvironment": "node"
   }
 }

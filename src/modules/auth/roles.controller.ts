@@ -472,8 +472,14 @@ caller's tenant. Cross-tenant assignment is rejected.
     @Param('id', ParseUUIDPipe) roleId: string,
     @Param('userId', ParseUUIDPipe) userId: string,
     @CurrentUser('tenantId') tenantId: string | null,
+    @CurrentUser('permissions') callerPermissions: string[],
   ) {
-    return this.rolesService.assignRoleToUser(userId, roleId, tenantId);
+    return this.rolesService.assignRoleToUser(
+      userId,
+      roleId,
+      tenantId,
+      callerPermissions,
+    );
   }
 
   @ApiOperation({

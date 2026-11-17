@@ -140,6 +140,15 @@ export class CreatePlanDto {
   @IsOptional()
   @IsBoolean()
   isCustom?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Only meaningful for a price-0 plan: true lets any clinic subscribe to it (the public free tier). A price-0 plan without it is not self-subscribable.',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  isPublicFreeTier?: boolean;
 }
 
 /**

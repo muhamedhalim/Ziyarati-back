@@ -79,6 +79,7 @@ const S_PLAN = {
     max_campaigns: { type: 'number', nullable: true, example: 50 },
     is_active: { type: 'boolean', example: true },
     is_custom: { type: 'boolean', example: false },
+    is_public_free_tier: { type: 'boolean', example: false },
   },
 };
 

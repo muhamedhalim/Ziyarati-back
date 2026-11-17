@@ -222,12 +222,18 @@ export class SubscriptionService {
 
   /** Active plans available to subscribe to (global catalogue, not tenant-scoped). */
   listPlans(): Promise<SubscriptionPlan[]> {
-    return this.plans.find({
-      // Custom (negotiated) plans are assigned by a super admin and never
-      // self-served: not listed, not subscribable by a clinic.
-      where: { is_active: true, is_custom: false },
-      order: { price: 'ASC' },
-    });
+    return (
+      this.plans
+        .find({
+          // Custom (negotiated) plans are assigned by a super admin and never
+          // self-served: not listed, not subscribable by a clinic.
+          where: { is_active: true, is_custom: false },
+          order: { price: 'ASC' },
+        })
+        // A price-0 plan is listed only when it is the flagged public free tier —
+        // the same rule `getActivePlan` enforces, so nothing is offered then refused.
+        .then((rows) => rows.filter((p) => this.isSelfSubscribable(p)))
+    );
   }
 
   async getPlan(id: string): Promise<SubscriptionPlan> {
@@ -1498,12 +1504,17 @@ export class SubscriptionService {
     if (!plan) {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Plan not found' });
     }
-    if (!plan.is_active || plan.is_custom) {
+    if (!plan.is_active || plan.is_custom || !this.isSelfSubscribable(plan)) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: 'This plan is not available for subscription',
       });
     }
     return plan;
+  }
+
+  /** A paid plan, or a price-0 plan a super admin explicitly marked as the public free tier. */
+  private isSelfSubscribable(plan: SubscriptionPlan): boolean {
+    return this.isPaid(plan) || plan.is_public_free_tier === true;
   }
 
   /** GAP-02: one refusal for every clinic-driven path a platform suspension must block. */

@@ -55,8 +55,62 @@ describe('SubscriptionService.getPlanForTenant (GAP-24)', () => {
 
   it('an unknown plan id is the same 404', async () => {
     const { svc } = build(null, false);
+    await expect(svc.getPlanForTenant('t1', 'nope')).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND,
+    });
+  });
+});
+
+/** Owner decision "lock both": a price-0 plan is self-subscribable only when flagged. */
+describe('price-0 plan lock (is_public_free_tier)', () => {
+  const build = (found: object[], one: object | null = null) => {
+    const plans: any = {
+      find: jest.fn().mockResolvedValue(found),
+      findOne: jest.fn().mockResolvedValue(one),
+    };
+    const svc = new SubscriptionService(
+      {} as any,
+      plans,
+      {} as any,
+      {} as any,
+      {} as any,
+      { emit: jest.fn() } as any,
+      { get: jest.fn(() => 14) } as any,
+      { isPaidMode: jest.fn() } as any,
+    );
+    return svc;
+  };
+  const paid = { id: 'paid', is_active: true, is_custom: false, price: 100 };
+  const freeFlagged = {
+    id: 'ff',
+    is_active: true,
+    is_custom: false,
+    price: '0.00',
+    is_public_free_tier: true,
+  };
+  const freeHidden = {
+    id: 'fh',
+    is_active: true,
+    is_custom: false,
+    price: '0.00',
+    is_public_free_tier: false,
+  };
+
+  it('lists paid plans and the flagged free tier, never an unflagged price-0 plan', async () => {
+    const svc = build([freeHidden, freeFlagged, paid]);
+    const ids = (await svc.listPlans()).map((p: any) => p.id);
+    expect(ids).toEqual(['ff', 'paid']);
+  });
+
+  it('subscribing to an unflagged price-0 plan is refused (422), the flagged one and a paid one are allowed', async () => {
     await expect(
-      svc.getPlanForTenant('t1', 'nope'),
-    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+      (build([], freeHidden) as any).getActivePlan('fh'),
+    ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+    await expect(
+      (build([], freeFlagged) as any).getActivePlan('ff'),
+    ).resolves.toBe(freeFlagged);
+    await expect((build([], paid) as any).getActivePlan('paid')).resolves.toBe(
+      paid,
+    );
   });
 });

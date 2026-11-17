@@ -5,5 +5,6 @@
   "testRegex": "test/integration/.*\\.int-spec\\.ts$",
   "transform": { "^.+\\.(t|j)s$": "ts-jest" },
   "moduleNameMapper": { "^src/(.*)$": "<rootDir>/src/$1" },
+  "reporters": ["default", "<rootDir>/test/reporters/skipped-infra.reporter.js"],
   "testTimeout": 60000
 }

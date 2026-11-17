@@ -147,6 +147,30 @@ describe('AnalyticsProcessor', () => {
       ]);
     });
 
+    it('R-09: resolves access verdicts in bounded chunks, never the whole page at once', async () => {
+      const ids = Array.from({ length: 60 }, (_, i) => `t${i}`);
+      tenants.activeTenantIdsPage.mockReset();
+      tenants.activeTenantIdsPage
+        .mockResolvedValueOnce(ids)
+        .mockResolvedValue([]);
+      let inFlight = 0;
+      let peak = 0;
+      access.permitsAutomation.mockImplementation(async () => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await new Promise((r) => setImmediate(r));
+        inFlight -= 1;
+        return true;
+      });
+      const res = await processor.process({
+        name: JOB.ANALYTICS_AGGREGATE,
+        data: { tenantId: null },
+      } as any);
+      expect(res).toEqual({ fannedOut: 60 });
+      expect(access.permitsAutomation).toHaveBeenCalledTimes(60);
+      expect(peak).toBeLessThanOrEqual(25);
+    });
+
     it('a page where nobody is entitled enqueues nothing', async () => {
       access.permitsAutomation.mockResolvedValue(false);
       const res = await processor.process({

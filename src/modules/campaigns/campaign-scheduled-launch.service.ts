@@ -5,6 +5,7 @@ import { TenantContextService } from '../../core/tenant-context/tenant-context.s
 import { CampaignExecutionService } from './campaign-execution.service';
 import { AccessControlService } from '../subscription-billing/access-control.service';
 import { FeatureKey } from '../subscription-billing/feature-registry';
+import { CLINIC_HAS_PLATFORM_ACCESS } from '../public-discovery/public-eligibility';
 
 /** A scheduled campaign this far overdue is left for a person to decide about. */
 const MAX_OVERDUE_MS = 24 * 3_600_000;
@@ -67,6 +68,10 @@ export class CampaignScheduledLaunchService {
          JOIN tenants t ON t.id = c."tenantId" AND t.is_active = true AND t.deleted_at IS NULL
         WHERE c.lifecycle = 'SCHEDULED' AND c.deleted_at IS NULL
           AND c.scheduled_at <= $1 AND c.scheduled_at > $2
+          -- Locked clinics are filtered here, not only in the loop below: a skipped
+          -- campaign stays SCHEDULED and sorts first, so with >= BATCH of them every
+          -- other clinic's launches would starve for the 24h window.
+          AND ${CLINIC_HAS_PLATFORM_ACCESS}
         ORDER BY c.scheduled_at ASC
         LIMIT $3`,
         [now, new Date(now.getTime() - MAX_OVERDUE_MS), BATCH],

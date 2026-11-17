@@ -1181,6 +1181,60 @@ describe('AppointmentsService', () => {
       expect(repo(Appointment).save).not.toHaveBeenCalled();
     });
 
+    describe('refund cap by the amount actually paid (R-07)', () => {
+      const held = (n: number, amount: number) =>
+        manager.query.mockResolvedValueOnce([{ n, held: String(amount) }]);
+
+      it('refuses a refund above what the online payments still hold, even under the total', async () => {
+        loadAppointment({
+          payment_status: AppointmentPaymentStatus.DEPOSIT_PAID,
+        });
+        held(1, 60); // a 60 deposit was paid against a 200 total
+        await expect(
+          service.cancel(TENANT, USER, 'appt-1', { refundAmount: 100 } as any),
+        ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST });
+        expect(repo(Appointment).save).not.toHaveBeenCalled();
+      });
+
+      it('caps by the online payments when the appointment total is null', async () => {
+        loadAppointment({ total_amount: null });
+        held(1, 40);
+        await expect(
+          service.cancel(TENANT, USER, 'appt-1', { refundAmount: 41 } as any),
+        ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST });
+      });
+
+      it('allows a refund up to the held amount and leaves the payment axis to the Refunds flow', async () => {
+        loadAppointment({ payment_status: AppointmentPaymentStatus.PAID });
+        held(1, 200);
+        await service.cancel(TENANT, USER, 'appt-1', {
+          refundAmount: 120,
+        } as any);
+        const saved = repo(Appointment).save.mock.calls[0][0];
+        expect(saved.status).toBe(AppointmentStatus.CANCELLED);
+        expect(saved.payment_status).toBe(AppointmentPaymentStatus.PAID);
+      });
+
+      it('refuses to record a refund on a booking that was never paid', async () => {
+        loadAppointment({ payment_status: AppointmentPaymentStatus.UNPAID });
+        manager.query.mockResolvedValueOnce([{ n: 0, held: '0' }]);
+        await expect(
+          service.cancel(TENANT, USER, 'appt-1', { refundAmount: 50 } as any),
+        ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST });
+        expect(repo(Appointment).save).not.toHaveBeenCalled();
+      });
+
+      it('does not query payments at all when no refund is recorded', async () => {
+        loadAppointment();
+        await service.cancel(TENANT, USER, 'appt-1', { reason: 'x' } as any);
+        expect(
+          manager.query.mock.calls.some((c: any[]) =>
+            String(c[0]).includes('FROM payments'),
+          ),
+        ).toBe(false);
+      });
+    });
+
     it('refuses to cancel an already-terminal appointment', async () => {
       loadAppointment({ status: AppointmentStatus.CANCELLED });
       await expect(
@@ -1455,6 +1509,15 @@ describe('AppointmentsService', () => {
       expect(arg.order).toEqual({ start_at: 'ASC', id: 'ASC' });
     });
 
+    /** Reads the SQL and named parameters out of the `Raw(...)` id filter `findAll` builds. */
+    const serviceFilterOf = (arg: any) => {
+      const op = arg.where.id;
+      return {
+        sql: String(op.getSql('a')),
+        params: op.objectLiteralParameters as Record<string, any>,
+      };
+    };
+
     it('filters by serviceIds (ANY-of match) when provided', async () => {
       appointments.findAndCount.mockResolvedValueOnce([[], 0]);
       await service.findAll(
@@ -1464,9 +1527,12 @@ describe('AppointmentsService', () => {
       );
 
       const arg = appointments.findAndCount.mock.calls[0][0];
-      expect(arg.where.services).toEqual({
-        service: { id: In(['svc-1', 'svc-2']), tenant: { id: TENANT } },
-      });
+      const { sql, params } = serviceFilterOf(arg);
+      expect(sql).toContain('IN (:...svcFilterIds)');
+      expect(params.svcFilterIds).toEqual(['svc-1', 'svc-2']);
+      // BE-01: a subquery on the id — NOT a condition on the loaded `services` relation, which
+      // would truncate each appointment's reported services to the matching ones.
+      expect(arg.where.services).toBeUndefined();
     });
 
     it('never matches a service id belonging to another tenant (tenant pinned on the join, not just the top-level scope)', async () => {
@@ -1478,7 +1544,9 @@ describe('AppointmentsService', () => {
       );
 
       const arg = appointments.findAndCount.mock.calls[0][0];
-      expect(arg.where.services.service.tenant).toEqual({ id: TENANT });
+      const { sql, params } = serviceFilterOf(arg);
+      expect(sql).toContain('aps."tenantId" = :svcFilterTenant');
+      expect(params.svcFilterTenant).toBe(TENANT);
     });
 
     it('omits the services filter entirely when serviceIds is not provided', async () => {

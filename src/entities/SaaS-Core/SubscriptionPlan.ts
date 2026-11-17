@@ -103,6 +103,15 @@ export class SubscriptionPlan {
   is_custom!: boolean;
 
   /**
+   * A price-0 plan is subscribable by a clinic ONLY when a super admin has marked it
+   * as the public free tier. Otherwise a price-0 plan is a perpetual-free back door
+   * around the trial/paid lifecycle. Existing subscriptions are untouched.
+   * Migration 1730183000000.
+   */
+  @Column({ default: false })
+  is_public_free_tier!: boolean;
+
+  /**
    * Set when a super admin deletes a plan that history still points at
    * (cancelled subscriptions, usage, trial messages): the row is archived
    * instead of removed. A plain column on purpose — NOT `@DeleteDateColumn`,

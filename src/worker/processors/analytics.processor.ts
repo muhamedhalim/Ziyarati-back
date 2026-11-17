@@ -39,6 +39,9 @@ import { FeatureKey } from '../../modules/subscription-billing/feature-registry'
  * (tenantId null → fan out per active tenant) or PER-TENANT work that reuses the
  * existing analytics services (no recomputation logic is duplicated here).
  */
+/** How many clinics' access verdicts are resolved at once during a fan-out page. */
+const ENTITLEMENT_CHUNK = 25;
+
 @Processor(QUEUE.ANALYTICS, { concurrency: workerConcurrency() })
 export class AnalyticsProcessor extends WorkerHost {
   private readonly logger = new Logger('AnalyticsProcessor');
@@ -74,14 +77,21 @@ export class AnalyticsProcessor extends WorkerHost {
     page: string[],
     detail: string,
   ): Promise<{ allowed: string[]; skipped: number }> {
-    const verdicts = await Promise.all(
-      page.map((tenantId) =>
-        this.access.permitsAutomation(tenantId, FeatureKey.ANALYTICS, {
-          surface: 'worker',
-          detail,
-        }),
-      ),
-    );
+    // Bounded: a page can be 500 clinics, and each verdict may read the database on a
+    // cache miss — 500 at once would drain the connection pool (R-09).
+    const verdicts: boolean[] = [];
+    for (let i = 0; i < page.length; i += ENTITLEMENT_CHUNK) {
+      verdicts.push(
+        ...(await Promise.all(
+          page.slice(i, i + ENTITLEMENT_CHUNK).map((tenantId) =>
+            this.access.permitsAutomation(tenantId, FeatureKey.ANALYTICS, {
+              surface: 'worker',
+              detail,
+            }),
+          ),
+        )),
+      );
+    }
     const allowed = page.filter((_, i) => verdicts[i]);
     return { allowed, skipped: page.length - allowed.length };
   }

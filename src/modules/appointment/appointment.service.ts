@@ -9,6 +9,7 @@ import {
   In,
   LessThan,
   MoreThanOrEqual,
+  Raw,
   Repository,
 } from 'typeorm';
 
@@ -323,9 +324,17 @@ export class AppointmentsService {
       // ever link services from their own tenant), but pinning it explicitly
       // means this filter's correctness never depends on that write-path
       // invariant holding elsewhere.
-      where.services = {
-        service: { id: In(query.serviceIds), tenant: { id: tenantId } },
-      };
+      //
+      // It must be a SUBQUERY on the id, not a condition on `where.services`: that relation is
+      // also LOADED (`relations.services`), so filtering it inside the same join keeps only the
+      // matching rows and an appointment with services [A, B] filtered by A would report just
+      // [A] (BE-01). The subquery selects which appointments match and leaves the join alone.
+      where.id = Raw(
+        (alias) =>
+          `${alias} IN (SELECT aps."appointmentId" FROM appointment_services aps
+             WHERE aps."tenantId" = :svcFilterTenant AND aps."serviceId" IN (:...svcFilterIds))`,
+        { svcFilterTenant: tenantId, svcFilterIds: query.serviceIds },
+      );
     }
 
     if (query.from && query.to) {
@@ -1125,6 +1134,38 @@ export class AppointmentsService {
         });
       }
 
+      // What the patient's ONLINE payments still hold (collected minus already refunded).
+      // The appointment total is only what was ASKED; the amount actually paid can be
+      // lower (deposit, a part-refunded payment) or unknown (total null) — SEC-09 / R-07.
+      let onlineCollected = 0;
+      let heldOnline = 0;
+      if (dto.refundAmount && dto.refundAmount > 0) {
+        const [held] = (await manager.query(
+          `SELECT COUNT(*)::int AS n, COALESCE(SUM("amount" - "refunded_amount"), 0) AS held
+             FROM payments
+            WHERE "appointmentId" = $1 AND status IN (${COLLECTED_PAYMENT_STATUSES_SQL})`,
+          [appointment.id],
+        )) ?? [{}];
+        onlineCollected = Number(held?.n ?? 0);
+        heldOnline = Number(held?.held ?? 0);
+        if (onlineCollected > 0 && dto.refundAmount > heldOnline) {
+          throw new AppError(ErrorCode.BAD_REQUEST, {
+            message:
+              'refundAmount cannot exceed the amount still held from the patient’s payments.',
+          });
+        }
+        // Nothing was ever collected (no online payment, and not marked paid): there is
+        // nothing to refund, and recording one would mark an unpaid booking REFUNDED.
+        if (
+          onlineCollected === 0 &&
+          appointment.payment_status === AppointmentPaymentStatus.UNPAID
+        ) {
+          throw new AppError(ErrorCode.BAD_REQUEST, {
+            message: 'This appointment has no payment to refund.',
+          });
+        }
+      }
+
       const previous = appointment.status;
       previousStatus = previous;
       bookedAt = appointment.created_at;
@@ -1133,14 +1174,7 @@ export class AppointmentsService {
       // backs this booking. If one does, "refunded" must come from a refund that really
       // moved money (the Refunds flow updates the booking when it completes); writing it
       // here would mark a payment REFUNDED that the clinic was never refunded (FIN-P2).
-      const onlinePaid: unknown[] =
-        dto.refundAmount && dto.refundAmount > 0
-          ? await manager.query(
-              `SELECT 1 FROM payments WHERE "appointmentId" = $1 AND status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) LIMIT 1`,
-              [appointment.id],
-            )
-          : [];
-      if (dto.refundAmount && dto.refundAmount > 0 && onlinePaid.length === 0) {
+      if (dto.refundAmount && dto.refundAmount > 0 && onlineCollected === 0) {
         appointment.payment_status =
           appointment.total_amount &&
           dto.refundAmount < appointment.total_amount

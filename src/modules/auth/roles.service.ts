@@ -618,10 +618,21 @@ export class RolesService {
     userId: string,
     roleId: string,
     tenantId: string | null,
+    callerPermissions?: string[],
   ): Promise<UserRole> {
     const user = await this.assertUserInTenant(userId, tenantId);
     const role = await this.findOne(roleId, tenantId); // enforces visibility, loads rolePermissions.permission
     this.assertRoleAssignableViaApi(role); // blocks super_admin / owner
+    // R-11: the same "grant no administrative permission you do not hold" rule staff
+    // creation and role changes apply (F-39). Without it this route would be a second
+    // way to hand out a role the caller could not assign through staff management.
+    if (callerPermissions && tenantId) {
+      await this.assertCatalogueRoleGrantable(
+        role,
+        tenantId,
+        callerPermissions,
+      );
+    }
 
     // FND-009 — defence in depth: assignment must not be a bypass of the
     // create/update/setPermissions restriction. In practice already covered

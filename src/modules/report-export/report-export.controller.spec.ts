@@ -111,6 +111,54 @@ describe('ReportExportController (T184)', () => {
     });
   });
 
+  describe('requester-only access (F-49)', () => {
+    it('status and download always pass the AUTHENTICATED user as the requester, never anything from the request', async () => {
+      exports.getStatus.mockResolvedValueOnce({ state: ExportJobState.READY });
+      exports.getDownload.mockResolvedValueOnce({
+        pending: false,
+        url: 'https://s/x',
+      });
+      await controller.getStatus('job-1');
+      await controller.download('job-1', res as any);
+      expect(exports.getStatus).toHaveBeenCalledWith(TENANT, 'job-1', USER.id);
+      expect(exports.getDownload).toHaveBeenCalledWith(
+        TENANT,
+        'job-1',
+        USER.id,
+      );
+    });
+
+    it('another user’s job is the service’s 404, returned to the caller unchanged and with no redirect', async () => {
+      const notFound = Object.assign(new Error('not found'), {
+        code: ErrorCode.NOT_FOUND,
+      });
+      exports.getStatus.mockRejectedValueOnce(notFound);
+      exports.getDownload.mockRejectedValueOnce(notFound);
+      await expect(controller.getStatus('job-of-someone-else')).rejects.toBe(
+        notFound,
+      );
+      await expect(
+        controller.download('job-of-someone-else', res as any),
+      ).rejects.toBe(notFound);
+      expect(res.redirect).not.toHaveBeenCalled();
+    });
+
+    it('without an authenticated user neither status nor download reaches the service', async () => {
+      ctx.getUser.mockReturnValue(null);
+      await expect(controller.getStatus('job-1')).rejects.toMatchObject({
+        code: ErrorCode.FORBIDDEN,
+      });
+      await expect(
+        controller.download('job-1', res as any),
+      ).rejects.toMatchObject({
+        code: ErrorCode.FORBIDDEN,
+      });
+      expect(exports.getStatus).not.toHaveBeenCalled();
+      expect(exports.getDownload).not.toHaveBeenCalled();
+      ctx.getUser.mockReturnValue(USER);
+    });
+  });
+
   describe('download', () => {
     it('redirects (302) to the signed URL when ready', async () => {
       exports.getDownload.mockResolvedValueOnce({
