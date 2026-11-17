@@ -243,13 +243,18 @@ describe('financial integrity constraints (FIN-X5)', () => {
     // moment a later one was added.
     const applied = (): Promise<{ name: string }[]> =>
       ds.query(`SELECT name FROM migrations ORDER BY id DESC`);
-    expect((await applied()).map((m) => m.name)).toContain(MIGRATION);
+    const before = (await applied()).map((m) => m.name);
+    expect(before).toContain(MIGRATION);
+    // The loop guard is the exact number of undo steps needed (this migration plus every one
+    // added after it), derived from the table — not a fixed literal. A fixed cap of 50 broke CI
+    // deterministically once the 50th later migration landed (run 44061914163: 57 steps needed).
+    const undoSteps = before.indexOf(MIGRATION) + 1;
     for (
       let guard = 0;
       (await applied()).some((m) => m.name === MIGRATION);
       guard++
     ) {
-      expect(guard).toBeLessThan(50);
+      expect(guard).toBeLessThan(undoSteps);
       await ds.undoLastMigration({ transaction: 'each' });
     }
     expect(

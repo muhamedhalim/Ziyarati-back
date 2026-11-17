@@ -50,7 +50,9 @@ import { StaffTimeOff } from '../src/entities/Staff/StaffTimeOff';
 import { WorkingHour } from '../src/entities/Staff/WorkingHour';
 import { User } from '../src/entities/Auth&RBAC/User';
 import { AppointmentStatus, AppointmentSource } from '../src/entities/enums';
-import { ErrorCode } from '../src/common/errors';
+import { AppError, ErrorCode, mapTypeOrmError } from '../src/common/errors';
+import { QueryFailedError } from 'typeorm';
+import { AppointmentsService } from '../src/modules/appointment/appointment.service';
 import { BookabilityReason } from '../src/modules/scheduling/scheduling.constants';
 
 const API = '/api/v1';
@@ -207,6 +209,45 @@ describe('Appointment staff-availability enforcement (container-backed) — real
         serviceIds: [c.serviceId],
         ...overrides,
       });
+
+  /**
+   * The AI assistant's booking, through the exact seam its tool dispatcher calls
+   * (`ai-tool-dispatch.service.ts`: `AppointmentsService.create(..., { source: WHATSAPP_BOT })`).
+   * Not over HTTP: `POST /appointments` is the dashboard route and refuses bot/channel sources
+   * with 400 by design (a staff user must not be able to stamp a booking as the AI's).
+   * The result is mapped to `{ status, body }` with the same status/code/context the HTTP
+   * error filter would return, so the assertions read the same for both surfaces.
+   */
+  const bookAsAi = async (
+    c: ClinicFixture,
+    startAt: string,
+  ): Promise<{ status: number; body: Record<string, any> }> => {
+    try {
+      const appt = await e2e.app
+        .get(AppointmentsService)
+        .create(c.owner.tenantId, c.owner.userId, {
+          branchId: c.branchId,
+          customerId: c.customerId,
+          staffId: c.staffId,
+          startAt,
+          serviceIds: [c.serviceId],
+          source: AppointmentSource.WHATSAPP_BOT,
+        });
+      return { status: 201, body: { id: appt.id } };
+    } catch (thrown) {
+      // A race loser can surface as the raw exclusion-constraint failure (23P01); the HTTP layer
+      // maps it with this same mapper, so apply it here too.
+      const err =
+        thrown instanceof QueryFailedError ? mapTypeOrmError(thrown) : thrown;
+      if (err instanceof AppError) {
+        return {
+          status: err.statusCode,
+          body: { code: err.code, context: err.publicContext },
+        };
+      }
+      throw err;
+    }
+  };
 
   /** Seeds an appointment directly, bypassing HTTP — the "already booked" setup. */
   async function seedAppointment(
@@ -518,9 +559,7 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     // The AI assistant's own source value, through the same seam its tool
     // dispatcher calls — so this is the real cross-surface interaction, not a
     // reception-vs-reception duplicate wearing an AI label.
-    const first = await book(clinic, at('10:00'), {
-      source: AppointmentSource.WHATSAPP_BOT,
-    });
+    const first = await bookAsAi(clinic, at('10:00'));
     expect(first.status).toBe(201);
 
     const second = await book(clinic, at('10:00'));
@@ -533,9 +572,7 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     const first = await book(clinic, at('10:00'));
     expect(first.status).toBe(201);
 
-    const second = await book(clinic, at('10:00'), {
-      source: AppointmentSource.WHATSAPP_BOT,
-    });
+    const second = await bookAsAi(clinic, at('10:00'));
     expect(second.status).toBe(409);
     expect(second.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
   });
@@ -549,7 +586,7 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     // ENTIRE transaction (appointment, services, status log, history, quota
     // increment) rolls back.
     const [a, b] = await Promise.all([
-      book(clinic, at('10:00'), { source: AppointmentSource.WHATSAPP_BOT }),
+      bookAsAi(clinic, at('10:00')),
       book(clinic, at('10:00')),
     ]);
 

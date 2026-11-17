@@ -331,17 +331,22 @@ describe('Public plan catalogue follows /platform/subscriptions — real Postgre
   });
 
   it('8. an active plan can still be subscribed to; a deactivated one is refused for new purchases', async () => {
+    // Both are flagged as the public free tier: since PlanPublicFreeTier1730183000000 a price-0
+    // plan WITHOUT the flag is refused (422) for that reason alone, which would let the inactive
+    // case pass for the wrong reason and make the active case fail. This test is about is_active.
     const activeId = await adminCreatePlan({
       name: uniq('Buyable'),
       price: 0,
       billingCycle: 'MONTHLY',
       isActive: true,
+      isPublicFreeTier: true,
     });
     const inactiveId = await adminCreatePlan({
       name: uniq('Retired'),
       price: 0,
       billingCycle: 'MONTHLY',
       isActive: false,
+      isPublicFreeTier: true,
     });
 
     const refused = await http()

@@ -820,13 +820,15 @@ describe('Branch Manager — branch isolation (e2e)', () => {
      * nothing to do with branch scoping.
      */
     const countAppointments = async (branchId?: string) => {
+      // `deleted_at IS NULL`: the write tests above soft-delete appointments, and the dashboard
+      // (like every TypeORM read) never counts a soft-deleted row.
       const rows = branchId
         ? await e2e.dataSource.query(
-            `SELECT COUNT(*)::int AS c FROM appointments WHERE "tenantId" = $1 AND "branchId" = $2`,
+            `SELECT COUNT(*)::int AS c FROM appointments WHERE "tenantId" = $1 AND "branchId" = $2 AND deleted_at IS NULL`,
             [fx.owner.tenantId, branchId],
           )
         : await e2e.dataSource.query(
-            `SELECT COUNT(*)::int AS c FROM appointments WHERE "tenantId" = $1`,
+            `SELECT COUNT(*)::int AS c FROM appointments WHERE "tenantId" = $1 AND deleted_at IS NULL`,
             [fx.owner.tenantId],
           );
       return rows[0].c as number;
