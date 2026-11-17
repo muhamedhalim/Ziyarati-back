@@ -11,6 +11,8 @@ import {
   AppointmentStatus,
 } from '../../entities/enums';
 
+import { AccessControlService } from '../subscription-billing/access-control.service';
+import { FeatureKey } from '../subscription-billing/feature-registry';
 import { AppointmentsService } from '../appointment/appointment.service';
 import {
   AppointmentAuditService,
@@ -58,7 +60,26 @@ export class PatientRescheduleService {
     private readonly links: PatientActionLinkService,
     private readonly changeWindow: PatientChangeWindowService,
     private readonly appointmentAudit: AppointmentAuditService,
+    private readonly access: AccessControlService,
   ) {}
+
+  /**
+   * Whether the CLINIC may still change appointments on a patient's behalf.
+   *
+   * A signed link carries no user and no tenant principal, so no HTTP guard
+   * stands in front of it: a clinic whose access has lapsed (expired trial,
+   * cancelled or grace-expired subscription, suspended) used to keep accepting
+   * patient reschedules. Rescheduling is a WRITE and is refused like every other
+   * one; CANCELLING stays available, since a patient must always be able to
+   * release a slot. The patient is told only that online rescheduling is not
+   * available for this clinic — the reason is the clinic's billing state.
+   */
+  private clinicMayChange(tenantId: string): Promise<boolean> {
+    return this.access.permitsAutomation(tenantId, FeatureKey.APPOINTMENTS, {
+      surface: 'service',
+      detail: 'patient-action.reschedule',
+    });
+  }
 
   /**
    * Non-throwing eligibility summary for the GET (contracts/public-surfaces
@@ -74,6 +95,9 @@ export class PatientRescheduleService {
       where: { tenant: { id: tenantId } },
     });
     if (!settings?.self_reschedule_enabled) {
+      return { allowed: false, blockedReason: 'DISABLED_BY_CLINIC' };
+    }
+    if (!(await this.clinicMayChange(tenantId))) {
       return { allowed: false, blockedReason: 'DISABLED_BY_CLINIC' };
     }
     if (TERMINAL_STATUSES.includes(appointment.status)) {
@@ -138,6 +162,12 @@ export class PatientRescheduleService {
       where: { tenant: { id: tenantId } },
     });
     if (!settings?.self_reschedule_enabled) {
+      throw new AppError(ErrorCode.FORBIDDEN, {
+        message: 'Online rescheduling is not available for this clinic',
+        publicContext: { blockedReason: 'DISABLED_BY_CLINIC' },
+      });
+    }
+    if (!(await this.clinicMayChange(tenantId))) {
       throw new AppError(ErrorCode.FORBIDDEN, {
         message: 'Online rescheduling is not available for this clinic',
         publicContext: { blockedReason: 'DISABLED_BY_CLINIC' },

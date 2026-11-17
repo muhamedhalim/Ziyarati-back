@@ -8,6 +8,8 @@ import { AppointmentAuditService } from '../appointment/appointment-audit.servic
 import { AvailabilityService } from '../scheduling/availability.service';
 import { PatientActionLinkService } from './patient-action-link.service';
 import { PatientChangeWindowService } from './patient-change-window.service';
+import { AccessControlService } from '../subscription-billing/access-control.service';
+import { FeatureKey } from '../subscription-billing/feature-registry';
 import { AppointmentActionOrigin } from '../../entities/enums';
 import {
   createMockRepository,
@@ -28,6 +30,7 @@ describe('PatientRescheduleService', () => {
   let availability: { publicWindows: jest.Mock };
   let links: { consume: jest.Mock; release: jest.Mock };
   let appointmentAudit: { record: jest.Mock };
+  let access: { permitsAutomation: jest.Mock };
 
   const linkFor = (appointmentOverrides: Record<string, unknown> = {}) =>
     ({
@@ -65,6 +68,8 @@ describe('PatientRescheduleService', () => {
       release: jest.fn().mockResolvedValue(undefined),
     };
     appointmentAudit = { record: jest.fn().mockResolvedValue(undefined) };
+    // The clinic's access is intact unless a test says it has lapsed.
+    access = { permitsAutomation: jest.fn().mockResolvedValue(true) };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -78,6 +83,7 @@ describe('PatientRescheduleService', () => {
         { provide: AvailabilityService, useValue: availability },
         { provide: PatientActionLinkService, useValue: links },
         { provide: AppointmentAuditService, useValue: appointmentAudit },
+        { provide: AccessControlService, useValue: access },
       ],
     }).compile();
     service = moduleRef.get(PatientRescheduleService);
@@ -124,6 +130,36 @@ describe('PatientRescheduleService', () => {
       start_at: new Date(Date.now() + 48 * 3600_000),
     });
     expect(res).toEqual({ allowed: true });
+  });
+
+  describe('a clinic whose access has lapsed (expired trial, grace-expired, suspended)', () => {
+    beforeEach(() => access.permitsAutomation.mockResolvedValue(false));
+
+    it('is reported as DISABLED_BY_CLINIC, never as a billing problem', async () => {
+      const res = await service.describeRescheduleEligibility(TENANT, {
+        status: 'CONFIRMED' as any,
+        start_at: new Date(Date.now() + 48 * 3600_000),
+      });
+      expect(res).toEqual({
+        allowed: false,
+        blockedReason: 'DISABLED_BY_CLINIC',
+      });
+      expect(access.permitsAutomation).toHaveBeenCalledWith(
+        TENANT,
+        FeatureKey.APPOINTMENTS,
+        expect.objectContaining({ surface: 'service' }),
+      );
+    });
+
+    it('refuses the reschedule WRITE itself (not just what the page offers) and consumes nothing', async () => {
+      await expect(
+        service.rescheduleViaLink(TENANT, linkFor(), '2031-01-02T10:00:00Z'),
+      ).rejects.toMatchObject({
+        publicContext: { blockedReason: 'DISABLED_BY_CLINIC' },
+      });
+      expect(appointments.reschedule).not.toHaveBeenCalled();
+      expect(links.consume).not.toHaveBeenCalled();
+    });
   });
 
   // ── getAvailability ─────────────────────────────────────────────────── //

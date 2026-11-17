@@ -127,6 +127,13 @@ export interface TenantAccessDecision {
    * from it are the tenant-not-allowed 403, not NO_ACTIVE_SUBSCRIPTION.
    */
   tenantBlock?: { approvalStatus: string | null; isActive: boolean };
+  /**
+   * True only on a DENIED decision for a clinic that DOES hold a usable
+   * subscription whose plan (or on/off switch) does not cover the asked-about
+   * capability and that has no administrative grant for it (TE-12). Lets the
+   * error say "upgrade your plan" instead of "you have no subscription".
+   */
+  notInPlan?: boolean;
 }
 
 /**

@@ -10,7 +10,10 @@ import { AccessSource } from '../tenant-access-decision';
 import { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
 import { AppError, ErrorCode } from '../../../common/errors';
 
-import { resolveForRequest } from './request-access';
+import {
+  assertBillableWriteAllowed,
+  resolveForRequest,
+} from './request-access';
 
 /**
  * Runtime capability gate for `@RequireFeature(key)`.
@@ -69,6 +72,10 @@ export class FeatureGuard implements CanActivate {
         detail: `${request.method} ${request.route?.path ?? request.path}`,
       })
     ) {
+      // A lapsed subscription (D2) is refused writes even while the denial is
+      // only being recorded. `SubscriptionAccessGuard` used to be the only place
+      // this was enforced, which left every feature-only controller writable.
+      await assertBillableWriteAllowed(request, this.access, user.tenantId);
       return true;
     }
 

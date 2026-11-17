@@ -119,6 +119,11 @@ export const PLATFORM_ADMIN_AUDIT_ACTION = {
   TRIAL_ADMIN_EXTEND: 'platform_admin.trial.extend',
   // Super Admin user directory — correcting a user's login email.
   USER_EMAIL_CHANGED: 'platform_admin.user.email_changed',
+  // T2.7 — the clinic's own automatic free trial (tenants.trial_*). System-initiated
+  // (no user). STARTED is written inside the approval transaction; ENDED is
+  // recorded once per clinic by the daily lifecycle sweep.
+  TENANT_TRIAL_STARTED: 'tenant.trial.started',
+  TENANT_TRIAL_ENDED: 'tenant.trial.ended',
 } as const;
 
 export type PlatformAdminAuditAction =

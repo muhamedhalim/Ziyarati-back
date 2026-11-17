@@ -8,6 +8,7 @@ import { SystemSettingService } from '../platform/system-setting.service';
 import { BillingModeService } from './billing-mode.service';
 import { resolveTrialEngagementConfig } from './trial-engagement.config';
 import { claimWindowMessage } from './trial-window-ledger';
+import { PLATFORM_ADMIN_AUDIT_ACTION } from '../platform/platform-admin-audit.service';
 
 /** A clinic's own free-trial window (`tenants.trial_started_at` / `trial_ends_at`). */
 export interface TenantTrialWindow {
@@ -198,10 +199,73 @@ export class TenantTrialService {
         WHERE "id" = $1
           AND "trial_started_at" IS NULL
           AND ${noTrialForfeitingSubscriptionSql('$1')}
-        RETURNING "id"`,
+        RETURNING "id", "trial_started_at", "trial_ends_at"`,
       [tenantId, days],
     );
-    return firstResultSet(rows).length > 0;
+    const written = firstResultSet(rows) as {
+      trial_started_at?: Date;
+      trial_ends_at?: Date;
+    }[];
+    if (written.length === 0) return false;
+
+    // Audit trail (T2.7): in the SAME transaction, so a rolled-back approval
+    // leaves neither a window nor a row claiming one started. Only dates and
+    // the configured length are recorded — nothing about the clinic's contacts
+    // or billing.
+    await manager.query(
+      `INSERT INTO "audit_logs" ("action", "entity_type", "entity_id", "tenantId", "new_values")
+       VALUES ($1, 'tenant', $2, $2, $3::jsonb)`,
+      [
+        PLATFORM_ADMIN_AUDIT_ACTION.TENANT_TRIAL_STARTED,
+        tenantId,
+        JSON.stringify({
+          days,
+          trialStartedAt: written[0].trial_started_at ?? null,
+          trialEndsAt: written[0].trial_ends_at ?? null,
+        }),
+      ],
+    );
+    return true;
+  }
+
+  /**
+   * Records, once per clinic, that its automatic trial window has ended (T2.7).
+   * Expiry itself needs no job — it is decided per request on the database
+   * clock — so this is purely the audit trail, written by the daily lifecycle
+   * sweep. Idempotent per window END: a clinic that already has a
+   * `tenant.trial.ended` row for its current `trial_ends_at` is skipped, so
+   * re-runs, overlapping runs and the first run over history settle on one row
+   * per ended window — and a trial a super admin reopened (`extend`, SUB-07)
+   * gets a second row when it ends again. Bounded per run; a larger backlog
+   * drains over the next runs. Returns how many rows it wrote.
+   */
+  async recordEndedTrials(batchSize = 500, maxBatches = 20): Promise<number> {
+    let total = 0;
+    for (let i = 0; i < maxBatches; i += 1) {
+      const rows: unknown[] = await this.dataSource.query(
+        `INSERT INTO "audit_logs" ("action", "entity_type", "entity_id", "tenantId", "new_values")
+         SELECT $1, 'tenant', t."id", t."id",
+                jsonb_build_object(
+                  'trialStartedAt', t."trial_started_at",
+                  'trialEndsAt',    t."trial_ends_at")
+           FROM "tenants" t
+          WHERE t."deleted_at" IS NULL
+            AND t."trial_started_at" IS NOT NULL
+            AND t."trial_ends_at" <= clock_timestamp()
+            AND NOT EXISTS (
+              SELECT 1 FROM "audit_logs" a
+               WHERE a."tenantId" = t."id" AND a."action" = $1 AND a."entity_id" = t."id"
+                 AND (a."new_values"->>'trialEndsAt')::timestamptz = t."trial_ends_at")
+          ORDER BY t."trial_ends_at" ASC
+          LIMIT $2
+       RETURNING "id"`,
+        [PLATFORM_ADMIN_AUDIT_ACTION.TENANT_TRIAL_ENDED, batchSize],
+      );
+      const written = firstResultSet(rows).length;
+      total += written;
+      if (written < batchSize) break;
+    }
+    return total;
   }
 
   /**

@@ -230,6 +230,14 @@ export class NotificationSchedulerService {
     dto: UpdateScheduledNotificationDto,
   ): Promise<ScheduledNotification> {
     const row = await this.findOne(tenantId, id);
+    // Same editable states as reschedule: a row that is sending, sent, delivered or
+    // cancelled is history, and editing it (or queueing a new job for it) would
+    // rewrite what was actually sent.
+    if (!RESCHEDULABLE_STATUSES.includes(row.status as NotificationStatus)) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: `A notification in status "${row.status}" cannot be edited`,
+      });
+    }
 
     if (dto.templateId !== undefined) {
       if (dto.templateId) {

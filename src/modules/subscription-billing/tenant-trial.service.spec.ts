@@ -37,17 +37,68 @@ describe('TenantTrialService', () => {
     });
   });
 
+  describe('recordEndedTrials (T2.7)', () => {
+    it('inserts one ended row per ended window, skipping windows already recorded', async () => {
+      const { svc, dataSource } = build(14);
+      dataSource.query.mockResolvedValueOnce([[{ id: 'a' }, { id: 'b' }], 2]);
+      await expect(svc.recordEndedTrials(500)).resolves.toBe(2);
+      const [sql, params] = dataSource.query.mock.calls[0];
+      expect(params).toEqual(['tenant.trial.ended', 500]);
+      expect(sql).toMatch(/"trial_ends_at" <= clock_timestamp\(\)/);
+      expect(sql).toMatch(
+        /NOT EXISTS[\s\S]*"audit_logs"[\s\S]*a\."action" = \$1/,
+      );
+      // Keyed on the window's end, so a reopened (extended) trial that ends
+      // again is recorded again.
+      expect(sql).toMatch(
+        /\(a\."new_values"->>'trialEndsAt'\)::timestamptz = t\."trial_ends_at"/,
+      );
+    });
+
+    it('drains a backlog page by page and stops on a short page', async () => {
+      const { svc, dataSource } = build(14);
+      dataSource.query
+        .mockResolvedValueOnce([[{ id: '1' }, { id: '2' }], 2])
+        .mockResolvedValueOnce([[{ id: '3' }], 1]);
+      await expect(svc.recordEndedTrials(2)).resolves.toBe(3);
+      expect(dataSource.query).toHaveBeenCalledTimes(2);
+    });
+
+    it('writes nothing when no trial has ended', async () => {
+      const { svc, dataSource } = build(14);
+      await expect(svc.recordEndedTrials()).resolves.toBe(0);
+      expect(dataSource.query).toHaveBeenCalledTimes(1);
+    });
+
+    it('is bounded per run', async () => {
+      const { svc, dataSource } = build(14);
+      dataSource.query.mockResolvedValue([[{ id: 'x' }], 1]);
+      await svc.recordEndedTrials(1, 3);
+      expect(dataSource.query).toHaveBeenCalledTimes(3);
+    });
+  });
+
   describe('startOnFirstApproval', () => {
     const PENDING = TenantApprovalStatus.PENDING_VERIFICATION;
 
     it('stamps on the approval transaction, once, only without subscription history', async () => {
       const { svc, manager, dataSource } = build(14);
       // postgres UPDATE … RETURNING → [rows, affected]
-      manager.query.mockResolvedValueOnce([[{ id: 't1' }], 1]);
+      manager.query.mockResolvedValueOnce([
+        [
+          {
+            id: 't1',
+            trial_started_at: new Date('2026-11-01T00:00:00Z'),
+            trial_ends_at: new Date('2026-11-15T00:00:00Z'),
+          },
+        ],
+        1,
+      ]);
       await expect(
         svc.startOnFirstApproval(manager as never, 't1', PENDING),
       ).resolves.toBe(true);
-      expect(manager.query).toHaveBeenCalledTimes(1);
+      // The window write, then its audit row in the SAME transaction (T2.7).
+      expect(manager.query).toHaveBeenCalledTimes(2);
       const [sql, params] = manager.query.mock.calls[0];
       expect(params).toEqual(['t1', 14]);
       // Written once, from one database clock — never re-stamped.
@@ -60,6 +111,37 @@ describe('TenantTrialService', () => {
         /now\(\) \+ make_interval\(hours => \$2::int \* 24\)/,
       );
       expect(dataSource.query).not.toHaveBeenCalled();
+    });
+
+    it('audits the start inside the approval transaction with dates only (T2.7)', async () => {
+      const { svc, manager } = build(14);
+      manager.query.mockResolvedValueOnce([
+        [
+          {
+            id: 't1',
+            trial_started_at: new Date('2026-11-01T00:00:00Z'),
+            trial_ends_at: new Date('2026-11-15T00:00:00Z'),
+          },
+        ],
+        1,
+      ]);
+      await svc.startOnFirstApproval(manager as never, 't1', PENDING);
+      const [sql, params] = manager.query.mock.calls[1];
+      expect(sql).toMatch(/INSERT INTO "audit_logs"/);
+      expect(params[0]).toBe('tenant.trial.started');
+      expect(params[1]).toBe('t1');
+      expect(Object.keys(JSON.parse(params[2])).sort()).toEqual([
+        'days',
+        'trialEndsAt',
+        'trialStartedAt',
+      ]);
+    });
+
+    it('writes no audit row when no window was written', async () => {
+      const { svc, manager } = build(14);
+      manager.query.mockResolvedValueOnce([[], 0]);
+      await svc.startOnFirstApproval(manager as never, 't1', PENDING);
+      expect(manager.query).toHaveBeenCalledTimes(1);
     });
 
     it('an unpaid, abandoned checkout does not forfeit the trial (BAO-04)', async () => {

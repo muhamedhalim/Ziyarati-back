@@ -7,18 +7,12 @@ import { REQUIRE_FEATURE_KEY } from '../decorators/require-feature.decorator';
 import { AccessControlService } from '../access-control.service';
 import { FeatureKey } from '../feature-registry';
 import { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
-import { AppError, ErrorCode } from '../../../common/errors';
 import { accessDeniedError } from '../access-denial';
 
-import { resolveForRequest } from './request-access';
-
-/**
- * DELETE is deliberately NOT gated by the grace-expired billable-action
- * refusal (FND-031/T082): removing something never increases usage or bills
- * the tenant, so blocking it during grace-expired would only make cleanup
- * harder for no protective purpose.
- */
-const BILLABLE_METHODS = new Set(['POST', 'PUT', 'PATCH']);
+import {
+  assertBillableWriteAllowed,
+  resolveForRequest,
+} from './request-access';
 
 /**
  * Enforces platform access on routes annotated with `@RequireActiveSubscription()`.
@@ -93,11 +87,7 @@ export class SubscriptionAccessGuard implements CanActivate {
     // FND-031/T082: a lapsed subscription (D2) is already denied above under
     // `enforce`. This is what still refuses its writes when the rollout switch
     // is `shadow` and the denial above was only recorded.
-    if (BILLABLE_METHODS.has(request.method.toUpperCase())) {
-      if (!(await this.access.isBillableAllowed(user.tenantId))) {
-        throw new AppError(ErrorCode.SUBSCRIPTION_GRACE_EXPIRED);
-      }
-    }
+    await assertBillableWriteAllowed(request, this.access, user.tenantId);
     return true;
   }
 }

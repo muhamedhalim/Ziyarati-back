@@ -6,6 +6,7 @@ describe('CampaignScheduledLaunchService', () => {
   let dataSource: { query: jest.Mock };
   let execution: { launch: jest.Mock };
   let ctx: { run: jest.Mock; setPrincipal: jest.Mock };
+  let access: { permitsAutomation: jest.Mock };
   let service: CampaignScheduledLaunchService;
 
   const due = (n = 1) =>
@@ -17,6 +18,7 @@ describe('CampaignScheduledLaunchService', () => {
 
   beforeEach(() => {
     dataSource = { query: jest.fn() };
+    access = { permitsAutomation: jest.fn().mockResolvedValue(true) };
     execution = { launch: jest.fn().mockResolvedValue({}) };
     ctx = {
       run: jest.fn((fn: () => unknown) => fn()),
@@ -26,7 +28,19 @@ describe('CampaignScheduledLaunchService', () => {
       dataSource as never,
       execution as never,
       ctx as never,
+      access as never,
     );
+  });
+
+  it('holds back (does not launch) a campaign whose clinic access has lapsed', async () => {
+    rows(due(2));
+    access.permitsAutomation.mockImplementation(
+      async (t: string) => t !== 't0',
+    );
+    const res = await service.sweep(NOW);
+    expect(execution.launch).toHaveBeenCalledTimes(1);
+    expect(res.skipped).toBe(1);
+    expect(res.launched).toBe(1);
   });
 
   const rows = (r: unknown[]) =>

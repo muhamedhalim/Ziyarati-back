@@ -10,6 +10,8 @@ import { TenantAccessDecision } from './tenant-access-decision';
  *    suspended, deactivated): the same tenant-not-allowed 403 that
  *    `ActiveTenantGuard` has always returned, so a suspended clinic is told
  *    its account is blocked rather than being sent to "choose a plan".
+ *  - A clinic that pays but whose plan lacks this capability: FEATURE_NOT_IN_PLAN
+ *    (same 403 and the same public payload shape as the next case).
  *  - Otherwise a billing refusal: NO_ACTIVE_SUBSCRIPTION, whose public payload
  *    carries only the access source and the capability — the subscription
  *    state stays in `internalContext` (server logs) and is never returned.
@@ -17,7 +19,7 @@ import { TenantAccessDecision } from './tenant-access-decision';
 export function accessDeniedError(
   decision: Pick<
     TenantAccessDecision,
-    'source' | 'reason' | 'tenantBlock' | 'lapsed'
+    'source' | 'reason' | 'tenantBlock' | 'lapsed' | 'notInPlan'
   >,
   featureKey: FeatureKey | null,
 ): AppError {
@@ -28,6 +30,12 @@ export function accessDeniedError(
         tenantStatus: decision.tenantBlock.approvalStatus,
         isActive: decision.tenantBlock.isActive,
       },
+      internalContext: { reason: decision.reason },
+    });
+  }
+  if (decision.notInPlan && featureKey) {
+    return new AppError(ErrorCode.FEATURE_NOT_IN_PLAN, {
+      publicContext: { source: decision.source, featureKey },
       internalContext: { reason: decision.reason },
     });
   }

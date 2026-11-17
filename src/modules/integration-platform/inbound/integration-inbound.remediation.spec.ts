@@ -17,7 +17,7 @@ const TENANT = 'tenant-1';
 const CONNECTION = 'conn-1';
 const V2 = WEBHOOK_SIGNATURE_SCHEME.HMAC_SHA256_TIMESTAMPED_V2;
 
-function build(over: { admit?: jest.Mock } = {}) {
+function build(over: { admit?: jest.Mock; entitled?: boolean } = {}) {
   const endpoint = {
     id: 'ep-1',
     tenant: { id: TENANT },
@@ -57,6 +57,7 @@ function build(over: { admit?: jest.Mock } = {}) {
     upsertOne: jest.fn().mockResolvedValue({ outcome: UPSERT_OUTCOME.UPDATED, externalId: 'EXT', internalId: 'ap-1' }),
   };
   const serviceAccount = { resolve: jest.fn().mockResolvedValue('user-1') };
+  const access = { permitsAutomation: jest.fn().mockResolvedValue(over.entitled ?? true) };
   const svc = new IntegrationInboundService(
     events as never,
     endpoints as never,
@@ -68,8 +69,9 @@ function build(over: { admit?: jest.Mock } = {}) {
     audit as never,
     {} as never,
     dataSource as never,
+    access as never,
   );
-  return { svc, endpoint, endpoints, events, admission, audit, upsert, connections };
+  return { svc, endpoint, endpoints, events, admission, audit, upsert, connections, access };
 }
 
 function signed(over: { sig?: string; eventType?: string } = {}) {
@@ -240,6 +242,18 @@ describe('F02 — process() authorises and derives the lifecycle from the event 
     t.events.findOne.mockResolvedValueOnce(pending({ event_type: 'appointment.deleted' }));
     await t.svc.process('ev-1');
     expect(t.upsert.upsertOne).not.toHaveBeenCalled();
+  });
+
+  it('an event accepted while entitled is NOT applied once the clinic access lapsed (closed, never retried)', async () => {
+    const t = build({ entitled: false });
+    t.events.findOne.mockResolvedValueOnce(pending());
+    await expect(t.svc.process('ev-1')).resolves.toBeUndefined(); // no throw: a throw would be re-enqueued by recoverStale
+    expect(t.upsert.upsertOne).not.toHaveBeenCalled();
+    expect(t.connections.requireActive).not.toHaveBeenCalled();
+    const saved = t.events.save.mock.calls.at(-1)![0];
+    expect(saved.status).toBe(INBOUND_STATUS.REJECTED);
+    expect(saved.rejection_reason).toBe(INBOUND_REJECTION.NOT_ENTITLED);
+    expect(saved.payload).toBeNull(); // the staged payload is dropped
   });
 
   it('non-appointment events carry no lifecycle', async () => {

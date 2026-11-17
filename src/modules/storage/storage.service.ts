@@ -250,6 +250,22 @@ export class StorageService {
     );
   }
 
+  /**
+   * True when `key` sits under a docType FAMILY - every docType that begins with
+   * `familyPrefix` (`whatsapp` covers `whatsapp-image`, `whatsapp-audio`, ...),
+   * which `buildKey` slugs into `<tenant>/<prefix>_<kind>/`.
+   */
+  isKeyInDocTypeFamily(
+    key: string,
+    tenantId: string,
+    familyPrefix: string,
+  ): boolean {
+    return (
+      !key.includes('..') &&
+      key.startsWith(`${tenantId}/${this.slug(familyPrefix)}_`)
+    );
+  }
+
   /** Tenant gate plus a docType binding. Foreign tenant -> 404, wrong docType -> 400. */
   assertKeyInDocType(key: string, tenantId: string, docType: string): void {
     this.assertKeyBelongsToTenant(key, tenantId);

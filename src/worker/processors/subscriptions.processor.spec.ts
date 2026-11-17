@@ -11,6 +11,7 @@ import { EmailService } from '../../modules/email/email.service';
 import { RenewalService } from '../../modules/subscription-billing/renewal.service';
 import { PendingPaymentExpiryService } from '../../modules/subscription-billing/pending-payment-expiry.service';
 import { ScheduledPlanChangeService } from '../../modules/subscription-billing/scheduled-plan-change.service';
+import { TenantTrialService } from '../../modules/subscription-billing/tenant-trial.service';
 import { BillingModeService } from '../../modules/subscription-billing/billing-mode.service';
 import { SystemSettingService } from '../../modules/platform/system-setting.service';
 import { DistributedLockService } from '../../queue/distributed-lock.service';
@@ -91,6 +92,10 @@ describe('SubscriptionsProcessor', () => {
         { provide: DistributedLockService, useValue: lock },
         { provide: MetricsService, useValue: metrics },
         { provide: ScheduledPlanChangeService, useValue: scheduledChanges },
+        {
+          provide: TenantTrialService,
+          useValue: { recordEndedTrials: jest.fn().mockResolvedValue(0) },
+        },
         // Free-trial messaging OFF (the default): the lifecycle sweeps behave exactly
         // as they did before it existed, which is what these cases pin.
         {

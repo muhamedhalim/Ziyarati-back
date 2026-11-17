@@ -67,10 +67,13 @@ export interface JobAuthzPolicy {
    * Naming the capability here makes a job ask the SAME question its HTTP
    * sibling asks at the route.
    *
-   * Omit for jobs that are not tenant-scoped work (sweeps, reaps) or that must
-   * run regardless of entitlement — e.g. webhook delivery of events already
-   * produced, and inbound integration ingest, which must keep accepting data
-   * so nothing is lost while a tenant is blocked.
+   * Omit for jobs that are not tenant-scoped work (sweeps, reaps) or whose
+   * entitlement is enforced elsewhere on purpose — e.g. webhook delivery of
+   * events already produced (gated when the event is ENQUEUED, see
+   * `WebhookEventListener`), and inbound integration ingest, which is gated in
+   * `IntegrationInboundService` (at receipt AND at apply time) because a
+   * worker-level refusal would leave the event row stuck `accepted` for the
+   * stale-event sweep to re-enqueue forever.
    */
   featureKey?: FeatureKey;
 }
@@ -133,8 +136,17 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   [JOB.AI_TOOL_CALL_RETENTION]: SYSTEM,
   [JOB.AI_BATCH_POLL]: SYSTEM,
   // Fans a null-tenantId sweep out into real-tenantId jobs of the SAME name.
-  [JOB.ANALYTICS_AGGREGATE]: SYSTEM_OR_TENANT,
-  [JOB.ANALYTICS_GENERATE_REPORT]: SYSTEM_OR_TENANT,
+  // The sweep (no tenantId) is unchecked; the per-tenant jobs name the ANALYTICS
+  // capability so one already queued for a clinic that has since lapsed is
+  // refused (TE-10). The sweep also filters at fan-out, see AnalyticsProcessor.
+  [JOB.ANALYTICS_AGGREGATE]: {
+    tier: 'system-or-tenant',
+    featureKey: FeatureKey.ANALYTICS,
+  },
+  [JOB.ANALYTICS_GENERATE_REPORT]: {
+    tier: 'system-or-tenant',
+    featureKey: FeatureKey.ANALYTICS,
+  },
   [JOB.ANALYTICS_CLEANUP]: SYSTEM,
   // Same fan-out pattern as the analytics sweeps.
   [JOB.SETTLEMENTS_PROCESS]: SYSTEM_OR_TENANT,
@@ -187,8 +199,10 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   // were ALREADY produced by work the tenant was entitled to do at the time.
   // Gating delivery would drop those events on the floor after the fact, which
   // breaks the receiving system's view of the world without preventing
-  // anything — the capability that produced the event is where entitlement
-  // belongs, and that is where it is enforced. Registering the webhook in the
+  // anything. Entitlement is instead enforced when the event is ENQUEUED
+  // (`WebhookEventListener.deliver` -> `AccessControlService.permitsAutomation`),
+  // so a clinic whose access has lapsed stops producing new outbound traffic
+  // while what was already queued still ships. Registering the webhook in the
   // first place goes through `@RequireFeature(INTEGRATIONS)` on the HTTP route.
   [JOB.WEBHOOKS_DELIVER]: TENANT,
   [JOB.INTEGRATION_IMPORT]: {
@@ -199,6 +213,11 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
     tier: 'tenant',
     featureKey: FeatureKey.INTEGRATIONS,
   },
+  // NO `featureKey` here either, but NOT because ingest is unrestricted: a
+  // worker-level `UnrecoverableError` would leave the `integration_inbound_events`
+  // row `accepted` and `recoverStale` would re-enqueue it every sweep, forever.
+  // `IntegrationInboundService` refuses at receipt and re-checks at apply time,
+  // closing the event as REJECTED (`not_entitled`) so it is terminal and visible.
   [JOB.INTEGRATION_INBOUND]: TENANT,
   [JOB.INTEGRATION_RECOVER_STALE]: SYSTEM,
   [JOB.INTEGRATION_PURGE_EXPIRED]: SYSTEM,

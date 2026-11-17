@@ -58,6 +58,7 @@ describe('PUT /platform/billing/mode — first switch to paid', () => {
       {} as never,
       {} as never,
       activation as never,
+      {} as never,
     );
     return { c, mode };
   }

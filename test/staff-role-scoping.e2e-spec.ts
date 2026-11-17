@@ -93,6 +93,23 @@ async function createLimitedActor(e2e: E2eApp, tenantId: string, slugs: string[]
   return { userId: user.id, token };
 }
 
+/** A tenant-scoped (non-system) role carrying EXACTLY the given permissions; returns its slug. */
+async function createTenantRole(e2e: E2eApp, tenantId: string, slugs: string[], label: string): Promise<string> {
+  const permissions = e2e.dataSource.getRepository(Permission);
+  const roles = e2e.dataSource.getRepository(Role);
+  const rolePermissions = e2e.dataSource.getRepository(RolePermission);
+  const perms = await permissions.createQueryBuilder('p').where('p.slug IN (:...slugs)', { slugs }).getMany();
+  if (perms.length !== slugs.length) {
+    throw new Error(`Seeded permissions missing for: ${slugs.join(', ')} — run the RBAC seed first.`);
+  }
+  const suffix = `${label}-${randomUUID().slice(0, 8)}`;
+  const role = await roles.save(
+    roles.create({ tenant: { id: tenantId } as any, name: `Role ${suffix}`, slug: `role-${suffix}`, is_system: false }),
+  );
+  await rolePermissions.save(perms.map((p) => rolePermissions.create({ role, permission: p })));
+  return role.slug;
+}
+
 describe('Staff role scoping (Doctor / "Other") — HTTP e2e', () => {
   let e2e: E2eApp;
   let owner: OwnerFixture;
@@ -925,6 +942,114 @@ describe('Staff role scoping (Doctor / "Other") — HTTP e2e', () => {
           role: expect.objectContaining({ isCustom: true, permissionSlugs: expect.arrayContaining([PERMISSION.APPOINTMENTS_READ]) }),
         }),
       );
+    });
+  });
+
+  // ── F-39: catalogue-role assignment is capped at the caller's own admin permissions ── //
+
+  describe('F-39: a named role carrying admin permissions the caller lacks cannot be granted', () => {
+    let managerToken: string;
+    let managerUserId: string;
+    let managerStaffId: string;
+    let richRoleSlug: string; // holds payments/refunds/billing .manage — the legacy manager does not
+    let modestRoleSlug: string; // a subset of what the manager holds
+    let targetStaffId: string;
+
+    const MANAGER_PERMS = [
+      PERMISSION.DASHBOARD_ACCESS,
+      PERMISSION.STAFF_CREATE,
+      PERMISSION.STAFF_UPDATE,
+      PERMISSION.STAFF_MANAGE,
+    ];
+
+    const createStaff = (roleSlug: string, label: string, token = owner.token) =>
+      request(e2e.app.getHttpServer())
+        .post(`${API}/staff/from-new-user`)
+        .set(...authHeader(token))
+        .send({
+          email: `${label}-${randomUUID().slice(0, 8)}@example.test`,
+          fullName: `SEC01 ${label}`,
+          roleSlug,
+          title: 'Staff',
+        });
+
+    beforeAll(async () => {
+      richRoleSlug = await createTenantRole(
+        e2e,
+        owner.tenantId,
+        [PERMISSION.DASHBOARD_ACCESS, PERMISSION.PAYMENTS_MANAGE, PERMISSION.REFUNDS_MANAGE, PERMISSION.BILLING_MANAGE],
+        'rich',
+      );
+      modestRoleSlug = await createTenantRole(e2e, owner.tenantId, [PERMISSION.DASHBOARD_ACCESS], 'modest');
+      const managerRoleSlug = await createTenantRole(e2e, owner.tenantId, MANAGER_PERMS, 'mgr');
+
+      // The "manager" is a real staff member (has a StaffProfile) so the
+      // self-re-role case can address its own profile id.
+      const mgr = await createStaff(managerRoleSlug, 'mgr').expect(201);
+      managerStaffId = mgr.body.profile.id;
+      managerUserId = mgr.body.profile.user.id;
+      managerToken = await mintTokenFor(e2e, managerUserId, owner.tenantId);
+
+      const target = await createStaff(modestRoleSlug, 'target').expect(201);
+      targetStaffId = target.body.profile.id;
+    }, 60_000);
+
+    it('POST /staff/from-new-user: a manager assigning a richer role (payments/refunds/billing) is 403 and creates no account', async () => {
+      const email = `escalate-${randomUUID().slice(0, 8)}@example.test`;
+      const res = await request(e2e.app.getHttpServer())
+        .post(`${API}/staff/from-new-user`)
+        .set(...authHeader(managerToken))
+        .send({ email, fullName: 'Escalated', roleSlug: richRoleSlug, title: 'Staff' })
+        .expect(403);
+      expect(res.body.temporaryPassword).toBeUndefined();
+      const created = await e2e.dataSource.getRepository(User).findOne({ where: { email } });
+      expect(created).toBeNull();
+    });
+
+    it('POST /staff/from-new-user: a manager may still assign a role within their own permissions', async () => {
+      await createStaff(modestRoleSlug, 'within', managerToken).expect(201);
+    });
+
+    it('PATCH /staff/:id: a manager re-roling ANOTHER account to a richer role is 403 and the role is unchanged', async () => {
+      await request(e2e.app.getHttpServer())
+        .patch(`${API}/staff/${targetStaffId}`)
+        .set(...authHeader(managerToken))
+        .send({ roleSlug: richRoleSlug })
+        .expect(403);
+
+      const held = await e2e.dataSource
+        .getRepository(UserRole)
+        .createQueryBuilder('ur')
+        .innerJoinAndSelect('ur.role', 'role')
+        .innerJoin('staff_profiles', 'sp', 'sp.user_id = ur."userId"')
+        .where('sp.id = :id', { id: targetStaffId })
+        .getMany();
+      expect(held.map((h) => h.role.slug)).toEqual([modestRoleSlug]);
+    });
+
+    it('PATCH /staff/:id: a manager re-roling THEMSELVES is 403 (even to a role they could otherwise grant)', async () => {
+      const res = await request(e2e.app.getHttpServer())
+        .patch(`${API}/staff/${managerStaffId}`)
+        .set(...authHeader(managerToken))
+        .send({ roleSlug: richRoleSlug })
+        .expect(403);
+      expect(res.body.message ?? '').toMatch(/own role|do not hold/i);
+
+      await request(e2e.app.getHttpServer())
+        .patch(`${API}/staff/${managerStaffId}`)
+        .set(...authHeader(managerToken))
+        .send({ roleSlug: modestRoleSlug })
+        .expect(403);
+    });
+
+    it('the owner can still assign the richer role on create and on change-role', async () => {
+      await createStaff(richRoleSlug, 'owner-rich').expect(201);
+
+      await request(e2e.app.getHttpServer())
+        .patch(`${API}/staff/${targetStaffId}`)
+        .set(...authHeader(owner.token))
+        .send({ roleSlug: richRoleSlug })
+        .expect(200);
     });
   });
 });

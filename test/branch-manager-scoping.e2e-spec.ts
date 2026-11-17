@@ -655,6 +655,86 @@ describe('Branch Manager — branch isolation (e2e)', () => {
       // about. What matters is that it is NOT refused on branch grounds.
       expect(res.status).not.toBe(403);
     });
+
+    // SEC-02 — notes and soft-delete previously looked the record up by tenant
+    // only, so a branch-restricted caller could write to a sibling branch.
+    it('refuses to ADD A NOTE to a sibling branch’s appointment (404) and writes nothing', async () => {
+      const content = `cross-branch note ${randomUUID()}`;
+      await request(e2e.app.getHttpServer())
+        .post(`${API}/appointments/${fx.apptB}/notes`)
+        .send({ content })
+        .set(...asManager())
+        .expect(404);
+
+      const rows = await e2e.dataSource.query(
+        `SELECT 1 FROM appointment_notes WHERE content = $1`,
+        [content],
+      );
+      expect(rows).toHaveLength(0);
+    });
+
+    it('CAN add a note to its own branch’s appointment', async () => {
+      await request(e2e.app.getHttpServer())
+        .post(`${API}/appointments/${fx.apptA}/notes`)
+        .send({ content: 'own-branch note' })
+        .set(...asManager())
+        .expect(201);
+    });
+
+    const makeCancelled = async (branchId: string, staffId: string) => {
+      const appointments = e2e.dataSource.getRepository(Appointment);
+      const start = new Date(Date.now() + 9 * 86_400_000);
+      const saved = await appointments.save(
+        appointments.create({
+          tenant: { id: fx.owner.tenantId } as Tenant,
+          branch: { id: branchId } as Branch,
+          staff: { id: staffId } as StaffProfile,
+          customer: { id: fx.customerId } as Customer,
+          start_at: start,
+          end_at: new Date(start.getTime() + 30 * 60_000),
+          status: AppointmentStatus.CANCELLED,
+          payment_status: AppointmentPaymentStatus.PAID,
+          source: AppointmentSource.MANUAL,
+          booked_timezone: 'UTC',
+        }),
+      );
+      return saved.id;
+    };
+
+    it('refuses to DELETE a sibling branch’s (cancelled) appointment (404) and leaves it in place', async () => {
+      const id = await makeCancelled(fx.branchB, fx.staffBProfileId);
+      await request(e2e.app.getHttpServer())
+        .delete(`${API}/appointments/${id}`)
+        .set(...asManager())
+        .expect(404);
+
+      const after = await e2e.dataSource
+        .getRepository(Appointment)
+        .findOne({ where: { id } });
+      expect(after).toBeTruthy();
+      expect(after?.deleted_at ?? null).toBeNull();
+    });
+
+    it('CAN delete its own branch’s cancelled appointment', async () => {
+      const id = await makeCancelled(fx.branchA, fx.staffAProfileId);
+      await request(e2e.app.getHttpServer())
+        .delete(`${API}/appointments/${id}`)
+        .set(...asManager())
+        .expect(204);
+    });
+
+    it('the owner (tenant-wide) can still note and delete in any branch', async () => {
+      await request(e2e.app.getHttpServer())
+        .post(`${API}/appointments/${fx.apptB}/notes`)
+        .send({ content: 'owner note' })
+        .set(...asOwner())
+        .expect(201);
+      const id = await makeCancelled(fx.branchB, fx.staffBProfileId);
+      await request(e2e.app.getHttpServer())
+        .delete(`${API}/appointments/${id}`)
+        .set(...asOwner())
+        .expect(204);
+    });
   });
 
   // ── Staff roster ─────────────────────────────────────────────────────────

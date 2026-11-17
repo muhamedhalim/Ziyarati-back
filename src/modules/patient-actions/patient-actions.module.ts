@@ -15,6 +15,7 @@ import { PatientActionListener } from './patient-action.listener';
 import { AppointmentModule } from '../appointment/appointment.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { SchedulingModule } from '../scheduling/scheduling.module';
+import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
 import { WaitlistModule } from '../waitlist/waitlist.module';
 
 /**
@@ -32,6 +33,9 @@ import { WaitlistModule } from '../waitlist/waitlist.module';
     AppointmentModule,
     PaymentsModule,
     SchedulingModule,
+    // AccessControlService - patient reschedule asks whether the CLINIC's access
+    // has lapsed (a signed link has no tenant principal for a guard to check).
+    SubscriptionBillingModule,
     forwardRef(() => WaitlistModule),
   ],
   controllers: [PatientActionController, WaitlistOfferPublicController],

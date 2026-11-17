@@ -2,6 +2,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 
 import { WebhookEventListener } from './webhook-event.listener';
 import { WebhookDeliveryService } from './webhook-delivery.service';
+import { AccessControlService } from '../subscription-billing/access-control.service';
+import { FeatureKey } from '../subscription-billing/feature-registry';
 import {
   AppointmentCancelledEvent,
   AppointmentCompletedEvent,
@@ -15,13 +17,55 @@ import { PaymentFailedEvent, PaymentRefundedEvent, PaymentSucceededEvent } from 
 describe('WebhookEventListener', () => {
   let listener: WebhookEventListener;
   let delivery: { dispatchEvent: jest.Mock };
+  let access: { permitsAutomation: jest.Mock };
 
   beforeEach(async () => {
     delivery = { dispatchEvent: jest.fn().mockResolvedValue(undefined) };
+    access = { permitsAutomation: jest.fn().mockResolvedValue(true) };
     const moduleRef: TestingModule = await Test.createTestingModule({
-      providers: [WebhookEventListener, { provide: WebhookDeliveryService, useValue: delivery }],
+      providers: [
+        WebhookEventListener,
+        { provide: WebhookDeliveryService, useValue: delivery },
+        { provide: AccessControlService, useValue: access },
+      ],
     }).compile();
     listener = moduleRef.get(WebhookEventListener);
+  });
+
+  describe('entitlement (a clinic whose access has lapsed stops producing outbound traffic)', () => {
+    it('asks the access authority about the INTEGRATIONS capability for the event tenant', async () => {
+      await listener.onPaymentFailed(new PaymentFailedEvent('t1', 'p1', 'c1', 'a1'));
+      expect(access.permitsAutomation).toHaveBeenCalledWith(
+        't1',
+        FeatureKey.INTEGRATIONS,
+        expect.objectContaining({ surface: 'service' }),
+      );
+    });
+
+    it('does not enqueue any delivery for a tenant that is not permitted', async () => {
+      access.permitsAutomation.mockResolvedValue(false);
+
+      await listener.onAppointmentCancelled(new AppointmentCancelledEvent('t1', 'a1', 'c1', 'x'));
+      await listener.onAppointmentCreated(
+        new AppointmentCreatedEvent('t1', 'a1', 'c1', 's1', 'b1', new Date()),
+      );
+      await listener.onPaymentSucceeded(new PaymentSucceededEvent('t1', 'p1', 5000, 'SAR', 'c1', 'a1'));
+
+      expect(delivery.dispatchEvent).not.toHaveBeenCalled();
+    });
+
+    it('decides per tenant, so one lapsed clinic does not silence another', async () => {
+      access.permitsAutomation.mockImplementation(async (tenantId: string) => tenantId === 'paying');
+
+      await listener.onAppointmentNoShow(new AppointmentNoShowEvent('lapsed', 'a1', 'c1'));
+      await listener.onAppointmentNoShow(new AppointmentNoShowEvent('paying', 'a2', 'c2'));
+
+      expect(delivery.dispatchEvent).toHaveBeenCalledTimes(1);
+      expect(delivery.dispatchEvent).toHaveBeenCalledWith('paying', 'appointment.no_show', {
+        appointmentId: 'a2',
+        customerId: 'c2',
+      });
+    });
   });
 
   it('appointment.created carries ids + startAt only (payload policy)', async () => {

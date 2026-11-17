@@ -41,11 +41,15 @@ const deny = (reason = 'nope'): TenantAccessDecision => ({
  */
 describe('FeatureGuard', () => {
   let guard: FeatureGuard;
-  let access: { resolve: jest.Mock; shouldBlock: jest.Mock };
+  let access: {
+    resolve: jest.Mock;
+    shouldBlock: jest.Mock;
+    isBillableAllowed: jest.Mock;
+  };
   let reflector: { getAllAndOverride: jest.Mock };
 
-  const contextFor = (tenantId: string | null = 't1') => {
-    const request = { user: tenantId ? { tenantId } : undefined };
+  const contextFor = (tenantId: string | null = 't1', method = 'GET') => {
+    const request = { method, user: tenantId ? { tenantId } : undefined };
     return {
       getHandler: () => ({}),
       getClass: () => ({}),
@@ -60,6 +64,7 @@ describe('FeatureGuard', () => {
     access = {
       resolve: jest.fn(),
       shouldBlock: jest.fn().mockReturnValue(true),
+      isBillableAllowed: jest.fn().mockResolvedValue(true),
     };
     reflector = {
       getAllAndOverride: jest.fn().mockReturnValue(FeatureKey.AI_ASSISTANT),
@@ -164,5 +169,63 @@ describe('FeatureGuard', () => {
     // The per-request memo is what removed the duplicate 8-query resolution
     // that used to run on every gated route.
     expect(access.resolve).toHaveBeenCalledTimes(1);
+  });
+
+  // FND-031/T082 + D2 — a lapsed subscription is DENIED. Under `enforce` the
+  // denial above refuses it; in `shadow` mode the denial is only recorded, and
+  // the lapsed-write refusal used to live ONLY in SubscriptionAccessGuard, so a
+  // controller carrying @RequireFeature without @RequireActiveSubscription
+  // stayed writable for it.
+  describe('lapsed write gate in shadow mode (feature-only routes)', () => {
+    it.each(['POST', 'PUT', 'PATCH'])(
+      'refuses a %s for a lapsed clinic although shadow mode admits the denial',
+      async (method) => {
+        access.resolve.mockResolvedValueOnce(deny());
+        access.shouldBlock.mockReturnValueOnce(false);
+        access.isBillableAllowed.mockResolvedValueOnce(false);
+        await expect(
+          guard.canActivate(contextFor('t1', method)),
+        ).rejects.toMatchObject({ code: ErrorCode.SUBSCRIPTION_GRACE_EXPIRED });
+        expect(access.isBillableAllowed).toHaveBeenCalledWith('t1');
+      },
+    );
+
+    it.each(['GET', 'DELETE'])(
+      'lets a %s through in shadow mode',
+      async (method) => {
+        access.resolve.mockResolvedValueOnce(deny());
+        access.shouldBlock.mockReturnValueOnce(false);
+        access.isBillableAllowed.mockResolvedValueOnce(false);
+        await expect(guard.canActivate(contextFor('t1', method))).resolves.toBe(
+          true,
+        );
+        expect(access.isBillableAllowed).not.toHaveBeenCalled();
+      },
+    );
+
+    it('lets a shadow-admitted write through when the clinic has not lapsed', async () => {
+      access.resolve.mockResolvedValueOnce(deny());
+      access.shouldBlock.mockReturnValueOnce(false);
+      await expect(guard.canActivate(contextFor('t1', 'POST'))).resolves.toBe(
+        true,
+      );
+    });
+
+    it('does not ask the write gate for an allowed decision', async () => {
+      access.resolve.mockResolvedValueOnce(allow());
+      await expect(guard.canActivate(contextFor('t1', 'POST'))).resolves.toBe(
+        true,
+      );
+      expect(access.isBillableAllowed).not.toHaveBeenCalled();
+    });
+
+    it('asks the write gate ONCE per request when both guards run on the same route', async () => {
+      const context = contextFor('t1', 'POST');
+      access.resolve.mockResolvedValue(deny());
+      access.shouldBlock.mockReturnValue(false);
+      await guard.canActivate(context);
+      await guard.canActivate(context);
+      expect(access.isBillableAllowed).toHaveBeenCalledTimes(1);
+    });
   });
 });

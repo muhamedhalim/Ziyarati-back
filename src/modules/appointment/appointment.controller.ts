@@ -59,7 +59,11 @@ import { TenantContextService } from '../../core/tenant-context/tenant-context.s
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
-import { AppointmentActionOrigin } from '../../entities/enums';
+import {
+  AppointmentActionOrigin,
+  AppointmentSource,
+} from '../../entities/enums';
+import { AppError, ErrorCode } from '../../common/errors';
 import {
   redactAppointmentFinancials,
   redactAppointmentListFinancials,
@@ -307,9 +311,26 @@ The staff member cannot take this window. Two distinct codes:
   @Post()
   @RequirePermissions(PERMISSION.APPOINTMENTS_CREATE)
   create(@Body() dto: CreateAppointmentDto, @CurrentUser('id') userId: string) {
-    return this.appointments.create(this.ctx.requireTenantId(), userId, dto, {
-      requireBookableStaff: true,
-    });
+    // A signed-in staff member books by hand. Channel stamps belong to the bots
+    // and the public flow, which call the service directly; accepting them here
+    // would let a user mislabel a booking and skip the staff-booking audit.
+    // The currency is the clinic's own setting, not a per-request choice.
+    if (
+      dto.source !== undefined &&
+      dto.source !== AppointmentSource.MANUAL &&
+      dto.source !== AppointmentSource.PLATFORM
+    ) {
+      throw new AppError(ErrorCode.BAD_REQUEST, {
+        message:
+          'source must be MANUAL or PLATFORM for bookings made from the dashboard.',
+      });
+    }
+    return this.appointments.create(
+      this.ctx.requireTenantId(),
+      userId,
+      { ...dto, currency: undefined },
+      { requireBookableStaff: true },
+    );
   }
 
   // ───────────────────────────── Read ────────────────────────────────────── //

@@ -303,16 +303,20 @@ export class AccessControlService {
     }
 
     // 6. Denied.
+    const denied = deniedDecision(
+      tenantId,
+      featureKey,
+      base.allowed
+        ? `Subscription does not include "${featureKey}", and no administrative grant exists`
+        : (base.reason ??
+            'No active subscription, free-access override, or free platform mode'),
+    );
+    // A usable subscription that merely lacks this capability is a different
+    // refusal from "no access at all" (TE-12): flag it so the error can say so.
     return {
-      ...deniedDecision(
-        tenantId,
-        featureKey,
-        base.allowed
-          ? `Subscription does not include "${featureKey}", and no administrative grant exists`
-          : (base.reason ??
-              'No active subscription, free-access override, or free platform mode'),
-      ),
+      ...denied,
       ...(base.lapsed ? { lapsed: true } : {}),
+      ...(base.allowed ? { notInPlan: true } : {}),
     };
   }
 
@@ -480,6 +484,37 @@ export class AccessControlService {
   ): Promise<boolean> {
     const subscription = await this.findCurrent(tenantId, manager);
     return !!subscription && this.isUsable(subscription);
+  }
+
+  /**
+   * Whether an AUTOMATED path (an inbound partner write, an outbound event
+   * delivery, a scheduled sweep — anything with no HTTP guard in front of it)
+   * may act for this tenant right now.
+   *
+   * The same questions the HTTP and worker gates ask, answered once:
+   *  - allowed → yes;
+   *  - a LAPSED paid subscription (D2, {@link isBillingRestricted}) → no, and
+   *    not subject to the rollout switch, exactly like the HTTP write gate;
+   *  - any other denial → honours the rollout switch via {@link shouldBlock},
+   *    so shadow mode records instead of refusing.
+   *
+   * Fails CLOSED: an unreadable decision refuses, because "we could not tell"
+   * must never let an expired clinic's integration keep writing or delivering.
+   */
+  async permitsAutomation(
+    tenantId: string,
+    featureKey: FeatureKey | null,
+    site: DenialSite,
+  ): Promise<boolean> {
+    let decision: TenantAccessDecision;
+    try {
+      decision = await this.resolve(tenantId, featureKey);
+    } catch {
+      return false;
+    }
+    if (decision.allowed) return true;
+    if (isBillingRestricted(decision)) return false;
+    return !this.shouldBlock(decision, site);
   }
 
   // ──────────────────────────── Private helpers ──────────────────────────── //

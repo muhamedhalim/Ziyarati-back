@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
-  Between,
+  And,
   DataSource,
   EntityManager,
   FindOptionsWhere,
@@ -329,7 +329,11 @@ export class AppointmentsService {
     }
 
     if (query.from && query.to) {
-      where.start_at = Between(new Date(query.from), new Date(query.to));
+      // `to` is exclusive, matching the DTO and the `to`-only branch below.
+      where.start_at = And(
+        MoreThanOrEqual(new Date(query.from)),
+        LessThan(new Date(query.to)),
+      );
     } else if (query.from) {
       where.start_at = MoreThanOrEqual(new Date(query.from));
     } else if (query.to) {
@@ -1109,6 +1113,18 @@ export class AppointmentsService {
         });
       }
 
+      if (
+        dto.refundAmount !== undefined &&
+        dto.refundAmount !== null &&
+        appointment.total_amount !== null &&
+        appointment.total_amount !== undefined &&
+        dto.refundAmount > Number(appointment.total_amount)
+      ) {
+        throw new AppError(ErrorCode.BAD_REQUEST, {
+          message: 'refundAmount cannot exceed the appointment total.',
+        });
+      }
+
       const previous = appointment.status;
       previousStatus = previous;
       bookedAt = appointment.created_at;
@@ -1321,16 +1337,20 @@ export class AppointmentsService {
     id: string,
     dto: AddAppointmentNoteDto,
   ): Promise<AppointmentNote> {
-    // Ownership/tenant check — throws 404 if it belongs to another tenant.
-    await this.findOne(tenantId, id);
+    // SEC-02 — tenant AND branch scoped (404 for a sibling branch's record),
+    // via the same chokepoint every other appointment write goes through.
+    return this.dataSource.transaction(async (manager) => {
+      await this.loadForWrite(manager, tenantId, id);
 
-    const note = this.notes.create({
-      appointment: { id } as Appointment,
-      tenant: { id: tenantId } as Tenant,
-      user: { id: userId } as User,
-      content: dto.content,
+      const notes = manager.getRepository(AppointmentNote);
+      const note = notes.create({
+        appointment: { id } as Appointment,
+        tenant: { id: tenantId } as Tenant,
+        user: { id: userId } as User,
+        content: dto.content,
+      });
+      return notes.save(note);
     });
-    return this.notes.save(note);
   }
 
   async listNotes(
@@ -1698,19 +1718,22 @@ export class AppointmentsService {
    * reporting and must be cancelled first.
    */
   async remove(tenantId: string, userId: string, id: string): Promise<void> {
-    const appointment = await this.findOne(tenantId, id);
+    // SEC-02 — tenant AND branch scoped (404 for a sibling branch's record).
+    await this.dataSource.transaction(async (manager) => {
+      const appointment = await this.loadForWrite(manager, tenantId, id);
 
-    if (
-      appointment.status !== AppointmentStatus.CANCELLED &&
-      appointment.status !== AppointmentStatus.NO_SHOW
-    ) {
-      throw new AppError(ErrorCode.CONFLICT, {
-        message:
-          'Only cancelled or no-show appointments can be deleted. Cancel it first.',
-      });
-    }
+      if (
+        appointment.status !== AppointmentStatus.CANCELLED &&
+        appointment.status !== AppointmentStatus.NO_SHOW
+      ) {
+        throw new AppError(ErrorCode.CONFLICT, {
+          message:
+            'Only cancelled or no-show appointments can be deleted. Cancel it first.',
+        });
+      }
 
-    await this.appointments.softRemove(appointment);
+      await manager.getRepository(Appointment).softRemove(appointment);
+    });
   }
 
   // ════════════════════════════ Private helpers ══════════════════════════════ //

@@ -30,6 +30,8 @@ import {
   WEBHOOK_SIGNATURE_SCHEME,
   WebhookSignatureScheme,
 } from '../integration-platform.constants';
+import { AccessControlService } from '../../subscription-billing/access-control.service';
+import { FeatureKey } from '../../subscription-billing/feature-registry';
 import { IntegrationAdmissionService } from '../admission/integration-admission.service';
 import { IntegrationAuditService, INTEGRATION_AUDIT_ACTION } from '../integration-audit.service';
 import { IntegrationConnectionService } from '../connections/integration-connection.service';
@@ -119,7 +121,21 @@ export class IntegrationInboundService {
     private readonly audit: IntegrationAuditService,
     private readonly queue: QueueService,
     private readonly dataSource: DataSource,
+    private readonly access: AccessControlService,
   ) {}
+
+  /**
+   * Whether the clinic may still accept machine-originated writes. An inbound
+   * delivery is authenticated by the partner's signature, not by a user session,
+   * so no HTTP guard stands in front of it: this is its entitlement check, and it
+   * asks the same authority the guards and the worker gate ask.
+   */
+  private mayIngest(tenantId: string): Promise<boolean> {
+    return this.access.permitsAutomation(tenantId, FeatureKey.INTEGRATIONS, {
+      surface: 'service',
+      detail: 'integrations.inbound',
+    });
+  }
 
   // ── Receive (public HTTP path) ────────────────────────────────────────────
 
@@ -226,6 +242,16 @@ export class IntegrationInboundService {
     }
     if (endpoint.status !== WEBHOOK_ENDPOINT_STATUS.ACTIVE) {
       return this.rejectAuthenticated(endpoint, tenantId, connectionId, eventId, eventType, INBOUND_REJECTION.ENDPOINT_INACTIVE, ip);
+    }
+
+    // 8b. Entitlement. A delivery with a valid signature is still a WRITE into the
+    //     clinic's data: updating customers, cancelling or rescheduling
+    //     appointments, changing staff and services. A clinic whose access has
+    //     lapsed gets read-only treatment like everywhere else, so the delivery is
+    //     refused (and recorded, so the partner and the clinic can see why)
+    //     before anything is staged.
+    if (!(await this.mayIngest(tenantId))) {
+      return this.rejectAuthenticated(endpoint, tenantId, connectionId, eventId, eventType, INBOUND_REJECTION.NOT_ENTITLED, ip);
     }
 
     // 9. Sanitize at the DOOR: protected fields are refused outright and never
@@ -359,6 +385,15 @@ export class IntegrationInboundService {
     if (denied) {
       event.rejection_reason = denied;
       await this.finish(event, INBOUND_STATUS.REJECTED, `Not applied: ${denied}`, null, null);
+      return;
+    }
+    // Entitlement, re-checked at APPLY time: an event accepted while the clinic
+    // was entitled may be applied after its access lapsed. It is closed as
+    // REJECTED (terminal, payload dropped) rather than thrown — a thrown refusal
+    // would leave the row ACCEPTED and `recoverStale` would re-enqueue it forever.
+    if (!(await this.mayIngest(tenantId))) {
+      event.rejection_reason = INBOUND_REJECTION.NOT_ENTITLED;
+      await this.finish(event, INBOUND_STATUS.REJECTED, `Not applied: ${INBOUND_REJECTION.NOT_ENTITLED}`, null, null);
       return;
     }
     // Lifecycle comes ONLY from the event type; any `action` that may be in a

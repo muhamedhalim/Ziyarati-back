@@ -37,6 +37,7 @@ export class MessageAttachmentService {
     dto: CreateMessageAttachmentDto,
   ): Promise<MessageAttachment> {
     await this.assertMessage(tenantId, messageId);
+    this.assertRegistrableLocation(tenantId, dto.fileUrl);
     const attachment = this.attachments.create({
       message: { id: messageId } as Message,
       tenant: { id: tenantId } as Tenant,
@@ -94,7 +95,11 @@ export class MessageAttachmentService {
     }
 
     let url: string | null = null;
-    if (this.storage.isConfigured()) {
+    // Only message media is signed from here. A key pointing at any other kind of
+    // stored object (patient files, exports, verification documents) is never
+    // turned into a download link - that bypasses the permission and audit of the
+    // feature that owns it.
+    if (this.storage.isConfigured() && this.isMessageMediaKey(tenantId, stored)) {
       url = await this.storage.getSignedDownloadUrl(stored, tenantId);
     }
     return {
@@ -106,6 +111,27 @@ export class MessageAttachmentService {
         ? new Date(Date.now() + this.storage.signedUrlTtlSeconds * 1000).toISOString()
         : null,
     };
+  }
+
+  /** A private-bucket key that is message media (inbound WhatsApp media is stored under it). */
+  private isMessageMediaKey(tenantId: string, key: string): boolean {
+    return this.storage.isKeyInDocTypeFamily(key, tenantId, 'whatsapp');
+  }
+
+  /**
+   * What a manually-registered attachment may point at: an external http(s) URL,
+   * or message media already in the private bucket. Anything else is a storage
+   * key into some OTHER feature's files - registering it would let a user with
+   * only attachment permissions obtain signed links to patient files,
+   * verification documents or exports.
+   */
+  private assertRegistrableLocation(tenantId: string, fileUrl?: string): void {
+    if (!fileUrl || /^https?:\/\//i.test(fileUrl)) return;
+    if (!this.isMessageMediaKey(tenantId, fileUrl)) {
+      throw new AppError(ErrorCode.BAD_REQUEST, {
+        message: 'fileUrl must be an http(s) URL or message media already stored for this clinic.',
+      });
+    }
   }
 
   private async findOne(tenantId: string, id: string): Promise<MessageAttachment> {

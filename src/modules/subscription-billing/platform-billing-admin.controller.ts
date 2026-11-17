@@ -25,6 +25,7 @@ import { BillingModeService } from './billing-mode.service';
 import { BillingMode } from './platform-billing.constants';
 import { PaidActivationService } from './paid-activation.service';
 import { BillingService } from './billing.service';
+import { AccessPolicyModeService } from './access-policy-mode.service';
 import { SubscriptionInvoiceRefundService } from './subscription-invoice-refund.service';
 import { RefundInvoiceDto } from './dto/refund-invoice.dto';
 import { FreeAccessOverrideService } from './free-access-override.service';
@@ -71,6 +72,7 @@ export class PlatformBillingAdminController {
     private readonly trialEngagement: TrialEngagementAdminService,
     private readonly ctx: TenantContextService,
     private readonly activation: PaidActivationService,
+    private readonly policy: AccessPolicyModeService,
   ) {}
 
   // ─────────────────────────── Global billing mode ────────────────────────── //
@@ -79,7 +81,15 @@ export class PlatformBillingAdminController {
   @ApiOkResponse({ description: 'Current mode (free | paid).' })
   @Get('mode')
   async getMode() {
-    return { mode: await this.mode.get() };
+    const { mode, configured } = await this.mode.describe();
+    const policyMode = this.policy.current;
+    return {
+      mode,
+      configured,
+      policyMode,
+      // True only when a lapsed trial/subscription is actually refused.
+      expiryEnforced: mode === 'paid' && !this.policy.isShadow,
+    };
   }
 
   @ApiOperation({

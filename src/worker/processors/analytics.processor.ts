@@ -31,6 +31,8 @@ import { DocumentRendererService } from '../../modules/documents/document-render
 import { InvoiceTemplate } from '../../modules/documents/templates/invoice.template';
 import { StorageService } from '../../modules/storage/storage.service';
 import { ReportExportService } from '../../modules/report-export/report-export.service';
+import { AccessControlService } from '../../modules/subscription-billing/access-control.service';
+import { FeatureKey } from '../../modules/subscription-billing/feature-registry';
 
 /**
  * Consumes the `analytics` queue. Each job is either a scheduled SWEEP
@@ -54,8 +56,34 @@ export class AnalyticsProcessor extends WorkerHost {
     private readonly renderer: DocumentRendererService,
     private readonly storage: StorageService,
     private readonly reportExport: ReportExportService,
+    private readonly access: AccessControlService,
   ) {
     super();
+  }
+
+  /**
+   * Fan-out filter (TE-10): the nightly sweeps used to enqueue a compute job for
+   * EVERY approved clinic, including ones whose trial/subscription has ended.
+   * Those jobs would now be refused by the worker gate anyway
+   * (`featureKey: ANALYTICS` in job-authorization.constants.ts); dropping them
+   * here avoids queueing and failing one job per lapsed clinic per night.
+   * Fails closed on an unreadable decision (`permitsAutomation`), and honours
+   * the shadow rollout switch, so behaviour matches every other gate.
+   */
+  private async entitledTenants(
+    page: string[],
+    detail: string,
+  ): Promise<{ allowed: string[]; skipped: number }> {
+    const verdicts = await Promise.all(
+      page.map((tenantId) =>
+        this.access.permitsAutomation(tenantId, FeatureKey.ANALYTICS, {
+          surface: 'worker',
+          detail,
+        }),
+      ),
+    );
+    const allowed = page.filter((_, i) => verdicts[i]);
+    return { allowed, skipped: page.length - allowed.length };
   }
 
   async process(job: Job) {
@@ -190,19 +218,24 @@ export class AnalyticsProcessor extends WorkerHost {
   private async sweepAggregate() {
     let offset = 0;
     let fannedOut = 0;
+    let skipped = 0;
     for (;;) {
       const page = await this.tenants.activeTenantIdsPage(
         offset,
         SWEEP_FANOUT_PAGE_SIZE,
       );
       if (page.length === 0) break;
-      await this.queue.enqueueAnalyticsAggregateBulk(page);
-      fannedOut += page.length;
+      const entitled = await this.entitledTenants(page, 'analytics.aggregate');
+      skipped += entitled.skipped;
+      if (entitled.allowed.length > 0) {
+        await this.queue.enqueueAnalyticsAggregateBulk(entitled.allowed);
+      }
+      fannedOut += entitled.allowed.length;
       offset += page.length;
       if (page.length < SWEEP_FANOUT_PAGE_SIZE) break;
     }
     this.logger.log(
-      `analytics.aggregate sweep fanned out ${fannedOut} tenant(s)`,
+      `analytics.aggregate sweep fanned out ${fannedOut} tenant(s), skipped ${skipped} without access`,
     );
     return { fannedOut };
   }
@@ -219,21 +252,29 @@ export class AnalyticsProcessor extends WorkerHost {
       new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
     let offset = 0;
     let fannedOut = 0;
+    let skipped = 0;
     for (;;) {
       const page = await this.tenants.activeTenantIdsPage(
         offset,
         SWEEP_FANOUT_PAGE_SIZE,
       );
       if (page.length === 0) break;
-      await this.queue.enqueueAnalyticsReportBulk(
-        page.map((tenantId) => ({ tenantId, date })),
+      const entitled = await this.entitledTenants(
+        page,
+        'analytics.generateReport',
       );
-      fannedOut += page.length;
+      skipped += entitled.skipped;
+      if (entitled.allowed.length > 0) {
+        await this.queue.enqueueAnalyticsReportBulk(
+          entitled.allowed.map((tenantId) => ({ tenantId, date })),
+        );
+      }
+      fannedOut += entitled.allowed.length;
       offset += page.length;
       if (page.length < SWEEP_FANOUT_PAGE_SIZE) break;
     }
     this.logger.log(
-      `analytics.generateReport sweep (${date}) fanned out ${fannedOut} tenant(s)`,
+      `analytics.generateReport sweep (${date}) fanned out ${fannedOut} tenant(s), skipped ${skipped} without access`,
     );
     return { fannedOut, date };
   }
@@ -251,21 +292,29 @@ export class AnalyticsProcessor extends WorkerHost {
     const month = template.month ?? previousMonthUtc(new Date());
     let offset = 0;
     let fannedOut = 0;
+    let skipped = 0;
     for (;;) {
       const page = await this.tenants.activeTenantIdsPage(
         offset,
         SWEEP_FANOUT_PAGE_SIZE,
       );
       if (page.length === 0) break;
-      await this.queue.enqueueAnalyticsReportMonthlyBulk(
-        page.map((tenantId) => ({ tenantId, month })),
+      const entitled = await this.entitledTenants(
+        page,
+        'analytics.generateReport',
       );
-      fannedOut += page.length;
+      skipped += entitled.skipped;
+      if (entitled.allowed.length > 0) {
+        await this.queue.enqueueAnalyticsReportMonthlyBulk(
+          entitled.allowed.map((tenantId) => ({ tenantId, month })),
+        );
+      }
+      fannedOut += entitled.allowed.length;
       offset += page.length;
       if (page.length < SWEEP_FANOUT_PAGE_SIZE) break;
     }
     this.logger.log(
-      `analytics.generateReport monthly sweep (${month}) fanned out ${fannedOut} tenant(s)`,
+      `analytics.generateReport monthly sweep (${month}) fanned out ${fannedOut} tenant(s), skipped ${skipped} without access`,
     );
     return { fannedOut, month };
   }

@@ -486,7 +486,17 @@ describe('AccessControlService', () => {
       featurePlans.find.mockResolvedValue([
         { feature_key: FeatureKey.CRM, plan_id: 'plan-OTHER' },
       ]);
-      expect((await service.resolve('t1', FeatureKey.CRM)).allowed).toBe(false);
+      const d = await service.resolve('t1', FeatureKey.CRM);
+      expect(d.allowed).toBe(false);
+      // A paying clinic told its PLAN lacks the feature (TE-12), not "no subscription".
+      expect(d.notInPlan).toBe(true);
+    });
+
+    it('a clinic with no usable subscription is NOT flagged notInPlan', async () => {
+      subscriptions.findOne.mockResolvedValue(null);
+      const d = await service.resolve('t1', FeatureKey.CRM);
+      expect(d.allowed).toBe(false);
+      expect(d.notInPlan).toBeUndefined();
     });
 
     it('lets a super-admin grant cover a capability the plan excludes', async () => {
@@ -618,6 +628,98 @@ describe('AccessControlService', () => {
         status: SubscriptionStatus.CANCELLED,
       });
       expect(await service.isBillableAllowed('t1')).toBe(true);
+    });
+  });
+
+  // ──────────── permitsAutomation (inbound ingest / outbound events) ─────────
+
+  /**
+   * Automated paths have no HTTP guard in front of them: an inbound partner
+   * write and an outbound event delivery used to run for a clinic whose trial
+   * had expired. They now ask the same authority the guards ask.
+   */
+  describe('permitsAutomation', () => {
+    const SITE = { surface: 'service', detail: 'test' };
+
+    it('refuses a clinic with no platform access (expired trial, nothing bought)', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      expect(
+        await service.permitsAutomation('t1', FeatureKey.INTEGRATIONS, SITE),
+      ).toBe(false);
+    });
+
+    it('allows a clinic with an active subscription', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      subscriptions.findOne.mockResolvedValue(activeSub);
+      expect(
+        await service.permitsAutomation('t1', FeatureKey.INTEGRATIONS, SITE),
+      ).toBe(true);
+    });
+
+    it('allows a clinic whose own trial is still running', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      tenantTrial.getActive.mockResolvedValue({
+        startedAt: justNow,
+        endsAt: future,
+      });
+      expect(
+        await service.permitsAutomation('t1', FeatureKey.INTEGRATIONS, SITE),
+      ).toBe(true);
+    });
+
+    it('allows everyone under platform FREE mode', async () => {
+      billingMode.isPaidMode.mockResolvedValue(false);
+      expect(
+        await service.permitsAutomation('t1', FeatureKey.INTEGRATIONS, SITE),
+      ).toBe(true);
+    });
+
+    it('refuses once the subscription is grace-expired — read-only, like the HTTP write gate', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      subscriptions.findOne.mockResolvedValue({
+        ...activeSub,
+        status: SubscriptionStatus.GRACE_EXPIRED,
+        ends_at: past,
+      });
+      expect(
+        await service.permitsAutomation('t1', FeatureKey.INTEGRATIONS, SITE),
+      ).toBe(false);
+    });
+
+    it('refuses a clinic that is not in good standing', async () => {
+      billingMode.isPaidMode.mockResolvedValue(false);
+      standing = {
+        exists: true,
+        approvalStatus: TenantApprovalStatus.SUSPENDED,
+        isActive: false,
+      };
+      expect(
+        await service.permitsAutomation('t1', FeatureKey.INTEGRATIONS, SITE),
+      ).toBe(false);
+    });
+
+    it('shadow mode admits a denial (observation only) but still honours grace-expired', async () => {
+      policyMode.shouldBlock.mockReturnValue(false);
+      billingMode.isPaidMode.mockResolvedValue(true);
+      expect(
+        await service.permitsAutomation('t1', FeatureKey.INTEGRATIONS, SITE),
+      ).toBe(true);
+
+      subscriptions.findOne.mockResolvedValue({
+        ...activeSub,
+        status: SubscriptionStatus.GRACE_EXPIRED,
+        ends_at: past,
+      });
+      expect(
+        await service.permitsAutomation('t1', FeatureKey.INTEGRATIONS, SITE),
+      ).toBe(false);
+    });
+
+    it('fails CLOSED when the decision cannot be resolved', async () => {
+      billingMode.isPaidMode.mockRejectedValue(new Error('db down'));
+      expect(
+        await service.permitsAutomation('t1', FeatureKey.INTEGRATIONS, SITE),
+      ).toBe(false);
     });
   });
 

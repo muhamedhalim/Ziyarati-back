@@ -552,6 +552,13 @@ export const INBOUND_REJECTION = {
   PAYLOAD_TOO_LARGE: 'payload_too_large',
   PROTECTED_FIELDS: 'protected_fields',
   MALFORMED: 'malformed',
+  /**
+   * The clinic's platform access has lapsed (expired trial, cancelled or
+   * grace-expired subscription, suspended) so an inbound write is refused. The
+   * partner is told only that this clinic cannot accept data right now — never
+   * why, since the reason is the clinic's billing state.
+   */
+  NOT_ENTITLED: 'not_entitled',
 } as const;
 export type InboundRejection = (typeof INBOUND_REJECTION)[keyof typeof INBOUND_REJECTION];
 

@@ -34,6 +34,7 @@ describe('AnalyticsProcessor', () => {
   let renderer: { render: jest.Mock };
   let storage: { upload: jest.Mock };
   let reportExport: { generateExport: jest.Mock };
+  let access: { permitsAutomation: jest.Mock };
 
   beforeEach(() => {
     dashboard = { refresh: jest.fn().mockResolvedValue({ ok: true }) };
@@ -69,6 +70,7 @@ describe('AnalyticsProcessor', () => {
     reportExport = {
       generateExport: jest.fn().mockResolvedValue(undefined),
     };
+    access = { permitsAutomation: jest.fn().mockResolvedValue(true) };
     processor = new AnalyticsProcessor(
       dashboard as unknown as DashboardMetricService,
       daily as unknown as DailyReportService,
@@ -82,6 +84,7 @@ describe('AnalyticsProcessor', () => {
       renderer as unknown as DocumentRendererService,
       storage as unknown as StorageService,
       reportExport as unknown as ReportExportService,
+      access as never,
     );
   });
 
@@ -98,6 +101,83 @@ describe('AnalyticsProcessor', () => {
       't2',
     ]);
     expect(res).toEqual({ fannedOut: 2 });
+  });
+
+  describe('fan-out skips clinics without access (TE-10)', () => {
+    const denyT2 = () =>
+      access.permitsAutomation.mockImplementation(
+        async (tenantId: string) => tenantId !== 't2',
+      );
+
+    it('aggregate sweep enqueues only entitled clinics and asks about the analytics capability', async () => {
+      denyT2();
+      const res = await processor.process({
+        name: JOB.ANALYTICS_AGGREGATE,
+        data: { tenantId: null },
+      } as any);
+      expect(queue.enqueueAnalyticsAggregateBulk).toHaveBeenCalledWith(['t1']);
+      expect(res).toEqual({ fannedOut: 1 });
+      expect(access.permitsAutomation).toHaveBeenCalledWith(
+        't2',
+        'analytics',
+        expect.objectContaining({ surface: 'worker' }),
+      );
+    });
+
+    it('daily and monthly report sweeps enqueue only entitled clinics', async () => {
+      denyT2();
+      await processor.process({
+        name: JOB.ANALYTICS_GENERATE_REPORT,
+        data: { tenantId: null, date: '2026-07-01' },
+      } as any);
+      expect(queue.enqueueAnalyticsReportBulk).toHaveBeenCalledWith([
+        { tenantId: 't1', date: '2026-07-01' },
+      ]);
+
+      tenants.activeTenantIdsPage.mockReset();
+      tenants.activeTenantIdsPage
+        .mockResolvedValueOnce(['t1', 't2'])
+        .mockResolvedValue([]);
+      await processor.process({
+        name: JOB.ANALYTICS_GENERATE_REPORT,
+        data: { tenantId: null, kind: 'monthly', month: '2026-06' },
+      } as any);
+      expect(queue.enqueueAnalyticsReportMonthlyBulk).toHaveBeenCalledWith([
+        { tenantId: 't1', month: '2026-06' },
+      ]);
+    });
+
+    it('a page where nobody is entitled enqueues nothing', async () => {
+      access.permitsAutomation.mockResolvedValue(false);
+      const res = await processor.process({
+        name: JOB.ANALYTICS_AGGREGATE,
+        data: { tenantId: null },
+      } as any);
+      expect(queue.enqueueAnalyticsAggregateBulk).not.toHaveBeenCalled();
+      expect(res).toEqual({ fannedOut: 0 });
+    });
+
+    it('still pages on the raw page size, so skipped clinics never end the sweep early', async () => {
+      const fullPage = Array.from({ length: 500 }, (_, i) => `t${i}`);
+      tenants.activeTenantIdsPage.mockReset();
+      tenants.activeTenantIdsPage
+        .mockResolvedValueOnce(fullPage)
+        .mockResolvedValueOnce(['t500'])
+        .mockResolvedValue([]);
+      access.permitsAutomation.mockImplementation(
+        async (tenantId: string) => tenantId === 't500',
+      );
+      const res = await processor.process({
+        name: JOB.ANALYTICS_AGGREGATE,
+        data: { tenantId: null },
+      } as any);
+      expect(tenants.activeTenantIdsPage).toHaveBeenCalledWith(500, 500);
+      expect(queue.enqueueAnalyticsAggregateBulk).toHaveBeenCalledTimes(1);
+      expect(queue.enqueueAnalyticsAggregateBulk).toHaveBeenCalledWith([
+        't500',
+      ]);
+      expect(res).toEqual({ fannedOut: 1 });
+    });
   });
 
   it('aggregate per-tenant refreshes the dashboard', async () => {

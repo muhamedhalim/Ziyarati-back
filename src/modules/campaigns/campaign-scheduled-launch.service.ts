@@ -3,6 +3,8 @@ import { DataSource } from 'typeorm';
 
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { CampaignExecutionService } from './campaign-execution.service';
+import { AccessControlService } from '../subscription-billing/access-control.service';
+import { FeatureKey } from '../subscription-billing/feature-registry';
 
 /** A scheduled campaign this far overdue is left for a person to decide about. */
 const MAX_OVERDUE_MS = 24 * 3_600_000;
@@ -17,6 +19,8 @@ export interface ScheduledLaunchResult {
   due: number;
   launched: number;
   failed: number;
+  /** Held back because the clinic's access has lapsed (stays SCHEDULED). */
+  skipped?: number;
 }
 
 /**
@@ -47,6 +51,7 @@ export class CampaignScheduledLaunchService {
     private readonly dataSource: DataSource,
     private readonly execution: CampaignExecutionService,
     private readonly ctx: TenantContextService,
+    private readonly access: AccessControlService,
   ) {}
 
   async sweep(
@@ -78,6 +83,19 @@ export class CampaignScheduledLaunchService {
           'scheduled-launch sweep lost its lock — aborting this run',
         );
         break;
+      }
+      // An expired / suspended clinic must not have a promotion fired on its
+      // behalf. The campaign stays SCHEDULED (nothing is lost) and goes out via the
+      // normal manual launch once access is restored, if still within the window.
+      if (
+        !(await this.access.permitsAutomation(
+          campaign.tenantId,
+          FeatureKey.CAMPAIGNS,
+          { surface: 'worker', detail: 'campaign-scheduled-launch' },
+        ))
+      ) {
+        result.skipped = (result.skipped ?? 0) + 1;
+        continue;
       }
       try {
         await this.ctx.run(() => {

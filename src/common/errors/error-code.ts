@@ -93,6 +93,8 @@ export enum ErrorCode {
   USAGE_LIMIT_EXCEEDED = 'USAGE_LIMIT_EXCEEDED',
   /** Tenant has no usable access path at all (no paid subscription, no free-access override, platform not in free mode) — the broad gate, blocking the whole workspace rather than just billable actions. */
   NO_ACTIVE_SUBSCRIPTION = 'NO_ACTIVE_SUBSCRIPTION',
+  /** The clinic holds a usable subscription but its plan does not include this capability (TE-12) — the remedy is an upgrade, not "choose a plan". */
+  FEATURE_NOT_IN_PLAN = 'FEATURE_NOT_IN_PLAN',
 
   // ── Services (FND-012) ─────────────────────────────────────────────────
   /** A VARIABLE-priced service was selected for booking — no booking-time pricing mechanism exists yet (AD-11: blocked, not built); a zero price is never snapshotted. */
@@ -348,6 +350,11 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
     status: HttpStatus.UNPROCESSABLE_ENTITY,
     message:
       'Your subscription grace period has ended. Renew or contact support to continue this action — your existing data remains fully accessible.',
+  },
+  [ErrorCode.FEATURE_NOT_IN_PLAN]: {
+    status: HttpStatus.FORBIDDEN,
+    message:
+      'Your current plan does not include this feature. Upgrade your plan to use it.',
   },
   [ErrorCode.NO_ACTIVE_SUBSCRIPTION]: {
     status: HttpStatus.FORBIDDEN,

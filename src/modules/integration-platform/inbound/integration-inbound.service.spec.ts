@@ -23,7 +23,7 @@ const V2 = WEBHOOK_SIGNATURE_SCHEME.HMAC_SHA256_TIMESTAMPED_V2;
 
 function build(
   scheme: WebhookSignatureScheme,
-  opts: { alreadySeen?: boolean } = {},
+  opts: { alreadySeen?: boolean; entitled?: boolean } = {},
 ) {
   const endpoint = {
     id: 'ep-1',
@@ -61,6 +61,10 @@ function build(
   };
   const admission = { admit: jest.fn().mockResolvedValue(undefined) };
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
+  // Entitled unless a test says the clinic's access has lapsed.
+  const access = {
+    permitsAutomation: jest.fn().mockResolvedValue(opts.entitled ?? true),
+  };
 
   const svc = new IntegrationInboundService(
     events as never,
@@ -73,8 +77,9 @@ function build(
     audit as never,
     {} as never, // queue
     dataSource as never,
+    access as never,
   );
-  return { svc, events, endpoints, dataSource, mgr, audit };
+  return { svc, events, endpoints, dataSource, mgr, audit, access };
 }
 
 interface Send {
@@ -342,6 +347,56 @@ describe('IntegrationInboundService.receive — SEC-01', () => {
       await rejection(svc.receive(CONNECTION, body, bad));
       expect(events.findOne).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('entitlement — a clinic whose access has lapsed accepts no partner writes', () => {
+  it('refuses a correctly signed delivery with 422 not_entitled and stages NOTHING', async () => {
+    const { svc, dataSource, mgr } = build(V2, { entitled: false });
+    const { body, headers } = request({ scheme: V2 });
+    const err = await rejection(svc.receive(CONNECTION, body, headers));
+    expect(err.code).toBe(ErrorCode.UNPROCESSABLE_ENTITY);
+    expect(err.publicContext?.reason).toBe(INBOUND_REJECTION.NOT_ENTITLED);
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+    expect(mgr.save).not.toHaveBeenCalled();
+  });
+
+  it('records the refusal in history so the partner can see why (authenticated traffic only)', async () => {
+    const { svc, events } = build(V2, { entitled: false });
+    const { body, headers } = request({ scheme: V2 });
+    await rejection(svc.receive(CONNECTION, body, headers));
+    expect(events.save).toHaveBeenCalledTimes(1);
+    expect(events.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: INBOUND_STATUS.REJECTED,
+        rejection_reason: INBOUND_REJECTION.NOT_ENTITLED,
+        payload: null,
+      }),
+    );
+  });
+
+  it('asks the access authority about the INTEGRATIONS capability for the endpoint tenant', async () => {
+    const { svc, access } = build(V2);
+    const { body, headers } = request({ scheme: V2 });
+    await svc.receive(CONNECTION, body, headers);
+    expect(access.permitsAutomation).toHaveBeenCalledWith(
+      TENANT,
+      'integrations',
+      expect.objectContaining({ surface: 'service' }),
+    );
+  });
+
+  it('never reveals billing state to an UNSIGNED caller: a bad signature is a plain 403 first', async () => {
+    const { svc, access } = build(V2, { entitled: false });
+    const { body, headers } = request({ scheme: V2 });
+    const forged = {
+      ...headers,
+      [INBOUND_HEADER.SIGNATURE]: 'sha256=' + '0'.repeat(64),
+    };
+    const err = await rejection(svc.receive(CONNECTION, body, forged));
+    expect(err.code).toBe(ErrorCode.FORBIDDEN);
+    expect(err.publicContext?.reason).toBe(INBOUND_REJECTION.INVALID_SIGNATURE);
+    expect(access.permitsAutomation).not.toHaveBeenCalled();
   });
 });
 

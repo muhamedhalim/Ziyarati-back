@@ -25,6 +25,7 @@ import { CrmModule } from '../crm/crm.module';
 import { ServicesModule } from '../services/services.module';
 import { StaffModule } from '../staff/staff.module';
 import { AppointmentModule } from '../appointment/appointment.module';
+import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
 
 import { IntegrationConnectionService } from './connections/integration-connection.service';
 import { IntegrationConnectionTestService } from './connections/connection-test.service';
@@ -105,6 +106,9 @@ import { IntegrationOAuthController } from './oauth/oauth.controller';
     // cancel) so tenant-scoped reference checks, the real availability re-check
     // and persistence all run inside that service's own transaction.
     AppointmentModule,
+    // AccessControlService - the inbound receiver asks it whether a clinic whose
+    // access may have lapsed can still accept machine-originated writes.
+    SubscriptionBillingModule,
     TypeOrmModule.forFeature([
       IntegrationConnection,
       IntegrationIdMap,

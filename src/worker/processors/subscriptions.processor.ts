@@ -17,6 +17,7 @@ import { PendingPaymentExpiryService } from '../../modules/subscription-billing/
 import { ScheduledPlanChangeService } from '../../modules/subscription-billing/scheduled-plan-change.service';
 import { MetricsService } from '../../metrics/metrics.service';
 import { SubscriptionLifecycleService } from '../../modules/subscription-billing/subscription-lifecycle.service';
+import { TenantTrialService } from '../../modules/subscription-billing/tenant-trial.service';
 
 const RENEWAL_WINDOW_DAYS = 3;
 /** T082 (spec 014, US5) — shorter than the 24h gap between renewalBill's own
@@ -62,6 +63,7 @@ export class SubscriptionsProcessor extends WorkerHost {
     private readonly lock: DistributedLockService,
     private readonly metrics: MetricsService,
     private readonly scheduledChanges: ScheduledPlanChangeService,
+    private readonly tenantTrial: TenantTrialService,
   ) {
     super();
   }
@@ -187,9 +189,21 @@ export class SubscriptionsProcessor extends WorkerHost {
     const { expiringSoon, enteredGrace, graceEndingSoon, graceExpired } =
       await this.lifecycle.runSweeps();
 
+    // Audit trail for clinic trials that have ended (T2.7). Isolated for the
+    // same reason as the downgrades above: bookkeeping must not stop the sweep.
+    const trialsEnded = await this.tenantTrial
+      .recordEndedTrials()
+      .catch((err) => {
+        this.logger.error(
+          `renewalCheck: trial-end audit failed: ${(err as Error)?.message}`,
+        );
+        return 0;
+      });
+
     return {
       due: total,
       tenants: byTenant.size,
+      trialsEndedRecorded: trialsEnded,
       expiringSoonWarned: expiringSoon,
       enteredGrace,
       graceEndingSoonWarned: graceEndingSoon,

@@ -53,7 +53,47 @@ export class BillingModeService {
     private readonly audit: PlatformAdminAuditService,
     private readonly tenantContext: TenantContextService,
     private readonly accessCache: AccessCacheService,
-  ) {}
+  ) {
+    // TE-13: another replica flipping the mode publishes a platform-wide
+    // invalidation; drop the per-process mode cache with it (no 15s lag).
+    this.accessCache.onInvalidate?.((tenantId) => {
+      if (tenantId === '*') this.cached = undefined;
+    });
+  }
+
+  /**
+   * Whether an operator has ever chosen a mode. `configured: false` means the
+   * platform is running on the FREE *default*, where no trial or subscription
+   * expiry is enforced for anyone — the single most common reason "services keep
+   * working after the trial ends". Read straight from the database (not cached).
+   */
+  async describe(): Promise<{ mode: BillingMode; configured: boolean }> {
+    const setting = await this.settings.findOne({
+      where: { key: BILLING_MODE_SETTING_KEY },
+    });
+    const raw = (setting?.value as { mode?: string } | undefined)?.mode;
+    const configured = raw === BillingMode.PAID || raw === BillingMode.FREE;
+    return { mode: await this.get(), configured };
+  }
+
+  /** Loud, one-time boot signal when expiry enforcement is off in production. */
+  async onModuleInit(): Promise<void> {
+    if (process.env.NODE_ENV !== 'production') return;
+    try {
+      const { mode, configured } = await this.describe();
+      if (mode !== BillingMode.PAID) {
+        this.logger.warn(
+          `Billing mode is FREE${configured ? '' : ' (default — never configured)'}: ` +
+            'trial and subscription expiry are NOT enforced for any clinic. ' +
+            'Switch to PAID (PUT /platform/billing/mode) once ready.',
+        );
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Billing mode boot check failed: ${(err as Error).message}`,
+      );
+    }
+  }
 
   /**
    * The active global mode (cached). Defaults to FREE when never configured.

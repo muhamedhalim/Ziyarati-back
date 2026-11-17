@@ -72,6 +72,7 @@ describe('AppointmentsService', () => {
     assertMayDriveAppointment: jest.Mock;
   };
   let onlinePayments: { resolve: jest.Mock };
+  let branchScopeIsAllowed: jest.Mock;
 
   /** Full tenant-wide access — the default caller for existing tests. */
   const FULL_ACCESS_CALLER = {
@@ -127,6 +128,7 @@ describe('AppointmentsService', () => {
       resolve: jest.fn().mockResolvedValue({ available: true }),
     };
 
+    branchScopeIsAllowed = jest.fn().mockReturnValue(true);
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -167,7 +169,7 @@ describe('AppointmentsService', () => {
           useValue: {
             resolve: jest.fn().mockResolvedValue({ branchIds: null }),
             resolveCurrent: jest.fn().mockResolvedValue({ branchIds: null }),
-            isAllowed: () => true,
+            isAllowed: (...args: unknown[]) => branchScopeIsAllowed(...args),
             assertBranchAllowed: () => undefined,
             branchFilter: () => undefined,
           },
@@ -1171,6 +1173,14 @@ describe('AppointmentsService', () => {
       );
     });
 
+    it('refuses a refundAmount above the appointment total (SEC-09)', async () => {
+      loadAppointment();
+      await expect(
+        service.cancel(TENANT, USER, 'appt-1', { refundAmount: 500 } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST });
+      expect(repo(Appointment).save).not.toHaveBeenCalled();
+    });
+
     it('refuses to cancel an already-terminal appointment', async () => {
       loadAppointment({ status: AppointmentStatus.CANCELLED });
       await expect(
@@ -1351,9 +1361,10 @@ describe('AppointmentsService', () => {
     });
 
     it('refuses to delete a non-terminal appointment', async () => {
-      appointments.findOne.mockResolvedValueOnce({
+      repo(Appointment).findOne.mockResolvedValueOnce({
         id: 'appt-1',
         status: AppointmentStatus.CONFIRMED,
+        branch: { id: 'b1' },
       });
       await expect(
         service.remove(TENANT, USER, 'appt-1'),
@@ -1363,12 +1374,26 @@ describe('AppointmentsService', () => {
     });
 
     it('soft-deletes a cancelled appointment', async () => {
-      appointments.findOne.mockResolvedValueOnce({
+      repo(Appointment).findOne.mockResolvedValueOnce({
         id: 'appt-1',
         status: AppointmentStatus.CANCELLED,
+        branch: { id: 'b1' },
       });
       await service.remove(TENANT, USER, 'appt-1');
-      expect(appointments.softRemove).toHaveBeenCalled();
+      expect(repo(Appointment).softRemove).toHaveBeenCalled();
+    });
+
+    it("404s and deletes nothing when the appointment is in a sibling branch (SEC-02)", async () => {
+      repo(Appointment).findOne.mockResolvedValueOnce({
+        id: 'appt-1',
+        status: AppointmentStatus.CANCELLED,
+        branch: { id: 'sibling' },
+      });
+      branchScopeIsAllowed.mockReturnValueOnce(false);
+      await expect(
+        service.remove(TENANT, USER, 'appt-1'),
+      ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+      expect(repo(Appointment).softRemove).not.toHaveBeenCalled();
     });
   });
 
@@ -1756,13 +1781,32 @@ describe('AppointmentsService', () => {
   });
 
   describe('notes & timeline', () => {
-    it('adds a note after a tenant-scoped existence check', async () => {
-      appointments.findOne.mockResolvedValueOnce({ id: 'appt-1' });
-      notesRepo.save.mockResolvedValueOnce({ id: 'note-1' });
+    it('adds a note after a tenant + branch scoped write-load (SEC-02)', async () => {
+      repo(Appointment).findOne.mockResolvedValueOnce({
+        id: 'appt-1',
+        branch: { id: 'b1' },
+      });
+      repo(AppointmentNote).save.mockResolvedValueOnce({ id: 'note-1' });
       const note = await service.addNote(TENANT, USER, 'appt-1', {
         content: 'hi',
       } as any);
       expect(note).toEqual({ id: 'note-1' });
+      expect(branchScopeIsAllowed).toHaveBeenCalledWith(
+        { branchIds: null },
+        'b1',
+      );
+    });
+
+    it("404s and writes nothing when the appointment is in a sibling branch (SEC-02)", async () => {
+      repo(Appointment).findOne.mockResolvedValueOnce({
+        id: 'appt-1',
+        branch: { id: 'sibling' },
+      });
+      branchScopeIsAllowed.mockReturnValueOnce(false);
+      await expect(
+        service.addNote(TENANT, USER, 'appt-1', { content: 'hi' } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+      expect(repo(AppointmentNote).save).not.toHaveBeenCalled();
     });
 
     it('lists notes for an appointment', async () => {

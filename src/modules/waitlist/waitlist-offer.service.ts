@@ -327,6 +327,7 @@ export class WaitlistOfferService {
       if (
         err instanceof AppError &&
         (err.code === ErrorCode.NO_ACTIVE_SUBSCRIPTION ||
+          err.code === ErrorCode.FEATURE_NOT_IN_PLAN ||
           err.code === ErrorCode.SUBSCRIPTION_GRACE_EXPIRED ||
           err.code === ErrorCode.FORBIDDEN)
       ) {

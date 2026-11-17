@@ -183,3 +183,15 @@ describe('StorageService - docType key binding (CR-40)', () => {
     expect(() => service.assertKeyInDocType(`${T}/ai_training/a.txt`, T, 'ai_training')).not.toThrow();
   });
 });
+
+describe('StorageService — docType families', () => {
+  const T = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  const OTHER = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+
+  it('isKeyInDocTypeFamily matches the whole family but not a lookalike segment', () => {
+    const s = makeService();
+    expect(s.isKeyInDocTypeFamily(`${T}/whatsapp_video/x.mp4`, T, 'whatsapp')).toBe(true);
+    expect(s.isKeyInDocTypeFamily(`${T}/whatsappish/x.mp4`, T, 'whatsapp')).toBe(false);
+    expect(s.isKeyInDocTypeFamily(`${OTHER}/whatsapp_video/x.mp4`, T, 'whatsapp')).toBe(false);
+  });
+});

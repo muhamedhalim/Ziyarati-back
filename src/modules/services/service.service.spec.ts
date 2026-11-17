@@ -1,0 +1,249 @@
+import { Test } from '@nestjs/testing';
+import { DataSource, In } from 'typeorm';
+import { getRepositoryToken } from '@nestjs/typeorm';
+
+import { ServiceService } from './service.service';
+import { ServiceCategoryService } from './service-category.service';
+import { Service, PricingType } from '../../entities/Services/Service';
+import { AppointmentService as AppointmentServiceEntity } from '../../entities/Calendar&Appointments/AppointmentService';
+import { StaffService as StaffServiceEntity } from '../../entities/Staff/StaffService';
+import { ErrorCode } from '../../common/errors';
+import {
+  createMockRepository,
+  createMockEntityManager,
+  createMockDataSource,
+  MockRepository,
+} from '../../../test/utils/mock-factories';
+
+const T = 'tenant-1';
+
+/**
+ * Catalogue CRUD behaviour (TST-02). The slug race lives in service-slug.spec.ts;
+ * this pins the rules a clinic relies on: unique names, usable categories, safe
+ * deletion, and that every read and write is scoped to the caller's tenant.
+ */
+describe('ServiceService', () => {
+  let svc: ServiceService;
+  let services: MockRepository;
+  let appointmentServices: MockRepository;
+  let staffServices: MockRepository;
+  let categories: { findOneOrThrow: jest.Mock; idsWithSubcategories: jest.Mock; count: jest.Mock };
+  let dataSource: ReturnType<typeof createMockDataSource>;
+
+  beforeEach(async () => {
+    services = createMockRepository();
+    appointmentServices = createMockRepository();
+    staffServices = createMockRepository();
+    categories = {
+      findOneOrThrow: jest.fn().mockResolvedValue({ id: 'cat-1', is_active: true }),
+      idsWithSubcategories: jest.fn().mockResolvedValue(['cat-1', 'cat-sub']),
+      count: jest.fn().mockResolvedValue(3),
+    };
+    dataSource = createMockDataSource(createMockEntityManager());
+    const mod = await Test.createTestingModule({
+      providers: [
+        ServiceService,
+        { provide: getRepositoryToken(Service), useValue: services },
+        { provide: getRepositoryToken(AppointmentServiceEntity), useValue: appointmentServices },
+        { provide: getRepositoryToken(StaffServiceEntity), useValue: staffServices },
+        { provide: ServiceCategoryService, useValue: categories },
+        { provide: DataSource, useValue: dataSource },
+      ],
+    }).compile();
+    svc = mod.get(ServiceService);
+  });
+
+  const existing = (over: Record<string, unknown> = {}) => ({
+    id: 's1',
+    name: 'Cleaning',
+    is_active: true,
+    ...over,
+  });
+
+  describe('create', () => {
+    it('refuses a duplicate name in the same clinic', async () => {
+      services.findOne.mockResolvedValueOnce(existing());
+      await expect(
+        svc.create(T, { name: 'Cleaning', durationMinutes: 30 } as never),
+      ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+      expect(services.save).not.toHaveBeenCalled();
+    });
+
+    it('refuses an inactive category (422) and a foreign one (404 from the category service)', async () => {
+      services.findOne.mockResolvedValueOnce(null);
+      categories.findOneOrThrow.mockResolvedValueOnce({ id: 'c', is_active: false });
+      await expect(
+        svc.create(T, { name: 'X', durationMinutes: 30, categoryId: 'c' } as never),
+      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+
+      services.findOne.mockResolvedValueOnce(null);
+      categories.findOneOrThrow.mockRejectedValueOnce(
+        Object.assign(new Error('nf'), { code: ErrorCode.NOT_FOUND }),
+      );
+      await expect(
+        svc.create(T, { name: 'Y', durationMinutes: 30, categoryId: 'other-tenant-cat' } as never),
+      ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+      expect(categories.findOneOrThrow).toHaveBeenLastCalledWith(T, 'other-tenant-cat');
+      expect(services.save).not.toHaveBeenCalled();
+    });
+
+    it('stamps the tenant from context, defaults to FIXED pricing and active, and maps camelCase to columns', async () => {
+      services.findOne.mockResolvedValueOnce(null); // name unique
+      services.save.mockResolvedValueOnce({ id: 's9' });
+      services.findOne.mockResolvedValueOnce({ id: 's9' }); // findOneOrThrow
+      await svc.create(T, { name: 'Whitening', durationMinutes: 45, basePrice: 120 } as never);
+      expect(services.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenant: { id: T },
+          name: 'Whitening',
+          duration_minutes: 45,
+          base_price: 120,
+          pricing_type: PricingType.FIXED,
+          is_active: true,
+        }),
+      );
+    });
+  });
+
+  describe('update', () => {
+    it('is NOT_FOUND for a service of another clinic (lookup is tenant-scoped)', async () => {
+      services.findOne.mockResolvedValueOnce(null);
+      await expect(svc.update(T, 'foreign', { name: 'z' } as never)).rejects.toMatchObject({
+        code: ErrorCode.NOT_FOUND,
+      });
+      expect(services.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'foreign', tenant: { id: T } } }),
+      );
+      expect(services.save).not.toHaveBeenCalled();
+    });
+
+    it('refuses renaming onto another service\'s name but allows keeping its own', async () => {
+      services.findOne.mockResolvedValueOnce(existing()); // load
+      services.findOne.mockResolvedValueOnce(existing({ id: 'other', name: 'Taken' })); // name check
+      await expect(svc.update(T, 's1', { name: 'Taken' } as never)).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+      });
+
+      services.findOne.mockReset();
+      services.findOne.mockResolvedValue(existing());
+      await expect(svc.update(T, 's1', { name: 'Cleaning' } as never)).resolves.toBeDefined();
+    });
+
+    it('applies only the supplied fields, and clears the category on an explicit null', async () => {
+      const row = existing({ category: { id: 'cat-1' }, base_price: 10, duration_minutes: 20 });
+      services.findOne.mockResolvedValue(row);
+      await svc.update(T, 's1', { basePrice: 99, categoryId: null } as never);
+      const saved = services.save.mock.calls[0][0];
+      expect(saved.base_price).toBe(99);
+      expect(saved.duration_minutes).toBe(20);
+      expect(saved.category).toBeUndefined();
+      expect(categories.findOneOrThrow).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('remove', () => {
+    beforeEach(() => services.findOne.mockResolvedValue(existing()));
+
+    it('blocks deletion while upcoming non-terminal appointments reference it', async () => {
+      appointmentServices.count.mockResolvedValueOnce(2);
+      await expect(svc.remove(T, 's1')).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+        publicContext: { upcomingAppointments: 2 },
+      });
+      expect(services.softDelete).not.toHaveBeenCalled();
+    });
+
+    it('blocks deletion while staff are still assigned', async () => {
+      staffServices.count.mockResolvedValueOnce(1);
+      await expect(svc.remove(T, 's1')).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+        publicContext: { staffAssignments: 1 },
+      });
+      expect(services.softDelete).not.toHaveBeenCalled();
+    });
+
+    it('soft-deletes when nothing references it, counting only this clinic\'s rows', async () => {
+      await expect(svc.remove(T, 's1')).resolves.toEqual({ id: 's1', deleted: true });
+      expect(services.softDelete).toHaveBeenCalledWith('s1');
+      expect(appointmentServices.count.mock.calls[0][0].where.tenant).toEqual({ id: T });
+      expect(staffServices.count.mock.calls[0][0].where.tenant).toEqual({ id: T });
+    });
+  });
+
+  describe('setActive', () => {
+    it('flips the flag and saves', async () => {
+      services.findOne.mockResolvedValue(existing({ is_active: true }));
+      await svc.setActive(T, 's1', false);
+      expect(services.save.mock.calls[0][0].is_active).toBe(false);
+    });
+  });
+
+  describe('list', () => {
+    const query = { page: 2, limit: 10, sortBy: 'name', sortOrder: 'ASC' } as never;
+
+    it('is tenant-scoped, paginated, and breaks sort ties by id', async () => {
+      services.findAndCount.mockResolvedValueOnce([[{ id: 'a' }], 11]);
+      const res = await svc.list(T, query);
+      const arg = services.findAndCount.mock.calls[0][0];
+      expect(arg.where.tenant).toEqual({ id: T });
+      expect(arg.skip).toBe(10);
+      expect(arg.take).toBe(10);
+      expect(arg.order).toEqual({ name: 'ASC', id: 'ASC' });
+      expect(res).toMatchObject({ total: 11, page: 2, limit: 10 });
+    });
+
+    it('filtering by a main category includes its subcategories', async () => {
+      await svc.list(T, { ...(query as object), categoryId: 'cat-1' } as never);
+      expect(categories.idsWithSubcategories).toHaveBeenCalledWith(T, 'cat-1');
+      expect(services.findAndCount.mock.calls[0][0].where.category).toEqual({
+        id: In(['cat-1', 'cat-sub']),
+      });
+    });
+
+    it('applies active / search / price / duration filters', async () => {
+      await svc.list(T, {
+        ...(query as object),
+        isActive: false,
+        search: 'clean',
+        minPrice: 10,
+        maxPrice: 50,
+        minDuration: 15,
+      } as never);
+      const where = services.findAndCount.mock.calls[0][0].where;
+      expect(where.is_active).toBe(false);
+      expect(where.name).toBeDefined();
+      expect(where.base_price).toBeDefined();
+      expect(where.duration_minutes).toBeDefined();
+    });
+  });
+
+  describe('available', () => {
+    it('returns nothing when the staff member performs no services (never everything)', async () => {
+      staffServices.find.mockResolvedValueOnce([]);
+      await expect(svc.available(T, { staffId: 'st1' } as never)).resolves.toEqual([]);
+      expect(services.find).not.toHaveBeenCalled();
+    });
+
+    it('narrows to the staff member\'s services, active only, in this clinic', async () => {
+      staffServices.find.mockResolvedValueOnce([{ service: { id: 'a' } }, { service: { id: 'b' } }]);
+      await svc.available(T, { staffId: 'st1' } as never);
+      const where = services.find.mock.calls[0][0].where;
+      expect(where.tenant).toEqual({ id: T });
+      expect(where.is_active).toBe(true);
+      expect(where.id).toEqual(In(['a', 'b']));
+      expect(staffServices.find.mock.calls[0][0].where.tenant).toEqual({ id: T });
+    });
+  });
+
+  describe('stats', () => {
+    it('derives inactive from total and active', async () => {
+      services.count.mockResolvedValueOnce(10).mockResolvedValueOnce(7);
+      await expect(svc.stats(T)).resolves.toEqual({
+        total: 10,
+        active: 7,
+        inactive: 3,
+        categories: 3,
+      });
+    });
+  });
+});
