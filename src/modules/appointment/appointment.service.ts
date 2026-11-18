@@ -517,6 +517,14 @@ export class AppointmentsService {
       dto.branchId,
       dto.serviceIds,
     );
+    if (dto.mainCategoryId) {
+      await this.assertServicesInMainCategory(
+        reads,
+        tenantId,
+        dto.mainCategoryId,
+        services.map((s) => s.service.id),
+      );
+    }
 
     const startAt = new Date(dto.startAt);
     const { endAt, totalAmount } = this.computeWindowAndTotal(
@@ -2008,6 +2016,35 @@ export class AppointmentsService {
    * snapshotted onto the appointment and summed into the total — the amount is
    * therefore always server-derived, never influenced by the caller.
    */
+  /**
+   * The booking form picks a MAIN category first, then services under it. The
+   * client constrains the list, but a crafted request must not attach a service
+   * from another category: every service's category has to be the main category
+   * itself or one of its direct subcategories (same tenant).
+   */
+  private async assertServicesInMainCategory(
+    manager: EntityManager,
+    tenantId: string,
+    mainCategoryId: string,
+    serviceIds: string[],
+  ): Promise<void> {
+    if (serviceIds.length === 0) return;
+    const rows: { id: string }[] = await manager.query(
+      `SELECT s.id
+         FROM services s
+         JOIN service_categories c ON c.id = s."categoryId"
+        WHERE s."tenantId" = $1 AND s.id = ANY($2)
+          AND c."tenantId" = $1
+          AND (c.id = $3 OR c.parent_id = $3)`,
+      [tenantId, serviceIds, mainCategoryId],
+    );
+    if (rows.length !== serviceIds.length) {
+      throw new AppError(ErrorCode.BAD_REQUEST, {
+        message: 'One or more services do not belong to the selected category',
+      });
+    }
+  }
+
   private async loadServices(
     manager: EntityManager,
     tenantId: string,

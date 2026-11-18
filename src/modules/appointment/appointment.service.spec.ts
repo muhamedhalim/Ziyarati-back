@@ -618,6 +618,53 @@ describe('AppointmentsService', () => {
       expect(repo(Appointment).save).not.toHaveBeenCalled();
     });
 
+    describe('mainCategoryId guard (booking form category → service)', () => {
+      const fixed = {
+        id: 'svc1',
+        duration_minutes: 30,
+        base_price: 100,
+        pricing_type: PricingType.FIXED,
+        is_active: true,
+      };
+      const MAIN = '11111111-1111-4111-8111-111111111111';
+      const categorySql = (sql: string) => sql.includes('service_categories');
+
+      it('refuses a service outside the chosen main category and books nothing', async () => {
+        primeValidRefs();
+        repo(Service).find.mockResolvedValue([fixed]);
+        manager.query.mockImplementation(async (sql: string) =>
+          categorySql(sql) ? [] : [],
+        );
+
+        await expect(
+          service.create(TENANT, USER, { ...dto, mainCategoryId: MAIN }),
+        ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST });
+        expect(repo(Appointment).save).not.toHaveBeenCalled();
+      });
+
+      it('books when every service sits under the chosen main category', async () => {
+        primeValidRefs();
+        repo(Service).find.mockResolvedValue([fixed]);
+        manager.query.mockImplementation(async (sql: string) =>
+          categorySql(sql) ? [{ id: 'svc1' }] : [],
+        );
+
+        await expect(
+          service.create(TENANT, USER, { ...dto, mainCategoryId: MAIN }),
+        ).resolves.toBeDefined();
+      });
+
+      it('skips the check entirely when no mainCategoryId is sent (AI / WhatsApp / API callers)', async () => {
+        primeValidRefs();
+        repo(Service).find.mockResolvedValue([fixed]);
+
+        await service.create(TENANT, USER, dto);
+
+        const sqls = manager.query.mock.calls.map((c: unknown[]) => String(c[0]));
+        expect(sqls.some(categorySql)).toBe(false);
+      });
+    });
+
     it('still books normally when every service is FIXED-priced (regression guard)', async () => {
       primeValidRefs();
       repo(Service).find.mockResolvedValue([

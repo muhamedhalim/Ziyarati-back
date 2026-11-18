@@ -73,6 +73,15 @@ export class CreateAppointmentDto {
 
   @ApiPropertyOptional({
     description:
+      'Main category the services were picked under (dashboard form). When sent, every service in `serviceIds` must belong to this main category or one of its subcategories, otherwise the booking is refused.',
+    format: 'uuid',
+  })
+  @IsOptional()
+  @IsUUID()
+  mainCategoryId?: string;
+
+  @ApiPropertyOptional({
+    description:
       'Booking channel. Defaults to `MANUAL` for API-created bookings. The WhatsApp AI bot uses `WHATSAPP_BOT`.',
     enum: AppointmentSource,
     example: AppointmentSource.MANUAL,
