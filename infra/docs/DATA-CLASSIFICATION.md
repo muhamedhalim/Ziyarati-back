@@ -30,12 +30,12 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 169. A table counts under every class it can hold.
+Tables classified: 170. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
 | D0 | 6 |
-| D1 | 59 |
+| D1 | 60 |
 | D2 | 56 |
 | D3 | 1 |
 | D4 | 19 |
@@ -129,6 +129,7 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `tenant_payment_methods` | D5 | clinic | Tokenised clinic payment methods (brand, scheme, last four only) |
 | `tenant_usage_limit_overrides` | D1 | - | Per-tenant limit overrides |
 | `resource_price_catalog` | D1 | - | Add-on price catalogue |
+| `resource_price_packages` | D1 | - | Add-on price packages (quantity tiers) |
 | `resource_price_change_events` | D1 | - | Price catalogue history |
 | `staff_commissions` | D5 | staff | Staff commission accounting |
 | `campaigns` | D1 | - | Campaign definitions |

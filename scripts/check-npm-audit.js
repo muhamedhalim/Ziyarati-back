@@ -38,6 +38,10 @@ const ACCEPTED = new Map([
     'GHSA-5p4m-2wfm-xmqj',
     'js-yaml (via @nestjs/swagger, OpenAPI doc serialization only) — 008 ZT-004c, reconfirmed',
   ],
+  [
+    'GHSA-fc5q-39xc-vjpf',
+    'picomatch ReDoS (via typeorm > tinyglobby, expanding the two fixed entity/migration globs in src/config/typeorm.config.ts at boot; no request-derived pattern reaches it; no patched release exists as of 2026-11-18 — re-check on every picomatch release)',
+  ],
 ]);
 
 function main() {

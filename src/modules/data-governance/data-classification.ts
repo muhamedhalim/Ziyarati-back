@@ -131,6 +131,7 @@ const ROWS: Row[] = [
   ['tenant_payment_methods', 'D5', C, 'Tokenised clinic payment methods (brand, scheme, last four only)'],
   ['tenant_usage_limit_overrides', 'D1', '', 'Per-tenant limit overrides'],
   ['resource_price_catalog', 'D1', '', 'Add-on price catalogue'],
+  ['resource_price_packages', 'D1', '', 'Add-on price packages (quantity tiers)'],
   ['resource_price_change_events', 'D1', '', 'Price catalogue history'],
   ['staff_commissions', 'D5', S, 'Staff commission accounting'],
   // ── Campaigns / notifications / messaging ───────────────────────────────
