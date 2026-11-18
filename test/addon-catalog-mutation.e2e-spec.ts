@@ -13,6 +13,7 @@ import { TEST_META_ENV } from './utils/whatsapp-meta-env-configured.setup';
 void TEST_META_ENV;
 
 import request from 'supertest';
+import { addonPurchaseBody } from './utils/addon-packages';
 import { randomUUID } from 'node:crypto';
 
 import { createE2eApp, authHeader, type E2eApp } from './utils/whatsapp-e2e-app';
@@ -25,6 +26,7 @@ import {
 } from './utils/subscription-e2e-fixtures';
 import { ResourcePriceCatalog } from '../src/entities/ResourcePricing/ResourcePriceCatalog';
 import { ResourcePurchase } from '../src/entities/ResourcePricing/ResourcePurchase';
+import { ResourcePricePackage } from '../src/entities/ResourcePricing/ResourcePricePackage';
 
 const API = '/api/v1';
 
@@ -70,7 +72,7 @@ describe('Add-on price snapshot invariant — real Postgres, live catalog mutati
     const purchaseRes = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases`)
       .set(...authHeader(owner.token))
-      .send({ itemKey: 'branches', quantity: 2, idempotencyKey: randomUUID() });
+      .send(await addonPurchaseBody(e2e.dataSource, 'branches', 2, randomUUID()));
     expect(purchaseRes.status).toBe(201);
 
     const purchases = e2e.dataSource.getRepository(ResourcePurchase);
@@ -78,15 +80,22 @@ describe('Add-on price snapshot invariant — real Postgres, live catalog mutati
       where: { id: purchaseRes.body.purchase.id },
       relations: { payment: true },
     });
-    expect(purchase.unit_price_minor).toBe('5000');
-    expect(purchase.total_minor).toBe('10000'); // 5000 × 2
+    // Package snapshot (2026-11-18): one package of 2 branches at its total price.
+    expect(purchase.quantity).toBe(1);
+    expect(purchase.package_quantity).toBe('2');
+    expect(purchase.unit_price_minor).toBe('10000');
+    expect(purchase.total_minor).toBe('10000');
 
     // The admin changes the price AND deactivates the item — a real write,
     // via the real repository, exactly as an admin's PATCH/active endpoint
     // would leave the row — while the purchase is still `payment_processing`.
+    const packages = e2e.dataSource.getRepository(ResourcePricePackage);
+    const pkg = await packages.findOneOrFail({ where: { item_key: 'branches', quantity: '2' } });
+    pkg.total_price_minor = '999999';
+    pkg.quantity = '7';
+    await packages.save(pkg);
     const catalog = e2e.dataSource.getRepository(ResourcePriceCatalog);
     const item = await catalog.findOneOrFail({ where: { item_key: 'branches' } });
-    item.unit_price_minor = '999999';
     item.is_active = false;
     await catalog.save(item);
 
@@ -96,7 +105,8 @@ describe('Add-on price snapshot invariant — real Postgres, live catalog mutati
 
     const settled = await purchases.findOneOrFail({ where: { id: purchase.id } });
     expect(settled.status).toBe('completed');
-    expect(settled.unit_price_minor).toBe('5000'); // unchanged
+    expect(settled.unit_price_minor).toBe('10000'); // unchanged
+    expect(settled.package_quantity).toBe('2'); // unchanged
     expect(settled.total_minor).toBe('10000'); // unchanged
     expect(settled.delta_units).toBe('2'); // unchanged
 
@@ -113,7 +123,7 @@ describe('Add-on price snapshot invariant — real Postgres, live catalog mutati
     const blockedPreview = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases/preview`)
       .set(...authHeader(owner.token))
-      .send({ itemKey: 'branches', quantity: 1 });
+      .send(await addonPurchaseBody(e2e.dataSource, 'branches', 1));
     expect(blockedPreview.status).toBe(404);
   });
 });

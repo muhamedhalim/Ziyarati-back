@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { ResourcePriceCatalog } from '../../entities/ResourcePricing/ResourcePriceCatalog';
 import { ResourcePriceChangeEvent } from '../../entities/ResourcePricing/ResourcePriceChangeEvent';
+import { ResourcePricePackage } from '../../entities/ResourcePricing/ResourcePricePackage';
 import { ResourcePurchase } from '../../entities/ResourcePricing/ResourcePurchase';
 import { SubscriptionPlan } from '../../entities/SaaS-Core/SubscriptionPlan';
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
@@ -39,6 +40,7 @@ import { ResourcePurchaseController } from './resource-purchase.controller';
     TypeOrmModule.forFeature([
       ResourcePriceCatalog,
       ResourcePriceChangeEvent,
+      ResourcePricePackage,
       ResourcePurchase,
       SubscriptionPlan,
       Subscription,

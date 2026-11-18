@@ -244,8 +244,14 @@ export const SELLABLE_RESOURCE_REGISTRY: readonly SellableResourceSpec[] = [
       isBigInt: true,
       unitSize: BYTES_PER_MB,
       eligibility: 'blocked',
+      // The ORIGINAL blocker (client-claimed `file_uploads.file_size`, unmetered
+      // bucket) was closed by SUB-09: usage is now the server-measured storage
+      // ledger (`tenant_storage_objects` / `tenant_storage_usage`). Storage stays
+      // blocked only until the owner makes the pricing decision the 2026-11-18
+      // add-on audit asked for (exempt system files count toward the total,
+      // versioned-bucket bytes do not, reconciliation is operator-run only).
       blockedReason:
-        'file_uploads.file_size is client-claimed and the real object store (R2) is unmetered — billing against it would charge for a number the buyer supplies (plan §11). Unblock requires server-measured byte accounting on the R2 upload path.',
+        'storage pricing is pending a product decision — usage is server-measured by the storage ledger, but what a clinic is billed for has not been agreed yet.',
     },
   ),
 ];
@@ -257,3 +263,50 @@ export const SELLABLE_ITEM_KEYS: readonly string[] = SELLABLE_RESOURCE_REGISTRY.
 export function findSellableResource(itemKey: string): SellableResourceSpec | undefined {
   return SELLABLE_RESOURCE_REGISTRY.find((r) => r.itemKey === itemKey);
 }
+
+// ── Offered add-ons (2026-11-18 add-on reorganisation) ─────────────────────
+
+/**
+ * The ONLY add-on types the platform sells and the admin Pricing page shows —
+ * fixed in code, never created or deleted by an admin. The registry above
+ * still describes every TECHNICALLY sellable resource (trial-usage reporting
+ * reads it); this list is the COMMERCIAL subset. Catalog rows for registry
+ * items outside it (WhatsApp messages, customers, uploaded files, knowledge
+ * files, training files) are kept for history but never listed, activated,
+ * packaged or purchased.
+ */
+export const OFFERED_ADDON_ITEM_KEYS = [
+  USAGE_METRIC.AI_TOKENS,
+  USAGE_METRIC.APPOINTMENTS,
+  'branches',
+  USAGE_METRIC.CAMPAIGNS,
+  'employees',
+  'storageBytes',
+] as const;
+export type OfferedAddonItemKey = (typeof OFFERED_ADDON_ITEM_KEYS)[number];
+
+export function isOfferedAddon(itemKey: string): itemKey is OfferedAddonItemKey {
+  return (OFFERED_ADDON_ITEM_KEYS as readonly string[]).includes(itemKey);
+}
+
+/** Bytes per GB — storage packages are sold in whole gigabytes. */
+export const BYTES_PER_GB = 1_073_741_824;
+
+/**
+ * What one unit of a package's `quantity` means, per add-on: the admin types
+ * "50,000" AI credits (tokens), "5" branches, "100" GB of storage. The raw
+ * plan-column units a package grants are `quantity × rawUnitsPerQuantity` —
+ * this is a UNIT conversion, never a price calculation (a package's price is
+ * the admin's total, never derived from its quantity).
+ */
+export const ADDON_PACKAGE_UNIT: Record<
+  OfferedAddonItemKey,
+  { unit: 'token' | 'appointment' | 'branch' | 'campaign' | 'seat' | 'gigabyte'; rawUnitsPerQuantity: number }
+> = {
+  [USAGE_METRIC.AI_TOKENS]: { unit: 'token', rawUnitsPerQuantity: 1 },
+  [USAGE_METRIC.APPOINTMENTS]: { unit: 'appointment', rawUnitsPerQuantity: 1 },
+  branches: { unit: 'branch', rawUnitsPerQuantity: 1 },
+  [USAGE_METRIC.CAMPAIGNS]: { unit: 'campaign', rawUnitsPerQuantity: 1 },
+  employees: { unit: 'seat', rawUnitsPerQuantity: 1 },
+  storageBytes: { unit: 'gigabyte', rawUnitsPerQuantity: BYTES_PER_GB },
+};

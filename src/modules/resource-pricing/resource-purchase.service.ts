@@ -4,6 +4,7 @@ import { DataSource, IsNull, Not, Repository } from 'typeorm';
 
 import { ResourcePurchase } from '../../entities/ResourcePricing/ResourcePurchase';
 import { ResourcePriceCatalog } from '../../entities/ResourcePricing/ResourcePriceCatalog';
+import { ResourcePricePackage } from '../../entities/ResourcePricing/ResourcePricePackage';
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { User } from '../../entities/Auth&RBAC/User';
@@ -13,8 +14,13 @@ import { AppError, ErrorCode } from '../../common/errors';
 import { ResourceCatalogService } from './resource-catalog.service';
 import { PlanLimitStatusService, PlanLimitStatus } from '../subscription-billing/plan-limit-status.service';
 import { PlanLimitColumn } from '../subscription-billing/plan-limit-status.service';
-import { findSellableResource } from './sellable-resource.registry';
-import { computeTotalMinor, computeDeltaUnits, toBigInt } from './money';
+import {
+  ADDON_PACKAGE_UNIT,
+  findSellableResource,
+  isOfferedAddon,
+} from './sellable-resource.registry';
+import { assertSafeMinor, computeDeltaUnits, toBigInt } from './money';
+import { countResource } from '../subscription-billing/resource-counts';
 import { PaymentService } from '../payments/payment.service';
 import { PAYMENT_PURPOSE } from '../payments/payments.constants';
 import { CreateResourcePurchaseDto } from './dto/create-resource-purchase.dto';
@@ -24,37 +30,23 @@ import { QueryResourcePurchasesDto } from './dto/query-resource-purchases.dto';
 const PG_UNIQUE_VIOLATION = '23505';
 
 /**
- * Live-count source table per CAPACITY item key (plan §19's add-on card
- * needs "current usage", which `GET /usage/breakdown` does not cover — that
- * endpoint's `getBreakdown()` is metered-metrics-only, by design). Mirrors
- * `platform-usage/usage-metrics.registry.ts`'s own per-metric `source.table`
- * values for the SAME six resources — a read-only display count, not a
- * quota/entitlement decision, so this does not duplicate enforcement logic
- * (each resource's own service — `branch.service.ts`, `staff.service.ts`,
- * `crm/customer.service.ts`, etc. — still owns the actual limit check).
- * `AI_TOKENS`/`WHATSAPP_MESSAGES`/`APPOINTMENTS`/`CAMPAIGNS` (credit items)
- * are intentionally absent — their usage already comes from
- * `GET /usage/breakdown`.
+ * Capacity add-ons whose "current usage" the owner add-on card shows. Counted
+ * with the SAME shared rule the enforcement seams and usage dashboards use
+ * (`resource-counts.ts`): branches/seats exclude soft-deleted rows, storage is
+ * the server-measured storage ledger (never a client-declared size). Credit
+ * add-ons are absent — their usage comes from `GET /usage/breakdown`.
  */
-const CAPACITY_USAGE_TABLE: Record<string, string> = {
-  branches: 'branches',
-  employees: 'users',
-  customers: 'customers',
-  uploadedFiles: 'file_uploads',
-  knowledgeBaseFiles: 'ai_knowledge_bases',
-  trainingFiles: 'ai_training_files',
-};
-
-/** Capacity items whose "current usage" is a byte sum (`SUM(file_size)`), not a row count. */
-const BYTE_SUM_CAPACITY_KEYS = new Set(['uploadedFiles', 'trainingFiles']);
+const CAPACITY_USAGE_KEYS = ['branches', 'employees', 'storageBytes'] as const;
 
 export interface PurchasePreview {
   itemKey: string;
+  packageId: string;
   kind: string;
-  unitLabel: string;
-  unitSize: number;
-  unitPriceMinor: number;
-  quantity: number;
+  /** The add-on's package unit (token, appointment, branch, campaign, seat, gigabyte). */
+  packageUnit: string;
+  /** The package size, in `packageUnit`. */
+  packageQuantity: number;
+  /** The package's total price as the admin set it — never computed from a quantity. */
   totalMinor: number;
   deltaUnits: number;
   currency: string;
@@ -98,27 +90,25 @@ export class ResourcePurchaseService {
    * from this response.
    */
   async preview(tenantId: string, dto: PreviewResourcePurchaseDto): Promise<PurchasePreview> {
-    const item = await this.catalogService.getActiveByKey(dto.itemKey);
+    const { item, pkg } = await this.catalogService.getBuyablePackage(dto.packageId);
     const { planLimitRaw, status } = await this.resolveTenantLimit(tenantId, item);
-    this.assertQuantityInRange(item, dto.quantity);
     this.assertFiniteLimit(item.item_key, status);
 
-    const { totalMinor, deltaUnits } = this.computeSnapshot(item, dto.quantity);
+    const snap = this.computeSnapshot(item, pkg);
     const currentLimit = planLimitRaw == null ? null : Number(planLimitRaw);
 
     return {
       itemKey: item.item_key,
+      packageId: pkg.id,
       kind: item.kind,
-      unitLabel: item.unit_label,
-      unitSize: Number(item.unit_size),
-      unitPriceMinor: Number(item.unit_price_minor),
-      quantity: dto.quantity,
-      totalMinor: Number(totalMinor),
-      deltaUnits: Number(deltaUnits),
-      currency: item.currency,
+      packageUnit: snap.packageUnit,
+      packageQuantity: Number(pkg.quantity),
+      totalMinor: Number(snap.totalMinor),
+      deltaUnits: Number(snap.deltaUnits),
+      currency: pkg.currency,
       currentLimitStatus: status,
       currentLimit,
-      resultingLimit: currentLimit == null ? null : currentLimit + Number(deltaUnits),
+      resultingLimit: currentLimit == null ? null : currentLimit + Number(snap.deltaUnits),
     };
   }
 
@@ -132,12 +122,14 @@ export class ResourcePurchaseService {
     const existing = await this.findByKey(tenantId, dto.idempotencyKey);
     if (existing) return this.toResult(existing);
 
-    const item = await this.catalogService.getActiveByKey(dto.itemKey);
+    const { item, pkg } = await this.catalogService.getBuyablePackage(dto.packageId);
     const { status } = await this.resolveTenantLimit(tenantId, item);
-    this.assertQuantityInRange(item, dto.quantity);
     this.assertFiniteLimit(item.item_key, status);
 
-    const { totalMinor, deltaUnits } = this.computeSnapshot(item, dto.quantity);
+    // The snapshot: the package's quantity and the admin's total price, frozen
+    // onto the purchase row. A package is one lot (quantity 1) whose size is the
+    // raw units it grants and whose price is its total.
+    const { totalMinor, deltaUnits } = this.computeSnapshot(item, pkg);
 
     let purchase: ResourcePurchase;
     try {
@@ -149,15 +141,17 @@ export class ResourcePurchaseService {
             purchasedBy: actor.id ? ({ id: actor.id } as User) : undefined,
             purchased_by_email: actor.email,
             catalogItem: { id: item.id } as ResourcePriceCatalog,
+            package: { id: pkg.id } as ResourcePricePackage,
+            package_quantity: pkg.quantity,
             item_key: item.item_key,
             kind: item.kind,
             unit_label: item.unit_label,
-            unit_size: item.unit_size,
-            quantity: dto.quantity,
-            unit_price_minor: item.unit_price_minor,
+            unit_size: deltaUnits.toString(),
+            quantity: 1,
+            unit_price_minor: totalMinor.toString(),
             total_minor: totalMinor.toString(),
             delta_units: deltaUnits.toString(),
-            currency: item.currency,
+            currency: pkg.currency,
             status: 'payment_processing',
             idempotency_key: dto.idempotencyKey,
           }),
@@ -182,8 +176,8 @@ export class ResourcePurchaseService {
       tenantId,
       {
         amount: totalMajor,
-        currency: item.currency,
-        description: `${item.item_key} × ${dto.quantity}`,
+        currency: pkg.currency,
+        description: `${item.item_key} package × ${pkg.quantity}`,
         idempotencyKey: `rp:${purchase.id}`,
       },
       { purpose: PAYMENT_PURPOSE.ADDON },
@@ -214,26 +208,14 @@ export class ResourcePurchaseService {
   }
 
   /**
-   * Live count per sellable CAPACITY item, one batched query (no N+1) —
-   * see {@link CAPACITY_USAGE_TABLE}. Storage is deliberately excluded: it
-   * stays `eligibility: 'blocked'` in the sellable-resource registry, so
-   * nothing purchases it and there is nothing for this to report.
+   * Live usage per capacity add-on (branches, seats, storage bytes), by the
+   * shared count rule — the same figure the limit check refuses at.
    */
   async currentUsage(tenantId: string): Promise<Record<string, number>> {
-    const entries = Object.entries(CAPACITY_USAGE_TABLE);
-    const selects = entries.map(([key, table]) => {
-      // `uploadedFiles`/`trainingFiles` are byte-size caps (Pricing Catalog:
-      // priced per GB), so "current usage" is a sum of bytes, not a row
-      // count — mirrors `storageBytes`'s own (excluded, still-blocked) query
-      // shape.
-      const expr = BYTE_SUM_CAPACITY_KEYS.has(key)
-        ? `(SELECT COALESCE(SUM(file_size), 0)::bigint FROM "${table}" WHERE "tenantId" = $1)`
-        : `(SELECT COUNT(*)::int FROM "${table}" WHERE "tenantId" = $1)`;
-      return `${expr} AS "${key}"`;
-    });
-    const [row] = await this.dataSource.query(`SELECT ${selects.join(', ')}`, [tenantId]);
     const out: Record<string, number> = {};
-    for (const [key] of entries) out[key] = Number(row?.[key] ?? 0);
+    for (const key of CAPACITY_USAGE_KEYS) {
+      out[key] = await countResource(this.dataSource, tenantId, key);
+    }
     return out;
   }
 
@@ -267,30 +249,33 @@ export class ResourcePurchaseService {
     };
   }
 
+  /**
+   * Package → purchase snapshot. `totalMinor` IS the admin's package price
+   * (never quantity × anything); `deltaUnits` converts the package quantity to
+   * raw plan-column units (GB → bytes for storage, 1:1 otherwise).
+   */
   private computeSnapshot(
     item: ResourcePriceCatalog,
-    quantity: number,
-  ): { totalMinor: bigint; deltaUnits: bigint } {
-    const unitPriceMinor = toBigInt(item.unit_price_minor);
-    const unitSize = toBigInt(item.unit_size);
-    const qty = BigInt(quantity);
+    pkg: ResourcePricePackage,
+  ): { totalMinor: bigint; deltaUnits: bigint; packageUnit: string } {
+    if (!isOfferedAddon(item.item_key) || pkg.item_key !== item.item_key) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'This add-on package is not available for purchase',
+      });
+    }
+    const unit = ADDON_PACKAGE_UNIT[item.item_key];
+    const totalMinor = toBigInt(pkg.total_price_minor);
+    assertSafeMinor(totalMinor, 'total_minor');
+    if (totalMinor <= 0n) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'This add-on package has no valid price',
+      });
+    }
     return {
-      totalMinor: computeTotalMinor(unitPriceMinor, qty),
-      deltaUnits: computeDeltaUnits(unitSize, qty),
+      totalMinor,
+      deltaUnits: computeDeltaUnits(BigInt(unit.rawUnitsPerQuantity), toBigInt(pkg.quantity)),
+      packageUnit: unit.unit,
     };
-  }
-
-  private assertQuantityInRange(item: ResourcePriceCatalog, quantity: number): void {
-    if (quantity < item.min_quantity) {
-      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-        message: `Minimum purchase quantity for "${item.item_key}" is ${item.min_quantity}`,
-      });
-    }
-    if (item.max_quantity != null && quantity > item.max_quantity) {
-      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-        message: `Maximum purchase quantity for "${item.item_key}" is ${item.max_quantity}`,
-      });
-    }
   }
 
   private assertFiniteLimit(itemKey: string, status: PlanLimitStatus): void {

@@ -3,6 +3,7 @@
  * purchase/read → 404; non-super-admin catalog write → 403."
  */
 import request from 'supertest';
+import { addonPurchaseBody } from './utils/addon-packages';
 import { randomUUID } from 'node:crypto';
 
 import { createE2eApp, authHeader, type E2eApp } from './utils/whatsapp-e2e-app';
@@ -48,7 +49,7 @@ describe('Add-on purchase & catalog authorization boundaries (plan §21/§24) �
     const purchaseRes = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases`)
       .set(...authHeader(ownerA.token))
-      .send({ itemKey: 'branches', quantity: 1, idempotencyKey: randomUUID() });
+      .send(await addonPurchaseBody(e2e.dataSource, 'branches', 1, randomUUID()));
     expect(purchaseRes.status).toBe(201);
     const purchaseId = purchaseRes.body.purchase.id;
 
@@ -83,7 +84,7 @@ describe('Add-on purchase & catalog authorization boundaries (plan §21/§24) �
     const patchPrice = await request(e2e.app.getHttpServer())
       .patch(`${API}/platform/resource-catalog/branches`)
       .set(...authHeader(owner.token))
-      .send({ unitPriceMinor: 1 });
+      .send({ sortOrder: 1 });
     expect(patchPrice.status).toBe(403);
 
     const activate = await request(e2e.app.getHttpServer())
@@ -103,7 +104,7 @@ describe('Add-on purchase & catalog authorization boundaries (plan §21/§24) �
   it('an unauthenticated caller is refused on both surfaces (401)', async () => {
     const noAuthPurchase = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases`)
-      .send({ itemKey: 'branches', quantity: 1, idempotencyKey: randomUUID() });
+      .send(await addonPurchaseBody(e2e.dataSource, 'branches', 1, randomUUID()));
     expect(noAuthPurchase.status).toBe(401);
 
     const noAuthCatalogAdmin = await request(e2e.app.getHttpServer())

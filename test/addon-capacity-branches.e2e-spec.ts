@@ -14,6 +14,7 @@ import { TEST_META_ENV } from './utils/whatsapp-meta-env-configured.setup';
 void TEST_META_ENV;
 
 import request from 'supertest';
+import { addonPurchaseBody } from './utils/addon-packages';
 import { randomUUID } from 'node:crypto';
 
 import { createE2eApp, authHeader, type E2eApp } from './utils/whatsapp-e2e-app';
@@ -95,7 +96,7 @@ describe('Add-on capacity purchase — branches (plan §24, G2 closure) — real
     const purchaseRes = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases`)
       .set(...authHeader(owner.token))
-      .send({ itemKey: 'branches', quantity: 1, idempotencyKey: randomUUID() });
+      .send(await addonPurchaseBody(e2e.dataSource, 'branches', 1, randomUUID()));
     expect(purchaseRes.status).toBe(201);
     expect(purchaseRes.body.purchase.status).toBe('payment_processing');
 

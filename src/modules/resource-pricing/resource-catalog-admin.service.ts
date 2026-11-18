@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
 
 import { ResourcePriceCatalog } from '../../entities/ResourcePricing/ResourcePriceCatalog';
+import { ResourcePricePackage } from '../../entities/ResourcePricing/ResourcePricePackage';
 import { ResourcePriceChangeEvent } from '../../entities/ResourcePricing/ResourcePriceChangeEvent';
 import { SubscriptionPlan } from '../../entities/SaaS-Core/SubscriptionPlan';
 import { User } from '../../entities/Auth&RBAC/User';
@@ -10,9 +11,18 @@ import { AppError, ErrorCode } from '../../common/errors';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { PlanLimitStatusService } from '../subscription-billing/plan-limit-status.service';
 
-import { findSellableResource } from './sellable-resource.registry';
+import {
+  ADDON_PACKAGE_UNIT,
+  OFFERED_ADDON_ITEM_KEYS,
+  findSellableResource,
+  isOfferedAddon,
+} from './sellable-resource.registry';
 import { assertSafeMinor } from './money';
 import { UpdateResourcePriceDto } from './dto/update-resource-price.dto';
+import {
+  CreateResourcePricePackageDto,
+  UpdateResourcePricePackageDto,
+} from './dto/resource-price-package.dto';
 import { QueryResourcePriceHistoryDto } from './dto/query-resource-price-history.dto';
 
 export interface ResourcePriceHistoryPage {
@@ -21,6 +31,14 @@ export interface ResourcePriceHistoryPage {
   page: number;
   limit: number;
 }
+
+/** A catalog row as the admin page renders it: the fixed add-on plus its live packages. */
+export type CatalogItemWithPackages = ResourcePriceCatalog & {
+  packages: ResourcePricePackage[];
+  package_unit: string;
+};
+
+const PG_UNIQUE_VIOLATION = '23505';
 
 /** One admin-owned field change, queued for the audit trail alongside the save. */
 interface FieldChange {
@@ -50,6 +68,8 @@ export class ResourceCatalogAdminService {
     private readonly catalog: Repository<ResourcePriceCatalog>,
     @InjectRepository(ResourcePriceChangeEvent)
     private readonly events: Repository<ResourcePriceChangeEvent>,
+    @InjectRepository(ResourcePricePackage)
+    private readonly packages: Repository<ResourcePricePackage>,
     @InjectRepository(SubscriptionPlan)
     private readonly plans: Repository<SubscriptionPlan>,
     private readonly limitStatus: PlanLimitStatusService,
@@ -65,8 +85,18 @@ export class ResourceCatalogAdminService {
    * page: repeated edits from the same click landed on different rows as
    * the table silently re-sorted underneath the admin).
    */
-  listAll(): Promise<ResourcePriceCatalog[]> {
-    return this.catalog.find({ order: { sort_order: 'ASC', item_key: 'ASC' } });
+  async listAll(): Promise<CatalogItemWithPackages[]> {
+    // Only the six offered add-on types (2026-11-18) — rows for any other
+    // registry item stay in the table for history but are never shown.
+    const items = await this.catalog.find({
+      where: { item_key: In([...OFFERED_ADDON_ITEM_KEYS]) },
+      order: { sort_order: 'ASC', item_key: 'ASC' },
+    });
+    const packages = await this.packages.find({
+      where: { item_key: In([...OFFERED_ADDON_ITEM_KEYS]), archived_at: IsNull() },
+      order: { sort_order: 'ASC', quantity: 'ASC' },
+    });
+    return items.map((item) => this.withPackages(item, packages));
   }
 
   /**
@@ -89,7 +119,9 @@ export class ResourceCatalogAdminService {
   }
 
   async getByKey(itemKey: string): Promise<ResourcePriceCatalog> {
-    const item = await this.catalog.findOne({ where: { item_key: itemKey } });
+    const item = isOfferedAddon(itemKey)
+      ? await this.catalog.findOne({ where: { item_key: itemKey } })
+      : null;
     if (!item) {
       throw new AppError(ErrorCode.NOT_FOUND, {
         message: `Catalog item "${itemKey}" not found`,
@@ -115,70 +147,122 @@ export class ResourceCatalogAdminService {
     return this.limitStatus.coverage(activePlans, spec.planColumn as never);
   }
 
+  /** Only `sort_order` is editable on the add-on itself — prices live on its packages. */
   async updatePrice(
     itemKey: string,
     dto: UpdateResourcePriceDto,
   ): Promise<ResourcePriceCatalog> {
     const item = await this.getByKey(itemKey);
-    const changes: FieldChange[] = [];
+    if (dto.sortOrder === undefined || dto.sortOrder === item.sort_order) return item;
 
-    if (dto.unitPriceMinor !== undefined) {
-      const maxQty = dto.maxQuantity ?? item.max_quantity;
-      if (maxQty != null) {
-        // §21 — the theoretical maximum purchase total must stay a safe integer.
-        assertSafeMinor(
-          BigInt(dto.unitPriceMinor) * BigInt(maxQty),
-          `${itemKey}: max_quantity × unit_price_minor`,
-        );
-      }
-      changes.push({
-        field: 'unit_price_minor',
-        from: item.unit_price_minor,
-        to: String(dto.unitPriceMinor),
-      });
-      item.unit_price_minor = String(dto.unitPriceMinor);
-    }
-    if (dto.minQuantity !== undefined && dto.minQuantity !== item.min_quantity) {
-      changes.push({
-        field: 'min_quantity',
-        from: String(item.min_quantity),
-        to: String(dto.minQuantity),
-      });
-      item.min_quantity = dto.minQuantity;
-    }
-    if (dto.maxQuantity !== undefined && dto.maxQuantity !== item.max_quantity) {
-      const unitPrice = dto.unitPriceMinor ?? Number(item.unit_price_minor);
-      assertSafeMinor(
-        BigInt(unitPrice) * BigInt(dto.maxQuantity),
-        `${itemKey}: max_quantity × unit_price_minor`,
-      );
-      changes.push({
-        field: 'max_quantity',
-        from: item.max_quantity != null ? String(item.max_quantity) : null,
-        to: String(dto.maxQuantity),
-      });
-      item.max_quantity = dto.maxQuantity;
-    }
-    if (dto.currency !== undefined && dto.currency !== item.currency) {
-      changes.push({ field: 'currency', from: item.currency, to: dto.currency });
-      item.currency = dto.currency;
-    }
-    if (dto.sortOrder !== undefined && dto.sortOrder !== item.sort_order) {
-      changes.push({
-        field: 'sort_order',
-        from: String(item.sort_order),
-        to: String(dto.sortOrder),
-      });
-      item.sort_order = dto.sortOrder;
-    }
-
-    if (changes.length === 0) return item;
-
+    const before = item.sort_order;
+    item.sort_order = dto.sortOrder;
     const actorId = this.actorId();
     item.updatedBy = actorId ? ({ id: actorId } as User) : undefined;
     const saved = await this.catalog.save(item);
-    await this.recordChanges(saved, changes);
+    await this.recordChanges(saved, [
+      { field: 'sort_order', from: String(before), to: String(dto.sortOrder) },
+    ]);
     return saved;
+  }
+
+  // ───────────────────────────── Packages ───────────────────────────── //
+
+  /**
+   * Adds a package to a FIXED add-on type. The admin's quantity and total price
+   * are stored exactly as given — no unit price, no derivation. The only
+   * server-side rules: both positive safe integers (DTO + `assertSafeMinor`),
+   * one live package per (add-on, quantity, currency), and the raw units the
+   * package grants must stay a safe integer (storage GB → bytes).
+   */
+  async createPackage(
+    itemKey: string,
+    dto: CreateResourcePricePackageDto,
+  ): Promise<ResourcePricePackage> {
+    const item = await this.getByKey(itemKey);
+    this.assertPackageNumbers(item.item_key, dto.quantity, dto.totalPriceMinor);
+    const currency = dto.currency ?? item.currency;
+    const actorId = this.actorId();
+
+    let saved: ResourcePricePackage;
+    try {
+      saved = await this.packages.save(
+        this.packages.create({
+          catalogItem: { id: item.id } as ResourcePriceCatalog,
+          item_key: item.item_key,
+          quantity: String(dto.quantity),
+          total_price_minor: String(dto.totalPriceMinor),
+          currency,
+          is_active: true,
+          sort_order: dto.sortOrder ?? 0,
+          updatedBy: actorId ? ({ id: actorId } as User) : undefined,
+        }),
+      );
+    } catch (err) {
+      throw this.mapUniqueViolation(err);
+    }
+    await this.recordChanges(item, [
+      {
+        field: 'package_created',
+        from: null,
+        to: this.describePackage(saved),
+      },
+    ]);
+    return saved;
+  }
+
+  /**
+   * Edits a live package. Safe for history: every purchase snapshots the
+   * package's quantity and price onto its own row at checkout, and nothing
+   * downstream re-reads this table.
+   */
+  async updatePackage(
+    packageId: string,
+    dto: UpdateResourcePricePackageDto,
+  ): Promise<ResourcePricePackage> {
+    const pkg = await this.getLivePackage(packageId);
+    const item = await this.getByKey(pkg.item_key);
+    const before = this.describePackage(pkg);
+    const quantity = dto.quantity ?? Number(pkg.quantity);
+    const totalPriceMinor = dto.totalPriceMinor ?? Number(pkg.total_price_minor);
+    this.assertPackageNumbers(item.item_key, quantity, totalPriceMinor);
+
+    pkg.quantity = String(quantity);
+    pkg.total_price_minor = String(totalPriceMinor);
+    if (dto.currency !== undefined) pkg.currency = dto.currency;
+    if (dto.isActive !== undefined) pkg.is_active = dto.isActive;
+    if (dto.sortOrder !== undefined) pkg.sort_order = dto.sortOrder;
+
+    const after = this.describePackage(pkg);
+    if (after === before && dto.sortOrder === undefined) return pkg;
+
+    const actorId = this.actorId();
+    pkg.updatedBy = actorId ? ({ id: actorId } as User) : undefined;
+    let saved: ResourcePricePackage;
+    try {
+      saved = await this.packages.save(pkg);
+    } catch (err) {
+      throw this.mapUniqueViolation(err);
+    }
+    if (after !== before) {
+      await this.recordChanges(item, [{ field: 'package_updated', from: before, to: after }]);
+    }
+    return saved;
+  }
+
+  /** Retires a package (soft — never a hard delete, so purchases keep their provenance). */
+  async archivePackage(packageId: string): Promise<{ id: string; archived: true }> {
+    const pkg = await this.getLivePackage(packageId);
+    const item = await this.getByKey(pkg.item_key);
+    pkg.archived_at = new Date();
+    pkg.is_active = false;
+    const actorId = this.actorId();
+    pkg.updatedBy = actorId ? ({ id: actorId } as User) : undefined;
+    await this.packages.save(pkg);
+    await this.recordChanges(item, [
+      { field: 'package_archived', from: this.describePackage(pkg), to: null },
+    ]);
+    return { id: pkg.id, archived: true };
   }
 
   /**
@@ -217,9 +301,12 @@ export class ResourceCatalogAdminService {
         message: `Cannot activate "${item.item_key}": ${spec.blockedReason}`,
       });
     }
-    if (Number(item.unit_price_minor) <= 0) {
+    const livePackages = await this.packages.count({
+      where: { item_key: item.item_key, is_active: true, archived_at: IsNull() },
+    });
+    if (livePackages === 0) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-        message: `Cannot activate "${item.item_key}": set a unit price greater than 0 first`,
+        message: `Cannot activate "${item.item_key}": add at least one active package (quantity + total price) first`,
       });
     }
 
@@ -251,6 +338,64 @@ export class ResourceCatalogAdminService {
       };
       await this.events.save(this.events.create(eventData));
     }
+  }
+
+  private withPackages(
+    item: ResourcePriceCatalog,
+    all: ResourcePricePackage[],
+  ): CatalogItemWithPackages {
+    return Object.assign(item, {
+      packages: all.filter((p) => p.item_key === item.item_key),
+      package_unit: isOfferedAddon(item.item_key)
+        ? ADDON_PACKAGE_UNIT[item.item_key].unit
+        : item.unit_label,
+    });
+  }
+
+  private async getLivePackage(packageId: string): Promise<ResourcePricePackage> {
+    const pkg = await this.packages.findOne({
+      where: { id: packageId, archived_at: IsNull() },
+    });
+    if (!pkg || !isOfferedAddon(pkg.item_key)) {
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Package not found' });
+    }
+    return pkg;
+  }
+
+  private assertPackageNumbers(itemKey: string, quantity: number, totalPriceMinor: number): void {
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, {
+        message: 'Package quantity must be a positive whole number',
+      });
+    }
+    if (!Number.isSafeInteger(totalPriceMinor) || totalPriceMinor <= 0) {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, {
+        message: 'Package total price must be a positive amount',
+      });
+    }
+    assertSafeMinor(BigInt(totalPriceMinor), `${itemKey}: total_price_minor`);
+    if (isOfferedAddon(itemKey)) {
+      const raw = BigInt(quantity) * BigInt(ADDON_PACKAGE_UNIT[itemKey].rawUnitsPerQuantity);
+      if (raw > BigInt(Number.MAX_SAFE_INTEGER)) {
+        throw new AppError(ErrorCode.VALIDATION_ERROR, {
+          message: 'Package quantity is too large',
+        });
+      }
+    }
+  }
+
+  private describePackage(pkg: ResourcePricePackage): string {
+    const state = pkg.is_active ? 'active' : 'inactive';
+    return `${pkg.quantity} for ${pkg.total_price_minor} ${pkg.currency} minor (${state})`;
+  }
+
+  private mapUniqueViolation(err: unknown): unknown {
+    if ((err as { code?: string })?.code === PG_UNIQUE_VIOLATION) {
+      return new AppError(ErrorCode.CONFLICT, {
+        message: 'This add-on already has a package with the same quantity and currency',
+      });
+    }
+    return err;
   }
 
   private actorId(): string | undefined {

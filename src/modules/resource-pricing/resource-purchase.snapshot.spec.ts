@@ -1,6 +1,9 @@
 import { ResourcePurchaseService } from './resource-purchase.service';
 
 /**
+ * 2026-11-18: owners buy admin-defined PACKAGES — the snapshot is the
+ * package's quantity and total price, read ONCE via `getBuyablePackage`.
+ *
  * The price-snapshot invariant (plan §17): once `resource_purchases` is
  * inserted, `unit_price_minor`/`unit_size`/`quantity`/`total_minor`/
  * `delta_units`/`kind`/`currency` on THAT ROW are the sole inputs to
@@ -19,7 +22,7 @@ describe('ResourcePurchaseService — price snapshot (Phase 2.2, plan §17)', ()
   let subscriptions: { findOne: jest.Mock };
   let dataSource: { transaction: jest.Mock; query: jest.Mock };
   let txRepo: { create: jest.Mock; save: jest.Mock };
-  let catalogService: { getActiveByKey: jest.Mock };
+  let catalogService: { getBuyablePackage: jest.Mock };
   let limitStatus: { resolve: jest.Mock };
   let paymentService: { create: jest.Mock };
   let service: ResourcePurchaseService;
@@ -35,6 +38,17 @@ describe('ResourcePurchaseService — price snapshot (Phase 2.2, plan §17)', ()
     min_quantity: 1,
     max_quantity: null,
     is_active: true,
+    ...overrides,
+  });
+
+  const originalPkg = (overrides: Record<string, unknown> = {}) => ({
+    id: 'pkg-1',
+    item_key: 'branches',
+    quantity: '2',
+    total_price_minor: '10000',
+    currency: 'SAR',
+    is_active: true,
+    archived_at: null,
     ...overrides,
   });
 
@@ -54,7 +68,9 @@ describe('ResourcePurchaseService — price snapshot (Phase 2.2, plan §17)', ()
       transaction: jest.fn(async (cb: any) => cb({ getRepository: () => txRepo })),
       query: jest.fn().mockResolvedValue([]),
     };
-    catalogService = { getActiveByKey: jest.fn().mockResolvedValue(originalItem()) };
+    catalogService = {
+      getBuyablePackage: jest.fn().mockResolvedValue({ item: originalItem(), pkg: originalPkg() }),
+    };
     limitStatus = { resolve: jest.fn().mockReturnValue('finite') };
     paymentService = {
       create: jest.fn().mockResolvedValue({
@@ -73,79 +89,69 @@ describe('ResourcePurchaseService — price snapshot (Phase 2.2, plan §17)', ()
     );
   });
 
-  it('reads the catalog EXACTLY ONCE per purchase — never re-queried after the initial snapshot', async () => {
-    await service.create(TENANT(), { itemKey: 'branches', quantity: 2, idempotencyKey: 'idem-1' }, ACTOR());
-    expect(catalogService.getActiveByKey).toHaveBeenCalledTimes(1);
+  const body = { packageId: 'pkg-1', idempotencyKey: 'idem-1' };
+
+  it('reads the package EXACTLY ONCE per purchase — never re-queried after the initial snapshot', async () => {
+    await service.create(TENANT(), body, ACTOR());
+    expect(catalogService.getBuyablePackage).toHaveBeenCalledTimes(1);
   });
 
-  it('a price CHANGE after the read does not alter the already-computed snapshot', async () => {
-    // Simulate: getActiveByKey resolves with the price AS OF THE CALL —
-    // by the time create() finishes building the purchase row, an admin
-    // could have already changed the real DB row. Since create() only ever
-    // calls getActiveByKey ONCE (asserted above) and uses that single
-    // in-memory result for the rest of the method, a later admin write is
-    // structurally invisible to this purchase.
-    catalogService.getActiveByKey.mockResolvedValueOnce(originalItem());
-    // A second call (if the code wrongly re-read) would see the NEW price.
-    catalogService.getActiveByKey.mockResolvedValueOnce(
-      originalItem({ unit_price_minor: '999999' }),
-    );
+  it('a package PRICE/QUANTITY change after the read does not alter the already-computed snapshot', async () => {
+    catalogService.getBuyablePackage.mockResolvedValueOnce({ item: originalItem(), pkg: originalPkg() });
+    // A second call (if the code wrongly re-read) would see the NEW package.
+    catalogService.getBuyablePackage.mockResolvedValueOnce({
+      item: originalItem(),
+      pkg: originalPkg({ quantity: '9', total_price_minor: '999999' }),
+    });
 
-    await service.create(TENANT(), { itemKey: 'branches', quantity: 2, idempotencyKey: 'idem-1' }, ACTOR());
+    await service.create(TENANT(), body, ACTOR());
 
     expect(txRepo.save).toHaveBeenCalledWith(
-      expect.objectContaining({ unit_price_minor: '5000', total_minor: '10000' }),
+      expect.objectContaining({
+        package_quantity: '2',
+        unit_price_minor: '10000',
+        total_minor: '10000',
+        delta_units: '2',
+      }),
     );
   });
 
   it('a DEACTIVATION after the read does not affect an already-started purchase', async () => {
-    // getActiveByKey itself would 404 on a deactivated item for a NEW
-    // request — but this purchase already passed that check with the
-    // active snapshot; nothing in create() re-checks is_active afterward.
-    await service.create(TENANT(), { itemKey: 'branches', quantity: 1, idempotencyKey: 'idem-1' }, ACTOR());
-    expect(txRepo.save).toHaveBeenCalledWith(expect.objectContaining({ item_key: 'branches' }));
-    // The saved row carries no is_active field at all — deactivation of the
-    // CATALOG has no representation on the PURCHASE row to even go stale.
+    await service.create(TENANT(), body, ACTOR());
     const saved = txRepo.save.mock.calls[0][0];
+    expect(saved.item_key).toBe('branches');
     expect(saved).not.toHaveProperty('is_active');
   });
 
-  it('a unit_size CHANGE after the read does not alter the already-computed delta_units', async () => {
-    catalogService.getActiveByKey.mockResolvedValueOnce(originalItem());
-
-    await service.create(TENANT(), { itemKey: 'branches', quantity: 3, idempotencyKey: 'idem-1' }, ACTOR());
-
-    // delta_units = unit_size(1) * quantity(3) = 3, computed from the
-    // ORIGINAL unit_size — a later change to unit_size (which would also
-    // force-deactivate the item per the bootstrap's safety rule) cannot
-    // reach this already-created row.
-    expect(txRepo.save).toHaveBeenCalledWith(expect.objectContaining({ delta_units: '3' }));
-  });
-
-  it('the purchase row is the sole input to the payment amount — computed from the snapshot, not re-derived', async () => {
-    await service.create(TENANT(), { itemKey: 'branches', quantity: 4, idempotencyKey: 'idem-1' }, ACTOR());
-
-    // total_minor = 5000 * 4 = 20000 → major units = 200.
+  it('the purchase row is the sole input to the payment amount — the package total, not re-derived', async () => {
+    catalogService.getBuyablePackage.mockResolvedValueOnce({
+      item: originalItem(),
+      pkg: originalPkg({ quantity: '4', total_price_minor: '17500' }),
+    });
+    await service.create(TENANT(), body, ACTOR());
+    // 17,500 minor → 175 major — the admin's total, NOT a per-unit × quantity product.
     expect(paymentService.create).toHaveBeenCalledWith(
       TENANT(),
-      expect.objectContaining({ amount: 200, currency: 'SAR' }),
+      expect.objectContaining({ amount: 175, currency: 'SAR' }),
       { purpose: 'ADDON' },
     );
   });
 
-  it('catalogItem is stored as a provenance pointer, alongside the full snapshot fields (never relied on alone)', async () => {
-    await service.create(TENANT(), { itemKey: 'branches', quantity: 1, idempotencyKey: 'idem-1' }, ACTOR());
+  it('catalogItem + package are provenance pointers, alongside the full snapshot fields (never relied on alone)', async () => {
+    await service.create(TENANT(), body, ACTOR());
     const saved = txRepo.save.mock.calls[0][0];
     expect(saved.catalogItem).toEqual({ id: 'cat-1' });
-    // Every field payment/entitlement need is ALSO present directly on the
-    // row — the catalogItem pointer is provenance, not a dependency.
+    expect(saved.package).toEqual({ id: 'pkg-1' });
     expect(saved).toEqual(
       expect.objectContaining({
         item_key: 'branches',
         kind: 'capacity',
         unit_label: 'branch',
-        unit_size: '1',
-        unit_price_minor: '5000',
+        unit_size: '2',
+        quantity: 1,
+        unit_price_minor: '10000',
+        total_minor: '10000',
+        delta_units: '2',
         currency: 'SAR',
       }),
     );

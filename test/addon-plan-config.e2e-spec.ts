@@ -9,6 +9,7 @@
  * purchase, with a message distinguishing which.
  */
 import request from 'supertest';
+import { addonPurchaseBody } from './utils/addon-packages';
 import { randomUUID } from 'node:crypto';
 
 import { createE2eApp, authHeader, type E2eApp } from './utils/whatsapp-e2e-app';
@@ -61,14 +62,14 @@ describe('Add-on purchase refuses a non-Finite tenant plan limit (plan §8/§24)
     const preview = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases/preview`)
       .set(...authHeader(owner.token))
-      .send({ itemKey: 'branches', quantity: 1 });
+      .send(await addonPurchaseBody(e2e.dataSource, 'branches', 1));
     expect(preview.status).toBe(422);
     expect(preview.body.message).toMatch(/unlimited/i);
 
     const create = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases`)
       .set(...authHeader(owner.token))
-      .send({ itemKey: 'branches', quantity: 1, idempotencyKey: randomUUID() });
+      .send(await addonPurchaseBody(e2e.dataSource, 'branches', 1, randomUUID()));
     expect(create.status).toBe(422);
 
     const rows = await e2e.dataSource.query(
@@ -86,14 +87,14 @@ describe('Add-on purchase refuses a non-Finite tenant plan limit (plan §8/§24)
     const preview = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases/preview`)
       .set(...authHeader(owner.token))
-      .send({ itemKey: 'branches', quantity: 1 });
+      .send(await addonPurchaseBody(e2e.dataSource, 'branches', 1));
     expect(preview.status).toBe(422);
     expect(preview.body.message).toMatch(/not configured/i);
 
     const create = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases`)
       .set(...authHeader(owner.token))
-      .send({ itemKey: 'branches', quantity: 1, idempotencyKey: randomUUID() });
+      .send(await addonPurchaseBody(e2e.dataSource, 'branches', 1, randomUUID()));
     expect(create.status).toBe(422);
   });
 
@@ -103,7 +104,7 @@ describe('Add-on purchase refuses a non-Finite tenant plan limit (plan §8/§24)
     const preview = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases/preview`)
       .set(...authHeader(owner.token))
-      .send({ itemKey: 'branches', quantity: 1 });
+      .send(await addonPurchaseBody(e2e.dataSource, 'branches', 1));
     expect(preview.status).toBe(201);
     expect(preview.body.currentLimitStatus).toBe('finite');
     expect(preview.body.resultingLimit).toBe(6);

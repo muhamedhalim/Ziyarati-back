@@ -126,110 +126,43 @@ describe('BillingUpgradeAdminService', () => {
       expect(result.final_price_minor).toBe('25000');
     });
 
-    describe('catalog-priced usage_limit requests (10 SAR / 1,000 AI tokens)', () => {
+    describe('usage_limit requests — quantity + TOTAL price set directly by the admin (2026-11-18)', () => {
+      const usageRequest = (overrides: Record<string, unknown> = {}) => ({
+        id: 'req-1',
+        status: BILLING_UPGRADE_STATUS.PENDING_REVIEW,
+        type: BILLING_UPGRADE_TYPE.USAGE_LIMIT,
+        usage_metric: 'APPOINTMENTS',
+        current_limit: '500',
+        ...overrides,
+      });
+
       it.each([
-        [1000, 1000], // 1,000 tokens  = 10.00 SAR
-        [2000, 2000], // 2,000 tokens  = 20.00 SAR
-        [5000, 5000], // 5,000 tokens  = 50.00 SAR
-        [10000, 10000], // 10,000 tokens = 100.00 SAR
-        [20000, 20000], // 20,000 tokens = 200.00 SAR
-      ])(
-        'recomputes finalPriceMinor for an approvedQuantity delta of %i tokens as %i minor units, ignoring the client-sent price',
-        async (approvedQuantity, expectedPriceMinor) => {
-          requests.findOne.mockResolvedValueOnce({
-            id: 'req-1',
-            status: BILLING_UPGRADE_STATUS.PENDING_REVIEW,
-            type: BILLING_UPGRADE_TYPE.USAGE_LIMIT,
-            usage_metric: 'AI_TOKENS',
-            current_limit: '0',
-          });
-          catalog.findOne.mockResolvedValueOnce(aiTokensCatalogItem());
-          requests.save.mockImplementationOnce(async (r: any) => r);
-
-          const result = await service.quote('req-1', actor, {
-            approvedQuantity,
-            finalPriceMinor: 999_999_999, // deliberately wrong — must be ignored, never trusted
-            billingPeriod: 'one_time',
-            quoteExpiresAt: futureIso(),
-          } as any);
-
-          expect(result.final_price_minor).toBe(String(expectedPriceMinor));
-        },
-      );
-
-      it('rejects a delta above the current limit that is not an exact multiple of the catalog unit size', async () => {
-        requests.findOne.mockResolvedValueOnce({
-          id: 'req-1',
-          status: BILLING_UPGRADE_STATUS.PENDING_REVIEW,
-          type: BILLING_UPGRADE_TYPE.USAGE_LIMIT,
-          usage_metric: 'AI_TOKENS',
-          current_limit: '0',
-        });
-        catalog.findOne.mockResolvedValueOnce(aiTokensCatalogItem());
-
-        await expect(
-          service.quote('req-1', actor, {
-            approvedQuantity: 1500, // delta 1500 is not a multiple of unit_size 1000
-            finalPriceMinor: 1500,
-            billingPeriod: 'one_time',
-            quoteExpiresAt: futureIso(),
-          } as any),
-        ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-      });
-
-      it('rejects a quantity below the catalog minimum', async () => {
-        requests.findOne.mockResolvedValueOnce({
-          id: 'req-1',
-          status: BILLING_UPGRADE_STATUS.PENDING_REVIEW,
-          type: BILLING_UPGRADE_TYPE.USAGE_LIMIT,
-          usage_metric: 'AI_TOKENS',
-          current_limit: '0',
-        });
-        catalog.findOne.mockResolvedValueOnce(aiTokensCatalogItem({ min_quantity: 5 }));
-
-        await expect(
-          service.quote('req-1', actor, {
-            approvedQuantity: 2000, // 2 lots, below the min of 5
-            finalPriceMinor: 2000,
-            billingPeriod: 'one_time',
-            quoteExpiresAt: futureIso(),
-          } as any),
-        ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-      });
-
-      it('rejects a quantity above the catalog maximum', async () => {
-        requests.findOne.mockResolvedValueOnce({
-          id: 'req-1',
-          status: BILLING_UPGRADE_STATUS.PENDING_REVIEW,
-          type: BILLING_UPGRADE_TYPE.USAGE_LIMIT,
-          usage_metric: 'AI_TOKENS',
-          current_limit: '0',
-        });
-        catalog.findOne.mockResolvedValueOnce(aiTokensCatalogItem({ max_quantity: 10 }));
-
-        await expect(
-          service.quote('req-1', actor, {
-            approvedQuantity: 11000, // 11 lots, above the max of 10
-            finalPriceMinor: 11000,
-            billingPeriod: 'one_time',
-            quoteExpiresAt: futureIso(),
-          } as any),
-        ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-      });
-
-      it('falls back to the manually-typed price when the catalog item is inactive/unpriced', async () => {
-        requests.findOne.mockResolvedValueOnce({
-          id: 'req-1',
-          status: BILLING_UPGRADE_STATUS.PENDING_REVIEW,
-          type: BILLING_UPGRADE_TYPE.USAGE_LIMIT,
-          usage_metric: 'AI_TOKENS',
-          current_limit: '0',
-        });
-        catalog.findOne.mockResolvedValueOnce(aiTokensCatalogItem({ is_active: false }));
+        ['APPOINTMENTS', 1500, 500_000],
+        ['AI_TOKENS', 50_000, 30_000],
+        ['CAMPAIGNS', 600, 150_000],
+      ])('%s: stores approvedQuantity=%i and the admin total %i unchanged — no unit price applied', async (metric, qty, total) => {
+        requests.findOne.mockResolvedValueOnce(usageRequest({ usage_metric: metric }));
+        catalog.findOne.mockResolvedValue(aiTokensCatalogItem()); // a priced catalog row must NOT override
         requests.save.mockImplementationOnce(async (r: any) => r);
 
         const result = await service.quote('req-1', actor, {
-          approvedQuantity: 1500, // would be an invalid multiple under catalog pricing — irrelevant here
+          approvedQuantity: qty,
+          finalPriceMinor: total,
+          billingPeriod: 'one_time',
+          quoteExpiresAt: futureIso(),
+        } as any);
+
+        expect(result.approved_quantity).toBe(String(qty));
+        expect(result.final_price_minor).toBe(String(total));
+        expect(catalog.findOne).not.toHaveBeenCalled();
+      });
+
+      it('accepts a non-proportional price for a delta that is not a catalog multiple', async () => {
+        requests.findOne.mockResolvedValueOnce(usageRequest({ usage_metric: 'AI_TOKENS', current_limit: '0' }));
+        requests.save.mockImplementationOnce(async (r: any) => r);
+
+        const result = await service.quote('req-1', actor, {
+          approvedQuantity: 1500,
           finalPriceMinor: 7777,
           billingPeriod: 'one_time',
           quoteExpiresAt: futureIso(),
@@ -238,15 +171,8 @@ describe('BillingUpgradeAdminService', () => {
         expect(result.final_price_minor).toBe('7777');
       });
 
-      it('falls back to the manually-typed price when current_limit is unbounded (null)', async () => {
-        requests.findOne.mockResolvedValueOnce({
-          id: 'req-1',
-          status: BILLING_UPGRADE_STATUS.PENDING_REVIEW,
-          type: BILLING_UPGRADE_TYPE.USAGE_LIMIT,
-          usage_metric: 'AI_TOKENS',
-          current_limit: undefined,
-        });
-        catalog.findOne.mockResolvedValueOnce(aiTokensCatalogItem());
+      it('works when the current limit is unbounded (null)', async () => {
+        requests.findOne.mockResolvedValueOnce(usageRequest({ current_limit: undefined }));
         requests.save.mockImplementationOnce(async (r: any) => r);
 
         const result = await service.quote('req-1', actor, {
@@ -257,6 +183,25 @@ describe('BillingUpgradeAdminService', () => {
         } as any);
 
         expect(result.final_price_minor).toBe('12345');
+      });
+
+      it.each([
+        BILLING_UPGRADE_STATUS.PAYMENT_PROCESSING,
+        BILLING_UPGRADE_STATUS.COMPLETED,
+        BILLING_UPGRADE_STATUS.REJECTED,
+        BILLING_UPGRADE_STATUS.CANCELLED,
+      ])('never re-prices a %s request (historical price stays fixed)', async (status) => {
+        requests.findOne.mockResolvedValueOnce(usageRequest({ status, final_price_minor: '1000' }));
+
+        await expect(
+          service.quote('req-1', actor, {
+            approvedQuantity: 9000,
+            finalPriceMinor: 1,
+            billingPeriod: 'one_time',
+            quoteExpiresAt: futureIso(),
+          } as any),
+        ).rejects.toMatchObject({ code: 'INVALID_REQUEST_STATUS' });
+        expect(requests.save).not.toHaveBeenCalled();
       });
     });
   });

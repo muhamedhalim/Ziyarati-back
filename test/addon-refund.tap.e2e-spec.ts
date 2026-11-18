@@ -16,6 +16,7 @@ import { TEST_META_ENV } from './utils/whatsapp-meta-env-configured.setup';
 void TEST_META_ENV;
 
 import request from 'supertest';
+import { addonPurchaseBody } from './utils/addon-packages';
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -90,7 +91,7 @@ describe('Add-on refund reversal over TAP (plan §14/§24) — real Postgres', (
     const res = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases`)
       .set(...authHeader(token))
-      .send({ itemKey: 'branches', quantity, idempotencyKey: randomUUID() });
+      .send(await addonPurchaseBody(e2e.dataSource, 'branches', quantity, randomUUID()));
     expect(res.status).toBe(201);
     const purchase = await e2e.dataSource
       .getRepository(ResourcePurchase)

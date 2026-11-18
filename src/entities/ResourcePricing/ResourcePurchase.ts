@@ -11,6 +11,7 @@ import {
 import { Tenant } from '../SaaS-Core/Tenant';
 import { User } from '../Auth&RBAC/User';
 import { ResourcePriceCatalog } from './ResourcePriceCatalog';
+import { ResourcePricePackage } from './ResourcePricePackage';
 import { Payment } from '../Payments/Payment';
 
 /**
@@ -45,6 +46,18 @@ export class ResourcePurchase {
   /** Provenance only — SET NULL, never re-read for price/entitlement (plan §17). */
   @ManyToOne(() => ResourcePriceCatalog, { nullable: true, onDelete: 'SET NULL' })
   catalogItem?: ResourcePriceCatalog;
+
+  /**
+   * Provenance only (2026-11-18 packages) — SET NULL, never re-read. A package
+   * purchase snapshots `package_quantity` (in the add-on's package unit) and the
+   * package's total price into `unit_price_minor`/`total_minor` (quantity = 1).
+   * Null on purchases made under the old per-unit pricing.
+   */
+  @ManyToOne(() => ResourcePricePackage, { nullable: true, onDelete: 'SET NULL' })
+  package?: ResourcePricePackage;
+
+  @Column({ type: 'bigint', nullable: true })
+  package_quantity?: string | null;
 
   @Column({ length: 64 })
   item_key!: string;

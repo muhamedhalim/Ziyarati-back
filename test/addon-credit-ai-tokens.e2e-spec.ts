@@ -16,6 +16,7 @@ import { TEST_META_ENV } from './utils/whatsapp-meta-env-configured.setup';
 void TEST_META_ENV;
 
 import request from 'supertest';
+import { addonPurchaseBody } from './utils/addon-packages';
 import { randomUUID } from 'node:crypto';
 
 import { createE2eApp, authHeader, type E2eApp } from './utils/whatsapp-e2e-app';
@@ -98,7 +99,7 @@ describe('Add-on credit purchase — AI tokens (plan §9/§24) — real Postgres
     const purchaseRes = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases`)
       .set(...authHeader(owner.token))
-      .send({ itemKey: 'AI_TOKENS', quantity: 1, idempotencyKey: randomUUID() });
+      .send(await addonPurchaseBody(e2e.dataSource, 'AI_TOKENS', 1, randomUUID()));
     expect(purchaseRes.status).toBe(201);
 
     const purchases = e2e.dataSource.getRepository(ResourcePurchase);

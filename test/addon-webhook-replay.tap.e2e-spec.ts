@@ -19,6 +19,7 @@ import { TEST_META_ENV } from './utils/whatsapp-meta-env-configured.setup';
 void TEST_META_ENV;
 
 import request from 'supertest';
+import { addonPurchaseBody } from './utils/addon-packages';
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -69,7 +70,7 @@ describe('Add-on entitlement over TAP — webhook redelivery & terminal-status g
     const res = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases`)
       .set(...authHeader(token))
-      .send({ itemKey: 'branches', quantity: 1, idempotencyKey: randomUUID() });
+      .send(await addonPurchaseBody(e2e.dataSource, 'branches', 1, randomUUID()));
     expect(res.status).toBe(201);
     return e2e.dataSource.getRepository(ResourcePurchase).findOneOrFail({
       where: { id: res.body.purchase.id },

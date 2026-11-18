@@ -21,6 +21,7 @@ import { TEST_META_ENV } from './utils/whatsapp-meta-env-configured.setup';
 void TEST_META_ENV;
 
 import request from 'supertest';
+import { addonPurchaseBody } from './utils/addon-packages';
 import { Worker, type Job } from 'bullmq';
 import { randomUUID } from 'node:crypto';
 
@@ -142,7 +143,7 @@ describe('Payments â€” finance classification & durable outcomes (Tap Phase 2) â
     const res = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases`)
       .set(...authHeader(token))
-      .send({ itemKey: 'branches', quantity, idempotencyKey: randomUUID() });
+      .send(await addonPurchaseBody(e2e.dataSource, 'branches', quantity, randomUUID()));
     expect(res.status).toBe(201);
     return purchases().findOneOrFail({
       where: { id: res.body.purchase.id },

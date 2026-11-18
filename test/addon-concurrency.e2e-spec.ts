@@ -4,6 +4,7 @@
  * with DIFFERENT keys ⇒ two of each."
  */
 import request from 'supertest';
+import { addonPurchaseBody } from './utils/addon-packages';
 import { randomUUID } from 'node:crypto';
 
 import { createE2eApp, authHeader, type E2eApp } from './utils/whatsapp-e2e-app';
@@ -52,15 +53,15 @@ describe('Add-on purchase idempotency under concurrency (plan §13/§24) — rea
       request(e2e.app.getHttpServer())
         .post(`${API}/resource-purchases`)
         .set(...authHeader(owner.token))
-        .send({ itemKey: 'branches', quantity: 1, idempotencyKey: sharedKey }),
+        .send(await addonPurchaseBody(e2e.dataSource, 'branches', 1, sharedKey)),
       request(e2e.app.getHttpServer())
         .post(`${API}/resource-purchases`)
         .set(...authHeader(owner.token))
-        .send({ itemKey: 'branches', quantity: 1, idempotencyKey: sharedKey }),
+        .send(await addonPurchaseBody(e2e.dataSource, 'branches', 1, sharedKey)),
       request(e2e.app.getHttpServer())
         .post(`${API}/resource-purchases`)
         .set(...authHeader(owner.token))
-        .send({ itemKey: 'branches', quantity: 1, idempotencyKey: sharedKey }),
+        .send(await addonPurchaseBody(e2e.dataSource, 'branches', 1, sharedKey)),
     ]);
 
     for (const r of [r1, r2, r3]) expect(r.status).toBe(201);
@@ -90,11 +91,11 @@ describe('Add-on purchase idempotency under concurrency (plan §13/§24) — rea
       request(e2e.app.getHttpServer())
         .post(`${API}/resource-purchases`)
         .set(...authHeader(owner.token))
-        .send({ itemKey: 'branches', quantity: 1, idempotencyKey: randomUUID() }),
+        .send(await addonPurchaseBody(e2e.dataSource, 'branches', 1, randomUUID())),
       request(e2e.app.getHttpServer())
         .post(`${API}/resource-purchases`)
         .set(...authHeader(owner.token))
-        .send({ itemKey: 'branches', quantity: 1, idempotencyKey: randomUUID() }),
+        .send(await addonPurchaseBody(e2e.dataSource, 'branches', 1, randomUUID())),
     ]);
 
     expect(r1.status).toBe(201);

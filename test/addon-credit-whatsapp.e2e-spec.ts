@@ -2,6 +2,10 @@
  * Pricing Catalog plan §24 — "addon-credit-whatsapp.e2e-spec.ts — the same
  * spillover through a different enforcement seam."
  *
+ * 2026-11-18: WhatsApp messages was removed from the offered add-ons — the
+ * spec now proves a package for it is refused, while an existing (legacy)
+ * credit balance keeps working.
+ *
  * Proves the credit-spillover mechanism generalizes to a second metered
  * metric (`WHATSAPP_MESSAGES`, unitSize 1 — unlike AI tokens' 1,000), not
  * just AI tokens — same `incrementIfWithinLimit` seam, a genuinely
@@ -12,6 +16,7 @@ import { TEST_META_ENV } from './utils/whatsapp-meta-env-configured.setup';
 void TEST_META_ENV;
 
 import request from 'supertest';
+import { addonPurchaseBody } from './utils/addon-packages';
 import { randomUUID } from 'node:crypto';
 
 import { createE2eApp, authHeader, type E2eApp } from './utils/whatsapp-e2e-app';
@@ -50,6 +55,7 @@ async function postWebhook(e2e: E2eApp, gatewayPaymentId: string): Promise<void>
   await tap.deliver(e2e.app, tap.capture(gatewayPaymentId)).expect(200);
   await settle();
 }
+void postWebhook; // kept for parity with the other add-on specs; this one no longer pays
 
 describe('Add-on credit purchase — WhatsApp messages (plan §24) — real Postgres', () => {
   let e2e: E2eApp;
@@ -71,7 +77,7 @@ describe('Add-on credit purchase — WhatsApp messages (plan §24) — real Post
     await e2e.app.close();
   }, 30_000);
 
-  it('a purchased WhatsApp-message credit balance funds sends once the plan allowance is exhausted', async () => {
+  it('WhatsApp messages is not purchasable any more, but an existing credit balance still funds sends once the plan allowance is exhausted', async () => {
     const owner = await createSubscribedOwnerFixture(
       e2e,
       'wa-credit',
@@ -90,21 +96,21 @@ describe('Add-on credit purchase — WhatsApp messages (plan §24) — real Post
     expect(refused.applied).toBe(false);
     expect(refused.fundedBy).toBe('none');
 
+    // 2026-11-18: WhatsApp messages is no longer an offered add-on — a package
+    // for it cannot be bought, even by a direct package id.
     const purchaseRes = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases`)
       .set(...authHeader(owner.token))
-      .send({ itemKey: 'WHATSAPP_MESSAGES', quantity: 20, idempotencyKey: randomUUID() });
-    expect(purchaseRes.status).toBe(201);
+      .send(await addonPurchaseBody(e2e.dataSource, 'WHATSAPP_MESSAGES', 20, randomUUID()));
+    expect(purchaseRes.status).toBe(404);
+    expect(
+      await e2e.dataSource.getRepository(ResourcePurchase).count({
+        where: { tenant: { id: owner.tenantId } },
+      }),
+    ).toBe(0);
 
-    const purchases = e2e.dataSource.getRepository(ResourcePurchase);
-    const purchase = await purchases.findOneOrFail({
-      where: { id: purchaseRes.body.purchase.id },
-      relations: { payment: true },
-    });
-    expect(purchase.delta_units).toBe('20'); // unitSize 1 for WhatsApp — quantity == delta
-
-    await postWebhook(e2e, purchase.payment!.gateway_payment_id!);
-    expect((await purchases.findOneOrFail({ where: { id: purchase.id } })).status).toBe('completed');
+    // A balance bought BEFORE the change still funds sends (legacy purchases stay valid).
+    await credits.credit(owner.tenantId, 'WHATSAPP_MESSAGES' as never, 20);
 
     const balance = await credits.balanceMap(owner.tenantId);
     expect(balance.get('WHATSAPP_MESSAGES')?.balanceUnits).toBe(20);

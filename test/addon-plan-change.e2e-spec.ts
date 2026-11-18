@@ -12,6 +12,7 @@ import { TEST_META_ENV } from './utils/whatsapp-meta-env-configured.setup';
 void TEST_META_ENV;
 
 import request from 'supertest';
+import { addonPurchaseBody } from './utils/addon-packages';
 import { randomUUID } from 'node:crypto';
 
 import { createE2eApp, authHeader, type E2eApp } from './utils/whatsapp-e2e-app';
@@ -72,7 +73,7 @@ describe('Add-on capacity survives a plan change (plan §6/§24) — real Postgr
     const purchaseRes = await request(e2e.app.getHttpServer())
       .post(`${API}/resource-purchases`)
       .set(...authHeader(owner.token))
-      .send({ itemKey: 'branches', quantity: 2, idempotencyKey: randomUUID() });
+      .send(await addonPurchaseBody(e2e.dataSource, 'branches', 2, randomUUID()));
     expect(purchaseRes.status).toBe(201);
 
     const purchases = e2e.dataSource.getRepository(ResourcePurchase);

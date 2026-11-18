@@ -24,8 +24,17 @@ export const BILLING_UPGRADE_TYPE = {
 export type BillingUpgradeType =
   (typeof BILLING_UPGRADE_TYPE)[keyof typeof BILLING_UPGRADE_TYPE];
 
-export const BILLING_UPGRADE_USAGE_METRICS: readonly UsageMetric[] =
-  Object.values(USAGE_METRIC);
+/**
+ * Metrics a NEW usage-limit request may target (2026-11-18 add-on
+ * reorganisation): only the metered metrics among the six offered add-ons.
+ * WhatsApp messages is no longer an add-on, so it is not requestable; requests
+ * created before this change keep their `usage_metric` and still complete.
+ */
+export const BILLING_UPGRADE_USAGE_METRICS: readonly UsageMetric[] = [
+  USAGE_METRIC.AI_TOKENS,
+  USAGE_METRIC.APPOINTMENTS,
+  USAGE_METRIC.CAMPAIGNS,
+];
 
 /** UsageMetric -> the corresponding key on UsageService.getBreakdown()'s `metrics` object. */
 export const USAGE_METRIC_BREAKDOWN_KEY: Record<
