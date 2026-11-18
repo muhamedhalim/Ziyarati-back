@@ -33,6 +33,7 @@ import {
 } from './dashboard-range';
 import type { QueryDashboardRangeDto } from './dto/query-dashboard-range.dto';
 import { CAPTURED_PAYMENT_STATUSES_SQL, COLLECTED_PAYMENT_STATUSES_SQL } from '../payments/payment-status-sql';
+import { planMonthlyPriceSql } from '../subscription-billing/subscription-period.util';
 
 const n = (v: unknown): number => {
   const x = Number(v);
@@ -493,11 +494,7 @@ export class PlatformDashboardService {
               COALESCE(SUM(plan_monthly_price) FILTER (WHERE state = '${DASHBOARD_SUBSCRIPTION_STATE.ACTIVE}'), 0) AS monthly_value
          FROM (
            SELECT sub."planId" AS plan_id, pl.name AS plan_name,
-                  CASE pl.billing_cycle
-                    WHEN 'MONTHLY' THEN pl.price
-                    WHEN 'YEARLY'  THEN pl.price / 12
-                    ELSE 0
-                  END AS plan_monthly_price,
+                  ${planMonthlyPriceSql('pl')} AS plan_monthly_price,
                   (${effectiveStatusSql('sub', '$1')}) AS state
              FROM tenants t
              ${LATEST_SUBSCRIPTION_LATERAL}

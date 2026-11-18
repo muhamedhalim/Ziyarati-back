@@ -19,6 +19,7 @@ import {
   type MetricDef,
 } from './metrics.constants';
 import { CAPTURED_PAYMENT_STATUSES, COLLECTED_PAYMENT_STATUSES_SQL } from '../payments/payment-status-sql';
+import { planMonthlyPriceSql } from '../subscription-billing/subscription-period.util';
 
 export interface TrendPoint { label: string; value: number; count: number }
 export interface BreakdownRow { key: string | null; label: string | null; value: number; gross: number; count: number }
@@ -533,7 +534,7 @@ export class MarketplaceFinanceService {
     `),
       this.dataSource.query(`
       SELECT COALESCE(SUM(
-        CASE sp.billing_cycle WHEN 'MONTHLY' THEN sp.price WHEN 'YEARLY' THEN sp.price / 12 ELSE 0 END
+        ${planMonthlyPriceSql('sp')}
       ), 0) AS mrr
       FROM subscriptions s JOIN subscription_plans sp ON sp.id = s."planId"
       WHERE s.status = 'ACTIVE' AND s.ends_at > now() AND s.deleted_at IS NULL
@@ -920,7 +921,7 @@ export class MarketplaceFinanceService {
 
     const [summary] = await this.dataSource.query(
       `SELECT COUNT(*)::int AS count,
-              COALESCE(SUM(CASE sp.billing_cycle WHEN 'MONTHLY' THEN sp.price WHEN 'YEARLY' THEN sp.price/12 ELSE 0 END),0) AS mrr
+              COALESCE(SUM(${planMonthlyPriceSql('sp')}),0) AS mrr
          FROM subscriptions s JOIN subscription_plans sp ON sp.id = s."planId" WHERE ${tail}`, params);
     const byStatus = await this.dataSource.query(
       `SELECT s.status AS label, COUNT(*)::int AS value, COUNT(*)::int AS count

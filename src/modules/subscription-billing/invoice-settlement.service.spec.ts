@@ -61,6 +61,16 @@ const PLAN_YEARLY = {
   billing_cycle: BillingCycle.YEARLY,
 };
 
+/** A CUSTOM "every 6 months" plan (Silver/Gold-style tiers are just more rows like this). */
+const PLAN_6M = {
+  id: 'plan-6m',
+  name: 'Six months',
+  price: '540.00',
+  billing_cycle: BillingCycle.CUSTOM,
+  custom_cycle_value: 6,
+  custom_cycle_unit: 'MONTH',
+};
+
 const evidence = (over: Partial<SettleEvidence> = {}): SettleEvidence => ({
   source: 'webhook',
   provider: 'tap',
@@ -1089,6 +1099,101 @@ describe('InvoiceSettlementService', () => {
         service.settleInvoicePaid('inv-1', evidence()),
       ).rejects.toThrow('db down');
       expect(emitter.emit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('CUSTOM 6-month plan — settlement applies the plan own duration', () => {
+    it('INITIAL: a paid 6-month plan runs exactly 6 calendar months from the payment', async () => {
+      const inv = invoice({ target_plan_id: 'plan-6m', amount: '540.00' });
+      const sub = subscription({ plan: PLAN_6M });
+      arrange(inv, sub);
+      planRepo.findOne.mockResolvedValueOnce(PLAN_6M);
+
+      const res = await service.settleInvoicePaid(
+        'inv-1',
+        evidence({ capturedMinorUnits: 54000 }),
+      );
+
+      expect(res.outcome).toBe('settled');
+      expect(sub.status).toBe(SubscriptionStatus.ACTIVE);
+      const start = sub.starts_at;
+      const expected = new Date(start);
+      expected.setUTCMonth(expected.getUTCMonth() + 6);
+      // (the payment day is never past the 28th-clamp edge in a way that differs here)
+      if (start.getUTCDate() <= 28) expect(sub.ends_at).toEqual(expected);
+      expect(sub.ends_at).toEqual(
+        computeNextPeriodEnd(start, PLAN_6M as never),
+      );
+      expect(inv.period_end).toEqual(sub.ends_at);
+    });
+
+    it('RENEWAL: the next 6-month period starts where the paid one ended (2026-11-18 → 2027-05-18)', async () => {
+      jest.useFakeTimers({
+        now: new Date('2026-11-20T00:00:00.000Z'),
+        doNotFake: [
+          'nextTick',
+          'setImmediate',
+          'setTimeout',
+          'setInterval',
+          'clearTimeout',
+          'clearInterval',
+          'queueMicrotask',
+        ],
+      });
+      try {
+        const oldEnd = new Date('2026-11-18T00:00:00.000Z');
+        const inv = invoice({
+          kind: SubscriptionInvoiceKind.RENEWAL,
+          target_plan_id: 'plan-6m',
+          amount: '540.00',
+          period_start: oldEnd,
+          period_end: new Date('2027-05-18T00:00:00.000Z'),
+        });
+        const sub = subscription({
+          status: SubscriptionStatus.PAST_DUE,
+          plan: PLAN_6M,
+          starts_at: new Date('2026-05-18T00:00:00.000Z'),
+          ends_at: oldEnd,
+        });
+        arrange(inv, sub);
+        planRepo.findOne.mockResolvedValueOnce(PLAN_6M);
+
+        const res = await service.settleInvoicePaid(
+          'inv-1',
+          evidence({ capturedMinorUnits: 54000 }),
+        );
+
+        expect(res.outcome).toBe('settled');
+        expect(sub.status).toBe(SubscriptionStatus.ACTIVE);
+        expect(sub.starts_at).toEqual(oldEnd);
+        expect(sub.ends_at.toISOString()).toBe('2027-05-18T00:00:00.000Z');
+        expect(sub.grace_started_at).toBeNull();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('a replayed webhook for the paid 6-month renewal does not extend the term a second time', async () => {
+      const paidEnd = new Date('2027-05-18T00:00:00.000Z');
+      const inv = invoice({
+        kind: SubscriptionInvoiceKind.RENEWAL,
+        target_plan_id: 'plan-6m',
+        status: InvoiceStatus.PAID,
+        webhook_event_id: 'tap:chg_1:CAPTURED',
+        provider_reference: 'chg_1',
+      });
+      const sub = subscription({
+        status: SubscriptionStatus.ACTIVE,
+        plan: PLAN_6M,
+        ends_at: paidEnd,
+      });
+      arrange(inv, sub);
+
+      const res = await service.settleInvoicePaid('inv-1', evidence());
+
+      expect(res.outcome).toBe('already_paid');
+      expect(sub.ends_at).toEqual(paidEnd);
+      expect(subRepo.save).not.toHaveBeenCalled();
     });
   });
 });

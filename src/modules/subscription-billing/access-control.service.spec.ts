@@ -297,6 +297,48 @@ describe('AccessControlService', () => {
       });
     });
 
+    describe('a CUSTOM 6-month subscription (the gate reads dates, never the cycle)', () => {
+      const sixMonthPlan = {
+        id: 'plan-6m',
+        billing_cycle: 'CUSTOM',
+        custom_cycle_value: 6,
+        custom_cycle_unit: 'MONTH',
+      };
+
+      it('is usable before its end date', async () => {
+        billingMode.isPaidMode.mockResolvedValue(true);
+        subscriptions.findOne.mockResolvedValue({
+          ...activeSub,
+          plan: sixMonthPlan,
+        });
+        expect((await service.resolve('t1')).allowed).toBe(true);
+      });
+
+      it('is LOCKED once end date + grace have passed, although the stored status still says ACTIVE (sweep never ran)', async () => {
+        billingMode.isPaidMode.mockResolvedValue(true);
+        subscriptions.findOne.mockResolvedValue({
+          ...activeSub,
+          plan: sixMonthPlan,
+          // grace is 7 days in this suite's config; the term ended 30 days ago
+          ends_at: longAgo,
+        });
+        const d = await service.resolve('t1');
+        expect(d.allowed).toBe(false);
+        expect(d.lapsed).toBe(true);
+      });
+
+      it('is denied AT its end date when it does not renew (no grace for a clinic that left)', async () => {
+        billingMode.isPaidMode.mockResolvedValue(true);
+        subscriptions.findOne.mockResolvedValue({
+          ...activeSub,
+          plan: sixMonthPlan,
+          auto_renew: false,
+          ends_at: justNow,
+        });
+        expect((await service.resolve('t1')).allowed).toBe(false);
+      });
+    });
+
     it('CANCELLED remains denied (terminal)', async () => {
       billingMode.isPaidMode.mockResolvedValue(true);
       subscriptions.findOne.mockResolvedValue({

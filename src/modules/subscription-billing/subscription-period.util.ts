@@ -66,3 +66,28 @@ export function computeNextPeriodEnd(
   }
   return end;
 }
+
+/**
+ * SQL for a plan's price per MONTH, for reporting (MRR, "contracted monthly
+ * value"). Same cycle rules as `computeNextPeriodEnd`: MONTHLY = 1 month,
+ * YEARLY = 12, CUSTOM = `custom_cycle_value` of `custom_cycle_unit` (a day is
+ * 1/30.4375 of a month — 365.25 / 12). A CUSTOM plan without a duration is
+ * treated as monthly, exactly like the period arithmetic above.
+ *
+ * Every report used to `CASE billing_cycle WHEN 'MONTHLY' … WHEN 'YEARLY' …
+ * ELSE 0`, so a 3- or 6-month plan added NOTHING to MRR. `alias` is the
+ * `subscription_plans` table alias in the caller's query (a trusted literal).
+ */
+export function planMonthlyPriceSql(alias: string): string {
+  const value = `NULLIF(${alias}.custom_cycle_value, 0)`;
+  return `(CASE ${alias}.billing_cycle
+    WHEN 'MONTHLY' THEN ${alias}.price
+    WHEN 'YEARLY' THEN ${alias}.price / 12
+    WHEN 'CUSTOM' THEN CASE ${alias}.custom_cycle_unit
+      WHEN 'YEAR' THEN ${alias}.price / (12 * COALESCE(${value}, 1))
+      WHEN 'DAY' THEN ${alias}.price * 30.4375 / COALESCE(${value}, 30.4375)
+      ELSE ${alias}.price / COALESCE(${value}, 1)
+    END
+    ELSE 0
+  END)`;
+}
