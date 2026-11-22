@@ -34,6 +34,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DataSource, EntityManager } from 'typeorm';
 
+import { withFinanceGuardsOff } from '../../modules/data-governance/finance-immutable-tables';
 import { loadPlannerSchema } from '../../modules/data-governance/tenant-offboarding.catalog';
 import {
   GLOBAL_TABLES,
@@ -563,17 +564,29 @@ async function inTransaction(
       ledgerGuardRestored = false;
     }
 
-    for (const s of plan) {
-      deleted.set(
-        s.table,
-        await change(
-          db,
-          `DELETE FROM ${q(s.table)} WHERE ${bindPredicate(s.predicate)}`,
-          [selected],
-        ),
-      );
-      await opts.onStep?.(s.table);
-    }
+    // Finance history is append-only (spec 018 FR-083). Removing a WHOLE demo clinic is the one
+    // documented exception: the guards are switched off for this transaction only (restored before
+    // COMMIT, rolled back on failure), exactly like the payment ledger above.
+    await withFinanceGuardsOff(db, async () => {
+      for (const s of plan) {
+        // Nullable foreign-key cycles (e.g. a "latest submission" pointer) are cut first.
+        for (const d of s.detach ?? [])
+          await change(
+            db,
+            `UPDATE ${q(d.table)} SET ${q(d.column)} = NULL WHERE ${bindPredicate(d.predicate)}`,
+            [selected],
+          );
+        deleted.set(
+          s.table,
+          await change(
+            db,
+            `DELETE FROM ${q(s.table)} WHERE ${bindPredicate(s.predicate)}`,
+            [selected],
+          ),
+        );
+        await opts.onStep?.(s.table);
+      }
+    });
     if (!ledgerGuardRestored) {
       await db.query(
         `ALTER TABLE ${q(LEDGER_TABLE)} ENABLE TRIGGER ${q(LEDGER_TRIGGER)}`,

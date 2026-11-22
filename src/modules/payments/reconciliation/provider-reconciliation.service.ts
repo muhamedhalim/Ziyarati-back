@@ -1,3 +1,5 @@
+import { recordPayoutMovements } from '../../treasury/treasury-hooks';
+import { recordPayoutFeeExpense } from '../../expenses/expense-system';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Repository } from 'typeorm';
@@ -1008,6 +1010,39 @@ export class ProviderReconciliationService {
         grossC: charges.ok && linked.length > 0 ? grossC : undefined,
         feeC: charges.ok && linked.length > 0 ? feeC : undefined,
       });
+      // Spec 018 (T063): a payout that has reached PAID moves its money from gateway
+      // clearing to the bank account, in this same transaction. Source keys
+      // `settlement:{id}:*` make a re-mirror write nothing.
+      if (settlementId && status === 'PAID') {
+        const [paid] = (await m.query(
+          `SELECT gross_amount, net_amount, currency, paid_at FROM settlements
+            WHERE id = $1 AND "tenantId" = $2 AND status::text = 'PAID'`,
+          [settlementId, ctx.tenantId],
+        )) as Array<{
+          gross_amount: string;
+          net_amount: string;
+          currency: string;
+          paid_at: Date | null;
+        }>;
+        if (paid) {
+          await recordPayoutMovements(m, {
+            tenantId: ctx.tenantId!,
+            settlementId,
+            currency: paid.currency,
+            grossCents: toCents(paid.gross_amount),
+            netCents: toCents(paid.net_amount),
+            paidAt: paid.paid_at ?? new Date(),
+          });
+          // Spec 018 (T078, FR-016): the fees withheld from the payout are ONE system
+          // expense under "payment processing fees", its payment linked to the fee
+          // movement just written. Attributed to branches by the settled payments.
+          await recordPayoutFeeExpense(m, {
+            tenantId: ctx.tenantId!,
+            settlementId,
+            paymentIds: linked.map((x) => x.payment.id),
+          });
+        }
+      }
       if (!settlementId || linked.length === 0 || status === 'FAILED') return;
 
       const ids = linked.map((x) => x.payment.id);

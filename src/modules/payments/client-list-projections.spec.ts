@@ -75,7 +75,7 @@ describe('clinic list projections (payments tabs)', () => {
         },
         { id: 'i2', invoice_number: 'INV-2026-000002', currency: 'SAR', total_amount: '0.00', discount_amount: '0.00', paid_amount: '0.00', status: 'OPEN', payment_status: 'PAID', source: 'VISIT', customer_id: null, methods: [] },
       ]);
-    const svc = new InvoiceService({} as any, {} as any, { query } as any, {} as any, {} as any);
+    const svc = new InvoiceService({} as any, {} as any, { query } as any, {} as any, {} as any, {} as any, {} as any);
     const res = await svc.list('t1', { page: 1, limit: 10 } as any, { branchIds: null });
     const sql = String(query.mock.calls[1][0]);
     expect(sql).not.toMatch(/c."phone"|c."email"/);

@@ -2,6 +2,11 @@ import { ConfigService } from '@nestjs/config';
 
 import { classifyTable } from './data-classification';
 import {
+  FINANCE_GUARD_TRIGGERS,
+  FINANCE_TABLES,
+  assertNoFinanceRetentionTarget,
+} from './finance-immutable-tables';
+import {
   NEVER_AUTO_PURGED,
   RETENTION_TARGETS,
   resolveRetentionPolicy,
@@ -300,5 +305,44 @@ describe('RetentionService', () => {
     const r = await svc.run({ dryRun: false, now: NOW });
     expect(repo.save).not.toHaveBeenCalled();
     expect(r.evidenceId).toBeUndefined();
+  });
+});
+
+/**
+ * Spec 018 T132 / FR-083 — append-only finance history stays out of every
+ * age-based purge. The demo reset and offboarding reach finance rows only
+ * through `withFinanceGuardsOff` (proved against PostgreSQL in
+ * test/demo-data-reset.e2e-spec.ts).
+ */
+describe('retention never touches finance tables (spec 018 T132)', () => {
+  it('has no retention target on a finance table', () => {
+    expect(
+      RETENTION_TARGETS.filter((t) => FINANCE_TABLES.includes(t.table)).map(
+        (t) => t.table,
+      ),
+    ).toEqual([]);
+  });
+
+  it('refuses a finance table outright', () => {
+    for (const table of FINANCE_TABLES)
+      expect(() => assertNoFinanceRetentionTarget(table)).toThrow(/FR-083/);
+    expect(() => assertNoFinanceRetentionTarget('email_logs')).not.toThrow();
+  });
+
+  it('lists every finance table the schema actually has (no silent gap)', async () => {
+    const entities = await loadEntityMetadata();
+    const tables = entities.map((e) => e.tableName);
+    const financeLike = tables.filter((t) =>
+      /^(treasury_|expense|cash_closing|compensation_|finance_|financial_|tenant_finance|recurring_expense|consultation_sale_lines)/.test(
+        t,
+      ),
+    );
+    expect(financeLike.filter((t) => !FINANCE_TABLES.includes(t))).toEqual([]);
+    expect(FINANCE_TABLES.filter((t) => !tables.includes(t))).toEqual([]);
+  });
+
+  it('names a guard trigger only on a finance table', () => {
+    for (const g of FINANCE_GUARD_TRIGGERS)
+      expect(FINANCE_TABLES).toContain(g.table);
   });
 });

@@ -20,6 +20,7 @@ import { SettlementItemService } from './settlement-item.service';
 import { SettlementAdjustmentService } from './settlement-adjustment.service';
 import { GenerateSettlementDto } from './dto/generate-settlement.dto';
 import { QuerySettlementsDto } from './dto/query-settlements.dto';
+import type { BranchScope } from '../../core/branch-scope/branch-scope.service';
 import {
   CLINIC_REVENUE_PURPOSES,
   DEFAULT_PAYMENT_CURRENCY,
@@ -216,7 +217,17 @@ export class SettlementService {
     return Math.round(Number(row[0]?.sum ?? 0) * 100);
   }
 
-  async list(tenantId: string, query: QuerySettlementsDto) {
+  async list(
+    tenantId: string,
+    query: QuerySettlementsDto,
+    scope?: BranchScope,
+  ) {
+    // R15 / FR-071 (spec 018): a settlement pays out several branches' payments
+    // together, so it belongs to the clinic, not to a branch. A branch-restricted
+    // caller gets an empty page (and 404 on a detail read) — never a partial one.
+    if (scope && scope.branchIds !== null) {
+      return { data: [], total: 0, page: query.page, limit: query.limit };
+    }
     const where: FindOptionsWhere<Settlement> = { tenant: { id: tenantId } };
     if (query.status) where.status = query.status;
     if (query.from && query.to) {
@@ -237,7 +248,10 @@ export class SettlementService {
   }
 
   /** Settlement with its composed payment items (entity has no inverse relation). */
-  async getOne(tenantId: string, id: string) {
+  async getOne(tenantId: string, id: string, scope?: BranchScope) {
+    if (scope && scope.branchIds !== null) {
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Settlement not found' });
+    }
     const settlement = await this.findOne(tenantId, id);
     const items = await this.itemsService.listForSettlement(id);
     return { ...settlement, items };

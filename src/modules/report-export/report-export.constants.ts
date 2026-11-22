@@ -32,3 +32,13 @@ export function exportPendingCapPerTenant(): number {
   const raw = Number(process.env.EXPORT_PENDING_CAP_PER_TENANT);
   return Number.isFinite(raw) && raw > 0 ? raw : 10;
 }
+
+/**
+ * Spec 018 (T118) — finance exports are built in the request for the calling user, so a paged
+ * one (expense register, treasury movements) is bounded: more rows than this is refused with a
+ * "narrow the range" error, never silently truncated.
+ */
+export function financeExportRowCap(): number {
+  const raw = Number(process.env.FINANCE_EXPORT_ROW_CAP);
+  return Number.isFinite(raw) && raw > 0 ? raw : 10_000;
+}

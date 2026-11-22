@@ -1,25 +1,48 @@
-import { Injectable } from '@nestjs/common';
+import { createHash } from 'crypto';
+import { Injectable, Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, In, Repository } from 'typeorm';
 
 import { Invoice } from '../../entities/Payments/Invoice';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { Customer } from '../../entities/CRM/Customer';
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
-import { InvoiceStatus } from '../../entities/enums';
+import { InvoiceStatus, PaymentStatus } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
 import { QueueService } from '../../queue/queue.service';
 import type { BranchScope } from '../../core/branch-scope/branch-scope.service';
+import { INVOICE_EVENT, InvoiceVoidedEvent } from '../../events/invoice.events';
+import { toCents } from '../../common/utils/money.util';
+import { dayRangeInZone, todayInZone } from '../analytics/analytics.constants';
+import { queryReportingTimezone } from '../analytics/reporting-timezone.sql';
+import { ActivityAuditService } from '../activity-log/activity-audit.service';
+import { scheduleFinanceCacheBust } from '../finance-periods/finance-cache-bust';
+import { assertFinancialDateOpen } from '../finance-periods/period-lock';
+import { recordTransition } from '../finance-periods/finance-transitions';
 
-import { nextInvoiceNumber } from './invoice-collection';
-import { loadCustomerFinancials, listInvoiceRows } from './invoice-queries';
+import {
+  bumpInvoiceDocumentVersion,
+  nextInvoiceNumber,
+  syncInvoiceBalance,
+} from './invoice-collection';
+import {
+  listInvoiceRows,
+  listUninvoicedVisits,
+  loadCustomerFinancials,
+  receivablesAsOf,
+  type Receivables,
+} from './invoice-queries';
 import { loadInvoiceView } from './invoice-view';
+import { CAPTURED_PAYMENT_STATUSES_SQL } from './payment-status-sql';
+import { PAYMENT_PURPOSE } from './payments.constants';
 
 import { InvoiceItemService } from './invoice-item.service';
 import { CreateInvoiceDto } from './dto/create-invoice.dto';
 import { AddInvoiceItemsDto } from './dto/add-invoice-item.dto';
 import { QueryInvoicesDto } from './dto/query-invoices.dto';
+import { INVOICE_AUDIT_ACTION_VOIDED } from './invoice-audit.service';
 
 /**
  * Invoices (`invoices`) — DRAFT → OPEN (finalized) → PAID/VOID/REFUNDED.
@@ -39,6 +62,8 @@ function isBranchAllowed(scope: BranchScope, branchId: string | null): boolean {
 
 @Injectable()
 export class InvoiceService {
+  private readonly logger = new Logger(InvoiceService.name);
+
   constructor(
     @InjectRepository(Invoice)
     private readonly invoices: Repository<Invoice>,
@@ -47,6 +72,8 @@ export class InvoiceService {
     private readonly dataSource: DataSource,
     private readonly itemsService: InvoiceItemService,
     private readonly queue: QueueService,
+    private readonly emitter: EventEmitter2,
+    private readonly activity: ActivityAuditService,
   ) {}
 
   /** Bumps the document version and enqueues a render — shared by finalize() and regenerateDocument(). */
@@ -183,12 +210,13 @@ export class InvoiceService {
   async getDocumentState(
     tenantId: string,
     id: string,
+    scope?: BranchScope,
   ): Promise<
     | { state: 'draft' }
     | { state: 'pending' }
     | { state: 'ready'; documentKey: string }
   > {
-    const invoice = await this.findOne(tenantId, id);
+    const invoice = await this.findOne(tenantId, id, scope);
     if (invoice.status === InvoiceStatus.DRAFT) return { state: 'draft' };
     if (
       invoice.document_key &&
@@ -205,7 +233,219 @@ export class InvoiceService {
    * the rows and their aggregates instead of N+1 relation loads.
    */
   async list(tenantId: string, query: QueryInvoicesDto, scope: BranchScope) {
-    return listInvoiceRows(this.dataSource, tenantId, query, scope);
+    // A foreign branch filter is a refusal, not an empty list (spec 018 FR-071, quickstart S9).
+    if (!isBranchAllowed(scope, query.branchId ?? null) && query.branchId) {
+      throw new AppError(ErrorCode.PERMISSION_DENIED, {
+        message: 'You can only access branches you are assigned to',
+        publicContext: { reason: 'BRANCH_OUT_OF_SCOPE' },
+      });
+    }
+    // Aging is counted in clinic-local days; only look the zone up when asked.
+    const timezone = query.agingBucket
+      ? await queryReportingTimezone(this.dataSource, tenantId)
+      : undefined;
+    return listInvoiceRows(this.dataSource, tenantId, query, scope, timezone);
+  }
+
+  /** "Completed, not invoiced": visits with a price and no live invoice, branch-scoped. */
+  async uninvoicedVisits(
+    tenantId: string,
+    scope: BranchScope,
+    page: { page: number; limit: number },
+  ) {
+    return listUninvoicedVisits(this.dataSource, tenantId, scope, page);
+  }
+
+  /**
+   * Receivables as of a clinic-local date (default now): the ONE function the
+   * Invoices tab and the Financial tab share. `currency` is the clinic's
+   * reporting currency (the caller resolves it).
+   */
+  async receivables(
+    tenantId: string,
+    scope: BranchScope,
+    currency: string,
+    asOfDate?: string,
+  ): Promise<Receivables> {
+    const timezone = await queryReportingTimezone(this.dataSource, tenantId);
+    const asOf = asOfDate ? dayRangeInZone(asOfDate, timezone).end : null;
+    return receivablesAsOf(this.dataSource, {
+      tenantId,
+      currency,
+      timezone,
+      branchIds: scope.branchIds,
+      // A date that has not ended yet is "now": the stored balances.
+      asOf: asOf && asOf.getTime() < Date.now() ? asOf : null,
+    });
+  }
+
+  /**
+   * Voids an UNPAID clinic invoice (OD-3, task T042). Everything happens under
+   * the invoice row lock in one transaction: eligibility, the period check, the
+   * state change, the balance re-sync and the audit transition. Retry-safe: the
+   * Idempotency-Key is stored (hashed, tenant-namespaced) on the transition, so
+   * the same key + reason replays the original outcome and the same key with
+   * another reason is a 409 `KEY_REUSED`.
+   *
+   * Refused (409 `INVALID_STATE`) when the invoice is already void, is a DRAFT
+   * (nothing was issued), or holds / has ever held a captured payment — write-off
+   * of a partly paid balance is out of scope (OD-3). The date is checked against
+   * the financial period lock (`PERIOD_CLOSED` when today's month is closed).
+   */
+  async voidInvoice(
+    tenantId: string,
+    id: string,
+    args: {
+      reason: string;
+      idempotencyKey: string;
+      actorUserId: string | null;
+      scope: BranchScope;
+    },
+  ) {
+    const reason = args.reason.trim();
+    if (reason.length < 3) {
+      throw new AppError(ErrorCode.REASON_REQUIRED);
+    }
+    const keyHash = createHash('sha256')
+      .update(`${tenantId}:${args.idempotencyKey}`)
+      .digest('hex');
+
+    const outcome = await this.dataSource.transaction(async (m) => {
+      const [inv]: Array<{
+        id: string;
+        status: InvoiceStatus;
+        branchId: string | null;
+        appointmentId: string | null;
+        balance_due: string;
+      }> = await m.query(
+        `SELECT i."id", i."status", i."branchId", i."appointmentId", i."balance_due"
+           FROM "invoices" i
+          WHERE i."id" = $1 AND i."tenantId" = $2 AND i."deleted_at" IS NULL
+            FOR UPDATE`,
+        [id, tenantId],
+      );
+      if (!inv || !isBranchAllowed(args.scope, inv.branchId)) {
+        throw new AppError(ErrorCode.NOT_FOUND, {
+          message: 'Invoice not found',
+        });
+      }
+
+      // Replay of an attempt this key already completed.
+      const [prior]: Array<{ reason: string | null }> = await m.query(
+        `SELECT "reason" FROM "finance_state_transitions"
+          WHERE "tenantId" = $1 AND "entity_type" = 'invoice' AND "entity_id" = $2
+            AND "metadata"->>'keyHash' = $3
+          LIMIT 1`,
+        [tenantId, id, keyHash],
+      );
+      if (prior) {
+        if ((prior.reason ?? '') !== reason) {
+          throw new AppError(ErrorCode.KEY_REUSED);
+        }
+        return { replay: true as const, clearedMinor: 0, branchId: inv.branchId, version: 0 };
+      }
+
+      if (inv.status === InvoiceStatus.VOID) {
+        throw new AppError(ErrorCode.INVALID_STATE, {
+          message: 'This invoice is already void',
+          publicContext: { reason: 'INVOICE_ALREADY_VOID' },
+        });
+      }
+      if (inv.status === InvoiceStatus.DRAFT) {
+        throw new AppError(ErrorCode.INVALID_STATE, {
+          message: 'A draft invoice was never issued, so there is nothing to void',
+          publicContext: { reason: 'INVOICE_NOT_ISSUED' },
+        });
+      }
+
+      // Money that was ever taken for this invoice — including a booking payment
+      // not yet linked to it, which `syncInvoiceBalance` would adopt.
+      const taken: unknown[] = await m.query(
+        `SELECT 1 FROM "payments" p
+          WHERE p."tenantId" = $1 AND p."deleted_at" IS NULL
+            AND p."status" IN (${CAPTURED_PAYMENT_STATUSES_SQL})
+            AND (p."invoiceId" = $2
+                 OR ($3::uuid IS NOT NULL AND p."appointmentId" = $3::uuid
+                     AND p."invoiceId" IS NULL
+                     AND p."purpose" = '${PAYMENT_PURPOSE.BOOKING}'))
+          LIMIT 1`,
+        [tenantId, id, inv.appointmentId],
+      );
+      if (taken.length > 0) {
+        throw new AppError(ErrorCode.INVALID_STATE, {
+          message:
+            'This invoice has a payment on it, so it cannot be voided. Refund the payment instead',
+          publicContext: { reason: 'INVOICE_HAS_PAYMENTS' },
+        });
+      }
+
+      const timezone = await queryReportingTimezone(m, tenantId);
+      await assertFinancialDateOpen(m, tenantId, todayInZone(timezone), 'refuse');
+
+      // A still-open online attempt must not stay payable on a void invoice.
+      await m.query(
+        `UPDATE "payments"
+            SET "status" = '${PaymentStatus.FAILED}', "failure_reason" = 'Invoice voided'
+          WHERE "tenantId" = $1 AND "invoiceId" = $2 AND "status" = 'PENDING'`,
+        [tenantId, id],
+      );
+      await m.query(
+        `UPDATE "invoices"
+            SET "status" = '${InvoiceStatus.VOID}', "voided_at" = now(),
+                "void_reason" = $3, "voided_by_user_id" = $4
+          WHERE "id" = $1 AND "tenantId" = $2`,
+        [id, tenantId, reason, args.actorUserId],
+      );
+      // Re-derives the stored balance (a void invoice owes nothing).
+      await syncInvoiceBalance(m, tenantId, id);
+      const version = await bumpInvoiceDocumentVersion(m, tenantId, id);
+      await recordTransition(m, tenantId, {
+        entityType: 'invoice',
+        entityId: id,
+        fromStatus: inv.status,
+        toStatus: InvoiceStatus.VOID,
+        actorId: args.actorUserId,
+        reason,
+        metadata: { keyHash, balanceCleared: Number(inv.balance_due) },
+      });
+      scheduleFinanceCacheBust(m, tenantId);
+      return {
+        replay: false as const,
+        clearedMinor: toCents(inv.balance_due),
+        branchId: inv.branchId,
+        version,
+      };
+    });
+
+    if (!outcome.replay) {
+      this.emitter.emit(
+        INVOICE_EVENT.VOIDED,
+        new InvoiceVoidedEvent(tenantId, id, outcome.clearedMinor),
+      );
+      await this.activity.record({
+        tenantId,
+        action: INVOICE_AUDIT_ACTION_VOIDED,
+        entityType: 'Invoice',
+        entityId: id,
+        actorUserId: args.actorUserId,
+        branchId: outcome.branchId,
+        before: { status: 'OPEN' },
+        after: { status: 'VOID' },
+      });
+      try {
+        await this.queue.enqueueAnalyticsInvoiceDocument({
+          tenantId,
+          invoiceId: id,
+          documentVersion: outcome.version,
+        });
+      } catch (err) {
+        // The PDF re-render is best effort; the void itself is committed.
+        this.logger.warn(
+          `Invoice ${id} voided but its document render was not queued: ${(err as Error)?.message}`,
+        );
+      }
+    }
+    return { replay: outcome.replay, invoice: await this.getView(tenantId, id, args.scope) };
   }
 
   /**
@@ -230,15 +470,31 @@ export class InvoiceService {
   }
 
   /** Invoice with its composed line items (entity has no inverse relation). */
-  async getOne(tenantId: string, id: string) {
-    const invoice = await this.findOne(tenantId, id);
+  async getOne(tenantId: string, id: string, scope?: BranchScope) {
+    const invoice = await this.findOne(tenantId, id, scope);
     const items = await this.itemsService.listForInvoice(tenantId, id);
     return { ...invoice, items };
   }
 
-  async findOne(tenantId: string, id: string): Promise<Invoice> {
+  /**
+   * `scope` (spec 018, R15): a branch-restricted caller reaches only invoices of
+   * their own branches — one outside them is a 404, like a foreign one. A
+   * hand-made invoice has no branch, so only clinic-wide callers reach it.
+   * Internal callers pass no scope and are unchanged.
+   */
+  async findOne(
+    tenantId: string,
+    id: string,
+    scope?: BranchScope,
+  ): Promise<Invoice> {
     const invoice = await this.invoices.findOne({
-      where: { id, tenant: { id: tenantId } },
+      where: {
+        id,
+        tenant: { id: tenantId },
+        ...(scope && scope.branchIds !== null
+          ? { branch: { id: In(scope.branchIds) } }
+          : {}),
+      },
     });
     if (!invoice) {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Invoice not found' });

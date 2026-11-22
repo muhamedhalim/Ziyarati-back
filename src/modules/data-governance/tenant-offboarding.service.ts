@@ -10,6 +10,10 @@ import {
   type DeletionStoreResult,
 } from '../../entities/Governance/DeletionEvidence';
 import { StorageService } from '../storage/storage.service';
+import {
+  FINANCE_GUARD_TRIGGERS,
+  withFinanceGuardsOff,
+} from './finance-immutable-tables';
 import { loadPlannerSchema } from './tenant-offboarding.catalog';
 import {
   NOT_REACHED,
@@ -191,6 +195,27 @@ export class TenantOffboardingService {
         }
       }
 
+      // Finance history (spec 018 FR-083) is append-only like the ledger: same explicit opt-in.
+      const financeSteps = plan.filter((s) =>
+        FINANCE_GUARD_TRIGGERS.some((g) => g.table === s.table),
+      );
+      let financeRows = 0;
+      for (const step of financeSteps) {
+        const rows: Array<{ n: number }> = await qr.query(
+          `SELECT count(*)::int AS n FROM "${step.table}" WHERE ${step.predicate.replace(/:tenant\b/g, '$1')}`,
+          [tenantId],
+        );
+        financeRows += Number(rows[0]?.n ?? 0);
+      }
+      if (financeRows > 0 && !options.purgeLedger) {
+        throw new AppError(ErrorCode.CONFLICT, {
+          message:
+            `This clinic has ${financeRows} row(s) of append-only financial history (treasury, expenses, compensation). ` +
+            'It is an accounting record and this operation will not remove it by default. Nothing was deleted. ' +
+            'If counsel confirms it may be erased, repeat with the explicit ledger-purge option.',
+        });
+      }
+
       await qr.startTransaction();
       try {
         // Fail rather than queue behind a long lock held by live traffic.
@@ -203,21 +228,32 @@ export class TenantOffboardingService {
           await qr.query(
             `ALTER TABLE "${LEDGER_TABLE}" DISABLE TRIGGER "${LEDGER_TRIGGER}"`,
           );
-        for (const step of plan) {
-          const result = (await qr.query(
-            `DELETE FROM "${step.table}" WHERE ${step.predicate.replace(/:tenant\b/g, '$1')}`,
-            [tenantId],
-            true,
-          )) as {
-            affected?: number;
-          };
-          stores.push({
-            store: 'database',
-            target: step.table,
-            action: 'deleted',
-            affected: result.affected ?? 0,
-          });
-        }
+        const deleteAll = async () => {
+          for (const step of plan) {
+            // Nullable foreign-key cycles are cut first (see the plan's `detach`).
+            for (const d of step.detach ?? [])
+              await qr.query(
+                `UPDATE "${d.table}" SET "${d.column}" = NULL WHERE ${d.predicate.replace(/:tenant\b/g, '$1')}`,
+                [tenantId],
+              );
+            const result = (await qr.query(
+              `DELETE FROM "${step.table}" WHERE ${step.predicate.replace(/:tenant\b/g, '$1')}`,
+              [tenantId],
+              true,
+            )) as {
+              affected?: number;
+            };
+            stores.push({
+              store: 'database',
+              target: step.table,
+              action: 'deleted',
+              affected: result.affected ?? 0,
+            });
+          }
+        };
+        // Guards are switched off for this transaction only, and only on the explicit opt-in.
+        if (financeRows > 0) await withFinanceGuardsOff(qr, deleteAll);
+        else await deleteAll();
         if (purging)
           await qr.query(
             `ALTER TABLE "${LEDGER_TABLE}" ENABLE TRIGGER "${LEDGER_TRIGGER}"`,

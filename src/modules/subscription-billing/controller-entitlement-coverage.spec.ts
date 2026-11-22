@@ -346,3 +346,38 @@ describe('every controller has an explicit entitlement policy', () => {
     expect(orphans).toEqual([]);
   });
 });
+
+/**
+ * Spec 018 T129 (OD-7): every finance controller carries BOTH a capability
+ * (`@RequireFeature`) and an active-subscription gate, so a clinic whose plan
+ * lacks Payments / Analytics (or whose access lapsed) cannot reach money data.
+ * Listed explicitly (not inferred) so a new finance controller must be added
+ * here on purpose.
+ */
+const FINANCE_CONTROLLERS = [
+  'analytics/financial-analytics.controller.ts',
+  'expenses/expenses.controller.ts',
+  'finance-periods/finance-periods.controller.ts',
+  'finance-periods/finance-settings.controller.ts',
+  'staff/compensation/compensation.controller.ts',
+  'treasury/treasury.controller.ts',
+];
+
+describe('finance controllers are entitlement-gated (spec 018 T129)', () => {
+  it.each(FINANCE_CONTROLLERS)('%s has @RequireFeature and @RequireActiveSubscription', (rel) => {
+    const file = path.join(MODULES_DIR, rel);
+    expect(fs.existsSync(file)).toBe(true);
+    const src = readSource(file);
+    expect(src).toContain('@RequireFeature(FeatureKey.');
+    expect(src).toContain('@RequireActiveSubscription()');
+  });
+
+  it('lists every controller that declares a finance route prefix', () => {
+    const prefix = /@Controller\(\s*['"](treasury|expenses|compensation|finance\/[a-z]+|analytics\/finance)['"]/;
+    const found = controllerFiles(MODULES_DIR)
+      .filter((f) => prefix.test(readSource(f)))
+      .map(relative)
+      .sort();
+    expect(found).toEqual([...FINANCE_CONTROLLERS].sort());
+  });
+});

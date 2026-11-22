@@ -550,13 +550,13 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
       );
     }
 
-    const savePayment = (
+    const savePayment = async (
       t: string,
       p: PayFixture,
       branchId?: string,
       apptId?: string,
-    ) =>
-      r(Payment).save(
+    ) => {
+      const saved = await r(Payment).save(
         r(Payment).create({
           tenant: { id: t } as Tenant,
           branch: branchId ? ({ id: branchId } as Branch) : undefined,
@@ -569,6 +569,19 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
           paid_at: p.paidAt ? new Date(p.paidAt) : undefined,
         }),
       );
+      // Spec 018 (Q1): refunds are money events dated by when they COMPLETED, read from the
+      // `refunds` table — the truth the payment's denormalised `refunded_amount` mirrors. Every
+      // refund here completes at the instant of its payment, so this fixture's oracle (net per
+      // payment day) still holds; refunds in a LATER period are covered by the finance oracle.
+      if (p.refunded > 0 && p.paidAt) {
+        await ds.query(
+          `INSERT INTO refunds ("tenantId","paymentId", amount, status, created_at, completed_at)
+           VALUES ($1,$2,$3,'SUCCEEDED',$4::timestamptz,$4::timestamptz)`,
+          [t, saved.id, p.refunded, p.paidAt],
+        );
+      }
+      return saved;
+    };
     for (const p of PAYMENTS) {
       await savePayment(
         tenantId,
@@ -665,6 +678,7 @@ describe('Analytics accuracy — figures vs an independent oracle over real Post
     for (const tid of tenants) {
       for (const table of [
         'consultation_sales',
+        'refunds',
         'payments',
         'appointment_cancellations',
         'appointment_services',

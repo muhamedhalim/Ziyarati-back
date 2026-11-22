@@ -22,6 +22,8 @@ export const CACHE_NS = {
   DASHBOARD: 'dashboard',
   DAILY: 'daily',
   STAFF: 'staff',
+  /** Financial Management analytics (spec 018) — busted after every committed financial write. */
+  FINANCE: 'finance',
   PLATFORM: 'platform',
 } as const;
 
@@ -247,6 +249,15 @@ export class AnalyticsCacheService implements OnModuleDestroy {
     } catch (err) {
       this.warnOnce('invalidate', err);
     }
+  }
+
+  /**
+   * Invalidate every cached finance figure of one tenant — ONE `INCR` of the
+   * finance namespace's version counter, so it is O(1) and can never touch
+   * another tenant's keys. A missed bust is bounded by the entry TTL.
+   */
+  bustFinance(tenantId: string): Promise<void> {
+    return this.invalidate(tenantId, CACHE_NS.FINANCE);
   }
 
   async onModuleDestroy(): Promise<void> {

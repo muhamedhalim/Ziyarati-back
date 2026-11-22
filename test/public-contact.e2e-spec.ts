@@ -42,7 +42,10 @@ describe('POST /public/contact - website enquiries (CR-05) - real Postgres', () 
     ...over,
   });
   const rows = () =>
-    e2e.dataSource.query(`SELECT * FROM contact_leads WHERE email = $1 ORDER BY created_at`, [email]);
+    e2e.dataSource.query(
+      `SELECT * FROM contact_leads WHERE email = $1 ORDER BY created_at`,
+      [email],
+    );
 
   beforeAll(async () => {
     e2e = await createE2eApp();
@@ -65,13 +68,20 @@ describe('POST /public/contact - website enquiries (CR-05) - real Postgres', () 
         }),
       );
       await e2e.dataSource.getRepository(UserRole).save(
-        e2e.dataSource
-          .getRepository(UserRole)
-          .create({ user: { id: user.id } as User, role: { id: role.id } as Role }),
+        e2e.dataSource.getRepository(UserRole).create({
+          user: { id: user.id } as User,
+          role: { id: role.id } as Role,
+        }),
       );
       const token = await e2e.jwt.signAsync(
         { sub: user.id, tenantId: null, type: 'access' },
-        { secret: e2e.config.get<string>('JWT_ACCESS_SECRET', 'dev-access-secret'), expiresIn: '15m' },
+        {
+          secret: e2e.config.get<string>(
+            'JWT_ACCESS_SECRET',
+            'dev-access-secret',
+          ),
+          expiresIn: '15m',
+        },
       );
       return { userId: user.id, token };
     };
@@ -80,12 +90,25 @@ describe('POST /public/contact - website enquiries (CR-05) - real Postgres', () 
   }, 90_000);
 
   afterAll(async () => {
-    await e2e.dataSource.query(`DELETE FROM contact_leads WHERE email = $1`, [email]).catch(() => undefined);
+    await e2e.dataSource
+      .query(`DELETE FROM contact_leads WHERE email = $1`, [email])
+      .catch(() => undefined);
     for (const u of [superAdmin, support]) {
       if (!u) continue;
-      await e2e.dataSource.query(`DELETE FROM in_app_notifications WHERE recipient_user_id = $1`, [u.userId]).catch(() => undefined);
-      await e2e.dataSource.getRepository(UserRole).delete({ user: { id: u.userId } }).catch(() => undefined);
-      await e2e.dataSource.getRepository(User).delete({ id: u.userId }).catch(() => undefined);
+      await e2e.dataSource
+        .query(
+          `DELETE FROM in_app_notifications WHERE recipient_user_id = $1`,
+          [u.userId],
+        )
+        .catch(() => undefined);
+      await e2e.dataSource
+        .getRepository(UserRole)
+        .delete({ user: { id: u.userId } })
+        .catch(() => undefined);
+      await e2e.dataSource
+        .getRepository(User)
+        .delete({ id: u.userId })
+        .catch(() => undefined);
     }
     if (owner) await cleanupTenant(e2e, owner.tenantId).catch(() => undefined);
     await e2e.app.close();
@@ -94,7 +117,7 @@ describe('POST /public/contact - website enquiries (CR-05) - real Postgres', () 
   it('accepts an anonymous enquiry (no cookie, no token) and stores it', async () => {
     const res = await http().post(`${API}/public/contact`).send(body());
     expect(res.status).toBe(201);
-    expect(res.body).toEqual({ received: true });
+    expect(res.body).toEqual({ received: true, subject: 'demo' });
 
     const [row, ...rest] = await rows();
     expect(rest).toHaveLength(0);
@@ -131,25 +154,43 @@ describe('POST /public/contact - website enquiries (CR-05) - real Postgres', () 
     const res = await http()
       .post(`${API}/public/contact`)
       .set('Cookie', [`access_token=${owner.token}`])
-      .send(body({ message: `${marker} second enquiry from a signed-in clinic user` }));
+      .send(
+        body({
+          message: `${marker} second enquiry from a signed-in clinic user`,
+        }),
+      );
     expect(res.status).toBe(201);
     expect(await rows()).toHaveLength(2);
   });
 
   it('the list is for platform customer service and super admin only', async () => {
-    expect((await http().get(`${API}/platform/contact-leads`)).status).toBe(401);
+    expect((await http().get(`${API}/platform/contact-leads`)).status).toBe(
+      401,
+    );
     expect(
-      (await http().get(`${API}/platform/contact-leads`).set(...authHeader(owner.token))).status,
+      (
+        await http()
+          .get(`${API}/platform/contact-leads`)
+          .set(...authHeader(owner.token))
+      ).status,
     ).toBe(403);
 
-    const res = await http().get(`${API}/platform/contact-leads?limit=100`).set(...authHeader(superAdmin.token));
+    const res = await http()
+      .get(`${API}/platform/contact-leads?limit=100`)
+      .set(...authHeader(superAdmin.token));
     expect(res.status).toBe(200);
-    expect(res.body.data.filter((l: { email: string }) => l.email === email)).toHaveLength(2);
+    expect(
+      res.body.data.filter((l: { email: string }) => l.email === email),
+    ).toHaveLength(2);
 
     // Platform customer service (platform_support) can read them too.
-    const cs = await http().get(`${API}/platform/contact-leads?limit=100`).set(...authHeader(support.token));
+    const cs = await http()
+      .get(`${API}/platform/contact-leads?limit=100`)
+      .set(...authHeader(support.token));
     expect(cs.status).toBe(200);
-    expect(cs.body.data.filter((l: { email: string }) => l.email === email)).toHaveLength(2);
+    expect(
+      cs.body.data.filter((l: { email: string }) => l.email === email),
+    ).toHaveLength(2);
   });
 
   it('routes every stored enquiry to customer service AND super admin as an in-app notification, never to a clinic user', async () => {
@@ -157,12 +198,14 @@ describe('POST /public/contact - website enquiries (CR-05) - real Postgres', () 
       const deadline = Date.now() + 10_000;
       let rows: InAppNotification[] = [];
       while (Date.now() < deadline) {
-        rows = (await e2e.dataSource
-          .getRepository(InAppNotification)
-          .createQueryBuilder('n')
-          .where('n.recipient_user_id = :userId', { userId })
-          .andWhere('n.key = :key', { key: 'CONTACT_LEAD_RECEIVED' })
-          .getMany()).filter((n) => JSON.stringify(n).includes(marker));
+        rows = (
+          await e2e.dataSource
+            .getRepository(InAppNotification)
+            .createQueryBuilder('n')
+            .where('n.recipient_user_id = :userId', { userId })
+            .andWhere('n.key = :key', { key: 'CONTACT_LEAD_RECEIVED' })
+            .getMany()
+        ).filter((n) => JSON.stringify(n).includes(marker));
         if (rows.length >= 2) return rows;
         await new Promise((r) => setTimeout(r, 150));
       }
@@ -183,17 +226,24 @@ describe('POST /public/contact - website enquiries (CR-05) - real Postgres', () 
 
   it('does NOT report success when the enquiry cannot be stored: 5xx, nothing saved, nobody notified', async () => {
     const repo = e2e.app.get(getRepositoryToken(ContactLead));
-    const spy = jest.spyOn(repo, 'save').mockRejectedValueOnce(new Error('simulated db outage'));
+    const spy = jest
+      .spyOn(repo, 'save')
+      .mockRejectedValueOnce(new Error('simulated db outage'));
     const failMsg = `${marker} this one must fail`;
     const notifBefore = await e2e.dataSource.query(
       `SELECT count(*)::int AS n FROM in_app_notifications WHERE key = 'CONTACT_LEAD_RECEIVED' AND recipient_user_id = $1`,
       [superAdmin.userId],
     );
-    const res = await http().post(`${API}/public/contact`).send(body({ message: failMsg }));
+    const res = await http()
+      .post(`${API}/public/contact`)
+      .send(body({ message: failMsg }));
     spy.mockRestore();
     expect(res.status).toBeGreaterThanOrEqual(500);
-    expect(res.body).not.toEqual({ received: true });
-    const stored = await e2e.dataSource.query(`SELECT 1 FROM contact_leads WHERE message = $1`, [failMsg]);
+    expect(res.body.received).toBeUndefined();
+    const stored = await e2e.dataSource.query(
+      `SELECT 1 FROM contact_leads WHERE message = $1`,
+      [failMsg],
+    );
     expect(stored).toHaveLength(0);
     await new Promise((r) => setTimeout(r, 500));
     const notifAfter = await e2e.dataSource.query(
@@ -205,17 +255,121 @@ describe('POST /public/contact - website enquiries (CR-05) - real Postgres', () 
 
   it('customer service and a super-admin can mark an enquiry handled; an unknown id is 404', async () => {
     const [row] = await rows();
-    const ok = await http().post(`${API}/platform/contact-leads/${row.id}/handled`).set(...authHeader(superAdmin.token));
+    const ok = await http()
+      .post(`${API}/platform/contact-leads/${row.id}/handled`)
+      .set(...authHeader(superAdmin.token));
     expect([200, 201]).toContain(ok.status);
     expect((await rows())[0].status).toBe('handled');
-    const [second] = (await rows()).filter((r: { status: string }) => r.status === 'new');
-    const viaCs = await http().post(`${API}/platform/contact-leads/${second.id}/handled`).set(...authHeader(support.token));
+    const [second] = (await rows()).filter(
+      (r: { status: string }) => r.status === 'new',
+    );
+    const viaCs = await http()
+      .post(`${API}/platform/contact-leads/${second.id}/handled`)
+      .set(...authHeader(support.token));
     expect([200, 201]).toContain(viaCs.status);
-    expect((await http().post(`${API}/platform/contact-leads/${second.id}/handled`).set(...authHeader(owner.token))).status).toBe(403);
+    expect(
+      (
+        await http()
+          .post(`${API}/platform/contact-leads/${second.id}/handled`)
+          .set(...authHeader(owner.token))
+      ).status,
+    ).toBe(403);
 
     const missing = await http()
       .post(`${API}/platform/contact-leads/${randomUUID()}/handled`)
       .set(...authHeader(superAdmin.token));
     expect(missing.status).toBe(404);
+  });
+
+  it('persists each of the five categories and returns it to platform admins (list, filter, detail)', async () => {
+    const subjects = [
+      'demo',
+      'pricing',
+      'support',
+      'partnership',
+      'other',
+    ] as const;
+    const catEmail = `${marker}-cat@prospect.test`;
+    const xss =
+      '<img src=x onerror=alert(1)> <script>alert(1)</script> مرحبا — رسالة طويلة';
+    try {
+      for (const subject of subjects) {
+        const res = await http()
+          .post(`${API}/public/contact`)
+          .send(
+            body({
+              email: catEmail,
+              subject,
+              phone: '+966501234567',
+              facilityName: `Clinic ${subject}`,
+              message: `${marker} ${subject} ${xss}`,
+            }),
+          );
+        expect(res.status).toBe(201);
+        expect(res.body).toEqual({ received: true, subject });
+      }
+      const stored = await e2e.dataSource.query(
+        `SELECT * FROM contact_leads WHERE email = $1`,
+        [catEmail],
+      );
+      expect(stored.map((r: { subject: string }) => r.subject).sort()).toEqual(
+        [...subjects].sort(),
+      );
+
+      for (const role of [superAdmin, support]) {
+        for (const subject of subjects) {
+          const list = await http()
+            .get(`${API}/platform/contact-leads?subject=${subject}&limit=100`)
+            .set(...authHeader(role.token));
+          expect(list.status).toBe(200);
+          const mine = list.body.data.filter(
+            (l: { email: string }) => l.email === catEmail,
+          );
+          expect(mine).toHaveLength(1);
+          expect(mine[0]).toMatchObject({
+            subject,
+            phone: expect.any(String),
+            facility_name: `Clinic ${subject}`,
+          });
+          const detail = await http()
+            .get(`${API}/platform/contact-leads/${mine[0].id}`)
+            .set(...authHeader(role.token));
+          expect(detail.status).toBe(200);
+          expect(detail.body.subject).toBe(subject);
+          // stored verbatim (escaping is the renderer's job), Arabic preserved
+          expect(detail.body.message).toContain('<script>alert(1)</script>');
+          expect(detail.body.message).toContain('مرحبا');
+        }
+      }
+      expect(
+        (
+          await http()
+            .get(`${API}/platform/contact-leads?subject=bogus`)
+            .set(...authHeader(superAdmin.token))
+        ).status,
+      ).toBe(400);
+      expect(
+        (await http().get(`${API}/platform/contact-leads/${stored[0].id}`))
+          .status,
+      ).toBe(401);
+      expect(
+        (
+          await http()
+            .get(`${API}/platform/contact-leads/${stored[0].id}`)
+            .set(...authHeader(owner.token))
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await http()
+            .get(`${API}/platform/contact-leads/${randomUUID()}`)
+            .set(...authHeader(superAdmin.token))
+        ).status,
+      ).toBe(404);
+    } finally {
+      await e2e.dataSource
+        .query(`DELETE FROM contact_leads WHERE email = $1`, [catEmail])
+        .catch(() => undefined);
+    }
   });
 });

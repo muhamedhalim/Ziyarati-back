@@ -21,6 +21,10 @@ import { AnalyticsAggregationService } from '../analytics/analytics-aggregation.
 import { PeopleAnalyticsService } from '../analytics/people/people-analytics.service';
 import { QueryAdvancedAnalyticsDto } from '../analytics/dto/query-advanced-analytics.dto';
 import { PERMISSION } from '../../rbac/rbac.constants';
+import { FinancialAnalyticsService } from '../analytics/financial-analytics.service';
+import { ExpenseQueryService } from '../expenses/expense-query.service';
+import { CompensationLedgerService } from '../staff/compensation/compensation-ledger.service';
+import { TreasuryQueryService } from '../treasury/treasury-query.service';
 
 import {
   ExportRegistryEntry,
@@ -38,10 +42,17 @@ import {
 } from './advanced-report.workbook';
 import { ReportExportAuditService } from './report-export-audit.service';
 import {
+  FINANCE_EXPORT_REGISTRY,
+  isFinanceExportKey,
+  type FinanceExportKey,
+} from './finance-export-registry';
+import { buildFinanceExportSheets } from './finance-export.workbook';
+import {
   exportConcurrencyCapPerTenant,
   exportPendingCapPerTenant,
   exportRetentionDays,
   exportSyncRowThreshold,
+  financeExportRowCap,
 } from './report-export.constants';
 
 const XLSX_MIME =
@@ -102,6 +113,10 @@ export class ReportExportService {
     private readonly queue: QueueService,
     private readonly audit: ReportExportAuditService,
     private readonly people: PeopleAnalyticsService,
+    private readonly financeAnalytics: FinancialAnalyticsService,
+    private readonly expenseQuery: ExpenseQueryService,
+    private readonly compensationLedger: CompensationLedgerService,
+    private readonly treasuryQuery: TreasuryQueryService,
   ) {}
 
   /** Reporting currency + timezone for a run — the same ones the on-screen tables use. */
@@ -141,6 +156,9 @@ export class ReportExportService {
   ): Promise<ExportRequestResult> {
     if (input.report === ADVANCED_REPORT_KEY) {
       return this.requestAdvancedReport(tenantId, user, input);
+    }
+    if (isFinanceExportKey(input.report)) {
+      return this.requestFinanceExport(tenantId, user, input.report, input);
     }
     const { entry, format, filters } = await this.validateRequest(input);
 
@@ -327,6 +345,62 @@ export class ReportExportService {
       kind: 'sync',
       buffer,
       filename: `${ADVANCED_REPORT_KEY}_${range.from}_${range.to}.xlsx`,
+      contentType: XLSX_MIME,
+    };
+  }
+
+  /**
+   * The five finance exports (spec 018, T118). Built in the request for THIS caller from the
+   * same service methods the screens call, so the file carries exactly the caller's branch scope
+   * and the compensation columns only a `compensation.read` holder sees (OD-13). The entry's
+   * permission is required IN ADDITION to `reports.export`: that alone exports no finance data.
+   */
+  private async requestFinanceExport(
+    tenantId: string,
+    user: AuthenticatedUser,
+    key: FinanceExportKey,
+    input: CreateExportInput,
+  ): Promise<ExportRequestResult> {
+    const entry = FINANCE_EXPORT_REGISTRY[key];
+    if (!user.permissions.includes(entry.permission)) {
+      throw new AppError(ErrorCode.PERMISSION_DENIED, {
+        message: `Exporting "${entry.label}" requires ${entry.permission}`,
+      });
+    }
+    const format = input.format ?? 'XLSX';
+    if (format !== 'XLSX') {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, {
+        message: `Report "${key}" does not support the "${format}" format`,
+      });
+    }
+    const filters = await this.parseFilters(entry.argsDto, input.filters);
+
+    const auditId = randomUUID();
+    await this.audit.recordRequested(tenantId, auditId, key, filters, user.id);
+    const sheets = await buildFinanceExportSheets(
+      key,
+      {
+        finance: this.financeAnalytics,
+        expenses: this.expenseQuery,
+        compensation: this.compensationLedger,
+        treasury: this.treasuryQuery,
+      },
+      { tenantId, user, filters, rowCap: financeExportRowCap() },
+    );
+    const { buffer, rowCount } = await this.xlsx.writeSheetsToBuffer(sheets);
+    await this.audit.recordCompleted(
+      tenantId,
+      auditId,
+      key,
+      filters,
+      rowCount,
+      user.id,
+    );
+    const stamp = [filters.from, filters.to].filter(Boolean).join('_');
+    return {
+      kind: 'sync',
+      buffer,
+      filename: `${key}${stamp ? `_${stamp}` : ''}.xlsx`,
       contentType: XLSX_MIME,
     };
   }

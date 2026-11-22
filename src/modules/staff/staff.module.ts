@@ -33,6 +33,7 @@ import { WorkingHoursController } from './working-hours.controller';
 import { AuthModule } from '../auth/auth.module';
 import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
 import { StorageModule } from '../storage/storage.module';
+import { StaffCompensationModule } from './compensation/staff-compensation.module';
 import { StaffImportController } from './staff-import.controller';
 import { StaffImportService } from './staff-import.service';
 
@@ -79,6 +80,7 @@ import { StaffImportService } from './staff-import.service';
     AuthModule,
     SubscriptionBillingModule,
     StorageModule,
+    StaffCompensationModule,
   ],
   controllers: [StaffImportController, StaffController, WorkingHoursController],
   providers: [

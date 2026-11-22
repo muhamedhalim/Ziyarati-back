@@ -11,11 +11,9 @@ import { Customer } from '../../entities/CRM/Customer';
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import {
   AppointmentStatus,
-  InvoicePaymentStatus,
   QueueState,
 } from '../../entities/enums';
 import { fromCents, toCents } from '../../common/utils/money.util';
-import { balanceDueCents } from '../payments/invoice-collection';
 import { AppError, ErrorCode } from '../../common/errors';
 import {
   AppointmentsService,
@@ -619,9 +617,10 @@ export class PatientQueueService {
       payment_status: string;
       total_amount: string;
       paid_amount: string;
+      balance_due: string;
     }> = await this.entries.manager.query(
       `SELECT "appointmentId" AS appointment_id, "id", "invoice_number", "payment_status",
-              "total_amount", "paid_amount"
+              "total_amount", "paid_amount", "balance_due"
          FROM "invoices"
         WHERE "tenantId" = $1 AND "appointmentId" = ANY($2::uuid[])
           AND "source" <> 'MANUAL' AND "status" <> 'VOID' AND "deleted_at" IS NULL`,
@@ -639,13 +638,7 @@ export class PatientQueueService {
             paymentStatus: r.payment_status,
             total: fromCents(total),
             paid: fromCents(paid),
-            balanceDue: fromCents(
-              balanceDueCents(
-                r.payment_status as InvoicePaymentStatus,
-                total,
-                paid,
-              ),
-            ),
+            balanceDue: fromCents(toCents(r.balance_due)),
           },
         ];
       }),

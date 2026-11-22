@@ -24,8 +24,10 @@ export class PublicContactController {
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Submit a Contact Us enquiry (anonymous)' })
-  async submit(@Body() dto: SubmitContactDto): Promise<{ received: true }> {
+  async submit(
+    @Body() dto: SubmitContactDto,
+  ): Promise<{ received: true; subject: SubmitContactDto['subject'] }> {
     await this.leads.submit(dto);
-    return { received: true };
+    return { received: true, subject: dto.subject };
   }
 }

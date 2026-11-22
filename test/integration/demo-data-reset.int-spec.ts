@@ -23,6 +23,7 @@ import {
 } from '../../src/maintenance/demo-reset/demo-data-reset';
 import { loadPlannerSchema } from '../../src/modules/data-governance/tenant-offboarding.catalog';
 import { buildTenantDeletionPlan } from '../../src/modules/data-governance/tenant-offboarding.plan';
+import { FINANCE_SPECIFIC, seedFinanceParents } from './support/finance-seed';
 import { PgFactory, type World } from './support/pg-factory';
 
 const TEST_DB =
@@ -100,7 +101,9 @@ async function seed(w: World, plan: { table: string }[], day0: number) {
     sales_activities: { prospect_name: 'Prospect', type: 'visit' },
     sales_clinic_assignments: { kind: 'acquired' },
     waitlist_entries: { state: 'CANCELLED' },
+    ...FINANCE_SPECIFIC,
   };
+  await seedFinanceParents(w);
   await w.make('appointments', {
     start_at: day(day0),
     end_at: new Date(day(day0).getTime() + 1_800_000),

@@ -30,6 +30,7 @@ import { CampaignScheduledLaunchService } from '../../modules/campaigns/campaign
 import { FreeAccessNoticeService } from '../../modules/subscription-billing/free-access-notice.service';
 import { TrialEngagementService } from '../../modules/subscription-billing/trial-engagement.service';
 import { ServicePromotionSweepService } from '../../modules/services/service-promotion-sweep.service';
+import { RecurringExpenseGeneratorService } from '../../modules/expenses/recurring-expense-generator.service';
 
 /** See `NotificationsProcessor`'s identical reap lock — same reasoning, own key. */
 const WAITLIST_EXPIRY_LOCK_KEY = 'lock:waitlist-expiry';
@@ -57,6 +58,10 @@ const SCHEDULED_LAUNCH_LOCK_KEY = 'lock:campaigns-scheduled-launch';
 const SCHEDULED_LAUNCH_LOCK_TTL_MS = 55_000;
 const BIRTHDAY_GREETINGS_LOCK_KEY = 'lock:birthday-greetings';
 const BIRTHDAY_GREETINGS_LOCK_TTL_MS = 60_000;
+
+/** Recurring-expense generator (daily). Same M5 reasoning, own key; each rule-period is its own transaction. */
+const RECURRING_EXPENSES_LOCK_KEY = 'lock:recurring-expenses';
+const RECURRING_EXPENSES_LOCK_TTL_MS = 600_000;
 
 /** Free-access expiry-warning sweep. Same M5 reasoning, own key. */
 const FREE_ACCESS_EXPIRY_SWEEP_LOCK_KEY = 'lock:free-access-expiry-sweep';
@@ -164,6 +169,8 @@ export class PlatformProcessor extends WorkerHost {
     @Optional()
     private readonly promotionSweep?: ServicePromotionSweepService,
     @Optional() private readonly retention?: RetentionService,
+    @Optional()
+    private readonly recurringExpenses?: RecurringExpenseGeneratorService,
   ) {
     super();
   }
@@ -198,6 +205,8 @@ export class PlatformProcessor extends WorkerHost {
         return this.processTrialMessage(job);
       case JOB.PLATFORM_SERVICE_PROMOTION_SWEEP:
         return this.processPromotionSweep();
+      case JOB.PLATFORM_RECURRING_EXPENSES:
+        return this.processRecurringExpenses();
       case JOB.PLATFORM_LOG_CLEANUP:
       default:
         // Default preserves the pre-existing behaviour for any job enqueued
@@ -273,6 +282,29 @@ export class PlatformProcessor extends WorkerHost {
     const result = await this.promotionSweep.sweep();
     this.metrics.setWorkerHeartbeat('platform.servicePromotionSweep');
     return result;
+  }
+
+  /**
+   * Same M5 shape as the sweeps above: a lock-guarded run, a heartbeat only when it
+   * COMPLETED. A run that overlaps another is skipped; the per-period source key
+   * means even a duplicate run could not create a second expense.
+   */
+  private async processRecurringExpenses() {
+    if (!this.recurringExpenses) return { skipped: true };
+    const outcome = await withLock(
+      this.lock,
+      RECURRING_EXPENSES_LOCK_KEY,
+      RECURRING_EXPENSES_LOCK_TTL_MS,
+      async () => {
+        const result = await this.recurringExpenses!.run();
+        this.logger.log(
+          `recurring expenses: rules=${result.rules} created=${result.created} skipped=${result.skipped} failed=${result.failed}`,
+        );
+        this.metrics.setWorkerHeartbeat('platform.recurringExpenses');
+        return result;
+      },
+    );
+    return outcome.ran ? outcome.value : { skipped: true };
   }
 
   /** Same M5 shape as `processFreeAccessExpirySweep`: a skipped run logs and does not heartbeat; a completed run always does. */

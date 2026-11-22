@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
@@ -10,6 +10,14 @@ import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppointmentStatus } from '../../entities/enums';
 
 import { AppError, ErrorCode } from '../../common/errors';
+import { MetricsService } from '../../metrics/metrics.service';
+import { todayInZone } from '../analytics/analytics.constants';
+import { queryReportingTimezone } from '../analytics/reporting-timezone.sql';
+import { createHash } from 'crypto';
+import { toCents } from '../../common/utils/money.util';
+import { CompensationAgreementsService } from './compensation/compensation-agreements.service';
+import { readAgreementInForce } from './compensation/compensation-earning';
+import { termValueUnits } from './compensation/compensation-calc';
 import { CreateCommissionDto } from './dto/create-commission.dto';
 import { CommissionSummaryQueryDto } from './dto/commission-summary.query.dto';
 
@@ -25,6 +33,8 @@ import { CommissionSummaryQueryDto } from './dto/commission-summary.query.dto';
  */
 @Injectable()
 export class StaffCommissionService {
+  private readonly logger = new Logger(StaffCommissionService.name);
+
   constructor(
     @InjectRepository(StaffCommission)
     private readonly commissions: Repository<StaffCommission>,
@@ -32,23 +42,76 @@ export class StaffCommissionService {
     private readonly staff: Repository<StaffProfile>,
     @InjectRepository(Appointment)
     private readonly appointments: Repository<Appointment>,
+    private readonly agreements: CompensationAgreementsService,
+    private readonly metrics: MetricsService,
   ) {}
 
+  /**
+   * DEPRECATED adapter (spec 018, R10, T100). The legacy rule is still stored (the
+   * legacy commission summary keeps answering for pre-go-live dates), and the same
+   * call now ALSO creates a compensation agreement version effective today in the
+   * same transaction: the current version's terms and amounts, with this rule
+   * replacing the term of its scope. The response shape is unchanged. A different
+   * version already starting today answers 409 (versions are immutable, OD-8), and
+   * then nothing is stored.
+   */
   async create(
     tenantId: string,
     staffId: string,
     dto: CreateCommissionDto,
+    actorId: string | null = null,
   ): Promise<StaffCommission> {
     await this.assertStaff(tenantId, staffId);
+    this.logger.warn(
+      `[deprecated] POST /staff/:id/commissions used (tenant=${tenantId}); use POST /compensation/agreements`,
+    );
+    this.metrics.recordCompensationLegacyAdapterCall();
 
-    const row = this.commissions.create({
-      staff: { id: staffId } as StaffProfile,
-      tenant: { id: tenantId } as Tenant,
-      service: dto.serviceId ? ({ id: dto.serviceId } as Service) : undefined,
-      commission_type: dto.commissionType,
-      commission_value: dto.commissionValue,
+    return this.commissions.manager.transaction(async (m) => {
+      const row = await m.getRepository(StaffCommission).save(
+        m.getRepository(StaffCommission).create({
+          staff: { id: staffId } as StaffProfile,
+          tenant: { id: tenantId } as Tenant,
+          service: dto.serviceId ? ({ id: dto.serviceId } as Service) : undefined,
+          commission_type: dto.commissionType,
+          commission_value: dto.commissionValue,
+        }),
+      );
+
+      const kind = dto.commissionType === CommissionType.PERCENT ? 'PERCENT' : 'FIXED_PER_LINE';
+      const scope = dto.serviceId ? 'SERVICE' : 'DEFAULT';
+      const today = todayInZone(await queryReportingTimezone(m, tenantId));
+      const current = await readAgreementInForce(m, tenantId, staffId, today);
+      const kept = (current?.terms ?? [])
+        .filter((t) => !(t.scope === scope && t.serviceId === (dto.serviceId ?? null)))
+        .map((t) => ({
+          scope: t.scope,
+          serviceId: t.serviceId,
+          kind: t.kind,
+          units: t.valueUnits,
+        }));
+      await this.agreements.createWithin(m, tenantId, {
+        staffId,
+        effectiveFrom: today,
+        currency: current?.currency,
+        terms: [
+          ...kept,
+          {
+            scope,
+            serviceId: dto.serviceId ?? null,
+            kind,
+            units: termValueUnits(kind, dto.commissionValue),
+          },
+        ],
+        periodicCents: current?.periodicCents ?? null,
+        minimumCents: current?.minimumCents ?? null,
+        reason: 'Commission rule added through the deprecated commissions route',
+        source: 'LEGACY_API',
+        actorId,
+        keyHash: createHash('sha256').update(`legacy:${row.id}`).digest('hex').slice(0, 32),
+      });
+      return row;
     });
-    return this.commissions.save(row);
   }
 
   async list(tenantId: string, staffId: string): Promise<StaffCommission[]> {

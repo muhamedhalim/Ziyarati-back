@@ -1,3 +1,4 @@
+import { recordCounterPaymentMovement } from '../treasury/treasury-hooks';
 import { EntityManager } from 'typeorm';
 
 import { AppointmentHistory } from '../../entities/Calendar&Appointments/AppointmentHistory';
@@ -69,40 +70,159 @@ export interface InvoiceBalance {
   currency: string;
 }
 
-/** The pure collection-state rule (see the plan's transition table). */
-export function derivePaymentStatus(input: {
+/**
+ * The ONE collection-state rule (spec 018, R4 / Q2 / OD-2, task T038).
+ *
+ * All figures are integer cents:
+ *  - `paid`     Σ captured payments, gross;
+ *  - `refunded` Σ successful refunds (the payments' `refunded_amount` mirror);
+ *  - `returned` the part of `refunded` classified RETURN when it completed
+ *                (the invoice was NOT fully paid: money went back, it is still
+ *                owed — a collection reversal). The rest is a CREDIT (the invoice
+ *                was fully paid: a sale was given back, nothing new is owed);
+ *                legacy refunds without a classification count as credits.
+ *
+ *   held       = paid − refunded                       (money still held)
+ *   balanceDue = max(total − credited − (paid − returned), 0)
+ *
+ * Statuses: PAID (nothing owed, nothing credited back), PARTIALLY_PAID (owes and
+ * holds some), UNPAID (owes and holds nothing — never paid, or everything went
+ * back as a RETURN), PARTIALLY_REFUNDED / REFUNDED (credited back, nothing owed),
+ * INSURANCE (insured and untouched).
+ */
+export interface InvoiceCollectionInput {
   totalCents: number;
-  netCents: number;
-  anyRefund: boolean;
+  paidCents: number;
+  refundedCents: number;
+  returnedCents: number;
   insured: boolean;
-}): InvoicePaymentStatus {
-  const { totalCents, netCents, anyRefund, insured } = input;
-  if (insured && netCents === 0 && !anyRefund) {
-    return InvoicePaymentStatus.INSURANCE;
-  }
-  if (netCents >= totalCents && !(anyRefund && netCents === 0)) {
-    return InvoicePaymentStatus.PAID;
-  }
-  if (anyRefund) {
-    return netCents > 0
-      ? InvoicePaymentStatus.PARTIALLY_REFUNDED
-      : InvoicePaymentStatus.REFUNDED;
-  }
-  return netCents > 0
-    ? InvoicePaymentStatus.PARTIALLY_PAID
-    : InvoicePaymentStatus.UNPAID;
+  /** VOID and DRAFT invoices are not receivables. */
+  excludedFromReceivables?: boolean;
 }
 
-/** Outstanding amount in cents: only an unpaid / partly paid invoice has one. */
-export function balanceDueCents(
-  status: InvoicePaymentStatus,
-  totalCents: number,
-  netCents: number,
-): number {
-  return status === InvoicePaymentStatus.UNPAID ||
-    status === InvoicePaymentStatus.PARTIALLY_PAID
-    ? Math.max(totalCents - netCents, 0)
-    : 0;
+export interface InvoiceCollection {
+  paymentStatus: InvoicePaymentStatus;
+  /** Money still held for the invoice (what `invoices.paid_amount` stores). */
+  heldCents: number;
+  /** What the patient still owes (what `invoices.balance_due` stores). */
+  balanceDueCents: number;
+}
+
+export function deriveInvoiceCollection(
+  input: InvoiceCollectionInput,
+): InvoiceCollection {
+  const totalCents = Math.max(input.totalCents, 0);
+  const paidCents = Math.max(input.paidCents, 0);
+  const refundedCents = Math.min(Math.max(input.refundedCents, 0), paidCents);
+  const returnedCents = Math.min(Math.max(input.returnedCents, 0), refundedCents);
+  const creditedCents = refundedCents - returnedCents;
+  const heldCents = paidCents - refundedCents;
+
+  const dueCents = Math.max(
+    totalCents - creditedCents - (paidCents - returnedCents),
+    0,
+  );
+
+  let paymentStatus: InvoicePaymentStatus;
+  if (input.insured && heldCents === 0 && refundedCents === 0) {
+    paymentStatus = InvoicePaymentStatus.INSURANCE;
+  } else if (dueCents > 0) {
+    paymentStatus =
+      heldCents > 0
+        ? InvoicePaymentStatus.PARTIALLY_PAID
+        : InvoicePaymentStatus.UNPAID;
+  } else if (creditedCents === 0) {
+    paymentStatus = InvoicePaymentStatus.PAID;
+  } else {
+    paymentStatus =
+      heldCents > 0
+        ? InvoicePaymentStatus.PARTIALLY_REFUNDED
+        : InvoicePaymentStatus.REFUNDED;
+  }
+
+  const owes =
+    paymentStatus !== InvoicePaymentStatus.INSURANCE &&
+    !input.excludedFromReceivables;
+  return {
+    paymentStatus,
+    heldCents,
+    balanceDueCents: owes ? dueCents : 0,
+  };
+}
+
+/**
+ * What a refund did to its invoice (spec 018, OD-2 / OD-12, `refunds.invoice_effect`):
+ *
+ *  - `CREDIT` — the invoice owed nothing when the refund completed, so the refund
+ *    gives a sale back (a *sales refund*; nothing is owed afterwards);
+ *  - `RETURN` — the invoice was not fully paid, so the refund only returns money
+ *    already collected and the amount stays owed (a *collection reversal*).
+ *
+ * Pure rule over integer cents, shared with the receivable (balance-due) rule:
+ * `balanceDue = max(total − credits − (paid − returned), 0)`, where `credits`
+ * are the earlier refunds that were credits (legacy NULL counts as a credit) and
+ * `returned` the earlier ones that were returns.
+ */
+export function balanceDueBeforeRefundCents(input: {
+  totalCents: number;
+  paidCents: number;
+  creditedCents: number;
+  returnedCents: number;
+}): number {
+  const { totalCents, paidCents, creditedCents, returnedCents } = input;
+  return Math.max(
+    totalCents - creditedCents - (paidCents - returnedCents),
+    0,
+  );
+}
+
+/**
+ * Classifies a refund that is completing NOW against its invoice. Locks the
+ * invoice row (the same lock order `syncInvoiceBalance` takes right after, under
+ * the caller's payment lock), reads the dated facts in ONE statement and applies
+ * {@link balanceDueBeforeRefundCents}. `excludeRefundId` is the completing
+ * refund itself.
+ */
+export async function refundInvoiceEffect(
+  manager: EntityManager,
+  tenantId: string,
+  invoiceId: string,
+  excludeRefundId: string,
+): Promise<'CREDIT' | 'RETURN' | null> {
+  const [row]: Array<{
+    total: string;
+    paid: string;
+    credited: string;
+    returned: string;
+  }> = await manager.query(
+    `SELECT i."total_amount" AS total,
+            COALESCE((SELECT SUM(p."amount") FROM "payments" p
+                       WHERE p."tenantId" = $2 AND p."invoiceId" = i."id"
+                         AND p."deleted_at" IS NULL
+                         AND p."status" IN (${CAPTURED_PAYMENT_STATUSES_SQL})), 0) AS paid,
+            COALESCE((SELECT SUM(r."amount") FROM "refunds" r
+                        JOIN "payments" p ON p."id" = r."paymentId"
+                       WHERE r."tenantId" = $2 AND p."invoiceId" = i."id"
+                         AND r."status" = 'SUCCEEDED' AND r."id" <> $3
+                         AND (r."invoice_effect" IS NULL OR r."invoice_effect" = 'CREDIT')), 0) AS credited,
+            COALESCE((SELECT SUM(r."amount") FROM "refunds" r
+                        JOIN "payments" p ON p."id" = r."paymentId"
+                       WHERE r."tenantId" = $2 AND p."invoiceId" = i."id"
+                         AND r."status" = 'SUCCEEDED' AND r."id" <> $3
+                         AND r."invoice_effect" = 'RETURN'), 0) AS returned
+       FROM "invoices" i
+      WHERE i."id" = $1 AND i."tenantId" = $2
+        FOR UPDATE OF i`,
+    [invoiceId, tenantId, excludeRefundId],
+  );
+  if (!row) return null;
+  const due = balanceDueBeforeRefundCents({
+    totalCents: toCents(row.total),
+    paidCents: toCents(row.paid),
+    creditedCents: toCents(row.credited),
+    returnedCents: toCents(row.returned),
+  });
+  return due === 0 ? 'CREDIT' : 'RETURN';
 }
 
 /**
@@ -187,10 +307,22 @@ export async function syncInvoiceBalance(
     );
   }
 
-  const [agg]: Array<{ net: string; refunded: boolean }> = await manager.query(
+  const [agg]: Array<{
+    net: string;
+    paid: string;
+    refunded: string;
+    returned: string;
+  }> = await manager.query(
     `SELECT COALESCE(SUM(CASE WHEN p."status" IN (${COLLECTED_PAYMENT_STATUSES_SQL})
                               THEN ${NET_COLLECTED_SQL} ELSE 0 END), 0) AS net,
-            COALESCE(BOOL_OR(p."refunded_amount" > 0), false) AS refunded
+            COALESCE(SUM(p."amount"), 0) AS paid,
+            COALESCE(SUM(p."refunded_amount"), 0) AS refunded,
+            COALESCE((SELECT SUM(r."amount") FROM "refunds" r
+                        JOIN "payments" rp ON rp."id" = r."paymentId"
+                       WHERE r."tenantId" = $1 AND rp."invoiceId" = $2
+                         AND rp."deleted_at" IS NULL
+                         AND r."status" = 'SUCCEEDED'
+                         AND r."invoice_effect" = 'RETURN'), 0) AS returned
        FROM "payments" p
       WHERE p."tenantId" = $1 AND p."invoiceId" = $2 AND p."deleted_at" IS NULL
         AND p."status" IN (${CAPTURED_PAYMENT_STATUSES_SQL})`,
@@ -198,13 +330,19 @@ export async function syncInvoiceBalance(
   );
 
   const totalCents = toCents(inv.total_amount);
-  const netCents = toCents(agg.net);
-  const paymentStatus = derivePaymentStatus({
+  const excluded =
+    inv.status === InvoiceStatus.VOID || inv.status === InvoiceStatus.DRAFT;
+  const collection = deriveInvoiceCollection({
     totalCents,
-    netCents,
-    anyRefund: agg.refunded,
+    paidCents: toCents(agg.paid),
+    refundedCents: toCents(agg.refunded),
+    returnedCents: toCents(agg.returned),
     insured: inv.appt_payment_status === AppointmentPaymentStatus.INSURANCE,
+    excludedFromReceivables: excluded,
   });
+  const { paymentStatus } = collection;
+  // `paid_amount` keeps its meaning: the money still held for the invoice.
+  const netCents = toCents(agg.net);
 
   // `status` keeps its existing enum: PAID / REFUNDED mirror the collection
   // state, VOID is never touched, a DRAFT hand-made invoice stays DRAFT.
@@ -221,9 +359,17 @@ export async function syncInvoiceBalance(
   await manager.query(
     `UPDATE "invoices"
         SET "paid_amount" = $3, "payment_status" = $4::text, "status" = $5,
+            "balance_due" = $6,
             "paid_at" = CASE WHEN $4::text = 'PAID' THEN COALESCE("paid_at", now()) ELSE NULL END
       WHERE "id" = $1 AND "tenantId" = $2`,
-    [invoiceId, tenantId, fromCents(netCents), paymentStatus, status],
+    [
+      invoiceId,
+      tenantId,
+      fromCents(netCents),
+      paymentStatus,
+      status,
+      fromCents(collection.balanceDueCents),
+    ],
   );
 
   // The booking's own payment axis follows only the fully-paid transition; a
@@ -245,7 +391,7 @@ export async function syncInvoiceBalance(
     invoiceId,
     totalAmount: fromCents(totalCents),
     paidAmount: fromCents(netCents),
-    balanceDue: fromCents(balanceDueCents(paymentStatus, totalCents, netCents)),
+    balanceDue: fromCents(collection.balanceDueCents),
     paymentStatus,
     status,
     currency: inv.currency,
@@ -535,6 +681,10 @@ export async function recordCounterPayment(
     idempotencyKey: string;
     actorUserId: string | null;
     note?: string;
+    /** Treasury (spec 018, T060): where a CARD payment lands (default: the clinic's default bank). */
+    treasuryAccountId?: string;
+    /** Treasury: the branch whose cash box takes cash for an invoice with no branch. */
+    branchId?: string;
     /** Branch / ownership check, run on the locked invoice before anything is written. */
     assertAccess?: (inv: { branchId: string | null }) => void | Promise<void>;
   },
@@ -705,6 +855,21 @@ export async function recordCounterPayment(
       }),
     ],
   );
+
+  // 5b. The treasury movement, in this same transaction (spec 018, T060): a counter
+  //     payment is never recorded without its cash-box / bank inflow (once tracking has started).
+  await recordCounterPaymentMovement(manager, {
+    tenantId,
+    paymentId,
+    method,
+    amountCents,
+    currency: inv.currency,
+    invoiceBranchId: inv.branchId,
+    requestedBranchId: args.branchId ?? null,
+    treasuryAccountId: args.treasuryAccountId ?? null,
+    paidAt: inserted[0].paid_at,
+    actorUserId,
+  });
 
   // 6. Re-derive the invoice (and the booking's payment axis) from the rows.
   const balance = await syncInvoiceBalance(manager, tenantId, invoiceId);

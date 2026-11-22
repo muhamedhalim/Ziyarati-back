@@ -91,10 +91,12 @@ export class CreateAppointmentDto {
   source?: AppointmentSource;
 
   @ApiPropertyOptional({
-    description: 'ISO-4217 currency code for the appointment total. Defaults to `USD`.',
+    description:
+      'DEPRECATED and ignored: the booking currency is always the clinic currency (set by the server). A different value is logged and discarded; a later release will reject it.',
     example: 'SAR',
     minLength: 3,
     maxLength: 3,
+    deprecated: true,
   })
   @IsOptional()
   @IsString()

@@ -26,11 +26,16 @@ import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { AppError, ErrorCode } from '../../common/errors';
 import {
-  COLLECTED_AT_SQL,
   querySalesByBranch,
   querySalesByChannel,
 } from '../consultation-sales/consultation-sales.service';
 import { CLINIC_REVENUE_PURPOSES } from '../payments/payments.constants';
+import {
+  queryCollectedRevenueBuckets,
+  queryCollectedRevenueByStaff,
+  queryCollectedRevenueNet,
+  queryOtherCurrencyCollected,
+} from '../payments/collected-revenue.sql';
 
 import {
   ACTIVE_CONVERSATION_WINDOW_DAYS,
@@ -43,6 +48,7 @@ import {
   monthRangeInZone,
   round2,
 } from './analytics.constants';
+import { queryReportingTimezone } from './reporting-timezone.sql';
 import {
   COLLECTED_PAYMENT_STATUSES,
   NET_COLLECTED_SQL,
@@ -161,21 +167,6 @@ export interface MonthlyExtras {
 export { COLLECTED_PAYMENT_STATUSES, NET_COLLECTED_SQL };
 
 /**
- * The branch a payment belongs to: its own `branchId`, else the branch of the
- * appointment it pays for (`apptAlias` must be joined on `p.appointment`).
- * Many payment writers only stamp the appointment, so filtering on
- * `p.branchId` alone silently drops their revenue from every branch view.
- */
-/**
- * When a collected payment counts. Every live path that marks a payment PAID
- * also stamps `paid_at`; rows without one are legacy/imported data. Rather
- * than silently dropping them from every dated figure (while the all-time
- * KPI still counts them), they fall back to `created_at`. The range check is
- * written as an OR so the `paid_at` index stays usable for normal rows.
- */
-export const PAID_AT_SQL = COLLECTED_AT_SQL;
-
-/**
  * `tz` as a SQL string literal for `AT TIME ZONE`. Inlined rather than bound
  * so the same bucket expression can appear in SELECT, GROUP BY and ORDER BY;
  * safe because only a runtime-validated IANA name (letters, digits, `_/+-`)
@@ -187,17 +178,13 @@ export function tzSql(tz: string): string {
   }
   return `'${tz}'`;
 }
-export const PAID_IN_RANGE_SQL =
-  '(p.paid_at BETWEEN :start AND :end OR (p.paid_at IS NULL AND p.created_at BETWEEN :start AND :end))';
-
-export const paymentBranchSql = (apptAlias: string): string =>
-  `COALESCE(p."branchId", ${apptAlias}."branchId")`;
-
 /**
- * Restricts a `payments` query (alias `p`) to the clinic's collected revenue:
+ * Restricts a `payments` query (alias `p`) to the clinic's collected payments:
  * collected statuses, clinic-owned purposes, and — when given — one currency.
- * The one place this filter lives, so every revenue figure on the analytics
- * page uses the same rule.
+ * Used ONLY to discover which currency a clinic charges in (a COUNT). Every
+ * collected-revenue SUM — gross, refunds, net — lives in
+ * `payments/collected-revenue.sql` (spec 018, R2): one authority, so no two
+ * screens can disagree.
  */
 function whereCollectedClinicRevenue<T extends object>(
   qb: SelectQueryBuilder<T>,
@@ -330,29 +317,7 @@ export class AnalyticsAggregationService {
    * default is `'UTC'` for most clinics simply because nobody set it.
    */
   async resolveReportingTimezone(tenantId: string): Promise<string> {
-    const rows: {
-      tenant_tz: string | null;
-      branch_tz: string | null;
-      n: string;
-    }[] = await this.branches.manager.query(
-      `SELECT t.default_timezone AS tenant_tz, b.timezone AS branch_tz, COUNT(b.id) AS n
-           FROM tenants t
-           LEFT JOIN branches b
-             ON b."tenantId" = t.id AND b.is_active = true AND b.deleted_at IS NULL
-          WHERE t.id = $1
-          GROUP BY t.default_timezone, b.timezone`,
-      [tenantId],
-    );
-    const branchZones = rows
-      .filter((r) => r.branch_tz && isValidTimeZone(r.branch_tz))
-      .sort(
-        (a, b) =>
-          Number(b.n) - Number(a.n) ||
-          (a.branch_tz as string).localeCompare(b.branch_tz as string),
-      );
-    if (branchZones.length > 0) return branchZones[0].branch_tz as string;
-    const tenantTz = rows[0]?.tenant_tz;
-    return isValidTimeZone(tenantTz) ? tenantTz : DEFAULT_REPORTING_TIMEZONE;
+    return queryReportingTimezone(this.branches.manager, tenantId);
   }
 
   // ─────────────────────────────── Branches ──────────────────────────────── //
@@ -631,38 +596,23 @@ export class AnalyticsAggregationService {
         .andWhere('b.id IN (:...branchIds)', { branchIds });
     }
 
-    const payQb = whereCollectedClinicRevenue(
-      this.payments
-        .createQueryBuilder('p')
-        .select(
-          `to_char(${PAID_AT_SQL} AT TIME ZONE ${tzSql(tz)}, 'YYYY-MM')`,
-          'month',
-        )
-        .addSelect(`COALESCE(SUM(${NET_COLLECTED_SQL}), 0)`, 'sum')
-        .innerJoin('p.tenant', 't')
-        .leftJoin('p.appointment', 'pa')
-        .where('t.id = :tenantId', { tenantId }),
-      currency,
-    )
-      .andWhere(PAID_IN_RANGE_SQL, { start, end })
-      .groupBy('month');
-    if (branchIds !== null) {
-      payQb.andWhere(`${paymentBranchSql('pa')} IN (:...branchIds)`, {
-        branchIds,
-      });
-    }
-
+    // Collected revenue per month: collections − refunds, a refund counting in
+    // the month it COMPLETED (spec 018, Q1) — the one authority.
     const [apptRows, payRows] = await Promise.all([
       apptQb.getRawMany<{ month: string; count: string }>(),
-      payQb.getRawMany<{ month: string; sum: string }>(),
+      queryCollectedRevenueBuckets(
+        this.payments,
+        { tenantId, currency, window: { start, end }, branchIds },
+        `to_char(e.event_at AT TIME ZONE ${tzSql(tz)}, 'YYYY-MM')`,
+      ),
     ]);
     for (const r of apptRows) {
       const e = out.get(r.month);
       if (e) e.completed_appointments = Number(r.count);
     }
     for (const r of payRows) {
-      const e = out.get(r.month);
-      if (e) e.total_revenue = round2(Number(r.sum));
+      const e = out.get(r.bucket);
+      if (e) e.total_revenue = round2(r.sum);
     }
     return out;
   }
@@ -723,19 +673,12 @@ export class AnalyticsAggregationService {
     start: Date,
     end: Date,
   ): Promise<number> {
-    const row = await whereCollectedClinicRevenue(
-      this.payments
-        .createQueryBuilder('p')
-        .select(`COALESCE(SUM(${NET_COLLECTED_SQL}), 0)`, 'sum')
-        .innerJoin('p.tenant', 't')
-        .leftJoin('p.appointment', 'pa')
-        .where('t.id = :tenantId', { tenantId })
-        .andWhere(`${paymentBranchSql('pa')} = :branchId`, { branchId }),
+    return queryCollectedRevenueNet(this.payments, {
+      tenantId,
       currency,
-    )
-      .andWhere(PAID_IN_RANGE_SQL, { start, end })
-      .getRawOne<{ sum: string }>();
-    return round2(Number(row?.sum ?? 0));
+      window: { start, end },
+      branchIds: [branchId],
+    });
   }
 
   /**
@@ -775,15 +718,12 @@ export class AnalyticsAggregationService {
     tenantId: string,
     currency: string,
   ): Promise<number> {
-    const row = await whereCollectedClinicRevenue(
-      this.payments
-        .createQueryBuilder('p')
-        .select(`COALESCE(SUM(${NET_COLLECTED_SQL}), 0)`, 'sum')
-        .innerJoin('p.tenant', 't')
-        .where('t.id = :tenantId', { tenantId }),
+    return queryCollectedRevenueNet(this.payments, {
+      tenantId,
       currency,
-    ).getRawOne<{ sum: string }>();
-    return round2(Number(row?.sum ?? 0));
+      window: null,
+      branchIds: null,
+    });
   }
 
   private async sumAiTokens(tenantId: string): Promise<number> {
@@ -998,26 +938,17 @@ export class AnalyticsAggregationService {
     start: Date,
     end: Date,
   ): Promise<{ staffId: string; revenue: number }[]> {
-    let qb = whereCollectedClinicRevenue(
-      this.payments
-        .createQueryBuilder('p')
-        .innerJoin('p.tenant', 't')
-        .innerJoin('p.appointment', 'a')
-        .innerJoin('a.staff', 'staff')
-        .select('staff.id', 'staffId')
-        .addSelect(`COALESCE(SUM(${NET_COLLECTED_SQL}), 0)`, 'revenue')
-        .where('t.id = :tenantId', { tenantId }),
+    // Per practitioner of the paid visit; the branch is the money event's
+    // (payment branch, else visit branch — the same rule as every other view).
+    const rows = await queryCollectedRevenueByStaff(this.payments, {
+      tenantId,
       currency,
-    )
-      .andWhere(PAID_IN_RANGE_SQL, { start, end })
-      .groupBy('staff.id');
-
-    if (branchId) qb = qb.andWhere('a."branchId" = :branchId', { branchId });
-
-    const rows = await qb.getRawMany<{ staffId: string; revenue: string }>();
+      window: { start, end },
+      branchIds: branchId ? [branchId] : null,
+    });
     return rows.map((r) => ({
       staffId: r.staffId,
-      revenue: round2(Number(r.revenue)),
+      revenue: round2(r.revenue),
     }));
   }
 
@@ -1113,30 +1044,17 @@ export class AnalyticsAggregationService {
     end: Date,
     tz: string = DEFAULT_REPORTING_TIMEZONE,
   ): Promise<RevenueTrendDay[]> {
-    const dateExpr = `to_char(${PAID_AT_SQL} AT TIME ZONE ${tzSql(tz)}, 'YYYY-MM-DD')`;
-    let qb = whereCollectedClinicRevenue(
-      this.payments
-        .createQueryBuilder('p')
-        .innerJoin('p.tenant', 't')
-        .leftJoin('p.appointment', 'pa')
-        .select(dateExpr, 'date')
-        .addSelect(`COALESCE(SUM(${NET_COLLECTED_SQL}), 0)`, 'revenue')
-        .where('t.id = :tenantId', { tenantId }),
-      currency,
-    )
-      .andWhere(PAID_IN_RANGE_SQL, { start, end })
-      .groupBy(dateExpr)
-      .orderBy(dateExpr, 'ASC');
-
-    if (branchId) {
-      qb = qb.andWhere(`${paymentBranchSql('pa')} = :branchId`, { branchId });
-    }
-
-    const rows = await qb.getRawMany<{ date: string; revenue: string }>();
-    return rows.map((r) => ({
-      date: r.date,
-      revenue: round2(Number(r.revenue)),
-    }));
+    const rows = await queryCollectedRevenueBuckets(
+      this.payments,
+      {
+        tenantId,
+        currency,
+        window: { start, end },
+        branchIds: branchId ? [branchId] : null,
+      },
+      `to_char(e.event_at AT TIME ZONE ${tzSql(tz)}, 'YYYY-MM-DD')`,
+    );
+    return rows.map((r) => ({ date: r.bucket, revenue: round2(r.sum) }));
   }
 
   /**
@@ -1151,28 +1069,13 @@ export class AnalyticsAggregationService {
     start: Date,
     end: Date,
   ): Promise<{ count: number; amount: number }> {
-    let qb = whereCollectedClinicRevenue(
-      this.payments
-        .createQueryBuilder('p')
-        .innerJoin('p.tenant', 't')
-        .leftJoin('p.appointment', 'pa')
-        .select('COUNT(*)', 'count')
-        .addSelect(`COALESCE(SUM(${NET_COLLECTED_SQL}), 0)`, 'amount')
-        .where('t.id = :tenantId', { tenantId }),
-      null,
-    )
-      .andWhere('p.currency != :currency', { currency })
-      .andWhere(PAID_IN_RANGE_SQL, { start, end });
-
-    if (branchId) {
-      qb = qb.andWhere(`${paymentBranchSql('pa')} = :branchId`, { branchId });
-    }
-
-    const row = await qb.getRawOne<{ count: string; amount: string }>();
-    return {
-      count: Number(row?.count ?? 0),
-      amount: round2(Number(row?.amount ?? 0)),
-    };
+    const other = await queryOtherCurrencyCollected(this.payments, {
+      tenantId,
+      currency,
+      window: { start, end },
+      branchIds: branchId ? [branchId] : null,
+    });
+    return { count: other.count, amount: round2(other.amount) };
   }
 
   /**

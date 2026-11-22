@@ -181,12 +181,19 @@ describe('Visit checkout — HTTP e2e', () => {
         .expect(401);
     });
 
-    it('doctor, nurse and manager hold no payment.collect → 403 on preview and checkout', async () => {
+    it('doctor and nurse hold no payment.collect → 403 on preview and checkout', async () => {
       const v = await makeVisit(100);
-      for (const tok of [v.doctorToken, nurse, manager]) {
+      for (const tok of [v.doctorToken, nurse]) {
         await get(tok, `/appointments/${v.id}/checkout`).expect(403);
         await post(tok, `/appointments/${v.id}/checkout`, {}, 'k').expect(403);
       }
+    });
+
+    // Spec 018, OD-10 default: the Manager now runs the clinic's day-to-day money, so it holds
+    // payment.collect (granted by FinanceFoundation1730185000000). Authorisation passes.
+    it('the manager holds payment.collect (spec 018 OD-10) → may preview a checkout', async () => {
+      const v = await makeVisit(100);
+      await get(manager, `/appointments/${v.id}/checkout`).expect(200);
     });
 
     it('another clinic’s owner → 404 (existence is not leaked)', async () => {

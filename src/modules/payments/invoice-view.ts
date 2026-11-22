@@ -8,8 +8,7 @@ import {
 import type { InvoiceSnapshot } from '../../entities/Payments/Invoice';
 import { fromCents, toCents } from '../../common/utils/money.util';
 import {
-  balanceDueCents,
-  derivePaymentStatus,
+  deriveInvoiceCollection,
   type VisitInvoiceDraft,
 } from './invoice-collection';
 import { CAPTURED_PAYMENT_STATUSES_SQL } from './payment-status-sql';
@@ -85,6 +84,7 @@ interface InvoiceViewRow {
   subtotal_amount: string | null;
   discount_amount: string;
   paid_amount: string;
+  balance_due: string;
   issued_at: Date | null;
   appointmentId: string | null;
   customerId: string | null;
@@ -111,7 +111,7 @@ export async function loadInvoiceView(
   const [inv]: InvoiceViewRow[] = await db.query(
     `SELECT i."id", i."invoice_number", i."source", i."status", i."payment_status",
             i."currency", i."total_amount", i."subtotal_amount", i."discount_amount",
-            i."paid_amount", i."issued_at", i."appointmentId", i."customerId",
+            i."paid_amount", i."balance_due", i."issued_at", i."appointmentId", i."customerId",
             i."branchId", i."snapshot",
             a."payment_status" AS appt_payment_status
        FROM "invoices" i
@@ -190,9 +190,8 @@ export async function loadInvoiceView(
     discount: Number(inv.discount_amount),
     total: fromCents(totalCents),
     paid: fromCents(paidCents),
-    balanceDue: fromCents(
-      balanceDueCents(inv.payment_status, totalCents, paidCents),
-    ),
+    // The one stored receivable (spec 018, R4) — never re-derived here.
+    balanceDue: fromCents(toCents(inv.balance_due)),
     insured: inv.appt_payment_status === AppointmentPaymentStatus.INSURANCE,
     payments: payments.map((p) => {
       const counter = p.gateway === COUNTER_PAYMENT_GATEWAY;
@@ -226,12 +225,14 @@ export function draftInvoiceView(draft: VisitInvoiceDraft): InvoiceView {
     snapshot,
   } = draft;
   const insured = visit.payment_status === AppointmentPaymentStatus.INSURANCE;
-  const paymentStatus = derivePaymentStatus({
+  const collection = deriveInvoiceCollection({
     totalCents,
-    netCents: 0,
-    anyRefund: false,
+    paidCents: 0,
+    refundedCents: 0,
+    returnedCents: 0,
     insured,
   });
+  const paymentStatus = collection.paymentStatus;
   return {
     id: null,
     number: null,
@@ -259,7 +260,7 @@ export function draftInvoiceView(draft: VisitInvoiceDraft): InvoiceView {
     discount: fromCents(discountCents),
     total: fromCents(totalCents),
     paid: 0,
-    balanceDue: fromCents(balanceDueCents(paymentStatus, totalCents, 0)),
+    balanceDue: fromCents(collection.balanceDueCents),
     insured,
     payments: [],
   };

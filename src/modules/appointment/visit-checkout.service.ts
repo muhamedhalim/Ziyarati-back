@@ -51,6 +51,10 @@ export interface CheckoutPaymentInput {
   method: CheckoutPaymentMethod;
   /** Major units, already validated as a positive decimal with at most 2 places. */
   amount: number;
+  /** Treasury destination of a card payment (spec 018, T060). */
+  treasuryAccountId?: string;
+  /** The branch whose cash box takes cash for a branchless invoice. */
+  branchId?: string;
 }
 
 export interface VisitCheckoutPreview {
@@ -256,6 +260,8 @@ export class VisitCheckoutService {
           invoiceId,
           method: input.payment.method,
           amount: input.payment.amount,
+          treasuryAccountId: input.payment.treasuryAccountId,
+          branchId: input.payment.branchId,
           idempotencyKey: input.idempotencyKey,
           actorUserId: caller.id,
         });
@@ -314,6 +320,8 @@ export class VisitCheckoutService {
         invoiceId,
         method: input.payment.method,
         amount: input.payment.amount,
+        treasuryAccountId: input.payment.treasuryAccountId,
+        branchId: input.payment.branchId,
         idempotencyKey: input.idempotencyKey,
         actorUserId: caller.id,
         assertAccess: async (inv) => {

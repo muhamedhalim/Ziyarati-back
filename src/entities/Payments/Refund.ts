@@ -15,8 +15,16 @@ import { decimalTransformer } from '../../common/transformers/decimal.transforme
 
 // GAP-44: refund lookups by payment and the cascade from `payments` scan this FK.
 @Index('IDX_refunds_payment', ['payment'])
+// Refunds by the period they completed in (migration RefundCompletedAtInvoiceBalance).
+@Index('IDX_refunds_completed_at', ['tenant', 'completed_at'], {
+  where: `"status" = 'SUCCEEDED'`,
+})
 @Entity('refunds')
 @Check('CHK_refunds_amount_positive', '"amount" > 0')
+@Check(
+  'CHK_refunds_invoice_effect',
+  `"invoice_effect" IS NULL OR "invoice_effect" IN ('CREDIT', 'RETURN')`,
+)
 export class Refund {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -69,6 +77,31 @@ export class Refund {
     nullable: true,
   })
   processed_by?: User;
+
+  /**
+   * When the refund became SUCCEEDED / FAILED (stamped by
+   * `RefundCompletionService.complete`, the one completion point). Financial
+   * reports date a refund by this instant — when the money went back — never by
+   * `created_at`. NULL while PENDING, and on history until the backfill runs.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  completed_at?: Date | null;
+
+  /**
+   * Was the linked invoice fully paid when this refund completed? CREDIT = yes
+   * (a sale was given back), RETURN = no (collected money returned, the
+   * remainder is still owed: a collection reversal, OD-12). NULL = legacy or no
+   * invoice, treated as CREDIT.
+   */
+  @Column({ type: 'varchar', length: 8, nullable: true })
+  invoice_effect?: 'CREDIT' | 'RETURN' | null;
+
+  /**
+   * The treasury account a COUNTER refund paid from (spec 018, T061). NULL for online
+   * refunds (they go against gateway clearing) and for history.
+   */
+  @Column({ type: 'uuid', name: 'treasury_account_id', nullable: true })
+  treasury_account_id?: string | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   created_at!: Date;

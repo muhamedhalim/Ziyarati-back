@@ -6,6 +6,9 @@ import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
 
 import { AnalyticsModule } from '../analytics/analytics.module';
 import { StorageModule } from '../storage/storage.module';
+import { ExpensesModule } from '../expenses/expenses.module';
+import { TreasuryModule } from '../treasury/treasury.module';
+import { StaffCompensationModule } from '../staff/compensation/staff-compensation.module';
 
 import { ReportExportController } from './report-export.controller';
 import { ReportExportService } from './report-export.service';
@@ -27,6 +30,10 @@ import { ReportExportAuditService } from './report-export-audit.service';
     TypeOrmModule.forFeature([ExportJob, AuditLog]),
     AnalyticsModule,
     StorageModule,
+    // Spec 018 (T118): the finance exports read the screens' own query services.
+    ExpensesModule,
+    TreasuryModule,
+    StaffCompensationModule,
   ],
   controllers: [ReportExportController],
   providers: [ReportExportService, XlsxWriterService, ReportExportAuditService],

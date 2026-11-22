@@ -30,6 +30,7 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
+import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
@@ -61,6 +62,7 @@ export class SettlementController {
   constructor(
     private readonly settlements: SettlementService,
     private readonly ctx: TenantContextService,
+    private readonly branchScope: BranchScopeService,
   ) {}
 
   @ApiOperation({
@@ -104,8 +106,13 @@ export class SettlementController {
   })
   @Get()
   @RequirePermissions(PERMISSION.SETTLEMENTS_READ)
-  list(@Query() query: QuerySettlementsDto) {
-    return this.settlements.list(this.ctx.requireTenantId(), query);
+  async list(@Query() query: QuerySettlementsDto) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.settlements.list(
+      tenantId,
+      query,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
   }
 
   @ApiOperation({
@@ -134,7 +141,12 @@ export class SettlementController {
   })
   @Get(':id')
   @RequirePermissions(PERMISSION.SETTLEMENTS_READ)
-  getOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.settlements.getOne(this.ctx.requireTenantId(), id);
+  async getOne(@Param('id', ParseUUIDPipe) id: string) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.settlements.getOne(
+      tenantId,
+      id,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
   }
 }

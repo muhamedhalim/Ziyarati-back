@@ -1,3 +1,12 @@
+// Spec 018: the treasury mirror of a money event has its own tests (finance-treasury e2e); here it is a no-op.
+jest.mock('../treasury/treasury-hooks', () => ({
+  recordCounterPaymentMovement: jest.fn(async () => null),
+  recordRefundMovement: jest.fn(async () => null),
+  recordOnlineCaptureMovement: jest.fn(async () => null),
+  recordPayoutMovements: jest.fn(async () => []),
+  resolveChosenAccount: jest.fn(),
+}));
+
 import {
   AppointmentPaymentStatus,
   InvoicePaymentStatus,
@@ -5,8 +14,7 @@ import {
 } from '../../entities/enums';
 import { ErrorCode } from '../../common/errors';
 import {
-  balanceDueCents,
-  derivePaymentStatus,
+  deriveInvoiceCollection,
   INVOICE_REFUSAL,
   recordCounterPayment,
   syncInvoiceBalance,
@@ -24,71 +32,111 @@ const INVOICE = 'inv-1';
 const APPT = 'a1';
 const ACTOR = '11111111-1111-4111-8111-111111111111';
 
-describe('derivePaymentStatus / balanceDueCents', () => {
-  const s = (
+describe('deriveInvoiceCollection — the Q2 / OD-2 rule (spec 018, R4)', () => {
+  const c = (
     total: number,
-    net: number,
-    over: Partial<{ anyRefund: boolean; insured: boolean }> = {},
+    paid: number,
+    over: Partial<{
+      refunded: number;
+      returned: number;
+      insured: boolean;
+      excluded: boolean;
+    }> = {},
   ) =>
-    derivePaymentStatus({
+    deriveInvoiceCollection({
       totalCents: total,
-      netCents: net,
-      anyRefund: false,
-      insured: false,
-      ...over,
+      paidCents: paid,
+      refundedCents: over.refunded ?? 0,
+      returnedCents: over.returned ?? 0,
+      insured: over.insured ?? false,
+      excludedFromReceivables: over.excluded,
     });
 
   it.each([
-    ['nothing paid', 100_000, 0, {}, InvoicePaymentStatus.UNPAID],
-    ['part paid', 100_000, 50_000, {}, InvoicePaymentStatus.PARTIALLY_PAID],
-    ['exactly paid', 100_000, 100_000, {}, InvoicePaymentStatus.PAID],
-    ['a zero-fee visit', 0, 0, {}, InvoicePaymentStatus.PAID],
+    ['nothing paid', 100_000, 0, {}, InvoicePaymentStatus.UNPAID, 100_000],
+    ['part paid', 100_000, 50_000, {}, InvoicePaymentStatus.PARTIALLY_PAID, 50_000],
+    ['exactly paid', 100_000, 100_000, {}, InvoicePaymentStatus.PAID, 0],
+    ['a zero-fee visit', 0, 0, {}, InvoicePaymentStatus.PAID, 0],
     [
       'insured, nothing collected',
       100_000,
       0,
       { insured: true },
       InvoicePaymentStatus.INSURANCE,
-    ],
-    [
-      'part refunded',
-      100_000,
-      40_000,
-      { anyRefund: true },
-      InvoicePaymentStatus.PARTIALLY_REFUNDED,
-    ],
-    [
-      'fully refunded',
-      100_000,
       0,
-      { anyRefund: true },
-      InvoicePaymentStatus.REFUNDED,
     ],
-  ])('%s → %s', (_n, total, net, over, expected) => {
-    expect(s(total, net, over)).toBe(expected);
+  ])('%s → %s (due %d)', (_n, total, paid, over, status, due) => {
+    expect(c(total, paid, over)).toMatchObject({
+      paymentStatus: status,
+      balanceDueCents: due,
+    });
   });
 
-  it('only an unpaid / part-paid invoice has an outstanding balance', () => {
-    expect(balanceDueCents(InvoicePaymentStatus.UNPAID, 100_000, 0)).toBe(
-      100_000,
-    );
-    expect(
-      balanceDueCents(InvoicePaymentStatus.PARTIALLY_PAID, 100_000, 50_000),
-    ).toBe(50_000);
-    for (const st of [
-      InvoicePaymentStatus.PAID,
-      InvoicePaymentStatus.INSURANCE,
-      InvoicePaymentStatus.REFUNDED,
-      InvoicePaymentStatus.PARTIALLY_REFUNDED,
-    ]) {
-      expect(balanceDueCents(st, 100_000, 0)).toBe(0);
-    }
+  it('S2.1 — 300, paid 200, refund 50 (a RETURN): 150 still owed, the invoice stays collectable', () => {
+    expect(c(30_000, 20_000, { refunded: 5_000, returned: 5_000 })).toEqual({
+      paymentStatus: InvoicePaymentStatus.PARTIALLY_PAID,
+      heldCents: 15_000,
+      balanceDueCents: 15_000,
+    });
   });
 
-  it('never reports a negative balance', () => {
-    expect(balanceDueCents(InvoicePaymentStatus.PARTIALLY_PAID, 100, 500)).toBe(
-      0,
-    );
+  it('S2.2 / OD-2 — fully paid 300, refund 50 (a CREDIT): nothing is reopened', () => {
+    expect(c(30_000, 30_000, { refunded: 5_000 })).toEqual({
+      paymentStatus: InvoicePaymentStatus.PARTIALLY_REFUNDED,
+      heldCents: 25_000,
+      balanceDueCents: 0,
+    });
+  });
+
+  it('a credit that refunds everything is REFUNDED and owes nothing', () => {
+    expect(c(30_000, 30_000, { refunded: 30_000 })).toMatchObject({
+      paymentStatus: InvoicePaymentStatus.REFUNDED,
+      heldCents: 0,
+      balanceDueCents: 0,
+    });
+  });
+
+  it('US3 AC9 — 400 invoice, 200 paid, 100 returned: 300 owed', () => {
+    expect(c(40_000, 20_000, { refunded: 10_000, returned: 10_000 })).toMatchObject({
+      paymentStatus: InvoicePaymentStatus.PARTIALLY_PAID,
+      balanceDueCents: 30_000,
+    });
+  });
+
+  it('everything collected went back as a RETURN: UNPAID again, the whole total is owed', () => {
+    expect(c(30_000, 20_000, { refunded: 20_000, returned: 20_000 })).toMatchObject({
+      paymentStatus: InvoicePaymentStatus.UNPAID,
+      balanceDueCents: 30_000,
+    });
+  });
+
+  it('re-collecting after a RETURN settles the invoice: PAID, not "refunded"', () => {
+    // 200 + 150 paid, 50 returned → 300 held = the total.
+    expect(c(30_000, 35_000, { refunded: 5_000, returned: 5_000 })).toMatchObject({
+      paymentStatus: InvoicePaymentStatus.PAID,
+      balanceDueCents: 0,
+    });
+  });
+
+  it('legacy refunds (no class) count as credits: the old "refund settles it" history is kept', () => {
+    // total 300, paid 300, 300 refunded with no recorded class.
+    expect(c(30_000, 30_000, { refunded: 30_000, returned: 0 })).toMatchObject({
+      paymentStatus: InvoicePaymentStatus.REFUNDED,
+      balanceDueCents: 0,
+    });
+  });
+
+  it('a VOID / DRAFT invoice and an insured one are never receivables', () => {
+    expect(c(30_000, 0, { excluded: true }).balanceDueCents).toBe(0);
+    expect(c(30_000, 0, { insured: true }).balanceDueCents).toBe(0);
+  });
+
+  it('never reports a negative balance, and clamps nonsense inputs', () => {
+    expect(c(100, 500).balanceDueCents).toBe(0);
+    expect(c(100, 50, { refunded: 900, returned: 900 })).toMatchObject({
+      heldCents: 0,
+      balanceDueCents: 100,
+    });
   });
 });
 
@@ -121,6 +169,7 @@ function fakeDb(
       payment_status: InvoicePaymentStatus.UNPAID as InvoicePaymentStatus,
       paid_at: null as Date | null,
       paid_amount: '0.00',
+      balance_due: '0.00',
       currency: 'SAR',
       appointmentId: APPT,
       branchId: 'b1',
@@ -131,6 +180,7 @@ function fakeDb(
     payments: opts.payments ?? ([] as FakePayment[]),
     apptPaymentStatus:
       opts.apptPaymentStatus ?? AppointmentPaymentStatus.UNPAID,
+    returnedCents: 0,
     transactions: 0,
     history: 0,
     nextId: 1,
@@ -149,10 +199,14 @@ function fakeDb(
             (n, p) => n + (Number(p.amount) - Number(p.refunded_amount)),
             0,
           );
+        const sum = (pick: (p: FakePayment) => number) =>
+          live.reduce((n, p) => n + pick(p), 0).toFixed(2);
         return [
           {
             net: net.toFixed(2),
-            refunded: live.some((p) => Number(p.refunded_amount) > 0),
+            paid: sum((p) => Number(p.amount)),
+            refunded: sum((p) => Number(p.refunded_amount)),
+            returned: (state.returnedCents / 100).toFixed(2),
           },
         ];
       }
@@ -160,6 +214,7 @@ function fakeDb(
         state.invoice.paid_amount = String(params[2]);
         state.invoice.payment_status = params[3] as InvoicePaymentStatus;
         state.invoice.status = params[4] as InvoiceStatus;
+        state.invoice.balance_due = String(params[5]);
         return [];
       }
       if (sql.includes('UPDATE "appointments"')) {
@@ -364,6 +419,56 @@ describe('syncInvoiceBalance — derived from the payments, never incremented', 
       status: InvoiceStatus.REFUNDED,
       paidAmount: 0,
     });
+  });
+
+  it('S2.1 — 300, 200 paid, 50 returned: balance 150 is STORED, 150 is accepted, 151 is refused', async () => {
+    const { state, manager } = fakeDb({ total: '300.00' });
+    await pay(manager, 200, 'k1');
+    state.payments[0].status = 'PARTIALLY_REFUNDED';
+    state.payments[0].refunded_amount = '50.00';
+    state.returnedCents = 5_000;
+
+    const synced = await syncInvoiceBalance(manager, TENANT, INVOICE);
+    expect(synced).toMatchObject({
+      paymentStatus: InvoicePaymentStatus.PARTIALLY_PAID,
+      paidAmount: 150,
+      balanceDue: 150,
+    });
+    expect(state.invoice.balance_due).toBe('150');
+
+    await expect(pay(manager, 151, 'k2')).rejects.toMatchObject({
+      publicContext: {
+        reason: INVOICE_REFUSAL.AMOUNT_EXCEEDS_BALANCE,
+        balanceDue: 150,
+      },
+    });
+    const settled = await pay(manager, 150, 'k3');
+    expect(settled.balance).toMatchObject({
+      paymentStatus: InvoicePaymentStatus.PAID,
+      balanceDue: 0,
+    });
+    expect(state.invoice.balance_due).toBe('0');
+  });
+
+  it('S2.2 — fully paid 300 then a 50 credit: no balance reopens and no payment is accepted', async () => {
+    const { state, manager } = fakeDb({ total: '300.00' });
+    await pay(manager, 300, 'k1');
+    state.payments[0].status = 'PARTIALLY_REFUNDED';
+    state.payments[0].refunded_amount = '50.00';
+    const synced = await syncInvoiceBalance(manager, TENANT, INVOICE);
+    expect(synced).toMatchObject({
+      paymentStatus: InvoicePaymentStatus.PARTIALLY_REFUNDED,
+      balanceDue: 0,
+    });
+    await expect(pay(manager, 10, 'k2')).rejects.toMatchObject({
+      publicContext: { reason: INVOICE_REFUSAL.REFUNDED },
+    });
+  });
+
+  it('a VOID invoice owes nothing', async () => {
+    const { state, manager } = fakeDb({ invoiceStatus: InvoiceStatus.VOID });
+    await syncInvoiceBalance(manager, TENANT, INVOICE);
+    expect(state.invoice.balance_due).toBe('0');
   });
 
   it('is idempotent: syncing twice changes nothing', async () => {

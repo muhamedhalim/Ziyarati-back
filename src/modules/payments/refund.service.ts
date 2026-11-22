@@ -1,3 +1,4 @@
+import { resolveChosenAccount } from '../treasury/treasury-hooks';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, FindOptionsWhere, Repository } from 'typeorm';
@@ -15,6 +16,8 @@ import { TransactionService } from './transaction.service';
 import { RefundCompletionService, RefundCompletion } from './refund-completion.service';
 import { CreateRefundDto } from './dto/create-refund.dto';
 import { QueryRefundsDto } from './dto/query-refunds.dto';
+import type { BranchScope } from '../../core/branch-scope/branch-scope.service';
+import { scopeViaPayment } from './payment-branch-scope';
 import {
   PAYMENT_PURPOSE,
   REFUND_STATUS,
@@ -204,13 +207,14 @@ export class RefundService {
     return finished.refund;
   }
 
-  async list(tenantId: string, query: QueryRefundsDto) {
+  async list(tenantId: string, query: QueryRefundsDto, scope?: BranchScope) {
     const where: FindOptionsWhere<Refund> = { tenant: { id: tenantId } };
     if (query.paymentId) where.payment = { id: query.paymentId };
     if (query.status) where.status = query.status;
 
     const [rows, total] = await this.refunds.findAndCount({
-      where,
+      // R15 (spec 018): a branch-restricted caller sees only their branches' refunds.
+      where: scopeViaPayment<Refund>(where, scope),
       relations: { payment: true },
       order: { created_at: 'DESC' },
       skip: (query.page - 1) * query.limit,
@@ -239,13 +243,21 @@ export class RefundService {
   }
 
   /** The controller-facing read; internal callers use the repository directly. */
-  async findOneForClient(tenantId: string, id: string): Promise<Refund> {
-    return this.forClient(await this.findOne(tenantId, id));
+  async findOneForClient(
+    tenantId: string,
+    id: string,
+    scope?: BranchScope,
+  ): Promise<Refund> {
+    return this.forClient(await this.findOne(tenantId, id, scope));
   }
 
-  async findOne(tenantId: string, id: string): Promise<Refund> {
+  async findOne(
+    tenantId: string,
+    id: string,
+    scope?: BranchScope,
+  ): Promise<Refund> {
     const refund = await this.refunds.findOne({
-      where: { id, tenant: { id: tenantId } },
+      where: scopeViaPayment<Refund>({ id, tenant: { id: tenantId } }, scope),
       relations: { payment: true },
     });
     if (!refund) {
@@ -306,6 +318,22 @@ export class RefundService {
       });
     }
 
+    // Spec 018 (T061): a counter refund may name the account it pays out of.
+    let treasuryAccountId: string | null = null;
+    if (dto.treasuryAccountId) {
+      if (payment.gateway !== 'counter') {
+        throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+          message: 'Online payments refund from gateway clearing; no account can be chosen',
+        });
+      }
+      treasuryAccountId = (
+        await resolveChosenAccount(m, tenantId, dto.treasuryAccountId, payment.currency, [
+          'BANK',
+          'CASH_BOX',
+        ])
+      ).id;
+    }
+
     const refund = await m.getRepository(Refund).save(
       m.getRepository(Refund).create({
         tenant: { id: tenantId } as Tenant,
@@ -313,6 +341,7 @@ export class RefundService {
         amount: fromCents(amountC),
         reason: dto.reason,
         status: REFUND_STATUS.PENDING,
+        treasury_account_id: treasuryAccountId,
         idempotency_key: dto.idempotencyKey,
         processed_by: userId ? ({ id: userId } as User) : undefined,
       }),

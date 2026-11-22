@@ -24,6 +24,7 @@ import {
   GLOBAL_TABLES,
   type TenantDeletionStep,
 } from '../../src/modules/data-governance/tenant-offboarding.plan';
+import { FINANCE_SPECIFIC, seedFinanceParents } from './support/finance-seed';
 import { PgFactory, type World } from './support/pg-factory';
 
 const TEST_DB =
@@ -162,6 +163,7 @@ async function seedBoth(): Promise<Seeded> {
     sales_activities: { prospect_name: 'Prospect', type: 'visit' },
     sales_clinic_assignments: { kind: 'acquired' },
     waitlist_entries: { state: 'CANCELLED' },
+    ...FINANCE_SPECIFIC,
   };
   // Parents that constrain their children are created first, with valid values.
   const day = (n: number) => new Date(Date.UTC(2026, 10, n, 9, 0));
@@ -173,6 +175,7 @@ async function seedBoth(): Promise<Seeded> {
     start_at: day(2),
     end_at: new Date(day(2).getTime() + 1_800_000),
   });
+  for (const w of [a, b]) await seedFinanceParents(w);
   let slot = 10;
   const unseeded: string[] = [];
   const reasons: Record<string, string> = {};

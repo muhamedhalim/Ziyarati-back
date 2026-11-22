@@ -35,6 +35,8 @@ import { StaffTimeOffService } from './staff-time-off.service';
 import { StaffCommissionService } from './staff-commission.service';
 import { StaffRatingService } from './staff-rating.service';
 import { StaffScopeService } from '../../core/staff-scope/staff-scope.service';
+import { CompensationLedgerService } from './compensation/compensation-ledger.service';
+import { QueryStatementDto } from './compensation/dto/compensation.dto';
 import { AppError, ErrorCode } from '../../common/errors';
 
 import { UpdateStaffDto } from './dto/update-staff.dto';
@@ -338,6 +340,8 @@ export class StaffController {
     private readonly ctx: TenantContextService,
     /** The one authority on "which StaffProfile, if any, IS this caller". */
     private readonly staffScope: StaffScopeService,
+    /** Spec 018 (T100): the caller's own compensation statement and payouts. */
+    private readonly compensation: CompensationLedgerService,
   ) {}
 
   // ───────────────────────────── Profiles ────────────────────────────────── //
@@ -718,6 +722,43 @@ work delegates this permission to.
       });
     }
     return this.staff.findOne(tenantId, ownId);
+  }
+
+  @ApiOperation({
+    summary: "The caller's own compensation statement",
+    description: `**Protected — requires \`compensation.read_own\`. Clinic must be active.** Returns the CALLER's own statement only: no staff id is accepted, so another doctor's statement cannot be requested. 404 if the caller has no StaffProfile in this tenant.`,
+  })
+  @Get('me/compensation/statement')
+  @RequirePermissions(PERMISSION.COMPENSATION_READ_OWN)
+  async ownCompensationStatement(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: QueryStatementDto,
+  ) {
+    const tenantId = this.ctx.requireTenantId();
+    const ownId = await this.staffScope.resolveOwnStaffId(tenantId, user.id);
+    if (!ownId) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Staff member not found',
+      });
+    }
+    return this.compensation.statement(tenantId, ownId, query);
+  }
+
+  @ApiOperation({
+    summary: "The caller's own payout history",
+    description: `**Protected — requires \`compensation.read_own\`. Clinic must be active.** The CALLER's own payout requests and executed payouts; 404 if they have no StaffProfile.`,
+  })
+  @Get('me/compensation/payouts')
+  @RequirePermissions(PERMISSION.COMPENSATION_READ_OWN)
+  async ownCompensationPayouts(@CurrentUser() user: AuthenticatedUser) {
+    const tenantId = this.ctx.requireTenantId();
+    const ownId = await this.staffScope.resolveOwnStaffId(tenantId, user.id);
+    if (!ownId) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Staff member not found',
+      });
+    }
+    return this.compensation.payoutHistory(tenantId, ownId);
   }
 
   @ApiOperation({
@@ -1510,8 +1551,14 @@ member's default rule.
   createCommission(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CreateCommissionDto,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.commissions.create(this.ctx.requireTenantId(), id, dto);
+    return this.commissions.create(
+      this.ctx.requireTenantId(),
+      id,
+      dto,
+      user?.id ?? null,
+    );
   }
 
   @ApiOperation({

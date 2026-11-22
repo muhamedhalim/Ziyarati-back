@@ -17,7 +17,10 @@ import { Customer } from '../CRM/Customer';
 import { Invoice } from './Invoice';
 import { PaymentStatus, SettlementStatus } from '../enums';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
-import { COLLECTED_PAYMENT_STATUSES_SQL } from '../../modules/payments/payment-status-sql';
+import {
+  CAPTURED_PAYMENT_STATUSES_SQL,
+  COLLECTED_PAYMENT_STATUSES_SQL,
+} from '../../modules/payments/payment-status-sql';
 
 @Entity('payments')
 // Money invariants (migration FinancialIntegrityChecks).
@@ -42,6 +45,11 @@ import { COLLECTED_PAYMENT_STATUSES_SQL } from '../../modules/payments/payment-s
 // Sales reports: collected visit payments by the instant they were taken.
 @Index('IDX_payments_sales_paid_at', ['tenant', 'paid_at'], {
   where: `"appointmentId" IS NOT NULL AND "status" IN (${COLLECTED_PAYMENT_STATUSES_SQL})`,
+})
+// Clinic money events (gross collections): includes fully REFUNDED payments,
+// which the index above excludes (migration RefundCompletedAtInvoiceBalance).
+@Index('IDX_payments_clinic_money_events', ['tenant', 'paid_at'], {
+  where: `"status" IN (${CAPTURED_PAYMENT_STATUSES_SQL}) AND "purpose" IN ('BOOKING', 'MANUAL') AND "deleted_at" IS NULL`,
 })
 export class Payment {
   @PrimaryGeneratedColumn('uuid')

@@ -34,4 +34,13 @@ export class CreateRefundDto {
   @IsString()
   @MaxLength(128)
   idempotencyKey?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Treasury (spec 018): the account a COUNTER refund pays out of. Defaults to the account that received the original payment. Not accepted for online payments (they refund from gateway clearing).',
+    format: 'uuid',
+  })
+  @IsOptional()
+  @IsUUID()
+  treasuryAccountId?: string;
 }

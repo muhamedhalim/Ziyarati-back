@@ -1,11 +1,18 @@
 import { AppError, ErrorCode } from '../../common/errors';
 import type { BranchScope } from '../../core/branch-scope/branch-scope.service';
-import { InvoicePaymentStatus, InvoiceStatus } from '../../entities/enums';
+import {
+  InvoicePaymentStatus,
+  InvoiceSource,
+  InvoiceStatus,
+} from '../../entities/enums';
 import { fromCents, toCents } from '../../common/utils/money.util';
-import { balanceDueCents } from './invoice-collection';
 import { CAPTURED_PAYMENT_STATUSES_SQL } from './payment-status-sql';
 import { COUNTER_PAYMENT_GATEWAY } from './payments.constants';
-import type { QueryInvoicesDto } from './dto/query-invoices.dto';
+import {
+  INVOICE_AGING_BUCKETS,
+  type InvoiceAgingBucket,
+  type QueryInvoicesDto,
+} from './dto/query-invoices.dto';
 
 /** Anything with a Postgres `query(sql, params)` — a DataSource, an EntityManager. */
 interface Db {
@@ -54,6 +61,7 @@ interface RawRow {
   subtotal_amount: string | null;
   discount_amount: string;
   paid_amount: string;
+  balance_due: string;
   status: InvoiceStatus;
   payment_status: InvoicePaymentStatus;
   source: string;
@@ -73,7 +81,7 @@ interface RawRow {
 
 const ROW_SELECT = `
   SELECT i."id", i."invoice_number", i."currency", i."total_amount", i."subtotal_amount",
-         i."discount_amount", i."paid_amount", i."status", i."payment_status", i."source",
+         i."discount_amount", i."paid_amount", i."balance_due", i."status", i."payment_status", i."source",
          i."issued_at", i."paid_at", i."created_at", i."snapshot",
          i."customerId" AS customer_id, c."full_name" AS customer_name,
          i."appointmentId" AS appointment_id,
@@ -102,9 +110,8 @@ function toRow(r: RawRow): InvoiceListRow {
     subtotal_amount: Number(r.subtotal_amount ?? r.total_amount),
     discount_amount: Number(r.discount_amount),
     paid_amount: fromCents(paidCents),
-    balance_due: fromCents(
-      balanceDueCents(r.payment_status, totalCents, paidCents),
-    ),
+    // The one stored receivable (spec 018, R4): never re-derived from the status.
+    balance_due: fromCents(toCents(r.balance_due)),
     status: r.status,
     payment_status: r.payment_status,
     source: r.source,
@@ -131,6 +138,7 @@ function buildWhere(
   tenantId: string,
   query: Partial<QueryInvoicesDto>,
   scope: BranchScope,
+  timezone: string = 'UTC',
 ): { where: string; params: unknown[] } {
   const params: unknown[] = [tenantId];
   const ph = (v: unknown): string => {
@@ -150,6 +158,18 @@ function buildWhere(
   if (query.customerId) w.push(`i."customerId" = ${ph(query.customerId)}`);
   if (query.appointmentId)
     w.push(`i."appointmentId" = ${ph(query.appointmentId)}`);
+  if (query.hasBalance !== undefined) {
+    w.push(query.hasBalance ? `i."balance_due" > 0` : `i."balance_due" = 0`);
+  }
+  if (query.agingBucket) {
+    // Only an invoice that still owes money has an age; the bucket is counted
+    // in clinic-local days (the same rule as the Financial tab's receivables).
+    w.push(
+      `i."balance_due" > 0 AND i."status" NOT IN ('${InvoiceStatus.VOID}', '${InvoiceStatus.DRAFT}')`,
+      `i."payment_status" <> '${InvoicePaymentStatus.INSURANCE}'`,
+      `${agingBucketSql(ph(timezone), 'now()')} = ${ph(query.agingBucket)}`,
+    );
+  }
   if (query.staffId) w.push(`i."staffId" = ${ph(query.staffId)}`);
   if (query.branchId) w.push(`i."branchId" = ${ph(query.branchId)}`);
   if (query.from) w.push(`i."created_at" >= ${ph(new Date(query.from))}`);
@@ -176,19 +196,30 @@ function buildWhere(
   return { where: w.join(' AND '), params };
 }
 
+/**
+ * Age bucket of an invoice (aliased `i`) at `ref`, in CLINIC-LOCAL calendar days
+ * from its issue date. `tz` / `ref` are SQL fragments (a bound parameter and
+ * `now()` or a bound instant) — never user text.
+ */
+export function agingBucketSql(tz: string, ref: string): string {
+  const age = `((${ref} AT TIME ZONE ${tz}::text)::date - (COALESCE(i."issued_at", i."created_at") AT TIME ZONE ${tz}::text)::date)`;
+  return `(CASE WHEN ${age} <= 30 THEN '0-30' WHEN ${age} <= 60 THEN '31-60' WHEN ${age} <= 90 THEN '61-90' ELSE '90+' END)`;
+}
+
 /** The Invoices tab: filtered, branch-scoped, newest first. */
 export async function listInvoiceRows(
   db: Db,
   tenantId: string,
   query: QueryInvoicesDto,
   scope: BranchScope,
+  timezone: string = 'UTC',
 ): Promise<{
   data: InvoiceListRow[];
   total: number;
   page: number;
   limit: number;
 }> {
-  const { where, params } = buildWhere(tenantId, query, scope);
+  const { where, params } = buildWhere(tenantId, query, scope, timezone);
   const [{ count }]: Array<{ count: string }> = await db.query(
     `SELECT COUNT(*) AS count ${ROW_FROM} WHERE ${where}`,
     params,
@@ -269,9 +300,7 @@ export async function loadCustomerFinancials(
     `SELECT i."currency", COUNT(*) AS invoices,
             COALESCE(SUM(i."total_amount"), 0) AS invoiced,
             COALESCE(SUM(i."paid_amount"), 0) AS paid,
-            COALESCE(SUM(CASE WHEN i."payment_status" IN
-                  ('${InvoicePaymentStatus.UNPAID}', '${InvoicePaymentStatus.PARTIALLY_PAID}')
-                THEN i."total_amount" - i."paid_amount" ELSE 0 END), 0) AS outstanding
+            COALESCE(SUM(i."balance_due"), 0) AS outstanding
        ${ROW_FROM} WHERE ${live}
       GROUP BY i."currency" ORDER BY i."currency"`,
     base.params,
@@ -329,5 +358,369 @@ export async function loadCustomerFinancials(
       paidAt: p.paid_at,
       collectedBy: p.collected_by_name,
     })),
+  };
+}
+
+// ───────────────────────── Receivables (spec 018, US5) ──────────────────────── //
+
+export interface ReceivablesBucketRow {
+  bucket: InvoiceAgingBucket;
+  amount: number;
+  count: number;
+}
+
+export interface Receivables {
+  currency: string;
+  /** The instant the figures are as of; `null` = now (the stored balances). */
+  asOf: string | null;
+  /** Σ balance due of issued, non-void, non-insurance invoices. */
+  total: number;
+  count: number;
+  /** Always the four buckets, in age order; Σ buckets = `total` exactly. */
+  buckets: ReceivablesBucketRow[];
+  /** Insurance-covered invoices: settled outside the counter, never receivables. */
+  insuranceCovered: { amount: number; count: number };
+  /** Completed visits that have no live invoice yet (their value, not a balance). */
+  uninvoicedCompleted: { amount: number; count: number };
+  /** Receivables in another currency: disclosed, never converted or added. */
+  otherCurrency: { count: number; amount: number };
+}
+
+export interface ReceivablesArgs {
+  tenantId: string;
+  /** The clinic's reporting currency: the only one the figures add up. */
+  currency: string;
+  /** Clinic-local timezone that defines a calendar day (the one reporting rule). */
+  timezone: string;
+  /** NULL = every branch incl. branchless (a clinic-wide caller). */
+  branchIds: string[] | null;
+  /** The as-of instant (end of the as-of day). Omit for "now": the stored balances are read directly. */
+  asOf?: Date | null;
+}
+
+const CAPTURED_PAYMENT = `p."status" IN (${CAPTURED_PAYMENT_STATUSES_SQL}) AND p."deleted_at" IS NULL`;
+
+/**
+ * Receivables as of a date, aged by issue date in clinic-local days — THE
+ * receivables authority: the Invoices tab and the Financial tab (and, later, the
+ * month-close snapshot and the export) all call it (LXXVI).
+ *
+ * "Now" is the stored `invoices.balance_due` (a plain SUM). A past date D is
+ * recomputed from the dated events — issued ≤ D, payments paid ≤ D, refunds
+ * completed ≤ D, void after D — with the same rule `syncInvoiceBalance` applies,
+ * and a parity test pins the two together. Three statements: one grouped
+ * aggregate, one for insurance cover, one for uninvoiced visits.
+ */
+export async function receivablesAsOf(
+  db: Db,
+  args: ReceivablesArgs,
+): Promise<Receivables> {
+  const { tenantId, currency, branchIds } = args;
+  const asOf = args.asOf ?? null;
+  const base = await receivableBuckets(db, args);
+
+  // Insurance cover: the invoice total, never a balance.
+  const insParams: unknown[] = [tenantId, currency];
+  const insPh = (v: unknown): string => {
+    insParams.push(v);
+    return `$${insParams.length}`;
+  };
+  const insBranch = branchIds
+    ? ` AND i."branchId" = ANY(${insPh(branchIds)}::uuid[])`
+    : '';
+  const insAsOf = asOf
+    ? ` AND COALESCE(i."issued_at", i."created_at") <= ${insPh(asOf)}`
+    : '';
+  const [insured]: Array<{ amount: string; n: string }> = await db.query(
+    `SELECT COALESCE(SUM(i."total_amount"), 0) AS amount, COUNT(*) AS n
+       FROM "invoices" i
+      WHERE i."tenantId" = $1 AND i."deleted_at" IS NULL AND i."currency" = $2
+        AND i."status" NOT IN ('${InvoiceStatus.VOID}', '${InvoiceStatus.DRAFT}')
+        AND i."payment_status" = '${InvoicePaymentStatus.INSURANCE}'${insBranch}${insAsOf}`,
+    insParams,
+  );
+
+  const uninvoiced = await uninvoicedTotals(db, {
+    tenantId,
+    currency,
+    branchIds,
+    asOf,
+  });
+
+  return {
+    ...base,
+    insuranceCovered: {
+      amount: fromCents(toCents(insured?.amount ?? 0)),
+      count: Number(insured?.n ?? 0),
+    },
+    uninvoicedCompleted: uninvoiced,
+  };
+}
+
+/**
+ * The aging aggregate of {@link receivablesAsOf} — ONE grouped statement. The
+ * Financial summary's receivables tile calls this directly (it needs only the
+ * total), so the tile and the Invoices/receivables views can never differ.
+ */
+export async function receivableBuckets(
+  db: Db,
+  args: ReceivablesArgs,
+): Promise<
+  Pick<
+    Receivables,
+    'currency' | 'asOf' | 'total' | 'count' | 'buckets' | 'otherCurrency'
+  >
+> {
+  const { tenantId, currency, timezone, branchIds } = args;
+  const asOf = args.asOf ?? null;
+  const params: unknown[] = [tenantId, timezone];
+  const ph = (v: unknown): string => {
+    params.push(v);
+    return `$${params.length}`;
+  };
+  const branch = branchIds
+    ? ` AND i."branchId" = ANY(${ph(branchIds)}::uuid[])`
+    : '';
+
+  let rows: Array<{
+    currency: string;
+    bucket: InvoiceAgingBucket;
+    amount: string;
+    n: string;
+  }>;
+  if (asOf === null) {
+    rows = await db.query(
+      `SELECT i."currency", ${agingBucketSql('$2', 'now()')} AS bucket,
+              COALESCE(SUM(i."balance_due"), 0) AS amount, COUNT(*) AS n
+         FROM "invoices" i
+        WHERE i."tenantId" = $1 AND i."deleted_at" IS NULL
+          AND i."status" NOT IN ('${InvoiceStatus.VOID}', '${InvoiceStatus.DRAFT}')
+          AND i."payment_status" <> '${InvoicePaymentStatus.INSURANCE}'
+          AND i."balance_due" > 0${branch}
+        GROUP BY 1, 2`,
+      params,
+    );
+  } else {
+    const at = ph(asOf);
+    rows = await db.query(
+      `SELECT x."currency", x.bucket, SUM(x.due) AS amount, COUNT(*) AS n
+         FROM (
+           SELECT i."currency", ${agingBucketSql('$2', at)} AS bucket,
+                  GREATEST(i."total_amount" - COALESCE(cr.credited, 0)
+                           - (COALESCE(pd.paid, 0) - COALESCE(cr.returned, 0)), 0) AS due
+             FROM "invoices" i
+             LEFT JOIN LATERAL (
+               SELECT SUM(p."amount") AS paid FROM "payments" p
+                WHERE p."invoiceId" = i."id" AND ${CAPTURED_PAYMENT}
+                  AND p."paid_at" <= ${at}
+             ) pd ON true
+             LEFT JOIN LATERAL (
+               SELECT SUM(r."amount") FILTER (WHERE r."invoice_effect" = 'RETURN') AS returned,
+                      SUM(r."amount") FILTER (WHERE r."invoice_effect" IS DISTINCT FROM 'RETURN') AS credited
+                 FROM "refunds" r
+                 JOIN "payments" p ON p."id" = r."paymentId"
+                WHERE p."invoiceId" = i."id" AND r."status" = 'SUCCEEDED'
+                  AND COALESCE(r."completed_at", r."created_at") <= ${at}
+             ) cr ON true
+            WHERE i."tenantId" = $1 AND i."deleted_at" IS NULL
+              AND i."status" <> '${InvoiceStatus.DRAFT}'
+              AND i."payment_status" <> '${InvoicePaymentStatus.INSURANCE}'
+              AND COALESCE(i."issued_at", i."created_at") <= ${at}
+              AND (i."status" <> '${InvoiceStatus.VOID}'
+                   OR (i."voided_at" IS NOT NULL AND i."voided_at" > ${at}))${branch}
+         ) x
+        WHERE x.due > 0
+        GROUP BY 1, 2`,
+      params,
+    );
+  }
+
+  const byBucket = new Map<InvoiceAgingBucket, { cents: number; n: number }>(
+    INVOICE_AGING_BUCKETS.map((b) => [b, { cents: 0, n: 0 }]),
+  );
+  const other = { cents: 0, n: 0 };
+  for (const r of rows) {
+    if (r.currency === currency) {
+      const b = byBucket.get(r.bucket);
+      if (b) {
+        b.cents += toCents(r.amount);
+        b.n += Number(r.n);
+      }
+    } else {
+      other.cents += toCents(r.amount);
+      other.n += Number(r.n);
+    }
+  }
+  const buckets = INVOICE_AGING_BUCKETS.map((bucket) => ({
+    bucket,
+    amount: fromCents(byBucket.get(bucket)!.cents),
+    count: byBucket.get(bucket)!.n,
+  }));
+
+  return {
+    currency,
+    asOf: asOf ? asOf.toISOString() : null,
+    total: fromCents(buckets.reduce((acc, b) => acc + toCents(b.amount), 0)),
+    count: buckets.reduce((acc, b) => acc + b.count, 0),
+    buckets,
+    otherCurrency: { count: other.n, amount: fromCents(other.cents) },
+  };
+}
+
+// ─────────────────────────── Completed, not invoiced ────────────────────────── //
+
+/**
+ * "Completed visits with no live invoice": a visit with a price that nobody has
+ * invoiced yet (insured visits excluded — they are settled outside the counter).
+ * The invoice of a visit is the live non-MANUAL, non-void one — the same
+ * predicate `findLiveInvoiceId` and the partial unique index use.
+ */
+function uninvoicedWhere(
+  alias: string,
+  ph: (v: unknown) => string,
+  args: {
+    tenantId: string;
+    branchIds: string[] | null;
+    asOf?: Date | null;
+  },
+): string {
+  const a = alias;
+  const w = [
+    `${a}."tenantId" = ${ph(args.tenantId)}`,
+    `${a}."deleted_at" IS NULL`,
+    `${a}."status" = 'COMPLETED'`,
+    `COALESCE(${a}."total_amount", 0) > 0`,
+    `${a}."payment_status" <> 'INSURANCE'`,
+  ];
+  if (args.branchIds) {
+    w.push(`${a}."branchId" = ANY(${ph(args.branchIds)}::uuid[])`);
+  }
+  if (args.asOf) {
+    const at = ph(args.asOf);
+    w.push(`${a}."completed_at" <= ${at}`);
+    w.push(
+      `NOT EXISTS (SELECT 1 FROM "invoices" iv
+                    WHERE iv."tenantId" = ${a}."tenantId" AND iv."appointmentId" = ${a}."id"
+                      AND iv."source" <> '${InvoiceSource.MANUAL}' AND iv."deleted_at" IS NULL
+                      AND COALESCE(iv."issued_at", iv."created_at") <= ${at}
+                      AND (iv."status" <> '${InvoiceStatus.VOID}'
+                           OR (iv."voided_at" IS NOT NULL AND iv."voided_at" > ${at})))`,
+    );
+  } else {
+    w.push(
+      `NOT EXISTS (SELECT 1 FROM "invoices" iv
+                    WHERE iv."tenantId" = ${a}."tenantId" AND iv."appointmentId" = ${a}."id"
+                      AND iv."source" <> '${InvoiceSource.MANUAL}'
+                      AND iv."status" <> '${InvoiceStatus.VOID}' AND iv."deleted_at" IS NULL)`,
+    );
+  }
+  return w.join(' AND ');
+}
+
+async function uninvoicedTotals(
+  db: Db,
+  args: {
+    tenantId: string;
+    currency: string;
+    branchIds: string[] | null;
+    asOf?: Date | null;
+  },
+): Promise<{ amount: number; count: number }> {
+  const params: unknown[] = [];
+  const ph = (v: unknown): string => {
+    params.push(v);
+    return `$${params.length}`;
+  };
+  const where = uninvoicedWhere('a', ph, args);
+  const [row]: Array<{ amount: string; n: string }> = await db.query(
+    `SELECT COALESCE(SUM(a."total_amount"), 0) AS amount, COUNT(*) AS n
+       FROM "appointments" a
+      WHERE ${where} AND a."currency" = ${ph(args.currency)}`,
+    params,
+  );
+  return {
+    amount: fromCents(toCents(row?.amount ?? 0)),
+    count: Number(row?.n ?? 0),
+  };
+}
+
+export interface UninvoicedVisitRow {
+  appointmentId: string;
+  completedAt: Date | null;
+  totalAmount: number;
+  currency: string;
+  paymentStatus: string;
+  customer: { id: string; fullName: string } | null;
+  doctor: string | null;
+  branch: { id: string; name: string } | null;
+}
+
+/** The "Completed, not invoiced" view: branch-scoped, newest completion first, paged. */
+export async function listUninvoicedVisits(
+  db: Db,
+  tenantId: string,
+  scope: BranchScope,
+  page: { page: number; limit: number },
+): Promise<{
+  data: UninvoicedVisitRow[];
+  total: number;
+  page: number;
+  limit: number;
+}> {
+  const params: unknown[] = [];
+  const ph = (v: unknown): string => {
+    params.push(v);
+    return `$${params.length}`;
+  };
+  const where = uninvoicedWhere('a', ph, {
+    tenantId,
+    branchIds: scope.branchIds,
+  });
+  const from = `FROM "appointments" a
+       LEFT JOIN "customers" c ON c."id" = a."customerId"
+       LEFT JOIN "branches" b ON b."id" = a."branchId"
+       LEFT JOIN "staff_profiles" sp ON sp."id" = a."staffId"
+       LEFT JOIN "users" u ON u."id" = sp."user_id"`;
+  const [{ count }]: Array<{ count: string }> = await db.query(
+    `SELECT COUNT(*) AS count FROM "appointments" a WHERE ${where}`,
+    params,
+  );
+  const rows: Array<{
+    id: string;
+    completed_at: Date | null;
+    total_amount: string;
+    currency: string;
+    payment_status: string;
+    customer_id: string | null;
+    customer_name: string | null;
+    doctor_name: string | null;
+    branch_id: string | null;
+    branch_name: string | null;
+  }> = await db.query(
+    `SELECT a."id", a."completed_at", a."total_amount", a."currency", a."payment_status",
+            c."id" AS customer_id, c."full_name" AS customer_name,
+            u."full_name" AS doctor_name, b."id" AS branch_id, b."name" AS branch_name
+       ${from}
+      WHERE ${where}
+      ORDER BY a."completed_at" DESC NULLS LAST, a."id" DESC
+      LIMIT ${Number(page.limit)} OFFSET ${(Number(page.page) - 1) * Number(page.limit)}`,
+    params,
+  );
+  return {
+    data: rows.map((r) => ({
+      appointmentId: r.id,
+      completedAt: r.completed_at,
+      totalAmount: fromCents(toCents(r.total_amount)),
+      currency: r.currency,
+      paymentStatus: r.payment_status,
+      customer: r.customer_id
+        ? { id: r.customer_id, fullName: r.customer_name ?? '' }
+        : null,
+      doctor: r.doctor_name,
+      branch: r.branch_id ? { id: r.branch_id, name: r.branch_name ?? '' } : null,
+    })),
+    total: Number(count),
+    page: page.page,
+    limit: page.limit,
   };
 }

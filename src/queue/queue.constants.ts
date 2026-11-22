@@ -273,6 +273,12 @@ export const JOB = {
    * derived from the clock at every read, never from this job.
    */
   PLATFORM_SERVICE_PROMOTION_SWEEP: 'platform.servicePromotionSweep',
+  /**
+   * Daily generator of recurring expenses (spec 018, FR-014): one expense per
+   * rule-period, keyed `recurring:{rule}:{period}`, so a retry or a missed day
+   * never duplicates. See `RecurringExpenseGeneratorService`.
+   */
+  PLATFORM_RECURRING_EXPENSES: 'platform.recurringExpenses',
 } as const;
 
 export type JobName = (typeof JOB)[keyof typeof JOB];

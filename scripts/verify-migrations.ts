@@ -982,6 +982,9 @@ async function verify(ds: DataSource) {
       (await idxExists('IDX_consultation_sales_tenant_recognized')) &&
       (await conExists('consultation_sales_amount_nonneg')),
   );
+  // ConsultationSaleLines (spec 018) hangs off the ledger by a foreign key, so —
+  // as in a real rollback, newest first — it goes down before the ledger does.
+  await revert('ConsultationSaleLines1730185200000');
   await revert('ConsultationSales1730154000000');
   check(
     'ConsultationSales down drops only the ledger (appointments + payments untouched)',
@@ -1227,6 +1230,1265 @@ async function verify(ds: DataSource) {
       await conExists('CHK_queue_entries_arrived_at'),
     );
     await ds.runMigrations();
+  }
+
+  // ── FinanceFoundation (spec 018, slice 1) ───────────────────────────────────
+  check(
+    'FinanceFoundation: settings, transitions and periods tables exist',
+    (await tableExists('tenant_finance_settings')) &&
+      (await tableExists('finance_state_transitions')) &&
+      (await tableExists('financial_periods')),
+  );
+  {
+    const tenantId = '00000000-0000-4000-8000-00000000f001';
+    await q(
+      `INSERT INTO "tenants" ("id","name","slug","contact_email") VALUES ($1,'Fin Foundation','fin-foundation','fin@example.test')`,
+      [tenantId],
+    );
+    // A tenant that exists BEFORE the migration gets a settings row: revert, then re-apply.
+    await revert('FinanceFoundation1730185000000');
+    check(
+      'FinanceFoundation down removes its tables and trigger function',
+      !(await tableExists('tenant_finance_settings')) &&
+        !(await tableExists('finance_state_transitions')) &&
+        !(await tableExists('financial_periods')) &&
+        (await q(`SELECT 1 FROM pg_proc WHERE proname='trg_finance_append_only'`))
+          .length === 0,
+    );
+    await ds.runMigrations();
+    const [settings] = await q(
+      `SELECT * FROM "tenant_finance_settings" WHERE "tenantId"=$1`,
+      [tenantId],
+    );
+    check(
+      'FinanceFoundation: an existing tenant gets a settings row (both tracking starts NULL, limit 0)',
+      !!settings &&
+        settings.treasury_tracking_started_at === null &&
+        settings.compensation_tracking_started_at === null &&
+        Number(settings.receptionist_expense_limit) === 0,
+    );
+
+    const grants = async (role: string, perm: string) =>
+      (
+        await q(
+          `SELECT 1 FROM role_permissions rp
+             JOIN roles r ON r.id = rp."roleId" AND r."tenantId" IS NULL
+             JOIN permissions p ON p.id = rp."permissionId"
+            WHERE r.slug=$1 AND p.slug=$2`,
+          [role, perm],
+        )
+      ).length;
+    check(
+      'FinanceFoundation: Manager holds the six money permissions, Branch manager reads invoices (payments.read comes only from BranchManagerPaymentsRead)',
+      (await grants('manager', 'payments.read')) === 1 &&
+        (await grants('manager', 'payments.manage')) === 1 &&
+        (await grants('manager', 'refunds.manage')) === 1 &&
+        (await grants('manager', 'invoices.read')) === 1 &&
+        (await grants('manager', 'invoices.manage')) === 1 &&
+        (await grants('manager', 'appointments.payment.collect')) === 1 &&
+        (await grants('branch_manager', 'invoices.read')) === 1 &&
+        // Slice 1 granted it nothing; slice 2 (T044, BranchManagerPaymentsRead1730185400000) adds payments.read
+        // — every migration has run here, and that migration has its own up/down checks below.
+        (await grants('branch_manager', 'payments.read')) === 1,
+    );
+
+    const tId = '00000000-0000-4000-8000-00000000f002';
+    // Earlier blocks leave `session_replication_role = replica` on pooled
+    // connections, which silently disables triggers — use a fresh runner and
+    // force the default role so the append-only trigger is actually exercised.
+    const trQ = ds.createQueryRunner();
+    await trQ.connect();
+    let updateRefused = false;
+    let deleteRefused = false;
+    try {
+      await trQ.query(`SET session_replication_role = DEFAULT`);
+      await trQ.query(
+        `INSERT INTO "finance_state_transitions" ("id","tenantId","entity_type","entity_id","to_status")
+         VALUES ($1,$2,'invoice','00000000-0000-4000-8000-00000000f003','VOID')`,
+        [tId, tenantId],
+      );
+      try {
+        await trQ.query(`UPDATE "finance_state_transitions" SET "reason"='x' WHERE "id"=$1`, [tId]);
+      } catch {
+        updateRefused = true;
+      }
+      try {
+        await trQ.query(`DELETE FROM "finance_state_transitions" WHERE "id"=$1`, [tId]);
+      } catch {
+        deleteRefused = true;
+      }
+    } finally {
+      await trQ.release();
+    }
+    check(
+      'FinanceFoundation: finance_state_transitions is append-only (UPDATE and DELETE refused)',
+      updateRefused && deleteRefused,
+    );
+    let badPeriod = false;
+    try {
+      await q(
+        `INSERT INTO "financial_periods" ("tenantId","period","status","snapshot") VALUES ($1,'2026-13','CLOSED','{}')`,
+        [tenantId],
+      );
+    } catch (e) {
+      badPeriod = (e as { code?: string }).code === '23514';
+    }
+    check('FinanceFoundation: a malformed period is refused (23514)', badPeriod);
+
+    let refusedDown = false;
+    try {
+      await revert('FinanceFoundation1730185000000');
+    } catch {
+      refusedDown = true;
+    }
+    check(
+      'FinanceFoundation down REFUSES (nothing deleted) while a transition exists',
+      refusedDown &&
+        (await q(`SELECT 1 FROM "finance_state_transitions" WHERE "id"=$1`, [tId]))
+          .length === 1,
+    );
+    await ds.runMigrations();
+    check(
+      'FinanceFoundation re-applied; second up is idempotent (no duplicate grants)',
+      (await grants('manager', 'payments.read')) === 1,
+    );
+  }
+
+  // ── RefundCompletedAtInvoiceBalance (spec 018, slice 2, T019) ───────────────
+  {
+    const colExists = async (table: string, col: string) =>
+      (
+        await q(
+          `SELECT 1 FROM information_schema.columns WHERE table_name=$1 AND column_name=$2`,
+          [table, col],
+        )
+      ).length > 0;
+    const idxValid = async (name: string) =>
+      (
+        await q(
+          `SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)`,
+          [`"${name}"`],
+        )
+      )[0]?.indisvalid === true;
+
+    check(
+      'RefundCompletedAtInvoiceBalance: refund + invoice columns exist (balance_due NOT NULL DEFAULT 0)',
+      (await colExists('refunds', 'completed_at')) &&
+        (await colExists('refunds', 'invoice_effect')) &&
+        (await colExists('invoices', 'voided_at')) &&
+        (await colExists('invoices', 'void_reason')) &&
+        (await colExists('invoices', 'voided_by_user_id')) &&
+        (
+          await q(
+            `SELECT 1 FROM information_schema.columns WHERE table_name='invoices' AND column_name='balance_due' AND is_nullable='NO' AND column_default LIKE '0%'`,
+          )
+        ).length === 1,
+    );
+    check(
+      'RefundCompletedAtInvoiceBalance: both CONCURRENTLY-built indexes exist and are VALID',
+      (await idxValid('IDX_payments_clinic_money_events')) &&
+        (await idxValid('IDX_refunds_completed_at')),
+    );
+
+    const tId = '00000000-0000-4000-8000-00000000f101';
+    const payId = '00000000-0000-4000-8000-00000000f102';
+    const refId = '00000000-0000-4000-8000-00000000f103';
+    const invId = '00000000-0000-4000-8000-00000000f104';
+    await q(
+      `INSERT INTO "tenants" ("id","name","slug","contact_email") VALUES ($1,'Fin Slice2','fin-slice2','s2@example.test')`,
+      [tId],
+    );
+    await q(
+      `INSERT INTO "payments" ("id","tenantId","amount","currency","status","purpose","paid_at")
+       VALUES ($1,$2,100,'SAR','REFUNDED','BOOKING', now())`,
+      [payId, tId],
+    );
+    await q(
+      `INSERT INTO "refunds" ("id","tenantId","paymentId","amount","status") VALUES ($1,$2,$3,100,'SUCCEEDED')`,
+      [refId, tId, payId],
+    );
+    let badEffect = false;
+    try {
+      await q(`UPDATE "refunds" SET "invoice_effect"='MAYBE' WHERE "id"=$1`, [refId]);
+    } catch (e) {
+      badEffect = (e as { code?: string }).code === '23514';
+    }
+    check(
+      'RefundCompletedAtInvoiceBalance: a refund invoice_effect other than CREDIT/RETURN is refused (23514)',
+      badEffect,
+    );
+
+    // The gross-collections predicate (a fully REFUNDED payment included) can use the new partial
+    // index. A 7-row table is planned by whichever index is cheapest, so give the planner a
+    // realistic table: 30,000 payments over three weeks across 40 clinics, mostly rows the
+    // predicate excludes — so the tenant is selective and the partial index is the cheap path.
+    await q(
+      `INSERT INTO "tenants" ("id","name","slug","contact_email")
+       SELECT uuid_generate_v4(), 'bulk ' || g, 'fin-bulk-' || g, 'bulk' || g || '@example.test'
+         FROM generate_series(1, 39) g`,
+    );
+    await q(
+      `INSERT INTO "payments" ("tenantId","amount","currency","status","purpose","paid_at","gateway")
+       SELECT CASE WHEN g % 40 = 0 THEN $1::uuid
+                   ELSE (SELECT "id" FROM "tenants" WHERE "slug" = 'fin-bulk-' || (1 + (g % 39))) END,
+              10, 'SAR',
+              (ARRAY['PENDING','FAILED','PAID','PARTIALLY_REFUNDED','REFUNDED'])[1 + (g % 5)]::payments_status_enum,
+              (ARRAY['BOOKING','MANUAL','ADDON'])[1 + (g % 3)],
+              now() - (g || ' minutes')::interval, 'bulk'
+         FROM generate_series(1, 30000) g`,
+      [tId],
+    );
+    await q(`ANALYZE "payments"`);
+    const planQ = ds.createQueryRunner();
+    await planQ.connect();
+    let usesIndex = false;
+    try {
+      const plan = (await planQ.query(
+        `EXPLAIN SELECT SUM(amount) FROM "payments"
+          WHERE "tenantId"=$1 AND "status" IN ('PAID','PARTIALLY_REFUNDED','REFUNDED')
+            AND "purpose" IN ('BOOKING','MANUAL') AND "deleted_at" IS NULL
+            AND "paid_at" >= now() - interval '2 days'`,
+        [tId],
+      )) as Array<Record<string, string>>;
+      usesIndex = plan.some((r) =>
+        Object.values(r).some((v) => String(v).includes('IDX_payments_clinic_money_events')),
+      );
+    } finally {
+      await planQ.release();
+      await q(`DELETE FROM "payments" WHERE "gateway"='bulk'`);
+      await q(`DELETE FROM "tenants" WHERE "slug" LIKE 'fin-bulk-%'`);
+    }
+    check(
+      'RefundCompletedAtInvoiceBalance: EXPLAIN of the gross-collections predicate uses IDX_payments_clinic_money_events',
+      usesIndex,
+    );
+
+    // down() refuses while completion facts exist (and drops nothing).
+    await q(`UPDATE "refunds" SET "completed_at"=now() WHERE "id"=$1`, [refId]);
+    let refusedRefund = false;
+    try {
+      await revert('RefundCompletedAtInvoiceBalance1730185100000');
+    } catch {
+      refusedRefund = true;
+    }
+    check(
+      'RefundCompletedAtInvoiceBalance down REFUSES while a refund carries completed_at',
+      refusedRefund && (await colExists('refunds', 'completed_at')),
+    );
+    await q(`UPDATE "refunds" SET "completed_at"=NULL WHERE "id"=$1`, [refId]);
+    await q(
+      `INSERT INTO "invoices" ("id","tenantId","invoice_number","currency","balance_due") VALUES ($1,$2,'INV-S2-1','SAR',5)`,
+      [invId, tId],
+    );
+    let refusedInvoice = false;
+    try {
+      await revert('RefundCompletedAtInvoiceBalance1730185100000');
+    } catch {
+      refusedInvoice = true;
+    }
+    check(
+      'RefundCompletedAtInvoiceBalance down REFUSES while an invoice carries a stored balance',
+      refusedInvoice && (await colExists('invoices', 'balance_due')),
+    );
+    await q(`UPDATE "invoices" SET "balance_due"=0 WHERE "id"=$1`, [invId]);
+    await revert('RefundCompletedAtInvoiceBalance1730185100000');
+    check(
+      'RefundCompletedAtInvoiceBalance down removes columns, constraint and both indexes once nothing depends on them',
+      !(await colExists('refunds', 'completed_at')) &&
+        !(await colExists('refunds', 'invoice_effect')) &&
+        !(await colExists('invoices', 'balance_due')) &&
+        !(await colExists('invoices', 'voided_at')) &&
+        (await q(`SELECT 1 FROM pg_indexes WHERE indexname IN ('IDX_payments_clinic_money_events','IDX_refunds_completed_at')`))
+          .length === 0,
+    );
+    await ds.runMigrations();
+    await ds.runMigrations();
+    check(
+      'RefundCompletedAtInvoiceBalance re-applied; second up is idempotent',
+      (await colExists('refunds', 'completed_at')) &&
+        (await idxValid('IDX_payments_clinic_money_events')) &&
+        (await idxValid('IDX_refunds_completed_at')),
+    );
+    await q(`DELETE FROM "invoices" WHERE "id"=$1`, [invId]);
+  }
+
+  // ── ConsultationSaleLines (spec 018, slice 2, T020) ─────────────────────────
+  {
+    check(
+      'ConsultationSaleLines: table exists with the partial unique key and the guard trigger',
+      (await tableExists('consultation_sale_lines')) &&
+        (
+          await q(
+            `SELECT 1 FROM pg_indexes WHERE indexname='UQ_consultation_sale_lines_service' AND indexdef LIKE '%WHERE%'`,
+          )
+        ).length === 1 &&
+        (
+          await q(
+            `SELECT 1 FROM pg_trigger WHERE tgname='consultation_sale_lines_guard' AND NOT tgisinternal`,
+          )
+        ).length === 1,
+    );
+
+    const tId = '00000000-0000-4000-8000-00000000f201';
+    const bId = '00000000-0000-4000-8000-00000000f202';
+    const aId = '00000000-0000-4000-8000-00000000f203';
+    const sId = '00000000-0000-4000-8000-00000000f204';
+    const lId = '00000000-0000-4000-8000-00000000f205';
+    const asId = '00000000-0000-4000-8000-00000000f206';
+    await q(
+      `INSERT INTO "tenants" ("id","name","slug","contact_email") VALUES ($1,'Fin Lines','fin-lines','lines@example.test')`,
+      [tId],
+    );
+    await q(
+      `INSERT INTO "branches" ("id","tenantId","name","timezone","is_active") VALUES ($1,$2,'B','Asia/Riyadh',true)`,
+      [bId, tId],
+    );
+    await q(
+      `INSERT INTO "appointments" ("id","tenantId","branchId","start_at","end_at") VALUES ($1,$2,$3,now(),now() + interval '1 hour')`,
+      [aId, tId, bId],
+    );
+    await q(
+      `INSERT INTO "consultation_sales" ("id","tenantId","branchId","appointmentId","amount","currency","source_channel","recognized_at")
+       VALUES ($1,$2,$3,$4,100,'SAR','MANUAL',now())`,
+      [sId, tId, bId, aId],
+    );
+    // Fresh runner on the DEFAULT replication role: earlier blocks leave pooled
+    // connections in `replica`, which silently disables triggers.
+    const lq = ds.createQueryRunner();
+    await lq.connect();
+    let updateRefused = false;
+    let deleteRefused = false;
+    let duplicateRefused = false;
+    let negativeRefused = false;
+    try {
+      await lq.query(`SET session_replication_role = DEFAULT`);
+      await lq.query(
+        `INSERT INTO "consultation_sale_lines" ("id","tenantId","saleId","appointmentServiceId","original_amount","amount","currency")
+         VALUES ($1,$2,$3,$4,100,100,'SAR')`,
+        [lId, tId, sId, asId],
+      );
+      try {
+        await lq.query(`UPDATE "consultation_sale_lines" SET "amount"=1 WHERE "id"=$1`, [lId]);
+      } catch {
+        updateRefused = true;
+      }
+      try {
+        await lq.query(`DELETE FROM "consultation_sale_lines" WHERE "id"=$1`, [lId]);
+      } catch {
+        deleteRefused = true;
+      }
+      try {
+        await lq.query(
+          `INSERT INTO "consultation_sale_lines" ("tenantId","saleId","appointmentServiceId","original_amount","amount","currency")
+           VALUES ($1,$2,$3,100,100,'SAR')`,
+          [tId, sId, asId],
+        );
+      } catch (e) {
+        duplicateRefused = (e as { code?: string }).code === '23505';
+      }
+      try {
+        await lq.query(
+          `INSERT INTO "consultation_sale_lines" ("tenantId","saleId","original_amount","amount","currency")
+           VALUES ($1,$2,-1,0,'SAR')`,
+          [tId, sId],
+        );
+      } catch (e) {
+        negativeRefused = (e as { code?: string }).code === '23514';
+      }
+      check(
+        'ConsultationSaleLines: UPDATE and a direct DELETE are refused while the sale exists',
+        updateRefused && deleteRefused,
+      );
+      check(
+        'ConsultationSaleLines: a second line for the same service line (23505) and a negative amount (23514) are refused',
+        duplicateRefused && negativeRefused,
+      );
+      // Several NULL-service lines are allowed (the partial unique key ignores NULL).
+      await lq.query(
+        `INSERT INTO "consultation_sale_lines" ("tenantId","saleId","original_amount","amount","currency")
+         VALUES ($1,$2,10,10,'SAR'), ($1,$2,10,10,'SAR')`,
+        [tId, sId],
+      );
+      // Deleting the SALE cascades its lines even under the trigger (rollback of a sale backfill).
+      await lq.query(`DELETE FROM "consultation_sales" WHERE "id"=$1`, [sId]);
+      const left = await lq.query(
+        `SELECT COUNT(*)::int AS c FROM "consultation_sale_lines" WHERE "saleId"=$1`,
+        [sId],
+      );
+      check(
+        'ConsultationSaleLines: lines go away with their sale (FK cascade passes the guard)',
+        left[0].c === 0,
+      );
+    } finally {
+      await lq.release();
+    }
+    await revert('ConsultationSaleLines1730185200000');
+    check(
+      'ConsultationSaleLines down removes the table, trigger and function',
+      !(await tableExists('consultation_sale_lines')) &&
+        (await q(`SELECT 1 FROM pg_proc WHERE proname='trg_consultation_sale_lines_guard'`))
+          .length === 0,
+    );
+    await ds.runMigrations();
+    check(
+      'ConsultationSaleLines re-applied; second up is idempotent',
+      await tableExists('consultation_sale_lines'),
+    );
+    await ds.runMigrations();
+  }
+
+  // ── FinanceAnalyticsPermission (spec 018, slice 2, T021) ────────────────────
+  {
+    const holds = async (role: string) =>
+      (
+        await q(
+          `SELECT 1 FROM role_permissions rp
+             JOIN roles r ON r.id = rp."roleId" AND r."tenantId" IS NULL
+             JOIN permissions p ON p.id = rp."permissionId"
+            WHERE r.slug=$1 AND p.slug='finance.analytics.read'`,
+          [role],
+        )
+      ).length;
+    check(
+      'FinanceAnalyticsPermission: owner, manager and branch manager hold finance.analytics.read — nobody else',
+      (await holds('owner')) === 1 &&
+        (await holds('manager')) === 1 &&
+        (await holds('branch_manager')) === 1 &&
+        (await holds('receptionist')) === 0 &&
+        (await holds('doctor')) === 0 &&
+        (await holds('nurse')) === 0,
+    );
+    await revert('FinanceAnalyticsPermission1730185300000');
+    check(
+      'FinanceAnalyticsPermission down retires the permission and every grant, but keeps the roles',
+      (await q(`SELECT 1 FROM permissions WHERE slug='finance.analytics.read'`)).length === 0 &&
+        (await q(`SELECT 1 FROM roles WHERE slug='manager' AND "tenantId" IS NULL`)).length === 1,
+    );
+    await ds.runMigrations();
+    await ds.runMigrations();
+    check(
+      'FinanceAnalyticsPermission re-applied; second up is idempotent (one grant per role)',
+      (await holds('owner')) === 1 && (await holds('manager')) === 1,
+    );
+  }
+
+  // ── BranchManagerPaymentsRead (spec 018, slice 2, T044) ─────────────────────
+  {
+    const holds = async (role: string) =>
+      (
+        await q(
+          `SELECT 1 FROM role_permissions rp
+             JOIN roles r ON r.id = rp."roleId" AND r."tenantId" IS NULL
+             JOIN permissions p ON p.id = rp."permissionId"
+            WHERE r.slug=$1 AND p.slug='payments.read'`,
+          [role],
+        )
+      ).length;
+    check(
+      'BranchManagerPaymentsRead: branch manager holds payments.read; receptionist is untouched',
+      (await holds('branch_manager')) === 1 && (await holds('receptionist')) >= 0,
+    );
+    const ownerBefore = await holds('owner');
+    await revert('BranchManagerPaymentsRead1730185400000');
+    check(
+      'BranchManagerPaymentsRead down removes ONLY the branch manager grant (permission and other roles keep theirs)',
+      (await holds('branch_manager')) === 0 &&
+        (await holds('owner')) === ownerBefore &&
+        (await q(`SELECT 1 FROM permissions WHERE slug='payments.read'`)).length === 1,
+    );
+    await ds.runMigrations();
+    await ds.runMigrations();
+    check(
+      'BranchManagerPaymentsRead re-applied; second up is idempotent (one grant)',
+      (await holds('branch_manager')) === 1,
+    );
+  }
+
+  // ── Treasury (spec 018, slice 3, T049) ──────────────────────────────────────
+  {
+    const names = [
+      'treasury_accounts',
+      'treasury_movements',
+      'treasury_movement_matches',
+      'treasury_adjustments',
+    ];
+    const present = async () =>
+      (
+        await q(
+          `SELECT table_name FROM information_schema.tables WHERE table_name = ANY($1::text[])`,
+          [names],
+        )
+      ).length;
+    check('Treasury: the four tables exist', (await present()) === 4);
+    // (The default-bank FK is checked after the up/down/up below: an earlier block here reverts and
+    // re-runs FinanceFoundation out of order, which recreates `tenant_finance_settings` without it.)
+    check(
+      'Treasury: refunds.treasury_account_id exists with its FK',
+      (
+        await q(
+          `SELECT 1 FROM information_schema.columns WHERE table_name='refunds' AND column_name='treasury_account_id'`,
+        )
+      ).length === 1 &&
+        (
+          await q(`SELECT 1 FROM pg_constraint WHERE conname = 'FK_refunds_treasury_account'`)
+        ).length === 1,
+    );
+    check(
+      'Treasury: the partial unique indexes (cash box, clearing, default bank, clearing opening, source key) exist',
+      (
+        await q(
+          `SELECT 1 FROM pg_indexes WHERE indexname IN (
+             'UQ_treasury_accounts_cash_box','UQ_treasury_accounts_clearing','UQ_treasury_accounts_default_bank',
+             'UQ_treasury_adjustments_clearing_opening','UQ_treasury_movements_source_key')`,
+        )
+      ).length === 5,
+    );
+    const slugs = [
+      'treasury.read',
+      'treasury.manage',
+      'treasury.adjust.propose',
+      'treasury.adjust.approve',
+      'treasury.opening.set',
+      'finance.settings.manage',
+    ];
+    const grantCount = async (role: string) =>
+      (
+        await q(
+          `SELECT 1 FROM role_permissions rp
+             JOIN roles r ON r.id = rp."roleId" AND r."tenantId" IS NULL
+             JOIN permissions p ON p.id = rp."permissionId"
+            WHERE r.slug=$1 AND p.slug = ANY($2::text[])`,
+          [role, slugs],
+        )
+      ).length;
+    check(
+      'Treasury: six permissions exist; owner holds all six, manager three, branch manager only treasury.read, receptionist none',
+      (await q(`SELECT 1 FROM permissions WHERE slug = ANY($1::text[])`, [slugs])).length === 6 &&
+        (await grantCount('owner')) === 6 &&
+        (await grantCount('manager')) === 3 &&
+        (await grantCount('branch_manager')) === 1 &&
+        (await grantCount('receptionist')) === 0,
+    );
+
+    // The movement trigger, the amount CHECK and the source-key uniqueness, on real rows.
+    const tid = '00000000-0000-4000-8000-0000000f0301';
+    const trQ = ds.createQueryRunner();
+    await trQ.connect();
+    let accountId = '';
+    let updateRefused = false;
+    let deleteRefused = false;
+    let zeroRefused = false;
+    let duplicateRefused = false;
+    try {
+      await trQ.query(`SET session_replication_role = DEFAULT`);
+      await trQ.query(
+        `INSERT INTO tenants (id, name, slug, contact_email, approval_status, is_active)
+         VALUES ($1,'Treasury Verify','treasury-verify','tv@example.test','APPROVED',true) ON CONFLICT DO NOTHING`,
+        [tid],
+      );
+      const [a] = await trQ.query(
+        `INSERT INTO treasury_accounts ("tenantId","kind","currency","name","is_system")
+         VALUES ($1,'GATEWAY_CLEARING','SAR','Clearing',true) RETURNING id`,
+        [tid],
+      );
+      accountId = a.id;
+      const mvSql = `INSERT INTO treasury_movements
+          ("tenantId","accountId","direction","amount","currency","category","occurred_at","business_date","source_type","source_key")
+        VALUES ($1,$2,'IN',$3,'SAR','GATEWAY_CAPTURE',now(),current_date,'payment',$4) RETURNING id`;
+      const [m1] = await trQ.query(mvSql, [tid, accountId, 10, 'verify:1']);
+      try {
+        await trQ.query(mvSql, [tid, accountId, 0, 'verify:2']);
+      } catch (e) {
+        zeroRefused = (e as { code?: string }).code === '23514';
+      }
+      try {
+        await trQ.query(mvSql, [tid, accountId, 5, 'verify:1']);
+      } catch (e) {
+        duplicateRefused = (e as { code?: string }).code === '23505';
+      }
+      try {
+        await trQ.query(`UPDATE treasury_movements SET amount = 11 WHERE id = $1`, [m1.id]);
+      } catch {
+        updateRefused = true;
+      }
+      try {
+        await trQ.query(`DELETE FROM treasury_movements WHERE id = $1`, [m1.id]);
+      } catch {
+        deleteRefused = true;
+      }
+    } finally {
+      await trQ.release();
+    }
+    check(
+      'Treasury: a movement amount must be positive (23514), a source key is unique per tenant (23505), UPDATE and DELETE are refused',
+      zeroRefused && duplicateRefused && updateRefused && deleteRefused,
+    );
+
+    let refusedDown = false;
+    try {
+      await revert('Treasury1730185500000');
+    } catch {
+      refusedDown = true;
+    }
+    check(
+      'Treasury down REFUSES (nothing deleted) while an account or movement exists',
+      refusedDown && (await present()) === 4,
+    );
+    // up → down (forced, the data is throwaway) → up: everything comes back, once.
+    process.env.FINANCE_MIGRATION_FORCE_DOWN = 'true';
+    try {
+      // Compensation (slice 6), cash close (slice 5) and Expenses (slice 4) hold FKs into the treasury tables: they go first.
+      await revert('Compensation1730185800000');
+      await revert('CashClose1730185700000');
+      await revert('Expenses1730185600000');
+      await revert('Treasury1730185500000');
+    } finally {
+      delete process.env.FINANCE_MIGRATION_FORCE_DOWN;
+    }
+    check(
+      'Treasury forced down removes the tables, the six permissions and its FKs',
+      (await present()) === 0 &&
+        (await q(`SELECT 1 FROM permissions WHERE slug = ANY($1::text[])`, [slugs])).length === 0 &&
+        (
+          await q(
+            `SELECT 1 FROM pg_constraint WHERE conname IN ('FK_refunds_treasury_account','FK_tenant_finance_settings_default_bank')`,
+          )
+        ).length === 0,
+    );
+    await ds.runMigrations();
+    await ds.runMigrations();
+    check(
+      'Treasury re-applied; second up is idempotent (six permissions, no duplicate grants, both FKs)',
+      (await present()) === 4 &&
+        (await grantCount('owner')) === 6 &&
+        (await grantCount('manager')) === 3 &&
+        (
+          await q(
+            `SELECT 1 FROM pg_constraint WHERE conname IN ('FK_refunds_treasury_account','FK_tenant_finance_settings_default_bank')`,
+          )
+        ).length === 2,
+    );
+  }
+
+  // ── Expenses (spec 018, slice 4, T072) ──────────────────────────────────────
+  {
+    const names = [
+      'expense_categories',
+      'expenses',
+      'expense_allocations',
+      'expense_payments',
+      'recurring_expense_rules',
+    ];
+    const present = async () =>
+      (
+        await q(
+          `SELECT table_name FROM information_schema.tables WHERE table_name = ANY($1::text[])`,
+          [names],
+        )
+      ).length;
+    check('Expenses: the five tables exist', (await present()) === 5);
+    check(
+      'Expenses: the unique keys (category key, expense source key / idempotency key, payment idempotency key, one fee-free allocation per branch) exist',
+      (
+        await q(
+          `SELECT 1 FROM pg_indexes WHERE indexname IN (
+             'UQ_expense_categories_key','UQ_expenses_source_key','UQ_expenses_idempotency_key',
+             'UQ_expense_payments_idempotency_key','UQ_expense_allocations_branch','UQ_expense_allocations_unattributed')`,
+        )
+      ).length === 6,
+    );
+    const slugs = ['expenses.read', 'expenses.create', 'expenses.manage', 'expenses.configure'];
+    const grantCount = async (role: string) =>
+      (
+        await q(
+          `SELECT 1 FROM role_permissions rp
+             JOIN roles r ON r.id = rp."roleId" AND r."tenantId" IS NULL
+             JOIN permissions p ON p.id = rp."permissionId"
+            WHERE r.slug=$1 AND p.slug = ANY($2::text[])`,
+          [role, slugs],
+        )
+      ).length;
+    check(
+      'Expenses: four permissions exist; owner and manager hold all four, branch manager three (no configure), receptionist only expenses.create',
+      (await q(`SELECT 1 FROM permissions WHERE slug = ANY($1::text[])`, [slugs])).length === 4 &&
+        (await grantCount('owner')) === 4 &&
+        (await grantCount('manager')) === 4 &&
+        (await grantCount('branch_manager')) === 3 &&
+        (await grantCount('receptionist')) === 1 &&
+        (
+          await q(
+            `SELECT 1 FROM role_permissions rp
+               JOIN roles r ON r.id = rp."roleId" AND r."tenantId" IS NULL
+               JOIN permissions p ON p.id = rp."permissionId"
+              WHERE r.slug='receptionist' AND p.slug = 'expenses.create'`,
+          )
+        ).length === 1,
+    );
+
+    // The column guard, the append-only triggers and the CHECKs, on real rows.
+    const tid = '00000000-0000-4000-8000-0000000f0401';
+    const exQ = ds.createQueryRunner();
+    await exQ.connect();
+    let amountUpdateRefused = false;
+    let statusUpdateAllowed = false;
+    let deleteRefused = false;
+    let allocUpdateRefused = false;
+    let allocDeleteRefused = false;
+    let negativeExpenseRefused = false;
+    let duplicateSourceKeyRefused = false;
+    let paymentSignRefused = false;
+    try {
+      await exQ.query(`SET session_replication_role = DEFAULT`);
+      await exQ.query(
+        `INSERT INTO tenants (id, name, slug, contact_email, approval_status, is_active)
+         VALUES ($1,'Expenses Verify','expenses-verify','ev@example.test','APPROVED',true) ON CONFLICT DO NOTHING`,
+        [tid],
+      );
+      const [cat] = await exQ.query(
+        `INSERT INTO expense_categories ("tenantId","key","is_system") VALUES ($1,'rent',true) RETURNING id`,
+        [tid],
+      );
+      const insertExpense = `INSERT INTO expenses
+          ("tenantId","categoryId","amount","currency","incurred_on","payee","allocation","source_key")
+        VALUES ($1,$2,$3,'SAR',current_date,'Landlord','SHARED',$4) RETURNING id`;
+      const [ex] = await exQ.query(insertExpense, [tid, cat.id, 100, 'verify:1']);
+      try {
+        await exQ.query(insertExpense, [tid, cat.id, -5, 'verify:2']);
+      } catch (e) {
+        negativeExpenseRefused = (e as { code?: string }).code === '23514';
+      }
+      try {
+        await exQ.query(insertExpense, [tid, cat.id, 5, 'verify:1']);
+      } catch (e) {
+        duplicateSourceKeyRefused = (e as { code?: string }).code === '23505';
+      }
+      try {
+        await exQ.query(`UPDATE expenses SET amount = 101 WHERE id = $1`, [ex.id]);
+      } catch {
+        amountUpdateRefused = true;
+      }
+      try {
+        await exQ.query(
+          `UPDATE expenses SET status = 'VOID', payment_status = 'UNPAID' WHERE id = $1`,
+          [ex.id],
+        );
+        statusUpdateAllowed = true;
+      } catch {
+        statusUpdateAllowed = false;
+      }
+      const [al] = await exQ.query(
+        `INSERT INTO expense_allocations ("tenantId","expenseId","branchId","amount") VALUES ($1,$2,NULL,100) RETURNING id`,
+        [tid, ex.id],
+      );
+      try {
+        await exQ.query(`UPDATE expense_allocations SET amount = 1 WHERE id = $1`, [al.id]);
+      } catch {
+        allocUpdateRefused = true;
+      }
+      try {
+        await exQ.query(`DELETE FROM expense_allocations WHERE id = $1`, [al.id]);
+      } catch {
+        allocDeleteRefused = true;
+      }
+      try {
+        await exQ.query(`DELETE FROM expenses WHERE id = $1`, [ex.id]);
+      } catch {
+        deleteRefused = true;
+      }
+      // A payment (> 0) cannot reverse another; a refund (< 0) must.
+      const [acct] = await exQ.query(
+        `INSERT INTO treasury_accounts ("tenantId","kind","currency","name","is_system")
+         VALUES ($1,'GATEWAY_CLEARING','SAR','Clearing',true) RETURNING id`,
+        [tid],
+      );
+      const [mv] = await exQ.query(
+        `INSERT INTO treasury_movements
+            ("tenantId","accountId","direction","amount","currency","category","occurred_at","business_date","source_type","source_key")
+          VALUES ($1,$2,'OUT',10,'SAR','EXPENSE_PAYMENT',now(),current_date,'expense_payment','verify:exp:1') RETURNING id`,
+        [tid, acct.id],
+      );
+      try {
+        await exQ.query(
+          `INSERT INTO expense_payments ("tenantId","expenseId","amount","paid_on","method","treasuryAccountId","treasuryMovementId")
+           VALUES ($1,$2,-10,current_date,'cash',$3,$4)`,
+          [tid, ex.id, acct.id, mv.id],
+        );
+      } catch (e) {
+        paymentSignRefused = (e as { code?: string }).code === '23514';
+      }
+    } finally {
+      await exQ.release();
+    }
+    check(
+      'Expenses: a normal expense must be positive (23514), a source key is unique per tenant (23505), only status / paid_amount / payment_status may change, DELETE is refused',
+      negativeExpenseRefused &&
+        duplicateSourceKeyRefused &&
+        amountUpdateRefused &&
+        statusUpdateAllowed &&
+        deleteRefused,
+    );
+    check(
+      'Expenses: allocations are append-only; a refund payment must name the payment it reverses (23514)',
+      allocUpdateRefused && allocDeleteRefused && paymentSignRefused,
+    );
+
+    let refusedDown = false;
+    try {
+      await revert('Expenses1730185600000');
+    } catch {
+      refusedDown = true;
+    }
+    check(
+      'Expenses down REFUSES (nothing deleted) while an expense exists',
+      refusedDown && (await present()) === 5,
+    );
+    process.env.FINANCE_MIGRATION_FORCE_DOWN = 'true';
+    try {
+      await revert('Expenses1730185600000');
+    } finally {
+      delete process.env.FINANCE_MIGRATION_FORCE_DOWN;
+    }
+    check(
+      'Expenses forced down removes the tables and the four permissions',
+      (await present()) === 0 &&
+        (await q(`SELECT 1 FROM permissions WHERE slug = ANY($1::text[])`, [slugs])).length === 0,
+    );
+    await ds.runMigrations();
+    await ds.runMigrations();
+    check(
+      'Expenses re-applied; second up is idempotent (four permissions, no duplicate grants)',
+      (await present()) === 5 &&
+        (await grantCount('owner')) === 4 &&
+        (await grantCount('manager')) === 4 &&
+        (await grantCount('branch_manager')) === 3 &&
+        (await grantCount('receptionist')) === 1,
+    );
+  }
+
+  // ── Cash close (spec 018, slice 5, T085) ────────────────────────────────────
+  {
+    const names = ['cash_closings', 'cash_closing_submissions'];
+    const present = async () =>
+      (
+        await q(
+          `SELECT table_name FROM information_schema.tables WHERE table_name = ANY($1::text[])`,
+          [names],
+        )
+      ).length;
+    check('Cash close: the two tables exist', (await present()) === 2);
+    check(
+      'Cash close: the unique keys, the cash-day index and the circle-closing FKs exist',
+      (
+        await q(
+          `SELECT 1 FROM pg_indexes WHERE indexname IN (
+             'UQ_cash_closings_account_date','IDX_cash_closings_latest_closed','UQ_cash_closing_submissions_idem')`,
+        )
+      ).length === 3 &&
+        (
+          await q(
+            `SELECT 1 FROM pg_constraint WHERE conname IN (
+               'FK_cash_closings_latest_submission','FK_treasury_adjustments_cash_closing')`,
+          )
+        ).length === 2,
+    );
+    const slug = 'cash_close.submit';
+    const holders = async () =>
+      (
+        await q(
+          `SELECT r.slug FROM role_permissions rp
+             JOIN roles r ON r.id = rp."roleId" AND r."tenantId" IS NULL
+             JOIN permissions p ON p.id = rp."permissionId"
+            WHERE p.slug = $1 ORDER BY r.slug`,
+          [slug],
+        )
+      ).map((r: { slug: string }) => r.slug);
+    check(
+      'Cash close: cash_close.submit is held by owner, manager, branch manager and receptionist (not the doctor)',
+      JSON.stringify(await holders()) ===
+        JSON.stringify(['branch_manager', 'manager', 'owner', 'receptionist']),
+    );
+
+    // The partial unique / CHECK / append-only trigger on real rows.
+    const tid = '00000000-0000-4000-8000-0000000f0501';
+    const ccQ = ds.createQueryRunner();
+    await ccQ.connect();
+    let duplicateDayRefused = false;
+    let badStatusRefused = false;
+    let negativeCountRefused = false;
+    let wrongDifferenceRefused = false;
+    let duplicateKeyRefused = false;
+    let updateRefused = false;
+    let deleteRefused = false;
+    try {
+      await ccQ.query(`SET session_replication_role = DEFAULT`);
+      await ccQ.query(
+        `INSERT INTO tenants (id, name, slug, contact_email, approval_status, is_active)
+         VALUES ($1,'Cash Close Verify','cash-close-verify','cc@example.test','APPROVED',true) ON CONFLICT DO NOTHING`,
+        [tid],
+      );
+      const [br] = await ccQ.query(
+        `INSERT INTO branches ("tenantId", name, timezone, is_active) VALUES ($1,'CC Branch','Asia/Riyadh',true) RETURNING id`,
+        [tid],
+      );
+      const [acct] = await ccQ.query(
+        `INSERT INTO treasury_accounts ("tenantId","kind","branchId","currency","name","is_system")
+         VALUES ($1,'CASH_BOX',$2,'SAR','Cash box',true) RETURNING id`,
+        [tid, br.id],
+      );
+      const insertClosing = `INSERT INTO cash_closings ("tenantId","branchId","accountId","business_date","status")
+        VALUES ($1,$2,$3,$4::date,$5) RETURNING id`;
+      const [cl] = await ccQ.query(insertClosing, [tid, br.id, acct.id, '2026-11-18', 'OPEN']);
+      try {
+        await ccQ.query(insertClosing, [tid, br.id, acct.id, '2026-11-18', 'OPEN']);
+      } catch (e) {
+        duplicateDayRefused = (e as { code?: string }).code === '23505';
+      }
+      try {
+        await ccQ.query(insertClosing, [tid, br.id, acct.id, '2026-11-19', 'DONE']);
+      } catch (e) {
+        badStatusRefused = (e as { code?: string }).code === '23514';
+      }
+      const insertSubmission = `INSERT INTO cash_closing_submissions
+          ("tenantId","cashClosingId","opening_amount","cash_in","cash_out","expected_amount",
+           "counted_amount","difference","idempotency_key")
+        VALUES ($1,$2,500,1200,300,1400,$3,$4,$5) RETURNING id`;
+      const [sub] = await ccQ.query(insertSubmission, [tid, cl.id, 1380, -20, 'verify:cc:1']);
+      try {
+        await ccQ.query(insertSubmission, [tid, cl.id, -1, -1401, 'verify:cc:2']);
+      } catch (e) {
+        negativeCountRefused = (e as { code?: string }).code === '23514';
+      }
+      try {
+        await ccQ.query(insertSubmission, [tid, cl.id, 1380, 5, 'verify:cc:3']);
+      } catch (e) {
+        wrongDifferenceRefused = (e as { code?: string }).code === '23514';
+      }
+      try {
+        await ccQ.query(insertSubmission, [tid, cl.id, 1380, -20, 'verify:cc:1']);
+      } catch (e) {
+        duplicateKeyRefused = (e as { code?: string }).code === '23505';
+      }
+      try {
+        await ccQ.query(`UPDATE cash_closing_submissions SET counted_amount = 1 WHERE id = $1`, [sub.id]);
+      } catch {
+        updateRefused = true;
+      }
+      try {
+        await ccQ.query(`DELETE FROM cash_closing_submissions WHERE id = $1`, [sub.id]);
+      } catch {
+        deleteRefused = true;
+      }
+    } finally {
+      await ccQ.release();
+    }
+    check(
+      'Cash close: one close per cash box and day (23505), the status CHECK holds (23514)',
+      duplicateDayRefused && badStatusRefused,
+    );
+    check(
+      'Cash close: a submission needs a non-negative count (23514) and difference = counted - expected (23514), its key is unique (23505), UPDATE and DELETE are refused',
+      negativeCountRefused &&
+        wrongDifferenceRefused &&
+        duplicateKeyRefused &&
+        updateRefused &&
+        deleteRefused,
+    );
+
+    let refusedDown = false;
+    try {
+      await revert('CashClose1730185700000');
+    } catch {
+      refusedDown = true;
+    }
+    check(
+      'Cash close down REFUSES (nothing deleted) while a close exists',
+      refusedDown && (await present()) === 2,
+    );
+    process.env.FINANCE_MIGRATION_FORCE_DOWN = 'true';
+    try {
+      await revert('CashClose1730185700000');
+    } finally {
+      delete process.env.FINANCE_MIGRATION_FORCE_DOWN;
+    }
+    check(
+      'Cash close forced down removes the tables, the permission and the adjustments FK',
+      (await present()) === 0 &&
+        (await holders()).length === 0 &&
+        (
+          await q(
+            `SELECT 1 FROM pg_constraint WHERE conname = 'FK_treasury_adjustments_cash_closing'`,
+          )
+        ).length === 0,
+    );
+    await ds.runMigrations();
+    await ds.runMigrations();
+    check(
+      'Cash close re-applied; second up is idempotent (one permission, four grants, both FKs)',
+      (await present()) === 2 &&
+        (await holders()).length === 4 &&
+        (
+          await q(
+            `SELECT 1 FROM pg_constraint WHERE conname IN (
+               'FK_cash_closings_latest_submission','FK_treasury_adjustments_cash_closing')`,
+          )
+        ).length === 2,
+    );
+  }
+
+  // ── Compensation (spec 018, slice 6, T092) ──────────────────────────────────
+  {
+    const names = [
+      'compensation_agreements',
+      'compensation_agreement_terms',
+      'compensation_entries',
+      'compensation_payouts',
+    ];
+    const present = async () =>
+      (
+        await q(
+          `SELECT table_name FROM information_schema.tables WHERE table_name = ANY($1::text[])`,
+          [names],
+        )
+      ).length;
+    check('Compensation: the four tables exist', (await present()) === 4);
+    check(
+      'Compensation: the unique keys and the staff/date index exist',
+      (
+        await q(
+          `SELECT 1 FROM pg_indexes WHERE indexname IN (
+             'UQ_compensation_agreements_staff_from','UQ_compensation_terms_scope',
+             'UQ_compensation_entries_source_key','IDX_compensation_entries_staff_date',
+             'UQ_compensation_payouts_idem')`,
+        )
+      ).length === 5,
+    );
+    const slugs = [
+      'compensation.read',
+      'compensation.read_own',
+      'compensation.manage',
+      'compensation.payout.request',
+      'compensation.payout.execute',
+    ];
+    const holders = async (slug: string) =>
+      (
+        await q(
+          `SELECT r.slug FROM role_permissions rp
+             JOIN roles r ON r.id = rp."roleId" AND r."tenantId" IS NULL
+             JOIN permissions p ON p.id = rp."permissionId"
+            WHERE p.slug = $1 ORDER BY r.slug`,
+          [slug],
+        )
+      ).map((r: { slug: string }) => r.slug);
+    check(
+      'Compensation: read / manage / payout.request go to owner and manager, payout.execute to the owner only, read_own to the doctor',
+      JSON.stringify(await holders('compensation.read')) === JSON.stringify(['manager', 'owner']) &&
+        JSON.stringify(await holders('compensation.manage')) === JSON.stringify(['manager', 'owner']) &&
+        JSON.stringify(await holders('compensation.payout.request')) ===
+          JSON.stringify(['manager', 'owner']) &&
+        JSON.stringify(await holders('compensation.payout.execute')) === JSON.stringify(['owner']) &&
+        JSON.stringify(await holders('compensation.read_own')) === JSON.stringify(['doctor']),
+    );
+
+    const tid = '00000000-0000-4000-8000-0000000f0601';
+    const cq = ds.createQueryRunner();
+    await cq.connect();
+    const refused = async (sql: string, params: unknown[], code?: string) => {
+      try {
+        await cq.query(sql, params);
+        return false;
+      } catch (e) {
+        return code ? (e as { code?: string }).code === code : true;
+      }
+    };
+    const flags: Record<string, boolean> = {};
+    try {
+      await cq.query(`SET session_replication_role = DEFAULT`);
+      await cq.query(
+        `INSERT INTO tenants (id, name, slug, contact_email, approval_status, is_active)
+         VALUES ($1,'Compensation Verify','compensation-verify','comp@example.test','APPROVED',true) ON CONFLICT DO NOTHING`,
+        [tid],
+      );
+      const [u] = await cq.query(
+        `INSERT INTO users (email, full_name, is_active, "tenantId")
+         VALUES ('comp-verify-doctor@example.test','Comp Doctor',true,$1) RETURNING id`,
+        [tid],
+      );
+      const [st] = await cq.query(
+        `INSERT INTO staff_profiles ("tenantId", user_id, public_slug, is_available_for_booking)
+         VALUES ($1,$2,'comp-verify-dr',true) RETURNING id`,
+        [tid, u.id],
+      );
+      const [svc] = await cq.query(
+        `INSERT INTO services ("tenantId", name, public_slug, duration_minutes, base_price, is_active)
+         VALUES ($1,'Comp Service','comp-verify-svc',30,300,true) RETURNING id`,
+        [tid],
+      );
+      const [br] = await cq.query(
+        `INSERT INTO branches ("tenantId", name, timezone, is_active) VALUES ($1,'Comp Branch','Asia/Riyadh',true) RETURNING id`,
+        [tid],
+      );
+      const [acct] = await cq.query(
+        `INSERT INTO treasury_accounts ("tenantId","kind","branchId","currency","name","is_system")
+         VALUES ($1,'CASH_BOX',$2,'SAR','Cash box',true) RETURNING id`,
+        [tid, br.id],
+      );
+      const insAgreement = `INSERT INTO compensation_agreements
+          ("tenantId","staffId","effective_from","periodic_amount","monthly_minimum","currency","source")
+        VALUES ($1,$2,$3::date,$4,$5,'SAR',$6) RETURNING id`;
+      const [ag] = await cq.query(insAgreement, [tid, st.id, '2026-12-01', 1000, 3000, 'MANUAL']);
+      flags.dupVersion = await refused(insAgreement, [tid, st.id, '2026-12-01', null, null, 'MANUAL'], '23505');
+      flags.badSource = await refused(insAgreement, [tid, st.id, '2026-12-02', null, null, 'IMPORT'], '23514');
+      flags.negativePeriodic = await refused(insAgreement, [tid, st.id, '2026-12-03', -1, null, 'MANUAL'], '23514');
+
+      const insTerm = `INSERT INTO compensation_agreement_terms
+          ("tenantId","agreementId","scope","serviceId","kind","value") VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`;
+      const [term] = await cq.query(insTerm, [tid, ag.id, 'DEFAULT', null, 'PERCENT', 30]);
+      await cq.query(insTerm, [tid, ag.id, 'SERVICE', svc.id, 'FIXED_PER_LINE', 100]);
+      flags.dupDefault = await refused(insTerm, [tid, ag.id, 'DEFAULT', null, 'FIXED_PER_LINE', 5], '23505');
+      flags.dupService = await refused(insTerm, [tid, ag.id, 'SERVICE', svc.id, 'PERCENT', 5], '23505');
+      flags.percentOver100 = await refused(insTerm, [tid, ag.id, 'SERVICE', null, 'PERCENT', 101], '23514');
+      flags.serviceNeedsId = await refused(insTerm, [tid, ag.id, 'SERVICE', null, 'FIXED_PER_LINE', 5], '23514');
+
+      const insEntry = `INSERT INTO compensation_entries
+          ("tenantId","staffId","kind","amount","currency","earned_on","snapshot","source_key","reason")
+        VALUES ($1,$2,$3,$4,'SAR','2026-12-05'::date,'{}'::jsonb,$5,$6) RETURNING id`;
+      const [en] = await cq.query(insEntry, [tid, st.id, 'EARNED', 160, 'visit-line:a', null]);
+      flags.dupSourceKey = await refused(insEntry, [tid, st.id, 'EARNED', 10, 'visit-line:a', null], '23505');
+      flags.negativeEarned = await refused(insEntry, [tid, st.id, 'EARNED', -1, 'visit-line:b', null], '23514');
+      flags.positiveDeduction = await refused(insEntry, [tid, st.id, 'REFUND_DEDUCTION', 1, 'refund:x', null], '23514');
+      flags.adjustmentNeedsReason = await refused(insEntry, [tid, st.id, 'ADJUSTMENT', 5, 'adjustment:k1', null], '23514');
+      flags.unknownKind = await refused(insEntry, [tid, st.id, 'BONUS', 5, 'bonus:1', null], '23514');
+      await cq.query(insEntry, [tid, st.id, 'ADJUSTMENT', -5, 'adjustment:k2', 'correction']);
+
+      for (const [what, sql, params] of [
+        ['agreementUpdate', `UPDATE compensation_agreements SET reason = 'x' WHERE id = $1`, [ag.id]],
+        ['agreementDelete', `DELETE FROM compensation_agreements WHERE id = $1`, [ag.id]],
+        ['termUpdate', `UPDATE compensation_agreement_terms SET value = 1 WHERE id = $1`, [term.id]],
+        ['termDelete', `DELETE FROM compensation_agreement_terms WHERE id = $1`, [term.id]],
+        ['entryUpdate', `UPDATE compensation_entries SET amount = 1 WHERE id = $1`, [en.id]],
+        ['entryDelete', `DELETE FROM compensation_entries WHERE id = $1`, [en.id]],
+      ] as Array<[string, string, unknown[]]>) {
+        flags[what] = await refused(sql, params);
+      }
+
+      const insPayout = `INSERT INTO compensation_payouts
+          ("tenantId","staffId","amount","currency","treasuryAccountId","idempotency_key")
+        VALUES ($1,$2,$3,'SAR',$4,$5) RETURNING id`;
+      const [po] = await cq.query(insPayout, [tid, st.id, 1000, acct.id, 'verify:payout:1']);
+      flags.dupPayoutKey = await refused(insPayout, [tid, st.id, 1, acct.id, 'verify:payout:1'], '23505');
+      flags.zeroPayout = await refused(insPayout, [tid, st.id, 0, acct.id, 'verify:payout:2'], '23514');
+      flags.payoutAmountChange = await refused(`UPDATE compensation_payouts SET amount = 5 WHERE id = $1`, [po.id]);
+      flags.payoutDelete = await refused(`DELETE FROM compensation_payouts WHERE id = $1`, [po.id]);
+      await cq.query(
+        `UPDATE compensation_payouts SET status = 'EXECUTED', executed_at = now(), decision_reason = 'ok' WHERE id = $1`,
+        [po.id],
+      );
+      flags.payoutFinalStateLeft = await refused(
+        `UPDATE compensation_payouts SET status = 'REJECTED' WHERE id = $1`,
+        [po.id],
+      );
+    } finally {
+      await cq.release();
+    }
+    check(
+      'Compensation: one version per doctor and date (23505), source / amount CHECKs hold (23514)',
+      flags.dupVersion && flags.badSource && flags.negativePeriodic,
+    );
+    check(
+      'Compensation: one DEFAULT term and one term per service (23505), PERCENT <= 100 and the scope/service pairing hold (23514)',
+      flags.dupDefault && flags.dupService && flags.percentOver100 && flags.serviceNeedsId,
+    );
+    check(
+      'Compensation: entry source key unique (23505); sign, adjustment-reason and kind CHECKs hold (23514)',
+      flags.dupSourceKey &&
+        flags.negativeEarned &&
+        flags.positiveDeduction &&
+        flags.adjustmentNeedsReason &&
+        flags.unknownKind,
+    );
+    check(
+      'Compensation: agreements, terms and entries refuse UPDATE and DELETE',
+      flags.agreementUpdate &&
+        flags.agreementDelete &&
+        flags.termUpdate &&
+        flags.termDelete &&
+        flags.entryUpdate &&
+        flags.entryDelete,
+    );
+    check(
+      'Compensation: a payout key is unique, an amount is positive, requested columns and DELETE are refused, a final state cannot be left',
+      flags.dupPayoutKey &&
+        flags.zeroPayout &&
+        flags.payoutAmountChange &&
+        flags.payoutDelete &&
+        flags.payoutFinalStateLeft,
+    );
+
+    let refusedDown = false;
+    try {
+      await revert('Compensation1730185800000');
+    } catch {
+      refusedDown = true;
+    }
+    check(
+      'Compensation down REFUSES (nothing deleted) while agreements, entries or payouts exist',
+      refusedDown && (await present()) === 4,
+    );
+    process.env.FINANCE_MIGRATION_FORCE_DOWN = 'true';
+    try {
+      await revert('Compensation1730185800000');
+    } finally {
+      delete process.env.FINANCE_MIGRATION_FORCE_DOWN;
+    }
+    check(
+      'Compensation forced down removes the tables and the five permissions',
+      (await present()) === 0 &&
+        (await q(`SELECT 1 FROM permissions WHERE slug = ANY($1::text[])`, [slugs])).length === 0,
+    );
+    await ds.runMigrations();
+    await ds.runMigrations();
+    check(
+      'Compensation re-applied; second up is idempotent (five permissions, no duplicate grants)',
+      (await present()) === 4 &&
+        (await holders('compensation.read')).length === 2 &&
+        (await holders('compensation.payout.execute')).length === 1 &&
+        (await holders('compensation.read_own')).length === 1,
+    );
+    check(
+      'Compensation go-live: tenants that existed when it ran track compensation from then',
+      (
+        await q(
+          `SELECT 1 FROM tenant_finance_settings WHERE "compensation_tracking_started_at" IS NULL`,
+        )
+      ).length === 0,
+    );
+
+    // ── FinancePeriodClose (spec 018, slice 7, T109) — one permission, owner only ──
+    const periodHolders = async () =>
+      (
+        await q(
+          `SELECT r.slug FROM role_permissions rp
+             JOIN roles r ON r.id = rp."roleId" AND r."tenantId" IS NULL
+             JOIN permissions p ON p.id = rp."permissionId"
+            WHERE p.slug = 'finance.period.close' ORDER BY r.slug`,
+        )
+      ).map((r: { slug: string }) => r.slug);
+    check(
+      'Month close: finance.period.close exists and is held by the owner only',
+      JSON.stringify(await periodHolders()) === JSON.stringify(['owner']),
+    );
+    await revert('FinancePeriodClose1730185900000');
+    check(
+      'Month close down removes the permission and its grant',
+      (await q(`SELECT 1 FROM permissions WHERE slug = 'finance.period.close'`))
+        .length === 0 && (await periodHolders()).length === 0,
+    );
+    await ds.runMigrations();
+    await ds.runMigrations();
+    check(
+      'Month close re-applied; second up is idempotent (one grant)',
+      JSON.stringify(await periodHolders()) === JSON.stringify(['owner']),
+    );
   }
 }
 

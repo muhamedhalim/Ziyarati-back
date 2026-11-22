@@ -354,6 +354,14 @@ export class ScheduleRegistrarService
         { tenantId: null },
         '*/2 * * * *',
       );
+      // Recurring expenses (spec 018, FR-014): daily at 02:20 UTC. One expense per
+      // rule-period, keyed by the rule and period, so a rerun creates nothing.
+      await this.queue.addRepeatable(
+        QUEUE.PLATFORM,
+        JOB.PLATFORM_RECURRING_EXPENSES,
+        { tenantId: null },
+        '20 2 * * *',
+      );
       // Ready-made notification rules driven by the calendar (re-engagement):
       // hourly at :30 — each clinic acts at its own local hour. Off the :00/:05,
       // :10 and :20 ticks above.

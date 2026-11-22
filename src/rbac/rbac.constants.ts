@@ -55,7 +55,8 @@ export const PERMISSION = {
    * Confirm that a COMPLETED visit's consultation fee was collected at the
    * clinic ("Mark as paid"). Records a `payments` row, so it is money-touching
    * and deliberately separate from `appointments.update` / `payments.manage`:
-   * owner and receptionist hold it; manager, nurse and doctor do not.
+   * owner, manager (spec 018, OD-10) and receptionist hold it; nurse and
+   * doctor do not.
    */
   APPOINTMENTS_PAYMENT_COLLECT: 'appointments.payment.collect',
 
@@ -214,6 +215,49 @@ export const PERMISSION = {
   SETTLEMENTS_READ: 'settlements.read',
   SETTLEMENTS_MANAGE: 'settlements.manage',
 
+  // Financial analytics (spec 018): the Financial tab of /app/analytics. Its own
+  // slug — NOT payments.read — so a role can see clinic figures without the
+  // payment list, and vice versa.
+  FINANCE_ANALYTICS_READ: 'finance.analytics.read',
+
+  // Treasury (spec 018, slice 3): where the clinic's money is. Seeded by
+  // `Treasury1730185500000`, in the release that ships the Treasury tab.
+  TREASURY_READ: 'treasury.read',
+  TREASURY_MANAGE: 'treasury.manage',
+  TREASURY_ADJUST_PROPOSE: 'treasury.adjust.propose',
+  TREASURY_ADJUST_APPROVE: 'treasury.adjust.approve',
+  TREASURY_OPENING_SET: 'treasury.opening.set',
+  // The receptionist expense limit and the default bank account (C13).
+  FINANCE_SETTINGS_MANAGE: 'finance.settings.manage',
+
+  // Expenses (spec 018, slice 4): what the clinic spent. Seeded by
+  // `Expenses1730185600000`, in the release that ships the Expenses tab.
+  // `expenses.create` WITHOUT `expenses.manage` is a LIMITED creator (C5, FR-063).
+  EXPENSES_READ: 'expenses.read',
+  EXPENSES_CREATE: 'expenses.create',
+  EXPENSES_MANAGE: 'expenses.manage',
+  EXPENSES_CONFIGURE: 'expenses.configure',
+
+  // Daily cash close (spec 018, slice 5): counting a branch cash box. Seeded by
+  // `CashClose1730185700000`, in the release that ships the Daily cash close
+  // section. Submit only — approving the difference is `treasury.adjust.approve`.
+  CASH_CLOSE_SUBMIT: 'cash_close.submit',
+
+  // Doctor compensation (spec 018, slice 6): agreements, earned entries, payouts
+  // and statements. Seeded by `Compensation1730185800000`, in the release that
+  // ships the Compensation tab. `compensation.read_own` is OWNERSHIP-scoped (the
+  // caller's own StaffProfile only). Executing a payout is Owner-only (FR-027).
+  COMPENSATION_READ: 'compensation.read',
+  COMPENSATION_READ_OWN: 'compensation.read_own',
+  COMPENSATION_MANAGE: 'compensation.manage',
+  COMPENSATION_PAYOUT_REQUEST: 'compensation.payout.request',
+  COMPENSATION_PAYOUT_EXECUTE: 'compensation.payout.execute',
+
+  // Month close (spec 018, slice 7): close and reopen a financial month. Seeded by
+  // `FinancePeriodClose1730185900000`, in the release that ships the month-close
+  // status bar. Owner only (it freezes the month's figures).
+  FINANCE_PERIOD_CLOSE: 'finance.period.close',
+
   // Reports / analytics (its own domain — NOT an alias of payments)
   REPORTS_READ: 'reports.read',
   REPORTS_EXPORT: 'reports.export',
@@ -371,6 +415,9 @@ export const OWNERSHIP_SCOPED_PERMISSIONS: ReadonlySet<PermissionSlug> =
     PERMISSION.PROFILE_UPDATE_OWN,
     PERMISSION.BRANCHES_UPDATE_OWN,
     PERMISSION.STAFF_READ_OWN,
+    // A doctor's own compensation statement: the route resolves the caller's
+    // own StaffProfile (StaffScopeService) and never accepts a staff id.
+    PERMISSION.COMPENSATION_READ_OWN,
     // Nurse's clinical write permission is ownership-scoped on CORRECTION
     // only (create is kind-scoped, not author-scoped) — see its own
     // docblock above and ClinicalRecordService's enforcement.
@@ -1295,6 +1342,96 @@ export const PERMISSIONS: PermissionDef[] = [
   },
 
   {
+    slug: PERMISSION.FINANCE_ANALYTICS_READ,
+    name: 'Read financial analytics',
+    module: 'finance',
+  },
+  {
+    slug: PERMISSION.TREASURY_READ,
+    name: 'View treasury',
+    module: 'treasury',
+  },
+  {
+    slug: PERMISSION.TREASURY_MANAGE,
+    name: 'Manage treasury accounts and transfers',
+    module: 'treasury',
+  },
+  {
+    slug: PERMISSION.TREASURY_ADJUST_PROPOSE,
+    name: 'Propose treasury adjustments',
+    module: 'treasury',
+  },
+  {
+    slug: PERMISSION.TREASURY_ADJUST_APPROVE,
+    name: 'Approve treasury adjustments',
+    module: 'treasury',
+  },
+  {
+    slug: PERMISSION.TREASURY_OPENING_SET,
+    name: 'Set treasury opening balances',
+    module: 'treasury',
+  },
+  {
+    slug: PERMISSION.FINANCE_SETTINGS_MANAGE,
+    name: 'Manage finance settings',
+    module: 'finance',
+  },
+  {
+    slug: PERMISSION.EXPENSES_READ,
+    name: 'View expenses',
+    module: 'expenses',
+  },
+  {
+    slug: PERMISSION.EXPENSES_CREATE,
+    name: 'Create expenses',
+    module: 'expenses',
+  },
+  {
+    slug: PERMISSION.EXPENSES_MANAGE,
+    name: 'Manage expenses',
+    module: 'expenses',
+  },
+  {
+    slug: PERMISSION.EXPENSES_CONFIGURE,
+    name: 'Configure expense categories and recurring rules',
+    module: 'expenses',
+  },
+  {
+    slug: PERMISSION.CASH_CLOSE_SUBMIT,
+    name: 'Submit the daily cash close',
+    module: 'treasury',
+  },
+  {
+    slug: PERMISSION.COMPENSATION_READ,
+    name: 'View doctor compensation',
+    module: 'compensation',
+  },
+  {
+    slug: PERMISSION.COMPENSATION_READ_OWN,
+    name: 'View own compensation',
+    module: 'compensation',
+  },
+  {
+    slug: PERMISSION.COMPENSATION_MANAGE,
+    name: 'Manage compensation agreements and adjustments',
+    module: 'compensation',
+  },
+  {
+    slug: PERMISSION.COMPENSATION_PAYOUT_REQUEST,
+    name: 'Request doctor payouts',
+    module: 'compensation',
+  },
+  {
+    slug: PERMISSION.COMPENSATION_PAYOUT_EXECUTE,
+    name: 'Execute doctor payouts',
+    module: 'compensation',
+  },
+  {
+    slug: PERMISSION.FINANCE_PERIOD_CLOSE,
+    name: 'Close and reopen financial months',
+    module: 'finance',
+  },
+  {
     slug: PERMISSION.ANALYTICS_EVENTS_READ,
     name: 'Read analytics events',
     module: 'analytics',
@@ -1807,6 +1944,23 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.REFUNDS_MANAGE,
     PERMISSION.INVOICES_READ,
     PERMISSION.INVOICES_MANAGE,
+    PERMISSION.FINANCE_ANALYTICS_READ,
+    PERMISSION.TREASURY_READ,
+    PERMISSION.TREASURY_MANAGE,
+    PERMISSION.TREASURY_ADJUST_PROPOSE,
+    PERMISSION.TREASURY_ADJUST_APPROVE,
+    PERMISSION.TREASURY_OPENING_SET,
+    PERMISSION.CASH_CLOSE_SUBMIT,
+    PERMISSION.FINANCE_SETTINGS_MANAGE,
+    PERMISSION.EXPENSES_READ,
+    PERMISSION.EXPENSES_CREATE,
+    PERMISSION.EXPENSES_MANAGE,
+    PERMISSION.EXPENSES_CONFIGURE,
+    PERMISSION.COMPENSATION_READ,
+    PERMISSION.COMPENSATION_MANAGE,
+    PERMISSION.COMPENSATION_PAYOUT_REQUEST,
+    PERMISSION.COMPENSATION_PAYOUT_EXECUTE,
+    PERMISSION.FINANCE_PERIOD_CLOSE,
     PERMISSION.SETTLEMENTS_READ,
     PERMISSION.SETTLEMENTS_MANAGE,
     PERMISSION.REPORTS_READ,
@@ -1888,7 +2042,11 @@ export const ROLE_PERMISSIONS: Record<
   ],
 
   // Operations manager: appointments + customers + staff + reports.
-  // No payment/refund access at all (reporting is its own domain now).
+  // Financial Management (spec 018, OD-10 default): the manager also runs the
+  // clinic's day-to-day money — payments, invoices, refunds and counter
+  // collection. Owner-only financial authority (approving adjustments, month
+  // close, payout execution, opening balances, settings) is NOT granted here.
+  // Seeded for existing tenants by `FinanceFoundation1730185000000`.
   [ROLE.MANAGER]: [
     PERMISSION.DASHBOARD_ACCESS,
     PERMISSION.APPOINTMENTS_CREATE,
@@ -1897,6 +2055,27 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.APPOINTMENTS_RESCHEDULE,
     PERMISSION.APPOINTMENTS_CANCEL,
     PERMISSION.APPOINTMENTS_MANAGE_ALL,
+    PERMISSION.APPOINTMENTS_PAYMENT_COLLECT,
+    PERMISSION.PAYMENTS_READ,
+    PERMISSION.PAYMENTS_MANAGE,
+    PERMISSION.REFUNDS_MANAGE,
+    PERMISSION.INVOICES_READ,
+    PERMISSION.INVOICES_MANAGE,
+    PERMISSION.FINANCE_ANALYTICS_READ,
+    PERMISSION.TREASURY_READ,
+    PERMISSION.TREASURY_MANAGE,
+    PERMISSION.TREASURY_ADJUST_PROPOSE,
+    PERMISSION.CASH_CLOSE_SUBMIT,
+    PERMISSION.EXPENSES_READ,
+    PERMISSION.EXPENSES_CREATE,
+    PERMISSION.EXPENSES_MANAGE,
+    PERMISSION.EXPENSES_CONFIGURE,
+    // doctor compensation (spec 018, slice 6): the Manager reads, manages
+    // agreements and adjustments and PREPARES a payout request; executing it is
+    // Owner-only (FR-027).
+    PERMISSION.COMPENSATION_READ,
+    PERMISSION.COMPENSATION_MANAGE,
+    PERMISSION.COMPENSATION_PAYOUT_REQUEST,
     PERMISSION.REVIEWS_READ,
     PERMISSION.REVIEWS_MANAGE,
     PERMISSION.CUSTOMERS_CREATE,
@@ -2064,6 +2243,27 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.APPOINTMENTS_RESCHEDULE,
     PERMISSION.APPOINTMENTS_CANCEL,
     PERMISSION.APPOINTMENTS_MANAGE_ALL,
+    // Financial Management (spec 018, OD-10 default): read the branch's
+    // invoices and payments (both branch-scoped server-side: R15 — payments,
+    // refunds and transactions by branch; payment links, the merchant account and
+    // settlements are clinic-level and hidden from this role), and — from
+    // slice 2 — the branch's Financial tab (`finance.analytics.read`: every
+    // figure is forced to this caller's branches by `FinancialAnalyticsService`,
+    // and per-doctor compensation stays hidden without `compensation.read`,
+    // OD-13). Seeded for existing tenants by `BranchManagerPaymentsRead1730185400000`.
+    PERMISSION.PAYMENTS_READ,
+    PERMISSION.INVOICES_READ,
+    PERMISSION.FINANCE_ANALYTICS_READ,
+    PERMISSION.TREASURY_READ,
+    // daily cash close (spec 018, slice 5): count and submit their own
+    // branch's cash box; approval stays with the Owner.
+    PERMISSION.CASH_CLOSE_SUBMIT,
+    // expenses (spec 018, slice 4): read, create and manage — every read and
+    // write narrowed to this caller's branches through the allocations; no
+    // category / recurring-rule configuration (clinic-level).
+    PERMISSION.EXPENSES_READ,
+    PERMISSION.EXPENSES_CREATE,
+    PERMISSION.EXPENSES_MANAGE,
     PERMISSION.REVIEWS_READ,
     PERMISSION.REVIEWS_MANAGE,
     PERMISSION.CUSTOMERS_CREATE,
@@ -2131,6 +2331,11 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.APPOINTMENTS_RESCHEDULE,
     PERMISSION.APPOINTMENTS_CANCEL,
     PERMISSION.APPOINTMENTS_PAYMENT_COLLECT,
+    // a LIMITED expense creator (spec 018, C5 / FR-063): own branch, within the
+    // clinic's receptionist limit, paid only in cash from that branch's cash box.
+    PERMISSION.EXPENSES_CREATE,
+    // may SUBMIT (never approve) their own branch's daily cash close (OD-10).
+    PERMISSION.CASH_CLOSE_SUBMIT,
     PERMISSION.REVIEWS_READ,
     PERMISSION.CUSTOMERS_CREATE,
     PERMISSION.CUSTOMERS_READ,
@@ -2255,6 +2460,8 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.CLINICAL_RECORDS_MANAGE,
     PERMISSION.STAFF_READ_OWN,
     PERMISSION.STAFF_SCHEDULE_READ,
+    // own earnings statement and payouts only (spec 018, FR-026).
+    PERMISSION.COMPENSATION_READ_OWN,
   ],
 
   // Nurse — clinic-wide (NOT branch-restricted; not in isBranchRestricted's

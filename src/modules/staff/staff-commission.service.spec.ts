@@ -57,7 +57,7 @@ describe('StaffCommissionService.summary (SQL-aggregated)', () => {
       find: jest.fn(),
     };
     return {
-      svc: new StaffCommissionService(commissions, staff, appointments),
+      svc: new StaffCommissionService(commissions, staff, appointments, {} as never, {} as never),
       appointments,
       qb,
     };

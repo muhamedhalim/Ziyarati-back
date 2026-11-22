@@ -4,7 +4,10 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThan, Repository } from 'typeorm';
 
-import { ContactLead } from '../../entities/Sales/ContactLead';
+import {
+  ContactLead,
+  type ContactLeadSubject,
+} from '../../entities/Sales/ContactLead';
 import {
   CONTACT_LEAD_EVENT,
   ContactLeadReceivedEvent,
@@ -18,7 +21,8 @@ export class ContactLeadService {
   private readonly logger = new Logger(ContactLeadService.name);
 
   constructor(
-    @InjectRepository(ContactLead) private readonly leads: Repository<ContactLead>,
+    @InjectRepository(ContactLead)
+    private readonly leads: Repository<ContactLead>,
     private readonly email: EmailService,
     private readonly config: ConfigService,
     private readonly emitter: EventEmitter2,
@@ -38,7 +42,9 @@ export class ContactLeadService {
         where: {
           email: dto.email,
           message: dto.message,
-          created_at: MoreThan(new Date(Date.now() - CONTACT_DUPLICATE_WINDOW_MS)),
+          created_at: MoreThan(
+            new Date(Date.now() - CONTACT_DUPLICATE_WINDOW_MS),
+          ),
         },
       });
       if (duplicate > 0) return;
@@ -123,15 +129,32 @@ export class ContactLeadService {
     });
   }
 
-  list(params: { status?: 'new' | 'handled'; page: number; limit: number }) {
+  list(params: {
+    status?: 'new' | 'handled';
+    subject?: ContactLeadSubject;
+    page: number;
+    limit: number;
+  }) {
     return this.leads
       .findAndCount({
-        where: params.status ? { status: params.status } : {},
+        where: {
+          ...(params.status ? { status: params.status } : {}),
+          ...(params.subject ? { subject: params.subject } : {}),
+        },
         order: { created_at: 'DESC' },
         skip: (params.page - 1) * params.limit,
         take: params.limit,
       })
-      .then(([data, total]) => ({ data, total, page: params.page, limit: params.limit }));
+      .then(([data, total]) => ({
+        data,
+        total,
+        page: params.page,
+        limit: params.limit,
+      }));
+  }
+
+  findOne(id: string): Promise<ContactLead | null> {
+    return this.leads.findOne({ where: { id } });
   }
 
   async markHandled(id: string): Promise<boolean> {

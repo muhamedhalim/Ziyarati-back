@@ -34,10 +34,12 @@ import { MonthlyReportService } from './monthly-report.service';
 import { StaffPerformanceService } from './staff-performance.service';
 import { AnalyticsAggregationService } from './analytics-aggregation.service';
 import { AnalyticsCacheService } from './analytics-cache.service';
+import { FinanceCacheBustSubscriber } from './finance-cache-bust.subscriber';
 import { SalesCacheListener } from './sales-cache.listener';
 import { AnalyticsRetentionService } from './analytics-retention.service';
 import { AnalyticsSchemaBootstrap } from './analytics-schema.bootstrap';
 import { AdvancedAnalyticsService } from './advanced-analytics.service';
+import { FinancialAnalyticsService } from './financial-analytics.service';
 
 import { AnalyticsEventController } from './analytics-event.controller';
 import { DashboardController } from './dashboard.controller';
@@ -45,6 +47,7 @@ import { DailyReportController } from './daily-report.controller';
 import { MonthlyReportController } from './monthly-report.controller';
 import { StaffPerformanceController } from './staff-performance.controller';
 import { AdvancedAnalyticsController } from './advanced-analytics.controller';
+import { FinancialAnalyticsController } from './financial-analytics.controller';
 
 // Patient Journey plan (approved 2026-09-16) — booking-to-consultation
 // journey timing, reminder coverage and deterministic insights. Its own
@@ -115,6 +118,7 @@ import { PeopleAnalyticsController } from './people/people-analytics.controller'
     MonthlyReportController,
     StaffPerformanceController,
     AdvancedAnalyticsController,
+    FinancialAnalyticsController,
     PatientJourneyController,
     PeopleAnalyticsController,
   ],
@@ -126,10 +130,12 @@ import { PeopleAnalyticsController } from './people/people-analytics.controller'
     StaffPerformanceService,
     AnalyticsAggregationService,
     AnalyticsCacheService,
+    FinanceCacheBustSubscriber,
     SalesCacheListener,
     AnalyticsRetentionService,
     AnalyticsSchemaBootstrap,
     AdvancedAnalyticsService,
+    FinancialAnalyticsService,
     JourneyAggregationService,
     PatientJourneyService,
     PeopleAggregationService,
@@ -153,6 +159,9 @@ import { PeopleAnalyticsController } from './people/people-analytics.controller'
     AdvancedAnalyticsService,
     // The composite Advanced Analytics export reuses the staff/customer payloads.
     PeopleAnalyticsService,
+    // The month-close orchestrator (FinancePeriodsModule) builds the closed-month snapshot
+    // with it — the only module allowed to (R1: analytics never imports finance-periods).
+    FinancialAnalyticsService,
   ],
 })
 export class AnalyticsModule {}

@@ -165,6 +165,36 @@ export enum ErrorCode {
    * number AND the same name. `context.existingCustomerId` names that record.
    */
   DUPLICATE_PATIENT = 'DUPLICATE_PATIENT',
+
+  // ── Financial management (spec 018, contracts/api.md) ────────────────
+  /** 422 — a currency outside `SUPPORTED_PAYMENT_CURRENCIES` on a financial write. */
+  UNSUPPORTED_CURRENCY = 'UNSUPPORTED_CURRENCY',
+  /** 422 — linked financial rows must share one currency. */
+  CURRENCY_MISMATCH = 'CURRENCY_MISMATCH',
+  /** 422 — an expense above the limited creator's per-expense limit. */
+  LIMIT_EXCEEDED = 'LIMIT_EXCEEDED',
+  /** 422 — an action that needs a written reason was sent without one. */
+  REASON_REQUIRED = 'REASON_REQUIRED',
+  /** 409 — the date falls in a closed financial month. */
+  PERIOD_CLOSED = 'PERIOD_CLOSED',
+  /** 409 — a month close is running; retry shortly. */
+  PERIOD_CLOSING = 'PERIOD_CLOSING',
+  /** 409 — a cash movement dated on or before an already-submitted cash close. */
+  CASH_DAY_CLOSED = 'CASH_DAY_CLOSED',
+  /** 409 — an Idempotency-Key was reused with a different payload. */
+  KEY_REUSED = 'KEY_REUSED',
+  /** 409 — the record's state doesn't allow this action. */
+  INVALID_STATE = 'INVALID_STATE',
+  /** 409 — not enough pending balance for the payout. */
+  INSUFFICIENT_BALANCE = 'INSUFFICIENT_BALANCE',
+  /** 409 — the month or record is already closed. */
+  ALREADY_CLOSED = 'ALREADY_CLOSED',
+  /** 409 — an opening balance already exists for this account or doctor. */
+  OPENING_BALANCE_EXISTS = 'OPENING_BALANCE_EXISTS',
+  /** 409 — a gateway-clearing opening proposal is still awaiting Owner approval. */
+  OPENING_PENDING = 'OPENING_PENDING',
+  /** 403 — a user may not approve their own item while another approver exists (FR-066). */
+  SELF_APPROVAL_NOT_ALLOWED = 'SELF_APPROVAL_NOT_ALLOWED',
 }
 
 export interface ErrorCodeMeta {
@@ -444,5 +474,61 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
   [ErrorCode.DUPLICATE_PATIENT]: {
     status: HttpStatus.CONFLICT,
     message: 'A patient with this phone number and name already exists',
+  },
+  [ErrorCode.UNSUPPORTED_CURRENCY]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message: 'This currency is not supported for financial records',
+  },
+  [ErrorCode.CURRENCY_MISMATCH]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message: 'The currencies of the linked records do not match',
+  },
+  [ErrorCode.LIMIT_EXCEEDED]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message: 'The amount is above the limit you are allowed to record',
+  },
+  [ErrorCode.REASON_REQUIRED]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message: 'A reason is required for this action',
+  },
+  [ErrorCode.PERIOD_CLOSED]: {
+    status: HttpStatus.CONFLICT,
+    message: 'This date falls in a closed financial month',
+  },
+  [ErrorCode.PERIOD_CLOSING]: {
+    status: HttpStatus.CONFLICT,
+    message: 'The month is being closed. Please retry in a moment',
+  },
+  [ErrorCode.CASH_DAY_CLOSED]: {
+    status: HttpStatus.CONFLICT,
+    message: 'The cash box day has already been closed',
+  },
+  [ErrorCode.KEY_REUSED]: {
+    status: HttpStatus.CONFLICT,
+    message: 'This idempotency key was already used for a different request',
+  },
+  [ErrorCode.INVALID_STATE]: {
+    status: HttpStatus.CONFLICT,
+    message: 'This record is not in a state that allows this action',
+  },
+  [ErrorCode.INSUFFICIENT_BALANCE]: {
+    status: HttpStatus.CONFLICT,
+    message: 'The pending balance is not enough for this amount',
+  },
+  [ErrorCode.ALREADY_CLOSED]: {
+    status: HttpStatus.CONFLICT,
+    message: 'This has already been closed',
+  },
+  [ErrorCode.OPENING_BALANCE_EXISTS]: {
+    status: HttpStatus.CONFLICT,
+    message: 'An opening balance has already been entered',
+  },
+  [ErrorCode.OPENING_PENDING]: {
+    status: HttpStatus.CONFLICT,
+    message: 'An opening balance proposal is still waiting for approval',
+  },
+  [ErrorCode.SELF_APPROVAL_NOT_ALLOWED]: {
+    status: HttpStatus.FORBIDDEN,
+    message: 'Another approver must approve this item',
   },
 };

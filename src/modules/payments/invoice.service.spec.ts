@@ -2,6 +2,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { ActivityAuditService } from '../activity-log/activity-audit.service';
 import { InvoiceService } from './invoice.service';
 import { InvoiceItemService } from './invoice-item.service';
 import { Invoice } from '../../entities/Payments/Invoice';
@@ -68,6 +70,8 @@ describe('InvoiceService — currency snapshot (T093, FR-I005)', () => {
               .mockResolvedValue(undefined),
           },
         },
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+        { provide: ActivityAuditService, useValue: { record: jest.fn() } },
       ],
     }).compile();
     service = moduleRef.get(InvoiceService);
@@ -139,6 +143,8 @@ describe('InvoiceService — currency snapshot (T093, FR-I005)', () => {
           { provide: DataSource, useValue: dataSource },
           { provide: InvoiceItemService, useValue: itemsService },
           { provide: QueueService, useValue: queue },
+          { provide: EventEmitter2, useValue: { emit: jest.fn() } },
+          { provide: ActivityAuditService, useValue: { record: jest.fn() } },
         ],
       }).compile();
       service = moduleRef.get(InvoiceService);

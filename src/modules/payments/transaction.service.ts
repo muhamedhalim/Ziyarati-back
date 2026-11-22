@@ -8,6 +8,8 @@ import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
 
 import { QueryTransactionsDto } from './dto/query-transactions.dto';
+import type { BranchScope } from '../../core/branch-scope/branch-scope.service';
+import { scopeViaPayment } from './payment-branch-scope';
 
 export interface RecordTransactionInput {
   type: string;
@@ -53,14 +55,19 @@ export class TransactionService {
     return repo.save(row);
   }
 
-  async list(tenantId: string, query: QueryTransactionsDto) {
+  async list(
+    tenantId: string,
+    query: QueryTransactionsDto,
+    scope?: BranchScope,
+  ) {
     const where: FindOptionsWhere<Transaction> = { tenant: { id: tenantId } };
     if (query.paymentId) where.payment = { id: query.paymentId };
     if (query.type) where.type = query.type;
     if (query.status) where.status = query.status;
 
     const [rows, total] = await this.transactions.findAndCount({
-      where,
+      // R15 (spec 018): a branch-restricted caller sees only their branches' ledger rows.
+      where: scopeViaPayment<Transaction>(where, scope),
       relations: { payment: true },
       order: { created_at: 'DESC' },
       skip: (query.page - 1) * query.limit,
@@ -88,13 +95,21 @@ export class TransactionService {
     } as Transaction;
   }
 
-  async findOneForClient(tenantId: string, id: string): Promise<Transaction> {
-    return this.forClient(await this.findOne(tenantId, id));
+  async findOneForClient(
+    tenantId: string,
+    id: string,
+    scope?: BranchScope,
+  ): Promise<Transaction> {
+    return this.forClient(await this.findOne(tenantId, id, scope));
   }
 
-  async findOne(tenantId: string, id: string): Promise<Transaction> {
+  async findOne(
+    tenantId: string,
+    id: string,
+    scope?: BranchScope,
+  ): Promise<Transaction> {
     const row = await this.transactions.findOne({
-      where: { id, tenant: { id: tenantId } },
+      where: scopeViaPayment<Transaction>({ id, tenant: { id: tenantId } }, scope),
       relations: { payment: true },
     });
     if (!row) {

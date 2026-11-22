@@ -4,9 +4,15 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { EXPORT_REGISTRY_KEYS } from '../export-registry';
 import type { ReportKey } from '../export-registry';
 import { ADVANCED_REPORT_KEY } from '../advanced-report.workbook';
+import { FINANCE_EXPORT_KEYS } from '../finance-export-registry';
+import type { FinanceExportKey } from '../finance-export-registry';
 
 /** The registry's keys plus the Advanced tab's composite report (`advanced-report.workbook`). */
-const ACCEPTED_REPORTS = [...EXPORT_REGISTRY_KEYS, ADVANCED_REPORT_KEY];
+const ACCEPTED_REPORTS = [
+  ...EXPORT_REGISTRY_KEYS,
+  ...FINANCE_EXPORT_KEYS,
+  ADVANCED_REPORT_KEY,
+];
 
 /**
  * Spec 014 (Clinic Platform Completion) — T184 (US13, contracts/
@@ -24,7 +30,7 @@ export class CreateReportExportDto {
     enum: ACCEPTED_REPORTS,
   })
   @IsIn(ACCEPTED_REPORTS)
-  report!: ReportKey | typeof ADVANCED_REPORT_KEY;
+  report!: ReportKey | FinanceExportKey | typeof ADVANCED_REPORT_KEY;
 
   @ApiPropertyOptional({
     description:

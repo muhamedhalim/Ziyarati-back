@@ -1,14 +1,33 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ValidOptionalPhone } from '../../../common/validators/phone';
 import { Transform } from 'class-transformer';
-import { IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  IsEmail,
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
-import { CONTACT_LEAD_SUBJECT, type ContactLeadSubject } from '../../../entities/Sales/ContactLead';
+import {
+  CONTACT_LEAD_SUBJECT,
+  type ContactLeadSubject,
+} from '../../../entities/Sales/ContactLead';
 
-const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+const trim = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim() : value;
 const trimOrUndefined = ({ value }: { value: unknown }) => {
   if (typeof value !== 'string') return value;
   const v = value.trim();
+  return v === '' ? undefined : v;
+};
+
+/** Single-line fields: collapse control characters/newlines so they cannot forge lines in the notification email. */
+const singleLine = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.replace(/\p{Cc}+/gu, ' ').trim() : value;
+const singleLineOrUndefined = ({ value }: { value: unknown }) => {
+  const v = singleLine({ value });
   return v === '' ? undefined : v;
 };
 
@@ -18,14 +37,16 @@ const trimOrUndefined = ({ value }: { value: unknown }) => {
  */
 export class SubmitContactDto {
   @ApiProperty({ maxLength: 255 })
-  @Transform(trim)
+  @Transform(singleLine)
   @IsString()
   @MinLength(1)
   @MaxLength(255)
   fullName!: string;
 
   @ApiProperty({ maxLength: 254 })
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  )
   @IsEmail()
   @MaxLength(254)
   email!: string;
@@ -37,7 +58,7 @@ export class SubmitContactDto {
   phone?: string;
 
   @ApiPropertyOptional({ maxLength: 255 })
-  @Transform(trimOrUndefined)
+  @Transform(singleLineOrUndefined)
   @IsOptional()
   @IsString()
   @MaxLength(255)

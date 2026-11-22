@@ -369,6 +369,67 @@ describe('AppointmentsService', () => {
       expect(created.payment_status).toBe(AppointmentPaymentStatus.UNPAID);
     });
 
+    describe('server-set booking currency (spec 018, T6 / FR-004b)', () => {
+      const clinicIs = (currency: string | null) =>
+        manager.query.mockImplementation(async (sql: string) =>
+          sql.includes('tenant_settings')
+            ? [{ payment_required: true, currency }]
+            : [],
+        );
+
+      it('stores the clinic currency and ignores a different client-sent currency (USD in a SAR clinic → SAR)', async () => {
+        primeValidRefs();
+        clinicIs('SAR');
+        const warn = jest
+          .spyOn((service as any).logger, 'warn')
+          .mockImplementation(() => undefined);
+
+        await service.create(TENANT, USER, { ...dto, currency: 'USD' });
+
+        expect(repo(Appointment).create.mock.calls[0][0].currency).toBe('SAR');
+        // The mismatch is logged (so callers can be found), without patient data.
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0][0])).toContain('[booking-currency]');
+        expect(String(warn.mock.calls[0][0])).toContain('requested=USD');
+        expect(String(warn.mock.calls[0][0])).not.toMatch(/customer|c1|phone/i);
+      });
+
+      it('a matching client currency (any case) is accepted silently', async () => {
+        primeValidRefs();
+        clinicIs('SAR');
+        const warn = jest
+          .spyOn((service as any).logger, 'warn')
+          .mockImplementation(() => undefined);
+
+        await service.create(TENANT, USER, { ...dto, currency: 'sar' });
+
+        expect(repo(Appointment).create.mock.calls[0][0].currency).toBe('SAR');
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it('no client currency → the clinic currency, with no warning', async () => {
+        primeValidRefs();
+        clinicIs('AED');
+        const warn = jest
+          .spyOn((service as any).logger, 'warn')
+          .mockImplementation(() => undefined);
+
+        await service.create(TENANT, USER, dto);
+
+        expect(repo(Appointment).create.mock.calls[0][0].currency).toBe('AED');
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it('a clinic with no currency setting falls back to SAR (existing default), never the client value', async () => {
+        primeValidRefs();
+        clinicIs(null);
+
+        await service.create(TENANT, USER, { ...dto, currency: 'EUR' });
+
+        expect(repo(Appointment).create.mock.calls[0][0].currency).toBe('SAR');
+      });
+    });
+
     it('[M-9] confirms a zero-total booking (nothing to collect)', async () => {
       primeValidRefs();
       repo(Service).find.mockResolvedValue([

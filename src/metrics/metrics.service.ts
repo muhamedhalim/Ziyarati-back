@@ -38,6 +38,17 @@ export class MetricsService {
     registers: [this.registry],
   });
 
+  /**
+   * Spec 018 (R10, T100): calls of the DEPRECATED commission-rule adapter
+   * (`POST /staff/:id/commissions`), which now creates a compensation agreement
+   * version. Watching it reach zero says when the adapter can be removed. No label.
+   */
+  private readonly compensationLegacyAdapterCalls = new Counter({
+    name: 'compensation_legacy_commission_adapter_total',
+    help: 'Calls of the deprecated commission-rule route that now creates a compensation agreement version.',
+    registers: [this.registry],
+  });
+
   private readonly queueDepth = new Gauge({
     name: 'bullmq_queue_depth',
     help: 'Current BullMQ queue depth by queue and state.',
@@ -424,6 +435,10 @@ export class MetricsService {
     timestampSeconds: number = Date.now() / 1000,
   ): void {
     this.workerHeartbeat.set({ worker }, timestampSeconds);
+  }
+
+  recordCompensationLegacyAdapterCall(): void {
+    this.compensationLegacyAdapterCalls.inc();
   }
 
   recordLoginProtectionEvent(

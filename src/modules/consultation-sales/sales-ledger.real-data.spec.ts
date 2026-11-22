@@ -23,6 +23,7 @@ import {
 import { AnalyticsAggregationService } from '../analytics/analytics-aggregation.service';
 import { AdvancedAnalyticsService } from '../analytics/advanced-analytics.service';
 import { todayInZone } from '../analytics/analytics.constants';
+import { syncInvoiceBalance } from '../payments/invoice-collection';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
@@ -136,11 +137,15 @@ describe('Sales ledger (D1/D4) — real Postgres', () => {
     amount: number,
     status: 'PAID' | 'FAILED' | 'PARTIALLY_REFUNDED' | 'REFUNDED' | 'PENDING',
     o: { refunded?: number; paidAt?: string } = {},
-  ) =>
-    ds.query(
+  ) => {
+    const paidAt =
+      status === 'FAILED' || status === 'PENDING'
+        ? null
+        : (o.paidAt ?? IN_WIN(5, '10:00'));
+    const [row] = await ds.query(
       `INSERT INTO payments ("tenantId","branchId","appointmentId","customerId","amount","currency","status",
           "gateway","gateway_payment_id","gateway_fee","platform_fee","net_amount","purpose","refunded_amount","paid_at")
-       VALUES ($1,$2,$3,$4,$5,'SAR',$6,'tap',$7,0,0,$5,'BOOKING',$8,$9)`,
+       VALUES ($1,$2,$3,$4,$5,'SAR',$6,'tap',$7,0,0,$5,'BOOKING',$8,$9) RETURNING id`,
       [
         tenantId,
         br1,
@@ -150,10 +155,20 @@ describe('Sales ledger (D1/D4) — real Postgres', () => {
         status,
         `chg_${randomUUID()}`,
         o.refunded ?? 0,
-        status === 'FAILED' || status === 'PENDING'
-          ? null
-          : (o.paidAt ?? IN_WIN(5, '10:00')),
+        paidAt,
       ],
+    );
+    // Spec 018 (Q1): a refund is a money event dated by when it COMPLETED, read from `refunds`
+    // (the truth `refunded_amount` mirrors). It completes at the payment's own instant here.
+    if ((o.refunded ?? 0) > 0 && paidAt) await refundRow(row.id, o.refunded!, paidAt);
+    return row;
+  };
+
+  const refundRow = (paymentId: string, amount: number, at: string) =>
+    ds.query(
+      `INSERT INTO refunds ("tenantId","paymentId", amount, status, created_at, completed_at)
+       VALUES ($1,$2,$3,'SUCCEEDED',$4::timestamptz,$4::timestamptz)`,
+      [tenantId, paymentId, amount, at],
     );
 
   const counterPaid = async (appointmentId: string, paidAt: string) => {
@@ -279,6 +294,7 @@ describe('Sales ledger (D1/D4) — real Postgres', () => {
       await qr.release();
       for (const table of [
         'consultation_sales',
+        'refunds',
         'payments',
         'appointment_history',
         'appointment_services',
@@ -348,10 +364,11 @@ describe('Sales ledger (D1/D4) — real Postgres', () => {
       completedAt: IN_WIN(10),
     });
     await counterPaid(fullyRefunded, IN_WIN(10, '10:00'));
-    await ds.query(
-      `UPDATE payments SET status='REFUNDED', refunded_amount=300 WHERE "appointmentId"=$1`,
+    const [refundedPay] = await ds.query(
+      `UPDATE payments SET status='REFUNDED', refunded_amount=300 WHERE "appointmentId"=$1 RETURNING id`,
       [fullyRefunded],
     );
+    await refundRow(refundedPay[0]?.id ?? refundedPay.id, 300, IN_WIN(10, '10:00'));
 
     multiService = await completeVisit({
       total: 90,
@@ -369,6 +386,17 @@ describe('Sales ledger (D1/D4) — real Postgres', () => {
       completedAt: IN_WIN(12),
     });
     await counterPaid(branch2Sale, IN_WIN(12, '10:00'));
+
+    // The fixture writes Tap / refund rows directly, as the webhook does; the webhook then
+    // re-syncs the invoice (spec 018). Do the same so the stored status is the truth.
+    for (const tid of [tenantId]) {
+      const invs: { id: string }[] = await ds.query(
+        `SELECT id FROM invoices WHERE "tenantId" = $1`,
+        [tid],
+      );
+      for (const { id } of invs)
+        await ds.transaction((m) => syncInvoiceBalance(m, tid, id));
+    }
   });
 
   // 100 + 100 + 400 + 400 + 80 + 70 + 300 + 90 + 250

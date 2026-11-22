@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsOptional, Matches, ValidateNested } from 'class-validator';
+import { IsIn, IsOptional, IsUUID, Matches, ValidateNested } from 'class-validator';
 
 /** In-clinic payment methods the checkout accepts: cash, or a card (Visa) swiped at the clinic. */
 export const CHECKOUT_PAYMENT_METHODS = ['cash', 'card'] as const;
@@ -27,6 +27,22 @@ export class CheckoutPaymentDto {
     message: 'amount must be a positive decimal with at most 2 decimal places',
   })
   amount!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Treasury (spec 018): the bank account a CARD payment lands in. Omit for the clinic default. Ignored for cash, which always goes to the branch cash box.',
+  })
+  @IsOptional()
+  @IsUUID()
+  treasuryAccountId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Treasury (spec 018): the branch whose cash box receives CASH for an invoice that has no branch.',
+  })
+  @IsOptional()
+  @IsUUID()
+  branchId?: string;
 }
 
 /** `POST /appointments/:id/checkout` — end the session, issue the invoice, take a payment. */

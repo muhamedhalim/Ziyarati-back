@@ -1,3 +1,12 @@
+// Spec 018: the treasury mirror of a money event has its own tests (finance-treasury e2e); here it is a no-op.
+jest.mock('../treasury/treasury-hooks', () => ({
+  recordCounterPaymentMovement: jest.fn(async () => null),
+  recordRefundMovement: jest.fn(async () => null),
+  recordOnlineCaptureMovement: jest.fn(async () => null),
+  recordPayoutMovements: jest.fn(async () => []),
+  resolveChosenAccount: jest.fn(),
+}));
+
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';

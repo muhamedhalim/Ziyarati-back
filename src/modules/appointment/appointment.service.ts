@@ -81,6 +81,7 @@ import { AddAppointmentNoteDto } from './dto/add-appointment-note.dto';
 import { SetAppointmentServicesDto } from './dto/set-appointment-services.dto';
 import { resolveEffectivePrice, sumMoney } from '../services/service-pricing';
 import { recordSaleForCompletedVisit } from '../consultation-sales/consultation-sales.service';
+import { recordCompensationForCompletedVisit } from '../staff/compensation/compensation-earning';
 import { closeLiveQueueEntry } from '../patient-queue/queue-entry-close';
 import {
   AppointmentAuditService,
@@ -630,7 +631,14 @@ export class AppointmentsService {
         status,
         payment_status: paymentStatus,
         total_amount: totalAmount,
-        currency: dto.currency ?? (await bookingSettings()).currency,
+        // Spec 018 (T6, FR-004b): the booking currency is ALWAYS the clinic's —
+        // a client can no longer pick it. `dto.currency` is deprecated: it is
+        // accepted and ignored, and a mismatching value is logged for one release.
+        currency: await this.resolveBookingCurrency(
+          dto.currency,
+          tenantId,
+          bookingSettings,
+        ),
         booked_timezone: branch.timezone,
         notes: dto.notes,
         source: dto.source ?? AppointmentSource.MANUAL,
@@ -996,6 +1004,14 @@ export class AppointmentsService {
     // same transaction, so a completed visit and its sale commit together.
     if (dto.status === AppointmentStatus.COMPLETED) {
       await this.recordSale(manager, tenantId, appointment.id, userId);
+      // Spec 018 (T095): the doctor's earnings for the visit, in the same
+      // transaction — a visit is never completed without its compensation entries.
+      await recordCompensationForCompletedVisit(
+        manager,
+        tenantId,
+        appointment.id,
+        userId,
+      );
       // The visit is over: its live row leaves the queue board with it.
       await closeLiveQueueEntry(manager, tenantId, appointment.id);
     }
@@ -2217,6 +2233,30 @@ export class AppointmentsService {
    * "payment required", preserving the column's own default rather than
    * silently confirming bookings for a clinic whose settings never got created.
    */
+  /**
+   * The booking's currency, server-set (spec 018, T6 / FR-004b, plan R19).
+   * Always the clinic's configured currency. A client-supplied `currency` is
+   * deprecated: accepted, ignored, and — when it differs — logged so callers
+   * (frontend, AI tools, integrations) can be found before the field is
+   * rejected in a later release. The log carries no patient data.
+   */
+  private async resolveBookingCurrency(
+    requested: string | undefined,
+    tenantId: string,
+    bookingSettings: () => Promise<BookingTenantSettings>,
+  ): Promise<string> {
+    const clinicCurrency = (await bookingSettings()).currency;
+    if (
+      requested !== undefined &&
+      requested.trim().toUpperCase() !== clinicCurrency.trim().toUpperCase()
+    ) {
+      this.logger.warn(
+        `[booking-currency] deprecated client currency ignored (tenant=${tenantId}, requested=${requested}, stored=${clinicCurrency})`,
+      );
+    }
+    return clinicCurrency;
+  }
+
   private async isOnlinePaymentDue(
     manager: EntityManager,
     settings: () => Promise<BookingTenantSettings>,

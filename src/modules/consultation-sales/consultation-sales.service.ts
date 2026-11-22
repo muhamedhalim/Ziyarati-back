@@ -1,18 +1,28 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
-import { round2 } from '../../common/utils/money.util';
+import { fromCents, round2, toCents } from '../../common/utils/money.util';
+import { allocateVisitLines } from './sale-line-allocation';
 import {
   CAPTURED_PAYMENT_STATUSES_SQL,
   COLLECTED_PAYMENT_STATUSES_SQL,
   NET_COLLECTED_SQL,
 } from '../payments/payment-status-sql';
 import {
-  CLINIC_REVENUE_PURPOSES,
   COUNTER_PAYMENT_GATEWAY,
   PAYMENT_PURPOSE,
   isUuid,
 } from '../payments/payments.constants';
+import { queryCollectedRevenueNet } from '../payments/collected-revenue.sql';
+import {
+  querySalesBreakdown,
+  querySalesFigures,
+  type SalesDimension,
+  type SalesFigureRow,
+  type SalesFigures,
+  type SalesGranularity as FinanceGranularity,
+  type SalesScope,
+} from './sales-figures.sql';
 import { CONSULTATION_SALE_SOURCE_COMPLETED } from '../../entities/Calendar&Appointments/ConsultationSale';
 
 /** How a sales trend is bucketed. Buckets are CLINIC-LOCAL calendar days / ISO weeks (Mon) / months. */
@@ -74,11 +84,10 @@ export interface SalesByKeyRow extends SalesTotals {
  * Dated by `recognized_at` (completion). Independent of payment: a sold visit
  * that is unpaid, partly paid, paid in cash or paid via Tap is the SAME sale.
  *
- * COLLECTED (REVENUE) — money actually held, from `payments` under the ONE
- * collected rule shared with `AnalyticsAggregationService`
- * (`COLLECTED_REVENUE_*` below): PAID / PARTIALLY_REFUNDED, clinic purposes
- * (BOOKING + MANUAL), `amount − refunded_amount`, dated by
- * `COALESCE(paid_at, created_at)`, branch = payment's, else its visit's.
+ * COLLECTED (REVENUE) — captured clinic payments minus refunds, from `payments`
+ * and `refunds` under the ONE authority `payments/collected-revenue.sql`
+ * (spec 018): a payment counts on `COALESCE(paid_at, created_at)`, a refund on
+ * the instant it COMPLETED, branch = the payment's, else its visit's.
  *
  * The payment METHOD and STATUS are attributes of a sale (`byPaymentMethod`,
  * `byPaymentStatus`), never a separate source of sales — so cash and Tap can
@@ -160,6 +169,28 @@ export class ConsultationSalesService {
     win: SalesWindow,
   ): Promise<SalesTotals> {
     return querySalesTotals(this.dataSource, tenantId, branchId, currency, win);
+  }
+
+  /**
+   * Gross Sales, Discounts, Net Sales and the non-visit part for a scope — ONE
+   * statement (spec 018, R6; `sales-figures.sql`). Distinct from {@link totals}
+   * (the Sales Trend, visits only, unchanged): this one also counts issued
+   * manual invoices and their voids, and carries the pre-promotion value.
+   */
+  salesTotals(scope: SalesScope): Promise<SalesFigures> {
+    return querySalesFigures(this.dataSource, scope);
+  }
+
+  /**
+   * The same figures by branch / doctor / service / channel / period, ONE
+   * statement. A NULL key is the "unattributed" bucket; Σ rows = {@link salesTotals}.
+   */
+  salesBreakdown(
+    scope: SalesScope,
+    dimension: SalesDimension,
+    options: { granularity?: FinanceGranularity; timezone?: string } = {},
+  ): Promise<SalesFigureRow[]> {
+    return querySalesBreakdown(this.dataSource, scope, dimension, options);
   }
 
   /** Sales left out of the totals because they are in another currency (FR-A021). */
@@ -386,6 +417,7 @@ export class ConsultationSalesService {
            ${SALES_FROM}
            JOIN "appointments" a ON a."id" = cs."appointmentId"
            ${SALE_COLLECTION_JOIN}
+           ${SALE_INVOICE_JOIN}
           WHERE ${SALES_BASE} AND ${SALES_IN_WINDOW}
             AND ($5::uuid IS NULL OR cs."branchId" = $5::uuid)
           GROUP BY 1
@@ -455,8 +487,26 @@ const SALE_COLLECTION_JOIN = `LEFT JOIN LATERAL (
        AND p."status" IN (${CAPTURED_PAYMENT_STATUSES_SQL})
   ) col ON true`;
 
-/** Collection status of a sale (needs `a` = its appointment and `col` above). */
+/**
+ * The visit's LIVE invoice (non-manual, non-void) — at most one (the partial
+ * unique index `UQ_invoices_appointment_live`). Its stored collection state is
+ * the sale's collection state (spec 018, R4 / T039): the balance rule lives in
+ * `syncInvoiceBalance` and is never re-derived here.
+ */
+const SALE_INVOICE_JOIN = `LEFT JOIN "invoices" inv
+    ON inv."tenantId" = cs."tenantId" AND inv."appointmentId" = cs."appointmentId"
+   AND inv."source" <> 'MANUAL' AND inv."status" <> 'VOID' AND inv."deleted_at" IS NULL`;
+
+/**
+ * Collection status of a sale (needs `a` = its appointment, `inv` and `col`
+ * above). A visit WITH an invoice takes the invoice's stored status (a partial
+ * refund reads as REFUNDED, as it always has on this axis). Only a visit with
+ * no invoice record at all — history that predates invoices — falls back to its
+ * payments.
+ */
 const SALE_PAYMENT_STATUS_SQL = `CASE
+    WHEN inv."id" IS NOT NULL THEN
+      CASE inv."payment_status" WHEN 'PARTIALLY_REFUNDED' THEN 'REFUNDED' ELSE inv."payment_status" END
     WHEN a."payment_status" = 'INSURANCE' AND col.net = 0 THEN 'INSURANCE'
     WHEN col.net >= cs."amount" THEN 'PAID'
     WHEN COALESCE(col.refunded, false) THEN 'REFUNDED'
@@ -510,7 +560,16 @@ export async function recordSaleForCompletedVisit(
         AND a."branchId" IS NOT NULL
         AND COALESCE(a."total_amount", 0) > 0
      ON CONFLICT ("tenantId", "appointmentId") DO NOTHING
-     RETURNING "id"`,
+     RETURNING "id", "tenantId", "amount", "original_amount", "currency",
+       -- the visit's service lines in creation order, in the SAME statement
+       -- (spec 018 R5): the allocation below needs them and a second read would
+       -- cost a round-trip on every visit completion.
+       (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                  'id', aps."id", 'serviceId', aps."serviceId", 'price', aps."price",
+                  'original', COALESCE(aps."original_price", aps."price"))
+                ORDER BY aps."created_at", aps."id"), '[]'::jsonb)
+          FROM "appointment_services" aps
+         WHERE aps."appointmentId" = "consultation_sales"."appointmentId") AS "lines"`,
     [
       appointmentId,
       tenantId,
@@ -520,7 +579,81 @@ export async function recordSaleForCompletedVisit(
     ],
   );
   const rows = Array.isArray(out) && Array.isArray(out[0]) ? out[0] : out;
-  return Array.isArray(rows) && rows.length > 0;
+  if (!Array.isArray(rows) || rows.length === 0) return false;
+  // Same transaction as the sale: the stored allocation can never be missing or
+  // stale. Only the writer that CREATED the sale writes its lines, so a replayed
+  // completion adds nothing (the unique key is the backstop).
+  await recordSaleLines(db, rows[0] as InsertedSale);
+  return true;
+}
+
+interface InsertedSale {
+  id: string;
+  tenantId: string;
+  amount: string;
+  original_amount: string | null;
+  currency: string;
+  lines?: Array<{
+    id: string;
+    serviceId: string | null;
+    price: string;
+    original: string;
+  }>;
+}
+
+/**
+ * Stores the allocation of a sale over its service lines (R5): ONE multi-row
+ * INSERT per visit (never one per line). `allocateVisitLines` spreads the sale
+ * amount proportionally to each line's price so the lines add up to the sale
+ * exactly. A visit with no service line gets ONE unattributed line holding the
+ * whole amount (`serviceId` NULL → "unattributed" in service breakdowns).
+ */
+export async function recordSaleLines(
+  db: SalesDb,
+  sale: InsertedSale,
+): Promise<void> {
+  if (!Array.isArray(sale.lines)) return; // a caller that cannot supply the lines (test double)
+  const amountCents = toCents(sale.amount);
+  const lines = sale.lines;
+
+  const rows =
+    lines.length > 0
+      ? allocateVisitLines(
+          amountCents,
+          lines.map((l) => ({ priceCents: toCents(l.price) })),
+        ).map((cents, i) => ({
+          appointmentServiceId: lines[i].id,
+          serviceId: lines[i].serviceId,
+          original: toCents(lines[i].original),
+          cents,
+        }))
+      : [
+          {
+            appointmentServiceId: null,
+            serviceId: null,
+            original: toCents(sale.original_amount ?? sale.amount),
+            cents: amountCents,
+          },
+        ];
+
+  const params: unknown[] = [sale.tenantId, sale.id, sale.currency];
+  const values = rows.map((r) => {
+    params.push(
+      r.appointmentServiceId,
+      r.serviceId,
+      fromCents(r.original),
+      fromCents(r.cents),
+    );
+    const n = params.length;
+    return `($1, $2, $${n - 3}, $${n - 2}, $${n - 1}, $${n}, $3)`;
+  });
+  await db.query(
+    `INSERT INTO "consultation_sale_lines"
+       ("tenantId", "saleId", "appointmentServiceId", "serviceId", "original_amount", "amount", "currency")
+     VALUES ${values.join(', ')}
+     ON CONFLICT ("tenantId", "appointmentServiceId") WHERE "appointmentServiceId" IS NOT NULL DO NOTHING`,
+    params,
+  );
 }
 
 export async function querySalesTotals(
@@ -642,21 +775,11 @@ export async function queryUnpaid(
   return { amount: round2(Number(row.amount)), visits: Number(row.visits) };
 }
 
-// ── Collected money (Revenue) — the ONE rule, shared with AnalyticsAggregationService ── //
-
-/** When a collected payment counts: `paid_at`, legacy rows without one by `created_at`. */
-export const COLLECTED_AT_SQL = 'COALESCE(p."paid_at", p."created_at")';
-
-/** A payment's branch: its own, else the branch of the visit it pays for (`a`). */
-export const COLLECTED_BRANCH_SQL = 'COALESCE(p."branchId", a."branchId")';
-
-/** Live, collected, clinic-owned payments of tenant $1 (alias `p`, visit `a` LEFT JOINed). */
-export const COLLECTED_REVENUE_FROM_WHERE = `FROM "payments" p
-       LEFT JOIN "appointments" a ON a."id" = p."appointmentId"
-      WHERE p."tenantId" = $1
-        AND p."deleted_at" IS NULL
-        AND p."status" IN (${COLLECTED_PAYMENT_STATUSES_SQL})
-        AND p."purpose" IN (${CLINIC_REVENUE_PURPOSES.map((x) => `'${x}'`).join(', ')})`;
+// ── Collected money (Revenue) ──────────────────────────────────────────────── //
+//
+// ONE authority: `payments/collected-revenue.sql` (spec 018, R2). Collected
+// revenue = captured clinic payments in the window − refunds COMPLETED in the
+// window; this function only adapts its signature for the Sales service.
 
 export async function queryCollectedRevenue(
   db: SalesDb,
@@ -665,13 +788,10 @@ export async function queryCollectedRevenue(
   currency: string,
   win: SalesWindow,
 ): Promise<number> {
-  const [row]: { sum: string }[] = await db.query(
-    `SELECT COALESCE(SUM(${NET_COLLECTED_SQL}), 0) AS sum
-       ${COLLECTED_REVENUE_FROM_WHERE}
-        AND p."currency" = $2
-        AND ${COLLECTED_AT_SQL} BETWEEN $3 AND $4
-        AND ($5::uuid IS NULL OR ${COLLECTED_BRANCH_SQL} = $5::uuid)`,
-    [tenantId, currency, win.start, win.end, branchId ?? null],
-  );
-  return round2(Number(row.sum));
+  return queryCollectedRevenueNet(db, {
+    tenantId,
+    currency,
+    window: win,
+    branchIds: branchId ? [branchId] : null,
+  });
 }

@@ -364,3 +364,47 @@ describe('AnalyticsCacheService — version-bump invalidation guarantee, and its
     expect(result).toEqual({ value: 'stale-v0-data' });
   });
 });
+
+describe('AnalyticsCacheService — finance namespace bust (spec 018)', () => {
+  const build = () => {
+    FakeRedis.instances = [];
+    const service = new AnalyticsCacheService(
+      buildConfig({ REDIS_URL: 'redis://fake' }),
+    );
+    return { service, redis: FakeRedis.instances[0] };
+  };
+
+  it('bustFinance orphans every cached finance entry of the tenant with ONE INCR', async () => {
+    const { service, redis } = build();
+    const incr = jest.spyOn(redis, 'incr');
+    await service.wrap('t1', CACHE_NS.FINANCE, 'summary:a', async () => 'a1');
+    await service.wrap('t1', CACHE_NS.FINANCE, 'summary:b', async () => 'b1');
+
+    await service.bustFinance('t1');
+    expect(incr).toHaveBeenCalledTimes(1);
+
+    const a = jest.fn().mockResolvedValue('a2');
+    const b = jest.fn().mockResolvedValue('b2');
+    expect(await service.wrap('t1', CACHE_NS.FINANCE, 'summary:a', a)).toBe('a2');
+    expect(await service.wrap('t1', CACHE_NS.FINANCE, 'summary:b', b)).toBe('b2');
+  });
+
+  it('never touches another tenant or another namespace', async () => {
+    const { service } = build();
+    await service.wrap('t1', CACHE_NS.FINANCE, 'summary', async () => 'mine');
+    await service.wrap('t2', CACHE_NS.FINANCE, 'summary', async () => 'theirs');
+    await service.wrap('t1', CACHE_NS.DASHBOARD, 'kpis', async () => 'dash');
+
+    await service.bustFinance('t1');
+
+    const other = jest.fn().mockResolvedValue('should-not-run');
+    expect(await service.wrap('t2', CACHE_NS.FINANCE, 'summary', other)).toBe('theirs');
+    expect(await service.wrap('t1', CACHE_NS.DASHBOARD, 'kpis', other)).toBe('dash');
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it('is a no-op (fails open) when Redis is not configured', async () => {
+    const service = new AnalyticsCacheService(buildConfig({}));
+    await expect(service.bustFinance('t1')).resolves.toBeUndefined();
+  });
+});

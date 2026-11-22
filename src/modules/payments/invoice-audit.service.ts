@@ -11,6 +11,9 @@ export const INVOICE_AUDIT_ACTION = {
   DOCUMENT_DOWNLOADED: 'invoice.document_downloaded',
 } as const;
 
+/** The clinic-activity action of an invoice void (spec 018, FR-065); written by `InvoiceService.voidInvoice`. */
+export const INVOICE_AUDIT_ACTION_VOIDED = 'invoice.voided' as const;
+
 export type InvoiceAuditAction =
   (typeof INVOICE_AUDIT_ACTION)[keyof typeof INVOICE_AUDIT_ACTION];
 

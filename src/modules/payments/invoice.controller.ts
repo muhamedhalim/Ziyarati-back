@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
@@ -34,9 +35,14 @@ import {
 import { CreateInvoiceDto } from './dto/create-invoice.dto';
 import { AddInvoiceItemsDto } from './dto/add-invoice-item.dto';
 import { QueryInvoicesDto } from './dto/query-invoices.dto';
+import { QueryUninvoicedVisitsDto } from './dto/query-uninvoiced-visits.dto';
+import { VoidInvoiceDto } from './dto/void-invoice.dto';
 import { StorageService } from '../storage/storage.service';
 import { AppError, ErrorCode } from '../../common/errors';
+import { requireIdempotencyKey } from '../../common/http/idempotency-key';
 
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { RequireAnyPermission } from '../auth/decorators/require-any-permission.decorator';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
@@ -197,6 +203,32 @@ export class InvoiceController {
   }
 
   @ApiOperation({
+    summary: 'Completed visits that have no invoice yet',
+    description:
+      '**Protected — `invoices.read`. Clinic active.** Completed, priced, non-insured visits with no live invoice ("Completed, not invoiced"), newest completion first. Branch-scoped: a branch-restricted caller sees only their own branches’ visits.',
+  })
+  @ApiOkResponse({ description: 'Paginated uninvoiced visits.' })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `invoices.read`, or clinic inactive.',
+    schema: S_ERROR,
+  })
+  // Declared before `:id` so the literal segment is never read as an invoice id.
+  @Get('uninvoiced-visits')
+  @RequirePermissions(PERMISSION.INVOICES_READ)
+  async uninvoicedVisits(@Query() query: QueryUninvoicedVisitsDto) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.invoices.uninvoicedVisits(
+      tenantId,
+      await this.branchScope.resolveCurrent(tenantId),
+      query,
+    );
+  }
+
+  @ApiOperation({
     summary: 'A patient’s invoices, payments and balance',
     description:
       '**Protected — `invoices.read` or `appointments.payment.collect`. Clinic active.** Invoiced / paid / outstanding totals per currency, plus the patient’s invoice and payment history (method, date, who collected). Tenant and branch scoped; another tenant’s customer returns 404.',
@@ -274,8 +306,48 @@ export class InvoiceController {
   })
   @Get(':id')
   @RequirePermissions(PERMISSION.INVOICES_READ)
-  getOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.invoices.getOne(this.ctx.requireTenantId(), id);
+  async getOne(@Param('id', ParseUUIDPipe) id: string) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.invoices.getOne(
+      tenantId,
+      id,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
+  }
+
+  @ApiOperation({
+    summary: 'Void an unpaid invoice',
+    description:
+      '**Protected — `invoices.manage`. Clinic active. Requires an `Idempotency-Key` header.** Voids an issued invoice that has no captured payment (OD-3): sets the void date, reason and actor, takes its balance out of the receivables and writes an audit transition. The same key replays the original result; the same key with another reason is 409 `KEY_REUSED`. 409 `INVALID_STATE` when the invoice is already void, a draft, or has a payment on it; 409 `PERIOD_CLOSED` when today’s financial month is closed.',
+  })
+  @ApiParam({ name: 'id', type: 'string', format: 'uuid' })
+  @ApiOkResponse({ description: 'The voided invoice view.' })
+  @ApiNotFoundResponse({
+    description: 'Invoice not found in this tenant / branch scope.',
+    schema: S_ERROR,
+  })
+  @ApiConflictResponse({
+    description:
+      'Invalid state, key reused for a different request, or closed period.',
+    schema: S_ERROR,
+  })
+  @Post(':id/void')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(PERMISSION.INVOICES_MANAGE)
+  async voidInvoice(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: VoidInvoiceDto,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const tenantId = this.ctx.requireTenantId();
+    const { invoice } = await this.invoices.voidInvoice(tenantId, id, {
+      reason: dto.reason,
+      idempotencyKey: requireIdempotencyKey(idempotencyKey),
+      actorUserId: user?.id ?? null,
+      scope: await this.branchScope.resolveCurrent(tenantId),
+    });
+    return invoice;
   }
 
   @ApiOperation({
@@ -318,7 +390,11 @@ export class InvoiceController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const tenantId = this.ctx.requireTenantId();
-    const state = await this.invoices.getDocumentState(tenantId, id);
+    const state = await this.invoices.getDocumentState(
+      tenantId,
+      id,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
 
     if (state.state === 'draft') {
       throw new AppError(ErrorCode.CONFLICT, {

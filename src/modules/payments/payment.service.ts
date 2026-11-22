@@ -34,6 +34,8 @@ import { MerchantAccountService } from './merchant-account.service';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { ConfirmPaymentDto } from './dto/confirm-payment.dto';
 import { QueryPaymentsDto } from './dto/query-payments.dto';
+import type { BranchScope } from '../../core/branch-scope/branch-scope.service';
+import { scopePaymentWhere } from './payment-branch-scope';
 import {
   CLINIC_REVENUE_PURPOSES,
   DEFAULT_PAYMENT_CURRENCY,
@@ -959,8 +961,8 @@ export class PaymentService {
     });
   }
 
-  async getStatus(tenantId: string, id: string) {
-    const payment = await this.findOne(tenantId, id);
+  async getStatus(tenantId: string, id: string, scope?: BranchScope) {
+    const payment = await this.findOne(tenantId, id, scope);
     return {
       id: payment.id,
       status: payment.status,
@@ -973,7 +975,7 @@ export class PaymentService {
     };
   }
 
-  async list(tenantId: string, query: QueryPaymentsDto) {
+  async list(tenantId: string, query: QueryPaymentsDto, scope?: BranchScope) {
     const where: FindOptionsWhere<Payment> = { tenant: { id: tenantId } };
     if (query.status) where.status = query.status;
     if (query.settlementStatus) where.settlement_status = query.settlementStatus;
@@ -1014,7 +1016,8 @@ export class PaymentService {
       : where;
 
     const [data, total] = await this.payments.findAndCount({
-      where: filter,
+      // R15 (spec 018): a branch-restricted caller sees only their branches' money.
+      where: scopePaymentWhere(filter, scope),
       // The page names the payer. Without the relation every row showed "—" — and only
       // the NAME is sent on (see `forList`), not the patient's contact card.
       relations: { customer: true },
@@ -1048,9 +1051,14 @@ export class PaymentService {
     };
   }
 
-  async findOne(tenantId: string, id: string): Promise<Payment> {
+  async findOne(
+    tenantId: string,
+    id: string,
+    scope?: BranchScope,
+  ): Promise<Payment> {
     const payment = await this.payments.findOne({
-      where: { id, tenant: { id: tenantId } },
+      // A payment outside the caller's branches is a 404, like a foreign one.
+      where: scopePaymentWhere({ id, tenant: { id: tenantId } }, scope),
     });
     if (!payment) {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Payment not found' });

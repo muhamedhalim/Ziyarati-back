@@ -528,14 +528,28 @@ describe('branch_manager role (branch-scoped RBAC)', () => {
     expect(extras).toEqual([PERMISSION.BRANCHES_UPDATE_OWN]);
   });
 
-  it('holds no financial, subscription, clinic-configuration or staff-provisioning permission', () => {
-    for (const slug of [
+  it('holds only payments.read and invoices.read among financial permissions (spec 018, OD-10, slice 2) — payments.read after R15 branch scoping', () => {
+    const financial = [
       PERMISSION.PAYMENTS_READ,
       PERMISSION.PAYMENTS_MANAGE,
       PERMISSION.REFUNDS_MANAGE,
       PERMISSION.INVOICES_READ,
       PERMISSION.INVOICES_MANAGE,
       PERMISSION.SETTLEMENTS_READ,
+      PERMISSION.SETTLEMENTS_MANAGE,
+      PERMISSION.APPOINTMENTS_PAYMENT_COLLECT,
+    ];
+    expect(
+      financial.filter((slug) => branchManager.includes(slug)),
+    ).toEqual([PERMISSION.PAYMENTS_READ, PERMISSION.INVOICES_READ]);
+  });
+
+  it('holds finance.analytics.read (spec 018, slice 2) — its figures are forced to the caller’s branches server-side', () => {
+    expect(branchManager).toContain(PERMISSION.FINANCE_ANALYTICS_READ);
+  });
+
+  it('holds no subscription, clinic-configuration or staff-provisioning permission', () => {
+    for (const slug of [
       PERMISSION.STAFF_COMMISSION_READ,
       PERMISSION.SUBSCRIPTION_READ,
       PERMISSION.SUBSCRIPTION_MANAGE,
@@ -869,7 +883,7 @@ describe('canViewAppointmentFinancials', () => {
 describe('doctor role — operational permissions', () => {
   const doctorGrants = ROLE_PERMISSIONS[ROLE.DOCTOR] as string[];
 
-  it('holds EXACTLY the 12 reviewed permissions — nothing implicit, nothing dropped', () => {
+  it('holds EXACTLY the 13 reviewed permissions — nothing implicit, nothing dropped', () => {
     expect([...doctorGrants].sort()).toEqual(
       [
         PERMISSION.DASHBOARD_ACCESS,
@@ -884,6 +898,8 @@ describe('doctor role — operational permissions', () => {
         PERMISSION.CLINICAL_RECORDS_MANAGE,
         PERMISSION.STAFF_READ_OWN,
         PERMISSION.STAFF_SCHEDULE_READ,
+        // spec 018, slice 6: the doctor's OWN earnings statement and payouts.
+        PERMISSION.COMPENSATION_READ_OWN,
       ].sort(),
     );
   });

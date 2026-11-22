@@ -27,6 +27,8 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
+import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
+import { AppError, ErrorCode } from '../../common/errors';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
@@ -59,6 +61,7 @@ export class MerchantAccountController {
     private readonly merchants: MerchantAccountService,
     private readonly tapOnboarding: TapOnboardingService,
     private readonly ctx: TenantContextService,
+    private readonly branchScope: BranchScopeService,
   ) {}
 
   @ApiOperation({
@@ -77,8 +80,16 @@ export class MerchantAccountController {
   })
   @Get()
   @RequirePermissions(PERMISSION.PAYMENTS_READ)
-  get() {
-    return this.merchants.getClinicView(this.ctx.requireTenantId());
+  async get() {
+    const tenantId = this.ctx.requireTenantId();
+    // The merchant account is the CLINIC's financial onboarding (spec 018, R15 /
+    // FR-071): a branch-restricted caller holding `payments.read` must not see it.
+    if ((await this.branchScope.resolveCurrent(tenantId)).branchIds !== null) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Merchant account not found',
+      });
+    }
+    return this.merchants.getClinicView(tenantId);
   }
 
   @ApiOperation({

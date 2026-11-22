@@ -1,3 +1,12 @@
+// Spec 018: the treasury mirror of a money event has its own tests (finance-treasury e2e); here it is a no-op.
+jest.mock('../modules/treasury/treasury-hooks', () => ({
+  recordCounterPaymentMovement: jest.fn(async () => null),
+  recordRefundMovement: jest.fn(async () => null),
+  recordOnlineCaptureMovement: jest.fn(async () => null),
+  recordPayoutMovements: jest.fn(async () => []),
+  resolveChosenAccount: jest.fn(),
+}));
+
 import { UnrecoverableError } from 'bullmq';
 
 import { PaymentOutcomeService } from './payment-outcome.service';
@@ -145,7 +154,7 @@ describe('PaymentOutcomeService (REL-005)', () => {
       expect(billing.applyPaid).not.toHaveBeenCalled();
       expect(res).toMatchObject({
         applied: true,
-        consumers: ['appointment', 'payment-link', 'invoice'],
+        consumers: ['treasury', 'appointment', 'payment-link', 'invoice'],
       });
     });
 
@@ -177,7 +186,7 @@ describe('PaymentOutcomeService (REL-005)', () => {
       );
       expect(paymentLinks.markUsedForAppointment).not.toHaveBeenCalled();
       expect(res).toMatchObject({
-        consumers: ['reconciliation-exception'],
+        consumers: ['treasury', 'reconciliation-exception'],
       });
     });
 
@@ -216,7 +225,7 @@ describe('PaymentOutcomeService (REL-005)', () => {
         expect.anything(),
         { tenantId: TENANT, paymentId: PAYMENT_ID },
       );
-      expect(res).toMatchObject({ applied: true, consumers: ['invoice'] });
+      expect(res).toMatchObject({ applied: true, consumers: ['treasury', 'invoice'] });
     });
 
     it('ADDON → grants the purchase only', async () => {

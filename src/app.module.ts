@@ -50,6 +50,10 @@ import { CrmModule } from './modules/crm/crm.module';
 import { SupportTicketsModule } from './modules/support-tickets/support-tickets.module';
 import { BillingUpgradeModule } from './modules/billing-upgrades/billing-upgrade.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { TreasuryModule } from './modules/treasury/treasury.module';
+import { ExpensesModule } from './modules/expenses/expenses.module';
+import { StaffCompensationModule } from './modules/staff/compensation/staff-compensation.module';
+import { FinancePeriodsModule } from './modules/finance-periods/finance-periods.module';
 import { ClinicDashboardModule } from './modules/clinic-dashboard/clinic-dashboard.module';
 import { PlatformModule } from './modules/platform/platform.module';
 import { PlatformStaffModule } from './modules/platform-staff/platform-staff.module';
@@ -211,6 +215,10 @@ import { validate } from './config/env.validation';
     SupportTicketsModule,
     BillingUpgradeModule,
     AnalyticsModule,
+    TreasuryModule,
+    ExpensesModule,
+    StaffCompensationModule,
+    FinancePeriodsModule,
     ClinicDashboardModule,
     PlatformModule,
     PlatformStaffModule,

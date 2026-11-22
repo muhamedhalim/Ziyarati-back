@@ -35,6 +35,10 @@ import { CreateReportExportDto } from './dto/create-report-export.dto';
 import { ReportExportService } from './report-export.service';
 import { EXPORT_REGISTRY, EXPORT_REGISTRY_KEYS } from './export-registry';
 import {
+  FINANCE_EXPORT_KEYS,
+  FINANCE_EXPORT_REGISTRY,
+} from './finance-export-registry';
+import {
   ADVANCED_REPORT_KEY,
   ADVANCED_REPORT_LABEL,
 } from './advanced-report.workbook';
@@ -137,9 +141,17 @@ export class ReportExportController {
   @Get('reports')
   @RequirePermissions(PERMISSION.REPORTS_EXPORT)
   listReports() {
+    const user = this.ctx.getUser();
     return [
       ...EXPORT_REGISTRY_KEYS.map((key) => {
         const entry = EXPORT_REGISTRY[key];
+        return { key: entry.key, label: entry.label, formats: entry.formats };
+      }),
+      // Finance exports (spec 018): listed only to a caller who holds the entry's own permission.
+      ...FINANCE_EXPORT_KEYS.filter((key) =>
+        user?.permissions.includes(FINANCE_EXPORT_REGISTRY[key].permission),
+      ).map((key) => {
+        const entry = FINANCE_EXPORT_REGISTRY[key];
         return { key: entry.key, label: entry.label, formats: entry.formats };
       }),
       // The Advanced tab's one-click, all-sections workbook.

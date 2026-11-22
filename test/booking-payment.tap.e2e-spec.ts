@@ -853,7 +853,8 @@ describe('Booking payments over Tap Platform (Phase 4) — real Postgres + Redis
       const res = await runOutcome(clinic.tenantId, paid.id);
       expect(res).toMatchObject({
         applied: true,
-        consumers: ['appointment', 'payment-link', 'invoice'],
+        // 'treasury' runs first (spec 018 slice 3: the capture lands in gateway clearing in the same outcome).
+        consumers: ['treasury', 'appointment', 'payment-link', 'invoice'],
       });
       // The capture became ONE online patient invoice, linked to the payment and PAID.
       const invoices = await db().query(

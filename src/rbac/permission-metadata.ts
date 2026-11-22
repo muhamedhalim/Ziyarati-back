@@ -72,6 +72,8 @@ export const RISK_OVERRIDES: Partial<Record<PermissionSlug, RiskLevel>> = {
   [PERMISSION.USERS_MANAGE]: 'critical',
   [PERMISSION.PLATFORM_SETTINGS_MANAGE]: 'critical',
   [PERMISSION.REFUNDS_MANAGE]: 'critical', // moves money out
+  [PERMISSION.TREASURY_ADJUST_APPROVE]: 'critical', // posts a balance correction
+  [PERMISSION.TREASURY_OPENING_SET]: 'critical', // sets the starting point of every balance
   [PERMISSION.PLATFORM_API_KEYS_MANAGE]: 'critical', // credential issuance
 
   // High — destructive / financial / identity-adjacent
@@ -81,6 +83,13 @@ export const RISK_OVERRIDES: Partial<Record<PermissionSlug, RiskLevel>> = {
   [PERMISSION.APPOINTMENTS_PAYMENT_COLLECT]: 'high', // records money received
   [PERMISSION.SETTLEMENTS_MANAGE]: 'high',
   [PERMISSION.INVOICES_MANAGE]: 'high',
+  [PERMISSION.TREASURY_MANAGE]: 'high', // bank accounts, transfers, matching
+  [PERMISSION.FINANCE_SETTINGS_MANAGE]: 'high', // expense limit, default bank account
+  [PERMISSION.EXPENSES_MANAGE]: 'high', // pays, voids and reverses expenses (moves treasury money)
+  [PERMISSION.COMPENSATION_READ]: 'high', // every doctor's pay: personal financial data
+  [PERMISSION.COMPENSATION_MANAGE]: 'high', // changes what doctors earn
+  [PERMISSION.COMPENSATION_PAYOUT_EXECUTE]: 'high', // pays a doctor from a treasury account
+  [PERMISSION.FINANCE_PERIOD_CLOSE]: 'high', // freezes a month's figures; posts the periodic and minimum entries
   [PERMISSION.BILLING_MANAGE]: 'high',
   [PERMISSION.SUBSCRIPTION_MANAGE]: 'high',
   [PERMISSION.FEATUREFLAG_MANAGE]: 'high',
@@ -204,6 +213,42 @@ export const PERMISSION_DESCRIPTIONS: Partial<Record<PermissionSlug, string>> =
     [PERMISSION.PAYMENTS_MANAGE]:
       'Capture, void and reconcile payments for a tenant.',
     [PERMISSION.PAYMENTS_READ]: 'View payment records and their status.',
+    [PERMISSION.TREASURY_READ]:
+      'View the clinic’s cash boxes, bank accounts and gateway clearing: balances, movements and reconciliation.',
+    [PERMISSION.TREASURY_MANAGE]:
+      'Create and archive bank accounts, move money between accounts and match movements to statements.',
+    [PERMISSION.TREASURY_ADJUST_PROPOSE]:
+      'Propose a correction to an account balance. It changes nothing until an approver accepts it.',
+    [PERMISSION.TREASURY_ADJUST_APPROVE]:
+      'Approve or reject proposed balance corrections and the calculated gateway-clearing opening balance.',
+    [PERMISSION.TREASURY_OPENING_SET]:
+      'Enter the opening balance of an account, once, before the first month is closed.',
+    [PERMISSION.FINANCE_SETTINGS_MANAGE]:
+      'Set the receptionist expense limit and the default bank account.',
+    [PERMISSION.EXPENSES_READ]:
+      'View the clinic’s expense register: amounts, categories, payments and history.',
+    [PERMISSION.EXPENSES_CREATE]:
+      'Record an expense. Without “Manage expenses” the amount is capped by the clinic’s receptionist limit and limited to the user’s own branch.',
+    [PERMISSION.EXPENSES_MANAGE]:
+      'Pay recorded expenses, record payee refunds, and void or reverse expenses.',
+    [PERMISSION.EXPENSES_CONFIGURE]:
+      'Add and archive expense categories and manage recurring expense rules.',
+    [PERMISSION.CASH_CLOSE_SUBMIT]:
+      'Count a branch cash box at the end of the day and submit the close. The difference is only posted after an approver accepts it.',
+    [PERMISSION.COMPENSATION_READ]:
+      'View every doctor’s compensation: agreements, earned entries, balances, statements and payouts.',
+    [PERMISSION.COMPENSATION_READ_OWN]:
+      'View the user’s own compensation statement, earnings and payout history.',
+    [PERMISSION.COMPENSATION_MANAGE]:
+      'Create compensation agreement versions and record manual adjustments to a doctor’s balance.',
+    [PERMISSION.COMPENSATION_PAYOUT_REQUEST]:
+      'Prepare a doctor payout request. It pays nothing until the Owner executes it.',
+    [PERMISSION.COMPENSATION_PAYOUT_EXECUTE]:
+      'Approve and execute, or reject, doctor payout requests. Executing pays the doctor from a treasury account.',
+    [PERMISSION.FINANCE_PERIOD_CLOSE]:
+      'Close a finished month so its figures are frozen, and reopen the latest closed month with a reason.',
+    [PERMISSION.FINANCE_ANALYTICS_READ]:
+      'View the clinic’s financial analytics: sales, discounts, collections, refunds and the other figures of the Financial tab.',
     [PERMISSION.APPOINTMENTS_PAYMENT_COLLECT]:
       'Confirm that a completed visit’s consultation fee was collected at the clinic. Records a payment and counts it as a sale.',
     [PERMISSION.SETTLEMENTS_MANAGE]:

@@ -19,6 +19,10 @@ import { StaffPerformanceService } from '../analytics/staff-performance.service'
 import { AnalyticsAggregationService } from '../analytics/analytics-aggregation.service';
 import { PeopleAnalyticsService } from '../analytics/people/people-analytics.service';
 import { PERMISSION } from '../../rbac/rbac.constants';
+import { FinancialAnalyticsService } from '../analytics/financial-analytics.service';
+import { ExpenseQueryService } from '../expenses/expense-query.service';
+import { CompensationLedgerService } from '../staff/compensation/compensation-ledger.service';
+import { TreasuryQueryService } from '../treasury/treasury-query.service';
 import { XlsxWriterService } from './xlsx-writer.service';
 import { StorageService } from '../storage/storage.service';
 import { QueueService } from '../../queue/queue.service';
@@ -100,6 +104,8 @@ describe('ReportExportService (T181/T183/T184)', () => {
     recordCompleted: jest.Mock;
   };
   let people: { staffOverview: jest.Mock; customersOverview: jest.Mock };
+  let financeAnalytics: { receivables: jest.Mock };
+  let expenseQuery: { list: jest.Mock };
 
   const USER = {
     id: 'user-1',
@@ -145,6 +151,8 @@ describe('ReportExportService (T181/T183/T184)', () => {
       recordCompleted: jest.fn().mockResolvedValue(undefined),
     };
     people = { staffOverview: jest.fn(), customersOverview: jest.fn() };
+    financeAnalytics = { receivables: jest.fn() };
+    expenseQuery = { list: jest.fn() };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -168,6 +176,10 @@ describe('ReportExportService (T181/T183/T184)', () => {
         { provide: QueueService, useValue: queue },
         { provide: ReportExportAuditService, useValue: audit },
         { provide: PeopleAnalyticsService, useValue: people },
+        { provide: FinancialAnalyticsService, useValue: financeAnalytics },
+        { provide: ExpenseQueryService, useValue: expenseQuery },
+        { provide: CompensationLedgerService, useValue: {} },
+        { provide: TreasuryQueryService, useValue: {} },
       ],
     }).compile();
     service = moduleRef.get(ReportExportService);
@@ -660,6 +672,121 @@ describe('ReportExportService (T181/T183/T184)', () => {
       const result = await service.expireDueExports();
       expect(result.expired).toBe(0);
       expect(storage.deleteObject).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('requestExport — finance exports (spec 018, T118)', () => {
+    const asUser = (...permissions: string[]) => ({ ...USER, permissions });
+    const row = (n: number) => ({
+      id: `e${n}`,
+      categoryName: 'Rent',
+      categoryKey: 'rent',
+      payee: 'Landlord',
+      branchName: 'Main',
+      kind: 'EXPENSE',
+      status: 'POSTED',
+      source: 'MANUAL',
+      amount: 100,
+      scopeAmount: 100,
+      paid: 0,
+      paymentStatus: 'UNPAID',
+      dueOn: null,
+      currency: 'SAR',
+      hasReceipt: false,
+      incurredOn: '2026-08-01',
+    });
+
+    it('refuses a caller who holds reports.export but not the entry permission, before reading anything', async () => {
+      await expect(
+        service.requestExport('tenant-1', asUser(PERMISSION.REPORTS_EXPORT), {
+          report: 'expense-register',
+          filters: { from: '2026-08-01', to: '2026-08-31' },
+        }),
+      ).rejects.toMatchObject({ code: ErrorCode.PERMISSION_DENIED });
+      expect(expenseQuery.list).not.toHaveBeenCalled();
+      expect(audit.recordRequested).not.toHaveBeenCalled();
+    });
+
+    it('builds the register from the screen query FOR THE CALLER (their identity reaches the source) and audits it', async () => {
+      const caller = asUser(PERMISSION.REPORTS_EXPORT, PERMISSION.EXPENSES_READ);
+      expenseQuery.list.mockResolvedValueOnce({ data: [row(1), row(2)], total: 2, page: 1, limit: 100 });
+
+      const result = await service.requestExport('tenant-1', caller, {
+        report: 'expense-register',
+        filters: { from: '2026-08-01', to: '2026-08-31' },
+      });
+
+      expect(result.kind).toBe('sync');
+      expect(expenseQuery.list).toHaveBeenCalledWith(
+        'tenant-1',
+        caller,
+        expect.objectContaining({ from: '2026-08-01', to: '2026-08-31', page: 1, limit: 100 }),
+      );
+      expect(audit.recordCompleted).toHaveBeenCalledWith(
+        'tenant-1',
+        expect.any(String),
+        'expense-register',
+        expect.any(Object),
+        2,
+        'user-1',
+      );
+    });
+
+    it('refuses an export larger than the row cap instead of truncating it', async () => {
+      process.env.FINANCE_EXPORT_ROW_CAP = '3';
+      try {
+        expenseQuery.list.mockResolvedValueOnce({ data: [row(1)], total: 4, page: 1, limit: 100 });
+        await expect(
+          service.requestExport(
+            'tenant-1',
+            asUser(PERMISSION.REPORTS_EXPORT, PERMISSION.EXPENSES_READ),
+            { report: 'expense-register', filters: {} },
+          ),
+        ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+      } finally {
+        delete process.env.FINANCE_EXPORT_ROW_CAP;
+      }
+    });
+
+    it('exports receivables aging through the same branch-scoped function as the Financial tab', async () => {
+      const caller = asUser(PERMISSION.REPORTS_EXPORT, PERMISSION.INVOICES_READ);
+      financeAnalytics.receivables.mockResolvedValueOnce({
+        currency: 'SAR',
+        asOf: null,
+        total: 150,
+        count: 2,
+        buckets: [
+          { bucket: '0-30', amount: 100, count: 1 },
+          { bucket: '31-60', amount: 50, count: 1 },
+          { bucket: '61-90', amount: 0, count: 0 },
+          { bucket: '90+', amount: 0, count: 0 },
+        ],
+        insuranceCovered: { amount: 0, count: 0 },
+        uninvoicedCompleted: { amount: 0, count: 0 },
+        otherCurrency: { count: 0, amount: 0 },
+      });
+
+      const result = await service.requestExport('tenant-1', caller, {
+        report: 'receivables-aging',
+        filters: { asOf: '2026-08-31' },
+      });
+
+      expect(result.kind).toBe('sync');
+      expect(financeAnalytics.receivables).toHaveBeenCalledWith(
+        'tenant-1',
+        caller,
+        expect.objectContaining({ asOf: '2026-08-31' }),
+      );
+    });
+
+    it('rejects a format the finance export does not offer', async () => {
+      await expect(
+        service.requestExport(
+          'tenant-1',
+          asUser(PERMISSION.REPORTS_EXPORT, PERMISSION.INVOICES_READ),
+          { report: 'receivables-aging', format: 'PDF' },
+        ),
+      ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
     });
   });
 });

@@ -15,6 +15,10 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { AppError, ErrorCode } from '../../common/errors';
+import {
+  CONTACT_LEAD_SUBJECT,
+  type ContactLeadSubject,
+} from '../../entities/Sales/ContactLead';
 import { ContactLeadService } from './contact-lead.service';
 
 /**
@@ -34,17 +38,39 @@ export class PlatformContactLeadsController {
   @ApiOperation({ summary: 'List website enquiries, newest first' })
   list(
     @Query('status') status?: string,
+    @Query('subject') subject?: string,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page = 1,
     @Query('limit', new DefaultValuePipe(25), ParseIntPipe) limit = 25,
   ) {
     if (status !== undefined && status !== 'new' && status !== 'handled') {
-      throw new AppError(ErrorCode.BAD_REQUEST, { message: 'status must be "new" or "handled"' });
+      throw new AppError(ErrorCode.BAD_REQUEST, {
+        message: 'status must be "new" or "handled"',
+      });
+    }
+    if (
+      subject !== undefined &&
+      !(CONTACT_LEAD_SUBJECT as readonly string[]).includes(subject)
+    ) {
+      throw new AppError(ErrorCode.BAD_REQUEST, {
+        message: `subject must be one of: ${CONTACT_LEAD_SUBJECT.join(', ')}`,
+      });
     }
     return this.leads.list({
       status: status as 'new' | 'handled' | undefined,
+      subject: subject as ContactLeadSubject | undefined,
       page: Math.max(1, page),
       limit: Math.min(100, Math.max(1, limit)),
     });
+  }
+
+  @Get(':id')
+  @RequirePermissions(PERMISSION.PLATFORM_SUPPORT_TICKETS_READ)
+  @ApiOperation({ summary: 'One website enquiry with every stored field' })
+  async findOne(@Param('id', ParseUUIDPipe) id: string) {
+    const lead = await this.leads.findOne(id);
+    if (!lead)
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Enquiry not found' });
+    return lead;
   }
 
   @Post(':id/handled')

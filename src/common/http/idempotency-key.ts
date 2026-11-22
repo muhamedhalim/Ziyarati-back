@@ -23,3 +23,16 @@ export function parseIdempotencyKey(
   }
   return key;
 }
+
+/** A write that changes money or financial state MUST be retry-safe: the client names the attempt. */
+export function requireIdempotencyKey(
+  raw: string | string[] | undefined,
+): string {
+  const key = parseIdempotencyKey(raw);
+  if (!key) {
+    throw new AppError(ErrorCode.BAD_REQUEST, {
+      message: 'The Idempotency-Key header is required',
+    });
+  }
+  return key;
+}

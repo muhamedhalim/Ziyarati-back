@@ -1,3 +1,5 @@
+import { RELEASED_FINANCE_ACTIVITY_ACTIONS } from './finance-activity-actions';
+
 /**
  * Spec 014 (Clinic Platform Completion) — T023 (S7, FR-U007). The
  * clinic-facing activity log's allow-list, modeled exactly on
@@ -25,7 +27,7 @@
  * own dedicated table (`clinical_access_logs`) precisely so they never reach
  * this surface (FR-H012).
  */
-export const ACTIVITY_VISIBLE_AUDIT_ACTIONS = [
+const BASE_ACTIVITY_VISIBLE_AUDIT_ACTIONS = [
   // ── Appointments — staff-initiated (the clinic's core operational work) ──
   // Emitted for every source EXCEPT PUBLIC_AI, which has its own dedicated
   // action below; `cancelled`/`rescheduled` are emitted only for
@@ -102,8 +104,20 @@ export const ACTIVITY_VISIBLE_AUDIT_ACTIONS = [
   'invoice.document_downloaded',
 ] as const;
 
+/**
+ * The full allow-list: the actions above plus the Financial Management actions
+ * of every RELEASED slice (spec 018, FR-065 — see `finance-activity-actions.ts`).
+ * A finance action is added here only when its writer ships, so the "every
+ * listed action has a writer" rule below keeps holding.
+ */
+export const ACTIVITY_VISIBLE_AUDIT_ACTIONS: readonly string[] = [
+  ...BASE_ACTIVITY_VISIBLE_AUDIT_ACTIONS,
+  ...RELEASED_FINANCE_ACTIVITY_ACTIONS,
+];
+
 export type ActivityVisibleAction =
-  (typeof ACTIVITY_VISIBLE_AUDIT_ACTIONS)[number];
+  | (typeof BASE_ACTIVITY_VISIBLE_AUDIT_ACTIONS)[number]
+  | (typeof RELEASED_FINANCE_ACTIVITY_ACTIONS)[number];
 
 const ALLOWED_SET: ReadonlySet<string> = new Set(
   ACTIVITY_VISIBLE_AUDIT_ACTIONS,

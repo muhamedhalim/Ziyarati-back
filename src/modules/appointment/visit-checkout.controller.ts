@@ -56,8 +56,15 @@ function requireIdempotencyKey(raw: string | undefined): string {
 function toPaymentInput(dto: {
   method: CheckoutPaymentInput['method'];
   amount: string;
+  treasuryAccountId?: string;
+  branchId?: string;
 }): CheckoutPaymentInput {
-  return { method: dto.method, amount: Number(dto.amount) };
+  return {
+    method: dto.method,
+    amount: Number(dto.amount),
+    treasuryAccountId: dto.treasuryAccountId,
+    branchId: dto.branchId,
+  };
 }
 
 /**

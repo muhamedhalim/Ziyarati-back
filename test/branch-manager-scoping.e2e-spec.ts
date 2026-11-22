@@ -386,8 +386,12 @@ describe('Branch Manager — branch isolation (e2e)', () => {
       expect(own.isOwnershipScoped).toBe(true);
 
       // And the exclusions the role is defined by.
+      // Spec 018 (R15): a Branch manager reads their OWN branch's payments and invoices — scoped in the
+      // service layer (test/payments-branch-scope.e2e-spec.ts); managing money stays with Owner/Manager.
+      expect(slugs).toContain('payments.read');
+      expect(slugs).toContain('invoices.read');
+      expect(slugs).not.toContain('payments.manage');
       for (const denied of [
-        'payments.read',
         'subscription.read',
         'staff.manage',
         'analytics.dashboard.read',
@@ -983,7 +987,7 @@ describe('Branch Manager — branch isolation (e2e)', () => {
 
   describe('owner-only surfaces stay closed', () => {
     it.each([
-      ['payments', `${API}/payments`],
+      ['settlements', `${API}/settlements`],
       ['subscription', `${API}/subscriptions/me`],
       ['analytics dashboard', `${API}/analytics/dashboard`],
     ])('refuses %s', async (_label, url) => {

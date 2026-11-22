@@ -99,6 +99,30 @@ describe('ReportExportController (T184)', () => {
     });
   });
 
+  describe('listReports — finance entries by permission (T120)', () => {
+    const keys = () => controller.listReports().map((r) => r.key);
+
+    it('lists no finance export for a caller holding none of their permissions', () => {
+      ctx.getUser.mockReturnValue({ ...USER, permissions: ['reports.export'] });
+      expect(keys()).not.toContain('finance-summary');
+      expect(keys()).not.toContain('expense-register');
+      expect(keys()).toContain('staff-performance');
+    });
+
+    it('lists exactly the finance exports the caller holds the permission for', () => {
+      ctx.getUser.mockReturnValue({
+        ...USER,
+        permissions: ['reports.export', 'expenses.read', 'invoices.read'],
+      });
+      const k = keys();
+      expect(k).toContain('expense-register');
+      expect(k).toContain('receivables-aging');
+      expect(k).not.toContain('finance-summary');
+      expect(k).not.toContain('compensation-statement');
+      expect(k).not.toContain('treasury-movements');
+    });
+  });
+
   describe('getStatus', () => {
     it('delegates to the service with the tenant-scoped job id', async () => {
       exports.getStatus.mockResolvedValueOnce({

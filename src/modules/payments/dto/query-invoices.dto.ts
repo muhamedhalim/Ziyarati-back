@@ -1,5 +1,6 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsEnum,
   IsIn,
   IsNumber,
@@ -31,6 +32,10 @@ export const INVOICE_METHOD_FILTERS = [
   'none',
 ] as const;
 export type InvoiceMethodFilter = (typeof INVOICE_METHOD_FILTERS)[number];
+
+/** Aging buckets of an unpaid balance, by the age of the invoice in clinic-local days. */
+export const INVOICE_AGING_BUCKETS = ['0-30', '31-60', '61-90', '90+'] as const;
+export type InvoiceAgingBucket = (typeof INVOICE_AGING_BUCKETS)[number];
 
 /**
  * Filter + pagination for Payments-domain invoices (tenant-scoped).
@@ -77,6 +82,29 @@ export class QueryInvoicesDto {
   @IsOptional()
   @IsIn(INVOICE_METHOD_FILTERS)
   method?: InvoiceMethodFilter;
+
+  @ApiPropertyOptional({
+    description:
+      'Only invoices that still owe money, aged into this bucket by issue date (clinic-local days).',
+    enum: INVOICE_AGING_BUCKETS,
+  })
+  @IsOptional()
+  @IsIn(INVOICE_AGING_BUCKETS)
+  agingBucket?: InvoiceAgingBucket;
+
+  @ApiPropertyOptional({
+    description: '`true`: only invoices with a balance due. `false`: only settled ones.',
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    value === 'true' || value === true
+      ? true
+      : value === 'false' || value === false
+        ? false
+        : value,
+  )
+  @IsBoolean()
+  hasBalance?: boolean;
 
   @ApiPropertyOptional({
     description: 'Only invoices of this branch.',

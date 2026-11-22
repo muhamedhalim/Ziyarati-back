@@ -156,7 +156,7 @@ export const EXPORT_REGISTRY: Readonly<Record<ReportKey, ExportRegistryEntry>> =
         { key: 'completed_appointments', header: 'Completed' },
         { key: 'cancelled_appointments', header: 'Cancelled' },
         { key: 'no_show_appointments', header: 'No-shows' },
-        { key: 'total_revenue', header: 'Revenue' },
+        { key: 'total_revenue', header: 'Collected revenue (net of refunds)' },
         { key: 'new_customers', header: 'New Customers' },
         { key: 'ai_messages_count', header: 'AI Messages' },
       ],
@@ -197,7 +197,7 @@ export const EXPORT_REGISTRY: Readonly<Record<ReportKey, ExportRegistryEntry>> =
         { key: 'period_month', header: 'Month' },
         { key: 'branch', header: 'Branch' },
         { key: 'total_appointments', header: 'Total Appointments' },
-        { key: 'total_revenue', header: 'Revenue' },
+        { key: 'total_revenue', header: 'Collected revenue (net of refunds)' },
         { key: 'avg_rating', header: 'Avg Rating' },
       ],
       argsDto: QueryMonthlyReportsDto,
@@ -234,7 +234,7 @@ export const EXPORT_REGISTRY: Readonly<Record<ReportKey, ExportRegistryEntry>> =
         { key: 'completed_appointments', header: 'Completed' },
         { key: 'cancelled_appointments', header: 'Cancelled' },
         { key: 'no_show_appointments', header: 'No-shows' },
-        { key: 'revenue', header: 'Revenue' },
+        { key: 'revenue', header: 'Collected revenue (net of refunds)' },
         { key: 'avg_rating', header: 'Avg Rating' },
       ],
       argsDto: QueryStaffPerformanceDto,
@@ -269,7 +269,7 @@ export const EXPORT_REGISTRY: Readonly<Record<ReportKey, ExportRegistryEntry>> =
       columns: [
         { key: 'name', header: 'Service' },
         { key: 'appointments', header: 'Appointments' },
-        { key: 'revenue', header: 'Revenue' },
+        { key: 'revenue', header: 'Collected revenue (net of refunds)' },
       ],
       argsDto: QueryAdvancedAnalyticsPageDto,
       paginated: false,
@@ -354,6 +354,15 @@ export const EXPORT_REGISTRY: Readonly<Record<ReportKey, ExportRegistryEntry>> =
       },
     } as unknown as ExportRegistryEntry,
   };
+
+// The five finance export keys (spec 018, T118) live beside this registry: they are built in
+// the request for the calling user rather than frozen into a background job.
+export {
+  FINANCE_EXPORT_REGISTRY,
+  FINANCE_EXPORT_KEYS,
+  isFinanceExportKey,
+} from './finance-export-registry';
+export type { FinanceExportKey } from './finance-export-registry';
 
 export const EXPORT_REGISTRY_KEYS: readonly ReportKey[] = Object.keys(
   EXPORT_REGISTRY,

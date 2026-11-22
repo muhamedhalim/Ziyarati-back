@@ -29,6 +29,7 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
+import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
@@ -59,6 +60,7 @@ export class RefundController {
   constructor(
     private readonly refunds: RefundService,
     private readonly ctx: TenantContextService,
+    private readonly branchScope: BranchScopeService,
   ) {}
 
   @ApiOperation({
@@ -110,8 +112,13 @@ export class RefundController {
   })
   @Get()
   @RequirePermissions(PERMISSION.PAYMENTS_READ)
-  list(@Query() query: QueryRefundsDto) {
-    return this.refunds.list(this.ctx.requireTenantId(), query);
+  async list(@Query() query: QueryRefundsDto) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.refunds.list(
+      tenantId,
+      query,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
   }
 
   @ApiOperation({
@@ -140,7 +147,12 @@ export class RefundController {
   })
   @Get(':id')
   @RequirePermissions(PERMISSION.PAYMENTS_READ)
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.refunds.findOneForClient(this.ctx.requireTenantId(), id);
+  async findOne(@Param('id', ParseUUIDPipe) id: string) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.refunds.findOneForClient(
+      tenantId,
+      id,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
   }
 }

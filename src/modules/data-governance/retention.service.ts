@@ -1,4 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
+
+import { assertNoFinanceRetentionTarget } from './finance-immutable-tables';
 import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -77,6 +79,7 @@ export class RetentionService {
   }
 
   private async apply(target: RetentionTarget, cutoff: Date): Promise<number> {
+    assertNoFinanceRetentionTarget(target.table); // spec 018 FR-083
     // `ctid` rather than `id`: every target table is covered, whatever its key.
     const victims = `SELECT ctid FROM "${target.table}" WHERE ${this.where(target)} LIMIT ${RETENTION_BATCH_SIZE}`;
     const text =

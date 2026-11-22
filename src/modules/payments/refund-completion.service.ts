@@ -1,4 +1,6 @@
-import { syncInvoiceBalance } from './invoice-collection';
+import { recordRefundMovement } from '../treasury/treasury-hooks';
+import { refundInvoiceEffect, syncInvoiceBalance } from './invoice-collection';
+import { recordCompensationRefundDeduction } from '../staff/compensation/compensation-earning';
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { EntityManager } from 'typeorm';
@@ -104,6 +106,37 @@ export class RefundCompletionService {
       }
     }
 
+    // The invoice this payment settles, if any (also used by the balance sync
+    // below). Read only for a success: a failed refund changes nothing.
+    let linkedInvoiceId: string | null = null;
+    let linkedAppointmentId: string | null = null;
+    if (outcome === 'succeeded') {
+      const [linked]: Array<{
+        invoiceId: string | null;
+        appointmentId: string | null;
+      }> = await m.query(
+        `SELECT "invoiceId", "appointmentId" FROM "payments" WHERE "id" = $1`,
+        [payment.id],
+      );
+      linkedInvoiceId = linked?.invoiceId ?? null;
+      linkedAppointmentId = linked?.appointmentId ?? null;
+    }
+
+    // Spec 018 (Q1, OD-2/OD-12): stamp WHEN the refund completed and what it did
+    // to its invoice, once. A replayed completion (already stamped) changes
+    // neither, so history and closed months can never move.
+    if (!refund.completed_at) {
+      refund.completed_at = new Date();
+      if (outcome === 'succeeded' && linkedInvoiceId) {
+        refund.invoice_effect = await refundInvoiceEffect(
+          m,
+          tenantId,
+          linkedInvoiceId,
+          refund.id,
+        );
+      }
+    }
+
     refund.status =
       outcome === 'succeeded' ? REFUND_STATUS.SUCCEEDED : REFUND_STATUS.FAILED;
     if (input.gatewayRefundId && !refund.gateway_refund_id) {
@@ -162,13 +195,35 @@ export class RefundCompletionService {
 
     // The patient invoice this payment settles follows its money: re-derive its
     // paid amount / payment status from the payments (the one writer).
-    const [linked]: Array<{ invoiceId: string | null }> = await m.query(
-      `SELECT "invoiceId" FROM "payments" WHERE "id" = $1`,
-      [payment.id],
-    );
-    if (linked?.invoiceId) {
-      await syncInvoiceBalance(m, tenantId, linked.invoiceId);
+    if (linkedInvoiceId) {
+      await syncInvoiceBalance(m, tenantId, linkedInvoiceId);
     }
+
+    // Spec 018 (T061): the refund leaves its treasury account in the SAME transaction
+    // (gateway clearing for an online payment, the receiving / chosen account for a counter one).
+    await recordRefundMovement(m, {
+      tenantId,
+      refundId: refund.id,
+      paymentId: payment.id,
+      amountCents: amountC,
+      completedAt: refund.completed_at ?? new Date(),
+      treasuryAccountId: refund.treasury_account_id ?? null,
+    });
+
+    // Spec 018 (T096, OD-12): a SALES refund of a completed visit deducts the
+    // doctor's earnings in the same transaction (a collection reversal or a
+    // prepayment refund writes nothing).
+    await recordCompensationRefundDeduction(
+      m,
+      tenantId,
+      {
+        id: refund.id,
+        amountCents: amountC,
+        completedAt: refund.completed_at ?? new Date(),
+        invoiceEffect: refund.invoice_effect,
+      },
+      { appointmentId: linkedAppointmentId },
+    );
 
     // REL-005: both consequences commit WITH the refund. REFUND_RECORDED reverses
     // an add-on's entitlement; REFUNDED tells the booking its payment is refunded

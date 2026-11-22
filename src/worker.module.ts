@@ -89,6 +89,7 @@ import { UsageReportProcessor } from './worker/processors/usage-report.processor
 import { PlatformUsageModule } from './modules/platform-usage/platform-usage.module';
 import { AiMemoryModule } from './modules/ai-memory/ai-memory.module';
 import { ServicePromotionSweepService } from './modules/services/service-promotion-sweep.service';
+import { RecurringExpenseGeneratorService } from './modules/expenses/recurring-expense-generator.service';
 import { WorkflowModule } from './modules/workflow/workflow.module';
 import { WorkflowProcessor } from './worker/processors/workflow.processor';
 import { WebhookDeliveryProcessor } from './worker/processors/webhook-delivery.processor';
@@ -376,6 +377,7 @@ const WORKER_PROVIDERS =
     FreeAccessNoticeService,
     TrialEngagementService,
     ServicePromotionSweepService,
+    RecurringExpenseGeneratorService,
     PaymentOutcomeService,
     ...WORKER_PROVIDERS,
   ],

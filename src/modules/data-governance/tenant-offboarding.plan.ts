@@ -39,6 +39,13 @@ export interface TenantDeletionStep {
   predicate: string;
   /** `direct` (own tenant column) or the parent table the ownership is inherited through. */
   ownedBy: 'direct' | string;
+  /**
+   * Nullable foreign keys that form a cycle with this table. Run each
+   * `UPDATE "table" SET "column" = NULL WHERE predicate` BEFORE deleting this
+   * step's rows: the referencing rows are all about to be deleted anyway, but a
+   * cycle has no order in which every DELETE is unblocked without it.
+   */
+  detach?: Array<{ table: string; column: string; predicate: string }>;
 }
 
 /** Shared lookup / catalogue data: belongs to no clinic and is never deleted with one. */
@@ -165,10 +172,62 @@ export function buildTenantDeletionPlan(
   }
   const remaining = new Set(owned.keys());
   const ordered: string[] = [];
+  const detaches = new Map<
+    string,
+    Array<{ table: string; column: string; predicate: string }>
+  >();
   while (remaining.size > 0) {
-    const ready = [...remaining].filter((t) =>
-      [...referencedBy.get(t)!].every((child) => !remaining.has(child)),
-    );
+    const readyNow = () =>
+      [...remaining].filter((t) =>
+        [...referencedBy.get(t)!].every((child) => !remaining.has(child)),
+      );
+    // Can `from` reach `to` by "must be deleted before" edges among the remaining tables?
+    const reaches = (from: string, to: string): boolean => {
+      const seen = new Set<string>();
+      const stack = [from];
+      while (stack.length) {
+        const cur = stack.pop()!;
+        if (cur === to) return true;
+        if (seen.has(cur)) continue;
+        seen.add(cur);
+        for (const next of referencedBy.get(cur) ?? [])
+          if (remaining.has(next)) stack.push(next);
+      }
+      return false;
+    };
+    let ready = readyNow();
+    // A cycle. It can only be broken through a NULLABLE single-column foreign key that
+    // lies ON the cycle (e.g. a "latest submission" pointer), one edge at a time so an
+    // unrelated nullable reference is never nulled; a NOT NULL cycle has no safe order.
+    while (ready.length === 0) {
+      let broke = false;
+      for (const child of [...remaining].sort()) {
+        for (const fk of byTable.get(child)!.foreignKeys) {
+          const parent = fk.referencedEntityMetadata.tableName;
+          const column = fk.columnNames[0];
+          const nullable = byTable
+            .get(child)!
+            .columns.find((c) => c.databaseName === column)?.isNullable;
+          if (
+            !broke &&
+            fk.columnNames.length === 1 &&
+            nullable &&
+            parent !== child &&
+            remaining.has(parent) &&
+            referencedBy.get(parent)!.has(child) &&
+            reaches(child, parent)
+          ) {
+            referencedBy.get(parent)!.delete(child);
+            const list = detaches.get(parent) ?? [];
+            list.push({ table: child, column, predicate: predicateOf(child) });
+            detaches.set(parent, list);
+            broke = true;
+          }
+        }
+      }
+      if (!broke) break;
+      ready = readyNow();
+    }
     if (ready.length === 0) {
       throw new Error(
         `tenant-offboarding: foreign-key cycle among ${[...remaining].sort().join(', ')}`,
@@ -184,6 +243,7 @@ export function buildTenantDeletionPlan(
     table,
     predicate: predicateOf(table),
     ownedBy: owned.get(table)!.parent?.table ?? 'direct',
+    ...(detaches.has(table) ? { detach: detaches.get(table) } : {}),
   }));
   steps.push({ table: ROOT, predicate: `"id" = :tenant`, ownedBy: 'direct' });
   return steps;

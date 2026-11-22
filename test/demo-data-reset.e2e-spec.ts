@@ -23,6 +23,7 @@ import {
   type ResetOptions,
   type ResetReport,
 } from '../src/maintenance/demo-reset/demo-data-reset';
+import { FINANCE_GUARD_TRIGGERS } from '../src/modules/data-governance/finance-immutable-tables';
 import type { ResetStorage } from '../src/maintenance/demo-reset/storage';
 
 const TAG = randomUUID().slice(0, 6);
@@ -624,6 +625,70 @@ describe('Demo data reset — real schema', () => {
     });
     expect(ok.status).toBe('COMPLETED');
     expect(await leftovers([c.tenantId])).toEqual([]);
+  }, 180_000);
+
+  it('removes a demo clinic with append-only finance history (spec 018 T132) and leaves every guard trigger enabled', async () => {
+    const c = await clinic('fin');
+    await fillClinic(c, await plan('Fin Plan'));
+    const t = c.tenantId;
+    const [branch] = await q(
+      `INSERT INTO branches ("tenantId", name) VALUES ($1, 'Fin Branch') RETURNING id`,
+      [t],
+    );
+    const [acct] = await q(
+      `INSERT INTO treasury_accounts ("tenantId", kind, currency, name, "branchId") VALUES ($1,'CASH_BOX','SAR','Box',$2) RETURNING id, "branchId"`,
+      [t, branch.id],
+    );
+    await q(
+      `INSERT INTO treasury_movements ("tenantId","accountId",direction,amount,currency,category,occurred_at,business_date,source_type,source_key)
+       VALUES ($1,$2,'IN',10,'SAR','PATIENT_COLLECTION',now(),CURRENT_DATE,'payment',$3)`,
+      [t, acct.id, `ddr-${TAG}`],
+    );
+    const [closing] = await q(
+      `INSERT INTO cash_closings ("tenantId","branchId","accountId",business_date) VALUES ($1,$2,$3,CURRENT_DATE) RETURNING id`,
+      [t, acct.branchId, acct.id],
+    );
+    const [sub] = await q(
+      `INSERT INTO cash_closing_submissions ("tenantId","cashClosingId",opening_amount,cash_in,cash_out,expected_amount,counted_amount,difference,idempotency_key)
+       VALUES ($1,$2,0,10,0,10,10,0,$3) RETURNING id`,
+      [t, closing.id, `ddr-sub-${TAG}`],
+    );
+    // The cycle: closing -> latest submission -> closing.
+    await q(`UPDATE cash_closings SET latest_submission_id = $2 WHERE id = $1`, [
+      closing.id,
+      sub.id,
+    ]);
+    const [cat] = await q(
+      `INSERT INTO expense_categories ("tenantId", key, name) VALUES ($1,$2,'Rent') RETURNING id`,
+      [t, `ddr-${TAG}`],
+    );
+    await q(
+      `INSERT INTO expenses ("tenantId","categoryId",amount,currency,incurred_on,payee,allocation)
+       VALUES ($1,$2,5,'SAR',CURRENT_DATE,'Landlord','SHARED')`,
+      [t, cat.id],
+    );
+
+    const res = await reset([t], {
+      mode: 'apply',
+      backupAttested: 's',
+      skipStorage: true,
+    });
+    expect(res.status).toBe('COMPLETED');
+    expect(await leftovers([t])).toEqual([]);
+    expect(
+      await n(
+        `SELECT count(*)::int n FROM pg_trigger WHERE NOT tgisinternal AND tgenabled <> 'O' AND tgrelid::regclass::text = ANY($1::text[])`,
+        [FINANCE_GUARD_TRIGGERS.map((g) => g.table)],
+      ),
+    ).toBe(0);
+    // The guards still bite after the reset.
+    const [keepAcct] = await q(
+      `SELECT id FROM treasury_movements LIMIT 1`,
+    );
+    if (keepAcct)
+      await expect(
+        q(`DELETE FROM treasury_movements WHERE id = $1`, [keepAcct.id]),
+      ).rejects.toThrow(/append-only/);
   }, 180_000);
 
   it('a failed backup stops the run before a single row is deleted', async () => {

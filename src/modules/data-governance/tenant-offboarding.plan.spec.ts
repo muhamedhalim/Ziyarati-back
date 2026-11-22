@@ -161,7 +161,23 @@ describe('tenant deletion plan — the algorithm', () => {
     expect(undeclaredTables(entities, plan)).toEqual(['lookup']);
   });
 
+  it('breaks a cycle through a NULLABLE foreign key with a detach step', () => {
+    const plan = buildTenantDeletionPlan([
+      ent('tenants', ['id']),
+      ent('x', ['id', 'tenantId', 'yId'], [['tenantId', 'tenants'], ['yId', 'y']]),
+      ent('y', ['id', 'tenantId', 'xId'], [['tenantId', 'tenants'], ['xId', 'x']]),
+    ]);
+    expect(plan.map((s) => s.table)).toHaveLength(3);
+    const detached = plan.flatMap((s) => s.detach ?? []);
+    expect(detached.length).toBeGreaterThan(0);
+    for (const d of detached) expect(['xId', 'yId']).toContain(d.column);
+  });
+
   it('refuses a foreign-key cycle rather than guessing an order', () => {
+    const notNull = (e: PlannerEntity): PlannerEntity => ({
+      ...e,
+      columns: e.columns.map((c) => ({ ...c, isNullable: false })),
+    });
     expect(() =>
       buildTenantDeletionPlan([
         ent('tenants', ['id']),
@@ -181,7 +197,7 @@ describe('tenant deletion plan — the algorithm', () => {
             ['xId', 'x'],
           ],
         ),
-      ]),
+      ].map(notNull)),
     ).toThrow(/cycle/);
   });
 

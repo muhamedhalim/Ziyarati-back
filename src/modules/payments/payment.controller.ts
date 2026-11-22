@@ -31,6 +31,7 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
+import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
@@ -62,6 +63,7 @@ export class PaymentController {
   constructor(
     private readonly payments: PaymentService,
     private readonly ctx: TenantContextService,
+    private readonly branchScope: BranchScopeService,
   ) {}
 
   @ApiOperation({
@@ -150,8 +152,13 @@ export class PaymentController {
   })
   @Get(':id/status')
   @RequirePermissions(PERMISSION.PAYMENTS_READ)
-  getStatus(@Param('id', ParseUUIDPipe) id: string) {
-    return this.payments.getStatus(this.ctx.requireTenantId(), id);
+  async getStatus(@Param('id', ParseUUIDPipe) id: string) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.payments.getStatus(
+      tenantId,
+      id,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
   }
 
   @ApiOperation({
@@ -170,8 +177,13 @@ export class PaymentController {
   })
   @Get()
   @RequirePermissions(PERMISSION.PAYMENTS_READ)
-  list(@Query() query: QueryPaymentsDto) {
-    return this.payments.list(this.ctx.requireTenantId(), query);
+  async list(@Query() query: QueryPaymentsDto) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.payments.list(
+      tenantId,
+      query,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
   }
 
   @ApiOperation({
@@ -200,7 +212,12 @@ export class PaymentController {
   })
   @Get(':id')
   @RequirePermissions(PERMISSION.PAYMENTS_READ)
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.payments.findOne(this.ctx.requireTenantId(), id);
+  async findOne(@Param('id', ParseUUIDPipe) id: string) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.payments.findOne(
+      tenantId,
+      id,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
   }
 }

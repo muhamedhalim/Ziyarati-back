@@ -86,7 +86,21 @@ export type MetricKey =
   | 'customers.active'
   | 'customers.engaged'
   | 'customers.booking_rate'
-  | 'customers.tags';
+  | 'customers.tags'
+  // ── Financial Management (spec 018): the Financial tab. The wording is the
+  // one in docs/FINANCIAL-RULES.md; Collected Revenue is `revenue.total` (the
+  // same figure — one definition, never two names).
+  | 'finance.gross_sales'
+  | 'finance.discounts'
+  | 'finance.net_sales'
+  | 'finance.non_visit_sales'
+  | 'finance.gross_collections'
+  | 'finance.refunds'
+  | 'finance.outstanding_receivables'
+  | 'finance.operating_expenses'
+  | 'finance.doctor_compensation'
+  | 'finance.operating_profit'
+  | 'finance.net_cash_flow';
 
 export interface MetricDefinition {
   key: MetricKey;
@@ -96,6 +110,8 @@ export interface MetricDefinition {
   definition: string;
   /** Where this figure is actually computed — the one place its logic lives. */
   source: string;
+  /** Arabic label and definition (the Financial tab is bilingual; older entries are English only). */
+  ar?: { label: string; definition: string };
 }
 
 export const METRIC_REGISTRY: Record<MetricKey, MetricDefinition> = {
@@ -132,10 +148,15 @@ export const METRIC_REGISTRY: Record<MetricKey, MetricDefinition> = {
   },
   'revenue.total': {
     key: 'revenue.total',
-    label: 'Revenue',
+    label: 'Collected revenue (net of refunds)',
     definition:
-      'Net collected money in the period (by `paid_at`; a legacy payment with no `paid_at` counts on its `created_at`): every PAID or PARTIALLY_REFUNDED clinic payment (purpose BOOKING/MANUAL), counted at `amount − refunded_amount`. Pending and failed payments are never counted; a fully refunded payment counts 0; a partial refund reduces its payment by the refunded amount. Gross of gateway/platform fees. Summed in ONE reporting currency (see `GET /analytics/currency`) — other currencies are excluded, never added in. A payment belongs to its own branch, else to the branch of the appointment it pays for. Never derived from `Appointment.total_amount` (a booking price, not money received).',
-    source: 'AnalyticsAggregationService.sumBranchRevenue',
+      'Collected revenue in the period = gross collections − refunds. Gross collections: every captured clinic payment (PAID, PARTIALLY_REFUNDED or REFUNDED; purpose BOOKING/MANUAL) at its full amount, on the day it was paid (`paid_at`; a legacy payment with no `paid_at` counts on its `created_at`). Refunds: every refund COMPLETED in the period, dated by the day it completed — never by the day of the original payment, so a refund in a later period never changes an earlier one and a period can be negative. Pending and failed payments and failed refunds are never counted. Gross of gateway/platform fees. Summed in ONE reporting currency (see `GET /analytics/currency`) — other currencies are excluded, never added in. A payment belongs to its own branch, else to the branch of the appointment it pays for. Never derived from `Appointment.total_amount` (a booking price, not money received).',
+    source: 'collected-revenue.sql (queryCollectedRevenueNet / queryCollectedRevenueTotals)',
+    ar: {
+      label: 'الإيراد المحصَّل (بعد خصم المبالغ المستردة)',
+      definition:
+        'الإيراد المحصَّل في الفترة = إجمالي التحصيلات − المبالغ المستردة. إجمالي التحصيلات: كل دفعة مقبوضة للعيادة (مدفوعة أو مستردة جزئيًا أو كليًا؛ الغرض حجز أو يدوية) بقيمتها الكاملة في يوم دفعها. المبالغ المستردة: كل استرداد اكتمل في الفترة، ويُنسب إلى يوم اكتماله لا إلى يوم الدفعة الأصلية؛ لذلك لا يغيّر استرداد لاحق فترةً سابقة، وقد تكون قيمة الفترة سالبة. لا تُحتسب الدفعات المعلّقة أو الفاشلة ولا الاستردادات الفاشلة. تُجمع بعملة تقرير واحدة؛ تُستبعد العملات الأخرى ولا تُحوَّل.',
+    },
   },
   'customers.new': {
     key: 'customers.new',
@@ -179,9 +200,9 @@ export const METRIC_REGISTRY: Record<MetricKey, MetricDefinition> = {
   },
   total_revenue: {
     key: 'total_revenue',
-    label: 'Total revenue (all time)',
+    label: 'Total collected revenue (all time)',
     definition:
-      'Net collected money for the tenant with no date bound — the all-time counterpart of "Revenue" (revenue.total), same rule: PAID + PARTIALLY_REFUNDED clinic payments at `amount − refunded_amount`, in the reporting currency only. Recomputed hourly (snapshot).',
+      'Collected revenue for the tenant with no date bound — the all-time counterpart of "Collected revenue (net of refunds)" (revenue.total), same rule: every captured clinic payment minus every completed refund, in the reporting currency only. Recomputed hourly (snapshot).',
     source: 'AnalyticsAggregationService.sumTenantRevenue (no range)',
   },
   total_paid_payments: {
@@ -300,7 +321,7 @@ export const METRIC_REGISTRY: Record<MetricKey, MetricDefinition> = {
     key: 'trends.revenue_daily',
     label: 'Revenue collected trend',
     definition:
-      'COLLECTION, not Sales: net collected money (revenue.total) bucketed by the clinic-local calendar day of `paid_at` (reporting timezone), for every day in the requested range and branch, in the reporting currency. Payments in other currencies are counted in a visible exclusion notice, never added in.',
+      'COLLECTION, not Sales: collected revenue (revenue.total) bucketed by the clinic-local calendar day it happened (reporting timezone) — a payment on the day it was paid, a refund on the day it completed (so a day can be negative) — for every day in the requested range and branch, in the reporting currency. Payments in other currencies are counted in a visible exclusion notice, never added in.',
     source: 'AnalyticsAggregationService.revenueTrend',
   },
   'rates.cancellation': {
@@ -554,6 +575,139 @@ export const METRIC_REGISTRY: Record<MetricKey, MetricDefinition> = {
       'Customers (not deleted) currently carrying each tag. A customer with several tags is counted under each; customers with no tag are reported separately. A snapshot of current tagging — tags keep no history, so it does not depend on the period. Clinic-wide only.',
     source: 'people.PeopleAggregationService.tagDistribution',
   },
+  // ── Financial Management (spec 018) — docs/FINANCIAL-RULES.md ────────────────
+  'finance.gross_sales': {
+    key: 'finance.gross_sales',
+    label: 'Gross sales',
+    definition:
+      'The pre-discount value of the sales recognised in the period. A completed visit counts its pre-promotion value (its sale value when there was no promotion) on the day the visit was completed; an issued manual (non-visit) invoice counts its subtotal on its issue date; voiding an issued manual invoice posts the negative on the void date. Refunds do not reduce it. One reporting currency; other currencies are excluded and disclosed.',
+    source: 'ConsultationSalesService.salesTotals (sales-figures.sql)',
+    ar: {
+      label: 'إجمالي المبيعات',
+      definition:
+        'قيمة المبيعات المعترف بها في الفترة قبل أي خصم. الزيارة المكتملة تُحتسب بقيمتها قبل العرض الترويجي (أو قيمة بيعها إن لم يكن هناك عرض) في يوم اكتمالها؛ والفاتورة اليدوية المُصدَرة (غير المرتبطة بزيارة) تُحتسب بإجماليها قبل الخصم في تاريخ إصدارها؛ وإلغاء فاتورة يدوية مُصدَرة يُسجَّل بقيمة سالبة في تاريخ الإلغاء. لا تُخصم منها المبالغ المستردة. بعملة تقرير واحدة؛ تُستبعد العملات الأخرى مع الإفصاح عنها.',
+    },
+  },
+  'finance.discounts': {
+    key: 'finance.discounts',
+    label: 'Discounts',
+    definition:
+      'Gross sales − net sales: for visits the promotion discount (pre-promotion value − sale value), plus the discounts on issued manual invoices that are not linked to a visit. A visit invoice’s discount is never added again — it is the promotion discount already counted. Not affected by refunds.',
+    source: 'ConsultationSalesService.salesTotals (sales-figures.sql)',
+    ar: {
+      label: 'الخصومات',
+      definition:
+        'إجمالي المبيعات − صافي المبيعات: لزيارات العيادة هو خصم العرض الترويجي (القيمة قبل العرض − قيمة البيع)، مضافًا إليه خصومات الفواتير اليدوية المُصدَرة غير المرتبطة بزيارة. لا يُحتسب خصم فاتورة الزيارة مرة ثانية لأنه خصم العرض نفسه. لا تتأثر بالمبالغ المستردة.',
+    },
+  },
+  'finance.net_sales': {
+    key: 'finance.net_sales',
+    label: 'Net sales',
+    definition:
+      'Gross sales − discounts: the value actually sold in the period, dated like gross sales. Not reduced by refunds — a refund is its own figure (Refunds).',
+    source: 'ConsultationSalesService.salesTotals (sales-figures.sql)',
+    ar: {
+      label: 'صافي المبيعات',
+      definition:
+        'إجمالي المبيعات − الخصومات: القيمة المباعة فعليًا في الفترة، بنفس تواريخ إجمالي المبيعات. لا تنقص بسبب المبالغ المستردة؛ فالاسترداد رقم مستقل (المبالغ المستردة).',
+    },
+  },
+  'finance.non_visit_sales': {
+    key: 'finance.non_visit_sales',
+    label: 'Non-visit sales (manual invoices)',
+    definition:
+      'The net value of issued manual invoices that are not linked to a visit, on their issue date; a void posts the negative on the void date. Already included in net sales — shown so a clinic can see how much of its sales did not come from visits.',
+    source: 'ConsultationSalesService.salesTotals (sales-figures.sql)',
+    ar: {
+      label: 'مبيعات خارج الزيارات (الفواتير اليدوية)',
+      definition:
+        'صافي قيمة الفواتير اليدوية المُصدَرة غير المرتبطة بزيارة في تاريخ إصدارها، والإلغاء يُسجَّل بقيمة سالبة في تاريخه. محتسبة أصلًا ضمن صافي المبيعات، وتُعرض لبيان حصة المبيعات التي لم تأتِ من الزيارات.',
+    },
+  },
+  'finance.gross_collections': {
+    key: 'finance.gross_collections',
+    label: 'Gross collections',
+    definition:
+      'The sum of every captured clinic payment (paid, partially refunded or refunded) in the period, on the day it was paid, before any refund. Supporting figure for collected revenue.',
+    source: 'collected-revenue.sql (queryCollectedRevenueTotals)',
+    ar: {
+      label: 'إجمالي التحصيلات',
+      definition:
+        'مجموع كل دفعة مقبوضة للعيادة (مدفوعة أو مستردة جزئيًا أو كليًا) في الفترة، في يوم دفعها وقبل أي استرداد. رقم مساند للإيراد المحصَّل.',
+    },
+  },
+  'finance.refunds': {
+    key: 'finance.refunds',
+    label: 'Refunds',
+    definition:
+      'The sum of refunds completed in the period on clinic payments, on the day each completed, split three ways. A sales refund gives back the value of a recognised sale (the invoice was fully paid, or the payment has no invoice); a collection reversal returns money while the invoice was not fully paid, so the amount stays owed; every other refund is a prepayment refund (no recognised sale). All three reduce collected revenue; only sales refunds reduce operating profit and compensation. The class is fixed when the refund completes.',
+    source: 'collected-revenue.sql (queryCollectedRevenueTotals, classifyRefund)',
+    ar: {
+      label: 'المبالغ المستردة',
+      definition:
+        'مجموع الاستردادات المكتملة في الفترة على دفعات العيادة، في يوم اكتمال كل منها، مقسّمة إلى ثلاثة أنواع. استرداد مبيعات: يعيد قيمة بيع معترف بها (كانت الفاتورة مسدَّدة بالكامل أو الدفعة بلا فاتورة)؛ عكس تحصيل: يعيد مالًا بينما الفاتورة غير مسدَّدة بالكامل فيبقى المبلغ مستحقًا؛ وأي استرداد آخر هو استرداد دفعة مقدّمة (لا بيع معترف به). تخفّض الأنواع الثلاثة الإيراد المحصَّل، لكن استرداد المبيعات وحده يخفّض الربح التشغيلي والعمولات. يتحدد النوع عند اكتمال الاسترداد.',
+    },
+  },
+  'finance.outstanding_receivables': {
+    key: 'finance.outstanding_receivables',
+    label: 'Outstanding receivables',
+    definition:
+      'What patients still owe on issued, non-void, non-insurance invoices as of the end of the window: the invoice total minus credits minus what was paid net of money returned, never below zero. A refund completed on an invoice that was not fully paid returns money (the amount is owed again); one completed on a fully paid invoice is a credit. Aged by issue date.',
+    source: 'payments/invoice-queries receivablesAsOf / receivableBuckets (stored invoices.balance_due, written by syncInvoiceBalance)',
+    ar: {
+      label: 'المستحقات القائمة',
+      definition:
+        'ما لا يزال المرضى مدينين به على الفواتير المُصدَرة غير الملغاة وغير التأمينية حتى نهاية الفترة: إجمالي الفاتورة − الأرصدة الدائنة − ما سُدِّد صافيًا بعد المبالغ المُعادة، ولا يقل عن صفر. الاسترداد المكتمل على فاتورة غير مسدَّدة بالكامل يعيد مالًا (فيعود المبلغ مستحقًا)، وعلى فاتورة مسدَّدة بالكامل هو رصيد دائن. تُصنَّف بالأعمار حسب تاريخ الإصدار.',
+    },
+  },
+  'finance.operating_expenses': {
+    key: 'finance.operating_expenses',
+    label: 'Operating expenses',
+    definition:
+      'The sum of posted expenses (an allocated share per branch) minus reversals and credits, by the date incurred. Excludes doctor compensation and transfers between the clinic’s own accounts; includes one system expense per payout for payment-processing fees.',
+    source: 'ExpenseQueryService.totals — available with the expenses release',
+    ar: {
+      label: 'المصروفات التشغيلية',
+      definition:
+        'مجموع المصروفات المرحَّلة (حصة موزَّعة لكل فرع) مطروحًا منها العكوس والأرصدة الدائنة، حسب تاريخ الاستحقاق. لا تشمل عمولات الأطباء ولا التحويلات بين حسابات العيادة؛ وتشمل مصروفًا نظاميًا واحدًا لكل تحويل مدفوعات عن رسوم معالجة الدفع.',
+    },
+  },
+  'finance.doctor_compensation': {
+    key: 'finance.doctor_compensation',
+    label: 'Doctor compensation',
+    definition:
+      'Doctors’ earned compensation plus adjustments (periodic, minimum top-ups, manual, refund deductions), on the visit completion date and each adjustment’s own date. A sales refund deducts the matching share of what the visit earned, capped at what the line earned.',
+    source: 'CompensationLedger.totals — available with the compensation release',
+    ar: {
+      label: 'مستحقات الأطباء',
+      definition:
+        'ما استحقه الأطباء من عمولات مضافًا إليه التسويات (الدورية، وتكملة الحد الأدنى، واليدوية، وخصومات الاسترداد)، في تاريخ اكتمال الزيارة وفي تاريخ كل تسوية. يخصم استرداد المبيعات الحصة المقابلة مما استحقته الزيارة، بحد أقصى ما استحقه البند.',
+    },
+  },
+  'finance.operating_profit': {
+    key: 'finance.operating_profit',
+    label: 'Operating profit',
+    definition:
+      'Net sales − sales refunds − operating expenses − doctor compensation, on accrual dates. Collection reversals and prepayment refunds are excluded (the value is still owed or was never a sale). Shown only when expenses and compensation are tracked.',
+    source: 'FinancialAnalyticsService.summary (composition only)',
+    ar: {
+      label: 'الربح التشغيلي',
+      definition:
+        'صافي المبيعات − استردادات المبيعات − المصروفات التشغيلية − مستحقات الأطباء، حسب تواريخ الاستحقاق. تُستبعد استردادات عكس التحصيل والدفعات المقدّمة (لأن القيمة لا تزال مستحقة أو لم تكن بيعًا). يُعرض فقط عند تتبّع المصروفات والمستحقات.',
+    },
+  },
+  'finance.net_cash_flow': {
+    key: 'finance.net_cash_flow',
+    label: 'Net cash flow',
+    definition:
+      'Treasury inflows − outflows on the movement date, excluding transfers between the clinic’s own accounts (shown on their own line). Refunds paid are outflows on the refund date. Before the treasury go-live it is “not tracked”, never zero.',
+    source: 'TreasuryQueryService.balances / cashFlow — available with the treasury release',
+    ar: {
+      label: 'صافي التدفق النقدي',
+      definition:
+        'تدفقات الخزينة الداخلة − الخارجة في تاريخ الحركة، باستثناء التحويلات بين حسابات العيادة نفسها (تُعرض في سطر مستقل). المبالغ المستردة المدفوعة تدفقات خارجة في تاريخ الاسترداد. قبل تشغيل الخزينة يظهر “غير متتبَّع” وليس صفرًا.',
+    },
+  },
 };
 
 export const METRIC_KEYS = Object.keys(METRIC_REGISTRY) as MetricKey[];
@@ -561,3 +715,22 @@ export const METRIC_KEYS = Object.keys(METRIC_REGISTRY) as MetricKey[];
 export function getMetricDefinition(key: MetricKey): MetricDefinition {
   return METRIC_REGISTRY[key];
 }
+
+/**
+ * The Financial summary's metric keys → their registry entry. Collected revenue
+ * is `revenue.total`: the same figure under ONE definition, never two names.
+ */
+export const FINANCE_METRIC_REGISTRY_KEY = {
+  grossSales: 'finance.gross_sales',
+  discounts: 'finance.discounts',
+  netSales: 'finance.net_sales',
+  nonVisitSales: 'finance.non_visit_sales',
+  grossCollections: 'finance.gross_collections',
+  refunds: 'finance.refunds',
+  collectedRevenue: 'revenue.total',
+  outstandingReceivables: 'finance.outstanding_receivables',
+  operatingExpenses: 'finance.operating_expenses',
+  doctorCompensation: 'finance.doctor_compensation',
+  operatingProfit: 'finance.operating_profit',
+  netCashFlow: 'finance.net_cash_flow',
+} as const satisfies Record<string, MetricKey>;

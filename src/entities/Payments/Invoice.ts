@@ -146,6 +146,30 @@ export class Invoice {
   })
   payment_status!: InvoicePaymentStatus;
 
+  /**
+   * What the patient still owes: the one stored receivable (spec 018, R4).
+   * Written ONLY by `syncInvoiceBalance`, next to `paid_amount`. 0 until that
+   * writer ships and the re-derivation script has run.
+   */
+  @Column({
+    type: 'decimal',
+    precision: 14,
+    scale: 2,
+    default: 0,
+    transformer: decimalTransformer,
+  })
+  balance_due!: number;
+
+  /** OD-3: an unpaid clinic invoice can be voided; the void date reverses a non-visit sale. */
+  @Column({ type: 'timestamptz', nullable: true })
+  voided_at?: Date | null;
+
+  @Column({ type: 'text', nullable: true })
+  void_reason?: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  voided_by_user_id?: string | null;
+
   @Column({ type: 'uuid', nullable: true })
   issued_by_user_id?: string | null;
 

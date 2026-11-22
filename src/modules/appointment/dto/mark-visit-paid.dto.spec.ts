@@ -37,12 +37,12 @@ describe('mark-paid permission', () => {
     expect(perms).toEqual([PERMISSION.APPOINTMENTS_PAYMENT_COLLECT]);
   });
 
-  it('is granted to owner and receptionist only — never doctor, nurse, manager or branch manager', () => {
+  it('is granted to owner, manager (spec 018 OD-10) and receptionist only — never doctor, nurse or branch manager', () => {
     const holders = Object.entries(ROLE_PERMISSIONS)
       .filter(([, perms]) => (perms as readonly string[]).includes(PERMISSION.APPOINTMENTS_PAYMENT_COLLECT))
       .map(([role]) => role)
       .sort();
     // (super_admin resolves "everything" dynamically from the catalogue.)
-    expect(holders.filter((r) => r !== ROLE.SUPER_ADMIN)).toEqual([ROLE.OWNER, ROLE.RECEPTIONIST].sort());
+    expect(holders.filter((r) => r !== ROLE.SUPER_ADMIN)).toEqual([ROLE.OWNER, ROLE.MANAGER, ROLE.RECEPTIONIST].sort());
   });
 });

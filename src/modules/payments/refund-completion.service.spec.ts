@@ -1,3 +1,18 @@
+// Spec 018: the treasury mirror of a money event has its own tests (finance-treasury e2e); here it is a no-op.
+jest.mock('../treasury/treasury-hooks', () => ({
+  recordCounterPaymentMovement: jest.fn(async () => null),
+  recordRefundMovement: jest.fn(async () => null),
+  recordOnlineCaptureMovement: jest.fn(async () => null),
+  recordPayoutMovements: jest.fn(async () => []),
+  resolveChosenAccount: jest.fn(),
+}));
+
+// Spec 018 (T096): the compensation deduction has its own specs (compensation.real-data); here it is a no-op.
+jest.mock('../staff/compensation/compensation-earning', () => ({
+  recordCompensationRefundDeduction: jest.fn(async () => ({ written: 0 })),
+  recordCompensationForCompletedVisit: jest.fn(async () => ({ written: 0 })),
+}));
+
 import { RefundCompletionService } from './refund-completion.service';
 import { PaymentStatus, SettlementStatus } from '../../entities/enums';
 import {
@@ -10,6 +25,12 @@ import {
 } from '../../../test/utils/mock-factories';
 import { Refund } from '../../entities/Payments/Refund';
 import { Payment } from '../../entities/Payments/Payment';
+
+// The invoice re-derivation has its own specs; here only the stamps are under test.
+jest.mock('./invoice-collection', () => ({
+  ...jest.requireActual('./invoice-collection'),
+  syncInvoiceBalance: jest.fn().mockResolvedValue(undefined),
+}));
 
 const TENANT = 't1';
 
@@ -342,6 +363,151 @@ describe('RefundCompletionService.complete', () => {
       });
       service.emitAfterCommit(out);
       expect(emitter.emit).not.toHaveBeenCalled();
+    });
+  });
+
+  /**
+   * Spec 018 (T022, Q1, OD-2/OD-12): the ONE completion point stamps WHEN the
+   * refund completed and what it did to its invoice — exactly once.
+   */
+  describe('completion stamps (completed_at, invoice_effect)', () => {
+    /** Scripts `m.query`: the payment's invoice id, then the invoice facts. */
+    const invoiceFacts = (facts: {
+      total: string;
+      paid: string;
+      credited?: string;
+      returned?: string;
+    } | null) => {
+      (m as any).query.mockImplementation(async (sql: string) => {
+        if (/SELECT "invoiceId"(, "appointmentId")? FROM "payments"/.test(sql)) {
+          return facts
+            ? [{ invoiceId: 'inv-1', appointmentId: null }]
+            : [{ invoiceId: null, appointmentId: null }];
+        }
+        if (/FROM "invoices" i/.test(sql)) {
+          return facts
+            ? [
+                {
+                  total: facts.total,
+                  paid: facts.paid,
+                  credited: facts.credited ?? '0',
+                  returned: facts.returned ?? '0',
+                },
+              ]
+            : [];
+        }
+        return [];
+      });
+    };
+
+    it('stamps completed_at for a success AND for a failure', async () => {
+      sums = ['0.00', '60.00'];
+      invoiceFacts(null);
+      const ok = refund();
+      await service.complete(m as any, {
+        tenantId: TENANT,
+        payment: payment(),
+        refund: ok,
+        outcome: 'succeeded',
+      });
+      expect(ok.completed_at).toBeInstanceOf(Date);
+
+      const bad = refund({ id: 'rf-2' });
+      await service.complete(m as any, {
+        tenantId: TENANT,
+        payment: payment(),
+        refund: bad,
+        outcome: 'failed',
+      });
+      expect(bad.completed_at).toBeInstanceOf(Date);
+      // A failed refund never classifies an invoice effect.
+      expect(bad.invoice_effect).toBeUndefined();
+    });
+
+    it('CREDIT when the invoice was fully paid immediately before the refund', async () => {
+      sums = ['0.00', '60.00'];
+      invoiceFacts({ total: '100.00', paid: '100.00' });
+      const r = refund();
+      await service.complete(m as any, {
+        tenantId: TENANT,
+        payment: payment(),
+        refund: r,
+        outcome: 'succeeded',
+      });
+      expect(r.invoice_effect).toBe('CREDIT');
+    });
+
+    it('RETURN when the invoice was only partly paid (the remainder stays owed)', async () => {
+      sums = ['0.00', '60.00'];
+      invoiceFacts({ total: '100.00', paid: '60.00' });
+      const r = refund();
+      await service.complete(m as any, {
+        tenantId: TENANT,
+        payment: payment({ amount: 60 }),
+        refund: r,
+        outcome: 'succeeded',
+      });
+      expect(r.invoice_effect).toBe('RETURN');
+    });
+
+    it('a second refund after a CREDIT is still a CREDIT: the credit already cleared what was owed', async () => {
+      sums = ['30.00', '60.00'];
+      // total 100, paid 100, an earlier 30 credit → nothing owed before this one.
+      invoiceFacts({ total: '100.00', paid: '100.00', credited: '30.00' });
+      const r = refund({ amount: 30 });
+      await service.complete(m as any, {
+        tenantId: TENANT,
+        payment: payment(),
+        refund: r,
+        outcome: 'succeeded',
+      });
+      expect(r.invoice_effect).toBe('CREDIT');
+    });
+
+    it('a refund after a RETURN stays a RETURN: money was handed back and is owed again', async () => {
+      sums = ['30.00', '60.00'];
+      // total 100, paid 100, an earlier 30 RETURN → 30 is owed again.
+      invoiceFacts({ total: '100.00', paid: '100.00', returned: '30.00' });
+      const r = refund({ amount: 30 });
+      await service.complete(m as any, {
+        tenantId: TENANT,
+        payment: payment(),
+        refund: r,
+        outcome: 'succeeded',
+      });
+      expect(r.invoice_effect).toBe('RETURN');
+    });
+
+    it('no invoice → invoice_effect stays unset (NULL), completed_at still stamped', async () => {
+      sums = ['0.00', '60.00'];
+      invoiceFacts(null);
+      const r = refund();
+      await service.complete(m as any, {
+        tenantId: TENANT,
+        payment: payment(),
+        refund: r,
+        outcome: 'succeeded',
+      });
+      expect(r.invoice_effect).toBeUndefined();
+      expect(r.completed_at).toBeInstanceOf(Date);
+    });
+
+    it('a replayed completion changes neither stamp (x3)', async () => {
+      sums = ['0.00', '60.00'];
+      invoiceFacts({ total: '100.00', paid: '100.00' });
+      const first = new Date('2026-01-05T10:00:00Z');
+      const r = refund({ completed_at: first, invoice_effect: 'RETURN' });
+      for (let i = 0; i < 3; i++) {
+        sums = ['0.00', '60.00'];
+        await service.complete(m as any, {
+          tenantId: TENANT,
+          payment: payment(),
+          refund: r,
+          outcome: 'succeeded',
+        });
+      }
+      expect(r.completed_at).toBe(first);
+      expect(r.invoice_effect).toBe('RETURN');
     });
   });
 });

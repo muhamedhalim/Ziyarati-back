@@ -111,6 +111,12 @@ export const NEVER_AUTO_PURGED: ReadonlyArray<{
   },
   {
     scope:
+      'Financial Management history (treasury_*, expenses and expense_*, cash_closings*, compensation_*, finance_state_transitions, financial_periods — see finance-immutable-tables.ts)',
+    reason:
+      'Append-only financial history (spec 018 FR-083); only a whole-clinic removal may delete it, never an age-based sweep.',
+  },
+  {
+    scope:
       'D7 audit trails (audit_logs, clinical_access_logs, data_subject_requests, deletion_evidence)',
     reason: 'Accountability evidence must outlive the data it describes.',
   },

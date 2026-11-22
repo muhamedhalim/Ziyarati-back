@@ -29,6 +29,8 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
+import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
+import { AppError, ErrorCode } from '../../common/errors';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
@@ -59,7 +61,26 @@ export class PaymentLinkController {
   constructor(
     private readonly links: PaymentLinkService,
     private readonly ctx: TenantContextService,
+    private readonly branchScope: BranchScopeService,
   ) {}
+
+  /**
+   * A payment link has no branch — it belongs to the clinic (spec 018, R15 /
+   * FR-071), like a settlement. A branch-restricted caller (a Branch manager
+   * holding `payments.read`) therefore gets an empty list and a 404 on a detail
+   * read, never a partial or a foreign one.
+   */
+  private async assertClinicWide(tenantId: string): Promise<void> {
+    if (await this.isBranchRestricted(tenantId)) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Payment link not found',
+      });
+    }
+  }
+
+  private async isBranchRestricted(tenantId: string): Promise<boolean> {
+    return (await this.branchScope.resolveCurrent(tenantId)).branchIds !== null;
+  }
 
   @ApiOperation({
     summary: 'Generate a payment link',
@@ -100,7 +121,11 @@ export class PaymentLinkController {
   @Get()
   @RequirePermissions(PERMISSION.PAYMENTS_READ)
   async list(@Query() query: QueryPaymentLinksDto) {
-    const page = await this.links.list(this.ctx.requireTenantId(), query);
+    const tenantId = this.ctx.requireTenantId();
+    if (await this.isBranchRestricted(tenantId)) {
+      return { data: [], total: 0, page: query.page, limit: query.limit };
+    }
+    const page = await this.links.list(tenantId, query);
     return { ...page, data: page.data.map((l) => this.links.toView(l)) };
   }
 
@@ -126,9 +151,9 @@ export class PaymentLinkController {
   @Get('token/:token')
   @RequirePermissions(PERMISSION.PAYMENTS_READ)
   async getByToken(@Param('token') token: string) {
-    return this.links.toView(
-      await this.links.getByToken(this.ctx.requireTenantId(), token),
-    );
+    const tenantId = this.ctx.requireTenantId();
+    await this.assertClinicWide(tenantId);
+    return this.links.toView(await this.links.getByToken(tenantId, token));
   }
 
   @ApiOperation({
@@ -158,9 +183,9 @@ export class PaymentLinkController {
   @Get(':id')
   @RequirePermissions(PERMISSION.PAYMENTS_READ)
   async findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.links.toView(
-      await this.links.findOne(this.ctx.requireTenantId(), id),
-    );
+    const tenantId = this.ctx.requireTenantId();
+    await this.assertClinicWide(tenantId);
+    return this.links.toView(await this.links.findOne(tenantId, id));
   }
 
   @ApiOperation({

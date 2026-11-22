@@ -1,3 +1,4 @@
+import { recordOnlineCaptureMovement } from '../modules/treasury/treasury-hooks';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { UnrecoverableError } from 'bullmq';
 import { DataSource } from 'typeorm';
@@ -139,6 +140,17 @@ export class PaymentOutcomeService {
         consumers.push('billing-upgrade-entitlement');
         return;
       default: {
+        // Spec 018 (T062): clinic money captured online waits in gateway clearing until its
+        // payout. Own short transaction; the source key `payment:{id}:capture` makes the
+        // at-least-once delivery of this job write the movement exactly once.
+        await this.dataSource.transaction((m) =>
+          recordOnlineCaptureMovement(m, {
+            tenantId: payment.tenant.id,
+            paymentId: payment.id,
+          }),
+        );
+        consumers.push('treasury');
+
         const appointmentId = payment.appointment?.id;
         if (!appointmentId) {
           // An online payment not tied to a visit still becomes an invoice.

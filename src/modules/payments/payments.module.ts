@@ -4,6 +4,7 @@ import { PlatformModule } from '../platform/platform.module';
 import { PaymentsCoreModule } from './payments-core.module';
 import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
 import { StorageModule } from '../storage/storage.module';
+import { ActivityLogModule } from '../activity-log/activity-log.module';
 
 import { Payment } from '../../entities/Payments/Payment';
 import { PaymentLink } from '../../entities/Payments/PaymentLink';
@@ -113,6 +114,9 @@ import { PaymentsSchemaBootstrap } from './payments-schema.bootstrap';
     // guard (unlike DocumentRendererService), so this is safe in the API
     // process.
     StorageModule,
+    // Spec 018 (T042) — InvoiceService records an invoice void in the clinic
+    // activity feed. Acyclic: ActivityLogModule imports only TypeORM.
+    ActivityLogModule,
   ],
   controllers: [
     PaymentsOpsController,

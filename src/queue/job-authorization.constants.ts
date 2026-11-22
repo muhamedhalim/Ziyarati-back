@@ -267,6 +267,9 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   // Repeatable sweep — no per-invocation tenant identity; the tenant of each
   // claimed promotion comes from its own `services` row.
   [JOB.PLATFORM_SERVICE_PROMOTION_SWEEP]: SYSTEM,
+  // Repeatable daily generator — no per-invocation tenant identity; each
+  // expense takes its tenant from its own recurring rule row.
+  [JOB.PLATFORM_RECURRING_EXPENSES]: SYSTEM,
 };
 
 /**

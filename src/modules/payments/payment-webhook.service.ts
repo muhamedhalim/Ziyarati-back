@@ -1,3 +1,4 @@
+import { recordRefundMovement } from '../treasury/treasury-hooks';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -10,6 +11,8 @@ import { SubscriptionInvoice } from '../../entities/SaaS-Core/SubscriptionInvoic
 import { InvoiceStatus, PaymentStatus } from '../../entities/enums';
 
 import { GatewayWebhookEvent } from './webhooks/gateway-webhook.types';
+import { refundInvoiceEffect } from './invoice-collection';
+import { recordCompensationRefundDeduction } from '../staff/compensation/compensation-earning';
 import { TransactionService } from './transaction.service';
 import { SettlementAdjustmentService } from './settlement-adjustment.service';
 import { PaymentFinancialsService } from './payment-financials.service';
@@ -39,6 +42,9 @@ import {
   PlatformAdminAuditService,
   PLATFORM_ADMIN_AUDIT_ACTION,
 } from '../platform/platform-admin-audit.service';
+
+/** A refund that does not exist yet: nothing to exclude when classifying it. */
+const NO_REFUND_ID = '00000000-0000-0000-0000-000000000000';
 
 export interface WebhookResult {
   accepted: boolean;
@@ -565,6 +571,24 @@ export class PaymentWebhookService {
     let newRefundId: string | undefined;
 
     if (deltaCents > 0) {
+      // Spec 018 (Q1, OD-2/OD-12): a reconciled refund is born SUCCEEDED, so it
+      // is stamped here with when it completed and what it did to its invoice —
+      // the same two facts `RefundCompletionService.complete` stamps.
+      const [linked]: Array<{
+        invoiceId: string | null;
+        appointmentId: string | null;
+      }> = await manager.query(
+        `SELECT "invoiceId", "appointmentId" FROM "payments" WHERE "id" = $1`,
+        [payment.id],
+      );
+      const invoiceEffect = linked?.invoiceId
+        ? await refundInvoiceEffect(
+            manager,
+            tenantId,
+            linked.invoiceId,
+            NO_REFUND_ID,
+          )
+        : null;
       const reconRefund = await manager.getRepository(Refund).save(
         manager.getRepository(Refund).create({
           tenant: { id: tenantId } as Tenant,
@@ -573,9 +597,32 @@ export class PaymentWebhookService {
           status: REFUND_STATUS.SUCCEEDED,
           reason: 'Gateway-reconciled refund (webhook)',
           gateway_refund_id: eventId ? `recon:${eventId}` : undefined,
+          completed_at: new Date(),
+          invoice_effect: invoiceEffect,
         }),
       );
       newRefundId = reconRefund.id;
+      // Spec 018 (T061): a reconciled gateway refund also leaves gateway clearing.
+      await recordRefundMovement(manager, {
+        tenantId,
+        refundId: reconRefund.id,
+        paymentId: payment.id,
+        amountCents: deltaCents,
+        completedAt: reconRefund.completed_at ?? new Date(),
+      });
+      // Spec 018 (T096, OD-12): a reconciled SALES refund deducts the doctor's
+      // earnings exactly like one completed through the refund service.
+      await recordCompensationRefundDeduction(
+        manager,
+        tenantId,
+        {
+          id: reconRefund.id,
+          amountCents: deltaCents,
+          completedAt: reconRefund.completed_at ?? new Date(),
+          invoiceEffect,
+        },
+        { appointmentId: linked?.appointmentId ?? null },
+      );
       // R1 clawback: a reconciled refund on an already-settled payment nets out
       // of the next settlement.
       await this.adjustments.recordClawbackIfSettled(
