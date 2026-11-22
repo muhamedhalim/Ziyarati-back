@@ -24,6 +24,7 @@ Never aged out by a schedule:
 | --- | --- |
 | D3 / D4 patient identity and clinical records (customers, customer_profiles, clinical_*, appointments, customer_notes, customer_files) | Retention duty is an unsettled legal question (L12); removed only by an explicit subject deletion. |
 | D5 payment and accounting records (invoices, payments, refunds, transactions, settlements) | Accounting retention is a legal duty of the clinic. |
+| Financial Management history (treasury_*, expenses and expense_*, cash_closings*, compensation_*, finance_state_transitions, financial_periods — see finance-immutable-tables.ts) | Append-only financial history (spec 018 FR-083); only a whole-clinic removal may delete it, never an age-based sweep. |
 | D7 audit trails (audit_logs, clinical_access_logs, data_subject_requests, deletion_evidence) | Accountability evidence must outlive the data it describes. |
 <!-- END GENERATED: retention-targets -->
 

@@ -25,7 +25,7 @@ import {
   oracleSales,
 } from '../../../test/fixtures/finance-oracle.expected';
 import { countQueries } from '../../../test/helpers/query-budget';
-import { PERMISSION, ROLE, ROLE_PERMISSIONS } from '../../rbac/rbac.constants';
+import { ROLE, ROLE_PERMISSIONS } from '../../rbac/rbac.constants';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { Branch } from '../../entities/SaaS-Core/Branch';
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
@@ -444,17 +444,9 @@ describe('FinancialAnalyticsService — real Postgres (oracle)', () => {
       );
       created.push(e.id);
     };
-    try {
-      await add(ORACLE.branch.riyadh, 70);
-      await add(ORACLE.branch.jeddah, 30);
-      const all = await svc.profit(ORACLE.tenantA, owner(), NOV);
-      const exp = all.steps.find((s) => s.key === 'operatingExpenses')!;
-      expect(exp.amount).toBe(100);
-      expect(exp.byCategory!.reduce((a, c) => a + c.amount, 0)).toBe(100);
-      const mine = await svc.profit(ORACLE.tenantA, branchManager(), NOV);
-      expect(mine.steps.find((s) => s.key === 'operatingExpenses')?.amount).toBe(70);
-    } finally {
-      // expense_allocations is append-only; the oracle's own teardown lifts it the same way.
+    // Lives outside the `finally` so a failed cleanup can rethrow (no-unsafe-finally).
+    // expense_allocations is append-only; the oracle's own teardown lifts it the same way.
+    const cleanup = async () => {
       const qr = ds.createQueryRunner();
       await qr.connect();
       try {
@@ -472,6 +464,18 @@ describe('FinancialAnalyticsService — real Postgres (oracle)', () => {
       } finally {
         await qr.release();
       }
+    };
+    try {
+      await add(ORACLE.branch.riyadh, 70);
+      await add(ORACLE.branch.jeddah, 30);
+      const all = await svc.profit(ORACLE.tenantA, owner(), NOV);
+      const exp = all.steps.find((s) => s.key === 'operatingExpenses')!;
+      expect(exp.amount).toBe(100);
+      expect(exp.byCategory!.reduce((a, c) => a + c.amount, 0)).toBe(100);
+      const mine = await svc.profit(ORACLE.tenantA, branchManager(), NOV);
+      expect(mine.steps.find((s) => s.key === 'operatingExpenses')?.amount).toBe(70);
+    } finally {
+      await cleanup();
     }
   });
 

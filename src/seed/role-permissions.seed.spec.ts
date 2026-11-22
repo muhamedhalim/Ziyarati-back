@@ -137,6 +137,13 @@ describe('seedRolePermissions — additive reconciliation (M-07)', () => {
 
   describe('DOCTOR (operational expansion)', () => {
     const desired = ROLE_PERMISSIONS[ROLE.DOCTOR] as string[];
+    // Grants owned by LATER migrations (Compensation1730185800000 grants
+    // compensation.read_own). DoctorOperationalPermissions' snapshot is frozen
+    // at its own 12 and must not include them.
+    const laterMigrationGrants = [PERMISSION.COMPENSATION_READ_OWN];
+    const expansionSnapshot = desired.filter(
+      (slug) => !laterMigrationGrants.includes(slug as never),
+    );
     // The doctor's stored grants BEFORE DoctorOperationalPermissions1730103000000
     // — the real state of every already-deployed database.
     const originalSix = [
@@ -148,8 +155,9 @@ describe('seedRolePermissions — additive reconciliation (M-07)', () => {
       PERMISSION.STAFF_READ_OWN,
     ];
 
-    it('reconciles a freshly-migrated DOCTOR to exactly its 12 desired grants: +0/-0, proving the migration snapshot and ROLE_PERMISSIONS agree', async () => {
-      expect(desired).toHaveLength(12);
+    it('reconciles a freshly-migrated DOCTOR to exactly its desired grants: +0/-0, proving the migration snapshots and ROLE_PERMISSIONS agree', async () => {
+      expect(expansionSnapshot).toHaveLength(12);
+      expect(desired).toHaveLength(13);
       const { manager, rpRepo } = buildManagerMock(desired, desired, ROLE.DOCTOR);
 
       await seedRolePermissions(manager as never);
@@ -159,7 +167,12 @@ describe('seedRolePermissions — additive reconciliation (M-07)', () => {
     });
 
     it('adds EXACTLY the six new grants to a pre-expansion doctor and removes nothing', async () => {
-      const { manager, rpRepo } = buildManagerMock(desired, originalSix, ROLE.DOCTOR);
+      const { manager, rpRepo } = buildManagerMock(
+        desired,
+        // Compensation1730185800000 already granted compensation.read_own.
+        [...originalSix, ...laterMigrationGrants],
+        ROLE.DOCTOR,
+      );
 
       await seedRolePermissions(manager as never);
 

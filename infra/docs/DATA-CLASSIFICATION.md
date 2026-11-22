@@ -30,18 +30,18 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 170. A table counts under every class it can hold.
+Tables classified: 189. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
 | D0 | 6 |
-| D1 | 60 |
-| D2 | 56 |
+| D1 | 63 |
+| D2 | 61 |
 | D3 | 1 |
 | D4 | 19 |
-| D5 | 18 |
+| D5 | 34 |
 | D6 | 18 |
-| D7 | 5 |
+| D7 | 8 |
 | D8 | 9 |
 
 Never sent outside the boundary by default: D3, D4, D6.
@@ -116,6 +116,25 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `payment_reconciliation_exceptions` | D5 | - | Reconciliation discrepancies |
 | `merchant_accounts` | D5 | clinic | Clinic merchant accounts at the payment provider |
 | `refunds` | D5 | patient | Refunds |
+| `treasury_accounts` | D5 | clinic | Cash boxes, bank accounts and gateway clearing; a bank account holds a bank name and the last four digits only |
+| `treasury_movements` | D5 | clinic | Append-only money movements per account; no payer identity, only source references |
+| `treasury_movement_matches` | D5 | clinic | Bank-statement reconciliation links (a statement reference per movement) |
+| `treasury_adjustments` | D5, D7 | clinic | Proposed and decided balance corrections with the proposer, decider and reason |
+| `cash_closings` | D5 | clinic | Daily cash close per branch cash box |
+| `cash_closing_submissions` | D5, D7 | clinic | Append-only counted-cash submissions with the counting user and reason |
+| `expense_categories` | D1 | clinic | Clinic expense categories (system and custom) |
+| `expenses` | D5, D2 | clinic | Clinic costs; the payee is free text and may name a supplier who is an individual |
+| `expense_allocations` | D5 | clinic | Append-only per-branch share of an expense |
+| `expense_payments` | D5 | clinic | Append-only payments and payee refunds of an expense, linked to the treasury movement |
+| `recurring_expense_rules` | D5, D2 | clinic | Recurring cost rules (payee is free text) |
+| `compensation_agreements` | D5, D2 | staff | Append-only doctor compensation agreement versions |
+| `compensation_agreement_terms` | D5 | staff | Append-only rate terms of an agreement version |
+| `compensation_entries` | D5, D2 | staff | Append-only doctor earnings, deductions and adjustments (per-doctor earnings are restricted, OD-13) |
+| `compensation_payouts` | D5, D2 | staff | Doctor payout requests, approvals and execution |
+| `consultation_sale_lines` | D1 | - | Per-service-line sale amounts of a started consultation; no patient identifier |
+| `tenant_finance_settings` | D1 | clinic | Per-clinic finance settings and capability go-live dates |
+| `financial_periods` | D5 | clinic | Closed-month snapshots of the clinic financial figures |
+| `finance_state_transitions` | D7, D5 | clinic | Append-only in-transaction history of financial state changes (ids, statuses, amounts; never bank details) |
 | `transactions` | D5 | patient | Ledger transactions |
 | `settlements` | D5 | clinic | Payout settlements |
 | `settlement_items` | D5 | clinic | Settlement lines |

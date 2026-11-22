@@ -126,7 +126,7 @@ describe('W3 — role-escalation attempts (T090)', () => {
   });
 
   describe('doctor (deliberately minimal) attempting write + admin actions', () => {
-    it('sanity: doctor role holds its 12 reviewed permissions — own-scoped appointment read/status, own-patient edit, read-only CRM context — and NONE of the tenant-wide appointment/analytics slugs the escalation targets below need (rbac.constants.ts ROLE_PERMISSIONS[doctor])', () => {
+    it('sanity: doctor role holds its 13 reviewed permissions — own-scoped appointment read/status, own-patient edit, own-scoped compensation statement, read-only CRM context — and NONE of the tenant-wide appointment/analytics slugs the escalation targets below need (rbac.constants.ts ROLE_PERMISSIONS[doctor])', () => {
       const perms = permissionsForPrincipal('doctor');
       expect([...perms].sort()).toEqual(
         [
@@ -134,6 +134,7 @@ describe('W3 — role-escalation attempts (T090)', () => {
           'appointments.status.update',
           'clinical.records.manage',
           'clinical.records.read',
+          'compensation.read_own',
           'crm.customers.read',
           'crm.customers.update_own',
           'crm.files.read',

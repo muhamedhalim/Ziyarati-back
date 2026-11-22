@@ -249,9 +249,13 @@ describe('DoctorOperationalPermissions migration', () => {
       }
     ).GRANTS;
 
-    it('grants exactly what ROLE_PERMISSIONS[doctor] holds — no more, no less', () => {
+    it('grants exactly what ROLE_PERMISSIONS[doctor] holds, apart from grants owned by later migrations — no more, no less', () => {
+      // compensation.read_own is granted by Compensation1730185800000.
+      const laterMigrationGrants = ['compensation.read_own'];
       expect(grants.map((g) => g.slug).sort()).toEqual(
-        [...(ROLE_PERMISSIONS[ROLE.DOCTOR] as string[])].sort(),
+        (ROLE_PERMISSIONS[ROLE.DOCTOR] as string[])
+          .filter((slug) => !laterMigrationGrants.includes(slug))
+          .sort(),
       );
     });
 

@@ -360,7 +360,7 @@ describe('Doctor role — operational expansion (HTTP e2e)', () => {
   // ────────────────────────────── /auth/me ──────────────────────────────── //
 
   describe('/auth/me — exact permission set', () => {
-    it("the doctor's live permission set is exactly the 12 reviewed slugs", async () => {
+    it("the doctor's live permission set is exactly the 13 reviewed slugs", async () => {
       const res = await request(server())
         .get(`${API}/auth/me`)
         .set(...auth(doctorA.token))
@@ -368,7 +368,7 @@ describe('Doctor role — operational expansion (HTTP e2e)', () => {
       expect(new Set(res.body.permissions)).toEqual(
         new Set(ROLE_PERMISSIONS[ROLE.DOCTOR]),
       );
-      expect(res.body.permissions).toHaveLength(12);
+      expect(res.body.permissions).toHaveLength(13);
       expect(res.body.roles).toEqual([ROLE.DOCTOR]);
     });
   });
