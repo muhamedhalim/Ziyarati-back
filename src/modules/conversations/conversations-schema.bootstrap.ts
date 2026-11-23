@@ -156,6 +156,7 @@ export class ConversationsSchemaBootstrap implements OnApplicationBootstrap {
       label: spec.label,
       criticality: 'required',
       run: () => runner.query(spec.create),
+      sql: spec.create,
     });
   }
 
@@ -170,6 +171,7 @@ export class ConversationsSchemaBootstrap implements OnApplicationBootstrap {
       label,
       criticality: 'optional',
       run: () => runner.query(sql),
+      sql,
     });
   }
 }

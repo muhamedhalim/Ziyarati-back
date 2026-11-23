@@ -64,6 +64,46 @@ run "secrets_are_injected_never_in_plain_env" {
   }
 }
 
+# SIA-10: until the runtime secret is supplied nothing changes; once it is, only the
+# migrate task keeps the schema-owner URL.
+run "services_keep_the_owner_url_until_the_runtime_secret_is_supplied" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for td in [aws_ecs_task_definition.api, aws_ecs_task_definition.worker, aws_ecs_task_definition.migrate] :
+      one([for s in jsondecode(td.container_definitions)[0].secrets : s.valueFrom if s.name == "DATABASE_URL"]) == var.database_url_secret_arn
+    ])
+    error_message = "Without runtime_database_url_secret_arn every task must keep the existing DATABASE_URL secret"
+  }
+}
+
+run "services_use_the_runtime_role_and_migrate_keeps_the_owner" {
+  command = plan
+
+  variables {
+    runtime_database_url_secret_arn = "arn:aws:secretsmanager:me-central-1:123456789012:secret:zt/production/database-url-runtime-AbCdEf"
+  }
+
+  assert {
+    condition = alltrue([
+      for td in [aws_ecs_task_definition.api, aws_ecs_task_definition.worker] :
+      one([for s in jsondecode(td.container_definitions)[0].secrets : s.valueFrom if s.name == "DATABASE_URL"]) == var.runtime_database_url_secret_arn
+    ])
+    error_message = "api and worker must read DATABASE_URL from the runtime-role secret"
+  }
+
+  assert {
+    condition     = one([for s in jsondecode(aws_ecs_task_definition.migrate.container_definitions)[0].secrets : s.valueFrom if s.name == "DATABASE_URL"]) == var.database_url_secret_arn
+    error_message = "The migrate task must keep the schema-owner DATABASE_URL: only it runs DDL"
+  }
+
+  assert {
+    condition     = contains(flatten([for s in data.aws_iam_policy_document.execution_secrets.statement : s.resources]), var.runtime_database_url_secret_arn)
+    error_message = "The execution role must be able to inject the runtime secret"
+  }
+}
+
 run "tasks_are_private_and_hardened" {
   command = plan
 

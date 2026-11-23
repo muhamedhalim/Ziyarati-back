@@ -2,6 +2,7 @@ import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 
+import { ensureOrVerifyDdl } from '../../config/schema-ddl-policy';
 import { toSqlVector } from '../ai/rag/pgvector.util';
 
 /** Sidecar table for memory embeddings (1:1 with ai_memories). */
@@ -41,8 +42,11 @@ export class AiMemoryVectorService implements OnApplicationBootstrap {
     }
     const dim = Number(this.config.get<number>('OPENAI_EMBEDDING_DIM', 1536));
     try {
-      await this.dataSource.query(`CREATE EXTENSION IF NOT EXISTS vector`);
-      await this.dataSource.query(`
+      // SIA-10: DDL only as the schema owner; the runtime role verifies the objects
+      // (created by migration 1730186000000-DbRuntimeRole) from the catalog instead.
+      await ensureOrVerifyDdl(this.dataSource, [
+        `CREATE EXTENSION IF NOT EXISTS vector`,
+        `
         CREATE TABLE IF NOT EXISTS ${AI_MEMORY_EMBEDDINGS_TABLE} (
           memory_id   uuid PRIMARY KEY REFERENCES ai_memories(id) ON DELETE CASCADE,
           tenant_id   uuid NOT NULL,
@@ -50,16 +54,15 @@ export class AiMemoryVectorService implements OnApplicationBootstrap {
           embedding   vector(${dim}) NOT NULL,
           created_at  timestamptz NOT NULL DEFAULT now()
         )
-      `);
-      await this.dataSource.query(
+      `,
         `CREATE INDEX IF NOT EXISTS idx_ai_mem_emb_tenant ON ${AI_MEMORY_EMBEDDINGS_TABLE} (tenant_id, customer_id)`,
-      );
-      await this.dataSource.query(`
+        `
         CREATE INDEX IF NOT EXISTS idx_ai_mem_emb_hnsw
         ON ${AI_MEMORY_EMBEDDINGS_TABLE}
         USING hnsw (embedding vector_cosine_ops)
         WITH (m = 16, ef_construction = 64)
-      `);
+      `,
+      ]);
       this.available = true;
       this.logger.log(`memory pgvector ready (dim=${dim}, table=${AI_MEMORY_EMBEDDINGS_TABLE})`);
     } catch (err) {

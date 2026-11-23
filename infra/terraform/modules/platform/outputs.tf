@@ -50,10 +50,11 @@ output "github_deploy_role_arn" {
 
 output "secret_arns" {
   value = {
-    database_url = module.secrets.database_url_arn
-    redis_url    = module.secrets.redis_url_arn
-    app          = module.secrets.app_arn
-    rds_master   = module.rds.master_user_secret_arn
+    database_url         = module.secrets.database_url_arn
+    database_url_runtime = module.secrets.database_url_runtime_arn
+    redis_url            = module.secrets.redis_url_arn
+    app                  = module.secrets.app_arn
+    rds_master           = module.rds.master_user_secret_arn
   }
 }
 

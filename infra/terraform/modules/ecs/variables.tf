@@ -134,6 +134,12 @@ variable "database_url_secret_arn" {
   type        = string
 }
 
+variable "runtime_database_url_secret_arn" {
+  description = "SIA-10: secret holding the runtime-role DATABASE_URL for the api and worker (no DDL rights). null = the services keep database_url_secret_arn. The migrate task always uses database_url_secret_arn."
+  type        = string
+  default     = null
+}
+
 variable "redis_url_secret_arn" {
   description = "Secret holding REDIS_URL"
   type        = string

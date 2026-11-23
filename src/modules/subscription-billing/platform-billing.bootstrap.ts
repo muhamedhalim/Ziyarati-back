@@ -181,6 +181,7 @@ export class PlatformBillingBootstrap implements OnApplicationBootstrap {
       label,
       criticality: 'required',
       run: () => this.dataSource.query(sql),
+      sql,
     });
   }
 
@@ -191,6 +192,7 @@ export class PlatformBillingBootstrap implements OnApplicationBootstrap {
       label,
       criticality: 'optional',
       run: () => this.dataSource.query(sql),
+      sql,
     });
   }
 }

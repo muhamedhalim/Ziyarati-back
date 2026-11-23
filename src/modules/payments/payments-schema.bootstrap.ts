@@ -204,6 +204,7 @@ export class PaymentsSchemaBootstrap implements OnApplicationBootstrap {
       label,
       criticality: 'required',
       run: () => this.dataSource.query(sql),
+      sql,
     });
   }
 
@@ -214,6 +215,7 @@ export class PaymentsSchemaBootstrap implements OnApplicationBootstrap {
       label,
       criticality: 'optional',
       run: () => this.dataSource.query(sql),
+      sql,
     });
   }
 }

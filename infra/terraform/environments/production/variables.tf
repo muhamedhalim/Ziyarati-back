@@ -305,3 +305,9 @@ variable "enable_cost_allocation_tags" {
   type        = bool
   default     = false
 }
+
+variable "db_runtime_role_enabled" {
+  description = "SIA-10: api + worker use the <prefix>/database-url-runtime secret (ziyarati_runtime). Set true only after the runbook's role + secret steps; see infra/runbooks/db-runtime-role.md."
+  type        = bool
+  default     = false
+}

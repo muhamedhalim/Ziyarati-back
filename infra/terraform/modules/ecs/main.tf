@@ -24,8 +24,13 @@ locals {
     migrate = [for k in sort(keys(var.common_environment)) : { name = k, value = var.common_environment[k] }]
   }
 
+  # SIA-10: the long-running services connect as the non-owner runtime role once its
+  # secret is supplied; until then (null) they keep the owner URL, unchanged. The
+  # migrate task always keeps the owner URL: only it runs schema changes.
+  service_database_url_secret_arn = coalesce(var.runtime_database_url_secret_arn, var.database_url_secret_arn)
+
   base_secrets = [
-    { name = "DATABASE_URL", valueFrom = var.database_url_secret_arn },
+    { name = "DATABASE_URL", valueFrom = local.service_database_url_secret_arn },
     { name = "REDIS_URL", valueFrom = var.redis_url_secret_arn },
   ]
 

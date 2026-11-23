@@ -420,6 +420,12 @@ variable "enable_execute_command" {
   default = false
 }
 
+variable "db_runtime_role_enabled" {
+  description = "SIA-10: api + worker read DATABASE_URL from <prefix>/database-url-runtime (ziyarati_runtime, no DDL). Set true only after infra/runbooks/db-runtime-role.md steps 1-3; the migrate task always keeps the owner URL."
+  type        = bool
+  default     = false
+}
+
 variable "readonly_root_filesystem" {
   type    = bool
   default = true

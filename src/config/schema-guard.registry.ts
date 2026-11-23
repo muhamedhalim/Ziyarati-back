@@ -1,4 +1,12 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import type { DataSource } from 'typeorm';
+
+import {
+  resolveSchemaDdlMode,
+  verifyDdlPresent,
+  type SchemaDdlMode,
+} from './schema-ddl-policy';
 
 /**
  * How much it matters that a bootstrap statement succeeded.
@@ -54,20 +62,57 @@ export interface SchemaGuardOutcome {
 export class SchemaGuardRegistry {
   private readonly logger = new Logger('SchemaGuard');
   private readonly outcomes = new Map<string, SchemaGuardOutcome>();
+  private mode?: Promise<SchemaDdlMode>;
+
+  /**
+   * SIA-10: the DataSource is only used to decide whether the connected role may run
+   * DDL at all (see `schema-ddl-policy.ts`). Without one (unit tests constructing the
+   * registry directly) every statement runs as before.
+   */
+  constructor(
+    @Optional() @InjectDataSource() private readonly dataSource?: DataSource,
+  ) {}
+
+  private ddlMode(): Promise<SchemaDdlMode> {
+    if (!this.dataSource) return Promise.resolve('owner');
+    this.mode ??= resolveSchemaDdlMode(this.dataSource).then((mode) => {
+      if (mode === 'runtime') {
+        this.logger.log(
+          'Connected as a non-owner database role: start-up schema statements are verified ' +
+            'against the catalog instead of executed. Schema changes belong to the migrate task (SIA-10).',
+        );
+      }
+      return mode;
+    });
+    return this.mode;
+  }
 
   /**
    * Executes one DDL statement and records what happened.
    *
    * Returns `true` on success so a caller can make a follow-up statement
    * conditional (e.g. skip an index whose table failed to create).
+   *
+   * `sql` (SIA-10): the statement `run` executes. When the connected role does not
+   * own the schema, `run` is NOT called; the object is looked up in the catalog
+   * instead and recorded as `ok` only if it is present. Callers that omit `sql`
+   * keep the old behaviour in every mode.
    */
   async ensure(opts: {
     owner: string;
     label: string;
     criticality: SchemaGuardCriticality;
     run: () => Promise<unknown>;
+    sql?: string;
   }): Promise<boolean> {
     const key = `${opts.owner}::${opts.label}`;
+    if (
+      opts.sql !== undefined &&
+      this.dataSource &&
+      (await this.ddlMode()) === 'runtime'
+    ) {
+      return this.verifyInstead(key, opts, opts.sql, this.dataSource);
+    }
     try {
       await opts.run();
       this.outcomes.set(key, {
@@ -99,6 +144,50 @@ export class SchemaGuardRegistry {
       }
       return false;
     }
+  }
+
+  /**
+   * Runtime-role path of {@link ensure}: no DDL, a read-only catalog lookup instead.
+   * Present → `ok`. Missing or unverifiable → `failed`, logged at the same level a
+   * failed CREATE would have been, so readiness degrades exactly as it used to.
+   */
+  private async verifyInstead(
+    key: string,
+    opts: { owner: string; label: string; criticality: SchemaGuardCriticality },
+    sql: string,
+    dataSource: DataSource,
+  ): Promise<boolean> {
+    const presence = await verifyDdlPresent(dataSource, sql);
+    if (presence.status === 'present') {
+      this.outcomes.set(key, {
+        label: opts.label,
+        owner: opts.owner,
+        criticality: opts.criticality,
+        status: 'ok',
+      });
+      return true;
+    }
+    const detail =
+      presence.status === 'missing'
+        ? `${presence.object} is not present, and the runtime database role cannot create it. ` +
+          'Run the migrate task (schema-owner credentials) to install it.'
+        : `could not verify ${presence.object ?? 'this statement'} from the catalog (${presence.detail}); ` +
+          'the runtime database role does not run start-up DDL.';
+    this.outcomes.set(key, {
+      label: opts.label,
+      owner: opts.owner,
+      criticality: opts.criticality,
+      status: 'failed',
+      detail,
+    });
+    if (opts.criticality === 'required') {
+      this.logger.error(
+        `INTEGRITY GUARD NOT VERIFIED — "${opts.label}" (${opts.owner}): ${detail}`,
+      );
+    } else {
+      this.logger.warn(`Skipped "${opts.label}" (${opts.owner}): ${detail}`);
+    }
+    return false;
   }
 
   /**

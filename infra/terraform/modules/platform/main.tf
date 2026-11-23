@@ -251,11 +251,13 @@ module "ecs" {
   worker_environment = local.worker_env
 
   database_url_secret_arn = module.secrets.database_url_arn
-  redis_url_secret_arn    = module.secrets.redis_url_arn
-  app_secret_arn          = module.secrets.app_arn
-  api_app_secret_keys     = var.api_app_secret_keys
-  worker_app_secret_keys  = var.worker_app_secret_keys
-  migrate_app_secret_keys = var.migrate_app_secret_keys
+  # SIA-10: switch api + worker to the runtime role only after its secret holds a value.
+  runtime_database_url_secret_arn = var.db_runtime_role_enabled ? module.secrets.database_url_runtime_arn : null
+  redis_url_secret_arn            = module.secrets.redis_url_arn
+  app_secret_arn                  = module.secrets.app_arn
+  api_app_secret_keys             = var.api_app_secret_keys
+  worker_app_secret_keys          = var.worker_app_secret_keys
+  migrate_app_secret_keys         = var.migrate_app_secret_keys
 
   kms_key_arn               = module.kms.key_arn
   field_encryption_enabled  = var.enable_field_encryption_key

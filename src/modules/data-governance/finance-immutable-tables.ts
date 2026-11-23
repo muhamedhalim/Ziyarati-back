@@ -16,6 +16,8 @@
  *     confirmed operator action.
  */
 
+import { assertCanSwitchGuardTriggers } from '../../config/schema-ddl-policy';
+
 /** Every table owned by the finance feature. */
 export const FINANCE_TABLES: readonly string[] = [
   'cash_closing_submissions',
@@ -96,6 +98,12 @@ export async function withFinanceGuardsOff<T>(
   db: Queryable,
   fn: () => Promise<T>,
 ): Promise<T> {
+  // SIA-10: only the table owner may switch a trigger. Say so plainly, before any
+  // change, if this runs with the runtime role instead of the migration credentials.
+  await assertCanSwitchGuardTriggers(
+    db,
+    FINANCE_GUARD_TRIGGERS.map((g) => g.table),
+  );
   for (const { table, trigger } of FINANCE_GUARD_TRIGGERS) {
     const found = (await db.query(
       `SELECT 1 FROM pg_trigger WHERE tgname = $1 AND tgrelid = $2::regclass AND NOT tgisinternal`,

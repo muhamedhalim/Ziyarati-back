@@ -169,6 +169,7 @@ export class AiToolCallsBootstrap implements OnApplicationBootstrap {
       label,
       criticality: 'required',
       run: () => runner.query(sql),
+      sql,
     });
   }
 
@@ -183,6 +184,7 @@ export class AiToolCallsBootstrap implements OnApplicationBootstrap {
       label,
       criticality: 'optional',
       run: () => runner.query(sql),
+      sql,
     });
   }
 }

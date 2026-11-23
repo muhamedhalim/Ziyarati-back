@@ -133,6 +133,9 @@ module "platform" {
   deletion_protection    = true
   enable_execute_command = false
 
+  # SIA-10: api + worker on the non-owner runtime role (infra/runbooks/db-runtime-role.md).
+  db_runtime_role_enabled = var.db_runtime_role_enabled
+
   github_oidc_provider_arn = "arn:aws:iam::${var.account_id}:oidc-provider/token.actions.githubusercontent.com"
   github_repository        = var.github_repository
   github_environment       = "production"

@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
 import { AppError, ErrorCode } from '../../common/errors';
+import { assertCanSwitchGuardTriggers } from '../../config/schema-ddl-policy';
 import {
   DeletionEvidence,
   type DeletionReport,
@@ -214,6 +215,20 @@ export class TenantOffboardingService {
             'It is an accounting record and this operation will not remove it by default. Nothing was deleted. ' +
             'If counsel confirms it may be erased, repeat with the explicit ledger-purge option.',
         });
+      }
+
+      // SIA-10: switching the ledger trigger needs the table owner. Refuse up front, with
+      // the clinic intact, when this runs with the runtime role instead of the
+      // migration (schema-owner) credentials. Finance guards are checked again in
+      // `withFinanceGuardsOff`.
+      if (ledgerRows > 0 && options.purgeLedger === true) {
+        try {
+          await assertCanSwitchGuardTriggers(qr, [LEDGER_TABLE]);
+        } catch (err) {
+          throw new AppError(ErrorCode.CONFLICT, {
+            message: (err as Error).message,
+          });
+        }
       }
 
       await qr.startTransaction();

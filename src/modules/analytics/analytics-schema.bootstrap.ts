@@ -163,6 +163,7 @@ export class AnalyticsSchemaBootstrap implements OnApplicationBootstrap {
       label: spec.label,
       criticality: 'required',
       run: () => this.dataSource.query(spec.create),
+      sql: spec.create,
     });
   }
 
@@ -173,6 +174,7 @@ export class AnalyticsSchemaBootstrap implements OnApplicationBootstrap {
       label,
       criticality: 'optional',
       run: () => this.dataSource.query(sql),
+      sql,
     });
   }
 }

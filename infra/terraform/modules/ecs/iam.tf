@@ -31,7 +31,7 @@ data "aws_iam_policy_document" "execution_secrets" {
   statement {
     sid       = "ReadAppSecrets"
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = [var.database_url_secret_arn, var.redis_url_secret_arn, var.app_secret_arn]
+    resources = compact([var.database_url_secret_arn, var.runtime_database_url_secret_arn, var.redis_url_secret_arn, var.app_secret_arn])
   }
   statement {
     sid       = "DecryptWithEnvKey"

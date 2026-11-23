@@ -48,6 +48,7 @@ export class BillingUpgradeBootstrap implements OnApplicationBootstrap {
       label,
       criticality: 'required',
       run: () => this.dataSource.query(sql),
+      sql,
     });
   }
 }

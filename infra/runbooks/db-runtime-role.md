@@ -1,39 +1,72 @@
-# Runtime database role (audit F-44 / task R1-7)
+# Runtime database role (SIA-10, audit F-44 / task R1-7)
 
 **Goal:** the API and worker stop connecting as `ziyarati_app`, the owner of every table, and connect as
-`ziyarati_runtime`, which can only read and write rows. Only the deploy's one-off migrate task keeps the owner.
+`ziyarati_runtime`, which can only read and write rows. Only the deploy's one-off migrate task (and operator
+commands that switch guard triggers, below) keep the owner.
 
-**Status 2026-11-11:** SQL written (`infra/runbooks/sql/db-runtime-role.sql`), nothing applied, not rehearsed.
-Nobody should switch production before the blocker below is resolved.
+**Status 2026-11-23:** code, migration, SQL and Terraform ready; rehearsed end to end on a disposable
+PostgreSQL 17 + pgvector (production layout: `ziyarati_admin` / `ziyarati_app` / database `ziyarati`).
+**Not applied to staging or production.** `db_runtime_role_enabled` defaults to `false`, so applying Terraform
+alone changes nothing for the services.
 
-## Blocker: start-up DDL needs ownership
+## What changed in code
 
-Several services run `CREATE TABLE/INDEX/EXTENSION IF NOT EXISTS` and `ALTER TABLE ... IF NOT EXISTS` at
-application start (`ai-tool-calls.bootstrap.ts`, `ai-memory-vector.service.ts`, `pgvector-bootstrap.service.ts`,
-`analytics-schema.bootstrap.ts`, and the other `*SchemaBootstrap` classes). A non-owner is refused even when the
-object already exists. Each statement is wrapped in try/catch that logs and continues, so the app still boots,
-but:
+| Piece | Behaviour |
+|---|---|
+| `src/config/schema-ddl-policy.ts` | Decides once per connection whether the role owns the schema. As a non-owner, start-up bootstraps run **no DDL**: each statement is mapped to a read-only `pg_catalog` probe. A missing `required` guard still degrades readiness; a missing index still logs a warning. |
+| `SchemaGuardRegistry.ensure({ sql })` | Every `*SchemaBootstrap` passes its SQL, so the registry can verify instead of execute. |
+| `PgVectorBootstrapService`, `AiMemoryVectorService` | Same: verify the extension, tables and HNSW indexes; RAG stays available. |
+| Migration `1730186000000-DbRuntimeRole` | Creates `ai_memory_embeddings` (+2 indexes) if absent (it was bootstrap-only); grants the runtime privilege set **if** `ziyarati_runtime` exists. No row is changed; no trigger, constraint or ownership is touched. |
+| `src/config/db-runtime-role.ts` | The single privilege set (`runtimeGrantStatements`), shared by the migration and the integration test. The SQL script below mirrors it; change both together. |
+| `withFinanceGuardsOff`, `TenantOffboardingService` | Refuse up front, with a clear message, when run with the runtime role. |
+| Terraform | New secret `<prefix>/database-url-runtime`; `db_runtime_role_enabled = true` points the **api and worker** `DATABASE_URL` at it. The **migrate** task always keeps `<prefix>/database-url`. |
 
-- `pgvector-bootstrap.service.ts` sets `available = false` on failure, so RAG would **silently fall back to
-  keyword search**;
-- the schema guards would log noise on every boot.
+Privilege set of `ziyarati_runtime`: `CONNECT`; `USAGE` on schema `public` (no `CREATE`); `SELECT, INSERT, UPDATE,
+DELETE` on every table, `SELECT` only on `migrations`; `USAGE, SELECT` on every sequence; the same by default for
+everything `ziyarati_app` creates later. Never `TRUNCATE`, `REFERENCES`, `TRIGGER`, ownership, role membership,
+`SUPERUSER`/`CREATEDB`/`CREATEROLE`/`BYPASSRLS`/`REPLICATION`. Proven by `test/integration/db-runtime-role.int-spec.ts`.
 
-Required before the switch (code task, not done): either make each bootstrap skip when the object already exists
-(catalog check, no DDL), or move that DDL into migrations, then gate the remaining DDL behind
-`MIGRATIONS_ON_BOOT` the same way. Verify on staging by grepping the API and worker logs for
-`permission denied` after a restart as the runtime role: zero lines, and `pgvector` still reports available.
+## Operator commands that need the owner URL
 
-## Procedure (after the blocker is closed)
+`tenant-offboard` (with ledger or finance history) and `demo-data:reset` switch the append-only triggers inside one
+transaction. Only the table owner can do that, so run them with the **owner** `database-url` (as they already run
+with operator credentials, `STORAGE-PURGE-ROLLOUT.md`), never the runtime secret. With the runtime role they now
+stop before changing anything and say so.
 
-1. Staging first. Generate a verifier (as for the read-only role), run
-   `psql -v ON_ERROR_STOP=1 -f runtime.vars.sql -f db-runtime-role.sql` through the SSM tunnel as `ziyarati_admin`.
-2. Create a second secret holding the runtime `database-url`; point the **service** task definitions at it and
-   keep the **migrate** task on the owner URL (`modules/ecs/main.tf`, `modules/secrets/main.tf`).
-3. Set `MIGRATIONS_ON_BOOT=false` for the services (already implemented, `typeorm.config.ts`).
-4. Run the full e2e suite and Playwright `e2e/roles` against staging with the runtime URL.
-5. Prove the boundary from a psql session as `ziyarati_runtime`: `TRUNCATE users;`, `ALTER TABLE users ADD COLUMN x int;`,
-   `DROP TRIGGER transactions_no_mutate ON transactions;` must each fail with `permission denied` / `must be owner`.
-6. Production: same SQL, secret switch, rolling restart; watch error rate and `permission denied` in logs for a
-   day. Rollback is pointing the secret back at the owner URL.
+## Procedure
 
-Row-level security is deliberately out of scope (large blast radius); it stays a recorded residual risk.
+Every step needs explicit owner approval. Staging first, then production.
+
+1. **Deploy the code** (normal pipeline). The migrate task runs `1730186000000-DbRuntimeRole`; with no runtime role
+   yet it only creates `ai_memory_embeddings` if missing and logs that no privileges changed. Services still connect
+   as `ziyarati_app`, so nothing else changes (they still run bootstrap DDL as the owner, as today).
+2. **Apply Terraform** (reviewed plan) to create the empty secret container `<prefix>/database-url-runtime`.
+   `db_runtime_role_enabled` stays `false`.
+3. **Create the role.** Generate a SCRAM verifier (as for the read-only role, `infra/scripts/db-readonly-setup.py`)
+   into `runtime.vars.sql` (`\set verifier '...'`), then through the SSM tunnel as `ziyarati_admin`:
+   `psql -v ON_ERROR_STOP=1 -f runtime.vars.sql -f infra/runbooks/sql/db-runtime-role.sql`.
+   It is one transaction, idempotent, and its verification block rolls back on any excess privilege. Delete
+   `runtime.vars.sql` afterwards. Write `postgresql://ziyarati_runtime:<password>@<rds>:5432/ziyarati` to the
+   runtime secret with `aws secretsmanager put-secret-value` (never on a command line that is logged).
+4. **Prove the boundary** from a psql session as `ziyarati_runtime` (each must fail):
+   `DROP TRIGGER transactions_no_mutate ON transactions;` (must be owner),
+   `ALTER TABLE transactions DISABLE TRIGGER transactions_no_mutate;` (must be owner), `TRUNCATE users;`
+   (permission denied), `ALTER TABLE users ADD COLUMN x int;` (must be owner),
+   `SET session_replication_role = replica;` (permission denied). `SELECT count(*) FROM tenants;` must succeed.
+5. **Switch the services:** set `db_runtime_role_enabled = true` in the environment's tfvars, review the plan
+   (only the api/worker task definitions and the execution-role secret list change), apply, then roll the services
+   (next deploy, or force a new deployment). `MIGRATIONS_ON_BOOT` is already `false` in production.
+6. **Verify:** readiness reports `database: up` and `schemaGuards.status: ok`; the API and worker logs show
+   `Connected as a non-owner database role` once per process and **zero** `permission denied` / `must be owner`
+   lines; `pgvector ready` still appears. Run the e2e suite and Playwright `e2e/roles` against staging. Watch error
+   rate for a day in production.
+
+**Rollback** (data untouched): set `db_runtime_role_enabled = false` and apply, or point the runtime secret's value
+back at the owner URL, then roll the services. To abandon entirely:
+`REASSIGN OWNED BY ziyarati_runtime TO ziyarati_app; DROP OWNED BY ziyarati_runtime; DROP ROLE ziyarati_runtime;`
+
+## Residual risk
+
+Row-level security is deliberately out of scope (large blast radius): tenant isolation stays application-enforced.
+The runtime role can still read and write every tenant's rows, as the application itself can; what it can no longer
+do is change the schema, the triggers or the privileges.
