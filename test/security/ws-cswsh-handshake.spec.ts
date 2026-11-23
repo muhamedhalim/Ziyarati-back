@@ -57,6 +57,8 @@ import { createMockConfigService } from '../utils/mock-factories';
 
 const APP = 'https://app.example.com';
 const BOOK = 'https://book.example.com';
+/** The refresh-family id (`sid`) every server-issued staff access token carries. */
+const LIVE_SID = '66666666-6666-4666-8666-666666666666';
 /** Same registrable domain as APP (so "same-site" to a Lax cookie) — but NOT allow-listed. */
 const SIBLING = 'https://evil.example.com';
 const ATTACKER = 'https://attacker.example';
@@ -135,8 +137,16 @@ describe('CSWSH — Socket.IO handshake admission, on the wire', () => {
     expiresIn: string | number = '1h',
   ) =>
     jwt.signAsync(
-      { sub, tenantId, type: 'access' },
+      // SIA-01: the server mints every access token with `sid`; one without it is refused.
+      { sub, tenantId, type: 'access', sid: LIVE_SID },
       { secret: SECRET, expiresIn: expiresIn as never },
+    );
+
+  /** What a forged / legacy staff token looks like: correctly signed, but no `sid`. */
+  const sessionlessStaffToken = (sub: string, tenantId: string) =>
+    jwt.signAsync(
+      { sub, tenantId, type: 'access' },
+      { secret: SECRET, expiresIn: '1h' },
     );
 
   const staff = (
@@ -275,6 +285,7 @@ describe('CSWSH — Socket.IO handshake admission, on the wire', () => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
 
     const auth = {
+      isSessionLive: jest.fn(async (sid: string) => sid === LIVE_SID),
       buildAuthenticatedUser: jest.fn(async (id: string) => {
         const p = principals.get(id);
         if (!p) throw new AppError(ErrorCode.USER_INACTIVE);
@@ -574,6 +585,18 @@ describe('CSWSH — Socket.IO handshake admission, on the wire', () => {
       } finally {
         await new Promise<void>((r) => started.io.close(() => r()));
       }
+    });
+  });
+
+  describe('SIA-01 — a staff token without sid is refused at the handshake', () => {
+    it('a correctly signed staff token with no session id never opens a socket', async () => {
+      principals.set('forged', staff('forged', TENANT_A, INBOX));
+      const r = await dial({
+        token: await sessionlessStaffToken('forged', TENANT_A),
+      });
+      expect(r.connected).toBe(false);
+      expect(r.aiError).toMatchObject({ code: ErrorCode.UNAUTHORIZED });
+      expect(r.aiError?.message).toBe('Session has ended');
     });
   });
 
