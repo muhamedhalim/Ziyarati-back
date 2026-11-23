@@ -99,11 +99,15 @@ export class PublicDiscoveryAccessService implements OnModuleInit {
    * or invalidation), so a persistent fault cannot spin.
    */
   private async flush(): Promise<void> {
-    while (this.pendingAll || this.pendingTenants.size > 0) {
+    for (;;) {
+      // Wait out any round in flight, including one ANOTHER caller started to cover the work this
+      // caller queued: returning as soon as nothing is pending would resolve `refresh()` while that
+      // round was still writing, so the caller could read the table from before its own request.
       if (this.inFlight) {
         await this.inFlight;
         continue;
       }
+      if (!this.pendingAll && this.pendingTenants.size === 0) return;
       const round = this.run().finally(() => {
         this.inFlight = null;
       });
