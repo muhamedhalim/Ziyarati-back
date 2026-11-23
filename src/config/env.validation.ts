@@ -703,14 +703,19 @@ export const validate = (config: Record<string, unknown>) => {
     FIELD_ENCRYPTION_LOCAL_KEK: Joi.string().allow('', null),
     FIELD_BLIND_INDEX_KEY: Joi.string().allow('', null),
     FIELD_BLIND_INDEX_KEY_PREVIOUS: Joi.string().allow('', null),
-    // T-203: accept CSRF tokens issued before session binding shipped. Set 'false' once every old
-    // session has refreshed (one JWT_REFRESH_TTL) to make session binding mandatory.
     // T-201: per-user / per-clinic upload+import throttle (requests per minute; 0 disables a layer).
     UPLOAD_RATE_LIMIT_PER_USER: Joi.number().integer().min(0).empty(''),
     UPLOAD_RATE_LIMIT_PER_TENANT: Joi.number().integer().min(0).empty(''),
     // T-202: test-harness switch for the temporary-credential gate. Refused in production.
     ENFORCE_PASSWORD_CHANGE: Joi.string().valid('true', 'false').empty(''),
+    // T-203 / SIA-17: session binding is mandatory by default. 'true' re-accepts unbound
+    // (pre-binding) CSRF tokens for local tooling only; refused in production.
     CSRF_ALLOW_LEGACY_TOKEN: Joi.string().valid('true', 'false').empty(''),
+    // SIA-01: test-harness switch for fixtures that mint access tokens without `sid`.
+    // Refused in production (and ignored there by session-id-policy.ts).
+    AUTH_ALLOW_SESSIONLESS_ACCESS_TOKENS: Joi.string()
+      .valid('true', 'false')
+      .empty(''),
 
     // ── AI / OpenAI + pgvector RAG ────────────────────────────────────────
     // All optional: with no key the AI falls back to the Noop provider and RAG
@@ -1569,6 +1574,24 @@ export const validate = (config: Record<string, unknown>) => {
   ) {
     throw new Error(
       '❌ Env validation error: ENFORCE_PASSWORD_CHANGE=false is not allowed in production (temporary credentials must be replaced).',
+    );
+  }
+
+  // SIA-01 / SIA-17: test-only relaxations of the session rules never reach a deployed stack.
+  if (
+    value.NODE_ENV === 'production' &&
+    value.AUTH_ALLOW_SESSIONLESS_ACCESS_TOKENS === 'true'
+  ) {
+    throw new Error(
+      '❌ Env validation error: AUTH_ALLOW_SESSIONLESS_ACCESS_TOKENS=true is not allowed in production (access tokens must carry a session id).',
+    );
+  }
+  if (
+    value.NODE_ENV === 'production' &&
+    value.CSRF_ALLOW_LEGACY_TOKEN === 'true'
+  ) {
+    throw new Error(
+      '❌ Env validation error: CSRF_ALLOW_LEGACY_TOKEN=true is not allowed in production (CSRF tokens must be session-bound).',
     );
   }
 

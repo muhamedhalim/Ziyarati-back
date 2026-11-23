@@ -106,6 +106,12 @@ module "network" {
   allow_worker_egress_any_port = var.allow_worker_egress_any_port
   enable_interface_endpoints   = var.enable_interface_endpoints
   tags                         = local.tags
+
+  # SIA-14
+  enable_data_subnet_nacl        = var.enable_data_subnet_nacl
+  enable_data_subnet_accept_logs = var.enable_data_subnet_nacl
+  enable_dns_firewall            = var.enable_dns_firewall
+  dns_firewall_action            = var.dns_firewall_action
 }
 
 module "db_access" {
@@ -138,6 +144,8 @@ module "alb" {
   container_port        = var.container_port
   deletion_protection   = var.deletion_protection
   tags                  = local.tags
+
+  access_log_retention_days = var.alb_access_log_retention_days
 }
 
 module "waf" {
@@ -156,6 +164,13 @@ module "waf" {
   kms_key_arn                   = module.kms.key_arn
   log_retention_days            = var.log_retention_days
   tags                          = local.tags
+
+  # SIA-13
+  extended_rule_groups       = var.waf_extended_rule_groups
+  extended_rule_groups_block = var.waf_extended_rule_groups_block
+  bot_control                = var.waf_bot_control
+  alarm_topic_arn            = module.monitoring.alerts_topic_arn
+  enable_alarms              = true
 }
 
 module "rds" {
@@ -321,6 +336,10 @@ module "monitoring" {
   minimal_alarms                  = var.minimal_alarms
   enable_security_event_rules     = var.enable_security_event_rules
   tags                            = local.tags
+
+  # SIA-03: page on critical-*/sec-* alarms (and GuardDuty >= 7 via account_baseline).
+  enable_paging    = var.enable_paging
+  paging_endpoints = var.paging_endpoints
 }
 
 module "account_baseline" {
@@ -329,6 +348,9 @@ module "account_baseline" {
 
   enable_detection_services   = var.enable_detection_services
   enable_cost_allocation_tags = var.enable_cost_allocation_tags
+  enable_runtime_monitoring   = var.enable_runtime_monitoring      # SIA-18
+  paging_topic_arn            = module.monitoring.paging_topic_arn # SIA-03
+  enable_paging               = var.enable_paging
 
   name               = local.name
   region             = var.aws_region

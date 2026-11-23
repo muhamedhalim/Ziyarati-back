@@ -6,6 +6,7 @@ import type { Socket } from 'socket.io';
 import { AppError, ErrorCode } from '../../common/errors';
 import { AuthService } from '../auth/auth.service';
 import { secretWindow, verifyWithWindow } from '../auth/jwt-secret-window';
+import { sessionlessAccessTokensAllowed } from '../auth/session-id-policy';
 import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 
 /**
@@ -130,11 +131,13 @@ export class WsAuthService {
     }
 
     // Same session rule as REST (SEC-02): a logged-out session's access token
-    // cannot open a socket either.
-    if (
-      payload.sid !== undefined &&
-      !(await this.auth.isSessionLive(payload.sid))
-    ) {
+    // cannot open a socket either. SIA-01: a staff token without `sid` can only
+    // be forged with the signing secret, so it is refused like on REST.
+    if (payload.sid === undefined) {
+      if (!sessionlessAccessTokensAllowed(this.config)) {
+        throw new UnauthorizedException('Session has ended');
+      }
+    } else if (!(await this.auth.isSessionLive(payload.sid))) {
       throw new UnauthorizedException('Session has ended');
     }
 

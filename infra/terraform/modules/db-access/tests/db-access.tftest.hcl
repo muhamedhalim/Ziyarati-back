@@ -39,3 +39,18 @@ run "bastion_is_closed_and_hardened" {
     error_message = "Credential secret must use the env CMK and not be replicated"
   }
 }
+
+# SIA-23: the pinned-AMI host is patched by SSM Patch Manager without reboots.
+run "sia23_bastion_is_patched" {
+  command = plan
+
+  assert {
+    condition = (
+      aws_ssm_association.patch[0].name == "AWS-RunPatchBaseline" &&
+      aws_ssm_association.patch[0].parameters["Operation"] == "Install" &&
+      aws_ssm_association.patch[0].parameters["RebootOption"] == "NoReboot" &&
+      aws_ssm_association.patch[0].apply_only_at_cron_interval == false
+    )
+    error_message = "SIA-23: daily Install association, runs at next start, never reboots"
+  }
+}

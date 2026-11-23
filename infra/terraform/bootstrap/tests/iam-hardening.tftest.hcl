@@ -185,3 +185,43 @@ run "ci_oidc_roles_are_unchanged_by_the_hardening" {
     error_message = "The GitHub OIDC apply and plan roles must still trust only the protected environment and master, through web identity (no long-lived key involved)"
   }
 }
+
+run "sia12_operator_guardrails_deny_audit_disable_and_foreign_regions" {
+  command = apply
+
+  assert {
+    condition     = length(aws_iam_role_policy.operator_guardrails) == 1
+    error_message = "SIA-12: the operator role must carry the guardrail policy by default"
+  }
+
+  assert {
+    condition = anytrue([
+      for s in data.aws_iam_policy_document.operator_guardrails[0].statement :
+      s.sid == "NoAuditOrDetectionDisable" && s.effect == "Deny" &&
+      contains(s.actions, "cloudtrail:StopLogging") && contains(s.actions, "guardduty:DeleteDetector")
+    ])
+    error_message = "SIA-12: audit/detection disable actions must be denied"
+  }
+
+  assert {
+    condition = anytrue([
+      for s in data.aws_iam_policy_document.operator_guardrails[0].statement :
+      s.sid == "OnlyApprovedRegions" && s.effect == "Deny" &&
+      toset(one([for c in s.condition : c.values if c.variable == "aws:RequestedRegion"])) == toset(["eu-central-1", "us-east-1"])
+    ])
+    error_message = "SIA-12: only the approved Regions plus us-east-1 may be used"
+  }
+}
+
+run "sia12_guardrails_can_be_lifted_for_one_reviewed_apply" {
+  command = apply
+
+  variables {
+    operator_guardrails = false
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.operator_guardrails) == 0
+    error_message = "operator_guardrails = false must remove the guardrail policy"
+  }
+}

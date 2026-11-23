@@ -264,3 +264,86 @@ run "interface_endpoint_services_can_be_trimmed" {
     error_message = "A trimmed list must produce exactly those endpoints"
   }
 }
+
+# SIA-14: everything is opt-in; the default plan adds no NACL, firewall or extra flow log.
+run "sia14_defaults_add_nothing" {
+  command = plan
+
+  assert {
+    condition     = length(aws_network_acl.data) == 0 && length(aws_route53_resolver_firewall_rule_group.this) == 0 && length(aws_flow_log.data_accept) == 0
+    error_message = "SIA-14 controls must be off unless enabled"
+  }
+}
+
+run "sia14_data_nacl_admits_only_db_ports_from_the_app_tier" {
+  command = plan
+
+  variables {
+    enable_data_subnet_nacl        = true
+    enable_data_subnet_accept_logs = true
+  }
+
+  assert {
+    condition     = length(aws_network_acl.data) == 1
+    error_message = "the data-tier NACL must exist"
+  }
+
+  assert {
+    condition = alltrue([
+      for k, r in aws_network_acl_rule.data_ingress :
+      r.rule_action == "allow" && r.cidr_block != "0.0.0.0/0" &&
+      (contains(["10.20.16.0/20", "10.20.32.0/20", "10.20.48.0/20"], r.cidr_block) ? contains([5432, 6379], r.from_port) && r.from_port == r.to_port && r.protocol == "tcp" : contains(["10.20.10.0/24", "10.20.11.0/24", "10.20.12.0/24"], r.cidr_block))
+    ])
+    error_message = "ingress: app subnets only on 5432/6379, otherwise only the data tier itself; never the internet"
+  }
+
+  assert {
+    condition     = length(aws_network_acl_rule.data_ingress) == 9 && length(aws_network_acl_rule.data_egress) == 6
+    error_message = "3 AZ x (postgres, valkey) + 3 intra-tier ingress rules; 3 ephemeral + 3 intra-tier egress rules"
+  }
+
+  assert {
+    condition     = alltrue([for k, r in aws_network_acl_rule.data_egress : r.cidr_block != "0.0.0.0/0"])
+    error_message = "the data tier must have no egress to the internet"
+  }
+
+  assert {
+    condition     = length(aws_flow_log.data_accept) == 3 && alltrue([for f in aws_flow_log.data_accept : f.traffic_type == "ALL"])
+    error_message = "every data subnet logs ACCEPT and REJECT traffic"
+  }
+}
+
+run "sia14_dns_firewall_alerts_first" {
+  command = plan
+
+  variables {
+    enable_dns_firewall                  = true
+    dns_firewall_managed_domain_list_ids = ["rslvr-fdl-1111111111111111"]
+  }
+
+  assert {
+    condition     = aws_route53_resolver_firewall_rule.tunneling[0].action == "ALERT" && aws_route53_resolver_firewall_rule.dga[0].action == "ALERT" && aws_route53_resolver_firewall_rule.managed["rslvr-fdl-1111111111111111"].action == "ALERT"
+    error_message = "the DNS firewall starts in ALERT"
+  }
+
+  assert {
+    condition     = aws_route53_resolver_firewall_rule.tunneling[0].dns_threat_protection == "DNS_TUNNELING" && aws_route53_resolver_firewall_config.this[0].firewall_fail_open == "ENABLED"
+    error_message = "tunnelling detection on; resolution fails open"
+  }
+
+  assert {
+    condition     = length(aws_route53_resolver_query_log_config_association.this) == 1
+    error_message = "ALERT decisions need the query log"
+  }
+}
+
+run "sia14_dns_firewall_action_is_validated" {
+  command = plan
+
+  variables {
+    enable_dns_firewall = true
+    dns_firewall_action = "ALLOW"
+  }
+
+  expect_failures = [var.dns_firewall_action]
+}

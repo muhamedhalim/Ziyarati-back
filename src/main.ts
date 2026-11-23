@@ -28,7 +28,8 @@ import cookieParser from 'cookie-parser';
 import compression from 'compression';
 import { RedisIoAdapter } from './modules/ai-realtime/redis-io.adapter';
 import { runClustered } from './cluster-bootstrap';
-import { advertisedApiDocs, mountApiDocs, registerDeveloperDocs } from './config/api-docs';
+import { mountApiDocs, registerDeveloperDocs } from './config/api-docs';
+import { rootRouteHandler } from './config/root-route';
 import { getAppRevision } from './common/utils/app-revision.util';
 import { hasMetricsAccess } from './metrics/metrics-auth.guard';
 import { registerSecurityHeaders } from './config/security-headers';
@@ -206,18 +207,8 @@ async function bootstrap() {
   });
 
   // ---------------- Root Route ----------------
-  const advertisedDocs = advertisedApiDocs(app.get(ConfigService));
-  app.use('/', (_req, res, next) => {
-    if (_req.method === 'GET' && _req.url === '/') {
-      return res.status(200).json({
-        status: 'ok',
-        message: 'Clinic SaaS API is running',
-        ...advertisedDocs,
-        health: '/api/v1/health',
-      });
-    }
-    next();
-  });
+  // SIA-22: production answers 404 here (no banner); see root-route.ts.
+  app.use('/', rootRouteHandler(app.get(ConfigService)));
 
   // ---------------- Realtime AI gateway (Socket.IO + Redis adapter) ----------------
   // Enables horizontal scaling of the /ai WebSocket namespace across instances.

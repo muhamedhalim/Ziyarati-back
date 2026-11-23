@@ -34,6 +34,14 @@ process.env.TYPEORM_SYNCHRONIZE = 'false';
 // changing the generated password. The gate has its own e2e (auth-temp-password) that turns it on.
 if (process.env.ENFORCE_PASSWORD_CHANGE === undefined) process.env.ENFORCE_PASSWORD_CHANGE = 'false';
 
+// SIA-01: production refuses access tokens without `sid`. ~100 legacy fixtures mint
+// `{ sub, tenantId, type: 'access' }` directly (no refresh family), so the harness keeps accepting
+// them. Refused by env validation in production and ignored there by session-id-policy.ts.
+// `test/auth-sessionless-token.e2e-spec.ts` turns it off to prove the production behaviour.
+if (process.env.AUTH_ALLOW_SESSIONLESS_ACCESS_TOKENS === undefined) {
+  process.env.AUTH_ALLOW_SESSIONLESS_ACCESS_TOKENS = 'true';
+}
+
 /**
  * Same rationale as the DB override above, for Redis (009-auth-abuse-
  * resistance, FR-058): `.env`'s `REDIS_URL` targets whatever Redis the

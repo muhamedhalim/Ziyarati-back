@@ -40,10 +40,12 @@ describe('JwtStrategy', () => {
       tenant,
     });
 
+    authService.isSessionLive.mockResolvedValueOnce(true);
     const result = await strategy.validate(req, {
       sub: 'u1',
       tenantId: 't1',
       type: 'access',
+      sid: '44444444-4444-4444-8444-444444444444',
     } as any);
 
     expect(authService.buildAuthenticatedUserWithTenant).toHaveBeenCalledWith(
@@ -97,9 +99,50 @@ describe('JwtStrategy', () => {
       expect(req.preloadedTenant).toBeUndefined();
     });
 
-    it('still honours a pre-SEC-02 token without sid until it expires', async () => {
+    it('SIA-01: refuses a correctly signed token without sid (only a forger can mint one)', async () => {
       await expect(
         strategy.validate(req, {
+          sub: 'u1',
+          tenantId: 't1',
+          type: 'access',
+        } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.UNAUTHORIZED });
+      expect(authService.isSessionLive).not.toHaveBeenCalled();
+      expect(
+        authService.buildAuthenticatedUserWithTenant,
+      ).not.toHaveBeenCalled();
+      expect(req.preloadedTenant).toBeUndefined();
+    });
+
+    it('SIA-01: the test-harness switch is ignored in production', async () => {
+      const prod = new JwtStrategy(
+        createMockConfigService({
+          JWT_ACCESS_SECRET: 'test-secret',
+          NODE_ENV: 'production',
+          AUTH_ALLOW_SESSIONLESS_ACCESS_TOKENS: 'true',
+        }) as unknown as ConfigService,
+        authService as unknown as AuthService,
+      );
+      await expect(
+        prod.validate(req, {
+          sub: 'u1',
+          tenantId: 't1',
+          type: 'access',
+        } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.UNAUTHORIZED });
+    });
+
+    it('accepts a token without sid only through the non-production test-harness switch', async () => {
+      const harness = new JwtStrategy(
+        createMockConfigService({
+          JWT_ACCESS_SECRET: 'test-secret',
+          NODE_ENV: 'test',
+          AUTH_ALLOW_SESSIONLESS_ACCESS_TOKENS: 'true',
+        }) as unknown as ConfigService,
+        authService as unknown as AuthService,
+      );
+      await expect(
+        harness.validate(req, {
           sub: 'u1',
           tenantId: 't1',
           type: 'access',

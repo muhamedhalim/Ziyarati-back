@@ -15,6 +15,9 @@ on:
   push:
     branches: [master]
     paths: ["infra/terraform/**", "infra/scripts/**", "compliance/**", ".github/workflows/terraform.yml", ".gitignore", "infra/.gitignore"]
+  # SIA-04 / R2-15: nightly read-only drift check (plan -detailed-exitcode) on the default branch.
+  schedule:
+    - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
       environment:
@@ -71,7 +74,7 @@ jobs:
             --severity HIGH,CRITICAL --exit-code 1 --skip-dirs "**/.terraform" --skip-files "**/*.tftest.hcl"
       - name: terraform test (mocked AWS — no account needed)
         run: |
-          for m in network rds elasticache s3-uploads ecs waf kms backup secrets ecr alb account-baseline platform github-deploy org-guardrails/policies org-guardrails log-protection; do
+          for m in network rds elasticache s3-uploads ecs waf kms backup secrets ecr alb account-baseline platform github-deploy org-guardrails/policies org-guardrails log-protection monitoring db-access; do
             terraform -chdir="infra/terraform/modules/$m" init -backend=false -input=false
             terraform -chdir="infra/terraform/modules/$m" test
           done
@@ -96,6 +99,12 @@ jobs:
         run: bash infra/scripts/tests/db-access-power.test.sh
       - name: Offline test - HIGH image findings gate (ecr-high-gate.sh)
         run: bash infra/scripts/tests/ecr-high-gate.test.sh
+      - name: Offline test - WAF edge token for the Terraform jobs (edge-token-tfvar.sh, SIA-07)
+        run: bash infra/scripts/tests/edge-token-tfvar.test.sh
+      - name: Offline test - production release approval (require-release-approval.sh, SIA-06)
+        run: bash infra/scripts/tests/require-release-approval.test.sh
+      - name: Offline test - production-secret fingerprint check (secret-fingerprint-check.cjs, SIA-01)
+        run: node --test infra/scripts/tests/secret-fingerprint-check.test.cjs
       - name: Offline test - security-scan gate (require-security-scan.sh)
         run: bash infra/scripts/tests/require-security-scan.test.sh
       - name: Offline test - .gitignore keeps infra source visible and local state / plans / backend.hcl ignored
@@ -125,9 +134,9 @@ jobs:
   # Pull requests still get every offline check in `static` above.
   plan:
     needs: static
-    if: ${{ github.event_name == 'push' }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
-    permissions: { contents: read, pull-requests: read, id-token: write }
+    permissions: { contents: read, pull-requests: read, id-token: write, issues: write } # issues: SIA-04 drift report
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -152,6 +161,12 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::${{ steps.acct.outputs.id }}:role/zt-${{ matrix.environment }}-tf-plan
           aws-region: ${{ env.AWS_REGION }}
+      # SIA-07: edge-aware WAF plan. Enabled by the repository variable once the bootstrap grant and the
+      # zt/<env>/edge-proxy-token value exist (infra/runbooks/waf-rate-rules-review.md). Same step in plan,
+      # preview and apply, so their change sets stay identical.
+      - name: WAF edge token (SIA-07)
+        if: ${{ vars.WAF_EDGE_TOKEN_FROM_SECRET == 'true' }}
+        run: bash infra/scripts/edge-token-tfvar.sh ${{ matrix.environment }}
       - name: plan
         working-directory: infra/terraform/environments/${{ matrix.environment }}
         env:
@@ -160,13 +175,49 @@ jobs:
           terraform init -input=false -backend-config="bucket=zt-${{ matrix.environment }}-tfstate-${{ steps.acct.outputs.id }}" \
             -backend-config="region=${{ env.AWS_REGION }}" \
             -backend-config="key=platform/${{ env.AWS_REGION }}/terraform.tfstate"
-          terraform plan -input=false -lock=false -no-color -out=tfplan | tee plan.txt
+          set +e
+          terraform plan -input=false -lock=false -no-color -detailed-exitcode -out=tfplan > plan.txt 2>&1
+          RC=$?
+          set -e
+          cat plan.txt
           {
             echo "### terraform plan — ${{ matrix.environment }}"
             echo '```'
             grep -E '^Plan:|No changes' plan.txt || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          # 0 = no changes, 2 = changes pending, anything else = the plan itself failed.
+          if [ "$RC" -ne 0 ] && [ "$RC" -ne 2 ]; then exit "$RC"; fi
+          echo "drift=$([ "$RC" -eq 2 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          grep -E '^  # .* (will be|must be)' plan.txt | sed 's/^  # //' | head -100 > drift.txt || true
+        id: plan
+      # SIA-04 / R2-15: the nightly run turns pending changes (code not applied, or console drift) into
+      # a tracked issue and a red run, instead of an unnoticed gap between Terraform and production.
+      - name: report drift (scheduled run only)
+        if: ${{ github.event_name == 'schedule' && steps.plan.outputs.drift == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: infra/terraform/environments/${{ matrix.environment }}
+        run: |
+          TITLE="Terraform drift: ${{ matrix.environment }}"
+          {
+            echo "The nightly read-only plan found changes between the Terraform code and the live ${{ matrix.environment }} account (run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})."
+            echo
+            echo '```'
+            grep -E '^Plan:' plan.txt || true
+            cat drift.txt
+            echo '```'
+            echo
+            echo "Either apply the reviewed change (infra/docs/TERRAFORM.md) or revert the out-of-band change. Close this issue when the plan is clean."
+          } > body.md
+          NUM="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number' || true)"
+          if [ -n "$NUM" ]; then
+            gh issue comment "$NUM" --repo "$GITHUB_REPOSITORY" --body-file body.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file body.md
+          fi
+          echo "::error::Terraform drift in ${{ matrix.environment }} (see the issue '$TITLE')."
+          exit 1
 
   # Reviewers must approve what will change, not a blank check: the plan is
   # produced BEFORE the environment gate (read-only role, no lock, no artifact —
@@ -203,6 +254,12 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::${{ steps.acct.outputs.id }}:role/zt-${{ inputs.environment }}-tf-plan
           aws-region: ${{ env.AWS_REGION }}
+      # SIA-07: edge-aware WAF plan. Enabled by the repository variable once the bootstrap grant and the
+      # zt/<env>/edge-proxy-token value exist (infra/runbooks/waf-rate-rules-review.md). Same step in plan,
+      # preview and apply, so their change sets stay identical.
+      - name: WAF edge token (SIA-07)
+        if: ${{ vars.WAF_EDGE_TOKEN_FROM_SECRET == 'true' }}
+        run: bash infra/scripts/edge-token-tfvar.sh ${{ inputs.environment }}
       - name: plan (read-only)
         id: plan
         working-directory: infra/terraform/environments/${{ inputs.environment }}
@@ -258,6 +315,12 @@ jobs:
           role-to-assume: arn:aws:iam::${{ steps.acct.outputs.id }}:role/zt-${{ inputs.environment }}-tf-apply
           aws-region: ${{ env.AWS_REGION }}
           role-duration-seconds: 7200
+      # SIA-07: edge-aware WAF plan. Enabled by the repository variable once the bootstrap grant and the
+      # zt/<env>/edge-proxy-token value exist (infra/runbooks/waf-rate-rules-review.md). Same step in plan,
+      # preview and apply, so their change sets stay identical.
+      - name: WAF edge token (SIA-07)
+        if: ${{ vars.WAF_EDGE_TOKEN_FROM_SECRET == 'true' }}
+        run: bash infra/scripts/edge-token-tfvar.sh ${{ inputs.environment }}
       - name: plan, verify it matches the reviewed preview, apply
         working-directory: infra/terraform/environments/${{ inputs.environment }}
         env:

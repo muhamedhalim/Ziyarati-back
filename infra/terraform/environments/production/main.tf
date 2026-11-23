@@ -129,9 +129,26 @@ module "platform" {
   enable_backup_restore_testing = var.enable_backup_restore_testing
   enable_synthetics_canary      = var.enable_synthetics_canary
 
-  log_retention_days     = 30
-  deletion_protection    = true
-  enable_execute_command = false
+  # SIA-21: 90 days of app, WAF, RDS and ElastiCache logs (was 30) so an intrusion found late can
+  # still be reconstructed. ALB access logs follow (S3 lifecycle). CloudTrail stays 365 days.
+  log_retention_days            = 90
+  alb_access_log_retention_days = 90
+  deletion_protection           = true
+  enable_execute_command        = false
+
+  # SIA-19 / P2-05: only the worker may delete object versions (infra/docs/STORAGE-PURGE-ROLLOUT.md).
+  restrict_api_version_purge = var.restrict_api_version_purge
+
+  # SIA-03 paging, SIA-18 runtime monitoring, SIA-13 WAF coverage, SIA-14 network depth.
+  enable_paging                  = var.enable_paging
+  paging_endpoints               = var.paging_endpoints
+  enable_runtime_monitoring      = var.enable_runtime_monitoring
+  waf_extended_rule_groups       = var.waf_extended_rule_groups
+  waf_extended_rule_groups_block = var.waf_extended_rule_groups_block
+  waf_bot_control                = var.waf_bot_control
+  enable_data_subnet_nacl        = var.enable_data_subnet_nacl
+  enable_dns_firewall            = var.enable_dns_firewall
+  dns_firewall_action            = var.dns_firewall_action
 
   # SIA-10: api + worker on the non-owner runtime role (infra/runbooks/db-runtime-role.md).
   db_runtime_role_enabled = var.db_runtime_role_enabled

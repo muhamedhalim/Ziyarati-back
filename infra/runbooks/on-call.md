@@ -9,7 +9,9 @@ exists. It is a starting point: fill the **Contacts** table, then rehearse it (t
 |---|---|---|
 | `zt-production-alerts` (email) | all CloudWatch alarms (OK transitions too) | the confirmed addresses in `alert_emails`; a second address only counts once it is confirmed |
 | `zt-production-infra-events` (email) | ECS failures, RDS and ElastiCache events, SNS delivery failures, backup alarms | same |
-| Paging (phone / chat) | **none yet** | add one (SNS SMS or AWS Chatbot) before relying on "critical" at night |
+| `zt-production-paging` (SMS / incident-tool webhook) | SIA-03: every `zt-production-critical-*` and `zt-production-sec-*` alarm entering ALARM (EventBridge rule `zt-production-page-on-critical-alarm`) and GuardDuty findings of severity >= 7 | **In Terraform (`enable_paging = true`), not applied yet.** Endpoints are passed at apply time, never committed: `$env:TF_VAR_paging_endpoints = '[{"protocol":"sms","endpoint":"+9665XXXXXXXX"}]'` (or an `https` incident-tool URL). SMS needs the account out of the SNS SMS sandbox (or a verified destination number). Test after apply: `aws cloudwatch set-alarm-state --alarm-name zt-production-critical-api-p95-latency --state-value ALARM --state-reason "paging test"` must reach the phone within 5 minutes; the alarm returns to OK on its next evaluation |
+
+Second email recipient (SIA-03): `ziyaratech.com` has had an MX record (Google Workspace) since 2026-11-22, so the `Dev@ziyaratech.com` subscription can now be confirmed: open the AWS confirmation email in that mailbox (re-send it with `aws sns subscribe` if it expired) and check `aws sns list-subscriptions-by-topic` shows no `PendingConfirmation`.
 
 ## Severity
 

@@ -123,3 +123,45 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "extended_rule_groups" {
+  description = "SIA-13: add SQLi, Linux/POSIX, anonymous-IP groups, the manual block IP set and the webhook monitor rule"
+  type        = bool
+  default     = false
+}
+
+variable "extended_rule_groups_block" {
+  description = "SIA-13: SQLi and Linux groups enforce (needs mode = block). Flip after 14 days of clean Count logs."
+  type        = bool
+  default     = false
+}
+
+variable "bot_control" {
+  description = "SIA-13: Bot Control (common, paid) on /api/v1/auth/ and /api/v1/public/, COUNT only"
+  type        = bool
+  default     = false
+}
+
+variable "manual_block_cidrs" {
+  description = "SIA-13: IPv4 CIDRs to block outright (incident response)"
+  type        = list(string)
+  default     = []
+}
+
+variable "rate_limit_webhook_monitor_per_5min" {
+  description = "SIA-13: per-address requests per 5 minutes on webhook paths before the monitor rule counts (no block)"
+  type        = number
+  default     = 3000
+}
+
+variable "alarm_topic_arn" {
+  description = "SNS topic for the webhook flood alarm (null = no alarm)"
+  type        = string
+  default     = null
+}
+
+variable "enable_alarms" {
+  description = "Create the SIA-13 webhook flood alarm on alarm_topic_arn (plan-time flag: the topic ARN may not be known yet)"
+  type        = bool
+  default     = false
+}

@@ -47,6 +47,18 @@ resource "aws_secretsmanager_secret_version" "redis_url" {
   secret_string = var.redis_url
 }
 
+# SIA-07: a copy of EDGE_PROXY_TOKEN on its own, so the Terraform plan/apply jobs can make the WAF
+# edge-aware (TF_VAR_edge_proxy_token) with read access to THIS secret only, never to the app JSON.
+# Value written out-of-band (same value as the EDGE_PROXY_TOKEN key of <prefix>/app); the CI jobs
+# leave the WAF header-blind while it has no value.
+resource "aws_secretsmanager_secret" "edge_proxy_token" {
+  name                    = "${var.secret_prefix}/edge-proxy-token"
+  description             = "Plain string: the EDGE_PROXY_TOKEN value (also in <prefix>/app). Read by the Terraform CI jobs for the WAF only."
+  kms_key_id              = var.kms_key_arn
+  recovery_window_in_days = var.recovery_window_in_days
+  tags                    = local.tags
+}
+
 resource "aws_secretsmanager_secret" "app" {
   name                    = "${var.secret_prefix}/app"
   description             = "JSON: JWT_*, CREDENTIALS_ENCRYPTION_KEY, METRICS_TOKEN, OPENAI_API_KEY, META_*, TAP_LIVE_SECRET_KEY (production) / TAP_TEST_SECRET_KEY (staging), ..."

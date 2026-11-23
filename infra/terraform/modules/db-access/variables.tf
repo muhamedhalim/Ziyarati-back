@@ -57,3 +57,9 @@ variable "operator_principal_arns" {
     error_message = "Name at least one IAM user or role ARN."
   }
 }
+
+variable "enable_patching" {
+  description = "SIA-23: SSM Patch Manager association (AWS-RunPatchBaseline Install, daily and on next start)"
+  type        = bool
+  default     = true
+}

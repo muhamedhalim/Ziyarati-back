@@ -1,6 +1,6 @@
 # Storage purge (P2-05): worker-only S3 version deletion
 
-**Status: code complete and unit-tested. NOT production-verified.** The IAM restriction is **off** (`restrict_api_version_purge = false`).
+**Status (2026-11-23, SIA-19):** code complete, unit-tested, and the purge path is deployed (production runs the worker processor). `restrict_api_version_purge = true` is now **set in production tfvars** and wired through `environments/production/main.tf`, but **not applied**. The apply is the owner's, inside a window, with steps 3, 6 and 7 below run around it. `storage-purge.boundary.spec.ts` proves no API code path calls `purgeObject` / `purgeTenantPrefix`. Rollback: `false` + apply.
 Do not switch it on until every box below is ticked with evidence.
 
 ## What changed

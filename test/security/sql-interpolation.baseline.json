@@ -1,0 +1,541 @@
+{
+  "_comment": "R2-14 reviewed baseline (2026-11-23). Ceiling per file and expression; see sql-interpolation-guard.spec.ts. Constants (UPPER_SNAKE) are not listed.",
+  "files": {
+    "config/db-runtime-role.ts": {
+      "role": 4
+    },
+    "config/integration-api-guide.ts": {
+      "INBOUND_EVENTS.map((e) => `\\`${e}\\``).join(', ')": 1,
+      "INTEGRATION_MAX_BODY_BYTES / 1024": 2,
+      "WEBHOOK_EVENTS.map((e) => `\\`${e}\\``).join(', ')": 1,
+      "[ INBOUND_REJECTION.EVENT_NOT_ALLOWED, INBOUND_REJECTION.UNSUPPORTED_EVENT, INBOUND_REJECTION.MISSING_EXTERNAL_ID, INBOUND_REJECTION.PROTECTED_FIELDS, INBOUND_REJECTION.MALFORMED, INBOUND_REJECTION.HEADER_BODY_MISMATCH, INBOUND_REJECTION.CONNECTION_INACTIVE, ] .map((r) => `\\`${r}\\``) .join(', ')": 1,
+      "fields('appointment')": 1,
+      "fields('customer')": 1,
+      "fields('service')": 1,
+      "fields('staff')": 1,
+      "inbound.perConnectionPerMin": 1,
+      "inbound.perTenantPerMin": 1,
+      "unsigned.perConnectionPerMin": 1,
+      "unsigned.perIpPerMin": 1,
+      "write.perKeyPerMin": 1,
+      "write.perTenantPerMin": 1
+    },
+    "config/run-migrations-with-lock.ts": {
+      "MIGRATION_LOCK_ID % 2 ** 32": 1
+    },
+    "credentials-reencrypt.ts": {
+      "col": 4,
+      "table": 2
+    },
+    "field-encryption-run.ts": {
+      "bidx": 1,
+      "missing": 1,
+      "target.table": 4,
+      "target.tenantColumn": 1,
+      "where": 1
+    },
+    "maintenance/demo-reset/demo-data-reset.ts": {
+      "bindPredicate(d.predicate)": 1,
+      "bindPredicate(parentStep.predicate)": 1,
+      "bindPredicate(plan.find((s) => s.table === LEDGER_TABLE)!.predicate)": 1,
+      "bindPredicate(s.predicate)": 2,
+      "notDeleted": 2,
+      "parentStep.predicate": 1,
+      "pointsAtDeleted": 2,
+      "q(EVIDENCE_TABLE)": 8,
+      "q(FEATURE_PLANS)": 2,
+      "q(LEDGER_TABLE)": 3,
+      "q(LEDGER_TRIGGER)": 2,
+      "q(MARKETPLACE_PATIENTS)": 1,
+      "q(PLANS)": 3,
+      "q(c.databaseName)": 2,
+      "q(child.tableName)": 2,
+      "q(col)": 7,
+      "q(d.column)": 1,
+      "q(d.table)": 1,
+      "q(e.tableName)": 4,
+      "q(parent)": 2,
+      "q(pk)": 2,
+      "q(r.child)": 1,
+      "q(r.col)": 2,
+      "q(r.parent)": 1,
+      "q(s.table)": 2,
+      "q(table)": 1,
+      "sql": 1
+    },
+    "maintenance/trial-plan-cleanup.ts": {
+      "real": 1,
+      "scope": 2,
+      "sql": 1,
+      "t": 1
+    },
+    "modules/activity-log/activity-log.service.ts": {
+      "joins": 2,
+      "params.length + 1": 1,
+      "params.length + 2": 1,
+      "score": 1,
+      "where": 2
+    },
+    "modules/ai-memory/ai-memory-vector.service.ts": {
+      "efSearch": 1,
+      "limitParam": 1,
+      "scope": 1
+    },
+    "modules/ai/ai-metrics.service.ts": {
+      "where": 3
+    },
+    "modules/ai/ai-rag.service.ts": {
+      "efSearch": 1
+    },
+    "modules/analytics/analytics-aggregation.service.ts": {
+      "branchDistClause": 1,
+      "branchRetentionClause": 1,
+      "branchRetentionExistsClause": 1,
+      "tzSql(tz)": 1
+    },
+    "modules/analytics/journey/journey-sql.ts": {
+      "branchFilter": 2,
+      "col": 3,
+      "ctes": 2,
+      "end": 2,
+      "now": 3,
+      "p.push(opts.serviceId)": 1,
+      "serviceFilter": 1,
+      "staffFilter": 2,
+      "start": 2,
+      "tenantId": 6,
+      "zonesParam": 4
+    },
+    "modules/analytics/people/people-aggregation.service.ts": {
+      "apptBranch": 2,
+      "branchClause": 2,
+      "convJoin": 1,
+      "where": 2
+    },
+    "modules/analytics/query/analytics-query.builder.ts": {
+      "alias": 8
+    },
+    "modules/analytics/query/report-query.builder.ts": {
+      "alias": 9,
+      "column": 1,
+      "orderColumn": 1
+    },
+    "modules/appointment/appointment.service.ts": {
+      "alias": 1,
+      "inFlightPaymentWindowMinutes()": 3
+    },
+    "modules/appointment/visit-checkout.service.ts": {
+      "lock ? ' FOR UPDATE' : ''": 1
+    },
+    "modules/auth/auth-token-maintenance.service.ts": {
+      "table": 1
+    },
+    "modules/billing-upgrades/billing-upgrade.service.ts": {
+      "property": 1,
+      "repo.metadata.name": 1,
+      "tenantFk": 1
+    },
+    "modules/campaigns/campaign-dispatch.service.ts": {
+      "fragment": 1
+    },
+    "modules/clinic-dashboard/dashboard-summary.service.ts": {
+      "property": 1,
+      "repo.metadata.name": 1,
+      "this.fk(this.appointments, 'branch')": 2,
+      "this.fk(this.appointments, 'customer')": 1,
+      "this.fk(this.appointments, 'staff')": 2,
+      "this.fk(this.appointments, 'tenant')": 2,
+      "this.fk(this.customers, 'tenant')": 1,
+      "this.fk(this.handovers, 'tenant')": 1,
+      "this.fk(this.staff, 'tenant')": 1,
+      "this.fk(this.staff, 'user')": 1
+    },
+    "modules/consultation-sales/consultation-sales.service.ts": {
+      "bucket": 1,
+      "keySql": 1,
+      "values.join(', ')": 1
+    },
+    "modules/consultation-sales/sales-figures.sql.ts": {
+      "k.group": 1,
+      "k.join": 1,
+      "k.select": 1,
+      "salesEventsSql()": 1,
+      "salesEventsSql({ byLine })": 1,
+      "visit": 1
+    },
+    "modules/crm/customer-segment.service.ts": {
+      "(safePage - 1) * safeLimit": 1,
+      "cursorClause": 2,
+      "limit": 2,
+      "safeLimit": 1,
+      "whereSql": 8
+    },
+    "modules/crm/customer.service.ts": {
+      "alias": 1,
+      "property": 1,
+      "repo.metadata.name": 1,
+      "tenantFk": 1
+    },
+    "modules/crm/segment-query.builder.ts": {
+      "cmp": 1,
+      "held": 2,
+      "idsPos": 1,
+      "pos": 6,
+      "rule.op === SegmentOperator.AFTER ? '>' : '<'": 1,
+      "tenantPos": 5,
+      "values.length": 1
+    },
+    "modules/data-governance/finance-immutable-tables.ts": {
+      "table": 2,
+      "trigger": 2
+    },
+    "modules/data-governance/retention.service.ts": {
+      "target.set": 1,
+      "target.table": 4,
+      "this.where(target)": 2,
+      "victims": 2
+    },
+    "modules/data-governance/subject-erasure.registry.ts": {
+      "step.set": 1,
+      "step.table": 4,
+      "step.where": 4
+    },
+    "modules/data-governance/subject-export.service.ts": {
+      "EXPORT_SECTION_LIMIT + 1": 1,
+      "mine": 9,
+      "myAppointments": 1,
+      "myConversations": 1,
+      "s.sql": 1
+    },
+    "modules/data-governance/tenant-offboarding.plan.ts": {
+      "o.col": 1,
+      "o.parent.parentPk": 1,
+      "o.parent.table": 1,
+      "predicateOf(o.parent.table)": 1
+    },
+    "modules/data-governance/tenant-offboarding.service.ts": {
+      "d.column": 1,
+      "d.predicate.replace(/:tenant\\b/g, '$1')": 1,
+      "d.table": 1,
+      "ledgerStep.predicate.replace(/:tenant\\b/g, '$1')": 1,
+      "step.predicate.replace(/:tenant\\b/g, '$1')": 2,
+      "step.table": 2
+    },
+    "modules/email/email.templates.ts": {
+      "s(v.clinicName, 'their clinic')": 1,
+      "s(v.inviterName, 'A clinic admin')": 1,
+      "v.role ? ` as ${s(v.role)}` : ''": 1
+    },
+    "modules/expenses/expense-core.ts": {
+      "tuples.join(',')": 1
+    },
+    "modules/expenses/expense-query.service.ts": {
+      "Number(dto.limit)": 1,
+      "offset": 1,
+      "where.join(' AND ')": 1
+    },
+    "modules/finance-periods/period-lock.ts": {
+      "fn": 1
+    },
+    "modules/patient-queue/patient-queue.service.ts": {
+      "terminal": 2
+    },
+    "modules/payments/collected-revenue.sql.ts": {
+      "bucketSql": 1,
+      "clinicMoneyEventsSql()": 5,
+      "clinicMoneyEventsSql({ currency: '<>' })": 1,
+      "currencySql": 2,
+      "keySql": 1
+    },
+    "modules/payments/invoice-queries.ts": {
+      "(Number(page.page) - 1) * Number(page.limit)": 1,
+      "(Number(query.page) - 1) * Number(query.limit)": 1,
+      "Number(page.limit)": 1,
+      "Number(query.limit)": 1,
+      "a": 4,
+      "agingBucketSql('$2', 'now()')": 1,
+      "agingBucketSql('$2', at)": 1,
+      "at": 6,
+      "branch": 2,
+      "from": 1,
+      "insAsOf": 1,
+      "insBranch": 1,
+      "live": 3,
+      "ph(args.currency)": 1,
+      "ph(query.method)": 1,
+      "where": 5
+    },
+    "modules/payments/settlement-item.service.ts": {
+      "rows": 1
+    },
+    "modules/payments/settlement.service.ts": {
+      "branchCol": 1,
+      "tenantCol": 1
+    },
+    "modules/platform-dashboard/dashboard-alerts.service.ts": {
+      "OPEN_UPGRADE_STATUSES.map((s) => `'${s}'`).join(',')": 1,
+      "effectiveStatusSql('sub', '$1')": 1
+    },
+    "modules/platform-dashboard/platform-dashboard.service.ts": {
+      "OPEN_UPGRADE_STATUSES.map((s) => `'${s}'`).join(',')": 1,
+      "buckets": 3,
+      "capped": 2,
+      "effectiveStatusSql('sub', '$1')": 6,
+      "fmt": 3,
+      "planMonthlyPriceSql('pl')": 1,
+      "r.bucket": 2,
+      "step": 2,
+      "usable": 2
+    },
+    "modules/platform-finance/marketplace-finance.service.ts": {
+      "col": 4,
+      "key": 4,
+      "limit": 2,
+      "offset": 2,
+      "planMonthlyPriceSql('sp')": 2,
+      "q.sortBy": 1,
+      "q.tenantId ? ` AND s.\"tenantId\" = $1` : ''": 1,
+      "tail": 2,
+      "whereSql": 4
+    },
+    "modules/platform-sales/sales-activity.service.ts": {
+      "params.length + 1": 1,
+      "params.length + 2": 1,
+      "where": 2
+    },
+    "modules/platform-sales/sales-assignment-import.service.ts": {
+      "pageFilters.join(' AND ')": 1,
+      "pageParams.length": 1
+    },
+    "modules/platform-sales/sales-assignment.service.ts": {
+      "base": 2,
+      "dir": 8,
+      "from": 2,
+      "lateralBeforePage ? '' : ', act2.last_activity_at'": 1,
+      "lateralBeforePage ? '' : `LEFT JOIN LATERAL ( SELECT MAX(s.occurred_at) AS last_activity_at FROM sales_activities s WHERE s.tenant_id = p.tenant_id AND s.sales_user_id = $1 AND s.deleted_at IS NULL ) act2 ON true`": 1,
+      "lateralBeforePage ? ', act.last_activity_at' : ''": 1,
+      "lateralBeforePage ? activityLateral : ''": 1,
+      "outerSort": 1,
+      "outerSortExpr": 1,
+      "params.length + 1": 2,
+      "params.length + 2": 2,
+      "sortCol": 2,
+      "sortExpr": 2,
+      "where": 4
+    },
+    "modules/platform-sales/sales-bonus.service.ts": {
+      "params.length + 1": 1,
+      "params.length + 2": 1,
+      "where": 2
+    },
+    "modules/platform-sales/sales-employee.service.ts": {
+      "joins.join(' ')": 1,
+      "orderBy": 1,
+      "params.length + 1": 1,
+      "params.length + 2": 1,
+      "where": 2
+    },
+    "modules/platform-sales/sales-target.service.ts": {
+      "params.length + 1": 1,
+      "params.length + 2": 1,
+      "where": 2
+    },
+    "modules/platform-support/support-activity.service.ts": {
+      "where": 2
+    },
+    "modules/platform-support/support-ai.service.ts": {
+      "where": 2
+    },
+    "modules/platform-support/support-booking.service.ts": {
+      "where": 4
+    },
+    "modules/platform-support/support-clinic-directory.service.ts": {
+      "params.length + 1": 1,
+      "params.length + 2": 1,
+      "where": 2
+    },
+    "modules/platform-support/support-delivery.service.ts": {
+      "params.length + 1": 2,
+      "params.length + 2": 2,
+      "where": 4
+    },
+    "modules/platform-usage/platform-usage.service.ts": {
+      "b.expr": 2,
+      "clauses.join(' AND ')": 1,
+      "cte": 5,
+      "dir": 2,
+      "extraJoin": 1,
+      "fmt[unit]": 1,
+      "key": 1,
+      "limitCol": 2,
+      "m": 2,
+      "measure": 2,
+      "meteredCol[def.key]": 1,
+      "monthlyUsagePerClinic('$1')": 2,
+      "offset": 2,
+      "orderCol": 1,
+      "overLimit": 1,
+      "period": 1,
+      "prefilter": 1,
+      "priorExpr(measure)": 2,
+      "q.limit": 2,
+      "recentExpr(measure)": 2,
+      "s.measure": 5,
+      "s.periodColumn": 3,
+      "s.table": 6,
+      "s.tenantColumn": 1,
+      "s.tenantIsText ? '::text' : ''": 1,
+      "s.timeColumn": 1,
+      "selects.join(', ')": 2,
+      "table": 2,
+      "unit": 1,
+      "util": 1,
+      "where": 1,
+      "where.join(' AND ')": 5,
+      "whereSql": 7
+    },
+    "modules/platform-users/platform-users.service.ts": {
+      "alias": 1
+    },
+    "modules/platform/api-key.service.ts": {
+      "property": 1,
+      "repo.metadata.name": 1,
+      "tenantFk": 1
+    },
+    "modules/platform/platform-maintenance.service.ts": {
+      "column": 2,
+      "filter": 1,
+      "table": 1
+    },
+    "modules/public-discovery/public-discovery.service.ts": {
+      "effectivePriceSql('s')": 4,
+      "effectivePriceSql('services')": 3,
+      "isUuid(trimmed) ? 't.id = $1::uuid' : 't.slug = $1'": 1,
+      "scoped.clause": 1
+    },
+    "modules/services/service-category-directory.seeder.ts": {
+      "options.tenantId ? 'AND id = $1' : ''": 1
+    },
+    "modules/services/service-category.service.ts": {
+      "query.isActive !== undefined ? 'AND ch.is_active = :isActive' : ''": 1
+    },
+    "modules/staff/compensation/compensation-agreements.service.ts": {
+      "values.join(', ')": 1
+    },
+    "modules/staff/compensation/compensation-earning.ts": {
+      "values.join(', ')": 2
+    },
+    "modules/staff/compensation/compensation-ledger.service.ts": {
+      "LINE_LIMIT + 1": 1
+    },
+    "modules/staff/compensation/compensation-payouts.service.ts": {
+      "(dto.page - 1) * dto.limit": 1,
+      "COLUMNS.replace(/p\\./g, '')": 3,
+      "Number(dto.limit)": 1,
+      "from": 1,
+      "from.replace( 'WHERE', 'JOIN \"treasury_accounts\" a ON a.\"id\" = p.\"treasuryAccountId\" WHERE', )": 1
+    },
+    "modules/staff/compensation/compensation-period-terms.ts": {
+      "values.join(', ')": 1
+    },
+    "modules/staff/compensation/compensation-totals.sql.ts": {
+      "where": 2
+    },
+    "modules/subscription-billing/paid-activation.service.ts": {
+      "lock ? 'FOR UPDATE' : ''": 1
+    },
+    "modules/subscription-billing/plan-admin.service.ts": {
+      "planFk": 2,
+      "property": 1,
+      "repo.metadata.name": 1
+    },
+    "modules/subscription-billing/resource-counts.ts": {
+      "rule.measure": 1,
+      "rule.table": 1,
+      "rule.tenantColumn": 1,
+      "rule.where ? ` AND ${rule.where}` : ''": 1
+    },
+    "modules/subscription-billing/subscription.service.ts": {
+      "property": 1,
+      "repo.metadata.name": 1,
+      "tenantFk": 1
+    },
+    "modules/subscription-billing/tenant-trial.service.ts": {
+      "noTrialForfeitingSubscriptionSql('$1')": 1,
+      "tenantRef": 1
+    },
+    "modules/subscription-billing/trial-engagement-admin.service.ts": {
+      "base": 3,
+      "filter": 1,
+      "paidSubscriptionExistsSql('t.id')": 1,
+      "params.length + 1": 1,
+      "params.length + 2": 1,
+      "where.join(' AND ')": 1
+    },
+    "modules/subscription-billing/trial-engagement.service.ts": {
+      "column": 1,
+      "paidSubscriptionExistsSql('m.tenant_id')": 1,
+      "paidSubscriptionExistsSql('t.id')": 1,
+      "tenantEligibleSql('t')": 3,
+      "tenantRef": 1
+    },
+    "modules/subscription-billing/trial-usage.service.ts": {
+      "column": 1,
+      "src.live": 1,
+      "src.table": 1,
+      "src.value": 2
+    },
+    "modules/subscription-billing/trial-window-ledger.ts": {
+      "cancelled ? 'now()' : 'NULL'": 1
+    },
+    "modules/subscription-billing/usage-rollup.ts": {
+      "c": 3,
+      "columns": 1,
+      "periodParam": 1
+    },
+    "modules/subscription-billing/usage.service.ts": {
+      "column": 1,
+      "property": 1,
+      "repo.metadata.name": 1,
+      "tenantFk": 1,
+      "usageColumn": 1
+    },
+    "modules/tenant/branch-city.service.ts": {
+      "column": 2
+    },
+    "modules/treasury/cash-closing.service.ts": {
+      "(dto.page - 1) * dto.limit": 1,
+      "Number(dto.limit)": 1,
+      "from_": 2,
+      "where.join(' AND ')": 1
+    },
+    "modules/treasury/treasury-accounts.ts": {
+      "suffix": 1
+    },
+    "modules/treasury/treasury-adjustments.service.ts": {
+      "(dto.page - 1) * dto.limit": 1,
+      "COLUMNS.replace(/ad\\./g, '')": 1,
+      "Number(dto.limit)": 1,
+      "from": 2,
+      "where.join(' AND ')": 1
+    },
+    "modules/treasury/treasury-query.service.ts": {
+      "(dto.page - 1) * dto.limit": 1,
+      "Number(dto.limit)": 1,
+      "from": 2,
+      "where.join(' AND ')": 1
+    },
+    "modules/whatsapp/whatsapp-notification-analytics.service.ts": {
+      "COUNT_COLUMNS('$4::timestamptz')": 1,
+      "COUNT_COLUMNS('$5::timestamptz')": 1,
+      "TEMPLATE_LIMIT + 1": 1,
+      "base": 4,
+      "matureParam": 2
+    },
+    "seed/perf-fixture.seed.ts": {
+      "columns.map((c) => `\"${c}\"`).join(',')": 1,
+      "table": 1,
+      "valuesSql.join(',')": 1
+    }
+  }
+}

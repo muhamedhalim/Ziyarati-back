@@ -264,8 +264,12 @@ resource "aws_iam_role_policy" "tf_plan_state" {
 
 data "aws_iam_policy_document" "tf_plan_managed_secret" {
   statement {
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = ["arn:${data.aws_partition.current.partition}:secretsmanager:${var.aws_region}:${var.account_id}:secret:zt/${var.environment}/redis-url-*"]
+    actions = ["secretsmanager:GetSecretValue"]
+    resources = [
+      "arn:${data.aws_partition.current.partition}:secretsmanager:${var.aws_region}:${var.account_id}:secret:zt/${var.environment}/redis-url-*",
+      # SIA-07: the WAF-only copy of the edge token (TF_VAR_edge_proxy_token), never the app JSON.
+      "arn:${data.aws_partition.current.partition}:secretsmanager:${var.aws_region}:${var.account_id}:secret:zt/${var.environment}/edge-proxy-token-*",
+    ]
   }
   statement {
     actions   = ["kms:Decrypt"]
@@ -376,6 +380,77 @@ resource "aws_iam_role_policy" "operator_no_unmask" {
   name   = "deny-log-unmask"
   role   = aws_iam_role.operator[0].id
   policy = data.aws_iam_policy_document.tf_apply_no_unmask.json
+}
+
+# ── SIA-12: preventive guardrails on the human operator role (no Organization / SCP needed) ────
+# An explicit Deny on the role binds its AdministratorAccess. Weaker than an SCP (the root user and
+# the CI apply role are not covered) but it stops the two worst mistakes or misuses of a hijacked
+# one-hour operator session:
+#   1. turning off the audit and detection trail (CloudTrail, GuardDuty, Config, Security Hub,
+#      Access Analyzer, flow logs);
+#   2. creating anything outside the approved Regions (plus us-east-1, where the global services
+#      IAM, Budgets, Cost Explorer and Route 53 health-check metrics live).
+# Changing a guarded resource on purpose: run that one change through the reviewed CI apply role
+# (tf-apply), or set operator_guardrails = false for one reviewed bootstrap apply.
+locals {
+  operator_allowed_regions = distinct(concat(var.approved_regions, ["us-east-1"], var.operator_extra_regions))
+}
+
+data "aws_iam_policy_document" "operator_guardrails" {
+  count = length(var.operator_principal_arns) > 0 && var.operator_guardrails ? 1 : 0
+
+  statement {
+    sid    = "NoAuditOrDetectionDisable"
+    effect = "Deny"
+    actions = [
+      "cloudtrail:StopLogging",
+      "cloudtrail:DeleteTrail",
+      "guardduty:DeleteDetector",
+      "guardduty:DisassociateFromMasterAccount",
+      "guardduty:DisassociateFromAdministratorAccount",
+      "guardduty:CreateIPSet",
+      "guardduty:UpdateIPSet",
+      "guardduty:CreateFilter",
+      "guardduty:UpdateFilter",
+      "config:StopConfigurationRecorder",
+      "config:DeleteConfigurationRecorder",
+      "config:DeleteDeliveryChannel",
+      "securityhub:DisableSecurityHub",
+      "access-analyzer:DeleteAnalyzer",
+      "ec2:DeleteFlowLogs",
+      "logs:DeleteDataProtectionPolicy",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid    = "OnlyApprovedRegions"
+    effect = "Deny"
+    # Global services answer in us-east-1 or have no Region; they are exempt (AWS's region-deny pattern).
+    not_actions = [
+      "iam:*", "sts:*",
+      "account:*", "billing:*", "budgets:*", "ce:*", "cur:*", "pricing:*", "support:*", "health:*",
+      "route53:*", "route53domains:*", "cloudfront:*", "globalaccelerator:*", "waf:*", "shield:*",
+      "s3:GetAccountPublicAccessBlock", "s3:ListAllMyBuckets", "s3:PutAccountPublicAccessBlock",
+      "tag:GetResources", "kms:ListAliases",
+      "ecr-public:*", "sso:*", "notifications:*", "cloudshell:*", "aws-portal:*", "consolidatedbilling:*",
+      "freetier:*", "invoicing:*", "payments:*", "tax:*",
+    ]
+    resources = ["*"]
+    condition {
+      test     = "StringNotEquals"
+      variable = "aws:RequestedRegion"
+      values   = local.operator_allowed_regions
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "operator_guardrails" {
+  count = length(var.operator_principal_arns) > 0 && var.operator_guardrails ? 1 : 0
+
+  name   = "guardrails"
+  role   = aws_iam_role.operator[0].id
+  policy = data.aws_iam_policy_document.operator_guardrails[0].json
 }
 
 # Own-MFA self-service. Scoped to the caller's own user and MFA device (the previous version allowed

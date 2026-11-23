@@ -699,9 +699,39 @@ describe('env.validation', () => {
       });
 
       it('T-202: refuses ENFORCE_PASSWORD_CHANGE=false in production, accepts it elsewhere', () => {
-        expect(() => validate({ ...prod, ENFORCE_PASSWORD_CHANGE: 'false' })).toThrow(/ENFORCE_PASSWORD_CHANGE/);
-        expect(() => validate({ ...prod, ENFORCE_PASSWORD_CHANGE: 'true' })).not.toThrow();
-        expect(() => validate({ ...base, ENFORCE_PASSWORD_CHANGE: 'false' })).not.toThrow();
+        expect(() =>
+          validate({ ...prod, ENFORCE_PASSWORD_CHANGE: 'false' }),
+        ).toThrow(/ENFORCE_PASSWORD_CHANGE/);
+        expect(() =>
+          validate({ ...prod, ENFORCE_PASSWORD_CHANGE: 'true' }),
+        ).not.toThrow();
+        expect(() =>
+          validate({ ...base, ENFORCE_PASSWORD_CHANGE: 'false' }),
+        ).not.toThrow();
+      });
+
+      it('SIA-01: refuses AUTH_ALLOW_SESSIONLESS_ACCESS_TOKENS=true in production, accepts it elsewhere', () => {
+        expect(() =>
+          validate({ ...prod, AUTH_ALLOW_SESSIONLESS_ACCESS_TOKENS: 'true' }),
+        ).toThrow(/AUTH_ALLOW_SESSIONLESS_ACCESS_TOKENS/);
+        expect(() =>
+          validate({ ...prod, AUTH_ALLOW_SESSIONLESS_ACCESS_TOKENS: 'false' }),
+        ).not.toThrow();
+        expect(() =>
+          validate({ ...base, AUTH_ALLOW_SESSIONLESS_ACCESS_TOKENS: 'true' }),
+        ).not.toThrow();
+      });
+
+      it('SIA-17: refuses CSRF_ALLOW_LEGACY_TOKEN=true in production, accepts false', () => {
+        expect(() =>
+          validate({ ...prod, CSRF_ALLOW_LEGACY_TOKEN: 'true' }),
+        ).toThrow(/CSRF_ALLOW_LEGACY_TOKEN/);
+        expect(() =>
+          validate({ ...prod, CSRF_ALLOW_LEGACY_TOKEN: 'false' }),
+        ).not.toThrow();
+        expect(() =>
+          validate({ ...base, CSRF_ALLOW_LEGACY_TOKEN: 'true' }),
+        ).not.toThrow();
       });
 
       it('refuses (without echoing the value) a production JWT secret shorter than 32 characters', () => {

@@ -117,3 +117,21 @@ variable "cost_allocation_tag_keys" {
   type        = list(string)
   default     = ["Project", "Environment", "Component"]
 }
+
+variable "enable_paging" {
+  description = "SIA-03: also send GuardDuty findings >= 7 to paging_topic_arn (a plan-time flag: the ARN may not be known yet)"
+  type        = bool
+  default     = false
+}
+
+variable "paging_topic_arn" {
+  description = "SIA-03: SNS topic that pages on-call; GuardDuty findings >= 7 are also sent there. null = email only."
+  type        = string
+  default     = null
+}
+
+variable "enable_runtime_monitoring" {
+  description = "SIA-18: GuardDuty Runtime Monitoring with managed agents for ECS Fargate."
+  type        = bool
+  default     = false
+}

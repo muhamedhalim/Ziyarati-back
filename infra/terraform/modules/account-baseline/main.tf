@@ -256,6 +256,49 @@ resource "aws_cloudwatch_event_target" "guardduty" {
   arn  = var.alerts_topic_arn
 }
 
+# SIA-03: the same high-severity findings also page (monitoring module paging topic; its own
+# topic policy admits EventBridge from this account).
+resource "aws_cloudwatch_event_target" "guardduty_paging" {
+  count = var.enable_paging ? 1 : 0
+
+  rule = aws_cloudwatch_event_rule.guardduty.name
+  arn  = var.paging_topic_arn
+
+  input_transformer {
+    input_paths = {
+      type     = "$.detail.type"
+      severity = "$.detail.severity"
+      region   = "$.region"
+    }
+    input_template = "\"PAGE ${var.name}: GuardDuty finding <type> severity <severity> in <region>\""
+  }
+}
+
+# SIA-18: GuardDuty Runtime Monitoring for ECS Fargate. AWS injects its agent as a NON-essential
+# sidecar into new Fargate tasks (pulled with the execution role's AmazonECSTaskExecutionRolePolicy
+# ECR rights) and creates the GuardDuty VPC endpoint itself. A task whose agent fails still runs.
+# EC2 and EKS agent management stay off (the only EC2 host is the stopped-by-default bastion).
+resource "aws_guardduty_detector_feature" "runtime_monitoring" {
+  count = var.enable_runtime_monitoring ? 1 : 0
+
+  detector_id = aws_guardduty_detector.this.id
+  name        = "RUNTIME_MONITORING"
+  status      = "ENABLED"
+
+  additional_configuration {
+    name   = "ECS_FARGATE_AGENT_MANAGEMENT"
+    status = "ENABLED"
+  }
+  additional_configuration {
+    name   = "EC2_AGENT_MANAGEMENT"
+    status = "DISABLED"
+  }
+  additional_configuration {
+    name   = "EKS_ADDON_MANAGEMENT"
+    status = "DISABLED"
+  }
+}
+
 data "aws_iam_policy_document" "alerts_from_events" {
   statement {
     sid       = "AllowEventBridgeGuardDuty"

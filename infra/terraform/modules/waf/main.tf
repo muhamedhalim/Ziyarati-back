@@ -45,6 +45,9 @@ locals {
   # paths). They are authenticated per key and rate-limited per key in-app,
   # and every WAF rate rule still applies to them.
   ip_reputation_exempt_prefix = "/api/v1/integrations/"
+
+  # SIA-13: the SQLi / Linux groups enforce only with the ACL in block mode AND their own flag.
+  extended_blocking = local.blocking && var.extended_rule_groups_block
 }
 
 resource "aws_wafv2_web_acl" "this" {
@@ -723,6 +726,223 @@ resource "aws_wafv2_web_acl" "this" {
     }
   }
 
+  # ── SIA-13: extended coverage (var.extended_rule_groups) ──────────────────
+  # 0. Manual block list (incident response: add an address to the IP set, no ACL edit needed).
+  dynamic "rule" {
+    for_each = var.extended_rule_groups ? [1] : []
+    content {
+      name     = "manual-block-ip"
+      priority = 5
+
+      action {
+        block {}
+      }
+
+      statement {
+        ip_set_reference_statement {
+          arn = aws_wafv2_ip_set.manual_block[0].arn
+        }
+      }
+
+      visibility_config {
+        cloudwatch_metrics_enabled = true
+        metric_name                = "${var.name}-manual-block-ip"
+        sampled_requests_enabled   = true
+      }
+    }
+  }
+
+  # 3b/3c. SQL injection and Linux/POSIX (LFI, shell) signatures. Webhooks are scoped out like
+  # the common set (provider payloads trip signatures; they are HMAC-verified in-app). COUNT
+  # until var.extended_rule_groups_block, which is flipped after 14 days of clean Count logs.
+  dynamic "rule" {
+    for_each = var.extended_rule_groups ? {
+      "aws-sqli"  = { priority = 32, group = "AWSManagedRulesSQLiRuleSet" }
+      "aws-linux" = { priority = 34, group = "AWSManagedRulesLinuxRuleSet" }
+    } : {}
+    content {
+      name     = rule.key
+      priority = rule.value.priority
+
+      override_action {
+        dynamic "none" {
+          for_each = local.extended_blocking ? [1] : []
+          content {}
+        }
+        dynamic "count" {
+          for_each = local.extended_blocking ? [] : [1]
+          content {}
+        }
+      }
+
+      statement {
+        managed_rule_group_statement {
+          vendor_name = "AWS"
+          name        = rule.value.group
+
+          scope_down_statement {
+            not_statement {
+              statement {
+                or_statement {
+                  dynamic "statement" {
+                    for_each = local.webhook_prefixes
+                    content {
+                      byte_match_statement {
+                        search_string         = statement.value
+                        positional_constraint = "STARTS_WITH"
+                        field_to_match {
+                          uri_path {}
+                        }
+                        text_transformation {
+                          priority = 0
+                          type     = "NONE"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      visibility_config {
+        cloudwatch_metrics_enabled = true
+        metric_name                = "${var.name}-${rule.key}"
+        sampled_requests_enabled   = true
+      }
+    }
+  }
+
+  # 3d. Anonymous IP (VPN, Tor, hosting providers): ALWAYS COUNT. REST arrives from Vercel's
+  # hosting egress, so this list is a signal for investigations, never a block.
+  dynamic "rule" {
+    for_each = var.extended_rule_groups ? [1] : []
+    content {
+      name     = "aws-anonymous-ip"
+      priority = 36
+
+      override_action {
+        count {}
+      }
+
+      statement {
+        managed_rule_group_statement {
+          vendor_name = "AWS"
+          name        = "AWSManagedRulesAnonymousIpList"
+        }
+      }
+
+      visibility_config {
+        cloudwatch_metrics_enabled = true
+        metric_name                = "${var.name}-anonymous-ip"
+        sampled_requests_enabled   = true
+      }
+    }
+  }
+
+  # 3e. Bot Control (common level, paid add-on) scoped to sign-in/sign-up and public booking
+  # paths, COUNT only. Off unless var.bot_control.
+  dynamic "rule" {
+    for_each = var.extended_rule_groups && var.bot_control ? [1] : []
+    content {
+      name     = "aws-bot-control"
+      priority = 38
+
+      override_action {
+        count {}
+      }
+
+      statement {
+        managed_rule_group_statement {
+          vendor_name = "AWS"
+          name        = "AWSManagedRulesBotControlRuleSet"
+
+          managed_rule_group_configs {
+            aws_managed_rules_bot_control_rule_set {
+              inspection_level = "COMMON"
+            }
+          }
+
+          scope_down_statement {
+            or_statement {
+              dynamic "statement" {
+                for_each = ["/api/v1/auth/", "/api/v1/public/"]
+                content {
+                  byte_match_statement {
+                    search_string         = statement.value
+                    positional_constraint = "STARTS_WITH"
+                    field_to_match {
+                      uri_path {}
+                    }
+                    text_transformation {
+                      priority = 0
+                      type     = "LOWERCASE"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      visibility_config {
+        cloudwatch_metrics_enabled = true
+        metric_name                = "${var.name}-bot-control"
+        sampled_requests_enabled   = true
+      }
+    }
+  }
+
+  # 9. Webhook monitor: webhooks skip the signature rules, so a flood on those paths is counted
+  # (never blocked: a provider retry storm must not lose events) and alarmed below.
+  dynamic "rule" {
+    for_each = var.extended_rule_groups ? [1] : []
+    content {
+      name     = "rate-webhook-monitor"
+      priority = 90
+
+      action {
+        count {}
+      }
+
+      statement {
+        rate_based_statement {
+          limit              = var.rate_limit_webhook_monitor_per_5min
+          aggregate_key_type = "IP"
+
+          scope_down_statement {
+            or_statement {
+              dynamic "statement" {
+                for_each = local.webhook_prefixes
+                content {
+                  byte_match_statement {
+                    search_string         = statement.value
+                    positional_constraint = "STARTS_WITH"
+                    field_to_match {
+                      uri_path {}
+                    }
+                    text_transformation {
+                      priority = 0
+                      type     = "NONE"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      visibility_config {
+        cloudwatch_metrics_enabled = true
+        metric_name                = "${var.name}-rate-webhook-monitor"
+        sampled_requests_enabled   = true
+      }
+    }
+  }
   visibility_config {
     cloudwatch_metrics_enabled = true
     metric_name                = "${var.name}-api-acl"
@@ -786,3 +1006,35 @@ resource "aws_wafv2_web_acl_logging_configuration" "this" {
     }
   }
 }
+
+# -- SIA-13: manual block list + webhook flood alarm -------------------------
+resource "aws_wafv2_ip_set" "manual_block" {
+  count = var.extended_rule_groups ? 1 : 0
+
+  name               = "${var.name}-manual-block"
+  description        = "Addresses blocked by hand during an incident (SIA-13)"
+  scope              = "REGIONAL"
+  ip_address_version = "IPV4"
+  addresses          = var.manual_block_cidrs
+  tags               = local.tags
+}
+
+resource "aws_cloudwatch_metric_alarm" "webhook_flood" {
+  count = var.extended_rule_groups && var.enable_alarms ? 1 : 0
+
+  alarm_name          = "${var.name}-waf-webhook-flood"
+  alarm_description   = "SIA-13: one address exceeded the webhook monitor rate (counted, not blocked). Check the WAF log for the source and the provider status page."
+  namespace           = "AWS/WAFV2"
+  metric_name         = "CountedRequests"
+  dimensions          = { WebACL = aws_wafv2_web_acl.this.name, Region = data.aws_region.current.region, Rule = "${var.name}-rate-webhook-monitor" }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [var.alarm_topic_arn]
+  tags                = local.tags
+}
+
+data "aws_region" "current" {}

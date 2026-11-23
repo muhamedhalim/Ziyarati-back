@@ -68,3 +68,40 @@ run "alb_pins_xff_mode_and_modern_tls" {
     error_message = "ALB is the only public entry point and must log access"
   }
 }
+
+run "only_the_api_host_reaches_the_application" {
+  command = plan
+
+  assert {
+    condition     = one(aws_lb_listener.https.default_action).type == "fixed-response" && one(one(aws_lb_listener.https.default_action).fixed_response).status_code == "404"
+    error_message = "SIA-15: the HTTPS default action must be a fixed 404, never a forward"
+  }
+
+  assert {
+    condition     = one(aws_lb_listener_rule.api_host.action).type == "forward"
+    error_message = "SIA-15: the host rule must forward to the API target group"
+  }
+
+  assert {
+    condition     = toset(one(one(aws_lb_listener_rule.api_host.condition).host_header).values) == toset(["api.example.test"])
+    error_message = "SIA-15: by default only api_domain is forwarded"
+  }
+
+  assert {
+    condition     = aws_lb_target_group.api.health_check[0].path == "/api/v1/health"
+    error_message = "The target-group health check bypasses the listener and must keep using liveness"
+  }
+}
+
+run "extra_host_headers_are_opt_in" {
+  command = plan
+
+  variables {
+    additional_host_headers = ["api2.example.test"]
+  }
+
+  assert {
+    condition     = toset(one(one(aws_lb_listener_rule.api_host.condition).host_header).values) == toset(["api.example.test", "api2.example.test"])
+    error_message = "additional_host_headers must be appended to api_domain"
+  }
+}

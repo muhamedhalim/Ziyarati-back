@@ -186,3 +186,31 @@ resource "aws_secretsmanager_secret_policy" "readonly" {
   secret_arn = aws_secretsmanager_secret.readonly.arn
   policy     = data.aws_iam_policy_document.readonly_secret.json
 }
+
+# -- SIA-23: patch management -------------------------------------------------
+# The host is pinned to its first AMI (ignore_changes above), so OS updates come from SSM Patch
+# Manager instead: AWS-RunPatchBaseline (Install) with the AWS default AL2023 baseline, daily. The
+# host is powered on demand (infra/scripts/db-access-power.sh); State Manager runs a missed
+# association when the instance next comes online, so every start brings it up to date. NoReboot:
+# an operator tunnel is never cut by a patch; a kernel update takes effect at the next start.
+resource "aws_ssm_association" "patch" {
+  count = var.enable_patching ? 1 : 0
+
+  name                        = "AWS-RunPatchBaseline"
+  association_name            = "${var.name}-dbaccess-patch"
+  schedule_expression         = "rate(1 day)"
+  apply_only_at_cron_interval = false
+  compliance_severity         = "HIGH"
+  max_concurrency             = "1"
+  max_errors                  = "1"
+
+  parameters = {
+    Operation    = "Install"
+    RebootOption = "NoReboot"
+  }
+
+  targets {
+    key    = "InstanceIds"
+    values = [aws_instance.this.id]
+  }
+}

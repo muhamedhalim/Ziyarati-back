@@ -376,3 +376,24 @@ run "external_health_check_needs_at_least_three_locations" {
 
   expect_failures = [var.external_health_check_regions]
 }
+
+# 019 audit (SIA-03/12/13/14/15/18/19/21): every new switch on at once, as the production tfvars
+# sets them. The run passes only if the whole stack still PLANS with them (wiring, types, count/
+# for_each over sensitive values, validations); each control's content is asserted in its own
+# module's tests.
+run "sia_019_production_switches_plan_together" {
+  command = plan
+
+  variables {
+    enable_paging                 = true
+    paging_endpoints              = [{ protocol = "sms", endpoint = "+15555550100" }]
+    enable_runtime_monitoring     = true
+    enable_detection_services     = true
+    waf_extended_rule_groups      = true
+    enable_data_subnet_nacl       = true
+    enable_dns_firewall           = true
+    restrict_api_version_purge    = true
+    log_retention_days            = 90
+    alb_access_log_retention_days = 90
+  }
+}

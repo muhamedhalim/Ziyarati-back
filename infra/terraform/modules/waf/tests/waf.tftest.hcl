@@ -278,3 +278,74 @@ run "staged_block_rejects_an_unknown_rule_name" {
 
   expect_failures = [var.rate_rules_block_only]
 }
+
+# SIA-13: extended coverage is off by default (nothing changes for an existing ACL).
+run "sia13_extended_groups_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length([for r in aws_wafv2_web_acl.this.rule : r.name if contains(["aws-sqli", "aws-linux", "aws-anonymous-ip", "manual-block-ip", "rate-webhook-monitor"], r.name)]) == 0
+    error_message = "SIA-13 rules must not appear unless extended_rule_groups = true"
+  }
+}
+
+run "sia13_extended_groups_start_in_count" {
+  command = plan
+
+  variables {
+    mode                 = "block"
+    extended_rule_groups = true
+    alarm_topic_arn      = "arn:aws:sns:me-central-1:123456789012:alerts"
+    enable_alarms        = true
+  }
+
+  assert {
+    condition     = toset([for r in aws_wafv2_web_acl.this.rule : r.name if contains(["aws-sqli", "aws-linux", "aws-anonymous-ip", "manual-block-ip", "rate-webhook-monitor"], r.name)]) == toset(["aws-sqli", "aws-linux", "aws-anonymous-ip", "manual-block-ip", "rate-webhook-monitor"])
+    error_message = "SIA-13: SQLi, Linux, anonymous-IP, manual block and webhook monitor rules expected"
+  }
+
+  assert {
+    condition     = alltrue([for r in aws_wafv2_web_acl.this.rule : length(r.override_action[0].count) == 1 if contains(["aws-sqli", "aws-linux", "aws-anonymous-ip"], r.name)])
+    error_message = "SIA-13: the new managed groups must start in COUNT even with mode = block"
+  }
+
+  assert {
+    condition     = alltrue([for r in aws_wafv2_web_acl.this.rule : strcontains(jsonencode(r.statement[0].managed_rule_group_statement[0].scope_down_statement), "/api/v1/payments/webhooks/") if contains(["aws-sqli", "aws-linux"], r.name)])
+    error_message = "SIA-13: webhooks must be scoped out of the signature groups"
+  }
+
+  assert {
+    condition     = alltrue([for r in aws_wafv2_web_acl.this.rule : length(r.action[0].count) == 1 if r.name == "rate-webhook-monitor"])
+    error_message = "SIA-13: the webhook monitor counts, never blocks"
+  }
+
+  assert {
+    condition     = alltrue([for r in aws_wafv2_web_acl.this.rule : length(r.action[0].block) == 1 && r.priority < 10 if r.name == "manual-block-ip"])
+    error_message = "SIA-13: the manual block list must block and run first"
+  }
+
+  assert {
+    condition     = length(aws_wafv2_ip_set.manual_block) == 1 && length(aws_cloudwatch_metric_alarm.webhook_flood) == 1
+    error_message = "SIA-13: IP set and webhook flood alarm expected"
+  }
+}
+
+run "sia13_enforcement_needs_its_own_flag_and_block_mode" {
+  command = plan
+
+  variables {
+    mode                       = "block"
+    extended_rule_groups       = true
+    extended_rule_groups_block = true
+  }
+
+  assert {
+    condition     = alltrue([for r in aws_wafv2_web_acl.this.rule : length(r.override_action[0].none) == 1 if contains(["aws-sqli", "aws-linux"], r.name)])
+    error_message = "SIA-13: extended_rule_groups_block + block mode must enforce SQLi and Linux"
+  }
+
+  assert {
+    condition     = alltrue([for r in aws_wafv2_web_acl.this.rule : length(r.override_action[0].count) == 1 if r.name == "aws-anonymous-ip"])
+    error_message = "SIA-13: anonymous-IP stays COUNT (REST arrives from Vercel hosting egress)"
+  }
+}

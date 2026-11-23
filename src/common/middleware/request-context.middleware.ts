@@ -56,8 +56,21 @@ export function requestContext(
   req.requestId = requestId;
   res.setHeader('X-Request-Id', requestId);
   const revision = getAppRevision();
-  if (revision !== 'unknown') res.setHeader('X-App-Revision', revision);
+  if (revision !== 'unknown') {
+    res.setHeader('X-App-Revision', publicRevision(revision));
+  }
   next();
+}
+
+/**
+ * SIA-22: the public header carries the ABBREVIATED commit id (12 hex characters, what
+ * `git log --abbrev=12` prints): enough for support and partners to name the build, without
+ * publishing the full 40-character SHA on every response. The full value stays in every log line
+ * (`version`) and in `/api/v1/health` for the operator bearer token.
+ */
+export const PUBLIC_REVISION_LENGTH = 12;
+export function publicRevision(revision: string): string {
+  return revision.slice(0, PUBLIC_REVISION_LENGTH);
 }
 
 @Injectable()

@@ -294,3 +294,24 @@ variable "canary_readiness_path" {
   type        = string
   default     = "/api/v1/system/health/readiness"
 }
+
+variable "enable_paging" {
+  description = "SIA-03: create the paging SNS topic and the EventBridge rule that pages on critical-*/sec-* alarms"
+  type        = bool
+  default     = false
+}
+
+variable "paging_endpoints" {
+  description = "SIA-03: paging subscriptions, e.g. [{ protocol = \"sms\", endpoint = \"+9665...\" }] or an https incident-tool URL. Pass with TF_VAR_paging_endpoints (personal data, never committed)."
+  type = list(object({
+    protocol = string
+    endpoint = string
+  }))
+  default   = []
+  sensitive = true
+
+  validation {
+    condition     = alltrue([for e in var.paging_endpoints : contains(["sms", "https", "email", "email-json"], e.protocol)])
+    error_message = "paging_endpoints protocol must be sms, https, email or email-json."
+  }
+}

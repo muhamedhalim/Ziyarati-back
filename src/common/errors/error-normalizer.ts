@@ -13,7 +13,7 @@ export interface NormalizedError {
   statusCode: number;
   code: string;
   message: string | string[];
-  /** Originating error class name, for debugging. */
+  /** Originating error class name outside production; the HTTP reason phrase in production (SIA-22). */
   error: string;
   /** Client-safe metadata — sourced ONLY from `AppError.publicContext`. Goes into the HTTP response. */
   context?: Record<string, unknown>;
@@ -33,6 +33,54 @@ const PRODUCTION_SAFE_ERROR_LABEL = 'Internal Server Error';
  * uses, rather than duplicating them (AI-010, Principle V).
  */
 export function normalizeException(
+  exception: unknown,
+  isProduction: boolean,
+): NormalizedError {
+  const normalized = normalizeExceptionDetailed(exception, isProduction);
+  // SIA-22: production responses never name a class (`NotFoundException`, `AppError`,
+  // `ThrottlerException`): the label is the standard reason phrase for the status. The class name
+  // stays in the server log (`error.type`), and `code` stays the machine-readable contract.
+  return isProduction
+    ? { ...normalized, error: publicErrorLabel(normalized.statusCode) }
+    : normalized;
+}
+
+/** Standard HTTP reason phrase for a status (RFC 9110), never an implementation detail. */
+export function publicErrorLabel(statusCode: number): string {
+  return (
+    REASON_PHRASES[statusCode] ??
+    (statusCode >= 500 ? PRODUCTION_SAFE_ERROR_LABEL : 'Error')
+  );
+}
+
+const REASON_PHRASES: Record<number, string> = {
+  400: 'Bad Request',
+  401: 'Unauthorized',
+  402: 'Payment Required',
+  403: 'Forbidden',
+  404: 'Not Found',
+  405: 'Method Not Allowed',
+  406: 'Not Acceptable',
+  408: 'Request Timeout',
+  409: 'Conflict',
+  410: 'Gone',
+  411: 'Length Required',
+  412: 'Precondition Failed',
+  413: 'Payload Too Large',
+  415: 'Unsupported Media Type',
+  422: 'Unprocessable Entity',
+  423: 'Locked',
+  424: 'Failed Dependency',
+  428: 'Precondition Required',
+  429: 'Too Many Requests',
+  500: 'Internal Server Error',
+  501: 'Not Implemented',
+  502: 'Bad Gateway',
+  503: 'Service Unavailable',
+  504: 'Gateway Timeout',
+};
+
+function normalizeExceptionDetailed(
   exception: unknown,
   isProduction: boolean,
 ): NormalizedError {
@@ -65,7 +113,8 @@ export function normalizeException(
     return {
       statusCode: HttpStatus.CONFLICT,
       code: ErrorCode.CONFLICT,
-      message: 'This record was modified by someone else. Reload and try again.',
+      message:
+        'This record was modified by someone else. Reload and try again.',
       error: 'OptimisticLockVersionMismatchError',
     };
   }
@@ -80,7 +129,8 @@ export function normalizeException(
   // Unknown / unexpected — treat as a bug. Hide details in production: the
   // real message AND the real class name (e.g. TypeError) are dev-only
   // diagnostics; a client never learns anything beyond "something broke."
-  const devErrorName = exception instanceof Error ? exception.constructor.name : 'Error';
+  const devErrorName =
+    exception instanceof Error ? exception.constructor.name : 'Error';
   const devMessage =
     exception instanceof Error ? exception.message : String(exception);
   return {
@@ -117,7 +167,9 @@ function asBodyParserError(exception: unknown): NormalizedError | null {
   };
   const hasBodyParserType =
     typeof e.type === 'string' &&
-    (e.type.startsWith('entity.') || e.type.startsWith('charset.') || e.type.startsWith('encoding.'));
+    (e.type.startsWith('entity.') ||
+      e.type.startsWith('charset.') ||
+      e.type.startsWith('encoding.'));
   // A corrupt compressed body (bad gzip/deflate/brotli stream) reaches us as the raw zlib error, which
   // body-parser stamps with `status: 400, expose: true` but NO `type` (`code: 'Z_DATA_ERROR'`, brotli's
   // `ERR_…`, negative `errno`). Without this it fell through to the 500 branch: a client-controlled input
@@ -132,7 +184,12 @@ function asBodyParserError(exception: unknown): NormalizedError | null {
   if (!hasBodyParserType && !isDecompressionFailure) {
     return null;
   }
-  const status = typeof e.status === 'number' ? e.status : typeof e.statusCode === 'number' ? e.statusCode : 0;
+  const status =
+    typeof e.status === 'number'
+      ? e.status
+      : typeof e.statusCode === 'number'
+        ? e.statusCode
+        : 0;
   if (status < 400 || status >= 500) return null;
 
   return {

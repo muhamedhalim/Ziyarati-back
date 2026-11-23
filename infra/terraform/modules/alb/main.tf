@@ -6,6 +6,9 @@ data "aws_caller_identity" "current" {}
 
 locals {
   tags = merge(var.tags, { Component = "alb" })
+  # Host headers the HTTPS listener forwards to the API (SIA-15). The certificate covers only
+  # api_domain, so any extra name must also be added to the certificate before it can work.
+  allowed_hosts = distinct(concat([var.api_domain], var.additional_host_headers))
 }
 
 
@@ -201,9 +204,36 @@ resource "aws_lb_listener" "https" {
   ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
   certificate_arn   = aws_acm_certificate_validation.api.certificate_arn
 
+  # SIA-15: a request whose Host is not an API hostname (the raw *.elb.amazonaws.com name, an IP,
+  # a forged Host) never reaches the application: it gets a fixed 404 from the ALB itself.
   default_action {
+    type = "fixed-response"
+    fixed_response {
+      content_type = "application/json"
+      message_body = "{\"statusCode\":404,\"error\":\"Not Found\",\"code\":\"NOT_FOUND\"}"
+      status_code  = "404"
+    }
+  }
+  tags = local.tags
+}
+
+# SIA-15: only the API hostname(s) are forwarded. The ALB target-group health check talks to the
+# targets directly (no listener), and the Route 53 health check and the synthetics canary send
+# Host = api_domain, so neither is affected.
+resource "aws_lb_listener_rule" "api_host" {
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 10
+
+  action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.api.arn
   }
+
+  condition {
+    host_header {
+      values = local.allowed_hosts
+    }
+  }
+
   tags = local.tags
 }

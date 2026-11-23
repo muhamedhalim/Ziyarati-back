@@ -53,6 +53,17 @@ variable "access_log_retention_days" {
   default     = 30
 }
 
+variable "additional_host_headers" {
+  description = "Extra Host header values forwarded to the API besides api_domain (SIA-15). Everything else gets a fixed 404."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = length(var.additional_host_headers) <= 4
+    error_message = "A host-header condition takes at most 5 values (api_domain + 4)."
+  }
+}
+
 variable "certificate_validation_timeout" {
   description = "How long apply waits for the operator to add the ACM CNAME in Vercel DNS"
   type        = string

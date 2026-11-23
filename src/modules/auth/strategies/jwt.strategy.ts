@@ -13,12 +13,13 @@ import { AuthenticatedUser } from '../interfaces/authenticated-user.interface';
 import { JwtPayload } from '../interfaces/jwt-payload.interface';
 import { AppError, ErrorCode } from '../../../common/errors';
 import { pickSecretForToken, secretWindow } from '../jwt-secret-window';
+import { sessionlessAccessTokensAllowed } from '../session-id-policy';
 import type { PreloadedTenantRequest } from '../../../core/tenant-context/preloaded-tenant.types';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
   constructor(
-    config: ConfigService,
+    private readonly config: ConfigService,
     private readonly authService: AuthService,
   ) {
     // Primary source: the HttpOnly access_token cookie. In non-production we
@@ -70,6 +71,17 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     if (payload.type !== 'access') {
       throw new AppError(ErrorCode.UNAUTHORIZED, {
         message: 'Invalid token type',
+      });
+    }
+    // SIA-01: the server never mints an access token without `sid` any more, so
+    // one without it can only be forged with the signing secret. Refuse it
+    // instead of skipping the session check below.
+    if (
+      payload.sid === undefined &&
+      !sessionlessAccessTokensAllowed(this.config)
+    ) {
+      throw new AppError(ErrorCode.UNAUTHORIZED, {
+        message: 'Session has ended',
       });
     }
     // A signed, unexpired token is not enough: its session must not have been

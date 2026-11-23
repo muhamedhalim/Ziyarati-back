@@ -311,3 +311,67 @@ variable "db_runtime_role_enabled" {
   type        = bool
   default     = false
 }
+
+variable "restrict_api_version_purge" {
+  description = "SIA-19 / P2-05: only the worker role may delete S3 object versions (infra/docs/STORAGE-PURGE-ROLLOUT.md)"
+  type        = bool
+  default     = false
+}
+
+variable "enable_paging" {
+  description = "SIA-03: paging topic + rule for critical-*/sec-* alarms and GuardDuty >= 7"
+  type        = bool
+  default     = false
+}
+
+variable "paging_endpoints" {
+  description = "SIA-03: paging subscriptions from TF_VAR_paging_endpoints (personal data, never in tfvars)"
+  type = list(object({
+    protocol = string
+    endpoint = string
+  }))
+  default   = []
+  sensitive = true
+}
+
+variable "enable_runtime_monitoring" {
+  description = "SIA-18: GuardDuty Runtime Monitoring for ECS Fargate"
+  type        = bool
+  default     = false
+}
+
+variable "waf_extended_rule_groups" {
+  description = "SIA-13: SQLi, Linux/POSIX and anonymous-IP managed groups + manual block IP set + webhook monitor rule"
+  type        = bool
+  default     = false
+}
+
+variable "waf_extended_rule_groups_block" {
+  description = "SIA-13: true moves the SQLi and Linux/POSIX groups from Count to Block (after 14 days of clean Count logs)"
+  type        = bool
+  default     = false
+}
+
+variable "enable_data_subnet_nacl" {
+  description = "SIA-14: custom NACL on the data subnets (PostgreSQL and Valkey only from the app subnets)"
+  type        = bool
+  default     = false
+}
+
+variable "enable_dns_firewall" {
+  description = "SIA-14: Route 53 Resolver DNS Firewall with the AWS managed threat domain lists"
+  type        = bool
+  default     = false
+}
+
+variable "dns_firewall_action" {
+  description = "SIA-14: ALERT (log only) or BLOCK for the managed threat lists"
+  type        = string
+  default     = "ALERT"
+}
+
+variable "waf_bot_control" {
+  description = "SIA-13: Bot Control common (paid) on auth and public paths, Count only"
+  type        = bool
+  default     = false
+}

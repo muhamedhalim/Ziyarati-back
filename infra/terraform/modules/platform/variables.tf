@@ -395,8 +395,20 @@ variable "enable_air_gapped_backup" {
 }
 
 variable "log_retention_days" {
-  type    = number
-  default = 30
+  description = "CloudWatch retention for the app, WAF, RDS and ElastiCache log groups. SIA-21: production keeps 90 days for investigations."
+  type        = number
+  default     = 30
+}
+
+variable "alb_access_log_retention_days" {
+  description = "SIA-21: days the ALB access logs (S3) are kept. They hold query strings, so keep this bounded."
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = var.alb_access_log_retention_days >= 1 && var.alb_access_log_retention_days <= 400
+    error_message = "alb_access_log_retention_days must be 1..400."
+  }
 }
 
 variable "deletion_protection" {
@@ -564,4 +576,67 @@ variable "enable_cost_allocation_tags" {
   description = "P3-1 / COST-01: activate Project/Environment/Component cost-allocation tags (free; enable from one root per account)."
   type        = bool
   default     = false
+}
+
+variable "enable_paging" {
+  description = "SIA-03: paging SNS topic for critical-*/sec-* alarms and GuardDuty >= 7"
+  type        = bool
+  default     = false
+}
+
+variable "paging_endpoints" {
+  description = "SIA-03: paging subscriptions ({ protocol, endpoint }); pass with TF_VAR_paging_endpoints, never committed"
+  type = list(object({
+    protocol = string
+    endpoint = string
+  }))
+  default   = []
+  sensitive = true
+}
+
+variable "enable_runtime_monitoring" {
+  description = "SIA-18: GuardDuty Runtime Monitoring (ECS Fargate managed agent)"
+  type        = bool
+  default     = false
+}
+
+variable "waf_extended_rule_groups" {
+  description = "SIA-13: SQLi, Linux/POSIX, anonymous-IP groups + manual block IP set + webhook monitor (Count)"
+  type        = bool
+  default     = false
+}
+
+variable "waf_extended_rule_groups_block" {
+  description = "SIA-13: enforce the SQLi and Linux groups (after 14 days of clean Count logs)"
+  type        = bool
+  default     = false
+}
+
+variable "waf_bot_control" {
+  description = "SIA-13: Bot Control common (paid) on auth and public paths, Count only"
+  type        = bool
+  default     = false
+}
+
+variable "enable_data_subnet_nacl" {
+  description = "SIA-14: custom NACL on the data subnets"
+  type        = bool
+  default     = false
+}
+
+variable "enable_dns_firewall" {
+  description = "SIA-14: Route 53 Resolver DNS Firewall with AWS managed threat lists"
+  type        = bool
+  default     = false
+}
+
+variable "dns_firewall_action" {
+  description = "SIA-14: ALERT or BLOCK for the managed threat lists"
+  type        = string
+  default     = "ALERT"
+
+  validation {
+    condition     = contains(["ALERT", "BLOCK"], var.dns_firewall_action)
+    error_message = "dns_firewall_action must be ALERT or BLOCK."
+  }
 }

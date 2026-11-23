@@ -21,3 +21,8 @@ output "external_health_check_regions" {
   description = "Probe locations requested for the external health check (null = AWS default)"
   value       = local.external_health_check_regions
 }
+
+output "paging_topic_arn" {
+  description = "SIA-03 paging topic (null when paging is disabled)"
+  value       = var.enable_paging ? aws_sns_topic.paging[0].arn : null
+}

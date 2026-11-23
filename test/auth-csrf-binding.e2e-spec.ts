@@ -3,8 +3,8 @@
  *
  * Proves: login issues a token bound to the session; a cookie+header pair that matches but was
  * issued for ANOTHER session (the planted-cookie attack) is refused; refresh keeps working and
- * re-issues a token bound to the same session; a legacy unbound token is tolerated during the
- * transition and refused once CSRF_ALLOW_LEGACY_TOKEN=false.
+ * re-issues a token bound to the same session; a legacy unbound token is refused by default
+ * (SIA-17) and tolerated only through the explicit, non-production CSRF_ALLOW_LEGACY_TOKEN=true.
  */
 import './utils/auth-refresh-env.setup';
 
@@ -84,19 +84,20 @@ describe('Session-bound CSRF (T-203)', () => {
     expect(res.status).toBe(403);
   });
 
-  it('refuses a random hex token only when legacy tokens are switched off; tolerates it before', async () => {
+  it('SIA-17: refuses a random hex (unbound) token by default; only the explicit local switch tolerates it', async () => {
     const jar = await loginAndGetJar(e2e, victim.email, victim.password);
     const legacy = randomBytes(32).toString('hex');
 
-    const during = await probe(jar, legacy, legacy);
-    expect(during.status).toBe(401); // transition: accepted by CSRF
+    delete process.env.CSRF_ALLOW_LEGACY_TOKEN;
+    const byDefault = await probe(jar, legacy, legacy);
+    expect(byDefault.status).toBe(403);
+    const bound = await probe(jar, jar.csrf_token, jar.csrf_token);
+    expect(bound.status).toBe(401); // the session-bound token still passes CSRF
 
-    process.env.CSRF_ALLOW_LEGACY_TOKEN = 'false';
+    process.env.CSRF_ALLOW_LEGACY_TOKEN = 'true';
     try {
-      const after = await probe(jar, legacy, legacy);
-      expect(after.status).toBe(403);
-      const bound = await probe(jar, jar.csrf_token, jar.csrf_token);
-      expect(bound.status).toBe(401);
+      const escapeHatch = await probe(jar, legacy, legacy);
+      expect(escapeHatch.status).toBe(401); // NODE_ENV=test: accepted by CSRF
     } finally {
       delete process.env.CSRF_ALLOW_LEGACY_TOKEN;
     }

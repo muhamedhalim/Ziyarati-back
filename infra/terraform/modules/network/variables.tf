@@ -95,3 +95,44 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "enable_data_subnet_nacl" {
+  description = "SIA-14: custom NACL on the data subnets (5432/6379 from app subnets, intra-tier, ephemeral replies)"
+  type        = bool
+  default     = false
+}
+
+variable "enable_data_subnet_accept_logs" {
+  description = "SIA-14: ALL-traffic (ACCEPT + REJECT) flow logs on the data subnets (needs enable_flow_logs)"
+  type        = bool
+  default     = false
+}
+
+variable "enable_dns_firewall" {
+  description = "SIA-14: Route 53 Resolver DNS Firewall (tunnelling + DGA detection, managed lists by id) with query logging"
+  type        = bool
+  default     = false
+}
+
+variable "dns_firewall_action" {
+  description = "SIA-14: ALERT (log only) or BLOCK"
+  type        = string
+  default     = "ALERT"
+
+  validation {
+    condition     = contains(["ALERT", "BLOCK"], var.dns_firewall_action)
+    error_message = "dns_firewall_action must be ALERT or BLOCK."
+  }
+}
+
+variable "dns_firewall_managed_domain_list_ids" {
+  description = "SIA-14: ids of AWS managed DNS Firewall domain lists in this Region (rslvr-fdl-...)"
+  type        = list(string)
+  default     = []
+}
+
+variable "dns_query_log_retention_days" {
+  description = "SIA-14: retention of the Resolver query log group"
+  type        = number
+  default     = 30
+}

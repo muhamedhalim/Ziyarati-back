@@ -156,6 +156,10 @@ app_environment = {
   FIELD_ENCRYPTION_MODE       = "on"
   FIELD_ENCRYPTION_KMS_KEY_ID = "alias/zt-production-patient-identifiers"
 
+  # SIA-17: CSRF tokens must be bound to the session (the code default since SIA-17; pinned so the
+  # intent is visible here). "true" is refused by env validation in production.
+  CSRF_ALLOW_LEGACY_TOKEN = "false"
+
   # MFA rollout (approved policy). NOT ENFORCED while these are commented out.
   # Uncomment ONLY after infra/runbooks/mfa-rollout.md preconditions 1-5 are verified, then
   # Review the plan first - a bare ECS target also pulls in RDS and Tap changes (see the runbook).
@@ -178,9 +182,10 @@ app_environment = {
   # TAP_MERCHANT_ID = "<numeric id>"
 }
 
-# Every key MUST exist in the zt/production/app JSON secret. Copy
-# CREDENTIALS_ENCRYPTION_KEY / JWT_* / META_* from Railway —
-# a new CREDENTIALS_ENCRYPTION_KEY makes stored tenant credentials unreadable.
+# Every key MUST exist in the zt/production/app JSON secret. Values are generated for production and
+# live ONLY in Secrets Manager: never copy them to or from a workstation .env (SIA-01). Rotation:
+# infra/runbooks/secret-rotation.md (JWT_* hard rotation without _PREVIOUS; CREDENTIALS_ENCRYPTION_KEY
+# through CREDENTIALS_ENCRYPTION_KEY_PREVIOUS + re-encryption, or stored tenant credentials become unreadable).
 app_secret_keys = [
   "JWT_ACCESS_SECRET",
   "JWT_REFRESH_SECRET",
@@ -248,3 +253,35 @@ enable_backup_restore_testing = true
 
 # P3-1 / COST-01 (2026-11-14): free; lets Cost Explorer group by Project / Environment / Component (new usage only).
 enable_cost_allocation_tags = true
+
+# ── SIA (019 security & infrastructure audit, 2026-11-23) ────────────────────────────────────────
+# Code-reviewed switches. NOTHING here is live until a reviewed, approved plan is applied
+# (specs/019-security-infrastructure-audit/REMEDIATION-STATUS.md lists the order and checks).
+
+# SIA-03: paging topic + EventBridge rule (critical-*/sec-* alarms, GuardDuty >= 7). Phone numbers or
+# incident-tool URLs are personal/secret: pass them as TF_VAR_paging_endpoints, never in this file.
+enable_paging = true
+
+# SIA-12: Security Hub (FSBP), a scoped AWS Config recorder and Inspector for ECR. No AWS Organizations,
+# no Trusted Advisor. Cost: tens of USD per month at this size.
+enable_detection_services = true
+
+# SIA-13: SQLi, Linux/POSIX and anonymous-IP managed groups, manual block IP set, webhook monitor.
+# All COUNT. After 14 days of WAF logs with no legitimate route matched, set waf_extended_rule_groups_block.
+waf_extended_rule_groups       = true
+waf_extended_rule_groups_block = false
+waf_bot_control                = false # paid add-on; enable after a cost decision (Count only)
+
+# SIA-14: data-tier NACL (5432/6379 from app subnets only) + ACCEPT flow logs on the data subnets, and
+# the Route 53 Resolver DNS Firewall in ALERT (tunnelling + DGA). BLOCK after reviewing the query log.
+enable_data_subnet_nacl = true
+enable_dns_firewall     = true
+dns_firewall_action     = "ALERT"
+
+# SIA-18: GuardDuty Runtime Monitoring with the managed ECS Fargate agent (non-essential sidecar).
+enable_runtime_monitoring = true
+
+# SIA-19 / P2-05: the API role loses s3:DeleteObjectVersion / ListBucketVersions; the worker purges.
+# Code side proven by storage-purge.boundary.spec.ts. Run STORAGE-PURGE-ROLLOUT.md steps 3, 6 and 7
+# around the apply (IAM simulation: API denied, worker allowed). Rollback: false + apply.
+restrict_api_version_purge = true

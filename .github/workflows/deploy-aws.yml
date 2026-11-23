@@ -210,15 +210,25 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      # SIA-06: a human released this deploy. Either GitHub recorded a reviewer approval of the
+      # `production` environment for this run, or the run was started by hand (workflow_dispatch).
+      # A push whose reviewer gate is not enforced (private repository on a plan that ignores
+      # environment rules) stops here, before any AWS credential is issued.
+      - name: release approval (SIA-06)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash infra/scripts/require-release-approval.sh production
+
       # P1-8 / CICD-04: the security scan (CodeQL, Trivy, gitleaks history) of THIS commit must be green.
       # Skipped for a rollback of an already-deployed image. SECURITY_SCAN_GATE=warn (repository variable)
-      # downgrades it to a warning in an emergency.
+      # downgrades it to a warning in an emergency. SIA-06: honoured ONLY on a manual (workflow_dispatch)
+      # run; an automatic push deploy always enforces, so editing a variable cannot open the gate.
       - name: security scan of this commit is green
         if: ${{ inputs.image_tag == '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          SECURITY_SCAN_GATE: ${{ vars.SECURITY_SCAN_GATE || 'enforce' }}
+          SECURITY_SCAN_GATE: ${{ github.event_name == 'workflow_dispatch' && vars.SECURITY_SCAN_GATE || 'enforce' }}
         run: bash infra/scripts/require-security-scan.sh "${GITHUB_SHA}"
 
       # Residency plan section 16. Skipped for a rollback so a regressed evidence item can never
@@ -287,10 +297,11 @@ jobs:
       - name: Migrate + deploy + verify + smoke
         env:
           # New image: block on CRITICAL findings. Redeploying an existing tag (rollback) is never blocked.
-          # P2-8: HIGH findings vs infra/scripts/ecr-high-allowlist.txt. Starts at warn; set the repository variable
-          # IMAGE_HIGH_GATE=enforce once a warn run shows no unexpected findings.
-          IMAGE_HIGH_GATE: ${{ vars.IMAGE_HIGH_GATE || 'warn' }}
-          IMAGE_SCAN_GATE: ${{ inputs.image_tag != '' && 'skip' || (vars.ALLOW_CRITICAL_IMAGE_FINDINGS == 'true' && 'warn' || 'enforce') }}
+          # P2-8 / SIA-18: HIGH findings vs infra/scripts/ecr-high-allowlist.txt are ENFORCED (an unavoidable
+          # finding goes on the allow-list with a reason and an expiry). SIA-06: the downgrade variables
+          # (IMAGE_HIGH_GATE=warn|off, ALLOW_CRITICAL_IMAGE_FINDINGS=true) are honoured only on a manual run.
+          IMAGE_HIGH_GATE: ${{ github.event_name == 'workflow_dispatch' && vars.IMAGE_HIGH_GATE || 'enforce' }}
+          IMAGE_SCAN_GATE: ${{ inputs.image_tag != '' && 'skip' || (github.event_name == 'workflow_dispatch' && vars.ALLOW_CRITICAL_IMAGE_FINDINGS == 'true' && 'warn' || 'enforce') }}
           # The digest this run pushed; ecs-deploy.sh requires ECR and ECS to agree with it.
           EXPECTED_IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
           # Overall deadline for the ECS rollout wait (wait-ecs-rollout.sh). Default 900s; the old

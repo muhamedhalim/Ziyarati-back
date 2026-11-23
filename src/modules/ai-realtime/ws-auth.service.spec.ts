@@ -12,6 +12,8 @@ import { createMockConfigService } from '../../../test/utils/mock-factories';
  * finding's threat model describes (an anonymous guest's socket). No
  * existing unit spec covered it before this feature (research.md D4).
  */
+const LIVE_SID = '66666666-6666-4666-8666-666666666666';
+
 describe('WsAuthService', () => {
   let jwt: JwtService;
   let auth: { buildAuthenticatedUser: jest.Mock; isSessionLive: jest.Mock };
@@ -26,7 +28,10 @@ describe('WsAuthService', () => {
 
   beforeEach(() => {
     jwt = new JwtService({});
-    auth = { buildAuthenticatedUser: jest.fn(), isSessionLive: jest.fn() };
+    auth = {
+      buildAuthenticatedUser: jest.fn(),
+      isSessionLive: jest.fn().mockResolvedValue(true),
+    };
   });
 
   describe('authenticate', () => {
@@ -75,12 +80,29 @@ describe('WsAuthService', () => {
         permissions: [],
       });
       const token = await jwt.signAsync(
-        { sub: 'user-1', tenantId: 'tenant-1', type: 'access' },
+        { sub: 'user-1', tenantId: 'tenant-1', type: 'access', sid: LIVE_SID },
         { secret: 'test-secret' },
       );
       const result = await service.authenticate(socketWith({ token }));
       expect(auth.buildAuthenticatedUser).toHaveBeenCalledWith('user-1');
       expect(result).toMatchObject({ id: 'user-1', tenantId: 'tenant-1' });
+    });
+
+    it('SIA-01: refuses a correctly signed staff token without sid', async () => {
+      const service = new WsAuthService(
+        jwt,
+        createMockConfigService({ JWT_ACCESS_SECRET: 'test-secret' }) as never,
+        auth as never,
+      );
+      const token = await jwt.signAsync(
+        { sub: 'user-1', tenantId: 'tenant-1', type: 'access' },
+        { secret: 'test-secret' },
+      );
+      await expect(service.authenticate(socketWith({ token }))).rejects.toThrow(
+        'Session has ended',
+      );
+      expect(auth.isSessionLive).not.toHaveBeenCalled();
+      expect(auth.buildAuthenticatedUser).not.toHaveBeenCalled();
     });
 
     it('SEC-02: refuses an access token whose session was logged out, and admits a live one', async () => {
@@ -166,7 +188,7 @@ describe('WsAuthService', () => {
         auth as never,
       );
       const token = await jwt.signAsync(
-        { sub: 'user-1', type: 'access' },
+        { sub: 'user-1', type: 'access', sid: LIVE_SID },
         { secret: 'test-secret' },
       );
       await expect(service.authenticate(socketWith({ token }))).rejects.toThrow(
@@ -227,7 +249,7 @@ describe('WsAuthService', () => {
         auth as never,
       );
       const superAdmin = await jwt.signAsync(
-        { sub: 'admin-1', tenantId: null, type: 'access' },
+        { sub: 'admin-1', tenantId: null, type: 'access', sid: LIVE_SID },
         { secret: 'test-secret' },
       );
       const guest = await jwt.signAsync(guestClaims, { secret: 'test-secret' });
@@ -254,7 +276,7 @@ describe('WsAuthService', () => {
         auth as never,
       );
       const stale = await jwt.signAsync(
-        { sub: 'user-1', tenantId: 'tenant-1', type: 'access' },
+        { sub: 'user-1', tenantId: 'tenant-1', type: 'access', sid: LIVE_SID },
         { secret: 'a-rotated-secret' },
       );
       const guest = await jwt.signAsync(guestClaims, { secret: 'test-secret' });
@@ -277,7 +299,7 @@ describe('WsAuthService', () => {
       );
       auth.buildAuthenticatedUser.mockRejectedValueOnce(new Error('gone'));
       const deactivated = await jwt.signAsync(
-        { sub: 'user-1', tenantId: 'tenant-1', type: 'access' },
+        { sub: 'user-1', tenantId: 'tenant-1', type: 'access', sid: LIVE_SID },
         { secret: 'test-secret' },
       );
       const guest = await jwt.signAsync(guestClaims, { secret: 'test-secret' });
@@ -305,7 +327,7 @@ describe('WsAuthService', () => {
         permissions: [],
       });
       const access = await jwt.signAsync(
-        { sub: 'user-1', tenantId: 'tenant-1', type: 'access' },
+        { sub: 'user-1', tenantId: 'tenant-1', type: 'access', sid: LIVE_SID },
         { secret: 'test-secret' },
       );
       const guest = await jwt.signAsync(guestClaims, { secret: 'test-secret' });
@@ -331,7 +353,7 @@ describe('WsAuthService', () => {
         auth as never,
       );
       const superAdmin = await jwt.signAsync(
-        { sub: 'admin-1', tenantId: null, type: 'access' },
+        { sub: 'admin-1', tenantId: null, type: 'access', sid: LIVE_SID },
         { secret: 'test-secret' },
       );
       const forged = await jwt.signAsync(
@@ -464,7 +486,7 @@ describe('WsAuthService', () => {
         permissions: ['p'],
       });
       const token = await jwt.signAsync(
-        { sub: 'user-1', tenantId: 'tenant-1', type: 'access' },
+        { sub: 'user-1', tenantId: 'tenant-1', type: 'access', sid: LIVE_SID },
         { secret: 'test-secret', expiresIn: 900 },
       );
       const { exp } = jwt.decode(token) as { exp: number };

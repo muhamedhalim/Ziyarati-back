@@ -22,6 +22,7 @@
     "migration:generate": "node -r dotenv/config ./node_modules/typeorm/cli.js migration:generate -d dist/src/config/data-source.js",
     "retention:run": "node dist/src/retention-run.js",
     "field-encryption": "node dist/src/field-encryption-run.js",
+    "credentials:reencrypt": "node dist/src/credentials-reencrypt.js",
     "tenant:offboard": "node dist/src/tenant-offboard.js",
     "trial-plans:cleanup": "node dist/src/trial-plan-cleanup-run.js",
     "demo-data:reset": "node dist/src/demo-data-reset-run.js",

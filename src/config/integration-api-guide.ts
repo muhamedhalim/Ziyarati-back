@@ -66,7 +66,7 @@ HTTPS + JSON. No database access and no internal knowledge is needed.
 - Send a correlation id with \`X-Request-Id\` (1–128 characters of \`A-Za-z0-9._:-\`)
   and it is echoed back; any other value is replaced by a generated one. Every
   response carries \`X-Request-Id\` — quote it to support. When the platform build
-  is known, responses also carry \`X-App-Revision\` (the deployed commit id).
+  is known, responses also carry \`X-App-Revision\` (the deployed commit id, abbreviated to 12 characters).
 - Field naming is per resource and is **not** uniform: customers use
   \`snake_case\` (\`full_name\`), services / staff / appointments use
   \`camelCase\` (\`durationMinutes\`). Use the exact names listed below.

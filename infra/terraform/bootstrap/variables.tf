@@ -68,3 +68,15 @@ variable "operator_source_ips" {
     error_message = "operator_source_ips must be valid CIDR blocks."
   }
 }
+
+variable "operator_guardrails" {
+  description = "SIA-12: explicit Deny on the operator role for audit/detection disable actions and for Regions outside approved_regions + us-east-1"
+  type        = bool
+  default     = true
+}
+
+variable "operator_extra_regions" {
+  description = "SIA-12: Regions the operator role may use besides approved_regions and us-east-1"
+  type        = list(string)
+  default     = []
+}

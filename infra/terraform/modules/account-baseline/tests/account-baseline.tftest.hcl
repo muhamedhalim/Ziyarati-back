@@ -305,3 +305,38 @@ run "p3_cost_allocation_tags_when_enabled" {
     error_message = "Project, Environment and Component must be activated"
   }
 }
+
+# SIA-18 / SIA-03: runtime monitoring for Fargate only, and GuardDuty >= 7 also pages.
+run "sia18_runtime_monitoring_fargate_agent_only" {
+  command = plan
+
+  variables {
+    enable_runtime_monitoring = true
+    enable_paging             = true
+    paging_topic_arn          = "arn:aws:sns:me-central-1:123456789012:zt-test-paging"
+  }
+
+  assert {
+    condition = (
+      aws_guardduty_detector_feature.runtime_monitoring[0].name == "RUNTIME_MONITORING" &&
+      aws_guardduty_detector_feature.runtime_monitoring[0].status == "ENABLED" &&
+      anytrue([for c in aws_guardduty_detector_feature.runtime_monitoring[0].additional_configuration : c.name == "ECS_FARGATE_AGENT_MANAGEMENT" && c.status == "ENABLED"]) &&
+      anytrue([for c in aws_guardduty_detector_feature.runtime_monitoring[0].additional_configuration : c.name == "EC2_AGENT_MANAGEMENT" && c.status == "DISABLED"])
+    )
+    error_message = "SIA-18: runtime monitoring with the managed Fargate agent, no EC2 agent"
+  }
+
+  assert {
+    condition     = aws_cloudwatch_event_target.guardduty_paging[0].arn == "arn:aws:sns:me-central-1:123456789012:zt-test-paging"
+    error_message = "SIA-03: GuardDuty high findings must also reach the paging topic"
+  }
+}
+
+run "sia18_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(aws_guardduty_detector_feature.runtime_monitoring) == 0 && length(aws_cloudwatch_event_target.guardduty_paging) == 0
+    error_message = "runtime monitoring and paging are opt-in"
+  }
+}

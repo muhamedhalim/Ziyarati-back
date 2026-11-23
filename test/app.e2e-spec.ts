@@ -5,9 +5,12 @@ import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
 import { AllExceptionsFilter } from './../src/common/filters/all-exceptions.filter';
 import { advertisedApiDocs } from './../src/config/api-docs';
+import { rootRouteHandler } from './../src/config/root-route';
 
 // Both documentation flags on, so the payload below is the same whatever NODE_ENV this suite runs under.
-const bothDocsOn = { get: () => 'true' } as unknown as Parameters<typeof advertisedApiDocs>[0];
+const bothDocsOn = {
+  get: (key: string) => (key === 'NODE_ENV' ? 'development' : 'true'),
+} as unknown as Parameters<typeof advertisedApiDocs>[0];
 
 /**
  * VAL-001′ — rewritten against the REAL running contract (main.ts), not the
@@ -48,17 +51,8 @@ describe('root route + api/v1 contract (FND-005 / VAL-001′)', () => {
         timestamp: new Date().toISOString(),
       });
     });
-    app.use('/', (_req, res, next) => {
-      if (_req.method === 'GET' && _req.url === '/') {
-        return res.status(200).json({
-          status: 'ok',
-          message: 'Clinic SaaS API is running',
-          ...advertisedApiDocs(bothDocsOn),
-          health: '/api/v1/health',
-        });
-      }
-      next();
-    });
+    // The SAME handler main.ts mounts (SIA-22), configured as a non-production stack with both docs on.
+    app.use('/', rootRouteHandler(bothDocsOn));
 
     await app.init();
   });
@@ -67,7 +61,7 @@ describe('root route + api/v1 contract (FND-005 / VAL-001′)', () => {
     await app.close();
   });
 
-  it('GET / resolves via main.ts\'s raw handler only — no duplicate/conflicting starter registration', async () => {
+  it("GET / resolves via main.ts's raw handler only — no duplicate/conflicting starter registration", async () => {
     const res = await request(app.getHttpServer()).get('/').expect(200);
     expect(res.body).toEqual({
       status: 'ok',
@@ -77,6 +71,29 @@ describe('root route + api/v1 contract (FND-005 / VAL-001′)', () => {
       integrationDocs: '/docs/integrations',
       health: '/api/v1/health',
     });
+  });
+
+  it('SIA-22: in production GET / falls through to the canonical 404 (no banner)', async () => {
+    const prod = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+    const prodApp = prod.createNestApplication();
+    prodApp.useGlobalFilters(new AllExceptionsFilter());
+    prodApp.setGlobalPrefix('api/v1');
+    prodApp.use(
+      '/',
+      rootRouteHandler({
+        get: (k: string) => (k === 'NODE_ENV' ? 'production' : undefined),
+      } as never),
+    );
+    await prodApp.init();
+    try {
+      const res = await request(prodApp.getHttpServer()).get('/').expect(404);
+      expect(JSON.stringify(res.body)).not.toContain('Clinic SaaS API');
+      expect(res.body.code).toBe('NOT_FOUND');
+    } finally {
+      await prodApp.close();
+    }
   });
 
   it('GET /api/v1/health is public and reports ok', async () => {

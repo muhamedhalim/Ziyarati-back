@@ -97,9 +97,10 @@ export class CsrfGuard implements CanActivate {
    * T-203 / F-17: the token must be one the server issued for THIS session. The session id is
    * the verified access token's `sid` (set by JwtStrategy) or, where no principal exists yet
    * (refresh), the `sid` claim of the access cookie. With no session id to bind to, the plain
-   * double-submit result stands. Legacy unbound tokens (issued before this shipped) are accepted
-   * only while `CSRF_ALLOW_LEGACY_TOKEN` is not `false`; set it to `false` once every old session
-   * has been refreshed (one refresh-token lifetime) to make binding mandatory.
+   * double-submit result stands. SIA-17: binding is mandatory. Legacy unbound tokens (issued
+   * before binding shipped; every such session has long since refreshed) are refused unless
+   * `CSRF_ALLOW_LEGACY_TOKEN=true`, a local-tooling escape hatch the env schema refuses in
+   * production and that is ignored here whenever NODE_ENV is production.
    */
   private sessionBindingHolds(
     req: Request,
@@ -112,7 +113,10 @@ export class CsrfGuard implements CanActivate {
       unverifiedSid(cookies[CookieService.ACCESS_COOKIE]);
     if (!sid) return true;
     if (!isBoundCsrfToken(cookieToken)) {
-      if (this.config.get<string>('CSRF_ALLOW_LEGACY_TOKEN') === 'false') {
+      const legacyAllowed =
+        this.config.get<string>('CSRF_ALLOW_LEGACY_TOKEN') === 'true' &&
+        this.config.get<string>('NODE_ENV') !== 'production';
+      if (!legacyAllowed) {
         throw new ForbiddenException('CSRF token missing or invalid');
       }
       return true;

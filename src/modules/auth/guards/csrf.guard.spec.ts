@@ -142,12 +142,16 @@ describe('CsrfGuard (double-submit cookie)', () => {
 
   describe('session binding (T-203 / F-17)', () => {
     const SECRET = 'jwt-access-secret';
-    const makeGuard = (allowLegacy?: string) => {
+    const makeGuard = (allowLegacy?: string, nodeEnv?: string) => {
       const r = createMockReflector();
       r.getAllAndOverride.mockReturnValue(false);
       const config = {
         get: (k: string) =>
-          k === 'CSRF_ALLOW_LEGACY_TOKEN' ? allowLegacy : undefined,
+          k === 'CSRF_ALLOW_LEGACY_TOKEN'
+            ? allowLegacy
+            : k === 'NODE_ENV'
+              ? nodeEnv
+              : undefined,
         getOrThrow: () => SECRET,
       };
       return new CsrfGuard(r as unknown as Reflector, config as never);
@@ -190,11 +194,23 @@ describe('CsrfGuard (double-submit cookie)', () => {
       ).toThrow(ForbiddenException);
     });
 
-    it('accepts a legacy unbound token during the transition, refuses it once CSRF_ALLOW_LEGACY_TOKEN=false', () => {
+    it('SIA-17: refuses a legacy unbound token by default and with CSRF_ALLOW_LEGACY_TOKEN=false', () => {
       const legacy = 'a'.repeat(64);
-      expect(makeGuard().canActivate(reqWith(legacy, 'sid-1'))).toBe(true);
+      expect(() => makeGuard().canActivate(reqWith(legacy, 'sid-1'))).toThrow(
+        ForbiddenException,
+      );
       expect(() =>
         makeGuard('false').canActivate(reqWith(legacy, 'sid-1')),
+      ).toThrow(ForbiddenException);
+    });
+
+    it('SIA-17: CSRF_ALLOW_LEGACY_TOKEN=true re-opens the legacy path outside production only', () => {
+      const legacy = 'a'.repeat(64);
+      expect(
+        makeGuard('true', 'development').canActivate(reqWith(legacy, 'sid-1')),
+      ).toBe(true);
+      expect(() =>
+        makeGuard('true', 'production').canActivate(reqWith(legacy, 'sid-1')),
       ).toThrow(ForbiddenException);
     });
   });

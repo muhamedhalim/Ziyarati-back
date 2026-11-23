@@ -107,12 +107,25 @@ for (const u of users) {
   const tn = u.t ? tenant.get(u.t) : null;
   if (u.t && !tn) continue; // user of a tenant that is not a lab tenant
   const tp = u.t ? pairs.get(u.t) : null;
-  const token = jwt.sign({ sub: u.id, tenantId: u.t || null, type: 'access', exp }, lab.secrets.jwtAccess, { algorithm: 'HS256' });
+  // SIA-01 / SIA-17: the API refuses access tokens without a live session (sid = refresh family)
+  // and unbound CSRF tokens, so every lab session gets a real refresh_tokens family row and a
+  // CSRF token bound to it (same MAC as src/modules/auth/csrf-token.util.ts).
+  const sid = crypto.randomUUID();
+  await q(`insert into refresh_tokens (id, family_id, "userId", token_hash, device_info, expires_at)
+          values ($1, $1, $2, $3, 'k6 load lab', to_timestamp($4))`,
+    [sid, u.id, crypto.randomBytes(32).toString('hex'), exp]);
+  const token = jwt.sign({ sub: u.id, tenantId: u.t || null, type: 'access', sid, exp }, lab.secrets.jwtAccess, { algorithm: 'HS256' });
+  const csrfNonce = crypto.randomBytes(24).toString('base64url');
+  const csrfMac = crypto
+    .createHmac('sha256', `${lab.secrets.jwtAccess}:csrf`)
+    .update(`${sid}.${csrfNonce}`)
+    .digest('base64url');
+  const csrf = `${csrfNonce}.${csrfMac}`;
   const s = {
     userId: u.id, email: u.email, role, tenantId: u.t || null,
     tenantIndex: tn ? tn.idx : null, class: tn ? tn.class : null,
     permissions: perms.get(u.role_name) || [],
-    access: token, csrf: crypto.randomBytes(32).toString('hex'),
+    access: token, csrf,
     branchIds: u.t ? (branches.get(u.t) || []) : [],
     pairs: tp ? [...tp.entries()].map(([branchId, ids]) => ({ branchId, staffIds: ids })) : [],
     staffIds: u.t ? (staffIds.get(u.t) || []) : [],

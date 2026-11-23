@@ -318,3 +318,46 @@ run "p2_failure_event_alarms_exist_and_payments_alert_is_not_shared" {
     error_message = "A14 and the campaign-suspended alarm must exist"
   }
 }
+
+# SIA-03: paging is a separate topic fed by an EventBridge rule on critical-*/sec-* alarm names.
+run "sia03_paging_pages_on_critical_and_security_alarms" {
+  command = plan
+
+  variables {
+    enable_paging = true
+    paging_endpoints = [
+      { protocol = "sms", endpoint = "+15555550100" },
+      { protocol = "https", endpoint = "https://pager.example.test/hook" },
+    ]
+  }
+
+  assert {
+    condition     = length(aws_sns_topic.paging) == 1 && length(aws_sns_topic_subscription.paging) == 2
+    error_message = "SIA-03: one paging topic with one subscription per endpoint"
+  }
+
+  assert {
+    condition = (
+      strcontains(aws_cloudwatch_event_rule.paging_alarms[0].event_pattern, "zt-test-critical-") &&
+      strcontains(aws_cloudwatch_event_rule.paging_alarms[0].event_pattern, "zt-test-sec-") &&
+      strcontains(aws_cloudwatch_event_rule.paging_alarms[0].event_pattern, "ALARM")
+    )
+    error_message = "SIA-03: the rule must match critical-* and sec-* alarms entering ALARM"
+  }
+
+  assert {
+    condition     = aws_sns_topic.paging[0].kms_master_key_id == var.kms_key_arn
+    error_message = "the paging topic is encrypted with the environment key"
+  }
+}
+
+run "sia03_paging_endpoint_protocols_are_validated" {
+  command = plan
+
+  variables {
+    enable_paging    = true
+    paging_endpoints = [{ protocol = "lambda", endpoint = "arn:aws:lambda:me-central-1:123456789012:function:x" }]
+  }
+
+  expect_failures = [var.paging_endpoints]
+}

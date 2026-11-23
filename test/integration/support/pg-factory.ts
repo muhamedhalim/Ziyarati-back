@@ -26,6 +26,8 @@ export class PgFactory {
   private cols = new Map<string, Col[]>();
   private fks = new Map<string, Map<string, string>>();
   private enums = new Map<string, string>();
+  /** `table.column` -> declared dimension of a pgvector `vector(n)` column. */
+  private vectorDims = new Map<string, number>();
   private counter = 0;
 
   constructor(private readonly ds: DataSource) {}
@@ -74,6 +76,17 @@ export class PgFactory {
       );
     for (const l of labels)
       if (!this.enums.has(l.typname)) this.enums.set(l.typname, l.label);
+    // pgvector stores the dimension in atttypmod; information_schema does not expose it.
+    const vectors: Array<{ tbl: string; col: string; dim: number }> =
+      await this.ds.query(
+        `SELECT cl.relname AS tbl, a.attname AS col, a.atttypmod AS dim
+           FROM pg_attribute a
+           JOIN pg_class cl ON cl.oid = a.attrelid
+           JOIN pg_namespace n ON n.oid = cl.relnamespace AND n.nspname = 'public'
+           JOIN pg_type ty ON ty.oid = a.atttypid AND ty.typname = 'vector'
+          WHERE a.attnum > 0 AND NOT a.attisdropped`,
+      );
+    for (const v of vectors) this.vectorDims.set(`${v.tbl}.${v.col}`, v.dim);
   }
 
   /** A fresh world: parents created on demand are shared within it. */
@@ -155,7 +168,7 @@ export class PgFactory {
         row[c.name] = id;
         continue;
       }
-      row[c.name] = this.placeholder(c);
+      row[c.name] = this.placeholder(c, table);
     }
 
     const names = Object.keys(row);
@@ -183,7 +196,7 @@ export class PgFactory {
     return id;
   }
 
-  private placeholder(c: Col): unknown {
+  private placeholder(c: Col, table: string): unknown {
     this.counter += 1;
     const n = this.counter;
     const udt = c.udt;
@@ -201,6 +214,11 @@ export class PgFactory {
     if (udt === 'jsonb' || udt === 'json') return '{}';
     if (udt.startsWith('_')) return '{}';
     if (udt === 'bytea') return Buffer.from('x');
+    // pgvector: a unit vector of the declared dimension (a zero vector has no cosine direction).
+    if (udt === 'vector') {
+      const dim = this.vectorDims.get(`${table}.${c.name}`);
+      if (dim && dim > 0) return `[1${',0'.repeat(dim - 1)}]`;
+    }
     const enumLabel = this.enums.get(udt);
     if (enumLabel !== undefined) return enumLabel;
     throw new Error(`pg-factory: no placeholder for type ${udt} (${c.name})`);
