@@ -62,6 +62,15 @@ data "aws_iam_policy_document" "deploy" {
     resources = [var.ecr_repository_arn]
   }
 
+  # With Inspector enhanced scanning on the registry (SIA-12, enable_detection_services), ECR answers
+  # DescribeImageScanFindings from Inspector and also checks these two read actions. Without them the
+  # image-scan gate fails closed (AccessDenied on inspector2:ListCoverage, deploy of 2026-11-24).
+  statement {
+    sid       = "InspectorScanFindingsRead"
+    actions   = ["inspector2:ListCoverage", "inspector2:ListFindings"]
+    resources = ["*"] # these list actions do not support resource-level scoping
+  }
+
   statement {
     sid = "EcsTaskDefinitions"
     actions = [
