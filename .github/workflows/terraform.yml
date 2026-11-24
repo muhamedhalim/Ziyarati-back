@@ -103,6 +103,12 @@ jobs:
         run: bash infra/scripts/tests/edge-token-tfvar.test.sh
       - name: Offline test - production release approval (require-release-approval.sh, SIA-06)
         run: bash infra/scripts/tests/require-release-approval.test.sh
+      - name: Offline test - deploy gate variable watch (gate-variable-watch.sh, SIA-06)
+        run: bash infra/scripts/tests/gate-variable-watch.test.sh
+      - name: Offline test - edge proof report (edge-proof-report.sh, SIA-07)
+        run: bash infra/scripts/tests/edge-proof-report.test.sh
+      - name: Offline test - post-apply live checks stay read-only (post-apply-live-checks.sh, 019)
+        run: bash infra/scripts/tests/post-apply-live-checks.test.sh
       - name: Offline test - production-secret fingerprint check (secret-fingerprint-check.cjs, SIA-01)
         run: node --test infra/scripts/tests/secret-fingerprint-check.test.cjs
       - name: Offline test - security-scan gate (require-security-scan.sh)

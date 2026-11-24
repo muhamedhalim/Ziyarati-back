@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Read-only live checks that reproduce the 2026-11-11 audit's AWS findings (R4-3).
-# Calls only Describe/List/Get APIs and prints names, dates and flags - never secret values.
+# Calls only Describe/List/Get APIs (plus IAM policy simulation and one anonymous HTTPS GET to the raw ALB
+# hostname) and prints names, dates and flags - never secret values. infra/scripts/tests/post-apply-live-checks.test.sh
+# fails if a mutating AWS call is ever added.
 # Usage: AWS_REGION=eu-central-1 bash infra/scripts/post-apply-live-checks.sh
 set -uo pipefail
 R="${AWS_REGION:-eu-central-1}"
@@ -62,5 +64,65 @@ run aws iam get-role --role-name "zt-$ENVN-tf-plan" \
 say "F-09 API task role: object-version purge rights (names only)"
 run aws iam get-role-policy --role-name "zt-$ENVN-api-task" --policy-name storage-email \
   --query 'PolicyDocument.Statement[].Action' --output json | grep -o 'DeleteObjectVersion\|GetObjectTagging' | sort -u
+
+# ---- 019 audit (SIA-03..SIA-23): the "Verification method" of each IaC-ready finding. ----
+N="zt-$ENVN"
+
+say "SIA-03 paging topic subscriptions (protocol + state only) and the alarm-paging rule"
+run aws sns list-subscriptions-by-topic --region "$R" \
+  --topic-arn "$(aws sns list-topics --region "$R" --query "Topics[?ends_with(TopicArn,':$N-paging')].TopicArn | [0]" --output text)" \
+  --query 'Subscriptions[].[Protocol,starts_with(SubscriptionArn,`arn:`)]' --output text
+run aws events describe-rule --region "$R" --name "$N-page-on-critical-alarm" --query '[Name,State]' --output text
+
+say "SIA-12 detection services and operator guardrails (expect: hub ARN, recorder, ECR ENABLED, policy 'guardrails')"
+run aws securityhub describe-hub --region "$R" --query 'HubArn' --output text
+run aws configservice describe-configuration-recorder-status --region "$R" --query 'ConfigurationRecordersStatus[].[name,recording]' --output text
+run aws inspector2 batch-get-account-status --region "$R" --query 'accounts[].resourceState.ecr.status' --output text
+run aws iam list-role-policies --role-name "$N-operator" --query 'PolicyNames' --output text
+
+say "SIA-13 WAF manual-block IP set (rules per web ACL are listed under F-15 above)"
+run aws wafv2 list-ip-sets --scope REGIONAL --region "$R" --query "IPSets[?Name=='$N-manual-block'].Name" --output text
+
+say "SIA-14 data-subnet NACL rules, DNS Firewall association, data ACCEPT flow logs"
+run aws ec2 describe-network-acls --region "$R" --filters "Name=default,Values=false" \
+  --query 'NetworkAcls[].Entries[?RuleAction==`allow`].[Egress,Protocol,PortRange.From,PortRange.To,CidrBlock]' --output text
+run aws route53resolver list-firewall-rule-group-associations --region "$R" \
+  --query 'FirewallRuleGroupAssociations[].[Name,Status,MutationProtection]' --output text
+run aws ec2 describe-flow-logs --region "$R" --query 'FlowLogs[].[ResourceId,TrafficType,FlowLogStatus]' --output text
+
+say "SIA-15 ALB HTTPS default action (expect fixed-response 404) and host rule"
+ALB=$(aws elbv2 describe-load-balancers --region "$R" --query "LoadBalancers[?LoadBalancerName=='$N-api'].LoadBalancerArn | [0]" --output text 2>/dev/null)
+L443=$(aws elbv2 describe-listeners --region "$R" --load-balancer-arn "$ALB" --query 'Listeners[?Port==`443`].ListenerArn | [0]' --output text 2>/dev/null)
+run aws elbv2 describe-rules --region "$R" --listener-arn "$L443" \
+  --query 'Rules[].[Priority,Actions[0].Type,Actions[0].FixedResponseConfig.StatusCode,join(`,`,Conditions[].HostHeaderConfig.Values[])]' --output text
+if [[ -n "$ALB" && "$ALB" != "None" ]]; then
+  DNS=$(aws elbv2 describe-load-balancers --region "$R" --load-balancer-arns "$ALB" --query 'LoadBalancers[0].DNSName' --output text)
+  echo "raw ELB hostname answers HTTP $(curl -sk -o /dev/null -w '%{http_code}' "https://$DNS/api/v1/health" || echo '?') (expect 404)"
+fi
+
+say "SIA-18 GuardDuty Runtime Monitoring + read-only root filesystem"
+DET=$(aws guardduty list-detectors --region "$R" --query 'DetectorIds[0]' --output text 2>/dev/null)
+run aws guardduty get-detector --region "$R" --detector-id "$DET" \
+  --query 'Features[?Name==`RUNTIME_MONITORING`].[Status,AdditionalConfiguration[].[Name,Status]]' --output text
+run aws ecs describe-task-definition --region "$R" --task-definition "$N-api" \
+  --query 'taskDefinition.containerDefinitions[].[name,readonlyRootFilesystem]' --output text
+
+say "SIA-19 API role may NOT purge object versions (expect implicitDeny)"
+ACCT=$(aws sts get-caller-identity --query Account --output text 2>/dev/null)
+run aws iam simulate-principal-policy --policy-source-arn "arn:aws:iam::$ACCT:role/$N-api-task" \
+  --action-names s3:DeleteObjectVersion --query 'EvaluationResults[].[EvalActionName,EvalDecision]' --output text
+
+say "SIA-21 log retention (expect >= 90) and the API log data-protection policy"
+run aws logs describe-log-groups --region "$R" --log-group-name-prefix "/ziyaratech/$ENVN/" \
+  --query 'logGroups[].[logGroupName,retentionInDays]' --output text
+run aws logs get-data-protection-policy --region "$R" --log-group-identifier "/ziyaratech/$ENVN/api" \
+  --query 'policyName' --output text
+
+say "SIA-23 bastion patch association and patch state (state appears after the next start)"
+run aws ssm list-associations --region "$R" \
+  --association-filter-list "key=Name,value=AWS-RunPatchBaseline" --query 'Associations[].[AssociationName,Overview.Status]' --output text
+IID=$(aws ec2 describe-instances --region "$R" --filters "Name=tag:Name,Values=$N-dbaccess" --query 'Reservations[].Instances[0].InstanceId | [0]' --output text 2>/dev/null)
+run aws ssm describe-instance-patch-states --region "$R" --instance-ids "$IID" \
+  --query 'InstancePatchStates[].[InstanceId,MissingCount,FailedCount,OperationEndTime]' --output text
 
 echo; echo "done (read-only)"

@@ -1,0 +1,52 @@
+name: Deploy gate watch
+
+# SIA-06 (019 audit) step 3: alert when a repository variable downgrades a deploy security gate.
+# Read-only except for opening or updating one issue. Values are plain settings, never secrets.
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, issues: write }
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: check gate variables
+        id: gates
+        env:
+          SECURITY_SCAN_GATE: ${{ vars.SECURITY_SCAN_GATE }}
+          IMAGE_HIGH_GATE: ${{ vars.IMAGE_HIGH_GATE }}
+          ALLOW_CRITICAL_IMAGE_FINDINGS: ${{ vars.ALLOW_CRITICAL_IMAGE_FINDINGS }}
+        run: |
+          set +e
+          bash infra/scripts/gate-variable-watch.sh | tee gates.txt
+          rc=${PIPESTATUS[0]}
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          [ "$rc" = "0" ] || [ "$rc" = "2" ]
+      - name: report a downgrade
+        if: ${{ steps.gates.outputs.rc == '2' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TITLE="Deploy gate downgraded by repository variable"
+          {
+            echo "The daily gate watch found a downgraded deploy gate (run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})."
+            echo
+            echo '```'
+            cat gates.txt
+            echo '```'
+          } > body.md
+          NUM="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number' || true)"
+          if [ -n "$NUM" ]; then
+            gh issue comment "$NUM" --repo "$GITHUB_REPOSITORY" --body-file body.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file body.md
+          fi
+          echo "::error::A deploy gate is downgraded (see the issue '$TITLE')."
+          exit 1

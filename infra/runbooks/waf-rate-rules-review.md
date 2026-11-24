@@ -30,6 +30,9 @@ Terraform jobs know the token, the WAF stays header-blind and the review above m
    | stats count(*) as n by edge_proof
    ```
 
+   Or run `bash infra/scripts/edge-proof-report.sh 24` from an operator session: it runs the same query
+   and gives a verdict against the 95 % goal (read-only; prints counts only).
+
    If `absent` dominates, set `EDGE_PROXY_TOKEN` on BOTH Vercel projects (dashboard + marketplace) to the
    `EDGE_PROXY_TOKEN` value of `zt/production/app` and redeploy them (`edge-proxy-token-rollout.md`).
    Goal: `valid` on >= 95 % of proxied requests.
@@ -48,3 +51,11 @@ Terraform jobs know the token, the WAF stays header-blind and the review above m
    plan shows the rate rules becoming edge-aware; apply it.
 5. Then run the 14-day review above and flip `rate-auth-source-ip` and `rate-auth` first
    (`waf_rate_rules_block_only`), then Socket.IO, then public.
+
+Upload routes (`@UploadRateLimit()`) never carry the edge token, because their multipart bodies use the plain
+rewrite. The API's global throttler keys them on the signed-in user (a signature-verified access token),
+not on Vercel's egress address, so one busy clinic cannot exhaust the upload bucket for every other clinic.
+Do not scope the WAF forwarded-IP rules to those paths: at the WAF they all show the same Vercel address.
+Once edge-aware, `rate-source-ip-flood` (10,000 per 5 minutes per address) also counts these upload requests
+from Vercel's addresses. Before flipping it to Block, check in the WAF logs that its peak count for a Vercel
+address stays well below the limit (uploads are capped at 30 per user per minute by the API).
