@@ -12,6 +12,7 @@ variables {
   environment             = "production"
   account_id              = "123456789012"
   approved_regions        = ["eu-central-1"]
+  global_services_region  = "us-east-1"
   aws_region              = "eu-central-1"
   github_repository       = "example/repo"
   operator_principal_arns = ["arn:aws:iam::123456789012:user/human"]

@@ -18,3 +18,6 @@ deployer_group_name        = "terraform-deployers"
 deployer_group_keeps_admin = false # PHASE B (prepared 2026-11-16, apply needs owner approval): detaches AdministratorAccess from the group
 operator_role_proven       = true  # owner attested 2026-11-16: assumed zt-production-operator with MFA, get-caller-identity and bootstrap plan passed
 # operator_source_ips      = ["203.0.113.7/32"] # optional; only with a stable egress address
+
+# SIA-12: AWS global services answer here; the operator guardrail allows it besides approved_regions.
+global_services_region = "us-east-1"

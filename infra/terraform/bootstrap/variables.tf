@@ -70,13 +70,18 @@ variable "operator_source_ips" {
 }
 
 variable "operator_guardrails" {
-  description = "SIA-12: explicit Deny on the operator role for audit/detection disable actions and for Regions outside approved_regions + us-east-1"
+  description = "SIA-12: explicit Deny on the operator role for audit/detection disable actions and for Regions outside approved_regions + global_services_region"
   type        = bool
   default     = true
 }
 
 variable "operator_extra_regions" {
-  description = "SIA-12: Regions the operator role may use besides approved_regions and us-east-1"
+  description = "SIA-12: Regions the operator role may use besides approved_regions and global_services_region"
   type        = list(string)
   default     = []
+}
+
+variable "global_services_region" {
+  description = "SIA-12: the Region where AWS global services (IAM, Budgets, Cost Explorer, Route 53 health-check metrics) answer; the operator guardrail allows it. Set in tfvars (the region gate keeps region literals out of *.tf)."
+  type        = string
 }

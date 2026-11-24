@@ -393,7 +393,7 @@ resource "aws_iam_role_policy" "operator_no_unmask" {
 # Changing a guarded resource on purpose: run that one change through the reviewed CI apply role
 # (tf-apply), or set operator_guardrails = false for one reviewed bootstrap apply.
 locals {
-  operator_allowed_regions = distinct(concat(var.approved_regions, ["us-east-1"], var.operator_extra_regions))
+  operator_allowed_regions = distinct(concat(var.approved_regions, [var.global_services_region], var.operator_extra_regions))
 }
 
 data "aws_iam_policy_document" "operator_guardrails" {
