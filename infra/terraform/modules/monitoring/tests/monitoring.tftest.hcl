@@ -361,3 +361,25 @@ run "sia03_paging_endpoint_protocols_are_validated" {
 
   expect_failures = [var.paging_endpoints]
 }
+
+# 2026-11-24: staged WAF enforcement. Rules that block alarm on BlockedRequests; rules left in COUNT keep
+# alarming on CountedRequests (otherwise their alarm would watch a metric that can never move).
+run "waf_alarms_follow_the_staged_block_list" {
+  command = plan
+
+  variables {
+    waf_mode                  = "block"
+    waf_rate_rules_block_only = ["rate-auth", "rate-public", "rate-socketio", "rate-global-forwarded"]
+  }
+
+  assert {
+    condition = alltrue([
+      aws_cloudwatch_metric_alarm.waf_rate_rule["rate-auth"].metric_name == "BlockedRequests",
+      aws_cloudwatch_metric_alarm.waf_rate_rule["rate-global-forwarded"].metric_name == "BlockedRequests",
+      aws_cloudwatch_metric_alarm.waf_rate_rule["rate-auth-source-ip"].metric_name == "CountedRequests",
+      aws_cloudwatch_metric_alarm.waf_rate_rule["rate-public-source-ip"].metric_name == "CountedRequests",
+      aws_cloudwatch_metric_alarm.waf_rate_rule["rate-source-ip-flood"].metric_name == "CountedRequests",
+    ])
+    error_message = "each rate-rule alarm must watch the metric its rule actually emits"
+  }
+}

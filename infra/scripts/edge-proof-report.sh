@@ -34,14 +34,18 @@ for _ in $(seq 1 "${EDGE_PROOF_POLLS:-60}"); do
 done
 [[ "$STATUS" == "Complete" ]] || { echo "query did not complete (status: ${STATUS:-unknown})" >&2; exit 1; }
 
-# One line per state: "<edge_proof or None>\t<n>"
+# Flattened field/value pairs, one per line ("edge_proof\tvalid", "n\t980", ...). A row whose edge_proof is
+# null has no edge_proof line, only its "n". (A per-row JMESPath filter returned None on AWS CLI v2 for
+# Windows, so the report wrongly said the field was not logged; this form parses the same everywhere.)
 ROWS=$(aws logs get-query-results --region "$R" --query-id "$QID" \
-  --query "results[].[([?field=='edge_proof'].value)[0], ([?field=='n'].value)[0]]" --output text) \
+  --query 'results[][].[field,value]' --output text) \
   || { echo "could not read the results" >&2; exit 1; }
 
 echo "edge_proof over the last ${HOURS}h ($GROUP):"
 awk -v t="$THRESHOLD" '
-  NF >= 2 { s = ($1 == "None" || $1 == "") ? "not-logged" : $1; c[s] += $2; total += $2 }
+  { sub(/\r$/, "") }
+  $1 == "edge_proof" && NF >= 2 { s = $2; have = 1; next }
+  $1 == "n" && NF >= 2 { k = have ? s : "not-logged"; c[k] += $2; total += $2; have = 0 }
   END {
     for (s in c) printf "  %-11s %d\n", s, c[s]
     logged = c["valid"] + c["mismatch"] + c["absent"]

@@ -152,6 +152,7 @@ module "platform" {
   waf_extended_rule_groups       = var.waf_extended_rule_groups
   waf_extended_rule_groups_block = var.waf_extended_rule_groups_block
   waf_bot_control                = var.waf_bot_control
+  waf_anonymous_ip_block         = var.waf_anonymous_ip_block
   enable_data_subnet_nacl        = var.enable_data_subnet_nacl
   enable_dns_firewall            = var.enable_dns_firewall
   dns_firewall_action            = var.dns_firewall_action

@@ -82,10 +82,15 @@ redis = {
 # Rollback = set back to "count". rate-source-ip-flood stays COUNT while the
 # edge token is unset (module logic); SizeRestrictions_BODY stays COUNT.
 waf_mode = "block"
-# P1-9 / SEC-04: the 6 rate rules are still COUNT. Flip to true only after the 14-day review in
-# runbooks/waf-rate-rules-review.md shows no legitimate route counted (CloudWatch Logs Insights, count-only queries).
-waf_rate_rules_block = false
-dmarc_rua            = "dmarc@ziyaratech.com"
+# 2026-11-24 (owner: enforce now, no 14-day wait). Evidence: zero CountedRequests on every rate rule in 7 days.
+# Only the rules keyed per REAL client block: the forwarded-IP rules (X-Forwarded-For set by the Vercel proxy)
+# and Socket.IO (browsers connect directly). rate-auth-source-ip and rate-source-ip-flood key on the SOURCE
+# address, which for REST is Vercel's shared egress: they stay COUNT until edge_proof >= 95 % (Vercel sends
+# EDGE_PROXY_TOKEN; measured 0 % on 2026-11-24). Then the WAF becomes edge-aware (WAF_EDGE_TOKEN_FROM_SECRET)
+# and those two join this list. Rollback: waf_rate_rules_block = false (all COUNT) or shorten the list.
+waf_rate_rules_block      = true
+waf_rate_rules_block_only = ["rate-auth", "rate-public", "rate-socketio", "rate-global-forwarded"]
+dmarc_rua                 = "dmarc@ziyaratech.com"
 
 # R3-3 / F-23 release safety. api_container_health_check is APPLIED (live task definition has the health check,
 # verified 2026-11-12). The two flags after it were still PENDING an apply on 2026-11-12 (no last-good-SHA parameter
@@ -267,9 +272,13 @@ enable_paging = true
 enable_detection_services = true
 
 # SIA-13: SQLi, Linux/POSIX and anonymous-IP managed groups, manual block IP set, webhook monitor.
-# All COUNT. After 14 days of WAF logs with no legitimate route matched, set waf_extended_rule_groups_block.
+# 2026-11-24 (owner: block now): SQLi + Linux BLOCK (zero matches in Count); the anonymous-proxy list BLOCKS,
+# the hosting-provider list stays COUNT (all 36 matches in 24 h were hosting addresses, mostly scanners on the
+# raw IP; partners and Vercel are hosting addresses too). Webhooks + /api/v1/integrations/ are scoped out.
+# The webhook monitor rule is never a block. Rollback per group: set the flag back to false and apply.
 waf_extended_rule_groups       = true
-waf_extended_rule_groups_block = false
+waf_extended_rule_groups_block = true
+waf_anonymous_ip_block         = true
 waf_bot_control                = false # paid add-on; enable after a cost decision (Count only)
 
 # SIA-14: data-tier NACL (5432/6379 from app subnets only) + ACCEPT flow logs on the data subnets, and

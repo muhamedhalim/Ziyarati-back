@@ -30,10 +30,10 @@ run() { # name want-exit needle [env...]
   else failn=$((failn+1)); echo "FAIL - $name (exit $RC, wanted $want / '$needle')"; sed 's/^/       /' <<<"$OUT"; fi
 }
 
-run "edge proven on >= 95%"            0 "verdict: OK"            FAKE_ROWS='valid\t980\nabsent\t20\n'
-run "below threshold"                  2 "BELOW threshold"        FAKE_ROWS='valid\t500\nabsent\t500\n'
-run "a mismatch is flagged"            2 "MISMATCH"               FAKE_ROWS='valid\t990\nmismatch\t3\n'
-run "token not configured on the API"  2 "no edge_proof field"    FAKE_ROWS='None\t1200\n'
+run "edge proven on >= 95%"            0 "verdict: OK"            FAKE_ROWS='edge_proof\tvalid\nn\t980\nedge_proof\tabsent\nn\t20\n'
+run "below threshold"                  2 "BELOW threshold"        FAKE_ROWS='edge_proof\tvalid\r\nn\t500\r\nedge_proof\tabsent\r\nn\t500\r\n'
+run "a mismatch is flagged"            2 "MISMATCH"               FAKE_ROWS='edge_proof\tvalid\nn\t990\nedge_proof\tmismatch\nn\t3\n'
+run "token not configured on the API"  2 "no edge_proof field"    FAKE_ROWS='n\t1200\n'
 run "query refused fails closed"       1 "could not start"        FAKE_START=denied
 run "query never completes"            1 "did not complete"       FAKE_STATUS=Running
 
@@ -41,7 +41,7 @@ run "query never completes"            1 "did not complete"       FAKE_STATUS=Ru
 OUT="$(env PATH="$TMP/bin:$PATH" bash "$SCRIPT" 9999 2>&1)"; [[ $? == 1 ]] && { pass=$((pass+1)); echo "ok   - out-of-range hours refused"; } || { failn=$((failn+1)); echo "FAIL - out-of-range hours"; }
 
 # Read-only: the only operations used are start-query and get-query-results.
-: > "$CALLS"; env PATH="$TMP/bin:$PATH" EDGE_PROOF_POLL_SECONDS=0 FAKE_ROWS='valid\t1\n' bash "$SCRIPT" >/dev/null 2>&1
+: > "$CALLS"; env PATH="$TMP/bin:$PATH" EDGE_PROOF_POLL_SECONDS=0 FAKE_ROWS='edge_proof\tvalid\nn\t1\n' bash "$SCRIPT" >/dev/null 2>&1
 if [[ -z "$(sort -u "$CALLS" | grep -vE '^(start-query|get-query-results)$')" ]]; then pass=$((pass+1)); echo "ok   - only Logs Insights read calls"
 else failn=$((failn+1)); echo "FAIL - unexpected AWS calls: $(sort -u "$CALLS" | tr '\n' ' ')"; fi
 

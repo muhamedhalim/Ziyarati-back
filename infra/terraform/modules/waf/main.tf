@@ -48,6 +48,8 @@ locals {
 
   # SIA-13: the SQLi / Linux groups enforce only with the ACL in block mode AND their own flag.
   extended_blocking = local.blocking && var.extended_rule_groups_block
+  # The anonymous-proxy list (never the hosting-provider list) enforces only in block mode AND its own flag.
+  anonymous_blocking = local.blocking && var.anonymous_ip_block
 }
 
 resource "aws_wafv2_web_acl" "this" {
@@ -754,7 +756,7 @@ resource "aws_wafv2_web_acl" "this" {
 
   # 3b/3c. SQL injection and Linux/POSIX (LFI, shell) signatures. Webhooks are scoped out like
   # the common set (provider payloads trip signatures; they are HMAC-verified in-app). COUNT
-  # until var.extended_rule_groups_block, which is flipped after 14 days of clean Count logs.
+  # until var.extended_rule_groups_block (production: BLOCK since 2026-11-24).
   dynamic "rule" {
     for_each = var.extended_rule_groups ? {
       "aws-sqli"  = { priority = 32, group = "AWSManagedRulesSQLiRuleSet" }
@@ -780,6 +782,9 @@ resource "aws_wafv2_web_acl" "this" {
           vendor_name = "AWS"
           name        = rule.value.group
 
+          # Multipart uploads are scoped out too (2026-11-24): SQLi_BODY blocked a legitimate text upload
+          # (CSV imports and AI training text contain SQL-like words). Only upload routes parse multipart;
+          # they keep the in-app size, type and malware checks. Every other route ignores a multipart body.
           scope_down_statement {
             not_statement {
               statement {
@@ -800,6 +805,21 @@ resource "aws_wafv2_web_acl" "this" {
                       }
                     }
                   }
+                  statement {
+                    byte_match_statement {
+                      search_string         = "multipart/form-data"
+                      positional_constraint = "STARTS_WITH"
+                      field_to_match {
+                        single_header {
+                          name = "content-type"
+                        }
+                      }
+                      text_transformation {
+                        priority = 0
+                        type     = "LOWERCASE"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -815,8 +835,12 @@ resource "aws_wafv2_web_acl" "this" {
     }
   }
 
-  # 3d. Anonymous IP (VPN, Tor, hosting providers): ALWAYS COUNT. REST arrives from Vercel's
-  # hosting egress, so this list is a signal for investigations, never a block.
+  # 3d. Anonymous IP. Two lists with different risk:
+  #   - AnonymousIPList (VPN, Tor, open proxies): blocks when var.anonymous_ip_block and the ACL is
+  #     in block mode (owner decision 2026-11-24; zero legitimate matches in the Count logs).
+  #   - HostingProviderIPList: ALWAYS COUNT. REST arrives from Vercel's hosting egress, and partner
+  #     / API-key clients run on cloud addresses, so this list is an investigation signal only.
+  # Webhooks and the integration API are scoped out, like the signature groups and IP reputation.
   dynamic "rule" {
     for_each = var.extended_rule_groups ? [1] : []
     content {
@@ -824,13 +848,52 @@ resource "aws_wafv2_web_acl" "this" {
       priority = 36
 
       override_action {
-        count {}
+        dynamic "none" {
+          for_each = local.anonymous_blocking ? [1] : []
+          content {}
+        }
+        dynamic "count" {
+          for_each = local.anonymous_blocking ? [] : [1]
+          content {}
+        }
       }
 
       statement {
         managed_rule_group_statement {
           vendor_name = "AWS"
           name        = "AWSManagedRulesAnonymousIpList"
+
+          rule_action_override {
+            name = "HostingProviderIPList"
+            action_to_use {
+              count {}
+            }
+          }
+
+          scope_down_statement {
+            not_statement {
+              statement {
+                or_statement {
+                  dynamic "statement" {
+                    for_each = concat(local.webhook_prefixes, [local.ip_reputation_exempt_prefix])
+                    content {
+                      byte_match_statement {
+                        search_string         = statement.value
+                        positional_constraint = "STARTS_WITH"
+                        field_to_match {
+                          uri_path {}
+                        }
+                        text_transformation {
+                          priority = 0
+                          type     = "NONE"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
 

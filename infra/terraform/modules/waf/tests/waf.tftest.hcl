@@ -349,3 +349,65 @@ run "sia13_enforcement_needs_its_own_flag_and_block_mode" {
     error_message = "SIA-13: anonymous-IP stays COUNT (REST arrives from Vercel hosting egress)"
   }
 }
+
+# 2026-11-24: the anonymous-proxy list blocks; the hosting-provider list never does (Vercel, partners).
+run "anonymous_proxy_blocks_hosting_stays_count" {
+  command = plan
+
+  variables {
+    mode                       = "block"
+    extended_rule_groups       = true
+    extended_rule_groups_block = true
+    anonymous_ip_block         = true
+  }
+
+  assert {
+    condition     = alltrue([for r in aws_wafv2_web_acl.this.rule : length(r.override_action[0].none) == 1 if contains(["aws-sqli", "aws-linux", "aws-anonymous-ip"], r.name)])
+    error_message = "SQLi, Linux and the anonymous-IP group must enforce"
+  }
+
+  assert {
+    condition     = alltrue([for r in aws_wafv2_web_acl.this.rule : anytrue([for o in r.statement[0].managed_rule_group_statement[0].rule_action_override : o.name == "HostingProviderIPList" && length(o.action_to_use[0].count) == 1]) if r.name == "aws-anonymous-ip"])
+    error_message = "HostingProviderIPList must stay COUNT"
+  }
+
+  assert {
+    condition     = alltrue([for r in aws_wafv2_web_acl.this.rule : strcontains(jsonencode(r.statement[0].managed_rule_group_statement[0].scope_down_statement), "/api/v1/whatsapp/webhooks/") && strcontains(jsonencode(r.statement[0].managed_rule_group_statement[0].scope_down_statement), "/api/v1/integrations/") if r.name == "aws-anonymous-ip"])
+    error_message = "webhooks and the integration API must be scoped out of the anonymous-IP group"
+  }
+
+  assert {
+    condition     = alltrue([for r in aws_wafv2_web_acl.this.rule : length(r.action[0].count) == 1 if r.name == "rate-webhook-monitor"])
+    error_message = "the webhook monitor still never blocks"
+  }
+}
+
+run "anonymous_ip_flag_is_inert_in_count_mode" {
+  command = plan
+
+  variables {
+    mode                 = "count"
+    extended_rule_groups = true
+    anonymous_ip_block   = true
+  }
+
+  assert {
+    condition     = alltrue([for r in aws_wafv2_web_acl.this.rule : length(r.override_action[0].count) == 1 if r.name == "aws-anonymous-ip"])
+    error_message = "with mode = count the anonymous-IP group must count"
+  }
+}
+
+run "multipart_uploads_are_scoped_out_of_sqli_and_linux" {
+  command = plan
+
+  variables {
+    mode                       = "block"
+    extended_rule_groups       = true
+    extended_rule_groups_block = true
+  }
+
+  assert {
+    condition     = alltrue([for r in aws_wafv2_web_acl.this.rule : strcontains(jsonencode(r.statement[0].managed_rule_group_statement[0].scope_down_statement), "multipart/form-data") if contains(["aws-sqli", "aws-linux"], r.name)])
+    error_message = "multipart uploads must be scoped out of the SQLi and Linux groups (SQLi_BODY false positive on text uploads)"
+  }
+}

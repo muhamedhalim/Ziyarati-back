@@ -43,8 +43,12 @@ locals {
     "rate-global-forwarded" = "rate-global"
     "rate-source-ip-flood"  = "rate-source-ip"
   }
-  # In count mode a rate rule never "blocks", so alert on what it counted.
-  waf_rule_metric = var.waf_mode == "block" ? "BlockedRequests" : "CountedRequests"
+  # A rule that blocks alerts on BlockedRequests; one still in COUNT (count mode, or left out of a staged
+  # rollout, waf_rate_rules_block_only) alerts on CountedRequests, so its alarm never goes silent.
+  waf_rule_blocks = {
+    for k, _ in local.waf_rate_rule_metrics :
+    k => var.waf_mode == "block" && (var.waf_rate_rules_block_only == null || contains(coalesce(var.waf_rate_rules_block_only, []), k))
+  }
 }
 
 resource "aws_cloudwatch_log_metric_filter" "rate_limit" {
@@ -114,9 +118,9 @@ resource "aws_cloudwatch_metric_alarm" "outbox_paused" {
 resource "aws_cloudwatch_metric_alarm" "waf_rate_rule" {
   for_each            = var.minimal_alarms ? {} : local.waf_rate_rule_metrics
   alarm_name          = "${var.name}-warning-waf-${each.key}"
-  alarm_description   = "RL-09: WAF rule ${each.key} ${var.waf_mode == "block" ? "blocked" : "counted"} > ${var.waf_rate_rule_threshold} requests in 5 min (14-day baseline: 0 matches). Check the WAF log group for the source."
+  alarm_description   = "RL-09: WAF rule ${each.key} ${local.waf_rule_blocks[each.key] ? "blocked" : "counted"} > ${var.waf_rate_rule_threshold} requests in 5 min (14-day baseline: 0 matches). Check the WAF log group for the source."
   namespace           = "AWS/WAFV2"
-  metric_name         = local.waf_rule_metric
+  metric_name         = local.waf_rule_blocks[each.key] ? "BlockedRequests" : "CountedRequests"
   dimensions          = { WebACL = "${var.name}-api", Region = var.region, Rule = "${var.name}-${each.value}" }
   statistic           = "Sum"
   period              = 300

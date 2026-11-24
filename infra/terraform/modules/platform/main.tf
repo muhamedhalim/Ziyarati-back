@@ -169,6 +169,7 @@ module "waf" {
   extended_rule_groups       = var.waf_extended_rule_groups
   extended_rule_groups_block = var.waf_extended_rule_groups_block
   bot_control                = var.waf_bot_control
+  anonymous_ip_block         = var.waf_anonymous_ip_block
   alarm_topic_arn            = module.monitoring.alerts_topic_arn
   enable_alarms              = true
 }
@@ -329,6 +330,7 @@ module "monitoring" {
   enable_external_health_check    = var.enable_external_health_check
   external_health_check_regions   = var.external_health_check_regions
   waf_mode                        = var.waf_rate_rules_block ? var.waf_mode : "count" # alarms track the rate rules
+  waf_rate_rules_block_only       = var.waf_rate_rules_block_only
   enable_backup_freshness_alarm   = var.enable_backup_freshness_alarm
   enable_renewal_alarms           = lookup(var.app_environment, "TAP_RECURRING_ENABLED", "false") == "true"
   enable_queue_emf_alarms         = var.enable_queue_emf_alarms

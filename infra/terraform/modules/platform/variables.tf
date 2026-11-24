@@ -612,6 +612,12 @@ variable "waf_extended_rule_groups_block" {
   default     = false
 }
 
+variable "waf_anonymous_ip_block" {
+  description = "SIA-13: the AnonymousIPList rule (VPN, Tor, proxies) blocks in block mode; HostingProviderIPList always stays Count"
+  type        = bool
+  default     = false
+}
+
 variable "waf_bot_control" {
   description = "SIA-13: Bot Control common (paid) on auth and public paths, Count only"
   type        = bool

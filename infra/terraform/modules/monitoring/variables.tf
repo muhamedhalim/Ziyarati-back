@@ -211,6 +211,12 @@ variable "waf_mode" {
   default     = "count"
 }
 
+variable "waf_rate_rules_block_only" {
+  description = "Staged rate-rule enforcement (same list as the WAF module). null = every rate rule follows waf_mode."
+  type        = list(string)
+  default     = null
+}
+
 variable "http_429_burst_threshold" {
   description = "RL-09: app HTTP 429 responses per 5 minutes that raise the 429-burst alarm (14-day baseline: 0)"
   type        = number

@@ -136,6 +136,12 @@ variable "extended_rule_groups_block" {
   default     = false
 }
 
+variable "anonymous_ip_block" {
+  description = "SIA-13: the AnonymousIPList rule (VPN, Tor, proxies) blocks (needs mode = block). HostingProviderIPList always stays COUNT."
+  type        = bool
+  default     = false
+}
+
 variable "bot_control" {
   description = "SIA-13: Bot Control (common, paid) on /api/v1/auth/ and /api/v1/public/, COUNT only"
   type        = bool

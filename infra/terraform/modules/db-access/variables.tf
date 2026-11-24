@@ -33,9 +33,12 @@ variable "recovery_window_in_days" {
 }
 
 variable "instance_type" {
-  description = "Graviton nano is enough: the host only relays one TCP stream"
+  # t4g.nano (512 MB) relays the tunnel fine, but the SIA-23 patch run (AWS-RunPatchBaseline -> dnf) was OOM-killed
+  # on it on 2026-11-24 and left the host impaired. micro (1 GB) patches cleanly; the host is stopped between uses,
+  # so the larger size costs nothing extra while idle.
+  description = "Graviton micro: relays one TCP stream and has enough memory for dnf patching"
   type        = string
-  default     = "t4g.nano"
+  default     = "t4g.micro"
 }
 
 variable "root_volume_gb" {
