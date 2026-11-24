@@ -33,6 +33,10 @@ import { GlobalValidationPipe } from '../../src/common/pipes/global-validation.p
 import { requestContext } from '../../src/common/middleware/request-context.middleware';
 import { TenantContextService } from '../../src/core/tenant-context/tenant-context.service';
 import { registerSecurityHeaders } from '../../src/config/security-headers';
+import {
+  applyTrustProxy,
+  createClientAddressMiddleware,
+} from '../../src/config/trust-proxy';
 
 import { MetaGraphClient } from '../../src/modules/whatsapp/meta/meta-graph.client';
 import { MetaWhatsappProvider } from '../../src/modules/whatsapp/providers/meta-whatsapp.provider';
@@ -171,6 +175,18 @@ export async function createE2eApp(
   const moduleRef = await (customize ? customize(builder) : builder).compile();
 
   const app = moduleRef.createNestApplication({ rawBody: true });
+
+  // The same client-address trust main.ts installs first (SEC-02 / RL-19). With the test defaults
+  // (TRUST_PROXY_HOPS=0, no EDGE_PROXY_TOKEN) both are inert: the resolved address is `req.ip`, exactly
+  // what getClientAddress() fell back to before. A suite that sets them (edge-client-throttle) gets
+  // production's behaviour instead of a partial copy.
+  const harnessConfig = app.get(ConfigService);
+  applyTrustProxy(app, Number(harnessConfig.get('TRUST_PROXY_HOPS') ?? 0));
+  app.use(
+    createClientAddressMiddleware(
+      harnessConfig.get<string>('EDGE_PROXY_TOKEN') || undefined,
+    ),
+  );
 
   // ZT-003/FR-007 — the SAME registration main.ts's bootstrap() calls, so a
   // header assertion in this e2e suite exercises production's exact

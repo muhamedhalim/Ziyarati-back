@@ -4,6 +4,7 @@ import {
   ExecutionContext,
   Injectable,
   Logger,
+  SetMetadata,
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -138,6 +139,15 @@ export class UploadRateLimitGuard implements CanActivate {
   }
 }
 
+/**
+ * Route marker read by the global throttler (SIA-07): upload routes bypass the edge proxy, so
+ * their global bucket is keyed on the signed-in user instead of Vercel's shared egress address.
+ */
+export const UPLOAD_ROUTE_METADATA = 'zt:upload-route';
+
 /** Put on every handler that accepts a file upload or an import. */
 export const UploadRateLimit = () =>
-  applyDecorators(UseGuards(UploadRateLimitGuard));
+  applyDecorators(
+    SetMetadata(UPLOAD_ROUTE_METADATA, true),
+    UseGuards(UploadRateLimitGuard),
+  );

@@ -15,6 +15,10 @@ import { ApiKeyService } from '../../modules/platform/api-key.service';
 import { INTEGRATION_SCOPE } from '../../modules/platform/integration-scopes.constants';
 import { PublicDiscoveryController } from '../../modules/public-discovery/public-discovery.controller';
 import { resolveEdgeClientAddress } from '../../config/trust-proxy';
+import { CookieService } from '../../modules/auth/cookie.service';
+import { secretWindow } from '../../modules/auth/jwt-secret-window';
+import { UPLOAD_ROUTE_METADATA } from './upload-rate-limit.guard';
+import { signedInSubject } from './signed-in-tracker';
 
 const VISITOR_ID_HEADER = 'x-zt-visitor-id';
 /** Opaque, server-computed hash — bounds length without assuming a specific algorithm upstream. */
@@ -76,7 +80,7 @@ export class MarketplaceThrottlerGuard extends ThrottlerGuard {
     @InjectThrottlerStorage() storage: ThrottlerStorage,
     reflector: Reflector,
     private readonly apiKeys: ApiKeyService,
-    @Optional() config?: ConfigService,
+    @Optional() private readonly config?: ConfigService,
   ) {
     super(options, storage, reflector);
     this.edgeToken = config?.get<string>('EDGE_PROXY_TOKEN') || undefined;
@@ -90,6 +94,18 @@ export class MarketplaceThrottlerGuard extends ThrottlerGuard {
     // — see src/config/trust-proxy.ts for why nothing weaker is acceptable.
     const fallback = async () =>
       resolveEdgeClientAddress(req, this.edgeToken) ?? super.getTracker(req);
+
+    // SIA-07: upload routes bypass the edge proxy (a Vercel function cannot take a 10 MiB body),
+    // so `req.ip` there is Vercel's egress address, shared by every clinic. Without edge proof,
+    // key them on the signed-in user instead (a signature-verified access token; anything else
+    // keeps the per-address bucket). UploadRateLimitGuard still applies its own per-user limit.
+    if (context && this.isUploadRoute(context)) {
+      const edge = resolveEdgeClientAddress(req, this.edgeToken);
+      if (edge) return edge;
+      const subject = this.uploadSubject(req);
+      if (subject) return `upl:${subject}`;
+      return super.getTracker(req);
+    }
 
     if (!context || context.getClass() !== PublicDiscoveryController) {
       return fallback();
@@ -121,6 +137,30 @@ export class MarketplaceThrottlerGuard extends ThrottlerGuard {
         `Marketplace elevation declined, falling back to per-IP: ${(err as Error)?.message}`,
       );
       return fallback();
+    }
+  }
+
+  private isUploadRoute(context: ExecutionContext): boolean {
+    return (
+      this.reflector?.getAllAndOverride<boolean>(UPLOAD_ROUTE_METADATA, [
+        context.getHandler(),
+        context.getClass(),
+      ]) === true
+    );
+  }
+
+  private uploadSubject(req: Request): string | undefined {
+    if (!this.config) return undefined;
+    try {
+      const token = (req.cookies as Record<string, string> | undefined)?.[
+        CookieService.ACCESS_COOKIE
+      ];
+      return signedInSubject(
+        token,
+        secretWindow(this.config, 'JWT_ACCESS_SECRET'),
+      );
+    } catch {
+      return undefined; // no secret configured: keep the per-address bucket
     }
   }
 
