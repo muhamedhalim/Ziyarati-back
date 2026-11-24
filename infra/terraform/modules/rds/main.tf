@@ -22,9 +22,12 @@ resource "aws_db_parameter_group" "this" {
   tags        = local.tags
 
   # TLS only. The app already refuses to connect without CA validation.
+  # apply_method/value spelled the way RDS stores them (2026-11-24: "pending-reboot", "0"), otherwise
+  # every plan shows a no-op diff and the nightly drift job never goes quiet.
   parameter {
-    name  = "rds.force_ssl"
-    value = "1"
+    name         = "rds.force_ssl"
+    value        = "1"
+    apply_method = "pending-reboot"
   }
 
   # Known, explicit ceiling so the connection budget (platform module) is
@@ -66,7 +69,7 @@ resource "aws_db_parameter_group" "this" {
   # `ALTER ROLE ... PASSWORD '...'`, so utility tracking stays off.
   parameter {
     name  = "pg_stat_statements.track_utility"
-    value = "off"
+    value = "0" # = off
   }
 
   lifecycle {

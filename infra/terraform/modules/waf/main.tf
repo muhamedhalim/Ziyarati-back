@@ -1012,7 +1012,7 @@ resource "aws_wafv2_ip_set" "manual_block" {
   count = var.extended_rule_groups ? 1 : 0
 
   name               = "${var.name}-manual-block"
-  description        = "Addresses blocked by hand during an incident (SIA-13)"
+  description        = "Addresses blocked by hand during an incident, SIA-13"
   scope              = "REGIONAL"
   ip_address_version = "IPV4"
   addresses          = var.manual_block_cidrs

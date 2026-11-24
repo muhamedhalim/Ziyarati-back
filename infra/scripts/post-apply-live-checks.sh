@@ -5,6 +5,8 @@
 # fails if a mutating AWS call is ever added.
 # Usage: AWS_REGION=eu-central-1 bash infra/scripts/post-apply-live-checks.sh
 set -uo pipefail
+# Git Bash (MSYS) rewrites leading-slash arguments such as /aws/ecs/... into Windows paths; keep them literal.
+export MSYS_NO_PATHCONV=1
 R="${AWS_REGION:-eu-central-1}"
 ENVN="${ENVIRONMENT:-production}"
 say() { printf '\n== %s\n' "$1"; }
@@ -116,7 +118,7 @@ say "SIA-21 log retention (expect >= 90) and the API log data-protection policy"
 run aws logs describe-log-groups --region "$R" --log-group-name-prefix "/ziyaratech/$ENVN/" \
   --query 'logGroups[].[logGroupName,retentionInDays]' --output text
 run aws logs get-data-protection-policy --region "$R" --log-group-identifier "/ziyaratech/$ENVN/api" \
-  --query 'policyName' --output text
+  --query '[logGroupIdentifier,lastUpdatedTime]' --output text  # the API has no policyName field
 
 say "SIA-23 bastion patch association and patch state (state appears after the next start)"
 run aws ssm list-associations --region "$R" \

@@ -51,7 +51,7 @@ run "parameters_enforce_tls_and_phi_safe_logging" {
 
   assert {
     condition = alltrue([
-      for want in ["rds.force_ssl=1", "log_parameter_max_length=0", "log_parameter_max_length_on_error=0", "max_connections=300", "pg_stat_statements.track_utility=off"] :
+      for want in ["rds.force_ssl=1", "log_parameter_max_length=0", "log_parameter_max_length_on_error=0", "max_connections=300", "pg_stat_statements.track_utility=0"] :
       contains([for p in aws_db_parameter_group.this.parameter : "${p.name}=${p.value}"], want)
     ])
     error_message = "force_ssl, PHI-safe logging, explicit max_connections and no utility-statement capture must be set"

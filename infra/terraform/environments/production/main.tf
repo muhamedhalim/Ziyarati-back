@@ -140,8 +140,14 @@ module "platform" {
   restrict_api_version_purge = var.restrict_api_version_purge
 
   # SIA-03 paging, SIA-18 runtime monitoring, SIA-13 WAF coverage, SIA-14 network depth.
-  enable_paging                  = var.enable_paging
-  paging_endpoints               = var.paging_endpoints
+  enable_paging = var.enable_paging
+  # SIA-03 (2026-11-24): the confirmed alert mailboxes (already committed in alert_emails) are always
+  # paged, so every apply (CI or operator) keeps the same subscriptions and the drift job stays quiet.
+  # Phone numbers / incident-tool URLs still come only from TF_VAR_paging_endpoints.
+  paging_endpoints = concat(
+    [for e in var.alert_emails : { protocol = "email", endpoint = e }],
+    var.paging_endpoints,
+  )
   enable_runtime_monitoring      = var.enable_runtime_monitoring
   waf_extended_rule_groups       = var.waf_extended_rule_groups
   waf_extended_rule_groups_block = var.waf_extended_rule_groups_block
