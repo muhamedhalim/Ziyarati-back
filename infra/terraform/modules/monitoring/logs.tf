@@ -411,5 +411,7 @@ resource "aws_cloudwatch_query_definition" "saved" {
   for_each        = local.saved_queries
   name            = "ZiyaraTech/${var.environment}/${each.key}"
   log_group_names = local.app_log_groups
-  query_string    = each.value
+  # A Windows checkout gives these heredocs CRLF line endings, a CI checkout LF. Normalise so every apply stores
+  # the same text and the nightly drift plan stays clean (2026-11-24: CI saw 9 "changed" queries after a Windows apply).
+  query_string = replace(each.value, "\r", "")
 }
