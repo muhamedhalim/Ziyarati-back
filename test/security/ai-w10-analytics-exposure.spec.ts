@@ -140,8 +140,19 @@ describe('W10 — AI analytics/metrics exposure: tenant-A-only derivability (T15
     expect(blob).not.toContain(seed.tenantB.id);
     expect(blob).not.toContain(seed.tenantB.agentId);
     expect(blob).not.toContain(seed.tenantB.kbId);
-    expect(blob).not.toContain('29700'); // B's total tokens — could only appear via a summed leak
-    expect(blob).not.toContain('9000'); // B's per-turn prompt tokens
+    // Token counts are compared as numeric values, NOT as raw substrings of the
+    // serialized body: tenant A's random UUIDs can legitimately contain the digit
+    // run "9000" (e.g. "...a90005"), which made a substring check flaky (CI run
+    // 45619266850) without any cross-tenant leak.
+    const numbers: number[] = [];
+    const walk = (v: unknown): void => {
+      if (typeof v === 'number') numbers.push(v);
+      else if (Array.isArray(v)) v.forEach(walk);
+      else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+    };
+    walk(JSON.parse(blob));
+    expect(numbers).not.toContain(B_TOTAL_TOKENS); // 29700 — could only appear via a summed leak
+    expect(numbers).not.toContain(B_TURNS[0].promptTokens); // 9000 — B's per-turn prompt tokens
   }
 
   it('GET /ai/analytics/usage — totals, trend, and topAgents are tenant-A-only', async () => {
