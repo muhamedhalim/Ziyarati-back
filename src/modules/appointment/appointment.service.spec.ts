@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { DataSource, In } from 'typeorm';
+import { DataSource, In, QueryFailedError } from 'typeorm';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { AppointmentsService } from './appointment.service';
@@ -31,7 +31,7 @@ import {
   AppointmentStatus,
   AppointmentPaymentStatus,
 } from '../../entities/enums';
-import { ErrorCode } from '../../common/errors';
+import { AppError, ErrorCode } from '../../common/errors';
 import { PERMISSION, ROLE } from '../../rbac/rbac.constants';
 import { UserRole } from '../../entities/Auth&RBAC/UserRole';
 import {
@@ -1479,6 +1479,80 @@ describe('AppointmentsService', () => {
         start_at: new Date('2026-07-01T10:00:00Z'),
         end_at: new Date('2026-07-01T10:30:00Z'),
       });
+
+    // Concurrent writers into one window can make Postgres abort one with 40P01
+    // (deadlock) instead of 23P01. The abort rolls the transaction back in
+    // full, so the write is re-run and the loser gets the normal conflict.
+    describe('deadlock victim (40P01) on the window write', () => {
+      const deadlock = () =>
+        new QueryFailedError(
+          'UPDATE "appointments"',
+          [],
+          Object.assign(new Error('deadlock detected'), { code: '40P01' }),
+        );
+
+      it('re-runs the whole transaction and succeeds when the retry wins', async () => {
+        loadForReschedule();
+        loadForReschedule();
+        dataSource.transaction.mockImplementationOnce(async () => {
+          throw deadlock();
+        });
+
+        await expect(
+          service.reschedule(TENANT, USER, 'appt-1', {
+            newStartAt: '2026-07-02T12:00:00.000Z',
+          } as any),
+        ).resolves.toBeDefined();
+        expect(dataSource.transaction).toHaveBeenCalledTimes(2);
+      });
+
+      it('surfaces the real conflict (not a 500) when the retry loses the race', async () => {
+        loadForReschedule();
+        loadForReschedule();
+        dataSource.transaction.mockImplementationOnce(async () => {
+          throw deadlock();
+        });
+        availability.assertBookable.mockRejectedValueOnce(
+          new AppError(ErrorCode.SLOT_ALREADY_BOOKED),
+        );
+
+        await expect(
+          service.reschedule(TENANT, USER, 'appt-1', {
+            newStartAt: '2026-07-02T12:00:00.000Z',
+          } as any),
+        ).rejects.toMatchObject({ code: ErrorCode.SLOT_ALREADY_BOOKED });
+      });
+
+      it('gives up after a bounded number of attempts and rethrows the original error', async () => {
+        dataSource.transaction.mockImplementation(async () => {
+          throw deadlock();
+        });
+
+        await expect(
+          service.reschedule(TENANT, USER, 'appt-1', {
+            newStartAt: '2026-07-02T12:00:00.000Z',
+          } as any),
+        ).rejects.toMatchObject({ code: '40P01' });
+        expect(dataSource.transaction).toHaveBeenCalledTimes(4);
+      });
+
+      it('does not retry any other database error', async () => {
+        dataSource.transaction.mockImplementationOnce(async () => {
+          throw new QueryFailedError(
+            'UPDATE "appointments"',
+            [],
+            Object.assign(new Error('boom'), { code: '23P01' }),
+          );
+        });
+
+        await expect(
+          service.reschedule(TENANT, USER, 'appt-1', {
+            newStartAt: '2026-07-02T12:00:00.000Z',
+          } as any),
+        ).rejects.toMatchObject({ code: '23P01' });
+        expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      });
+    });
 
     // ── T019 (spec 014): origin persisted on the audit row ────────────
     it('T019: defaults origin to STAFF when omitted (regression — every existing caller)', async () => {

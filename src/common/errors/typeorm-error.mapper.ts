@@ -22,6 +22,7 @@ const PG = {
   CHECK_VIOLATION: '23514',
   EXCLUSION_VIOLATION: '23P01', // EXCLUDE constraint (e.g. overlapping appointment)
   INVALID_TEXT_REPRESENTATION: '22P02', // e.g. malformed uuid / bad enum value
+  DEADLOCK_DETECTED: '40P01', // the server aborted this transaction to break a lock cycle
 } as const;
 
 /**
@@ -99,6 +100,20 @@ export function isUniqueViolation(error: unknown): boolean {
   return (
     error instanceof QueryFailedError &&
     (error as unknown as PgDriverError).code === PG.UNIQUE_VIOLATION
+  );
+}
+
+/**
+ * True when `error` is a Postgres deadlock abort (SQLSTATE 40P01). The server has
+ * already rolled the whole transaction back, so re-running it from the start is
+ * safe — and is what the PostgreSQL manual prescribes. Concurrent writers racing
+ * into the same `EXCLUDE` window (`appointments_no_overlap`) can surface as this
+ * instead of 23P01, because each waits on the other's uncommitted row.
+ */
+export function isDeadlockDetected(error: unknown): boolean {
+  return (
+    error instanceof QueryFailedError &&
+    (error as unknown as PgDriverError).code === PG.DEADLOCK_DETECTED
   );
 }
 

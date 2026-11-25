@@ -1,6 +1,6 @@
 import { QueryFailedError } from 'typeorm';
 
-import { mapTypeOrmError } from './typeorm-error.mapper';
+import { isDeadlockDetected, mapTypeOrmError } from './typeorm-error.mapper';
 import { AppError } from './app-error';
 import { ErrorCode } from './error-code';
 
@@ -109,5 +109,19 @@ describe('mapTypeOrmError', () => {
         expect(err.internalContext).toMatchObject({ sqlState: code });
       }
     });
+  });
+});
+
+describe('isDeadlockDetected', () => {
+  // A real QueryFailedError: TypeORM copies the driver error's fields onto it.
+  const queryFailed = (code: string) =>
+    new QueryFailedError('UPDATE appointments', [], Object.assign(new Error('x'), { code }));
+
+  it('is true only for SQLSTATE 40P01 raised through TypeORM', () => {
+    expect(isDeadlockDetected(queryFailed('40P01'))).toBe(true);
+    expect(isDeadlockDetected(queryFailed('23P01'))).toBe(false);
+    expect(isDeadlockDetected(queryFailed('40001'))).toBe(false);
+    expect(isDeadlockDetected(new Error('deadlock detected'))).toBe(false);
+    expect(isDeadlockDetected(undefined)).toBe(false);
   });
 });

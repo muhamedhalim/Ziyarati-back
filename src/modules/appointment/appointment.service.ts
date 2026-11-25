@@ -46,7 +46,7 @@ import {
   AppointmentStatus,
   AppointmentPaymentStatus,
 } from '../../entities/enums';
-import { AppError, ErrorCode } from '../../common/errors';
+import { AppError, ErrorCode, isDeadlockDetected } from '../../common/errors';
 import { assertFollowUpDate } from './follow-up-date.util';
 import { AvailabilityService } from '../scheduling/availability.service';
 import { UsageService } from '../subscription-billing/usage.service';
@@ -171,6 +171,9 @@ export interface TimelineEntry {
 }
 
 export type { ReminderView };
+
+/** Attempts (first run + retries) for a window-writing transaction that loses a deadlock. */
+const WINDOW_WRITE_MAX_ATTEMPTS = 4;
 
 /**
  * Appointment domain service.
@@ -431,6 +434,41 @@ export class AppointmentsService {
     return appointment;
   }
 
+  /**
+   * Runs a transaction that writes an appointment's time window, re-running it
+   * when Postgres aborts it as a deadlock victim (40P01).
+   *
+   * WHY: `appointments_no_overlap` is an EXCLUDE constraint. When several writers
+   * race into the same window, each can end up waiting on another's uncommitted
+   * row; the server breaks the cycle by aborting one with 40P01 instead of the
+   * usual 23P01. That abort is a lost race, not a fault, but it used to escape as
+   * an opaque 500 DATABASE_ERROR. The aborted transaction is rolled back in full
+   * (usage reservation included), so re-running `work` is safe, and on the retry
+   * the loser sees the winner's committed row and gets the proper 409
+   * SLOT_ALREADY_BOOKED. Bounded: after the last attempt the error propagates
+   * unchanged. `work` must keep every side effect inside the transaction.
+   */
+  private async windowWriteTransaction<T>(
+    work: (manager: EntityManager) => Promise<T>,
+  ): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.dataSource.transaction(work);
+      } catch (err) {
+        if (!isDeadlockDetected(err) || attempt >= WINDOW_WRITE_MAX_ATTEMPTS) {
+          throw err;
+        }
+        this.logger.warn(
+          `[appointment-write] deadlock victim (40P01), retrying transaction (attempt ${attempt}/${WINDOW_WRITE_MAX_ATTEMPTS})`,
+        );
+        // Jitter so the surviving racers do not collide again in lock-step.
+        await new Promise((resolve) =>
+          setTimeout(resolve, 20 + Math.floor(Math.random() * 60)),
+        );
+      }
+    }
+  }
+
   // ───────────────────────────── Creation ────────────────────────────────── //
 
   async create(
@@ -560,7 +598,7 @@ export class AppointmentsService {
     // Atomicity is unchanged: the usage increment and every row this booking
     // creates still commit or roll back together, and a 23P01 from the
     // exclusion constraint still undoes the increment.
-    const created = await this.dataSource.transaction(async (manager) => {
+    const created = await this.windowWriteTransaction(async (manager) => {
       // FND-034: quota check-and-increment, atomic, INSIDE this transaction —
       // a rollback (any failure below, or a concurrent double-booking loss)
       // undoes the increment too; a second concurrent request blocks on the
@@ -690,7 +728,7 @@ export class AppointmentsService {
   ): Promise<Appointment> {
     let emittedChanges: string[] = [];
     let madeChanges = false;
-    await this.dataSource.transaction(async (manager) => {
+    await this.windowWriteTransaction(async (manager) => {
       const appointment = await this.loadForWrite(manager, tenantId, id);
       this.assertNotTerminal(appointment, 'updated');
 
@@ -810,7 +848,7 @@ export class AppointmentsService {
     id: string,
     dto: SetAppointmentServicesDto,
   ): Promise<Appointment> {
-    await this.dataSource.transaction(async (manager) => {
+    await this.windowWriteTransaction(async (manager) => {
       const appointment = await this.loadForWrite(manager, tenantId, id);
       this.assertNotTerminal(appointment, 'modified');
       await this.assertNotPaid(manager, tenantId, appointment.id);
@@ -1251,7 +1289,7 @@ export class AppointmentsService {
       | { startAt: Date; endAt: Date; branchId: string; staffId: string }
       | undefined;
 
-    await this.dataSource.transaction(async (manager) => {
+    await this.windowWriteTransaction(async (manager) => {
       const appointment = await this.loadForWrite(manager, tenantId, id);
       this.assertNotTerminal(appointment, 'rescheduled');
 
