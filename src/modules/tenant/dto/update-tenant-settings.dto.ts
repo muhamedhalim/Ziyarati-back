@@ -1,4 +1,6 @@
-import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { CURRENCY_CODE_PATTERN } from '../../../common/utils/currency-code.util';
 import { BULK_IDS_MAX } from '../../../common/validators/limits';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -92,11 +94,20 @@ export class UpdateTenantSettingsDto {
     description:
       'Default currency code (ISO 4217) used for billing and invoices.',
     example: 'SAR',
-    maxLength: 10,
+    minLength: 3,
+    maxLength: 3,
+    pattern: '^[A-Z]{3}$',
   })
   @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
   @IsString()
-  @MaxLength(10)
+  // Bookings copy this into `appointments.currency` (varchar(3)); anything but a
+  // 3-letter code used to be accepted here and then fail the booking INSERT.
+  @Matches(CURRENCY_CODE_PATTERN, {
+    message: 'currency must be a 3-letter ISO 4217 code such as SAR',
+  })
   currency?: string;
 
   @ApiPropertyOptional({

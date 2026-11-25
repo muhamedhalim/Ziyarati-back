@@ -80,6 +80,7 @@ import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto';
 import { AddAppointmentNoteDto } from './dto/add-appointment-note.dto';
 import { SetAppointmentServicesDto } from './dto/set-appointment-services.dto';
 import { resolveEffectivePrice, sumMoney } from '../services/service-pricing';
+import { normalizeCurrencyCode } from '../../common/utils/currency-code.util';
 import { recordSaleForCompletedVisit } from '../consultation-sales/consultation-sales.service';
 import { recordCompensationForCompletedVisit } from '../staff/compensation/compensation-earning';
 import { closeLiveQueueEntry } from '../patient-queue/queue-entry-close';
@@ -443,50 +444,6 @@ export class AppointmentsService {
     // this same seam is covered too (background paths never go through a guard).
     await this.subscriptions.assertBillableActionAllowed(tenantId);
 
-    // ── Phase 1: validation — deliberately OUTSIDE the transaction ──────────
-    //
-    // PERF (P0 booking remediation). Every read below used to run INSIDE the
-    // write transaction. That was not merely slow, it was a SELF-DEADLOCK:
-    // `AvailabilityService.evaluate` fans out to six sibling services
-    // (SchedulingRef, Holiday, BlockedSlot, StaffTimeOff, CalendarSlot,
-    // StaffSchedule) which each hold their OWN `@InjectRepository` handle and
-    // therefore check out their OWN connection from the same pool — while this
-    // transaction is already holding one. A booking in flight thus needs its
-    // transaction's connection PLUS at least one free connection in the pool.
-    // Measured: with `DB_POOL_MAX=1` a single, entirely uncontended booking
-    // fails after the full `connectionTimeoutMillis` with "timeout exceeded
-    // when trying to connect"; at pool >= 2 the same request completes in
-    // ~70ms. So N concurrent bookings, N >= pool size, deadlock every one of
-    // them — which is exactly the `idle in transaction = 10, active = 1,
-    // longest query 0.00s` signature the load test recorded at collapse.
-    //
-    // This is the same class of defect as FND-047 (see
-    // `typeorm.config.ts`'s `connectionTimeoutMillis` comment), which was
-    // fixed for `UsageService` by threading the manager through. The six
-    // services above were missed.
-    //
-    // WHY MOVING THIS OUT IS RACE-SAFE — it does not weaken double-booking
-    // protection by one bit, because the transaction never provided that
-    // protection:
-    //   * the guarantee is the `appointments_no_overlap` EXCLUSION constraint
-    //     (migration 1730001100000), which fires at INSERT — still inside the
-    //     transaction below, untouched. The loser of a race gets SQLSTATE
-    //     23P01 -> `SLOT_ALREADY_BOOKED`, exactly as before.
-    //   * under READ COMMITTED (the default here) each statement takes its own
-    //     fresh snapshot and takes no gap locks, so a SELECT issued as the
-    //     transaction's first statement sees precisely what the same SELECT
-    //     issued a moment earlier outside it would see. `AvailabilityService`'s
-    //     own docstring says this in three places: the occupancy check "can
-    //     never be race-safe under READ COMMITTED".
-    //   * the remaining checks (branch/customer/staff/service existence,
-    //     holidays, time off, blocked periods, working hours) race only against
-    //     concurrent CONFIGURATION edits, which the transaction locked no more
-    //     than a plain read does.
-    // The only thing that widens is the interval between "we checked" and "we
-    // insert" — and the outcome on losing that race is a 409 either way.
-    //
-    // Tenant isolation is unchanged: every predicate below still carries
-    // `tenant: { id: tenantId }`, and the branch-scope assertion still runs.
     const reads = this.dataSource.manager;
 
     // All references validated within the same tenant scope AND against the
@@ -591,6 +548,14 @@ export class AppointmentsService {
       ? AppointmentStatus.PENDING_PAYMENT
       : AppointmentStatus.CONFIRMED;
 
+    // Validated BEFORE the write transaction opens, so a malformed clinic
+    // currency is refused without ever taking a usage reservation.
+    const bookingCurrency = await this.resolveBookingCurrency(
+      dto.currency,
+      tenantId,
+      bookingSettings,
+    );
+
     // ── Phase 2: the write — quota admission + the four INSERTs, nothing else ─
     // Atomicity is unchanged: the usage increment and every row this booking
     // creates still commit or roll back together, and a 23P01 from the
@@ -634,11 +599,7 @@ export class AppointmentsService {
         // Spec 018 (T6, FR-004b): the booking currency is ALWAYS the clinic's —
         // a client can no longer pick it. `dto.currency` is deprecated: it is
         // accepted and ignored, and a mismatching value is logged for one release.
-        currency: await this.resolveBookingCurrency(
-          dto.currency,
-          tenantId,
-          bookingSettings,
-        ),
+        currency: bookingCurrency,
         booked_timezone: branch.timezone,
         notes: dto.notes,
         source: dto.source ?? AppointmentSource.MANUAL,
@@ -2245,10 +2206,26 @@ export class AppointmentsService {
     tenantId: string,
     bookingSettings: () => Promise<BookingTenantSettings>,
   ): Promise<string> {
-    const clinicCurrency = (await bookingSettings()).currency;
+    const configured = (await bookingSettings()).currency;
+    // `tenant_settings.currency` is an unbounded varchar but the booking column is
+    // varchar(3): a malformed legacy value (e.g. "Saudi Riyal") used to reach the
+    // INSERT and fail there as SQLSTATE 22001 → an opaque 500 DATABASE_ERROR.
+    // Refuse it up front, clearly, before anything is written. Never substitute
+    // another currency — that would silently mislabel the clinic's money.
+    const clinicCurrency = normalizeCurrencyCode(configured);
+    if (clinicCurrency === null) {
+      this.logger.error(
+        `[booking-currency] clinic currency is not a 3-letter code (tenant=${tenantId}, stored=${JSON.stringify(configured)}); booking refused`,
+      );
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message:
+          "The clinic's currency setting is invalid. Set it to a 3-letter code such as SAR in the clinic settings, then try again.",
+        publicContext: { field: 'currency' },
+      });
+    }
     if (
       requested !== undefined &&
-      requested.trim().toUpperCase() !== clinicCurrency.trim().toUpperCase()
+      requested.trim().toUpperCase() !== clinicCurrency
     ) {
       this.logger.warn(
         `[booking-currency] deprecated client currency ignored (tenant=${tenantId}, requested=${requested}, stored=${clinicCurrency})`,

@@ -428,6 +428,37 @@ describe('AppointmentsService', () => {
 
         expect(repo(Appointment).create.mock.calls[0][0].currency).toBe('SAR');
       });
+
+      it('normalises a padded / lower-case clinic currency to the 3-letter code', async () => {
+        primeValidRefs();
+        clinicIs(' aed ');
+
+        await service.create(TENANT, USER, dto);
+
+        expect(repo(Appointment).create.mock.calls[0][0].currency).toBe('AED');
+      });
+
+      // Regression: `tenant_settings.currency` is an unbounded varchar while
+      // `appointments.currency` is varchar(3). A malformed clinic value reached the
+      // INSERT (SQLSTATE 22001) and surfaced as a 500 DATABASE_ERROR.
+      it.each(['Saudi Riyal', 'SARX', 'S4R', 'SA', 'ريال'])(
+        'a malformed clinic currency (%s) is refused with a 422 BEFORE any write or quota reservation',
+        async (bad) => {
+          primeValidRefs();
+          clinicIs(bad);
+          jest
+            .spyOn((service as any).logger, 'error')
+            .mockImplementation(() => undefined);
+
+          await expect(
+            service.create(TENANT, USER, dto),
+          ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+
+          expect(repo(Appointment).create).not.toHaveBeenCalled();
+          expect(repo(Appointment).save).not.toHaveBeenCalled();
+          expect(usage.incrementIfWithinLimit).not.toHaveBeenCalled();
+        },
+      );
     });
 
     it('[M-9] confirms a zero-total booking (nothing to collect)', async () => {

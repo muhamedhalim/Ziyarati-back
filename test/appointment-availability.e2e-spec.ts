@@ -729,6 +729,65 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     expect(res.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
   });
 
+  // ───────────────────── Clinic currency → booking currency ─────────────────── //
+
+  /**
+   * `tenant_settings.currency` is an unbounded varchar while `appointments.currency`
+   * is varchar(3). The settings DTO used to accept up to 10 characters, so a clinic
+   * could hold e.g. "Saudi Riyal"; since the booking currency became server-set
+   * (spec 018 T6) that value reached the INSERT and failed with SQLSTATE 22001,
+   * which `mapTypeOrmError` surfaced as a generic 500 DATABASE_ERROR.
+   */
+  describe('booking currency comes from the clinic setting', () => {
+    const setClinicCurrency = (tenantId: string, currency: string) =>
+      e2e.dataSource.query(
+        `UPDATE tenant_settings SET currency = $2 WHERE tenant_id = $1`,
+        [tenantId, currency],
+      );
+
+    it('books in the clinic currency, normalised to upper-case', async () => {
+      const c = await createClinic('availability-currency-ok');
+      await setEnforceWorkingHours(c.owner.tenantId, true);
+      await setClinicCurrency(c.owner.tenantId, ' aed ');
+
+      const res = await book(c, at('09:00'));
+
+      expect(res.status).toBe(201);
+      expect(res.body.currency).toBe('AED');
+    });
+
+    it.each(['Saudi Riyal', 'SARX', 'S4R', 'ريال'])(
+      'a malformed clinic currency (%s) is refused with a clear 422, never a 500 DATABASE_ERROR',
+      async (bad) => {
+        const c = await createClinic('availability-currency-bad');
+        await setEnforceWorkingHours(c.owner.tenantId, true);
+        await setClinicCurrency(c.owner.tenantId, bad);
+
+        const res = await book(c, at('09:00'));
+
+        expect(res.status).toBe(422);
+        expect(res.body.code).toBe(ErrorCode.UNPROCESSABLE_ENTITY);
+        expect(res.body.code).not.toBe(ErrorCode.DATABASE_ERROR);
+        // Nothing half-written: the failed booking leaves no appointment behind.
+        const rows = await e2e.dataSource.query(
+          `SELECT count(*)::int AS n FROM appointments WHERE "tenantId" = $1`,
+          [c.owner.tenantId],
+        );
+        expect(rows[0].n).toBe(0);
+      },
+    );
+
+    it('the settings API refuses a currency that is not a 3-letter code', async () => {
+      const c = await createClinic('availability-currency-settings');
+      const res = await request(e2e.app.getHttpServer())
+        .patch(`${API}/tenants/me/settings`)
+        .set(...authHeader(c.owner.token))
+        .send({ currency: 'Saudi Riyal' });
+
+      expect(res.status).toBe(400);
+    });
+  });
+
   // ───────────────────────────── Timezone ──────────────────────────────── //
 
   it('evaluates working hours in the BRANCH timezone, not UTC', async () => {
