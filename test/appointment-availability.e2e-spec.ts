@@ -788,6 +788,79 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     });
   });
 
+  // ───────────────────── Booking-form category guard ───────────────────── //
+  //
+  // Regression: `assertServicesInMainCategory` is hand-written SQL, so the unit
+  // spec (which mocks `manager.query`) could not see that it referenced a column
+  // that does not exist (`c.parent_id`; the physical column is `"parentId"`).
+  // Every booking that sent a `mainCategoryId` failed in production with
+  // 500 DATABASE_ERROR (SQLSTATE 42703). These run the real SQL on real Postgres.
+  describe('mainCategoryId guard (real SQL)', () => {
+    const insertCategory = async (
+      tenantId: string,
+      name: string,
+      parentId: string | null,
+    ): Promise<string> => {
+      const rows = await e2e.dataSource.query(
+        `INSERT INTO service_categories ("tenantId", "parentId", name)
+         VALUES ($1, $2, $3) RETURNING id`,
+        [tenantId, parentId, name],
+      );
+      return rows[0].id as string;
+    };
+    const putServiceInCategory = (serviceId: string, categoryId: string) =>
+      e2e.dataSource.query(
+        `UPDATE services SET "categoryId" = $1 WHERE id = $2`,
+        [categoryId, serviceId],
+      );
+
+    it('books a service directly in the chosen main category or in one of its subcategories', async () => {
+      const c = await createClinic('availability-maincat-ok');
+      const main = await insertCategory(c.owner.tenantId, 'Main', null);
+      const sub = await insertCategory(c.owner.tenantId, 'Sub', main);
+
+      await putServiceInCategory(c.serviceId, main);
+      const direct = await book(c, at('09:00'), { mainCategoryId: main });
+      expect(direct.status).toBe(201);
+
+      await putServiceInCategory(c.shortServiceId, sub);
+      const viaSub = await book(c, at('11:00'), {
+        mainCategoryId: main,
+        serviceIds: [c.shortServiceId],
+      });
+      expect(viaSub.status).toBe(201);
+    });
+
+    it('refuses a service from another category with 400 — and never a 500 DATABASE_ERROR', async () => {
+      const c = await createClinic('availability-maincat-bad');
+      const main = await insertCategory(c.owner.tenantId, 'Main', null);
+      const other = await insertCategory(c.owner.tenantId, 'Other', null);
+      await putServiceInCategory(c.serviceId, other);
+
+      const res = await book(c, at('09:00'), { mainCategoryId: main });
+
+      expect(res.status).toBe(400);
+      expect(res.body.code).not.toBe(ErrorCode.DATABASE_ERROR);
+      const rows = await e2e.dataSource.query(
+        `SELECT count(*)::int AS n FROM appointments WHERE "tenantId" = $1`,
+        [c.owner.tenantId],
+      );
+      expect(rows[0].n).toBe(0);
+    });
+
+    it("does not accept another clinic's category id", async () => {
+      const c = await createClinic('availability-maincat-xtenant');
+      const foreign = await createClinic('availability-maincat-xtenant-other');
+      const foreignMain = await insertCategory(foreign.owner.tenantId, 'Foreign', null);
+      const mine = await insertCategory(c.owner.tenantId, 'Mine', null);
+      await putServiceInCategory(c.serviceId, mine);
+
+      const res = await book(c, at('09:00'), { mainCategoryId: foreignMain });
+
+      expect(res.status).toBe(400);
+    });
+  });
+
   // ───────────────────────────── Timezone ──────────────────────────────── //
 
   it('evaluates working hours in the BRANCH timezone, not UTC', async () => {

@@ -2012,7 +2012,7 @@ export class AppointmentsService {
          JOIN service_categories c ON c.id = s."categoryId"
         WHERE s."tenantId" = $1 AND s.id = ANY($2)
           AND c."tenantId" = $1
-          AND (c.id = $3 OR c.parent_id = $3)`,
+          AND (c.id = $3 OR c."parentId" = $3)`,
       [tenantId, serviceIds, mainCategoryId],
     );
     if (rows.length !== serviceIds.length) {
