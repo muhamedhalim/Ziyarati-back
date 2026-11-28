@@ -1,0 +1,189 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+
+import { NphiesProviderCredential } from '../../../entities/Nphies/NphiesProviderCredential';
+import { NphiesProviderProfile } from '../../../entities/Nphies/NphiesProviderProfile';
+import { AccessControlService } from '../../subscription-billing/access-control.service';
+import { FeatureFlagService } from '../../subscription-billing/feature-flag.service';
+import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { NPHIES_PROCESS_SETTINGS } from './nphies-gateway.factory';
+import type { NphiesProcessSettings } from './nphies-gateway.factory';
+import { NphiesClientCredential } from './nphies-gateway.provider.interface';
+
+/**
+ * The transmit guard (spec 020, tasks T061 and T062). It decides, BEFORE any socket is opened, whether one
+ * message may be sent now. A refusal never changes the message state and never consumes the resend budget:
+ * the caller records the event and leaves the message `READY` or `OUTCOME_UNKNOWN`, and the maintenance
+ * sweep (T087) re-drives it once the condition clears.
+ */
+
+export type GuardRefusal =
+  | 'ENVIRONMENT_MISMATCH'
+  | 'OBA_MODE_NOT_CONFIRMED'
+  | 'TRANSMISSION_DISABLED'
+  | 'NO_USABLE_CREDENTIAL';
+
+export type DisabledSwitch =
+  | 'ENTITLEMENT'
+  | 'FEATURE_FLAG'
+  | 'BRANCH_FLAG'
+  | 'PRODUCTION_ENABLED';
+
+export interface CredentialFacts {
+  environment: string;
+  state: string;
+  notBefore: Date | null;
+  notAfter: Date | null;
+  hasKeyMaterial: boolean;
+}
+
+export interface TransmitFacts {
+  /** `NPHIES_ENVIRONMENT` of this process. */
+  processEnvironment: 'disabled' | 'simulated' | 'oba' | 'production';
+  /** Environment of the provider profile that owns the message. */
+  profileEnvironment: string;
+  entitlementOn: boolean;
+  featureFlagOn: boolean;
+  /** `nphies_provider_profiles.branch_enabled`: the clinic's switch for this profile's branch scope. */
+  branchEnabled: boolean;
+  /** `nphies_provider_profiles.production_enabled`. Only consulted in `production`. */
+  productionEnabled: boolean;
+  credential: CredentialFacts | null;
+  now: Date;
+}
+
+export type GuardDecision =
+  | { allowed: true }
+  | { allowed: false; refusal: GuardRefusal; disabledSwitch?: DisabledSwitch };
+
+/** ACTIVE, inside its validity window, with key material present. */
+export function isCredentialUsable(
+  c: CredentialFacts | null,
+  now: Date,
+): boolean {
+  if (!c || c.state !== 'ACTIVE' || !c.hasKeyMaterial) return false;
+  if (c.notBefore && now < c.notBefore) return false;
+  if (c.notAfter && now > c.notAfter) return false;
+  return true;
+}
+
+/**
+ * Pure decision. The order is: environment, the enablement switches (tenant entitlement, tenant feature grant, branch
+ * flag, production enablement: each independent and mandatory), then the credential.
+ */
+export function decideTransmit(f: TransmitFacts): GuardDecision {
+  if (f.processEnvironment === 'disabled') {
+    return {
+      allowed: false,
+      refusal: 'TRANSMISSION_DISABLED',
+      disabledSwitch: 'FEATURE_FLAG',
+    };
+  }
+  if (f.profileEnvironment !== f.processEnvironment) {
+    return { allowed: false, refusal: 'ENVIRONMENT_MISMATCH' };
+  }
+  // The OBA transport and identity mode is not built until NPHIES confirms it (T063).
+  if (f.processEnvironment === 'oba') {
+    return { allowed: false, refusal: 'OBA_MODE_NOT_CONFIRMED' };
+  }
+  // The three switches (R-28). Any one off: no connection, no state change, no resend budget used.
+  if (!f.entitlementOn) {
+    return {
+      allowed: false,
+      refusal: 'TRANSMISSION_DISABLED',
+      disabledSwitch: 'ENTITLEMENT',
+    };
+  }
+  if (!f.featureFlagOn) {
+    return {
+      allowed: false,
+      refusal: 'TRANSMISSION_DISABLED',
+      disabledSwitch: 'FEATURE_FLAG',
+    };
+  }
+  if (!f.branchEnabled) {
+    return {
+      allowed: false,
+      refusal: 'TRANSMISSION_DISABLED',
+      disabledSwitch: 'BRANCH_FLAG',
+    };
+  }
+  if (f.processEnvironment === 'production' && !f.productionEnabled) {
+    return {
+      allowed: false,
+      refusal: 'TRANSMISSION_DISABLED',
+      disabledSwitch: 'PRODUCTION_ENABLED',
+    };
+  }
+  // A client certificate is always required in production; `simulated` needs none.
+  if (f.processEnvironment === 'production') {
+    if (!f.credential || f.credential.environment !== f.processEnvironment) {
+      return { allowed: false, refusal: 'NO_USABLE_CREDENTIAL' };
+    }
+    if (!isCredentialUsable(f.credential, f.now)) {
+      return { allowed: false, refusal: 'NO_USABLE_CREDENTIAL' };
+    }
+  }
+  return { allowed: true };
+}
+
+/** Reads the facts for one message and applies `decideTransmit`. Fresh reads on every call: no caching. */
+@Injectable()
+export class TransmitGuardService {
+  constructor(
+    @InjectRepository(NphiesProviderProfile)
+    private readonly profiles: Repository<NphiesProviderProfile>,
+    @InjectRepository(NphiesProviderCredential)
+    private readonly credentials: Repository<NphiesProviderCredential>,
+    private readonly accessControl: AccessControlService,
+    private readonly featureFlags: FeatureFlagService,
+    @Inject(NPHIES_PROCESS_SETTINGS)
+    private readonly settings: NphiesProcessSettings,
+  ) {}
+
+  async check(
+    tenantId: string,
+    providerProfileId: string,
+    now: Date = new Date(),
+  ): Promise<GuardDecision> {
+    const profile = await this.profiles.findOne({
+      where: { id: providerProfileId, tenantId },
+    });
+    if (!profile) {
+      return { allowed: false, refusal: 'ENVIRONMENT_MISMATCH' };
+    }
+    const entitlement = await this.accessControl.resolve(
+      tenantId,
+      FeatureKey.NPHIES,
+    );
+    const flagOn = await this.featureFlags.isGranted(
+      tenantId,
+      FeatureKey.NPHIES,
+    );
+    const cred = await this.credentials.findOne({
+      where: { tenantId, providerProfileId, state: 'ACTIVE' },
+    });
+    return decideTransmit({
+      processEnvironment: this.settings.environment,
+      profileEnvironment: profile.environment,
+      entitlementOn: entitlement.allowed === true,
+      featureFlagOn: flagOn,
+      branchEnabled: profile.branchEnabled === true,
+      productionEnabled: profile.productionEnabled === true,
+      credential: cred
+        ? {
+            environment: cred.environment,
+            state: cred.state,
+            notBefore: cred.notBefore,
+            notAfter: cred.notAfter,
+            hasKeyMaterial: !!cred.privateKeyEnc && !!cred.certificateChainEnc,
+          }
+        : null,
+      now,
+    });
+  }
+}
+
+/** Shape the worker hands to the gateway after decrypting the active credential in memory. */
+export type ResolvedCredential = NphiesClientCredential;

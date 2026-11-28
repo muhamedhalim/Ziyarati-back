@@ -56,6 +56,12 @@ export const CREDENTIAL_COLUMNS: readonly CredentialColumn[] = [
   { table: 'tenant_ai_deployments', column: 'api_key_ciphertext' },
   { table: 'ai_knowledge_bases', column: 'content' },
   { table: 'ai_training_files', column: 'source_text' },
+  // NPHIES client certificates (spec 020, T067). The evidence bodies (nphies_exchange_evidence.body_enc) are NOT
+  // listed: that table is append-only by trigger, so its rows cannot be rewritten. They are protected by an envelope
+  // (enc:ev1, KEK + data keys) and rotated with `nphies-evidence-rotate` (runbook row 12); legacy enc:v1 bodies get a
+  // verified envelope copy there, after which this key is no longer needed for evidence.
+  { table: 'nphies_provider_credentials', column: 'private_key_enc' },
+  { table: 'nphies_provider_credentials', column: 'certificate_chain_enc' },
 ] as const;
 
 export interface ColumnReport {

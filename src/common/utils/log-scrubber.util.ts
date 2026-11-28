@@ -63,6 +63,17 @@ const PG_INVALID_INPUT_RE =
 const PG_QUOTED_VALUE_RE =
   /(\bvalue\s+)"[^"]*"(\s+(?:is out of range|too long|violates))/gi;
 
+// ─── NPHIES additions (spec 020, T089) ─────────────────────────────────── //
+// A FHIR fragment pasted into an error (a Bundle or any resource): everything from the opening of a JSON object
+// that starts with a resourceType to the end of the line goes. Exact bytes are evidence, never log content.
+const FHIR_FRAGMENT_RE = /\{\s*"resourceType"\s*:[^\n]*/g;
+// Key material: a PEM block of any kind.
+const PEM_BLOCK_RE =
+  /-----BEGIN [A-Z ]+-----[\s\S]*?(?:-----END [A-Z ]+-----|$)/g;
+// An insurance member id, facility licence number or national id next to the word that names it.
+const NPHIES_IDENTIFIER_CONTEXT_RE =
+  /(\b(?:member[ _-]?id|membership(?:[ _-]?(?:no|number))?|policy[ _-]?(?:no|number)|licen[cs]e(?:[ _-]?(?:no|number|value))?|national[ _-]?id|iqama(?:[ _-]?(?:no|number))?)\b"?\s*[:=]\s*"?)[^\s",;}&]+/gi;
+
 // ─── LSA-05 additions ──────────────────────────────────────────────────── //
 // Provider credentials a provider error can echo back.
 const PROVIDER_KEY_RE =
@@ -139,6 +150,9 @@ export function scrubText(input: string): string {
     // `%2B966…` hides the `+` behind a word character (`B`), which defeats
     // the digit look-behind; decode it first (LSA-05).
     .replace(/%2B(?=[0-9])/gi, '+')
+    .replace(FHIR_FRAGMENT_RE, '[FHIR]')
+    .replace(PEM_BLOCK_RE, '[KEY-MATERIAL]')
+    .replace(NPHIES_IDENTIFIER_CONTEXT_RE, `$1${R}`)
     .replace(PG_KEY_DETAIL_RE, `Key ($1)=([REDACTED])`)
     .replace(PG_KEY_DETAIL_FALLBACK_RE, `$1[REDACTED])`)
     .replace(PG_FAILING_ROW_RE, 'Failing row contains ([REDACTED])')

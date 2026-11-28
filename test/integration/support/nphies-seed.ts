@@ -23,6 +23,7 @@ export const NPHIES_SEEDED_TABLES: ReadonlySet<string> = new Set([
   'nphies_code_mappings',
   'nphies_communications',
   'nphies_eligibility_checks',
+  'nphies_evidence_reencryptions',
   'nphies_exchange_evidence',
   'nphies_message_events',
   'nphies_messages',
@@ -123,6 +124,10 @@ export async function seedNphiesChain(
     `INSERT INTO nphies_exchange_evidence ("tenantId", message_id, kind, body_enc, byte_length, sha256)
      VALUES ($1, $2, 'POLLED', 'enc:v1:synthetic', 10, $3) RETURNING id`,
     [tenantId, inbound, SHA],
+  );
+  await ds.query(
+    `INSERT INTO nphies_evidence_reencryptions ("tenantId", evidence_id, body_enc, sha256) VALUES ($1, $2, 'enc:ev1:synthetic', $3)`,
+    [tenantId, evidence, SHA],
   );
   await ds.query(
     `INSERT INTO nphies_message_events ("tenantId", message_id, to_state, actor) VALUES ($1, $2, 'DELIVERED', 'worker')`,

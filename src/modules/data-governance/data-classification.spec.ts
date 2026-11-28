@@ -81,6 +81,7 @@ describe('data classification registry', () => {
       [
         'customers',
         'insurance_coverages',
+        'nphies_evidence_reencryptions',
         'nphies_exchange_evidence',
         'nphies_practitioner_identities',
       ].sort(),

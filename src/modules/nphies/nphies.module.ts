@@ -1,6 +1,39 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
+import { ConfigService } from '@nestjs/config';
+import { CryptoModule } from '../../common/crypto/crypto.module';
+import { NphiesProviderCredential } from '../../entities/Nphies/NphiesProviderCredential';
+import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
+import {
+  NphiesCredentialController,
+  PlatformNphiesCredentialController,
+} from './config/credential.controller';
+import { NphiesEvidenceCipher } from './messaging/nphies-evidence-cipher.service';
+import { NphiesEvidenceRotationService } from './messaging/nphies-evidence-rotation.service';
+import { NphiesLedgerService } from './messaging/nphies-ledger.service';
+import { NphiesMaintenanceService } from './messaging/nphies-maintenance.service';
+import {
+  NphiesInboundMatcherService,
+  NphiesQuarantineService,
+} from './messaging/inbound-matcher.service';
+import {
+  NPHIES_HTTP_TIMEOUT,
+  NPHIES_RESEND_CONFIG,
+  NphiesTransmitService,
+} from './messaging/nphies-transmit.service';
+import { DEFAULT_RESEND_CONFIG } from './messaging/resend-policy';
+import { NphiesTransactionPreconditions } from './messaging/transaction-preconditions';
+import { NphiesCredentialService } from './config/credential.service';
+import {
+  NPHIES_PROCESS_SETTINGS,
+  NphiesGatewayFactory,
+  NphiesProcessSettings,
+} from './transport/nphies-gateway.factory';
+import { NPHIES_GATEWAY_PROVIDERS } from './transport/nphies-gateway.provider.interface';
+import { HttpsNphiesGateway } from './transport/https-nphies.gateway';
+import { SimulatedNphiesGateway } from './transport/simulated-nphies.gateway';
+import { TransmitGuardService } from './transport/transmit-guard';
 import { NphiesCode } from '../../entities/Nphies/NphiesCode';
 import { NphiesCodeMapping } from '../../entities/Nphies/NphiesCodeMapping';
 import { NphiesCodeSystem } from '../../entities/Nphies/NphiesCodeSystem';
@@ -36,6 +69,7 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
   imports: [
     TypeOrmModule.forFeature([
       NphiesProviderProfile,
+      NphiesProviderCredential,
       NphiesPractitionerIdentity,
       NphiesPayer,
       NphiesTenantPayer,
@@ -44,9 +78,79 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
       NphiesCodeMapping,
     ]),
     ActivityLogModule,
+    CryptoModule,
+    SubscriptionBillingModule,
   ],
-  controllers: [PlatformNphiesController],
+  controllers: [
+    PlatformNphiesController,
+    NphiesCredentialController,
+    PlatformNphiesCredentialController,
+  ],
   providers: [
+    NphiesEvidenceCipher,
+    NphiesEvidenceRotationService,
+    NphiesLedgerService,
+    NphiesTransmitService,
+    NphiesMaintenanceService,
+    NphiesInboundMatcherService,
+    NphiesQuarantineService,
+    NphiesTransactionPreconditions,
+    {
+      provide: NPHIES_RESEND_CONFIG,
+      inject: [ConfigService],
+      useFactory: (c: ConfigService) => ({
+        ...DEFAULT_RESEND_CONFIG,
+        maxResends:
+          c.get<number>('NPHIES_RESEND_MAX') ??
+          DEFAULT_RESEND_CONFIG.maxResends,
+      }),
+    },
+    {
+      provide: NPHIES_HTTP_TIMEOUT,
+      inject: [ConfigService],
+      // The NPHIES timeout is UNKNOWN (OQ-NET-05): configuration, with a conservative fallback for the simulator.
+      useFactory: (c: ConfigService) =>
+        c.get<number>('NPHIES_HTTP_TIMEOUT_MS') ?? 30000,
+    },
+    NphiesCredentialService,
+    TransmitGuardService,
+    NphiesGatewayFactory,
+    {
+      provide: NPHIES_PROCESS_SETTINGS,
+      inject: [ConfigService],
+      useFactory: (c: ConfigService): NphiesProcessSettings => ({
+        environment:
+          c.get<NphiesProcessSettings['environment']>('NPHIES_ENVIRONMENT') ??
+          'disabled',
+        nodeEnv: c.get<string>('NODE_ENV') ?? 'development',
+      }),
+    },
+    {
+      // Exactly the provider of this process is registered; the simulator is never even constructed in production.
+      provide: NPHIES_GATEWAY_PROVIDERS,
+      inject: [NPHIES_PROCESS_SETTINGS, ConfigService],
+      useFactory: (s: NphiesProcessSettings, c: ConfigService) => {
+        if (s.environment === 'simulated')
+          return [new SimulatedNphiesGateway()];
+        if (s.environment === 'oba')
+          return [
+            new HttpsNphiesGateway({
+              environment: 'oba',
+              baseUrl: c.get<string>('NPHIES_OBA_BASE_URL') ?? null,
+              egressProxyUrl: c.get<string>('NPHIES_EGRESS_PROXY_URL') ?? null,
+            }),
+          ];
+        if (s.environment === 'production')
+          return [
+            new HttpsNphiesGateway({
+              environment: 'production',
+              baseUrl: c.get<string>('NPHIES_PRODUCTION_BASE_URL') ?? null,
+              egressProxyUrl: c.get<string>('NPHIES_EGRESS_PROXY_URL') ?? null,
+            }),
+          ];
+        return [];
+      },
+    },
     NphiesProviderProfileService,
     NphiesPractitionerIdentityService,
     NphiesPayerRegistryService,
@@ -56,6 +160,17 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     DiagnosisCodingValidator,
   ],
   exports: [
+    NphiesEvidenceCipher,
+    NphiesEvidenceRotationService,
+    NphiesLedgerService,
+    NphiesTransmitService,
+    NphiesMaintenanceService,
+    NphiesInboundMatcherService,
+    NphiesQuarantineService,
+    NphiesTransactionPreconditions,
+    NphiesCredentialService,
+    TransmitGuardService,
+    NphiesGatewayFactory,
     NphiesProviderProfileService,
     NphiesPractitionerIdentityService,
     NphiesPayerRegistryService,

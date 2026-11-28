@@ -51,6 +51,13 @@ const REQUIRED_FIELDS: Partial<Record<string, RequiredFields>> = {
     strings: ['aiConversationId', 'content', 'idempotencyKey'],
   },
   [JOB.PAYMENTS_OUTCOME]: { strings: ['tenantId', 'paymentId', 'outcome'] },
+  [JOB.NPHIES_TRANSMIT]: {
+    strings: ['tenantId', 'messageId', 'correlationId'],
+  },
+  [JOB.NPHIES_POLL_RUN]: { strings: ['tenantId', 'profileId'] },
+  [JOB.NPHIES_INBOUND_APPLY]: {
+    strings: ['tenantId', 'profileId', 'evidenceId'],
+  },
   [JOB.STORAGE_PURGE_OBJECT]: { strings: ['tenantId', 'key', 'reason'] },
   [JOB.STORAGE_PURGE_ERASURE]: {
     strings: ['tenantId', 'customerId', 'evidenceId'],

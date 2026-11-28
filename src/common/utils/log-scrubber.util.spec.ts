@@ -198,10 +198,19 @@ describe('summarizeBodyForLog', () => {
     const out = summarizeBodyForLog({
       mobile: 966599000119,
       vitals: { weight: 83.4, systolic: 151 },
-      answers: { 'Zqxcanary Patientname': true, 'CANARYSYMPTOM-chestpain': 'yes' },
+      answers: {
+        'Zqxcanary Patientname': true,
+        'CANARYSYMPTOM-chestpain': 'yes',
+      },
     });
     const serialized = JSON.stringify(out);
-    for (const v of ['966599000119', '83.4', '151', 'Zqxcanary', 'CANARYSYMPTOM']) {
+    for (const v of [
+      '966599000119',
+      '83.4',
+      '151',
+      'Zqxcanary',
+      'CANARYSYMPTOM',
+    ]) {
       expect(serialized).not.toContain(v);
     }
     expect(out).toEqual({
@@ -209,5 +218,43 @@ describe('summarizeBodyForLog', () => {
       vitals: { weight: '[number]', systolic: '[number]' },
       answers: { '[key:1]': true, '[key:2]': '[REDACTED]' },
     });
+  });
+});
+
+describe('NPHIES identifiers and FHIR fragments (spec 020, T089)', () => {
+  const synthetic = {
+    member: 'MEMBER-SYNTH-0042',
+    licence: 'LIC-SYNTH-77',
+    national: '1000000000',
+  };
+
+  it('redacts a member id, a licence number and a national id next to their label', () => {
+    const out = scrubText(
+      `bad request memberId=${synthetic.member} licence number: ${synthetic.licence} national_id=${synthetic.national}`,
+    );
+    for (const v of Object.values(synthetic)) expect(out).not.toContain(v);
+    expect(out).toContain('memberId=[REDACTED]');
+  });
+
+  it('redacts a FHIR fragment pasted into an error', () => {
+    const out = scrubText(
+      'invalid bundle {"resourceType":"Bundle","entry":[{"resource":{"resourceType":"Patient","birthDate":"1990-01-01"}}]}',
+    );
+    expect(out).toBe('invalid bundle [FHIR]');
+    expect(out).not.toContain('1990-01-01');
+  });
+
+  it('redacts PEM key material', () => {
+    const out = scrubText(
+      `tls failed ${'-----BEGIN '}PRIVATE KEY-----\nQUJDREVGR0hJSktMTU5PUA==\n${'-----END '}PRIVATE KEY----- after retry`,
+    );
+    expect(out).not.toContain('QUJDREVG');
+    expect(out).toContain('[KEY-MATERIAL]');
+  });
+
+  it('leaves ordinary words alone', () => {
+    expect(scrubText('the licence was verified')).toBe(
+      'the licence was verified',
+    );
   });
 });

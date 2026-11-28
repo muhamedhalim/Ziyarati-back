@@ -1,0 +1,114 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+
+import { JOB, QUEUE } from '../../../queue/queue.constants';
+import { NphiesCredentialService } from '../config/credential.service';
+import { TransmitGuardService } from '../transport/transmit-guard';
+import { NphiesLedgerService } from './nphies-ledger.service';
+import { DEFAULT_RESEND_CONFIG, resendDelayMs } from './resend-policy';
+
+export interface SweepReport {
+  recoveredStuck: number;
+  enqueued: number;
+  heldStillBlocked: number;
+  credentialsWiped: number;
+}
+
+export const SWEEP_SLOT_MS = 5 * 60_000;
+const HELD_REASONS = [
+  'NO_USABLE_CREDENTIAL',
+  'TRANSMISSION_DISABLED',
+  'ENVIRONMENT_MISMATCH',
+];
+
+/**
+ * The NPHIES maintenance sweep (spec 020, task T087; PRD-CHK013/014).
+ * Bounded (a batch limit per run) and it NEVER regenerates a message: it only
+ *  1. turns a SENDING row stuck past `stuckAfterMs` into OUTCOME_UNKNOWN (crash recovery, the bytes are frozen),
+ *  2. re-enqueues OUTCOME_UNKNOWN rows whose backoff has passed, and
+ *  3. re-enqueues rows held by NO_USABLE_CREDENTIAL or TRANSMISSION_DISABLED once the guard allows them.
+ * Enqueueing goes through the outbox with a per-slot deterministic key, so repeated sweeps never double-enqueue.
+ */
+@Injectable()
+export class NphiesMaintenanceService {
+  private readonly logger = new Logger('NphiesMaintenance');
+
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly ledger: NphiesLedgerService,
+    private readonly guard: TransmitGuardService,
+    private readonly credentials: NphiesCredentialService,
+  ) {}
+
+  async sweep(
+    now: Date = new Date(),
+    opts: { stuckAfterMs?: number; batch?: number } = {},
+  ): Promise<SweepReport> {
+    const stuckAfterMs = opts.stuckAfterMs ?? 10 * 60_000;
+    const batch = opts.batch ?? 100;
+    const report: SweepReport = {
+      recoveredStuck: 0,
+      enqueued: 0,
+      heldStillBlocked: 0,
+      credentialsWiped: 0,
+    };
+
+    report.recoveredStuck = await this.ledger.recoverStuckSending(
+      new Date(now.getTime() - stuckAfterMs),
+      new Date(now.getTime() + resendDelayMs(1, DEFAULT_RESEND_CONFIG)),
+    );
+
+    const due: Array<{
+      id: string;
+      tenantId: string;
+      provider_profile_id: string;
+      attempt_count: number;
+      correlation_id: string | null;
+    }> = await this.dataSource.query(
+      `SELECT m.id, m."tenantId", m.provider_profile_id, m.attempt_count, m.correlation_id
+           FROM nphies_messages m
+          WHERE m.direction = 'OUTBOUND'
+            AND ( (m.state = 'OUTCOME_UNKNOWN' AND m.next_attempt_at IS NOT NULL AND m.next_attempt_at <= $1)
+               OR (m.state = 'READY' AND EXISTS (
+                     SELECT 1 FROM nphies_message_events e
+                      WHERE e.message_id = m.id AND e."tenantId" = m."tenantId" AND e.reason_code = ANY($2)
+                        AND e.event_at = (SELECT max(event_at) FROM nphies_message_events x WHERE x.message_id = m.id AND x."tenantId" = m."tenantId"))) )
+          ORDER BY m.updated_at ASC
+          LIMIT $3`,
+      [now, HELD_REASONS, batch],
+    );
+
+    const slot = Math.floor(now.getTime() / SWEEP_SLOT_MS);
+    for (const row of due) {
+      const decision = await this.guard.check(
+        row.tenantId,
+        row.provider_profile_id,
+        now,
+      );
+      if (!decision.allowed) {
+        report.heldStillBlocked += 1;
+        continue;
+      }
+      const res: any[] = await this.dataSource.query(
+        `INSERT INTO outbox_jobs (queue, job_name, dedupe_key, payload)
+         VALUES ($1, $2, $3, $4) ON CONFLICT (dedupe_key) DO NOTHING RETURNING id`,
+        [
+          QUEUE.NPHIES_OUTBOUND,
+          JOB.NPHIES_TRANSMIT,
+          `nphies:tx:${row.id}:${row.attempt_count + 1}:s${slot}`,
+          JSON.stringify({
+            tenantId: row.tenantId,
+            messageId: row.id,
+            correlationId: row.correlation_id ?? row.id,
+          }),
+        ],
+      );
+      if (res.length > 0) report.enqueued += 1;
+    }
+
+    report.credentialsWiped = await this.credentials.wipeRetired(now);
+    this.logger.log(JSON.stringify(report));
+    return report;
+  }
+}

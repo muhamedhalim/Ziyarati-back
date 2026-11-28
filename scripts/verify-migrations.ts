@@ -234,6 +234,8 @@ async function verify(ds: DataSource) {
 
   // ── NPHIES schema (spec 020, T030–T039, checked by T042) — down newest first, then up ──
   const NPHIES_SCHEMA_MIGRATIONS = [
+    'NphiesEvidenceEnvelope1730187400000',
+    'NphiesBranchFlag1730187300000',
     'NphiesMessageResponseTenantFk1730187200000',
     'NphiesImmutability1730187100000',
     'NphiesPaymentReconciliation1730187000000',
@@ -259,6 +261,7 @@ async function verify(ds: DataSource) {
     'nphies_codes',
     'nphies_communications',
     'nphies_eligibility_checks',
+    'nphies_evidence_reencryptions',
     'nphies_exchange_evidence',
     'nphies_message_events',
     'nphies_messages',
@@ -288,12 +291,12 @@ async function verify(ds: DataSource) {
       )[0].n,
     );
   check(
-    'NPHIES schema: all 27 tables exist after the full chain from empty',
+    'NPHIES schema: all 28 tables exist after the full chain from empty',
     (await nphiesTablesPresent()) === NPHIES_SCHEMA_TABLES.length,
   );
   check(
-    'NPHIES schema: the 8 immutability / append-only triggers are enabled',
-    (await nphiesGuardTriggers()) === 8,
+    'NPHIES schema: the 9 immutability / append-only triggers are enabled',
+    (await nphiesGuardTriggers()) === 9,
   );
   check(
     'NPHIES schema: customers.national_id_type exists and is nullable',
@@ -361,8 +364,8 @@ async function verify(ds: DataSource) {
     ) === 0,
   );
   await ds.runMigrations(); // every NPHIES schema migration up again, in order
-  check('NPHIES schema: second up restores all 27 tables', (await nphiesTablesPresent()) === NPHIES_SCHEMA_TABLES.length);
-  check('NPHIES schema: second up restores the 8 triggers', (await nphiesGuardTriggers()) === 8);
+  check('NPHIES schema: second up restores all 28 tables', (await nphiesTablesPresent()) === NPHIES_SCHEMA_TABLES.length);
+  check('NPHIES schema: second up restores the 9 triggers', (await nphiesGuardTriggers()) === 9);
   check('NPHIES schema: second up restores customers.national_id_type', await colExists('customers', 'national_id_type'));
   check(
     'NPHIES schema: the OD-01 matrix is still exact after the schema round trip',

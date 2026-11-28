@@ -105,7 +105,21 @@ jobs:
       - name: Scan the full git history
         run: |
           docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/gitleaks/gitleaks:v8.21.2 \
-            git --redact --no-banner --verbose /repo
+            git --config /repo/.gitleaks.toml --redact --no-banner --verbose /repo
+      # Spec 020, T092. Git mode cannot see a BINARY file's content or path rule, so a PKCS#12/PFX keystore is
+      # refused by two path checks that print file names only, never content (R-26 S2, RD-04).
+      - name: Refuse PKCS#12/PFX keystores in the working tree
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/gitleaks/gitleaks:v8.21.2 \
+            dir --config /repo/.gitleaks.toml --enable-rule nphies-pkcs12-keystore-file --redact --no-banner --verbose /repo
+      - name: Refuse PKCS#12/PFX keystores anywhere in the history
+        run: |
+          found="$(git log --all --diff-filter=A --name-only --pretty=format: | grep -Ei '\.(p12|pfx)$' || true)"
+          if [ -n "$found" ]; then
+            echo "::error::A PKCS#12/PFX keystore was committed (paths only are shown):"
+            echo "$found"
+            exit 1
+          fi
 
   sbom:
     runs-on: ubuntu-latest

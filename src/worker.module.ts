@@ -80,6 +80,8 @@ import { AnalyticsProcessor } from './worker/processors/analytics.processor';
 import { SettlementsProcessor } from './worker/processors/settlements.processor';
 import { SubscriptionsProcessor } from './worker/processors/subscriptions.processor';
 import { RefundsProcessor } from './worker/processors/refunds.processor';
+import { NphiesOutboundProcessor } from './worker/processors/nphies-outbound.processor';
+import { NphiesMaintenanceProcessor } from './worker/processors/nphies-maintenance.processor';
 import { StoragePurgeProcessor } from './worker/processors/storage-purge.processor';
 import { PaymentsProcessor } from './worker/processors/payments.processor';
 import { RetentionService } from './modules/data-governance/retention.service';
@@ -201,6 +203,9 @@ const CRITICAL_PROCESSORS = [
   RefundsProcessor,
   // P2-05: the only consumer allowed to remove S3 object versions (API role has no such right).
   StoragePurgeProcessor,
+  // NPHIES (spec 020): outbound transmit and maintenance sweep. Neither contacts NPHIES unless NPHIES_ENVIRONMENT says so.
+  NphiesOutboundProcessor,
+  NphiesMaintenanceProcessor,
   PaymentsProcessor,
   PlatformProcessor,
   // T-303: weekly retention sweep (dry run unless RETENTION_SWEEP_APPLY=true).

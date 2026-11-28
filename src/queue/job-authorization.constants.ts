@@ -157,6 +157,16 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   // comes from where the job can originate - only an outbox row written in the same transaction as the
   // authorised deletion - and from the processor re-checking that every key sits under the job's own
   // tenant prefix (StoragePurgeProcessor), not from the tenant-active check.
+  // NPHIES (spec 020). Tenant tier: a suspended or unapproved clinic is refused. NO featureKey on purpose: the
+  // entitlement, the tenant flag and production_enabled are re-read by the transmit guard at send time, which
+  // records TRANSMISSION_DISABLED and leaves the message and its resend budget untouched. A worker-level refusal
+  // would instead fail the job and burn BullMQ attempts.
+  [JOB.NPHIES_TRANSMIT]: TENANT,
+  [JOB.NPHIES_POLL_RUN]: TENANT,
+  [JOB.NPHIES_INBOUND_APPLY]: TENANT,
+  [JOB.NPHIES_POLL_FANOUT]: SYSTEM,
+  [JOB.NPHIES_CERT_EXPIRY_SCAN]: SYSTEM,
+  [JOB.NPHIES_OUTCOME_UNKNOWN_SWEEP]: SYSTEM,
   [JOB.STORAGE_PURGE_OBJECT]: SYSTEM,
   [JOB.STORAGE_PURGE_ERASURE]: SYSTEM,
   [JOB.PAYMENTS_RECONCILE]: SYSTEM,

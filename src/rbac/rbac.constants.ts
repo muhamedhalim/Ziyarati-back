@@ -527,7 +527,7 @@ export const ROLE_GATED_PERMISSION_SLUGS: ReadonlySet<PermissionSlug> = new Set(
  */
 export const UNTRIAGED_COVERAGE_GAP_SLUGS: ReadonlySet<PermissionSlug> =
   new Set([
-    // NPHIES (spec 020, T027): the module has no route yet. Remove each entry in the change that
+    // NPHIES (spec 020, T027): the module has only the credential routes so far (nphies.settings.manage, enforced since T065). Remove each entry in the change that
     // adds its enforcing controller (the same rule as every entry below).
     PERMISSION.NPHIES_READ,
     PERMISSION.NPHIES_ELIGIBILITY_RUN,
@@ -536,7 +536,6 @@ export const UNTRIAGED_COVERAGE_GAP_SLUGS: ReadonlySet<PermissionSlug> =
     PERMISSION.NPHIES_CLAIMS_CANCEL,
     PERMISSION.NPHIES_PAYMENTS_READ,
     PERMISSION.NPHIES_PAYMENTS_CONFIRM,
-    PERMISSION.NPHIES_SETTINGS_MANAGE,
     PERMISSION.NPHIES_EVIDENCE_READ,
     PERMISSION.PLATFORM_SUPPORT_NPHIES_READ_DIAGNOSTICS,
     PERMISSION.CUSTOMERS_CREATE,

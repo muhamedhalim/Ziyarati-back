@@ -110,6 +110,8 @@ describe('subprocessor register ↔ code', () => {
     'modules/location/geoapify.geocoder.ts': 'geoapify',
     'modules/integration-platform/providers/generic-rest-http-client.ts':
       'tenant-configured',
+    // NPHIES mutual-TLS transport (spec 020). Disabled by default; the host is configuration, never a literal.
+    'modules/nphies/transport/https-nphies.gateway.ts': 'nphies',
     'modules/notifications/channels/meta-whatsapp-cloud.provider.ts':
       'meta-whatsapp',
     'modules/payments/preflight/tap-preflight.ts': 'tap',

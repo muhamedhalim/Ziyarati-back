@@ -259,6 +259,7 @@ const ROWS: Row[] = [
   ['insurance_coverages', 'D2,D3', P, 'Patient insurance coverage; the member id is encrypted (enc:v2) with a blind index'],
   ['nphies_messages', 'D2,D4', P, 'Ledger of NPHIES messages: identifiers, request hash, state; the claim identifier links a patient to an insurer'],
   ['nphies_exchange_evidence', 'D2,D3,D4', P, 'The exact bytes of each NPHIES message, encrypted; holds the full clinical and insurance content'],
+  ['nphies_evidence_reencryptions', 'D2,D3,D4', P, 'Envelope-encrypted second copy of a legacy evidence body; same content class as nphies_exchange_evidence'],
   ['nphies_message_events', 'D7', '', 'Append-only history of a message: states, reason codes, actor ids'],
   ['nphies_poll_runs', 'D1', C, 'Polling run bookkeeping'],
   ['nphies_quarantine', 'D2,D4', P, 'Inbound messages that matched nothing, held for review; the summary is sanitized'],

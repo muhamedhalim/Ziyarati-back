@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { DLQ_QUEUES, JOB, JobName } from './queue.constants';
 import { JOB_AUTHZ_POLICY, OUTBOUND_JOBS } from './job-authorization.constants';
 import {
@@ -38,6 +41,20 @@ const TENANT_JOBS_WITHOUT_A_CAPABILITY: ReadonlySet<JobName> = new Set<JobName>(
     // Meta's docs are explicit that a sync cannot simply be re-run later
     // without re-onboarding.
     JOB.WHATSAPP_COEXISTENCE_SYNC,
+    // NPHIES (spec 020). The entitlement, the tenant flag and `production_enabled` ARE enforced, but by the
+    // transmit guard at send time (TransmitGuardService), not by the worker policy: a worker-level refusal fails the
+    // job and burns BullMQ attempts, while the guard records a TRANSMISSION_DISABLED ledger event, leaves the message
+    // state and its resend budget untouched and lets the maintenance sweep re-drive it. Covered by
+    // transmit-guard.spec.ts and messaging-flow.real-data.spec.ts (T062).
+    JOB.NPHIES_TRANSMIT,
+    // NPHIES poll run (spec 020, Phase 6). Its processor does NOT exist yet. A poll is a message SENT to NPHIES, so
+    // when the processor is written it must send through NphiesTransmitService (and therefore TransmitGuardService),
+    // which enforces the entitlement, the tenant flag, the branch flag and production_enabled at send time; the
+    // exemption is only that a worker-level refusal would burn queue attempts instead of recording a ledger event.
+    // The test "NPHIES jobs without a worker gate are only consumed by reviewed processors" below fails the day a
+    // processor for it appears, so that this decision is re-made with the code in front of the reviewer.
+    JOB.NPHIES_POLL_RUN,
+    JOB.NPHIES_INBOUND_APPLY,
   ],
 );
 
@@ -77,6 +94,31 @@ describe('background job entitlement coverage', () => {
       if (!policy?.featureKey) continue;
       expect(FEATURE_REGISTRY[policy.featureKey].alwaysOn).not.toBe(true);
     }
+  });
+
+  /**
+   * The two NPHIES jobs above that have no worker-level gate have no processor yet. This pins that fact: the day a
+   * processor consumes either one, this test fails and the exemption must be reviewed against the real code (a poll
+   * transmits and must go through the transmit guard; an inbound apply must not send anything).
+   */
+  it('NPHIES jobs without a worker gate are only consumed by reviewed processors', () => {
+    const dir = join(__dirname, '..', 'worker', 'processors');
+    const REVIEWED: Record<string, readonly string[]> = {
+      'nphies.poll.run': [],
+      'nphies.inbound.apply': [],
+    };
+    const consumers = readdirSync(dir)
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts'))
+      .filter((f) => {
+        const src = readFileSync(join(dir, f), 'utf8');
+        return (
+          src.includes('JOB.NPHIES_POLL_RUN') ||
+          src.includes('JOB.NPHIES_INBOUND_APPLY')
+        );
+      });
+    expect(consumers).toEqual(REVIEWED['nphies.poll.run']);
+    expect(JOB.NPHIES_POLL_RUN).toBe('nphies.poll.run');
+    expect(JOB.NPHIES_INBOUND_APPLY).toBe('nphies.inbound.apply');
   });
 
   it('keeps the exemption list free of stale entries', () => {

@@ -18,6 +18,7 @@ export const NPHIES_PROFILE_AUDIT = {
   UPDATED: 'nphies.provider_profile.update',
   LICENCE_VERIFIED: 'nphies.provider_profile.licence_verified',
   LICENCE_CHANGED: 'nphies.provider_profile.licence_changed',
+  BRANCH_FLAG_CHANGED: 'nphies.provider_profile.branch_flag_changed',
 } as const;
 
 /** Statuses from which the licence and the branch are locked against tenant edits ("REGISTERED or later"). */
@@ -188,6 +189,39 @@ export class NphiesProviderProfileService {
       // field names only: licence ids are not secrets, but no value is needed to prove who changed what
       before: { fields: Object.keys(before) },
       after: { fields: Object.keys(after) },
+    });
+    return saved;
+  }
+
+  /**
+   * The clinic's own NPHIES switch for one profile's scope (the branch, or the whole clinic for a profile with no
+   * branch). It is NOT `production_enabled` and does not touch it, and turning it on never makes anything sendable
+   * by itself: the transmit guard still requires the tenant entitlement, the tenant feature grant and (in
+   * production) `production_enabled`, and re-reads every one of them at send time. Turning it off stops sending at
+   * once and changes no message state and no resend budget. Audited in both directions; the profile is looked up
+   * with the tenant id, so another clinic's profile is "not found".
+   */
+  async setBranchEnabled(
+    tenantId: string,
+    id: string,
+    enabled: boolean,
+    actorUserId: string | null,
+  ): Promise<NphiesProviderProfile> {
+    const profile = await this.getForTenant(tenantId, id);
+    if (profile.branchEnabled === enabled) return profile;
+    const before = profile.branchEnabled;
+    profile.branchEnabled = enabled;
+    const saved = await this.profiles.save(profile);
+    await this.audit.record({
+      tenantId,
+      action: NPHIES_PROFILE_AUDIT.BRANCH_FLAG_CHANGED,
+      entityType: 'NphiesProviderProfile',
+      entityId: saved.id,
+      actorUserId,
+      branchId: saved.branchId,
+      entityLabel: saved.displayName,
+      before: { branchEnabled: before },
+      after: { branchEnabled: enabled },
     });
     return saved;
   }

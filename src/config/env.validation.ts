@@ -1192,6 +1192,14 @@ export const validate = (config: Record<string, unknown>) => {
     // NPHIES onboarding documents; there is no default and no URL literal in code.
     NPHIES_OBA_BASE_URL: Joi.string().uri({ scheme: ['https'] }),
     NPHIES_PRODUCTION_BASE_URL: Joi.string().uri({ scheme: ['https'] }),
+    // Optional egress proxy (HTTP CONNECT, TLS stays end to end; spec 020 T064). Unset = direct egress.
+    NPHIES_EGRESS_PROXY_URL: Joi.string().uri({ scheme: ['http'] }),
+    // Evidence envelope encryption (spec 020, Phase 2 close-out). KMS key id (production) or a base64 32-byte local KEK
+    // (development and tests only); the PREVIOUS names exist only during a rotation window. Names only, no defaults.
+    NPHIES_EVIDENCE_KMS_KEY_ID: Joi.string().allow('', null),
+    NPHIES_EVIDENCE_KMS_KEY_ID_PREVIOUS: Joi.string().allow('', null),
+    NPHIES_EVIDENCE_LOCAL_KEK: Joi.string().allow('', null),
+    NPHIES_EVIDENCE_LOCAL_KEK_PREVIOUS: Joi.string().allow('', null),
   });
 
   const { error, value } = schema.validate(config, {
@@ -1251,6 +1259,28 @@ export const validate = (config: Record<string, unknown>) => {
     throw new Error(
       `❌ Env validation error: NPHIES_ENVIRONMENT is "production" but ` +
         `NPHIES_PRODUCTION_BASE_URL is not set.`,
+    );
+  }
+
+  // An environment that talks to NPHIES must protect evidence with an envelope key; production must use KMS.
+  if (
+    (value.NPHIES_ENVIRONMENT === 'oba' ||
+      value.NPHIES_ENVIRONMENT === 'production') &&
+    !String(value.NPHIES_EVIDENCE_KMS_KEY_ID ?? '').trim() &&
+    !String(value.NPHIES_EVIDENCE_LOCAL_KEK ?? '').trim()
+  ) {
+    throw new Error(
+      `❌ Env validation error: NPHIES_ENVIRONMENT is "${value.NPHIES_ENVIRONMENT}" but no evidence ` +
+        `encryption key is set. Set NPHIES_EVIDENCE_KMS_KEY_ID (NPHIES_EVIDENCE_LOCAL_KEK is for development only).`,
+    );
+  }
+  if (
+    value.NODE_ENV === 'production' &&
+    String(value.NPHIES_EVIDENCE_LOCAL_KEK ?? '').trim()
+  ) {
+    throw new Error(
+      `❌ Env validation error: NPHIES_EVIDENCE_LOCAL_KEK is for development only; production evidence ` +
+        `must be wrapped by KMS (NPHIES_EVIDENCE_KMS_KEY_ID).`,
     );
   }
 

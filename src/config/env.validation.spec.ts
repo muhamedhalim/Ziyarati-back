@@ -2160,8 +2160,38 @@ describe('env.validation — NPHIES environment (spec 020, T025)', () => {
         ...base,
         NPHIES_ENVIRONMENT: 'oba',
         NPHIES_OBA_BASE_URL: OBA_URL,
+        NPHIES_EVIDENCE_KMS_KEY_ID: 'alias/synthetic-evidence',
       }).NPHIES_ENVIRONMENT,
     ).toBe('oba');
+  });
+
+  it('oba and production refuse to boot without an evidence encryption key; production refuses the local development key', () => {
+    expect(() =>
+      validate({
+        ...base,
+        NPHIES_ENVIRONMENT: 'oba',
+        NPHIES_OBA_BASE_URL: OBA_URL,
+      }),
+    ).toThrow(/NPHIES_EVIDENCE_KMS_KEY_ID/);
+    expect(() =>
+      validate({
+        ...prodBase,
+        NPHIES_ENVIRONMENT: 'production',
+        NPHIES_PRODUCTION_BASE_URL: PROD_URL,
+      }),
+    ).toThrow(/NPHIES_EVIDENCE_KMS_KEY_ID/);
+    expect(() =>
+      validate({
+        ...prodBase,
+        NPHIES_ENVIRONMENT: 'disabled',
+        NPHIES_EVIDENCE_LOCAL_KEK:
+          'c3ludGhldGljLW5vdC1hLXJlYWwta2V5LWF0LWFsbC0xMjM=',
+      }),
+    ).toThrow(/development only/);
+    // the simulator and disabled mode need no evidence key
+    expect(
+      validate({ ...base, NPHIES_ENVIRONMENT: 'simulated' }).NPHIES_ENVIRONMENT,
+    ).toBe('simulated');
   });
 
   it('a production environment without its endpoint name fails, and the OBA endpoint is not a fallback', () => {
@@ -2180,13 +2210,17 @@ describe('env.validation — NPHIES environment (spec 020, T025)', () => {
         ...base,
         NPHIES_ENVIRONMENT: 'production',
         NPHIES_PRODUCTION_BASE_URL: PROD_URL,
+        NPHIES_EVIDENCE_KMS_KEY_ID: 'alias/synthetic-evidence',
       }).NPHIES_ENVIRONMENT,
     ).toBe('production');
   });
 
   it('an endpoint must be https and the numeric names must be positive integers', () => {
     expect(() =>
-      validate({ ...base, NPHIES_OBA_BASE_URL: 'http://oba-endpoint.example.invalid' }),
+      validate({
+        ...base,
+        NPHIES_OBA_BASE_URL: 'http://oba-endpoint.example.invalid',
+      }),
     ).toThrow(/NPHIES_OBA_BASE_URL/);
     expect(() => validate({ ...base, NPHIES_HTTP_TIMEOUT_MS: '0' })).toThrow(
       /NPHIES_HTTP_TIMEOUT_MS/,

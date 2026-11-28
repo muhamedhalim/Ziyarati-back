@@ -30,15 +30,15 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 216. A table counts under every class it can hold.
+Tables classified: 217. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
 | D0 | 6 |
 | D1 | 70 |
-| D2 | 69 |
-| D3 | 4 |
-| D4 | 31 |
+| D2 | 70 |
+| D3 | 5 |
+| D4 | 32 |
 | D5 | 42 |
 | D6 | 19 |
 | D7 | 9 |
@@ -249,6 +249,7 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `insurance_coverages` | D2, D3 | patient | Patient insurance coverage; the member id is encrypted (enc:v2) with a blind index |
 | `nphies_messages` | D2, D4 | patient | Ledger of NPHIES messages: identifiers, request hash, state; the claim identifier links a patient to an insurer |
 | `nphies_exchange_evidence` | D2, D3, D4 | patient | The exact bytes of each NPHIES message, encrypted; holds the full clinical and insurance content |
+| `nphies_evidence_reencryptions` | D2, D3, D4 | patient | Envelope-encrypted second copy of a legacy evidence body; same content class as nphies_exchange_evidence |
 | `nphies_message_events` | D7 | - | Append-only history of a message: states, reason codes, actor ids |
 | `nphies_poll_runs` | D1 | clinic | Polling run bookkeeping |
 | `nphies_quarantine` | D2, D4 | patient | Inbound messages that matched nothing, held for review; the summary is sanitized |

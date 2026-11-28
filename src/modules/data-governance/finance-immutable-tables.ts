@@ -60,6 +60,7 @@ export const NPHIES_TABLES: readonly string[] = [
   'nphies_codes',
   'nphies_communications',
   'nphies_eligibility_checks',
+  'nphies_evidence_reencryptions',
   'nphies_exchange_evidence',
   'nphies_message_events',
   'nphies_messages',
@@ -131,7 +132,14 @@ export const FINANCE_GUARD_TRIGGERS: ReadonlyArray<{
     table: 'nphies_exchange_evidence',
     trigger: 'nphies_exchange_evidence_no_mutate',
   },
-  { table: 'nphies_message_events', trigger: 'nphies_message_events_no_mutate' },
+  {
+    table: 'nphies_evidence_reencryptions',
+    trigger: 'nphies_evidence_reencryptions_no_mutate',
+  },
+  {
+    table: 'nphies_message_events',
+    trigger: 'nphies_message_events_no_mutate',
+  },
 ];
 
 /** Thrown when a retention target names a finance table. */

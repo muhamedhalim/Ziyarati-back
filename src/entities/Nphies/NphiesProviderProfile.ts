@@ -107,6 +107,14 @@ export class NphiesProviderProfile {
   @Column({ type: 'boolean', name: 'production_enabled', default: false })
   productionEnabled!: boolean;
 
+  /**
+   * The clinic's own switch for this profile's scope (one branch, or the whole clinic when `branchId` is null).
+   * Independent of `production_enabled` and of the tenant entitlement; the transmit guard re-reads all of them
+   * at send time. Default false. Set only through `ProviderProfileService.setBranchEnabled` (audited).
+   */
+  @Column({ type: 'boolean', name: 'branch_enabled', default: false })
+  branchEnabled!: boolean;
+
   /** References only (a Bundle id, an approval date). No secret and no document. */
   @Column({ type: 'jsonb', name: 'activation_evidence', default: () => "'{}'" })
   activationEvidence!: Record<string, unknown> | Record<string, unknown>[];

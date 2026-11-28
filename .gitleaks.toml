@@ -3,6 +3,7 @@
 # The default ruleset stays fully on. The only exemption is one narrow, exact-value allow-list for
 # generic-api-key (below). Do NOT add paths, wildcards or other rules here: a new finding must be fixed in
 # the code (or suppressed on its own line with `gitleaks:allow` plus a comment saying why it is not a secret).
+# The one addition is the NPHIES PKCS#12 keystore rule at the end of this file (spec 020, T092): no allow-list. A PEM private key is covered by the default `private-key` rule.
 
 title = "ziyarati-back"
 
@@ -19,3 +20,13 @@ regexes = [
   '''^appointment_reminder_24h$''',
   '''^appointmentReminder24h$''',
 ]
+
+# ── NPHIES client-certificate material (spec 020, task T092; research R-26 S2, RD-04) ──────────────────
+# A PKCS#12/PFX keystore is binary: the default rules cannot see inside it, so it is refused by FILE NAME.
+# A PEM private key is covered by the default `private-key` rule (full history, git mode). The rule below has no
+# allow-list: the specs generate their throwaway keys in memory at run time
+# (transport/__test-utils__/throwaway-certs.ts) and commit none.
+[[rules]]
+id = "nphies-pkcs12-keystore-file"
+description = "PKCS#12 / PFX keystore file (a client certificate with its private key)"
+path = '''(?i)\.(p12|pfx)$'''

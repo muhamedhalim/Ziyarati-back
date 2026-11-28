@@ -74,6 +74,14 @@ export const QUEUE = {
    * request commits or rolls back with the row deletion that caused it.
    */
   STORAGE_PURGE: 'storage-purge',
+  /** NPHIES (spec 020, T081): outbound transmit of one frozen message. Identifier-only payloads. */
+  NPHIES_OUTBOUND: 'nphies-outbound',
+  /** NPHIES poll fan-out and per-profile poll runs. */
+  NPHIES_POLL: 'nphies-poll',
+  /** NPHIES inbound message apply (parse, validate, match). */
+  NPHIES_INBOUND: 'nphies-inbound',
+  /** NPHIES sweeps: stuck SENDING, OUTCOME_UNKNOWN re-drive, held-message re-drive, certificate expiry. */
+  NPHIES_MAINTENANCE: 'nphies-maintenance',
 } as const;
 
 export type QueueName = (typeof QUEUE)[keyof typeof QUEUE];
@@ -279,6 +287,13 @@ export const JOB = {
    * never duplicates. See `RecurringExpenseGeneratorService`.
    */
   PLATFORM_RECURRING_EXPENSES: 'platform.recurringExpenses',
+  // NPHIES (spec 020, contracts/worker-jobs.md).
+  NPHIES_TRANSMIT: 'nphies.transmit',
+  NPHIES_POLL_FANOUT: 'nphies.poll.fanout',
+  NPHIES_POLL_RUN: 'nphies.poll.run',
+  NPHIES_INBOUND_APPLY: 'nphies.inbound.apply',
+  NPHIES_CERT_EXPIRY_SCAN: 'nphies.cert.expiry-scan',
+  NPHIES_OUTCOME_UNKNOWN_SWEEP: 'nphies.outcome-unknown.sweep',
 } as const;
 
 export type JobName = (typeof JOB)[keyof typeof JOB];

@@ -245,6 +245,28 @@ export const SUBPROCESSORS: readonly Subprocessor[] = [
       'No patient data in CI; Terraform plan artifacts are treated as D6',
   }),
   proc({
+    id: 'nphies',
+    name: 'NPHIES (Saudi national health insurance exchange)',
+    purpose:
+      'Eligibility, prior authorization, claims, payment reconciliation with payers',
+    // Nothing is sent: NPHIES_ENVIRONMENT is `disabled` by default and no production endpoint, credential or
+    // activation exists (spec 020, gates G-PROD, G-OBA). Planned, not active.
+    state: 'planned',
+    dataClasses: ['D3', 'D4'],
+    flows: [],
+    healthData: true,
+    // The endpoint is configured per environment (NPHIES_OBA_BASE_URL, NPHIES_PRODUCTION_BASE_URL); its host is
+    // UNKNOWN until NPHIES confirms it (OQ-NET-01), so no host can be listed as called.
+    egressHosts: [],
+    // Printed in V2.7 as the identifier-system namespace of licences; never called.
+    referenceHosts: ['nphies.sa'],
+    region: 'VC (NEEDS NPHIES CONFIRMATION)',
+    retention: 'VC (NEEDS NPHIES CONFIRMATION)',
+    control:
+      'Mutual TLS with the facility certificate; exact stored bytes only; per-environment gateway, simulator refused in production; enablement switches re-read at send time; no AI write tool',
+    note: 'Registered ahead of the integration so that the first real call cannot be added without a register entry. The legal evidence below is NOT held.',
+  }),
+  proc({
     id: 'tenant-configured',
     name: 'Clinic-configured partner endpoints',
     purpose:
