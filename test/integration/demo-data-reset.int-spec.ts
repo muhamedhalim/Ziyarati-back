@@ -24,6 +24,11 @@ import {
 import { loadPlannerSchema } from '../../src/modules/data-governance/tenant-offboarding.catalog';
 import { buildTenantDeletionPlan } from '../../src/modules/data-governance/tenant-offboarding.plan';
 import { FINANCE_SPECIFIC, seedFinanceParents } from './support/finance-seed';
+import {
+  NPHIES_SEEDED_TABLES,
+  seedNphiesChain,
+  seedNphiesGlobals,
+} from './support/nphies-seed';
 import { PgFactory, type World } from './support/pg-factory';
 
 const TEST_DB =
@@ -95,7 +100,12 @@ const PLATFORM_SALES = new Set([
   'sales_target_revisions',
 ]);
 
-async function seed(w: World, plan: { table: string }[], day0: number) {
+async function seed(
+  w: World,
+  plan: { table: string }[],
+  day0: number,
+  withNphies = false,
+) {
   const day = (n: number) => new Date(Date.UTC(2026, 10, n, 9, 0));
   const specific: Record<string, Record<string, unknown>> = {
     sales_activities: { prospect_name: 'Prospect', type: 'visit' },
@@ -104,6 +114,9 @@ async function seed(w: World, plan: { table: string }[], day0: number) {
     ...FINANCE_SPECIFIC,
   };
   await seedFinanceParents(w);
+  // NPHIES (spec 020): a clinic with NPHIES records is HELD by the reset (regulatory hold), so only the kept
+  // clinic carries a valid chain (plain SQL: CHECKs and composite keys).
+  if (withNphies) await seedNphiesChain(w, ds!, await seedNphiesGlobals(ds!));
   await w.make('appointments', {
     start_at: day(day0),
     end_at: new Date(day(day0).getTime() + 1_800_000),
@@ -112,6 +125,7 @@ async function seed(w: World, plan: { table: string }[], day0: number) {
   const unseeded: string[] = [];
   for (const step of plan) {
     if (step.table === 'tenants' || PLATFORM_SALES.has(step.table)) continue;
+    if (NPHIES_SEEDED_TABLES.has(step.table)) continue; // NPHIES rows are seeded explicitly, never by the generic seeder
     try {
       const own =
         step.table === 'appointments'
@@ -153,7 +167,7 @@ describe('Demo data reset against real PostgreSQL', () => {
         is_active: false,
       });
       const unseededA = await seed(a, plan, 1);
-      await seed(b, plan, 20);
+      await seed(b, plan, 20, true);
       // The proof is only as strong as the seeding.
       expect(plan.length).toBeGreaterThan(150);
       expect(unseededA.length).toBeLessThanOrEqual(
@@ -201,6 +215,28 @@ describe('Demo data reset against real PostgreSQL', () => {
           left.push(`${row.table}/${row.id}`);
       expect(left).toEqual([]);
 
+      // NPHIES rows were inserted with plain SQL (not in `created`): the reset clinic never had any,
+      // the kept clinic keeps one row in every NPHIES table.
+      for (const table of NPHIES_SEEDED_TABLES) {
+        const rows = async (tenant: string) =>
+          Number(
+            (
+              await ds!.query(
+                `SELECT count(*)::int AS n FROM "${table}" WHERE "tenantId" = $1`,
+                [tenant],
+              )
+            )[0].n,
+          );
+        expect({ table, reset: await rows(tenantA) }).toEqual({
+          table,
+          reset: 0,
+        });
+        expect({ table, kept: (await rows(tenantB)) >= 1 }).toEqual({
+          table,
+          kept: true,
+        });
+      }
+
       const lost: string[] = [];
       for (const row of b.created)
         if (!(await present(row.table, row.id)))
@@ -213,6 +249,47 @@ describe('Demo data reset against real PostgreSQL', () => {
       expect(applied.checks.orphans.every((o) => o.after <= o.before)).toBe(
         true,
       );
+    },
+  );
+
+  runIf(
+    'HOLDS a clinic that has NPHIES records, even when the operator releases it, and deletes nothing of it (spec 020 regulatory hold)',
+    async () => {
+      const w = factory.world({ connected: true });
+      const tenant = await w.make('tenants', {
+        name: 'Reset N',
+        is_active: false,
+      });
+      await seedNphiesChain(w, ds!, await seedNphiesGlobals(ds!));
+      const nphiesRows = async () =>
+        Number(
+          (
+            await ds!.query(
+              `SELECT count(*)::int AS n FROM "nphies_claims" WHERE "tenantId" = $1`,
+              [tenant],
+            )
+          )[0].n,
+        );
+      expect(await nphiesRows()).toBe(1);
+      const opts: Omit<ResetOptions, 'mode'> = {
+        database: TEST_DB,
+        keepTenantIds: [],
+        storage: null,
+        skipStorage: true,
+        backupAttested: 'integration',
+        releaseHeldTenantIds: [tenant],
+      };
+      for (const mode of ['dry-run', 'apply'] as const) {
+        const r = await runDemoDataReset(ds!, { ...opts, mode });
+        expect(r.selection.selectedIds).not.toContain(tenant);
+        expect(
+          r.selection.held
+            .find((h) => h.tenantId === tenant)
+            ?.reasons.map((x) => x.code),
+        ).toContain('NPHIES_REGULATORY_HOLD');
+      }
+      expect(await nphiesRows()).toBe(1);
+      expect(await present('tenants', tenant)).toBe(true);
     },
   );
 });

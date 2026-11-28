@@ -1,4 +1,5 @@
 import { encryptedFieldTransformer } from '../../common/crypto/field-cipher.registry';
+import type { IdentityDocumentType } from '../../common/validators/identity-document';
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -97,6 +98,9 @@ export class Customer {
   /** HMAC blind index of `national_id` for exact-match lookup and uniqueness; NULL while encryption is off. */
   @Column({ type: 'varchar', length: 80, nullable: true })
   national_id_bidx?: string | null;
+
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  national_id_type?: IdentityDocumentType | null;
 
   @Column({ nullable: true })
   source?: string;

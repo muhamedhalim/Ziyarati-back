@@ -58,6 +58,9 @@ const CUSTOMER_CONVERSATIONS = `SELECT "id" FROM "conversations" WHERE "tenantId
 const CUSTOMER_MESSAGES = `SELECT "id" FROM "messages" WHERE "tenantId" = :tenant AND ("conversationId" IN (${CUSTOMER_CONVERSATIONS}) OR "senderCustomerId" = :customer)`;
 const CUSTOMER_AI_CONVERSATIONS = `SELECT "id" FROM "ai_conversations" WHERE "tenantId" = :tenant AND ("conversationId" IN (${CUSTOMER_CONVERSATIONS}) OR "id" IN (SELECT "ai_conversation_id" FROM "whatsapp_contacts" WHERE "customerId" = :customer AND "tenantId" = :tenant AND "ai_conversation_id" IS NOT NULL))`;
 
+const NPHIES_HOLD =
+  'Regulatory hold (spec 020, R-15): submitted insurance transactions and the coverage they were sent under are evidence of what was transmitted. Not erased by this tool; the retention period is an open legal question (OQ-LEG-02). Rows stay linked to the anonymised patient.';
+
 const RECORDS_RETAINED =
   'Health / clinical content. Retention duty is an unsettled legal question (plan L12); the operator chose to retain it. Row is linked only to the anonymised patient.';
 
@@ -405,6 +408,43 @@ export const ERASURE_STEPS: readonly ErasureStep[] = [
     where: `"customerId" = :customer AND "tenantId" = :tenant`,
     reason:
       'Read-audit trail (who read which record, when). Accountability evidence; holds ids only.',
+  },
+  // ── NPHIES (spec 020, T041): regulatory hold on submitted transactions ───
+  // Erasure NEVER deletes submitted transaction evidence. The periods are an open legal question
+  // (OQ-LEG-02, task T222), so the hold is unconditional for now. The message ledger and its encrypted
+  // bytes carry no customer id; they are covered by the hold on the claim, authorization and eligibility
+  // rows they belong to and by NPHIES_TABLES (retention may never purge them).
+  {
+    id: 'nphies_eligibility_checks',
+    table: 'nphies_eligibility_checks',
+    group: 'retained',
+    action: 'retain',
+    where: `"customer_id" = :customer AND "tenantId" = :tenant`,
+    reason: NPHIES_HOLD,
+  },
+  {
+    id: 'nphies_authorizations',
+    table: 'nphies_authorizations',
+    group: 'retained',
+    action: 'retain',
+    where: `"customer_id" = :customer AND "tenantId" = :tenant`,
+    reason: NPHIES_HOLD,
+  },
+  {
+    id: 'nphies_claims',
+    table: 'nphies_claims',
+    group: 'retained',
+    action: 'retain',
+    where: `"customer_id" = :customer AND "tenantId" = :tenant`,
+    reason: NPHIES_HOLD,
+  },
+  {
+    id: 'insurance_coverages',
+    table: 'insurance_coverages',
+    group: 'retained',
+    action: 'retain',
+    where: `("customer_id" = :customer OR "subscriber_customer_id" = :customer) AND "tenantId" = :tenant`,
+    reason: NPHIES_HOLD,
   },
 ];
 

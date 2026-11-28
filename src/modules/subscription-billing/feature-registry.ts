@@ -80,6 +80,14 @@ export enum FeatureKey {
   /** @deprecated Superseded by CAMPAIGNS + WHATSAPP; kept so the pre-existing
    *  `whatsapp.campaigns` catalog row still maps to a known key. */
   WHATSAPP_CAMPAIGNS = 'whatsapp.campaigns',
+
+  /**
+   * NPHIES insurance integration (spec 020, task T026). Default OFF for every tenant. This is
+   * the platform ENTITLEMENT, one of the three independent switches (research R-05): the tenant
+   * `FeatureFlag` and `nphies_provider_profiles.production_enabled` are the other two, and all
+   * three must be on. A branch override goes through the existing feature-override mechanism.
+   */
+  NPHIES = 'nphies',
 }
 
 export interface FeatureSpec {
@@ -302,6 +310,22 @@ export const FEATURE_REGISTRY: Record<FeatureKey, FeatureSpec> = {
       'External connections, sync, imports, API keys and outbound webhooks.',
     category: 'Platform',
     defaultEnabled: true,
+    dependsOn: [],
+  },
+
+  [FeatureKey.NPHIES]: {
+    name: 'NPHIES Insurance Integration',
+    description:
+      'Eligibility, prior authorization, claims and payment reconciliation with the NPHIES platform.',
+    category: 'Platform',
+    // OFF for every tenant and branch until a super-admin grants it.
+    defaultEnabled: false,
+    visibility: 'internal',
+    // TEMPORARY: the NPHIES module has no route yet (task T024 created the empty module). The
+    // first controller (Phase 3) carries `@RequireFeature(FeatureKey.NPHIES)` and removes this
+    // flag in the same change, so the orphan check in controller-entitlement-coverage.spec.ts
+    // applies from then on.
+    serviceEnforced: true,
     dependsOn: [],
   },
 

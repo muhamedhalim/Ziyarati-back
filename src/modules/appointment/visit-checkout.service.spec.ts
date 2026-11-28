@@ -424,6 +424,15 @@ describe('VisitCheckoutService', () => {
       });
     });
 
+    // T023 characterization (NPHIES spec 020): pins today's insured-visit refusal. WP-F (T138) changes it deliberately.
+    it('T023: an insured visit is refused before any payment is attempted', async () => {
+      visitRow.payment_status = AppointmentPaymentStatus.INSURANCE;
+      await expect(service.markPaid(TENANT, APPT, 'u1')).rejects.toMatchObject({
+        publicContext: { reason: 'VISIT_COVERED_BY_INSURANCE' },
+      });
+      expect(c.recordCounterPayment).not.toHaveBeenCalled();
+    });
+
     it('refuses an insured visit and a visit with no fee', async () => {
       visitRow.payment_status = AppointmentPaymentStatus.INSURANCE;
       await expect(service.markPaid(TENANT, APPT, 'u1')).rejects.toMatchObject({
@@ -501,6 +510,23 @@ describe('VisitCheckoutService', () => {
       await expect(service.preview(TENANT, RECEPTION, APPT)).rejects.toMatchObject({
         code: ErrorCode.CONFLICT,
         publicContext: { reason: 'VISIT_NOT_ENDABLE' },
+      });
+    });
+
+    // T023 characterization (NPHIES spec 020): pins today's zero patient balance for an insured visit.
+    it('T023: an insured visit previews a zero balance and is not collectable', async () => {
+      c.buildVisitInvoiceDraft.mockResolvedValue({} as never);
+      v.draftInvoiceView.mockReturnValue({
+        id: null,
+        paymentStatus: InvoicePaymentStatus.INSURANCE,
+        insured: true,
+        balanceDue: 0,
+      } as never);
+      const res = await service.preview(TENANT, RECEPTION, APPT);
+      expect(res.collectable).toBe(false);
+      expect(res.invoice).toMatchObject({
+        paymentStatus: InvoicePaymentStatus.INSURANCE,
+        balanceDue: 0,
       });
     });
 

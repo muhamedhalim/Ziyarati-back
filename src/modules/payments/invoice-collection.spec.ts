@@ -485,3 +485,52 @@ describe('syncInvoiceBalance — derived from the payments, never incremented', 
     expect(r.status).toBe(InvoiceStatus.VOID);
   });
 });
+
+/**
+ * NPHIES spec 020, task T023 (characterization). These pin TODAY's behaviour of an insured visit
+ * before any NPHIES change: the invoice reads INSURANCE, nothing is owed, and a counter payment is
+ * refused. They are not a statement of the target behaviour. Work package WP-F (task T138, gated by
+ * G-LXXXI) changes insured-visit patient-share handling and must update these tests deliberately.
+ */
+describe('T023 characterization — insured visit today (NC-2)', () => {
+  it.each([
+    ['a priced visit', 100_000],
+    ['a large visit', 5_000_000],
+  ])(
+    'insured, %s: INSURANCE status and a zero balance, never a receivable',
+    (_n, total) => {
+      const r = deriveInvoiceCollection({
+        totalCents: total,
+        paidCents: 0,
+        refundedCents: 0,
+        returnedCents: 0,
+        insured: true,
+      });
+      expect(r.paymentStatus).toBe(InvoicePaymentStatus.INSURANCE);
+      expect(r.balanceDueCents).toBe(0);
+    },
+  );
+
+  it('syncInvoiceBalance on an insured visit stores INSURANCE and balance_due 0 with no payment row', async () => {
+    const { state, manager } = fakeDb({
+      apptPaymentStatus: AppointmentPaymentStatus.INSURANCE,
+    });
+    const synced = await syncInvoiceBalance(manager, TENANT, INVOICE);
+    expect(synced.paymentStatus).toBe(InvoicePaymentStatus.INSURANCE);
+    expect(synced.balanceDue).toBe(0);
+    expect(state.invoice.payment_status).toBe(InvoicePaymentStatus.INSURANCE);
+    expect(Number(state.invoice.balance_due)).toBe(0);
+    expect(state.payments).toHaveLength(0);
+  });
+
+  it('a refused counter payment on an insured visit writes no payment row and no ledger entry', async () => {
+    const { state, manager } = fakeDb({
+      apptPaymentStatus: AppointmentPaymentStatus.INSURANCE,
+    });
+    await expect(pay(manager, 100, 'k-ins')).rejects.toMatchObject({
+      publicContext: { reason: INVOICE_REFUSAL.INSURANCE },
+    });
+    expect(state.payments).toHaveLength(0);
+    expect(state.transactions).toBe(0);
+  });
+});

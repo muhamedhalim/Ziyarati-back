@@ -13,6 +13,7 @@ import {
 import { StorageService } from '../storage/storage.service';
 import {
   FINANCE_GUARD_TRIGGERS,
+  NPHIES_TABLES,
   withFinanceGuardsOff,
 } from './finance-immutable-tables';
 import { loadPlannerSchema } from './tenant-offboarding.catalog';
@@ -197,8 +198,10 @@ export class TenantOffboardingService {
       }
 
       // Finance history (spec 018 FR-083) is append-only like the ledger: same explicit opt-in.
-      const financeSteps = plan.filter((s) =>
-        FINANCE_GUARD_TRIGGERS.some((g) => g.table === s.table),
+      const financeSteps = plan.filter(
+        (s) =>
+          FINANCE_GUARD_TRIGGERS.some((g) => g.table === s.table) &&
+          !NPHIES_TABLES.includes(s.table),
       );
       let financeRows = 0;
       for (const step of financeSteps) {
@@ -214,6 +217,29 @@ export class TenantOffboardingService {
             `This clinic has ${financeRows} row(s) of append-only financial history (treasury, expenses, compensation). ` +
             'It is an accounting record and this operation will not remove it by default. Nothing was deleted. ' +
             'If counsel confirms it may be erased, repeat with the explicit ledger-purge option.',
+        });
+      }
+
+      // NPHIES (spec 020, T041, R-15): a regulatory hold on submitted insurance transactions. The
+      // retention period is an open legal question (OQ-LEG-02), so a clinic that has any NPHIES row is
+      // REFUSED, and NO option lifts the refusal: the purge option of the ledger is deliberately NOT honoured
+      // here. An exception needs documented legal approval and an approved retention/purge policy, neither of
+      // which exists yet, and no purge path is implemented without them (a later owner-approved task adds it).
+      const nphiesSteps = plan.filter((s) => NPHIES_TABLES.includes(s.table));
+      let nphiesRows = 0;
+      for (const step of nphiesSteps) {
+        const rows: Array<{ n: number }> = await qr.query(
+          `SELECT count(*)::int AS n FROM "${step.table}" WHERE ${step.predicate.replace(/:tenant\b/g, '$1')}`,
+          [tenantId],
+        );
+        nphiesRows += Number(rows[0]?.n ?? 0);
+      }
+      if (nphiesRows > 0) {
+        throw new AppError(ErrorCode.CONFLICT, {
+          message:
+            `This clinic has ${nphiesRows} row(s) of NPHIES insurance records (submitted transactions, their exact message bytes and payment advice). ` +
+            'They are held under a regulatory hold until an approved retention and purge policy exists. Nothing was deleted. ' +
+            'No option removes them today.',
         });
       }
 

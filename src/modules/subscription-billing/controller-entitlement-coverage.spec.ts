@@ -54,6 +54,8 @@ const PLATFORM_AND_PUBLIC_SURFACES = new Set([
   // Tap Phase 5: the reconciliation queue — super admin only (RolesGuard), platform-wide data.
   'payments/reconciliation/platform-reconciliation.controller.ts',
   'platform/platform-specialties.controller.ts',
+  // NPHIES platform operations (spec 020, T046): super admin only (RolesGuard); acts across tenants.
+  'nphies/config/platform-nphies.controller.ts',
   'platform/system-setting.controller.ts',
   'platform-ai-monitoring/platform-ai-monitoring.controller.ts',
   // Super-admin list of website Contact Us leads (RolesGuard); prospects have no tenant.

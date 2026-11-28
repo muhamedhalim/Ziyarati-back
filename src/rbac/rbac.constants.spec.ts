@@ -41,7 +41,10 @@ import {
   APPOINTMENT_EMPLOYEE_ROLES,
   PUBLIC_BOOKING_EXCLUDED_ROLES,
 } from './rbac.constants';
-import { getRisk, getScope } from './permission-metadata';
+import { ASSIGNABLE_STAFF_ROLES } from '../modules/auth/dto/register-user.dto';
+import { getRisk, getScope, RISK_OVERRIDES } from './permission-metadata';
+
+type Slug = (typeof ALL_PERMISSION_SLUGS)[number];
 
 const SRC_ROOT = path.join(__dirname, '..');
 
@@ -424,8 +427,12 @@ describe('Support Operations Console diagnostic permissions', () => {
   });
 
   it('the grant list and the reservation list cannot drift — both derive from the same array', () => {
-    const reservedDiagnostics = [...RESERVED_PERMISSION_SLUGS].filter((s) =>
-      s.startsWith('platform.support.'),
+    // The NPHIES diagnostics slug (spec 020, OD-02) is reserved but deliberately NOT granted to
+    // platform_support in v1 (super_admin only, through the wildcard), so it is the one exception.
+    const reservedDiagnostics = [...RESERVED_PERMISSION_SLUGS].filter(
+      (s) =>
+        s.startsWith('platform.support.') &&
+        s !== PERMISSION.PLATFORM_SUPPORT_NPHIES_READ_DIAGNOSTICS,
     );
     expect(reservedDiagnostics.sort()).toEqual(
       [...PLATFORM_SUPPORT_DIAGNOSTIC_SLUGS].sort(),
@@ -523,9 +530,19 @@ describe('branch_manager role (branch-scoped RBAC)', () => {
     expect(branchManager).not.toContain(PERMISSION.BRANCHES_DELETE);
   });
 
-  it('grants nothing Operations Manager does not already grant, except branches.update_own', () => {
+  it('grants nothing Operations Manager does not already grant, except branches.update_own and the four operational NPHIES slugs (OD-01, spec 020 T029)', () => {
     const extras = branchManager.filter((slug) => !manager.includes(slug));
-    expect(extras).toEqual([PERMISSION.BRANCHES_UPDATE_OWN]);
+    // The retired manager role is deliberately NOT given NPHIES access and not restored (OD-01),
+    // so the branch manager is the one place this invariant is widened, by exactly these slugs.
+    expect([...extras].sort()).toEqual(
+      [
+        PERMISSION.BRANCHES_UPDATE_OWN,
+        PERMISSION.NPHIES_READ,
+        PERMISSION.NPHIES_ELIGIBILITY_RUN,
+        PERMISSION.NPHIES_AUTHORIZATIONS_MANAGE,
+        PERMISSION.NPHIES_CLAIMS_SUBMIT,
+      ].sort(),
+    );
   });
 
   it('holds only payments.read and invoices.read among financial permissions (spec 018, OD-10, slice 2) — payments.read after R15 branch scoping', () => {
@@ -1083,5 +1100,131 @@ describe('platform_sales role (Sales Staff Management)', () => {
   it('is a catalogued system role and never a clinic staff role', () => {
     expect(ROLES.map((r) => r.slug)).toContain(ROLE.PLATFORM_SALES);
     expect(NON_STAFF_ROLE_SLUGS).toContain(ROLE.PLATFORM_SALES);
+  });
+});
+
+describe('NPHIES permission slugs (spec 020, T027)', () => {
+  const CLINIC_SLUGS = [
+    'nphies.read',
+    'nphies.eligibility.run',
+    'nphies.authorizations.manage',
+    'nphies.claims.submit',
+    'nphies.claims.cancel',
+    'nphies.payments.read',
+    'nphies.payments.confirm',
+    'nphies.settings.manage',
+    'nphies.evidence.read',
+  ];
+  const SUPPORT_SLUG = 'platform.support.nphies.read_diagnostics';
+
+  it('declares exactly the nine clinic slugs and no wildcard', () => {
+    const declared = ALL_PERMISSION_SLUGS.filter((s) =>
+      s.startsWith('nphies.'),
+    );
+    expect([...declared].sort()).toEqual([...CLINIC_SLUGS].sort());
+    expect(ALL_PERMISSION_SLUGS).not.toContain('nphies.*');
+  });
+
+  it('puts the support diagnostics slug in RESERVED_PERMISSION_SLUGS and no clinic slug there', () => {
+    expect(RESERVED_PERMISSION_SLUGS.has(SUPPORT_SLUG as Slug)).toBe(true);
+    for (const s of CLINIC_SLUGS) {
+      expect(RESERVED_PERMISSION_SLUGS.has(s as Slug)).toBe(false);
+    }
+  });
+
+  it('lists every NPHIES slug in the catalogue and in the metadata', () => {
+    const catalogue = new Set(PERMISSIONS.map((p) => p.slug as string));
+    for (const s of [...CLINIC_SLUGS, SUPPORT_SLUG]) {
+      expect(catalogue.has(s)).toBe(true);
+      expect(RISK_OVERRIDES[s as Slug]).toBeDefined();
+      expect(getScope(s as Slug)).toBeDefined();
+      expect(getRisk(s as Slug)).toBeDefined();
+    }
+  });
+
+  it('does not give platform_support the NPHIES diagnostics slug (OD-02)', () => {
+    expect(
+      PLATFORM_SUPPORT_DIAGNOSTIC_SLUGS as readonly string[],
+    ).not.toContain(SUPPORT_SLUG);
+    const grants = ROLE_PERMISSIONS[ROLE.PLATFORM_SUPPORT];
+    expect(Array.isArray(grants) ? grants : []).not.toContain(SUPPORT_SLUG);
+  });
+});
+
+/**
+ * Spec 020, T029 — the owner's role matrix OD-01 as an exact table. Every role × nphies slug pair
+ * that is not listed here MUST be denied. The test iterates ALL roles, so a new role or a new
+ * grant that is not in this table fails it (default deny).
+ */
+describe('NPHIES role matrix OD-01 (spec 020, T029)', () => {
+  const NINE = [
+    'nphies.read',
+    'nphies.eligibility.run',
+    'nphies.authorizations.manage',
+    'nphies.claims.submit',
+    'nphies.claims.cancel',
+    'nphies.payments.read',
+    'nphies.payments.confirm',
+    'nphies.settings.manage',
+    'nphies.evidence.read',
+  ];
+  const EXPECTED: Record<string, string[]> = {
+    [ROLE.OWNER]: NINE,
+    [ROLE.BRANCH_MANAGER]: [
+      'nphies.read',
+      'nphies.eligibility.run',
+      'nphies.authorizations.manage',
+      'nphies.claims.submit',
+    ],
+    [ROLE.RECEPTIONIST]: ['nphies.eligibility.run'],
+  };
+  const SUPPORT = 'platform.support.nphies.read_diagnostics';
+
+  it('every role holds exactly its OD-01 nphies slugs and nothing else (default deny)', () => {
+    for (const role of Object.values(ROLE)) {
+      const grants = ROLE_PERMISSIONS[role];
+      if (!Array.isArray(grants)) continue; // super_admin: the platform wildcard
+      const held = (grants as string[])
+        .filter((s) => s.startsWith('nphies.'))
+        .sort();
+      expect({ role, held }).toEqual({
+        role,
+        held: [...(EXPECTED[role] ?? [])].sort(),
+      });
+      expect(grants as string[]).not.toContain(SUPPORT);
+    }
+  });
+
+  it('doctor, nurse, the retired manager and platform roles get none', () => {
+    for (const role of [
+      ROLE.DOCTOR,
+      ROLE.NURSE,
+      ROLE.MANAGER,
+      ROLE.PLATFORM_SUPPORT,
+      ROLE.PLATFORM_SALES,
+      ROLE.CUSTOMER,
+      ROLE.AI_BOT,
+    ]) {
+      const grants = ROLE_PERMISSIONS[role] as string[];
+      expect(grants.filter((s) => s.startsWith('nphies.'))).toEqual([]);
+    }
+  });
+
+  it('a branch manager is branch-restricted and holds no administrative nphies slug', () => {
+    const bm = ROLE_PERMISSIONS[ROLE.BRANCH_MANAGER] as string[];
+    expect(isBranchRestricted(bm)).toBe(true);
+    for (const admin of [
+      'nphies.claims.cancel',
+      'nphies.payments.confirm',
+      'nphies.settings.manage',
+      'nphies.evidence.read',
+    ]) {
+      expect(bm).not.toContain(admin);
+    }
+  });
+
+  it('the retired manager role is still not an assignable staff role (not restored)', () => {
+    expect(ASSIGNABLE_STAFF_ROLES).toEqual([ROLE.RECEPTIONIST]);
+    expect(ASSIGNABLE_STAFF_ROLES).not.toContain(ROLE.MANAGER);
   });
 });

@@ -6,6 +6,7 @@ import {
   type PlannerEntity,
 } from './tenant-offboarding.plan';
 import { loadEntityMetadata } from './entity-metadata.test-util';
+import { NPHIES_TABLES } from './finance-immutable-tables';
 
 /**
  * Residency plan P11 — the tenant-deletion plan is DERIVED from the schema, so
@@ -102,6 +103,42 @@ describe('tenant deletion plan — the real schema', () => {
   it('declares what it cannot reach, with a reason', () => {
     expect(NOT_REACHED.length).toBeGreaterThan(0);
     for (const n of NOT_REACHED) expect(n.reason.length).toBeGreaterThan(20);
+  });
+
+  // Spec 020, T041: the offboarding plan lists the NPHIES tables.
+  describe('NPHIES tables', () => {
+    const REGISTRY = ['nphies_payers', 'nphies_code_systems', 'nphies_codes'];
+
+    it('plans every tenant-owned NPHIES table and leaves the platform registry alone', () => {
+      const order = buildTenantDeletionPlan(entities).map((s) => s.table);
+      const planned = new Set(order);
+      const owned = NPHIES_TABLES.filter((t) => !REGISTRY.includes(t));
+      expect(owned.filter((t) => !planned.has(t))).toEqual([]);
+      for (const t of REGISTRY) {
+        expect(GLOBAL_TABLES.has(t)).toBe(true);
+        expect(planned.has(t)).toBe(false);
+      }
+    });
+
+    it('deletes children before the rows they reference', () => {
+      const order = buildTenantDeletionPlan(entities).map((s) => s.table);
+      const before = (child: string, parent: string) =>
+        expect({ child, parent, ok: order.indexOf(child) < order.indexOf(parent) }).toEqual({
+          child,
+          parent,
+          ok: true,
+        });
+      before('nphies_claim_items', 'nphies_claims');
+      before('nphies_reconciliation_allocations', 'nphies_claims');
+      before('nphies_reconciliation_allocations', 'nphies_payment_reconciliations');
+      before('nphies_payment_notices', 'nphies_payment_reconciliations');
+      before('nphies_adjudication_items', 'nphies_adjudications');
+      before('nphies_exchange_evidence', 'nphies_messages');
+      before('nphies_message_events', 'nphies_messages');
+      before('nphies_claims', 'nphies_provider_profiles');
+      before('nphies_provider_credentials', 'nphies_provider_profiles');
+      before('insurance_coverages', 'customers');
+    });
   });
 });
 

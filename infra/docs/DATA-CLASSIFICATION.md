@@ -30,18 +30,18 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 189. A table counts under every class it can hold.
+Tables classified: 216. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
 | D0 | 6 |
-| D1 | 63 |
-| D2 | 61 |
-| D3 | 1 |
-| D4 | 19 |
-| D5 | 34 |
-| D6 | 18 |
-| D7 | 8 |
+| D1 | 70 |
+| D2 | 69 |
+| D3 | 4 |
+| D4 | 31 |
+| D5 | 42 |
+| D6 | 19 |
+| D7 | 9 |
 | D8 | 9 |
 
 Never sent outside the boundary by default: D3, D4, D6.
@@ -238,6 +238,33 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `sales_targets` | D1 | - | Sales targets |
 | `workflows` | D1 | - | Workflow definitions |
 | `workflow_runs` | D2 | patient | Workflow runs; context carries the triggering record |
+| `nphies_payers` | D1 | - | Platform payer and TPA registry imported from the official list |
+| `nphies_code_systems` | D1 | - | Versioned terminology (code system versions) |
+| `nphies_codes` | D1 | - | Codes of an imported terminology version |
+| `nphies_provider_profiles` | D1 | clinic | Clinic provider profile: licence, environment, activation evidence references |
+| `nphies_provider_credentials` | D6 | clinic | Client certificate chain and private key, encrypted (enc:v1); public metadata beside them |
+| `nphies_tenant_payers` | D1 | clinic | Payers a clinic transacts with, and the contract reference |
+| `nphies_practitioner_identities` | D2, D3 | staff | Practitioner licence and registration evidence reference for the NPHIES care team |
+| `nphies_code_mappings` | D1 | clinic | Maps a clinic service to an imported NPHIES code |
+| `insurance_coverages` | D2, D3 | patient | Patient insurance coverage; the member id is encrypted (enc:v2) with a blind index |
+| `nphies_messages` | D2, D4 | patient | Ledger of NPHIES messages: identifiers, request hash, state; the claim identifier links a patient to an insurer |
+| `nphies_exchange_evidence` | D2, D3, D4 | patient | The exact bytes of each NPHIES message, encrypted; holds the full clinical and insurance content |
+| `nphies_message_events` | D7 | - | Append-only history of a message: states, reason codes, actor ids |
+| `nphies_poll_runs` | D1 | clinic | Polling run bookkeeping |
+| `nphies_quarantine` | D2, D4 | patient | Inbound messages that matched nothing, held for review; the summary is sanitized |
+| `nphies_eligibility_checks` | D2, D4 | patient | Eligibility check and its benefit summary |
+| `nphies_authorizations` | D2, D4 | patient | Prior authorization snapshot |
+| `nphies_authorization_items` | D4, D5 | patient | Lines of an authorization snapshot (service codes and amounts) |
+| `nphies_claims` | D2, D4, D5 | patient | Claim snapshot; immutable once submitted |
+| `nphies_claim_items` | D4, D5 | patient | Lines of a claim snapshot (service codes, amounts, patient share collected) |
+| `nphies_claim_diagnoses` | D4 | patient | Diagnoses of a claim snapshot |
+| `nphies_supporting_info` | D4 | patient | Supporting information of a claim snapshot; can point at an attachment |
+| `nphies_adjudications` | D4, D5 | patient | Payer responses to authorizations and claims |
+| `nphies_adjudication_items` | D5 | patient | Adjudicated amounts per item and category |
+| `nphies_communications` | D4 | patient | Communication requests and replies about a claim or authorization |
+| `nphies_payment_reconciliations` | D5 | clinic | Payer payment advice; never written to the payment ledger or treasury |
+| `nphies_reconciliation_allocations` | D5 | clinic | Amounts of a payment advice allocated to claims |
+| `nphies_payment_notices` | D5 | clinic | Payment notices sent after the bank receipt is confirmed |
 | `cities` | D0 | - | City lookup |
 | `countries` | D0 | - | Country lookup |
 | `currencies` | D0 | - | Currency lookup |

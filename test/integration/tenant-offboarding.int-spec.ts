@@ -25,6 +25,11 @@ import {
   type TenantDeletionStep,
 } from '../../src/modules/data-governance/tenant-offboarding.plan';
 import { FINANCE_SPECIFIC, seedFinanceParents } from './support/finance-seed';
+import {
+  NPHIES_SEEDED_TABLES,
+  seedNphiesChain,
+  seedNphiesGlobals,
+} from './support/nphies-seed';
 import { PgFactory, type World } from './support/pg-factory';
 
 const TEST_DB =
@@ -176,12 +181,18 @@ async function seedBoth(): Promise<Seeded> {
     end_at: new Date(day(2).getTime() + 1_800_000),
   });
   for (const w of [a, b]) await seedFinanceParents(w);
+  // NPHIES (spec 020): a regulatory hold means a clinic WITH NPHIES records can never be offboarded, so only clinic B
+  // (the one that must survive) carries a valid chain here, inserted with plain SQL (CHECKs and composite keys).
+  // The refusal itself is proven in the dedicated hold test below.
+  const nphiesGlobals = await seedNphiesGlobals(ds!);
+  await seedNphiesChain(b, ds!, nphiesGlobals);
   let slot = 10;
   const unseeded: string[] = [];
   const reasons: Record<string, string> = {};
   const plan = await service().getPlan();
   for (const step of plan) {
     if (step.table === 'tenants' || PLATFORM_SALES.has(step.table)) continue;
+    if (NPHIES_SEEDED_TABLES.has(step.table)) continue; // seeded above
     for (const w of [a, b]) {
       try {
         // An appointment needs its own non-overlapping, well-ordered time slot.
@@ -239,6 +250,31 @@ describe('TenantOffboardingService against real PostgreSQL', () => {
           leftBehind.push(`WRONGLY DELETED global ${row.table}/${row.id}`);
       }
       expect(leftBehind).toEqual([]);
+
+      // NPHIES rows (inserted with plain SQL, so not in `created`): only clinic B has any, and all of them survive.
+      const nphiesLeft: string[] = [];
+      const nphiesLost: string[] = [];
+      for (const table of NPHIES_SEEDED_TABLES) {
+        const count = async (tenant: string) =>
+          Number(
+            (
+              await ds!.query(
+                `SELECT count(*)::int AS n FROM "${table}" WHERE "tenantId" = $1`,
+                [tenant],
+              )
+            )[0].n,
+          );
+        if ((await count(s.tenantA)) !== 0) nphiesLeft.push(table);
+        if ((await count(s.tenantB)) < 1) nphiesLost.push(table);
+        expect(planned.has(table)).toBe(true);
+      }
+      expect(nphiesLeft).toEqual([]);
+      expect(nphiesLost).toEqual([]);
+      // The shared platform reference rows survive.
+      const [{ n: payers }] = await ds!.query(
+        `SELECT count(*)::int AS n FROM nphies_payers WHERE licence_value LIKE 'SEED-PAYER-%'`,
+      );
+      expect(Number(payers)).toBeGreaterThanOrEqual(1);
 
       // The other clinic is intact, row for row.
       const lost: string[] = [];
@@ -311,6 +347,52 @@ describe('TenantOffboardingService against real PostgreSQL', () => {
         ),
       ).toBe(1);
       expect(purged).toEqual([]);
+    },
+  );
+
+  runIf(
+    'holds a clinic that has NPHIES records (regulatory hold): refused with or without the purge option, and nothing is deleted',
+    async () => {
+      const w = factory.world({ connected: true });
+      const tenant = await w.make('tenants', { is_active: false });
+      await seedNphiesChain(w, ds!, await seedNphiesGlobals(ds!));
+      const count = async (table: string) =>
+        Number(
+          (
+            await ds!.query(
+              `SELECT count(*)::int AS n FROM "${table}" WHERE "tenantId" = $1`,
+              [tenant],
+            )
+          )[0].n,
+        );
+      await expect(
+        service().offboard(tenant, { confirm: tenant }),
+      ).rejects.toMatchObject({
+        message: expect.stringContaining('NPHIES insurance records'),
+      });
+      // Whole: the refusal came before any delete, and the immutable rows are untouched.
+      expect(await count('nphies_claims')).toBe(1);
+      expect(await count('nphies_exchange_evidence')).toBe(1);
+      expect(await count('nphies_provider_profiles')).toBe(1);
+      // Every NPHIES guard is still enabled after the refusal.
+      const [{ off }] = await ds!.query(
+        `SELECT count(*)::int AS off FROM pg_trigger WHERE tgname LIKE 'nphies\\_%' AND tgenabled = 'D'`,
+      );
+      expect(Number(off)).toBe(0);
+
+      // The ledger purge option does NOT lift the hold: there is no approved retention/purge policy yet.
+      await expect(
+        service().offboard(tenant, { confirm: tenant, purgeLedger: true }),
+      ).rejects.toMatchObject({
+        message: expect.stringContaining('NPHIES insurance records'),
+      });
+      expect(await count('nphies_claims')).toBe(1);
+      expect(await count('nphies_exchange_evidence')).toBe(1);
+      expect(await count('nphies_provider_profiles')).toBe(1);
+      const [{ off: offAfter }] = await ds!.query(
+        `SELECT count(*)::int AS off FROM pg_trigger WHERE tgname LIKE 'nphies\\_%' AND tgenabled = 'D'`,
+      );
+      expect(Number(offAfter)).toBe(0);
     },
   );
 

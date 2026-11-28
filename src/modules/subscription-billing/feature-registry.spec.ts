@@ -147,3 +147,24 @@ describe('isFeatureKey', () => {
     expect(isFeatureKey('constructor')).toBe(false);
   });
 });
+
+describe('FeatureKey.NPHIES (spec 020, T026)', () => {
+  it('is registered, resolvable and OFF by default for every tenant', () => {
+    expect(FeatureKey.NPHIES).toBe('nphies');
+    expect(isFeatureKey('nphies')).toBe(true);
+    expect(FEATURE_KEYS).toContain(FeatureKey.NPHIES);
+    expect(FEATURE_REGISTRY[FeatureKey.NPHIES].defaultEnabled).toBe(false);
+  });
+
+  it('is not always-on, not public, and not a deprecated key', () => {
+    const spec = FEATURE_REGISTRY[FeatureKey.NPHIES];
+    expect(ALWAYS_ON_FEATURES).not.toContain(FeatureKey.NPHIES);
+    expect(spec.alwaysOn).toBeUndefined();
+    expect(spec.visibility).toBe('internal');
+    expect(spec.isDeprecated).toBeUndefined();
+  });
+
+  it('adds no dependency, so granting it widens nothing else', () => {
+    expect(dependencyClosure(FeatureKey.NPHIES)).toEqual([]);
+  });
+});

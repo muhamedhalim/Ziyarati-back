@@ -1,0 +1,47 @@
+import { HttpStatus } from '@nestjs/common';
+
+import { AppError, ErrorCode } from '../../common/errors';
+
+/**
+ * Stable machine-readable reasons of the NPHIES module (spec 020, contracts/internal-rest-api.md).
+ * They travel in `publicContext.reason` of the existing error envelope (Principle XXI), the same way
+ * the invoice refusals do. A reason never carries a secret, a payload or an NPHIES response body.
+ */
+export const NPHIES_REASON = {
+  PROFILE_NOT_FOUND: 'NPHIES_PROFILE_NOT_FOUND',
+  PROFILE_LICENCE_LOCKED: 'NPHIES_PROFILE_LICENCE_LOCKED',
+  BRANCH_MISMATCH: 'NPHIES_BRANCH_MISMATCH',
+  LICENCE_NOT_VERIFIABLE: 'NPHIES_LICENCE_NOT_VERIFIABLE',
+  PRACTITIONER_NOT_FOUND: 'NPHIES_PRACTITIONER_NOT_FOUND',
+  PAYER_NOT_FOUND: 'NPHIES_PAYER_NOT_FOUND',
+  PAYER_LINK_UNKNOWN: 'NPHIES_PAYER_LINK_UNKNOWN',
+  CODE_NOT_IMPORTED: 'NPHIES_CODE_NOT_IMPORTED',
+  CODE_LIST_INVALID: 'NPHIES_CODE_LIST_INVALID',
+  REGISTRY_READ_ONLY: 'NPHIES_REGISTRY_READ_ONLY',
+  FIELD_NOT_WRITABLE: 'NPHIES_FIELD_NOT_WRITABLE',
+} as const;
+
+export type NphiesReason = (typeof NPHIES_REASON)[keyof typeof NPHIES_REASON];
+
+/** A business refusal with a stable reason. `message` is client-safe. */
+export function nphiesError(
+  code: ErrorCode,
+  reason: NphiesReason,
+  message: string,
+  extra: Record<string, unknown> = {},
+  status?: HttpStatus,
+): AppError {
+  return new AppError(code, {
+    message,
+    status,
+    publicContext: { reason, ...extra },
+  });
+}
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** True for a canonical UUID. A malformed id is treated as "not found", never passed to the database. */
+export function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_RE.test(value);
+}

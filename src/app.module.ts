@@ -45,6 +45,7 @@ import { GuestChatModule } from './modules/guest-chat/guest-chat.module';
 import { PublicBookingModule } from './modules/public-booking/public-booking.module';
 import { PublicContactModule } from './modules/public-contact/public-contact.module';
 import { WorkflowModule } from './modules/workflow/workflow.module';
+import { NphiesModule } from './modules/nphies/nphies.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { CrmModule } from './modules/crm/crm.module';
 import { SupportTicketsModule } from './modules/support-tickets/support-tickets.module';
@@ -210,6 +211,7 @@ import { validate } from './config/env.validation';
     PublicBookingModule,
     PublicContactModule,
     WorkflowModule,
+    NphiesModule,
     PaymentsModule,
     CrmModule,
     SupportTicketsModule,

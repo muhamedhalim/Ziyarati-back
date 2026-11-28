@@ -68,6 +68,14 @@ docs
 /docs/*
 !/docs/PARTNER_INTEGRATION_GUIDE.md
 
+# NPHIES (spec 020) evidence and decision records are TRACKED, and only these: the regression baseline and the
+# facility records under docs/nphies/, and the one KSA-egress ADR. Everything else in docs/ (including the rest
+# of docs/infrastructure/ and the generated docs/schema/) stays ignored. Never put a secret in these files.
+!/docs/nphies/
+!/docs/infrastructure/
+/docs/infrastructure/*
+!/docs/infrastructure/ADR-nphies-ksa-egress.md
+
 # The residency / compliance documents are TRACKED: src/modules/data-governance/compliance-docs.spec.ts
 # compares the generated tables in the first three with the code registers, so CI needs them,
 # and the rest are reviewed with them. Other files in infra/docs/ stay ignored as before.

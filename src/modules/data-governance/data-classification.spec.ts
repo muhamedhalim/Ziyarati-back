@@ -4,6 +4,12 @@ import {
   NEVER_EXTERNAL_BY_DEFAULT,
   tablesHolding,
 } from './data-classification';
+import { NPHIES_TABLES } from './finance-immutable-tables';
+import {
+  NEVER_AUTO_PURGED,
+  NPHIES_RETENTION,
+  NPHIES_RETENTION_CLASS,
+} from './retention-policy';
 import { loadEntityMetadata } from './entity-metadata.test-util';
 
 /**
@@ -70,10 +76,65 @@ describe('data classification registry', () => {
   });
 
   it('exposes the lookup helpers', () => {
-    expect(tablesHolding('D3')).toEqual(['customers']);
+    // Exact set: the original pin was ['customers']; the NPHIES tables below (spec 020) are the only additions.
+    expect([...tablesHolding('D3')].sort()).toEqual(
+      [
+        'customers',
+        'insurance_coverages',
+        'nphies_exchange_evidence',
+        'nphies_practitioner_identities',
+      ].sort(),
+    );
     expect(tablesHolding('D4')).toEqual(
       expect.arrayContaining(['clinical_entries', 'customer_files']),
     );
     expect(NEVER_EXTERNAL_BY_DEFAULT).toEqual(['D3', 'D4', 'D6']);
+  });
+
+  describe('NPHIES tables (spec 020, T040)', () => {
+    const isNphies = (t: string) =>
+      t.startsWith('nphies_') || t === 'insurance_coverages';
+
+    it('classifies every nphies_* table, and fails if one is added without a class', () => {
+      const nphies = tables.filter(isNphies);
+      expect(nphies.length).toBeGreaterThanOrEqual(27);
+      expect(nphies.filter((t) => !classifyTable(t))).toEqual([]);
+    });
+
+    it('gives every NPHIES table the retention class "retain, no purge"', () => {
+      const nphies = tables.filter(isNphies);
+      expect(NPHIES_TABLES.slice().sort()).toEqual(nphies.slice().sort());
+      expect(NPHIES_RETENTION.map((r) => r.table).sort()).toEqual(
+        nphies.slice().sort(),
+      );
+      for (const r of NPHIES_RETENTION)
+        expect(r.retention).toBe(NPHIES_RETENTION_CLASS);
+      expect(NPHIES_RETENTION_CLASS).toBe('RETAIN_NO_PURGE');
+      expect(NEVER_AUTO_PURGED.map((n) => n.scope).join(' ')).toMatch(/NPHIES/);
+    });
+
+    it('treats the message bytes and the member id as the strictest data (D3, D4)', () => {
+      expect(classifyTable('nphies_exchange_evidence')?.classes).toEqual(
+        expect.arrayContaining(['D3', 'D4']),
+      );
+      expect(classifyTable('insurance_coverages')?.classes).toContain('D3');
+      expect(classifyTable('nphies_provider_credentials')?.classes).toContain(
+        'D6',
+      );
+    });
+
+    it('names a patient subject for every NPHIES table that holds health or insurance data', () => {
+      for (const t of tables.filter(isNphies)) {
+        const c = classifyTable(t)!;
+        if (
+          c.classes.some((k) => k === 'D3' || k === 'D4') &&
+          t !== 'nphies_practitioner_identities'
+        )
+          expect({ t, subjects: c.subjects }).toEqual({
+            t,
+            subjects: ['patient'],
+          });
+      }
+    });
   });
 });

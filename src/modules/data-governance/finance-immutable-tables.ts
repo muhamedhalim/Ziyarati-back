@@ -41,6 +41,41 @@ export const FINANCE_TABLES: readonly string[] = [
   'treasury_movements',
 ];
 
+/**
+ * Every table of the NPHIES insurance integration (spec 020). Like the finance tables, retention may
+ * never purge them ("retain, no purge", R-15): the retention periods are an open legal question
+ * (OQ-LEG-02) and submitted transactions are the evidence of what was sent.
+ */
+export const NPHIES_TABLES: readonly string[] = [
+  'insurance_coverages',
+  'nphies_adjudication_items',
+  'nphies_adjudications',
+  'nphies_authorization_items',
+  'nphies_authorizations',
+  'nphies_claim_diagnoses',
+  'nphies_claim_items',
+  'nphies_claims',
+  'nphies_code_mappings',
+  'nphies_code_systems',
+  'nphies_codes',
+  'nphies_communications',
+  'nphies_eligibility_checks',
+  'nphies_exchange_evidence',
+  'nphies_message_events',
+  'nphies_messages',
+  'nphies_payers',
+  'nphies_payment_notices',
+  'nphies_payment_reconciliations',
+  'nphies_poll_runs',
+  'nphies_practitioner_identities',
+  'nphies_provider_credentials',
+  'nphies_provider_profiles',
+  'nphies_quarantine',
+  'nphies_reconciliation_allocations',
+  'nphies_supporting_info',
+  'nphies_tenant_payers',
+];
+
 /** Triggers that refuse UPDATE/DELETE on append-only or column-guarded finance tables. */
 export const FINANCE_GUARD_TRIGGERS: ReadonlyArray<{
   table: string;
@@ -72,6 +107,31 @@ export const FINANCE_GUARD_TRIGGERS: ReadonlyArray<{
     table: 'consultation_sale_lines',
     trigger: 'consultation_sale_lines_guard',
   },
+  // NPHIES (spec 020, T035 and T039): submitted snapshots, the exact message bytes and the
+  // append-only message history. The same whole-clinic-removal rule applies to them.
+  { table: 'nphies_claims', trigger: 'nphies_claims_snapshot_guard' },
+  { table: 'nphies_claim_items', trigger: 'nphies_claim_items_snapshot_guard' },
+  {
+    table: 'nphies_claim_diagnoses',
+    trigger: 'nphies_claim_diagnoses_snapshot_guard',
+  },
+  {
+    table: 'nphies_supporting_info',
+    trigger: 'nphies_supporting_info_snapshot_guard',
+  },
+  {
+    table: 'nphies_authorizations',
+    trigger: 'nphies_authorizations_snapshot_guard',
+  },
+  {
+    table: 'nphies_authorization_items',
+    trigger: 'nphies_authorization_items_snapshot_guard',
+  },
+  {
+    table: 'nphies_exchange_evidence',
+    trigger: 'nphies_exchange_evidence_no_mutate',
+  },
+  { table: 'nphies_message_events', trigger: 'nphies_message_events_no_mutate' },
 ];
 
 /** Thrown when a retention target names a finance table. */
@@ -79,6 +139,11 @@ export function assertNoFinanceRetentionTarget(table: string): void {
   if (FINANCE_TABLES.includes(table)) {
     throw new Error(
       `Retention may never purge finance table "${table}" (spec 018 FR-083): financial history is append-only.`,
+    );
+  }
+  if (NPHIES_TABLES.includes(table)) {
+    throw new Error(
+      `Retention may never purge NPHIES table "${table}" (spec 020, R-15): retain, no purge (FR-083).`,
     );
   }
 }

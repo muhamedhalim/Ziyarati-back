@@ -2116,3 +2116,94 @@ describe('WhatsApp and email content settings (residency plan P5, P8)', () => {
     ).toThrow(/Env validation error/);
   });
 });
+
+describe('env.validation — NPHIES environment (spec 020, T025)', () => {
+  // Synthetic placeholder endpoints. They are not NPHIES addresses and nothing connects to them.
+  const OBA_URL = 'https://oba-endpoint.example.invalid';
+  const PROD_URL = 'https://prod-endpoint.example.invalid';
+
+  it('defaults to disabled and sets no timeout, retry, poll or endpoint value', () => {
+    const v = validate({ ...base });
+    expect(v.NPHIES_ENVIRONMENT).toBe('disabled');
+    expect(v.NPHIES_HTTP_TIMEOUT_MS).toBeUndefined();
+    expect(v.NPHIES_RESEND_MAX).toBeUndefined();
+    expect(v.NPHIES_POLL_COUNT).toBeUndefined();
+    expect(v.NPHIES_POLL_INTERVAL_MINUTES).toBeUndefined();
+    expect(v.NPHIES_OBA_BASE_URL).toBeUndefined();
+    expect(v.NPHIES_PRODUCTION_BASE_URL).toBeUndefined();
+  });
+
+  it('rejects an environment value outside disabled|simulated|oba|production', () => {
+    expect(() => validate({ ...base, NPHIES_ENVIRONMENT: 'staging' })).toThrow(
+      /NPHIES_ENVIRONMENT/,
+    );
+  });
+
+  it('accepts simulated outside production', () => {
+    expect(
+      validate({ ...base, NPHIES_ENVIRONMENT: 'simulated' }).NPHIES_ENVIRONMENT,
+    ).toBe('simulated');
+  });
+
+  it('refuses to boot with NODE_ENV=production and NPHIES_ENVIRONMENT=simulated (quickstart Q1)', () => {
+    expect(() =>
+      validate({ ...prodBase, NPHIES_ENVIRONMENT: 'simulated' }),
+    ).toThrow(/simulator must never run in production/);
+  });
+
+  it('an oba environment without its endpoint name fails, and passes with it', () => {
+    expect(() => validate({ ...base, NPHIES_ENVIRONMENT: 'oba' })).toThrow(
+      /NPHIES_OBA_BASE_URL/,
+    );
+    expect(
+      validate({
+        ...base,
+        NPHIES_ENVIRONMENT: 'oba',
+        NPHIES_OBA_BASE_URL: OBA_URL,
+      }).NPHIES_ENVIRONMENT,
+    ).toBe('oba');
+  });
+
+  it('a production environment without its endpoint name fails, and the OBA endpoint is not a fallback', () => {
+    expect(() =>
+      validate({ ...base, NPHIES_ENVIRONMENT: 'production' }),
+    ).toThrow(/NPHIES_PRODUCTION_BASE_URL/);
+    expect(() =>
+      validate({
+        ...base,
+        NPHIES_ENVIRONMENT: 'production',
+        NPHIES_OBA_BASE_URL: OBA_URL,
+      }),
+    ).toThrow(/NPHIES_PRODUCTION_BASE_URL/);
+    expect(
+      validate({
+        ...base,
+        NPHIES_ENVIRONMENT: 'production',
+        NPHIES_PRODUCTION_BASE_URL: PROD_URL,
+      }).NPHIES_ENVIRONMENT,
+    ).toBe('production');
+  });
+
+  it('an endpoint must be https and the numeric names must be positive integers', () => {
+    expect(() =>
+      validate({ ...base, NPHIES_OBA_BASE_URL: 'http://oba-endpoint.example.invalid' }),
+    ).toThrow(/NPHIES_OBA_BASE_URL/);
+    expect(() => validate({ ...base, NPHIES_HTTP_TIMEOUT_MS: '0' })).toThrow(
+      /NPHIES_HTTP_TIMEOUT_MS/,
+    );
+  });
+
+  it('the error messages never echo a configured value', () => {
+    let msg = '';
+    try {
+      validate({
+        ...prodBase,
+        NPHIES_ENVIRONMENT: 'simulated',
+        NPHIES_OBA_BASE_URL: OBA_URL,
+      });
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).not.toContain(OBA_URL);
+  });
+});

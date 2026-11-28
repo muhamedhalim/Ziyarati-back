@@ -151,6 +151,249 @@ async function verify(ds: DataSource) {
   await ds.runMigrations(); // second up — already applied, TypeORM skips it; must not throw
   check('ReadPathIndexes second up run does not throw', true);
 
+  // ── NphiesPermissions (T028) + NphiesPermissionsRoleMatrix (T029), spec 020 ──
+  // The whole chain has already run from empty, so the FINAL state must equal the OD-01 matrix.
+  // Then T029 is reverted (owner-only, the T028 state), T028 is reverted (nothing left), and both
+  // are re-applied. Reverted BY NAME, newest first.
+  type NphiesGrant = { role_slug: string; perm_slug: string };
+  const nphiesGrants = async (): Promise<string[]> =>
+    (
+      (await q(
+        `SELECT r.slug AS role_slug, p.slug AS perm_slug
+           FROM role_permissions rp
+           JOIN roles r ON r.id = rp."roleId"
+           JOIN permissions p ON p.id = rp."permissionId"
+          WHERE p.slug LIKE 'nphies.%' OR p.slug = 'platform.support.nphies.read_diagnostics'`,
+      )) as NphiesGrant[]
+    )
+      .map((g) => `${g.role_slug}:${g.perm_slug}`)
+      .sort();
+  const OWNER_NINE = [
+    'nphies.read',
+    'nphies.eligibility.run',
+    'nphies.authorizations.manage',
+    'nphies.claims.submit',
+    'nphies.claims.cancel',
+    'nphies.payments.read',
+    'nphies.payments.confirm',
+    'nphies.settings.manage',
+    'nphies.evidence.read',
+  ].map((x) => `owner:${x}`);
+  const MATRIX_EXTRA = [
+    'branch_manager:nphies.read',
+    'branch_manager:nphies.eligibility.run',
+    'branch_manager:nphies.authorizations.manage',
+    'branch_manager:nphies.claims.submit',
+    'receptionist:nphies.eligibility.run',
+  ];
+  const eq = (x: string[], y: string[]) =>
+    JSON.stringify([...x].sort()) === JSON.stringify([...y].sort());
+
+  check(
+    'Nphies final state equals the OD-01 matrix exactly (owner 9, branch_manager 4, receptionist 1)',
+    eq(await nphiesGrants(), [...OWNER_NINE, ...MATRIX_EXTRA]),
+  );
+  check(
+    'Nphies: doctor, nurse, manager and every other role hold no nphies.* slug; no role holds the support slug',
+    (await nphiesGrants()).every((g) =>
+      ['owner', 'branch_manager', 'receptionist'].includes(g.split(':')[0]),
+    ) && !(await nphiesGrants()).some((g) => g.endsWith('read_diagnostics')),
+  );
+  await revert('NphiesPermissionsRoleMatrix1730186200000');
+  check(
+    'NphiesPermissionsRoleMatrix down leaves exactly the owner-only T028 state',
+    eq(await nphiesGrants(), OWNER_NINE),
+  );
+  await revert('NphiesPermissions1730186100000');
+  check(
+    'NphiesPermissions down removes every nphies.* grant and permission row',
+    (
+      await q(
+        `SELECT 1 FROM permissions WHERE slug LIKE 'nphies.%' OR slug = 'platform.support.nphies.read_diagnostics'`,
+      )
+    ).length === 0 && (await nphiesGrants()).length === 0,
+  );
+  check(
+    'NphiesPermissions down keeps the base roles',
+    (
+      await q(
+        `SELECT 1 FROM roles WHERE slug IN ('owner','branch_manager','receptionist') AND "tenantId" IS NULL`,
+      )
+    ).length === 3,
+  );
+  await ds.runMigrations(); // both up again, in order
+  check(
+    'Nphies second up restores the OD-01 matrix exactly',
+    eq(await nphiesGrants(), [...OWNER_NINE, ...MATRIX_EXTRA]),
+  );
+  await ds.runMigrations(); // already applied; must not throw or duplicate
+  check(
+    'Nphies re-run is idempotent (no duplicate grants)',
+    (await nphiesGrants()).length === OWNER_NINE.length + MATRIX_EXTRA.length,
+  );
+
+  // ── NPHIES schema (spec 020, T030–T039, checked by T042) — down newest first, then up ──
+  const NPHIES_SCHEMA_MIGRATIONS = [
+    'NphiesMessageResponseTenantFk1730187200000',
+    'NphiesImmutability1730187100000',
+    'NphiesPaymentReconciliation1730187000000',
+    'NphiesTransactions1730186900000',
+    'NphiesLedger1730186800000',
+    'NphiesInsuranceCoverage1730186700000',
+    'NphiesTenantConfig1730186600000',
+    'NphiesProviderCredential1730186500000',
+    'NphiesProviderProfile1730186400000',
+    'NphiesReference1730186300000',
+  ];
+  const NPHIES_SCHEMA_TABLES = [
+    'insurance_coverages',
+    'nphies_adjudication_items',
+    'nphies_adjudications',
+    'nphies_authorization_items',
+    'nphies_authorizations',
+    'nphies_claim_diagnoses',
+    'nphies_claim_items',
+    'nphies_claims',
+    'nphies_code_mappings',
+    'nphies_code_systems',
+    'nphies_codes',
+    'nphies_communications',
+    'nphies_eligibility_checks',
+    'nphies_exchange_evidence',
+    'nphies_message_events',
+    'nphies_messages',
+    'nphies_payers',
+    'nphies_payment_notices',
+    'nphies_payment_reconciliations',
+    'nphies_poll_runs',
+    'nphies_practitioner_identities',
+    'nphies_provider_credentials',
+    'nphies_provider_profiles',
+    'nphies_quarantine',
+    'nphies_reconciliation_allocations',
+    'nphies_supporting_info',
+    'nphies_tenant_payers',
+  ];
+  const nphiesTablesPresent = async () => {
+    let n = 0;
+    for (const t of NPHIES_SCHEMA_TABLES) if (await tableExists(t)) n++;
+    return n;
+  };
+  const nphiesGuardTriggers = async () =>
+    Number(
+      (
+        await q(
+          `SELECT count(*)::int AS n FROM pg_trigger WHERE tgname LIKE 'nphies\\_%' AND NOT tgisinternal AND tgenabled = 'O'`,
+        )
+      )[0].n,
+    );
+  check(
+    'NPHIES schema: all 27 tables exist after the full chain from empty',
+    (await nphiesTablesPresent()) === NPHIES_SCHEMA_TABLES.length,
+  );
+  check(
+    'NPHIES schema: the 8 immutability / append-only triggers are enabled',
+    (await nphiesGuardTriggers()) === 8,
+  );
+  check(
+    'NPHIES schema: customers.national_id_type exists and is nullable',
+    (await colExists('customers', 'national_id_type')) &&
+      (
+        await q(
+          `SELECT is_nullable FROM information_schema.columns WHERE table_name='customers' AND column_name='national_id_type'`,
+        )
+      )[0].is_nullable === 'YES',
+  );
+
+  // Close-out: the message self reference is tenant-matched, and its migration is reversible both ways.
+  const responseFk = async () =>
+    String(
+      (
+        await q(
+          `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'FK_nphies_messages_response_to_message'`,
+        )
+      )[0]?.def ?? '',
+    );
+  check(
+    'NPHIES schema: nphies_messages.response_to_message_id is a tenant-matched composite FK',
+    (await responseFk()).includes('(response_to_message_id, "tenantId")') &&
+      (await responseFk()).includes('REFERENCES nphies_messages(id, "tenantId")'),
+  );
+  await revert('NphiesMessageResponseTenantFk1730187200000');
+  check(
+    'NPHIES schema: down of the response FK restores the single-column FK',
+    !(await responseFk()).includes('"tenantId"') &&
+      (await responseFk()).includes('(response_to_message_id)'),
+  );
+  await ds.runMigrations(); // only that migration is pending
+  check(
+    'NPHIES schema: up of the response FK is composite again',
+    (await responseFk()).includes('(response_to_message_id, "tenantId")'),
+  );
+
+  // down() refuses while a table holds a row (records are retained): hold one back, try, release.
+  for (const name of NPHIES_SCHEMA_MIGRATIONS.slice(0, -1)) await revert(name);
+  const [payerRow] = await q(
+    `INSERT INTO nphies_payers (environment, licence_system, licence_value, name_en, kind)
+     VALUES ('simulated', 'https://example.invalid/sys', 'VERIFY-PAYER', 'Verify payer', 'HIC') RETURNING id`,
+  );
+  let refused = false;
+  try {
+    await revert('NphiesReference1730186300000');
+  } catch {
+    refused = true;
+  }
+  check('NPHIES schema: down() refuses to drop a table that holds a row', refused);
+  check('NPHIES schema: the refused down() left the table and its row in place', (await tableExists('nphies_payers')) && (await q(`SELECT 1 FROM nphies_payers WHERE id = $1`, [payerRow.id])).length === 1);
+  await q(`DELETE FROM nphies_payers WHERE id = $1`, [payerRow.id]);
+  await revert('NphiesReference1730186300000');
+
+  check('NPHIES schema: down removes every table', (await nphiesTablesPresent()) === 0);
+  check('NPHIES schema: down removes customers.national_id_type', !(await colExists('customers', 'national_id_type')));
+  check(
+    'NPHIES schema: down removes every NPHIES trigger function',
+    Number(
+      (
+        await q(
+          `SELECT count(*)::int AS n FROM pg_proc WHERE proname LIKE 'nphies\\_%' OR proname = 'insurance_coverage_same_tenant'`,
+        )
+      )[0].n,
+    ) === 0,
+  );
+  await ds.runMigrations(); // every NPHIES schema migration up again, in order
+  check('NPHIES schema: second up restores all 27 tables', (await nphiesTablesPresent()) === NPHIES_SCHEMA_TABLES.length);
+  check('NPHIES schema: second up restores the 8 triggers', (await nphiesGuardTriggers()) === 8);
+  check('NPHIES schema: second up restores customers.national_id_type', await colExists('customers', 'national_id_type'));
+  check(
+    'NPHIES schema: the OD-01 matrix is still exact after the schema round trip',
+    eq(await nphiesGrants(), [...OWNER_NINE, ...MATRIX_EXTRA]),
+  );
+  // every tenant table carries a NOT NULL tenantId FK to tenants (the registry tables carry none)
+  const tenantless = await q(
+    `SELECT t.table_name
+       FROM information_schema.tables t
+      WHERE t.table_schema = 'public' AND (t.table_name LIKE 'nphies\\_%' OR t.table_name = 'insurance_coverages')
+        AND t.table_name NOT IN ('nphies_payers','nphies_code_systems','nphies_codes')
+        AND NOT EXISTS (
+          SELECT 1 FROM pg_constraint c
+            JOIN pg_class cl ON cl.oid = c.conrelid
+            JOIN pg_class rf ON rf.oid = c.confrelid
+            JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+           WHERE c.contype = 'f' AND cl.relname = t.table_name AND rf.relname = 'tenants'
+             AND array_length(c.conkey, 1) = 1 AND a.attname = 'tenantId' AND a.attnotnull)
+    `,
+  );
+  check(
+    'NPHIES schema: every tenant table has a NOT NULL tenantId FK to tenants',
+    tenantless.length === 0,
+  );
+  check(
+    'NPHIES schema: the registry tables have no tenant column',
+    !(await colExists('nphies_payers', 'tenantId')) &&
+      !(await colExists('nphies_code_systems', 'tenantId')) &&
+      !(await colExists('nphies_codes', 'tenantId')),
+  );
+
   // ── M3 (BotActorTenantQualifiedEmail, AI-001) — G6 round trip ──────────────
   // Behavioral rewrite proof (seeded legacy row → qualified, conflict refusal)
   // lives in the dedicated security-lane spec (T024,

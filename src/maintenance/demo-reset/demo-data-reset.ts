@@ -18,7 +18,8 @@
  * schema marks as shared or not clinic-owned.
  *
  * WHAT IS HELD (never assumed demo): a clinic with a record that references a payment gateway and
- * is not proven test data (see money.ts), or that still contains a protected user. Held clinics
+ * is not proven test data (see money.ts), that still contains a protected user, or that holds ANY NPHIES
+ * insurance record (spec 020, R-15: retain, no purge — it is never releasable). Held clinics
  * keep ALL their rows and the plans they reference; the report says why. The operator releases a
  * clinic by id after checking the gateway dashboard.
  *
@@ -34,7 +35,10 @@
 import { randomUUID } from 'node:crypto';
 import type { DataSource, EntityManager } from 'typeorm';
 
-import { withFinanceGuardsOff } from '../../modules/data-governance/finance-immutable-tables';
+import {
+  NPHIES_TABLES,
+  withFinanceGuardsOff,
+} from '../../modules/data-governance/finance-immutable-tables';
 import { loadPlannerSchema } from '../../modules/data-governance/tenant-offboarding.catalog';
 import {
   GLOBAL_TABLES,
@@ -84,7 +88,10 @@ const SOFT_REFERENCES: ReadonlyArray<{
   },
 ];
 
-export type HoldCode = 'UNVERIFIED_GATEWAY_RECORD' | 'PROTECTED_USER_IN_CLINIC';
+export type HoldCode =
+  | 'UNVERIFIED_GATEWAY_RECORD'
+  | 'PROTECTED_USER_IN_CLINIC'
+  | 'NPHIES_REGULATORY_HOLD';
 
 export interface HeldClinic {
   tenantId: string;
@@ -350,7 +357,44 @@ async function selectClinics(db: Db, opts: ResetOptions): Promise<Selection> {
       })),
     );
 
-  // Released clinics lose only the gateway hold — a protected user can never be released.
+  // 3. NPHIES insurance records (spec 020, R-15, OQ-LEG-02): submitted transactions and their exact bytes are
+  //    retained, so a clinic that has any is held, and no option releases it (no approved purge policy exists).
+  if (candidates.length > 0) {
+    const platformRegistry = new Set([
+      'nphies_payers',
+      'nphies_code_systems',
+      'nphies_codes',
+    ]);
+    const nphiesByClinic = new Map<
+      string,
+      Array<Record<string, string | null>>
+    >();
+    for (const table of NPHIES_TABLES.filter((t) => !platformRegistry.has(t))) {
+      const exists: Array<{ ok: boolean }> = await db.query(
+        `SELECT to_regclass($1) IS NOT NULL AS ok`,
+        [`public."${table}"`],
+      );
+      if (!exists[0]?.ok) continue;
+      const rows: Array<{ tenant_id: string; n: number }> = await db.query(
+        `SELECT "tenantId"::text AS tenant_id, count(*)::int AS n FROM "${table}" WHERE "tenantId" = ANY($1::uuid[]) GROUP BY 1`,
+        [candidates],
+      );
+      for (const r of rows)
+        nphiesByClinic.set(r.tenant_id, [
+          ...(nphiesByClinic.get(r.tenant_id) ?? []),
+          { table, rows: String(r.n) },
+        ]);
+    }
+    for (const [tid, ts] of nphiesByClinic)
+      hold(
+        tid,
+        'NPHIES_REGULATORY_HOLD',
+        ts.reduce((n, t) => n + Number(t.rows), 0),
+        ts,
+      );
+  }
+
+  // Released clinics lose only the gateway hold — a protected user or an NPHIES hold can never be released.
   const released: string[] = [];
   for (const id of releaseIds) {
     const h = held.get(id);

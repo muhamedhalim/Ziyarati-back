@@ -91,6 +91,7 @@ import { AiMemoryModule } from './modules/ai-memory/ai-memory.module';
 import { ServicePromotionSweepService } from './modules/services/service-promotion-sweep.service';
 import { RecurringExpenseGeneratorService } from './modules/expenses/recurring-expense-generator.service';
 import { WorkflowModule } from './modules/workflow/workflow.module';
+import { NphiesModule } from './modules/nphies/nphies.module';
 import { WorkflowProcessor } from './worker/processors/workflow.processor';
 import { WebhookDeliveryProcessor } from './worker/processors/webhook-delivery.processor';
 import { IntegrationPlatformModule } from './modules/integration-platform/integration-platform.module';
@@ -349,6 +350,7 @@ const WORKER_PROVIDERS =
     PlatformUsageModule,
     AiMemoryModule,
     WorkflowModule,
+    NphiesModule,
     // Phase 4 — async import + sync processors reuse the shared write pipeline.
     IntegrationPlatformModule,
     DocumentsModule,

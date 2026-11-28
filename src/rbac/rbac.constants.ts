@@ -391,6 +391,31 @@ export const PERMISSION = {
   // and `manager` only — see T192's migration and T193's enforcing
   // `ActivityLogController`.
   AUDIT_READ: 'audit.read',
+
+  // ── NPHIES insurance integration (spec 020, task T027) ───────────────────
+  // Clinic-scoped, tenant-bound slugs. They are NOT reserved, so the grant path stays the
+  // owner's role matrix (OD-01); no slug here is a broad `nphies.*` wildcard. Enforcing
+  // controllers land from Phase 3; until then each slug is listed in
+  // UNTRIAGED_COVERAGE_GAP_SLUGS and must be removed from it when its controller lands.
+  NPHIES_READ: 'nphies.read',
+  NPHIES_ELIGIBILITY_RUN: 'nphies.eligibility.run',
+  NPHIES_AUTHORIZATIONS_MANAGE: 'nphies.authorizations.manage',
+  NPHIES_CLAIMS_SUBMIT: 'nphies.claims.submit',
+  /** Cancelling a submitted claim is a privileged write (Principle XC). */
+  NPHIES_CLAIMS_CANCEL: 'nphies.claims.cancel',
+  NPHIES_PAYMENTS_READ: 'nphies.payments.read',
+  /** Payment reconciliation confirmation. Administrative; stays with the owner (RD-15). */
+  NPHIES_PAYMENTS_CONFIRM: 'nphies.payments.confirm',
+  /** Provider profile, credentials and payer/code mappings. Administrative. */
+  NPHIES_SETTINGS_MANAGE: 'nphies.settings.manage',
+  /** Raw exchange evidence (exact message bytes). Administrative. */
+  NPHIES_EVIDENCE_READ: 'nphies.evidence.read',
+  /**
+   * RESERVED (OD-02): cross-tenant NPHIES diagnostics. Held only by `super_admin` through the
+   * wildcard. `platform_support` receives no NPHIES access in v1; a test asserts the denial.
+   */
+  PLATFORM_SUPPORT_NPHIES_READ_DIAGNOSTICS:
+    'platform.support.nphies.read_diagnostics',
 } as const;
 
 export type PermissionSlug = (typeof PERMISSION)[keyof typeof PERMISSION];
@@ -502,6 +527,18 @@ export const ROLE_GATED_PERMISSION_SLUGS: ReadonlySet<PermissionSlug> = new Set(
  */
 export const UNTRIAGED_COVERAGE_GAP_SLUGS: ReadonlySet<PermissionSlug> =
   new Set([
+    // NPHIES (spec 020, T027): the module has no route yet. Remove each entry in the change that
+    // adds its enforcing controller (the same rule as every entry below).
+    PERMISSION.NPHIES_READ,
+    PERMISSION.NPHIES_ELIGIBILITY_RUN,
+    PERMISSION.NPHIES_AUTHORIZATIONS_MANAGE,
+    PERMISSION.NPHIES_CLAIMS_SUBMIT,
+    PERMISSION.NPHIES_CLAIMS_CANCEL,
+    PERMISSION.NPHIES_PAYMENTS_READ,
+    PERMISSION.NPHIES_PAYMENTS_CONFIRM,
+    PERMISSION.NPHIES_SETTINGS_MANAGE,
+    PERMISSION.NPHIES_EVIDENCE_READ,
+    PERMISSION.PLATFORM_SUPPORT_NPHIES_READ_DIAGNOSTICS,
     PERMISSION.CUSTOMERS_CREATE,
     PERMISSION.CUSTOMERS_UPDATE,
     PERMISSION.REPORTS_READ,
@@ -555,6 +592,8 @@ export const PLATFORM_SUPPORT_DIAGNOSTIC_SLUGS = [
 ] as const satisfies readonly PermissionSlug[];
 
 export const RESERVED_PERMISSION_SLUGS: ReadonlySet<PermissionSlug> = new Set([
+  // Cross-tenant NPHIES diagnostics (OD-02): never delegable into a tenant custom role.
+  PERMISSION.PLATFORM_SUPPORT_NPHIES_READ_DIAGNOSTICS,
   PERMISSION.ROLES_MANAGE,
   PERMISSION.USERS_MANAGE,
   PERMISSION.TENANTS_MANAGE,
@@ -1793,6 +1832,58 @@ export const PERMISSIONS: PermissionDef[] = [
     name: 'Read clinic activity log',
     module: 'activity_log',
   },
+
+  // NPHIES (spec 020, T027).
+  {
+    slug: PERMISSION.NPHIES_READ,
+    name: 'Read NPHIES records',
+    module: 'nphies',
+  },
+  {
+    slug: PERMISSION.NPHIES_ELIGIBILITY_RUN,
+    name: 'Run NPHIES eligibility checks',
+    module: 'nphies',
+  },
+  {
+    slug: PERMISSION.NPHIES_AUTHORIZATIONS_MANAGE,
+    name: 'Manage NPHIES prior authorizations',
+    module: 'nphies',
+  },
+  {
+    slug: PERMISSION.NPHIES_CLAIMS_SUBMIT,
+    name: 'Submit NPHIES claims',
+    module: 'nphies',
+  },
+  {
+    slug: PERMISSION.NPHIES_CLAIMS_CANCEL,
+    name: 'Cancel NPHIES claims',
+    module: 'nphies',
+  },
+  {
+    slug: PERMISSION.NPHIES_PAYMENTS_READ,
+    name: 'Read NPHIES payment reconciliations',
+    module: 'nphies',
+  },
+  {
+    slug: PERMISSION.NPHIES_PAYMENTS_CONFIRM,
+    name: 'Confirm NPHIES payment reconciliations',
+    module: 'nphies',
+  },
+  {
+    slug: PERMISSION.NPHIES_SETTINGS_MANAGE,
+    name: 'Manage NPHIES settings and mappings',
+    module: 'nphies',
+  },
+  {
+    slug: PERMISSION.NPHIES_EVIDENCE_READ,
+    name: 'Read NPHIES raw exchange evidence',
+    module: 'nphies',
+  },
+  {
+    slug: PERMISSION.PLATFORM_SUPPORT_NPHIES_READ_DIAGNOSTICS,
+    name: 'Read NPHIES diagnostics (reserved; super admin only in v1)',
+    module: 'support_diagnostics',
+  },
 ];
 
 export const ROLES: RoleDef[] = [
@@ -2039,6 +2130,17 @@ export const ROLE_PERMISSIONS: Record<
     // T192 (spec 014, US14, FR-U009) — clinic ownership only, alongside
     // manager. Deliberately NOT granted to receptionist or doctor.
     PERMISSION.AUDIT_READ,
+    // NPHIES (spec 020, T028; owner decision OD-01): the clinic owner holds all nine clinic
+    // slugs. Other roles are granted per the role matrix in task T029; everything else is denied.
+    PERMISSION.NPHIES_READ,
+    PERMISSION.NPHIES_ELIGIBILITY_RUN,
+    PERMISSION.NPHIES_AUTHORIZATIONS_MANAGE,
+    PERMISSION.NPHIES_CLAIMS_SUBMIT,
+    PERMISSION.NPHIES_CLAIMS_CANCEL,
+    PERMISSION.NPHIES_PAYMENTS_READ,
+    PERMISSION.NPHIES_PAYMENTS_CONFIRM,
+    PERMISSION.NPHIES_SETTINGS_MANAGE,
+    PERMISSION.NPHIES_EVIDENCE_READ,
   ],
 
   // Operations manager: appointments + customers + staff + reports.
@@ -2320,6 +2422,13 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.BRANCHES_UPDATE_OWN,
     // Narrowed to the caller's branch(es) by `ActivityLogService`.
     PERMISSION.AUDIT_READ,
+    // NPHIES (spec 020, T029; owner decision OD-01, RD-15): branch-scoped OPERATIONAL access only,
+    // narrowed to the assigned branches by the branch restriction above. Administrative slugs
+    // (cancel, payment confirmation, settings, raw evidence) stay with the clinic owner.
+    PERMISSION.NPHIES_READ,
+    PERMISSION.NPHIES_ELIGIBILITY_RUN,
+    PERMISSION.NPHIES_AUTHORIZATIONS_MANAGE,
+    PERMISSION.NPHIES_CLAIMS_SUBMIT,
   ],
 
   // Front desk: books appointments, manages customer records, WhatsApp replies.
@@ -2379,6 +2488,9 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.AI_CONVERSATIONS_READ,
     PERMISSION.AI_HANDOVER_READ,
     PERMISSION.AI_HANDOVER_MANAGE,
+    // NPHIES (spec 020, T029; OD-01): reception may run eligibility inquiries only (RD-13 lets it
+    // read the result of the check it ran through the same slug).
+    PERMISSION.NPHIES_ELIGIBILITY_RUN,
   ],
 
   // Clinical staff — deliberately minimal (least privilege), reviewed against

@@ -99,6 +99,27 @@ describe('subject erasure plan', () => {
     );
   });
 
+  it('never erases NPHIES submitted transaction evidence: every NPHIES step is a retain under the regulatory hold (spec 020, T041)', () => {
+    const nphies = ERASURE_STEPS.filter(
+      (s) => s.table.startsWith('nphies_') || s.table === 'insurance_coverages',
+    );
+    expect(nphies.map((s) => s.table).sort()).toEqual([
+      'insurance_coverages',
+      'nphies_authorizations',
+      'nphies_claims',
+      'nphies_eligibility_checks',
+    ]);
+    for (const s of nphies) {
+      expect({ id: s.id, action: s.action, group: s.group }).toEqual({
+        id: s.id,
+        action: 'retain',
+        group: 'retained',
+      });
+      expect(s.reason).toMatch(/Regulatory hold/);
+      expect(s.where).toContain(':tenant');
+    }
+  });
+
   it('never deletes accounting, payment or audit tables', () => {
     const PROTECTED = [
       'invoices',

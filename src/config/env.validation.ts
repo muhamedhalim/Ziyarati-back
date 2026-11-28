@@ -1175,6 +1175,23 @@ export const validate = (config: Record<string, unknown>) => {
     // are configured. No code path in this repository calls either provider.
     ANTHROPIC_API_KEY: Joi.string().allow('', null),
     AZURE_OPENAI_API_KEY: Joi.string().allow('', null),
+
+    // ── NPHIES integration (spec 020, task T025) ──────────────────────────────
+    // NAMES ONLY. No NPHIES URL, port, timeout, retry or polling value is known or
+    // confirmed (OQ-NET-01/02/05, OQ-PLN-01), so none of these has a default and none is
+    // read by any code yet. `NPHIES_ENVIRONMENT` is the single process-wide switch
+    // (research R-05); `disabled` is the default and contacts nothing.
+    NPHIES_ENVIRONMENT: Joi.string()
+      .valid('disabled', 'simulated', 'oba', 'production')
+      .default('disabled'),
+    NPHIES_HTTP_TIMEOUT_MS: Joi.number().integer().min(1),
+    NPHIES_RESEND_MAX: Joi.number().integer().min(0),
+    NPHIES_POLL_COUNT: Joi.number().integer().min(0),
+    NPHIES_POLL_INTERVAL_MINUTES: Joi.number().integer().min(1),
+    // One endpoint name per environment that talks to NPHIES. The value must come from the
+    // NPHIES onboarding documents; there is no default and no URL literal in code.
+    NPHIES_OBA_BASE_URL: Joi.string().uri({ scheme: ['https'] }),
+    NPHIES_PRODUCTION_BASE_URL: Joi.string().uri({ scheme: ['https'] }),
   });
 
   const { error, value } = schema.validate(config, {
@@ -1204,6 +1221,36 @@ export const validate = (config: Record<string, unknown>) => {
         `that specific database, and only when it is reached over a loopback ` +
         `host (localhost/127.0.0.1/::1). See ` +
         `tests/load/reports/P0.4_PRODUCTION_REPAIR_PLAN.md § 1.`,
+    );
+  }
+
+  // ── NPHIES environment fail-fasts (spec 020, task T025; research R-05, XCI) ─
+  // The simulator must never run in production, and an environment that talks to NPHIES
+  // must name its own endpoint. Names variables only, never values; there is no fallback
+  // from one environment to another.
+  if (
+    value.NPHIES_ENVIRONMENT === 'simulated' &&
+    value.NODE_ENV === 'production'
+  ) {
+    throw new Error(
+      `❌ Env validation error: NPHIES_ENVIRONMENT is "simulated" but NODE_ENV is ` +
+        `"production". The NPHIES simulator must never run in production. Set ` +
+        `NPHIES_ENVIRONMENT to "disabled", "oba" or "production".`,
+    );
+  }
+  if (value.NPHIES_ENVIRONMENT === 'oba' && !value.NPHIES_OBA_BASE_URL) {
+    throw new Error(
+      `❌ Env validation error: NPHIES_ENVIRONMENT is "oba" but NPHIES_OBA_BASE_URL is ` +
+        `not set. Set it from the NPHIES onboarding documents.`,
+    );
+  }
+  if (
+    value.NPHIES_ENVIRONMENT === 'production' &&
+    !value.NPHIES_PRODUCTION_BASE_URL
+  ) {
+    throw new Error(
+      `❌ Env validation error: NPHIES_ENVIRONMENT is "production" but ` +
+        `NPHIES_PRODUCTION_BASE_URL is not set.`,
     );
   }
 

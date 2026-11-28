@@ -27,6 +27,7 @@
  */
 
 import type { DataClass } from './data-classification';
+import { NPHIES_TABLES } from './finance-immutable-tables';
 
 export type RetentionAction = 'delete' | 'scrub';
 
@@ -93,6 +94,21 @@ export const RETENTION_TARGETS: readonly RetentionTarget[] = [
   },
 ];
 
+/**
+ * The retention class of every NPHIES table (spec 020, T040): RETAIN_NO_PURGE. Submitted transactions are the
+ * evidence of what was sent; their retention period is an open legal question (OQ-LEG-02, task T222), so no
+ * period is invented and no age-based sweep may touch them. `assertNoFinanceRetentionTarget` enforces it.
+ */
+export const NPHIES_RETENTION_CLASS = 'RETAIN_NO_PURGE' as const;
+
+export const NPHIES_RETENTION: ReadonlyArray<{
+  table: string;
+  retention: typeof NPHIES_RETENTION_CLASS;
+}> = NPHIES_TABLES.map((table) => ({
+  table,
+  retention: NPHIES_RETENTION_CLASS,
+}));
+
 /** Classes / tables the engine must never target, and why — enforced by the spec. */
 export const NEVER_AUTO_PURGED: ReadonlyArray<{
   scope: string;
@@ -114,6 +130,12 @@ export const NEVER_AUTO_PURGED: ReadonlyArray<{
       'Financial Management history (treasury_*, expenses and expense_*, cash_closings*, compensation_*, finance_state_transitions, financial_periods — see finance-immutable-tables.ts)',
     reason:
       'Append-only financial history (spec 018 FR-083); only a whole-clinic removal may delete it, never an age-based sweep.',
+  },
+  {
+    scope:
+      'NPHIES insurance integration (every nphies_* table and insurance_coverages — see NPHIES_TABLES in finance-immutable-tables.ts)',
+    reason:
+      'Retain, no purge (spec 020, R-15): submitted transactions are evidence, and the retention period is an open legal question (OQ-LEG-02).',
   },
   {
     scope:

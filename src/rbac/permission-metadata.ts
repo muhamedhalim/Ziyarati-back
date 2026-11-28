@@ -161,6 +161,19 @@ export const RISK_OVERRIDES: Partial<Record<PermissionSlug, RiskLevel>> = {
   // sensitive than an ordinary operational read but not identity/money
   // touching, so medium rather than the derived low or an escalation to high.
   [PERMISSION.AUDIT_READ]: 'medium',
+
+  // NPHIES (spec 020, T027). Claims, payments and raw message bytes carry patient insurance and
+  // money data, so they are explicit; the derived default would understate the writes.
+  [PERMISSION.NPHIES_READ]: 'high', // patient insurance and claim data
+  [PERMISSION.NPHIES_ELIGIBILITY_RUN]: 'medium',
+  [PERMISSION.NPHIES_AUTHORIZATIONS_MANAGE]: 'high',
+  [PERMISSION.NPHIES_CLAIMS_SUBMIT]: 'high', // external submission of a financial claim
+  [PERMISSION.NPHIES_CLAIMS_CANCEL]: 'high', // privileged write (XC)
+  [PERMISSION.NPHIES_PAYMENTS_READ]: 'high', // money-adjacent
+  [PERMISSION.NPHIES_PAYMENTS_CONFIRM]: 'high',
+  [PERMISSION.NPHIES_SETTINGS_MANAGE]: 'high', // credentials and mappings
+  [PERMISSION.NPHIES_EVIDENCE_READ]: 'critical', // exact submitted message bytes (PHI)
+  [PERMISSION.PLATFORM_SUPPORT_NPHIES_READ_DIAGNOSTICS]: 'critical', // cross-tenant, reserved
 };
 
 // ---------------------------------------------------------------------------

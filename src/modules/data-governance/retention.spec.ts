@@ -4,6 +4,7 @@ import { classifyTable } from './data-classification';
 import {
   FINANCE_GUARD_TRIGGERS,
   FINANCE_TABLES,
+  NPHIES_TABLES,
   assertNoFinanceRetentionTarget,
 } from './finance-immutable-tables';
 import {
@@ -341,8 +342,19 @@ describe('retention never touches finance tables (spec 018 T132)', () => {
     expect(FINANCE_TABLES.filter((t) => !tables.includes(t))).toEqual([]);
   });
 
-  it('names a guard trigger only on a finance table', () => {
+  it('names a guard trigger only on a finance or NPHIES table', () => {
     for (const g of FINANCE_GUARD_TRIGGERS)
-      expect(FINANCE_TABLES).toContain(g.table);
+      expect([...FINANCE_TABLES, ...NPHIES_TABLES]).toContain(g.table);
+  });
+
+  it('refuses to purge any NPHIES table, and lists every NPHIES table the schema has (spec 020)', async () => {
+    for (const table of NPHIES_TABLES)
+      expect(() => assertNoFinanceRetentionTarget(table)).toThrow(/retain, no purge/);
+    const tables = (await loadEntityMetadata()).map((e) => e.tableName);
+    const nphiesLike = tables.filter(
+      (t) => t.startsWith('nphies_') || t === 'insurance_coverages',
+    );
+    expect(nphiesLike.filter((t) => !NPHIES_TABLES.includes(t))).toEqual([]);
+    expect(NPHIES_TABLES.filter((t) => !tables.includes(t))).toEqual([]);
   });
 });

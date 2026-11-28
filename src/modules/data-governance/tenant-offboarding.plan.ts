@@ -63,6 +63,10 @@ export const GLOBAL_TABLES: ReadonlySet<string> = new Set([
   'feature_plans',
   'system_settings',
   'data_encryption_keys', // F-20: platform-level wrapped data keys, carry no clinic data
+  // NPHIES platform reference data (spec 020, T030): imported lists that belong to no clinic.
+  'nphies_payers',
+  'nphies_code_systems',
+  'nphies_codes',
 ]);
 
 /**
