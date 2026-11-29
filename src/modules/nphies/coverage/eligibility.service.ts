@@ -82,8 +82,8 @@ export function readManualVerification(
  * The synthetic endpoints of the simulator. The real endpoint strings of OBA and production are UNKNOWN (OQ-NET-*),
  * so no other environment builds a message here.
  */
-const SIMULATED_SOURCE_ENDPOINT = 'https://simulated.test/provider';
-const SIMULATED_DESTINATION_ENDPOINT = 'https://simulated.test/payer';
+export const SIMULATED_SOURCE_ENDPOINT = 'https://simulated.test/provider';
+export const SIMULATED_DESTINATION_ENDPOINT = 'https://simulated.test/payer';
 
 export interface StartEligibilityInput {
   customerId: string;

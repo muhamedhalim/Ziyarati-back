@@ -35,6 +35,7 @@ import { HttpsNphiesGateway } from './transport/https-nphies.gateway';
 import { SimulatedNphiesGateway } from './transport/simulated-nphies.gateway';
 import { TransmitGuardService } from './transport/transmit-guard';
 import { InsuranceCoverage } from '../../entities/Nphies/InsuranceCoverage';
+import { NphiesAuthorization } from '../../entities/Nphies/NphiesAuthorization';
 import { NphiesEligibilityCheck } from '../../entities/Nphies/NphiesEligibilityCheck';
 import { NphiesCode } from '../../entities/Nphies/NphiesCode';
 import { NphiesCodeMapping } from '../../entities/Nphies/NphiesCodeMapping';
@@ -46,6 +47,9 @@ import { NphiesProviderProfile } from '../../entities/Nphies/NphiesProviderProfi
 import { ActivityLogModule } from '../activity-log/activity-log.module';
 import { NphiesCoverageController } from './coverage/coverage.controller';
 import { CoverageService } from './coverage/coverage.service';
+import { NphiesAuthorizationController } from './authorization/authorization.controller';
+import { AuthorizationService } from './authorization/authorization.service';
+import { PreauthLinkService } from './authorization/preauth-link.service';
 import { NphiesEligibilityController } from './coverage/eligibility.controller';
 import { EligibilityService } from './coverage/eligibility.service';
 import { DiagnosisCodingValidator } from './claims/diagnosis-coding.validator';
@@ -84,6 +88,7 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
       NphiesCodeMapping,
       InsuranceCoverage,
       NphiesEligibilityCheck,
+      NphiesAuthorization,
     ]),
     ActivityLogModule,
     CryptoModule,
@@ -95,6 +100,7 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     PlatformNphiesCredentialController,
     NphiesCoverageController,
     NphiesEligibilityController,
+    NphiesAuthorizationController,
   ],
   providers: [
     NphiesEvidenceCipher,
@@ -170,6 +176,8 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     DiagnosisCodingValidator,
     CoverageService,
     EligibilityService,
+    AuthorizationService,
+    PreauthLinkService,
   ],
   exports: [
     NphiesEvidenceCipher,
@@ -192,6 +200,8 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     DiagnosisCodingValidator,
     CoverageService,
     EligibilityService,
+    AuthorizationService,
+    PreauthLinkService,
   ],
 })
 export class NphiesModule {}

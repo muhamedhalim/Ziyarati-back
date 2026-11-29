@@ -22,6 +22,9 @@ import { decimalTransformer } from '../../common/transformers/decimal.transforme
   ['authorizationId', 'sequence'],
   { unique: true },
 )
+@Index('UQ_nphies_authorization_items_id_tenant', ['id', 'tenantId'], {
+  unique: true,
+})
 @Check(
   'CHK_nphies_authorization_items_net',
   'ABS("net" - (("quantity" * "unit_price") * "factor" + "tax")) <= 0.01',

@@ -15,6 +15,7 @@ export const NPHIES_SEEDED_TABLES: ReadonlySet<string> = new Set([
   'insurance_coverages',
   'nphies_adjudication_items',
   'nphies_adjudications',
+  'nphies_authorization_item_links',
   'nphies_authorization_items',
   'nphies_authorizations',
   'nphies_claim_diagnoses',
@@ -162,10 +163,16 @@ export async function seedNphiesChain(
       `SEED-PA-${unique()}`,
     ],
   );
-  await ds.query(
+  const authorizationItem = await id(
     `INSERT INTO nphies_authorization_items ("tenantId", authorization_id, sequence, code_id, quantity, unit_price, net, currency)
-     VALUES ($1, $2, 1, $3, 1, 10, 10, 'SAR')`,
+     VALUES ($1, $2, 1, $3, 1, 10, 10, 'SAR') RETURNING id`,
     [tenantId, authorization, g.codeId],
+  );
+  // The appointment side of a link has no foreign key (history survives), so a synthetic id is a valid seed.
+  await ds.query(
+    `INSERT INTO nphies_authorization_item_links ("tenantId", authorization_item_id, appointment_service_id, appointment_id)
+     VALUES ($1, $2, $3, $4)`,
+    [tenantId, authorizationItem, randomUUID(), randomUUID()],
   );
   const claim = await id(
     `INSERT INTO nphies_claims ("tenantId", "branchId", provider_profile_id, customer_id, coverage_id, payer_id,

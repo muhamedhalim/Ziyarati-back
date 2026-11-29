@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job, UnrecoverableError } from 'bullmq';
 
+import { AuthorizationService } from '../../modules/nphies/authorization/authorization.service';
 import { EligibilityService } from '../../modules/nphies/coverage/eligibility.service';
 import { NphiesTransmitService } from '../../modules/nphies/messaging/nphies-transmit.service';
 import { validateJobPayload } from '../../queue/job-payload-validator';
@@ -30,6 +31,7 @@ export class NphiesOutboundProcessor extends WorkerHost {
     private readonly transmit: NphiesTransmitService,
     private readonly eligibility: EligibilityService,
     private readonly authz: WorkerAuthorizationService,
+    private readonly authorizations: AuthorizationService,
   ) {
     super();
   }
@@ -44,9 +46,14 @@ export class NphiesOutboundProcessor extends WorkerHost {
       job.data.tenantId,
       job.data.messageId,
     );
-    // Mirror the outcome on the eligibility check that owns this message, if any (never fails the job).
+    // Mirror the outcome on the eligibility check or the prior authorization that owns this message, if any
+    // (neither ever fails the job: the ledger is already correct).
     if (outcome.result === 'SENT') {
       await this.eligibility.applyOutcomeForMessage(
+        job.data.tenantId,
+        job.data.messageId,
+      );
+      await this.authorizations.applyOutcomeForMessage(
         job.data.tenantId,
         job.data.messageId,
       );

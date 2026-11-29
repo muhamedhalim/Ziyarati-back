@@ -30,13 +30,13 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 217. A table counts under every class it can hold.
+Tables classified: 218. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
 | D0 | 6 |
 | D1 | 70 |
-| D2 | 70 |
+| D2 | 71 |
 | D3 | 5 |
 | D4 | 32 |
 | D5 | 42 |
@@ -256,6 +256,7 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `nphies_eligibility_checks` | D2, D4 | patient | Eligibility check and its benefit summary |
 | `nphies_authorizations` | D2, D4 | patient | Prior authorization snapshot |
 | `nphies_authorization_items` | D4, D5 | patient | Lines of an authorization snapshot (service codes and amounts) |
+| `nphies_authorization_item_links` | D2 | patient | Links a line of a prior authorization to a service of an appointment (identifiers only) |
 | `nphies_claims` | D2, D4, D5 | patient | Claim snapshot; immutable once submitted |
 | `nphies_claim_items` | D4, D5 | patient | Lines of a claim snapshot (service codes, amounts, patient share collected) |
 | `nphies_claim_diagnoses` | D4 | patient | Diagnoses of a claim snapshot |

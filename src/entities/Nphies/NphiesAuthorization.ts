@@ -127,6 +127,13 @@ export class NphiesAuthorization {
   })
   preAuthRef!: string | null;
 
+  /**
+   * Diagnoses, care team, supporting information and encounter of the request (codes and identifiers only). Written
+   * while the row is DRAFT and frozen with the rest of the snapshot when it leaves DRAFT.
+   */
+  @Column({ type: 'jsonb', name: 'clinical', default: () => "'{}'" })
+  clinical!: Record<string, unknown>;
+
   @Column({ type: 'timestamptz', name: 'snapshot_built_at', nullable: true })
   snapshotBuiltAt!: Date | null;
 

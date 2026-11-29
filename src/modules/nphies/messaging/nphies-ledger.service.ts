@@ -189,6 +189,93 @@ export class NphiesLedgerService {
     }
   }
 
+  /**
+   * Records ONE inbound message (a response that arrived by poll, or the synchronous answer of a transmit) as an INBOUND
+   * row of the ledger, so an adjudication can reference it. Idempotent on `(tenant, environment, Bundle.id)`: the same
+   * inbound Bundle is never recorded twice. `storeEvidence` keeps the exact inbound bytes (encrypted, kind POLLED) for a
+   * message that has no other copy; the synchronous answer of a transmit is already stored as the RESPONSE evidence of
+   * its request, so it passes `false`. Nothing here changes the state of any other message.
+   */
+  async recordInbound(input: {
+    tenantId: string;
+    providerProfileId: string;
+    environment: 'simulated' | 'oba' | 'production';
+    eventCode: string;
+    bundleId: string;
+    messageHeaderId: string;
+    responseToMessageId: string | null;
+    bytes: Buffer;
+    correlationId: string | null;
+    storeEvidence: boolean;
+  }): Promise<{ message: NphiesMessage; created: boolean }> {
+    const sha = sha256Hex(input.bytes);
+    const messageId = randomUUID();
+    const bodyEnc = input.storeEvidence
+      ? await this.evidenceCipher.encrypt(input.bytes.toString('utf8'), {
+          tenantId: input.tenantId,
+          messageId,
+          kind: 'POLLED',
+        })
+      : null;
+    try {
+      return await this.dataSource.transaction(async (m) => {
+        const existing = await this.findByBundle(
+          m,
+          input.tenantId,
+          input.environment,
+          input.bundleId,
+        );
+        if (existing) return { message: existing, created: false };
+        const message = await m.save(
+          m.create(NphiesMessage, {
+            id: messageId,
+            tenantId: input.tenantId,
+            providerProfileId: input.providerProfileId,
+            environment: input.environment,
+            direction: 'INBOUND',
+            eventCode: input.eventCode,
+            bundleId: input.bundleId,
+            messageHeaderId: input.messageHeaderId,
+            responseToMessageId: input.responseToMessageId,
+            requestSha256: sha,
+            state: 'DELIVERED',
+            transportOutcome: 'DELIVERED',
+            responseCode: 'ok',
+            correlationId: input.correlationId,
+          }),
+        );
+        if (bodyEnc) {
+          await m.query(
+            `INSERT INTO nphies_exchange_evidence ("tenantId", message_id, kind, body_enc, byte_length, sha256) VALUES ($1, $2, 'POLLED', $3, $4, $5)`,
+            [input.tenantId, message.id, bodyEnc, input.bytes.length, sha],
+          );
+        }
+        await this.appendEvent(
+          m,
+          input.tenantId,
+          message.id,
+          null,
+          'DELIVERED',
+          'INBOUND_RECORDED',
+          'system',
+          input.correlationId,
+        );
+        return { message, created: true };
+      });
+    } catch (e: any) {
+      if (e?.code === '23505') {
+        const existing = await this.findByBundle(
+          this.dataSource.manager,
+          input.tenantId,
+          input.environment,
+          input.bundleId,
+        );
+        if (existing) return { message: existing, created: false };
+      }
+      throw e;
+    }
+  }
+
   /** CAS READY|OUTCOME_UNKNOWN -> SENDING. Returns null when another worker won or the state is not claimable. */
   async claimForSending(
     tenantId: string,

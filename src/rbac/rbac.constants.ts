@@ -527,9 +527,8 @@ export const ROLE_GATED_PERMISSION_SLUGS: ReadonlySet<PermissionSlug> = new Set(
  */
 export const UNTRIAGED_COVERAGE_GAP_SLUGS: ReadonlySet<PermissionSlug> =
   new Set([
-    // NPHIES (spec 020, T027): enforced so far: nphies.settings.manage (T065), nphies.read and nphies.eligibility.run (T096, T099). Remove each entry in the change that
+    // NPHIES (spec 020, T027): enforced so far: nphies.settings.manage (T065), nphies.read and nphies.eligibility.run (T096, T099), nphies.authorizations.manage (T113). Remove each entry in the change that
     // adds its enforcing controller (the same rule as every entry below).
-    PERMISSION.NPHIES_AUTHORIZATIONS_MANAGE,
     PERMISSION.NPHIES_CLAIMS_SUBMIT,
     PERMISSION.NPHIES_CLAIMS_CANCEL,
     PERMISSION.NPHIES_PAYMENTS_READ,

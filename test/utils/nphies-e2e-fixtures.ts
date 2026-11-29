@@ -222,10 +222,26 @@ export async function teardownNphiesWorld(
       [tenantIds],
     );
     for (const table of [
+      'nphies_authorization_item_links',
+      'nphies_adjudication_items',
+      'nphies_adjudications',
+      'nphies_authorization_items',
+      'nphies_authorizations',
       'nphies_eligibility_checks',
       'insurance_coverages',
       'nphies_message_events',
       'nphies_exchange_evidence',
+    ]) {
+      await m.query(`DELETE FROM "${table}" WHERE "tenantId" = ANY($1)`, [
+        tenantIds,
+      ]);
+    }
+    // inbound rows (a recorded answer) reference the outbound ones: they go first
+    await m.query(
+      `DELETE FROM nphies_messages WHERE "tenantId" = ANY($1) AND direction = 'INBOUND'`,
+      [tenantIds],
+    );
+    for (const table of [
       'nphies_messages',
       'nphies_tenant_payers',
       'nphies_provider_credentials',

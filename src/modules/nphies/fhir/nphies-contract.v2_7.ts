@@ -141,6 +141,110 @@ export const NPHIES_EXTENSIONS = {
   ),
 } as const;
 
+/**
+ * Claim type literals (Phase 4, T104/T105). Owner decision 1 limits the product to Professional, Dental (`oral` in core
+ * FHIR R4) and Vision (V2.7 §3.5, §9.8). The candidates below are the core FHIR R4 `claim-type` codes: they are used
+ * in `simulated` only. The `oral` literal stays UNRESOLVED until NPHIES answers OQ-TRM-03 (task T115).
+ */
+export const NPHIES_CLAIM_TYPES = {
+  PROFESSIONAL: unresolved(
+    'professional',
+    'V2.7 §3.5, §9.8 (MISS-01, OQ-TRM-03)',
+    'Core FHIR R4 claim-type code; the NPHIES binding is PENDING the Profiles Excel.',
+  ),
+  DENTAL: unresolved(
+    'oral',
+    'V2.7 §3.5, §9.8 (OQ-TRM-03)',
+    'Dental is `oral` in core FHIR R4; whether NPHIES uses `oral` or `dental` is an open question.',
+  ),
+  VISION: unresolved(
+    'vision',
+    'V2.7 §3.5, §9.8 (MISS-01, OQ-TRM-03)',
+    'Core FHIR R4 claim-type code; the NPHIES binding is PENDING the Profiles Excel.',
+  ),
+} as const;
+
+/**
+ * Structural element systems and codes of the Claim, Task and Encounter builders (Phase 4). Every one is a candidate
+ * taken from core FHIR R4 and is used in `simulated` only; the NPHIES bindings come with MISS-01 and MISS-02.
+ */
+export const NPHIES_CLAIM_ELEMENTS = {
+  CLAIM_TYPE_SYSTEM: unresolved(
+    'urn:ziyarati:simulated:claim-type',
+    'V2.7 §9.8 (MISS-01, MISS-02)',
+    'Synthetic simulated-only system for the core FHIR R4 claim-type code set; the NPHIES system is PENDING.',
+  ),
+  PROCESS_PRIORITY_SYSTEM: unresolved(
+    'urn:ziyarati:simulated:process-priority',
+    'V2.7 §9.8 (MISS-01, MISS-02)',
+    'Synthetic simulated-only system; Claim.priority is required by core FHIR R4.',
+  ),
+  PROCESS_PRIORITY_NORMAL: unresolved(
+    'normal',
+    'V2.7 §9.8 (MISS-01, MISS-02)',
+    'Core FHIR R4 code.',
+  ),
+  RELATED_CLAIM_RELATIONSHIP_SYSTEM: unresolved(
+    'urn:ziyarati:simulated:related-claim-relationship',
+    'V2.7 §7.3.1 Table 37 (MISS-02)',
+    'Synthetic simulated-only system for the core FHIR R4 relationship codes of `Claim.related.relationship`.',
+  ),
+  RELATED_CLAIM_PRIOR: confirmed(
+    'prior',
+    'V2.7 §7.3.1 Table 37',
+    'A restatement carries related.claim with relationship=prior.',
+  ),
+  ENCOUNTER_CLASS_SYSTEM: unresolved(
+    'urn:ziyarati:simulated:encounter-class',
+    'V2.7 §6.2.5 (MISS-02)',
+    'Synthetic simulated-only system. The NPHIES class system and codes are PENDING MISS-02.',
+  ),
+  ENCOUNTER_CLASS_AMBULATORY: unresolved(
+    'AMB',
+    'V2.7 §6.2.5 (MISS-02)',
+    'Ambulatory; the NPHIES encounter class codes are PENDING MISS-02.',
+  ),
+  CLAIM_IDENTIFIER_SYSTEM: unresolved(
+    'urn:ziyarati:simulated:authorization-identifier',
+    'V2.7 §6.7 (MISS-01)',
+    'The provider-owned namespace of Claim.identifier is a business decision; this synthetic URN is simulated only.',
+  ),
+} as const;
+
+/** Task codes and inputs (V2.7 §6.2.9 Table 13). The code system and literals are PENDING MISS-02. */
+export const NPHIES_TASK_ELEMENTS = {
+  TASK_CODE_SYSTEM: unresolved(
+    'urn:ziyarati:simulated:task-code',
+    'V2.7 §6.2.9 Table 13 (MISS-02)',
+    'The code system of Task.code is PENDING MISS-02; this synthetic URN is simulated only.',
+  ),
+  TASK_CANCEL: unresolved(
+    'cancel',
+    'V2.7 §6.2.9 Table 13 (MISS-02)',
+    'Printed as a word in V2.7; the system is PENDING.',
+  ),
+  TASK_STATUS: unresolved(
+    'status',
+    'V2.7 §6.2.9 Table 13 (MISS-02)',
+    'Printed as a word in V2.7; the system is PENDING.',
+  ),
+  TASK_POLL: unresolved(
+    'poll',
+    'V2.7 §6.3.4.1 (MISS-02)',
+    'Printed as a word in V2.7; the system is PENDING.',
+  ),
+  TASK_INPUT_TYPE_SYSTEM: unresolved(
+    'urn:ziyarati:simulated:task-input',
+    'V2.7 §6.2.9 Table 13 (MISS-02)',
+    'The code system of Task.input.type is PENDING MISS-02.',
+  ),
+  TASK_INPUT_NULLIFY: unresolved(
+    'nullify',
+    'V2.7 §6.2.9 Table 13 (OQ-PLN-08)',
+    'Built only when a service passes it, which none does until T127.',
+  ),
+} as const;
+
 /** Profile version suffix `|x.y.z` (§3.5): V2.7 contradicts itself (EXT-09, OQ-FHIR-02). */
 export const NPHIES_PROFILE_VERSION_SUFFIX: ContractEntry = unresolved(
   null,
@@ -157,6 +261,9 @@ export const NPHIES_CONTRACT_GROUPS: Record<
   NPHIES_EVENT_CODE_SYSTEM,
   NPHIES_IDENTIFIER_SYSTEMS,
   NPHIES_EXTENSIONS,
+  NPHIES_CLAIM_TYPES,
+  NPHIES_CLAIM_ELEMENTS,
+  NPHIES_TASK_ELEMENTS,
   NPHIES_PROFILE_VERSION_SUFFIX,
 };
 

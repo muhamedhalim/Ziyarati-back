@@ -266,6 +266,7 @@ const ROWS: Row[] = [
   ['nphies_eligibility_checks', 'D2,D4', P, 'Eligibility check and its benefit summary'],
   ['nphies_authorizations', 'D2,D4', P, 'Prior authorization snapshot'],
   ['nphies_authorization_items', 'D4,D5', P, 'Lines of an authorization snapshot (service codes and amounts)'],
+  ['nphies_authorization_item_links', 'D2', P, 'Links a line of a prior authorization to a service of an appointment (identifiers only)'],
   ['nphies_claims', 'D2,D4,D5', P, 'Claim snapshot; immutable once submitted'],
   ['nphies_claim_items', 'D4,D5', P, 'Lines of a claim snapshot (service codes, amounts, patient share collected)'],
   ['nphies_claim_diagnoses', 'D4', P, 'Diagnoses of a claim snapshot'],

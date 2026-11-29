@@ -50,6 +50,7 @@ export const NPHIES_TABLES: readonly string[] = [
   'insurance_coverages',
   'nphies_adjudication_items',
   'nphies_adjudications',
+  'nphies_authorization_item_links',
   'nphies_authorization_items',
   'nphies_authorizations',
   'nphies_claim_diagnoses',
