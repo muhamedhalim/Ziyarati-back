@@ -227,6 +227,13 @@ export async function teardownNphiesWorld(
       [tenantIds],
     );
     for (const table of [
+      // Phase 6: advice, notices, communications, quarantine and poll runs reference claims, messages and evidence
+      'nphies_payment_notices',
+      'nphies_reconciliation_allocations',
+      'nphies_payment_reconciliations',
+      'nphies_communications',
+      'nphies_quarantine',
+      'nphies_poll_runs',
       'nphies_adjudication_items',
       'nphies_adjudications',
       'nphies_claim_items',

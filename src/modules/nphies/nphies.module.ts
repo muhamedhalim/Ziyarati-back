@@ -55,6 +55,21 @@ import { AdjudicationService } from './claims/adjudication.service';
 import { ClaimSnapshotService } from './claims/claim-snapshot.service';
 import { NphiesClaimController } from './claims/claim.controller';
 import { ClaimService } from './claims/claim.service';
+import { CommunicationService } from './communication/communication.service';
+import { NphiesCommunicationController } from './communication/communication.controller';
+import { NphiesInboundService } from './messaging/nphies-inbound.service';
+import { NphiesOutcomeMirrorService } from './messaging/nphies-outcome-mirror.service';
+import {
+  NphiesPollController,
+  NphiesStalledController,
+} from './messaging/poll.controller';
+import { PollService } from './messaging/poll.service';
+import { StalledResolutionService } from './messaging/stalled-resolution.service';
+import { ClaimSettlementService } from './payments/claim-settlement.service';
+import { PaymentNoticeService } from './payments/payment-notice.service';
+import { NphiesReconciliationController } from './payments/reconciliation.controller';
+import { ReconciliationService } from './payments/reconciliation.service';
+import { StorageModule } from '../storage/storage.module';
 import { NphiesEligibilityController } from './coverage/eligibility.controller';
 import { EligibilityService } from './coverage/eligibility.service';
 import { DiagnosisCodingValidator } from './claims/diagnosis-coding.validator';
@@ -99,6 +114,7 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     ActivityLogModule,
     CryptoModule,
     SubscriptionBillingModule,
+    StorageModule,
   ],
   controllers: [
     PlatformNphiesController,
@@ -108,6 +124,10 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     NphiesEligibilityController,
     NphiesAuthorizationController,
     NphiesClaimController,
+    NphiesCommunicationController,
+    NphiesPollController,
+    NphiesStalledController,
+    NphiesReconciliationController,
   ],
   providers: [
     NphiesEvidenceCipher,
@@ -188,6 +208,14 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     ClaimSnapshotService,
     AdjudicationService,
     ClaimService,
+    ClaimSettlementService,
+    ReconciliationService,
+    PaymentNoticeService,
+    CommunicationService,
+    NphiesInboundService,
+    PollService,
+    StalledResolutionService,
+    NphiesOutcomeMirrorService,
   ],
   exports: [
     NphiesEvidenceCipher,
@@ -215,6 +243,14 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     ClaimSnapshotService,
     AdjudicationService,
     ClaimService,
+    ClaimSettlementService,
+    ReconciliationService,
+    PaymentNoticeService,
+    CommunicationService,
+    NphiesInboundService,
+    PollService,
+    StalledResolutionService,
+    NphiesOutcomeMirrorService,
   ],
 })
 export class NphiesModule {}

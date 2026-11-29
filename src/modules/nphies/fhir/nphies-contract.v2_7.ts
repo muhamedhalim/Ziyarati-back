@@ -292,6 +292,63 @@ export const NPHIES_TASK_ELEMENTS = {
     'V2.7 §6.2.9 Table 13 (OQ-PLN-08)',
     'Built only when a service passes it, which none does until T127.',
   ),
+  /** Poll Task inputs (T142; V2.7 §6.3.4.1 Table 26 names them; the exact codes and value types are PENDING MISS-02). */
+  TASK_INPUT_INCLUDE_TYPE: unresolved(
+    'include-message-type',
+    'V2.7 §6.3.4.1 Table 26 (MISS-02)',
+    'The name and the value type (valueCode) are printed in V2.7 Table 26; the code system is PENDING (MISS-02).',
+  ),
+  TASK_INPUT_EXCLUDE_TYPE: unresolved(
+    'exclude-message-type',
+    'V2.7 §6.3.4.1 Table 26 (MISS-02)',
+    'Name and value type (valueCode) printed in V2.7 Table 26; mutually exclusive with the include input.',
+  ),
+  TASK_INPUT_COUNT: unresolved(
+    'count',
+    'V2.7 §6.3.4.1 Table 26 (MISS-02)',
+    'valuePositiveInt, at most 100, 1 when absent (V2.7 Table 26); the code system is PENDING (MISS-02).',
+  ),
+  TASK_INPUT_PERIOD: unresolved(
+    'period',
+    'V2.7 §6.3.4.1 Table 26 (MISS-02)',
+    'valuePeriod (V2.7 Table 26); the code system is PENDING (MISS-02).',
+  ),
+} as const;
+
+/**
+ * PaymentNotice (T162; V2.7 §7.8, §9.21). The payment status code, its system and the behaviour after a bank difference are
+ * PENDING (OQ-PLN-03, MISS-02, OQ-PLN-05): they have NO value, so a builder that needs one is refused in every
+ * environment, exactly like any other unresolved constant (T163).
+ */
+export const NPHIES_PAYMENT_NOTICE = {
+  PAYMENT_STATUS_CODE: pending(
+    'V2.7 §9.21 (OQ-PLN-03, MISS-02)',
+    'The PaymentNotice payment status code and its system are not available.',
+  ),
+  NOTICE_AFTER_BANK_DIFFERENCE: pending(
+    'V2.7 §7.8 (OQ-PLN-05)',
+    'Which amount and status a notice carries after the bank received a different amount is not answered.',
+  ),
+} as const;
+
+/**
+ * Communication attachments (T154; V2.7 §3.4.1 and §3.3.1). The IG lists exactly two kinds of document (PDF, JPEG), requires
+ * contentType, title and creation, lets data be inline base64, and caps Attachment.title at 250 characters. It states NO maximum
+ * size for an attachment, and Communication.payload is laid out only in the Profiles Excel (MISS-01): the size stays a
+ * ZiyaraTech planning value and the payload layout stays a simulator candidate.
+ */
+export const NPHIES_ATTACHMENT = {
+  MIME_PDF: confirmed('application/pdf', 'V2.7 §3.4.1'),
+  MIME_JPEG: confirmed('image/jpeg', 'V2.7 §3.4.1'),
+  TITLE_MAX_LENGTH: confirmed(
+    '250',
+    'V2.7 §3.3.1',
+    'Attachment.title, English characters.',
+  ),
+  MAX_BYTES: pending(
+    'V2.7 §3.4.1 / MISS-01',
+    'No maximum attachment size is stated in V2.7.',
+  ),
 } as const;
 
 /** Profile version suffix `|x.y.z` (§3.5): V2.7 contradicts itself (EXT-09, OQ-FHIR-02). */
@@ -314,6 +371,8 @@ export const NPHIES_CONTRACT_GROUPS: Record<
   NPHIES_CLAIM_ELEMENTS,
   NPHIES_EMERGENCY,
   NPHIES_TASK_ELEMENTS,
+  NPHIES_PAYMENT_NOTICE,
+  NPHIES_ATTACHMENT,
   NPHIES_PROFILE_VERSION_SUFFIX,
 };
 

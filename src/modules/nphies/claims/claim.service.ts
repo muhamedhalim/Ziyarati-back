@@ -71,6 +71,7 @@ export const NPHIES_CLAIM_AUDIT = {
   SUBMITTED: 'nphies.claim.submit',
   FOLLOW_UP: 'nphies.claim.follow-up',
   CANCEL_REQUESTED: 'nphies.claim.cancel',
+  STATUS_CHECK_REQUESTED: 'nphies.claim.status-check',
 } as const;
 
 export interface CreateClaimInput {
@@ -695,6 +696,139 @@ export class ClaimService {
       claim: await this.get(tenantId, row.id),
       created: outcome.created,
     };
+  }
+
+  // --- status check (T149) -------------------------------------------------------------------------------------------
+
+  /**
+   * A status Task for a sent claim (V2.7 §6.2.9, §6.4): the answer is read BY CONTENT (the ClaimResponse in it becomes a new
+   * adjudication row), never by the HTTP status. A status check is never polled; with no response it is resent EXACTLY
+   * (the resend policy), then the message is STALLED. It is the way out of OUTCOME_UNKNOWN and STALLED (R-32), allowed
+   * while the claim is unsettled. 409 when nothing was sent, when the claim is cancelled, or when a status check is already
+   * in flight.
+   */
+  async statusCheck(
+    tenantId: string,
+    actorUserId: string | null,
+    id: string,
+    now: Date = new Date(),
+  ): Promise<{ claim: ClaimView; created: boolean }> {
+    const environment = this.environmentOrRefuse();
+    await this.refresh(tenantId, id);
+    const row = await this.load(tenantId, id);
+    if (!row.outboundMessageId) {
+      throw stateConflict('The claim has not been sent to NPHIES yet.');
+    }
+    if (row.status === 'CANCELLED' || row.status === 'NULLIFIED') {
+      throw stateConflict('A cancelled claim has no status to check.');
+    }
+    const inFlight = await this.dataSource.query(
+      `SELECT 1 FROM nphies_messages
+        WHERE "tenantId" = $1 AND environment = $2 AND direction = 'OUTBOUND' AND event_code = 'status-check'
+          AND focal_identifier_system = $3 AND focal_identifier_value = $4
+          AND state IN ('READY','SENDING','OUTCOME_UNKNOWN') LIMIT 1`,
+      [tenantId, row.environment, row.identifierSystem, row.identifierValue],
+    );
+    if (inFlight.length > 0) {
+      throw stateConflict('A status check of this claim is already in flight.');
+    }
+    const [{ n }] = await this.dataSource.query(
+      `SELECT count(*)::int AS n FROM nphies_messages
+        WHERE "tenantId" = $1 AND environment = $2 AND direction = 'OUTBOUND' AND event_code = 'status-check'
+          AND focal_identifier_system = $3 AND focal_identifier_value = $4`,
+      [tenantId, row.environment, row.identifierSystem, row.identifierValue],
+    );
+    const ids = (suffix: string) =>
+      deterministicGuid(tenantId, `claim-status:${row.id}:${n + 1}:${suffix}`);
+    const { senderLicence, payerLicence } = await this.licences(tenantId, row);
+    let built;
+    try {
+      built = buildTaskRequest({
+        environment,
+        code: 'status',
+        senderLicence,
+        payerLicence,
+        sourceEndpoint: SIMULATED_SOURCE_ENDPOINT,
+        destinationEndpoint: SIMULATED_DESTINATION_ENDPOINT,
+        focusIdentifier: {
+          system: row.identifierSystem,
+          value: row.identifierValue,
+        },
+        ids: {
+          bundleId: ids('bundle'),
+          messageHeaderId: ids('header'),
+          taskId: ids('task'),
+          providerId: ids('provider'),
+          insurerId: ids('insurer'),
+        },
+        timestamp: now,
+      });
+    } catch (e) {
+      throw this.buildError(e);
+    }
+    const outcome = await this.ledger.createOutbound({
+      tenantId,
+      providerProfileId: row.providerProfileId,
+      environment,
+      eventCode: usable(NPHIES_EVENTS.STATUS_CHECK, environment),
+      bundle: built.bundle,
+      bytes: built.bytes,
+      bundleId: built.bundleId,
+      messageHeaderId: built.messageHeaderId,
+      focalIdentifierSystem: row.identifierSystem,
+      focalIdentifierValue: row.identifierValue,
+      correlationId: row.id,
+      createdByUserId: actorUserId,
+    });
+    if (outcome.created) {
+      await this.audit.record({
+        tenantId,
+        action: NPHIES_CLAIM_AUDIT.STATUS_CHECK_REQUESTED,
+        entityType: 'NphiesClaim',
+        entityId: row.id,
+        actorUserId,
+        branchId: row.branchId,
+        after: { environment, attempt: n + 1 },
+      });
+    }
+    return {
+      claim: await this.get(tenantId, row.id),
+      created: outcome.created,
+    };
+  }
+
+  /**
+   * After a status check was transmitted: when its answer carries a ClaimResponse, that content is recorded as a new
+   * adjudication of the claim and the status is re-derived. This is what moves a claim out of OUTCOME_UNKNOWN or STALLED.
+   * An answer without a ClaimResponse (a Task, an error) changes nothing.
+   */
+  async applyStatusOutcomeForMessage(
+    tenantId: string,
+    messageId: string,
+  ): Promise<void> {
+    const message = await this.ledger.get(tenantId, messageId);
+    if (
+      !message ||
+      message.direction !== 'OUTBOUND' ||
+      message.eventCode !== 'status-check' ||
+      message.state !== 'DELIVERED' ||
+      message.responseCode !== 'ok' ||
+      !message.focalIdentifierSystem ||
+      !message.focalIdentifierValue
+    ) {
+      return;
+    }
+    const row = await this.findByIdentifier(
+      tenantId,
+      message.environment,
+      message.focalIdentifierSystem,
+      message.focalIdentifierValue,
+    );
+    if (!row) return;
+    const bytes = await this.ledger.loadResponseBytes(tenantId, message.id);
+    if (!bytes) return;
+    await this.adjudications.recordForClaim(row, message, bytes, false);
+    await this.refresh(tenantId, row.id);
   }
 
   // --- read ----------------------------------------------------------------------------------------------------------

@@ -1186,7 +1186,9 @@ export const validate = (config: Record<string, unknown>) => {
       .default('disabled'),
     NPHIES_HTTP_TIMEOUT_MS: Joi.number().integer().min(1),
     NPHIES_RESEND_MAX: Joi.number().integer().min(0),
-    NPHIES_POLL_COUNT: Joi.number().integer().min(0),
+    // V2.7 §6.3.4.1 Table 26: count is a positiveInt, at most 100, and 1 when absent. That range is the only NPHIES-stated
+    // poll limit; the interval, timeouts and resend bound remain planning values (OQ-NET-05, T148).
+    NPHIES_POLL_COUNT: Joi.number().integer().min(1).max(100),
     NPHIES_POLL_INTERVAL_MINUTES: Joi.number().integer().min(1),
     // One endpoint name per environment that talks to NPHIES. The value must come from the
     // NPHIES onboarding documents; there is no default and no URL literal in code.

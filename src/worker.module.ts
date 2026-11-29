@@ -82,6 +82,8 @@ import { SubscriptionsProcessor } from './worker/processors/subscriptions.proces
 import { RefundsProcessor } from './worker/processors/refunds.processor';
 import { NphiesOutboundProcessor } from './worker/processors/nphies-outbound.processor';
 import { NphiesMaintenanceProcessor } from './worker/processors/nphies-maintenance.processor';
+import { NphiesPollProcessor } from './worker/processors/nphies-poll.processor';
+import { NphiesInboundProcessor } from './worker/processors/nphies-inbound.processor';
 import { StoragePurgeProcessor } from './worker/processors/storage-purge.processor';
 import { PaymentsProcessor } from './worker/processors/payments.processor';
 import { RetentionService } from './modules/data-governance/retention.service';
@@ -206,6 +208,8 @@ const CRITICAL_PROCESSORS = [
   // NPHIES (spec 020): outbound transmit and maintenance sweep. Neither contacts NPHIES unless NPHIES_ENVIRONMENT says so.
   NphiesOutboundProcessor,
   NphiesMaintenanceProcessor,
+  NphiesPollProcessor,
+  NphiesInboundProcessor,
   PaymentsProcessor,
   PlatformProcessor,
   // T-303: weekly retention sweep (dry run unless RETENTION_SWEEP_APPLY=true).

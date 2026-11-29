@@ -17,7 +17,19 @@ import { ClaimService } from '../claims/claim.service';
 import { NphiesCredentialService } from '../config/credential.service';
 import { NphiesProviderProfileService } from '../config/provider-profile.service';
 import { CoverageService } from '../coverage/coverage.service';
-import { NphiesInboundMatcherService } from '../messaging/inbound-matcher.service';
+import { EligibilityService } from '../coverage/eligibility.service';
+import { CommunicationService } from '../communication/communication.service';
+import {
+  NphiesInboundMatcherService,
+  NphiesQuarantineService,
+} from '../messaging/inbound-matcher.service';
+import { NphiesInboundService } from '../messaging/nphies-inbound.service';
+import { NphiesOutcomeMirrorService } from '../messaging/nphies-outcome-mirror.service';
+import { PollService } from '../messaging/poll.service';
+import { StalledResolutionService } from '../messaging/stalled-resolution.service';
+import { ClaimSettlementService } from '../payments/claim-settlement.service';
+import { PaymentNoticeService } from '../payments/payment-notice.service';
+import { ReconciliationService } from '../payments/reconciliation.service';
 import { NphiesEvidenceCipher } from '../messaging/nphies-evidence-cipher.service';
 import { NphiesLedgerService } from '../messaging/nphies-ledger.service';
 import { NphiesTransmitService } from '../messaging/nphies-transmit.service';
@@ -36,6 +48,9 @@ export interface ClaimWorld {
   tenant: string;
   profile: string;
   payer: string;
+  /** The licence values the scripted payer and clinic use in message headers. */
+  payerLicence: string;
+  profileLicence: string;
   customer: string;
   coverage: string;
   branch: string;
@@ -59,9 +74,23 @@ export class ClaimHarness {
   transmit!: NphiesTransmitService;
   claims!: ClaimService;
   authorizations!: AuthorizationService;
+  eligibility!: EligibilityService;
   claimsOba!: ClaimService;
   claimsProduction!: ClaimService;
   claimsDisabled!: ClaimService;
+  /** Phase 6 services, all behind the simulator factory. */
+  settlement!: ClaimSettlementService;
+  reconciliations!: ReconciliationService;
+  notices!: PaymentNoticeService;
+  communications!: CommunicationService;
+  inbound!: NphiesInboundService;
+  polls!: PollService;
+  stalled!: StalledResolutionService;
+  mirror!: NphiesOutcomeMirrorService;
+  quarantine!: NphiesQuarantineService;
+  /** A fake object store that keeps what was uploaded and can refuse a read (an unscanned file). */
+  storageObjects = new Map<string, Buffer>();
+  storageRefuseReads = false;
   preconditions!: NphiesTransactionPreconditions;
   switches = { entitlement: true, flag: true };
   auditStub = { record: jest.fn(async () => undefined) };
@@ -85,16 +114,14 @@ export class ClaimHarness {
       }),
     );
     encryption.onModuleInit();
-    this.ledger = new NphiesLedgerService(
+    const cipher = new NphiesEvidenceCipher(
+      new ConfigService({
+        NPHIES_EVIDENCE_LOCAL_KEK: randomBytes(32).toString('base64'),
+      }),
       ds,
-      new NphiesEvidenceCipher(
-        new ConfigService({
-          NPHIES_EVIDENCE_LOCAL_KEK: randomBytes(32).toString('base64'),
-        }),
-        ds,
-        encryption,
-      ),
+      encryption,
     );
+    this.ledger = new NphiesLedgerService(ds, cipher);
     const audit = new ActivityAuditService(ds.getRepository(AuditLog));
     const credentials = new NphiesCredentialService(
       ds.getRepository(NphiesProviderCredential),
@@ -148,6 +175,80 @@ export class ClaimHarness {
       factory,
       this.preconditions,
       matcher,
+      this.auditStub as never,
+    );
+    this.quarantine = new NphiesQuarantineService(ds);
+    this.settlement = new ClaimSettlementService(ds);
+    this.reconciliations = new ReconciliationService(
+      ds,
+      this.ledger,
+      this.quarantine,
+      this.settlement,
+      this.auditStub as never,
+    );
+    this.notices = new PaymentNoticeService(
+      ds,
+      this.ledger,
+      factory,
+      this.auditStub as never,
+    );
+    const storage = {
+      upload: jest.fn(async (i: { tenantId: string; buffer: Buffer }) => {
+        const storageKey = `${i.tenantId}/nphies_communication/${randomUUID()}.bin`;
+        this.storageObjects.set(storageKey, i.buffer);
+        return { storageKey };
+      }),
+      downloadObject: jest.fn(async (key: string) => {
+        if (this.storageRefuseReads) throw new Error('not scanned');
+        const b = this.storageObjects.get(key);
+        if (!b) throw new Error('missing');
+        return b;
+      }),
+    };
+    this.communications = new CommunicationService(
+      ds,
+      this.ledger,
+      this.quarantine,
+      this.claims,
+      this.authorizations,
+      factory,
+      storage as never,
+      this.auditStub as never,
+    );
+    this.inbound = new NphiesInboundService(
+      ds,
+      this.ledger,
+      this.quarantine,
+      this.claims,
+      this.authorizations,
+      this.communications,
+      this.reconciliations,
+      cipher,
+    );
+    this.polls = new PollService(
+      ds,
+      this.ledger,
+      this.transmit,
+      factory,
+      this.inbound,
+    );
+    this.stalled = new StalledResolutionService(
+      ds,
+      this.polls,
+      this.auditStub as never,
+    );
+    this.mirror = new NphiesOutcomeMirrorService(
+      this.ledger,
+      this.claims,
+      this.notices,
+      this.communications,
+      this.polls,
+    );
+    this.eligibility = new EligibilityService(
+      ds,
+      this.ledger,
+      profiles,
+      factory,
       this.auditStub as never,
     );
     const refused = (environment: 'oba' | 'production') =>
@@ -208,15 +309,17 @@ export class ClaimHarness {
       `INSERT INTO branches ("tenantId", name) VALUES ($1, 'Synthetic branch') RETURNING id`,
       [tenant],
     );
+    const profileLicence = `CL-${randomUUID().slice(0, 10)}`;
+    const payerLicence = `CL-PAYER-${randomUUID().slice(0, 8)}`;
     const [profile] = await ds.query(
       `INSERT INTO nphies_provider_profiles ("tenantId", "branchId", environment, licence_system, licence_value, display_name, branch_enabled)
        VALUES ($1, NULL, 'simulated', 'urn:ziyarati:simulated:claim-harness-system', $2, 'Synthetic', true) RETURNING id`,
-      [tenant, `CL-${randomUUID().slice(0, 10)}`],
+      [tenant, profileLicence],
     );
     const [payer] = await ds.query(
       `INSERT INTO nphies_payers (environment, licence_system, licence_value, name_en, kind)
        VALUES ('simulated', 'urn:ziyarati:simulated:claim-harness-system', $1, 'Synthetic payer', 'HIC') RETURNING id`,
-      [`CL-PAYER-${randomUUID().slice(0, 8)}`],
+      [payerLicence],
     );
     this.payerIds.push(payer.id);
     await ds.query(
@@ -282,6 +385,8 @@ export class ClaimHarness {
       tenant,
       profile: profile.id,
       payer: payer.id,
+      payerLicence,
+      profileLicence,
       customer: customer.id,
       coverage: coverage.id,
       branch: branch.id,
@@ -338,7 +443,10 @@ export class ClaimHarness {
       [messageId],
     );
     const result = await this.transmit.transmit(tenantId, messageId);
+    await this.eligibility.applyOutcomeForMessage(tenantId, messageId);
+    await this.authorizations.applyOutcomeForMessage(tenantId, messageId);
     await this.claims.applyOutcomeForMessage(tenantId, messageId);
+    await this.mirror.applyOutcomeForMessage(tenantId, messageId);
     return result;
   }
 
@@ -438,6 +546,13 @@ export class ClaimHarness {
       await deleteTenantRows(
         m,
         [
+          'nphies_eligibility_checks',
+          'nphies_payment_notices',
+          'nphies_reconciliation_allocations',
+          'nphies_payment_reconciliations',
+          'nphies_communications',
+          'nphies_quarantine',
+          'nphies_poll_runs',
           'nphies_adjudication_items',
           'nphies_adjudications',
           'nphies_claim_items',

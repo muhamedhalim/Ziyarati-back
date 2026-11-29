@@ -140,6 +140,26 @@ export class NphiesClaimController {
     return claim;
   }
 
+  @ApiOperation({
+    summary: 'Status check of a sent claim',
+    description:
+      'Sends a status Task for the claim identifier (never polled). The answer is read by its content: a ClaimResponse in it becomes a new adjudication, which is how a claim leaves OUTCOME_UNKNOWN or STALLED. 409 while a status check is in flight, or when nothing was sent.',
+  })
+  @Post(':id/status-check')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @RequirePermissions(PERMISSION.NPHIES_CLAIMS_SUBMIT)
+  async statusCheck(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const { claim } = await this.claims.statusCheck(
+      this.ctx.requireTenantId(),
+      user.id,
+      id,
+    );
+    return claim;
+  }
+
   @ApiOperation({ summary: 'List claims' })
   @Get()
   @RequirePermissions(PERMISSION.NPHIES_READ)

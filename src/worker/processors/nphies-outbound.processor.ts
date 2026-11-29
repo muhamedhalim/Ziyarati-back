@@ -5,6 +5,7 @@ import { Job, UnrecoverableError } from 'bullmq';
 import { AuthorizationService } from '../../modules/nphies/authorization/authorization.service';
 import { ClaimService } from '../../modules/nphies/claims/claim.service';
 import { EligibilityService } from '../../modules/nphies/coverage/eligibility.service';
+import { NphiesOutcomeMirrorService } from '../../modules/nphies/messaging/nphies-outcome-mirror.service';
 import { NphiesTransmitService } from '../../modules/nphies/messaging/nphies-transmit.service';
 import { validateJobPayload } from '../../queue/job-payload-validator';
 import { JOB, QUEUE, workerConcurrency } from '../../queue/queue.constants';
@@ -34,6 +35,7 @@ export class NphiesOutboundProcessor extends WorkerHost {
     private readonly authz: WorkerAuthorizationService,
     private readonly authorizations: AuthorizationService,
     private readonly claims: ClaimService,
+    private readonly phase6: NphiesOutcomeMirrorService,
   ) {
     super();
   }
@@ -60,6 +62,11 @@ export class NphiesOutboundProcessor extends WorkerHost {
         job.data.messageId,
       );
       await this.claims.applyOutcomeForMessage(
+        job.data.tenantId,
+        job.data.messageId,
+      );
+      // Phase 6 owners (status check, notice, communication, tag-triggered poll): see NphiesOutcomeMirrorService.
+      await this.phase6.applyOutcomeForMessage(
         job.data.tenantId,
         job.data.messageId,
       );

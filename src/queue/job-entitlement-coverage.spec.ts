@@ -103,9 +103,12 @@ describe('background job entitlement coverage', () => {
    */
   it('NPHIES jobs without a worker gate are only consumed by reviewed processors', () => {
     const dir = join(__dirname, '..', 'worker', 'processors');
+    // Reviewed in Phase 6 (T143, T145): the poll processor sends ONLY through PollService -> NphiesTransmitService (so the
+    // transmit guard enforces the entitlement, the tenant flag, the branch flag and production_enabled at send time, and a
+    // refusal is a ledger event); the inbound processor sends nothing (it re-applies a stored message through the dispatcher).
     const REVIEWED: Record<string, readonly string[]> = {
-      'nphies.poll.run': [],
-      'nphies.inbound.apply': [],
+      'nphies.poll.run': ['nphies-poll.processor.ts'],
+      'nphies.inbound.apply': ['nphies-inbound.processor.ts'],
     };
     const consumers = readdirSync(dir)
       .filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts'))
@@ -116,7 +119,12 @@ describe('background job entitlement coverage', () => {
           src.includes('JOB.NPHIES_INBOUND_APPLY')
         );
       });
-    expect(consumers).toEqual(REVIEWED['nphies.poll.run']);
+    expect(consumers.sort()).toEqual(
+      [
+        ...REVIEWED['nphies.inbound.apply'],
+        ...REVIEWED['nphies.poll.run'],
+      ].sort(),
+    );
     expect(JOB.NPHIES_POLL_RUN).toBe('nphies.poll.run');
     expect(JOB.NPHIES_INBOUND_APPLY).toBe('nphies.inbound.apply');
   });

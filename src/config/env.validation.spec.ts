@@ -2122,6 +2122,17 @@ describe('env.validation — NPHIES environment (spec 020, T025)', () => {
   const OBA_URL = 'https://oba-endpoint.example.invalid';
   const PROD_URL = 'https://prod-endpoint.example.invalid';
 
+  it('NPHIES_POLL_COUNT follows V2.7 Table 26: 1 to 100 (T148); the other poll values have no NPHIES range', () => {
+    expect(
+      validate({ ...base, NPHIES_POLL_COUNT: '1' }).NPHIES_POLL_COUNT,
+    ).toBe(1);
+    expect(
+      validate({ ...base, NPHIES_POLL_COUNT: '100' }).NPHIES_POLL_COUNT,
+    ).toBe(100);
+    expect(() => validate({ ...base, NPHIES_POLL_COUNT: '0' })).toThrow();
+    expect(() => validate({ ...base, NPHIES_POLL_COUNT: '101' })).toThrow();
+  });
+
   it('defaults to disabled and sets no timeout, retry, poll or endpoint value', () => {
     const v = validate({ ...base });
     expect(v.NPHIES_ENVIRONMENT).toBe('disabled');

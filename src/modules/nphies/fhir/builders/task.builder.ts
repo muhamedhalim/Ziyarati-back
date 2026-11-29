@@ -46,6 +46,19 @@ const EVENT_ENTRY: Record<TaskCode, ContractEntry> = {
   poll: NPHIES_EVENTS.POLL_REQUEST,
 };
 
+export interface PollInputs {
+  /** Message types to receive. Mutually exclusive with `excludeTypes`. */
+  includeTypes?: string[];
+  /** Message types NOT to receive. Mutually exclusive with `includeTypes`. */
+  excludeTypes?: string[];
+  /** 1 to 100. Absent = the NPHIES default; nothing is emitted. */
+  count?: number;
+  /** To the second, with a time zone. */
+  period?: { start?: string; end?: string };
+}
+
+export const POLL_MAX_COUNT = 100;
+
 export interface TaskRequestInput {
   environment: ContractEnvironment;
   code: TaskCode;
@@ -53,10 +66,12 @@ export interface TaskRequestInput {
   payerLicence: string;
   sourceEndpoint: string;
   destinationEndpoint: string;
-  /** The business identifier of the claim or authorization. Required for `cancel` and `status`; forbidden for `poll`. */
+  /** The business identifier of the claim or authorization. Required for `cancel` and `status`; optional for `poll` (a focused poll). */
   focusIdentifier?: { system: string; value: string };
   /** `cancel` only. Built only when `true` is passed. No service passes it until T127. */
   nullify?: boolean;
+  /** `poll` only (V2.7 §6.3.4.1 Table 26). Invalid combinations are refused here, before anything is persisted. */
+  poll?: PollInputs;
   /** With a time zone. Defaults to the message timestamp. */
   authoredOn?: string;
   ids?: {
@@ -79,16 +94,17 @@ export function buildTaskRequest(input: TaskRequestInput): BuiltMessage {
     );
   }
   if (input.code === 'poll') {
-    if (input.focusIdentifier) {
-      throw new SerializationError(
-        'Task.focus',
-        'a poll Task carries no focus; a focused poll is task T142',
-      );
-    }
+    validatePollInputs(input.poll);
   } else if (!input.focusIdentifier) {
     throw new SerializationError(
       'Task.focus',
       `a ${input.code} Task needs the business identifier of its subject`,
+    );
+  }
+  if (input.poll !== undefined && input.code !== 'poll') {
+    throw new SerializationError(
+      'Task.input',
+      'poll inputs belong to a poll Task only',
     );
   }
   if (input.nullify !== undefined && input.code !== 'cancel') {
@@ -146,6 +162,10 @@ export function buildTaskRequest(input: TaskRequestInput): BuiltMessage {
     authoredOn: dateTimeWithZone(input.authoredOn ?? timestamp.toISOString()),
     requester: { reference: urn(ids.providerId) },
     owner: { reference: urn(ids.insurerId) },
+    ...(input.code === 'poll' &&
+    pollInputs(input.poll, input.environment).length
+      ? { input: pollInputs(input.poll, input.environment) }
+      : {}),
     // The nullify input exists only when it was passed as true; `false` and absent both build nothing.
     ...(input.code === 'cancel' && input.nullify === true
       ? {
@@ -183,4 +203,101 @@ export function buildTaskRequest(input: TaskRequestInput): BuiltMessage {
     messageHeaderId: input.ids?.messageHeaderId,
     timestamp,
   });
+}
+
+function validatePollInputs(poll: PollInputs | undefined): void {
+  if (!poll) return;
+  const inc = poll.includeTypes ?? [];
+  const exc = poll.excludeTypes ?? [];
+  if (inc.length > 0 && exc.length > 0) {
+    throw new SerializationError(
+      'Task.input',
+      'include and exclude message types are mutually exclusive (V2.7 §6.3.4.1)',
+    );
+  }
+  for (const t of [...inc, ...exc]) {
+    if (typeof t !== 'string' || !/^[a-z][a-z-]{1,60}$/.test(t)) {
+      throw new SerializationError(
+        'Task.input',
+        'a message type is a lowercase event code',
+      );
+    }
+  }
+  if (new Set(inc).size !== inc.length || new Set(exc).size !== exc.length) {
+    throw new SerializationError('Task.input', 'a message type is listed once');
+  }
+  if (
+    poll.count !== undefined &&
+    (!Number.isInteger(poll.count) ||
+      poll.count < 1 ||
+      poll.count > POLL_MAX_COUNT)
+  ) {
+    throw new SerializationError(
+      'Task.input',
+      `count is an integer from 1 to ${POLL_MAX_COUNT} (V2.7 §6.3.4.1)`,
+    );
+  }
+  if (poll.period) {
+    if (!poll.period.start && !poll.period.end) {
+      throw new SerializationError(
+        'Task.input',
+        'a period needs a start or an end',
+      );
+    }
+    for (const v of [poll.period.start, poll.period.end]) {
+      if (v !== undefined) dateTimeWithZone(v);
+    }
+    if (
+      poll.period.start &&
+      poll.period.end &&
+      Date.parse(poll.period.start) > Date.parse(poll.period.end)
+    ) {
+      throw new SerializationError(
+        'Task.input',
+        'the period ends before it starts',
+      );
+    }
+  }
+}
+
+function pollInputs(
+  poll: PollInputs | undefined,
+  environment: ContractEnvironment,
+): Array<Record<string, unknown>> {
+  if (!poll) return [];
+  const system = usable(
+    NPHIES_TASK_ELEMENTS.TASK_INPUT_TYPE_SYSTEM,
+    environment,
+  );
+  const typed = (entry: ContractEntry) =>
+    codeableConcept([{ system, code: usable(entry, environment) }]);
+  const out: Array<Record<string, unknown>> = [];
+  for (const t of poll.includeTypes ?? []) {
+    out.push({
+      type: typed(NPHIES_TASK_ELEMENTS.TASK_INPUT_INCLUDE_TYPE),
+      valueCode: t,
+    });
+  }
+  for (const t of poll.excludeTypes ?? []) {
+    out.push({
+      type: typed(NPHIES_TASK_ELEMENTS.TASK_INPUT_EXCLUDE_TYPE),
+      valueCode: t,
+    });
+  }
+  if (poll.count !== undefined) {
+    out.push({
+      type: typed(NPHIES_TASK_ELEMENTS.TASK_INPUT_COUNT),
+      valuePositiveInt: poll.count,
+    });
+  }
+  if (poll.period) {
+    out.push({
+      type: typed(NPHIES_TASK_ELEMENTS.TASK_INPUT_PERIOD),
+      valuePeriod: {
+        ...(poll.period.start ? { start: poll.period.start } : {}),
+        ...(poll.period.end ? { end: poll.period.end } : {}),
+      },
+    });
+  }
+  return out;
 }

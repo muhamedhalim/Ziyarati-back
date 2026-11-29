@@ -389,8 +389,25 @@ export class ScheduleRegistrarService
         '* * * * *',
       );
 
+      // NPHIES poll fan-out (spec 020, T143): one poll run per ACTIVE provider profile per tick. The interval is a PLANNING
+      // value (NPHIES_POLL_INTERVAL_MINUTES, default 15, not an NPHIES limit; OQ-NET-05, T147/T148). Keys carry the slot, and
+      // the processor holds a lock per profile, so an overlapping tick is harmless. Worker process only.
+      const pollMinutes = Math.min(
+        59,
+        Math.max(
+          1,
+          this.config.get<number>('NPHIES_POLL_INTERVAL_MINUTES') ?? 15,
+        ),
+      );
+      await this.queue.addRepeatable(
+        QUEUE.NPHIES_POLL,
+        JOB.NPHIES_POLL_FANOUT,
+        { tenantId: null },
+        `*/${pollMinutes} * * * *`,
+      );
+
       this.logger.log(
-        'Repeatable jobs registered (analytics ×4, settlements, subscriptions ×2, refunds-reaper, notifications-reaper, platform-log-cleanup, usage-report-tick, ai-batch-poll, integration-recover-stale, integration-purge-expired, campaigns-recover-dlq, waitlist-expiry, queue-day-close, export-expiry, birthday-greetings, free-access-expiry-sweep, notification-rules-sweep, campaigns-scheduled-launch, nphies-outcome-unknown-sweep)',
+        'Repeatable jobs registered (analytics ×4, settlements, subscriptions ×2, refunds-reaper, notifications-reaper, platform-log-cleanup, usage-report-tick, ai-batch-poll, integration-recover-stale, integration-purge-expired, campaigns-recover-dlq, waitlist-expiry, queue-day-close, export-expiry, birthday-greetings, free-access-expiry-sweep, notification-rules-sweep, campaigns-scheduled-launch, nphies-outcome-unknown-sweep, nphies-poll-fanout)',
       );
     }
   }

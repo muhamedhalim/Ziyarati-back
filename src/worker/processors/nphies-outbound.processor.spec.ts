@@ -36,18 +36,23 @@ describe('NphiesOutboundProcessor (T081)', () => {
     const claims = {
       applyOutcomeForMessage: jest.fn().mockResolvedValue(undefined),
     };
+    const phase6 = {
+      applyOutcomeForMessage: jest.fn().mockResolvedValue(undefined),
+    };
     return {
       transmit,
       authz,
       eligibility,
       authorizations,
       claims,
+      phase6,
       proc: new NphiesOutboundProcessor(
         transmit as any,
         eligibility as any,
         authz as any,
         authorizations as any,
         claims as any,
+        phase6 as any,
       ),
     };
   };

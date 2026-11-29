@@ -63,14 +63,19 @@ export function speakingAdjudication(
 function baseStatus(f: DeriveFacts): AuthorizationStatus {
   const m = f.message;
   if (!m) return 'DRAFT';
+  // An unsettled request message (OUTCOME_UNKNOWN, STALLED) is settled BY CONTENT when a parsed response was recorded
+  // later (a status check or a focused poll, T149, T150, R-32): the adjudication then speaks, and the message state alone
+  // never does. Without such a response the status stays as it was.
+  let settledByLaterResponse = false;
   switch (m.state) {
     case 'READY':
     case 'SENDING':
       return 'SUBMITTED';
     case 'OUTCOME_UNKNOWN':
-      return 'OUTCOME_UNKNOWN';
     case 'STALLED':
-      return 'STALLED';
+      if (f.adjudications.length === 0) return m.state as AuthorizationStatus;
+      settledByLaterResponse = true;
+      break;
     case 'REJECTED':
       return 'ERROR';
     case 'DELIVERED':
@@ -79,7 +84,7 @@ function baseStatus(f: DeriveFacts): AuthorizationStatus {
       return 'OUTCOME_UNKNOWN';
   }
   // A recorded transient-error or fatal-error is an error that no automatic resend repairs (T083, Q53).
-  if (m.responseCode !== 'ok') return 'ERROR';
+  if (!settledByLaterResponse && m.responseCode !== 'ok') return 'ERROR';
   const a = speakingAdjudication(f.adjudications);
   if (!a) return 'ERROR';
   switch (a.processingOutcome) {

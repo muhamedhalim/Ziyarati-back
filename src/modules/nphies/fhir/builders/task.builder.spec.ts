@@ -60,7 +60,7 @@ describe('Task builder (T106)', () => {
     expect(task.focus.identifier.value).toBe('PA-0001');
   });
 
-  it('poll: event poll-request, code poll, no focus and no inputs (the inputs are T142)', () => {
+  it('poll: event poll-request, code poll, no focus and no inputs when none are given', () => {
     const { header, task } = parts(
       buildTaskRequest(base({ code: 'poll', focusIdentifier: undefined }))
         .bytes,
@@ -71,10 +71,100 @@ describe('Task builder (T106)', () => {
     expect(task.input).toBeUndefined();
   });
 
-  it('a poll with a focus is refused here (a focused poll is T142)', () => {
-    expect(() => buildTaskRequest(base({ code: 'poll' }))).toThrow(
-      SerializationError,
-    );
+  describe('poll inputs (T142, V2.7 §6.3.4.1 Table 26)', () => {
+    const poll = (over: Record<string, unknown>, focus = false) =>
+      buildTaskRequest(
+        base({
+          code: 'poll',
+          ...(focus ? {} : { focusIdentifier: undefined }),
+          poll: over,
+        } as never),
+      );
+
+    it('include types, count and period are carried as Task.input', () => {
+      const { task } = parts(
+        poll({
+          includeTypes: ['claim-response', 'communication-request'],
+          count: 25,
+          period: {
+            start: '2027-03-01T00:00:00Z',
+            end: '2027-03-02T00:00:00Z',
+          },
+        }).bytes,
+      );
+      const codes = task.input.map((i: any) => i.type.coding[0].code);
+      expect(codes).toEqual([
+        'include-message-type',
+        'include-message-type',
+        'count',
+        'period',
+      ]);
+      expect(task.input[0].valueCode).toBe('claim-response');
+      expect(task.input[2].valuePositiveInt).toBe(25);
+      expect(task.input[3].valuePeriod.end).toBe('2027-03-02T00:00:00Z');
+    });
+
+    it('exclude types are carried, and a focused poll keeps its focus', () => {
+      const { task } = parts(
+        poll({ excludeTypes: ['payment-reconciliation'] }, true).bytes,
+      );
+      expect(task.input[0].type.coding[0].code).toBe('exclude-message-type');
+      expect(task.focus.identifier.value).toBe('PA-0001');
+    });
+
+    it('include and exclude together are refused', () => {
+      expect(() =>
+        poll({ includeTypes: ['claim-response'], excludeTypes: ['x-y'] }),
+      ).toThrow(/mutually exclusive/);
+    });
+
+    it.each([0, 101, 1.5, -1, Number.NaN])('count %s is refused', (count) => {
+      expect(() => poll({ count })).toThrow(SerializationError);
+    });
+
+    it('count 1 and 100 are accepted', () => {
+      expect(() => poll({ count: 1 })).not.toThrow();
+      expect(() => poll({ count: 100 })).not.toThrow();
+    });
+
+    it('a bad period, a duplicate type and a malformed type are refused', () => {
+      expect(() => poll({ period: {} })).toThrow(SerializationError);
+      expect(() => poll({ period: { start: '2027-03-01' } })).toThrow(
+        SerializationError,
+      );
+      expect(() =>
+        poll({
+          period: {
+            start: '2027-03-02T00:00:00Z',
+            end: '2027-03-01T00:00:00Z',
+          },
+        }),
+      ).toThrow(/ends before/);
+      expect(() => poll({ includeTypes: ['a-b', 'a-b'] })).toThrow(
+        SerializationError,
+      );
+      expect(() => poll({ includeTypes: ['Claim Response'] })).toThrow(
+        SerializationError,
+      );
+    });
+
+    it('poll inputs on a cancel or status Task are refused, and the poll builds only in simulated', () => {
+      expect(() =>
+        buildTaskRequest(base({ poll: { count: 1 } } as never)),
+      ).toThrow(SerializationError);
+      for (const environment of ['oba', 'production'] as const) {
+        expect(() =>
+          buildTaskRequest(
+            base({
+              environment,
+              code: 'poll',
+              focusIdentifier: undefined,
+              poll: { count: 1 },
+            } as never),
+          ),
+        ).toThrow(ContractUnavailableError);
+      }
+    });
   });
 
   it('a cancel or status Task without its subject identifier is refused', () => {

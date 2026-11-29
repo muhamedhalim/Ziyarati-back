@@ -203,7 +203,15 @@ describe('Phase 5 blocked-work tripwires (claims)', () => {
         )
         .filter((p) => p !== undefined);
       expect(routes.sort()).toEqual(
-        ['/', '/', ':id', ':id/cancel', ':id/follow-up', ':id/submit'].sort(),
+        [
+          '/',
+          '/',
+          ':id',
+          ':id/cancel',
+          ':id/follow-up',
+          ':id/status-check',
+          ':id/submit',
+        ].sort(),
       );
     });
 
