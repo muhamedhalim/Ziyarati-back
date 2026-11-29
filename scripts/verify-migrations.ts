@@ -235,6 +235,7 @@ async function verify(ds: DataSource) {
   // ── NPHIES schema (spec 020, T030–T039, checked by T042) — down newest first, then up ──
   const NPHIES_SCHEMA_MIGRATIONS = [
     'NphiesPreauthLinks1730187500000',
+    'NphiesClaimServiceLink1730187600000',
     'NphiesEvidenceEnvelope1730187400000',
     'NphiesBranchFlag1730187300000',
     'NphiesMessageResponseTenantFk1730187200000',

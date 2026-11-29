@@ -306,12 +306,16 @@ describe('V2.7 conditional rules (T077)', () => {
     ).toEqual([]);
   });
 
-  it('refuses an EMER encounter until D-EMER-01', () => {
+  it('an EMER encounter alone breaks the D-EMER-01 rules (T133): no EMR subtype, no second-precision period or stamps', () => {
     const b = good([
       { resourceType: 'Encounter', id: E, class: { code: 'EMER' } },
     ]).bundle;
-    expect(rules(validateV27ConditionalRules(b))).toContain(
-      'emergency-encounter-refused-until-D-EMER-01',
+    expect(rules(validateV27ConditionalRules(b))).toEqual(
+      expect.arrayContaining([
+        'emergency-encounter-needs-emr-subtype',
+        'emergency-period-to-the-second',
+        'emergency-triage-and-service-start-to-the-second',
+      ]),
     );
     const amb = good([
       { resourceType: 'Encounter', id: E, class: { code: 'AMB' } },

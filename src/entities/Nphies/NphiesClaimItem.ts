@@ -25,6 +25,9 @@ import { Invoice } from '../Payments/Invoice';
   'CHK_nphies_claim_items_net',
   'ABS("net" - (("quantity" * "unit_price") * "factor" + "tax")) <= 0.01',
 )
+@Index('IDX_nphies_claim_items_service', ['tenantId', 'appointmentServiceId'], {
+  where: '"appointment_service_id" IS NOT NULL',
+})
 @Check('CHK_nphies_claim_items_share', '"patient_share_collected" >= 0')
 @Entity('nphies_claim_items')
 export class NphiesClaimItem {
@@ -102,6 +105,10 @@ export class NphiesClaimItem {
     nullable: true,
   })
   internalCode!: string | null;
+
+  /** The appointment service this line covers (no foreign key, by design; migration NphiesClaimServiceLink). */
+  @Column({ type: 'uuid', name: 'appointment_service_id', nullable: true })
+  appointmentServiceId!: string | null;
 
   /** extension-patientInvoice. URL casing per OQ-PLN-02. */
   @Column({ type: 'varchar', length: 255, name: 'patient_invoice_identifier' })

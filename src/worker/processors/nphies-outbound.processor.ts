@@ -3,6 +3,7 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job, UnrecoverableError } from 'bullmq';
 
 import { AuthorizationService } from '../../modules/nphies/authorization/authorization.service';
+import { ClaimService } from '../../modules/nphies/claims/claim.service';
 import { EligibilityService } from '../../modules/nphies/coverage/eligibility.service';
 import { NphiesTransmitService } from '../../modules/nphies/messaging/nphies-transmit.service';
 import { validateJobPayload } from '../../queue/job-payload-validator';
@@ -32,6 +33,7 @@ export class NphiesOutboundProcessor extends WorkerHost {
     private readonly eligibility: EligibilityService,
     private readonly authz: WorkerAuthorizationService,
     private readonly authorizations: AuthorizationService,
+    private readonly claims: ClaimService,
   ) {
     super();
   }
@@ -54,6 +56,10 @@ export class NphiesOutboundProcessor extends WorkerHost {
         job.data.messageId,
       );
       await this.authorizations.applyOutcomeForMessage(
+        job.data.tenantId,
+        job.data.messageId,
+      );
+      await this.claims.applyOutcomeForMessage(
         job.data.tenantId,
         job.data.messageId,
       );

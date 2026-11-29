@@ -50,6 +50,12 @@ export interface CreateOutboundInput {
   correlationId: string;
   createdByUserId?: string | null;
   responseToMessageId?: string | null;
+  /**
+   * Phase 5 (T118): run inside the caller's transaction, so a claim snapshot freezes in ONE transaction with its message.
+   * Omitted = the ledger opens its own transaction (every earlier caller). The caller must have checked that no message
+   * with this Bundle.id exists yet, because a unique violation would abort the outer transaction.
+   */
+  manager?: EntityManager;
 }
 
 export interface RefusalEvent {
@@ -117,7 +123,7 @@ export class NphiesLedgerService {
     );
 
     try {
-      return await this.dataSource.transaction(async (m) => {
+      const body = async (m: EntityManager) => {
         const existing = await this.findByBundle(
           m,
           input.tenantId,
@@ -173,7 +179,10 @@ export class NphiesLedgerService {
           }),
         );
         return { message, created: true };
-      });
+      };
+      return input.manager
+        ? await body(input.manager)
+        : await this.dataSource.transaction(body);
     } catch (e: any) {
       // A concurrent identical idempotency key: the unique bundle constraint decides, the loser reads the winner.
       if (e?.code === '23505') {

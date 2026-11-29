@@ -52,6 +52,8 @@ export interface ClaimResponseFixture {
   errorCode?: string;
   /** Raw tag to carry (large-claim, queued-messages). */
   tags?: string[];
+  /** The answer to a CLAIM (event claim-response) rather than to a prior authorization. */
+  forClaim?: boolean;
 }
 
 const cat = (code: string) => ({ coding: [{ code }] });
@@ -130,7 +132,9 @@ export function claimResponseBundle(
       : [];
   const built = buildMessageBundle({
     environment: 'simulated',
-    event: NPHIES_EVENTS.PRIORAUTH_RESPONSE,
+    event: o.forClaim
+      ? NPHIES_EVENTS.CLAIM_RESPONSE
+      : NPHIES_EVENTS.PRIORAUTH_RESPONSE,
     senderLicence: 'SYNTH-PAYER-LICENCE',
     destinationLicence: 'SYNTH-PROVIDER-LICENCE',
     sourceEndpoint: 'https://simulated.test/payer',

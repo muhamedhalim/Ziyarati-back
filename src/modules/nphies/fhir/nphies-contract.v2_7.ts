@@ -119,13 +119,23 @@ export const NPHIES_IDENTIFIER_SYSTEMS = {
 
 /** Extensions and terminology whose URL V2.7 names but does not print in a form we can rely on. */
 export const NPHIES_EXTENSIONS = {
-  EPISODE: pending('V2.7 §7.4.2.1', 'Mandatory on Claim; URL pending MISS-01.'),
-  PATIENT_INVOICE: unresolved(
-    null,
-    'V2.7 §7.4.2.2 (OQ-PLN-02)',
-    'URL casing differs in V2.7.',
+  // Phase 5 (T120): synthetic simulated-only candidates, so the structural Claim builder can run on the simulator. The
+  // real URLs (and the casing of the patient-invoice one, OQ-PLN-02) come with MISS-01 (T095/T131): none is guessed.
+  EPISODE: unresolved(
+    'urn:ziyarati:simulated:extension-episode',
+    'V2.7 §7.4.2.1 (MISS-01)',
+    'Mandatory on Claim. Synthetic simulated-only URL; the NPHIES URL is PENDING MISS-01.',
   ),
-  PATIENT_SHARE: pending('V2.7 §3.5', 'URL pending MISS-01.'),
+  PATIENT_INVOICE: unresolved(
+    'urn:ziyarati:simulated:extension-patientinvoice',
+    'V2.7 §7.4.2.2 (OQ-PLN-02)',
+    'URL casing differs in V2.7. Synthetic simulated-only URL; no casing is chosen.',
+  ),
+  PATIENT_SHARE: unresolved(
+    'urn:ziyarati:simulated:extension-patientshare',
+    'V2.7 §3.5 (MISS-01)',
+    'Synthetic simulated-only URL; the NPHIES URL is PENDING MISS-01.',
+  ),
   ADJUDICATION_OUTCOME: pending(
     'V2.7 §6.2.6 (MISS-02)',
     'Codes pending MISS-02.',
@@ -209,6 +219,45 @@ export const NPHIES_CLAIM_ELEMENTS = {
     'V2.7 §6.7 (MISS-01)',
     'The provider-owned namespace of Claim.identifier is a business decision; this synthetic URN is simulated only.',
   ),
+  // Phase 5 (T120, T133): accident and claim sub-type candidates, simulated only.
+  ACCIDENT_TYPE_SYSTEM: unresolved(
+    'urn:ziyarati:simulated:accident-type',
+    'V2.7 §6.3.12 (MISS-02)',
+    'Synthetic simulated-only system of Claim.accident.type; the NPHIES system and codes are PENDING MISS-02.',
+  ),
+  CLAIM_SUBTYPE_SYSTEM: unresolved(
+    'urn:ziyarati:simulated:claim-subtype',
+    'V2.7 §9.19 (MISS-02)',
+    'Synthetic simulated-only system of Claim.subType; the NPHIES system is PENDING MISS-02.',
+  ),
+} as const;
+
+/**
+ * Emergency encounter (decision D-EMER-01, OD-06; V2.7 §9.19). Only the two codes V2.7 prints are confirmed. The extension
+ * URLs are synthetic simulated-only candidates (MISS-01), and every coded emergency field (triage category, arrival code,
+ * disposition) is absent on purpose: it waits for the official ValueSets (T134, MISS-02).
+ */
+export const NPHIES_EMERGENCY = {
+  CLAIM_SUBTYPE_EMR: confirmed(
+    'EMR',
+    'V2.7 §9.19',
+    'The Claim.subType of an emergency claim.',
+  ),
+  ENCOUNTER_CLASS_EMER: confirmed(
+    'EMER',
+    'V2.7 §9.19',
+    'The Encounter.class of an emergency encounter.',
+  ),
+  TRIAGE_DATE_EXTENSION: unresolved(
+    'urn:ziyarati:simulated:extension-triageDate',
+    'V2.7 §9.19 (MISS-01)',
+    'Synthetic simulated-only URL; the NPHIES URL is PENDING MISS-01.',
+  ),
+  EMERGENCY_SERVICE_START_EXTENSION: unresolved(
+    'urn:ziyarati:simulated:extension-emergencyServiceStart',
+    'V2.7 §9.19 (MISS-01)',
+    'Synthetic simulated-only URL; the NPHIES URL is PENDING MISS-01.',
+  ),
 } as const;
 
 /** Task codes and inputs (V2.7 §6.2.9 Table 13). The code system and literals are PENDING MISS-02. */
@@ -263,6 +312,7 @@ export const NPHIES_CONTRACT_GROUPS: Record<
   NPHIES_EXTENSIONS,
   NPHIES_CLAIM_TYPES,
   NPHIES_CLAIM_ELEMENTS,
+  NPHIES_EMERGENCY,
   NPHIES_TASK_ELEMENTS,
   NPHIES_PROFILE_VERSION_SUFFIX,
 };

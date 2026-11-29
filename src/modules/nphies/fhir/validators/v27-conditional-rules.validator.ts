@@ -37,6 +37,9 @@ export const EMPTY_HOOKS: V27Hooks = {
 type Json = Record<string, any>;
 
 const DAYS_SUPPLY = 'days-supply';
+/** The two codes V2.7 §9.19 prints for an emergency (also in the registry as NPHIES_EMERGENCY). */
+const EMERGENCY_SUBTYPE = 'EMR';
+const EMERGENCY_CLASS = 'EMER';
 
 function resourcesOf(bundle: Json): Json[] {
   return (Array.isArray(bundle.entry) ? bundle.entry : [])
@@ -210,19 +213,56 @@ export function validateV27ConditionalRules(
       add('attachment-size-with-url', 'V2.7 §3.4.1', path);
   }
 
-  // 7. An emergency encounter is refused until decision D-EMER-01 (T133).
+  // 7. Emergency encounter, decision D-EMER-01 (T133; V2.7 §9.19). Only the rules V2.7 states: an EMER encounter goes
+  //    with a Claim of subType EMR and the other way round; the period, the triage date and the emergency service start
+  //    are given to the second. The Professional-only rule needs the claim type literal, which is a registry candidate,
+  //    so the builder enforces it; no coded emergency field exists (T134).
+  const emergencyClaims = resources.filter(
+    (r) =>
+      r.resourceType === 'Claim' && codeOf(r.subType) === EMERGENCY_SUBTYPE,
+  );
+  const SECONDS = /T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+  let sawEmergencyEncounter = false;
   entries.forEach((e, i) => {
+    const enc = e.resource;
     if (
-      e.resource?.resourceType === 'Encounter' &&
-      e.resource?.class?.code === 'EMER'
+      enc?.resourceType !== 'Encounter' ||
+      enc?.class?.code !== EMERGENCY_CLASS
     ) {
+      return;
+    }
+    sawEmergencyEncounter = true;
+    const base = `Bundle.entry[${i}].resource`;
+    if (emergencyClaims.length === 0) {
       add(
-        'emergency-encounter-refused-until-D-EMER-01',
+        'emergency-encounter-needs-emr-subtype',
         'V2.7 §9.19',
-        `Bundle.entry[${i}].resource.class`,
+        `${base}.class`,
+      );
+    }
+    if (!SECONDS.test(String(enc.period?.start ?? ''))) {
+      add(
+        'emergency-period-to-the-second',
+        'V2.7 §9.19',
+        `${base}.period.start`,
+      );
+    }
+    const stamps: unknown[] = (
+      Array.isArray(enc.extension) ? enc.extension : []
+    )
+      .map((x: Json) => x?.valueDateTime)
+      .filter((v: unknown) => typeof v === 'string');
+    if (stamps.length < 2 || stamps.some((v) => !SECONDS.test(String(v)))) {
+      add(
+        'emergency-triage-and-service-start-to-the-second',
+        'V2.7 §9.19',
+        `${base}.extension`,
       );
     }
   });
+  if (emergencyClaims.length > 0 && !sawEmergencyEncounter) {
+    add('emr-subtype-needs-emergency-encounter', 'V2.7 §9.19', 'Claim.subType');
+  }
 
   return issues;
 }

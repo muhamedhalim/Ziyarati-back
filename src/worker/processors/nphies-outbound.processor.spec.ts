@@ -33,22 +33,28 @@ describe('NphiesOutboundProcessor (T081)', () => {
     const authorizations = {
       applyOutcomeForMessage: jest.fn().mockResolvedValue(undefined),
     };
+    const claims = {
+      applyOutcomeForMessage: jest.fn().mockResolvedValue(undefined),
+    };
     return {
       transmit,
       authz,
       eligibility,
       authorizations,
+      claims,
       proc: new NphiesOutboundProcessor(
         transmit as any,
         eligibility as any,
         authz as any,
         authorizations as any,
+        claims as any,
       ),
     };
   };
 
   it('authorises the tenant, then transmits by identifiers only', async () => {
-    const { proc, transmit, authz, eligibility, authorizations } = build();
+    const { proc, transmit, authz, eligibility, authorizations, claims } =
+      build();
     const data = { tenantId: T, messageId: M, correlationId: 'corr-1' };
     await proc.process(job(JOB.NPHIES_TRANSMIT, data));
     expect(authz.assertAuthorized).toHaveBeenCalledWith(
@@ -60,6 +66,8 @@ describe('NphiesOutboundProcessor (T081)', () => {
     expect(eligibility.applyOutcomeForMessage).toHaveBeenCalledWith(T, M);
     // and on the prior authorization that owns it, or that a cancel Task is about (T109)
     expect(authorizations.applyOutcomeForMessage).toHaveBeenCalledWith(T, M);
+    // and on the claim that owns it, or that a cancel Task is about (T121, T126)
+    expect(claims.applyOutcomeForMessage).toHaveBeenCalledWith(T, M);
   });
 
   it("a suspended tenant's job is refused before anything is read or sent", async () => {

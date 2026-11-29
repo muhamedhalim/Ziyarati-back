@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { ConfigService } from '@nestjs/config';
 import { CryptoModule } from '../../common/crypto/crypto.module';
+import { NphiesClaim } from '../../entities/Nphies/NphiesClaim';
 import { NphiesProviderCredential } from '../../entities/Nphies/NphiesProviderCredential';
 import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
 import {
@@ -50,6 +51,10 @@ import { CoverageService } from './coverage/coverage.service';
 import { NphiesAuthorizationController } from './authorization/authorization.controller';
 import { AuthorizationService } from './authorization/authorization.service';
 import { PreauthLinkService } from './authorization/preauth-link.service';
+import { AdjudicationService } from './claims/adjudication.service';
+import { ClaimSnapshotService } from './claims/claim-snapshot.service';
+import { NphiesClaimController } from './claims/claim.controller';
+import { ClaimService } from './claims/claim.service';
 import { NphiesEligibilityController } from './coverage/eligibility.controller';
 import { EligibilityService } from './coverage/eligibility.service';
 import { DiagnosisCodingValidator } from './claims/diagnosis-coding.validator';
@@ -89,6 +94,7 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
       InsuranceCoverage,
       NphiesEligibilityCheck,
       NphiesAuthorization,
+      NphiesClaim,
     ]),
     ActivityLogModule,
     CryptoModule,
@@ -101,6 +107,7 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     NphiesCoverageController,
     NphiesEligibilityController,
     NphiesAuthorizationController,
+    NphiesClaimController,
   ],
   providers: [
     NphiesEvidenceCipher,
@@ -178,6 +185,9 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     EligibilityService,
     AuthorizationService,
     PreauthLinkService,
+    ClaimSnapshotService,
+    AdjudicationService,
+    ClaimService,
   ],
   exports: [
     NphiesEvidenceCipher,
@@ -202,6 +212,9 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     EligibilityService,
     AuthorizationService,
     PreauthLinkService,
+    ClaimSnapshotService,
+    AdjudicationService,
+    ClaimService,
   ],
 })
 export class NphiesModule {}

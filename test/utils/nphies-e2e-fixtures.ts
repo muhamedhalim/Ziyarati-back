@@ -74,7 +74,7 @@ export async function mintToken(
   );
 }
 
-async function userWithRoles(
+export async function userWithRoles(
   e2e: E2eApp,
   tenantId: string,
   label: string,
@@ -221,7 +221,19 @@ export async function teardownNphiesWorld(
       `DELETE FROM outbox_jobs WHERE payload->>'tenantId' = ANY($1)`,
       [tenantIds],
     );
+    // Phase 5: claims first (a follow-up claim refers to its original), then the rest
+    await m.query(
+      `UPDATE nphies_claims SET related_claim_id = NULL WHERE "tenantId" = ANY($1)`,
+      [tenantIds],
+    );
     for (const table of [
+      'nphies_adjudication_items',
+      'nphies_adjudications',
+      'nphies_claim_items',
+      'nphies_claim_diagnoses',
+      'nphies_supporting_info',
+      'nphies_claims',
+      'nphies_code_mappings',
       'nphies_authorization_item_links',
       'nphies_adjudication_items',
       'nphies_adjudications',
