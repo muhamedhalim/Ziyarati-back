@@ -441,6 +441,7 @@ describe('NPHIES message flow — real Postgres + simulator', () => {
       const out = await transmit.transmit(tenantA, message.id);
       expect(out).toEqual({ result: 'SENT', state: 'OUTCOME_UNKNOWN' });
       gateway.setScenario(built.bundleId, 'complete');
+      await makeDue(message.id);
       const resend = await transmit.transmit(tenantA, message.id);
       expect(resend).toEqual({ result: 'SENT', state: 'DELIVERED' });
       const after = (
@@ -602,17 +603,29 @@ describe('NPHIES message flow — real Postgres + simulator', () => {
   });
 
   // ------------------------------------------------------------------ T088
+  /**
+   * `transmit` now rechecks the stored backoff itself (F-P3-07): an OUTCOME_UNKNOWN message is sent again only once its
+   * `next_attempt_at` has passed. These tests exercise recovery, not the backoff, so they move the due time instead of
+   * waiting. The backoff itself is pinned in `nphies-sweep-scheduler.real-data.spec.ts`.
+   */
+  const makeDue = (id: string) =>
+    ds.query(
+      `UPDATE nphies_messages SET next_attempt_at = now() - interval '1 minute' WHERE id = $1 AND state = 'OUTCOME_UNKNOWN'`,
+      [id],
+    );
   describe('recovery (T088)', () => {
     it('Q26: an outage over N cycles then recovery sends the same bytes each time and never regenerates', async () => {
       const { message, built } = await mkMessage();
       gateway.setScenario(built.bundleId, 'connection-reset');
       for (let i = 0; i < 2; i += 1) {
+        await makeDue(message.id);
         expect(await transmit.transmit(tenantA, message.id)).toEqual({
           result: 'SENT',
           state: 'OUTCOME_UNKNOWN',
         });
       }
       gateway.setScenario(built.bundleId, 'complete');
+      await makeDue(message.id);
       expect(await transmit.transmit(tenantA, message.id)).toEqual({
         result: 'SENT',
         state: 'DELIVERED',
@@ -642,7 +655,7 @@ describe('NPHIES message flow — real Postgres + simulator', () => {
         state = out.result === 'SENT' ? out.state : state;
         if (state === 'OUTCOME_UNKNOWN')
           await ds.query(
-            `UPDATE nphies_messages SET next_attempt_at = now() WHERE id = $1`,
+            `UPDATE nphies_messages SET next_attempt_at = now() - interval '1 minute' WHERE id = $1`,
             [message.id],
           );
       }
@@ -689,8 +702,9 @@ describe('NPHIES message flow — real Postgres + simulator', () => {
       await maintenance.sweep(new Date(Date.now() + 3600_000));
       gateway.setScenario(sending.built.bundleId, 'complete');
       gateway.setScenario(unknown.built.bundleId, 'complete');
-      await transmit.transmit(tenantA, sending.message.id);
-      await transmit.transmit(tenantA, unknown.message.id);
+      const afterBackoff = new Date(Date.now() + 2 * 3600_000);
+      await transmit.transmit(tenantA, sending.message.id, afterBackoff);
+      await transmit.transmit(tenantA, unknown.message.id, afterBackoff);
 
       expect(await snapshot()).toEqual(before);
       expect(

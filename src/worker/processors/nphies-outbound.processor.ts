@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job, UnrecoverableError } from 'bullmq';
 
+import { EligibilityService } from '../../modules/nphies/coverage/eligibility.service';
 import { NphiesTransmitService } from '../../modules/nphies/messaging/nphies-transmit.service';
 import { validateJobPayload } from '../../queue/job-payload-validator';
 import { JOB, QUEUE, workerConcurrency } from '../../queue/queue.constants';
@@ -27,6 +28,7 @@ export class NphiesOutboundProcessor extends WorkerHost {
 
   constructor(
     private readonly transmit: NphiesTransmitService,
+    private readonly eligibility: EligibilityService,
     private readonly authz: WorkerAuthorizationService,
   ) {
     super();
@@ -42,6 +44,13 @@ export class NphiesOutboundProcessor extends WorkerHost {
       job.data.tenantId,
       job.data.messageId,
     );
+    // Mirror the outcome on the eligibility check that owns this message, if any (never fails the job).
+    if (outcome.result === 'SENT') {
+      await this.eligibility.applyOutcomeForMessage(
+        job.data.tenantId,
+        job.data.messageId,
+      );
+    }
     this.logger.log(
       JSON.stringify({
         messageId: job.data.messageId,

@@ -104,6 +104,17 @@ export const NPHIES_IDENTIFIER_SYSTEMS = {
     'V2.7 §6.2.10, §6.2.12',
     'Printed in the sample message.',
   ),
+  // Candidates for the simulator only (T097/T098). The real systems come with the Profiles Excel and the code files.
+  PATIENT_IDENTIFIER: unresolved(
+    'urn:ziyarati:simulated:patient-identifier',
+    'V2.7 §6.2.5 (MISS-01, MISS-02, OQ-IDM-01)',
+    'Patient identifier system and type codes are PENDING; this synthetic URN is used only in simulated.',
+  ),
+  COVERAGE_MEMBER_ID: unresolved(
+    'urn:ziyarati:simulated:coverage-member-id',
+    'V2.7 §9.14 (MISS-01, MISS-02)',
+    'Coverage identifier system is PENDING; this synthetic URN is used only in simulated.',
+  ),
 } as const;
 
 /** Extensions and terminology whose URL V2.7 names but does not print in a form we can rely on. */
@@ -118,6 +129,10 @@ export const NPHIES_EXTENSIONS = {
   ADJUDICATION_OUTCOME: pending(
     'V2.7 §6.2.6 (MISS-02)',
     'Codes pending MISS-02.',
+  ),
+  NOT_IN_FORCE_REASON: pending(
+    'V2.7 §7.1.2.1 (MISS-01)',
+    'Extension URL pending the Profiles Excel; the parser reports the reason as absent until it is known (T102).',
   ),
   SITE_ELIGIBILITY_SYSTEM: confirmed(
     'http://nphies.sa/Terminology/CodeSystem/siteEligibility',

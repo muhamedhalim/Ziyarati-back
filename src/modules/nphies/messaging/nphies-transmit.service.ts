@@ -20,7 +20,10 @@ export const NPHIES_RESEND_CONFIG = Symbol('NPHIES_RESEND_CONFIG');
 export const NPHIES_HTTP_TIMEOUT = Symbol('NPHIES_HTTP_TIMEOUT');
 
 export type TransmitOutcome =
-  | { result: 'SKIPPED'; reason: 'NOT_CLAIMABLE' | 'NOT_FOUND' }
+  | {
+      result: 'SKIPPED';
+      reason: 'NOT_CLAIMABLE' | 'NOT_FOUND' | 'NOT_DUE' | 'RETRY_BUDGET_SPENT';
+    }
   | { result: 'HELD'; reason: string }
   | { result: 'SENT'; state: string };
 
@@ -59,6 +62,21 @@ export class NphiesTransmitService {
     if (!message) return { result: 'SKIPPED', reason: 'NOT_FOUND' };
     if (message.state !== 'READY' && message.state !== 'OUTCOME_UNKNOWN') {
       return { result: 'SKIPPED', reason: 'NOT_CLAIMABLE' };
+    }
+
+    // Eligibility and budget are rechecked HERE, from the row as it is now, before anything else. A stale or duplicate
+    // job (an older sweep slot, a redelivery) must neither send early nor spend a resend it does not have. These skips
+    // write nothing: no event, no attempt, no budget.
+    if (message.state === 'OUTCOME_UNKNOWN') {
+      if (message.attemptCount > this.resendConfig.maxResends) {
+        return { result: 'SKIPPED', reason: 'RETRY_BUDGET_SPENT' };
+      }
+      if (
+        !message.nextAttemptAt ||
+        message.nextAttemptAt.getTime() > now.getTime()
+      ) {
+        return { result: 'SKIPPED', reason: 'NOT_DUE' };
+      }
     }
 
     const gateway = this.gateways.resolve();

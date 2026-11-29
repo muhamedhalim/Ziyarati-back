@@ -34,6 +34,8 @@ import { NPHIES_GATEWAY_PROVIDERS } from './transport/nphies-gateway.provider.in
 import { HttpsNphiesGateway } from './transport/https-nphies.gateway';
 import { SimulatedNphiesGateway } from './transport/simulated-nphies.gateway';
 import { TransmitGuardService } from './transport/transmit-guard';
+import { InsuranceCoverage } from '../../entities/Nphies/InsuranceCoverage';
+import { NphiesEligibilityCheck } from '../../entities/Nphies/NphiesEligibilityCheck';
 import { NphiesCode } from '../../entities/Nphies/NphiesCode';
 import { NphiesCodeMapping } from '../../entities/Nphies/NphiesCodeMapping';
 import { NphiesCodeSystem } from '../../entities/Nphies/NphiesCodeSystem';
@@ -42,6 +44,10 @@ import { NphiesTenantPayer } from '../../entities/Nphies/NphiesTenantPayer';
 import { NphiesPractitionerIdentity } from '../../entities/Nphies/NphiesPractitionerIdentity';
 import { NphiesProviderProfile } from '../../entities/Nphies/NphiesProviderProfile';
 import { ActivityLogModule } from '../activity-log/activity-log.module';
+import { NphiesCoverageController } from './coverage/coverage.controller';
+import { CoverageService } from './coverage/coverage.service';
+import { NphiesEligibilityController } from './coverage/eligibility.controller';
+import { EligibilityService } from './coverage/eligibility.service';
 import { DiagnosisCodingValidator } from './claims/diagnosis-coding.validator';
 import { NphiesCodeListImportService } from './config/code-list-import.service';
 import { NphiesCodeMappingService } from './config/code-mapping.service';
@@ -63,7 +69,7 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
  * - `transport/`     the gateway provider and mTLS transport
  *
  * Nothing here contacts NPHIES. The feature stays off by default (`NPHIES_ENVIRONMENT=disabled`).
- * The only routes today are the two super-admin-only platform routes of T046.
+ * Routes: the platform and credential routes, the coverage routes (T096) and the eligibility routes (T099, T101).
  */
 @Module({
   imports: [
@@ -76,6 +82,8 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
       NphiesCodeSystem,
       NphiesCode,
       NphiesCodeMapping,
+      InsuranceCoverage,
+      NphiesEligibilityCheck,
     ]),
     ActivityLogModule,
     CryptoModule,
@@ -85,6 +93,8 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     PlatformNphiesController,
     NphiesCredentialController,
     PlatformNphiesCredentialController,
+    NphiesCoverageController,
+    NphiesEligibilityController,
   ],
   providers: [
     NphiesEvidenceCipher,
@@ -158,6 +168,8 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     NphiesCodeListImportService,
     NphiesCodeMappingService,
     DiagnosisCodingValidator,
+    CoverageService,
+    EligibilityService,
   ],
   exports: [
     NphiesEvidenceCipher,
@@ -178,6 +190,8 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     NphiesCodeListImportService,
     NphiesCodeMappingService,
     DiagnosisCodingValidator,
+    CoverageService,
+    EligibilityService,
   ],
 })
 export class NphiesModule {}

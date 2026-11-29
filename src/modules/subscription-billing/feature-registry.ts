@@ -321,11 +321,8 @@ export const FEATURE_REGISTRY: Record<FeatureKey, FeatureSpec> = {
     // OFF for every tenant and branch until a super-admin grants it.
     defaultEnabled: false,
     visibility: 'internal',
-    // TEMPORARY: the NPHIES module has no route yet (task T024 created the empty module). The
-    // first controller (Phase 3) carries `@RequireFeature(FeatureKey.NPHIES)` and removes this
-    // flag in the same change, so the orphan check in controller-entitlement-coverage.spec.ts
-    // applies from then on.
-    serviceEnforced: true,
+    // Enforced on the route: every NPHIES controller carries `@RequireFeature(FeatureKey.NPHIES)` (T065, T096, T099),
+    // so the orphan check in controller-entitlement-coverage.spec.ts applies. The worker also checks it at send time.
     dependsOn: [],
   },
 

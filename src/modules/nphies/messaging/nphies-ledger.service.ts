@@ -241,6 +241,18 @@ export class NphiesLedgerService {
     return Buffer.from(await this.evidenceCipher.readBody(row), 'utf8');
   }
 
+  /** The stored response bytes of a message, decrypted in memory, or null when none was recorded. Never logged. */
+  async loadResponseBytes(
+    tenantId: string,
+    messageId: string,
+  ): Promise<Buffer | null> {
+    const row = await this.dataSource
+      .getRepository(NphiesExchangeEvidence)
+      .findOne({ where: { tenantId, messageId, kind: 'RESPONSE' } });
+    if (!row) return null;
+    return Buffer.from(await this.evidenceCipher.readBody(row), 'utf8');
+  }
+
   /**
    * Applies the outcome of one transmit to a message that is SENDING. NO_RESPONSE and any response that cannot be
    * understood (unknown response code, unrecognised business content) become OUTCOME_UNKNOWN, never DELIVERED (XCIX).

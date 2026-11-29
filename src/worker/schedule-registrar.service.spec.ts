@@ -63,6 +63,22 @@ describe('ScheduleRegistrarService', () => {
     );
   });
 
+  it('registers the NPHIES outcome-unknown sweep, system payload, every minute (F-P3-07)', async () => {
+    await service.onApplicationBootstrap();
+
+    const calls = queue.addRepeatable.mock.calls.filter(
+      ([, name]) => name === JOB.NPHIES_OUTCOME_UNKNOWN_SWEEP,
+    );
+    expect(calls).toEqual([
+      [
+        QUEUE.NPHIES_MAINTENANCE,
+        JOB.NPHIES_OUTCOME_UNKNOWN_SWEEP,
+        { tenantId: null },
+        '* * * * *',
+      ],
+    ]);
+  });
+
   it('does not throw when the queue is unreachable (fail-soft boot)', async () => {
     queue.addRepeatable.mockRejectedValue(new Error('ECONNREFUSED'));
     await expect(service.onApplicationBootstrap()).resolves.toBeUndefined();

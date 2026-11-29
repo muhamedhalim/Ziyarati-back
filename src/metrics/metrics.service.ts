@@ -235,6 +235,13 @@ export class MetricsService {
     registers: [this.registry],
   });
 
+  private readonly nphiesSweepRuns = new Counter({
+    name: 'nphies_outcome_unknown_sweep_runs_total',
+    help: 'NPHIES outcome-unknown sweep runs, by result.',
+    labelNames: ['result'] as const,
+    registers: [this.registry],
+  });
+
   /**
    * Sends whose outcome is unknown (timeout after connect, 5xx, 2xx without an
    * id). Never auto-resent. Closed label sets: provider, flow.
@@ -500,6 +507,13 @@ export class MetricsService {
     stage: 'pre_ai' | 'pre_send',
   ): void {
     this.whatsappAiDecisions.inc({ decision, reason, stage });
+  }
+
+  /** NPHIES outcome-unknown sweep runs by result (spec 020, F-P3-07). Closed label set, no tenant, no identifiers. */
+  recordNphiesSweepRun(
+    result: 'completed' | 'skipped_locked' | 'lock_lost' | 'failed',
+  ): void {
+    this.nphiesSweepRuns.inc({ result });
   }
 
   recordOutcomeUnknown(provider: 'meta', flow: string): void {

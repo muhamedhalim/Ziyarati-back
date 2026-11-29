@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
@@ -6,13 +6,24 @@ import { JOB, QUEUE } from '../../../queue/queue.constants';
 import { NphiesCredentialService } from '../config/credential.service';
 import { TransmitGuardService } from '../transport/transmit-guard';
 import { NphiesLedgerService } from './nphies-ledger.service';
-import { DEFAULT_RESEND_CONFIG, resendDelayMs } from './resend-policy';
+import { NPHIES_RESEND_CONFIG } from './nphies-transmit.service';
+import {
+  DEFAULT_RESEND_CONFIG,
+  decideAfterUnknown,
+  kindOfEvent,
+  resendDelayMs,
+} from './resend-policy';
+import type { ResendConfig } from './resend-policy';
 
 export interface SweepReport {
   recoveredStuck: number;
   enqueued: number;
   heldStillBlocked: number;
   credentialsWiped: number;
+  /** OUTCOME_UNKNOWN rows whose resend budget was already spent (a crash after the last attempt): stalled, not resent. */
+  stalledBudgetSpent: number;
+  /** Set only when the run stopped early because its lock was lost. The rows left are picked up by the next run. */
+  lockLost?: true;
 }
 
 export const SWEEP_SLOT_MS = 5 * 60_000;
@@ -39,11 +50,22 @@ export class NphiesMaintenanceService {
     private readonly ledger: NphiesLedgerService,
     private readonly guard: TransmitGuardService,
     private readonly credentials: NphiesCredentialService,
+    @Optional()
+    @Inject(NPHIES_RESEND_CONFIG)
+    private readonly resendConfig: ResendConfig = DEFAULT_RESEND_CONFIG,
   ) {}
 
+  /**
+   * `keepAlive` renews the caller's lock between rows and returns false once the lock is lost; the sweep then stops
+   * without error (nothing is half-done: every row is one idempotent enqueue).
+   */
   async sweep(
     now: Date = new Date(),
-    opts: { stuckAfterMs?: number; batch?: number } = {},
+    opts: {
+      stuckAfterMs?: number;
+      batch?: number;
+      keepAlive?: () => Promise<boolean>;
+    } = {},
   ): Promise<SweepReport> {
     const stuckAfterMs = opts.stuckAfterMs ?? 10 * 60_000;
     const batch = opts.batch ?? 100;
@@ -52,6 +74,7 @@ export class NphiesMaintenanceService {
       enqueued: 0,
       heldStillBlocked: 0,
       credentialsWiped: 0,
+      stalledBudgetSpent: 0,
     };
 
     report.recoveredStuck = await this.ledger.recoverStuckSending(
@@ -65,8 +88,10 @@ export class NphiesMaintenanceService {
       provider_profile_id: string;
       attempt_count: number;
       correlation_id: string | null;
+      state: string;
+      event_code: string;
     }> = await this.dataSource.query(
-      `SELECT m.id, m."tenantId", m.provider_profile_id, m.attempt_count, m.correlation_id
+      `SELECT m.id, m."tenantId", m.provider_profile_id, m.attempt_count, m.correlation_id, m.state, m.event_code
            FROM nphies_messages m
           WHERE m.direction = 'OUTBOUND'
             AND ( (m.state = 'OUTCOME_UNKNOWN' AND m.next_attempt_at IS NOT NULL AND m.next_attempt_at <= $1)
@@ -81,6 +106,35 @@ export class NphiesMaintenanceService {
 
     const slot = Math.floor(now.getTime() / SWEEP_SLOT_MS);
     for (const row of due) {
+      if (opts.keepAlive && !(await opts.keepAlive())) {
+        report.lockLost = true;
+        break;
+      }
+      // Budget recheck BEFORE the guard and before any enqueue: 1 initial attempt + maxResends resends have been made.
+      // Such a row is never sent again. If the policy says the message is finished, it becomes STALLED (terminal);
+      // otherwise (a kind with a later poll or status step) it is left as it is for that worker.
+      if (
+        row.state === 'OUTCOME_UNKNOWN' &&
+        row.attempt_count > this.resendConfig.maxResends
+      ) {
+        const next = decideAfterUnknown(
+          kindOfEvent(row.event_code),
+          {
+            resendsDone: Math.max(0, row.attempt_count - 1),
+            focusedPollDone: false,
+            statusCheckDone: false,
+            messageAgeSeconds: 0,
+          },
+          this.resendConfig,
+        );
+        if (
+          next.action === 'STALLED' &&
+          (await this.ledger.markStalled(row.tenantId, row.id, next.reason))
+        ) {
+          report.stalledBudgetSpent += 1;
+        }
+        continue;
+      }
       const decision = await this.guard.check(
         row.tenantId,
         row.provider_profile_id,
