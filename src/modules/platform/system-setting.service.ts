@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 
 import { SystemSetting } from '../../entities/System&Lookup/SystemSetting';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
@@ -58,15 +58,20 @@ export class SystemSettingService {
   /**
    * Read a typed setting. Returns the registry default if the key has no row
    * yet. Cached for 30 s to avoid per-request DB pressure from guards.
+   *
+   * FND-047: pass `manager` when calling from inside an open transaction. A
+   * cache miss then reads on that connection; borrowing a second one starves
+   * the pool once every connection is held by a transaction waiting on it.
    */
-  async getTyped<T>(key: SettingKey): Promise<T> {
+  async getTyped<T>(key: SettingKey, manager?: EntityManager): Promise<T> {
     const cached = this.typedCache.get(key);
     if (cached && cached.expiresAt > Date.now()) {
       return cached.value as T;
     }
 
     const def = SETTINGS_REGISTRY[key];
-    const row = await this.settings.findOne({ where: { key } });
+    const repo = manager ? manager.getRepository(SystemSetting) : this.settings;
+    const row = await repo.findOne({ where: { key } });
     const value = (row?.value ?? def.default) as T;
 
     this.typedCache.set(key, {

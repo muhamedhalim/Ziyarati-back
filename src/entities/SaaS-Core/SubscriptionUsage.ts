@@ -35,6 +35,10 @@ export class SubscriptionUsage {
   @Column({ default: 0 })
   campaigns_used!: number;
 
+  /** Invoices issued this month; a voided invoice stays counted. */
+  @Column({ default: 0 })
+  invoices_used!: number;
+
   @Column({ type: 'timestamptz', nullable: true })
   updated_at?: Date;
 }

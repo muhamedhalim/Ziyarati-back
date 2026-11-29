@@ -33,6 +33,17 @@ describe('SystemSettingService', () => {
 
   afterEach(() => jest.clearAllMocks());
 
+  it('getTyped with a manager reads on it, never on a second pool connection', async () => {
+    const inTransaction = createMockRepository();
+    inTransaction.findOne.mockResolvedValue({ value: 7 });
+    const manager = { getRepository: jest.fn(() => inTransaction) };
+
+    await expect(
+      service.getTyped(SettingKey.TENANT_QUOTA_GB, manager as any),
+    ).resolves.toBe(7);
+    expect(settings.findOne).not.toHaveBeenCalled();
+  });
+
   // FND-015 — upsertByKey previously wrote NO audit entry and captured no
   // actor. It now records at the service seam so no controller can bypass it.
   it('FND-015: audits a successful upsertByKey with the acting super admin and the before/after value', async () => {

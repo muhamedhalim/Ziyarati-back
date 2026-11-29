@@ -7,8 +7,8 @@
  * plan's limits, itemised, never reset. Proven here against real rows:
  *   - the quote is derived from the clinic's own records (never a client number);
  *   - metered usage is the LOWER of the platform meter and the exact in-window
- *     figure (never overcharge); counts are capped at what was created in the
- *     window (what the clinic already had is not billed);
+ *     figure (never overcharge); capacity over the plan is never charged (the
+ *     activation gate blocks it), though older invoices that did still settle;
  *   - another clinic's rows never leak in; the trial is billed once;
  *   - the lines must add up to the invoice;
  *   - paying the INITIAL invoice closes the running trial and grants the paid
@@ -26,9 +26,13 @@ import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 
 import { SettingKey } from '../../src/modules/platform/settings.registry';
-import { TrialUsageService } from '../../src/modules/subscription-billing/trial-usage.service';
+import {
+  TrialUsageService,
+  type ActivationQuote,
+} from '../../src/modules/subscription-billing/trial-usage.service';
 import { TenantTrialService } from '../../src/modules/subscription-billing/tenant-trial.service';
 import { InvoiceSettlementService } from '../../src/modules/subscription-billing/invoice-settlement.service';
+import { PlanFitService } from '../../src/modules/subscription-billing/plan-fit.service';
 import { TenantEntitlementLedgerService } from '../../src/modules/subscription-billing/tenant-entitlement-ledger.service';
 import {
   insertInvoiceLines,
@@ -327,35 +331,17 @@ describe('activation quote — real database', () => {
     expect(q.totalMinor).toBe(10000);
   });
 
-  it_('counts are billed only for what was created inside the trial window', async () => {
+  it_('never charges for capacity over the plan: the activation gate blocks it instead', async () => {
     const t = await seedClinic();
     const plan = await seedPlan({ max_customers: 10 });
     await price('customers', 1, 300, 'SAR', 'capacity');
-    await customers(t, 6, at(-30)); // already had these before the window
-    await customers(t, 9, at(4)); // added during the trial → 15 live, 5 over the limit
-    const q = await usage.quote(t, plan, NOW);
-    expect(q.lines).toHaveLength(1);
-    expect(q.lines[0]).toMatchObject({
-      itemKey: 'customers',
-      kind: 'capacity',
-      used: 15,
-      included: 10,
-      overage: 5,
-      units: 5,
-      amountMinor: 1500,
-    });
-    expect(q.totalMinor).toBe(10000 + 1500);
-  });
-
-  it_('a clinic that arrived over the limit and added nothing pays nothing for it', async () => {
-    const t = await seedClinic();
-    const plan = await seedPlan({ max_customers: 10 });
-    await price('customers', 1, 300, 'SAR', 'capacity');
-    await customers(t, 40, at(-30));
+    await customers(t, 15, at(4));
     const q = await usage.quote(t, plan, NOW);
     expect(q.lines).toEqual([]);
+    expect(q.notCharged).toEqual([]);
     expect(q.totalMinor).toBe(10000);
   });
+
 
   it_('an unlimited plan column is never measured or charged', async () => {
     const t = await seedClinic();
@@ -367,12 +353,13 @@ describe('activation quote — real database', () => {
 
   it_('lists an over-limit item with no catalog price as not charged', async () => {
     const t = await seedClinic();
-    const plan = await seedPlan({ max_customers: 5 });
-    await customers(t, 8, at(3));
+    const plan = await seedPlan({ max_ai_tokens: 5_000 });
+    await meter(t, '2026-11', { ai: 8_000 });
+    await aiMessage(t, 8_000, at(3));
     const q = await usage.quote(t, plan, NOW);
     expect(q.lines).toEqual([]);
     expect(q.notCharged).toEqual([
-      { itemKey: 'customers', overage: 3, reason: 'NO_PRICE' },
+      { itemKey: 'AI_TOKENS', overage: 3_000, reason: 'NO_PRICE' },
     ]);
     expect(q.totalMinor).toBe(10000);
   });
@@ -380,18 +367,19 @@ describe('activation quote — real database', () => {
   it_('another clinic records never leak into the quote', async () => {
     const mine = await seedClinic();
     const other = await seedClinic();
-    const plan = await seedPlan({ max_customers: 5 });
-    await price('customers', 1, 300, 'SAR', 'capacity');
-    await customers(other, 30, at(3));
+    const plan = await seedPlan({ max_ai_tokens: 5_000 });
+    await price('AI_TOKENS', 1000, 500);
     await meter(other, '2026-11', { ai: 99_999 });
+    await aiMessage(other, 99_999, at(3));
     expect((await usage.quote(mine, plan, NOW)).lines).toEqual([]);
   });
 
   it_('is billed once: a clinic that already paid for anything pays the plan price alone', async () => {
     const t = await seedClinic();
-    const plan = await seedPlan({ max_customers: 5 });
-    await price('customers', 1, 300, 'SAR', 'capacity');
-    await customers(t, 20, at(3));
+    const plan = await seedPlan({ max_ai_tokens: 5_000 });
+    await price('AI_TOKENS', 1000, 500);
+    await meter(t, '2026-11', { ai: 20_000 });
+    await aiMessage(t, 20_000, at(3));
     const sub = await insert('subscriptions', {
       tenantId: t,
       planId: plan.id,
@@ -416,24 +404,51 @@ describe('activation quote — real database', () => {
 
   it_('a spent window is measured to its end, not to now', async () => {
     const t = await seedClinic({ startsAt: T0, endsAt: at(14) });
-    const plan = await seedPlan({ max_customers: 5 });
-    await price('customers', 1, 300, 'SAR', 'capacity');
-    await customers(t, 4, at(5));
-    await customers(t, 4, at(20)); // created after the window ended
+    const plan = await seedPlan({ max_ai_tokens: 5_000 });
+    await price('AI_TOKENS', 1000, 500);
+    await meter(t, '2026-11', { ai: 50_000 });
+    await aiMessage(t, 8_000, at(5));
+    await aiMessage(t, 9_000, at(20)); // after the window ended
     const q = await usage.quote(t, plan, at(40));
     expect(q.trial?.measuredUntil).toBe(at(14).toISOString());
-    // 8 live − 5 = 3 over, but only the 4 created inside the window can be billed → 3
-    expect(q.lines[0]).toMatchObject({ overage: 3 });
+    expect(q.lines[0]).toMatchObject({ used: 8_000, overage: 3_000 });
   });
 });
+
+/**
+ * An invoice as issued BEFORE the activation gate: plan price plus 5 patients of
+ * capacity. New quotes never produce this, but open ones still settle.
+ */
+function legacyQuote(plan: SubscriptionPlan): ActivationQuote {
+  return {
+    plan: { id: plan.id, name: plan.name, priceMinor: 10000 },
+    currency: 'SAR',
+    trial: null,
+    overageSkipped: null,
+    lines: [
+      {
+        itemKey: 'customers',
+        kind: 'capacity',
+        used: 15,
+        included: 10,
+        overage: 5,
+        units: 5,
+        unitSize: 1,
+        unitPriceMinor: 300,
+        amountMinor: 1500,
+      },
+    ],
+    notCharged: [],
+    overageMinor: 1500,
+    totalMinor: 11500,
+  };
+}
 
 describe('invoice lines — real database', () => {
   it_('are written with the invoice, add up to it, and are read back per tenant', async () => {
     const t = await seedClinic();
     const plan = await seedPlan({ max_customers: 10 });
-    await price('customers', 1, 300, 'SAR', 'capacity');
-    await customers(t, 15, at(4));
-    const q = await usage.quote(t, plan, NOW);
+    const q = legacyQuote(plan);
     const amount = (q.totalMinor / 100).toFixed(2);
     const sub = await insert('subscriptions', {
       tenantId: t,
@@ -513,15 +528,15 @@ describe('paying the first invoice — real settlement', () => {
       undefined, // reconciliation queue
       tenantTrial,
       ledger,
+      // The real fit check, on the real rows; only the storage quota is fixed.
+      new PlanFitService(ds, { getTyped: async () => 100 } as never),
     );
   }
 
   async function pendingActivation() {
     const t = await seedClinic();
     const plan = await seedPlan({ max_customers: 10 });
-    await price('customers', 1, 300, 'SAR', 'capacity');
-    await customers(t, 15, at(4));
-    const q = await usage.quote(t, plan, NOW);
+    const q = legacyQuote(plan);
     const amount = (q.totalMinor / 100).toFixed(2);
     const sub = await insert('subscriptions', {
       tenantId: t,

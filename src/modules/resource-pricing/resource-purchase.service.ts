@@ -36,7 +36,12 @@ const PG_UNIQUE_VIOLATION = '23505';
  * the server-measured storage ledger (never a client-declared size). Credit
  * add-ons are absent — their usage comes from `GET /usage/breakdown`.
  */
-const CAPACITY_USAGE_KEYS = ['branches', 'employees', 'storageBytes'] as const;
+const CAPACITY_USAGE_KEYS = [
+  'branches',
+  'employees',
+  'storageBytes',
+  'whatsappNumbers',
+] as const;
 
 export interface PurchasePreview {
   itemKey: string;

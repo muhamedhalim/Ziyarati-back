@@ -55,6 +55,10 @@ export const PLATFORM_ADMIN_AUDIT_ACTION = {
   // void/refunded, or the subscription is cancelled/suspended). Money moved;
   // an operator must decide — usually a refund.
   SUBSCRIPTION_PAYMENT_UNAPPLIED: 'subscription.payment_unapplied',
+  /** Captured and booked, but the clinic's usage no longer fits the plan. */
+  SUBSCRIPTION_PAYMENT_HELD: 'subscription.payment_held',
+  /** A held payment applied once the clinic fit the plan. */
+  SUBSCRIPTION_HELD_PAYMENT_APPLIED: 'subscription.held_payment_applied',
   // A paid-plan subscription cancelled by the system because its first payment never came.
   SUBSCRIPTION_PENDING_PAYMENT_EXPIRED: 'subscription.pending_payment_expired',
   // A downgrade scheduled for the end of the term, applied there by the system

@@ -1133,11 +1133,18 @@ export class AppointmentsService {
     id: string,
     dto: CancelAppointmentDto,
     origin: AppointmentActionOrigin = AppointmentActionOrigin.STAFF,
+    options: { upcomingOnly?: boolean } = {},
   ): Promise<Appointment> {
     let previousStatus: AppointmentStatus | undefined;
     let bookedAt: Date | undefined;
     await this.dataSource.transaction(async (manager) => {
       const appointment = await this.loadForWrite(manager, tenantId, id);
+
+      if (options.upcomingOnly && !(appointment.start_at > new Date())) {
+        throw new AppError(ErrorCode.FORBIDDEN, {
+          message: 'Only an upcoming appointment can be cancelled now',
+        });
+      }
 
       if (TERMINAL_STATUSES.includes(appointment.status)) {
         throw new AppError(ErrorCode.CONFLICT, {

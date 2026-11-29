@@ -43,8 +43,8 @@ import { FeatureKey, RESOURCE_LIMIT_FEATURE } from '../subscription-billing/feat
  * this registry has no notion of "V1 vs V2" at all, only genuinely
  * structural blocks (`eligibility: 'blocked'`).
  *
- * The 8 reporting-only `ResourceMetric` entries (`aiRequests`,
- * `crmContacts`, `conversations`, `apiCalls`, `emails`, `invoices`,
+ * The 7 reporting-only `ResourceMetric` entries (`aiRequests`,
+ * `crmContacts`, `conversations`, `apiCalls`, `emails`,
  * `payments`, `transactions`) are not represented here — not even as a
  * `blocked` row. They refuse nothing at any mutation seam by deliberate,
  * reviewed design; selling one would first require adding real enforcement,
@@ -72,8 +72,10 @@ export type UnitLabel =
   | 'message'
   | 'appointment'
   | 'campaign'
+  | 'invoice'
   | 'branch'
   | 'seat'
+  | 'whatsapp_number'
   | 'customer'
   | 'knowledge_base_file'
   | 'megabyte';
@@ -201,6 +203,13 @@ export const SELLABLE_RESOURCE_REGISTRY: readonly SellableResourceSpec[] = [
     1,
     'campaigns/campaign.service.ts:64 (via UsageService.incrementIfWithinLimit)',
   ),
+  creditItem(
+    USAGE_METRIC.INVOICES,
+    FeatureKey.PAYMENTS,
+    'invoice',
+    1,
+    'payments/invoice-meter.ts:consumeInvoiceUnit, from InvoiceService.create and VisitCheckoutService (via UsageService.incrementIfWithinLimit)',
+  ),
 
   // ── Capacity — permanent additive deltas, independent of the plan
   // (plan §6 decision 2) ──────────────────────────────────────────────────
@@ -213,6 +222,11 @@ export const SELLABLE_RESOURCE_REGISTRY: readonly SellableResourceSpec[] = [
     'employees',
     'seat',
     'staff/staff.service.ts:412 + auth/auth.service.ts:235 (via UsageService.assertUserSeatWithinLimit)',
+  ),
+  capacityItem(
+    'whatsappNumbers',
+    'whatsapp_number',
+    'whatsapp/whatsapp-account.service.ts:create + whatsapp/meta/meta-embedded-signup.service.ts:persist (via UsageService.withCountCap)',
   ),
   capacityItem(
     'customers',
@@ -281,7 +295,9 @@ export const OFFERED_ADDON_ITEM_KEYS = [
   'branches',
   USAGE_METRIC.CAMPAIGNS,
   'employees',
+  USAGE_METRIC.INVOICES,
   'storageBytes',
+  'whatsappNumbers',
 ] as const;
 export type OfferedAddonItemKey = (typeof OFFERED_ADDON_ITEM_KEYS)[number];
 
@@ -301,12 +317,25 @@ export const BYTES_PER_GB = 1_073_741_824;
  */
 export const ADDON_PACKAGE_UNIT: Record<
   OfferedAddonItemKey,
-  { unit: 'token' | 'appointment' | 'branch' | 'campaign' | 'seat' | 'gigabyte'; rawUnitsPerQuantity: number }
+  {
+    unit:
+      | 'token'
+      | 'appointment'
+      | 'branch'
+      | 'campaign'
+      | 'seat'
+      | 'invoice'
+      | 'gigabyte'
+      | 'whatsapp_number';
+    rawUnitsPerQuantity: number;
+  }
 > = {
   [USAGE_METRIC.AI_TOKENS]: { unit: 'token', rawUnitsPerQuantity: 1 },
   [USAGE_METRIC.APPOINTMENTS]: { unit: 'appointment', rawUnitsPerQuantity: 1 },
   branches: { unit: 'branch', rawUnitsPerQuantity: 1 },
   [USAGE_METRIC.CAMPAIGNS]: { unit: 'campaign', rawUnitsPerQuantity: 1 },
   employees: { unit: 'seat', rawUnitsPerQuantity: 1 },
+  [USAGE_METRIC.INVOICES]: { unit: 'invoice', rawUnitsPerQuantity: 1 },
   storageBytes: { unit: 'gigabyte', rawUnitsPerQuantity: BYTES_PER_GB },
+  whatsappNumbers: { unit: 'whatsapp_number', rawUnitsPerQuantity: 1 },
 };

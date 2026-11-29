@@ -8,6 +8,7 @@ export const USAGE_METRIC = {
   WHATSAPP_MESSAGES: 'WHATSAPP_MESSAGES',
   APPOINTMENTS: 'APPOINTMENTS',
   CAMPAIGNS: 'CAMPAIGNS',
+  INVOICES: 'INVOICES',
 } as const;
 
 export type UsageMetric = (typeof USAGE_METRIC)[keyof typeof USAGE_METRIC];
@@ -18,13 +19,15 @@ interface MetricMapping {
     | 'ai_tokens_used'
     | 'whatsapp_messages_used'
     | 'appointments_used'
-    | 'campaigns_used';
+    | 'campaigns_used'
+    | 'invoices_used';
   /** Limit column on `subscription_plans` (null = no limit defined). */
   limitColumn:
     | 'max_ai_tokens'
     | 'max_whatsapp_messages'
     | 'max_appointments'
-    | 'max_campaigns';
+    | 'max_campaigns'
+    | 'max_invoices';
   /** bigint columns are stored/returned as strings by pg. */
   isBigInt: boolean;
 }
@@ -48,6 +51,12 @@ export const USAGE_METRIC_MAP: Record<UsageMetric, MetricMapping> = {
   [USAGE_METRIC.CAMPAIGNS]: {
     usageColumn: 'campaigns_used',
     limitColumn: 'max_campaigns',
+    isBigInt: false,
+  },
+  // Invoices issued in the month. Voiding one does not give the unit back.
+  [USAGE_METRIC.INVOICES]: {
+    usageColumn: 'invoices_used',
+    limitColumn: 'max_invoices',
     isBigInt: false,
   },
 };
@@ -97,11 +106,11 @@ export const RESOURCE_LIMIT_MAP = {
   conversations: 'max_conversations',
   employees: 'max_users',
   branches: 'max_branches',
+  whatsappNumbers: 'max_whatsapp_numbers',
   storageBytes: 'max_storage_bytes',
   uploadedFiles: 'max_uploaded_files',
   apiCalls: 'max_api_calls',
   emails: 'max_emails',
-  invoices: 'max_invoices',
   payments: 'max_payments',
   transactions: 'max_transactions',
   knowledgeBaseFiles: 'max_knowledge_base_files',
@@ -117,6 +126,7 @@ export const METERED_BREAKDOWN_KEY = {
   whatsappMessages: 'whatsappMessages',
   appointments: 'appointments',
   campaigns: 'campaigns',
+  invoices: 'invoices',
 } as const;
 
 export type MeteredMetric = keyof typeof METERED_BREAKDOWN_KEY;

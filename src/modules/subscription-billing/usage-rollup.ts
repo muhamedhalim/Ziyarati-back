@@ -24,12 +24,13 @@ export const METERED_USAGE_COLUMNS = [
   'whatsapp_messages_used',
   'appointments_used',
   'campaigns_used',
+  'invoices_used',
 ] as const;
 
 export type MeteredUsageColumn = (typeof METERED_USAGE_COLUMNS)[number];
 
 /**
- * A derived table with one row per clinic for the month, with the four meter columns resolved as
+ * A derived table with one row per clinic for the month, with the meter columns resolved as
  * above. `periodParam` is a SQL parameter placeholder such as `$1` (never a spliced value).
  */
 export function monthlyUsagePerClinic(periodParam: string): string {

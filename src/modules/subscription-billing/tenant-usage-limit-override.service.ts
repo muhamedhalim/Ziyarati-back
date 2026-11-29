@@ -17,6 +17,28 @@ export interface GrantUsageLimitOverrideInput {
 }
 
 /**
+ * The tenant's active, time-valid override for a metric. Also read by the
+ * plan-fit check, so both pick the same row.
+ */
+export async function findActiveOverride(
+  repo: Repository<TenantUsageLimitOverride>,
+  tenantId: string,
+  metric: UsageMetric | string,
+): Promise<TenantUsageLimitOverride | null> {
+  const rows = await repo.find({
+    where: {
+      tenant: { id: tenantId },
+      metric,
+      is_active: true,
+      expires_at: Or(IsNull(), MoreThan(new Date())),
+    },
+    order: { created_at: 'DESC' },
+    take: 1,
+  });
+  return rows[0] ?? null;
+}
+
+/**
  * Per-tenant usage-limit overrides (`tenant_usage_limit_overrides`) — the
  * `FeatureFlag` equivalent for metered usage limits. Consulted by
  * `UsageService` alongside the plan limit; never a source of truth on its own.
@@ -40,17 +62,7 @@ export class TenantUsageLimitOverrideService {
     const repo = manager
       ? manager.getRepository(TenantUsageLimitOverride)
       : this.overrides;
-    const rows = await repo.find({
-      where: {
-        tenant: { id: tenantId },
-        metric,
-        is_active: true,
-        expires_at: Or(IsNull(), MoreThan(new Date())),
-      },
-      order: { created_at: 'DESC' },
-      take: 1,
-    });
-    return rows[0] ?? null;
+    return findActiveOverride(repo, tenantId, metric);
   }
 
   /**

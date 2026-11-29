@@ -17,6 +17,7 @@ import {
   createMockConfigService,
   MockRepository,
 } from '../../../../test/utils/mock-factories';
+import { UsageService } from '../../subscription-billing/usage.service';
 
 const TENANT = 't1';
 const APP_ID = 'app-123';
@@ -37,6 +38,10 @@ describe('MetaEmbeddedSignupService', () => {
   };
   let encryption: { encrypt: jest.Mock; decrypt: jest.Mock };
   let queue: { enqueueWhatsappCoexistenceSync: jest.Mock };
+  let usage: {
+    withCountCap: jest.Mock;
+    assertResourceWithinLimit: jest.Mock;
+  };
 
   beforeEach(async () => {
     accounts = createMockRepository();
@@ -79,6 +84,19 @@ describe('MetaEmbeddedSignupService', () => {
       enqueueWhatsappCoexistenceSync: jest.fn().mockResolvedValue(undefined),
     };
 
+    // Admits every write unless a test says otherwise.
+    usage = {
+      withCountCap: jest.fn(
+        async (
+          _tenantId: string,
+          _caps: unknown[],
+          _count: unknown,
+          write: (manager: unknown) => unknown,
+        ) => write({ getRepository: () => accounts }),
+      ),
+      assertResourceWithinLimit: jest.fn(),
+    };
+
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         MetaEmbeddedSignupService,
@@ -87,6 +105,7 @@ describe('MetaEmbeddedSignupService', () => {
         { provide: MetaGraphClient, useValue: graph },
         { provide: EncryptionService, useValue: encryption },
         { provide: QueueService, useValue: queue },
+        { provide: UsageService, useValue: usage },
         {
           provide: MetaConfig,
           useValue: new MetaConfig(
@@ -521,6 +540,50 @@ describe('MetaEmbeddedSignupService', () => {
       ).resolves.toMatchObject({
         connection_status: WHATSAPP_CONNECTION_STATUS.CONNECTED,
       });
+    });
+  });
+
+  describe('plan limit on WhatsApp numbers', () => {
+    const full = new Error('limit reached');
+    const caps = () => usage.withCountCap.mock.calls[0][1];
+
+    it('refuses before Meta is called when there is no room', async () => {
+      usage.assertResourceWithinLimit.mockRejectedValueOnce(full);
+
+      await expect(service.complete(TENANT, VALID_DTO)).rejects.toBe(full);
+
+      expect(graph.exchangeCode).not.toHaveBeenCalled();
+      expect(accounts.save).not.toHaveBeenCalled();
+    });
+
+    it('refuses before routing events once the number is known to be new', async () => {
+      usage.assertResourceWithinLimit
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(full);
+
+      await expect(service.complete(TENANT, VALID_DTO)).rejects.toBe(full);
+
+      expect(graph.subscribeAppToWaba).not.toHaveBeenCalled();
+      expect(accounts.save).not.toHaveBeenCalled();
+    });
+
+    it('inserts a new number under the cap', async () => {
+      await service.complete(TENANT, VALID_DTO);
+
+      expect(caps()).toEqual([{ resource: 'whatsappNumbers' }]);
+    });
+
+    it('reconnects a number the clinic already holds without a slot', async () => {
+      accounts.exists.mockResolvedValue(true);
+      accounts.findOne.mockResolvedValue({
+        id: 'acc-1',
+        tenant: { id: TENANT },
+      });
+
+      await service.complete(TENANT, VALID_DTO);
+
+      expect(usage.assertResourceWithinLimit).not.toHaveBeenCalled();
+      expect(caps()).toEqual([]);
     });
   });
 });

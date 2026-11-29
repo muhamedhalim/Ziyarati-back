@@ -327,6 +327,42 @@ describe('StaffService', () => {
       expect(authService.revokeAllForUser).not.toHaveBeenCalled();
     });
 
+    it('refuses to remove the caller’s own account', async () => {
+      staff.findOne.mockResolvedValueOnce({
+        id: 'staff-1',
+        user: { id: 'user-1' },
+      });
+      await expect(
+        service.remove(TENANT, 'staff-1', 'user-1'),
+      ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [0, true],
+      [1, false],
+    ])(
+      'with %i other active owner(s), removing an owner is refused: %s',
+      async (others, refused) => {
+        staff.findOne.mockResolvedValueOnce({
+          id: 'staff-1',
+          user: { id: 'user-1' },
+        });
+        rolesService.listUserRoles.mockResolvedValueOnce([{ slug: 'owner' }]);
+        userRoles.count.mockResolvedValueOnce(others);
+        const removal = service.remove(TENANT, 'staff-1', 'someone-else');
+        if (refused) {
+          await expect(removal).rejects.toMatchObject({
+            code: ErrorCode.CONFLICT,
+          });
+          expect(dataSource.transaction).not.toHaveBeenCalled();
+        } else {
+          await removal;
+          expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+        }
+      },
+    );
+
     // max_users lifecycle: the seat check counts LIVE users (soft-deleted
     // rows excluded, exactly like TypeORM's @DeleteDateColumn filtering). The
     // in-memory table below is shared by creation, removal and the seat check,

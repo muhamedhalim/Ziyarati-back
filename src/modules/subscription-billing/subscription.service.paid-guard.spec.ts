@@ -25,6 +25,7 @@ describe('SubscriptionService — paid-plan guard (FIN-004)', () => {
       count: jest.fn().mockResolvedValue(0),
       save: jest.fn(async (s: any) => ({ id: 'sub1', ...s })),
       create: jest.fn((s: any) => s),
+      manager: { query: jest.fn().mockResolvedValue([]) },
     };
     const plans: any = { findOne: jest.fn().mockResolvedValue(paidPlan) };
     const billing: any = {
@@ -49,6 +50,12 @@ describe('SubscriptionService — paid-plan guard (FIN-004)', () => {
         ),
       } as any,
       { isPaidMode: jest.fn().mockResolvedValue(opts.paidMode) } as any,
+      undefined,
+      undefined,
+      {
+        assertActivatable: jest.fn().mockResolvedValue(undefined),
+        report: jest.fn().mockResolvedValue({ fits: true }),
+      } as any,
     );
     // The guard runs before any persistence; the view/read path is not under test.
     (svc as any).getActivePlan = jest.fn().mockResolvedValue(paidPlan);

@@ -26,7 +26,8 @@ export type BillingUpgradeType =
 
 /**
  * Metrics a NEW usage-limit request may target (2026-11-18 add-on
- * reorganisation): only the metered metrics among the six offered add-ons.
+ * reorganisation): metered metrics among the offered add-ons. Invoices are
+ * bought as an add-on only and are not requestable here.
  * WhatsApp messages is no longer an add-on, so it is not requestable; requests
  * created before this change keep their `usage_metric` and still complete.
  */
@@ -39,12 +40,13 @@ export const BILLING_UPGRADE_USAGE_METRICS: readonly UsageMetric[] = [
 /** UsageMetric -> the corresponding key on UsageService.getBreakdown()'s `metrics` object. */
 export const USAGE_METRIC_BREAKDOWN_KEY: Record<
   UsageMetric,
-  'aiTokens' | 'whatsappMessages' | 'appointments' | 'campaigns'
+  'aiTokens' | 'whatsappMessages' | 'appointments' | 'campaigns' | 'invoices'
 > = {
   [USAGE_METRIC.AI_TOKENS]: 'aiTokens',
   [USAGE_METRIC.WHATSAPP_MESSAGES]: 'whatsappMessages',
   [USAGE_METRIC.APPOINTMENTS]: 'appointments',
   [USAGE_METRIC.CAMPAIGNS]: 'campaigns',
+  [USAGE_METRIC.INVOICES]: 'invoices',
 };
 
 export const BILLING_UPGRADE_STATUS = {

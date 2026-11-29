@@ -58,6 +58,7 @@ import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
+import { AllowForPlanReconciliation } from '../subscription-billing/decorators/allow-for-plan-reconciliation.decorator';
 
 /** ZT-004b: bounds field-name nesting depth and non-file field count. */
 const UPLOAD_LIMITS: MulterLimitsWithNestingDepth = {
@@ -178,6 +179,7 @@ export class AiTrainingFileController {
     description: `**Protected — \`ai.training.read\`.** Returns the decrypted text for editing.`,
   })
   @ApiParam({ name: 'id', type: 'string', format: 'uuid' })
+  @AllowForPlanReconciliation('trainingFiles', 'storageBytes')
   @Get(':id/text')
   @RequirePermissions(PERMISSION.AI_TRAINING_READ)
   getText(@Param('id', ParseUUIDPipe) id: string) {
@@ -245,6 +247,7 @@ export class AiTrainingFileController {
     description: 'Caller lacks `ai.training.read`, or clinic inactive.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('trainingFiles', 'storageBytes')
   @Get()
   @RequirePermissions(PERMISSION.AI_TRAINING_READ)
   findAll(@Query() filter: TrainingFileFilterDto) {
@@ -271,6 +274,7 @@ export class AiTrainingFileController {
     schema: S_ERROR,
   })
   @ApiNotFoundResponse({ description: 'File not found.', schema: S_ERROR })
+  @AllowForPlanReconciliation('trainingFiles', 'storageBytes')
   @Get(':id')
   @RequirePermissions(PERMISSION.AI_TRAINING_READ)
   findOne(@Param('id', ParseUUIDPipe) id: string) {
@@ -391,6 +395,7 @@ export class AiTrainingFileController {
     schema: S_ERROR,
   })
   @ApiNotFoundResponse({ description: 'File not found.', schema: S_ERROR })
+  @AllowForPlanReconciliation('trainingFiles', 'storageBytes')
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @UseGuards(RolesGuard)

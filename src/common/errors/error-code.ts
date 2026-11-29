@@ -91,6 +91,18 @@ export enum ErrorCode {
    * `{ limit: <plan column>, current, max, requested }`.
    */
   USAGE_LIMIT_EXCEEDED = 'USAGE_LIMIT_EXCEEDED',
+  /**
+   * The activation gate: what the clinic already holds does not fit the plan it
+   * is about to activate or pay for. `publicContext`: `{ planId, exceeded }`,
+   * one entry per resource over the plan's effective limit.
+   */
+  PLAN_USAGE_EXCEEDED = 'PLAN_USAGE_EXCEEDED',
+  /**
+   * A captured payment is waiting for the clinic to fit its plan, so another
+   * plan change, cancellation or reactivation is refused. `publicContext`:
+   * `{ invoiceId }`.
+   */
+  PLAN_PAYMENT_HELD = 'PLAN_PAYMENT_HELD',
   /** Tenant has no usable access path at all (no paid subscription, no free-access override, platform not in free mode) — the broad gate, blocking the whole workspace rather than just billable actions. */
   NO_ACTIVE_SUBSCRIPTION = 'NO_ACTIVE_SUBSCRIPTION',
   /** The clinic holds a usable subscription but its plan does not include this capability (TE-12) — the remedy is an upgrade, not "choose a plan". */
@@ -375,6 +387,16 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
     status: HttpStatus.UNPROCESSABLE_ENTITY,
     message:
       'You have reached the limit of your plan for this resource. Upgrade your plan or add capacity to continue.',
+  },
+  [ErrorCode.PLAN_USAGE_EXCEEDED]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message:
+      "Your clinic's current usage is above this plan's limits. Upgrade your plan, add capacity, or reduce usage to continue.",
+  },
+  [ErrorCode.PLAN_PAYMENT_HELD]: {
+    status: HttpStatus.CONFLICT,
+    message:
+      'Your payment was received and is waiting for your usage to fit the plan. Reduce usage or add capacity, then activate it.',
   },
   [ErrorCode.SUBSCRIPTION_GRACE_EXPIRED]: {
     status: HttpStatus.UNPROCESSABLE_ENTITY,

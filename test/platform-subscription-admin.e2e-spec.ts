@@ -644,4 +644,47 @@ describe('Platform subscription admin (SUB-07) — real guards, real Postgres', 
     expect((await state(a)).hasAccess).toBe(false);
     expect((await state(b)).state).toBe('trial');
   });
+
+  // ─────────────────────────── the activation gate ───────────────────────── //
+
+  it('holds assign and unsuspend to the plan fit, until a limit override covers the excess', async () => {
+    const c = await clinic('fit');
+    const plans = db().getRepository(SubscriptionPlan);
+    const tiny = await plans.save(
+      plans.create({
+        name: `PSA Tiny ${randomUUID().slice(0, 6)}`,
+        price: '20.00',
+        billing_cycle: BillingCycle.MONTHLY,
+        is_active: true,
+        is_custom: false,
+        max_branches: 1,
+      }),
+    );
+    for (const name of ['One', 'Two']) {
+      await db().query(`INSERT INTO branches (name, "tenantId") VALUES ($1, $2)`, [name, c.tenantId]);
+    }
+    const assign = () =>
+      admin.post(`/tenants/${c.tenantId}/subscription/assign`, { planId: tiny.id, reason: REASON });
+
+    const refused = await assign();
+    expect(refused.status).toBe(422);
+    expect(refused.body.context.exceeded).toEqual([{ limit: 'max_branches', current: 2, max: 1 }]);
+    expect(await subRow(c.tenantId)).toBeUndefined();
+
+    await db().query(
+      `INSERT INTO tenant_usage_limit_overrides ("tenantId", metric, override_limit, is_active)
+       VALUES ($1, 'branches', 2, true)`,
+      [c.tenantId],
+    );
+    expect((await assign()).status).toBeLessThan(300);
+
+    // Lifting a suspension puts the plan back in force, so it is checked again.
+    expect((await admin.post(`/tenants/${c.tenantId}/subscription/suspend`, { reason: REASON })).status).toBeLessThan(300);
+    await db().query(`DELETE FROM tenant_usage_limit_overrides WHERE "tenantId" = $1`, [c.tenantId]);
+    expect((await admin.post(`/tenants/${c.tenantId}/subscription/unsuspend`, { reason: REASON })).status).toBe(422);
+    expect((await subRow(c.tenantId)).status).toBe(SubscriptionStatus.SUSPENDED);
+
+    await plans.update({ id: tiny.id }, { is_active: false });
+  });
+
 });

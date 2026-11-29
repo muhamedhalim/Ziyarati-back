@@ -14,7 +14,7 @@ import {
 } from './usage-metric';
 
 /**
- * The six limits the /platform/subscriptions form manages. Every one must be
+ * The eight limits a plan is written with (/platform/subscriptions). Every one must be
  * (a) a real plan column the DTO can write, (b) validated as a positive whole
  * number (null = unlimited), and (c) actually enforced: either a monthly meter
  * in USAGE_METRIC_MAP or a reviewed entry of ENFORCED_RESOURCE_LIMITS.
@@ -26,6 +26,8 @@ const FORM_LIMITS = [
   { dto: 'maxCampaigns', column: 'max_campaigns' },
   { dto: 'maxBranches', column: 'max_branches' },
   { dto: 'maxAppointments', column: 'max_appointments' },
+  { dto: 'maxWhatsappNumbers', column: 'max_whatsapp_numbers' },
+  { dto: 'maxInvoices', column: 'max_invoices' },
 ] as const;
 
 const base = { name: 'P', price: 10, billingCycle: 'MONTHLY' };
@@ -73,6 +75,7 @@ describe('plan form limits — DTO contract', () => {
       'maxCampaigns',
       'maxBranches',
       'maxAppointments',
+      'maxInvoices',
     ]) {
       expect(await errorsFor({ [dto]: 2_147_483_648 })).toContain(dto);
     }
@@ -103,7 +106,7 @@ describe('plan form limits — DTO contract', () => {
 const LEGACY_LIMITS = [
   'maxWhatsappMessages', 'maxAiRequests', 'maxCustomers', 'maxCrmContacts',
   'maxConversations', 'maxUploadedFiles', 'maxApiCalls', 'maxEmails',
-  'maxInvoices', 'maxPayments', 'maxTransactions', 'maxKnowledgeBaseFiles',
+  'maxPayments', 'maxTransactions', 'maxKnowledgeBaseFiles',
   'maxTrainingFiles',
 ];
 
@@ -161,9 +164,13 @@ describe('plan form limits — downgrade validation covers storage', () => {
   const db = (bytes: number) =>
     ({
       query: jest.fn(async (sql: string) => {
+        // No purchased capacity; otherwise only the storage ledger is read.
+        if (sql.includes('tenant_entitlement_ledger')) return [];
         expect(sql).toContain('tenant_storage_objects');
         return [{ n: String(bytes) }];
       }),
+      // No admin override.
+      getRepository: () => ({ find: async () => [] }),
     }) as never;
 
   it('refuses a plan whose storage cap is below the bytes already stored', async () => {

@@ -77,6 +77,7 @@ describe('VisitCheckoutService', () => {
   let audit: { record: jest.Mock };
   let emitter: { emit: jest.Mock };
   let queue: { enqueueAnalyticsInvoiceDocument: jest.Mock };
+  let usage: { incrementIfWithinLimit: jest.Mock; increment: jest.Mock };
   let inTx: boolean;
 
   beforeEach(() => {
@@ -116,6 +117,16 @@ describe('VisitCheckoutService', () => {
       enqueueAnalyticsInvoiceDocument: jest.fn().mockResolvedValue(undefined),
     };
 
+    usage = {
+      incrementIfWithinLimit: jest.fn(async () => {
+        order.push(`meter${inTx ? '@tx' : ''}`);
+        return { applied: true, used: 0, limit: null, fundedBy: 'plan' };
+      }),
+      increment: jest.fn(async () => {
+        order.push(`count${inTx ? '@tx' : ''}`);
+      }),
+    };
+
     c.issueInvoiceForAppointment.mockReset().mockImplementation(async () => {
       order.push(`issue${inTx ? '@tx' : ''}`);
       return { invoiceId: 'inv-1', created: true };
@@ -137,6 +148,7 @@ describe('VisitCheckoutService', () => {
       audit as never,
       emitter as never,
       queue as never,
+      usage as never,
     );
   });
 
@@ -149,7 +161,7 @@ describe('VisitCheckoutService', () => {
         idempotencyKey: 'k1',
       });
 
-      expect(order).toEqual(['issue@tx', 'pay@tx']);
+      expect(order).toEqual(['issue@tx', 'pay@tx', 'meter@tx']);
       expect(c.recordCounterPayment).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({
@@ -461,6 +473,70 @@ describe('VisitCheckoutService', () => {
       expect(res.alreadyPaid).toBe(true);
       expect(c.recordCounterPayment).not.toHaveBeenCalled();
       expect(audit.record).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('monthly invoice meter', () => {
+    const OVER = { applied: false, used: 5, limit: 5, fundedBy: 'none' };
+    const checkout = () =>
+      service.checkout(TENANT, RECEPTION, APPT, {
+        payment,
+        idempotencyKey: 'k1',
+      });
+
+    it('a new invoice takes one unit, asked under the route’s own capability', async () => {
+      await checkout();
+      expect(usage.incrementIfWithinLimit).toHaveBeenCalledWith(
+        TENANT,
+        'INVOICES',
+        1,
+        expect.anything(),
+        ['appointments'],
+      );
+      expect(usage.increment).not.toHaveBeenCalled();
+    });
+
+    it('at the limit, checkout is refused inside the transaction and nothing follows it', async () => {
+      usage.incrementIfWithinLimit.mockResolvedValueOnce(OVER);
+      await expect(checkout()).rejects.toMatchObject({
+        code: ErrorCode.USAGE_LIMIT_EXCEEDED,
+        publicContext: { metric: 'INVOICES', used: 5, limit: 5 },
+      });
+      expect(audit.record).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+      expect(queue.enqueueAnalyticsInvoiceDocument).not.toHaveBeenCalled();
+    });
+
+    it('mark-paid is refused at the limit too', async () => {
+      usage.incrementIfWithinLimit.mockResolvedValueOnce(OVER);
+      await expect(service.markPaid(TENANT, APPT, 'u1')).rejects.toMatchObject({
+        code: ErrorCode.USAGE_LIMIT_EXCEEDED,
+      });
+    });
+
+    it('an existing invoice takes no unit', async () => {
+      c.issueInvoiceForAppointment.mockResolvedValue({
+        invoiceId: 'inv-1',
+        created: false,
+      });
+      await checkout();
+      await service.markPaid(TENANT, APPT, 'u1');
+      expect(usage.incrementIfWithinLimit).not.toHaveBeenCalled();
+      expect(usage.increment).not.toHaveBeenCalled();
+    });
+
+    it('money already taken before the invoice was issued is counted, never refused', async () => {
+      c.syncInvoiceBalance.mockResolvedValue(
+        balance({
+          paymentStatus: InvoicePaymentStatus.PAID,
+          balanceDue: 0,
+          paidAmount: 1000,
+        }),
+      );
+      await service.checkout(TENANT, RECEPTION, APPT, { idempotencyKey: 'k1' });
+      await service.markPaid(TENANT, APPT, 'u1');
+      expect(usage.increment).toHaveBeenCalledTimes(2);
+      expect(usage.incrementIfWithinLimit).not.toHaveBeenCalled();
     });
   });
 

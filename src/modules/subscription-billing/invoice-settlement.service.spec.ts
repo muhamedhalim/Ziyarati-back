@@ -7,6 +7,7 @@ import {
   InvoiceSettlementService,
   type SettleEvidence,
 } from './invoice-settlement.service';
+import { PlanFitService } from './plan-fit.service';
 import { PaymentMethodService } from './payment-method.service';
 import { AccessControlService } from './access-control.service';
 import { computeNextPeriodEnd } from './subscription-period.util';
@@ -96,6 +97,7 @@ describe('InvoiceSettlementService', () => {
   let audit: { record: jest.Mock };
   let email: { sendInvoice: jest.Mock };
   let exceptions: { raiseQuietly: jest.Mock };
+  let planFit: { exceeded: jest.Mock };
 
   const invoice = (over: Record<string, unknown> = {}) => ({
     id: 'inv-1',
@@ -167,6 +169,7 @@ describe('InvoiceSettlementService', () => {
     audit = { record: jest.fn().mockResolvedValue(undefined) };
     email = { sendInvoice: jest.fn() };
     exceptions = { raiseQuietly: jest.fn().mockResolvedValue(undefined) };
+    planFit = { exceeded: jest.fn().mockResolvedValue([]) };
     tenants.findOne.mockResolvedValue({
       id: TENANT,
       contact_email: 'owner@clinic.test',
@@ -185,6 +188,7 @@ describe('InvoiceSettlementService', () => {
         { provide: PlatformAdminAuditService, useValue: audit },
         { provide: EmailService, useValue: email },
         { provide: ReconciliationExceptionService, useValue: exceptions },
+        { provide: PlanFitService, useValue: planFit },
       ],
     }).compile();
     service = moduleRef.get(InvoiceSettlementService);
@@ -491,7 +495,10 @@ describe('InvoiceSettlementService', () => {
 
     it('a SECOND charge on an already-paid invoice raises DUPLICATE_CAPTURE on the second charge id', async () => {
       arrange(
-        invoice({ status: InvoiceStatus.PAID, provider_reference: 'chg_FIRST' }),
+        invoice({
+          status: InvoiceStatus.PAID,
+          provider_reference: 'chg_FIRST',
+        }),
         subscription(),
       );
       await service.settleInvoicePaid(
@@ -518,16 +525,18 @@ describe('InvoiceSettlementService', () => {
         expect.objectContaining({
           kind: RECONCILIATION_KIND.STATUS_MISMATCH,
           objectId: 'chg_1',
-          details: expect.objectContaining({ reason: 'subscription_cancelled' }),
+          details: expect.objectContaining({
+            reason: 'subscription_cancelled',
+          }),
         }),
       );
     });
 
     it('records nothing for a normal settlement, an idempotent replay, or the same charge seen twice', async () => {
       arrange(invoice(), subscription());
-      expect((await service.settleInvoicePaid('inv-1', evidence())).outcome).toBe(
-        'settled',
-      );
+      expect(
+        (await service.settleInvoicePaid('inv-1', evidence())).outcome,
+      ).toBe('settled');
       arrange(
         invoice({ status: InvoiceStatus.PAID, provider_reference: 'chg_1' }),
         subscription(),
@@ -1193,6 +1202,127 @@ describe('InvoiceSettlementService', () => {
 
       expect(res.outcome).toBe('already_paid');
       expect(sub.ends_at).toEqual(paidEnd);
+      expect(subRepo.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('plan-fit re-check: a payment whose plan no longer fits is held', () => {
+    const over = () =>
+      planFit.exceeded.mockResolvedValue([{ resource: 'branches' }]);
+
+    it.each([
+      [SubscriptionInvoiceKind.INITIAL, SubscriptionStatus.PENDING_PAYMENT],
+      [
+        SubscriptionInvoiceKind.REACTIVATION,
+        SubscriptionStatus.PENDING_PAYMENT,
+      ],
+      [SubscriptionInvoiceKind.UPGRADE, SubscriptionStatus.ACTIVE],
+    ])('%s: booked as PAID and held, nothing applied', async (kind, status) => {
+      over();
+      const inv = invoice({ kind }) as ReturnType<typeof invoice> & {
+        held_at?: Date | null;
+      };
+      const sub = subscription({ status });
+      arrange(inv, sub);
+
+      const res = await service.settleInvoicePaid('inv-1', evidence());
+
+      expect(res.outcome).toBe('settled_unapplied');
+      expect(inv.status).toBe(InvoiceStatus.PAID);
+      expect(inv.held_at).toBeInstanceOf(Date);
+      expect(sub.status).toBe(status);
+      expect(subRepo.save).not.toHaveBeenCalled();
+      expect(access.invalidate).not.toHaveBeenCalled();
+      expect(emitter.emit).not.toHaveBeenCalled();
+      // not a discrepancy for an operator, and the clinic still gets a receipt
+      expect(exceptions.raiseQuietly).not.toHaveBeenCalled();
+      expect(email.sendInvoice).toHaveBeenCalledTimes(1);
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'subscription.payment_held' }),
+      );
+    });
+
+    it('locks the tenant first and checks through the same transaction', async () => {
+      arrange(invoice(), subscription());
+      await service.settleInvoicePaid('inv-1', evidence());
+
+      const lock = manager.query.mock.calls.findIndex(([sql]) =>
+        /FROM "tenants".*FOR NO KEY UPDATE/.test(sql as string),
+      );
+      expect(lock).toBeGreaterThanOrEqual(0);
+      expect(manager.query.mock.invocationCallOrder[lock]).toBeLessThan(
+        planFit.exceeded.mock.invocationCallOrder[0],
+      );
+      expect(planFit.exceeded).toHaveBeenCalledWith(TENANT, expect.anything(), {
+        manager,
+        invoiceId: 'inv-1',
+      });
+    });
+
+    it('a RENEWAL is never checked', async () => {
+      over();
+      const sub = subscription({ status: SubscriptionStatus.ACTIVE });
+      arrange(
+        invoice({
+          kind: SubscriptionInvoiceKind.RENEWAL,
+          period_start: sub.ends_at,
+        }),
+        sub,
+      );
+      const res = await service.settleInvoicePaid('inv-1', evidence());
+      expect(res.outcome).toBe('settled');
+      expect(planFit.exceeded).not.toHaveBeenCalled();
+    });
+
+    const held = (extra: Record<string, unknown> = {}) =>
+      ({
+        ...invoice({ status: InvoiceStatus.PAID }),
+        held_at: new Date(),
+        ...extra,
+      }) as ReturnType<typeof invoice> & { held_at: Date | null };
+
+    it('applyHeldInvoice: applies once it fits, clears the mark and announces it', async () => {
+      const inv = held();
+      const sub = subscription();
+      arrange(inv, sub);
+
+      await expect(service.applyHeldInvoice(TENANT, 'inv-1')).resolves.toBe(
+        'applied',
+      );
+      expect(sub.status).toBe(SubscriptionStatus.ACTIVE);
+      expect(inv.held_at).toBeNull();
+      expect(access.invalidate).toHaveBeenCalledWith(TENANT);
+      expect(emitted(SubscriptionActivatedEvent)).toHaveLength(1);
+      expect(email.sendInvoice).not.toHaveBeenCalled();
+      expect(invoiceRepo.findOne).toHaveBeenCalledWith({
+        where: { id: 'inv-1', tenant_id: TENANT },
+        lock: { mode: 'pessimistic_write' },
+      });
+    });
+
+    it('applyHeldInvoice: still over, so it stays held', async () => {
+      over();
+      const inv = held();
+      const sub = subscription();
+      arrange(inv, sub);
+
+      await expect(service.applyHeldInvoice(TENANT, 'inv-1')).resolves.toBe(
+        'misfit',
+      );
+      expect(inv.held_at).toBeInstanceOf(Date);
+      expect(sub.status).toBe(SubscriptionStatus.PENDING_PAYMENT);
+      expect(invoiceRepo.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['not held', { held_at: null }],
+      ['being refunded', { refund_requested_at: new Date() }],
+      ['refunded', { status: InvoiceStatus.REFUNDED }],
+    ])('applyHeldInvoice: an invoice %s is not applied', async (_n, extra) => {
+      arrange(held(extra), subscription());
+      await expect(service.applyHeldInvoice(TENANT, 'inv-1')).resolves.toBe(
+        'not_held',
+      );
       expect(subRepo.save).not.toHaveBeenCalled();
     });
   });

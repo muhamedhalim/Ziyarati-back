@@ -63,6 +63,10 @@ import { TenantContextService } from '../../core/tenant-context/tenant-context.s
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
+import {
+  AllowForPlanReconciliation,
+  IsPlanReconciliation,
+} from '../subscription-billing/decorators/allow-for-plan-reconciliation.decorator';
 
 // ─── Reusable inline response schema fragments ────────────────────────────────
 
@@ -612,6 +616,7 @@ doctor-only staff picker).
     description: 'Caller lacks `staff.read`, or clinic inactive.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('employees', 'branches')
   @Get()
   @RequirePermissions(PERMISSION.STAFF_READ)
   findAll(
@@ -857,6 +862,7 @@ from another clinic returns 404 (no cross-tenant leak).
     description: 'Staff member not found.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('employees', 'branches')
   @Get(':id')
   @RequirePermissions(PERMISSION.STAFF_READ)
   findOne(@Param('id', ParseUUIDPipe) id: string) {
@@ -1032,11 +1038,15 @@ appointments, commissions and ratings are retained.
     description: 'Staff member not found.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('employees')
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @RequirePermissions(PERMISSION.STAFF_MANAGE)
-  remove(@Param('id', ParseUUIDPipe) id: string) {
-    return this.staff.remove(this.ctx.requireTenantId(), id);
+  remove(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('id') actorId: string,
+  ) {
+    return this.staff.remove(this.ctx.requireTenantId(), id, actorId);
   }
 
   // ─────────────────────── Service / branch mapping ──────────────────────── //
@@ -1157,13 +1167,17 @@ one of \`branchIds\`.
     description: 'A branch was not found in this clinic.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('branches')
   @Put(':id/branches')
   @RequirePermissions(PERMISSION.STAFF_UPDATE)
   assignBranches(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: AssignBranchesDto,
+    @IsPlanReconciliation() reconciling: boolean,
   ) {
-    return this.staff.assignBranches(this.ctx.requireTenantId(), id, dto);
+    return this.staff.assignBranches(this.ctx.requireTenantId(), id, dto, {
+      removalOnly: reconciling,
+    });
   }
 
   @ApiOperation({
@@ -1189,6 +1203,7 @@ one of \`branchIds\`.
     description: 'Staff member not found.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('employees', 'branches')
   @Get(':id/branches')
   @RequirePermissions(PERMISSION.STAFF_READ)
   listBranches(@Param('id', ParseUUIDPipe) id: string) {

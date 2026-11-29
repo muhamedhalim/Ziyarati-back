@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { MoreThan, Not, Repository } from 'typeorm';
+import { MoreThan, Not, Repository, IsNull } from 'typeorm';
 
 import { Branch } from '../../entities/SaaS-Core/Branch';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
@@ -78,7 +78,7 @@ export class BranchService {
     // Plan limit: max_branches. The tenant's existing (non-deleted) branches are
     // counted UNDER a per-tenant lock and the insert is in the same transaction
     // (BAO-06), so concurrent creates cannot overshoot the cap; 422 when it would
-    // be exceeded. No-op (no lock) under free mode / trial / active override.
+    // be exceeded. No cap applies under free mode / trial / active override.
     const saved = await this.usage.withCountCap(
       tenantId,
       [{ column: COUNT_LIMIT.BRANCHES }],
@@ -245,8 +245,13 @@ export class BranchService {
       });
     }
 
+    // Assignments of removed accounts stay behind and must not hold the branch.
     const assignedStaff = await this.branchUsers.count({
-      where: { branch: { id }, tenant: { id: tenantId } },
+      where: {
+        branch: { id },
+        tenant: { id: tenantId },
+        user: { deleted_at: IsNull() },
+      },
     });
     if (assignedStaff > 0) {
       throw new AppError(ErrorCode.CONFLICT, {

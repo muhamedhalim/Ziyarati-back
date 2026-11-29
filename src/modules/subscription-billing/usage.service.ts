@@ -14,6 +14,7 @@ import { TenantMetricCreditsService } from './tenant-metric-credits.service';
 import { SystemSettingService } from '../platform/system-setting.service';
 import { SettingKey } from '../platform/settings.registry';
 import { countResource } from './resource-counts';
+import { mergeLimit } from './effective-limits';
 import {
   COUNT_LIMIT_FEATURE,
   ENFORCED_RESOURCE_LIMITS,
@@ -104,6 +105,7 @@ export class UsageService {
     tenantId: string,
     metric: UsageMetric,
     amount = 1,
+    manager?: EntityManager,
   ): Promise<void> {
     if (amount <= 0) return;
     // Deliberately NOT gated on `isEnforced`. Free mode, a free-access override
@@ -115,7 +117,10 @@ export class UsageService {
     // already writes against a subscription-less row when there is no plan, and
     // `incrementIfWithinLimit` already records on this same branch — this makes
     // the two agree.
-    await this.applyDelta(this.usage, tenantId, metric, amount, 'add');
+    const repo = manager
+      ? manager.getRepository(SubscriptionUsage)
+      : this.usage;
+    await this.applyDelta(repo, tenantId, metric, amount, 'add', manager);
   }
 
   /**
@@ -188,6 +193,8 @@ export class UsageService {
     metric: UsageMetric,
     amount = 1,
     manager?: EntityManager,
+    /** The capability to ask about, when the caller's route requires another than the metric's own. */
+    featureKeys: readonly string[] = featuresForMetric(metric),
   ): Promise<{
     applied: boolean;
     used: number;
@@ -200,7 +207,7 @@ export class UsageService {
 
     const subscription = await this.enforcedPlan(
       tenantId,
-      featuresForMetric(metric),
+      featureKeys,
       `meter:${metric}`,
       manager,
     );
@@ -313,6 +320,7 @@ export class UsageService {
         whatsapp_messages_used: carried('whatsapp_messages_used'),
         appointments_used: carried('appointments_used'),
         campaigns_used: carried('campaigns_used'),
+        invoices_used: carried('invoices_used'),
       } as unknown as QueryDeepPartialEntity<SubscriptionUsage>)
       .setParameters({
         seedTid: tenantId,
@@ -472,7 +480,7 @@ export class UsageService {
     // admission path does, matching the plan's own site-by-site formula table.
     const override = await this.limitOverrides.getActive(tenantId, metric);
     const limit = Number(
-      this.mergeLimit(
+      mergeLimit(
         limitRaw,
         override ? Number(override.override_limit) : undefined,
       ),
@@ -559,23 +567,23 @@ export class UsageService {
    * `assertResourceWithinLimit` / `assertCountWithinLimit` take a count the caller
    * read BEFORE inserting, so N concurrent creates all saw "room for one more"
    * and all inserted. This closes that gap the way `assertUserSeatWithinLimit`
-   * does: when a cap applies, the TENANT row is locked for the rest of the
-   * transaction (a natural per-tenant mutex), the count is taken UNDER the lock
-   * (`count(manager)`), and `write(manager)` inserts in the same transaction —
-   * the next caller blocks on the lock until this commit, then re-counts and
-   * sees the true total.
+   * does: the TENANT row is locked for the rest of the transaction (see
+   * {@link lockTenantForCaps}), the cap is resolved and the count taken UNDER
+   * the lock (`count(manager)`), and `write(manager)` inserts in the same
+   * transaction — the next caller blocks on the lock until this commit, then
+   * re-counts and sees the true total.
    *
-   * `FOR NO KEY UPDATE`, not `FOR UPDATE`: it still excludes every other cap
-   * check, but it does not block the foreign-key checks (`FOR KEY SHARE`) of
-   * unrelated inserts under the tenant (appointments, messages…), which a plain
-   * `FOR UPDATE` would stall for the whole transaction. Only a tenant whose
-   * plan really caps these resources takes the lock — free mode, trials, grants
-   * and unlimited plans run `write` straight through.
+   * The lock comes BEFORE the cap is resolved, so every tenant takes it, capped
+   * or not. Resolving first let a create that saw "no cap" (a running trial, an
+   * unlimited plan) insert after a capped plan had taken effect underneath it.
+   * Only a call that names no cap at all skips it.
    *
    * `amount` is added to the count for every cap (several caps share one count,
    * e.g. a file's bytes against both `storageBytes` and `uploadedFiles`).
    * Never call this with a `write` that waits on the network: the lock is held
-   * until it returns.
+   * until it returns. Everything read under it must go through `manager`: a
+   * second pool connection requested while holding the lock can starve behind
+   * the very callers that are waiting for it.
    */
   async withCountCap<T>(
     tenantId: string,
@@ -585,21 +593,38 @@ export class UsageService {
     amount = 1,
   ): Promise<T> {
     return this.subscriptions.manager.transaction(async (manager) => {
+      if (caps.length === 0) return write(manager);
+      await this.lockTenantForCaps(tenantId, manager);
       const applicable: ResolvedCountCap[] = [];
       for (const cap of caps) {
         const resolved = await this.countCapLimit(tenantId, cap, manager);
         if (resolved) applicable.push(resolved);
       }
       if (applicable.length > 0) {
-        await manager.query(
-          'SELECT id FROM tenants WHERE id = $1 FOR NO KEY UPDATE',
-          [tenantId],
-        );
         const current = await count(manager);
         for (const cap of applicable) this.assertUnderCap(cap, current, amount);
       }
       return write(manager);
     });
+  }
+
+  /**
+   * The per-tenant mutex every count cap and the seat cap share, held until the
+   * caller's transaction ends.
+   *
+   * `FOR NO KEY UPDATE`, not `FOR UPDATE`: it still excludes every other cap
+   * check, but it does not block the foreign-key checks (`FOR KEY SHARE`) of
+   * unrelated inserts under the tenant (appointments, messages…), which a plain
+   * `FOR UPDATE` would stall for the whole transaction.
+   */
+  private async lockTenantForCaps(
+    tenantId: string,
+    manager: EntityManager,
+  ): Promise<void> {
+    await manager.query(
+      'SELECT id FROM tenants WHERE id = $1 FOR NO KEY UPDATE',
+      [tenantId],
+    );
   }
 
   /**
@@ -663,7 +688,7 @@ export class UsageService {
       this.ledger.capacityMap(tenantId, manager),
     ]);
     const limit = Number(
-      this.mergeLimit(
+      mergeLimit(
         limitRaw,
         override ? Number(override.override_limit) : undefined,
         capacityMap.get(metric) ?? 0,
@@ -696,23 +721,26 @@ export class UsageService {
    * COUNT-based cap — `assertCountWithinLimit` reads a caller-supplied count
    * that was fetched BEFORE this call, which is exactly the check-then-act
    * gap: two concurrent callers can both count N, both see room for one
-   * more, and both insert. Fixed here by locking the TENANT row (a natural
-   * per-tenant mutex) for the remainder of `manager`'s transaction — a
+   * more, and both insert. Fixed here by locking the TENANT row (see
+   * {@link lockTenantForCaps}) for the remainder of `manager`'s transaction — a
    * second concurrent call blocks on that lock until the first commits (or
    * rolls back), then re-counts and sees the TRUE post-insert total. Must be
    * called INSIDE the same transaction as the user INSERT it is guarding,
    * with the insert placed AFTER this returns.
    *
+   * As in {@link withCountCap}, the lock comes before the access decision.
    * Seat additions are a rare, low-frequency admin action (not a hot metered
    * path), so the row lock's serialization cost — the concern AD-10 raised
-   * against `SELECT … FOR UPDATE` for the high-frequency quota metrics — does
-   * not apply here.
+   * against row locks for the high-frequency quota metrics — does not apply
+   * here.
    */
   async assertUserSeatWithinLimit(
     tenantId: string,
     manager: EntityManager,
     amount = 1,
   ): Promise<void> {
+    await this.lockTenantForCaps(tenantId, manager);
+
     const planned = await this.access.meteringPlan(
       tenantId,
       manager,
@@ -722,10 +750,6 @@ export class UsageService {
     // No plan means no seat cap to enforce (free mode, trial, grants). A denied
     // tenant threw above.
     if (!planned) return;
-
-    await manager.query('SELECT id FROM tenants WHERE id = $1 FOR UPDATE', [
-      tenantId,
-    ]);
 
     // The row the access decision was made from — not "the newest
     // non-cancelled one", which is a different selection.
@@ -747,7 +771,7 @@ export class UsageService {
       this.ledger.capacityMap(tenantId, manager),
     ]);
     const limit = Number(
-      this.mergeLimit(
+      mergeLimit(
         limitRaw,
         override ? Number(override.override_limit) : undefined,
         capacityMap.get('employees') ?? 0,
@@ -821,6 +845,7 @@ export class UsageService {
       whatsappMessagesUsed: row?.whatsapp_messages_used ?? 0,
       appointmentsUsed: row?.appointments_used ?? 0,
       campaignsUsed: row?.campaigns_used ?? 0,
+      invoicesUsed: row?.invoices_used ?? 0,
       updatedAt: row?.updated_at ?? null,
     };
   }
@@ -858,7 +883,7 @@ export class UsageService {
       const creditBalance = creditBalances.get(metric)?.balanceUnits ?? 0;
       const l = this.buildLine(
         used,
-        this.mergeLimit(limitRaw, overrides.get(metric), creditBalance),
+        mergeLimit(limitRaw, overrides.get(metric), creditBalance),
       );
       return {
         used: l.used,
@@ -888,6 +913,7 @@ export class UsageService {
           'APPOINTMENTS',
         ),
         campaigns: line(usage.campaignsUsed, plan.max_campaigns, 'CAMPAIGNS'),
+        invoices: line(usage.invoicesUsed, plan.max_invoices, 'INVOICES'),
       },
     };
   }
@@ -938,7 +964,7 @@ export class UsageService {
     const out: Record<string, UnifiedUsageLine> = {
       aiTokens: this.buildLine(
         uv('ai_tokens_used'),
-        this.mergeLimit(
+        mergeLimit(
           plan?.max_ai_tokens,
           overrides.get('AI_TOKENS'),
           creditBalances.get('AI_TOKENS')?.balanceUnits ?? 0,
@@ -947,7 +973,7 @@ export class UsageService {
       ),
       whatsappMessages: this.buildLine(
         uv('whatsapp_messages_used'),
-        this.mergeLimit(
+        mergeLimit(
           plan?.max_whatsapp_messages,
           overrides.get('WHATSAPP_MESSAGES'),
           creditBalances.get('WHATSAPP_MESSAGES')?.balanceUnits ?? 0,
@@ -956,7 +982,7 @@ export class UsageService {
       ),
       appointments: this.buildLine(
         uv('appointments_used'),
-        this.mergeLimit(
+        mergeLimit(
           plan?.max_appointments,
           overrides.get('APPOINTMENTS'),
           creditBalances.get('APPOINTMENTS')?.balanceUnits ?? 0,
@@ -965,10 +991,19 @@ export class UsageService {
       ),
       campaigns: this.buildLine(
         uv('campaigns_used'),
-        this.mergeLimit(
+        mergeLimit(
           plan?.max_campaigns,
           overrides.get('CAMPAIGNS'),
           creditBalances.get('CAMPAIGNS')?.balanceUnits ?? 0,
+        ),
+        enforced,
+      ),
+      invoices: this.buildLine(
+        uv('invoices_used'),
+        mergeLimit(
+          plan?.max_invoices,
+          overrides.get('INVOICES'),
+          creditBalances.get('INVOICES')?.balanceUnits ?? 0,
         ),
         enforced,
       ),
@@ -976,7 +1011,7 @@ export class UsageService {
     for (const [metric, col] of Object.entries(RESOURCE_LIMIT_MAP)) {
       out[metric] = this.buildLine(
         counts[metric as ResourceMetric] ?? 0,
-        this.mergeLimit(
+        mergeLimit(
           plan?.[col],
           overrides.get(metric),
           capacityMap.get(metric) ?? 0,
@@ -1016,6 +1051,7 @@ export class UsageService {
     }
     const tenantQuotaGb = await this.platformSettings.getTyped<number>(
       SettingKey.TENANT_QUOTA_GB,
+      manager,
     );
     caps.push({
       limit: tenantQuotaGb * 1024 * 1024 * 1024,
@@ -1071,30 +1107,6 @@ export class UsageService {
         : Number(planBytesRaw) + addonBytes;
     const platformCeil = tenantQuotaGb * 1024 * 1024 * 1024;
     return Math.min(commercial, platformCeil);
-  }
-
-  /**
-   * The one effective-limit formula (Phase 1.4, plan §18): raises `planRaw`
-   * to an active tenant override's limit (never below it), then adds
-   * `additiveDelta` on top — purchased CAPACITY for count-based metrics
-   * (from {@link TenantEntitlementLedgerService.capacityMap}) or available
-   * CREDIT balance for metered metrics (from
-   * {@link TenantMetricCreditsService.balanceMap}), depending on the
-   * caller. Never disturbs an unlimited (null) plan limit — unlimited stays
-   * unlimited regardless of override/delta. A no-op (`planRaw` unchanged
-   * except for the `Number()` coercion `buildLine` already applied
-   * downstream) when neither an override nor a delta applies — with no
-   * override rows and no ledger/credit rows, this is byte-identical to the
-   * pre-Phase-1 `max(plan, override)` formula, which is what backward
-   * compatibility on deploy requires.
-   */
-  private mergeLimit(
-    planRaw: unknown,
-    overrideLimit: number | undefined,
-    additiveDelta = 0,
-  ): unknown {
-    if (planRaw === null || planRaw === undefined) return planRaw;
-    return Math.max(Number(planRaw), overrideLimit ?? 0) + additiveDelta;
   }
 
   /** The one line formula — used by getBreakdown and getUnifiedBreakdown. */

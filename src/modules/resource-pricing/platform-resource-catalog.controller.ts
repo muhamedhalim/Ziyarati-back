@@ -81,7 +81,7 @@ export class PlatformResourceCatalogController {
   @ApiOperation({
     summary: 'Add a package (quantity + total price) to a fixed add-on type',
     description:
-      'The admin sets the quantity and the TOTAL price directly; no unit price is used or derived. Only the six offered add-on types accept packages.',
+      'The admin sets the quantity and the TOTAL price directly; no unit price is used or derived. Only the offered add-on types accept packages.',
   })
   @Post(':itemKey/packages')
   createPackage(

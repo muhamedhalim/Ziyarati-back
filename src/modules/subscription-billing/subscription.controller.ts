@@ -34,6 +34,7 @@ import { TRIAL_FEEDBACK_THROTTLE } from './trial-feedback.throttle';
 import { CreateSubscriptionDto } from './dto/create-subscription.dto';
 import { ChangePlanDto } from './dto/change-plan.dto';
 import { ActivationQuoteQueryDto } from './dto/activation-quote.query.dto';
+import { PlanFitQueryDto } from './dto/plan-fit.query.dto';
 import { CancelSubscriptionDto } from './dto/cancel-subscription.dto';
 
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
@@ -385,8 +386,10 @@ when), \`ALREADY_SUBSCRIBED\`, \`TRIAL_USED\` (one trial per clinic, ever) or
 **Protected — requires \`subscription.read\`.**
 
 The activation quote (subscription audit SUB-04): the plan price plus what the
-clinic's free trial used ABOVE that plan's limits, priced at the catalog unit
-price, line by line, in minor units. Computed on the server from the clinic's own
+clinic's free trial used ABOVE that plan's MONTHLY allowances, priced at the
+catalog unit price, line by line, in minor units. Excess capacity (branches,
+seats, storage…) is never charged: see \`GET /subscriptions/plan-fit\`.
+Computed on the server from the clinic's own
 records — nothing comes from the client — and re-computed by the server when the
 invoice is issued, so the total shown here is the amount charged. The trial's own
 usage is never reset or deleted.
@@ -425,6 +428,70 @@ have no active price in the platform's currency: they are shown, not billed.
   @RequirePermissions(PERMISSION.SUBSCRIPTION_READ)
   getActivationQuote(@Query() query: ActivationQuoteQueryDto) {
     return this.subscriptions.getActivationQuote(
+      this.ctx.requireTenantId(),
+      query.planId,
+    );
+  }
+
+  @ApiOperation({
+    summary: "Does the clinic's current usage fit a plan?",
+    description: `
+**Protected — requires \`subscription.read\`.**
+
+Compares what the clinic holds now (branches, staff, patients, storage,
+knowledge-base entries, training files) with the plan's EFFECTIVE limits: the
+plan, raised by any limit override and by purchased capacity. Without
+\`planId\`, the clinic's current plan.
+
+\`fits=false\` means the plan cannot be activated or paid for yet: subscribe,
+checkout and card payment answer 422 \`PLAN_USAGE_EXCEEDED\`. Each exceeded
+resource lists how it can be resolved, and \`upgradeCandidates\` holds the
+public plans that fit everything. Monthly allowances never block.
+
+**Tenant scoping:** Always the caller's own tenant; a negotiated plan of another
+clinic answers 404.
+    `.trim(),
+  })
+  @ApiOkResponse({
+    description: 'The plan-fit report.',
+    schema: {
+      type: 'object',
+      properties: {
+        planId: { type: 'string', format: 'uuid' },
+        planName: { type: 'string' },
+        fits: { type: 'boolean' },
+        evaluatedAt: { type: 'string', format: 'date-time' },
+        resources: { type: 'array', items: { type: 'object' } },
+        exceeded: { type: 'array', items: { type: 'string' } },
+        upgradeCandidates: { type: 'array', items: { type: 'object' } },
+        heldPayment: {
+          type: 'object',
+          nullable: true,
+          properties: {
+            invoiceId: { type: 'string', format: 'uuid' },
+            planId: { type: 'string', format: 'uuid' },
+            paidAt: { type: 'string', format: 'date-time' },
+          },
+        },
+      },
+    },
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `subscription.read`.',
+    schema: S_ERROR,
+  })
+  @ApiNotFoundResponse({
+    description: 'Plan not found, or no subscription to evaluate.',
+    schema: S_ERROR,
+  })
+  @Get('plan-fit')
+  @RequirePermissions(PERMISSION.SUBSCRIPTION_READ)
+  getPlanFit(@Query() query: PlanFitQueryDto) {
+    return this.subscriptions.getPlanFit(
       this.ctx.requireTenantId(),
       query.planId,
     );
@@ -573,6 +640,17 @@ the locked ones.
         expiresAt: { type: 'string', format: 'date-time', nullable: true },
         trialEndsAt: { type: 'string', format: 'date-time', nullable: true },
         graceEndsAt: { type: 'string', format: 'date-time', nullable: true },
+        reconciliation: {
+          type: 'object',
+          nullable: true,
+          description:
+            'Set while a locked clinic is over the plan it chose: only the resources in `exceeded` can be read and removed.',
+          properties: {
+            pendingPlanId: { type: 'string', format: 'uuid' },
+            exceeded: { type: 'array', items: { type: 'string' } },
+            allowedPaths: { type: 'array', items: { type: 'string' } },
+          },
+        },
       },
     },
   })
@@ -748,5 +826,52 @@ current period is already paid, and the renewal bills the next one when due.
   @RequirePermissions(PERMISSION.SUBSCRIPTION_MANAGE)
   reactivate() {
     return this.subscriptions.reactivate(this.ctx.requireTenantId());
+  }
+
+  @ApiOperation({
+    summary: 'Activate the plan a held payment was made for',
+    description: `
+**Protected — requires \`subscription.manage\`.**
+
+A payment that lands while the clinic's usage no longer fits its plan is booked
+but HELD (\`heldPayment\` in \`GET /subscriptions/plan-fit\`). Once usage fits —
+after removing records or buying capacity — this activates the plan, with the
+period counted from now. **Nothing is charged.** While a payment is held,
+changing plan, cancelling and reactivating answer 409 \`PLAN_PAYMENT_HELD\`.
+
+No body: the clinic and the payment come from the session.
+
+**Who can call this:** Owner (\`subscription.manage\`).
+    `.trim(),
+  })
+  @ApiOkResponse({
+    description: 'Plan activated.',
+    schema: S_SUBSCRIPTION,
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `subscription.manage`.',
+    schema: S_ERROR,
+  })
+  @ApiNotFoundResponse({
+    description: 'No payment is waiting to be applied.',
+    schema: S_ERROR,
+  })
+  @ApiConflictResponse({
+    description: 'The payment is being refunded, or the subscription changed.',
+    schema: S_ERROR,
+  })
+  @ApiUnprocessableEntityResponse({
+    description: 'Usage still does not fit the plan (`PLAN_USAGE_EXCEEDED`).',
+    schema: S_ERROR,
+  })
+  @Post('apply-paid')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(PERMISSION.SUBSCRIPTION_MANAGE)
+  applyPaid() {
+    return this.subscriptions.applyPaid(this.ctx.requireTenantId());
   }
 }

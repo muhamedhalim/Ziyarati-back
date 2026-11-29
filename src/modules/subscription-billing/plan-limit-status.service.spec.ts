@@ -46,9 +46,9 @@ describe('PlanLimitStatusService', () => {
   });
 
   describe('resolveAll', () => {
-    it('resolves every one of the 19 PLAN_LIMIT_FIELDS columns', () => {
+    it('resolves every one of the 20 PLAN_LIMIT_FIELDS columns', () => {
       const all = service.resolveAll(plan());
-      expect(Object.keys(all).length).toBe(19);
+      expect(Object.keys(all).length).toBe(20);
       expect(all.max_users).toBe(PLAN_LIMIT_STATUS.FINITE);
       expect(all.max_branches).toBe(PLAN_LIMIT_STATUS.NOT_CONFIGURED);
     });

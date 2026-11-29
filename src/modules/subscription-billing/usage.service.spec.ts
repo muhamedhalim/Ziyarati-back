@@ -7,6 +7,7 @@ import { TenantUsageLimitOverrideService } from './tenant-usage-limit-override.s
 import { TenantEntitlementLedgerService } from './tenant-entitlement-ledger.service';
 import { TenantMetricCreditsService } from './tenant-metric-credits.service';
 import { SystemSettingService } from '../platform/system-setting.service';
+import { SettingKey } from '../platform/settings.registry';
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
 import { SubscriptionUsage } from '../../entities/SaaS-Core/SubscriptionUsage';
 import { User } from '../../entities/Auth&RBAC/User';
@@ -293,19 +294,40 @@ describe('UsageService', () => {
       await expect(run().result).resolves.toBe('row');
     });
 
-    it('takes NO lock and counts nothing when no cap applies (free mode / trial / grant): write runs straight through', async () => {
+    // Resolving the cap before locking let a create that saw "no cap" (running
+    // trial) insert after a plan had activated underneath it.
+    it('locks BEFORE it asks which plan applies', async () => {
+      primeSub({ id: 'sub-1', plan: { max_customers: 5 } });
+      const asked: string[] = [];
+      const { order, result } = run();
+      access.meteringPlan.mockImplementation(async () => {
+        asked.push(...order, 'plan');
+        return { subscriptionId: 'sub-1' };
+      });
+      await result;
+      expect(asked).toEqual(['lock', 'plan']);
+    });
+
+    it('locks but counts nothing when no cap applies (free mode / trial / grant)', async () => {
       access.meteringPlan.mockResolvedValue(null);
       const { order, count, result } = run();
       await expect(result).resolves.toBe('row');
-      expect(order).toEqual(['write']);
+      expect(order).toEqual(['lock', 'write']);
       expect(count).not.toHaveBeenCalled();
     });
 
-    it('takes NO lock for an unlimited plan (null cap)', async () => {
+    it('locks but counts nothing for an unlimited plan (null cap)', async () => {
       primeSub({ id: 'sub-1', plan: { max_customers: null } });
       const { order, result } = run();
       await expect(result).resolves.toBe('row');
+      expect(order).toEqual(['lock', 'write']);
+    });
+
+    it('takes no lock when the caller names no cap (an import allowed over the cap)', async () => {
+      const { order, result } = run({ caps: [] });
+      await expect(result).resolves.toBe('row');
       expect(order).toEqual(['write']);
+      expect(access.meteringPlan).not.toHaveBeenCalled();
     });
 
     it('one count serves several caps (a file counts against storage AND uploaded-files): the tighter binds', async () => {
@@ -323,13 +345,14 @@ describe('UsageService', () => {
       expect(write).not.toHaveBeenCalled();
     });
 
-    it('a denied tenant is refused by the centralized policy, before any lock', async () => {
+    it('a denied tenant is refused by the centralized policy, and writes nothing', async () => {
       access.meteringPlan.mockRejectedValue(denied());
-      const { order, result } = run();
+      const { order, write, result } = run();
       await expect(result).rejects.toMatchObject({
         code: ErrorCode.NO_ACTIVE_SUBSCRIPTION,
       });
-      expect(order).toEqual([]);
+      expect(order).toEqual(['lock']);
+      expect(write).not.toHaveBeenCalled();
     });
 
     it('refuses a reporting-only resource metric, as assertResourceWithinLimit does', async () => {
@@ -640,6 +663,25 @@ describe('UsageService', () => {
       platformSettings.getTyped.mockResolvedValueOnce(5);
       const limit = await service.effectiveStorageLimit('t1');
       expect(limit).toBe(5 * 1024 * 1024 * 1024);
+    });
+  });
+
+  // The storage ledger calls this inside its upload transaction: a setting read
+  // on a second pool connection starves the pool under concurrent uploads.
+  describe('storageCap — manager threading', () => {
+    it('reads the platform ceiling on the caller transaction connection', async () => {
+      const manager = createMockEntityManager();
+      jest
+        .spyOn(service as any, 'enforcedPlan')
+        .mockResolvedValue({ id: 'sub-1' });
+      jest.spyOn(service as any, 'countCapLimit').mockResolvedValue(null);
+
+      await service.storageCap('t1', manager as any);
+
+      expect(platformSettings.getTyped).toHaveBeenCalledWith(
+        SettingKey.TENANT_QUOTA_GB,
+        manager,
+      );
     });
   });
 
@@ -1094,6 +1136,24 @@ describe('UsageService', () => {
       ).resolves.toBeUndefined();
     });
 
+    it('locks the tenant row (NO KEY UPDATE) before asking which plan applies to a seat', async () => {
+      const manager = createMockEntityManager();
+      const order: string[] = [];
+      manager.query.mockImplementation(async (sql: string) => {
+        order.push(sql);
+        return [];
+      });
+      access.meteringPlan.mockImplementation(async () => {
+        order.push('plan');
+        return null; // e.g. a running trial: locked all the same
+      });
+      await service.assertUserSeatWithinLimit('t1', manager as never);
+      expect(order).toEqual([
+        'SELECT id FROM tenants WHERE id = $1 FOR NO KEY UPDATE',
+        'plan',
+      ]);
+    });
+
     it('does not refuse a seat when there is no plan to cap against', async () => {
       const manager = createMockEntityManager();
       access.meteringPlan.mockResolvedValue(null);
@@ -1260,7 +1320,6 @@ describe('UsageService', () => {
     it.each([
       'payments',
       'transactions',
-      'invoices',
       'emails',
       'apiCalls',
       'conversations',

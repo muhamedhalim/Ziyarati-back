@@ -13,6 +13,8 @@ import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
 import { Branch } from '../../entities/SaaS-Core/Branch';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
+import { countResource } from '../subscription-billing/resource-counts';
+import { UsageService } from '../subscription-billing/usage.service';
 
 import { WhatsappAccountResolver } from './routing/whatsapp-account.resolver';
 import { CreateWhatsappAccountDto } from './dto/create-whatsapp-account.dto';
@@ -49,6 +51,7 @@ export class WhatsappAccountService {
     @InjectRepository(Branch) private readonly branches: Repository<Branch>,
     private readonly resolver: WhatsappAccountResolver,
     private readonly dataSource: DataSource,
+    private readonly usage: UsageService,
   ) {}
 
   /**
@@ -66,7 +69,13 @@ export class WhatsappAccountService {
       connection_status: WHATSAPP_CONNECTION_STATUS.PENDING,
       is_active: dto.isActive ?? true,
     });
-    const saved = await this.accounts.save(account);
+    // Plan limit: max_whatsapp_numbers, counted and inserted under one lock.
+    const saved = await this.usage.withCountCap(
+      tenantId,
+      [{ resource: 'whatsappNumbers' }],
+      (manager) => countResource(manager, tenantId, 'whatsappNumbers'),
+      (manager) => manager.getRepository(WhatsappAccount).save(account),
+    );
 
     if (dto.isDefault) await this.setDefault(tenantId, saved.id);
     return this.findOne(tenantId, saved.id);

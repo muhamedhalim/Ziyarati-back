@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { SubscriptionCheckoutService } from './subscription-checkout.service';
+import { PlanFitService } from './plan-fit.service';
 import { InvoiceSettlementService } from './invoice-settlement.service';
 import { PAYMENT_PROVIDER } from './payment/payment-provider.interface';
 import { PaymentsConfig } from '../payments/payments.config';
@@ -36,6 +37,7 @@ describe('SubscriptionCheckoutService', () => {
     verifyCheckout: jest.Mock;
   };
   let settlement: { settleInvoicePaid: jest.Mock };
+  let planFit: { assertInvoiceActivatable: jest.Mock };
   let claimQb: ReturnType<typeof createMockQueryBuilder>;
   let writeQb: ReturnType<typeof createMockQueryBuilder>;
 
@@ -89,6 +91,9 @@ describe('SubscriptionCheckoutService', () => {
         invoice: { id: INVOICE, status: InvoiceStatus.PAID },
       }),
     };
+    planFit = {
+      assertInvoiceActivatable: jest.fn().mockResolvedValue(undefined),
+    };
     tenants.findOne.mockResolvedValue({
       id: TENANT,
       name: 'Noor Clinic',
@@ -111,6 +116,7 @@ describe('SubscriptionCheckoutService', () => {
         { provide: getRepositoryToken(Tenant), useValue: tenants },
         { provide: PAYMENT_PROVIDER, useValue: payment },
         { provide: InvoiceSettlementService, useValue: settlement },
+        { provide: PlanFitService, useValue: planFit },
         {
           provide: PaymentsConfig,
           useValue: { paymentReturnUrl: jest.fn().mockReturnValue(RETURN_URL) },
@@ -264,9 +270,9 @@ describe('SubscriptionCheckoutService', () => {
         claimsAs(1);
         await service.createCheckout(TENANT, INVOICE);
         const sql = chargeClaimFree().sql;
-        expect(claimQb.andWhere.mock.calls.map((c: unknown[]) => c[0])).toContain(
-          sql,
-        );
+        expect(
+          claimQb.andWhere.mock.calls.map((c: unknown[]) => c[0]),
+        ).toContain(sql);
         expect(sql).toContain('checkout_charge_id IS NULL');
       });
 
@@ -317,6 +323,39 @@ describe('SubscriptionCheckoutService', () => {
         expect(invoices.createQueryBuilder).not.toHaveBeenCalled();
       });
 
+      it('the activation gate refuses to hand back an unpaid page the clinic no longer fits', async () => {
+        invoices.findOne.mockResolvedValueOnce(fresh());
+        payment.verifyCheckout.mockResolvedValueOnce({
+          status: 'pending',
+          redirectUrl: 'https://checkout.tap.test/?token=SAME',
+        });
+        planFit.assertInvoiceActivatable.mockRejectedValueOnce(
+          new Error('misfit'),
+        );
+
+        await expect(service.createCheckout(TENANT, INVOICE)).rejects.toThrow(
+          'misfit',
+        );
+        expect(payment.createCheckout).not.toHaveBeenCalled();
+      });
+
+      it('the activation gate: a misfit takes no claim and opens no hosted page', async () => {
+        invoices.findOne.mockResolvedValueOnce(openInvoice());
+        planFit.assertInvoiceActivatable.mockRejectedValueOnce(
+          new Error('misfit'),
+        );
+
+        await expect(service.createCheckout(TENANT, INVOICE)).rejects.toThrow(
+          'misfit',
+        );
+        expect(planFit.assertInvoiceActivatable).toHaveBeenCalledWith(
+          TENANT,
+          expect.objectContaining({ id: INVOICE }),
+        );
+        expect(invoices.createQueryBuilder).not.toHaveBeenCalled();
+        expect(payment.createCheckout).not.toHaveBeenCalled();
+      });
+
       it('settles instead when the open checkout turns out to be PAID already (the clinic paid, then clicked again)', async () => {
         invoices.findOne.mockResolvedValueOnce(fresh());
         payment.verifyCheckout.mockResolvedValueOnce({
@@ -328,6 +367,8 @@ describe('SubscriptionCheckoutService', () => {
         const out = await service.createCheckout(TENANT, INVOICE);
 
         expect(out).toEqual({ status: 'paid', invoiceId: INVOICE });
+        // Captured money is booked, never refused by the gate.
+        expect(planFit.assertInvoiceActivatable).not.toHaveBeenCalled();
         expect(settlement.settleInvoicePaid).toHaveBeenCalledWith(
           INVOICE,
           expect.objectContaining({
@@ -498,6 +539,17 @@ describe('SubscriptionCheckoutService', () => {
     });
     const mine = () => openInvoice({ checkout_charge_id: CHARGE });
 
+    it('says applied: false when the payment is held', async () => {
+      payment.verifyCheckout.mockResolvedValueOnce(paid());
+      invoices.findOne
+        .mockResolvedValueOnce(mine())
+        .mockResolvedValueOnce({ ...mine(), held_at: new Date() });
+
+      await expect(
+        service.verifyCheckout(TENANT, CHARGE),
+      ).resolves.toMatchObject({ status: 'paid', applied: false });
+    });
+
     it("settles a captured charge for the caller's own invoice, passing the saved card and captured figures", async () => {
       payment.verifyCheckout.mockResolvedValueOnce(paid());
       invoices.findOne.mockResolvedValueOnce(mine());
@@ -512,6 +564,7 @@ describe('SubscriptionCheckoutService', () => {
         status: 'paid',
         invoiceId: INVOICE,
         subscriptionStatus: SubscriptionStatus.ACTIVE,
+        applied: true,
       });
       expect(settlement.settleInvoicePaid).toHaveBeenCalledWith(INVOICE, {
         source: 'checkout_verify',

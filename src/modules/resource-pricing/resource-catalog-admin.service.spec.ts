@@ -90,7 +90,7 @@ describe('ResourceCatalogAdminService (Phase 2.1 — plan §19/§21)', () => {
   });
 
   describe('listAll', () => {
-    it('lists ONLY the six offered add-ons, stable order, each with its live packages', async () => {
+    it('lists ONLY the offered add-ons, stable order, each with its live packages', async () => {
       catalog.find.mockResolvedValueOnce([
         catalogItem({ item_key: 'AI_TOKENS', unit_label: 'tokens_1k' }),
         catalogItem({ item_key: 'storageBytes', unit_label: 'megabyte' }),
@@ -103,7 +103,16 @@ describe('ResourceCatalogAdminService (Phase 2.1 — plan §19/§21)', () => {
       const result = await service.listAll();
 
       const where = catalog.find.mock.calls[0][0].where.item_key;
-      expect(where._value).toEqual(['AI_TOKENS', 'APPOINTMENTS', 'branches', 'CAMPAIGNS', 'employees', 'storageBytes']);
+      expect(where._value).toEqual([
+        'AI_TOKENS',
+        'APPOINTMENTS',
+        'branches',
+        'CAMPAIGNS',
+        'employees',
+        'INVOICES',
+        'storageBytes',
+        'whatsappNumbers',
+      ]);
       expect(catalog.find.mock.calls[0][0].order).toEqual({ sort_order: 'ASC', item_key: 'ASC' });
       expect(result[0].packages.map((p) => p.id)).toEqual(['p1']);
       expect(result[0].package_unit).toBe('token');

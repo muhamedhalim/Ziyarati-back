@@ -47,6 +47,7 @@ import { BillingUpgradeEntitlementListener } from '../src/modules/billing-upgrad
 import { ResourceEntitlementListener } from '../src/modules/resource-pricing/resource-entitlement.listener';
 import { FreeAccessOverrideService } from '../src/modules/subscription-billing/free-access-override.service';
 import { PaymentOutcomeService } from '../src/worker/payment-outcome.service';
+import { UsageService } from '../src/modules/subscription-billing/usage.service';
 
 import { Payment } from '../src/entities/Payments/Payment';
 import { MerchantAccount } from '../src/entities/Payments/MerchantAccount';
@@ -268,6 +269,7 @@ describe('Booking payments over Tap Platform (Phase 4) — real Postgres + Redis
       get(BillingUpgradeEntitlementListener),
       get(ResourceEntitlementListener),
       get(PaymentLinkService),
+      get(UsageService),
       get(ReconciliationExceptionService),
     );
     return outcome.process({ tenantId, paymentId, outcome: 'paid' });

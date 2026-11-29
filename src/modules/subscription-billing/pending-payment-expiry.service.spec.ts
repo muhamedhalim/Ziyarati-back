@@ -169,6 +169,20 @@ describe('PendingPaymentExpiryService', () => {
     expect(subRepo().findOne.mock.calls[0][0].relations).toBeUndefined();
   });
 
+  it('SKIPS a subscription holding a payment that waits for the clinic to fit', async () => {
+    subscriptions.find.mockResolvedValueOnce([pageRow()]);
+    const sub = lockedSub();
+    invRepo().find.mockResolvedValueOnce([]);
+    invRepo().count.mockResolvedValueOnce(1);
+    subRepo().findOne.mockResolvedValueOnce(sub);
+
+    const summary = await service.expireAbandoned(NOW);
+
+    expect(summary).toMatchObject({ scanned: 1, cancelled: 0, skipped: 1 });
+    expect(sub.status).toBe(SubscriptionStatus.PENDING_PAYMENT);
+    expect(subRepo().save).not.toHaveBeenCalled();
+  });
+
   it('a subscription with no unpaid invoice at all is still cancelled', async () => {
     subscriptions.find.mockResolvedValueOnce([pageRow()]);
     invRepo().find.mockResolvedValueOnce([]);

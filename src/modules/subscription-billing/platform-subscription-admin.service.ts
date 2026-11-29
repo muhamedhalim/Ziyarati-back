@@ -214,6 +214,7 @@ export class PlatformSubscriptionAdminService {
       }
       const live = await this.lockLive(manager, tenantId);
       this.assertAllowed('assign', tenant, live);
+      await this.assertFitsUnderLock(manager, tenantId, plan);
 
       const now = new Date();
       const endsAt = dto.periodDays
@@ -290,6 +291,7 @@ export class PlatformSubscriptionAdminService {
       const row = await this.lockLive(manager, tenantId);
       this.assertAllowed('changePlan', tenant, row);
       this.assertSame(row, seen);
+      await this.assertFitsUnderLock(manager, tenantId, newPlan);
       await this.guardedPatch(manager, row!, {
         plan: { id: newPlan.id } as SubscriptionPlan,
         pending_plan: null,
@@ -330,6 +332,11 @@ export class PlatformSubscriptionAdminService {
     actorId: string | undefined,
   ): Promise<AdminSubscriptionOverview> {
     const seen = await this.requireLive(tenantId, 'renew');
+    // Renewing a subscription that grants no access ACTIVATES its plan, so it
+    // must fit — checked before any invoice is voided. Extending one already in
+    // force changes no limit.
+    const activates = !this.subscriptions.isUsable(seen);
+    if (activates) await assertPlanFits(this.dataSource, tenantId, seen.plan);
     await this.clearIdleInvoices(seen.id, 'Renewed by the platform');
 
     const outcome = await this.dataSource.transaction(async (manager) => {
@@ -338,6 +345,9 @@ export class PlatformSubscriptionAdminService {
       this.assertAllowed('renew', tenant, row);
       this.assertSame(row, seen);
       const current = row!;
+      if (activates) {
+        await this.assertFitsUnderLock(manager, tenantId, current.plan);
+      }
 
       const now = new Date();
       const running =
@@ -461,6 +471,14 @@ export class PlatformSubscriptionAdminService {
       const tenant = await this.loadTenant(manager, tenantId);
       const row = await this.lockLive(manager, tenantId);
       this.assertAllowed('unsuspend', tenant, row);
+      // Only if lifting the suspension puts the plan back in force: a term that
+      // ran out meanwhile stays lapsed and is gated when it is paid again.
+      const restored = Object.assign(new Subscription(), row, {
+        status: SubscriptionStatus.ACTIVE,
+      });
+      if (this.subscriptions.isUsable(restored)) {
+        await this.assertFitsUnderLock(manager, tenantId, row!.plan);
+      }
       await this.guardedPatch(manager, row!, {
         status: SubscriptionStatus.ACTIVE,
       });
@@ -701,6 +719,24 @@ export class PlatformSubscriptionAdminService {
       });
     }
     return plan;
+  }
+
+  /**
+   * A platform action that puts a plan in force is held to the same fit rule as a
+   * payment. The tenant row is locked first (the lock every count cap takes), so
+   * nothing can be created between this check and the commit. There is no force
+   * flag: to place an over-limit clinic, grant it a limit override first.
+   */
+  private async assertFitsUnderLock(
+    manager: EntityManager,
+    tenantId: string,
+    plan: SubscriptionPlan,
+  ): Promise<void> {
+    await manager.query(
+      'SELECT "id" FROM "tenants" WHERE "id" = $1 FOR NO KEY UPDATE',
+      [tenantId],
+    );
+    await assertPlanFits(manager, tenantId, plan);
   }
 
   /** The audit row, committed with the change it describes (a failure rolls the change back). */

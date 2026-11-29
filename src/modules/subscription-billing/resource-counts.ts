@@ -60,6 +60,15 @@ export const RESOURCE_COUNT_RULES: Partial<
     where: `"deleted_at" IS NULL AND ${PLATFORM_ACCOUNT_PREDICATE}`,
     timeColumn: 'created_at',
   },
+  // Every live row is a slot, connected or not: removing the number frees it,
+  // disconnecting or deactivating it does not.
+  whatsappNumbers: {
+    table: 'whatsapp_accounts',
+    tenantColumn: '"tenantId"',
+    measure: 'COUNT(*)',
+    where: '"deleted_at" IS NULL',
+    timeColumn: 'created_at',
+  },
   customers: {
     table: 'customers',
     tenantColumn: '"tenantId"',
@@ -94,19 +103,6 @@ export const RESOURCE_COUNT_RULES: Partial<
     where: LEDGER_LIVE,
     timeColumn: 'created_at',
   },
-};
-
-/** The plan count columns the clinic can exceed by itself, mapped to the rule that counts them. */
-export const PLAN_COLUMN_COUNT_METRIC: Readonly<
-  Record<string, ResourceMetric>
-> = {
-  max_branches: 'branches',
-  max_users: 'employees',
-  max_customers: 'customers',
-  // Storage accumulates by itself and is measured from the server-side ledger
-  // (see RESOURCE_COUNT_RULES.storageBytes), so a smaller plan must not be
-  // accepted while the clinic already holds more bytes than it allows.
-  max_storage_bytes: 'storageBytes',
 };
 
 /** A clinic's current figure for one resource, by the shared rule. */

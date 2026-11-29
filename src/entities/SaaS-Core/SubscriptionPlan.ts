@@ -32,6 +32,10 @@ export class SubscriptionPlan {
   @Column({ nullable: true })
   max_users?: number;
 
+  /** Connected WhatsApp numbers (null = unlimited). */
+  @Column({ type: 'int', nullable: true })
+  max_whatsapp_numbers?: number | null;
+
   @Column({ type: 'bigint', nullable: true })
   max_ai_tokens?: string;
 

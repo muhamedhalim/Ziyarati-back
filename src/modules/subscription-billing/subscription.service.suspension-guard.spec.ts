@@ -19,6 +19,7 @@ describe('SubscriptionService — suspension and debt guards (GAP-02)', () => {
       findOne: jest.fn().mockResolvedValue(null),
       save: jest.fn(async (s: any) => s),
       update: jest.fn(),
+      manager: { query: jest.fn().mockResolvedValue([]) },
     };
     const billing: any = {
       supportsCheckout: opts.supportsCheckout,
@@ -45,6 +46,8 @@ describe('SubscriptionService — suspension and debt guards (GAP-02)', () => {
     (svc as any).loadWithPlan = jest.fn().mockResolvedValue({});
     (svc as any).view = jest.fn().mockReturnValue({});
     (svc as any).patch = jest.fn().mockResolvedValue(true);
+    // The same guarded write, taken under the row lock.
+    (svc as any).patchUnlessHeld = (svc as any).patch;
     (svc as any).closeIfEnded = jest.fn().mockResolvedValue(false);
     return { svc, subscriptions, billing, access };
   };

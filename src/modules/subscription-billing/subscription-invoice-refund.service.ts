@@ -256,6 +256,8 @@ export class SubscriptionInvoiceRefundService {
       // Money returned = the period it bought is no longer paid for. When this
       // invoice is the one covering the subscription's CURRENT period, the
       // subscription ends now instead of keeping access it has no payment for.
+      // A HELD payment bought no period yet: refunding it ends nothing.
+      if (locked.held_at) return;
       const ended: unknown[] = await m.query(
         `UPDATE "subscriptions"
             SET "status" = 'CANCELLED', "auto_renew" = false, "pending_plan_id" = NULL

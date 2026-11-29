@@ -19,7 +19,7 @@ export type ActiveCatalogItem = ResourcePriceCatalog & {
 
 /**
  * Read-only catalog access — what an owner may browse and buy. Scoped to the
- * six OFFERED add-on types (2026-11-18), to `is_active` rows, and to active,
+ * OFFERED add-on types (2026-11-18), to `is_active` rows, and to active,
  * non-archived packages. An inactive add-on or package must never be
  * purchasable, even by a direct id. Admin CRUD lives in
  * `ResourceCatalogAdminService`.

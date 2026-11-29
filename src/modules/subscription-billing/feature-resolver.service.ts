@@ -26,6 +26,7 @@ const METRIC_TO_BREAKDOWN: Record<string, keyof BreakdownMetrics> = {
   WHATSAPP_MESSAGES: 'whatsappMessages',
   APPOINTMENTS: 'appointments',
   CAMPAIGNS: 'campaigns',
+  INVOICES: 'invoices',
 };
 
 interface BreakdownLine {
@@ -40,6 +41,7 @@ interface BreakdownMetrics {
   whatsappMessages: BreakdownLine;
   appointments: BreakdownLine;
   campaigns: BreakdownLine;
+  invoices: BreakdownLine;
 }
 
 export type BlockedReason =

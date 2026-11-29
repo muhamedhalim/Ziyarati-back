@@ -53,6 +53,7 @@ describe('PaymentOutcomeService (REL-005)', () => {
     applyRefund: jest.Mock;
   };
   let exceptions: { checkDuplicateBookingCapture: jest.Mock; raiseQuietly?: jest.Mock };
+  let usage: { increment: jest.Mock };
 
   const withPayment = (over: Partial<PaymentShape> = {}) => {
     payments.findOne.mockResolvedValueOnce({
@@ -104,12 +105,14 @@ describe('PaymentOutcomeService (REL-005)', () => {
     exceptions = {
       checkDuplicateBookingCapture: jest.fn().mockResolvedValue(0),
     };
+    usage = { increment: jest.fn().mockResolvedValue(undefined) };
     service = new PaymentOutcomeService(
       dataSource as never,
       appointments as never,
       billing as never,
       resources as never,
       paymentLinks as never,
+      usage as never,
       exceptions as never,
     );
   });
@@ -459,6 +462,7 @@ describe('PaymentOutcomeService (REL-005)', () => {
         billing as never,
         resources as never,
         paymentLinks as never,
+        usage as never,
       );
       withPayment();
       await expect(bare.process(job())).resolves.toMatchObject({
@@ -488,6 +492,24 @@ describe('PaymentOutcomeService (REL-005)', () => {
       );
     });
 
+    it.each([
+      ['BOOKING', undefined],
+      ['MANUAL', { appointment: undefined }],
+    ])(
+      'a %s capture counts its new invoice on the monthly meter, with no limit check',
+      async (purpose, over) => {
+        withPayment({ purpose, ...over });
+        await service.process(job());
+        expect(usage.increment).toHaveBeenCalledTimes(1);
+        expect(usage.increment).toHaveBeenCalledWith(
+          TENANT,
+          'INVOICES',
+          1,
+          expect.anything(),
+        );
+      },
+    );
+
     it('a redelivered job finds the existing invoice and does not bump its document again', async () => {
       invoices.issueInvoiceForAppointment.mockResolvedValue({
         invoiceId: 'inv-1',
@@ -496,6 +518,7 @@ describe('PaymentOutcomeService (REL-005)', () => {
       withPayment({ purpose: 'BOOKING' });
       await service.process(job());
       expect(invoices.bumpInvoiceDocumentVersion).not.toHaveBeenCalled();
+      expect(usage.increment).not.toHaveBeenCalled();
     });
 
     it('a payment that landed on a CANCELLED booking gets NO invoice', async () => {

@@ -43,6 +43,7 @@ import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
+import { AllowForPlanReconciliation } from '../subscription-billing/decorators/allow-for-plan-reconciliation.decorator';
 
 const S_ERROR = {
   type: 'object',
@@ -128,6 +129,7 @@ export class AiKnowledgeBaseController {
     description: 'Caller lacks `ai.knowledge.read`, or clinic inactive.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('knowledgeBaseFiles')
   @Get()
   @RequirePermissions(PERMISSION.AI_KNOWLEDGE_READ)
   findAll(@Query() filter: KnowledgeBaseFilterDto) {
@@ -201,6 +203,7 @@ export class AiKnowledgeBaseController {
     description: 'Knowledge chunk not found.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('knowledgeBaseFiles')
   @Get(':id')
   @RequirePermissions(PERMISSION.AI_KNOWLEDGE_READ)
   findOne(@Param('id', ParseUUIDPipe) id: string) {
@@ -265,6 +268,7 @@ export class AiKnowledgeBaseController {
     description: 'Knowledge chunk not found.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('knowledgeBaseFiles')
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @UseGuards(RolesGuard)

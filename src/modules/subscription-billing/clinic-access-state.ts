@@ -1,6 +1,7 @@
 import { SubscriptionStatus } from '../../entities/enums';
 
 import { AccessSource, TenantAccessDecision } from './tenant-access-decision';
+import type { PlanFitResourceKey } from './plan-fit.resources';
 
 /**
  * What the clinic UI needs to know about platform access, as ONE named state
@@ -44,6 +45,20 @@ export interface ClinicAccessState {
   trialEndsAt: string | null;
   /** Set only in `grace`: when the full lock starts. */
   graceEndsAt: string | null;
+}
+
+/** What `GET /subscriptions/access-state` answers the clinic itself. */
+export interface ClinicAccessStateView extends ClinicAccessState {
+  /**
+   * Set while a locked clinic is over the plan it chose: the pages it may open
+   * to remove what is over, and nothing else. See
+   * `AccessControlService.planReconciliation`.
+   */
+  reconciliation: {
+    pendingPlanId: string;
+    exceeded: PlanFitResourceKey[];
+    allowedPaths: string[];
+  } | null;
 }
 
 export interface ClinicAccessStateInput {

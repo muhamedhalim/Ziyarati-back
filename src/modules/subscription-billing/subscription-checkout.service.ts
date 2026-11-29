@@ -12,6 +12,7 @@ import { buildPayer } from '../payments/providers/payer.util';
 
 import { InvoiceSettlementService } from './invoice-settlement.service';
 import { chargeClaimFree } from './charge-claim';
+import { PlanFitService } from './plan-fit.service';
 import {
   PAYMENT_PROVIDER,
   type PaymentProvider,
@@ -34,6 +35,11 @@ export interface CheckoutVerification {
   invoiceId?: string;
   /** The subscription's status after the verification, so the UI can tell activation from "still waiting". */
   subscriptionStatus?: SubscriptionStatus;
+  /**
+   * With `status: 'paid'`: false when the money is booked but the plan is not
+   * applied because usage does not fit it (see `GET /subscriptions/plan-fit`).
+   */
+  applied?: boolean;
 }
 
 /**
@@ -55,7 +61,6 @@ export interface CheckoutVerification {
  */
 @Injectable()
 export class SubscriptionCheckoutService {
-
   constructor(
     @InjectRepository(SubscriptionInvoice)
     private readonly invoices: Repository<SubscriptionInvoice>,
@@ -67,6 +72,7 @@ export class SubscriptionCheckoutService {
     private readonly payment: PaymentProvider,
     private readonly settlement: InvoiceSettlementService,
     private readonly config: PaymentsConfig,
+    private readonly planFit: PlanFitService,
   ) {}
 
   async createCheckout(
@@ -101,6 +107,8 @@ export class SubscriptionCheckoutService {
         return { status: 'paid', invoiceId: invoice.id };
       }
       if (v.status === 'pending' && v.redirectUrl) {
+        // Nothing is captured yet: usage may have grown since the page opened.
+        await this.planFit.assertInvoiceActivatable(tenantId, invoice);
         return {
           status: 'redirect',
           invoiceId: invoice.id,
@@ -116,6 +124,10 @@ export class SubscriptionCheckoutService {
       // that checkout is dead.
       await this.clearCheckout(invoice.id, invoice.checkout_charge_id!);
     }
+
+    // The activation gate, before any money can move. It comes after the resume
+    // branch so a charge that was already captured is booked, never refused.
+    await this.planFit.assertInvoiceActivatable(tenantId, invoice);
 
     // ── 2. Claim ──
     const tenant = await this.tenants.findOne({ where: { id: tenantId } });
@@ -237,10 +249,21 @@ export class SubscriptionCheckoutService {
       status: v.status,
       invoiceId: invoice.id,
       subscriptionStatus: sub?.status,
+      // Read back: the webhook may have settled it before this request did.
+      ...(v.status === 'paid'
+        ? { applied: !(await this.isHeld(tenantId, invoice.id)) }
+        : {}),
     };
   }
 
   // ─────────────────────────────── helpers ──────────────────────────────── //
+
+  private async isHeld(tenantId: string, invoiceId: string): Promise<boolean> {
+    const fresh = await this.invoices.findOne({
+      where: { id: invoiceId, tenant_id: tenantId },
+    });
+    return !!fresh?.held_at;
+  }
 
   private async settle(
     invoice: SubscriptionInvoice,

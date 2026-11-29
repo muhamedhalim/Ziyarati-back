@@ -1,6 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
+import { IsNull } from 'typeorm';
+
 import { BranchService } from './branch.service';
 import { Branch } from '../../entities/SaaS-Core/Branch';
 import { BranchUser } from '../../entities/Multi Branch/BranchUser';
@@ -498,6 +500,12 @@ describe('BranchService', () => {
         code: ErrorCode.CONFLICT,
       });
       expect(branches.softRemove).not.toHaveBeenCalled();
+      // A removed account's leftover assignment is not "assigned staff".
+      expect(branchUsers.count).toHaveBeenCalledWith({
+        where: expect.objectContaining({
+          user: { deleted_at: IsNull() },
+        }),
+      });
     });
 
     it('rejects deleting a branch with upcoming appointments', async () => {

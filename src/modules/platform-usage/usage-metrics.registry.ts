@@ -41,6 +41,7 @@ export const PLAN_LIMIT_COLUMN: Record<string, string> = {
   whatsappMessages: 'max_whatsapp_messages',
   appointments: 'max_appointments',
   campaigns: 'max_campaigns',
+  invoices: 'max_invoices',
   ...RESOURCE_LIMIT_MAP,
 };
 
@@ -60,7 +61,7 @@ export interface UsageMetricDef {
   kind: MetricKind;
   unit: MetricUnit;
   /** For `quota`: the key inside `getBreakdown().metrics` (metered metrics). */
-  breakdownKey?: 'aiTokens' | 'whatsappMessages' | 'appointments' | 'campaigns';
+  breakdownKey?: 'aiTokens' | 'whatsappMessages' | 'appointments' | 'campaigns' | 'invoices';
   /** For `count`/`activity`: the live data source. */
   source?: MetricSource;
   /** Whether a time-series drill-down is available. */
@@ -111,6 +112,11 @@ export const USAGE_METRICS: Record<string, UsageMetricDef> = {
     drilldown: true, countable: false,
     source: { table: 'campaigns', tenantColumn: T, measure: 'COUNT(*)', timeColumn: 'created_at' },
   },
+  invoices: {
+    key: 'invoices', label: 'Invoices', kind: 'quota', unit: 'count', breakdownKey: 'invoices',
+    drilldown: true, countable: false,
+    source: { table: 'invoices', tenantColumn: T, measure: 'COUNT(*)', timeColumn: 'created_at' },
+  },
 
   // ── Count-based caps (plan limit via RESOURCE_LIMIT_MAP + live count) ─────
   aiRequests: {
@@ -124,6 +130,10 @@ export const USAGE_METRICS: Record<string, UsageMetricDef> = {
   employees: {
     key: 'employees', label: 'Employees', kind: 'count', unit: 'count', drilldown: false, countable: true,
     source: enforcedSource('employees'),
+  },
+  whatsappNumbers: {
+    key: 'whatsappNumbers', label: 'WhatsApp Numbers', kind: 'count', unit: 'count', drilldown: false, countable: true,
+    source: enforcedSource('whatsappNumbers'),
   },
   customers: {
     key: 'customers', label: 'Active Customers', kind: 'count', unit: 'count', drilldown: true, countable: true,
@@ -148,10 +158,6 @@ export const USAGE_METRICS: Record<string, UsageMetricDef> = {
   apiCalls: {
     key: 'apiCalls', label: 'API Calls', kind: 'count', unit: 'count', drilldown: true, countable: true,
     source: { table: 'api_logs', tenantColumn: T, measure: 'COUNT(*)', timeColumn: 'created_at' },
-  },
-  invoices: {
-    key: 'invoices', label: 'Invoices', kind: 'count', unit: 'count', drilldown: true, countable: true,
-    source: { table: 'invoices', tenantColumn: T, measure: 'COUNT(*)', timeColumn: 'created_at' },
   },
   payments: {
     key: 'payments', label: 'Payments', kind: 'count', unit: 'count', drilldown: true, countable: true,
@@ -183,15 +189,16 @@ export const USAGE_METRIC_ORDER: string[] = [
   'whatsappMessages',
   'appointments',
   'campaigns',
+  'invoices',
   'branches',
   'employees',
+  'whatsappNumbers',
   'customers',
   'crmContacts',
   'conversations',
   'storageBytes',
   'uploadedFiles',
   'apiCalls',
-  'invoices',
   'payments',
   'transactions',
   'emails',

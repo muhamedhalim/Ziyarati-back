@@ -4,6 +4,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { SubscriptionService } from './subscription.service';
+import { PlanFitService } from './plan-fit.service';
 import { BillingService } from './billing.service';
 import { AccessControlService } from './access-control.service';
 import { SystemSettingService } from '../platform/system-setting.service';
@@ -15,7 +16,7 @@ import {
   SubscriptionInvoiceKind,
   SubscriptionStatus,
 } from '../../entities/enums';
-import { ErrorCode } from '../../common/errors';
+import { AppError, ErrorCode } from '../../common/errors';
 import {
   SubscriptionActivatedEvent,
   SubscriptionCancelledEvent,
@@ -24,6 +25,7 @@ import {
   SubscriptionTrialStartedEvent,
 } from '../../events/subscription.events';
 import {
+  createMockEntityManager,
   createMockRepository,
   createMockQueryBuilder,
   MockQueryBuilder,
@@ -48,6 +50,7 @@ describe('SubscriptionService', () => {
     voidSupersededOpenInvoices: jest.Mock;
     isPaymentInFlight: jest.Mock;
     reconcileHostedCheckout: jest.Mock;
+    applyHeldInvoice: jest.Mock;
   };
   let access: {
     assertUsable: jest.Mock;
@@ -55,6 +58,9 @@ describe('SubscriptionService', () => {
     isBillableAllowed: jest.Mock;
   };
   let emitter: { emit: jest.Mock };
+  let planFit: { assertActivatable: jest.Mock; report: jest.Mock };
+  /** `subscriptions.manager.query`: no held payment unless a test says so. */
+  let managerQuery: jest.Mock;
 
   const plan = (overrides = {}) => ({
     id: 'p1',
@@ -111,6 +117,14 @@ describe('SubscriptionService', () => {
           : undefined,
     };
     plans = createMockRepository();
+    const manager = createMockEntityManager(
+      new Map<unknown, MockRepository>([[Subscription, subscriptions]]),
+    );
+    managerQuery = manager.query;
+    (subscriptions as unknown as { manager: unknown }).manager = Object.assign(
+      manager,
+      { transaction: jest.fn(async (cb: any) => cb(manager)) },
+    );
     billing = {
       supportsCheckout: false, // the legacy world unless a test opts in
       providerName: 'tap',
@@ -121,6 +135,7 @@ describe('SubscriptionService', () => {
       voidSupersededOpenInvoices: jest.fn().mockResolvedValue(0),
       isPaymentInFlight: jest.fn().mockReturnValue(false),
       reconcileHostedCheckout: jest.fn().mockResolvedValue('none'),
+      applyHeldInvoice: jest.fn().mockResolvedValue('applied'),
     };
     access = {
       assertUsable: jest.fn().mockResolvedValue(undefined),
@@ -130,6 +145,10 @@ describe('SubscriptionService', () => {
       invalidate: jest.fn(),
     };
     emitter = { emit: jest.fn() };
+    planFit = {
+      assertActivatable: jest.fn().mockResolvedValue(undefined),
+      report: jest.fn().mockResolvedValue({ fits: true }),
+    };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -147,6 +166,7 @@ describe('SubscriptionService', () => {
           },
         },
         { provide: EventEmitter2, useValue: emitter },
+        { provide: PlanFitService, useValue: planFit },
         {
           provide: ConfigService,
           // NODE_ENV=test is the guard's explicit exemption: the legacy (no-checkout) tests below
@@ -179,6 +199,19 @@ describe('SubscriptionService', () => {
           plan: plan(),
         });
     };
+
+    it('the activation gate: a plan that would be ACTIVE at once saves nothing on a misfit', async () => {
+      plans.findOne.mockResolvedValueOnce(plan());
+      created(SubscriptionStatus.ACTIVE);
+      planFit.assertActivatable.mockRejectedValueOnce(new Error('misfit'));
+
+      await expect(
+        service.create(TENANT, { planId: 'p1' } as any),
+      ).rejects.toThrow('misfit');
+      expect(subscriptions.save).not.toHaveBeenCalled();
+      expect(billing.generateInvoice).not.toHaveBeenCalled();
+      expect(emitted(SubscriptionActivatedEvent)).toHaveLength(0);
+    });
 
     it('creates a paid subscription ACTIVE and issues a legacy (kind-less) first invoice when no provider can check out', async () => {
       plans.findOne.mockResolvedValueOnce(plan());
@@ -924,10 +957,12 @@ describe('SubscriptionService', () => {
       subscriptions.update.mockResolvedValue({ affected: 1 });
       plans.findOne.mockResolvedValueOnce(plan());
       subscriptions.create.mockImplementation((v: unknown) => v);
-      subscriptions.save.mockImplementation(async (v: Record<string, unknown>) => ({
-        ...v,
-        id: 'sub-new',
-      }));
+      subscriptions.save.mockImplementation(
+        async (v: Record<string, unknown>) => ({
+          ...v,
+          id: 'sub-new',
+        }),
+      );
       await service.create(TENANT, { planId: 'p1' } as any);
       // The old row was closed first (the one-live-subscription index would refuse the new one otherwise).
       const [criteria, patch] = subscriptions.update.mock.calls[0];
@@ -965,10 +1000,12 @@ describe('SubscriptionService', () => {
       subscriptions.update.mockResolvedValue({ affected: 1 });
       plans.findOne.mockResolvedValueOnce(plan());
       subscriptions.create.mockImplementation((v: unknown) => v);
-      subscriptions.save.mockImplementation(async (v: Record<string, unknown>) => ({
-        ...v,
-        id: 'sub-new',
-      }));
+      subscriptions.save.mockImplementation(
+        async (v: Record<string, unknown>) => ({
+          ...v,
+          id: 'sub-new',
+        }),
+      );
       await service.create(TENANT, { planId: 'p1' } as any);
       const [criteria] = subscriptions.update.mock.calls[0];
       expect(criteria.status).toBe(SubscriptionStatus.TRIAL);
@@ -1290,7 +1327,9 @@ describe('SubscriptionService', () => {
         ends_at: future,
         auto_renew: false,
       });
-      (subscriptions as any).manager = { query: jest.fn().mockResolvedValue([]) };
+      (subscriptions as any).manager = {
+        query: jest.fn().mockResolvedValue([]),
+      };
       const res = await service.reactivate(TENANT);
       expect(sub.status).toBe(SubscriptionStatus.PENDING_PAYMENT);
       expect(res.isUsable).toBe(false);
@@ -1303,7 +1342,9 @@ describe('SubscriptionService', () => {
         ends_at: future,
         auto_renew: false,
       });
-      (subscriptions as any).manager = { query: jest.fn().mockResolvedValue([{ '?column?': 1 }]) };
+      (subscriptions as any).manager = {
+        query: jest.fn().mockResolvedValue([{ '?column?': 1 }]),
+      };
       const res = await service.reactivate(TENANT);
       expect(sub.status).toBe(SubscriptionStatus.ACTIVE);
       expect(sub.auto_renew).toBe(true);
@@ -1398,7 +1439,10 @@ describe('SubscriptionService', () => {
     it('FIN-S1: refuses when the conditional void left the invoice alone because a payment started meanwhile', async () => {
       liveSub({ status: SubscriptionStatus.CANCELLED, ends_at: past });
       // idle at the check, but the void UPDATE matched nothing and the invoice is still OPEN
-      billing.findOpenInvoice.mockResolvedValue({ id: 'inv-raced', kind: null });
+      billing.findOpenInvoice.mockResolvedValue({
+        id: 'inv-raced',
+        kind: null,
+      });
       billing.isPaymentInFlight.mockReturnValue(false);
       billing.voidSupersededOpenInvoices.mockResolvedValueOnce(0);
       await expect(service.reactivate(TENANT)).rejects.toMatchObject({
@@ -1653,6 +1697,117 @@ describe('SubscriptionService', () => {
         service.assertBillableActionAllowed(TENANT),
       ).resolves.toBeUndefined();
       expect(subscriptions.findOne).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a held payment (captured, waiting for the clinic to fit)', () => {
+    const heldRow = (over: Record<string, unknown> = {}) => ({
+      invoiceId: 'inv-held',
+      subscriptionId: 'sub1',
+      planId: 'p1',
+      paidAt: new Date(),
+      kind: 'INITIAL',
+      status: SubscriptionStatus.PENDING_PAYMENT,
+      refunding: false,
+      ...over,
+    });
+    const holdsPayment = (over: Record<string, unknown> = {}) =>
+      managerQuery.mockImplementation(async (sql: string) =>
+        /held_at IS NOT NULL/.test(sql) ? [heldRow(over)] : [],
+      );
+    const refusal = {
+      code: ErrorCode.PLAN_PAYMENT_HELD,
+    };
+
+    beforeEach(() => {
+      billing.supportsCheckout = true;
+      liveSub({ status: SubscriptionStatus.PENDING_PAYMENT });
+      plans.findOne.mockResolvedValue(plan({ id: 'p2' }));
+    });
+
+    it.each([
+      ['change-plan', () => service.changePlan(TENANT, { planId: 'p2' })],
+      ['cancel', () => service.cancel(TENANT, {})],
+      ['reactivate', () => service.reactivate(TENANT)],
+    ])('refuses %s: no void, no new invoice, no write', async (_n, act) => {
+      holdsPayment();
+      await expect(act()).rejects.toMatchObject(refusal);
+      expect(billing.generateInvoice).not.toHaveBeenCalled();
+      expect(billing.voidSupersededOpenInvoices).not.toHaveBeenCalled();
+      expect(billing.voidOpenInvoices).not.toHaveBeenCalled();
+      expect(subscriptions.createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it('a payment held while cancel was running: the cancel is refused under the row lock', async () => {
+      managerQuery.mockImplementation(async (sql: string) => {
+        if (/FOR UPDATE/.test(sql)) holdsPayment();
+        return [];
+      });
+      await expect(service.cancel(TENANT, {})).rejects.toMatchObject(refusal);
+      expect(subscriptions.createQueryBuilder).not.toHaveBeenCalled();
+    });
+
+    it('a payment nothing can apply any more blocks nothing', async () => {
+      holdsPayment({ status: SubscriptionStatus.ACTIVE });
+      await expect(service.cancel(TENANT, {})).resolves.toBeDefined();
+    });
+
+    it('applyPaid: checks the fit, applies it and charges nothing', async () => {
+      holdsPayment();
+      await service.applyPaid(TENANT);
+      expect(planFit.assertActivatable).toHaveBeenCalledWith(
+        TENANT,
+        expect.objectContaining({ id: 'p2' }),
+        { invoiceId: 'inv-held' },
+      );
+      expect(billing.applyHeldInvoice).toHaveBeenCalledWith(TENANT, 'inv-held');
+      expect(billing.generateInvoice).not.toHaveBeenCalled();
+    });
+
+    it('applyPaid: usage still over, so nothing is applied', async () => {
+      holdsPayment();
+      planFit.assertActivatable.mockRejectedValue(
+        new AppError(ErrorCode.PLAN_USAGE_EXCEEDED),
+      );
+      await expect(service.applyPaid(TENANT)).rejects.toMatchObject({
+        code: ErrorCode.PLAN_USAGE_EXCEEDED,
+      });
+      expect(billing.applyHeldInvoice).not.toHaveBeenCalled();
+    });
+
+    it('applyPaid: 404 with nothing held, 409 while it is being refunded', async () => {
+      await expect(service.applyPaid(TENANT)).rejects.toMatchObject({
+        code: ErrorCode.NOT_FOUND,
+      });
+      holdsPayment({ refunding: true });
+      await expect(service.applyPaid(TENANT)).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+      });
+      expect(billing.applyHeldInvoice).not.toHaveBeenCalled();
+    });
+
+    it('plan-fit reports it, judged with its invoice, and offers no upgrade', async () => {
+      holdsPayment();
+      plans.findOne.mockResolvedValue(plan({ is_custom: false }));
+      planFit.report.mockResolvedValue({
+        fits: false,
+        resources: [
+          { resource: 'branches', resolutions: ['upgrade', 'reduce'] },
+        ],
+        upgradeCandidates: [{ planId: 'p9' }],
+      });
+
+      const view = await service.getPlanFit(TENANT);
+
+      expect(planFit.report).toHaveBeenCalledWith(TENANT, expect.anything(), {
+        invoiceId: 'inv-held',
+      });
+      expect(view.heldPayment).toMatchObject({
+        invoiceId: 'inv-held',
+        planId: 'p1',
+      });
+      expect(view.resources[0].resolutions).toEqual(['reduce']);
+      expect(view.upgradeCandidates).toEqual([]);
     });
   });
 });

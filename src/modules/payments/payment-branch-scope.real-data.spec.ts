@@ -379,6 +379,7 @@ describe('payment-side branch scope — real Postgres', () => {
         undefined as never,
         undefined as never,
         undefined as never,
+        undefined as never,
       ) as unknown as {
         findOne: (
           t: string,

@@ -50,7 +50,10 @@ const num = (v: unknown): number => Number(v ?? 0) || 0;
  *    the window touches, and the exact figure from the clinic's own rows created
  *    inside the window. The lower one, because the meter is monthly and could
  *    include usage from before the window; the aim is to never overcharge.
- *  - counts / bytes: live totals, with how many were created inside the window.
+ *
+ * Only monthly meters are priced: consumed units cannot be given back. Counts and
+ * bytes (branches, seats, storage…) are never charged or granted here — a plan
+ * cannot be activated while the clinic holds more than it allows (`PlanFitService`).
  */
 @Injectable()
 export class TrialUsageService {
@@ -167,6 +170,7 @@ export class TrialUsageService {
     );
   }
 
+  /** The monthly meters only: capacity is the activation gate's business. */
   private async measure(
     tenantId: string,
     plan: SubscriptionPlan,
@@ -177,38 +181,19 @@ export class TrialUsageService {
     const limits = plan as unknown as Record<string, unknown>;
     const out: ItemMeasure[] = [];
     for (const spec of SELLABLE_RESOURCE_REGISTRY) {
-      if (spec.eligibility !== 'sellable') continue;
+      if (spec.eligibility !== 'sellable' || spec.kind !== 'credit') continue;
       const raw = limits[spec.planColumn];
       const limit = raw === null || raw === undefined ? null : Number(raw);
       // Unlimited: nothing can be over it, so don't spend a query measuring it.
       if (limit === null) continue;
 
-      if (spec.kind === 'credit') {
-        const used = await this.windowUsage(tenantId, spec, from, to, db);
-        out.push({
-          itemKey: spec.itemKey,
-          kind: 'credit',
-          used,
-          createdInWindow: 0,
-          limit,
-        });
-      } else {
-        const counted = await this.liveCount(
-          tenantId,
-          spec.itemKey,
-          from,
-          to,
-          db,
-        );
-        if (!counted) continue;
-        out.push({
-          itemKey: spec.itemKey,
-          kind: 'capacity',
-          used: counted.live,
-          createdInWindow: counted.createdInWindow,
-          limit,
-        });
-      }
+      out.push({
+        itemKey: spec.itemKey,
+        kind: 'credit',
+        used: await this.windowUsage(tenantId, spec, from, to, db),
+        createdInWindow: 0,
+        limit,
+      });
     }
     return out;
   }
@@ -257,6 +242,12 @@ export class TrialUsageService {
           `SELECT count(*) AS n FROM "campaigns"
             WHERE "tenantId" = $1 AND created_at >= $2 AND created_at < $3`,
         );
+      case 'INVOICES':
+        // Voided and deleted invoices count too: voiding never releases a unit.
+        return one(
+          `SELECT count(*) AS n FROM "invoices"
+            WHERE "tenantId" = $1 AND created_at >= $2 AND created_at < $3`,
+        );
       case 'AI_TOKENS':
         return one(
           `SELECT COALESCE(SUM(tokens_used), 0) AS n FROM "ai_messages"
@@ -280,54 +271,5 @@ export class TrialUsageService {
       default:
         return null;
     }
-  }
-
-  /** Live total now and how many were created inside the window; null = not measurable here. */
-  private async liveCount(
-    tenantId: string,
-    itemKey: string,
-    from: Date,
-    to: Date,
-    db: Db,
-  ): Promise<{ live: number; createdInWindow: number } | null> {
-    // table + the expression counted + a soft-delete filter — all constants.
-    const sources: Record<
-      string,
-      { table: string; value: string; live: string }
-    > = {
-      branches: { table: 'branches', value: '1', live: '"deleted_at" IS NULL' },
-      employees: { table: 'users', value: '1', live: '"deleted_at" IS NULL' },
-      customers: {
-        table: 'customers',
-        value: '1',
-        live: '"deleted_at" IS NULL',
-      },
-      knowledgeBaseFiles: {
-        table: 'ai_knowledge_bases',
-        value: '1',
-        live: 'TRUE',
-      },
-      uploadedFiles: {
-        table: 'file_uploads',
-        value: 'COALESCE(file_size, 0)',
-        live: 'TRUE',
-      },
-      trainingFiles: {
-        table: 'ai_training_files',
-        value: 'COALESCE(file_size, 0)',
-        live: 'TRUE',
-      },
-    };
-    const src = sources[itemKey];
-    if (!src) return null;
-    const rows: Array<{ live: string | null; created: string | null }> =
-      await db.query(
-        `SELECT COALESCE(SUM(${src.value}), 0) AS live,
-              COALESCE(SUM(${src.value}) FILTER (WHERE created_at >= $2 AND created_at < $3), 0) AS created
-         FROM "${src.table}"
-        WHERE "tenantId" = $1 AND ${src.live}`,
-        [tenantId, from, to],
-      );
-    return { live: num(rows[0]?.live), createdInWindow: num(rows[0]?.created) };
   }
 }

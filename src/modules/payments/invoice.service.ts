@@ -18,6 +18,7 @@ import { toCents } from '../../common/utils/money.util';
 import { dayRangeInZone, todayInZone } from '../analytics/analytics.constants';
 import { queryReportingTimezone } from '../analytics/reporting-timezone.sql';
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
+import { UsageService } from '../subscription-billing/usage.service';
 import { scheduleFinanceCacheBust } from '../finance-periods/finance-cache-bust';
 import { assertFinancialDateOpen } from '../finance-periods/period-lock';
 import { recordTransition } from '../finance-periods/finance-transitions';
@@ -34,6 +35,7 @@ import {
   receivablesAsOf,
   type Receivables,
 } from './invoice-queries';
+import { consumeInvoiceUnit } from './invoice-meter';
 import { loadInvoiceView } from './invoice-view';
 import { CAPTURED_PAYMENT_STATUSES_SQL } from './payment-status-sql';
 import { PAYMENT_PURPOSE } from './payments.constants';
@@ -74,6 +76,7 @@ export class InvoiceService {
     private readonly queue: QueueService,
     private readonly emitter: EventEmitter2,
     private readonly activity: ActivityAuditService,
+    private readonly usage: UsageService,
   ) {}
 
   /** Bumps the document version and enqueues a render — shared by finalize() and regenerateDocument(). */
@@ -150,6 +153,7 @@ export class InvoiceService {
         );
         await this.itemsService.recalcTotal(tenantId, invoice.id, manager);
       }
+      await consumeInvoiceUnit(this.usage, tenantId, manager);
       return invoice.id;
     });
 

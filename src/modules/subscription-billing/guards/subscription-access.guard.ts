@@ -13,6 +13,7 @@ import {
   assertBillableWriteAllowed,
   resolveForRequest,
 } from './request-access';
+import { admitForPlanReconciliation } from './reconciliation-request';
 
 /**
  * Enforces platform access on routes annotated with `@RequireActiveSubscription()`.
@@ -81,6 +82,19 @@ export class SubscriptionAccessGuard implements CanActivate {
         detail: `${request.method} ${request.route?.path ?? request.path}`,
       })
     ) {
+      // A locked, over-limit clinic reducing its usage. No billable-write
+      // check: the marked handlers only remove or release.
+      if (
+        await admitForPlanReconciliation(
+          this.reflector,
+          context,
+          this.access,
+          user.tenantId,
+          featureKey,
+        )
+      ) {
+        return true;
+      }
       throw accessDeniedError(decision, featureKey);
     }
 

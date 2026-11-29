@@ -45,6 +45,7 @@ import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
+import { AllowForPlanReconciliation } from '../subscription-billing/decorators/allow-for-plan-reconciliation.decorator';
 
 const S_ERROR = {
   type: 'object',
@@ -116,6 +117,7 @@ export class CustomerController {
     description: 'Caller lacks `crm.customers.read`, or clinic inactive.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('customers', 'storageBytes')
   @Get()
   @RequirePermissions(PERMISSION.CRM_CUSTOMERS_READ)
   list(@Query() query: QueryCustomersDto) {
@@ -136,6 +138,7 @@ export class CustomerController {
     description: 'Caller lacks `crm.customers.read`, or clinic inactive.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('customers', 'storageBytes')
   @Get('search')
   @RequirePermissions(PERMISSION.CRM_CUSTOMERS_READ)
   search(@Query() query: SearchCustomersDto) {
@@ -172,6 +175,7 @@ export class CustomerController {
     description: 'Customer not found in this tenant.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('customers', 'storageBytes')
   @Get(':id')
   @RequirePermissions(PERMISSION.CRM_CUSTOMERS_READ)
   async getDetails(@Param('id', ParseUUIDPipe) id: string) {
@@ -324,6 +328,7 @@ export class CustomerController {
     description: 'Customer not found in this tenant.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('customers')
   @Delete(':id')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(PERMISSION.CRM_CUSTOMERS_MANAGE)

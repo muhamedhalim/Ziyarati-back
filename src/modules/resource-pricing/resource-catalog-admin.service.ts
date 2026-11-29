@@ -86,7 +86,7 @@ export class ResourceCatalogAdminService {
    * the table silently re-sorted underneath the admin).
    */
   async listAll(): Promise<CatalogItemWithPackages[]> {
-    // Only the six offered add-on types (2026-11-18) — rows for any other
+    // Only the offered add-on types (2026-11-18) — rows for any other
     // registry item stay in the table for history but are never shown.
     const items = await this.catalog.find({
       where: { item_key: In([...OFFERED_ADDON_ITEM_KEYS]) },

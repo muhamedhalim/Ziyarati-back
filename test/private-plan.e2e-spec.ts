@@ -29,7 +29,7 @@ import { ROLE } from '../src/rbac/rbac.constants';
 const API = '/api/v1';
 const LEGACY = [
   'maxWhatsappMessages', 'maxAiRequests', 'maxCustomers', 'maxCrmContacts', 'maxConversations',
-  'maxUploadedFiles', 'maxApiCalls', 'maxEmails', 'maxInvoices', 'maxPayments', 'maxTransactions',
+  'maxUploadedFiles', 'maxApiCalls', 'maxEmails', 'maxPayments', 'maxTransactions',
   'maxKnowledgeBaseFiles', 'maxTrainingFiles',
 ];
 

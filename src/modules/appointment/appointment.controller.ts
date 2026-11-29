@@ -69,6 +69,10 @@ import {
   redactAppointmentListFinancials,
   redactTimelineFinancials,
 } from './appointment-financial-redaction';
+import {
+  AllowForPlanReconciliation,
+  IsPlanReconciliation,
+} from '../subscription-billing/decorators/allow-for-plan-reconciliation.decorator';
 
 // ─── Reusable inline response schema fragments ────────────────────────────────
 
@@ -371,6 +375,7 @@ Doctor, own appointments only (\`appointments.read_own\`).
     description: 'Caller lacks `appointments.read`, or clinic inactive.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('branches')
   @Get()
   @RequireAnyPermission(
     PERMISSION.APPOINTMENTS_READ,
@@ -379,7 +384,17 @@ Doctor, own appointments only (\`appointments.read_own\`).
   async findAll(
     @Query() query: QueryAppointmentsDto,
     @CurrentUser() user: AuthenticatedUser,
+    @IsPlanReconciliation() reconciling?: boolean,
   ) {
+    // Reducing usage: only what stands in the way of removing one branch.
+    if (reconciling) {
+      if (!query.branchId) {
+        throw new AppError(ErrorCode.FORBIDDEN, {
+          message: 'Choose a branch to see its upcoming appointments',
+        });
+      }
+      query.from = new Date().toISOString();
+    }
     const result = await this.appointments.findAll(
       this.ctx.requireTenantId(),
       query,
@@ -824,6 +839,7 @@ belongs to the payments domain.
     description: 'Appointment is already completed/cancelled/no-show.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('branches')
   @Post(':id/cancel')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(PERMISSION.APPOINTMENTS_CANCEL)
@@ -831,13 +847,21 @@ belongs to the payments domain.
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CancelAppointmentDto,
     @CurrentUser('id') userId: string,
+    @IsPlanReconciliation() reconciling?: boolean,
   ) {
+    // A locked clinic releases a branch; it does not move money.
+    if (reconciling && dto.refundAmount) {
+      throw new AppError(ErrorCode.FORBIDDEN, {
+        message: 'A refund cannot be recorded while the clinic is locked',
+      });
+    }
     return this.appointments.cancel(
       this.ctx.requireTenantId(),
       userId,
       id,
       dto,
       AppointmentActionOrigin.STAFF,
+      { upcomingOnly: reconciling === true },
     );
   }
 

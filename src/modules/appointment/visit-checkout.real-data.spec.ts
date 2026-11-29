@@ -208,6 +208,7 @@ describe('Visit checkout + invoices + queue skip — real Postgres', () => {
       { record: async (...a: unknown[]) => void audited.push(a) } as never,
       { emit: (...a: unknown[]) => void emitted.push(a) } as never,
       { enqueueAnalyticsInvoiceDocument: async () => undefined } as never,
+      { incrementIfWithinLimit: async () => ({ applied: true }), increment: async () => undefined } as never,
     );
     queue = new PatientQueueService(
       ds.getRepository(QueueEntry),

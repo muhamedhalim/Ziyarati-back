@@ -37,6 +37,7 @@ const S_USAGE = {
     whatsappMessagesUsed: { type: 'number', example: 320 },
     appointmentsUsed: { type: 'number', example: 540 },
     campaignsUsed: { type: 'number', example: 4 },
+    invoicesUsed: { type: 'number', example: 120 },
     updatedAt: { type: 'string', format: 'date-time', nullable: true },
   },
 };

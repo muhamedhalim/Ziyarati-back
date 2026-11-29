@@ -72,6 +72,8 @@ export type PlanLimits = Partial<{
   max_whatsapp_messages: number;
   max_appointments: number;
   max_campaigns: number;
+  max_whatsapp_numbers: number;
+  max_invoices: number;
 }>;
 
 /**

@@ -51,6 +51,7 @@ import { PlanAdminService } from './plan-admin.service';
 import { PlanLimitStatusService } from './plan-limit-status.service';
 import { TenantEntitlementLedgerService } from './tenant-entitlement-ledger.service';
 import { TenantMetricCreditsService } from './tenant-metric-credits.service';
+import { PlanFitService } from './plan-fit.service';
 
 import { PublicPlansService } from './public-plans.service';
 import { SubscriptionController } from './subscription.controller';
@@ -196,6 +197,8 @@ export function resolveSubscriptionPaymentProvider(
     PlanAdminService,
     PlanLimitStatusService,
     PublicPlansService,
+    // Clinic-facing report of usage against a plan's effective limits.
+    PlanFitService,
     // Phase 1.3 (Pricing Catalog plan) — standalone raw-SQL primitives over
     // tenant_entitlement_ledger / tenant_metric_credits. No entity, no
     // TypeOrmModule.forFeature() registration needed (same reasoning as
@@ -252,6 +255,7 @@ export function resolveSubscriptionPaymentProvider(
     //   @RequireActiveSubscription() + @UseGuards(SubscriptionAccessGuard)
     // or imperatively via AccessControlService.assertUsable(tenantId).
     AccessControlService,
+    PlanFitService,
     BillingModeService,
     FreeAccessOverrideService,
     // Stamps the clinic-level free trial when a clinic is created (auth

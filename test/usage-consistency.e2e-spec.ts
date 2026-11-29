@@ -37,6 +37,7 @@ import {
   RESOURCE_COUNT_RULES,
 } from '../src/modules/subscription-billing/resource-counts';
 import { findPlanMisfits } from '../src/modules/subscription-billing/plan-fit';
+import { TenantEntitlementLedgerService } from '../src/modules/subscription-billing/tenant-entitlement-ledger.service';
 import type { ResourceMetric } from '../src/modules/subscription-billing/usage-metric';
 import { SubscriptionPlan } from '../src/entities/SaaS-Core/SubscriptionPlan';
 
@@ -344,6 +345,47 @@ describe('Usage dashboard == enforcement - real Postgres', () => {
         current: shownCustomers,
         max: shownCustomers - 1,
       },
+    ]);
+  });
+
+  it('plan fit and the create refusal agree on the effective limit (override + purchased capacity)', async () => {
+    const o = await clinic('effective');
+    await setLimit(o.planId, 'max_branches', 1);
+    await db().query(
+      `INSERT INTO tenant_usage_limit_overrides ("tenantId", metric, override_limit, is_active)
+       VALUES ($1, 'branches', 2, true)`,
+      [o.tenantId],
+    );
+    await new TenantEntitlementLedgerService(db()).grant({
+      tenantId: o.tenantId,
+      metric: 'branches',
+      kind: 'capacity',
+      amountUnits: 1,
+      reason: 'admin_grant',
+    });
+    const plan = () =>
+      db()
+        .getRepository(SubscriptionPlan)
+        .findOneByOrFail({ id: o.planId });
+    const add = (name: string) =>
+      refused(
+        branches.create(o.tenantId, { name, address: 'x' } as never),
+      );
+
+    // Effective limit 3 = max(plan 1, override 2) + 1 bought.
+    while ((await countResource(db(), o.tenantId, 'branches')) < 3) {
+      expect(await add(`UC Effective ${randomUUID()}`)).toBe(false);
+    }
+    expect(await add('UC Effective over')).toBe(true);
+    expect(await findPlanMisfits(db(), o.tenantId, await plan())).toEqual([]);
+
+    // Lower the plan's raises away and both see the same excess.
+    await db().query(
+      `DELETE FROM tenant_usage_limit_overrides WHERE "tenantId" = $1`,
+      [o.tenantId],
+    );
+    expect(await findPlanMisfits(db(), o.tenantId, await plan())).toEqual([
+      { limit: 'max_branches', current: 3, max: 2 },
     ]);
   });
 

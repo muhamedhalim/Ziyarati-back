@@ -29,6 +29,7 @@ import {
   MockEntityManager,
   MockQueryBuilder,
 } from '../../../test/utils/mock-factories';
+import { PlanFitService } from './plan-fit.service';
 
 const TENANT = 't1';
 
@@ -47,6 +48,7 @@ describe('BillingService', () => {
   };
   let settlement: { settleInvoicePaid: jest.Mock };
   let methods: { resolveForCharge: jest.Mock };
+  let planFit: { assertInvoiceActivatable: jest.Mock };
   let dataSource: MockDataSource;
   let manager: MockEntityManager;
   let claimQb: MockQueryBuilder;
@@ -73,6 +75,9 @@ describe('BillingService', () => {
     };
     settlement = { settleInvoicePaid: jest.fn() };
     methods = { resolveForCharge: jest.fn().mockResolvedValue(null) };
+    planFit = {
+      assertInvoiceActivatable: jest.fn().mockResolvedValue(undefined),
+    };
     manager = createMockEntityManager();
     dataSource = createMockDataSource(manager);
     claimQb = createMockQueryBuilder();
@@ -91,6 +96,7 @@ describe('BillingService', () => {
         { provide: DataSource, useValue: dataSource },
         { provide: InvoiceSettlementService, useValue: settlement },
         { provide: PaymentMethodService, useValue: methods },
+        { provide: PlanFitService, useValue: planFit },
       ],
     }).compile();
     service = moduleRef.get(BillingService);
@@ -188,6 +194,24 @@ describe('BillingService', () => {
       currency: 'SAR',
       retry_count: 0,
       ...over,
+    });
+
+    it('the activation gate: a misfit hands the claim back and charges nothing', async () => {
+      claimed();
+      invoices.findOne.mockResolvedValueOnce(openInvoice());
+      planFit.assertInvoiceActivatable.mockRejectedValueOnce(
+        new Error('misfit'),
+      );
+
+      await expect(service.payInvoice(TENANT, 'inv1')).rejects.toThrow(
+        'misfit',
+      );
+      expect(invoices.update).toHaveBeenCalledWith(
+        { id: 'inv1' },
+        { charge_started_at: null },
+      );
+      expect(payment.charge).not.toHaveBeenCalled();
+      expect(settlement.settleInvoicePaid).not.toHaveBeenCalled();
     });
 
     it('claims the invoice, charges the provider, and books the capture through the single settle path', async () => {

@@ -32,6 +32,7 @@ import {
 } from './invoice-settlement.service';
 import { PaymentMethodService } from './payment-method.service';
 import { chargeClaimBlocks, chargeClaimFree } from './charge-claim';
+import { PlanFitService } from './plan-fit.service';
 
 /** Optional fields a caller sets when it issues an invoice (all NULL on a legacy invoice). */
 export interface GenerateInvoiceExtra {
@@ -63,6 +64,7 @@ export class BillingService {
     private readonly dataSource: DataSource,
     private readonly settlement: InvoiceSettlementService,
     private readonly methods: PaymentMethodService,
+    private readonly planFit: PlanFitService,
   ) {}
 
   /**
@@ -314,6 +316,11 @@ export class BillingService {
     return this.settlement.settleInvoicePaid(invoiceId, evidence);
   }
 
+  /** Applies a held payment. See {@link InvoiceSettlementService.applyHeldInvoice}. */
+  applyHeldInvoice(tenantId: string, invoiceId: string) {
+    return this.settlement.applyHeldInvoice(tenantId, invoiceId);
+  }
+
   async listInvoices(tenantId: string, query: QueryInvoicesDto) {
     const where: FindOptionsWhere<SubscriptionInvoice> = {
       tenant_id: tenantId,
@@ -435,6 +442,15 @@ export class BillingService {
       throw new AppError(ErrorCode.CONFLICT, {
         message: 'This subscription cannot be paid in its current state',
       });
+    }
+
+    // The activation gate (renewals pass: they bill the plan already in force).
+    // Refused the same way: claim handed back, nothing sent to the provider.
+    try {
+      await this.planFit.assertInvoiceActivatable(tenantId, invoice);
+    } catch (err) {
+      await this.invoices.update({ id }, { charge_started_at: null });
+      throw err;
     }
 
     // ── Phase 2: provider charge OUTSIDE any tx/lock ──

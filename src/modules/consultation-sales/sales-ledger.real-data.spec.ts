@@ -188,6 +188,7 @@ describe('Sales ledger (D1/D4) — real Postgres', () => {
       { record: async () => undefined } as never,
       { emit: () => undefined } as never,
       { enqueueAnalyticsInvoiceDocument: async () => undefined } as never,
+      { incrementIfWithinLimit: async () => ({ applied: true }), increment: async () => undefined } as never,
     );
     const mkTenant = async (tag: string) => {
       const t = await r(Tenant).save(

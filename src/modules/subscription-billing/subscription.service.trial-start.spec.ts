@@ -60,6 +60,11 @@ describe('SubscriptionService — free-trial start rules', () => {
               : null,
           ),
       } as any,
+      undefined,
+      {
+        assertActivatable: jest.fn().mockResolvedValue(undefined),
+        report: jest.fn().mockResolvedValue({ fits: true }),
+      } as any,
     );
     (svc as any).getActivePlan = jest.fn().mockResolvedValue(plan);
     (svc as any).withBilling = jest.fn(async (v: unknown) => v);

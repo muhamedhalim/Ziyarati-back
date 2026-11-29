@@ -25,7 +25,8 @@ describe('ResourceCatalogService (owner catalog — six offered add-ons, package
       const where = catalog.find.mock.calls[0][0].where;
       expect(where.is_active).toBe(true);
       expect(where.item_key._value).toEqual([
-        'AI_TOKENS', 'APPOINTMENTS', 'branches', 'CAMPAIGNS', 'employees', 'storageBytes',
+        'AI_TOKENS', 'APPOINTMENTS', 'branches', 'CAMPAIGNS', 'employees', 'INVOICES', 'storageBytes',
+        'whatsappNumbers',
       ]);
       expect(result.map((r) => r.item_key)).toEqual(['branches']);
       expect(result[0].packages).toEqual([{ id: 'p1', item_key: 'branches' }]);

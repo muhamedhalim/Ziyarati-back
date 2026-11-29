@@ -13,6 +13,7 @@ import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { InvoiceStatus } from '../../entities/enums';
 import { ErrorCode } from '../../common/errors';
 import { QueueService } from '../../queue/queue.service';
+import { UsageService } from '../subscription-billing/usage.service';
 import {
   createMockRepository,
   createMockEntityManager,
@@ -35,6 +36,7 @@ describe('InvoiceService — currency snapshot (T093, FR-I005)', () => {
   };
   let dataSource: MockDataSource;
   let manager: MockEntityManager;
+  let usage: { incrementIfWithinLimit: jest.Mock };
 
   const invoiceRepoInTx = () =>
     manager.getRepository(Invoice) as unknown as MockRepository;
@@ -51,6 +53,11 @@ describe('InvoiceService — currency snapshot (T093, FR-I005)', () => {
     };
     manager = createMockEntityManager();
     dataSource = createMockDataSource(manager);
+    usage = {
+      incrementIfWithinLimit: jest
+        .fn()
+        .mockResolvedValue({ applied: true, used: 0, limit: null }),
+    };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -72,6 +79,7 @@ describe('InvoiceService — currency snapshot (T093, FR-I005)', () => {
         },
         { provide: EventEmitter2, useValue: { emit: jest.fn() } },
         { provide: ActivityAuditService, useValue: { record: jest.fn() } },
+        { provide: UsageService, useValue: usage },
       ],
     }).compile();
     service = moduleRef.get(InvoiceService);
@@ -124,6 +132,39 @@ describe('InvoiceService — currency snapshot (T093, FR-I005)', () => {
     expect(settingsRepoInTx().findOne).toHaveBeenCalledTimes(1); // never re-read on a later get
   });
 
+  describe('monthly invoice meter', () => {
+    beforeEach(() => {
+      invoiceRepoInTx().save.mockImplementation(async (i: any) => ({
+        ...i,
+        id: 'inv-1',
+      }));
+    });
+
+    it('a manual invoice takes one unit in the creating transaction', async () => {
+      invoices.findOne.mockResolvedValueOnce({ id: 'inv-1' });
+      await service.create(TENANT, {});
+      expect(usage.incrementIfWithinLimit).toHaveBeenCalledWith(
+        TENANT,
+        'INVOICES',
+        1,
+        manager,
+        undefined,
+      );
+    });
+
+    it('refuses the invoice once the monthly limit is used up', async () => {
+      usage.incrementIfWithinLimit.mockResolvedValueOnce({
+        applied: false,
+        used: 5,
+        limit: 5,
+      });
+      await expect(service.create(TENANT, {})).rejects.toMatchObject({
+        code: ErrorCode.USAGE_LIMIT_EXCEEDED,
+        publicContext: { metric: 'INVOICES' },
+      });
+    });
+  });
+
   describe('document render triggering (T095/T096)', () => {
     let queue: { enqueueAnalyticsInvoiceDocument: jest.Mock };
     let moduleRef: TestingModule;
@@ -145,6 +186,7 @@ describe('InvoiceService — currency snapshot (T093, FR-I005)', () => {
           { provide: QueueService, useValue: queue },
           { provide: EventEmitter2, useValue: { emit: jest.fn() } },
           { provide: ActivityAuditService, useValue: { record: jest.fn() } },
+          { provide: UsageService, useValue: usage },
         ],
       }).compile();
       service = moduleRef.get(InvoiceService);

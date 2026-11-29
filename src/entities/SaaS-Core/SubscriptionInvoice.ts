@@ -55,6 +55,13 @@ export class SubscriptionInvoice {
   paid_at?: Date;
 
   /**
+   * Set while the payment is HELD: money captured, plan not applied because the
+   * clinic's usage no longer fits it (see `held-payment.ts`).
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  held_at?: Date | null;
+
+  /**
    * Opaque provider charge reference (e.g. gateway payment id) persisted for
    * support/reconciliation. NEVER card data — only the provider's reference.
    */

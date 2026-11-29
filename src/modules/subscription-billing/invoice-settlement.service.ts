@@ -30,6 +30,8 @@ import {
 
 import { AccessControlService } from './access-control.service';
 import { PaymentMethodService } from './payment-method.service';
+import { PlanFitService } from './plan-fit.service';
+import { PLAN_FIT_HELD_REASON, paymentApplies } from './held-payment';
 import { TenantTrialService } from './tenant-trial.service';
 import {
   LEDGER_REASON,
@@ -97,6 +99,15 @@ interface Applied {
   changed: boolean;
 }
 
+/** What `applyHeldInvoice` did. */
+export type ApplyHeldOutcome =
+  /** The held payment is applied now. */
+  | 'applied'
+  /** Usage still does not fit the plan: it stays held. */
+  | 'misfit'
+  /** No held payment (any more) that can be applied. */
+  | 'not_held';
+
 /**
  * THE one place a subscription invoice becomes PAID (Tap migration, plan §5.2).
  *
@@ -121,9 +132,14 @@ interface Applied {
  * ALERT — money moved, and silently dropping or silently re-activating would
  * both be wrong.
  *
- * Lock order: invoice, then subscription. Both are locked WITHOUT joins (a
- * `FOR UPDATE` over an outer-joined relation fails on Postgres); relations are
- * loaded in a second, unlocked read.
+ * A payment that would make a plan active (INITIAL / REACTIVATION / UPGRADE) is
+ * applied only if the clinic's usage fits that plan AT THIS MOMENT. If it does
+ * not, the payment is booked and HELD (`held_at`): nothing changes until
+ * `applyHeldInvoice` finds that it fits. No money moves automatically.
+ *
+ * Lock order: invoice, then subscription, then (for the fit) the tenant. The
+ * first two are locked WITHOUT joins (a `FOR UPDATE` over an outer-joined
+ * relation fails on Postgres); relations are loaded in a second, unlocked read.
  */
 @Injectable()
 export class InvoiceSettlementService {
@@ -149,6 +165,9 @@ export class InvoiceSettlementService {
     // builds this by hand and does not care about either simply omits them.
     @Optional() private readonly tenantTrial?: TenantTrialService,
     @Optional() private readonly ledger?: TenantEntitlementLedgerService,
+    // The activation gate. Optional only for hand-built units that never reach
+    // it: a settlement that needs it refuses to run without it.
+    @Optional() private readonly planFit?: PlanFitService,
   ) {}
 
   async settleInvoicePaid(
@@ -162,7 +181,12 @@ export class InvoiceSettlementService {
       this.settleInTransaction(manager, invoiceId, evidence, flags),
     );
 
-    if (result.outcome === 'settled_unapplied' && result.invoice) {
+    // A held payment is not a discrepancy: the clinic resolves it itself.
+    if (
+      result.outcome === 'settled_unapplied' &&
+      result.reason !== PLAN_FIT_HELD_REASON &&
+      result.invoice
+    ) {
       flags.push(
         this.flag(
           result.invoice,
@@ -184,6 +208,66 @@ export class InvoiceSettlementService {
       await this.afterCommit(result, applied, evidence);
     }
     return result;
+  }
+
+  /**
+   * Applies a HELD payment once the clinic fits the plan it paid for: the same
+   * locks and the same lifecycle as a settlement, with the period counted from
+   * now. Applies at most once. `tenantId` is the caller's own clinic.
+   */
+  async applyHeldInvoice(
+    tenantId: string,
+    invoiceId: string,
+  ): Promise<ApplyHeldOutcome> {
+    const done = await this.dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(SubscriptionInvoice);
+      const inv = await repo.findOne({
+        where: { id: invoiceId, tenant_id: tenantId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (
+        !inv ||
+        inv.status !== InvoiceStatus.PAID ||
+        !inv.held_at ||
+        inv.refund_requested_at
+      ) {
+        return { outcome: 'not_held' as const };
+      }
+      const lifecycle = await this.applyLifecycle(manager, inv, new Date());
+      if (lifecycle.unappliedReason === PLAN_FIT_HELD_REASON) {
+        return { outcome: 'misfit' as const };
+      }
+      if (lifecycle.unappliedReason || !lifecycle.applied) {
+        return { outcome: 'not_held' as const };
+      }
+      inv.held_at = null;
+      const invoice = await repo.save(inv);
+      return {
+        outcome: 'applied' as const,
+        applied: lifecycle.applied,
+        invoice,
+      };
+    });
+    if (done.outcome !== 'applied') return done.outcome;
+
+    // The receipt went out when the money was taken.
+    try {
+      this.access.invalidate(tenantId);
+      this.emitDomainEvent(done.applied, done.invoice);
+      await this.audit.record({
+        action: PLATFORM_ADMIN_AUDIT_ACTION.SUBSCRIPTION_HELD_PAYMENT_APPLIED,
+        userId: undefined,
+        entityType: 'subscription_invoice',
+        entityId: done.invoice.id,
+        tenantId,
+        after: { kind: done.invoice.kind ?? null },
+      });
+    } catch (err) {
+      this.logger.warn(
+        `post-apply effects failed for invoice ${invoiceId}: ${(err as Error)?.message}`,
+      );
+    }
+    return 'applied';
   }
 
   // ───────────────────────────── transaction ───────────────────────────── //
@@ -304,6 +388,7 @@ export class InvoiceSettlementService {
       inv.payment_method_id = evidence.paymentMethodId;
 
     const lifecycle = await this.applyLifecycle(manager, inv, now);
+    if (lifecycle.unappliedReason === PLAN_FIT_HELD_REASON) inv.held_at = now;
 
     if (evidence.savedPaymentMethod) {
       const method = await this.methods.upsertDefault(
@@ -444,12 +529,11 @@ export class InvoiceSettlementService {
     switch (inv.kind) {
       case SubscriptionInvoiceKind.INITIAL:
       case SubscriptionInvoiceKind.REACTIVATION: {
-        const lapsed =
-          inv.kind === SubscriptionInvoiceKind.REACTIVATION &&
-          (status === SubscriptionStatus.PAST_DUE ||
-            status === SubscriptionStatus.GRACE_EXPIRED);
-        if (status !== SubscriptionStatus.PENDING_PAYMENT && !lapsed) {
+        if (!paymentApplies(inv.kind, status)) {
           return unapplied(`subscription_${status.toLowerCase()}`);
+        }
+        if (!(await this.fitsUnderLock(manager, inv, plan))) {
+          return unapplied(PLAN_FIT_HELD_REASON);
         }
         this.startFreshPeriod(sub, plan, paidAt, inv);
         if (inv.kind === SubscriptionInvoiceKind.INITIAL) {
@@ -461,14 +545,11 @@ export class InvoiceSettlementService {
         break;
       }
       case SubscriptionInvoiceKind.UPGRADE: {
-        const allowed: SubscriptionStatus[] = [
-          SubscriptionStatus.TRIAL,
-          SubscriptionStatus.ACTIVE,
-          SubscriptionStatus.PAST_DUE,
-          SubscriptionStatus.GRACE_EXPIRED,
-        ];
-        if (!allowed.includes(status)) {
+        if (!paymentApplies(inv.kind, status)) {
           return unapplied(`subscription_${status.toLowerCase()}`);
+        }
+        if (!(await this.fitsUnderLock(manager, inv, plan))) {
+          return unapplied(PLAN_FIT_HELD_REASON);
         }
         this.startFreshPeriod(sub, plan, paidAt, inv);
         break;
@@ -524,6 +605,33 @@ export class InvoiceSettlementService {
         changed: true,
       },
     };
+  }
+
+  /**
+   * Whether the clinic fits `plan` right now. The tenant row is locked first
+   * (the lock every count cap takes), so nothing can be created between this
+   * check and the commit. Everything is read through `manager`.
+   */
+  private async fitsUnderLock(
+    manager: EntityManager,
+    inv: SubscriptionInvoice,
+    plan: SubscriptionPlan,
+  ): Promise<boolean> {
+    // Fails closed: a plan is never applied without being checked.
+    if (!this.planFit) {
+      throw new Error(
+        'InvoiceSettlementService: PlanFitService is not provided',
+      );
+    }
+    await manager.query(
+      'SELECT "id" FROM "tenants" WHERE "id" = $1 FOR NO KEY UPDATE',
+      [inv.tenant_id],
+    );
+    const exceeded = await this.planFit.exceeded(inv.tenant_id, plan, {
+      manager,
+      invoiceId: inv.id,
+    });
+    return exceeded.length === 0;
   }
 
   /**
@@ -611,6 +719,22 @@ export class InvoiceSettlementService {
 
     try {
       if (applied?.changed) this.access.invalidate(applied.tenantId);
+
+      if (result.reason === PLAN_FIT_HELD_REASON) {
+        this.logger.warn(
+          `invoice ${invoice.id} (${invoice.kind}) was PAID via ${evidence.provider} and is HELD: the clinic's usage no longer fits the plan`,
+        );
+        await this.audit.record({
+          action: PLATFORM_ADMIN_AUDIT_ACTION.SUBSCRIPTION_PAYMENT_HELD,
+          userId: undefined,
+          entityType: 'subscription_invoice',
+          entityId: invoice.id,
+          tenantId: invoice.tenant_id,
+          after: { reason: result.reason, source: evidence.source },
+        });
+        await this.sendReceipt(invoice);
+        return;
+      }
 
       if (result.outcome === 'settled_unapplied') {
         this.logger.error(

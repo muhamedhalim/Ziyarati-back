@@ -11,6 +11,7 @@ export const FEATURE_USAGE_METRICS = [
   'WHATSAPP_MESSAGES',
   'APPOINTMENTS',
   'CAMPAIGNS',
+  'INVOICES',
 ] as const;
 
 /** Create or update a feature catalog definition (super-admin). */

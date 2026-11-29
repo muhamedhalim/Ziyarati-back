@@ -188,6 +188,7 @@ describe('invoice void — real Postgres', () => {
       { enqueueAnalyticsInvoiceDocument: enqueue } as never,
       { emit } as never,
       { record } as never,
+      undefined as never,
     );
   }, 60_000);
 

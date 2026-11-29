@@ -30,12 +30,18 @@ import {
   loadInvoiceView,
   type InvoiceView,
 } from '../payments/invoice-view';
+import {
+  consumeInvoiceUnit,
+  countCapturedInvoice,
+} from '../payments/invoice-meter';
 import { COLLECTED_PAYMENT_STATUSES_SQL } from '../payments/payment-status-sql';
 import type { CounterPaymentMethod } from '../payments/payments.constants';
 import {
   APPOINTMENT_AUDIT_ACTION,
   AppointmentAuditService,
 } from './appointment-audit.service';
+import { FeatureKey } from '../subscription-billing/feature-registry';
+import { UsageService } from '../subscription-billing/usage.service';
 import { AppointmentCaller } from './appointment.service';
 
 /** Re-exported for callers that map a refusal reason (the same strings as before). */
@@ -159,6 +165,7 @@ export class VisitCheckoutService {
     private readonly audit: AppointmentAuditService,
     private readonly emitter: EventEmitter2,
     private readonly queue: QueueService,
+    private readonly usage: UsageService,
   ) {}
 
   // ─────────────────────────────── Preview ──────────────────────────────── //
@@ -254,6 +261,9 @@ export class VisitCheckoutService {
 
       // 3. The money, when there is a balance to pay.
       const state = await syncInvoiceBalance(manager, tenantId, invoiceId);
+      // Money already taken before this call (an online capture whose invoice
+      // was not issued yet) must still be recorded: counted, never refused.
+      const alreadyCollected = state.paidAmount > 0;
       if (input.payment) {
         payment = await recordCounterPayment(manager, {
           tenantId,
@@ -275,6 +285,9 @@ export class VisitCheckoutService {
           tenantId,
           invoiceId,
         );
+      }
+      if (invoiceCreated) {
+        await this.meterInvoice(manager, tenantId, alreadyCollected);
       }
     });
 
@@ -444,7 +457,11 @@ export class VisitCheckoutService {
       });
       invoiceId = issued.invoiceId;
       const state = await syncInvoiceBalance(manager, tenantId, invoiceId);
+      const alreadyCollected = state.paidAmount > 0;
       if (state.paymentStatus === InvoicePaymentStatus.PAID) {
+        if (issued.created) {
+          await this.meterInvoice(manager, tenantId, alreadyCollected);
+        }
         return this.alreadyPaidResult(manager, tenantId, visit, invoiceId);
       }
       // The key names the balance being paid, so a retry of the same click
@@ -464,6 +481,9 @@ export class VisitCheckoutService {
           tenantId,
           invoiceId,
         );
+      }
+      if (issued.created) {
+        await this.meterInvoice(manager, tenantId, alreadyCollected);
       }
       return {
         appointmentId,
@@ -493,6 +513,28 @@ export class VisitCheckoutService {
   }
 
   // ───────────────────────────── internals ───────────────────────────────── //
+
+  /**
+   * One unit of the monthly invoice meter for an invoice this transaction
+   * issued. Asked under APPOINTMENTS, which these routes require. A refusal
+   * rolls back the invoice and any payment recorded with it.
+   */
+  private async meterInvoice(
+    manager: EntityManager,
+    tenantId: string,
+    alreadyCollected: boolean,
+  ): Promise<void> {
+    if (alreadyCollected) {
+      await countCapturedInvoice(this.usage, tenantId, manager);
+      return;
+    }
+    await consumeInvoiceUnit(
+      this.usage,
+      tenantId,
+      manager,
+      FeatureKey.APPOINTMENTS,
+    );
+  }
 
   private async alreadyPaidResult(
     manager: EntityManager,

@@ -40,6 +40,7 @@ import { TenantContextService } from '../../core/tenant-context/tenant-context.s
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
+import { AllowForPlanReconciliation } from '../subscription-billing/decorators/allow-for-plan-reconciliation.decorator';
 
 // ─── Reusable inline response schema fragments ────────────────────────────────
 
@@ -201,6 +202,7 @@ navigating between branch-level management screens.
     description: 'Caller has no tenant context, or the clinic is not active.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('branches')
   @Get()
   findAll() {
     return this.branchService.findAll(this.ctx.requireTenantId());
@@ -240,6 +242,7 @@ tenant before returning data.
     description: 'Branch not found or does not belong to this clinic.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('branches')
   @Get(':id')
   findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.branchService.findOne(this.ctx.requireTenantId(), id);
@@ -342,6 +345,7 @@ can be deleted.
       'Deletion is unsafe: it is the only branch, has assigned staff, or has upcoming appointments.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('branches')
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @RequirePermissions(PERMISSION.BRANCHES_DELETE)

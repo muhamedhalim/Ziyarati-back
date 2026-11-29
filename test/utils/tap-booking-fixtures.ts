@@ -20,6 +20,7 @@ import { BillingUpgradeEntitlementListener } from '../../src/modules/billing-upg
 import { ResourceEntitlementListener } from '../../src/modules/resource-pricing/resource-entitlement.listener';
 import { FreeAccessOverrideService } from '../../src/modules/subscription-billing/free-access-override.service';
 import { PaymentOutcomeService } from '../../src/worker/payment-outcome.service';
+import { UsageService } from '../../src/modules/subscription-billing/usage.service';
 import { PaymentOutcomeKind } from '../../src/modules/payments/payment-outcome.outbox';
 import { ReconciliationExceptionService } from '../../src/modules/payments/reconciliation/reconciliation-exception.service';
 
@@ -271,6 +272,7 @@ export class TapBookingFixtures {
       this.get(BillingUpgradeEntitlementListener),
       this.get(ResourceEntitlementListener),
       this.get(PaymentLinkService),
+      this.get(UsageService),
       this.get(ReconciliationExceptionService),
     );
     return consumer.process({ tenantId, paymentId, outcome, refundId });

@@ -48,6 +48,7 @@ import { UploadedFileLike } from '../storage/uploads.controller';
 import { AppError, ErrorCode } from '../../common/errors';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
+import { AllowForPlanReconciliation } from '../subscription-billing/decorators/allow-for-plan-reconciliation.decorator';
 
 /** ZT-004b: bounds field-name nesting depth and non-file field count. */
 const UPLOAD_LIMITS: MulterLimitsWithNestingDepth = {
@@ -180,6 +181,7 @@ export class CustomerFileController {
     description: 'Customer not found in this tenant.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('storageBytes')
   @Get()
   @RequirePermissions(PERMISSION.CRM_FILES_READ)
   async list(
@@ -222,6 +224,7 @@ export class CustomerFileController {
     description: 'File not found in this tenant.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('storageBytes')
   @Get(':fileId')
   @RequirePermissions(PERMISSION.CRM_FILES_READ)
   async getMetadata(
@@ -271,6 +274,7 @@ export class CustomerFileController {
     description: 'File not found in this tenant.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('storageBytes')
   @Delete(':fileId')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(PERMISSION.CRM_FILES_MANAGE)

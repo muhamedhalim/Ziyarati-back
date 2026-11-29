@@ -296,6 +296,7 @@ export const FEATURE_REGISTRY: Record<FeatureKey, FeatureSpec> = {
     category: 'Payments',
     defaultEnabled: true,
     dependsOn: [FeatureKey.CRM],
+    usageMetric: USAGE_METRIC.INVOICES,
   },
   [FeatureKey.ANALYTICS]: {
     name: 'Reports & Analytics',
@@ -429,6 +430,7 @@ export const RESOURCE_LIMIT_FEATURE: Readonly<
   // Enforced at a mutation seam.
   branches: FeatureKey.BRANCHES,
   employees: FeatureKey.STAFF,
+  whatsappNumbers: FeatureKey.WHATSAPP,
   customers: FeatureKey.CRM,
   storageBytes: FeatureKey.CORE_WORKSPACE,
   uploadedFiles: FeatureKey.CORE_WORKSPACE,
@@ -440,7 +442,6 @@ export const RESOURCE_LIMIT_FEATURE: Readonly<
   conversations: FeatureKey.CONVERSATIONS,
   apiCalls: FeatureKey.INTEGRATIONS,
   emails: FeatureKey.NOTIFICATIONS,
-  invoices: FeatureKey.PAYMENTS,
   payments: FeatureKey.PAYMENTS,
   transactions: FeatureKey.PAYMENTS,
 };
@@ -453,7 +454,9 @@ export const RESOURCE_LIMIT_FEATURE: Readonly<
  * against a single question: "is there a deliberate, clinic-initiated action
  * this cap should refuse, and is refusing it better than recording it?".
  *
- * ENFORCED (7):
+ * ENFORCED (8):
+ *  - `whatsappNumbers` — connecting a number is a deliberate admin action
+ *    (`WhatsappAccountService.create`, Embedded Signup).
  *  - `branches`, `employees` — deliberate admin actions, already enforced
  *    (`BranchService.create`, `UsageService.assertUserSeatWithinLimit`).
  *  - `customers` — an explicit "add patient" action (`CustomerService.create`).
@@ -465,7 +468,7 @@ export const RESOURCE_LIMIT_FEATURE: Readonly<
  *    the two wins because both are checked.
  *  - `knowledgeBaseFiles`, `trainingFiles` — explicit AI content uploads.
  *
- * REPORTING-ONLY, and why (8) — these stay visible in the platform usage view
+ * REPORTING-ONLY, and why (7) — these stay visible in the platform usage view
  * and in `getUnifiedBreakdown`, they are simply never used to refuse a write:
  *  - `aiRequests` — the same consumption `AI_TOKENS` already caps atomically
  *    per turn. A second cap on the same hot path would cost an extra aggregate
@@ -481,15 +484,19 @@ export const RESOURCE_LIMIT_FEATURE: Readonly<
  *    (`TenantRateLimiterService`), which is the operative control and is O(1)
  *    in Redis. Enforcing the monthly plan cap would need a live `COUNT(*)` over
  *    `api_logs` on every API-key request.
- *  - `invoices`, `payments`, `transactions` — records of money that has ALREADY
+ *  - `payments`, `transactions` — records of money that has ALREADY
  *    moved. Refusing to write one does not prevent the payment; it only
  *    destroys the record of it, which is a financial-integrity bug, not a
  *    quota.
+ *
+ * Invoices are not a count cap: they are the monthly `USAGE_METRIC.INVOICES`
+ * meter, which follows the same money rule — see `countCapturedInvoice`.
  */
 export const ENFORCED_RESOURCE_LIMITS: ReadonlySet<ResourceMetric> =
   new Set<ResourceMetric>([
     'branches',
     'employees',
+    'whatsappNumbers',
     'customers',
     'storageBytes',
     'uploadedFiles',

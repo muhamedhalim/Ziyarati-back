@@ -131,6 +131,25 @@ function toEntry(row: LedgerRow): LedgerEntry {
   };
 }
 
+/**
+ * Purchased CAPACITY per metric. Also read by the plan-fit check, so both see
+ * the same purchases.
+ */
+export async function readCapacityMap(
+  exec: DataSource | EntityManager,
+  tenantId: string,
+): Promise<Map<string, number>> {
+  const rows: Array<{ metric: string; capacity: string }> = await exec.query(
+    `SELECT metric,
+            GREATEST(SUM(CASE direction WHEN 'grant' THEN amount_units ELSE -amount_units END), 0) AS capacity
+       FROM "tenant_entitlement_ledger"
+      WHERE "tenantId" = $1 AND kind = 'capacity'
+      GROUP BY metric`,
+    [tenantId],
+  );
+  return new Map(rows.map((r) => [r.metric, Number(r.capacity)]));
+}
+
 @Injectable()
 export class TenantEntitlementLedgerService {
   constructor(private readonly dataSource: DataSource) {}
@@ -219,16 +238,7 @@ export class TenantEntitlementLedgerService {
     tenantId: string,
     manager?: EntityManager,
   ): Promise<Map<string, number>> {
-    const exec = manager ?? this.dataSource;
-    const rows: Array<{ metric: string; capacity: string }> = await exec.query(
-      `SELECT metric,
-              GREATEST(SUM(CASE direction WHEN 'grant' THEN amount_units ELSE -amount_units END), 0) AS capacity
-         FROM "tenant_entitlement_ledger"
-        WHERE "tenantId" = $1 AND kind = 'capacity'
-        GROUP BY metric`,
-      [tenantId],
-    );
-    return new Map(rows.map((r) => [r.metric, Number(r.capacity)]));
+    return readCapacityMap(manager ?? this.dataSource, tenantId);
   }
 
   /**

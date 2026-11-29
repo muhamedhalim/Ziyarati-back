@@ -28,6 +28,7 @@ import {
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 
+import { AllowForPlanReconciliation } from '../subscription-billing/decorators/allow-for-plan-reconciliation.decorator';
 import { WhatsappAccountService } from './whatsapp-account.service';
 import { CreateWhatsappAccountDto } from './dto/create-whatsapp-account.dto';
 import { UpdateWhatsappAccountDto } from './dto/update-whatsapp-account.dto';
@@ -156,6 +157,7 @@ against the tenant.
     description: 'Caller lacks `whatsapp.accounts.read`, or clinic inactive.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('whatsappNumbers')
   @Get()
   @RequirePermissions(PERMISSION.WHATSAPP_ACCOUNTS_READ)
   findAll(@Query() filter: WhatsappAccountFilterDto) {
@@ -221,6 +223,7 @@ would be offered a number the send path then rejects.
     description: 'Account not found in this tenant.',
     schema: S_ERROR,
   })
+  @AllowForPlanReconciliation('whatsappNumbers')
   @Get(':id')
   @RequirePermissions(PERMISSION.WHATSAPP_ACCOUNTS_READ)
   findOne(@Param('id', ParseUUIDPipe) id: string) {
@@ -260,6 +263,7 @@ would be offered a number the send path then rejects.
     schema: S_ERROR,
   })
   @ApiNotFoundResponse({ description: 'Account not found.', schema: S_ERROR })
+  @AllowForPlanReconciliation('whatsappNumbers')
   @Get(':id/connection-status')
   @RequirePermissions(PERMISSION.WHATSAPP_ACCOUNTS_READ)
   connectionStatus(@Param('id', ParseUUIDPipe) id: string) {
@@ -457,6 +461,7 @@ the one everything else falls back to.
     schema: S_ERROR,
   })
   @ApiNotFoundResponse({ description: 'Account not found.', schema: S_ERROR })
+  @AllowForPlanReconciliation('whatsappNumbers')
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @RequirePermissions(PERMISSION.WHATSAPP_ACCOUNTS_MANAGE)

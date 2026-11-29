@@ -17,6 +17,7 @@ import {
   createMockDataSource,
   MockRepository,
 } from '../../../test/utils/mock-factories';
+import { UsageService } from '../subscription-billing/usage.service';
 
 const TENANT = 't1';
 
@@ -26,6 +27,7 @@ describe('WhatsappAccountService', () => {
   let branches: MockRepository;
   let resolver: { usableAccounts: jest.Mock };
   let dataSource: ReturnType<typeof createMockDataSource>;
+  let usage: { withCountCap: jest.Mock };
 
   beforeEach(async () => {
     accounts = createMockRepository();
@@ -35,6 +37,17 @@ describe('WhatsappAccountService', () => {
     // with the send path.
     resolver = { usableAccounts: jest.fn().mockResolvedValue([]) };
     dataSource = createMockDataSource();
+    // Admits every write unless a test says otherwise.
+    usage = {
+      withCountCap: jest.fn(
+        async (
+          _tenantId: string,
+          _caps: unknown[],
+          _count: unknown,
+          write: (manager: unknown) => unknown,
+        ) => write({ getRepository: () => accounts }),
+      ),
+    };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -43,6 +56,7 @@ describe('WhatsappAccountService', () => {
         { provide: getRepositoryToken(Branch), useValue: branches },
         { provide: WhatsappAccountResolver, useValue: resolver },
         { provide: DataSource, useValue: dataSource },
+        { provide: UsageService, useValue: usage },
       ],
     }).compile();
     service = moduleRef.get(WhatsappAccountService);
@@ -51,6 +65,20 @@ describe('WhatsappAccountService', () => {
   afterEach(() => jest.clearAllMocks());
 
   describe('create', () => {
+    it('inserts under the plan’s WhatsApp number cap', async () => {
+      accounts.save.mockResolvedValueOnce({ id: 'acc-1' });
+      accounts.findOne.mockResolvedValueOnce({ id: 'acc-1' });
+
+      await service.create(TENANT, {} as never);
+
+      expect(usage.withCountCap).toHaveBeenCalledWith(
+        TENANT,
+        [{ resource: 'whatsappNumbers' }],
+        expect.any(Function),
+        expect.any(Function),
+      );
+    });
+
     it('creates an UNCONNECTED slot — credentials only come from Embedded Signup', async () => {
       accounts.save.mockResolvedValueOnce({ id: 'acc-1' });
       accounts.findOne.mockResolvedValueOnce({ id: 'acc-1', branch: { id: 'b1' } });

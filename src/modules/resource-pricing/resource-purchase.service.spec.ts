@@ -250,11 +250,17 @@ describe('ResourcePurchaseService (2026-11-18 — package checkout, snapshot, no
       dataSource.query
         .mockResolvedValueOnce([{ n: '3' }])
         .mockResolvedValueOnce([{ n: '12' }])
-        .mockResolvedValueOnce([{ n: '5368709120' }]);
+        .mockResolvedValueOnce([{ n: '5368709120' }])
+        .mockResolvedValueOnce([{ n: '2' }]);
 
       const result = await service.currentUsage(TENANT);
 
-      expect(result).toEqual({ branches: 3, employees: 12, storageBytes: 5368709120 });
+      expect(result).toEqual({
+        branches: 3,
+        employees: 12,
+        storageBytes: 5368709120,
+        whatsappNumbers: 2,
+      });
       const sqls = dataSource.query.mock.calls.map((c) => c[0] as string);
       expect(sqls[0]).toMatch(/FROM "branches"[\s\S]*"deleted_at" IS NULL/);
       expect(sqls[1]).toMatch(/FROM "users"/);

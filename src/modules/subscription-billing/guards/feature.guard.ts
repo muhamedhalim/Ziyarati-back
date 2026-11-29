@@ -14,6 +14,7 @@ import {
   assertBillableWriteAllowed,
   resolveForRequest,
 } from './request-access';
+import { admitForPlanReconciliation } from './reconciliation-request';
 
 /**
  * Runtime capability gate for `@RequireFeature(key)`.
@@ -76,6 +77,19 @@ export class FeatureGuard implements CanActivate {
       // only being recorded. `SubscriptionAccessGuard` used to be the only place
       // this was enforced, which left every feature-only controller writable.
       await assertBillableWriteAllowed(request, this.access, user.tenantId);
+      return true;
+    }
+
+    // A locked, over-limit clinic reducing its usage.
+    if (
+      await admitForPlanReconciliation(
+        this.reflector,
+        context,
+        this.access,
+        user.tenantId,
+        featureKey,
+      )
+    ) {
       return true;
     }
 

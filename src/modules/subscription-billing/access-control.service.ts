@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, IsNull, Repository } from 'typeorm';
@@ -6,7 +6,13 @@ import { EntityManager, IsNull, Repository } from 'typeorm';
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
 import { FeatureDefinition } from '../../entities/SaaS-Core/FeatureDefinition';
 import { FeaturePlan } from '../../entities/SaaS-Core/FeaturePlan';
-import { SubscriptionStatus, TenantApprovalStatus } from '../../entities/enums';
+import { SubscriptionInvoice } from '../../entities/SaaS-Core/SubscriptionInvoice';
+import { SubscriptionPlan } from '../../entities/SaaS-Core/SubscriptionPlan';
+import {
+  InvoiceStatus,
+  SubscriptionStatus,
+  TenantApprovalStatus,
+} from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
 
 import { BillingModeService } from './billing-mode.service';
@@ -35,6 +41,9 @@ import {
   AccessPolicyModeService,
   DenialSite,
 } from './access-policy-mode.service';
+import { findHeldPayment } from './held-payment';
+import { PlanFitService } from './plan-fit.service';
+import type { PlanFitResourceKey } from './plan-fit.resources';
 
 /**
  * @deprecated Use {@link TenantAccessDecision}. Retained so existing consumers
@@ -46,6 +55,12 @@ export interface AccessDecision {
   subscriptionId?: string;
   reason?: string;
   expiresAt?: Date | null;
+}
+
+/** What a LOCKED clinic is over, against the plan it is trying to activate. */
+export interface PlanReconciliation {
+  planId: string;
+  exceeded: PlanFitResourceKey[];
 }
 
 /** Everything one round of reads yields, shared by `resolve`/`resolveAll`. */
@@ -131,6 +146,7 @@ export class AccessControlService {
     private readonly cache: AccessCacheService,
     private readonly policyMode: AccessPolicyModeService,
     private readonly trial: TenantTrialService,
+    @Optional() private readonly planFit?: PlanFitService,
   ) {}
 
   // ──────────────────────────── The authority ──────────────────────────── //
@@ -384,6 +400,77 @@ export class AccessControlService {
       return null;
     }
     return { subscriptionId: decision.subscriptionId };
+  }
+
+  // ─────────────────────────── Plan reconciliation ─────────────────────── //
+
+  /**
+   * The way out of one dead end: a LOCKED clinic whose usage exceeds the plan
+   * it is trying to activate cannot activate it, and could not otherwise remove
+   * anything. Null unless the clinic is locked for a billing reason (never for
+   * its standing or a suspension), has chosen a plan (a subscription awaiting
+   * payment, or a held payment) and is over that plan's effective limits.
+   *
+   * Read live on every call, so access closes as soon as a resource fits.
+   */
+  async planReconciliation(
+    tenantId: string,
+  ): Promise<PlanReconciliation | null> {
+    if (!this.planFit) return null;
+    const decision = await this.resolve(tenantId, null);
+    if (decision.allowed || decision.tenantBlock) return null;
+    const target = await this.reconciliationTarget(tenantId);
+    if (!target) return null;
+    const over = await this.planFit.exceeded(tenantId, target.plan, {
+      invoiceId: target.invoiceId,
+    });
+    if (over.length === 0) return null;
+    return { planId: target.plan.id, exceeded: over.map((r) => r.resource) };
+  }
+
+  /**
+   * Whether a route that reduces any of `resources` may admit this locked
+   * clinic. A feature the platform suspended for it stays closed.
+   */
+  async permitsPlanReconciliation(
+    tenantId: string,
+    resources: readonly PlanFitResourceKey[],
+    featureKey: FeatureKey | null = null,
+  ): Promise<boolean> {
+    if (featureKey) {
+      const flags = await this.featureFlags.getStates(tenantId);
+      if (flags.get(featureKey)?.suspended) return false;
+    }
+    const found = await this.planReconciliation(tenantId);
+    return !!found && resources.some((r) => found.exceeded.includes(r));
+  }
+
+  /** The plan a locked clinic has chosen, judged as its payment would be. */
+  private async reconciliationTarget(
+    tenantId: string,
+  ): Promise<{ plan: SubscriptionPlan; invoiceId?: string } | null> {
+    const current = await this.findCurrent(tenantId);
+    if (!current) return null;
+    const db = this.subscriptions.manager;
+
+    const held = await findHeldPayment(db, tenantId);
+    if (held && held.subscriptionId === current.id) {
+      const plan = await db
+        .getRepository(SubscriptionPlan)
+        .findOne({ where: { id: held.planId } });
+      return plan ? { plan, invoiceId: held.invoiceId } : null;
+    }
+
+    if (
+      this.effective(current) !== SubscriptionStatus.PENDING_PAYMENT ||
+      !current.plan
+    ) {
+      return null;
+    }
+    const open = await db.getRepository(SubscriptionInvoice).findOne({
+      where: { subscription_id: current.id, status: InvoiceStatus.OPEN },
+    });
+    return { plan: current.plan, invoiceId: open?.id };
   }
 
   // ─────────────────────── Backwards-compatible shims ──────────────────── //

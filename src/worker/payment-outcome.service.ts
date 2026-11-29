@@ -14,6 +14,8 @@ import {
   RECONCILIATION_KIND,
 } from '../modules/payments/payments.constants';
 import { PaymentLinkService } from '../modules/payments/payment-link.service';
+import { countCapturedInvoice } from '../modules/payments/invoice-meter';
+import { UsageService } from '../modules/subscription-billing/usage.service';
 import {
   bumpInvoiceDocumentVersion,
   issueInvoiceForAppointment,
@@ -70,6 +72,7 @@ export class PaymentOutcomeService {
     private readonly billingUpgrades: BillingUpgradeEntitlementListener,
     private readonly resources: ResourceEntitlementListener,
     private readonly paymentLinks: PaymentLinkService,
+    private readonly usage: UsageService,
     // Optional: a duplicate-capture check is bookkeeping and must never fail the
     // outcome it rides on.
     @Optional()
@@ -237,6 +240,8 @@ export class PaymentOutcomeService {
           tenantId,
           issued.invoiceId,
         );
+        // The money has already moved: counted, never refused.
+        await countCapturedInvoice(this.usage, tenantId, m);
       }
     });
     if (invoiceId && documentVersion !== null && this.queue) {

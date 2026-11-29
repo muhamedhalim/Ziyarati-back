@@ -102,8 +102,31 @@ export class CreatePlanDto {
   @Max(INT_MAX) // integer column
   maxCampaigns?: number | null;
 
-  // The plan form manages exactly six limits: maxStorageBytes, maxAiTokens,
-  // maxUsers (staff seats), maxCampaigns, maxBranches, maxAppointments. Any
+  @ApiPropertyOptional({
+    description: 'Max WhatsApp numbers (null = unlimited).',
+    type: 'integer',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @IsPositive()
+  @Max(INT_MAX) // integer column
+  maxWhatsappNumbers?: number | null;
+
+  @ApiPropertyOptional({
+    description: 'Invoices issued per month (null = unlimited).',
+    type: 'integer',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @IsPositive()
+  @Max(INT_MAX) // integer column
+  maxInvoices?: number | null;
+
+  // The plan API manages exactly eight limits: maxStorageBytes, maxAiTokens,
+  // maxUsers (staff seats), maxCampaigns, maxBranches, maxAppointments,
+  // maxWhatsappNumbers, maxInvoices. Any
   // other `max*` key is rejected (400, forbidNonWhitelisted). The legacy
   // columns remain in the database as read-only history.
 

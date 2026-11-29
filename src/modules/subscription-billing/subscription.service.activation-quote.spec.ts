@@ -93,6 +93,10 @@ describe('SubscriptionService.create — activation quote on the first invoice',
       { isPaidMode: jest.fn().mockResolvedValue(true) } as any,
       { awaitsFirstApproval: jest.fn().mockResolvedValue(false) } as any,
       trialUsage,
+      {
+        assertActivatable: jest.fn().mockResolvedValue(undefined),
+        report: jest.fn().mockResolvedValue({ fits: true }),
+      } as any,
     );
     (svc as any).getActivePlan = jest.fn().mockResolvedValue(plan);
     (svc as any).findLiveSubscription = jest.fn().mockResolvedValue(null);

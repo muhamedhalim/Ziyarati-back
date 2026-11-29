@@ -62,7 +62,9 @@ export const PLAN_WRITABLE_LIMIT_FIELDS = [
   { dto: 'maxUsers', column: 'max_users' },
   { dto: 'maxCampaigns', column: 'max_campaigns' },
   { dto: 'maxBranches', column: 'max_branches' },
+  { dto: 'maxWhatsappNumbers', column: 'max_whatsapp_numbers' },
   { dto: 'maxAppointments', column: 'max_appointments' },
+  { dto: 'maxInvoices', column: 'max_invoices' },
 ] as const satisfies ReadonlyArray<{
   dto: NumericPlanDtoKey;
   column: keyof SubscriptionPlan;
@@ -85,7 +87,6 @@ export const PLAN_LEGACY_LIMIT_FIELDS = [
   { dto: 'maxUploadedFiles', column: 'max_uploaded_files', bigint: true },
   { dto: 'maxApiCalls', column: 'max_api_calls', bigint: true },
   { dto: 'maxEmails', column: 'max_emails' },
-  { dto: 'maxInvoices', column: 'max_invoices' },
   { dto: 'maxPayments', column: 'max_payments' },
   { dto: 'maxTransactions', column: 'max_transactions' },
   { dto: 'maxKnowledgeBaseFiles', column: 'max_knowledge_base_files' },
@@ -112,7 +113,7 @@ const LIMIT_COLUMN_ORDER: readonly string[] = [
   'max_crm_contacts', 'max_conversations', 'max_storage_bytes',
   'max_uploaded_files', 'max_api_calls', 'max_emails', 'max_invoices',
   'max_payments', 'max_transactions', 'max_knowledge_base_files',
-  'max_training_files',
+  'max_training_files', 'max_whatsapp_numbers',
 ];
 
 export const PLAN_LIMIT_FIELDS = [...ALL_LIMIT_FIELDS].sort(

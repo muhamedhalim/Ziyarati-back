@@ -111,7 +111,15 @@ describe('SELLABLE_RESOURCE_REGISTRY', () => {
 
       const sellable = capacity.filter((r) => r.eligibility === 'sellable');
       expect(sellable.map((r) => r.resourceMetric).sort()).toEqual(
-        ['branches', 'customers', 'employees', 'knowledgeBaseFiles', 'trainingFiles', 'uploadedFiles'].sort(),
+        [
+          'branches',
+          'customers',
+          'employees',
+          'knowledgeBaseFiles',
+          'trainingFiles',
+          'uploadedFiles',
+          'whatsappNumbers',
+        ].sort(),
       );
       for (const item of sellable) {
         expect(item.blockedReason).toBeUndefined();

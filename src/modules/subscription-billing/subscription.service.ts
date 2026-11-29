@@ -1,8 +1,14 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, LessThanOrEqual, Not, Repository } from 'typeorm';
+import {
+  EntityManager,
+  IsNull,
+  LessThanOrEqual,
+  Not,
+  Repository,
+} from 'typeorm';
 import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 
 import { Subscription } from '../../entities/SaaS-Core/Subscription';
@@ -19,14 +25,18 @@ import { AppError, ErrorCode } from '../../common/errors';
 import { BillingService } from './billing.service';
 import { BillingModeService } from './billing-mode.service';
 import { assertPlanFits } from './plan-fit';
+import { PlanFitService, type PlanFitReport } from './plan-fit.service';
+import { findHeldPayment, type HeldPayment } from './held-payment';
+import { isSelfSubscribablePlan } from './plan-visibility';
 import { TenantTrialService } from './tenant-trial.service';
 import { TrialUsageService, type ActivationQuote } from './trial-usage.service';
 import { fromMinor, toMinor } from './activation-quote';
 import { insertInvoiceLines } from './invoice-lines';
 import {
-  ClinicAccessState,
+  ClinicAccessStateView,
   deriveClinicAccessState,
 } from './clinic-access-state';
+import { managePathsFor } from './plan-fit.resources';
 import { computeNextPeriodEnd } from './subscription-period.util';
 import {
   effectiveSubscriptionStatus,
@@ -97,6 +107,21 @@ export interface SubscriptionView {
   /** Tap D2 — the OPEN invoice to pay (initial payment, upgrade, renewal), if any. */
   openInvoice?: OpenInvoiceSummary | null;
 }
+
+/** `GET /subscriptions/plan-fit`: the report, and any payment waiting on it. */
+export type PlanFitView = PlanFitReport & {
+  heldPayment: Pick<HeldPayment, 'invoiceId' | 'planId' | 'paidAt'> | null;
+};
+
+/** A held payment is for one plan: no other plan can be picked meanwhile. */
+const withoutUpgrade = (report: PlanFitReport): PlanFitReport => ({
+  ...report,
+  resources: report.resources.map((r) => ({
+    ...r,
+    resolutions: r.resolutions.filter((way) => way !== 'upgrade'),
+  })),
+  upgradeCandidates: [],
+});
 
 /** Why a tenant cannot start a free trial — see `SubscriptionService.trialBlockReason`. */
 export type TrialBlockReason =
@@ -171,6 +196,8 @@ export interface ChangePlanResult extends SubscriptionView {
  */
 @Injectable()
 export class SubscriptionService {
+  private readonly logger = new Logger(SubscriptionService.name);
+
   constructor(
     @InjectRepository(Subscription)
     private readonly subscriptions: Repository<Subscription>,
@@ -188,7 +215,113 @@ export class SubscriptionService {
     // Prices what the clinic used in its free trial above the plan's limits
     // (SUB-04). Optional for the same reason as the two above.
     @Optional() private readonly trialUsage?: TrialUsageService,
+    // The activation gate. Optional only for hand-built units that never reach
+    // it: every path that needs it refuses to run without it.
+    @Optional() private readonly planFit?: PlanFitService,
   ) {}
+
+  /** Fails closed: a plan is never activated without being checked. */
+  private requirePlanFit(): PlanFitService {
+    if (!this.planFit) {
+      throw new Error('SubscriptionService: PlanFitService is not provided');
+    }
+    return this.planFit;
+  }
+
+  /**
+   * `plan`, or the clinic's current plan, measured against what it holds. A
+   * custom plan is visible only to the clinic that holds it (404 otherwise).
+   */
+  async getPlanFit(tenantId: string, planId?: string): Promise<PlanFitView> {
+    // A plain read: unlike `findLiveSubscription`, it never closes a row.
+    const current = await this.subscriptions.findOne({
+      where: {
+        tenant: { id: tenantId },
+        status: Not(SubscriptionStatus.CANCELLED),
+        deleted_at: IsNull(),
+      },
+      relations: { plan: true },
+      order: { created_at: 'DESC' },
+    });
+    const id = planId ?? current?.plan?.id;
+    if (!id) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'No subscription found for this tenant',
+      });
+    }
+    const plan = await this.getPlanForTenant(tenantId, id);
+    // Judged as the payment would be: with what the invoice for it grants,
+    // whether that invoice is still open or paid and held.
+    const held = await findHeldPayment(this.subscriptions.manager, tenantId);
+    const open = current
+      ? await this.billing.findOpenInvoice(current.id)
+      : null;
+    const pays = open && (open.target_plan_id ?? current?.plan?.id) === plan.id;
+    const report = await this.requirePlanFit().report(tenantId, plan, {
+      invoiceId:
+        held?.planId === plan.id ? held.invoiceId : pays ? open.id : undefined,
+    });
+    if (!held) return { ...report, heldPayment: null };
+    const { invoiceId, planId: paidPlanId, paidAt } = held;
+    return {
+      ...withoutUpgrade(report),
+      heldPayment: { invoiceId, planId: paidPlanId, paidAt },
+    };
+  }
+
+  /**
+   * Activates the plan a HELD payment was made for, now that the clinic fits it.
+   * Nothing is charged: the money is already booked.
+   */
+  async applyPaid(tenantId: string): Promise<SubscriptionView> {
+    const held = await findHeldPayment(this.subscriptions.manager, tenantId);
+    if (!held) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'There is no payment waiting to be applied',
+      });
+    }
+    if (held.refunding) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: 'This payment is being refunded',
+      });
+    }
+    const plan = await this.plans.findOne({ where: { id: held.planId } });
+    if (!plan) {
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Plan not found' });
+    }
+    // Refuses with what is over; settlement re-checks under the tenant lock.
+    const assertFits = () =>
+      this.requirePlanFit().assertActivatable(tenantId, plan, {
+        invoiceId: held.invoiceId,
+      });
+    await assertFits();
+    const outcome = await this.billing.applyHeldInvoice(
+      tenantId,
+      held.invoiceId,
+    );
+    if (outcome !== 'applied') {
+      if (outcome === 'misfit') await assertFits();
+      throw this.changedMeanwhile();
+    }
+    return this.withBilling(
+      this.view(await this.loadWithPlan(tenantId, held.subscriptionId)),
+    );
+  }
+
+  /**
+   * 409 while a captured payment waits to be applied: nothing may replace the
+   * plan it paid for, charge the clinic again, or give the subscription up.
+   */
+  private async assertNoHeldPayment(
+    tenantId: string,
+    manager: EntityManager = this.subscriptions.manager,
+  ): Promise<void> {
+    const held = await findHeldPayment(manager, tenantId);
+    if (!held) return;
+    throw new AppError(ErrorCode.PLAN_PAYMENT_HELD, {
+      publicContext: { invoiceId: held.invoiceId },
+    });
+  }
 
   /**
    * What activating `planId` costs this clinic right now: the plan price plus
@@ -232,7 +365,7 @@ export class SubscriptionService {
         })
         // A price-0 plan is listed only when it is the flagged public free tier —
         // the same rule `getActivePlan` enforces, so nothing is offered then refused.
-        .then((rows) => rows.filter((p) => this.isSelfSubscribable(p)))
+        .then((rows) => rows.filter((p) => isSelfSubscribablePlan(p)))
     );
   }
 
@@ -386,7 +519,7 @@ export class SubscriptionService {
   async create(
     tenantId: string,
     dto: CreateSubscriptionDto,
-  ): Promise<SubscriptionView> {
+  ): Promise<SubscriptionView & { planFit?: PlanFitReport }> {
     const plan = await this.getActivePlan(dto.planId);
 
     if (dto.startTrial) {
@@ -436,6 +569,12 @@ export class SubscriptionService {
         : SubscriptionStatus.ACTIVE;
     }
 
+    // Active at once (a free plan, or no online payment): the gate is here. One
+    // that awaits payment is created either way and gated at the payment.
+    if (status === SubscriptionStatus.ACTIVE) {
+      await this.requirePlanFit().assertActivatable(tenantId, plan);
+    }
+
     const subscription = await this.subscriptions.save(
       this.subscriptions.create({
         tenant: { id: tenantId } as Tenant,
@@ -456,8 +595,9 @@ export class SubscriptionService {
         // SUB-04 / D3: leaving the free trial costs the plan price plus what the
         // trial used above the plan's limits. Priced HERE, on the server, from the
         // clinic's own rows — never from a figure the client sends.
-        // Only where a payment is actually taken (`awaitsPayment`): the overage is
-        // settled, and its capacity granted, by the payment of THIS invoice.
+        // Only monthly meters are priced (excess capacity must pass the gate), and
+        // only where a payment is actually taken (`awaitsPayment`): the overage is
+        // settled by the payment of THIS invoice.
         const quote =
           this.trialUsage && awaitsPayment
             ? await this.trialUsage.quote(tenantId, plan, startsAt)
@@ -521,7 +661,21 @@ export class SubscriptionService {
     // PENDING_PAYMENT: nothing is activated yet — the settle path emits
     // SubscriptionActivatedEvent when the first invoice is paid.
 
-    return view;
+    if (status !== SubscriptionStatus.PENDING_PAYMENT || !this.planFit) {
+      return view;
+    }
+    // So the client can show what stands between this clinic and the payment.
+    // The subscription is already saved: a failed report must not read as a
+    // failed subscribe (the client can ask again, and the payment is gated).
+    const planFit = await this.planFit
+      .report(tenantId, plan, { invoiceId: view.openInvoice?.id })
+      .catch((err: unknown) => {
+        this.logger.warn(
+          `plan-fit report failed after subscribe: ${(err as Error)?.message}`,
+        );
+        return undefined;
+      });
+    return { ...view, planFit };
   }
 
   /**
@@ -564,6 +718,7 @@ export class SubscriptionService {
     // GAP-02: a platform suspension outranks every clinic-driven change, on every
     // path (with or without a checkout provider, free or paid target plan).
     this.assertNotSuspended(current);
+    await this.assertNoHeldPayment(tenantId);
     if (current.plan.id === dto.planId) {
       // Re-selecting the current plan withdraws a scheduled downgrade; with
       // nothing scheduled it is still the same conflict as before.
@@ -585,11 +740,11 @@ export class SubscriptionService {
       });
     }
     const newPlan = await this.getActivePlan(dto.planId);
-    // SUB-17: never move a clinic onto a plan its current branches / seats /
-    // patients already exceed — those caps only refuse NEW rows.
-    await assertPlanFits(this.subscriptions.manager, tenantId, newPlan);
 
     if (!this.billing.supportsCheckout) {
+      // SUB-17: applied at once, so never move a clinic onto a plan its holdings
+      // already exceed — caps only refuse NEW rows.
+      await assertPlanFits(this.subscriptions.manager, tenantId, newPlan);
       await this.assertPaidPlanChargeable(newPlan);
       return this.changePlanImmediately(tenantId, current, newPlan);
     }
@@ -601,6 +756,7 @@ export class SubscriptionService {
     dto: CancelSubscriptionDto,
   ): Promise<SubscriptionView> {
     const current = await this.getActiveSubscription(tenantId);
+    await this.assertNoHeldPayment(tenantId);
 
     const neverPaid = current.status === SubscriptionStatus.PENDING_PAYMENT;
     // FIN-S1: a clinic that is paying right now must not have its invoice voided
@@ -618,7 +774,8 @@ export class SubscriptionService {
       // to keep, so "at period end" would only leave it stuck PENDING_PAYMENT.
       // Nothing is left for a scheduled downgrade to apply to. Only while the
       // status is still the one read: a payment that just activated it wins.
-      const written = await this.patch(
+      const written = await this.patchUnlessHeld(
+        tenantId,
         current,
         {
           auto_renew: false,
@@ -702,6 +859,7 @@ export class SubscriptionService {
     // GAP-02: the free-plan / no-checkout branch below goes straight to ACTIVE, so
     // the suspension must be refused BEFORE branching, not only on the paid path.
     this.assertNotSuspended(subscription);
+    await this.assertNoHeldPayment(tenantId);
     if (subscription.status === SubscriptionStatus.ACTIVE) {
       return this.resumeAutoRenew(tenantId, subscription);
     }
@@ -754,7 +912,7 @@ export class SubscriptionService {
    * banner from (SUB-03) — derived from the access decision, never re-derived by
    * the client. Tenant-scoped; callable by any staff member of the clinic.
    */
-  async getAccessState(tenantId: string): Promise<ClinicAccessState> {
+  async getAccessState(tenantId: string): Promise<ClinicAccessStateView> {
     const [decision, trialWindow, current] = await Promise.all([
       this.access.resolve(tenantId, null),
       this.tenantTrial?.getWindow(tenantId) ?? Promise.resolve(null),
@@ -764,7 +922,11 @@ export class SubscriptionService {
       }),
     ]);
     const graceDays = resolveGraceDays(this.config);
-    return deriveClinicAccessState({
+    const reconciliation =
+      decision.allowed || decision.tenantBlock
+        ? null
+        : await this.access.planReconciliation(tenantId);
+    const state = deriveClinicAccessState({
       decision,
       trialWindow,
       currentSubscriptionStatus: current
@@ -773,6 +935,14 @@ export class SubscriptionService {
       graceDays,
       now: new Date(),
     });
+    return {
+      ...state,
+      reconciliation: reconciliation && {
+        pendingPlanId: reconciliation.planId,
+        exceeded: reconciliation.exceeded,
+        allowedPaths: managePathsFor(reconciliation.exceeded),
+      },
+    };
   }
 
   /**
@@ -879,10 +1049,17 @@ export class SubscriptionService {
         message: 'This subscription is suspended — contact support',
       });
     }
-    // A free plan needs no payment: switch at once (nothing to charge).
+    // A free plan needs no payment: switch at once (nothing to charge). Nothing
+    // is paid, so the fit is checked here.
     if (!this.isPaid(newPlan)) {
+      await assertPlanFits(this.subscriptions.manager, tenantId, newPlan);
       return this.switchToFreePlan(tenantId, current, newPlan);
     }
+
+    // The two branches below only issue an invoice. The plan applies on payment,
+    // and the activation gate stands in front of that payment: a clinic must be
+    // able to pick a plan it does not fit yet, to buy add-ons for it or to
+    // reduce its usage against it.
 
     // Not paid for yet: choosing another plan just re-quotes the first invoice.
     if (current.status === SubscriptionStatus.PENDING_PAYMENT) {
@@ -901,6 +1078,7 @@ export class SubscriptionService {
     // Downgrade (or same price): no charge now; it takes effect at the next renewal.
     // Decided against the plan and status read above: if a payment changed them
     // meanwhile, this comparison is stale and the clinic must decide again.
+    await assertPlanFits(this.subscriptions.manager, tenantId, newPlan);
     const written = await this.patch(
       current,
       { pending_plan: { id: newPlan.id } as SubscriptionPlan },
@@ -938,6 +1116,8 @@ export class SubscriptionService {
       if (hosted === 'paid') {
         // That payment may itself have changed the plan or the period: decide
         // again from what is now true.
+        // Booked but not applied: the clinic owes nothing more, it must fit.
+        await this.assertNoHeldPayment(tenantId);
         const fresh = await this.loadWithPlan(tenantId, current.id);
         if (fresh.plan.id === newPlan.id) {
           const view = await this.withBilling(this.view(fresh));
@@ -1026,8 +1206,10 @@ export class SubscriptionService {
 
     const now = new Date();
     const endsAt = computeNextPeriodEnd(now, newPlan);
-    // Still unpaid? A first payment that landed meanwhile has activated it.
-    const written = await this.patch(
+    // Still unpaid? A first payment that landed meanwhile has activated it, or
+    // is held.
+    const written = await this.patchUnlessHeld(
+      tenantId,
       current,
       {
         plan: { id: newPlan.id } as SubscriptionPlan,
@@ -1041,10 +1223,16 @@ export class SubscriptionService {
     const currency = await this.platformSettings.getTyped<string>(
       SettingKey.DEFAULT_CURRENCY,
     );
+    // A first invoice stays a first invoice: the trial's metered overage (D3) is
+    // priced again against the NEW plan, or changing plan would drop it.
+    const quote =
+      this.trialUsage && kind === SubscriptionInvoiceKind.INITIAL
+        ? await this.trialUsage.quote(tenantId, newPlan, now)
+        : null;
     const invoice = await this.billing.generateInvoice(
       tenantId,
       current.id,
-      Number(newPlan.price),
+      quote ? fromMinor(quote.totalMinor) : Number(newPlan.price),
       now,
       endsAt,
       currency,
@@ -1055,6 +1243,9 @@ export class SubscriptionService {
         provider: this.billing.providerName,
       },
     );
+    if (quote) {
+      await insertInvoiceLines(this.subscriptions.manager, invoice, quote);
+    }
     this.access.invalidate(tenantId);
     const view = await this.withBilling(
       this.view(await this.loadWithPlan(tenantId, current.id)),
@@ -1084,7 +1275,8 @@ export class SubscriptionService {
     );
     // Only from the plan and status read: a paid upgrade that settled meanwhile
     // must not be thrown away for a free plan the clinic picked from stale data.
-    const written = await this.patch(
+    const written = await this.patchUnlessHeld(
+      tenantId,
       current,
       {
         plan: { id: newPlan.id } as SubscriptionPlan,
@@ -1160,6 +1352,7 @@ export class SubscriptionService {
     tenantId: string,
     subscription: Subscription,
   ): Promise<SubscriptionView> {
+    await this.requirePlanFit().assertActivatable(tenantId, subscription.plan);
     subscription.status = SubscriptionStatus.ACTIVE;
     subscription.auto_renew = true;
     if (subscription.ends_at < new Date()) {
@@ -1219,6 +1412,11 @@ export class SubscriptionService {
       (await this.hasPaidInvoiceCovering(subscription))
     ) {
       // The period was already paid for — nothing to charge, simply resume.
+      // No payment follows, so the gate is here.
+      await this.requirePlanFit().assertActivatable(
+        tenantId,
+        subscription.plan,
+      );
       const written = await this.patch(
         subscription,
         { status: SubscriptionStatus.ACTIVE, auto_renew: true },
@@ -1295,7 +1493,7 @@ export class SubscriptionService {
 
   // ──────────────────────────── Private helpers ──────────────────────────── //
 
-  /** A PAID (not refunded) invoice whose period reaches the subscription's current `ends_at`. */
+  /** A PAID (not refunded, not held) invoice whose period reaches the subscription's current `ends_at`. */
   private async hasPaidInvoiceCovering(
     subscription: Subscription,
   ): Promise<boolean> {
@@ -1303,6 +1501,7 @@ export class SubscriptionService {
       `SELECT 1 FROM "subscription_invoices"
         WHERE "subscription_id" = $1::text
           AND "status" = 'PAID'
+          AND "held_at" IS NULL
           AND "period_end" >= $2::timestamptz - interval '1 second'
         LIMIT 1`,
       [subscription.id, subscription.ends_at],
@@ -1312,6 +1511,32 @@ export class SubscriptionService {
 
   private isPaid(plan: SubscriptionPlan): boolean {
     return Number(plan.price) > 0;
+  }
+
+  /**
+   * `patch`, refused if a payment is held. A held payment does not change the
+   * subscription row, so the row's lock is taken first (settlement holds it) and
+   * the invoice is read in a statement of its own, after any commit.
+   */
+  private async patchUnlessHeld(
+    tenantId: string,
+    subscription: Subscription,
+    fields: QueryDeepPartialEntity<Subscription>,
+    expect: { status?: boolean; plan?: boolean },
+  ): Promise<boolean> {
+    return this.subscriptions.manager.transaction(async (manager) => {
+      await manager.query(
+        'SELECT "id" FROM "subscriptions" WHERE "id" = $1 FOR UPDATE',
+        [subscription.id],
+      );
+      await this.assertNoHeldPayment(tenantId, manager);
+      return this.patch(
+        subscription,
+        fields,
+        expect,
+        manager.getRepository(Subscription),
+      );
+    });
   }
 
   /**
@@ -1326,8 +1551,9 @@ export class SubscriptionService {
     subscription: Subscription,
     fields: QueryDeepPartialEntity<Subscription>,
     expect: { status?: boolean; plan?: boolean; pendingPlan?: boolean } = {},
+    repo: Repository<Subscription> = this.subscriptions,
   ): Promise<boolean> {
-    const qb = this.subscriptions
+    const qb = repo
       .createQueryBuilder()
       .update(Subscription)
       .set(fields)
@@ -1504,17 +1730,12 @@ export class SubscriptionService {
     if (!plan) {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Plan not found' });
     }
-    if (!plan.is_active || plan.is_custom || !this.isSelfSubscribable(plan)) {
+    if (!plan.is_active || plan.is_custom || !isSelfSubscribablePlan(plan)) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: 'This plan is not available for subscription',
       });
     }
     return plan;
-  }
-
-  /** A paid plan, or a price-0 plan a super admin explicitly marked as the public free tier. */
-  private isSelfSubscribable(plan: SubscriptionPlan): boolean {
-    return this.isPaid(plan) || plan.is_public_free_tier === true;
   }
 
   /** GAP-02: one refusal for every clinic-driven path a platform suspension must block. */

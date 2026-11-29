@@ -12,6 +12,8 @@ import {
   TenantAccessDecision,
 } from '../tenant-access-decision';
 import { ErrorCode } from '../../../common/errors';
+import { ALLOW_FOR_PLAN_RECONCILIATION_KEY } from './reconciliation-key';
+import { isPlanReconciliationRequest } from './reconciliation-request';
 
 const ALLOWED: TenantAccessDecision = {
   allowed: true,
@@ -190,6 +192,50 @@ describe('SubscriptionAccessGuard', () => {
       });
       await expect(guard.canActivate(contextFor('POST'))).resolves.toBe(true);
       expect(access.isBillableAllowed).toHaveBeenCalledWith('t1');
+    });
+  });
+
+  describe('plan reconciliation', () => {
+    const permits = jest.fn();
+
+    beforeEach(() => {
+      permits.mockReset().mockResolvedValue(true);
+      Object.assign(access, { permitsPlanReconciliation: permits });
+      access.resolve.mockResolvedValue(DENIED);
+      access.isBillableAllowed.mockResolvedValue(false);
+    });
+
+    const marked = (resources?: string[]) =>
+      reflector.getAllAndOverride.mockImplementation((key: string) => {
+        if (key === REQUIRE_ACTIVE_SUBSCRIPTION_KEY) return true;
+        if (key === ALLOW_FOR_PLAN_RECONCILIATION_KEY) return resources;
+        return undefined;
+      });
+
+    it('never asks for a route that is not marked', async () => {
+      marked(undefined);
+      await expect(
+        guard.canActivate(contextFor('DELETE')),
+      ).rejects.toMatchObject({ code: ErrorCode.NO_ACTIVE_SUBSCRIPTION });
+      expect(permits).not.toHaveBeenCalled();
+    });
+
+    it('admits a marked route the authority permits, writes included', async () => {
+      marked(['branches']);
+      const context = contextFor('POST');
+      await expect(guard.canActivate(context)).resolves.toBe(true);
+      expect(permits).toHaveBeenCalledWith('t1', ['branches'], null);
+      expect(
+        isPlanReconciliationRequest(context.switchToHttp().getRequest()),
+      ).toBe(true);
+    });
+
+    it('refuses a marked route the authority does not permit', async () => {
+      marked(['branches']);
+      permits.mockResolvedValue(false);
+      await expect(
+        guard.canActivate(contextFor('DELETE')),
+      ).rejects.toMatchObject({ code: ErrorCode.NO_ACTIVE_SUBSCRIPTION });
     });
   });
 });

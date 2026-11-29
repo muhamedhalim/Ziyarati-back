@@ -7,6 +7,7 @@ import {
   IsNull,
   LessThanOrEqual,
   MoreThan,
+  Not,
   Repository,
 } from 'typeorm';
 
@@ -58,6 +59,7 @@ export interface PendingPaymentExpirySummary {
  *  - NEVER while a payment may still land: an open hosted checkout or an unresolved
  *    saved-card charge (`BillingService.isPaymentInFlight`) skips the subscription;
  *    it is looked at again on the next run.
+ *  - NEVER while a payment is HELD (captured, waiting for the clinic to fit).
  *  - A payment that still arrives for a voided invoice is not booked and raises the
  *    existing ALERT in the settle path, exactly as for a user cancellation.
  *  - No notification is sent (a product decision); the audit row is the trail.
@@ -170,6 +172,15 @@ export class PendingPaymentExpiryService {
         return null; // changed since the page was read: not abandoned any more
       }
       if (unpaid.some((i) => this.billing.isPaymentInFlight(i))) return null;
+      // Paid and waiting for the clinic to fit its plan: not abandoned.
+      const held = await invRepo.count({
+        where: {
+          subscription_id: subscriptionId,
+          status: InvoiceStatus.PAID,
+          held_at: Not(IsNull()),
+        },
+      });
+      if (held > 0) return null;
 
       for (const inv of unpaid) {
         inv.status = InvoiceStatus.VOID;

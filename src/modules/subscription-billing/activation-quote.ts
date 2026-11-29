@@ -6,6 +6,10 @@
  * the plan price PLUS what it used during the trial above the chosen plan's
  * limits, at the catalog unit price, with a breakdown shown before payment.
  *
+ * Since the activation gate (2026-11-29) new quotes price MONTHLY METERS only:
+ * excess capacity must be resolved (upgrade, add-on or removal) instead. The
+ * `capacity` rule below still describes invoices issued before that.
+ *
  * This file is PURE: every read has already happened. The rules:
  *
  *  - `credit` items (monthly meters: appointments, WhatsApp messages, campaigns,

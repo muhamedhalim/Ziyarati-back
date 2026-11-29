@@ -199,13 +199,15 @@ export class PlatformUsageService {
       ${ratio('su.ai_tokens_used', 'max_ai_tokens')},
       ${ratio('su.whatsapp_messages_used', 'max_whatsapp_messages')},
       ${ratio('su.appointments_used', 'max_appointments')},
-      ${ratio('su.campaigns_used', 'max_campaigns')}
+      ${ratio('su.campaigns_used', 'max_campaigns')},
+      ${ratio('su.invoices_used', 'max_invoices')}
     )`;
     const overLimit = `(
       (pl.max_ai_tokens IS NOT NULL AND COALESCE(su.ai_tokens_used,0)::numeric > pl.max_ai_tokens) OR
       (pl.max_whatsapp_messages IS NOT NULL AND COALESCE(su.whatsapp_messages_used,0) > pl.max_whatsapp_messages) OR
       (pl.max_appointments IS NOT NULL AND COALESCE(su.appointments_used,0) > pl.max_appointments) OR
-      (pl.max_campaigns IS NOT NULL AND COALESCE(su.campaigns_used,0) > pl.max_campaigns)
+      (pl.max_campaigns IS NOT NULL AND COALESCE(su.campaigns_used,0) > pl.max_campaigns) OR
+      (pl.max_invoices IS NOT NULL AND COALESCE(su.invoices_used,0) > pl.max_invoices)
     )`;
     return `
       WITH base AS (
@@ -344,11 +346,13 @@ export class PlatformUsageService {
            COALESCE(su.ai_tokens_used,0)::numeric > pl.max_ai_tokens OR
            COALESCE(su.whatsapp_messages_used,0) > pl.max_whatsapp_messages OR
            COALESCE(su.appointments_used,0) > pl.max_appointments OR
-           COALESCE(su.campaigns_used,0) > pl.max_campaigns
+           COALESCE(su.campaigns_used,0) > pl.max_campaigns OR
+           COALESCE(su.invoices_used,0) > pl.max_invoices
          )::int AS over_limit,
          COUNT(*) FILTER (WHERE
            pl.max_ai_tokens IS NULL AND pl.max_whatsapp_messages IS NULL AND
-           pl.max_appointments IS NULL AND pl.max_campaigns IS NULL
+           pl.max_appointments IS NULL AND pl.max_campaigns IS NULL AND
+           pl.max_invoices IS NULL
          )::int AS unlimited
        FROM subscriptions s
        JOIN subscription_plans pl ON pl.id = s."planId"
@@ -433,7 +437,11 @@ export class PlatformUsageService {
          COALESCE(SUM(su.campaigns_used),0) AS ca_used,
          COALESCE(SUM(pl.max_campaigns),0) AS ca_quota,
          COUNT(*) FILTER (WHERE pl.max_campaigns IS NOT NULL AND su.campaigns_used > pl.max_campaigns)::int AS ca_over,
-         AVG(CASE WHEN pl.max_campaigns > 0 THEN su.campaigns_used::numeric / pl.max_campaigns END) AS ca_util
+         AVG(CASE WHEN pl.max_campaigns > 0 THEN su.campaigns_used::numeric / pl.max_campaigns END) AS ca_util,
+         COALESCE(SUM(su.invoices_used),0) AS in_used,
+         COALESCE(SUM(pl.max_invoices),0) AS in_quota,
+         COUNT(*) FILTER (WHERE pl.max_invoices IS NOT NULL AND su.invoices_used > pl.max_invoices)::int AS in_over,
+         AVG(CASE WHEN pl.max_invoices > 0 THEN su.invoices_used::numeric / pl.max_invoices END) AS in_util
        FROM subscriptions s
        JOIN subscription_plans pl ON pl.id = s."planId"
        LEFT JOIN subscription_usage su ON su.subscription_id::text = s.id::text AND su.period_month = $1
@@ -446,6 +454,7 @@ export class PlatformUsageService {
       { key: 'whatsappMessages', label: 'WhatsApp Messages', used: n(roll?.wa_used), quota: n(roll?.wa_quota), over: n(roll?.wa_over), util: n(roll?.wa_util) },
       { key: 'appointments', label: 'Appointments', used: n(roll?.ap_used), quota: n(roll?.ap_quota), over: n(roll?.ap_over), util: n(roll?.ap_util) },
       { key: 'campaigns', label: 'Campaigns', used: n(roll?.ca_used), quota: n(roll?.ca_quota), over: n(roll?.ca_over), util: n(roll?.ca_util) },
+      { key: 'invoices', label: 'Invoices', used: n(roll?.in_used), quota: n(roll?.in_quota), over: n(roll?.in_over), util: n(roll?.in_util) },
     ];
     const mostConsumed = [...metered].sort((a, b) => b.util - a.util)[0];
     const mostExceeded = [...metered].sort((a, b) => b.over - a.over)[0];
@@ -529,17 +538,19 @@ export class PlatformUsageService {
            OR ${atRisk('whatsapp_messages_used', 'max_whatsapp_messages')}
            OR ${atRisk('appointments_used', 'max_appointments')}
            OR ${atRisk('campaigns_used', 'max_campaigns')}
+           OR ${atRisk('invoices_used', 'max_invoices')}
          )`
       : '';
 
     const rows = await this.dataSource.query(
       `SELECT t.id AS tenant_id, t.name AS tenant_name,
               s.status AS sub_status, s.ends_at,
-              pl.max_ai_tokens, pl.max_whatsapp_messages, pl.max_appointments, pl.max_campaigns,
+              pl.max_ai_tokens, pl.max_whatsapp_messages, pl.max_appointments, pl.max_campaigns, pl.max_invoices,
               COALESCE(su.ai_tokens_used,0) AS ai_tokens_used,
               COALESCE(su.whatsapp_messages_used,0) AS whatsapp_messages_used,
               COALESCE(su.appointments_used,0) AS appointments_used,
-              COALESCE(su.campaigns_used,0) AS campaigns_used
+              COALESCE(su.campaigns_used,0) AS campaigns_used,
+              COALESCE(su.invoices_used,0) AS invoices_used
          FROM subscriptions s
          JOIN tenants t ON t.id = s."tenantId" AND t.deleted_at IS NULL
          JOIN subscription_plans pl ON pl.id = s."planId"
@@ -554,6 +565,7 @@ export class PlatformUsageService {
       { metric: 'whatsappMessages', used: 'whatsapp_messages_used', limit: 'max_whatsapp_messages' },
       { metric: 'appointments', used: 'appointments_used', limit: 'max_appointments' },
       { metric: 'campaigns', used: 'campaigns_used', limit: 'max_campaigns' },
+      { metric: 'invoices', used: 'invoices_used', limit: 'max_invoices' },
     ];
 
     for (const r of rows) {
@@ -1202,6 +1214,7 @@ export class PlatformUsageService {
       whatsappMessages: 'whatsapp_messages_used',
       appointments: 'appointments_used',
       campaigns: 'campaigns_used',
+      invoices: 'invoices_used',
     };
     const limitCol = this.planLimitColumnFor(def.key);
 
@@ -1247,6 +1260,7 @@ export class PlatformUsageService {
       whatsappMessages: 'max_whatsapp_messages',
       appointments: 'max_appointments',
       campaigns: 'max_campaigns',
+      invoices: 'max_invoices',
     };
     return metered[metric] ?? (RESOURCE_LIMIT_MAP as Record<string, string>)[metric] ?? null;
   }

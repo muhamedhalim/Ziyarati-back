@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { generatePolicyPassword } from '../../common/validators/password-policy';
-import { DataSource, ILike, In, Repository } from 'typeorm';
+import { DataSource, ILike, In, IsNull, Not, Repository } from 'typeorm';
 
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { StaffService as StaffServiceEntity } from '../../entities/Staff/StaffService';
@@ -746,6 +746,37 @@ export class StaffService {
    * would get written into the `avatar_url` column. Every write path must
    * load through here, never through `findOne`.
    */
+  /** Nobody removes themselves, and a clinic keeps at least one owner. */
+  private async assertAccountRemovable(
+    tenantId: string,
+    userId: string,
+    actorId?: string,
+  ): Promise<void> {
+    if (actorId === userId) {
+      throw new AppError(ErrorCode.FORBIDDEN, {
+        message: 'You cannot remove your own account',
+      });
+    }
+    const roles = await this.rolesService.listUserRoles(userId, tenantId);
+    if (!roles.some((role) => (role.slug as RoleSlug) === ROLE.OWNER)) return;
+    const otherOwners = await this.userRoles.count({
+      where: {
+        role: { slug: ROLE.OWNER },
+        user: {
+          id: Not(userId),
+          tenant: { id: tenantId },
+          is_active: true,
+          deleted_at: IsNull(),
+        },
+      },
+    });
+    if (otherOwners === 0) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: 'The only owner of a clinic cannot be removed',
+      });
+    }
+  }
+
   private async loadProfile(
     tenantId: string,
     id: string,
@@ -1139,9 +1170,10 @@ export class StaffService {
     return this.findOne(tenantId, id);
   }
 
-  async remove(tenantId: string, id: string): Promise<void> {
+  async remove(tenantId: string, id: string, actorId?: string): Promise<void> {
     const profile = await this.loadProfile(tenantId, id);
     const userId = profile.user?.id;
+    if (userId) await this.assertAccountRemovable(tenantId, userId, actorId);
     // The `max_users` seat cap counts live `users` rows (see
     // UsageService.assertUserSeatWithinLimit), not staff profiles. Removing
     // only the profile used to leave the account live, so the seat was never
@@ -1225,6 +1257,7 @@ export class StaffService {
     tenantId: string,
     staffId: string,
     dto: AssignBranchesDto,
+    options: { removalOnly?: boolean } = {},
   ): Promise<BranchUser[]> {
     const profile = await this.staff.findOne({
       where: { id: staffId, tenant: { id: tenantId } },
@@ -1256,6 +1289,18 @@ export class StaffService {
       }
 
       const repo = manager.getRepository(BranchUser);
+      if (options.removalOnly) {
+        const current = await repo.find({
+          where: { user: { id: userId }, tenant: { id: tenantId } },
+          relations: { branch: true },
+        });
+        const assigned = new Set(current.map((row) => row.branch?.id));
+        if (dto.branchIds.some((branchId) => !assigned.has(branchId))) {
+          throw new AppError(ErrorCode.FORBIDDEN, {
+            message: 'While the clinic is locked, branches can only be removed',
+          });
+        }
+      }
       await repo.delete({ user: { id: userId }, tenant: { id: tenantId } });
 
       if (dto.branchIds.length) {

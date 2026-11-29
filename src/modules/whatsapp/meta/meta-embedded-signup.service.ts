@@ -6,6 +6,8 @@ import { WhatsappAccount } from '../../../entities/WhatsApp/WhatsappAccount';
 import { Tenant } from '../../../entities/SaaS-Core/Tenant';
 import { Branch } from '../../../entities/SaaS-Core/Branch';
 import { AppError, ErrorCode } from '../../../common/errors';
+import { countResource } from '../../subscription-billing/resource-counts';
+import { UsageService } from '../../subscription-billing/usage.service';
 import { EncryptionService } from '../../../common/crypto/encryption.service';
 
 import { MetaConfig } from './meta.config';
@@ -73,6 +75,7 @@ export class MetaEmbeddedSignupService {
     private readonly config: MetaConfig,
     private readonly encryption: EncryptionService,
     private readonly queue: QueueService,
+    private readonly usage: UsageService,
   ) {}
 
   /**
@@ -107,6 +110,8 @@ export class MetaEmbeddedSignupService {
     // Fail before touching Meta if the branch is bogus — a cheap, tenant-scoped
     // check that also stops branch-id probing across tenants.
     if (dto.branchId) await this.assertBranch(tenantId, dto.branchId);
+    // A clinic with no room for a number is refused before Meta is called.
+    await this.assertNumberSlot(tenantId, dto.phoneNumberId);
 
     this.stage(tenantId, 'META_EMBEDDED_SIGNUP_CALLBACK_RECEIVED');
 
@@ -141,6 +146,9 @@ export class MetaEmbeddedSignupService {
     // Reject a number already held by ANOTHER tenant before we subscribe the
     // webhook — otherwise we'd start routing its events with nowhere to put them.
     await this.assertPhoneNumberAvailable(tenantId, phone.id);
+    // Now that the number is known for certain, and before Meta is told to
+    // route its events here.
+    await this.assertNumberSlot(tenantId, phone.id);
 
     // ── 4. Route this WABA's events to the platform webhook ───────────────
     await this.trace(tenantId, 'META_WEBHOOK_SUBSCRIPTION', () =>
@@ -388,6 +396,35 @@ export class MetaEmbeddedSignupService {
     return numbers[0];
   }
 
+  /**
+   * Refuses (422) a signup that would add a number over the plan limit.
+   * Reconnecting a number the clinic already holds is not an addition. Without
+   * a phone number id the signup may still be such a reconnect, so it is only
+   * refused here if the clinic holds no number at all; the second call, with
+   * the id Meta returned, settles it.
+   */
+  private async assertNumberSlot(
+    tenantId: string,
+    phoneNumberId: string | undefined,
+  ): Promise<void> {
+    const mayReconnect = await this.accounts.exists({
+      where: {
+        tenant: { id: tenantId },
+        phone_number_id: phoneNumberId ?? Not(IsNull()),
+        deleted_at: IsNull(),
+      },
+    });
+    if (mayReconnect) return;
+    const held = await this.accounts.count({
+      where: { tenant: { id: tenantId }, deleted_at: IsNull() },
+    });
+    await this.usage.assertResourceWithinLimit(
+      tenantId,
+      'whatsappNumbers',
+      held,
+    );
+  }
+
   /** @see WhatsappAccountService.assertPhoneNumberUnclaimed — same invariant. */
   private async assertPhoneNumberAvailable(
     tenantId: string,
@@ -457,7 +494,14 @@ export class MetaEmbeddedSignupService {
     // `branch = null` ⇒ a tenant-level number usable by every branch.
     account.branch = dto.branchId ? ({ id: dto.branchId } as Branch) : null;
 
-    const saved = await this.accounts.save(account);
+    // A reconnect takes no new slot. A new number is counted and inserted
+    // under one lock, so concurrent signups cannot pass the cap together.
+    const saved = await this.usage.withCountCap(
+      tenantId,
+      existing ? [] : [{ resource: 'whatsappNumbers' }],
+      (manager) => countResource(manager, tenantId, 'whatsappNumbers'),
+      (manager) => manager.getRepository(WhatsappAccount).save(account),
+    );
     await this.ensureTenantHasDefault(tenantId, saved);
     return saved;
   }
