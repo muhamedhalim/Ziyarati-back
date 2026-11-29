@@ -2,7 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
+import { ErrorCode } from '../../../common/errors';
 import { NphiesQuarantine } from '../../../entities/Nphies/NphiesQuarantine';
+import { NPHIES_REASON, isUuid, nphiesError } from '../nphies.errors';
+import { returnedRows } from './nphies-ledger.service';
 
 /**
  * Matches an inbound response to the stored outbound message (spec 020, task T085; research R-09).
@@ -112,4 +115,90 @@ export class NphiesQuarantineService {
       }),
     );
   }
+
+  /**
+   * The review queue (T173): reason, age and the coded summary. NO payload, no evidence id, no identifier of the
+   * unmatched message. Tenant scoped by the caller's context id, never by input.
+   */
+  async list(
+    tenantId: string,
+    status: 'OPEN' | 'RESOLVED' | 'DISCARDED' = 'OPEN',
+    now: Date = new Date(),
+  ): Promise<QuarantineView[]> {
+    const rows = await this.dataSource.getRepository(NphiesQuarantine).find({
+      where: { tenantId, status },
+      order: { createdAt: 'ASC' },
+      take: 200,
+    });
+    return rows.map((r) => toQuarantineView(r, now));
+  }
+
+  /**
+   * Closes one OPEN item as RESOLVED (reviewed, nothing further) or DISCARDED. It changes the quarantine row ONLY: it never
+   * applies the held message, never touches a message or a business record, and is a compare-and-set scoped by tenant, so
+   * a foreign or unknown id is a 404 and a second resolve is a 409.
+   */
+  async resolve(
+    tenantId: string,
+    id: string,
+    resolution: 'RESOLVED' | 'DISCARDED',
+    actorUserId: string,
+    now: Date = new Date(),
+  ): Promise<QuarantineView> {
+    const notFound = () =>
+      nphiesError(
+        ErrorCode.NOT_FOUND,
+        NPHIES_REASON.QUARANTINE_NOT_FOUND,
+        'Quarantined item not found.',
+      );
+    if (!isUuid(id)) throw notFound();
+    const updated = returnedRows<{ id: string }>(
+      await this.dataSource.query(
+        `UPDATE nphies_quarantine
+            SET status = $3, resolved_by_user_id = $4, resolved_at = $5, updated_at = now()
+          WHERE id = $1 AND "tenantId" = $2 AND status = 'OPEN'
+          RETURNING id`,
+        [id, tenantId, resolution, actorUserId, now],
+      ),
+    )[0];
+    const row = await this.dataSource
+      .getRepository(NphiesQuarantine)
+      .findOne({ where: { id, tenantId } });
+    if (!row) throw notFound();
+    if (!updated) {
+      throw nphiesError(
+        ErrorCode.CONFLICT,
+        NPHIES_REASON.QUARANTINE_STATE,
+        'This item is already closed.',
+      );
+    }
+    return toQuarantineView(row, now);
+  }
+}
+
+export interface QuarantineView {
+  id: string;
+  providerProfileId: string;
+  reason: string;
+  sanitizedSummary: string | null;
+  status: string;
+  createdAt: Date;
+  ageSeconds: number;
+  resolvedAt: Date | null;
+}
+
+function toQuarantineView(r: NphiesQuarantine, now: Date): QuarantineView {
+  return {
+    id: r.id,
+    providerProfileId: r.providerProfileId,
+    reason: r.reason,
+    sanitizedSummary: r.sanitizedSummary,
+    status: r.status,
+    createdAt: r.createdAt,
+    ageSeconds: Math.max(
+      0,
+      Math.floor((now.getTime() - r.createdAt.getTime()) / 1000),
+    ),
+    resolvedAt: r.resolvedAt,
+  };
 }

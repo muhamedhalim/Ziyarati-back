@@ -389,6 +389,14 @@ export class ScheduleRegistrarService
         '* * * * *',
       );
 
+      // NPHIES certificate-expiry scan (spec 020, T167) - once a day. Reads validity windows only (no key decryption).
+      await this.queue.addRepeatable(
+        QUEUE.NPHIES_MAINTENANCE,
+        JOB.NPHIES_CERT_EXPIRY_SCAN,
+        { tenantId: null },
+        '15 3 * * *',
+      );
+
       // NPHIES poll fan-out (spec 020, T143): one poll run per ACTIVE provider profile per tick. The interval is a PLANNING
       // value (NPHIES_POLL_INTERVAL_MINUTES, default 15, not an NPHIES limit; OQ-NET-05, T147/T148). Keys carry the slot, and
       // the processor holds a lock per profile, so an overlapping tick is harmless. Worker process only.

@@ -1,9 +1,18 @@
 import { Injectable } from '@nestjs/common';
-import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from 'prom-client';
+import {
+  Counter,
+  Gauge,
+  Histogram,
+  Registry,
+  collectDefaultMetrics,
+} from 'prom-client';
 
 import type { AuthAbuseLimiterScope } from '../modules/auth/auth-abuse.constants';
 import { setLogMetricsSink } from '../common/logging/structured-logger';
-import { setJobMetricsSink, type JobOutcome } from '../common/logging/job-instrumentation';
+import {
+  setJobMetricsSink,
+  type JobOutcome,
+} from '../common/logging/job-instrumentation';
 import {
   setProviderMetricsSink,
   type ProviderOutcome,
@@ -235,6 +244,69 @@ export class MetricsService {
     registers: [this.registry],
   });
 
+  /**
+   * NPHIES integration metrics (spec 020, T166, PRD-CHK009). PHI-free by construction: every label comes from a CLOSED
+   * set (event code, transport outcome, environment, poll result, mismatch check). No tenant, no identifier, no payer,
+   * no free text. `environment` is the process-wide NPHIES_ENVIRONMENT, never a per-tenant value.
+   */
+  private readonly nphiesMessages = new Counter({
+    name: 'nphies_messages_total',
+    help: 'NPHIES messages transmitted, by message event, transport outcome and environment.',
+    labelNames: ['event', 'transport_outcome', 'environment'] as const,
+    registers: [this.registry],
+  });
+
+  private readonly nphiesExchangeLatency = new Histogram({
+    name: 'nphies_exchange_latency_seconds',
+    help: 'Wall time of one NPHIES request/response exchange.',
+    buckets: [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60],
+    registers: [this.registry],
+  });
+
+  private readonly nphiesOutcomeUnknownOpen = new Gauge({
+    name: 'nphies_outcome_unknown_open',
+    help: 'NPHIES messages currently in OUTCOME_UNKNOWN.',
+    registers: [this.registry],
+  });
+
+  private readonly nphiesPollRuns = new Counter({
+    name: 'nphies_poll_runs_total',
+    help: 'NPHIES poll runs, by result.',
+    labelNames: ['result'] as const,
+    registers: [this.registry],
+  });
+
+  private readonly nphiesQuarantineOpen = new Gauge({
+    name: 'nphies_quarantine_open',
+    help: 'Unmatched inbound NPHIES items waiting for review.',
+    registers: [this.registry],
+  });
+
+  private readonly nphiesCertificateDaysToExpiry = new Gauge({
+    name: 'nphies_certificate_days_to_expiry',
+    help: 'Days until the soonest-expiring ACTIVE NPHIES client certificate expires (negative when expired). Absent when there is none.',
+    registers: [this.registry],
+  });
+
+  private readonly nphiesReconciliationMismatchOpen = new Gauge({
+    name: 'nphies_reconciliation_mismatch_open',
+    help: 'Open NPHIES payment-reconciliation mismatches, by failed check.',
+    labelNames: ['check'] as const,
+    registers: [this.registry],
+  });
+
+  private readonly nphiesTransmissionDisabled = new Counter({
+    name: 'nphies_transmission_disabled_total',
+    help: 'NPHIES transmissions refused because a switch was off.',
+    registers: [this.registry],
+  });
+
+  private readonly nphiesStalledOpen = new Gauge({
+    name: 'nphies_stalled_open',
+    help: 'NPHIES messages currently STALLED.',
+    registers: [this.registry],
+  });
+
   private readonly nphiesSweepRuns = new Counter({
     name: 'nphies_outcome_unknown_sweep_runs_total',
     help: 'NPHIES outcome-unknown sweep runs, by result.',
@@ -405,21 +477,35 @@ export class MetricsService {
       onLog: (level) => this.logEvents.inc({ level }),
       onWriteFailure: () => this.loggerWriteFailures.inc(),
     });
-    setJobMetricsSink({ observeJob: (queue, outcome, seconds) => this.observeJob(queue, outcome, seconds) });
+    setJobMetricsSink({
+      observeJob: (queue, outcome, seconds) =>
+        this.observeJob(queue, outcome, seconds),
+    });
     setProviderMetricsSink({
       observeProviderRequest: (provider, outcome, seconds) =>
         this.observeProviderRequest(provider, outcome, seconds),
     });
   }
 
-  observeJob(queue: string, outcome: JobOutcome, durationSeconds: number): void {
+  observeJob(
+    queue: string,
+    outcome: JobOutcome,
+    durationSeconds: number,
+  ): void {
     this.jobAttempts.inc({ queue, outcome });
     this.jobDuration.observe({ queue, outcome }, durationSeconds);
   }
 
-  observeProviderRequest(provider: string, outcome: ProviderOutcome, durationSeconds: number): void {
+  observeProviderRequest(
+    provider: string,
+    outcome: ProviderOutcome,
+    durationSeconds: number,
+  ): void {
     this.externalRequests.inc({ provider, outcome });
-    this.externalRequestDuration.observe({ provider, outcome }, durationSeconds);
+    this.externalRequestDuration.observe(
+      { provider, outcome },
+      durationSeconds,
+    );
   }
 
   recordJobEvent(
@@ -454,7 +540,9 @@ export class MetricsService {
     this.loginProtectionEvents.inc({ event });
   }
 
-  recordApiKeyAuthFailure(reason: 'missing' | 'unknown' | 'inactive' | 'expired'): void {
+  recordApiKeyAuthFailure(
+    reason: 'missing' | 'unknown' | 'inactive' | 'expired',
+  ): void {
     this.apiKeyAuthFailures.inc({ reason });
   }
 
@@ -466,7 +554,12 @@ export class MetricsService {
 
   recordAuthAbuseLimiterEvent(
     limiter: AuthAbuseLimiterScope,
-    event: 'allowed' | 'refused' | 'suppressed' | 'degraded_allowed' | 'degraded_refused',
+    event:
+      | 'allowed'
+      | 'refused'
+      | 'suppressed'
+      | 'degraded_allowed'
+      | 'degraded_refused',
   ): void {
     this.authAbuseLimiterEvents.inc({ limiter, event });
   }
@@ -507,6 +600,53 @@ export class MetricsService {
     stage: 'pre_ai' | 'pre_send',
   ): void {
     this.whatsappAiDecisions.inc({ decision, reason, stage });
+  }
+
+  /** One NPHIES transmit (T166). Closed labels only. */
+  recordNphiesMessage(
+    event: string,
+    transportOutcome: string,
+    environment: string,
+  ): void {
+    this.nphiesMessages.inc({
+      event,
+      transport_outcome: transportOutcome,
+      environment,
+    });
+  }
+
+  observeNphiesExchangeLatency(seconds: number): void {
+    this.nphiesExchangeLatency.observe(seconds);
+  }
+
+  recordNphiesPollRun(result: string): void {
+    this.nphiesPollRuns.inc({ result });
+  }
+
+  recordNphiesTransmissionDisabled(): void {
+    this.nphiesTransmissionDisabled.inc();
+  }
+
+  /** Open-work gauges, refreshed by the maintenance sweep (counts only). */
+  setNphiesOpenCounts(counts: {
+    outcomeUnknown: number;
+    stalled: number;
+    quarantine: number;
+    mismatchByCheck: Record<string, number>;
+  }): void {
+    this.nphiesOutcomeUnknownOpen.set(counts.outcomeUnknown);
+    this.nphiesStalledOpen.set(counts.stalled);
+    this.nphiesQuarantineOpen.set(counts.quarantine);
+    this.nphiesReconciliationMismatchOpen.reset();
+    for (const [check, n] of Object.entries(counts.mismatchByCheck)) {
+      this.nphiesReconciliationMismatchOpen.set({ check }, n);
+    }
+  }
+
+  /** `null` removes the sample: no ACTIVE certificate means no number, never a fake zero. */
+  setNphiesCertificateDaysToExpiry(days: number | null): void {
+    if (days === null) this.nphiesCertificateDaysToExpiry.remove();
+    else this.nphiesCertificateDaysToExpiry.set(days);
   }
 
   /** NPHIES outcome-unknown sweep runs by result (spec 020, F-P3-07). Closed label set, no tenant, no identifiers. */
@@ -576,8 +716,15 @@ export class MetricsService {
     this.trialMessages.inc({ stage, channel, outcome });
   }
 
-  recordHttpRequest(method: string, statusCode: number, durationSeconds: number): void {
-    this.httpRequestDuration.observe({ method, status_code: String(statusCode) }, durationSeconds);
+  recordHttpRequest(
+    method: string,
+    statusCode: number,
+    durationSeconds: number,
+  ): void {
+    this.httpRequestDuration.observe(
+      { method, status_code: String(statusCode) },
+      durationSeconds,
+    );
   }
 
   /** `route` must already be a matched pattern (or `'unknown'`) — see `dbQueries`' docstring. */

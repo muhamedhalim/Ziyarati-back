@@ -556,9 +556,10 @@ describe('branch_manager role (branch-scoped RBAC)', () => {
       PERMISSION.SETTLEMENTS_MANAGE,
       PERMISSION.APPOINTMENTS_PAYMENT_COLLECT,
     ];
-    expect(
-      financial.filter((slug) => branchManager.includes(slug)),
-    ).toEqual([PERMISSION.PAYMENTS_READ, PERMISSION.INVOICES_READ]);
+    expect(financial.filter((slug) => branchManager.includes(slug))).toEqual([
+      PERMISSION.PAYMENTS_READ,
+      PERMISSION.INVOICES_READ,
+    ]);
   });
 
   it('holds finance.analytics.read (spec 018, slice 2) — its figures are forced to the caller’s branches server-side', () => {
@@ -1226,5 +1227,52 @@ describe('NPHIES role matrix OD-01 (spec 020, T029)', () => {
   it('the retired manager role is still not an assignable staff role (not restored)', () => {
     expect(ASSIGNABLE_STAFF_ROLES).toEqual([ROLE.RECEPTIONIST]);
     expect(ASSIGNABLE_STAFF_ROLES).not.toContain(ROLE.MANAGER);
+  });
+});
+
+/**
+ * Spec 020, T175 (OD-02): in v1 the support diagnostics slug is held only by `super_admin` (through the wildcard), and
+ * `platform_support` holds NO NPHIES slug of any kind. This fails if a ROLE_PERMISSIONS entry or any migration gives
+ * `platform_support` one, so the boundary cannot erode by a later grant.
+ */
+describe('NPHIES support boundary OD-02 (spec 020, T175)', () => {
+  const SUPPORT_SLUG = 'platform.support.nphies.read_diagnostics';
+  const isNphiesSlug = (s: string) =>
+    s.startsWith('nphies.') || s === SUPPORT_SLUG;
+
+  it('platform_support holds no NPHIES slug, and no platform role other than super_admin holds the diagnostics slug', () => {
+    expect(
+      (ROLE_PERMISSIONS[ROLE.PLATFORM_SUPPORT] as string[]).filter(
+        isNphiesSlug,
+      ),
+    ).toEqual([]);
+    for (const role of Object.values(ROLE)) {
+      const grants = ROLE_PERMISSIONS[role];
+      if (!Array.isArray(grants)) continue; // super_admin: the wildcard
+      expect({
+        role,
+        held: (grants as string[]).includes(SUPPORT_SLUG),
+      }).toEqual({ role, held: false });
+    }
+  });
+
+  it('the diagnostics slug is never a delegable permission (reserved), and super_admin reaches it only through ALL_PERMISSIONS', () => {
+    expect(RESERVED_PERMISSION_SLUGS.has(SUPPORT_SLUG as Slug)).toBe(true);
+    expect(ALL_PERMISSION_SLUGS).toContain(SUPPORT_SLUG);
+  });
+
+  it('no migration grants an NPHIES slug to platform_support', () => {
+    const dir = path.join(__dirname, '..', 'migrations');
+    const offenders = fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts'))
+      .filter((f) => {
+        const src = fs.readFileSync(path.join(dir, f), 'utf8');
+        return (
+          /platform_support/.test(src) &&
+          /(nphies\.[a-z]|platform\.support\.nphies)/.test(src)
+        );
+      });
+    expect(offenders).toEqual([]);
   });
 });

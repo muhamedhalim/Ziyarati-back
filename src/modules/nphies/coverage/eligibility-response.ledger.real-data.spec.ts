@@ -530,7 +530,7 @@ describe('NPHIES eligibility: parser to ledger, retry semantics, manual note (re
         // a STALLED message is never swept again
         await maintenance.sweep(at(200_000));
         const jobs = await ds.query(
-          `SELECT 1 FROM outbox_jobs WHERE payload->>'messageId' = $1 AND dedupe_key NOT LIKE '%:1'`,
+          `SELECT 1 FROM outbox_jobs WHERE payload->>'messageId' = $1 AND dedupe_key NOT LIKE '%-1'`,
           [messageId],
         );
         expect(jobs).toHaveLength(0);
@@ -556,7 +556,7 @@ describe('NPHIES eligibility: parser to ledger, retry semantics, manual note (re
       const queued = async (n: number) =>
         ds.query(
           `SELECT dedupe_key FROM outbox_jobs WHERE payload->>'messageId' = $1 AND dedupe_key LIKE $2`,
-          [messageId, `nphies:tx:${messageId}:${n}%`],
+          [messageId, `nphies-tx-${messageId}-${n}%`],
         );
 
       await maintenance.sweep(at(29));
@@ -567,7 +567,7 @@ describe('NPHIES eligibility: parser to ledger, retry semantics, manual note (re
       expect(await queued(2)).toHaveLength(1);
       // the job is addressed to attempt number 2 of the SAME message id
       expect((await queued(2))[0].dedupe_key).toMatch(
-        new RegExp(`^nphies:tx:${messageId}:2:s\\d+$`),
+        new RegExp(`^nphies-tx-${messageId}-2-s\\d+$`),
       );
     });
 

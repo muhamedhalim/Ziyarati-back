@@ -26,6 +26,7 @@ import { SupportDeliveryService } from './support-delivery.service';
 import { SupportActivityService } from './support-activity.service';
 import { SupportBookingService } from './support-booking.service';
 import { SupportAiService } from './support-ai.service';
+import { SupportNphiesService } from './support-nphies.service';
 import { SupportJobsService } from './support-jobs.service';
 import { SupportReadAuditInterceptor } from './support-read-audit.interceptor';
 
@@ -96,6 +97,7 @@ import { SupportReadAuditInterceptor } from './support-read-audit.interceptor';
     SupportActivityService,
     SupportBookingService,
     SupportAiService,
+    SupportNphiesService,
     SupportJobsService,
     SupportActionsService,
   ],

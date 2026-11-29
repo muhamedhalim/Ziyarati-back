@@ -1,4 +1,6 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+
+import { MetricsService } from '../../../metrics/metrics.service';
 
 import { NphiesCredentialService } from '../config/credential.service';
 import { classifyResponse } from '../fhir/response-classifier';
@@ -51,6 +53,8 @@ export class NphiesTransmitService {
     @Inject(NPHIES_RESEND_CONFIG)
     private readonly resendConfig: ResendConfig = DEFAULT_RESEND_CONFIG,
     @Inject(NPHIES_HTTP_TIMEOUT) private readonly timeoutMs: number = 30_000,
+    // T166: optional so every existing construction site keeps working; counts and timings only, never a payload.
+    @Optional() private readonly metrics?: MetricsService,
   ) {}
 
   async transmit(
@@ -86,6 +90,7 @@ export class NphiesTransmitService {
         messageId,
         'TRANSMISSION_DISABLED',
       );
+      this.metrics?.recordNphiesTransmissionDisabled();
       return { result: 'HELD', reason: 'TRANSMISSION_DISABLED' };
     }
 
@@ -96,6 +101,9 @@ export class NphiesTransmitService {
     );
     if (!decision.allowed) {
       await this.ledger.recordRefusal(tenantId, messageId, decision.refusal);
+      if (decision.refusal === 'TRANSMISSION_DISABLED') {
+        this.metrics?.recordNphiesTransmissionDisabled();
+      }
       return { result: 'HELD', reason: decision.refusal };
     }
 
@@ -128,6 +136,7 @@ export class NphiesTransmitService {
     if (!claimed) return { result: 'SKIPPED', reason: 'NOT_CLAIMABLE' };
 
     const body = await this.ledger.loadRequestBytes(tenantId, messageId);
+    const startedAt = process.hrtime.bigint();
     const sent = await gateway.transmit({
       messageId,
       correlationId: claimed.correlationId ?? messageId,
@@ -141,6 +150,19 @@ export class NphiesTransmitService {
         ? { kind: 'NO_RESPONSE' }
         : { kind: 'HTTP', status: sent.status, body: sent.body },
     );
+
+    if (this.metrics) {
+      this.metrics.observeNphiesExchangeLatency(
+        Number(process.hrtime.bigint() - startedAt) / 1e9,
+      );
+      this.metrics.recordNphiesMessage(
+        claimed.eventCode,
+        classified.transport === 'DELIVERED'
+          ? `DELIVERED_${classified.responseCode}`
+          : classified.transport,
+        gateway.environment,
+      );
+    }
 
     // Decide the next step for an unknown outcome BEFORE recording, so next_attempt_at is written with it.
     const unknown =

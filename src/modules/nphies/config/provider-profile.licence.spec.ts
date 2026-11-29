@@ -65,7 +65,12 @@ function build(row: NphiesProviderProfile, saveError?: unknown) {
   );
   const record = jest.fn(async () => undefined);
   const svc = new NphiesProviderProfileService(
-    { save, findOne } as unknown as Repository<NphiesProviderProfile>,
+    {
+      save,
+      findOne,
+      // every branch id used here belongs to the clinic; the cross-tenant refusal is proven on real Postgres
+      manager: { query: async () => [{ '?column?': 1 }] },
+    } as unknown as Repository<NphiesProviderProfile>,
     { record } as unknown as ActivityAuditService,
   );
   return { svc, row, save, record };

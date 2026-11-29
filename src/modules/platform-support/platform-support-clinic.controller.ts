@@ -27,6 +27,7 @@ import { SupportDeliveryService } from './support-delivery.service';
 import { SupportActivityService } from './support-activity.service';
 import { SupportBookingService } from './support-booking.service';
 import { SupportAiService } from './support-ai.service';
+import { SupportNphiesService } from './support-nphies.service';
 import {
   QuerySupportDeliveryDto,
   QuerySupportDiagnosticsDto,
@@ -76,7 +77,30 @@ export class PlatformSupportClinicController {
     private readonly activity: SupportActivityService,
     private readonly bookings: SupportBookingService,
     private readonly aiDiagnostics: SupportAiService,
+    private readonly nphies: SupportNphiesService,
   ) {}
+
+  @ApiOperation({
+    summary: 'NPHIES diagnostics (platform, read-only)',
+    description:
+      'Operational NPHIES state of one clinic through a dedicated allow-listed DTO (R-21): the three switch states, ' +
+      'credential metadata and days to expiry, ledger counts by state, open OUTCOME_UNKNOWN / STALLED / REJECTED ' +
+      'messages with coded reasons, poll runs and quarantine reason and age. Never evidence bytes, FHIR, key material, ' +
+      'patient identifiers, diagnoses, service codes or amounts. Held by super_admin only in v1 (OD-02); ' +
+      'platform_support gets 403.',
+  })
+  @ApiParam({
+    name: 'tenantId',
+    description: 'Clinic UUID',
+    type: 'string',
+    format: 'uuid',
+  })
+  @ApiOkResponse({ description: 'Allow-listed NPHIES diagnostics.' })
+  @RequirePermissions(PERMISSION.PLATFORM_SUPPORT_NPHIES_READ_DIAGNOSTICS)
+  @Get(':tenantId/nphies')
+  nphiesDiagnostics(@Param('tenantId', ParseUUIDPipe) tenantId: string) {
+    return this.nphies.diagnostics(tenantId);
+  }
 
   @ApiOperation({
     summary: 'Clinic directory (Support)',

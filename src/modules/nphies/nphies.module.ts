@@ -10,6 +10,16 @@ import {
   NphiesCredentialController,
   PlatformNphiesCredentialController,
 } from './config/credential.controller';
+import {
+  NphiesCodeMappingController,
+  NphiesPayerController,
+  NphiesProviderProfileController,
+  NphiesTenantPayerController,
+} from './config/settings.controller';
+import { NphiesCertificateExpiryService } from './config/cert-expiry.service';
+import { NphiesProductionEnableService } from './config/production-enable.service';
+import { NphiesEvidenceController } from './messaging/evidence.controller';
+import { NphiesQuarantineController } from './messaging/quarantine.controller';
 import { NphiesEvidenceCipher } from './messaging/nphies-evidence-cipher.service';
 import { NphiesEvidenceRotationService } from './messaging/nphies-evidence-rotation.service';
 import { NphiesLedgerService } from './messaging/nphies-ledger.service';
@@ -128,6 +138,12 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     NphiesPollController,
     NphiesStalledController,
     NphiesReconciliationController,
+    NphiesEvidenceController,
+    NphiesQuarantineController,
+    NphiesProviderProfileController,
+    NphiesPayerController,
+    NphiesTenantPayerController,
+    NphiesCodeMappingController,
   ],
   providers: [
     NphiesEvidenceCipher,
@@ -195,6 +211,8 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
       },
     },
     NphiesProviderProfileService,
+    NphiesProductionEnableService,
+    NphiesCertificateExpiryService,
     NphiesPractitionerIdentityService,
     NphiesPayerRegistryService,
     NphiesTenantPayerService,
@@ -230,6 +248,8 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     TransmitGuardService,
     NphiesGatewayFactory,
     NphiesProviderProfileService,
+    NphiesProductionEnableService,
+    NphiesCertificateExpiryService,
     NphiesPractitionerIdentityService,
     NphiesPayerRegistryService,
     NphiesTenantPayerService,

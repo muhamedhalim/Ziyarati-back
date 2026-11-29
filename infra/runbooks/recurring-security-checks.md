@@ -35,3 +35,15 @@ External or Strix-based penetration test against staging (web app + API, two ten
 ## After any infrastructure change
 
 `terraform plan` must be clean for the environment; re-run the read-only live checks (rule count, vault lock date, key age, Multi-AZ, WAF actions).
+
+## NPHIES surface triggers (spec 020, T194, R-26)
+
+A change to the NPHIES surface needs a **threat-model delta plus a targeted pentest** (Strix against staging, two tenants) before it reaches a clinic:
+
+| Trigger | Required |
+|---|---|
+| a new NPHIES transaction type (a new event code or builder) | threat-model delta + targeted pentest |
+| an IG version change (the contract baseline `nphies-contract.v2_7.ts`) | threat-model delta + targeted pentest |
+| a transport change (gateway, mTLS, egress path, certificate handling) | threat-model delta + targeted pentest |
+
+Scope of the pentest: tenant isolation (IDOR on messages, evidence, quarantine), mass assignment (`tenantId`, `production_enabled`, credential state), evidence access (`nphies.evidence.read`), the poll-response parser (untrusted input), support diagnostics leakage, and the production enable and disable routes.

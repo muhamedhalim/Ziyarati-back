@@ -1,8 +1,9 @@
-import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
 import { ErrorCode } from '../../../common/errors';
+import { MetricsService } from '../../../metrics/metrics.service';
 import { JOB, QUEUE } from '../../../queue/queue.constants';
 import {
   SIMULATED_DESTINATION_ENDPOINT,
@@ -87,6 +88,7 @@ export class PollService {
     private readonly transmit: NphiesTransmitService,
     private readonly gateways: NphiesGatewayFactory,
     private readonly inbound: NphiesInboundService,
+    @Optional() private readonly metrics?: MetricsService,
   ) {}
 
   /** The run body. The caller holds the per-profile lock. */
@@ -117,6 +119,7 @@ export class PollService {
           WHERE id = $1 AND "tenantId" = $2`,
         [runId, tenantId, counts.received, result],
       );
+      this.metrics?.recordNphiesPollRun(result);
       this.logger.log(
         JSON.stringify({ runId, trigger, result, received: counts.received }),
       );
@@ -228,6 +231,7 @@ export class PollService {
       `UPDATE nphies_poll_runs SET finished_at = now(), result = 'SKIPPED_LOCKED' WHERE id = $1 AND "tenantId" = $2`,
       [runId, tenantId],
     );
+    this.metrics?.recordNphiesPollRun('SKIPPED_LOCKED');
     return {
       runId,
       result: 'SKIPPED_LOCKED',
@@ -365,7 +369,7 @@ export class PollService {
         [
           QUEUE.NPHIES_POLL,
           JOB.NPHIES_POLL_RUN,
-          `nphies:poll:${profileId}:${slot}`,
+          `nphies-poll-${profileId}-${slot}`,
           // identifiers only (XCVIII): no PHI, no FHIR. A focus is a business identifier of a claim or authorization.
           JSON.stringify({
             tenantId,

@@ -49,3 +49,113 @@ describe('platform-support — no clinical field is ever selected (T109, FR-H012
     },
   );
 });
+
+/**
+ * Spec 020, T174/T175 (R-21, OD-02) — the NPHIES support route. Read from decorator metadata, so a new route that skips the
+ * boundary fails here.
+ */
+/* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-function-type */
+describe('platform-support — NPHIES diagnostics boundary (T174, T175, OD-02)', () => {
+  const {
+    PlatformSupportClinicController,
+  } = require('./platform-support-clinic.controller');
+
+  const {
+    PERMISSIONS_KEY,
+  } = require('../auth/decorators/permissions.decorator');
+
+  const {
+    ROLE,
+    ROLE_PERMISSIONS,
+    PERMISSION,
+  } = require('../../rbac/rbac.constants');
+  const SLUG = PERMISSION.PLATFORM_SUPPORT_NPHIES_READ_DIAGNOSTICS;
+  const proto = PlatformSupportClinicController.prototype;
+
+  it('the diagnostics route is a GET that requires exactly the reserved slug', () => {
+    expect(Reflect.getMetadata('method', proto.nphiesDiagnostics)).toBe(0); // RequestMethod.GET
+    expect(Reflect.getMetadata('path', proto.nphiesDiagnostics)).toBe(
+      ':tenantId/nphies',
+    );
+    expect(
+      Reflect.getMetadata(PERMISSIONS_KEY, proto.nphiesDiagnostics),
+    ).toEqual([SLUG]);
+  });
+
+  it('platform_support is refused: it holds neither the slug nor any permission the route requires (403)', () => {
+    const grants = ROLE_PERMISSIONS[ROLE.PLATFORM_SUPPORT] as string[];
+    expect(grants).not.toContain(SLUG);
+    expect(grants.some((g) => g.startsWith('nphies.'))).toBe(false);
+  });
+
+  it('there is no non-GET support route that touches NPHIES', () => {
+    for (const file of fs
+      .readdirSync(__dirname)
+      .filter((f) => f.endsWith('.controller.ts'))) {
+      const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
+      expect(src).not.toMatch(/@(Post|Put|Patch|Delete)\([^)]*nphies/i);
+    }
+
+    const {
+      PlatformSupportActionsController,
+    } = require('./platform-support-actions.controller');
+    for (const name of Object.getOwnPropertyNames(
+      PlatformSupportActionsController.prototype,
+    )) {
+      expect(name.toLowerCase()).not.toContain('nphies');
+    }
+  });
+
+  it('every NPHIES clinic route refuses platform_support by permission and every platform route by role', () => {
+    const grants = new Set(ROLE_PERMISSIONS[ROLE.PLATFORM_SUPPORT] as string[]);
+    const root = path.join(__dirname, '..', 'nphies');
+    const walk = (d: string): string[] =>
+      fs
+        .readdirSync(d, { withFileTypes: true })
+        .flatMap((e) =>
+          e.isDirectory()
+            ? walk(path.join(d, e.name))
+            : e.name.endsWith('.controller.ts')
+              ? [path.join(d, e.name)]
+              : [],
+        );
+    let routes = 0;
+    for (const file of walk(root)) {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require(file);
+      for (const cls of Object.values(mod) as Array<Function>) {
+        if (
+          typeof cls !== 'function' ||
+          Reflect.getMetadata('path', cls) === undefined
+        )
+          continue;
+        const classPath = String(Reflect.getMetadata('path', cls));
+        const classRoles: string[] | undefined = Reflect.getMetadata(
+          'roles',
+          cls,
+        );
+        for (const n of Object.getOwnPropertyNames(cls.prototype)) {
+          const fn = (cls.prototype as Record<string, unknown>)[n];
+          if (
+            n === 'constructor' ||
+            typeof fn !== 'function' ||
+            Reflect.getMetadata('method', fn) === undefined
+          )
+            continue;
+          routes += 1;
+          if (classPath.startsWith('platform/')) {
+            expect(classRoles).toEqual([ROLE.SUPER_ADMIN]);
+          } else {
+            const perms: string[] =
+              Reflect.getMetadata(PERMISSIONS_KEY, fn) ?? [];
+            expect(perms.length).toBeGreaterThan(0);
+            // the guard needs ALL slugs: platform_support must lack at least one, in fact it lacks every one
+            expect(perms.some((p) => grants.has(p))).toBe(false);
+          }
+        }
+      }
+    }
+    expect(routes).toBeGreaterThan(20);
+  });
+});
+/* eslint-enable @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-function-type */

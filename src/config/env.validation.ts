@@ -1190,6 +1190,14 @@ export const validate = (config: Record<string, unknown>) => {
     // poll limit; the interval, timeouts and resend bound remain planning values (OQ-NET-05, T148).
     NPHIES_POLL_COUNT: Joi.number().integer().min(1).max(100),
     NPHIES_POLL_INTERVAL_MINUTES: Joi.number().integer().min(1),
+    // Certificate-expiry alert thresholds in days (T167). PLANNING defaults 30 / 7 until the owner approves them (T017).
+    NPHIES_CERT_WARN_SEV3_DAYS: Joi.number().integer().min(1),
+    NPHIES_CERT_WARN_SEV2_DAYS: Joi.number().integer().min(1),
+    // The release tag recorded as certified by the NPHIES vendor (T171). Empty means none is recorded, so production
+    // enable is refused. Same character set as APP_VERSION.
+    NPHIES_CERTIFIED_VERSION: Joi.string()
+      .pattern(/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/)
+      .allow('', null),
     // One endpoint name per environment that talks to NPHIES. The value must come from the
     // NPHIES onboarding documents; there is no default and no URL literal in code.
     NPHIES_OBA_BASE_URL: Joi.string().uri({ scheme: ['https'] }),

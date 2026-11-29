@@ -70,12 +70,12 @@ describe('NPHIES outcome-unknown sweep against real rows (real Postgres + simula
   const msgRow = async (id: string) =>
     (await ds.query(`SELECT * FROM nphies_messages WHERE id = $1`, [id]))[0];
   /**
-   * The RESEND jobs the sweep produced for a message (keys end in a slot). The initial job (`nphies:tx:<id>:1`) is the
+   * The RESEND jobs the sweep produced for a message (keys end in a slot). The initial job (`nphies-tx-<id>-1`) is the
    * check-start's, handled by the outbound worker, and is not part of what these tests assert.
    */
   const outboxFor = (messageId: string) =>
     ds.query(
-      `SELECT dedupe_key, payload FROM outbox_jobs WHERE payload->>'messageId' = $1 AND dedupe_key ~ ':s[0-9]+$' ORDER BY dedupe_key`,
+      `SELECT dedupe_key, payload FROM outbox_jobs WHERE payload->>'messageId' = $1 AND dedupe_key ~ '-s[0-9]+$' ORDER BY dedupe_key`,
       [messageId],
     );
   const events = (messageId: string) =>
@@ -126,7 +126,7 @@ describe('NPHIES outcome-unknown sweep against real rows (real Postgres + simula
     for (const j of jobs) {
       if (processed.has(j.dedupe_key)) continue;
       processed.add(j.dedupe_key);
-      if (!/:s\d+$/.test(j.dedupe_key)) continue; // the initial job is not the sweep's
+      if (!/-s\d+$/.test(j.dedupe_key)) continue; // the initial job is not the sweep's
       outcomes.push({
         key: j.dedupe_key,
         out: await transmit.transmit(
@@ -551,7 +551,7 @@ describe('NPHIES outcome-unknown sweep against real rows (real Postgres + simula
         expect(row.attempt_count).toBe(4);
         expect(
           (await outboxFor(messageId)).some((r: any) =>
-            /:5:/.test(r.dedupe_key),
+            /-5-s/.test(r.dedupe_key),
           ),
         ).toBe(false);
         expect((await events(messageId)).at(-1)).toMatchObject({
@@ -647,7 +647,9 @@ describe('NPHIES outcome-unknown sweep against real rows (real Postgres + simula
     ]);
     const keys = (await outboxFor(messageId)).map((r: any) => r.dedupe_key);
     expect(keys).toHaveLength(1);
-    expect(keys[0]).toMatch(new RegExp(`^nphies:tx:${messageId}:2:s\\d+$`));
+    expect(keys[0]).toMatch(new RegExp(`^nphies-tx-${messageId}-2-s\\d+$`));
+    // BullMQ refuses a custom job id containing a colon ("Custom Id cannot contain :"), so a key with one is never relayed.
+    expect(keys[0]).not.toContain(':');
 
     const spy = jest.spyOn(gateway, 'transmit');
     try {

@@ -15,6 +15,7 @@ export type NphiesEnvironment = 'simulated' | 'oba' | 'production';
 
 /** Audit actions (additive only, Principle XX). Not in the clinic activity allow-list: platform-only. */
 export const NPHIES_PROFILE_AUDIT = {
+  CREATED: 'nphies.provider_profile.create',
   UPDATED: 'nphies.provider_profile.update',
   LICENCE_VERIFIED: 'nphies.provider_profile.licence_verified',
   LICENCE_CHANGED: 'nphies.provider_profile.licence_changed',
@@ -130,6 +131,104 @@ export class NphiesProviderProfileService {
   }
 
   /**
+   * A branch must belong to the clinic the profile belongs to. The database foreign key only proves the branch EXISTS, so
+   * without this a clinic could attach another clinic's branch (a cross-tenant reference). A foreign or unknown branch is
+   * the same 400 as a missing one: it never reveals that the other clinic's branch exists.
+   */
+  private async assertBranchInTenant(
+    tenantId: string,
+    branchId: string | null | undefined,
+  ): Promise<void> {
+    if (!branchId) return;
+    const rows: unknown[] = isUuid(branchId)
+      ? await this.profiles.manager.query(
+          `SELECT 1 FROM branches WHERE id = $1 AND "tenantId" = $2`,
+          [branchId, tenantId],
+        )
+      : [];
+    if (rows.length === 0) {
+      throw nphiesError(
+        ErrorCode.BAD_REQUEST,
+        NPHIES_REASON.BRANCH_MISMATCH,
+        'The branch does not exist in this clinic.',
+      );
+    }
+  }
+
+  /**
+   * Create a profile through the TENANT API (T179). It starts DRAFT with every switch OFF (`production_enabled` and
+   * `branch_enabled` are never inputs). A licence already registered in that environment, or an environment that already
+   * has a profile at that scope, is a 409; a branch that is not this clinic's is a 400. Audited with ids and field names.
+   */
+  async createForTenant(
+    tenantId: string,
+    input: {
+      environment: NphiesEnvironment;
+      displayName: string;
+      licenceSystem: string;
+      licenceValue: string;
+      providerType?: string | null;
+      branchId?: string | null;
+    },
+    actorUserId: string | null,
+  ): Promise<NphiesProviderProfile> {
+    await this.assertBranchInTenant(tenantId, input.branchId);
+    let saved: NphiesProviderProfile;
+    try {
+      saved = await this.profiles.save(
+        this.profiles.create({
+          tenantId,
+          environment: input.environment,
+          displayName: input.displayName.trim(),
+          licenceSystem: input.licenceSystem.trim(),
+          licenceValue: input.licenceValue.trim(),
+          providerType: input.providerType?.trim() || null,
+          branchId: input.branchId ?? null,
+          status: 'DRAFT',
+          productionEnabled: false,
+          branchEnabled: false,
+        }),
+      );
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      if (code === '23505') {
+        throw nphiesError(
+          ErrorCode.CONFLICT,
+          NPHIES_REASON.PROFILE_LICENCE_LOCKED,
+          'A profile for this environment and scope, or this licence, already exists.',
+        );
+      }
+      if (code === '23503') {
+        throw nphiesError(
+          ErrorCode.BAD_REQUEST,
+          NPHIES_REASON.BRANCH_MISMATCH,
+          'The branch does not exist in this clinic.',
+        );
+      }
+      throw err;
+    }
+    await this.audit.record({
+      tenantId,
+      action: NPHIES_PROFILE_AUDIT.CREATED,
+      entityType: 'NphiesProviderProfile',
+      entityId: saved.id,
+      actorUserId,
+      branchId: saved.branchId,
+      entityLabel: saved.displayName,
+      after: { environment: saved.environment, status: saved.status },
+    });
+    return saved;
+  }
+
+  /** The clinic's own profiles, newest scope first. Tenant scoped by the caller's context id. */
+  async listForTenant(tenantId: string): Promise<NphiesProviderProfile[]> {
+    return this.profiles.find({
+      where: { tenantId },
+      order: { environment: 'ASC', createdAt: 'ASC' },
+    });
+  }
+
+  /**
    * Edit a profile through the TENANT API (T046, R-36). Once the profile is REGISTERED or later the licence
    * system, the licence value and the branch cannot change here: the request is refused with 409
    * `NPHIES_PROFILE_LICENCE_LOCKED` BEFORE anything is written, so nothing changes. The verification fields,
@@ -151,7 +250,6 @@ export class NphiesProviderProfileService {
       );
     }
     const profile = await this.getForTenant(tenantId, id);
-
     if (LICENCE_LOCKED_STATUSES.has(profile.status)) {
       const changed = LICENCE_FIELDS.filter(
         (f) => f in patch && patch[f] !== profile[f],
@@ -164,6 +262,11 @@ export class NphiesProviderProfileService {
           { fields: changed },
         );
       }
+    }
+
+    // After the licence lock: a locked profile answers 409 first, as before. A branch of another clinic is a 400.
+    if ('branchId' in patch && patch.branchId !== profile.branchId) {
+      await this.assertBranchInTenant(tenantId, patch.branchId);
     }
 
     const before: Record<string, unknown> = {};
@@ -290,6 +393,9 @@ export class NphiesProviderProfileService {
     actorUserId: string,
   ): Promise<NphiesProviderProfile> {
     const profile = await this.getById(profileId);
+    if (dto.branchId !== undefined && dto.branchId !== null) {
+      await this.assertBranchInTenant(profile.tenantId, dto.branchId);
+    }
     const before = {
       licenceSystem: profile.licenceSystem,
       licenceValue: profile.licenceValue,

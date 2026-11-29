@@ -106,6 +106,7 @@ describe('NPHIES outcome-unknown sweep scheduler (real Redis + BullMQ)', () => {
       { assertAuthorized: jest.fn(async () => undefined) } as never,
       lock,
       metrics as never,
+      { scan: jest.fn() } as never,
     );
     const w = new Worker(
       QUEUE.NPHIES_MAINTENANCE,

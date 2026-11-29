@@ -79,6 +79,22 @@ describe('ScheduleRegistrarService', () => {
     ]);
   });
 
+  it('registers the NPHIES certificate-expiry scan, system payload, once a day (T167)', async () => {
+    await service.onApplicationBootstrap();
+
+    const calls = queue.addRepeatable.mock.calls.filter(
+      ([, name]) => name === JOB.NPHIES_CERT_EXPIRY_SCAN,
+    );
+    expect(calls).toEqual([
+      [
+        QUEUE.NPHIES_MAINTENANCE,
+        JOB.NPHIES_CERT_EXPIRY_SCAN,
+        { tenantId: null },
+        '15 3 * * *',
+      ],
+    ]);
+  });
+
   it('does not throw when the queue is unreachable (fail-soft boot)', async () => {
     queue.addRepeatable.mockRejectedValue(new Error('ECONNREFUSED'));
     await expect(service.onApplicationBootstrap()).resolves.toBeUndefined();

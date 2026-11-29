@@ -7,6 +7,8 @@ import { JOB_AUTHZ_POLICY } from '../../queue/job-authorization.constants';
 import { JOB } from '../../queue/queue.constants';
 import { NphiesOutboundProcessor } from './nphies-outbound.processor';
 import {
+  NPHIES_CERT_SCAN_LOCK_KEY,
+  NPHIES_CERT_SCAN_LOCK_TTL_MS,
   NPHIES_SWEEP_LOCK_KEY,
   NPHIES_SWEEP_LOCK_TTL_MS,
   NphiesMaintenanceProcessor,
@@ -126,6 +128,12 @@ describe('NphiesMaintenanceProcessor (T087, F-P3-07)', () => {
       sweep: jest.fn(
         opts.sweep ?? (async () => ({ enqueued: 0, stalledBudgetSpent: 0 })),
       ),
+      openCounts: jest.fn(async () => ({
+        outcomeUnknown: 2,
+        stalled: 1,
+        quarantine: 3,
+        mismatchByCheck: { CURRENCY: 1 },
+      })),
     };
     const authz = {
       assertAuthorized: jest.fn(opts.authz ?? (async () => undefined)),
@@ -140,8 +148,18 @@ describe('NphiesMaintenanceProcessor (T087, F-P3-07)', () => {
     const metrics = {
       recordNphiesSweepRun: jest.fn(),
       setWorkerHeartbeat: jest.fn(),
+      setNphiesOpenCounts: jest.fn(),
+      setNphiesCertificateDaysToExpiry: jest.fn(),
+    };
+    const certScan = {
+      scan: jest.fn(async () => ({
+        scanned: 1,
+        minDaysToExpiry: 5,
+        alerts: [{ severity: 'SEV2' }],
+      })),
     };
     return {
+      certScan,
       sweeper,
       authz,
       lock,
@@ -151,6 +169,7 @@ describe('NphiesMaintenanceProcessor (T087, F-P3-07)', () => {
         authz as any,
         lock as any,
         metrics as any,
+        certScan as any,
       ),
     };
   };
@@ -161,7 +180,7 @@ describe('NphiesMaintenanceProcessor (T087, F-P3-07)', () => {
     await proc.process(tick);
     expect(sweeper.sweep).toHaveBeenCalledTimes(1);
     await expect(
-      proc.process(job('nphies.cert.expiry-scan', { tenantId: null })),
+      proc.process(job('nphies.other-job', { tenantId: null })),
     ).rejects.toBeInstanceOf(UnrecoverableError);
     expect(sweeper.sweep).toHaveBeenCalledTimes(1);
   });
@@ -185,6 +204,37 @@ describe('NphiesMaintenanceProcessor (T087, F-P3-07)', () => {
     expect(metrics.recordNphiesSweepRun).toHaveBeenCalledWith('completed');
     expect(metrics.setWorkerHeartbeat).toHaveBeenCalledWith(
       'nphies.outcomeUnknownSweep',
+    );
+  });
+
+  it('publishes the open-work gauges after a completed sweep, and a gauge failure never fails the sweep (T166)', async () => {
+    const { proc, sweeper, metrics } = build();
+    await proc.process(tick);
+    expect(metrics.setNphiesOpenCounts).toHaveBeenCalledWith({
+      outcomeUnknown: 2,
+      stalled: 1,
+      quarantine: 3,
+      mismatchByCheck: { CURRENCY: 1 },
+    });
+    sweeper.openCounts.mockRejectedValueOnce(new Error('db down'));
+    await expect(proc.process(tick)).resolves.toBeDefined();
+  });
+
+  it('the daily certificate scan runs under its own lock, publishes the minimum days to expiry and a heartbeat (T167)', async () => {
+    const { proc, certScan, sweeper, metrics, lock } = build();
+    const out = await proc.process(
+      job(JOB.NPHIES_CERT_EXPIRY_SCAN, { tenantId: null }),
+    );
+    expect(out).toEqual({ scanned: 1, alerts: 1 });
+    expect(certScan.scan).toHaveBeenCalledTimes(1);
+    expect(sweeper.sweep).not.toHaveBeenCalled();
+    expect(metrics.setNphiesCertificateDaysToExpiry).toHaveBeenCalledWith(5);
+    expect(metrics.setWorkerHeartbeat).toHaveBeenCalledWith(
+      'nphies.certExpiryScan',
+    );
+    expect(lock.acquire).toHaveBeenCalledWith(
+      NPHIES_CERT_SCAN_LOCK_KEY,
+      NPHIES_CERT_SCAN_LOCK_TTL_MS,
     );
   });
 

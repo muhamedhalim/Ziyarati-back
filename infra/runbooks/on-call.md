@@ -30,6 +30,8 @@ Second email recipient (SIA-03): **done 2026-11-24.** `Dev@ziyaratech.com` is co
 5. Read the logs with the saved Logs Insights queries `ZiyaraTech/production/*` (`errors-last-hour`, `request-id`).
 6. Write the incident log as you go (time, what you saw, what you changed). Template below.
 
+NPHIES (insurance) incidents have their own scenarios, containment levels and alarm definitions: see [`nphies-incidents.md`](nphies-incidents.md).
+
 ## Escalation
 
 | Step | Who | When |

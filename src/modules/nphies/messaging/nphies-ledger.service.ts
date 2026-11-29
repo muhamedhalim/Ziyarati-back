@@ -169,7 +169,7 @@ export class NphiesLedgerService {
           m.create(OutboxJob, {
             queue: QUEUE.NPHIES_OUTBOUND,
             job_name: JOB.NPHIES_TRANSMIT,
-            dedupe_key: `nphies:tx:${message.id}:${message.attemptCount + 1}`,
+            dedupe_key: `nphies-tx-${message.id}-${message.attemptCount + 1}`,
             // identifiers only (XCVIII): no PHI, no FHIR
             payload: {
               tenantId: input.tenantId,

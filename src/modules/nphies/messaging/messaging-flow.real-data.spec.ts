@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import type { DataSource } from 'typeorm';
 
 import { EncryptionService } from '../../../common/crypto/encryption.service';
+import { MetricsService } from '../../../metrics/metrics.service';
 import { AuditLog } from '../../../entities/Auth&RBAC/AuditLog';
 import { NphiesProviderCredential } from '../../../entities/Nphies/NphiesProviderCredential';
 import { NphiesProviderProfile } from '../../../entities/Nphies/NphiesProviderProfile';
@@ -815,6 +816,63 @@ describe('NPHIES message flow — real Postgres + simulator', () => {
       const after = await row(message.id);
       expect(after.state).toBe(before.state);
       expect(after.attempt_count).toBe(before.attempt_count);
+    });
+  });
+
+  // ------------------------------------------------------------------ T166
+  describe('PHI-free metrics (T166)', () => {
+    const withMetrics = () => {
+      const m = new MetricsService();
+      const t = transmit as unknown as {
+        ledger: unknown;
+        guard: unknown;
+        gateways: unknown;
+        credentials: unknown;
+      };
+      const svc = new NphiesTransmitService(
+        t.ledger as never,
+        t.guard as never,
+        t.gateways as never,
+        t.credentials as never,
+        { ...DEFAULT_RESEND_CONFIG, maxResends: 3 },
+        5000,
+        m,
+      );
+      return { m, svc };
+    };
+
+    it('a delivered send counts one message by event, transport outcome and environment, and times the exchange', async () => {
+      const { m, svc } = withMetrics();
+      const { message } = await mkMessage();
+      await svc.transmit(tenantA, message.id);
+      const body = await m.render();
+      expect(body).toMatch(
+        /nphies_messages_total\{event="[^"]+",transport_outcome="DELIVERED_ok",environment="simulated"\} 1/,
+      );
+      expect(body).toContain('nphies_exchange_latency_seconds_count 1');
+      // PHI-free: no tenant, message, bundle or correlation id can be a label value
+      expect(body).not.toContain(tenantA);
+      expect(body).not.toContain(message.id);
+      expect(body).not.toContain(message.bundleId);
+    });
+
+    it('a no-response send is counted as such, and a switch that is off counts a disabled transmission without a message', async () => {
+      const { m, svc } = withMetrics();
+      const a = await mkMessage();
+      gateway.setScenario(a.built.bundleId, 'timeout');
+      await svc.transmit(tenantA, a.message.id);
+      switches.entitlement = false;
+      const b = await mkMessage();
+      expect(await svc.transmit(tenantA, b.message.id)).toEqual({
+        result: 'HELD',
+        reason: 'TRANSMISSION_DISABLED',
+      });
+      const body = await m.render();
+      expect(body).toMatch(
+        /nphies_messages_total\{[^}]*transport_outcome="NO_RESPONSE"[^}]*\} 1/,
+      );
+      expect(body).toContain('nphies_transmission_disabled_total 1');
+      expect(body).not.toMatch(/nphies_messages_total\{[^}]*\} [2-9]/);
     });
   });
 });

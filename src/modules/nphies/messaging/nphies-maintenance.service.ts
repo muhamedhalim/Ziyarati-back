@@ -56,6 +56,40 @@ export class NphiesMaintenanceService {
   ) {}
 
   /**
+   * Counts of open work for the PHI-free gauges (T166). Whole-platform numbers: no tenant, no id, no label other than
+   * the closed mismatch-check name.
+   */
+  async openCounts(): Promise<{
+    outcomeUnknown: number;
+    stalled: number;
+    quarantine: number;
+    mismatchByCheck: Record<string, number>;
+  }> {
+    const [msg] = (await this.dataSource.query(
+      `SELECT count(*) FILTER (WHERE state = 'OUTCOME_UNKNOWN')::int AS unknown,
+              count(*) FILTER (WHERE state = 'STALLED')::int AS stalled
+         FROM nphies_messages WHERE direction = 'OUTBOUND'`,
+    )) as Array<{ unknown: number; stalled: number }>;
+    const [q] = (await this.dataSource.query(
+      `SELECT count(*)::int AS n FROM nphies_quarantine WHERE status = 'OPEN'`,
+    )) as Array<{ n: number }>;
+    const checks = (await this.dataSource.query(
+      `SELECT c->>'check' AS check, count(*)::int AS n
+         FROM nphies_payment_reconciliations r, jsonb_array_elements(r.mismatch_checks) c
+        WHERE r.status = 'MISMATCH'
+        GROUP BY 1`,
+    )) as Array<{ check: string; n: number }>;
+    const mismatchByCheck: Record<string, number> = {};
+    for (const c of checks) if (c.check) mismatchByCheck[c.check] = c.n;
+    return {
+      outcomeUnknown: msg?.unknown ?? 0,
+      stalled: msg?.stalled ?? 0,
+      quarantine: q?.n ?? 0,
+      mismatchByCheck,
+    };
+  }
+
+  /**
    * `keepAlive` renews the caller's lock between rows and returns false once the lock is lost; the sweep then stops
    * without error (nothing is half-done: every row is one idempotent enqueue).
    */
@@ -150,7 +184,7 @@ export class NphiesMaintenanceService {
         [
           QUEUE.NPHIES_OUTBOUND,
           JOB.NPHIES_TRANSMIT,
-          `nphies:tx:${row.id}:${row.attempt_count + 1}:s${slot}`,
+          `nphies-tx-${row.id}-${row.attempt_count + 1}-s${slot}`,
           JSON.stringify({
             tenantId: row.tenantId,
             messageId: row.id,

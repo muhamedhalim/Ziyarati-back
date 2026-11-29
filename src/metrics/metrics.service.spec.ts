@@ -134,7 +134,9 @@ describe('MetricsService (M14)', () => {
     // Exercise every documented (limiter × event) combination and confirm
     // the resulting series count matches exactly — no more, no fewer, and
     // nothing beyond the closed enums appears.
-    const limiters: Array<Parameters<MetricsService['recordAuthAbuseLimiterEvent']>[0]> = [
+    const limiters: Array<
+      Parameters<MetricsService['recordAuthAbuseLimiterEvent']>[0]
+    > = [
       'login',
       'forgot',
       'reset_account',
@@ -143,7 +145,9 @@ describe('MetricsService (M14)', () => {
       'register_client',
       'register_endpoint',
     ];
-    const events: Array<Parameters<MetricsService['recordAuthAbuseLimiterEvent']>[1]> = [
+    const events: Array<
+      Parameters<MetricsService['recordAuthAbuseLimiterEvent']>[1]
+    > = [
       'allowed',
       'refused',
       'suppressed',
@@ -237,5 +241,109 @@ describe('MetricsService (M14)', () => {
       expect(body).toContain('whatsapp_ai_turn_seconds_bucket{le="2"} 0');
       expect(body).toContain('whatsapp_ai_turn_seconds_bucket{le="5"} 1');
     });
+  });
+});
+
+describe('MetricsService — NPHIES (spec 020, T166, PRD-CHK009)', () => {
+  const NAMES = [
+    'nphies_messages_total',
+    'nphies_exchange_latency_seconds',
+    'nphies_outcome_unknown_open',
+    'nphies_poll_runs_total',
+    'nphies_quarantine_open',
+    'nphies_certificate_days_to_expiry',
+    'nphies_reconciliation_mismatch_open',
+    'nphies_transmission_disabled_total',
+    'nphies_stalled_open',
+  ];
+
+  it('registers all nine NPHIES metrics under their contract names', async () => {
+    const s = new MetricsService();
+    s.setNphiesOpenCounts({
+      outcomeUnknown: 0,
+      stalled: 0,
+      quarantine: 0,
+      mismatchByCheck: { CURRENCY: 1 },
+    });
+    s.setNphiesCertificateDaysToExpiry(12);
+    s.recordNphiesMessage('claim-request', 'DELIVERED_ok', 'simulated');
+    s.observeNphiesExchangeLatency(0.2);
+    s.recordNphiesPollRun('OK');
+    s.recordNphiesTransmissionDisabled();
+    const body = await s.render();
+    for (const n of NAMES) expect(body).toContain(`# TYPE ${n} `);
+  });
+
+  it('labels are the closed contract sets: messages {event,transport_outcome,environment}, polls {result}, mismatch {check}', async () => {
+    const s = new MetricsService();
+    s.recordNphiesMessage('eligibility-request', 'NO_RESPONSE', 'oba');
+    s.recordNphiesPollRun('SKIPPED_LOCKED');
+    s.setNphiesOpenCounts({
+      outcomeUnknown: 4,
+      stalled: 2,
+      quarantine: 3,
+      mismatchByCheck: { OVER_ALLOCATION: 2 },
+    });
+    const body = await s.render();
+    expect(body).toContain(
+      'nphies_messages_total{event="eligibility-request",transport_outcome="NO_RESPONSE",environment="oba"} 1',
+    );
+    expect(body).toContain('nphies_poll_runs_total{result="SKIPPED_LOCKED"} 1');
+    expect(body).toContain('nphies_outcome_unknown_open 4');
+    expect(body).toContain('nphies_stalled_open 2');
+    expect(body).toContain('nphies_quarantine_open 3');
+    expect(body).toContain(
+      'nphies_reconciliation_mismatch_open{check="OVER_ALLOCATION"} 2',
+    );
+    // no NPHIES metric line carries a tenant, an id or a payer label
+    for (const line of body
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith('nphies_'))) {
+      expect(line).not.toMatch(
+        /tenant|identifier|payer|patient|member|message_id|correlation/i,
+      );
+    }
+  });
+
+  it('the mismatch gauge is replaced on every refresh: a resolved check disappears instead of going stale', async () => {
+    const s = new MetricsService();
+    s.setNphiesOpenCounts({
+      outcomeUnknown: 0,
+      stalled: 0,
+      quarantine: 0,
+      mismatchByCheck: { CURRENCY: 2, ALLOCATION_TOTAL: 1 },
+    });
+    s.setNphiesOpenCounts({
+      outcomeUnknown: 0,
+      stalled: 0,
+      quarantine: 0,
+      mismatchByCheck: { ALLOCATION_TOTAL: 1 },
+    });
+    const body = await s.render();
+    expect(body).not.toContain('check="CURRENCY"');
+    expect(body).toContain(
+      'nphies_reconciliation_mismatch_open{check="ALLOCATION_TOTAL"} 1',
+    );
+  });
+
+  it('the certificate gauge reports days (negative when expired) and disappears when no ACTIVE certificate exists', async () => {
+    const s = new MetricsService();
+    s.setNphiesCertificateDaysToExpiry(-2);
+    expect(await s.render()).toContain('nphies_certificate_days_to_expiry -2');
+    s.setNphiesCertificateDaysToExpiry(null);
+    expect(await s.render()).not.toMatch(
+      /^nphies_certificate_days_to_expiry /m,
+    );
+  });
+
+  it('latency is a histogram sized for second-scale exchanges', async () => {
+    const s = new MetricsService();
+    s.observeNphiesExchangeLatency(3.2);
+    const body = await s.render();
+    expect(body).toContain(
+      'nphies_exchange_latency_seconds_bucket{le="2.5"} 0',
+    );
+    expect(body).toContain('nphies_exchange_latency_seconds_bucket{le="5"} 1');
+    expect(body).toContain('nphies_exchange_latency_seconds_count 1');
   });
 });
