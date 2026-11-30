@@ -76,7 +76,14 @@ export const IG_CONFORMANCE_ROWS: readonly ConformanceRow[] = [
     title: 'One contract registry with V2.7 citations',
     tests: [registry],
   },
-  { id: 'IG-CHK006', title: 'No HTML IG element mixed in', tests: [registry] },
+  {
+    id: 'IG-CHK006',
+    title: 'No HTML IG element mixed in',
+    tests: [
+      registry,
+      T('fhir/nphies-contract.v2_7.spec.ts', 'HTML IG 1.0.0 guard'),
+    ],
+  },
   {
     id: 'IG-CHK007',
     title: 'Bundle.type, first entry, GUID ids, timestamp, fullUrl',
@@ -213,12 +220,14 @@ export const IG_CONFORMANCE_ROWS: readonly ConformanceRow[] = [
   {
     id: 'IG-CHK035',
     title: 'Machine-readable conformance package available',
-    blocked: 'EXT: OQ-SRC-04 / MISS-14',
+    blocked:
+      'EXT: OQ-SRC-04 / MISS-14. Only nphies-fs#1.0.0 (draft, excluded by NC-7) is held locally; no V2.7 package',
   },
   {
     id: 'IG-CHK036',
     title: 'Official JSON samples as golden fixtures',
-    blocked: 'BLOCKED(MISS-04): samples absent (T204)',
+    blocked:
+      'BLOCKED(MISS-04): no V2.7 samples; the nphies-fs#1.0.0 examples are the excluded draft (T204)',
   },
   { id: 'IG-CHK037', title: 'Shadow billing net formula', tests: [net] },
   {

@@ -1,4 +1,5 @@
 import { ValidationIssue } from './outbound-structural.validator';
+import { NPHIES_EMERGENCY } from '../nphies-contract.v2_7';
 
 /**
  * V2.7 conditional content rules as a structural validator (spec 020, task T077; R-34), one rule per
@@ -37,9 +38,13 @@ export const EMPTY_HOOKS: V27Hooks = {
 type Json = Record<string, any>;
 
 const DAYS_SUPPLY = 'days-supply';
-/** The two codes V2.7 §9.19 prints for an emergency (also in the registry as NPHIES_EMERGENCY). */
-const EMERGENCY_SUBTYPE = 'EMR';
-const EMERGENCY_CLASS = 'EMER';
+/**
+ * The emergency codes come from the registry (the only place an NPHIES code may be written), so the validator always
+ * recognises exactly what the Claim builder emits. `EMR` is UNRESOLVED since 2026-11-30 (EXT-15, OQ-TRM-05): if T095 changes
+ * the literal, this rule follows it.
+ */
+const EMERGENCY_SUBTYPE = NPHIES_EMERGENCY.CLAIM_SUBTYPE_EMR.value as string;
+const EMERGENCY_CLASS = NPHIES_EMERGENCY.ENCOUNTER_CLASS_EMER.value as string;
 
 function resourcesOf(bundle: Json): Json[] {
   return (Array.isArray(bundle.entry) ? bundle.entry : [])

@@ -144,10 +144,14 @@ export const NPHIES_EXTENSIONS = {
     'V2.7 §7.1.2.1 (MISS-01)',
     'Extension URL pending the Profiles Excel; the parser reports the reason as absent until it is known (T102).',
   ),
-  SITE_ELIGIBILITY_SYSTEM: confirmed(
+  // Downgraded from CONFIRMED on 2026-11-30 (EXT-14, OQ-TRM-04). V2.7 prints this URI once, in the §7.1.2.1 sample (p.100,
+  // a sample that also misspells `coding` as `Coding`), with a capital `T`; every other V2.7 terminology URI is lower-case
+  // `terminology`, and the nphies-fs#1.0.0 draft defines `http://nphies.sa/terminology/CodeSystem/siteEligibility`. URI paths
+  // are case-sensitive, so no casing is chosen. The printed value stays a simulated candidate; the parser still reads only it.
+  SITE_ELIGIBILITY_SYSTEM: unresolved(
     'http://nphies.sa/Terminology/CodeSystem/siteEligibility',
-    'V2.7 §7.1.2.1',
-    'As printed.',
+    'V2.7 §7.1.2.1 (EXT-14, OQ-TRM-04)',
+    'Casing conflict: V2.7 sample `Terminology` vs lower-case `terminology` elsewhere in V2.7 and in nphies-fs#1.0.0.',
   ),
 } as const;
 
@@ -238,10 +242,13 @@ export const NPHIES_CLAIM_ELEMENTS = {
  * disposition) is absent on purpose: it waits for the official ValueSets (T134, MISS-02).
  */
 export const NPHIES_EMERGENCY = {
-  CLAIM_SUBTYPE_EMR: confirmed(
+  // Downgraded from CONFIRMED on 2026-11-30 (EXT-15, OQ-TRM-05). V2.7 §9.19 (p.129) shows `[EMR]`, `[IP]`, `[OP]` as table
+  // labels, and V2.7 p.94 ("claim subtype = IMP") uses yet another inpatient form; the nphies-fs#1.0.0 draft CodeSystem
+  // `claim-subtype` defines the codes `emr`, `op`, `ip` in lower case. Codes are case-sensitive, so none is chosen.
+  CLAIM_SUBTYPE_EMR: unresolved(
     'EMR',
-    'V2.7 §9.19',
-    'The Claim.subType of an emergency claim.',
+    'V2.7 §9.19 (EXT-15, OQ-TRM-05)',
+    'Case conflict: V2.7 table label `EMR` vs code `emr` in nphies-fs#1.0.0 claim-subtype. Simulated candidate only.',
   ),
   ENCOUNTER_CLASS_EMER: confirmed(
     'EMER',
@@ -409,7 +416,187 @@ export function usable(
   return entry.value;
 }
 
-/** Canonical roots known to belong to the HTML IG V1.0.0 Draft, which is not the baseline (heuristic guard). */
+/**
+ * Markers that only the HTML IG `nphies-fs#1.0.0` Draft uses, and that V2.7 never prints (checked 2026-11-30 against the
+ * local package `specs/nphies/package.tgz` and the V2.7 PDF text). The former marker `nphies.sa/fhir/ksa/nphies-fs` was
+ * removed: V2.7 §3.5 itself prints every extension URL under that root (p.52-57), so it cannot tell the two artefacts apart.
+ */
 export const HTML_IG_CANONICAL_MARKERS: readonly string[] = [
-  'nphies.sa/fhir/ksa/nphies-fs',
+  '|1.0.0', // business-version suffix on every profile reference of the 1.0.0 examples; V2.7 §3.5 defers the suffix
+  'nphies.sa/fhir/ksa/nphies-fs/ImplementationGuide',
+  'nphies.sa/fhir/ksa/nphies-fs/CapabilityStatement',
+  'nphies.sa/fhir/ksa/nphies-fs/MessageDefinition',
 ];
+
+/** The profile root that V2.7 and the 1.0.0 Draft share. A value under it must be one V2.7 prints (below). */
+export const NPHIES_STRUCTURE_DEFINITION_ROOT =
+  'nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/';
+
+/**
+ * Every StructureDefinition URL printed in the V2.7 PDF, exactly as printed (case kept), with its pages. Extracted on
+ * 2026-11-30 from the PDF text (`pdftotext -raw`, line-wrapped URLs re-joined). This is NOT a list of confirmed contract
+ * values: an entry still needs T095 before it can be used. It exists so that the registry can refuse a URL that only the
+ * 1.0.0 Draft defines (for example `extension-patient-share`). Casing and spelling are kept as printed, including the
+ * upper-case `NPHIES-fs` rows of p.52-54 and the `extesnion-` typo of p.56: choosing between variants is T095's job.
+ */
+export const V2_7_PRINTED_STRUCTURE_DEFINITIONS: Readonly<
+  Record<string, string>
+> = {
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-adjudication-outcome':
+    'p.53',
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-adjudication-reissue':
+    'p.53',
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-authorization-offline-date':
+    'p.53',
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-batch-count':
+    'p.53',
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-batch-identifier':
+    'p.52',
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-batch-item':
+    'p.52',
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-batch-period':
+    'p.52',
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-eligibility-offline-date':
+    'p.53',
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-eligibility-offline-reference':
+    'p.53',
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-eligibility-response':
+    'p.53',
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-encounter':
+    'p.53',
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-ksa-administrative-gender':
+    'p.52',
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-ksa-diagnosis-related-group':
+    'p.53',
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-package':
+    'p.54',
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-patientShare':
+    'p.54',
+  'http://NPHIES.sa/fhir/ksa/NPHIES-fs/StructureDefinition/extension-tax':
+    'p.53',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/advanced-preauth|0.1.1':
+    'p.54',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-absence-of-scientific-code':
+    'p.56',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-accountingPeriod':
+    'p.57',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-admissionSpecialty':
+    'p.57',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-advancedAuth-reason':
+    'p.54',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-causeOfDeath':
+    'p.57',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-condition-onset':
+    'p.57',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-diagnosis':
+    'p.55',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-diagnosis-diagnosisCodeableConcept':
+    'p.56',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-diagnosis-sequence':
+    'p.56',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-diagnosis-type':
+    'p.56',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-dischargeSpecialty':
+    'p.57',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-emergencyArrivalCode':
+    'p.57',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-emergencyDepartmentDisposition':
+    'p.56',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-emergencyServiceStart':
+    'p.57',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-episode':
+    'p.54, p.107',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-informationSequence':
+    'p.56',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-intendedLengthOfStay':
+    'p.57',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-maternity':
+    'p.57',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-medicationRequest':
+    'p.56',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-newborn':
+    'p.54',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-occupation':
+    'p.57',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-patientInvoice':
+    'p.54, p.107',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-pharmacist-substitute':
+    'p.25, p.56',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-prescribed-Medication':
+    'p.56',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-prescription':
+    'p.56',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-providerType':
+    'p.57',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-referringProvider':
+    'p.55',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-request':
+    'p.24, p.56',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-sender':
+    'p.24, p.56',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-sequence':
+    'p.55',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-serviceEventType':
+    'p.57',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-serviceProvider':
+    'p.55',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-siteEligibility':
+    'p.54, p.100',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-strength':
+    'p.56',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-supportingInfo':
+    'p.55',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-supportingInfo-category':
+    'p.55',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-supportingInfo-code':
+    'p.55',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-supportingInfo-reason':
+    'p.56',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-supportingInfo-sequence':
+    'p.55',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-supportingInfo-timingDate':
+    'p.55',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-supportingInfo-timingPeriod':
+    'p.55',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-supportingInfo-valueAttachment':
+    'p.55',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-supportingInfo-valueBoolean':
+    'p.55',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-supportingInfo-valueQuantity':
+    'p.55',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-supportingInfo-valueReference':
+    'p.55',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-supportingInfo-valueString':
+    'p.55',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-transfer':
+    'p.54, p.103',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-transferAuthorizationNumber':
+    'p.54',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-transferAuthorizationPeriod':
+    'p.54',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-transferAuthorizationProvider':
+    'p.54',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-triageCategory':
+    'p.57',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extension-triageDate':
+    'p.57',
+  'http://nphies.sa/fhir/ksa/nphies-fs/StructureDefinition/extesnion-pharmacist-Selection-Reason':
+    'p.56',
+};
+
+/**
+ * Whether a value may sit in this registry as far as artefact provenance goes: it carries no 1.0.0-only marker, and if it
+ * is under the shared StructureDefinition root (any case) it is a URL V2.7 prints exactly.
+ */
+export function isV2_7Provenance(value: string): boolean {
+  if (HTML_IG_CANONICAL_MARKERS.some((m) => value.includes(m))) return false;
+  if (
+    value.toLowerCase().includes(NPHIES_STRUCTURE_DEFINITION_ROOT.toLowerCase())
+  ) {
+    return Object.prototype.hasOwnProperty.call(
+      V2_7_PRINTED_STRUCTURE_DEFINITIONS,
+      value,
+    );
+  }
+  return true;
+}

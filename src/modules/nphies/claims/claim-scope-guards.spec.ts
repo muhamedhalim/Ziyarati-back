@@ -94,10 +94,10 @@ const entriesOf = (group: Record<string, ContractEntry>): ContractEntry[] =>
 
 describe('Phase 5 blocked-work tripwires (claims)', () => {
   describe('every NPHIES literal the Claim builder uses stays simulator-only', () => {
-    // Printed in V2.7 itself: the relationship `prior` (§7.2) and the EMR / EMER codes of §9.19.
+    // Printed in V2.7 itself: the relationship `prior` (§7.2) and the EMER class of §9.19. `EMR` left this set on
+    // 2026-11-30: nphies-fs#1.0.0 defines the code as `emr` (EXT-15, OQ-TRM-05), so it is UNRESOLVED until NPHIES answers.
     const PRINTED = new Set<ContractEntry>([
       NPHIES_CLAIM_ELEMENTS.RELATED_CLAIM_PRIOR,
-      NPHIES_EMERGENCY.CLAIM_SUBTYPE_EMR,
       NPHIES_EMERGENCY.ENCOUNTER_CLASS_EMER,
     ]);
     const used: Array<[string, ContractEntry]> = [
