@@ -103,6 +103,11 @@ export class StaffProfile {
   @Column({ type: 'varchar', length: 20, nullable: true })
   national_id_type?: IdentityDocumentType | null;
 
+  /**
+   * DEPRECATED — no longer read or written. Appointment spacing is the service
+   * duration. The column is kept (no migration) so existing rows, seeds and
+   * rollbacks keep working.
+   */
   @Column({
     default: 0,
   })

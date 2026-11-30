@@ -110,7 +110,7 @@ function buildFactsCtes(opts: JourneyQueryOptions): FactsCtes {
         CASE
           WHEN a.booked_timezone = ANY(${zonesParam}::text[]) THEN a.booked_timezone
           WHEN b.timezone = ANY(${zonesParam}::text[]) THEN b.timezone
-          ELSE 'UTC'
+          ELSE 'Asia/Riyadh'
         END AS tz,
         (
           COALESCE(a.booked_timezone = ANY(${zonesParam}::text[]), false) = false

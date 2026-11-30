@@ -58,6 +58,49 @@ describe('WaitlistService (T156)', () => {
       );
     });
 
+    it('reads a zone-less window as Riyadh wall clock when no branch is preferred', async () => {
+      const { svc, entries } = build();
+      await svc.create('t1', {
+        customerId: 'c1',
+        serviceId: 's1',
+        windowStart: '2031-01-02T09:00',
+        windowEnd: '2031-01-02T17:00',
+      } as never);
+      const saved = entries.save.mock.calls[0][0];
+      expect(saved.window_start.toISOString()).toBe('2031-01-02T06:00:00.000Z');
+      expect(saved.window_end.toISOString()).toBe('2031-01-02T14:00:00.000Z');
+      expect(saved.expires_at.toISOString()).toBe('2031-01-02T14:00:00.000Z');
+    });
+
+    it("reads a zone-less window in the preferred branch's own zone", async () => {
+      const { svc, entries, branches } = build();
+      branches.findOne = jest.fn().mockResolvedValue({ id: 'b1', timezone: 'Africa/Cairo' });
+      await svc.create('t1', {
+        customerId: 'c1',
+        serviceId: 's1',
+        preferredBranchId: 'b1',
+        windowStart: '2031-01-02T09:00',
+        windowEnd: '2031-01-02T17:00',
+      } as never);
+      const saved = entries.save.mock.calls[0][0];
+      expect(saved.window_start.toISOString()).toBe('2031-01-02T07:00:00.000Z'); // Cairo = UTC+2
+      expect(branches.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'b1', tenant: { id: 't1' } } }),
+      );
+    });
+
+    it('keeps an explicit offset exactly as given', async () => {
+      const { svc, entries } = build();
+      await svc.create('t1', {
+        customerId: 'c1',
+        serviceId: 's1',
+        windowStart: '2031-01-02T09:00:00Z',
+      } as never);
+      expect(entries.save.mock.calls[0][0].window_start.toISOString()).toBe(
+        '2031-01-02T09:00:00.000Z',
+      );
+    });
+
     it('rejects when the customer does not belong to the tenant (404)', async () => {
       const { svc, customers } = build();
       customers.exists.mockResolvedValue(false);

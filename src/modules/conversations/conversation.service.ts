@@ -15,6 +15,7 @@ import { CreateConversationDto } from './dto/create-conversation.dto';
 import { UpdateConversationDto } from './dto/update-conversation.dto';
 import { ConversationFilterDto } from './dto/conversation-filter.dto';
 import { CONVERSATION_OWNER_TYPE, CONVERSATION_STATUS } from './conversation.constants';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /**
  * Conversation lifecycle (create / list / get / update / assign / archive /
@@ -97,8 +98,8 @@ export class ConversationService {
     if (filter.assignedToUserId) qb.andWhere('assignee.id = :aid', { aid: filter.assignedToUserId });
     if (filter.customerId) qb.andWhere('customer.id = :cid', { cid: filter.customerId });
     if (filter.branchId) qb.andWhere('branch.id = :bid', { bid: filter.branchId });
-    if (filter.from) qb.andWhere('c.created_at >= :from', { from: new Date(filter.from) });
-    if (filter.to) qb.andWhere('c.created_at < :to', { to: new Date(filter.to) });
+    if (filter.from) qb.andWhere('c.created_at >= :from', { from: parsePlatformInstant(filter.from) });
+    if (filter.to) qb.andWhere('c.created_at < :to', { to: parsePlatformInstant(filter.to) });
     if (participantConversationIds) qb.andWhere({ id: In(participantConversationIds) });
 
     // ── Live Agent Handover — Agent Inbox tabs ──────────────────────────────

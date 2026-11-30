@@ -207,6 +207,32 @@ describe('PatientRescheduleService', () => {
     );
   });
 
+  it('hands a zone-less time to AppointmentsService.reschedule UNCHANGED — the clinic zone is applied there, once, not re-converted here', async () => {
+    await service.rescheduleViaLink(TENANT, linkFor(), '2031-02-01T10:00');
+    expect(appointments.reschedule).toHaveBeenCalledWith(
+      TENANT,
+      null,
+      'appt-1',
+      { newStartAt: '2031-02-01T10:00' },
+      AppointmentActionOrigin.PATIENT,
+    );
+  });
+
+  it('a patient reschedule link reports availability in the CLINIC zone returned by the engine', async () => {
+    availability.publicWindows.mockResolvedValue({
+      timezone: 'Asia/Riyadh',
+      windows: [{ start: '2031-02-01T07:00:00.000Z', end: '2031-02-01T08:00:00.000Z' }],
+    });
+    const res = await service.getAvailability(
+      TENANT,
+      linkFor().appointment,
+      '2031-02-01',
+      '2031-02-02',
+    );
+    expect(res.timezone).toBe('Asia/Riyadh');
+    expect(res.slots).toHaveLength(1);
+  });
+
   it('claims the link BEFORE moving the appointment (GAP-20)', async () => {
     await service.rescheduleViaLink(
       TENANT,

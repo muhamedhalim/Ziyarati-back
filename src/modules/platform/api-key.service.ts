@@ -15,6 +15,7 @@ import {
   INTEGRATION_SCOPE_REQUIRES,
 } from './integration-scopes.constants';
 import { ApiKeyAuditService, API_KEY_AUDIT_ACTION } from './api-key-audit.service';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /** API key with the secret hash stripped — the shape returned to clients. */
 export type SafeApiKey = Omit<ApiKey, 'key_hash'>;
@@ -85,7 +86,7 @@ export class ApiKeyService {
         key_hash: hash,
         key_prefix: keyPrefix(plaintext),
         permissions: scopes,
-        expires_at: dto.expiresAt ? new Date(dto.expiresAt) : undefined,
+        expires_at: dto.expiresAt ? parsePlatformInstant(dto.expiresAt) : undefined,
         is_active: true,
       }),
     );
@@ -136,7 +137,7 @@ export class ApiKeyService {
         key_hash: hash,
         key_prefix: keyPrefix(plaintext),
         permissions: scopes,
-        expires_at: dto.expiresAt ? new Date(dto.expiresAt) : undefined,
+        expires_at: dto.expiresAt ? parsePlatformInstant(dto.expiresAt) : undefined,
         is_active: true,
       }),
     );

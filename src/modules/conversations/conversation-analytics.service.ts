@@ -10,6 +10,7 @@ import {
   RESOLVED_CONVERSATION_STATUSES,
   SENDER_TYPE,
 } from './conversation.constants';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /**
  * Conversation & messaging analytics. All aggregates are tenant-scoped: every
@@ -176,8 +177,8 @@ export class ConversationAnalyticsService {
       .createQueryBuilder('c')
       .leftJoin('c.tenant', 'tenant')
       .where('tenant.id = :tenantId', { tenantId });
-    if (filter.from) qb.andWhere('c.created_at >= :from', { from: new Date(filter.from) });
-    if (filter.to) qb.andWhere('c.created_at < :to', { to: new Date(filter.to) });
+    if (filter.from) qb.andWhere('c.created_at >= :from', { from: parsePlatformInstant(filter.from) });
+    if (filter.to) qb.andWhere('c.created_at < :to', { to: parsePlatformInstant(filter.to) });
     if (filter.assignedToUserId) {
       qb.leftJoin('c.assigned_to', 'flt_a').andWhere('flt_a.id = :aid', { aid: filter.assignedToUserId });
     }
@@ -192,8 +193,8 @@ export class ConversationAnalyticsService {
       .createQueryBuilder('m')
       .leftJoin('m.tenant', 't')
       .where('t.id = :tenantId', { tenantId });
-    if (filter.from) qb.andWhere('m.created_at >= :from', { from: new Date(filter.from) });
-    if (filter.to) qb.andWhere('m.created_at < :to', { to: new Date(filter.to) });
+    if (filter.from) qb.andWhere('m.created_at >= :from', { from: parsePlatformInstant(filter.from) });
+    if (filter.to) qb.andWhere('m.created_at < :to', { to: parsePlatformInstant(filter.to) });
     return qb;
   }
 }

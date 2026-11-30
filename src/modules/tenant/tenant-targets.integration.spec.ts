@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { TenantTargetsService, addMonths } from './tenant-targets.service';
 import { AnalyticsAggregationService } from '../analytics/analytics-aggregation.service';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
-import { currentMonthUtc } from '../analytics/analytics.constants';
+import { currentMonthInZone, DEFAULT_REPORTING_TIMEZONE } from '../analytics/analytics.constants';
 import { ErrorCode } from '../../common/errors';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
@@ -65,7 +65,7 @@ d('TenantTargetsService — real Postgres', () => {
     id: ownerId,
     permissions: ['branches.update_own'],
   });
-  const THIS = currentMonthUtc();
+  const THIS = currentMonthInZone(DEFAULT_REPORTING_TIMEZONE);
   const NEXT = addMonths(THIS, 1);
 
   beforeAll(async () => {

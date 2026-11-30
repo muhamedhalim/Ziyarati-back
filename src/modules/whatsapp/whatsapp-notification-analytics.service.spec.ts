@@ -138,14 +138,14 @@ describe('WhatsappNotificationAnalyticsService.summary', () => {
     expect(out.byTemplateTruncated).toBe(true);
   });
 
-  it('falls back to UTC for a timezone Postgres would reject', async () => {
+  it('falls back to Asia/Riyadh for a timezone Postgres would reject', async () => {
     const { service, query } = build([[], [], [], []]);
     const out = await service.summary('tenant-A', '30d', 'Mars/Olympus', NOW);
 
-    expect(out.timezone).toBe('UTC');
+    expect(out.timezone).toBe('Asia/Riyadh');
     const trendCall = query.mock.calls.find(([sql]) =>
       String(sql).includes('generate_series'),
     );
-    expect(trendCall?.[1][3]).toBe('UTC');
+    expect(trendCall?.[1][3]).toBe('Asia/Riyadh');
   });
 });

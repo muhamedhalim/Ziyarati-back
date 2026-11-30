@@ -32,6 +32,7 @@ import {
   isStoredLogoKey,
   publicClinicLogoUrl,
 } from '../tenant/tenant-logo.util';
+import { PLATFORM_TIME_ZONE } from '../scheduling/timezone.util';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -627,7 +628,7 @@ export class PublicDiscoveryService {
               }
             : null,
           phone: (b.phone as string) ?? null,
-          timezone: (b.timezone as string) || 'UTC',
+          timezone: (b.timezone as string) || PLATFORM_TIME_ZONE,
         })),
         total: n(branchCount[0]?.total),
         page: bPage,
@@ -964,7 +965,7 @@ export class PublicDiscoveryService {
         city: (row.city as string) ?? null,
         phone: (row.phone as string) ?? null,
         whatsapp: (row.whatsapp_phone as string) ?? null,
-        timezone: (row.timezone as string) || 'UTC',
+        timezone: (row.timezone as string) || PLATFORM_TIME_ZONE,
       },
       clinic: {
         id: row.tenant_id as string,

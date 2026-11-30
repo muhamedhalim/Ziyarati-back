@@ -3,6 +3,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { Branch } from '../../entities/SaaS-Core/Branch';
+import { Tenant } from '../../entities/SaaS-Core/Tenant';
+import { isZonelessIso, parseInstantInZone, resolveZone } from './timezone.util';
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { StaffSchedule } from '../../entities/Staff/StaffSchedule';
 import { AppError, ErrorCode } from '../../common/errors';
@@ -37,6 +39,39 @@ export class SchedulingRefService {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Branch not found' });
     }
     return branch;
+  }
+
+  /**
+   * Zone in which a zone-less ISO input is read: the branch's own zone when a
+   * branch is given, else the tenant default, else Asia/Riyadh. Offset-bearing
+   * inputs never need this, so callers only invoke it for zone-less ones.
+   */
+  async instantZone(tenantId: string, branchId?: string | null): Promise<string> {
+    if (branchId) {
+      const branch = await this.branches.findOne({
+        where: { id: branchId, tenant: { id: tenantId } },
+        select: { id: true, timezone: true },
+      });
+      if (branch?.timezone) return resolveZone(branch.timezone);
+    }
+    const tenant = await this.branches.manager
+      .getRepository(Tenant)
+      .findOne({ where: { id: tenantId }, select: { id: true, default_timezone: true } });
+    return resolveZone(tenant?.default_timezone);
+  }
+
+  /**
+   * Parse an ISO input: absolute (`Z`/offset) values as-is, zone-less values as
+   * the branch's (else tenant's, else Riyadh's) wall clock. The zone lookup only
+   * happens for a zone-less value.
+   */
+  async parseInstant(
+    tenantId: string,
+    branchId: string | null | undefined,
+    value: string,
+  ): Promise<Date> {
+    if (!isZonelessIso(value)) return new Date(value);
+    return parseInstantInZone(value, await this.instantZone(tenantId, branchId));
   }
 
   async assertStaff(tenantId: string, staffId: string): Promise<void> {

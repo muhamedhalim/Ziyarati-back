@@ -216,10 +216,16 @@ export const AI_TOOLS: AiToolDefinition[] = [
           description:
             'How many days from `date` to search (default 7, max 14).',
         },
+        serviceIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'Optional: the service UUIDs being booked. Slots are sized to their total duration, so every slot returned fits the appointment and appointments sit back-to-back with no extra gap.',
+        },
         slotMinutes: {
           type: 'integer',
           description:
-            'Optional: chunk free time into fixed slots of N minutes. Pass the service duration so every slot returned actually fits the appointment.',
+            'Optional: chunk free time into fixed slots of N minutes. Prefer `serviceIds`; use this only when you already know the exact duration.',
         },
       },
       required: ['branchId', 'staffId'],

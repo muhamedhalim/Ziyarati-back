@@ -11,6 +11,7 @@ import {
 
 import { SUPPORTED_PAYMENT_CURRENCIES } from '../../modules/payments/payments.constants';
 import { MONEY_MAX } from './limits';
+import { platformToday } from '../../modules/scheduling/timezone.util';
 
 /**
  * Shared DTO validators for every financial write (spec 018, data-model §5).
@@ -77,13 +78,11 @@ export function isFinanceDate(
     return false;
   }
   if (options.allowFuture) return true;
-  const now = options.now ?? new Date();
-  const todayUtc = Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate(),
-  );
-  return date.getTime() <= todayUtc + DAY_MS;
+  // The Saudi calendar date, compared date-to-date (both as UTC midnights).
+  const [ty, tm, td] = platformToday(options.now ?? new Date())
+    .split('-')
+    .map(Number);
+  return date.getTime() <= Date.UTC(ty, tm - 1, td) + DAY_MS;
 }
 
 export function IsFinanceAmount(

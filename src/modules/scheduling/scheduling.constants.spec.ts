@@ -1,6 +1,5 @@
 import {
   toYmd,
-  dayBoundsUtc,
   maxDate,
   minDate,
   overlaps,
@@ -17,12 +16,6 @@ describe('scheduling.constants helpers', () => {
   it('toYmd handles Date and string', () => {
     expect(toYmd(new Date('2026-07-01T10:00:00Z'))).toBe('2026-07-01');
     expect(toYmd('2026-07-01T23:00:00Z')).toBe('2026-07-01');
-  });
-
-  it('dayBoundsUtc returns inclusive-start / exclusive-end day window', () => {
-    const { dayStart, dayEnd } = dayBoundsUtc('2026-07-01');
-    expect(dayStart.toISOString()).toBe('2026-07-01T00:00:00.000Z');
-    expect(dayEnd.getTime() - dayStart.getTime()).toBe(86_400_000);
   });
 
   it('maxDate / minDate pick the correct bound', () => {

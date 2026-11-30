@@ -299,7 +299,7 @@ describe('describeOwnClinicContext (read side)', () => {
     const block = await service.describeOwnClinicContext(TENANT, CONV);
 
     expect(block).toMatch(/^ESTABLISHED BOOKING CONTEXT/);
-    expect(block).toMatch(/- today: \d{4}-\d{2}-\d{2} \(\w+, UTC\)\./);
+    expect(block).toMatch(/- today: \d{4}-\d{2}-\d{2} \(\w+, Asia\/Riyadh\)\./);
     expect(block).not.toContain('(id ');
     expect(block).not.toContain('- branch:');
     expect(discovery.listBranchDoctors).not.toHaveBeenCalled();
@@ -342,14 +342,14 @@ describe('describeOwnClinicContext (read side)', () => {
       expect(block).toContain('America/Los_Angeles');
     });
 
-    it('falls back to UTC for a clinic with no branches, and for an invalid zone', async () => {
+    it('falls back to Asia/Riyadh for a clinic with no branches, and for an invalid zone', async () => {
       const none = build({ session: {}, branches: { findAll: jest.fn().mockResolvedValue([]) } });
-      expect(await none.service.describeOwnClinicContext(TENANT, CONV)).toContain('2026-10-06 (Tuesday, UTC)');
+      expect(await none.service.describeOwnClinicContext(TENANT, CONV)).toContain('2026-10-07 (Wednesday, Asia/Riyadh)');
       const bad = build({
         session: {},
         branches: { findAll: jest.fn().mockResolvedValue([{ ...riyadh, timezone: 'Not/AZone' }]) },
       });
-      expect(await bad.service.describeOwnClinicContext(TENANT, CONV)).toContain('2026-10-06 (Tuesday, UTC)');
+      expect(await bad.service.describeOwnClinicContext(TENANT, CONV)).toContain('2026-10-07 (Wednesday, Asia/Riyadh)');
     });
 
     it('puts the date FIRST, so the budget (which cuts from the end) keeps it', async () => {

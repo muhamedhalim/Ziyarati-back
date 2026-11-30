@@ -170,7 +170,7 @@ describe('Patient reschedule — availability projection & confirm (T040, US2)',
   beforeAll(async () => {
     e2e = await createE2eApp();
     links = e2e.app.get(PatientActionLinkService);
-    clinic = await createClinic('reschedule-avail', 15); // 15-minute buffer
+    clinic = await createClinic('reschedule-avail', 15); // legacy buffer value — now ignored
     clinicB = await createClinic('reschedule-avail-b');
   }, 120_000);
 
@@ -301,14 +301,10 @@ describe('Patient reschedule — availability projection & confirm (T040, US2)',
     expect(overlapsBusy).toBe(false);
   });
 
-  it("the practitioner's booking buffer around an existing appointment is enforced at confirmation", async () => {
-    // `clinic` was seeded with a 15-minute buffer (createClinic's 2nd arg).
-    // The listing (`GET .../availability`) is a convenience, not a
-    // guarantee — same precedent as the staff-facing `SlotPicker` — so the
-    // real guarantee this proves is at CONFIRM time: `assertBookable`
-    // widens the busy appointment by the buffer on both sides before
-    // testing overlap (AIE-A04), so a target window that only touches the
-    // buffer zone (not the busy appointment itself) is still refused.
+  it('confirmation applies no per-staff buffer: a window that only TOUCHES an existing appointment is accepted, an overlapping one is refused', async () => {
+    // The per-staff buffer was removed — spacing between appointments is the
+    // service duration. `clinic` still carries a legacy 15-minute value on the
+    // staff row (createClinic's 2nd arg); it must now be ignored.
     const { token } = await seedRescheduleLink(clinic);
     await e2e.dataSource.getRepository(Appointment).save(
       e2e.dataSource.getRepository(Appointment).create({
@@ -324,13 +320,17 @@ describe('Patient reschedule — availability projection & confirm (T040, US2)',
       }),
     );
 
-    // 10:00–11:00 does not overlap the busy 11:00–12:00 appointment itself,
-    // but its last 15 minutes (10:45–11:00) fall inside the buffer zone.
-    const res = await request(e2e.app.getHttpServer())
+    // 10:30–11:30 genuinely overlaps the busy 11:00–12:00 appointment.
+    const overlapping = await request(e2e.app.getHttpServer())
+      .post(`${API}/public/appointments/action/${token}/reschedule`)
+      .send({ startAt: at('10:30') });
+    expect(overlapping.status).toBe(409);
+
+    // 10:00–11:00 ends exactly when the busy one starts — back-to-back is legal.
+    const touching = await request(e2e.app.getHttpServer())
       .post(`${API}/public/appointments/action/${token}/reschedule`)
       .send({ startAt: at('10:00') });
-
-    expect(res.status).toBe(409);
+    expect(touching.status).toBe(200);
   });
 
   // ───────────── Branch/service/staff cannot be changed via the link ───── //

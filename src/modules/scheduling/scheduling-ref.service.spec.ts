@@ -45,6 +45,34 @@ describe('SchedulingRefService', () => {
     await expect(service.assertBranch(TENANT, 'x')).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
   });
 
+  describe('parseInstant (zone-less input = branch wall clock)', () => {
+    it('reads a zone-less time in the BRANCH zone (Riyadh 10:00 → 07:00Z)', async () => {
+      branches.findOne.mockResolvedValueOnce({ id: 'b1', timezone: 'Asia/Riyadh' });
+      const d = await service.parseInstant(TENANT, 'b1', '2026-12-01T10:00');
+      expect(d.toISOString()).toBe('2026-12-01T07:00:00.000Z');
+    });
+
+    it('does not touch the database for an absolute instant', async () => {
+      const d = await service.parseInstant(TENANT, 'b1', '2026-12-01T10:00:00Z');
+      expect(d.toISOString()).toBe('2026-12-01T10:00:00.000Z');
+      expect(branches.findOne).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the tenant default zone, then Asia/Riyadh, with no branch', async () => {
+      const tenantRepo = createMockRepository();
+      tenantRepo.findOne.mockResolvedValueOnce({ id: TENANT, default_timezone: 'Africa/Cairo' });
+      (branches as unknown as { manager: unknown }).manager = {
+        getRepository: jest.fn(() => tenantRepo),
+      };
+      const cairo = await service.parseInstant(TENANT, undefined, '2026-01-15T10:00');
+      expect(cairo.toISOString()).toBe('2026-01-15T08:00:00.000Z'); // UTC+2 in winter
+
+      tenantRepo.findOne.mockResolvedValueOnce(null);
+      const riyadh = await service.parseInstant(TENANT, undefined, '2026-01-15T10:00');
+      expect(riyadh.toISOString()).toBe('2026-01-15T07:00:00.000Z');
+    });
+  });
+
   it('getStaff returns a tenant-owned staff profile', async () => {
     staff.findOne.mockResolvedValueOnce({ id: 's1', is_available_for_booking: true });
     await expect(service.getStaff(TENANT, 's1')).resolves.toMatchObject({ id: 's1' });

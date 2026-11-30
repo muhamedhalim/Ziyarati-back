@@ -14,6 +14,7 @@ import { AppError, ErrorCode } from '../../common/errors';
 
 import { QueryWebhookLogsDto } from './dto/query-webhook-logs.dto';
 import { redactSecrets, WEBHOOK_LOG_STATUS } from './platform.constants';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 export interface WebhookLogInput {
   source?: string;
@@ -59,11 +60,11 @@ export class WebhookLogService {
     if (query.eventType) where.event_type = query.eventType;
     if (query.status) where.status = query.status;
     if (query.from && query.to) {
-      where.created_at = Between(new Date(query.from), new Date(query.to));
+      where.created_at = Between(parsePlatformInstant(query.from), parsePlatformInstant(query.to));
     } else if (query.from) {
-      where.created_at = MoreThanOrEqual(new Date(query.from));
+      where.created_at = MoreThanOrEqual(parsePlatformInstant(query.from));
     } else if (query.to) {
-      where.created_at = LessThan(new Date(query.to));
+      where.created_at = LessThan(parsePlatformInstant(query.to));
     }
 
     // Keyset path: no COUNT, O(limit) — required at tens of millions of rows.

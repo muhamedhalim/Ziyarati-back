@@ -1168,12 +1168,27 @@ export class AiToolDispatchService {
     if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return { success: false, error: 'date must be YYYY-MM-DD.' };
     }
+    // Slot length = the duration of the services being booked (resolved
+    // server-side from `serviceIds`), so the gap between appointments is the
+    // service duration with no per-staff buffer. An explicit `slotMinutes`
+    // still wins for callers that already know it.
+    const checkServiceIds = Array.isArray(args.serviceIds)
+      ? args.serviceIds.filter((s): s is string => typeof s === 'string')
+      : [];
     return this.run(
       ctx,
       AI_TOOL.CHECK_AVAILABILITY,
       `check:${randomUUID()}`,
       args,
       async () => {
+        const serviceMinutes =
+          typeof args.slotMinutes === 'number'
+            ? args.slotMinutes
+            : await this.selectedServiceMinutes(
+                ctx.tenantId,
+                branchId,
+                checkServiceIds,
+              );
         // Same fallback contract as the public tool — one shared routine, so
         // the WhatsApp/staff channel can never regress to "unavailable, full
         // stop" while the widget offers alternatives.
@@ -1192,10 +1207,7 @@ export class AiToolDispatchService {
             branchId,
             requestedDate: date,
             daysAhead: args.daysAhead,
-            slotMinutes:
-              typeof args.slotMinutes === 'number'
-                ? args.slotMinutes
-                : undefined,
+            slotMinutes: serviceMinutes,
           },
         );
         return {

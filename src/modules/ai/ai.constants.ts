@@ -1,3 +1,5 @@
+import { platformMonth } from '../scheduling/timezone.util';
+
 /**
  * AI domain app-level constants.
  *
@@ -102,5 +104,5 @@ export const TERMINAL_HANDOVER_STATUSES: HandoverStatus[] = [
 
 /** Current billing period key, e.g. "2026-06". */
 export function currentPeriodMonth(date: Date = new Date()): string {
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+  return platformMonth(date);
 }

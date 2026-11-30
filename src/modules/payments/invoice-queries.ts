@@ -13,6 +13,7 @@ import {
   type InvoiceAgingBucket,
   type QueryInvoicesDto,
 } from './dto/query-invoices.dto';
+import { PLATFORM_TIME_ZONE, parseInstantInZone } from '../scheduling/timezone.util';
 
 /** Anything with a Postgres `query(sql, params)` — a DataSource, an EntityManager. */
 interface Db {
@@ -138,7 +139,7 @@ function buildWhere(
   tenantId: string,
   query: Partial<QueryInvoicesDto>,
   scope: BranchScope,
-  timezone: string = 'UTC',
+  timezone: string = PLATFORM_TIME_ZONE,
 ): { where: string; params: unknown[] } {
   const params: unknown[] = [tenantId];
   const ph = (v: unknown): string => {
@@ -172,8 +173,13 @@ function buildWhere(
   }
   if (query.staffId) w.push(`i."staffId" = ${ph(query.staffId)}`);
   if (query.branchId) w.push(`i."branchId" = ${ph(query.branchId)}`);
-  if (query.from) w.push(`i."created_at" >= ${ph(new Date(query.from))}`);
-  if (query.to) w.push(`i."created_at" < ${ph(new Date(query.to))}`);
+  // A bound with `Z` / an offset is an exact instant; a date-only or zone-less
+  // bound is read on the CLINIC's calendar (so 2026-11-10 starts at Riyadh
+  // midnight, not at UTC midnight three hours earlier).
+  if (query.from)
+    w.push(`i."created_at" >= ${ph(parseInstantInZone(query.from, timezone))}`);
+  if (query.to)
+    w.push(`i."created_at" < ${ph(parseInstantInZone(query.to, timezone))}`);
   if (query.minTotal !== undefined)
     w.push(`i."total_amount" >= ${ph(query.minTotal)}`);
   if (query.maxTotal !== undefined)
@@ -212,7 +218,7 @@ export async function listInvoiceRows(
   tenantId: string,
   query: QueryInvoicesDto,
   scope: BranchScope,
-  timezone: string = 'UTC',
+  timezone: string = PLATFORM_TIME_ZONE,
 ): Promise<{
   data: InvoiceListRow[];
   total: number;

@@ -31,6 +31,7 @@ import {
   CampaignAuditService,
   CAMPAIGN_AUDIT_ACTION,
 } from './campaign-audit.service';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /**
  * Campaign lifecycle (operator intent) + the produce side of execution.
@@ -68,7 +69,7 @@ export class CampaignExecutionService {
     const campaign = await this.loadOwned(tenantId, id);
     this.assertLifecycle(campaign.lifecycle, CampaignLifecycle.SCHEDULED);
 
-    const when = new Date(dto.scheduledAt);
+    const when = parsePlatformInstant(dto.scheduledAt);
     if (when.getTime() <= Date.now()) {
       throw new AppError(ErrorCode.BAD_REQUEST, {
         message: 'scheduledAt must be in the future',

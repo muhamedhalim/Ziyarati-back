@@ -13,6 +13,7 @@ import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
 import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
 import { NotificationLogFilterDto } from './dto/notification-log-filter.dto';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 export interface RecordLogInput {
   templateId?: string;
@@ -130,11 +131,11 @@ export class NotificationLogService {
     if (filter.scheduledNotificationId)
       where.scheduled_notification_id = filter.scheduledNotificationId;
     if (filter.from && filter.to) {
-      where.created_at = Between(new Date(filter.from), new Date(filter.to));
+      where.created_at = Between(parsePlatformInstant(filter.from), parsePlatformInstant(filter.to));
     } else if (filter.from) {
-      where.created_at = MoreThanOrEqual(new Date(filter.from));
+      where.created_at = MoreThanOrEqual(parsePlatformInstant(filter.from));
     } else if (filter.to) {
-      where.created_at = LessThan(new Date(filter.to));
+      where.created_at = LessThan(parsePlatformInstant(filter.to));
     }
 
     // A WhatsApp attempt's row names the WhatsApp template in `template_id` and

@@ -43,6 +43,10 @@ import {
   totalMinutes,
 } from './scheduling.constants';
 import {
+  PLATFORM_TIME_ZONE,
+  isZonelessIso,
+  parseInstantInZone,
+  resolveZone,
   safeZone,
   zonedDayBoundsUtc,
   zonedHhmmToUtc,
@@ -109,15 +113,11 @@ export interface AssertBookableOptions {
    * validate the SAME ids against the SAME tenant immediately before calling
    * here). Optional and additive: a caller that doesn't pass these keeps
    * today's behaviour exactly — `evaluate` loads them itself, as before.
-   * Only `branch.timezone` / `staff.is_available_for_booking` /
-   * `staff.booking_buffer_minutes` are read from these, so any fetch shape
-   * that includes those three fields is sufficient.
+   * Only `branch.timezone` / `staff.is_available_for_booking` are read from
+   * these, so any fetch shape that includes those two fields is sufficient.
    */
   preloadedBranch?: Pick<Branch, 'timezone'>;
-  preloadedStaff?: Pick<
-    StaffProfile,
-    'is_available_for_booking' | 'booking_buffer_minutes'
-  >;
+  preloadedStaff?: Pick<StaffProfile, 'is_available_for_booking'>;
   /**
    * GAP-05 — "nothing is configured for this day" means NOT bookable, regardless
    * of the clinic's `enforce_staff_working_hours`. Set for the anonymous public
@@ -144,16 +144,6 @@ interface OccupancyOptions {
   staffId?: string;
   excludeAppointmentId?: string;
   manager?: EntityManager;
-  /**
-   * Minutes of gap `StaffProfile.booking_buffer_minutes` requires around each
-   * existing occupying appointment (AIE-A04) — expands EACH occupying
-   * appointment's window to `[start_at - buffer, end_at + buffer)` before
-   * testing overlap, so a new booking cannot land closer than `buffer`
-   * minutes to an existing one. Only meaningful with a `staffId` (the buffer
-   * is a per-staff setting); ignored for the branch-level (no `staffId`)
-   * facet, which has no single buffer to apply.
-   */
-  bufferMinutes?: number;
 }
 
 /**
@@ -274,7 +264,7 @@ export class AvailabilityService {
 
   async check(tenantId: string, q: AvailabilityQueryDto) {
     this.requireFields(q, ['staffId', 'startTime', 'endTime']);
-    const { start, end } = this.window(q);
+    const { start, end } = this.window(q, await this.inputZone(tenantId, q));
     const result = await this.evaluate(
       tenantId,
       q.branchId,
@@ -290,7 +280,7 @@ export class AvailabilityService {
 
   async validate(tenantId: string, q: AvailabilityQueryDto) {
     this.requireFields(q, ['staffId', 'startTime', 'endTime']);
-    const { start, end } = this.window(q);
+    const { start, end } = this.window(q, await this.inputZone(tenantId, q));
     const result = await this.evaluate(
       tenantId,
       q.branchId,
@@ -340,10 +330,7 @@ export class AvailabilityService {
     q: AvailabilityQueryDto,
     opts: { notBefore?: Date },
     zone: string,
-    staff: Pick<
-      StaffProfile,
-      'is_available_for_booking' | 'booking_buffer_minutes'
-    >,
+    staff: Pick<StaffProfile, 'is_available_for_booking'>,
     pre?: RangePreload,
   ): Promise<DayWindows> {
     const dateStr = q.date!; // interpreted as the branch's LOCAL calendar date
@@ -398,7 +385,7 @@ export class AvailabilityService {
             zone,
             pre,
           ),
-          this.busyFromPreload(dayStart, dayEnd, staff.booking_buffer_minutes, pre),
+          this.busyFromPreload(dayStart, dayEnd, pre),
         ]
       : await Promise.all([
           this.computePositiveWindows(
@@ -416,7 +403,6 @@ export class AvailabilityService {
             q.staffId!,
             dayStart,
             dayEnd,
-            staff.booking_buffer_minutes,
           ),
         ]);
 
@@ -506,8 +492,7 @@ export class AvailabilityService {
    *
    * There is no second availability implementation here: this loops over the
    * same `computeDay()` that `windows()` uses, so every rule (schedule ∩ branch
-   * hours, holidays, time off, blocked periods, occupancy, per-staff buffer,
-   * service duration) applies identically and cannot drift. The only
+   * hours, holidays, time off, blocked periods, occupancy, service duration) applies identically and cannot drift. The only
    * difference is WHERE the facts come from: one read per source for the whole
    * range (see `preloadRange`) instead of one per day.
    *
@@ -559,7 +544,6 @@ export class AvailabilityService {
           dates[0],
           dates[dates.length - 1],
           zone,
-          staff.booking_buffer_minutes,
         )
       : undefined;
 
@@ -674,9 +658,8 @@ export class AvailabilityService {
     this.requireFields(q, ['date']);
     const branch = await this.refs.getBranch(tenantId, q.branchId);
     const zone = safeZone(branch.timezone);
-    const staff = q.staffId
-      ? await this.refs.getStaff(tenantId, q.staffId)
-      : undefined;
+    // Kept for its tenant-scoped 404 on an unknown staff id.
+    if (q.staffId) await this.refs.getStaff(tenantId, q.staffId);
 
     const dateStr = q.date!; // branch LOCAL calendar date
     const { dayStart, dayEnd } = zonedDayBoundsUtc(dateStr, zone);
@@ -692,7 +675,6 @@ export class AvailabilityService {
       ),
       this.findOccupying(tenantId, q.branchId, dayStart, dayEnd, {
         staffId: q.staffId,
-        bufferMinutes: staff?.booking_buffer_minutes,
       }),
     ]);
 
@@ -813,7 +795,6 @@ export class AvailabilityService {
         staffId,
         excludeAppointmentId: opts.excludeAppointmentId,
         manager: opts.manager,
-        bufferMinutes: staff.booking_buffer_minutes,
       }),
       this.computePositiveWindows(
         tenantId,
@@ -1033,7 +1014,6 @@ export class AvailabilityService {
     fromYmd: string,
     toYmd: string,
     zone: string,
-    bufferMinutes?: number,
   ): Promise<RangePreload> {
     const rangeStart = zonedDayBoundsUtc(fromYmd, zone).dayStart;
     const rangeEnd = zonedDayBoundsUtc(toYmd, zone).dayEnd;
@@ -1062,7 +1042,6 @@ export class AvailabilityService {
         ),
         this.findOccupying(tenantId, branchId, rangeStart, rangeEnd, {
           staffId,
-          bufferMinutes,
         }),
       ]);
     return {
@@ -1108,10 +1087,8 @@ export class AvailabilityService {
   private busyFromPreload(
     dayStart: Date,
     dayEnd: Date,
-    bufferMinutes: number | undefined,
     pre: RangePreload,
   ): Interval[] {
-    const bufferMs = (bufferMinutes ?? 0) * 60_000;
     return [
       ...pre.blocked
         .filter((b) => b.start_time < dayEnd && b.end_time > dayStart)
@@ -1119,8 +1096,8 @@ export class AvailabilityService {
       ...pre.occupying
         .filter(
           (a) =>
-            a.start_at.getTime() < dayEnd.getTime() + bufferMs &&
-            a.end_at.getTime() > dayStart.getTime() - bufferMs,
+            a.start_at.getTime() < dayEnd.getTime() &&
+            a.end_at.getTime() > dayStart.getTime(),
         )
         .map((a) => ({ start: a.start_at, end: a.end_at })),
     ];
@@ -1132,7 +1109,6 @@ export class AvailabilityService {
     staffId: string,
     dayStart: Date,
     dayEnd: Date,
-    bufferMinutes?: number,
   ): Promise<Interval[]> {
     const [blocked, occupying] = await Promise.all([
       this.blockedService.findOverlapping(
@@ -1144,7 +1120,6 @@ export class AvailabilityService {
       ),
       this.findOccupying(tenantId, branchId, dayStart, dayEnd, {
         staffId,
-        bufferMinutes,
       }),
     ]);
     return [
@@ -1184,18 +1159,15 @@ export class AvailabilityService {
     const repo = opts.manager
       ? opts.manager.getRepository(Appointment)
       : this.appointments;
-    // AIE-A04: widen each occupying appointment's window by the staff's
-    // buffer on both sides — [start_at - buffer, end_at + buffer) — before
-    // testing overlap against [start, end). Equivalent to testing
-    // start_at < end + buffer AND end_at > start - buffer. A zero (or
-    // absent) buffer reduces to the original unbuffered comparison exactly.
-    const bufferMs =
-      (opts.staffId && opts.bufferMinutes ? opts.bufferMinutes : 0) * 60_000;
+    // Plain half-open overlap [start_at, end_at) ∩ [start, end): the gap between
+    // appointments is exactly the service duration (a back-to-back booking is
+    // legal), identical to the `appointments_no_overlap` DB constraint and to
+    // the slot lists.
     const where: FindOptionsWhere<Appointment> = {
       tenant: { id: tenantId },
       status: In(OCCUPYING_APPOINTMENT_STATUSES),
-      start_at: LessThan(new Date(end.getTime() + bufferMs)),
-      end_at: MoreThan(new Date(start.getTime() - bufferMs)),
+      start_at: LessThan(end),
+      end_at: MoreThan(start),
     };
     if (opts.staffId) where.staff = { id: opts.staffId };
     else where.branch = { id: branchId };
@@ -1203,9 +1175,32 @@ export class AvailabilityService {
     return repo.find({ where });
   }
 
-  private window(q: AvailabilityQueryDto): { start: Date; end: Date } {
-    const start = new Date(q.startTime!);
-    const end = new Date(q.endTime!);
+  /**
+   * The branch's IANA zone, looked up only when a bound is zone-less (the
+   * common offset-bearing call pays nothing). Unknown branch → platform zone;
+   * `evaluate` then 404s on its own.
+   */
+  private async inputZone(
+    tenantId: string,
+    q: AvailabilityQueryDto,
+  ): Promise<string> {
+    if (!isZonelessIso(q.startTime ?? '') && !isZonelessIso(q.endTime ?? '')) {
+      return PLATFORM_TIME_ZONE;
+    }
+    try {
+      const branch = await this.refs.getBranch(tenantId, q.branchId);
+      return resolveZone(branch.timezone);
+    } catch {
+      return PLATFORM_TIME_ZONE;
+    }
+  }
+
+  private window(
+    q: AvailabilityQueryDto,
+    zone: string = PLATFORM_TIME_ZONE,
+  ): { start: Date; end: Date } {
+    const start = parseInstantInZone(q.startTime!, zone);
+    const end = parseInstantInZone(q.endTime!, zone);
     if (
       Number.isNaN(start.getTime()) ||
       Number.isNaN(end.getTime()) ||

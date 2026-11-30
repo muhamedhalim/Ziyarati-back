@@ -151,12 +151,12 @@ describe('SalesActivityService.create', () => {
 describe('SalesActivityService.list', () => {
   const q = (over: Record<string, unknown> = {}) => ({ page: 1, limit: 20, offset: () => 0, ...over }) as any;
 
-  it('`to` is an inclusive day: the upper bound is the start of the NEXT day (UTC)', async () => {
+  it('`to` is an inclusive day: the upper bound is the start of the NEXT Saudi day', async () => {
     const t = build();
     await t.service.list('e1', q({ from: '2026-09-01', to: '2026-09-30' }));
     const rows = t.statements.find((s) => /ORDER BY a\.occurred_at DESC/.test(s.sql))!;
-    expect(rows.params).toContain('2026-09-01T00:00:00.000Z');
-    expect(rows.params).toContain('2026-10-01T00:00:00.000Z');
+    expect(rows.params).toContain('2026-08-31T21:00:00.000Z'); // 00:00 Riyadh on 1 Sep
+    expect(rows.params).toContain('2026-09-30T21:00:00.000Z'); // 00:00 Riyadh on 1 Oct
   });
 
   it('rejects an impossible date and an inverted range', async () => {

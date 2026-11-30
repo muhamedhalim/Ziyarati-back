@@ -27,6 +27,7 @@ import {
   PATIENT_ACTION_LINK_RESOLVE_THROTTLE,
 } from './patient-action.constants';
 import { WaitlistOfferService } from '../waitlist/waitlist-offer.service';
+import { resolveZone, zonedYmd } from '../scheduling/timezone.util';
 
 /**
  * Spec 014 (Clinic Platform Completion) — T031 (US1), contracts/
@@ -140,11 +141,17 @@ export class PatientActionController {
       // client can offer another time immediately rather than making the
       // patient re-open the link.
       if (err instanceof AppError && err.statusCode === HttpStatus.CONFLICT) {
+        // "Today" is the clinic's calendar day (not UTC's): between 00:00 and
+        // 03:00 Riyadh time the UTC date is still yesterday.
+        const clinicZone = resolveZone(
+          link.appointment?.branch?.timezone,
+          link.appointment?.booked_timezone,
+        );
         const fresh = await this.reschedule.getAvailability(
           link.tenant.id,
           link.appointment,
-          new Date().toISOString().slice(0, 10),
-          new Date(Date.now() + 14 * 24 * 3600_000).toISOString().slice(0, 10),
+          zonedYmd(new Date(), clinicZone),
+          zonedYmd(new Date(Date.now() + 14 * 24 * 3600_000), clinicZone),
         );
         throw new AppError(err.code, {
           message: err.message,

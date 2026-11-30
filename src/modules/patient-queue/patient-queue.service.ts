@@ -1164,13 +1164,13 @@ export class PatientQueueService {
       // Each entry is judged against ITS branch's local day, not the DB
       // server's CURRENT_DATE: a UTC sweep must not close a UTC-minus branch's
       // live evening queue, nor leave a UTC-plus branch's yesterday open. An
-      // unknown zone name degrades to UTC (like `safeZone`) instead of
+      // unknown zone name degrades to Asia/Riyadh (like `safeZone`) instead of
       // aborting the whole sweep.
       .where(
         `state IN (:...unresolved) AND business_date < (
           SELECT (now() AT TIME ZONE COALESCE(
             (SELECT z.name FROM pg_timezone_names z WHERE z.name = b.timezone LIMIT 1),
-            'UTC'
+            'Asia/Riyadh'
           ))::date
           FROM branches b WHERE b.id = "queue_entries"."branchId"
         )`,

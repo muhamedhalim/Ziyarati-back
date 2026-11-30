@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DataSource } from 'typeorm';
-import { zonedParts } from '../scheduling/timezone.util';
+import { PLATFORM_TIME_ZONE, zonedParts } from '../scheduling/timezone.util';
 
 import {
   CUSTOMER_EVENT,
@@ -117,7 +117,7 @@ export class BirthdayGreetingSweepService {
         break;
       }
       try {
-        const clock = localClock(now, tenant.tz || 'UTC');
+        const clock = localClock(now, tenant.tz || PLATFORM_TIME_ZONE);
         if (clock.hour !== BIRTHDAY_SEND_LOCAL_HOUR) continue;
         if (!(await this.isEntitled(tenant.id))) continue;
         result.processed += 1;

@@ -4,7 +4,6 @@ import { AppError, ErrorCode } from '../../common/errors';
 import {
   currentSalesPeriod,
   parseSalesPeriod,
-  salesPeriodOf,
 } from './sales-period.util';
 import type { SalesPeriod } from './sales-period.util';
 import { SALES_TARGET_RANGE_MAX_MONTHS } from './platform-sales.constants';
@@ -95,18 +94,23 @@ export function salesPeriodsBetween(from: string, to: string): SalesPeriod[] {
     });
   }
   const out: SalesPeriod[] = [];
-  let cursor = a.start;
-  while (cursor.getTime() <= b.start.getTime()) {
-    out.push(parseSalesPeriod(salesPeriodOf(cursor)));
+  // Walk the `YYYY-MM` labels themselves: a period's start is a Riyadh-midnight
+  // instant, so stepping it with UTC month arithmetic would revisit a month.
+  let [y, m] = a.period.split('-').map(Number);
+  const [by, bm] = b.period.split('-').map(Number);
+  while (y < by || (y === by && m <= bm)) {
+    out.push(parseSalesPeriod(`${y}-${String(m).padStart(2, '0')}`));
     if (out.length > SALES_TARGET_RANGE_MAX_MONTHS) {
       throw new AppError(ErrorCode.VALIDATION_ERROR, {
         message: `A range may cover at most ${SALES_TARGET_RANGE_MAX_MONTHS} months`,
         publicContext: { field: 'to' },
       });
     }
-    cursor = new Date(
-      Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 1),
-    );
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
   }
   return out;
 }

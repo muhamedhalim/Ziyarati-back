@@ -3,6 +3,11 @@ import {
   ValidationArguments,
   ValidationOptions,
 } from 'class-validator';
+import {
+  PLATFORM_TIME_ZONE,
+  platformToday,
+  zonedDayBoundsUtc,
+} from '../../modules/scheduling/timezone.util';
 
 const TIME_OF_DAY = /^\d{2}:\d{2}(?::\d{2})?$/;
 
@@ -73,12 +78,13 @@ export function IsPastOrTodayDate(
         validate: (value: unknown) => {
           const ms = instant(value);
           if (ms === null) return true; // format is IsISO8601's job
-          const endOfTodayUtc = Date.UTC(
-            new Date().getUTCFullYear(),
-            new Date().getUTCMonth(),
-            new Date().getUTCDate() + 1,
-          );
-          return ms < endOfTodayUtc && new Date(ms).getUTCFullYear() >= minYear;
+          // "Today" is the Saudi calendar day, not the UTC one: between 00:00 and
+          // 03:00 Riyadh time a UTC "today" is still yesterday.
+          const endOfToday = zonedDayBoundsUtc(
+            platformToday(),
+            PLATFORM_TIME_ZONE,
+          ).dayEnd.getTime();
+          return ms < endOfToday && new Date(ms).getUTCFullYear() >= minYear;
         },
       },
     });

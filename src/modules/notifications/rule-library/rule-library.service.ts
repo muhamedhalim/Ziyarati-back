@@ -26,6 +26,7 @@ import {
   RuleLibraryDef,
 } from './rule-library.catalog';
 import { ConfigureLibraryRuleDto } from './configure-library-rule.dto';
+import { resolveZone } from '../../scheduling/timezone.util';
 
 /** One thing standing between a rule and being switched on. */
 export interface EnableBlocker {
@@ -268,20 +269,13 @@ export class NotificationRuleLibraryService {
     }
   }
 
-  /** The clinic's IANA timezone, or UTC when none is set / it is not a real zone. */
+  /** The clinic's IANA timezone, or Asia/Riyadh when none is set / it is not a real zone. */
   async timezoneOf(tenantId: string): Promise<string> {
     const tenant = await this.tenants.findOne({
       where: { id: tenantId },
       select: { id: true, default_timezone: true },
     });
-    const tz = tenant?.default_timezone?.trim();
-    if (!tz) return 'UTC';
-    try {
-      new Intl.DateTimeFormat('en-US', { timeZone: tz });
-      return tz;
-    } catch {
-      return 'UTC';
-    }
+    return resolveZone(tenant?.default_timezone?.trim());
   }
 
   /** Record that a rule scheduled something (or failed to). Never throws. */

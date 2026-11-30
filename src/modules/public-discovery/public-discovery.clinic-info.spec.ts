@@ -194,6 +194,57 @@ describe('PublicDiscoveryService.doctorSchedule', () => {
     expect(res.note).toContain('not free time');
   });
 
+  it('lists BOTH shifts of a split day on one weekday, in time order, each clipped to branch hours', async () => {
+    const { service } = build({
+      pairing: pairingOk,
+      profile: [{ id: DOCTOR, name: 'Dr X', title: null }],
+      // Sunday 08:00-12:00 and 16:00-20:00 (two staff_schedules rows). The SQL
+      // clips each row against the branch window independently, so the second
+      // arrives already shortened to the branch close (19:00).
+      schedule: [
+        { day_of_week: 0, start_time: '08:00:00', end_time: '12:00:00' },
+        { day_of_week: 0, start_time: '16:00:00', end_time: '19:00:00' },
+        { day_of_week: 2, start_time: '09:00:00', end_time: '13:00:00' },
+      ],
+    });
+
+    const res = await service.doctorSchedule(TENANT, BRANCH, DOCTOR);
+
+    expect(res.weekly).toEqual([
+      {
+        dayOfWeek: 0,
+        day: 'Sunday',
+        hours: [
+          { start: '08:00', end: '12:00' },
+          { start: '16:00', end: '19:00' },
+        ],
+      },
+      {
+        dayOfWeek: 2,
+        day: 'Tuesday',
+        hours: [{ start: '09:00', end: '13:00' }],
+      },
+    ]);
+  });
+
+  it('keeps the other shift when one shift of the day falls outside the branch hours', async () => {
+    const { service } = build({
+      pairing: pairingOk,
+      profile: [{ id: DOCTOR, name: 'Dr X', title: null }],
+      schedule: [
+        { day_of_week: 4, start_time: '08:00:00', end_time: '12:00:00' },
+        // Evening shift entirely after branch close -> collapsed to empty by LEAST/GREATEST.
+        { day_of_week: 4, start_time: '20:00:00', end_time: '19:00:00' },
+      ],
+    });
+
+    const res = await service.doctorSchedule(TENANT, BRANCH, DOCTOR);
+
+    expect(res.weekly).toEqual([
+      { dayOfWeek: 4, day: 'Thursday', hours: [{ start: '08:00', end: '12:00' }] },
+    ]);
+  });
+
   it('drops a day where the roster and the branch hours do not overlap', async () => {
     const { service } = build({
       pairing: pairingOk,

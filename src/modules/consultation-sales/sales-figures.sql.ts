@@ -1,4 +1,5 @@
 import { fromCents, toCents } from '../../common/utils/money.util';
+import { PLATFORM_TIME_ZONE } from '../scheduling/timezone.util';
 
 /**
  * Gross Sales, Discounts and Net Sales — the ONE implementation (spec 018,
@@ -172,7 +173,7 @@ export async function querySalesBreakdown(
 ): Promise<SalesFigureRow[]> {
   const byLine = dimension === 'service';
   const granularity = options.granularity ?? 'day';
-  const tz = options.timezone ?? 'UTC';
+  const tz = options.timezone ?? PLATFORM_TIME_ZONE;
 
   const keyed: Record<SalesDimension, { select: string; join: string; group: string }> =
     {

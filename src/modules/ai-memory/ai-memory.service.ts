@@ -9,6 +9,7 @@ import { AI_EMBEDDING_PROVIDER } from '../ai/providers/ai-provider.interface';
 import type { AiEmbeddingProvider } from '../ai/providers/ai-provider.interface';
 import { AiMemoryVectorService } from './ai-memory-vector.service';
 import { RememberDto, RecallDto, MemoryFilterDto } from './dto/memory.dto';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 export interface RecalledMemory {
   id: string;
@@ -51,7 +52,7 @@ export class AiMemoryService {
         content: dto.content,
         importance: dto.importance ?? 1,
         metadata: dto.metadata,
-        expires_at: dto.expiresAt ? new Date(dto.expiresAt) : undefined,
+        expires_at: dto.expiresAt ? parsePlatformInstant(dto.expiresAt) : undefined,
       }),
     );
     await this.embedMemory(tenantId, memory).catch((err) =>

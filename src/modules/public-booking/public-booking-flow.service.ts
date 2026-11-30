@@ -31,6 +31,7 @@ import {
   PublicBookingContext,
   PublicBookingContextService,
 } from './public-booking-context.service';
+import { resolveZone } from '../scheduling/timezone.util';
 
 /** A guest principal shaped exactly like the WS gateway's own (never
  *  elevated — `roles`/`permissions` stay empty). */
@@ -56,6 +57,8 @@ export interface ConfirmedBooking {
   paymentStatus: string;
   startAt: Date;
   endAt: Date;
+  /** IANA zone the appointment's wall-clock time is read in (the branch's; Asia/Riyadh by default). */
+  timezone: string;
   totalAmount: number | null;
   currency: string;
   hasInsurance: boolean;
@@ -418,6 +421,7 @@ export class PublicBookingFlowService {
       paymentStatus: appt.payment_status,
       startAt: appt.start_at,
       endAt: appt.end_at,
+      timezone: resolveZone(appt.booked_timezone, appt.branch?.timezone),
       totalAmount: appt.total_amount ?? null,
       currency: appt.currency,
       hasInsurance,

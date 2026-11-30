@@ -110,7 +110,7 @@ refused with `409 conflicted` releases its key.
 
 - customer: `full_name`, `phone`, `email`, `gender`, `date_of_birth`, `source`, `marketing_opt_in`, `is_active`
 - service: `name`, `description`, `durationMinutes`, `pricingType`, `basePrice`, `isActive`, `categoryId`
-- staff: `title`, `bio`, `isAvailableForBooking`, `bookingBufferMinutes` — **update / link only**. Staff are never created
+- staff: `title`, `bio`, `isAvailableForBooking` — **update / link only**. Staff are never created
   through the API (a person needs a login account created by the clinic); an
   unmatched staff record is queued for the clinic to review.
 - appointment: `startAt`, `endAt`, `staffId`, `customerId`, `branchId`, `serviceIds`, `notes` — plus the hints

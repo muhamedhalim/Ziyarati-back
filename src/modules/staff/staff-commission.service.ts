@@ -19,6 +19,11 @@ import { readAgreementInForce } from './compensation/compensation-earning';
 import { termValueUnits } from './compensation/compensation-calc';
 import { CreateCommissionDto } from './dto/create-commission.dto';
 import { CommissionSummaryQueryDto } from './dto/commission-summary.query.dto';
+import {
+  PLATFORM_TIME_ZONE,
+  parseInstantInZone,
+  platformMonthStartUtc,
+} from '../scheduling/timezone.util';
 
 /**
  * Staff commission RULES + computed earnings report.
@@ -143,10 +148,12 @@ export class StaffCommissionService {
     await this.assertStaff(tenantId, staffId);
 
     const now = new Date();
+    // Zone-less / date-only bounds are Saudi wall-clock; the default window is
+    // the current Saudi month.
     const from = query.from
-      ? new Date(query.from)
-      : new Date(now.getFullYear(), now.getMonth(), 1);
-    const to = query.to ? new Date(query.to) : now;
+      ? parseInstantInZone(query.from, PLATFORM_TIME_ZONE)
+      : platformMonthStartUtc(now);
+    const to = query.to ? parseInstantInZone(query.to, PLATFORM_TIME_ZONE) : now;
 
     const rules = await this.commissions.find({
       where: { staff: { id: staffId }, tenant: { id: tenantId } },

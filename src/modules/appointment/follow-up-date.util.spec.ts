@@ -37,9 +37,9 @@ describe('follow-up date helpers', () => {
       expect(localDateIn(instant, 'UTC')).toBe('2026-10-31');
     });
 
-    it('falls back to UTC for a missing or unknown zone', () => {
-      expect(localDateIn(instant, undefined)).toBe('2026-10-31');
-      expect(localDateIn(instant, 'Not/AZone')).toBe('2026-10-31');
+    it('falls back to Asia/Riyadh (not UTC) for a missing or unknown zone', () => {
+      expect(localDateIn(instant, undefined)).toBe('2026-11-01');
+      expect(localDateIn(instant, 'Not/AZone')).toBe('2026-11-01');
     });
   });
 

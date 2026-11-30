@@ -35,6 +35,7 @@ import {
   RETRYABLE_STATUSES,
   NotificationStatus,
 } from './notification.constants';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
@@ -107,7 +108,7 @@ export class NotificationSchedulerService {
         : undefined,
       recipient_type: dto.recipientType,
       recipient_id: dto.recipientId,
-      scheduled_at: new Date(dto.scheduledAt),
+      scheduled_at: parsePlatformInstant(dto.scheduledAt),
       status: NOTIFICATION_STATUS.SCHEDULED,
       source_ref: sourceRef,
       variables,
@@ -194,11 +195,11 @@ export class NotificationSchedulerService {
     if (filter.recipientType) where.recipient_type = filter.recipientType;
     if (filter.recipientId) where.recipient_id = filter.recipientId;
     if (filter.from && filter.to) {
-      where.scheduled_at = Between(new Date(filter.from), new Date(filter.to));
+      where.scheduled_at = Between(parsePlatformInstant(filter.from), parsePlatformInstant(filter.to));
     } else if (filter.from) {
-      where.scheduled_at = MoreThanOrEqual(new Date(filter.from));
+      where.scheduled_at = MoreThanOrEqual(parsePlatformInstant(filter.from));
     } else if (filter.to) {
-      where.scheduled_at = LessThan(new Date(filter.to));
+      where.scheduled_at = LessThan(parsePlatformInstant(filter.to));
     }
 
     const [data, total] = await this.scheduled.findAndCount({
@@ -295,7 +296,7 @@ export class NotificationSchedulerService {
         message: `A notification in status "${row.status}" cannot be rescheduled`,
       });
     }
-    row.scheduled_at = new Date(dto.scheduledAt);
+    row.scheduled_at = parsePlatformInstant(dto.scheduledAt);
     row.status = NOTIFICATION_STATUS.SCHEDULED;
     const saved = await this.scheduled.save(row);
     // Replace the old delayed job with one for the new time.

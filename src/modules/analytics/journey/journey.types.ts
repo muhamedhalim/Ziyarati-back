@@ -160,9 +160,9 @@ export interface JourneyStage {
 }
 
 export interface JourneyTimeBasis {
-  period: 'SCHEDULED_START_UTC_DAY';
+  period: 'SCHEDULED_START_CLINIC_DAY';
   localBuckets: 'SCHEDULED_START_LOCAL_TIME';
-  localTimezoneSource: 'BOOKED_ELSE_BRANCH_ELSE_UTC';
+  localTimezoneSource: 'BOOKED_ELSE_BRANCH_ELSE_PLATFORM';
 }
 
 export interface JourneyCounts {

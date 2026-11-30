@@ -23,6 +23,7 @@ import type {
   ListTrialMessagesQueryDto,
   TrialKind,
 } from './dto/list-trial-engagement.query.dto';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /** What the admin sees about one message — shared by the per-trial "last message" and the message log. */
 export interface TrialMessageView {
@@ -312,8 +313,8 @@ export class TrialEngagementAdminService {
   async listMessages(
     query: ListTrialMessagesQueryDto,
   ): Promise<TrialMessageLogPage> {
-    const from = query.from ? new Date(query.from) : null;
-    const to = query.to ? new Date(query.to) : null;
+    const from = query.from ? parsePlatformInstant(query.from) : null;
+    const to = query.to ? parsePlatformInstant(query.to) : null;
     if (from && to && from.getTime() > to.getTime()) {
       throw new AppError(ErrorCode.VALIDATION_ERROR, {
         message: '"from" must not be later than "to".',

@@ -19,6 +19,11 @@ import {
 } from './platform-sales.constants';
 import { SalesEmployeeService } from './sales-employee.service';
 import type { Paged, SalesActivityItem } from './sales.types';
+import {
+  PLATFORM_TIME_ZONE,
+  parsePlatformInstant,
+  zonedDayBoundsUtc,
+} from '../scheduling/timezone.util';
 
 const iso = (v: Date | string | null | undefined): string | null =>
   v ? new Date(v).toISOString() : null;
@@ -30,8 +35,8 @@ const invalid = (field: string, message: string): never => {
   });
 };
 
-/** A strict `YYYY-MM-DD` (rejects 2026-02-31) as the UTC instant its day starts. */
-function utcDayStart(day: string, field: string): Date {
+/** A strict `YYYY-MM-DD` (rejects 2026-02-31) as the UTC instant its SAUDI day starts. */
+function dayBounds(day: string, field: string): { dayStart: Date; dayEnd: Date } {
   const [y, m, d] = day.split('-').map(Number);
   const date = new Date(Date.UTC(y, m - 1, d));
   if (
@@ -42,7 +47,7 @@ function utcDayStart(day: string, field: string): Date {
   ) {
     invalid(field, `${field} must be a real calendar date`);
   }
-  return date;
+  return zonedDayBoundsUtc(day, PLATFORM_TIME_ZONE);
 }
 
 interface ActivityRow {
@@ -116,13 +121,12 @@ export class SalesActivityService {
     const params: unknown[] = [employeeId];
     const filters = ['a.sales_user_id = $1', 'a.deleted_at IS NULL'];
     if (query.from) {
-      params.push(utcDayStart(query.from, 'from').toISOString());
+      params.push(dayBounds(query.from, 'from').dayStart.toISOString());
       filters.push(`a.occurred_at >= $${params.length}::timestamptz`);
     }
     if (query.to) {
-      const next = utcDayStart(query.to, 'to');
-      next.setUTCDate(next.getUTCDate() + 1); // `to` is an inclusive day
-      params.push(next.toISOString());
+      // `to` is an inclusive Saudi day: the bound is the next day's start.
+      params.push(dayBounds(query.to, 'to').dayEnd.toISOString());
       filters.push(`a.occurred_at < $${params.length}::timestamptz`);
     }
     if (query.from && query.to && query.from > query.to) {
@@ -186,7 +190,7 @@ export class SalesActivityService {
       invalid('note', 'Note is too long');
     }
 
-    const occurredAt = new Date(dto.occurredAt);
+    const occurredAt = parsePlatformInstant(dto.occurredAt);
     const now = Date.now();
     if (Number.isNaN(occurredAt.getTime())) {
       invalid('occurredAt', 'occurredAt must be a valid date and time');

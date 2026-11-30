@@ -123,10 +123,7 @@ describe('AvailabilityService.assertBookable', () => {
       await expect(
         service.assertBookable(TENANT, BRANCH, STAFF, START, END, {
           preloadedBranch: { timezone: 'UTC' },
-          preloadedStaff: {
-            is_available_for_booking: true,
-            booking_buffer_minutes: 0,
-          },
+          preloadedStaff: { is_available_for_booking: true },
         }),
       ).resolves.toBeUndefined();
       expect(refs.getBranch).not.toHaveBeenCalled();
@@ -137,10 +134,7 @@ describe('AvailabilityService.assertBookable', () => {
       fullDaySlot();
       await expect(
         service.assertBookable(TENANT, BRANCH, STAFF, START, END, {
-          preloadedStaff: {
-            is_available_for_booking: false,
-            booking_buffer_minutes: 0,
-          },
+          preloadedStaff: { is_available_for_booking: false },
         }),
       ).rejects.toMatchObject({ code: ErrorCode.STAFF_NOT_AVAILABLE });
       // No `preloadedBranch` in this case — falls back to refs.getBranch,
@@ -273,20 +267,26 @@ describe('AvailabilityService.assertBookable', () => {
     });
   });
 
-  describe('booking buffer (AIE-A04)', () => {
-    // Confirmed inert before this fix: `booking_buffer_minutes` had zero
-    // references anywhere under src/modules/scheduling (structural check,
-    // repo-wide grep) and 0 of the 3 live-seeded staff carried a non-zero
-    // value (live DB check, evidence/environment-record.md). This suite is
-    // the runtime proof it is no longer inert, for both zero and positive
-    // values, without changing occupancy scope or any other rule.
+  describe('no per-staff buffer — spacing is the service duration', () => {
+    // The per-staff `booking_buffer_minutes` was removed: the gap between two
+    // appointments is exactly the duration of the booked service, so the
+    // occupancy test is the plain half-open overlap that the
+    // `appointments_no_overlap` DB constraint and the slot lists already use.
 
-    it('buffer = 0 (default): the occupancy query is unchanged — exact start/end bounds, no widening', async () => {
+    it('queries occupancy with the exact [start, end) bounds — nothing widened', async () => {
+      fullDaySlot();
+      await assert();
+      const where = appointments.find.mock.calls[0][0].where;
+      expect(where.start_at.value).toEqual(END);
+      expect(where.end_at.value).toEqual(START);
+    });
+
+    it('ignores a legacy non-zero buffer still stored on the staff row', async () => {
       fullDaySlot();
       refs.getStaff.mockResolvedValueOnce({
         id: STAFF,
         is_available_for_booking: true,
-        booking_buffer_minutes: 0,
+        booking_buffer_minutes: 30,
       });
       await assert();
       const where = appointments.find.mock.calls[0][0].where;
@@ -294,72 +294,27 @@ describe('AvailabilityService.assertBookable', () => {
       expect(where.end_at.value).toEqual(START);
     });
 
-    it('buffer > 0: the occupancy query widens the comparison bounds by the buffer on both sides', async () => {
+    it('allows a booking that starts exactly when the previous one ends (back-to-back)', async () => {
       fullDaySlot();
-      refs.getStaff.mockResolvedValueOnce({
-        id: STAFF,
-        is_available_for_booking: true,
-        booking_buffer_minutes: 15,
-      });
-      await assert();
-      const where = appointments.find.mock.calls[0][0].where;
-      expect(where.start_at.value).toEqual(
-        new Date(END.getTime() + 15 * 60_000),
-      );
-      expect(where.end_at.value).toEqual(
-        new Date(START.getTime() - 15 * 60_000),
-      );
+      // A real DB excludes a row ending exactly at START (end_at > START is
+      // false), so the scripted result is empty.
+      appointments.find.mockResolvedValueOnce([]);
+      await expect(assert()).resolves.toBeUndefined();
     });
 
-    it('rejects a new booking starting exactly when a prior appointment for the SAME staff ends, if the buffer requires a gap (adjacent appointment)', async () => {
+    it('still rejects a genuine overlap', async () => {
       fullDaySlot();
-      refs.getStaff.mockResolvedValueOnce({
-        id: STAFF,
-        is_available_for_booking: true,
-        booking_buffer_minutes: 10,
-      });
-      // Prior appointment ends exactly at START — zero gap, no overlap under
-      // the OLD (unbuffered) rule, but inside the buffered window now.
-      const priorEnd = START;
-      const priorStart = new Date(START.getTime() - 30 * 60_000);
       appointments.find.mockResolvedValueOnce([
-        { id: 'occ-1', start_at: priorStart, end_at: priorEnd },
+        {
+          id: 'occ-1',
+          start_at: new Date(START.getTime() - 10 * 60_000),
+          end_at: new Date(START.getTime() + 10 * 60_000),
+        },
       ]);
       await expect(assert()).rejects.toMatchObject({
         code: ErrorCode.STAFF_NOT_AVAILABLE,
         publicContext: { reasonCodes: [BookabilityReason.OCCUPIED] },
       });
-    });
-
-    it('does NOT widen the query bounds at buffer = 0 — the mock repo (which does not itself filter by WHERE) still resolves as unavailable only because the response is scripted; the real DB proof of "adjacent, zero-gap, unaffected at buffer=0" is a live-Postgres query, see evidence/booking-buffer-runtime-probe.md', async () => {
-      fullDaySlot();
-      refs.getStaff.mockResolvedValueOnce({
-        id: STAFF,
-        is_available_for_booking: true,
-        booking_buffer_minutes: 0,
-      });
-      appointments.find.mockResolvedValueOnce([]); // simulates the real DB finding no overlap at buffer=0
-      await expect(assert()).resolves.toBeUndefined();
-      const where = appointments.find.mock.calls[0][0].where;
-      // The bounds actually sent to the DB are unwidened — matches the first
-      // test in this block; a real Postgres row ending exactly at START
-      // fails `end_at > start` (START > START is false) and is correctly
-      // excluded, which only the live probe can prove end-to-end.
-      expect(where.start_at.value).toEqual(END);
-      expect(where.end_at.value).toEqual(START);
-    });
-
-    it('is platform-wide, not AI-specific: assertBookable is the one gate every booking source (reception, AI, WhatsApp, integration) calls through, and this test exercises it with no channel/source parameter at all', async () => {
-      fullDaySlot();
-      refs.getStaff.mockResolvedValueOnce({
-        id: STAFF,
-        is_available_for_booking: true,
-        booking_buffer_minutes: 20,
-      });
-      await assert();
-      // No AI-specific branch, flag, or parameter exists on assertBookable —
-      // the buffer widening happens unconditionally inside findOccupying.
-      expect(appointments.find).toHaveBeenCalled();
     });
   });
 

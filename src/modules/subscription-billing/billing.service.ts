@@ -33,6 +33,7 @@ import {
 import { PaymentMethodService } from './payment-method.service';
 import { chargeClaimBlocks, chargeClaimFree } from './charge-claim';
 import { PlanFitService } from './plan-fit.service';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /** Optional fields a caller sets when it issues an invoice (all NULL on a legacy invoice). */
 export interface GenerateInvoiceExtra {
@@ -327,11 +328,11 @@ export class BillingService {
     };
     if (query.status) where.status = query.status;
     if (query.from && query.to) {
-      where.issued_at = Between(new Date(query.from), new Date(query.to));
+      where.issued_at = Between(parsePlatformInstant(query.from), parsePlatformInstant(query.to));
     } else if (query.from) {
-      where.issued_at = MoreThanOrEqual(new Date(query.from));
+      where.issued_at = MoreThanOrEqual(parsePlatformInstant(query.from));
     } else if (query.to) {
-      where.issued_at = LessThan(new Date(query.to));
+      where.issued_at = LessThan(parsePlatformInstant(query.to));
     }
 
     const [data, total] = await this.invoices.findAndCount({

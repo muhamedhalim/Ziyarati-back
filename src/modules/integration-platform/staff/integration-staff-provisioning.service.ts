@@ -203,7 +203,6 @@ export class IntegrationStaffProvisioningService {
           roleSlug: dto.roleSlug,
           title: asString(profile.title),
           bio: asString(profile.bio),
-          bookingBufferMinutes: asNumber(profile.bookingBufferMinutes),
           isAvailableForBooking: asBoolean(profile.isAvailableForBooking),
           branchIds: dto.branchIds,
           primaryBranchId: dto.primaryBranchId,
@@ -414,9 +413,6 @@ function normalizeEmail(v: unknown): string | null {
 }
 function asString(v: unknown): string | undefined {
   return typeof v === 'string' ? v : undefined;
-}
-function asNumber(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
 }
 function asBoolean(v: unknown): boolean | undefined {
   return typeof v === 'boolean' ? v : undefined;

@@ -28,6 +28,7 @@ import {
   SETTLEMENT_MODE,
   TRANSACTION_TYPE,
 } from './payments.constants';
+import { platformToday } from '../scheduling/timezone.util';
 
 /**
  * The ONE implementation of "issue a patient invoice for a visit" and "record
@@ -243,7 +244,7 @@ export async function nextInvoiceNumber(
     [tenantId],
   );
   const seq = Number(rows[0]?.seq ?? 1);
-  const year = new Date().getFullYear();
+  const year = platformToday().slice(0, 4);
   return `INV-${year}-${String(seq).padStart(6, '0')}`;
 }
 

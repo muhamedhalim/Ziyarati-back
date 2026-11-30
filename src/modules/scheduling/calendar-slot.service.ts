@@ -39,8 +39,8 @@ export class CalendarSlotService {
     await this.refs.assertBranch(tenantId, dto.branchId);
     await this.refs.assertStaff(tenantId, dto.staffId);
 
-    const start = new Date(dto.startTime);
-    const end = new Date(dto.endTime);
+    const start = await this.refs.parseInstant(tenantId, dto.branchId, dto.startTime);
+    const end = await this.refs.parseInstant(tenantId, dto.branchId, dto.endTime);
     this.assertRange(start, end);
 
     return this.slots.save(
@@ -70,8 +70,13 @@ export class CalendarSlotService {
       await this.refs.assertStaff(tenantId, dto.staffId);
       slot.staff = { id: dto.staffId } as StaffProfile;
     }
-    if (dto.startTime) slot.start_time = new Date(dto.startTime);
-    if (dto.endTime) slot.end_time = new Date(dto.endTime);
+    const zoneBranchId = dto.branchId ?? slot.branch?.id;
+    if (dto.startTime) {
+      slot.start_time = await this.refs.parseInstant(tenantId, zoneBranchId, dto.startTime);
+    }
+    if (dto.endTime) {
+      slot.end_time = await this.refs.parseInstant(tenantId, zoneBranchId, dto.endTime);
+    }
     if (dto.isAvailable !== undefined) slot.is_available = dto.isAvailable;
 
     this.assertRange(slot.start_time, slot.end_time);
@@ -105,12 +110,18 @@ export class CalendarSlotService {
     if (filter.branchId) where.branch = { id: filter.branchId };
     if (filter.staffId) where.staff = { id: filter.staffId };
     if (filter.isAvailable !== undefined) where.is_available = filter.isAvailable;
-    if (filter.from && filter.to) {
-      where.start_time = Between(new Date(filter.from), new Date(filter.to));
-    } else if (filter.from) {
-      where.start_time = MoreThanOrEqual(new Date(filter.from));
-    } else if (filter.to) {
-      where.start_time = LessThan(new Date(filter.to));
+    const from = filter.from
+      ? await this.refs.parseInstant(tenantId, filter.branchId, filter.from)
+      : undefined;
+    const to = filter.to
+      ? await this.refs.parseInstant(tenantId, filter.branchId, filter.to)
+      : undefined;
+    if (from && to) {
+      where.start_time = Between(from, to);
+    } else if (from) {
+      where.start_time = MoreThanOrEqual(from);
+    } else if (to) {
+      where.start_time = LessThan(to);
     }
 
     const [data, total] = await this.slots.findAndCount({

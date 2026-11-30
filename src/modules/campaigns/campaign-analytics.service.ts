@@ -8,6 +8,7 @@ import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
 
 import { CampaignAnalyticsFilterDto } from './dto/campaign-analytics-filter.dto';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /**
  * Campaign reporting & performance analytics.
@@ -231,10 +232,10 @@ export class CampaignAnalyticsService {
       qb.andWhere('campaign.type = :type', { type: filter.type });
     if (filter.from)
       qb.andWhere('campaign.created_at >= :from', {
-        from: new Date(filter.from),
+        from: parsePlatformInstant(filter.from),
       });
     if (filter.to)
-      qb.andWhere('campaign.created_at < :to', { to: new Date(filter.to) });
+      qb.andWhere('campaign.created_at < :to', { to: parsePlatformInstant(filter.to) });
     return qb;
   }
 

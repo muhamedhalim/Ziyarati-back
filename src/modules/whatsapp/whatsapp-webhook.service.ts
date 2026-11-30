@@ -46,6 +46,7 @@ import { WhatsappWebhookFilterDto } from './dto/whatsapp-webhook-filter.dto';
 import { verifyTimestamp } from '../integration-platform/inbound/inbound-signature';
 import { WEBHOOK_SIGNATURE_SCHEME } from '../integration-platform/integration-platform.constants';
 import { COEXISTENCE_SYNC_STATUS } from './whatsapp.constants';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
@@ -485,11 +486,11 @@ export class WhatsappWebhookService {
     if (filter.processed !== undefined)
       where.processed = filter.processed === 'true';
     if (filter.from && filter.to) {
-      where.created_at = Between(new Date(filter.from), new Date(filter.to));
+      where.created_at = Between(parsePlatformInstant(filter.from), parsePlatformInstant(filter.to));
     } else if (filter.from) {
-      where.created_at = MoreThanOrEqual(new Date(filter.from));
+      where.created_at = MoreThanOrEqual(parsePlatformInstant(filter.from));
     } else if (filter.to) {
-      where.created_at = LessThan(new Date(filter.to));
+      where.created_at = LessThan(parsePlatformInstant(filter.to));
     }
 
     const [data, total] = await this.webhooks.findAndCount({

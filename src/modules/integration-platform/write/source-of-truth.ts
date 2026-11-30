@@ -53,12 +53,9 @@ export const EXTERNAL_WRITABLE_FIELDS: Record<IntegrationResource, readonly stri
   // never importable. A StaffProfile is bound to ONE user for life, so an
   // integration can never create, re-link, or provision an account (see the
   // staff adapter: update/link only, never create).
-  [INTEGRATION_RESOURCE.STAFF]: [
-    'title',
-    'bio',
-    'isAvailableForBooking',
-    'bookingBufferMinutes',
-  ],
+  // (`bookingBufferMinutes` is no longer writable: appointment spacing is the
+  // service duration. A partner that still sends it is ignored, not rejected.)
+  [INTEGRATION_RESOURCE.STAFF]: ['title', 'bio', 'isAvailableForBooking'],
   // Appointments go exclusively through the appointment LIFECYCLE service
   // (create/reschedule/cancel), which validates every reference inside a
   // transaction and re-checks real availability. Names match CreateAppointmentDto.

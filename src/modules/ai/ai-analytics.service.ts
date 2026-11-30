@@ -11,6 +11,7 @@ import { AiKnowledgeBase } from '../../entities/AI Agent/AiKnowledgeBase';
 import { HandoverRequest } from '../../entities/AI Agent/HandoverRequest';
 import { AiAnalyticsFilterDto } from './dto/ai-analytics-filter.dto';
 import { AI_CONVERSATION_STATUS } from './ai.constants';
+import { parsePlatformInstant, platformMonth } from '../scheduling/timezone.util';
 
 /**
  * AI analytics — all aggregates are tenant-scoped (every query joins `tenant`
@@ -193,7 +194,7 @@ export class AiAnalyticsService {
   // ──────────────────────────── Private helpers ──────────────────────────── //
 
   private monthKey(iso: string): string {
-    return new Date(iso).toISOString().slice(0, 7);
+    return platformMonth(new Date(iso));
   }
 
   private scopedConversations(
@@ -204,8 +205,8 @@ export class AiAnalyticsService {
       .createQueryBuilder('c')
       .leftJoin('c.tenant', 'tenant')
       .where('tenant.id = :tenantId', { tenantId });
-    if (filter.from) qb.andWhere('c.created_at >= :from', { from: new Date(filter.from) });
-    if (filter.to) qb.andWhere('c.created_at < :to', { to: new Date(filter.to) });
+    if (filter.from) qb.andWhere('c.created_at >= :from', { from: parsePlatformInstant(filter.from) });
+    if (filter.to) qb.andWhere('c.created_at < :to', { to: parsePlatformInstant(filter.to) });
     return qb;
   }
 
@@ -217,8 +218,8 @@ export class AiAnalyticsService {
       .createQueryBuilder('m')
       .leftJoin('m.tenant', 't')
       .where('t.id = :tenantId', { tenantId });
-    if (filter.from) qb.andWhere('m.created_at >= :from', { from: new Date(filter.from) });
-    if (filter.to) qb.andWhere('m.created_at < :to', { to: new Date(filter.to) });
+    if (filter.from) qb.andWhere('m.created_at >= :from', { from: parsePlatformInstant(filter.from) });
+    if (filter.to) qb.andWhere('m.created_at < :to', { to: parsePlatformInstant(filter.to) });
     return qb;
   }
 

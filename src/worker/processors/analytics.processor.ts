@@ -15,7 +15,11 @@ import {
   AnalyticsInvoiceDocumentJob,
 } from '../../queue/job-data.interface';
 import { validateJobPayload } from '../../queue/job-payload-validator';
-import { previousMonthUtc } from '../../modules/analytics/analytics.constants';
+import {
+  DEFAULT_REPORTING_TIMEZONE,
+  previousMonthInZone,
+  yesterdayInZone,
+} from '../../modules/analytics/analytics.constants';
 import { runInTenantContext } from '../../queue/tenant-context.runner';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { WorkerAuthorizationService } from '../../queue/worker-authorization.service';
@@ -252,14 +256,13 @@ export class AnalyticsProcessor extends WorkerHost {
 
   private async sweepReports(template: AnalyticsGenerateReportJob) {
     // The report DAY is the clinic's local calendar day (generation measures
-    // it in the clinic's reporting timezone). The tick fires at 00:30 UTC, when
-    // "yesterday in UTC" has fully ended for every clinic at or ahead of UTC
-    // (all current clinics: UTC / Asia/Riyadh). A clinic BEHIND UTC would have
-    // its day still open at this tick and need a later tick or a manual
-    // regenerate — documented, not handled, since none exists today.
+    // it in the clinic's reporting timezone). The tick fires at 00:30 UTC = 03:30
+    // Riyadh, when yesterday on the SAUDI calendar has fully ended for every
+    // clinic at or ahead of Riyadh. A clinic BEHIND UTC would have its day
+    // still open at this tick and need a later tick or a manual regenerate —
+    // documented, not handled, since none exists today.
     const date =
-      template.date ??
-      new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+      template.date ?? yesterdayInZone(DEFAULT_REPORTING_TIMEZONE, new Date());
     let offset = 0;
     let fannedOut = 0;
     let skipped = 0;
@@ -290,7 +293,7 @@ export class AnalyticsProcessor extends WorkerHost {
   }
 
   /**
-   * Monthly sweep (FND-014). Targets the month that just completed in UTC —
+   * Monthly sweep (FND-014). Targets the month that just completed in the platform zone (Asia/Riyadh) —
    * the tick fires shortly after month rollover (see ScheduleRegistrarService)
    * — unless a month is given explicitly (a manual re-trigger reusing this
    * same sweep path). Same bounded-paging/bulk-enqueue shape as sweepReports;
@@ -299,7 +302,8 @@ export class AnalyticsProcessor extends WorkerHost {
    * (tenant, branch, period_month) unique upsert on the RUN side.
    */
   private async sweepMonthlyReports(template: AnalyticsGenerateReportJob) {
-    const month = template.month ?? previousMonthUtc(new Date());
+    const month = template.month ??
+      previousMonthInZone(DEFAULT_REPORTING_TIMEZONE, new Date());
     let offset = 0;
     let fannedOut = 0;
     let skipped = 0;

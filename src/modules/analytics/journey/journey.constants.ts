@@ -139,7 +139,7 @@ export type JourneyKnownSkipReason =
  * check constraint), so an invalid value passed straight into
  * `AT TIME ZONE` would raise a query error. `Intl.supportedValuesOf` doesn't
  * itself include `'UTC'` (verified on Node 24), so it's added explicitly —
- * it's the journey's own fallback zone.
+ * the platform zone Asia/Riyadh is the journey's fallback zone (it is listed by `Intl.supportedValuesOf`; `UTC` is kept so explicitly-UTC branches still bucket).
  */
 export const JOURNEY_KNOWN_TIMEZONES: readonly string[] = [
   ...Intl.supportedValuesOf('timeZone'),

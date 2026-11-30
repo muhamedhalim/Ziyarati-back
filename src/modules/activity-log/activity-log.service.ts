@@ -14,6 +14,7 @@ import {
   ACTIVITY_SUGGESTION_SCAN_LIMIT,
 } from './activity-log.constants';
 import type { BranchScope } from '../../core/branch-scope/branch-scope.service';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /**
  * Spec 014 (Clinic Platform Completion) — T191 (US14, F14). The clinic-facing
@@ -140,11 +141,11 @@ export class ActivityLogService {
     // function or a cast — so the `("tenantId", "created_at" DESC)` index
     // stays usable for the range.
     if (query.from) {
-      params.push(new Date(query.from));
+      params.push(parsePlatformInstant(query.from));
       conditions.push(`al.created_at >= $${params.length}`);
     }
     if (query.to) {
-      params.push(new Date(query.to));
+      params.push(parsePlatformInstant(query.to));
       conditions.push(`al.created_at <= $${params.length}`);
     }
 

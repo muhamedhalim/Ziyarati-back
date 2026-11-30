@@ -33,13 +33,14 @@ import {
   type DashboardSummary,
 } from './platform-dashboard.service';
 
+// Saudi calendar days: Riyadh midnight is 21:00Z the evening before.
 const WINDOW = {
-  from: '2033-03-01T00:00:00.000Z',
-  to: '2033-03-08T00:00:00.000Z',
+  from: '2033-02-28T21:00:00.000Z',
+  to: '2033-03-07T21:00:00.000Z',
 };
 const PREV = {
-  from: '2033-02-22T00:00:00.000Z',
-  to: '2033-03-01T00:00:00.000Z',
+  from: '2033-02-21T21:00:00.000Z',
+  to: '2033-02-28T21:00:00.000Z',
 };
 
 type Tag = 'T1' | 'T2';
@@ -490,7 +491,7 @@ describe('PlatformDashboardService — real Postgres cross-verification', () => 
       previousFrom: PREV.from,
       previousTo: PREV.to,
       bucket: 'day',
-      timezone: 'UTC',
+      timezone: 'Asia/Riyadh',
     });
   });
 
@@ -578,7 +579,7 @@ describe('PlatformDashboardService — real Postgres cross-verification', () => 
     expect(summary.currencies).toEqual(['SAR']);
   });
 
-  it('series: one bucket per UTC day inside the window — no trailing bucket for an exclusive midnight `to`', () => {
+  it('series: one bucket per Saudi day inside the window — no trailing bucket for an exclusive midnight `to`', () => {
     const days = [
       '2033-03-01',
       '2033-03-02',

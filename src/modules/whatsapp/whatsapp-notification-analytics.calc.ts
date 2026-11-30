@@ -341,5 +341,5 @@ export function buildAlerts(
   return alerts;
 }
 
-/** A tenant timezone is only used if Intl recognises it; otherwise UTC. */
+/** A tenant timezone is only used if Intl recognises it; otherwise Asia/Riyadh. */
 export const safeTimeZone = safeZone;

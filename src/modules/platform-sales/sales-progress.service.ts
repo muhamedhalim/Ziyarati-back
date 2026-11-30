@@ -112,7 +112,7 @@ export class SalesAchieved {
  * per month — so the cost of a list page or a 24-month range does not grow
  * with its size.
  *
- * ATTRIBUTION (all UTC calendar months, half-open `[start, end)`):
+ * ATTRIBUTION (all Saudi calendar months, half-open `[start, end)`):
  *  - `new_clinics`: `acquired` assignments created in the month, for a clinic
  *    that is not deleted or rejected. Credit stays with the acquiring rep even
  *    after a later reassignment.
@@ -209,7 +209,7 @@ export class SalesProgressService {
         ? runner
             .query(
               `SELECT a.sales_user_id AS uid,
-                      to_char(a.assigned_at AT TIME ZONE 'UTC', 'YYYY-MM') AS period,
+                      to_char(a.assigned_at AT TIME ZONE 'Asia/Riyadh', 'YYYY-MM') AS period,
                       COUNT(*)::int AS n
                  FROM sales_clinic_assignments a
                 INNER JOIN tenants t ON t.id = a.tenant_id
@@ -230,7 +230,7 @@ export class SalesProgressService {
         ? runner
             .query(
               `SELECT a.sales_user_id AS uid,
-                      to_char(i.paid_at AT TIME ZONE 'UTC', 'YYYY-MM') AS period,
+                      to_char(i.paid_at AT TIME ZONE 'Asia/Riyadh', 'YYYY-MM') AS period,
                       i.currency AS currency,
                       SUM(i.amount) AS amount
                  FROM sales_clinic_assignments a
@@ -256,7 +256,7 @@ export class SalesProgressService {
         ? runner
             .query(
               `SELECT a.sales_user_id AS uid,
-                      to_char(fp.first_at AT TIME ZONE 'UTC', 'YYYY-MM') AS period,
+                      to_char(fp.first_at AT TIME ZONE 'Asia/Riyadh', 'YYYY-MM') AS period,
                       COUNT(DISTINCT a.tenant_id)::int AS n
                  FROM sales_clinic_assignments a
                 INNER JOIN LATERAL (

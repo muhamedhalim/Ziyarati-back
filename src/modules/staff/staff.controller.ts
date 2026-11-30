@@ -93,7 +93,12 @@ const S_STAFF = {
       description:
         'Short-lived signed URL when an avatar was uploaded via `POST /uploads`; re-fetch the resource once it expires.',
     },
-    booking_buffer_minutes: { type: 'number', example: 10 },
+    booking_buffer_minutes: {
+      type: 'number',
+      example: 0,
+      deprecated: true,
+      description: 'Deprecated, always ignored. Appointment spacing comes from service duration.',
+    },
     is_available_for_booking: { type: 'boolean', example: true },
     role: {
       type: 'object',

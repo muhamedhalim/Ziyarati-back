@@ -58,7 +58,7 @@ function legacyPartsIn(date: Date, timeZone: string): LParts {
   } catch {
     parts = new Intl.DateTimeFormat('en-US', {
       ...options,
-      timeZone: 'UTC',
+      timeZone: 'Asia/Riyadh',
     }).formatToParts(date);
   }
   const num = (t: string) => Number(parts.find((p) => p.type === t)?.value);
@@ -124,7 +124,7 @@ function legacyLocalHour(now: Date, timeZone: string): number {
   } catch {
     parts = new Intl.DateTimeFormat('en-US', {
       ...options,
-      timeZone: 'UTC',
+      timeZone: 'Asia/Riyadh',
     }).formatToParts(now);
   }
   return Number(parts.find((p) => p.type === 'hour')?.value);
@@ -146,7 +146,7 @@ function legacyLocalClock(now: Date, timeZone: string) {
   } catch {
     parts = new Intl.DateTimeFormat('en-US', {
       ...options,
-      timeZone: 'UTC',
+      timeZone: 'Asia/Riyadh',
     }).formatToParts(now);
   }
   const num = (type: string) => Number(parts.find((p) => p.type === type)?.value);
@@ -166,9 +166,9 @@ function legacyLocalDateIn(now: Date, timeZone?: string | null): string {
       day: '2-digit',
     }).format(now);
   try {
-    return format(timeZone || 'UTC');
+    return format(timeZone || 'Asia/Riyadh');
   } catch {
-    return format('UTC');
+    return format('Asia/Riyadh');
   }
 }
 function legacyCalendarDateInZone(date: Date, timeZone: string): string {
@@ -183,28 +183,23 @@ function legacyDescribeToday(
   timezone: string | null | undefined,
   now: Date,
 ): string {
-  const zone = timezone?.trim() || 'UTC';
-  let date: string;
+  const requested = timezone?.trim() || 'Asia/Riyadh';
+  let zone = requested;
   try {
-    date = new Intl.DateTimeFormat('en-CA', {
-      timeZone: zone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(now);
+    new Intl.DateTimeFormat('en-US', { timeZone: requested });
   } catch {
-    date = now.toISOString().slice(0, 10);
+    zone = 'Asia/Riyadh';
   }
-  const weekday = (() => {
-    try {
-      return new Intl.DateTimeFormat('en-US', {
-        timeZone: zone,
-        weekday: 'long',
-      }).format(now);
-    } catch {
-      return new Intl.DateTimeFormat('en-US', { weekday: 'long' }).format(now);
-    }
-  })();
+  const date = new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    weekday: 'long',
+  }).format(now);
   return `today: ${date} (${weekday}, ${zone}). Resolve "today", "tomorrow" and every other relative date from THIS, never from memory, and pass the result as YYYY-MM-DD.`;
 }
 function legacyZoneOffsetMs(instant: number, tz: string): number {
@@ -261,12 +256,12 @@ function legacyValid(tz: string | null | undefined): boolean {
   }
 }
 function legacySafeTimeZone(c: string | null | undefined): string {
-  if (!c) return 'UTC';
+  if (!c) return 'Asia/Riyadh';
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: c });
     return c;
   } catch {
-    return 'UTC';
+    return 'Asia/Riyadh';
   }
 }
 
@@ -325,8 +320,8 @@ describe('CQ-04 — zone validation (4 copies → 1)', () => {
     for (const v of [null, undefined]) {
       expect(isValidTimeZone(v)).toBe(false);
       expect(analyticsIsValid(v)).toBe(false);
-      expect(safeTimeZone(v)).toBe('UTC');
-      expect(safeZone(v)).toBe('UTC');
+      expect(safeTimeZone(v)).toBe('Asia/Riyadh');
+      expect(safeZone(v)).toBe('Asia/Riyadh');
     }
   });
   it('is stable on repeated (cached) calls', () => {
@@ -398,7 +393,7 @@ describe('CQ-04 — calendar date in zone (follow-up, trial engagement, AI turn 
       }
     },
   );
-  it('null / undefined zone read as UTC', () => {
+  it('null / undefined zone read as Asia/Riyadh', () => {
     const at = new Date('2026-06-01T23:30:00Z');
     for (const tz of [null, undefined]) {
       expect(localDateIn(at, tz)).toBe(legacyLocalDateIn(at, tz));

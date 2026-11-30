@@ -83,6 +83,12 @@ export class ScheduleRegistrarService
   }
 
   private async registerAll(): Promise<void> {
+    // Cron patterns below are UTC clock times of MAINTENANCE sweeps. Saudi
+    // business dates are NOT derived from them: every sweep resolves the clinic's
+    // own zone (default Asia/Riyadh) when it runs. The two report ticks are
+    // placed so that both fire AFTER Riyadh midnight (00:30 UTC = 03:30 Riyadh,
+    // 00:35 UTC on the 1st = 03:35 Riyadh on the 1st), i.e. the day / month they
+    // report on has already ended on the Saudi calendar.
     {
       // Daily report generation sweep — 00:30 UTC.
       await this.queue.addRepeatable(

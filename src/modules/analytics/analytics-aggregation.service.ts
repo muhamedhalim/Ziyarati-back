@@ -312,9 +312,9 @@ export class AnalyticsAggregationService {
    * The ONE timezone that defines a report "day" and "month" for a clinic.
    * Rule: the timezone most of the clinic's active branches run in (ties →
    * alphabetical); a clinic with no active branch uses its own
-   * `default_timezone`; anything invalid falls back to UTC. Branch timezones
+   * `default_timezone`; anything invalid falls back to Asia/Riyadh. Branch timezones
    * win because they are where appointments actually happen — the tenant
-   * default is `'UTC'` for most clinics simply because nobody set it.
+   * default may simply be unset.
    */
   async resolveReportingTimezone(tenantId: string): Promise<string> {
     return queryReportingTimezone(this.branches.manager, tenantId);

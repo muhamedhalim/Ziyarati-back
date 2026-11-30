@@ -26,6 +26,7 @@ import {
   REJECTABLE_BILLING_UPGRADE_STATUSES,
   TERMINAL_BILLING_UPGRADE_STATUSES,
 } from './billing-upgrade.constants';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 export interface BillingUpgradeActor {
   id: string;
@@ -138,7 +139,7 @@ export class BillingUpgradeAdminService {
     actor: BillingUpgradeActor,
     dto: QuoteBillingUpgradeRequestDto,
   ): Promise<BillingUpgradeRequest> {
-    const expiresAt = new Date(dto.quoteExpiresAt);
+    const expiresAt = parsePlatformInstant(dto.quoteExpiresAt);
     if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
       throw new AppError(ErrorCode.VALIDATION_ERROR, {
         message: 'quoteExpiresAt must be a valid future date',

@@ -42,6 +42,7 @@ import {
   describeViolations,
   resolveContentPolicyMode,
 } from './whatsapp-content-policy';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 interface ResolvedRecipient {
   to: string;
@@ -785,7 +786,7 @@ export class WhatsappExecutionService {
     // jobId (gap-closure pass — see docs/CACHING_QUEUES_AUDIT.md §0.8.11) are
     // what let the worker claim this exact row atomically — this queue
     // previously had NEITHER a jobId NOR any DB-level dedupe.
-    const delay = Math.max(0, new Date(dto.scheduledAt).getTime() - Date.now());
+    const delay = Math.max(0, parsePlatformInstant(dto.scheduledAt).getTime() - Date.now());
     await this.queue.enqueueWhatsappSend(
       {
         tenantId,

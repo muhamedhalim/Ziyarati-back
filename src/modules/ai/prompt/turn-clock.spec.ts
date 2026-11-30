@@ -13,15 +13,16 @@ describe('describeToday', () => {
     );
   });
 
-  it('defaults to UTC when no zone is given', () => {
-    expect(describeToday(undefined, NOW)).toContain('(Tuesday, UTC)');
-    expect(describeToday(null, NOW)).toContain('(Tuesday, UTC)');
-    expect(describeToday('  ', NOW)).toContain('(Tuesday, UTC)');
+  it('defaults to Asia/Riyadh (never UTC) when no zone is given', () => {
+    expect(describeToday(undefined, NOW)).toContain('(Wednesday, Asia/Riyadh)');
+    expect(describeToday(null, NOW)).toContain('(Wednesday, Asia/Riyadh)');
+    expect(describeToday('  ', NOW)).toContain('(Wednesday, Asia/Riyadh)');
   });
 
   it('an unrecognised zone costs the zone, never the line', () => {
     const line = describeToday('Not/AZone', NOW);
-    expect(line).toContain('today: 2026-10-06');
+    // The bad zone reads as the platform zone — and the line says so.
+    expect(line).toContain('today: 2026-10-07 (Wednesday, Asia/Riyadh)');
   });
 
   it('tells the model to resolve relative dates from it and to emit YYYY-MM-DD', () => {

@@ -29,6 +29,7 @@ import {
   ClinicalAllergyDataDto,
   ClinicalVitalsDataDto,
 } from './dto/clinical-entry-data.dto';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /** Additive only — mirrors `APPOINTMENT_AUDIT_ACTION`'s convention. Both
  *  values are on the Activity allow-list; before this writer existed they
@@ -253,7 +254,7 @@ export class ClinicalRecordService {
         : undefined,
       branch: dto.branchId ? ({ id: dto.branchId } as Branch) : undefined,
       author: { id: actorUserId } as User,
-      occurred_at: dto.occurredAt ? new Date(dto.occurredAt) : new Date(),
+      occurred_at: dto.occurredAt ? parsePlatformInstant(dto.occurredAt) : new Date(),
       summary: dto.summary,
     });
     return this.encounters.save(encounter);
@@ -280,7 +281,7 @@ export class ClinicalRecordService {
         : undefined,
       kind: dto.kind,
       data: dto.data,
-      recorded_at: dto.recordedAt ? new Date(dto.recordedAt) : new Date(),
+      recorded_at: dto.recordedAt ? parsePlatformInstant(dto.recordedAt) : new Date(),
       author: { id: actorUserId } as User,
     });
     const saved = await this.entries.save(entry);

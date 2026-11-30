@@ -15,7 +15,7 @@ const STAFF = INTEGRATION_RESOURCE.STAFF;
 describe('source-of-truth — staff account safety', () => {
   it('allows ONLY approved profile/booking fields', () => {
     expect([...EXTERNAL_WRITABLE_FIELDS[STAFF]].sort()).toEqual(
-      ['bio', 'bookingBufferMinutes', 'isAvailableForBooking', 'title'].sort(),
+      ['bio', 'isAvailableForBooking', 'title'].sort(),
     );
   });
 
@@ -50,7 +50,6 @@ describe('source-of-truth — staff account safety', () => {
       title: 'Lead Physio',
       bio: 'Sports rehab',
       isAvailableForBooking: false,
-      bookingBufferMinutes: 15,
     });
     expect(clean).not.toHaveProperty('somethingUnknown');
   });

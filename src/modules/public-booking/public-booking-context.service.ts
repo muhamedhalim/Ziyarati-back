@@ -15,7 +15,7 @@ import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { describeToday } from '../ai/prompt/turn-clock';
 import { isIsoInstant, promptLine } from '../ai/prompt/untrusted-text';
-import { safeZone } from '../scheduling/timezone.util';
+import { PLATFORM_TIME_ZONE, safeZone } from '../scheduling/timezone.util';
 import { CLINIC_HAS_PLATFORM_ACCESS } from '../public-discovery/public-eligibility';
 
 /** How far the caller needs the selection to have progressed. */
@@ -473,7 +473,7 @@ export class PublicBookingContextService {
           address: (row.address as string) ?? null,
           city: (row.city as string) ?? null,
           tenantId: row.tenant_id as string,
-          timezone: (row.timezone as string) || 'UTC',
+          timezone: (row.timezone as string) || PLATFORM_TIME_ZONE,
         }
       : null;
   }

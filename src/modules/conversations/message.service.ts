@@ -14,6 +14,7 @@ import { AppError, ErrorCode } from '../../common/errors';
 import { MessageFilterDto } from './dto/message-filter.dto';
 import { UpdateMessageDto } from './dto/update-message.dto';
 import { SENDER_TYPE } from './conversation.constants';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /**
  * Message reads + edit + delete.
@@ -44,11 +45,11 @@ export class MessageService {
     if (filter.senderType) where.sender_type = filter.senderType as Message['sender_type'];
     if (filter.messageType) where.message_type = filter.messageType;
     if (filter.from && filter.to) {
-      where.created_at = Between(new Date(filter.from), new Date(filter.to));
+      where.created_at = Between(parsePlatformInstant(filter.from), parsePlatformInstant(filter.to));
     } else if (filter.from) {
-      where.created_at = MoreThanOrEqual(new Date(filter.from));
+      where.created_at = MoreThanOrEqual(parsePlatformInstant(filter.from));
     } else if (filter.to) {
-      where.created_at = LessThan(new Date(filter.to));
+      where.created_at = LessThan(parsePlatformInstant(filter.to));
     }
 
     const [data, total] = await this.messages.findAndCount({

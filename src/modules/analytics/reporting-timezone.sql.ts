@@ -12,7 +12,7 @@ interface Db {
  * The clinic's reporting timezone — whose calendar days every financial range,
  * bucket and aging age is counted in. The ONE rule (a LEAF file: plain function
  * over `query()`): the timezone shared by most of the clinic's active branches
- * (ties broken alphabetically), else the tenant's default, else UTC.
+ * (ties broken alphabetically), else the tenant's default, else Asia/Riyadh.
  * `AnalyticsAggregationService.resolveReportingTimezone` and the receivables
  * queries both call it, so the Invoices tab and the Financial tab can never age
  * an invoice on different days.

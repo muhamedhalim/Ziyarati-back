@@ -97,24 +97,48 @@ export class StaffScheduleService {
     await this.assertStaffAssignedToBranch(tenantId, staffId, dto.branchId);
     this.assertTimeOrder(dto.startTime, dto.endTime);
 
-    await this.assertNoScheduleOverlap(
-      tenantId,
-      staffId,
-      dto.dayOfWeek,
-      dto.startTime,
-      dto.endTime,
-    );
+    // Check-then-insert must be atomic per staff member: two parallel "Add
+    // shift" calls would otherwise both pass the overlap check and persist
+    // overlapping shifts. The per-staff advisory lock serializes them.
+    return this.withStaffScheduleLock(staffId, async (repo) => {
+      await this.assertNoScheduleOverlap(
+        tenantId,
+        staffId,
+        dto.dayOfWeek,
+        dto.startTime,
+        dto.endTime,
+        undefined,
+        repo,
+      );
 
-    const row = this.schedules.create({
-      staff: { id: staffId } as StaffProfile,
-      branch: { id: dto.branchId } as Branch,
-      tenant: { id: tenantId } as Tenant,
-      day_of_week: dto.dayOfWeek,
-      start_time: dto.startTime,
-      end_time: dto.endTime,
-      is_active: dto.isActive ?? true,
+      const row = repo.create({
+        staff: { id: staffId } as StaffProfile,
+        branch: { id: dto.branchId } as Branch,
+        tenant: { id: tenantId } as Tenant,
+        day_of_week: dto.dayOfWeek,
+        start_time: dto.startTime,
+        end_time: dto.endTime,
+        is_active: dto.isActive ?? true,
+      });
+      return repo.save(row);
     });
-    return this.schedules.save(row);
+  }
+
+  /**
+   * Runs `fn` in a transaction holding a transaction-scoped advisory lock keyed
+   * on the staff member, so schedule writes for one person are serialized while
+   * different people never block each other. Released on commit/rollback.
+   */
+  private withStaffScheduleLock<T>(
+    staffId: string,
+    fn: (repo: Repository<StaffSchedule>) => Promise<T>,
+  ): Promise<T> {
+    return this.schedules.manager.transaction(async (manager) => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+        `staff_schedule:${staffId}`,
+      ]);
+      return fn(manager.getRepository(StaffSchedule));
+    });
   }
 
   async listSchedules(tenantId: string, staffId: string): Promise<StaffSchedule[]> {
@@ -167,18 +191,20 @@ export class StaffScheduleService {
     if (dto.isActive !== undefined) row.is_active = dto.isActive;
 
     this.assertTimeOrder(row.start_time, row.end_time);
-    if (row.is_active) {
-      await this.assertNoScheduleOverlap(
-        tenantId,
-        staffId,
-        row.day_of_week,
-        row.start_time,
-        row.end_time,
-        scheduleId,
-      );
-    }
-
-    return this.schedules.save(row);
+    return this.withStaffScheduleLock(staffId, async (repo) => {
+      if (row.is_active) {
+        await this.assertNoScheduleOverlap(
+          tenantId,
+          staffId,
+          row.day_of_week,
+          row.start_time,
+          row.end_time,
+          scheduleId,
+          repo,
+        );
+      }
+      return repo.save(row);
+    });
   }
 
   async removeSchedule(
@@ -529,8 +555,9 @@ export class StaffScheduleService {
     startTime: string,
     endTime: string,
     excludeId?: string,
+    repo: Repository<StaffSchedule> = this.schedules,
   ): Promise<void> {
-    const existing = await this.schedules.find({
+    const existing = await repo.find({
       where: {
         staff: { id: staffId },
         tenant: { id: tenantId },

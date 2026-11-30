@@ -1343,7 +1343,6 @@ export class IntegrationUpsertService {
           title: s.title ?? null,
           bio: s.bio ?? null,
           isAvailableForBooking: s.is_available_for_booking,
-          bookingBufferMinutes: s.booking_buffer_minutes,
         };
       },
       naturalMatch: async (tenantId, _clean, raw) => {

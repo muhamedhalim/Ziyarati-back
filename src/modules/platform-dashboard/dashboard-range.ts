@@ -1,5 +1,6 @@
 import {
   COMPARISON_STATE,
+  DASHBOARD_TIMEZONE,
   DEFAULT_RANGE_DAYS,
   MAX_RANGE_DAYS,
   MAX_SERIES_POINTS,
@@ -9,6 +10,7 @@ import {
 import type { QueryDashboardRangeDto } from './dto/query-dashboard-range.dto';
 import { AppError, ErrorCode } from '../../common/errors';
 import { round2 } from '../../common/utils/money.util';
+import { parsePlatformInstant, platformDayStartUtc } from '../scheduling/timezone.util';
 
 const DAY_MS = 86_400_000;
 
@@ -22,12 +24,12 @@ export interface ResolvedRange {
   previousTo: Date;
   /** Bucket width for trend series. */
   bucket: 'day' | 'week' | 'month';
-  timezone: 'UTC';
+  timezone: typeof DASHBOARD_TIMEZONE;
 }
 
-/** Start of the UTC day containing `d`. Never `date_trunc` in SQL — see DASHBOARD_TIMEZONE. */
-export function startOfUtcDay(d: Date): Date {
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+/** Start (as a UTC instant) of the Saudi calendar day containing `d`. Never `date_trunc` in SQL — see DASHBOARD_TIMEZONE. */
+export function startOfDashboardDay(d: Date): Date {
+  return platformDayStartUtc(d);
 }
 
 /**
@@ -44,8 +46,8 @@ export function resolveRange(q: QueryDashboardRangeDto, now = new Date()): Resol
   let to: Date;
 
   if (q.from && q.to) {
-    from = new Date(q.from);
-    to = new Date(q.to);
+    from = parsePlatformInstant(q.from);
+    to = parsePlatformInstant(q.to);
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
       throw new AppError(ErrorCode.BAD_REQUEST, {
         message: 'Invalid `from` / `to` timestamp',
@@ -75,7 +77,7 @@ export function resolveRange(q: QueryDashboardRangeDto, now = new Date()): Resol
             : q.range === '30d'
               ? 30
               : DEFAULT_RANGE_DAYS;
-    from = days === null ? startOfUtcDay(now) : new Date(now.getTime() - days * DAY_MS);
+    from = days === null ? startOfDashboardDay(now) : new Date(now.getTime() - days * DAY_MS);
   }
 
   const span = to.getTime() - from.getTime();
@@ -105,7 +107,7 @@ export function resolveRange(q: QueryDashboardRangeDto, now = new Date()): Resol
         : spanDays <= MAX_SERIES_POINTS * 7
           ? 'week'
           : 'month',
-    timezone: 'UTC',
+    timezone: DASHBOARD_TIMEZONE,
   };
 }
 

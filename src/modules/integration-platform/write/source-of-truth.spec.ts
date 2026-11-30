@@ -57,13 +57,12 @@ describe('source-of-truth engine', () => {
         title: 'Dentist',
         bio: 'Hi',
         isAvailableForBooking: true,
-        bookingBufferMinutes: 10,
+        bookingBufferMinutes: 10, // retired: dropped, not rejected
       });
       expect(clean).toEqual({
         title: 'Dentist',
         bio: 'Hi',
         isAvailableForBooking: true,
-        bookingBufferMinutes: 10,
       });
     });
 

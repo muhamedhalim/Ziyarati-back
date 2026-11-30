@@ -6,6 +6,7 @@ import { SubscriptionInvoice } from '../../entities/SaaS-Core/SubscriptionInvoic
 import { escapeSpreadsheetCell } from '../../common/import/spreadsheet-escape';
 import { round2 } from '../payments/payments.constants';
 import { QuerySubscriptionInvoicesDto } from './dto/query-subscription-invoices.dto';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 const n = (v: unknown): number => {
   const x = Number(v);
@@ -133,11 +134,11 @@ export class SubscriptionFinanceService {
     }
     if (q.issuedFrom)
       qb.andWhere('si.issued_at >= :issuedFrom', {
-        issuedFrom: new Date(q.issuedFrom),
+        issuedFrom: parsePlatformInstant(q.issuedFrom),
       });
     if (q.issuedTo)
       qb.andWhere('si.issued_at <= :issuedTo', {
-        issuedTo: new Date(q.issuedTo),
+        issuedTo: parsePlatformInstant(q.issuedTo),
       });
     if (q.search?.trim()) {
       qb.andWhere(

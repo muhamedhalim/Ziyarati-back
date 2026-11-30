@@ -20,6 +20,13 @@ import {
 } from './metrics.constants';
 import { CAPTURED_PAYMENT_STATUSES, COLLECTED_PAYMENT_STATUSES_SQL } from '../payments/payment-status-sql';
 import { planMonthlyPriceSql } from '../subscription-billing/subscription-period.util';
+import {
+  PLATFORM_DAY_START_SQL,
+  parsePlatformInstant,
+  platformDayStartUtc,
+  platformMonthStartSql,
+  platformMonthStartUtc,
+} from '../scheduling/timezone.util';
 
 export interface TrendPoint { label: string; value: number; count: number }
 export interface BreakdownRow { key: string | null; label: string | null; value: number; gross: number; count: number }
@@ -509,9 +516,9 @@ export class MarketplaceFinanceService {
          WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND purpose = ANY($1)
       )
       SELECT
-        COALESCE((SELECT SUM(net_paid) FROM paid WHERE paid_at >= date_trunc('day', now())), 0) AS today_revenue,
-        COALESCE((SELECT COUNT(*) FROM paid WHERE paid_at >= date_trunc('day', now())), 0) AS today_transactions,
-        COALESCE((SELECT SUM(net_paid) FROM paid WHERE paid_at >= date_trunc('month', now())), 0) AS month_revenue,
+        COALESCE((SELECT SUM(net_paid) FROM paid WHERE paid_at >= ${PLATFORM_DAY_START_SQL}), 0) AS today_revenue,
+        COALESCE((SELECT COUNT(*) FROM paid WHERE paid_at >= ${PLATFORM_DAY_START_SQL}), 0) AS today_transactions,
+        COALESCE((SELECT SUM(net_paid) FROM paid WHERE paid_at >= ${platformMonthStartSql()}), 0) AS month_revenue,
         COALESCE((SELECT SUM(platform_fee) FROM paid), 0) AS platform_fee_total,
         COALESCE((SELECT SUM(gateway_fee) FROM paid), 0) AS gateway_fee_total,
         COALESCE((SELECT SUM(net_paid - gateway_fee) FROM paid), 0) AS net_of_gateway_total,
@@ -556,8 +563,8 @@ export class MarketplaceFinanceService {
       // more than one currency has a number it can actually show.
       this.dataSource.query(
         `SELECT currency,
-                COALESCE(SUM(amount - COALESCE(refunded_amount, 0)) FILTER (WHERE paid_at >= date_trunc('day', now())), 0) AS today_revenue,
-                COALESCE(SUM(amount - COALESCE(refunded_amount, 0)) FILTER (WHERE paid_at >= date_trunc('month', now())), 0) AS month_revenue,
+                COALESCE(SUM(amount - COALESCE(refunded_amount, 0)) FILTER (WHERE paid_at >= ${PLATFORM_DAY_START_SQL}), 0) AS today_revenue,
+                COALESCE(SUM(amount - COALESCE(refunded_amount, 0)) FILTER (WHERE paid_at >= ${platformMonthStartSql()}), 0) AS month_revenue,
                 COALESCE(SUM(gateway_fee), 0) AS gateway_fees,
                 COALESCE(SUM(platform_fee), 0) AS platform_fees
            FROM payments
@@ -686,11 +693,10 @@ export class MarketplaceFinanceService {
       merged.settlementStatus = def.base.settlementStatus;
     }
     if (def.base?.period && !merged.paidFrom) {
-      const now = new Date();
       const start =
         def.base.period === 'today'
-          ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
-          : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+          ? platformDayStartUtc()
+          : platformMonthStartUtc();
       merged.paidFrom = start.toISOString();
     }
     const extend = def.base?.refunded
@@ -866,8 +872,8 @@ export class MarketplaceFinanceService {
     const params: unknown[] = [statuses];
     const where: string[] = [`st.status = ANY($1)`];
     if (q.tenantId) { params.push(q.tenantId); where.push(`st."tenantId" = $${params.length}`); }
-    if (q.settlementFrom) { params.push(new Date(q.settlementFrom)); where.push(`st.paid_at >= $${params.length}`); }
-    if (q.settlementTo) { params.push(new Date(q.settlementTo)); where.push(`st.paid_at <= $${params.length}`); }
+    if (q.settlementFrom) { params.push(parsePlatformInstant(q.settlementFrom)); where.push(`st.paid_at >= $${params.length}`); }
+    if (q.settlementTo) { params.push(parsePlatformInstant(q.settlementTo)); where.push(`st.paid_at <= $${params.length}`); }
     const whereSql = where.join(' AND ');
 
     const [summary] = await this.dataSource.query(
@@ -1013,8 +1019,8 @@ export class MarketplaceFinanceService {
          COALESCE(AVG(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS avg_booking,
          COALESCE(MAX(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS highest_booking,
          COALESCE(MIN(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS lowest_booking,
-         COALESCE(SUM(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= date_trunc('month', now())), 0) AS this_month,
-         COALESCE(SUM(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= date_trunc('month', now()) - interval '1 month' AND paid_at < date_trunc('month', now())), 0) AS last_month
+         COALESCE(SUM(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= ${platformMonthStartSql()}), 0) AS this_month,
+         COALESCE(SUM(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= ${platformMonthStartSql(1)} AND paid_at < ${platformMonthStartSql()}), 0) AS last_month
        FROM payments WHERE "tenantId" = $1 AND purpose = ANY($2)`,
       [tenantId, [...CLINIC_REVENUE_PURPOSES]],
     );

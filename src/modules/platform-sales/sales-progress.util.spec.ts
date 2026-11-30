@@ -7,11 +7,12 @@ import {
   salesProgress,
 } from './sales-progress.util';
 
-const at = (iso: string) => new Date(iso);
+// Sales months are Saudi calendar months: the fixtures below are Riyadh wall-clock times.
+const at = (iso: string) => new Date(iso.replace('Z', '+03:00'));
 
 describe('salesPhaseOf', () => {
   const sept = parseSalesPeriod('2026-09');
-  it('classifies past / current / future relative to now, in UTC', () => {
+  it('classifies past / current / future relative to now, on the Saudi calendar', () => {
     expect(salesPhaseOf(sept, at('2026-10-01T00:00:00Z'))).toBe('past');
     expect(salesPhaseOf(sept, at('2026-09-30T23:59:59Z'))).toBe('current');
     expect(salesPhaseOf(sept, at('2026-09-01T00:00:00Z'))).toBe('current');

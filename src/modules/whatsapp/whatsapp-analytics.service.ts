@@ -9,6 +9,7 @@ import {
   WHATSAPP_DELIVERY_STATUS,
 } from './whatsapp.constants';
 import { WhatsappAnalyticsFilterDto } from './dto/whatsapp-analytics-filter.dto';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /**
  * WhatsApp messaging analytics, computed over `notification_logs` rows with
@@ -139,8 +140,8 @@ export class WhatsappAnalyticsService {
       .where('tenant.id = :tenantId', { tenantId })
       .andWhere('l.channel = :channel', { channel: WHATSAPP_CHANNEL });
     if (filter.templateId) qb.andWhere('l.template_id = :tid', { tid: filter.templateId });
-    if (filter.from) qb.andWhere('l.created_at >= :from', { from: new Date(filter.from) });
-    if (filter.to) qb.andWhere('l.created_at < :to', { to: new Date(filter.to) });
+    if (filter.from) qb.andWhere('l.created_at >= :from', { from: parsePlatformInstant(filter.from) });
+    if (filter.to) qb.andWhere('l.created_at < :to', { to: parsePlatformInstant(filter.to) });
     return qb;
   }
 }

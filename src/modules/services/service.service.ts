@@ -27,6 +27,7 @@ import { QueryServicesDto } from './dto/query-services.dto';
 import { LookupServicesDto } from './dto/lookup-services.dto';
 import { AvailableServicesDto } from './dto/available-services.dto';
 import { ServiceCategoryService } from './service-category.service';
+import { categorySelectedSql } from './offerable-service.filter';
 import { containsPattern } from '../../common/utils/like.util';
 import {
   PromotionView,
@@ -34,6 +35,7 @@ import {
   promotionView,
   resolveEffectivePrice,
 } from './service-pricing';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /** Machine-readable reasons a promotion is refused (422 `publicContext.reason`). */
 export const PROMOTION_REFUSAL = {
@@ -468,9 +470,8 @@ export class ServiceService {
       ])
       .where('s."tenantId" = :tenantId', { tenantId })
       .andWhere('s.is_active = true')
-      .andWhere(
-        '(c.id IS NULL OR (c.is_active = true AND (p.id IS NULL OR p.is_active = true)))',
-      );
+      // Shared with the staff-services endpoints (see offerable-service.filter).
+      .andWhere(categorySelectedSql());
 
     if (dto.categoryId) {
       // A main category matches its own services and those of its
@@ -573,11 +574,11 @@ export class ServiceService {
       if (dto.promoPrice !== undefined) service.promo_price = dto.promoPrice;
       if (dto.promoStartsAt !== undefined)
         service.promo_starts_at = dto.promoStartsAt
-          ? new Date(dto.promoStartsAt)
+          ? parsePlatformInstant(dto.promoStartsAt)
           : null;
       if (dto.promoEndsAt !== undefined)
         service.promo_ends_at = dto.promoEndsAt
-          ? new Date(dto.promoEndsAt)
+          ? parsePlatformInstant(dto.promoEndsAt)
           : null;
       service.promo_ended_processed_at = null;
     }

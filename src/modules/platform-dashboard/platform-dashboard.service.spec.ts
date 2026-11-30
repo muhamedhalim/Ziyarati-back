@@ -105,7 +105,7 @@ describe('PlatformDashboardService.snapshot', () => {
       rejected: 1,
       active: 13,
     });
-    expect(result.timezone).toBe('UTC');
+    expect(result.timezone).toBe('Asia/Riyadh');
     expect(result.collectedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
@@ -430,7 +430,7 @@ describe('PlatformDashboardService.summary', () => {
     const prevFrom = new Date(r.range.previousFrom).getTime();
     const prevTo = new Date(r.range.previousTo).getTime();
 
-    expect(r.range.timezone).toBe('UTC');
+    expect(r.range.timezone).toBe('Asia/Riyadh');
     expect(to - from).toBe(prevTo - prevFrom);
     // The comparison window ends exactly where the current one starts — no
     // overlap, no gap.

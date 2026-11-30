@@ -1,4 +1,4 @@
-import { zonedYmd } from '../../scheduling/timezone.util';
+import { safeZone, zonedYmd } from '../../scheduling/timezone.util';
 
 /**
  * The "what day is it" line every patient-facing AI turn carries.
@@ -18,18 +18,13 @@ export function describeToday(
   timezone?: string | null,
   now: Date = new Date(),
 ): string {
-  const zone = timezone?.trim() || 'UTC';
-  // An unrecognised IANA zone must not cost the whole block: it reads as UTC.
+  // A missing / unrecognised IANA zone must not cost the whole block: it reads
+  // as the platform zone (Asia/Riyadh), and the line says so.
+  const zone = safeZone(timezone?.trim());
   const date = zonedYmd(now, zone);
-  const weekday = (() => {
-    try {
-      return new Intl.DateTimeFormat('en-US', {
-        timeZone: zone,
-        weekday: 'long',
-      }).format(now);
-    } catch {
-      return new Intl.DateTimeFormat('en-US', { weekday: 'long' }).format(now);
-    }
-  })();
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    weekday: 'long',
+  }).format(now);
   return `today: ${date} (${weekday}, ${zone}). Resolve "today", "tomorrow" and every other relative date from THIS, never from memory, and pass the result as YYYY-MM-DD.`;
 }

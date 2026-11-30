@@ -16,11 +16,11 @@ const TENANT = 't1';
 describe('BlockedSlotService', () => {
   let service: BlockedSlotService;
   let blocks: MockRepository;
-  let refs: { assertBranch: jest.Mock; assertStaff: jest.Mock };
+  let refs: { assertBranch: jest.Mock; assertStaff: jest.Mock; parseInstant: jest.Mock };
 
   beforeEach(async () => {
     blocks = createMockRepository();
-    refs = { assertBranch: jest.fn().mockResolvedValue(undefined), assertStaff: jest.fn().mockResolvedValue(undefined) };
+    refs = { assertBranch: jest.fn().mockResolvedValue(undefined), assertStaff: jest.fn().mockResolvedValue(undefined), parseInstant: jest.fn(async (_t: string, _b: string | undefined, v: string) => new Date(v)) };
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         BlockedSlotService,

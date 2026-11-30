@@ -9,6 +9,7 @@ import { WebhookLog } from '../../entities/System/WebhookLog';
 import { QueueService } from '../../queue/queue.service';
 import { StorageService } from '../storage/storage.service';
 import { AnalyticsCacheService, CACHE_NS } from '../analytics/analytics-cache.service';
+import { PLATFORM_DAY_START_SQL } from '../scheduling/timezone.util';
 
 /**
  * `AnalyticsCacheService.wrap` is per-TENANT by design (the tenant id is
@@ -292,7 +293,7 @@ export class MonitoringService {
     const [row] = await this.dataSource.query(`
       SELECT
         COUNT(*) FILTER (WHERE created_at >= now() - interval '1 hour')::int AS last_hour,
-        COUNT(*) FILTER (WHERE created_at >= date_trunc('day', now()))::int AS today,
+        COUNT(*) FILTER (WHERE created_at >= ${PLATFORM_DAY_START_SQL})::int AS today,
         COALESCE(AVG(response_time_ms) FILTER (WHERE created_at >= now() - interval '1 hour'), 0) AS avg_ms,
         COALESCE(
           100.0 * COUNT(*) FILTER (WHERE status_code >= 500 AND created_at >= now() - interval '1 hour')

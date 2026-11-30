@@ -6,7 +6,12 @@ import {
 } from '../../../entities/enums';
 import { QueryAppointmentsDto } from '../../appointment/dto/query-appointments.dto';
 import { DEFAULT_CHANGE_WINDOW_HOURS, isWithinChangeWindow } from '../../patient-actions/patient-change-window.service';
-import { safeZone, zonedYmd } from '../../scheduling/timezone.util';
+import {
+  parseInstantInZone,
+  resolveZone,
+  safeZone,
+  zonedYmd,
+} from '../../scheduling/timezone.util';
 import { AI_CHANNEL } from '../../ai-orchestrator/ai-channel.constants';
 import { AI_TOOL } from './ai-tools.constants';
 import { type ToolResult } from './ai-tool-args';
@@ -64,8 +69,7 @@ export class AppointmentChangeToolHandler extends AiToolHandlerBase {
     }
     const appointmentId = this.uuid(rawAppointmentId);
     if (!appointmentId) return this.badAppointmentId(ctx);
-    const newStart = new Date(newStartAt);
-    if (Number.isNaN(newStart.getTime())) {
+    if (Number.isNaN(new Date(newStartAt).getTime())) {
       return {
         success: false,
         error: 'newStartAt must be a valid ISO-8601 timestamp.',
@@ -83,6 +87,18 @@ export class AppointmentChangeToolHandler extends AiToolHandlerBase {
       appointmentId,
     );
     if ('refusal' in owned) return owned.refusal;
+
+    // A zone-less time the model wrote ("2026-12-01T10:00") is the clinic's wall
+    // clock, not UTC — the same rule `AppointmentsService.reschedule` applies to
+    // the string it is handed below, so the instant confirmed here is the one
+    // that gets booked. An offset / `Z` time is absolute and unchanged.
+    const newStart = parseInstantInZone(
+      newStartAt,
+      resolveZone(
+        owned.appointment?.branch?.timezone,
+        owned.appointment?.booked_timezone,
+      ),
+    );
 
     // AI-019/F1/PD-1: irreversible action — a valid, application-issued
     // confirmation is required and NEVER substitutes for the permission

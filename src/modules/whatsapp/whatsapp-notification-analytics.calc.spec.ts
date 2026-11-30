@@ -268,10 +268,11 @@ describe('buildAlerts', () => {
 });
 
 describe('safeTimeZone', () => {
-  it('keeps a valid IANA zone and falls back to UTC otherwise', () => {
+  it('keeps a valid IANA zone and falls back to Asia/Riyadh otherwise', () => {
     expect(safeTimeZone('Asia/Riyadh')).toBe('Asia/Riyadh');
-    expect(safeTimeZone('Not/AZone')).toBe('UTC');
-    expect(safeTimeZone(undefined)).toBe('UTC');
-    expect(safeTimeZone("UTC'; DROP TABLE x;--")).toBe('UTC');
+    expect(safeTimeZone('Not/AZone')).toBe('Asia/Riyadh');
+    expect(safeTimeZone(undefined)).toBe('Asia/Riyadh');
+    expect(safeTimeZone("UTC'; DROP TABLE x;--")).toBe('Asia/Riyadh');
+    expect(safeTimeZone('UTC')).toBe('UTC');
   });
 });

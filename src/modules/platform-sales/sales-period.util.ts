@@ -1,12 +1,17 @@
 import { AppError, ErrorCode } from '../../common/errors';
+import {
+  PLATFORM_TIME_ZONE,
+  platformMonth,
+  zonedWallToUtc,
+} from '../scheduling/timezone.util';
 
 /**
- * Sales periods are UTC CALENDAR MONTHS, addressed as `YYYY-MM`.
+ * Sales periods are SAUDI CALENDAR MONTHS (Asia/Riyadh), addressed as `YYYY-MM`.
  *
- * Boundaries are always computed from UTC components and handed to SQL as ISO
- * instants — never derived from the host's local time. (The dev host runs at
- * UTC+3 while the database stores UTC; local-time month maths would put a
- * payment made late on the last day in the wrong month.)
+ * Boundaries are the Riyadh month start expressed as a UTC instant and handed
+ * to SQL as ISO instants — never derived from the host's local time. A payment
+ * made at 01:00 on the 1st in Riyadh (22:00 UTC the day before) belongs to the
+ * NEW month, the one the sales team sees on their calendar.
  */
 export interface SalesPeriod {
   /** 'YYYY-MM' */
@@ -32,22 +37,23 @@ export function parseSalesPeriod(period: string): SalesPeriod {
   }
   const year = Number(m[1]);
   const month = Number(m[2]); // 1..12
-  const start = new Date(Date.UTC(year, month - 1, 1));
-  const end = new Date(Date.UTC(year, month, 1));
+  const start = zonedWallToUtc(year, month, 1, 0, 0, PLATFORM_TIME_ZONE);
+  const end =
+    month === 12
+      ? zonedWallToUtc(year + 1, 1, 1, 0, 0, PLATFORM_TIME_ZONE)
+      : zonedWallToUtc(year, month + 1, 1, 0, 0, PLATFORM_TIME_ZONE);
   return {
     period,
     periodMonth: `${m[1]}-${m[2]}-01`,
     start,
     end,
-    daysInMonth: Math.round((end.getTime() - start.getTime()) / 86_400_000),
+    daysInMonth: new Date(Date.UTC(year, month, 0)).getUTCDate(),
   };
 }
 
-/** `YYYY-MM` of an instant, in UTC. */
+/** `YYYY-MM` of an instant, on the Saudi calendar. */
 export function salesPeriodOf(instant: Date): string {
-  const y = instant.getUTCFullYear();
-  const m = String(instant.getUTCMonth() + 1).padStart(2, '0');
-  return `${y}-${m}`;
+  return platformMonth(instant);
 }
 
 /** The period containing `now` (injectable for tests). */

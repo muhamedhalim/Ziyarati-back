@@ -1,24 +1,25 @@
-import { compare, resolveRange, startOfUtcDay } from './dashboard-range';
+import { compare, resolveRange, startOfDashboardDay } from './dashboard-range';
 import { MAX_RANGE_DAYS } from './dashboard.constants';
 
 const DAY = 86_400_000;
 // 10:00 UTC (13:00 Riyadh) — mid-day, so "today so far" is a partial day.
+// Riyadh midnight is 21:00 UTC the evening before.
 const NOW = new Date('2026-11-07T10:00:00.000Z');
 
 describe('resolveRange', () => {
-  it('today: from UTC midnight to now, compared with yesterday up to the SAME time of day', () => {
+  it('today: from Saudi midnight to now, compared with yesterday up to the SAME time of day', () => {
     const r = resolveRange({ range: 'today' }, NOW);
-    expect(r.from.toISOString()).toBe('2026-11-07T00:00:00.000Z');
+    expect(r.from.toISOString()).toBe('2026-11-06T21:00:00.000Z');
     expect(r.to.toISOString()).toBe('2026-11-07T10:00:00.000Z');
     // Not 2026-11-06T14:00 → 2026-11-07T00:00 (the tail of yesterday): an
     // operator reading "+20% vs yesterday" at 10:00 means the first ten hours.
-    expect(r.previousFrom.toISOString()).toBe('2026-11-06T00:00:00.000Z');
+    expect(r.previousFrom.toISOString()).toBe('2026-11-05T21:00:00.000Z');
     expect(r.previousTo.toISOString()).toBe('2026-11-06T10:00:00.000Z');
     expect(r.bucket).toBe('day');
   });
 
   it('today at exactly midnight is an empty window compared with an empty window', () => {
-    const midnight = new Date('2026-11-07T00:00:00.000Z');
+    const midnight = new Date('2026-11-06T21:00:00.000Z'); // 00:00 Riyadh
     const r = resolveRange({ range: 'today' }, midnight);
     expect(r.to.getTime() - r.from.getTime()).toBe(0);
     expect(r.previousTo.getTime() - r.previousFrom.getTime()).toBe(0);
@@ -87,10 +88,14 @@ describe('resolveRange', () => {
     expect(resolveRange({ range: '90d' }, NOW).bucket).toBe('day');
   });
 
-  it('startOfUtcDay ignores the host timezone', () => {
+  it('startOfDashboardDay is the Saudi day start, whatever the host timezone', () => {
+    // 23:59 UTC on the 7th is already 02:59 on the 8th in Riyadh.
     expect(
-      startOfUtcDay(new Date('2026-11-07T23:59:59.999Z')).toISOString(),
-    ).toBe('2026-11-07T00:00:00.000Z');
+      startOfDashboardDay(new Date('2026-11-07T23:59:59.999Z')).toISOString(),
+    ).toBe('2026-11-07T21:00:00.000Z');
+    expect(
+      startOfDashboardDay(new Date('2026-11-07T20:59:59.999Z')).toISOString(),
+    ).toBe('2026-11-06T21:00:00.000Z');
   });
 });
 

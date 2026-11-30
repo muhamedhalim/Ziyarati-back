@@ -627,17 +627,17 @@ describe('NotificationRuleLibraryService', () => {
   });
 
   describe('timezoneOf', () => {
-    it('falls back to UTC when unset or invalid', async () => {
+    it('falls back to Asia/Riyadh when unset or invalid', async () => {
       tenants.findOne.mockResolvedValueOnce({
         id: TENANT,
         default_timezone: '',
       });
-      expect(await service.timezoneOf(TENANT)).toBe('UTC');
+      expect(await service.timezoneOf(TENANT)).toBe('Asia/Riyadh');
       tenants.findOne.mockResolvedValueOnce({
         id: TENANT,
         default_timezone: 'Nope/Nope',
       });
-      expect(await service.timezoneOf(TENANT)).toBe('UTC');
+      expect(await service.timezoneOf(TENANT)).toBe('Asia/Riyadh');
       tenants.findOne.mockResolvedValueOnce({
         id: TENANT,
         default_timezone: 'Asia/Riyadh',

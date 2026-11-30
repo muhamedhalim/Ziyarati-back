@@ -80,10 +80,12 @@ export class UpdateStaffDto {
   nationalIdType?: IdentityDocumentType | null;
 
   @ApiPropertyOptional({
-    description: 'Post-appointment buffer in minutes.',
-    example: 15,
+    description:
+      'DEPRECATED and ignored. The gap between appointments is determined by the booked service duration; no per-staff buffer is applied. Still accepted for backward compatibility.',
+    example: 0,
     minimum: 0,
     maximum: 240,
+    deprecated: true,
   })
   @IsOptional()
   @IsInt()

@@ -14,6 +14,7 @@ import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
 
 import { QueryApiLogsDto } from './dto/query-api-logs.dto';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 export interface ApiLogInput {
   endpoint?: string;
@@ -69,11 +70,11 @@ export class ApiLogService {
     if (query.method) where.method = query.method.toUpperCase();
     if (query.statusCode !== undefined) where.status_code = query.statusCode;
     if (query.from && query.to) {
-      where.created_at = Between(new Date(query.from), new Date(query.to));
+      where.created_at = Between(parsePlatformInstant(query.from), parsePlatformInstant(query.to));
     } else if (query.from) {
-      where.created_at = MoreThanOrEqual(new Date(query.from));
+      where.created_at = MoreThanOrEqual(parsePlatformInstant(query.from));
     } else if (query.to) {
-      where.created_at = LessThan(new Date(query.to));
+      where.created_at = LessThan(parsePlatformInstant(query.to));
     }
 
     // Keyset path: no COUNT, O(limit) — required at millions of rows.

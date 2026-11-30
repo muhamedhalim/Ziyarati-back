@@ -27,12 +27,12 @@ describe('localClock', () => {
     expect(localClock(new Date('2026-03-14T00:05:00Z'), 'UTC').hour).toBe(0);
   });
 
-  it('falls back to UTC for an invalid zone instead of throwing', () => {
+  it('falls back to Asia/Riyadh for an invalid zone instead of throwing', () => {
     expect(localClock(new Date('2026-03-14T06:10:00Z'), 'Not/AZone')).toEqual({
       year: 2026,
       month: 3,
       day: 14,
-      hour: 6,
+      hour: 9,
     });
   });
 });
@@ -137,10 +137,10 @@ describe('BirthdayGreetingSweepService', () => {
     expect(BIRTHDAY_SEND_LOCAL_HOUR).toBe(9);
   });
 
-  it('treats a tenant with no timezone as UTC', async () => {
+  it('treats a tenant with no timezone as Asia/Riyadh', async () => {
     wire([{ id: T1, tz: null }], { [T1]: ['c1'] });
-    // 09:10 UTC is the send hour for a UTC clinic.
-    const res = await service.sweep(new Date('2026-03-14T09:10:00Z'));
+    // 06:10 UTC = 09:10 Riyadh is the send hour for a clinic with no zone set.
+    const res = await service.sweep(new Date('2026-03-14T06:10:00Z'));
     expect(res.emitted).toBe(1);
   });
 

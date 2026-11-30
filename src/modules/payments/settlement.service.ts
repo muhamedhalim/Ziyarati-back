@@ -27,6 +27,7 @@ import {
   SETTLEMENT_MODE,
 } from './payments.constants';
 import { COLLECTED_PAYMENT_STATUSES } from './payment-status-sql';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /**
  * Settlement batches (`settlements`).
@@ -105,10 +106,10 @@ export class SettlementService {
         });
       }
       if (dto.periodStart) {
-        qb.andWhere('paid_at >= :periodStart', { periodStart: new Date(dto.periodStart) });
+        qb.andWhere('paid_at >= :periodStart', { periodStart: parsePlatformInstant(dto.periodStart) });
       }
       if (dto.periodEnd) {
-        qb.andWhere('paid_at < :periodEnd', { periodEnd: new Date(dto.periodEnd) });
+        qb.andWhere('paid_at < :periodEnd', { periodEnd: parsePlatformInstant(dto.periodEnd) });
       }
       const claimedRes = await qb
         .returning(['id', 'amount', 'currency', 'gateway_fee', 'platform_fee'])
@@ -177,8 +178,8 @@ export class SettlementService {
         settlementRepo.create({
           tenant: { id: tenantId } as Tenant,
           branch: dto.branchId ? ({ id: dto.branchId } as Branch) : undefined,
-          period_start: dto.periodStart ? new Date(dto.periodStart) : undefined,
-          period_end: dto.periodEnd ? new Date(dto.periodEnd) : undefined,
+          period_start: dto.periodStart ? parsePlatformInstant(dto.periodStart) : undefined,
+          period_end: dto.periodEnd ? parsePlatformInstant(dto.periodEnd) : undefined,
           gross_amount: grossC / 100,
           fee_amount: feeC / 100,
           net_amount: netC / 100,
@@ -231,11 +232,11 @@ export class SettlementService {
     const where: FindOptionsWhere<Settlement> = { tenant: { id: tenantId } };
     if (query.status) where.status = query.status;
     if (query.from && query.to) {
-      where.created_at = Between(new Date(query.from), new Date(query.to));
+      where.created_at = Between(parsePlatformInstant(query.from), parsePlatformInstant(query.to));
     } else if (query.from) {
-      where.created_at = MoreThanOrEqual(new Date(query.from));
+      where.created_at = MoreThanOrEqual(parsePlatformInstant(query.from));
     } else if (query.to) {
-      where.created_at = LessThan(new Date(query.to));
+      where.created_at = LessThan(parsePlatformInstant(query.to));
     }
 
     const [data, total] = await this.settlements.findAndCount({

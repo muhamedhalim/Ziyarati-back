@@ -488,9 +488,9 @@ export class PatientJourneyService {
 }
 
 const TIME_BASIS = {
-  period: 'SCHEDULED_START_UTC_DAY',
+  period: 'SCHEDULED_START_CLINIC_DAY',
   localBuckets: 'SCHEDULED_START_LOCAL_TIME',
-  localTimezoneSource: 'BOOKED_ELSE_BRANCH_ELSE_UTC',
+  localTimezoneSource: 'BOOKED_ELSE_BRANCH_ELSE_PLATFORM',
 } as const;
 
 function uniqueIds(rows: JourneyDimensionRow[]): string[] {

@@ -40,6 +40,7 @@ import {
   type UsageLine,
   type UsageStatus,
 } from './usage-status';
+import { platformMonthStartSql } from '../scheduling/timezone.util';
 
 const n = (v: unknown): number => {
   const x = Number(v);
@@ -326,7 +327,7 @@ export class PlatformUsageService {
     );
     const [counts] = await this.dataSource.query(
       `SELECT
-         (SELECT COUNT(*) FROM api_logs WHERE created_at >= date_trunc('month', now())) AS api_calls,
+         (SELECT COUNT(*) FROM api_logs WHERE created_at >= ${platformMonthStartSql()}) AS api_calls,
          -- SUB-09: bytes the server actually stored (the storage ledger), not declared sizes.
          (SELECT COALESCE(SUM(size_bytes),0) FROM tenant_storage_objects WHERE state IN ('RESERVED','LIVE')) AS storage_bytes,
          (SELECT COUNT(*) FROM tenant_storage_objects WHERE state IN ('RESERVED','LIVE')) AS uploads,
@@ -1105,7 +1106,7 @@ export class PlatformUsageService {
     // Activity counts of high-volume, time-stamped tables are scoped to the
     // current billing month so the headline reflects the period (matching quotas).
     else if (s.timeColumn && this.isPeriodScoped(def.key)) {
-      where.push(`${s.timeColumn} >= date_trunc('month', now())`);
+      where.push(`${s.timeColumn} >= ${platformMonthStartSql()}`);
     }
     return `SELECT ${s.measure} FROM ${s.table} WHERE ${where.join(' AND ')}`;
   }
@@ -1229,7 +1230,7 @@ export class PlatformUsageService {
       const s = def.source;
       const where: string[] = [];
       if (s.where) where.push(s.where);
-      if (this.isPeriodScoped(def.key) && s.timeColumn) where.push(`${s.timeColumn} >= date_trunc('month', now())`);
+      if (this.isPeriodScoped(def.key) && s.timeColumn) where.push(`${s.timeColumn} >= ${platformMonthStartSql()}`);
       const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
       const [r] = await this.dataSource.query(`SELECT ${s.measure} AS v FROM ${s.table} ${whereSql}`);
       used = n(r?.v);

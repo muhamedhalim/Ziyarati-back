@@ -31,6 +31,7 @@ import { UpdateCampaignDto } from './dto/update-campaign.dto';
 import { CampaignQueryDto } from './dto/campaign-query.dto';
 import { PreviewCampaignAudienceDto } from './dto/preview-campaign-audience.dto';
 import { EDITABLE_LIFECYCLES, CAMPAIGN_CHANNEL } from './campaign.constants';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /**
  * Campaign CRUD + archive + duplicate.
@@ -103,7 +104,7 @@ export class CampaignService {
         channel: dto.channel ?? CAMPAIGN_CHANNEL.WHATSAPP,
         email_subject: dto.email_subject,
         email_body: dto.email_body,
-        scheduled_at: dto.scheduledAt ? new Date(dto.scheduledAt) : undefined,
+        scheduled_at: dto.scheduledAt ? parsePlatformInstant(dto.scheduledAt) : undefined,
         throttle_per_minute: dto.throttlePerMinute ?? 30,
         daily_cap: dto.dailyCap,
         monthly_cap: dto.monthlyCap,
@@ -193,7 +194,7 @@ export class CampaignService {
     if (dto.email_body !== undefined) campaign.email_body = dto.email_body;
     if (dto.scheduledAt !== undefined) {
       campaign.scheduled_at = dto.scheduledAt
-        ? new Date(dto.scheduledAt)
+        ? parsePlatformInstant(dto.scheduledAt)
         : undefined;
     }
     if (dto.throttlePerMinute !== undefined)

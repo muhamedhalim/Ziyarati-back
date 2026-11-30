@@ -20,6 +20,7 @@ import { MerchantAccountService } from './merchant-account.service';
 import { PaymentsConfig } from './payments.config';
 import { SystemSettingService } from '../platform/system-setting.service';
 import { SettingKey } from '../platform/settings.registry';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /**
  * What the PUBLIC pay surface needs to know about a link — a plain object, not
@@ -94,7 +95,7 @@ export class PaymentLinkService {
 
     const ttlHours = await this.platformSettings.getTyped<number>(SettingKey.PAYMENT_LINK_TTL);
     const expiresAt = dto.expiresAt
-      ? new Date(dto.expiresAt)
+      ? parsePlatformInstant(dto.expiresAt)
       : new Date(Date.now() + ttlHours * 3_600_000);
 
     return this.links.save(

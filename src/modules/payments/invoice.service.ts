@@ -244,8 +244,9 @@ export class InvoiceService {
         publicContext: { reason: 'BRANCH_OUT_OF_SCOPE' },
       });
     }
-    // Aging is counted in clinic-local days; only look the zone up when asked.
-    const timezone = query.agingBucket
+    // Aging and zone-less date filters are clinic-local; only look the zone up when needed.
+    const timezone =
+      query.agingBucket || query.from || query.to
       ? await queryReportingTimezone(this.dataSource, tenantId)
       : undefined;
     return listInvoiceRows(this.dataSource, tenantId, query, scope, timezone);

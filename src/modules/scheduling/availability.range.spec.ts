@@ -373,7 +373,7 @@ describe('AvailabilityService — named outcomes and range search', () => {
           Promise.resolve(timeOff.some((t) => timeOffCovers(t as never, d))),
       );
       // A block, a calendar slot and appointments (one 40 min before a day
-      // boundary so the buffer matters), all returned by every source call and
+      // boundary), all returned by every source call and
       // filtered by whoever consumes them — as the real queries would.
       const blocked = [
         {
@@ -409,7 +409,6 @@ describe('AvailabilityService — named outcomes and range search', () => {
       refs.getStaff.mockResolvedValue({
         id: STAFF,
         is_available_for_booking: true,
-        booking_buffer_minutes: 15,
       });
     };
 

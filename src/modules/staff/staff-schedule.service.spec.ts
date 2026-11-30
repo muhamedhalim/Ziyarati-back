@@ -11,6 +11,7 @@ import { BranchUser } from '../../entities/Multi Branch/BranchUser';
 import { ErrorCode } from '../../common/errors';
 import {
   createMockRepository,
+  createMockEntityManager,
   createMockQueryBuilder,
   MockRepository,
   MockQueryBuilder,
@@ -327,6 +328,7 @@ describe('StaffScheduleService.createSchedule / updateSchedule — branch assign
   let staff: MockRepository;
   let branches: MockRepository;
   let branchUsers: MockRepository;
+  let entityManager: ReturnType<typeof createMockEntityManager>;
 
   const STAFF_ID = 'staff-1';
   const USER_ID = 'user-1';
@@ -349,6 +351,16 @@ describe('StaffScheduleService.createSchedule / updateSchedule — branch assign
     schedules.find.mockResolvedValue([]); // no overlapping schedule
     schedules.create.mockImplementation((v: unknown) => v);
     schedules.save.mockImplementation((v: unknown) => Promise.resolve(v));
+    // Writes run in a per-staff advisory-locked transaction; route it back to
+    // the same mock repo so the existing assertions keep observing `save`.
+    entityManager = createMockEntityManager(
+      new Map<unknown, MockRepository>([[StaffSchedule, schedules]]),
+    );
+    (schedules as unknown as { manager: unknown }).manager = {
+      transaction: jest.fn(async (cb: (m: unknown) => unknown) =>
+        cb(entityManager),
+      ),
+    };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -428,5 +440,108 @@ describe('StaffScheduleService.createSchedule / updateSchedule — branch assign
         branchId: OTHER_BRANCH,
       }),
     ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+  });
+
+  // ── Multiple shifts per day (split shift) ────────────────────────────────
+  describe('multiple shifts on the same day', () => {
+    const existing = (id: string, start: string, end: string, extra = {}) => ({
+      id,
+      day_of_week: DAY_OF_WEEK,
+      start_time: start,
+      end_time: end,
+      is_active: true,
+      ...extra,
+    });
+    const noBranchAssignment = () =>
+      branchUsers.exists.mockResolvedValue(false);
+
+    it('takes the per-staff advisory lock before checking overlap and saving', async () => {
+      noBranchAssignment();
+      await service.createSchedule(TENANT, STAFF_ID, dto);
+      expect(entityManager.query).toHaveBeenCalledWith(
+        expect.stringContaining('pg_advisory_xact_lock'),
+        [`staff_schedule:${STAFF_ID}`],
+      );
+    });
+
+    it('allows a second, non-overlapping shift on the same day (08–12 then 16–20)', async () => {
+      noBranchAssignment();
+      schedules.find.mockResolvedValue([existing('s1', '08:00:00', '12:00:00')]);
+      await expect(
+        service.createSchedule(TENANT, STAFF_ID, {
+          ...dto,
+          startTime: '16:00',
+          endTime: '20:00',
+        }),
+      ).resolves.toBeDefined();
+      expect(schedules.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('allows back-to-back shifts (12:00 end / 12:00 start) — half-open ranges', async () => {
+      noBranchAssignment();
+      schedules.find.mockResolvedValue([existing('s1', '08:00:00', '12:00:00')]);
+      await expect(
+        service.createSchedule(TENANT, STAFF_ID, {
+          ...dto,
+          startTime: '12:00',
+          endTime: '16:00',
+        }),
+      ).resolves.toBeDefined();
+    });
+
+    it('rejects an overlapping shift with 409 and names the conflicting row', async () => {
+      noBranchAssignment();
+      schedules.find.mockResolvedValue([existing('s1', '08:00:00', '12:00:00')]);
+      await expect(
+        service.createSchedule(TENANT, STAFF_ID, {
+          ...dto,
+          startTime: '11:00',
+          endTime: '14:00',
+        }),
+      ).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+        publicContext: { conflictingScheduleId: 's1' },
+      });
+      expect(schedules.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects end <= start', async () => {
+      noBranchAssignment();
+      await expect(
+        service.createSchedule(TENANT, STAFF_ID, {
+          ...dto,
+          startTime: '17:00',
+          endTime: '09:00',
+        }),
+      ).rejects.toBeDefined();
+      expect(schedules.save).not.toHaveBeenCalled();
+    });
+
+    it('editing a shift excludes ITSELF from the overlap check but not its sibling', async () => {
+      noBranchAssignment();
+      schedules.findOne.mockResolvedValue({
+        id: 's2',
+        staff: { id: STAFF_ID },
+        branch: { id: BRANCH },
+        day_of_week: DAY_OF_WEEK,
+        start_time: '16:00:00',
+        end_time: '20:00:00',
+        is_active: true,
+      });
+      // The overlap query already excludes `s2` (Not(id)); only the sibling remains.
+      schedules.find.mockResolvedValue([existing('s1', '08:00:00', '12:00:00')]);
+
+      await expect(
+        service.updateSchedule(TENANT, STAFF_ID, 's2', { endTime: '21:00' }),
+      ).resolves.toBeDefined();
+
+      const where = schedules.find.mock.calls[0][0].where;
+      expect(where.id).toBeDefined(); // Not(scheduleId)
+
+      schedules.find.mockResolvedValue([existing('s1', '08:00:00', '12:00:00')]);
+      await expect(
+        service.updateSchedule(TENANT, STAFF_ID, 's2', { startTime: '11:00' }),
+      ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+    });
   });
 });

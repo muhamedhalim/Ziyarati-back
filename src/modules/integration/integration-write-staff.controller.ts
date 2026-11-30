@@ -24,8 +24,7 @@ import { FeatureKey } from '../subscription-billing/feature-registry';
  *
  * A staff profile is bound to one platform user account for life, so this
  * endpoint can NEVER create a staff member, a login, a role, or any access.
- * Only approved profile/booking fields (`title`, `bio`, `isAvailableForBooking`,
- * `bookingBufferMinutes`) may be set; account identity, roles, permissions,
+ * Only approved profile/booking fields (`title`, `bio`, `isAvailableForBooking`) may be set; account identity, roles, permissions,
  * access state, commissions, payouts and ratings are protected and rejected.
  *
  * Matching: by the mapping for (connection, externalId); failing that, by the

@@ -1,5 +1,6 @@
 import {
   isValidTimeZone as isValidIanaZone,
+  PLATFORM_TIME_ZONE,
   zonedWallToUtc,
   zonedYmd,
 } from '../scheduling/timezone.util';
@@ -7,9 +8,9 @@ import {
 /**
  * Analytics domain constants + pure date helpers.
  *
- * Aggregation is performed on UTC day/month boundaries for determinism (the
- * frozen entities store no per-row timezone for events/payments). Branch-level
- * timezone handling is intentionally out of scope to avoid schema assumptions.
+ * Report days/months are the clinic's own calendar days in its reporting zone
+ * (default Asia/Riyadh) — see the `...InZone` helpers. `dayRangeUtc` /
+ * `monthRangeUtc` remain only as pure calendar-arithmetic helpers.
  */
 
 /** Dashboard KPI keys (stored in DashboardMetric.metric_key). */
@@ -167,29 +168,6 @@ export function priorPeriod(
   };
 }
 
-/**
- * The calendar month immediately before `now`, in UTC, as `'YYYY-MM'`
- * (FND-014). Explicit UTC arithmetic (never `getMonth()`/`getFullYear()`,
- * which read the server's local timezone) so the scheduled monthly-report
- * sweep — which fires just after month rollover to report on the month that
- * just ended — targets the same month regardless of the worker host's TZ.
- */
-export function previousMonthUtc(now: Date = new Date()): ReportMonth {
-  const prev = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1),
-  );
-  return `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, '0')}`;
-}
-
-/**
- * The CURRENT calendar month, in UTC, as `'YYYY-MM'`. Used by the dashboard
- * target-tracking cards, which — unlike the monthly report sweep — always
- * report on the month still in progress, never the one that just ended.
- */
-export function currentMonthUtc(now: Date = new Date()): ReportMonth {
-  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
-}
-
 // ──────────────────────── Clinic-local calendar days ──────────────────────── //
 //
 // Audit 2026-10-21: every report day/month used to be a UTC calendar day, so
@@ -198,9 +176,14 @@ export function currentMonthUtc(now: Date = new Date()): ReportMonth {
 // calendar days in its reporting timezone (see
 // `AnalyticsAggregationService.resolveReportingTimezone`). The helpers below
 // are the zone-aware twins of `dayRangeUtc` / `monthRangeUtc`; with
-// `tz = 'UTC'` they return exactly what those return.
+// `tz = 'UTC'` they return exactly what those return. (The default is Riyadh.)
 
-export const DEFAULT_REPORTING_TIMEZONE = 'UTC';
+/**
+ * A clinic with no usable branch / tenant zone reports in the platform zone
+ * (Asia/Riyadh) — never UTC, which would put 00:00–03:00 Saudi time on the
+ * previous day.
+ */
+export const DEFAULT_REPORTING_TIMEZONE = PLATFORM_TIME_ZONE;
 
 /** True when `tz` is an IANA zone name the runtime (and Postgres) understands. */
 export function isValidTimeZone(tz: string | null | undefined): tz is string {

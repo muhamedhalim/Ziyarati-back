@@ -1,7 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { generatePolicyPassword } from '../../common/validators/password-policy';
-import { DataSource, ILike, In, IsNull, Not, Repository } from 'typeorm';
+import {
+  DataSource,
+  EntityManager,
+  ILike,
+  In,
+  IsNull,
+  Not,
+  Repository,
+} from 'typeorm';
 
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { StaffService as StaffServiceEntity } from '../../entities/Staff/StaffService';
@@ -31,6 +39,10 @@ import {
   isTitleRequired,
 } from './dto/create-staff-with-new-user.dto';
 
+import {
+  joinServiceCategory,
+  offerableServiceSql,
+} from '../services/offerable-service.filter';
 import { AuthService } from '../auth/auth.service';
 import { RolesService } from '../auth/roles.service';
 import { StorageService } from '../storage/storage.service';
@@ -496,7 +508,6 @@ export class StaffService {
             employee_number: dto.employeeNumber?.trim() || null,
             national_id: identity.number,
             national_id_type: identity.type,
-            booking_buffer_minutes: dto.bookingBufferMinutes ?? 0,
             is_available_for_booking: bookable,
             public_slug: publicSlug,
           }),
@@ -846,9 +857,6 @@ export class StaffService {
       );
       profile.national_id = identity.number;
       profile.national_id_type = identity.type;
-    }
-    if (dto.bookingBufferMinutes !== undefined) {
-      profile.booking_buffer_minutes = dto.bookingBufferMinutes;
     }
     if (dto.isAvailableForBooking !== undefined) {
       profile.is_available_for_booking = dto.isAvailableForBooking;
@@ -1220,10 +1228,47 @@ export class StaffService {
               'One or more services were not found, are inactive, or belong to another clinic',
           });
         }
+
+        // Only services whose category the clinic has selected (Services →
+        // Categories) may be assigned. Enforced here, not just hidden in the UI.
+        const offerable = await this.offerableServiceIds(
+          manager,
+          tenantId,
+          dto.serviceIds,
+        );
+        const blocked = dto.serviceIds.filter((id) => !offerable.has(id));
+        if (blocked.length) {
+          throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+            message:
+              'One or more services belong to a category that is not selected for this clinic',
+            publicContext: {
+              reason: 'CATEGORY_NOT_SELECTED',
+              serviceIds: blocked,
+            },
+          });
+        }
       }
 
       const repo = manager.getRepository(StaffServiceEntity);
-      await repo.delete({ staff: { id: staffId } });
+      // Replace the OFFERABLE assignments only. A legacy assignment whose
+      // category has since been deselected is hidden from `listServices` and is
+      // kept (not silently destroyed) so it returns if the category is
+      // re-selected; it can never be (re)added while the category is off.
+      const existing = await repo.find({
+        where: { staff: { id: staffId }, tenant: { id: tenantId } },
+        relations: { service: true },
+      });
+      const offerableExisting = await this.offerableServiceIds(
+        manager,
+        tenantId,
+        existing.map((e) => e.service.id),
+      );
+      const removable = existing.filter(
+        (e) =>
+          offerableExisting.has(e.service.id) ||
+          !e.service.is_active, // inactive services were always replaced
+      );
+      if (removable.length) await repo.remove(removable);
 
       if (dto.serviceIds.length) {
         await repo.save(
@@ -1241,13 +1286,43 @@ export class StaffService {
     return this.findOne(tenantId, staffId);
   }
 
+  /**
+   * The staff member's assigned services that can currently be offered: the
+   * service is active and its category (and parent) is selected in Services →
+   * Categories. Stale assignments in deselected categories are not returned.
+   */
   async listServices(tenantId: string, staffId: string) {
     await this.findOne(tenantId, staffId);
-    return this.staffServices.find({
+    const rows = await this.staffServices.find({
       where: { staff: { id: staffId }, tenant: { id: tenantId } },
       relations: { service: true },
       order: { created_at: 'ASC' },
     });
+    if (!rows.length) return rows;
+    const offerable = await this.offerableServiceIds(
+      this.dataSource.manager,
+      tenantId,
+      rows.map((r) => r.service.id),
+    );
+    return rows.filter((r) => offerable.has(r.service.id));
+  }
+
+  /** Subset of `ids` that are active and in a selected category (shared predicate with `ServiceService.available`). */
+  private async offerableServiceIds(
+    manager: EntityManager,
+    tenantId: string,
+    ids: string[],
+  ): Promise<Set<string>> {
+    if (!ids.length) return new Set();
+    const rows = await joinServiceCategory(
+      manager.getRepository(Service).createQueryBuilder('s'),
+    )
+      .select('s.id', 'id')
+      .where('s."tenantId" = :tenantId', { tenantId })
+      .andWhere('s.id IN (:...ids)', { ids })
+      .andWhere(offerableServiceSql())
+      .getRawMany<{ id: string }>();
+    return new Set(rows.map((r) => r.id));
   }
 
   // ─────────────────────────── Branch assignment ─────────────────────────── //

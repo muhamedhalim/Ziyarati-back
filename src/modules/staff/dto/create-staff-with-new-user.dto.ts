@@ -157,11 +157,11 @@ export class CreateStaffWithNewUserDto {
 
   @ApiPropertyOptional({
     description:
-      'Buffer (in minutes) reserved after each appointment for this staff member before the next booking. Defaults to 0.',
-    example: 10,
+      'DEPRECATED and ignored. The gap between appointments is now determined by the duration of the booked service(s); no per-staff buffer is applied. Still accepted so existing clients and integrations do not break.',
+    example: 0,
     minimum: 0,
     maximum: 240,
-    default: 0,
+    deprecated: true,
   })
   @IsOptional()
   @IsInt()

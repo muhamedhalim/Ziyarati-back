@@ -26,6 +26,7 @@ import {
 } from '../../rbac/rbac.constants';
 import {
   createMockRepository,
+  createMockQueryBuilder,
   createMockEntityManager,
   createMockDataSource,
   MockRepository,
@@ -634,15 +635,24 @@ describe('StaffService', () => {
   });
 
   describe('assignServices', () => {
+    /** Program the next "which of these ids are offerable?" query. */
+    const offerable = (...ids: string[]) =>
+      repo(Service).createQueryBuilder.mockReturnValueOnce(
+        (() => {
+          const qb = createMockQueryBuilder();
+          qb.getRawMany.mockResolvedValueOnce(ids.map((id) => ({ id })));
+          return qb;
+        })(),
+      );
+
     it('replaces qualified services after validating them', async () => {
       staff.findOne.mockResolvedValue({ id: 'staff-1' });
       repo(Service).find.mockResolvedValueOnce([{ id: 'svc1' }]);
+      offerable('svc1'); // category is selected
+      repo(StaffServiceEntity).find.mockResolvedValueOnce([]); // nothing assigned yet
       await service.assignServices(TENANT, 'staff-1', {
         serviceIds: ['svc1'],
       } as any);
-      expect(repo(StaffServiceEntity).delete).toHaveBeenCalledWith({
-        staff: { id: 'staff-1' },
-      });
       expect(repo(StaffServiceEntity).save).toHaveBeenCalled();
     });
 
@@ -654,6 +664,54 @@ describe('StaffService', () => {
           serviceIds: ['svc1'],
         } as any),
       ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+    });
+
+    it('rejects a service whose category is NOT selected (422, backend-enforced) and writes nothing', async () => {
+      staff.findOne.mockResolvedValue({ id: 'staff-1' });
+      repo(Service).find.mockResolvedValueOnce([{ id: 'svc1' }, { id: 'svc2' }]);
+      offerable('svc1'); // svc2 sits in a deselected category
+      await expect(
+        service.assignServices(TENANT, 'staff-1', {
+          serviceIds: ['svc1', 'svc2'],
+        } as any),
+      ).rejects.toMatchObject({
+        code: ErrorCode.UNPROCESSABLE_ENTITY,
+        publicContext: { reason: 'CATEGORY_NOT_SELECTED', serviceIds: ['svc2'] },
+      });
+      expect(repo(StaffServiceEntity).save).not.toHaveBeenCalled();
+      expect(repo(StaffServiceEntity).remove).not.toHaveBeenCalled();
+    });
+
+    it('replaces offerable assignments but KEEPS a legacy one hidden by a deselected category', async () => {
+      staff.findOne.mockResolvedValue({ id: 'staff-1' });
+      repo(Service).find.mockResolvedValueOnce([{ id: 'svc1' }]);
+      offerable('svc1'); // validation of the new set
+      const visible = { service: { id: 'old-visible', is_active: true } };
+      const hidden = { service: { id: 'old-hidden', is_active: true } };
+      repo(StaffServiceEntity).find.mockResolvedValueOnce([visible, hidden]);
+      offerable('old-visible'); // old-hidden's category is deselected
+      await service.assignServices(TENANT, 'staff-1', {
+        serviceIds: ['svc1'],
+      } as any);
+      expect(repo(StaffServiceEntity).remove).toHaveBeenCalledWith([visible]);
+      expect(repo(StaffServiceEntity).save).toHaveBeenCalled();
+    });
+  });
+
+  describe('listServices', () => {
+    it('hides assigned services whose category is no longer selected', async () => {
+      staff.findOne.mockResolvedValue({ id: 'staff-1' });
+      staffServices.find.mockResolvedValueOnce([
+        { service: { id: 'keep' } },
+        { service: { id: 'stale' } },
+      ]);
+      const qb = createMockQueryBuilder();
+      qb.getRawMany.mockResolvedValueOnce([{ id: 'keep' }]);
+      manager.getRepository.mockReturnValue({
+        createQueryBuilder: jest.fn(() => qb),
+      } as never);
+      const out = await service.listServices(TENANT, 'staff-1');
+      expect(out.map((r: any) => r.service.id)).toEqual(['keep']);
     });
   });
 

@@ -885,4 +885,141 @@ describe('Appointment staff-availability enforcement (container-backed) — real
       [other.owner.tenantId],
     );
   });
+
+  // ─────────── Zone-less input = the branch's wall clock (Asia/Riyadh) ───────── //
+
+  it('reads a zone-less startAt as BRANCH-local time, not UTC (10:00 Riyadh → 07:00Z)', async () => {
+    const riyadh = await createClinic('availability-riyadh-naive');
+    await e2e.dataSource
+      .getRepository(Branch)
+      .update({ id: riyadh.branchId }, { timezone: 'Asia/Riyadh' });
+
+    // Before the fix "…T10:00" parsed as 10:00Z = 13:00 Riyadh, a different slot
+    // (and, at 15:00, silently outside the 09:00–17:00 local working hours).
+    const naive = await book(riyadh, `${DAY}T10:00`);
+    expect(naive.status).toBe(201);
+    const [row] = await e2e.dataSource.query(
+      `SELECT start_at, end_at, booked_timezone FROM appointments WHERE id = $1`,
+      [naive.body.id],
+    );
+    expect(new Date(row.start_at).toISOString()).toBe(`${DAY}T07:00:00.000Z`);
+    expect(new Date(row.end_at).toISOString()).toBe(`${DAY}T08:00:00.000Z`);
+    expect(row.booked_timezone).toBe('Asia/Riyadh');
+
+    // The same instant spelled with an explicit offset collides with it: one
+    // clock, however the client writes it.
+    const sameInstant = await book(riyadh, `${DAY}T10:00:00+03:00`);
+    expect(sameInstant.status).toBe(409);
+    expect(sameInstant.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
+
+    // An absolute `Z` instant is never reinterpreted.
+    const absolute = await book(riyadh, `${DAY}T09:00:00.000Z`); // 12:00 local
+    expect(absolute.status).toBe(201);
+
+    // 18:00 local is outside working hours, written zone-less or not.
+    const late = await book(riyadh, `${DAY}T18:00`);
+    expect(late.status).toBe(409);
+    expect(late.body.context.reasonCodes).toContain(
+      BookabilityReason.OUTSIDE_WORKING_HOURS,
+    );
+
+    await e2e.dataSource.query(
+      `DELETE FROM appointments WHERE "tenantId" = $1`,
+      [riyadh.owner.tenantId],
+    );
+  });
+
+  // ──────────────── No per-staff buffer: spacing = service duration ─────────── //
+
+  it('allows back-to-back appointments even when a legacy buffer is still stored on the staff row', async () => {
+    const c = await createClinic('availability-no-buffer');
+    await e2e.dataSource.query(
+      `UPDATE staff_profiles SET booking_buffer_minutes = 30 WHERE id = $1`,
+      [c.staffId],
+    );
+
+    const first = await book(c, at('09:00')); // 60-min service → 09:00–10:00
+    expect(first.status).toBe(201);
+    const second = await book(c, at('10:00')); // starts the instant the first ends
+    expect(second.status).toBe(201);
+
+    // A genuine overlap is still refused.
+    const overlap = await book(c, at('10:30'));
+    expect(overlap.status).toBe(409);
+    expect(overlap.body.context.reasonCodes).toContain(BookabilityReason.OCCUPIED);
+  });
+
+  // ───────────────────── Two shifts on one day (split shift) ────────────────── //
+
+  it('enforces a split shift: bookable inside either shift, not in the gap; overlapping shifts are refused', async () => {
+    const c = await createClinic('availability-split-shift');
+    const api = (method: 'post' | 'delete', url: string) =>
+      request(e2e.app.getHttpServer())
+        [method](`${API}${url}`)
+        .set(...authHeader(c.owner.token));
+
+    // Replace the fixture's single 09–17 row with 09–12 and 14–17.
+    const [{ id: oldId }] = await e2e.dataSource.query(
+      `SELECT id FROM staff_schedules WHERE "staffId" = $1`,
+      [c.staffId],
+    );
+    expect((await api('delete', `/staff/${c.staffId}/schedules/${oldId}`)).status).toBe(204);
+
+    const shift = (startTime: string, endTime: string) =>
+      api('post', `/staff/${c.staffId}/schedules`).send({
+        branchId: c.branchId,
+        dayOfWeek: WEDNESDAY,
+        startTime,
+        endTime,
+      });
+    expect((await shift('09:00', '12:00')).status).toBe(201);
+    expect((await shift('14:00', '17:00')).status).toBe(201);
+    // Back-to-back is fine (half-open); a real overlap is a 409 naming the row.
+    expect((await shift('12:00', '13:00')).status).toBe(201);
+    const overlap = await shift('16:00', '18:00');
+    expect(overlap.status).toBe(409);
+    expect(overlap.body.context.conflictingScheduleId).toBeDefined();
+
+    const list = await api('post', `/staff/${c.staffId}/schedules`).send({}); // invalid body: no row created
+    expect(list.status).toBeGreaterThanOrEqual(400);
+
+    // 12:00–13:00 is now a shift too; the genuine gap is 13:00–14:00.
+    expect((await book(c, at('09:30'), { serviceIds: [c.shortServiceId] })).status).toBe(201);
+    expect((await book(c, at('14:30'), { serviceIds: [c.shortServiceId] })).status).toBe(201);
+    const gap = await book(c, at('13:00'), { serviceIds: [c.shortServiceId] });
+    expect(gap.status).toBe(409);
+    expect(gap.body.context.reasonCodes).toContain(
+      BookabilityReason.OUTSIDE_WORKING_HOURS,
+    );
+  });
+
+  it('serializes concurrent "add shift" calls: of N overlapping shifts exactly one is stored', async () => {
+    const c = await createClinic('availability-shift-race');
+    await e2e.dataSource.query(`DELETE FROM staff_schedules WHERE "staffId" = $1`, [c.staffId]);
+
+    // Without the per-staff lock every request passes the overlap check before
+    // any of them inserts, and all N overlapping shifts are persisted.
+    const attempts = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        request(e2e.app.getHttpServer())
+          .post(`${API}/staff/${c.staffId}/schedules`)
+          .set(...authHeader(c.owner.token))
+          .send({
+            branchId: c.branchId,
+            dayOfWeek: WEDNESDAY,
+            startTime: '09:00',
+            endTime: '12:00',
+          }),
+      ),
+    );
+
+    const statuses = attempts.map((r) => r.status).sort();
+    expect(statuses.filter((s) => s === 201)).toHaveLength(1);
+    expect(statuses.filter((s) => s === 409)).toHaveLength(5);
+    const [{ n }] = await e2e.dataSource.query(
+      `SELECT count(*)::int AS n FROM staff_schedules WHERE "staffId" = $1`,
+      [c.staffId],
+    );
+    expect(n).toBe(1);
+  });
 });

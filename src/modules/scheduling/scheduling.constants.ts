@@ -71,13 +71,6 @@ export interface Interval {
   end: Date;
 }
 
-/** Inclusive-start / exclusive-end UTC day bounds for a 'YYYY-MM-DD'. */
-export function dayBoundsUtc(dateStr: string): { dayStart: Date; dayEnd: Date } {
-  const dayStart = new Date(`${dateStr}T00:00:00.000Z`);
-  const dayEnd = new Date(dayStart.getTime() + 86_400_000);
-  return { dayStart, dayEnd };
-}
-
 /** 'YYYY-MM-DD' for a Date (UTC) or pass-through for an already-string date. */
 export function toYmd(value: Date | string): string {
   if (typeof value === 'string') return value.slice(0, 10);

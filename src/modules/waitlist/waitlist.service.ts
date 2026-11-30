@@ -10,6 +10,7 @@ import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { Branch } from '../../entities/SaaS-Core/Branch';
 import { WaitlistOfferState, WaitlistState } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
+import { parseInstantInZone, resolveZone } from '../scheduling/timezone.util';
 
 import { CreateWaitlistEntryDto } from './dto/create-waitlist-entry.dto';
 import { UpdateWaitlistEntryDto } from './dto/update-waitlist-entry.dto';
@@ -73,11 +74,16 @@ export class WaitlistService {
         'Branch',
       );
     }
-    if (
-      dto.windowStart &&
-      dto.windowEnd &&
-      new Date(dto.windowEnd) <= new Date(dto.windowStart)
-    ) {
+    // A zone-less window bound is the preferred branch's wall clock (Riyadh by
+    // default), exactly like an appointment time; `Z` / offset bounds are exact.
+    const zone = await this.windowZone(tenantId, dto.preferredBranchId);
+    const windowStart = dto.windowStart
+      ? parseInstantInZone(dto.windowStart, zone)
+      : null;
+    const windowEnd = dto.windowEnd
+      ? parseInstantInZone(dto.windowEnd, zone)
+      : null;
+    if (windowStart && windowEnd && windowEnd <= windowStart) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: 'windowEnd must be after windowStart',
       });
@@ -98,14 +104,14 @@ export class WaitlistService {
       preferred_branch: dto.preferredBranchId
         ? ({ id: dto.preferredBranchId } as never)
         : null,
-      window_start: dto.windowStart ? new Date(dto.windowStart) : null,
-      window_end: dto.windowEnd ? new Date(dto.windowEnd) : null,
+      window_start: windowStart,
+      window_end: windowEnd,
       priority: dto.priority ?? 0,
       state: WaitlistState.WAITING,
       // FR-W004 — auto-expires once the requested window has passed. An
       // entry with no window never expires on its own (it waits until
       // cancelled or fulfilled).
-      expires_at: dto.windowEnd ? new Date(dto.windowEnd) : null,
+      expires_at: windowEnd,
     });
     return this.entries.save(entry);
   }
@@ -172,6 +178,19 @@ export class WaitlistService {
     });
   }
 
+  /** Zone a zone-less window bound is read in: the branch's, else Asia/Riyadh. */
+  private async windowZone(
+    tenantId: string,
+    branchId?: string | null,
+  ): Promise<string> {
+    if (!branchId) return resolveZone();
+    const branch = await this.branches.findOne({
+      where: { id: branchId, tenant: { id: tenantId } },
+      select: { id: true, timezone: true },
+    });
+    return resolveZone(branch?.timezone);
+  }
+
   async update(
     tenantId: string,
     id: string,
@@ -209,11 +228,21 @@ export class WaitlistService {
         ? ({ id: dto.preferredBranchId } as never)
         : null;
     }
+    const zone = await this.windowZone(
+      tenantId,
+      dto.preferredBranchId !== undefined
+        ? dto.preferredBranchId
+        : entry.preferred_branch?.id,
+    );
     if (dto.windowStart !== undefined) {
-      entry.window_start = dto.windowStart ? new Date(dto.windowStart) : null;
+      entry.window_start = dto.windowStart
+        ? parseInstantInZone(dto.windowStart, zone)
+        : null;
     }
     if (dto.windowEnd !== undefined) {
-      entry.window_end = dto.windowEnd ? new Date(dto.windowEnd) : null;
+      entry.window_end = dto.windowEnd
+        ? parseInstantInZone(dto.windowEnd, zone)
+        : null;
       entry.expires_at = entry.window_end;
     }
     if (

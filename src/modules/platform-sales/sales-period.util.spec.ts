@@ -7,17 +7,17 @@ import {
 } from './sales-period.util';
 
 describe('parseSalesPeriod', () => {
-  it('computes UTC month bounds [start, end)', () => {
+  it('computes Saudi month bounds [start, end), as UTC instants', () => {
     const p = parseSalesPeriod('2026-09');
     expect(p.periodMonth).toBe('2026-09-01');
-    expect(p.start.toISOString()).toBe('2026-09-01T00:00:00.000Z');
-    expect(p.end.toISOString()).toBe('2026-10-01T00:00:00.000Z');
+    expect(p.start.toISOString()).toBe('2026-08-31T21:00:00.000Z');
+    expect(p.end.toISOString()).toBe('2026-09-30T21:00:00.000Z');
     expect(p.daysInMonth).toBe(30);
   });
 
   it('rolls December into January of the next year', () => {
     const p = parseSalesPeriod('2026-12');
-    expect(p.end.toISOString()).toBe('2027-01-01T00:00:00.000Z');
+    expect(p.end.toISOString()).toBe('2026-12-31T21:00:00.000Z');
     expect(p.daysInMonth).toBe(31);
   });
 
@@ -41,10 +41,11 @@ describe('parseSalesPeriod', () => {
 });
 
 describe('salesPeriodOf / currentSalesPeriod', () => {
-  it('reads the UTC month, not the local one', () => {
-    // 23:30 UTC on the last day of September is still September, whatever the host offset is.
-    expect(salesPeriodOf(new Date('2026-09-30T23:30:00.000Z'))).toBe('2026-09');
-    expect(salesPeriodOf(new Date('2026-10-01T00:00:00.000Z'))).toBe('2026-10');
+  it('reads the Saudi month, not the UTC or host one', () => {
+    // 20:59 UTC on 30 Sep is 23:59 in Riyadh — still September.
+    expect(salesPeriodOf(new Date('2026-09-30T20:59:00.000Z'))).toBe('2026-09');
+    // 21:00 UTC is Riyadh midnight: October has begun.
+    expect(salesPeriodOf(new Date('2026-09-30T21:00:00.000Z'))).toBe('2026-10');
   });
 
   it('currentSalesPeriod honours the injected clock', () => {
@@ -66,10 +67,10 @@ describe('isPastSalesPeriod', () => {
   });
   it('flips at the exact instant the month rolls over', () => {
     const p = parseSalesPeriod('2026-09');
-    expect(isPastSalesPeriod(p, new Date('2026-09-30T23:59:59.999Z'))).toBe(
+    expect(isPastSalesPeriod(p, new Date('2026-09-30T20:59:59.999Z'))).toBe(
       false,
     );
-    expect(isPastSalesPeriod(p, new Date('2026-10-01T00:00:00.000Z'))).toBe(
+    expect(isPastSalesPeriod(p, new Date('2026-09-30T21:00:00.000Z'))).toBe(
       true,
     );
   });

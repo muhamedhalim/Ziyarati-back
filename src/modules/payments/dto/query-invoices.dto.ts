@@ -153,14 +153,16 @@ export class QueryInvoicesDto {
   search?: string;
 
   @ApiPropertyOptional({
-    description: 'Lower bound (inclusive) on created_at. ISO-8601.',
+    description:
+      'Lower bound (inclusive) on created_at. ISO-8601. A value with `Z` or an offset is an exact instant; a date or zone-less datetime is read in the clinic timezone (Asia/Riyadh by default).',
   })
   @IsOptional()
   @IsISO8601()
   from?: string;
 
   @ApiPropertyOptional({
-    description: 'Upper bound (exclusive) on created_at. ISO-8601.',
+    description:
+      'Upper bound (exclusive) on created_at. ISO-8601. Same zone rules as `from`.',
   })
   @IsOptional()
   @IsISO8601()

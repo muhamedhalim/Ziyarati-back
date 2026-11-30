@@ -15,6 +15,7 @@ import {
   dateOnlyEpoch,
   localDateIn,
 } from '../../appointment/follow-up-date.util';
+import { PLATFORM_DAY_START_SQL } from '../../scheduling/timezone.util';
 
 /** Clinic-local hour a daily sweep rule acts at, kept inside the rule's send window. */
 export const REENGAGEMENT_LOCAL_HOUR = 10;
@@ -243,7 +244,7 @@ export class NotificationRulesSweepService {
     // How many this rule already scheduled today — the cap is per DAY, not per run.
     const [{ n }] = await this.dataSource.query(
       `SELECT COUNT(*)::int AS n FROM scheduled_notifications
-        WHERE "tenantId" = $1 AND notification_rule_id = $2 AND created_at >= date_trunc('day', now())`,
+        WHERE "tenantId" = $1 AND notification_rule_id = $2 AND created_at >= ${PLATFORM_DAY_START_SQL}`,
       [rule.tenantId, rule.id],
     );
     let remaining = dailyCap - Number(n);

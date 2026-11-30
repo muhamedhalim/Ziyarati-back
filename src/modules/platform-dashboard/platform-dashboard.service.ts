@@ -27,7 +27,7 @@ import {
   BUCKET_FORMAT,
   compare,
   resolveRange,
-  startOfUtcDay,
+  startOfDashboardDay,
   type Comparison,
   type ResolvedRange,
 } from './dashboard-range';
@@ -869,18 +869,18 @@ export class PlatformDashboardService {
     const fmt = BUCKET_FORMAT[r.bucket];
     const step = `1 ${r.bucket}`;
 
-    // Buckets are generated as NAIVE UTC timestamps (`AT TIME ZONE 'UTC'`), so
+    // Buckets are generated as NAIVE Riyadh-local timestamps (`AT TIME ZONE '${DASHBOARD_TIMEZONE}'`), so
     // neither `date_trunc` nor `to_char` consults the session TimeZone — the
     // same "no implicit clock" rule as DASHBOARD_TIMEZONE. The upper bucket is
     // derived from the last instant INSIDE the half-open window, so a custom
     // `to` of exactly midnight does not add an empty bucket past the range.
     const buckets = `
       WITH buckets AS (
-        SELECT b, (b AT TIME ZONE 'UTC') AS b_start,
-               ((b + interval '${step}') AT TIME ZONE 'UTC') AS b_end
+        SELECT b, (b AT TIME ZONE '${DASHBOARD_TIMEZONE}') AS b_start,
+               ((b + interval '${step}') AT TIME ZONE '${DASHBOARD_TIMEZONE}') AS b_end
           FROM generate_series(
-                 date_trunc('${r.bucket}', $1::timestamptz AT TIME ZONE 'UTC'),
-                 date_trunc('${r.bucket}', ($2::timestamptz - interval '1 microsecond') AT TIME ZONE 'UTC'),
+                 date_trunc('${r.bucket}', $1::timestamptz AT TIME ZONE '${DASHBOARD_TIMEZONE}'),
+                 date_trunc('${r.bucket}', ($2::timestamptz - interval '1 microsecond') AT TIME ZONE '${DASHBOARD_TIMEZONE}'),
                  interval '${step}') AS b
       )`;
 
@@ -1040,5 +1040,5 @@ export class PlatformDashboardService {
   }
 
   /** Exposed for tests and the alert service — start of the current UTC day. */
-  static startOfUtcDay = startOfUtcDay;
+  static startOfDashboardDay = startOfDashboardDay;
 }

@@ -7,6 +7,7 @@ import { cacheKeyPrefix } from '../../queue/queue.constants';
 import { BoundedLocalCounter } from '../../queue/bounded-local-counter';
 import { DegradedModeLogLimiter } from '../../queue/degraded-mode-log-limiter';
 import { ErrorCode } from '../../common/errors';
+import { platformToday } from '../scheduling/timezone.util';
 
 declare module 'ioredis' {
   interface Redis {
@@ -204,13 +205,13 @@ export class AiWsRateLimitService {
    * The bucket an identity lands in. The original two tiers keep their historic
    * key (identity alone); every F-16 tier is namespaced by its own name so a
    * WhatsApp number can never share a counter with a guest subject, and the
-   * platform-wide daily budget is one bucket per UTC day (it resets at midnight
+   * platform-wide daily budget is one bucket per Saudi calendar day (it resets at Riyadh midnight
    * and an operator can read which day it belongs to).
    */
   private bucketIdentity(identity: string, tier: AiWsRateLimitTier): string {
     if (tier === 'authenticated' || tier === 'guest') return identity;
     if (tier === 'guest-day') {
-      return `${tier}|${new Date().toISOString().slice(0, 10)}`;
+      return `${tier}|${platformToday()}`;
     }
     return `${tier}|${identity}`;
   }

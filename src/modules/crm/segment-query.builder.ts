@@ -9,6 +9,7 @@ import {
   SEGMENT_FIELD_OPERATORS,
   TagMatch,
 } from './segment.constants';
+import { PLATFORM_TODAY_SQL } from '../scheduling/timezone.util';
 
 export interface CompiledSegmentQuery {
   /** A tenant + soft-delete + rules WHERE fragment — never a full statement. */
@@ -147,7 +148,7 @@ export class SegmentQueryBuilder {
       case SegmentField.BIRTH_DATE_IN_PERIOD: {
         const pos = push(Number(rule.value ?? 0));
         return `c.date_of_birth IS NOT NULL AND (
-          (DATE_PART('doy', c.date_of_birth::date) - DATE_PART('doy', CURRENT_DATE) + 366) % 366
+          (DATE_PART('doy', c.date_of_birth::date) - DATE_PART('doy', ${PLATFORM_TODAY_SQL}) + 366) % 366
         ) <= $${pos}`;
       }
 

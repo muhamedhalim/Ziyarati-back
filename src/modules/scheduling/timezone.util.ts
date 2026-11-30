@@ -14,7 +14,8 @@
  *   local date            → [startUtc, endUtc)  (zonedDayBoundsUtc)
  */
 
-const FALLBACK_ZONE = 'UTC';
+/** Platform operating zone (Saudi Arabia, UTC+3, no DST). */
+export const PLATFORM_TIME_ZONE = 'Asia/Riyadh';
 const _fmtCache = new Map<string, Intl.DateTimeFormat>();
 /**
  * Validity per zone id. Building an Intl.DateTimeFormat just to test a zone is
@@ -41,9 +42,13 @@ export function isValidTimeZone(tz: string | null | undefined): boolean {
   return ok;
 }
 
-/** Never let a bad branch.timezone break booking — degrade to UTC. */
+/**
+ * Never let a bad / missing zone break booking or a sweep — degrade to the
+ * platform zone (Asia/Riyadh), NOT UTC: a clinic whose zone was never set is a
+ * Saudi clinic, and UTC would shift every wall-clock decision by 3 hours.
+ */
 export function safeZone(tz: string | null | undefined): string {
-  return isValidTimeZone(tz) ? (tz as string) : FALLBACK_ZONE;
+  return isValidTimeZone(tz) ? (tz as string) : PLATFORM_TIME_ZONE;
 }
 
 function formatter(tz: string): Intl.DateTimeFormat {
@@ -90,7 +95,7 @@ function partsInZone(date: Date, tz: string): ZonedParts {
 
 /**
  * Wall-clock parts of an instant in `tz` (hour is 0–23). An unknown zone reads
- * as UTC, so one clinic's bad setting can never throw inside a sweep.
+ * as the platform zone (Asia/Riyadh), so one clinic's bad setting can never throw inside a sweep.
  */
 export function zonedParts(date: Date, tz: string | null | undefined): ZonedParts {
   return partsInZone(date, safeZone(tz));
@@ -138,6 +143,60 @@ export function zonedHhmmToUtc(dateStr: string, hhmm: string, tz: string): Date 
   return zonedWallToUtc(y, mo, d, h, mi, tz);
 }
 
+/**
+ * First valid zone among `candidates` (typically branch → booked snapshot →
+ * tenant default), ending at the platform zone. `safeZone(x)` is the
+ * single-candidate form of this.
+ */
+export function resolveZone(
+  ...candidates: Array<string | null | undefined>
+): string {
+  for (const c of candidates) if (isValidTimeZone(c)) return c as string;
+  return PLATFORM_TIME_ZONE;
+}
+
+const OFFSET_SUFFIX = /(?:[zZ]|[+-]\d{2}(?::?\d{2})?)$/;
+const NAIVE_DATETIME =
+  /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/;
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** True when an ISO string pins an absolute instant (`Z` or `±hh[:mm]`). */
+export function hasExplicitOffset(value: string): boolean {
+  return /[T ]\d{2}:\d{2}/.test(value) && OFFSET_SUFFIX.test(value.trim());
+}
+
+/**
+ * Parse an ISO input to an instant. A string carrying `Z` / an offset is
+ * absolute and parsed as-is. A zone-less wall-clock string (`2026-12-01T10:00`)
+ * is read as local time in `zone` instead of the server's UTC, which is what
+ * silently shifted Saudi bookings by 3 hours. A date-only string reads as local
+ * midnight. Returns an Invalid Date for anything unparseable (callers already
+ * test `isNaN`).
+ */
+export function parseInstantInZone(
+  value: string,
+  zone: string | null | undefined,
+): Date {
+  const v = value.trim();
+  if (hasExplicitOffset(v)) return new Date(v);
+  const z = resolveZone(zone);
+  const m = NAIVE_DATETIME.exec(v);
+  if (m) {
+    const [y, mo, d, h, mi] = [m[1], m[2], m[3], m[4], m[5]].map(Number);
+    const base = zonedWallToUtc(y, mo, d, h, mi, z);
+    return new Date(base.getTime() + (m[6] ? Number(m[6]) * 1000 : 0));
+  }
+  const dm = DATE_ONLY.exec(v);
+  if (dm) return zonedWallToUtc(+dm[1], +dm[2], +dm[3], 0, 0, z);
+  return new Date(v);
+}
+
+/** True when `value` is a zone-less ISO string that needs `parseInstantInZone`. */
+export function isZonelessIso(value: string): boolean {
+  const v = value.trim();
+  return NAIVE_DATETIME.test(v) || DATE_ONLY.test(v);
+}
+
 /** Local day [00:00, next-day 00:00) for `dateStr` in `tz`, as UTC bounds. */
 export function zonedDayBoundsUtc(
   dateStr: string,
@@ -156,4 +215,50 @@ export function zonedDayBoundsUtc(
     tz,
   );
   return { dayStart, dayEnd };
+}
+
+/** Today's calendar date ('YYYY-MM-DD') on the platform (Asia/Riyadh) clock. */
+export function platformToday(now: Date = new Date()): string {
+  return zonedYmd(now, PLATFORM_TIME_ZONE);
+}
+
+/** The current calendar month ('YYYY-MM') on the platform (Asia/Riyadh) clock. */
+export function platformMonth(now: Date = new Date()): string {
+  return platformToday(now).slice(0, 7);
+}
+
+/** First instant (UTC) of the platform calendar day containing `now`. */
+export function platformDayStartUtc(now: Date = new Date()): Date {
+  return zonedDayBoundsUtc(platformToday(now), PLATFORM_TIME_ZONE).dayStart;
+}
+
+/** First instant (UTC) of the platform calendar month containing `now`. */
+export function platformMonthStartUtc(now: Date = new Date()): Date {
+  const [y, m] = platformMonth(now).split('-').map(Number);
+  return zonedWallToUtc(y, m, 1, 0, 0, PLATFORM_TIME_ZONE);
+}
+
+/**
+ * SQL twins of `platformToday` / `platformDayStartUtc` / `platformMonthStartUtc`.
+ * A bare `date_trunc('day', now())` follows the Postgres SESSION timezone
+ * (usually UTC), which puts 00:00–03:00 Saudi time on the previous day; these
+ * pin the boundary to Asia/Riyadh. The constants are literals (no user input).
+ */
+export const PLATFORM_TODAY_SQL = `((now() AT TIME ZONE '${PLATFORM_TIME_ZONE}')::date)`;
+export const PLATFORM_DAY_START_SQL = `(date_trunc('day', now() AT TIME ZONE '${PLATFORM_TIME_ZONE}') AT TIME ZONE '${PLATFORM_TIME_ZONE}')`;
+/** First instant of the Riyadh month, `monthsBack` months before the current one. */
+export function platformMonthStartSql(monthsBack = 0): string {
+  const shift =
+    monthsBack > 0 ? ` - interval '${Math.trunc(monthsBack)} month'` : '';
+  return `((date_trunc('month', now() AT TIME ZONE '${PLATFORM_TIME_ZONE}')${shift}) AT TIME ZONE '${PLATFORM_TIME_ZONE}')`;
+}
+
+/**
+ * Parse a request-supplied ISO date/time on the platform clock: `Z` / offset =
+ * exact instant, a zone-less datetime or a bare date = Saudi wall-clock. Use for
+ * list filters and schedule times that have no branch in scope; when a branch
+ * IS in scope use `parseInstantInZone(value, branch.timezone)`.
+ */
+export function parsePlatformInstant(value: string): Date {
+  return parseInstantInZone(value, PLATFORM_TIME_ZONE);
 }

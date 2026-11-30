@@ -48,6 +48,7 @@ import {
   type SettlementMode,
 } from './payments.constants';
 import { PAYMENT_OUTCOME, enqueuePaymentOutcome } from './payment-outcome.outbox';
+import { parsePlatformInstant } from '../scheduling/timezone.util';
 
 /** Statuses where money was captured, so a provider fee exists to be reconciled. */
 const CAPTURED_PAYMENT_STATUSES: readonly PaymentStatus[] = [
@@ -993,11 +994,11 @@ export class PaymentService {
         query.feeStatus === 'RECONCILED' ? Not(IsNull()) : IsNull();
     }
     if (query.from && query.to) {
-      where.created_at = Between(new Date(query.from), new Date(query.to));
+      where.created_at = Between(parsePlatformInstant(query.from), parsePlatformInstant(query.to));
     } else if (query.from) {
-      where.created_at = MoreThanOrEqual(new Date(query.from));
+      where.created_at = MoreThanOrEqual(parsePlatformInstant(query.from));
     } else if (query.to) {
-      where.created_at = LessThan(new Date(query.to));
+      where.created_at = LessThan(parsePlatformInstant(query.to));
     }
 
     // Support lookup: a provider charge id, or the start of a payment id. (Names are not

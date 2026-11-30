@@ -49,6 +49,12 @@ import {
 import { AppError, ErrorCode, isDeadlockDetected } from '../../common/errors';
 import { assertFollowUpDate } from './follow-up-date.util';
 import { AvailabilityService } from '../scheduling/availability.service';
+import {
+  PLATFORM_TIME_ZONE,
+  isZonelessIso,
+  parseInstantInZone,
+  resolveZone,
+} from '../scheduling/timezone.util';
 import { UsageService } from '../subscription-billing/usage.service';
 import {
   currentPeriodMonth,
@@ -342,16 +348,23 @@ export class AppointmentsService {
       );
     }
 
-    if (query.from && query.to) {
+    // Zone-less bounds ("2026-12-01", "2026-12-01T00:00") are the clinic's local
+    // day, not UTC midnight — resolved only when one is actually sent, so the
+    // common offset-bearing call costs no extra query.
+    const zoneless = [query.from, query.to].some((v) => v && isZonelessIso(v));
+    const boundZone = zoneless
+      ? await this.listBoundZone(tenantId, query.branchId)
+      : PLATFORM_TIME_ZONE;
+    const fromAt = query.from ? parseInstantInZone(query.from, boundZone) : undefined;
+    const toAt = query.to ? parseInstantInZone(query.to, boundZone) : undefined;
+
+    if (fromAt && toAt) {
       // `to` is exclusive, matching the DTO and the `to`-only branch below.
-      where.start_at = And(
-        MoreThanOrEqual(new Date(query.from)),
-        LessThan(new Date(query.to)),
-      );
-    } else if (query.from) {
-      where.start_at = MoreThanOrEqual(new Date(query.from));
-    } else if (query.to) {
-      where.start_at = LessThan(new Date(query.to));
+      where.start_at = And(MoreThanOrEqual(fromAt), LessThan(toAt));
+    } else if (fromAt) {
+      where.start_at = MoreThanOrEqual(fromAt);
+    } else if (toAt) {
+      where.start_at = LessThan(toAt);
     }
 
     const [data, total] = await this.appointments.findAndCount({
@@ -522,11 +535,13 @@ export class AppointmentsService {
       );
     }
 
-    const startAt = new Date(dto.startAt);
+    // A zone-less `startAt` ("2026-12-01T10:00") is the BRANCH's wall clock, not
+    // the server's UTC; an input with `Z` / an offset is absolute and unchanged.
+    const startAt = parseInstantInZone(dto.startAt, branch.timezone);
     const { endAt, totalAmount } = this.computeWindowAndTotal(
       startAt,
       services,
-      dto.endAt,
+      dto.endAt ? parseInstantInZone(dto.endAt, branch.timezone).toISOString() : undefined,
     );
     // PD-6 (AI-027): the assistant's own booking sources reject a past
     // startAt; every other source (MANUAL, PLATFORM) is unaffected.
@@ -1310,9 +1325,15 @@ export class AppointmentsService {
         staffId: appointment.staff.id,
       };
 
-      const newStart = new Date(dto.newStartAt);
+      // Zone-less inputs are the booking's local wall clock (branch zone, then
+      // the snapshot taken at booking time); offset/`Z` inputs are absolute.
+      const inputZone = resolveZone(
+        appointment.branch?.timezone,
+        appointment.booked_timezone,
+      );
+      const newStart = parseInstantInZone(dto.newStartAt, inputZone);
       const newEnd = dto.newEndAt
-        ? new Date(dto.newEndAt)
+        ? parseInstantInZone(dto.newEndAt, inputZone)
         : new Date(newStart.getTime() + durationMs);
       // GAP-19: moving an appointment into the past is never a patient or
       // assistant intent. Staff keep the deliberate backdating that `create`
@@ -1337,6 +1358,9 @@ export class AppointmentsService {
 
       appointment.start_at = newStart;
       appointment.end_at = newEnd;
+      // Legacy rows predate the zone snapshot (NULL); pin it now so every later
+      // render/check of this booking reads the same wall clock.
+      if (!appointment.booked_timezone) appointment.booked_timezone = inputZone;
       await manager.getRepository(Appointment).save(appointment);
 
       // Audit row (entity carries reason + actor; slots are out of scope here).
@@ -2184,6 +2208,28 @@ export class AppointmentsService {
       }),
     );
     await repo.save(rows);
+  }
+
+  /**
+   * Zone used to read a zone-less list bound: the filtered branch's zone, else
+   * the tenant's default, else Asia/Riyadh.
+   */
+  private async listBoundZone(
+    tenantId: string,
+    branchId?: string,
+  ): Promise<string> {
+    const branch = branchId
+      ? await this.dataSource.getRepository(Branch).findOne({
+          where: { id: branchId, tenant: { id: tenantId } },
+          select: { id: true, timezone: true },
+        })
+      : null;
+    if (branch?.timezone) return resolveZone(branch.timezone);
+    const tenant = await this.dataSource.getRepository(Tenant).findOne({
+      where: { id: tenantId },
+      select: { id: true, default_timezone: true },
+    });
+    return resolveZone(tenant?.default_timezone);
   }
 
   /** Computes end time (from services unless explicit) and the total amount. */

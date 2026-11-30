@@ -1,4 +1,5 @@
 import { SubscriptionStatus, TenantApprovalStatus } from '../../entities/enums';
+import { PLATFORM_TIME_ZONE } from '../scheduling/timezone.util';
 
 /**
  * Platform Control Center — shared vocabulary.
@@ -11,7 +12,7 @@ import { SubscriptionStatus, TenantApprovalStatus } from '../../entities/enums';
 // ────────────────────────── Reporting timezone ──────────────────────────── //
 
 /**
- * The dashboard reports in UTC, always.
+ * The dashboard reports on the Saudi calendar (Asia/Riyadh), always.
  *
  * `src/config/typeorm.config.ts` sets no `timezone`, so a bare
  * `date_trunc('day', now())` in SQL follows whatever the Postgres SERVER is
@@ -21,11 +22,11 @@ import { SubscriptionStatus, TenantApprovalStatus } from '../../entities/enums';
  * `Date.UTC(...)`, so a card and its drill-down can disagree.
  *
  * Dashboard SQL therefore contains NO `now()`-derived boundary. Every window is
- * computed here, in JS, in UTC, and passed as a bound parameter. `tenants
+ * computed here, in JS, on the Riyadh calendar, and passed as a bound parameter. `tenants
  * .default_timezone` is a per-clinic OPERATIONAL setting and is deliberately not
  * consulted — one platform-wide reporting clock is the whole point.
  */
-export const DASHBOARD_TIMEZONE = 'UTC' as const;
+export const DASHBOARD_TIMEZONE = PLATFORM_TIME_ZONE;
 
 // ─────────────────────────── Subscription state ─────────────────────────── //
 
