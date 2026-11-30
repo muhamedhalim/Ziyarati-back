@@ -29,6 +29,15 @@ import {
   'CHK_payments_refunded_within_amount',
   '"refunded_amount" >= 0 AND "refunded_amount" <= "amount"',
 )
+// Counter checkout details (migration CounterPaymentTender).
+@Check(
+  'CHK_payments_card_type',
+  `"card_type" IS NULL OR "card_type" IN ('mada', 'gcc', 'visa', 'mastercard')`,
+)
+@Check(
+  'CHK_payments_cash_tender',
+  '("amount_received" IS NULL AND "change_due" IS NULL) OR ("amount_received" IS NOT NULL AND "change_due" IS NOT NULL AND "change_due" >= 0 AND "amount_received" = "amount" + "change_due")',
+)
 @Index(['tenant', 'status'])
 @Index(['paid_at'])
 @Index(['appointment'])
@@ -163,6 +172,35 @@ export class Payment {
   /** Payment instrument as reported by the gateway (e.g. `creditcard`, `applepay`). */
   @Column({ nullable: true })
   payment_method?: string;
+
+  /**
+   * Card scheme the cashier selected for an in-clinic card payment (mada / gcc /
+   * visa / mastercard). Descriptive only, never proof of payment. NULL for cash,
+   * for online payments (their scheme is the gateway's `payment_method`) and for
+   * payments recorded before the column existed.
+   */
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  card_type?: string | null;
+
+  /** Cash handed over by the customer; `amount` is what was applied to the invoice. */
+  @Column({
+    type: 'decimal',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  amount_received?: number | null;
+
+  /** Cash returned to the customer: `amount_received - amount`. */
+  @Column({
+    type: 'decimal',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  change_due?: number | null;
 
   /**
    * What this payment is FOR — see `PAYMENT_PURPOSE`. Decides whose money it is:

@@ -8,6 +8,7 @@ import {
 import { fromCents, toCents } from '../../common/utils/money.util';
 import { CAPTURED_PAYMENT_STATUSES_SQL } from './payment-status-sql';
 import { COUNTER_PAYMENT_GATEWAY } from './payments.constants';
+import { cardTypeSql } from './card-types';
 import {
   INVOICE_AGING_BUCKETS,
   type InvoiceAgingBucket,
@@ -187,6 +188,11 @@ function buildWhere(
   if (query.search) {
     const like = ph(`%${query.search.replace(/[\\%_]/g, (m) => `\\${m}`)}%`);
     w.push(`(i."invoice_number" ILIKE ${like} OR c."full_name" ILIKE ${like})`);
+  }
+  if (query.cardType) {
+    w.push(
+      `EXISTS (SELECT 1 ${INVOICE_PAYMENT_EXISTS} AND ${cardTypeSql('p')} = ${ph(query.cardType)})`,
+    );
   }
   if (query.method === 'insurance') {
     w.push(`i."payment_status" = '${InvoicePaymentStatus.INSURANCE}'`);

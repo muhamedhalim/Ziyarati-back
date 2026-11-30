@@ -13,6 +13,7 @@ import {
 } from './invoice-collection';
 import { CAPTURED_PAYMENT_STATUSES_SQL } from './payment-status-sql';
 import { COUNTER_PAYMENT_GATEWAY } from './payments.constants';
+import { cardTypeOf, type CardType } from './card-types';
 
 /** Anything with a Postgres `query(sql, params)` — a DataSource, an EntityManager. */
 interface Db {
@@ -36,6 +37,11 @@ export interface InvoiceViewPayment {
   /** `cash` / `card` / `bank_transfer` for the counter, `tap` for an online payment. */
   method: string;
   channel: 'COUNTER' | 'ONLINE';
+  /** mada / gcc / visa / mastercard; null for cash and unclassified payments. */
+  cardType: CardType | null;
+  /** Cash handed over and returned; null when no tender was recorded. */
+  amountReceived: number | null;
+  changeDue: number | null;
   status: string;
   paidAt: Date | null;
   collectedBy: string | null;
@@ -146,11 +152,15 @@ export async function loadInvoiceView(
     status: string;
     gateway: string | null;
     payment_method: string | null;
+    card_type: string | null;
+    amount_received: string | null;
+    change_due: string | null;
     paid_at: Date | null;
     collected_by_name: string | null;
   }> = await db.query(
     `SELECT p."id", p."amount", p."refunded_amount", p."status", p."gateway",
-            p."payment_method", p."paid_at", u."full_name" AS collected_by_name
+            p."payment_method", p."card_type", p."amount_received", p."change_due",
+            p."paid_at", u."full_name" AS collected_by_name
        FROM "payments" p
        LEFT JOIN "users" u ON u."id" = p."collected_by_user_id"
       WHERE p."invoiceId" = $1 AND p."tenantId" = $2 AND p."deleted_at" IS NULL
@@ -203,6 +213,10 @@ export async function loadInvoiceView(
           ? (p.payment_method ?? 'cash')
           : (p.gateway ?? 'online'),
         channel: counter ? ('COUNTER' as const) : ('ONLINE' as const),
+        cardType: cardTypeOf(p),
+        amountReceived:
+          p.amount_received == null ? null : Number(p.amount_received),
+        changeDue: p.change_due == null ? null : Number(p.change_due),
         status: p.status,
         paidAt: p.paid_at,
         collectedBy: p.collected_by_name,

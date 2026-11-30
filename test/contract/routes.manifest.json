@@ -38,6 +38,7 @@
     "DELETE /platform/sales/employees/:param/targets/:param/:param",
     "DELETE /platform/specialties/doctors/:param/:param",
     "DELETE /platform/specialties/tenants/:param/:param",
+    "DELETE /platform/staff/:param",
     "DELETE /platform/usage-reports/:param",
     "DELETE /platform/webhooks/endpoints/:param",
     "DELETE /roles/:param",

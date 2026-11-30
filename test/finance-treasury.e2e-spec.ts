@@ -164,7 +164,16 @@ describe('Treasury — HTTP e2e (spec 018 T070)', () => {
     const res = await post(
       o.token ?? receptionist,
       `/appointments/${visit}/checkout`,
-      { payment: { method, amount: amount.toFixed(2), ...extra } },
+      {
+        payment: {
+          method,
+          amount: amount.toFixed(2),
+          ...(method === 'cash'
+            ? { amountReceived: amount.toFixed(2) }
+            : { cardType: 'mada' }),
+          ...extra,
+        },
+      },
       k(),
     ).expect(200);
     const view = unwrap(res);
@@ -226,7 +235,7 @@ describe('Treasury — HTTP e2e (spec 018 T070)', () => {
     it('S3.1 cash goes to the invoice branch cash box (+250); S3.6 a replay adds nothing', async () => {
       const visit = await makeVisit(owner.tenantId, branchId, 250);
       const key = k();
-      const body = { payment: { method: 'cash', amount: '250.00' } };
+      const body = { payment: { method: 'cash', amount: '250.00', amountReceived: '250.00' } };
       const first = await post(
         receptionist,
         `/appointments/${visit}/checkout`,
@@ -298,6 +307,7 @@ describe('Treasury — HTTP e2e (spec 018 T070)', () => {
         {
           payment: {
             method: 'card',
+            cardType: 'visa',
             amount: '50.00',
             treasuryAccountId: foreignBank.id,
           },
@@ -515,7 +525,7 @@ describe('Treasury — HTTP e2e (spec 018 T070)', () => {
         300,
         'cash',
         {},
-        { tenantId: t.tenantId, branch: b, token: t.token, total: 600 },
+        { tenantId: t.tenantId, branch: b, token: t.token },
       );
       const cashBefore = unwrap(
         await get(t.token, '/treasury/accounts').expect(200),
@@ -786,6 +796,104 @@ describe('Treasury — HTTP e2e (spec 018 T070)', () => {
         [t.tenantId],
       );
       expect(n).toBe(0);
+    });
+  });
+
+  describe('cash on an invoice with no branch', () => {
+    /** A hand-made, issued invoice: it belongs to no branch. */
+    const branchlessInvoice = async (token: string, amount: number) => {
+      const draft = unwrap(
+        await post(token, '/invoices', {
+          items: [{ description: 'Counter sale', quantity: 1, unitPrice: amount }],
+        }).expect(201),
+      );
+      await post(token, `/invoices/${draft.id}/finalize`).expect(200);
+      return draft.id as string;
+    };
+    const cash = (amount: string, extra: object = {}) => ({
+      method: 'cash',
+      amount,
+      amountReceived: amount,
+      ...extra,
+    });
+    const paymentsOf = async (invoiceId: string) => {
+      const [{ n }] = await q(
+        `SELECT count(*)::int AS n FROM payments WHERE "invoiceId" = $1`,
+        [invoiceId],
+      );
+      return n as number;
+    };
+
+    it('needs a live branch of this clinic, then books into that branch’s cash box', async () => {
+      const t = await createOwnerFixture(e2e, 'tr-nobranch');
+      await get(t.token, '/finance/settings').expect(200); // starts tracking
+      const mine = await makeBranch(t.tenantId, 'Mine');
+      const gone = await makeBranch(t.tenantId, 'Closed down');
+      await q(`UPDATE branches SET deleted_at = now() WHERE id = $1`, [gone]);
+      const invoiceId = await branchlessInvoice(t.token, 90);
+      const pay = (body: object, token = t.token) =>
+        post(token, `/invoices/${invoiceId}/payments`, body, k());
+
+      const missing = await pay(cash('90.00')).expect(422);
+      expect(JSON.stringify(missing.body)).toContain('CASH_BRANCH_REQUIRED');
+      // another clinic's branch, and a deleted one of ours
+      await pay(cash('90.00', { branchId })).expect(404);
+      await pay(cash('90.00', { branchId: gone })).expect(404);
+      // another clinic cannot reach the invoice at all
+      await pay(cash('90.00', { branchId }), foreign.token).expect(404);
+      expect(await paymentsOf(invoiceId)).toBe(0);
+
+      await pay(cash('90.00', { branchId: mine })).expect(200);
+      const [box] = await q(
+        `SELECT a."branchId", m.amount::numeric AS amount
+           FROM treasury_movements m
+           JOIN treasury_accounts a ON a.id = m."accountId"
+           JOIN payments p ON m."source_key" = 'payment:' || p.id || ':collect'
+          WHERE p."invoiceId" = $1`,
+        [invoiceId],
+      );
+      expect({ branch: box.branchId, amount: Number(box.amount) }).toEqual({
+        branch: mine,
+        amount: 90,
+      });
+    });
+
+    it('a branch-restricted collector cannot reach a branchless invoice, whatever branch is named', async () => {
+      const t = await createOwnerFixture(e2e, 'tr-nobranch-scope');
+      const own = await makeBranch(t.tenantId, 'Own');
+      const other = await makeBranch(t.tenantId, 'Other');
+      const restricted = await createLimitedActor(
+        e2e,
+        t.tenantId,
+        [
+          PERMISSION.APPOINTMENTS_PAYMENT_COLLECT,
+          PERMISSION.BRANCHES_UPDATE_OWN,
+        ],
+        'cash-restricted',
+      );
+      await e2e.dataSource.getRepository(BranchUser).save({
+        tenant: { id: t.tenantId } as Tenant,
+        branch: { id: own } as Branch,
+        user: { id: restricted.userId } as User,
+      });
+      const invoiceId = await branchlessInvoice(t.token, 40);
+      for (const named of [own, other]) {
+        await post(
+          restricted.token,
+          `/invoices/${invoiceId}/payments`,
+          cash('40.00', { branchId: named }),
+          k(),
+        ).expect(404);
+      }
+      // and on a visit of their own branch they may not name someone else's
+      const visit = await makeVisit(t.tenantId, own, 40);
+      await post(
+        restricted.token,
+        `/appointments/${visit}/checkout`,
+        { payment: cash('40.00', { branchId: other }) },
+        k(),
+      ).expect(403);
+      expect(await paymentsOf(invoiceId)).toBe(0);
     });
   });
 

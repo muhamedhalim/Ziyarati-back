@@ -210,7 +210,7 @@ describe('Monthly invoice meter — real Postgres + Redis', () => {
     const [a, b] = [await completedVisit(clinic), await completedVisit(clinic)];
     const checkout = (visit: string) =>
       post(clinic.token, `/appointments/${visit}/checkout`, {
-        payment: { method: 'cash', amount: 100 },
+        payment: { method: 'cash', amount: 100, amountReceived: 100 },
       });
 
     expect((await checkout(a)).status).toBeLessThan(300);

@@ -10,6 +10,7 @@ import {
 
 import { Tenant } from '../SaaS-Core/Tenant';
 import { Payment } from './Payment';
+import { Invoice } from './Invoice';
 import { User } from '../Auth&RBAC/User';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
 
@@ -18,6 +19,9 @@ import { decimalTransformer } from '../../common/transformers/decimal.transforme
 // Refunds by the period they completed in (migration RefundCompletedAtInvoiceBalance).
 @Index('IDX_refunds_completed_at', ['tenant', 'completed_at'], {
   where: `"status" = 'SUCCEEDED'`,
+})
+@Index('IDX_refunds_invoice', ['invoice'], {
+  where: `"invoiceId" IS NOT NULL`,
 })
 @Entity('refunds')
 @Check('CHK_refunds_amount_positive', '"amount" > 0')
@@ -34,6 +38,18 @@ export class Refund {
 
   @ManyToOne(() => Payment)
   payment!: Payment;
+
+  /**
+   * The invoice whose services this refund returns (migration InvoiceRefunds).
+   * NULL for amount-only refunds, webhook-adopted refunds and history. The
+   * services themselves are the `refund_items` rows.
+   */
+  @ManyToOne(() => Invoice, { nullable: true, onDelete: 'SET NULL' })
+  invoice?: Invoice | null;
+
+  /** Fingerprint of the invoice-refund request, so a reused key is detected. */
+  @Column({ type: 'varchar', length: 64, nullable: true })
+  request_hash?: string | null;
 
   @Column({
     type: 'decimal',

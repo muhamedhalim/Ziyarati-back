@@ -151,6 +151,9 @@ interface FakePayment {
   payment_method: string | null;
   idempotency_key: string;
   paid_at: Date;
+  card_type?: string | null;
+  amount_received?: string | null;
+  change_due?: string | null;
 }
 
 function fakeDb(
@@ -241,6 +244,11 @@ function fakeDb(
           payment_method: params[9] as string,
           idempotency_key: key,
           paid_at: new Date(),
+          card_type: params[14] as string | null,
+          amount_received:
+            params[15] === null ? null : Number(params[15]).toFixed(2),
+          change_due:
+            params[16] === null ? null : Number(params[16]).toFixed(2),
         };
         state.payments.push(p);
         return [{ id: p.id, paid_at: p.paid_at }];
@@ -395,6 +403,146 @@ describe('recordCounterPayment — partial payments on ONE invoice', () => {
     const last = await pay(manager, 0.2, 'k2');
     expect(last.balance.paymentStatus).toBe(InvoicePaymentStatus.PAID);
     expect(last.balance.balanceDue).toBe(0);
+  });
+});
+
+describe('recordCounterPayment — cash tender and card type', () => {
+  const tender = (
+    manager: never,
+    over: {
+      method?: 'cash' | 'card';
+      amount?: number;
+      amountReceived?: number;
+      cardType?: 'mada' | 'gcc' | 'visa' | 'mastercard';
+      key?: string;
+    } = {},
+  ) =>
+    recordCounterPayment(manager, {
+      tenantId: TENANT,
+      invoiceId: INVOICE,
+      method: over.method ?? 'cash',
+      amount: over.amount ?? 1000,
+      amountReceived: over.amountReceived,
+      cardType: over.cardType,
+      idempotencyKey: over.key ?? 'k1',
+      actorUserId: ACTOR,
+    });
+
+  it('cash BELOW the balance is refused with the remaining amount; nothing is written', async () => {
+    const { state, manager } = fakeDb();
+    await expect(
+      tender(manager, { amountReceived: 999.99 }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.UNPROCESSABLE_ENTITY,
+      publicContext: {
+        reason: INVOICE_REFUSAL.CASH_BELOW_BALANCE,
+        balanceDue: 1000,
+        remaining: 0.01,
+      },
+    });
+    expect(state.payments).toHaveLength(0);
+    expect(state.transactions).toBe(0);
+  });
+
+  it('cash EQUAL to the balance settles it with no change', async () => {
+    const { state, manager } = fakeDb();
+    const r = await tender(manager, { amountReceived: 1000 });
+    expect(r).toMatchObject({ amountReceived: 1000, changeDue: 0 });
+    expect(r.balance.paymentStatus).toBe(InvoicePaymentStatus.PAID);
+    expect(state.payments[0]).toMatchObject({
+      amount: '1000',
+      amount_received: '1000.00',
+      change_due: '0.00',
+    });
+  });
+
+  it('cash ABOVE the balance records the change; only the balance counts as money', async () => {
+    const { state, manager } = fakeDb({ total: '0.30' });
+    const r = await tender(manager, { amount: 0.3, amountReceived: 1 });
+    // 1.00 - 0.30 in cents: exactly 0.70, never 0.7000000000000001.
+    expect(r).toMatchObject({ amount: 0.3, amountReceived: 1, changeDue: 0.7 });
+    expect(r.balance.paidAmount).toBe(0.3);
+    expect(state.payments[0]).toMatchObject({
+      amount: '0.3',
+      change_due: '0.70',
+    });
+  });
+
+  it('the threshold is the OUTSTANDING balance once something has been paid', async () => {
+    const { manager } = fakeDb();
+    await pay(manager, 700, 'k0', 'card');
+    const r = await tender(manager, { amount: 300, amountReceived: 500 });
+    expect(r.changeDue).toBe(200);
+  });
+
+  it('with cash tendered, the payment must settle the whole balance (stale or manipulated amount → 409)', async () => {
+    const { state, manager } = fakeDb();
+    await expect(
+      tender(manager, { amount: 1, amountReceived: 1000 }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.CONFLICT,
+      publicContext: {
+        reason: INVOICE_REFUSAL.BALANCE_CHANGED,
+        balanceDue: 1000,
+      },
+    });
+    expect(state.payments).toHaveLength(0);
+  });
+
+  it.each(['mada', 'gcc', 'visa', 'mastercard'] as const)(
+    'a %s card payment stores the card type',
+    async (cardType) => {
+      const { state, manager } = fakeDb();
+      const r = await tender(manager, { method: 'card', cardType });
+      expect(r.cardType).toBe(cardType);
+      expect(state.payments[0]).toMatchObject({
+        card_type: cardType,
+        amount_received: null,
+        change_due: null,
+      });
+    },
+  );
+
+  it('a card type on cash, or cash tender on a card, is refused', async () => {
+    const { state, manager } = fakeDb();
+    await expect(
+      tender(manager, { cardType: 'visa', amountReceived: 1000 }),
+    ).rejects.toMatchObject({
+      publicContext: { reason: INVOICE_REFUSAL.INVALID_TENDER },
+    });
+    await expect(
+      tender(manager, {
+        method: 'card',
+        cardType: 'visa',
+        amountReceived: 1000,
+      }),
+    ).rejects.toMatchObject({
+      publicContext: { reason: INVOICE_REFUSAL.INVALID_TENDER },
+    });
+    expect(state.payments).toHaveLength(0);
+  });
+
+  it('a replay must repeat the same cash received and card type', async () => {
+    const { state, manager } = fakeDb();
+    await tender(manager, { amountReceived: 1200 });
+    await expect(
+      tender(manager, { amountReceived: 1200 }),
+    ).resolves.toMatchObject({ replay: true, changeDue: 200 });
+    await expect(
+      tender(manager, { amountReceived: 1500 }),
+    ).rejects.toMatchObject({
+      publicContext: { reason: INVOICE_REFUSAL.KEY_REUSED },
+    });
+
+    const other = fakeDb();
+    await tender(other.manager, { method: 'card', cardType: 'mada' });
+    await expect(
+      tender(other.manager, { method: 'card', cardType: 'visa' }),
+    ).rejects.toMatchObject({
+      publicContext: { reason: INVOICE_REFUSAL.KEY_REUSED },
+    });
+    expect(state.payments).toHaveLength(1);
+    expect(other.state.payments).toHaveLength(1);
   });
 });
 

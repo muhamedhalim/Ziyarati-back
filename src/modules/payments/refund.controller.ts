@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Param,
   ParseUUIDPipe,
   Post,
@@ -24,6 +25,13 @@ import {
 import { RefundService } from './refund.service';
 import { CreateRefundDto } from './dto/create-refund.dto';
 import { QueryRefundsDto } from './dto/query-refunds.dto';
+import {
+  CreateInvoiceRefundDto,
+  InvoiceRefundContextDto,
+  InvoiceRefundQuoteDto,
+} from './dto/invoice-refund.dto';
+import { InvoiceRefundService } from './invoice-refund.service';
+import { requireIdempotencyKey } from '../../common/http/idempotency-key';
 
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -61,7 +69,76 @@ export class RefundController {
     private readonly refunds: RefundService,
     private readonly ctx: TenantContextService,
     private readonly branchScope: BranchScopeService,
+    private readonly invoiceRefunds: InvoiceRefundService,
   ) {}
+
+  @ApiOperation({
+    summary: 'Refund screen data for the invoice of a payment',
+    description:
+      '**Protected — `refunds.manage`. Clinic active.** The invoice, each line with what was already refunded and what is still refundable, the money still held, and earlier refunds. `available: false` means the payment has no invoice with service lines (refund by amount instead).',
+  })
+  @ApiOkResponse({ description: 'Refund context.' })
+  @ApiNotFoundResponse({
+    description: 'Payment not found in this tenant or branch scope.',
+    schema: S_ERROR,
+  })
+  // Both GET routes are declared before `:id`, which would otherwise capture them.
+  @Get('invoice-context')
+  @RequirePermissions(PERMISSION.REFUNDS_MANAGE)
+  async invoiceContext(@Query() query: InvoiceRefundContextDto) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.invoiceRefunds.context(
+      tenantId,
+      query.paymentId,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
+  }
+
+  @ApiOperation({
+    summary: 'Quote a refund of selected invoice lines',
+    description:
+      '**Protected — `refunds.manage`. Clinic active.** The amount the server would refund for these lines and which payments it would come from. Writes nothing.',
+  })
+  @ApiOkResponse({ description: 'Refund quote.' })
+  @ApiUnprocessableEntityResponse({
+    description: 'No invoice, or a line that is not on it.',
+    schema: S_ERROR,
+  })
+  @Get('invoice-quote')
+  @RequirePermissions(PERMISSION.REFUNDS_MANAGE)
+  async invoiceQuote(@Query() query: InvoiceRefundQuoteDto) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.invoiceRefunds.quote(
+      tenantId,
+      query.paymentId,
+      query.itemIds,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
+  }
+
+  @ApiOperation({
+    summary: 'Refund selected lines of an invoice',
+    description:
+      '**Protected — `refunds.manage`. Clinic active.** Requires an `Idempotency-Key` header. The amount is computed by the server from the stored invoice, payments and refunds; one refund is recorded per payment that returns money, linked to the invoice and its lines. The invoice content is not changed.',
+  })
+  @ApiCreatedResponse({ description: 'Refund recorded.' })
+  @ApiUnprocessableEntityResponse({
+    description: 'No invoice, a line not on it, or a gateway decline.',
+    schema: S_ERROR,
+  })
+  @Post('invoice')
+  @RequirePermissions(PERMISSION.REFUNDS_MANAGE)
+  async createInvoiceRefund(
+    @Body() dto: CreateInvoiceRefundDto,
+    @Headers('idempotency-key') rawKey: string | undefined,
+  ) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.invoiceRefunds.create(tenantId, dto, {
+      idempotencyKey: requireIdempotencyKey(rawKey),
+      userId: this.ctx.getUser()?.id,
+      scope: await this.branchScope.resolveCurrent(tenantId),
+    });
+  }
 
   @ApiOperation({
     summary: 'Create a refund (full or partial)',

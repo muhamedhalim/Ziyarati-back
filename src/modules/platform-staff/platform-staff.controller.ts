@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
@@ -88,6 +89,20 @@ export class PlatformStaffController {
     @CurrentUser('id') actorUserId: string,
   ) {
     return this.staff.update(id, dto, actorUserId);
+  }
+
+  @ApiOperation({
+    summary: 'Delete a platform staff account (super admin)',
+    description:
+      'Soft delete: history is kept, sessions and pending links are revoked. Returns 409 while the ' +
+      'account still owns clinics or has approved bonuses not yet paid.',
+  })
+  @Delete(':id')
+  remove(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('id') actorUserId: string,
+  ) {
+    return this.staff.remove(id, actorUserId);
   }
 
   @ApiOperation({

@@ -30,7 +30,7 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 218. A table counts under every class it can hold.
+Tables classified: 219. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
@@ -39,7 +39,7 @@ Tables classified: 218. A table counts under every class it can hold.
 | D2 | 71 |
 | D3 | 5 |
 | D4 | 32 |
-| D5 | 42 |
+| D5 | 43 |
 | D6 | 19 |
 | D7 | 9 |
 | D8 | 9 |
@@ -116,6 +116,7 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `payment_reconciliation_exceptions` | D5 | - | Reconciliation discrepancies |
 | `merchant_accounts` | D5 | clinic | Clinic merchant accounts at the payment provider |
 | `refunds` | D5 | patient | Refunds |
+| `refund_items` | D5 | patient | Invoice lines returned by a refund |
 | `treasury_accounts` | D5 | clinic | Cash boxes, bank accounts and gateway clearing; a bank account holds a bank name and the last four digits only |
 | `treasury_movements` | D5 | clinic | Append-only money movements per account; no payer identity, only source references |
 | `treasury_movement_matches` | D5 | clinic | Bank-statement reconciliation links (a statement reference per movement) |

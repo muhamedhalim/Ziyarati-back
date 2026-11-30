@@ -6,6 +6,7 @@ import { DataSource, EntityManager, FindOptionsWhere, Repository } from 'typeorm
 import { Refund } from '../../entities/Payments/Refund';
 import { Payment } from '../../entities/Payments/Payment';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
+import { Invoice } from '../../entities/Payments/Invoice';
 import { User } from '../../entities/Auth&RBAC/User';
 import { PaymentStatus } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
@@ -39,7 +40,8 @@ export function refundOutcomeOf(
   return result.success ? 'succeeded' : 'failed';
 }
 
-interface RefundIntent {
+/** A persisted PENDING refund, ready for its gateway call and completion. */
+export interface RefundIntent {
   refundId: string;
   paymentId: string;
   gatewayPaymentId?: string;
@@ -111,6 +113,44 @@ export class RefundService {
       throw err;
     }
 
+    const { refund, completion, result } = await this.executeIntent(
+      tenantId,
+      intent,
+      dto.reason,
+    );
+
+    // The FAILED state is COMMITTED above, so the refusal is raised only now.
+    // (It used to be thrown inside the transaction, which rolled the FAILED row
+    // and its ledger entry back: a declined refund stayed PENDING for ever,
+    // silently holding the balance it had reserved.)
+    if (completion?.status === REFUND_STATUS.FAILED) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'Refund was declined by the gateway',
+        // Raw gateway decline text — a provider-response detail, not
+        // something we've curated as client-safe. Logs only.
+        internalContext: {
+          reason: completion.failureReason ?? result.failureReason,
+          code: result.failureCode,
+        },
+      });
+    }
+    return refund;
+  }
+
+  /**
+   * Phases 2 and 3 for a persisted intent: ask the gateway, then finalise.
+   * A decline is committed as FAILED and reported, never thrown, so a caller
+   * with several intents can finish them all.
+   */
+  async executeIntent(
+    tenantId: string,
+    intent: RefundIntent,
+    reason?: string,
+  ): Promise<{
+    refund: Refund;
+    completion?: RefundCompletion;
+    result: GatewayRefundResult;
+  }> {
     // ── Phase 2: gateway call OUTSIDE any tx/lock (C3) ──
     // Four outcomes, not two. A gateway with asynchronous refunds (Tap) answers
     // 'pending' — accepted, money not yet moved — and a transport error is
@@ -127,7 +167,7 @@ export class RefundService {
         gatewayPaymentId: intent.gatewayPaymentId,
         amount: fromCents(intent.amountC),
         currency: intent.currency,
-        reason: dto.reason,
+        reason,
       });
     }
     const outcome = refundOutcomeOf(result);
@@ -188,23 +228,7 @@ export class RefundService {
     });
 
     this.completion.emitAfterCommit(finished.completion);
-
-    // The FAILED state is COMMITTED above, so the refusal is raised only now.
-    // (It used to be thrown inside the transaction, which rolled the FAILED row
-    // and its ledger entry back: a declined refund stayed PENDING for ever,
-    // silently holding the balance it had reserved.)
-    if (finished.completion?.status === REFUND_STATUS.FAILED) {
-      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-        message: 'Refund was declined by the gateway',
-        // Raw gateway decline text — a provider-response detail, not
-        // something we've curated as client-safe. Logs only.
-        internalContext: {
-          reason: finished.completion.failureReason ?? result.failureReason,
-          code: result.failureCode,
-        },
-      });
-    }
-    return finished.refund;
+    return { ...finished, result };
   }
 
   async list(tenantId: string, query: QueryRefundsDto, scope?: BranchScope) {
@@ -268,13 +292,18 @@ export class RefundService {
 
   // ──────────────────────────── Private helpers ──────────────────────────── //
 
-  /** Phase 1 body: lock the payment, validate the balance, insert a PENDING refund. */
-  private async persistIntent(
+  /**
+   * Phase 1 body: lock the payment, validate the balance, insert a PENDING
+   * refund. The ONE admission rule, also used by the invoice refund, which
+   * passes `link` to record the invoice the refund belongs to.
+   */
+  async persistIntent(
     m: EntityManager,
     tenantId: string,
     dto: CreateRefundDto,
     userId?: string,
     platformInitiated = false,
+    link?: { invoiceId: string; requestHash: string },
   ): Promise<RefundIntent> {
     const payment = await m.getRepository(Payment).findOne({
       where: { id: dto.paymentId, tenant: { id: tenantId } },
@@ -344,6 +373,12 @@ export class RefundService {
         treasury_account_id: treasuryAccountId,
         idempotency_key: dto.idempotencyKey,
         processed_by: userId ? ({ id: userId } as User) : undefined,
+        ...(link
+          ? {
+              invoice: { id: link.invoiceId } as Invoice,
+              request_hash: link.requestHash,
+            }
+          : {}),
       }),
     );
 

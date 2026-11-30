@@ -356,6 +356,7 @@
     },
     "modules/platform-sales/sales-employee.service.ts": {
       "joins.join(' ')": 1,
+      "opts.manager ? ' FOR KEY SHARE OF u' : ''": 1,
       "orderBy": 1,
       "params.length + 1": 1,
       "params.length + 2": 1,

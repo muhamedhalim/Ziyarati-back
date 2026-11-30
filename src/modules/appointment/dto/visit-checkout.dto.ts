@@ -1,6 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsOptional, IsUUID, Matches, ValidateNested } from 'class-validator';
+import {
+  IsIn,
+  IsOptional,
+  IsUUID,
+  Matches,
+  ValidateIf,
+  ValidateNested,
+} from 'class-validator';
+import { CARD_TYPES, type CardType } from '../../payments/card-types';
 
 /** In-clinic payment methods the checkout accepts: cash, or a card (Visa) swiped at the clinic. */
 export const CHECKOUT_PAYMENT_METHODS = ['cash', 'card'] as const;
@@ -27,6 +35,35 @@ export class CheckoutPaymentDto {
     message: 'amount must be a positive decimal with at most 2 decimal places',
   })
   amount!: string;
+
+  @ApiPropertyOptional({
+    enum: CARD_TYPES,
+    description:
+      'Required for card, refused for cash. The card scheme the cashier saw; it describes the payment and confirms nothing.',
+  })
+  @ValidateIf(
+    (o: CheckoutPaymentDto) => o.method === 'card' || o.cardType !== undefined,
+  )
+  @IsIn(CARD_TYPES, {
+    message:
+      'cardType must be mada, gcc, visa or mastercard (required for a card payment)',
+  })
+  cardType?: CardType;
+
+  @ApiPropertyOptional({
+    example: '600.00',
+    description:
+      'Required for cash, refused for card: what the customer handed over. It must cover the whole outstanding balance, and amount must equal that balance; the change is computed by the server.',
+  })
+  @ValidateIf(
+    (o: CheckoutPaymentDto) =>
+      o.method === 'cash' || o.amountReceived !== undefined,
+  )
+  @Matches(/^\d{1,10}(\.\d{1,2})?$/, {
+    message:
+      'amountReceived must be a positive decimal with at most 2 decimal places (required for a cash payment)',
+  })
+  amountReceived?: string;
 
   @ApiPropertyOptional({
     description:

@@ -10,6 +10,7 @@ import { Payment } from '../../entities/Payments/Payment';
 import { PaymentLink } from '../../entities/Payments/PaymentLink';
 import { Transaction } from '../../entities/Payments/Transaction';
 import { Refund } from '../../entities/Payments/Refund';
+import { RefundItem } from '../../entities/Payments/RefundItem';
 import { Invoice } from '../../entities/Payments/Invoice';
 import { InvoiceItem } from '../../entities/Payments/InvoiceItem';
 import { Settlement } from '../../entities/Payments/Settlement';
@@ -24,6 +25,7 @@ import { PaymentService } from './payment.service';
 import { PaymentLinkService } from './payment-link.service';
 import { TransactionService } from './transaction.service';
 import { RefundService } from './refund.service';
+import { InvoiceRefundService } from './invoice-refund.service';
 import { RefundCompletionService } from './refund-completion.service';
 import { RefundWebhookService } from './refund-webhook.service';
 import { InvoiceService } from './invoice.service';
@@ -90,6 +92,7 @@ import { PaymentsSchemaBootstrap } from './payments-schema.bootstrap';
       PaymentLink,
       Transaction,
       Refund,
+      RefundItem,
       Invoice,
       InvoiceItem,
       Settlement,
@@ -145,6 +148,7 @@ import { PaymentsSchemaBootstrap } from './payments-schema.bootstrap';
     PaymentLinkService,
     TransactionService,
     RefundService,
+    InvoiceRefundService,
     RefundCompletionService,
     RefundWebhookService,
     InvoiceService,

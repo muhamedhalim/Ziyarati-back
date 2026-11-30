@@ -68,6 +68,7 @@ export const PLATFORM_ADMIN_AUDIT_ACTION = {
   // Platform Customer Service staff provisioning (PlatformStaffService).
   STAFF_CREATE: 'platform_admin.staff.create',
   STAFF_UPDATE: 'platform_admin.staff.update',
+  STAFF_DELETE: 'platform_admin.staff.delete',
   STAFF_ACTIVATE: 'platform_admin.staff.activate',
   STAFF_DEACTIVATE: 'platform_admin.staff.deactivate',
   STAFF_ROLES_SET: 'platform_admin.staff.roles_set',

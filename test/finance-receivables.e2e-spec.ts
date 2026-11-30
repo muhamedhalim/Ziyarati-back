@@ -165,7 +165,16 @@ describe('Receivables — concurrency, idempotency and scope (spec 018 T047)', (
   ) => {
     const v = await makeVisit(tenantId, inBranch, total);
     const body = firstCash
-      ? { payment: { method: 'cash', amount: firstCash.toFixed(2) } }
+      ? {
+          payment:
+            firstCash < total
+              ? { method: 'card', amount: firstCash.toFixed(2), cardType: 'visa' }
+              : {
+                  method: 'cash',
+                  amount: firstCash.toFixed(2),
+                  amountReceived: firstCash.toFixed(2),
+                },
+        }
       : {};
     const res = await post(
       token,
@@ -260,13 +269,13 @@ describe('Receivables — concurrency, idempotency and scope (spec 018 T047)', (
         post(
           receptionist,
           `/invoices/${inv.invoiceId}/payments`,
-          { method: 'cash', amount: '600.00' },
+          { method: 'cash', amount: '600.00', amountReceived: '600.00' },
           `race-a-${randomUUID()}`,
         ),
         post(
           receptionist,
           `/invoices/${inv.invoiceId}/payments`,
-          { method: 'card', amount: '600.00' },
+          { method: 'card', amount: '600.00', cardType: 'mada' },
           `race-b-${randomUUID()}`,
         ),
       ]);
@@ -294,7 +303,7 @@ describe('Receivables — concurrency, idempotency and scope (spec 018 T047)', (
           post(
             receptionist,
             `/invoices/${inv.invoiceId}/payments`,
-            { method: 'cash', amount: '200.00' },
+            { method: 'card', amount: '200.00', cardType: 'mada' },
             `burst-${i}-${randomUUID()}`,
           ),
         ),
@@ -315,7 +324,7 @@ describe('Receivables — concurrency, idempotency and scope (spec 018 T047)', (
     it('a replayed counter payment (same Idempotency-Key) creates nothing and changes nothing', async () => {
       const inv = await invoiceFor(300, 100);
       const key = `replay-${randomUUID()}`;
-      const body = { method: 'cash', amount: '50.00' };
+      const body = { method: 'card', amount: '50.00', cardType: 'mada' };
       const first = await post(
         receptionist,
         `/invoices/${inv.invoiceId}/payments`,
@@ -355,7 +364,7 @@ describe('Receivables — concurrency, idempotency and scope (spec 018 T047)', (
           post(
             receptionist,
             `/invoices/${inv.invoiceId}/payments`,
-            { method: 'cash', amount: '600.00' },
+            { method: 'card', amount: '600.00', cardType: 'mada' },
             `rr-${randomUUID()}`,
           ),
         ]);
@@ -478,7 +487,7 @@ describe('Receivables — concurrency, idempotency and scope (spec 018 T047)', (
         post(
           receptionist,
           `/invoices/${inv.invoiceId}/payments`,
-          { method: 'cash', amount: '300.00' },
+          { method: 'cash', amount: '300.00', amountReceived: '300.00' },
           `vp-${randomUUID()}`,
         ),
       ]);

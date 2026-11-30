@@ -21,6 +21,7 @@ import {
   InvoiceStatus,
 } from '../../../entities/enums';
 import { IsNotBefore } from '../../../common/validators/date-range';
+import { CARD_TYPES, type CardType } from '../card-types';
 
 /** `method` filter values of the invoices list. */
 export const INVOICE_METHOD_FILTERS = [
@@ -82,6 +83,15 @@ export class QueryInvoicesDto {
   @IsOptional()
   @IsIn(INVOICE_METHOD_FILTERS)
   method?: InvoiceMethodFilter;
+
+  @ApiPropertyOptional({
+    description:
+      'Only invoices with a captured card payment of this type: the type selected at the counter, or the scheme the gateway reported for an online payment.',
+    enum: CARD_TYPES,
+  })
+  @IsOptional()
+  @IsIn(CARD_TYPES)
+  cardType?: CardType;
 
   @ApiPropertyOptional({
     description:

@@ -84,7 +84,11 @@ export class SalesEmployeeService {
       `SELECT u.id, u.email, u.full_name, u.phone, u.is_active
          FROM users u
         WHERE u.id = $1 AND u."tenantId" IS NULL AND u.deleted_at IS NULL
-          AND ${HAS_SALES_ROLE}`,
+          AND ${HAS_SALES_ROLE}${
+            // Inside a write transaction, hold the row so a staff delete
+            // cannot commit between this check and the write it guards.
+            opts.manager ? ' FOR KEY SHARE OF u' : ''
+          }`,
       [id],
     )) as Array<{
       id: string;

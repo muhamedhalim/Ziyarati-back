@@ -310,6 +310,87 @@ export class PlatformStaffService {
   }
 
   /**
+   * Soft-deletes the account (`deleted_at`, plus `is_active = false`). The row
+   * stays, so sales history (assignments, targets, bonuses, activities) and the
+   * audit trail keep resolving; the email becomes free for a new invitation.
+   *
+   * Refused while the account still owns clinics or has approved bonuses not
+   * yet paid: both can only be managed through a live employee.
+   */
+  async remove(
+    id: string,
+    actorUserId: string,
+  ): Promise<{ id: string; deleted: true }> {
+    if (id === actorUserId) {
+      throw new AppError(ErrorCode.FORBIDDEN, {
+        message: 'You cannot delete your own account',
+      });
+    }
+    const { roles } = await this.loadTarget(id);
+
+    await this.dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(User);
+      // Locked first: a concurrent assignment or bonus approval key-share-locks the
+      // same row (SalesEmployeeService.requireEmployee), so the counts below
+      // cannot go stale before the delete commits.
+      const user = await repo.findOne({
+        where: { id, tenant: IsNull() },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!user) {
+        throw new AppError(ErrorCode.NOT_FOUND, {
+          message: 'Platform staff member not found',
+        });
+      }
+
+      const [blockers] = (await manager.query(
+        `SELECT
+           (SELECT COUNT(*)::int FROM sales_clinic_assignments
+             WHERE sales_user_id = $1 AND ended_at IS NULL) AS assignments,
+           (SELECT COUNT(*)::int FROM sales_bonus_records
+             WHERE sales_user_id = $1 AND status = 'approved') AS bonuses`,
+        [id],
+      )) as Array<{ assignments: number; bonuses: number }>;
+
+      if (blockers.assignments > 0) {
+        throw new AppError(ErrorCode.CONFLICT, {
+          message: `This employee still owns ${blockers.assignments} clinic(s). Transfer or unassign them before deleting the account.`,
+          publicContext: { activeAssignments: blockers.assignments },
+        });
+      }
+      if (blockers.bonuses > 0) {
+        throw new AppError(ErrorCode.CONFLICT, {
+          message: `This employee has ${blockers.bonuses} approved bonus(es) not yet paid. Mark them paid or void them before deleting the account.`,
+          publicContext: { unpaidBonuses: blockers.bonuses },
+        });
+      }
+
+      await repo.update({ id }, { is_active: false });
+      await repo.softRemove(user);
+      // An outstanding invitation / reset link must die with the account.
+      await this.authService.invalidatePasswordSetupTokens(id, manager);
+      await this.audit.record(
+        {
+          action: PLATFORM_ADMIN_AUDIT_ACTION.STAFF_DELETE,
+          userId: actorUserId,
+          entityType: 'PlatformStaff',
+          entityId: id,
+          before: {
+            email: user.email ?? null,
+            fullName: user.full_name ?? null,
+            roles: roles.map((r) => r.slug),
+            isActive: user.is_active,
+          },
+        },
+        manager,
+      );
+    });
+
+    await this.authService.revokeAllForUser(id);
+    return { id, deleted: true };
+  }
+
+  /**
    * Activates or deactivates the account. Deactivation additionally revokes
    * every refresh token so a live session dies on its NEXT request — matches
    * StaffAccessService.setEnabled and the guarantee `buildAuthenticatedUser`

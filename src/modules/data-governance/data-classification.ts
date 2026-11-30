@@ -118,6 +118,7 @@ const ROWS: Row[] = [
   ['payment_reconciliation_exceptions', 'D5', '', 'Reconciliation discrepancies'],
   ['merchant_accounts', 'D5', C, 'Clinic merchant accounts at the payment provider'],
   ['refunds', 'D5', P, 'Refunds'],
+  ['refund_items', 'D5', P, 'Invoice lines returned by a refund'],
   // Financial Management (spec 018): clinic money records. Append-only history (FR-083): never purged by retention.
   ['treasury_accounts', 'D5', C, 'Cash boxes, bank accounts and gateway clearing; a bank account holds a bank name and the last four digits only'],
   ['treasury_movements', 'D5', C, 'Append-only money movements per account; no payer identity, only source references'],

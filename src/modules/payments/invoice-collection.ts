@@ -21,6 +21,7 @@ import {
   COLLECTED_PAYMENT_STATUSES_SQL,
   NET_COLLECTED_SQL,
 } from './payment-status-sql';
+import type { CardType } from './card-types';
 import {
   COUNTER_PAYMENT_GATEWAY,
   CounterPaymentMethod,
@@ -59,6 +60,12 @@ export const INVOICE_REFUSAL = {
   AMOUNT_EXCEEDS_BALANCE: 'AMOUNT_EXCEEDS_BALANCE',
   KEY_REUSED: 'IDEMPOTENCY_KEY_REUSED',
   INVALID_AMOUNT: 'INVALID_PAYMENT_AMOUNT',
+  /** Cash handed over does not cover the outstanding balance. */
+  CASH_BELOW_BALANCE: 'CASH_RECEIVED_BELOW_BALANCE',
+  /** The balance moved since the cashier saw it. */
+  BALANCE_CHANGED: 'BALANCE_CHANGED',
+  /** A card type on a non-card payment, or cash tender on a non-cash one. */
+  INVALID_TENDER: 'INVALID_TENDER',
 } as const;
 
 export interface InvoiceBalance {
@@ -648,6 +655,10 @@ export interface CounterPaymentResult {
   amount: number;
   method: CounterPaymentMethod;
   paidAt: Date | null;
+  cardType: CardType | null;
+  /** Cash handed over and returned; both null when no tender was recorded. */
+  amountReceived: number | null;
+  changeDue: number | null;
   /** `true` when this idempotency key had already recorded this payment. */
   replay: boolean;
   balance: InvoiceBalance;
@@ -659,6 +670,8 @@ interface ExistingPayment {
   amount: string;
   payment_method: string | null;
   paid_at: Date | null;
+  card_type: string | null;
+  amount_received: string | null;
 }
 
 /**
@@ -670,7 +683,11 @@ interface ExistingPayment {
  *    different amount / method / invoice is a 409;
  *  - an insured, void, fully paid or refunded invoice is refused;
  *  - an amount ≤ 0 or above the outstanding balance is refused (no overpayment
- *    concept exists in this architecture).
+ *    concept exists in this architecture);
+ *  - when the cash handed over is given (`amountReceived`), it must cover the
+ *    whole outstanding balance and the payment must settle exactly that balance;
+ *    the change is computed here and the surplus is never counted as money;
+ *  - `cardType` only describes a card payment — it confirms nothing.
  */
 export async function recordCounterPayment(
   manager: EntityManager,
@@ -682,6 +699,10 @@ export async function recordCounterPayment(
     idempotencyKey: string;
     actorUserId: string | null;
     note?: string;
+    /** Card payments only: the scheme the cashier selected. */
+    cardType?: CardType;
+    /** Cash payments only: what the customer handed over. */
+    amountReceived?: number;
     /** Treasury (spec 018, T060): where a CARD payment lands (default: the clinic's default bank). */
     treasuryAccountId?: string;
     /** Treasury: the branch whose cash box takes cash for an invoice with no branch. */
@@ -693,6 +714,33 @@ export async function recordCounterPayment(
   const { tenantId, invoiceId, method, idempotencyKey, actorUserId } = args;
   const amountCents = toCents(args.amount);
   const key = `${COUNTER_PAYMENT_GATEWAY}:${tenantId}:${idempotencyKey}`;
+  const cardType = args.cardType ?? null;
+  const receivedCents =
+    args.amountReceived === undefined ? null : toCents(args.amountReceived);
+  if (
+    (cardType !== null && method !== 'card') ||
+    (receivedCents !== null && method !== 'cash')
+  ) {
+    throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+      message:
+        'A card type applies only to card payments, and cash received only to cash payments',
+      publicContext: { reason: INVOICE_REFUSAL.INVALID_TENDER },
+    });
+  }
+  const tender = {
+    cardType,
+    amountReceived: receivedCents === null ? null : fromCents(receivedCents),
+    changeDue:
+      receivedCents === null ? null : fromCents(receivedCents - amountCents),
+  };
+  /** A stored payment is the same submission only if every submitted figure matches. */
+  const sameSubmission = (p: ExistingPayment): boolean =>
+    p.invoiceId === invoiceId &&
+    toCents(p.amount) === amountCents &&
+    p.payment_method === method &&
+    (p.card_type ?? null) === cardType &&
+    (p.amount_received == null ? null : toCents(p.amount_received)) ===
+      receivedCents;
 
   const inv = await lockInvoice(manager, tenantId, invoiceId);
   if (args.assertAccess) await args.assertAccess({ branchId: inv.branchId });
@@ -700,11 +748,7 @@ export async function recordCounterPayment(
   // 1. Replay of a payment this key already recorded.
   const replay = await findPaymentByKey(manager, key);
   if (replay) {
-    if (
-      replay.invoiceId !== invoiceId ||
-      toCents(replay.amount) !== amountCents ||
-      replay.payment_method !== method
-    ) {
+    if (!sameSubmission(replay)) {
       throw new AppError(ErrorCode.CONFLICT, {
         message:
           'This Idempotency-Key was already used for a different payment',
@@ -716,6 +760,7 @@ export async function recordCounterPayment(
       amount: fromCents(amountCents),
       method,
       paidAt: replay.paid_at,
+      ...tender,
       replay: true,
       balance: await syncInvoiceBalance(manager, tenantId, invoiceId),
     };
@@ -759,6 +804,27 @@ export async function recordCounterPayment(
     });
   }
   const balanceCents = toCents(state.balanceDue);
+  if (receivedCents !== null) {
+    if (receivedCents < balanceCents) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'The cash received does not cover the outstanding balance',
+        publicContext: {
+          reason: INVOICE_REFUSAL.CASH_BELOW_BALANCE,
+          balanceDue: state.balanceDue,
+          remaining: fromCents(balanceCents - receivedCents),
+        },
+      });
+    }
+    if (amountCents !== balanceCents) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: 'The outstanding balance is not the amount being paid',
+        publicContext: {
+          reason: INVOICE_REFUSAL.BALANCE_CHANGED,
+          balanceDue: state.balanceDue,
+        },
+      });
+    }
+  }
   if (amountCents > balanceCents) {
     throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
       message: 'The payment is more than the outstanding balance',
@@ -788,9 +854,10 @@ export async function recordCounterPayment(
         "amount", "currency", "status", "gateway", "idempotency_key",
         "gateway_fee", "platform_fee", "net_amount", "payment_method",
         "purpose", "settlement_mode", "fees_reconciled_at", "metadata",
-        "paid_at", "collected_by_user_id")
+        "paid_at", "collected_by_user_id", "card_type", "amount_received",
+        "change_due")
      VALUES ($1, $2, $3, $4, $5, $6, $7, 'PAID', $8, $9,
-             0, 0, $6, $10, $11, $12, now(), $13::jsonb, now(), $14)
+             0, 0, $6, $10, $11, $12, now(), $13::jsonb, now(), $14, $15, $16, $17)
      ON CONFLICT DO NOTHING
      RETURNING "id", "paid_at"`,
     [
@@ -812,22 +879,21 @@ export async function recordCounterPayment(
         ...(args.note ? { note: args.note } : {}),
       }),
       isUuid(actorUserId) ? actorUserId : null,
+      tender.cardType,
+      tender.amountReceived,
+      tender.changeDue,
     ],
   );
   if (inserted.length === 0) {
     // The unique key turned us away (a concurrent identical request won).
     const winner = await findPaymentByKey(manager, key);
-    if (
-      winner &&
-      winner.invoiceId === invoiceId &&
-      toCents(winner.amount) === amountCents &&
-      winner.payment_method === method
-    ) {
+    if (winner && sameSubmission(winner)) {
       return {
         paymentId: winner.id,
         amount,
         method,
         paidAt: winner.paid_at,
+        ...tender,
         replay: true,
         balance: await syncInvoiceBalance(manager, tenantId, invoiceId),
       };
@@ -853,6 +919,13 @@ export async function recordCounterPayment(
         source: 'counter',
         method,
         collectedByUserId: actorUserId,
+        ...(tender.cardType ? { cardType: tender.cardType } : {}),
+        ...(tender.amountReceived !== null
+          ? {
+              amountReceived: tender.amountReceived,
+              changeDue: tender.changeDue,
+            }
+          : {}),
       }),
     ],
   );
@@ -897,6 +970,7 @@ export async function recordCounterPayment(
     amount,
     method,
     paidAt: inserted[0].paid_at,
+    ...tender,
     replay: false,
     balance,
   };
@@ -907,7 +981,8 @@ async function findPaymentByKey(
   key: string,
 ): Promise<ExistingPayment | null> {
   const rows: ExistingPayment[] = await manager.query(
-    `SELECT "id", "invoiceId", "amount", "payment_method", "paid_at"
+    `SELECT "id", "invoiceId", "amount", "payment_method", "paid_at",
+            "card_type", "amount_received"
        FROM "payments" WHERE "idempotency_key" = $1 LIMIT 1`,
     [key],
   );

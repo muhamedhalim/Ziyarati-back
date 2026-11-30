@@ -74,6 +74,20 @@ export interface CounterPaymentMovementInput {
   actorUserId: string | null;
 }
 
+async function assertLiveBranch(
+  m: EntityManager,
+  tenantId: string,
+  branchId: string,
+): Promise<void> {
+  const rows: unknown[] = await m.query(
+    `SELECT 1 FROM "branches" WHERE "id" = $1 AND "tenantId" = $2 AND "deleted_at" IS NULL`,
+    [branchId, tenantId],
+  );
+  if (rows.length === 0) {
+    throw new AppError(ErrorCode.NOT_FOUND, { message: 'Branch not found' });
+  }
+}
+
 /**
  * Counter money → treasury (T060): cash into the invoice branch's cash box (a
  * branchless invoice needs an explicit branch), card / bank transfer into the
@@ -91,9 +105,11 @@ export async function recordCounterPaymentMovement(
     if (!branchId) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: 'Name the branch whose cash box receives this payment',
-        publicContext: { field: 'branchId' },
+        publicContext: { field: 'branchId', reason: 'CASH_BRANCH_REQUIRED' },
       });
     }
+    // A branch the CALLER named must be a live branch of this clinic.
+    if (!a.invoiceBranchId) await assertLiveBranch(m, a.tenantId, branchId);
     account = await ensureCashBox(m, a.tenantId, branchId, a.currency);
   } else if (a.treasuryAccountId) {
     account = await resolveChosenAccount(

@@ -202,7 +202,7 @@ describe('Visit checkout — HTTP e2e', () => {
       await post(
         foreign.token,
         `/appointments/${v.id}/checkout`,
-        { payment: { method: 'cash', amount: '100.00' } },
+        { payment: { method: 'cash', amount: '100.00', amountReceived: '100.00' } },
         'k',
       ).expect(404);
     });
@@ -227,7 +227,7 @@ describe('Visit checkout — HTTP e2e', () => {
       const first = await post(
         receptionist,
         `/appointments/${v.id}/checkout`,
-        { payment: { method: 'cash', amount: '400.00' } },
+        { payment: { method: 'card', amount: '400.00', cardType: 'mada' } },
         'e2e-1',
       ).expect(200);
       const a = first.body.data ?? first.body;
@@ -246,7 +246,7 @@ describe('Visit checkout — HTTP e2e', () => {
       const second = await post(
         owner.token,
         `/invoices/${a.invoice.id}/payments`,
-        { method: 'card', amount: '600.00' },
+        { method: 'cash', amount: '600.00', amountReceived: '700.00' },
         'e2e-2',
       ).expect(200);
       const b = second.body.data ?? second.body;
@@ -256,9 +256,10 @@ describe('Visit checkout — HTTP e2e', () => {
         paymentStatus: 'PAID',
       });
       expect(b.invoice.payments.map((p: any) => p.method)).toEqual([
-        'cash',
         'card',
+        'cash',
       ]);
+      expect(b.payment).toMatchObject({ amountReceived: 700, changeDue: 100 });
 
       // Same invoice throughout: exactly one for the visit.
       const count = await e2e.dataSource.query(
@@ -271,7 +272,7 @@ describe('Visit checkout — HTTP e2e', () => {
       await post(
         receptionist,
         `/invoices/${a.invoice.id}/payments`,
-        { method: 'cash', amount: '1.00' },
+        { method: 'cash', amount: '1.00', amountReceived: '1.00' },
         'e2e-3',
       ).expect(409);
     });
@@ -279,10 +280,10 @@ describe('Visit checkout — HTTP e2e', () => {
     it('the Idempotency-Key is REQUIRED, and a repeat with the same key returns the same payment', async () => {
       const v = await makeCompleted(200);
       await post(receptionist, `/appointments/${v.id}/checkout`, {
-        payment: { method: 'cash', amount: '200.00' },
+        payment: { method: 'cash', amount: '200.00', amountReceived: '200.00' },
       }).expect(400);
 
-      const body = { payment: { method: 'cash', amount: '200.00' } };
+      const body = { payment: { method: 'cash', amount: '200.00', amountReceived: '200.00' } };
       const r1 = await post(
         receptionist,
         `/appointments/${v.id}/checkout`,
@@ -308,7 +309,7 @@ describe('Visit checkout — HTTP e2e', () => {
 
     it('a burst of identical requests records ONE payment and ONE invoice', async () => {
       const v = await makeCompleted(300);
-      const body = { payment: { method: 'cash', amount: '300.00' } };
+      const body = { payment: { method: 'cash', amount: '300.00', amountReceived: '300.00' } };
       const results = await Promise.all(
         Array.from({ length: 6 }, () =>
           post(receptionist, `/appointments/${v.id}/checkout`, body, 'burst'),
@@ -328,20 +329,20 @@ describe('Visit checkout — HTTP e2e', () => {
       await post(
         receptionist,
         `/appointments/${v.id}/checkout`,
-        { total: 1, payment: { method: 'cash', amount: '500.00' } },
+        { total: 1, payment: { method: 'cash', amount: '500.00', amountReceived: '500.00' } },
         'x1',
       ).expect(400);
       await post(
         receptionist,
         `/appointments/${v.id}/checkout`,
-        { payment: { method: 'cash', amount: '500.00', price: 1 } },
+        { payment: { method: 'cash', amount: '500.00', amountReceived: '500.00', price: 1 } },
         'x2',
       ).expect(400);
       for (const amount of ['-5', '1e3', '12.345', 'abc', '']) {
         await post(
           receptionist,
           `/appointments/${v.id}/checkout`,
-          { payment: { method: 'cash', amount } },
+          { payment: { method: 'cash', amount, amountReceived: '500.00' } },
           'x3',
         ).expect(400);
       }
@@ -367,7 +368,7 @@ describe('Visit checkout — HTTP e2e', () => {
       await post(
         receptionist,
         `/appointments/${v.id}/checkout`,
-        { payment: { method: 'cash', amount: '250.01' } },
+        { payment: { method: 'card', amount: '250.01', cardType: 'mada' } },
         'over',
       ).expect(422);
       const row = await e2e.dataSource
@@ -388,14 +389,14 @@ describe('Visit checkout — HTTP e2e', () => {
       await post(
         receptionist,
         `/appointments/${v.id}/checkout`,
-        { payment: { method: 'cash', amount: '150.00' } },
+        { payment: { method: 'card', amount: '150.00', cardType: 'mada' } },
         'open-1',
       ).expect(200);
       // a retry, and a second issue with no payment, never create a 2nd invoice
       await post(
         receptionist,
         `/appointments/${v.id}/checkout`,
-        { payment: { method: 'cash', amount: '150.00' } },
+        { payment: { method: 'card', amount: '150.00', cardType: 'mada' } },
         'open-1',
       ).expect(200);
       await post(owner.token, `/appointments/${v.id}/checkout`, {}, 'open-2').expect(200);
@@ -424,13 +425,156 @@ describe('Visit checkout — HTTP e2e', () => {
     });
   });
 
+  describe('cash tender, card type and the card-type filter', () => {
+    const checkout = (visit: string, payment: object) =>
+      post(
+        receptionist,
+        `/appointments/${visit}/checkout`,
+        { payment },
+        randomUUID(),
+      );
+    const unwrapped = (r: { body: any }) => r.body.data ?? r.body;
+
+    it('cash below the total is refused and writes nothing; above it stores the change', async () => {
+      const v = await makeCompleted(100.3);
+      const short = await checkout(v.id, {
+        method: 'cash',
+        amount: '100.30',
+        amountReceived: '100.29',
+      }).expect(422);
+      expect(JSON.stringify(short.body)).toContain(
+        'CASH_RECEIVED_BELOW_BALANCE',
+      );
+      const [{ n }] = await e2e.dataSource.query(
+        `SELECT count(*)::int AS n FROM invoices WHERE "appointmentId" = $1`,
+        [v.id],
+      );
+      expect(n).toBe(0);
+
+      // Paying less than the balance in cash is refused even with enough tendered.
+      await checkout(v.id, {
+        method: 'cash',
+        amount: '1.00',
+        amountReceived: '200.00',
+      }).expect(409);
+      await checkout(v.id, { method: 'cash', amount: '100.30' }).expect(400);
+
+      const done = unwrapped(
+        await checkout(v.id, {
+          method: 'cash',
+          amount: '100.30',
+          amountReceived: '200.00',
+        }).expect(200),
+      );
+      expect(done.payment).toMatchObject({
+        amount: 100.3,
+        amountReceived: 200,
+        changeDue: 99.7,
+      });
+      expect(done.invoice).toMatchObject({ paid: 100.3, balanceDue: 0 });
+      const [row] = await e2e.dataSource.query(
+        `SELECT amount::text, amount_received::text, change_due::text, card_type
+           FROM payments WHERE "appointmentId" = $1`,
+        [v.id],
+      );
+      expect(row).toEqual({
+        amount: '100.30',
+        amount_received: '200.00',
+        change_due: '99.70',
+        card_type: null,
+      });
+    });
+
+    it('a card payment needs a type; the list filters by it on the server, with paging, other filters and tenant isolation', async () => {
+      const made: Record<string, { invoiceId: string; customerId: string }> = {};
+      for (const cardType of ['mada', 'gcc', 'visa', 'mastercard']) {
+        const v = await makeCompleted(50);
+        await checkout(v.id, { method: 'card', amount: '50.00' }).expect(400);
+        const done = unwrapped(
+          await checkout(v.id, {
+            method: 'card',
+            amount: '50.00',
+            cardType,
+          }).expect(200),
+        );
+        expect(done.invoice.payments[0]).toMatchObject({
+          method: 'card',
+          cardType,
+        });
+        made[cardType] = {
+          invoiceId: done.invoice.id,
+          customerId: v.customerId,
+        };
+      }
+
+      const list = async (tok: string, query: string) =>
+        (await get(tok, `/invoices?${query}`).expect(200)).body;
+      for (const [cardType, one] of Object.entries(made)) {
+        const found = await list(
+          owner.token,
+          `cardType=${cardType}&customerId=${one.customerId}`,
+        );
+        expect(found.total).toBe(1);
+        expect(found.data[0].id).toBe(one.invoiceId);
+      }
+      // Combined with the existing filters: an AND, never a widening.
+      const mada = made.mada.customerId;
+      expect(
+        (await list(owner.token, `cardType=mada&method=card&paymentStatus=PAID&customerId=${mada}`)).total,
+      ).toBe(1);
+      expect(
+        (await list(owner.token, `cardType=mada&method=cash&customerId=${mada}`)).total,
+      ).toBe(0);
+      expect(
+        (await list(owner.token, `cardType=visa&customerId=${mada}`)).total,
+      ).toBe(0);
+      // The count is of every match, not of the page.
+      const paged = await list(owner.token, 'cardType=mada&limit=1&page=1');
+      expect(paged.data).toHaveLength(1);
+      expect(paged.total).toBeGreaterThanOrEqual(1);
+      expect(
+        (await list(foreign.token, 'cardType=mada')).total,
+      ).toBe(0);
+      await get(owner.token, '/invoices?cardType=amex').expect(400);
+    });
+
+    it('an online payment is found by the scheme the gateway stored', async () => {
+      const v = await makeCompleted(80);
+      const done = unwrapped(
+        await checkout(v.id, {
+          method: 'card',
+          amount: '80.00',
+          cardType: 'visa',
+        }).expect(200),
+      );
+      // The same row as a gateway capture would store it.
+      await e2e.dataSource.query(
+        `UPDATE payments SET gateway = 'tap', payment_method = 'knet', card_type = NULL
+          WHERE "invoiceId" = $1`,
+        [done.invoice.id],
+      );
+      const byGcc = await get(
+        owner.token,
+        `/invoices?cardType=gcc&customerId=${v.customerId}`,
+      ).expect(200);
+      expect(byGcc.body.total).toBe(1);
+      const detail = unwrapped(
+        await get(owner.token, `/invoices/${done.invoice.id}/detail`).expect(200),
+      );
+      expect(detail.payments[0]).toMatchObject({
+        channel: 'ONLINE',
+        cardType: 'gcc',
+      });
+    });
+  });
+
   describe('invoice reads', () => {
     it('the receptionist reads an invoice and a patient summary (collect permission) but not the clinic-wide list; the owner reads all; another clinic gets 404', async () => {
       const v = await makeCompleted(700);
       const done = await post(
         receptionist,
         `/appointments/${v.id}/checkout`,
-        { payment: { method: 'cash', amount: '300.00' } },
+        { payment: { method: 'card', amount: '300.00', cardType: 'mada' } },
         'rd-1',
       ).expect(200);
       const invoiceId = (done.body.data ?? done.body).invoice.id as string;

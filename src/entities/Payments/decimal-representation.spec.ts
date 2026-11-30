@@ -42,6 +42,8 @@ const ALL_MONEY_COLUMNS: ColumnCheck[] = [
   { entity: Payment, column: 'platform_fee', label: 'Payment.platform_fee' },
   { entity: Payment, column: 'net_amount', label: 'Payment.net_amount' },
   { entity: Payment, column: 'refunded_amount', label: 'Payment.refunded_amount' },
+  { entity: Payment, column: 'amount_received', label: 'Payment.amount_received' },
+  { entity: Payment, column: 'change_due', label: 'Payment.change_due' },
   { entity: Settlement, column: 'gross_amount', label: 'Settlement.gross_amount' },
   { entity: Settlement, column: 'fee_amount', label: 'Settlement.fee_amount' },
   { entity: Settlement, column: 'net_amount', label: 'Settlement.net_amount' },

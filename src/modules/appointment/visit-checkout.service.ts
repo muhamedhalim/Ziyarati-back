@@ -36,6 +36,7 @@ import {
 } from '../payments/invoice-meter';
 import { COLLECTED_PAYMENT_STATUSES_SQL } from '../payments/payment-status-sql';
 import type { CounterPaymentMethod } from '../payments/payments.constants';
+import type { CardType } from '../payments/card-types';
 import {
   APPOINTMENT_AUDIT_ACTION,
   AppointmentAuditService,
@@ -57,6 +58,10 @@ export interface CheckoutPaymentInput {
   method: CheckoutPaymentMethod;
   /** Major units, already validated as a positive decimal with at most 2 places. */
   amount: number;
+  /** Card payments: the scheme the cashier selected. */
+  cardType?: CardType;
+  /** Cash payments: what the customer handed over (major units). */
+  amountReceived?: number;
   /** Treasury destination of a card payment (spec 018, T060). */
   treasuryAccountId?: string;
   /** The branch whose cash box takes cash for a branchless invoice. */
@@ -85,6 +90,9 @@ export interface VisitCheckoutResult {
     amount: number;
     method: CounterPaymentMethod;
     paidAt: Date | null;
+    cardType: CardType | null;
+    amountReceived: number | null;
+    changeDue: number | null;
     /** `true` when the Idempotency-Key had already recorded this payment. */
     replay: boolean;
   } | null;
@@ -241,6 +249,7 @@ export class VisitCheckoutService {
     await this.dataSource.transaction(async (manager) => {
       const visit = await this.lockVisit(manager, tenantId, appointmentId);
       branchId = visit.branchId;
+      await this.assertRequestedBranch(tenantId, input.payment?.branchId);
 
       // 1. Invoicing is independent of the consultation: a confirmed, in
       //    progress or completed visit can be invoiced. No status change, no
@@ -270,6 +279,8 @@ export class VisitCheckoutService {
           invoiceId,
           method: input.payment.method,
           amount: input.payment.amount,
+          cardType: input.payment.cardType,
+          amountReceived: input.payment.amountReceived,
           treasuryAccountId: input.payment.treasuryAccountId,
           branchId: input.payment.branchId,
           idempotencyKey: input.idempotencyKey,
@@ -333,6 +344,8 @@ export class VisitCheckoutService {
         invoiceId,
         method: input.payment.method,
         amount: input.payment.amount,
+        cardType: input.payment.cardType,
+        amountReceived: input.payment.amountReceived,
         treasuryAccountId: input.payment.treasuryAccountId,
         branchId: input.payment.branchId,
         idempotencyKey: input.idempotencyKey,
@@ -344,6 +357,7 @@ export class VisitCheckoutService {
             inv.branchId,
             'Invoice not found',
           );
+          await this.assertRequestedBranch(tenantId, input.payment.branchId);
         },
       });
       const [row]: Array<{ appointmentId: string | null }> =
@@ -575,6 +589,9 @@ export class VisitCheckoutService {
       amount: p.amount,
       method: p.method,
       paidAt: p.paidAt,
+      cardType: p.cardType,
+      amountReceived: p.amountReceived,
+      changeDue: p.changeDue,
       replay: p.replay,
     };
   }
@@ -598,6 +615,13 @@ export class VisitCheckoutService {
         invoiceId,
         amount: payment.amount,
         method: payment.method,
+        ...(payment.cardType ? { cardType: payment.cardType } : {}),
+        ...(payment.amountReceived !== null
+          ? {
+              amountReceived: payment.amountReceived,
+              changeDue: payment.changeDue,
+            }
+          : {}),
         balanceDue: payment.balance.balanceDue,
         paymentStatus: payment.balance.paymentStatus,
       },
@@ -644,6 +668,22 @@ export class VisitCheckoutService {
           message: `A ${status} appointment has no session to end`,
           publicContext: { reason: 'VISIT_NOT_ENDABLE', state: status },
         });
+  }
+
+  /**
+   * A cash-box branch named in the request is never trusted: a branch-restricted
+   * caller may only name one of their own (403). Whether it is a live branch of
+   * this clinic is checked where the money is booked.
+   */
+  private async assertRequestedBranch(
+    tenantId: string,
+    branchId: string | undefined,
+  ): Promise<void> {
+    if (!branchId) return;
+    this.branchScope.assertBranchAllowed(
+      await this.branchScope.resolveCurrent(tenantId),
+      branchId,
+    );
   }
 
   private async assertBranchAllowed(

@@ -165,9 +165,10 @@ export class SalesProgressService {
   }
 
   /**
-   * Every target of the team for one month. `activeOnly` drops deactivated
-   * employees — used for a month that is still open, so a rep who left does
-   * not inflate the team's target.
+   * Every target of the team for one month. `activeOnly` drops deactivated and
+   * deleted employees — used for a month that is still open, so a rep who left
+   * does not inflate the team's target. A closed month keeps them: deleting an
+   * account must not rewrite past totals.
    */
   async loadTeamTargets(
     period: SalesPeriod,
@@ -175,10 +176,9 @@ export class SalesProgressService {
   ): Promise<SalesTargetRecord[]> {
     const rows = (await this.dataSource.query(
       `${TARGET_SELECT}
-        INNER JOIN users u ON u.id = t.sales_user_id
-                          AND u."tenantId" IS NULL AND u.deleted_at IS NULL
+        INNER JOIN users u ON u.id = t.sales_user_id AND u."tenantId" IS NULL
         WHERE t.period_month = $1::date
-          AND ($2::boolean = false OR u.is_active)`,
+          AND ($2::boolean = false OR (u.is_active AND u.deleted_at IS NULL))`,
       [period.periodMonth, activeOnly],
     )) as TargetRow[];
     return rows.map(toRecord);
