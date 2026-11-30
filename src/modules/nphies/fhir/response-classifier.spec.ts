@@ -47,7 +47,7 @@ describe('response classifier (R-07, R-27)', () => {
           {
             severity: 'error',
             code: 'invalid',
-            diagnostics: 'Patient 1234567890 not found',
+            diagnostics: 'Patient 9912345678 not found',
             details: { coding: [{ code: 'SYNTH-ERR-1' }] },
           },
         ],
@@ -60,7 +60,7 @@ describe('response classifier (R-07, R-27)', () => {
         { severity: 'error', code: 'invalid', detailCode: 'SYNTH-ERR-1' },
       ],
     });
-    expect(JSON.stringify(c)).not.toContain('1234567890');
+    expect(JSON.stringify(c)).not.toContain('9912345678');
   });
 
   it('HTTP 200 with a business error is a domain ERROR, not acceptance', () => {

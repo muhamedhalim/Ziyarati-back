@@ -2,6 +2,7 @@ import {
   CredentialFacts,
   TransmitFacts,
   TransmitGuardService,
+  decideObaPersistence,
   decideTransmit,
   isCredentialUsable,
 } from './transmit-guard';
@@ -288,5 +289,62 @@ describe('TransmitGuardService (fresh reads on every call)', () => {
       allowed: false,
       refusal: 'NO_USABLE_CREDENTIAL',
     });
+  });
+});
+
+describe('oba environment guard (T196, Q2, Q36)', () => {
+  const oba = (over: Partial<TransmitFacts> = {}) =>
+    facts({ processEnvironment: 'oba', profileEnvironment: 'oba', ...over });
+
+  it('refuses a production credential in an oba process before connecting', () => {
+    expect(
+      decideTransmit(oba({ credential: cred({ environment: 'production' }) })),
+    ).toEqual({ allowed: false, refusal: 'ENVIRONMENT_MISMATCH' });
+  });
+
+  it('refuses an oba credential in a production process (reverse direction)', () => {
+    expect(
+      decideTransmit(facts({ credential: cred({ environment: 'oba' }) })),
+    ).toEqual({ allowed: false, refusal: 'NO_USABLE_CREDENTIAL' });
+  });
+
+  it('refuses a production-tagged tenant profile in an oba process', () => {
+    expect(decideTransmit(oba({ profileEnvironment: 'production' }))).toEqual({
+      allowed: false,
+      refusal: 'ENVIRONMENT_MISMATCH',
+    });
+  });
+
+  it('persistence: refuses production-tagged profile, credential and non-synthetic data in oba', () => {
+    const base = { processEnvironment: 'oba' as const };
+    expect(
+      decideObaPersistence({ ...base, profileEnvironment: 'production' }),
+    ).toMatchObject({ allowed: false });
+    expect(
+      decideObaPersistence({ ...base, credentialEnvironment: 'production' }),
+    ).toMatchObject({ allowed: false });
+    expect(
+      decideObaPersistence({ ...base, identifiers: ['1012345678'] }), // lint-allow-nonsynthetic
+    ).toMatchObject({ allowed: false });
+  });
+
+  it('persistence: allows oba-tagged records with reserved synthetic identifiers', () => {
+    expect(
+      decideObaPersistence({
+        processEnvironment: 'oba',
+        profileEnvironment: 'oba',
+        credentialEnvironment: 'oba',
+        identifiers: ['9900000001', 'SYN-M-000000001'],
+      }),
+    ).toEqual({ allowed: true });
+  });
+
+  it('persistence: does not apply outside oba', () => {
+    expect(
+      decideObaPersistence({
+        processEnvironment: 'simulated',
+        identifiers: ['1012345678'], // lint-allow-nonsynthetic
+      }),
+    ).toEqual({ allowed: true });
   });
 });

@@ -2,7 +2,7 @@ import { maskMemberId } from './coverage.service';
 
 describe('maskMemberId (T096)', () => {
   it('shows the last four characters of a long id and nothing of a short one', () => {
-    expect(maskMemberId('1234567890')).toBe('****7890');
+    expect(maskMemberId('9912345678')).toBe('****5678');
     expect(maskMemberId('12345678')).toBe('****5678');
     expect(maskMemberId('1234567')).toBe('****');
     expect(maskMemberId('')).toBe('');

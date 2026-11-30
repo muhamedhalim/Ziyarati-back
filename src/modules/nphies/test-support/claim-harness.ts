@@ -37,6 +37,7 @@ import { DEFAULT_RESEND_CONFIG } from '../messaging/resend-policy';
 import { NphiesTransactionPreconditions } from '../messaging/transaction-preconditions';
 import { NphiesGatewayFactory } from '../transport/nphies-gateway.factory';
 import { NphiesGatewayProvider } from '../transport/nphies-gateway.provider.interface';
+import { MetricsService } from '../../../metrics/metrics.service';
 import { TransmitGuardService } from '../transport/transmit-guard';
 import { ScriptedGateway, claimResponseBundle } from './authorization-fixtures';
 import {
@@ -93,6 +94,8 @@ export class ClaimHarness {
   storageRefuseReads = false;
   preconditions!: NphiesTransactionPreconditions;
   switches = { entitlement: true, flag: true };
+  /** T199: a real MetricsService (own registry), so the PHI scan reads the real metric output. */
+  metrics = new MetricsService();
   auditStub = { record: jest.fn(async () => undefined) };
   suffix = randomUUID().slice(0, 8);
   tenantIds: string[] = [];
@@ -148,6 +151,7 @@ export class ClaimHarness {
       credentials,
       { ...DEFAULT_RESEND_CONFIG, maxResends: 3 },
       5000,
+      this.metrics,
     );
     const profiles = new NphiesProviderProfileService(
       ds.getRepository(NphiesProviderProfile),

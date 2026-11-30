@@ -27,7 +27,7 @@ const LIC = 'https://example.invalid/synthetic-licence-system';
 const SHA = 'a'.repeat(64);
 // Seeded synthetic values that must NEVER appear in any support or quarantine response.
 const SEEDED = {
-  nationalId: '1000000019',
+  nationalId: '9900000019',
   memberId: 'MEMBER-SEEDED-7788',
   patientName: 'Synthetic Patient Zed',
   diagnosis: 'Z99.9-SEEDED',

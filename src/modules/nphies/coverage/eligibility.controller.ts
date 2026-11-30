@@ -28,6 +28,7 @@ import {
   StartEligibilityDto,
 } from './dto/eligibility.dto';
 import { EligibilityService } from './eligibility.service';
+import { NphiesBranchScopeService } from '../nphies-branch-scope.service';
 
 /**
  * Eligibility checks (spec 020, T099 and T101). The check runs in the worker: `POST` answers 202 with the id and the
@@ -43,6 +44,7 @@ import { EligibilityService } from './eligibility.service';
 export class NphiesEligibilityController {
   constructor(
     private readonly eligibility: EligibilityService,
+    private readonly branches: NphiesBranchScopeService,
     private readonly ctx: TenantContextService,
   ) {}
 
@@ -72,7 +74,16 @@ export class NphiesEligibilityController {
   @ApiOperation({ summary: 'Status and result summary of a check' })
   @Get(':id')
   @RequirePermissions(PERMISSION.NPHIES_ELIGIBILITY_RUN)
-  get(@Param('id', ParseUUIDPipe) id: string) {
+  async get(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    await this.branches.assertRecordInScope(
+      'nphies_eligibility_checks',
+      this.ctx.requireTenantId(),
+      id,
+      user,
+    );
     return this.eligibility.get(this.ctx.requireTenantId(), id);
   }
 
@@ -84,11 +95,17 @@ export class NphiesEligibilityController {
   @Post(':id/manual-verification')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(PERMISSION.NPHIES_ELIGIBILITY_RUN)
-  manual(
+  async manual(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ManualVerificationDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    await this.branches.assertRecordInScope(
+      'nphies_eligibility_checks',
+      this.ctx.requireTenantId(),
+      id,
+      user,
+    );
     return this.eligibility.recordManualVerification(
       this.ctx.requireTenantId(),
       user.id,

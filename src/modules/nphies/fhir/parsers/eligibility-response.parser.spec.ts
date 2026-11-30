@@ -163,7 +163,7 @@ describe('parseEligibilityResponse (T098)', () => {
               severity: 'error',
               code: 'business-rule',
               details: { coding: [{ code: 'SYNTH-BUSINESS-ERROR' }] },
-              diagnostics: 'Patient 1000000001 has no coverage',
+              diagnostics: 'Patient 9900000001 has no coverage',
             },
           ],
         },
@@ -171,7 +171,7 @@ describe('parseEligibilityResponse (T098)', () => {
     );
     expect(out.outcome).toBe('error');
     expect(out.errorCodes).toEqual(['SYNTH-BUSINESS-ERROR']);
-    expect(JSON.stringify(out)).not.toContain('1000000001');
+    expect(JSON.stringify(out)).not.toContain('9900000001');
   });
 
   it('reads a bare OperationOutcome (an HTTP 4xx rejection)', () => {

@@ -25,6 +25,7 @@ import { RequireActiveSubscription } from '../../subscription-billing/decorators
 import { RequireFeature } from '../../subscription-billing/decorators/require-feature.decorator';
 import { FeatureKey } from '../../subscription-billing/feature-registry';
 import { ClaimService } from './claim.service';
+import { NphiesBranchScopeService } from '../nphies-branch-scope.service';
 import {
   CreateClaimDto,
   FollowUpClaimDto,
@@ -46,6 +47,7 @@ import {
 export class NphiesClaimController {
   constructor(
     private readonly claims: ClaimService,
+    private readonly branches: NphiesBranchScopeService,
     private readonly ctx: TenantContextService,
   ) {}
 
@@ -63,6 +65,11 @@ export class NphiesClaimController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     const key = requireIdempotencyKey(idempotencyKey);
+    await this.branches.assertAppointmentInScope(
+      this.ctx.requireTenantId(),
+      dto.appointmentId,
+      user,
+    );
     const { claim } = await this.claims.create(
       this.ctx.requireTenantId(),
       user.id,
@@ -84,6 +91,12 @@ export class NphiesClaimController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    await this.branches.assertRecordInScope(
+      'nphies_claims',
+      this.ctx.requireTenantId(),
+      id,
+      user,
+    );
     const { claim } = await this.claims.submit(
       this.ctx.requireTenantId(),
       user.id,
@@ -106,6 +119,12 @@ export class NphiesClaimController {
     @Headers('idempotency-key') idempotencyKey: string | undefined,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    await this.branches.assertRecordInScope(
+      'nphies_claims',
+      this.ctx.requireTenantId(),
+      id,
+      user,
+    );
     const key = requireIdempotencyKey(idempotencyKey);
     const { claim } = await this.claims.followUp(
       this.ctx.requireTenantId(),
@@ -130,6 +149,12 @@ export class NphiesClaimController {
     @Headers('idempotency-key') idempotencyKey: string | undefined,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    await this.branches.assertRecordInScope(
+      'nphies_claims',
+      this.ctx.requireTenantId(),
+      id,
+      user,
+    );
     const key = requireIdempotencyKey(idempotencyKey);
     const { claim } = await this.claims.cancel(
       this.ctx.requireTenantId(),
@@ -152,6 +177,12 @@ export class NphiesClaimController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    await this.branches.assertRecordInScope(
+      'nphies_claims',
+      this.ctx.requireTenantId(),
+      id,
+      user,
+    );
     const { claim } = await this.claims.statusCheck(
       this.ctx.requireTenantId(),
       user.id,
@@ -163,14 +194,30 @@ export class NphiesClaimController {
   @ApiOperation({ summary: 'List claims' })
   @Get()
   @RequirePermissions(PERMISSION.NPHIES_READ)
-  list(@Query() query: ListClaimsQueryDto) {
-    return this.claims.list(this.ctx.requireTenantId(), query);
+  async list(
+    @Query() query: ListClaimsQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.claims.list(tenantId, {
+      ...query,
+      branchIds: await this.branches.listBranchIds(tenantId, user),
+    });
   }
 
   @ApiOperation({ summary: 'One claim, with its adjudication' })
   @Get(':id')
   @RequirePermissions(PERMISSION.NPHIES_READ)
-  get(@Param('id', ParseUUIDPipe) id: string) {
+  async get(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    await this.branches.assertRecordInScope(
+      'nphies_claims',
+      this.ctx.requireTenantId(),
+      id,
+      user,
+    );
     return this.claims.get(this.ctx.requireTenantId(), id);
   }
 }

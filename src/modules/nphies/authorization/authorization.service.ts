@@ -710,6 +710,8 @@ export class AuthorizationService {
       status?: string;
       limit?: number;
       offset?: number;
+      /** Branch narrowing (MT-CHK007): null or absent is tenant-wide, an array restricts to those branches. */
+      branchIds?: string[] | null;
     } = {},
   ): Promise<AuthorizationView[]> {
     const limit = Math.min(Math.max(filter.limit ?? 50, 1), 100);
@@ -724,6 +726,10 @@ export class AuthorizationService {
     if (filter.status) {
       params.push(filter.status);
       where += ` AND status = $${params.length}`;
+    }
+    if (filter.branchIds) {
+      params.push(filter.branchIds);
+      where += ` AND "branchId" = ANY($${params.length}::uuid[])`;
     }
     params.push(limit, offset);
     const rows: Array<{ id: string }> = await this.dataSource.query(

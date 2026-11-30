@@ -25,6 +25,7 @@ import { RequireActiveSubscription } from '../../subscription-billing/decorators
 import { RequireFeature } from '../../subscription-billing/decorators/require-feature.decorator';
 import { FeatureKey } from '../../subscription-billing/feature-registry';
 import { AuthorizationService } from './authorization.service';
+import { NphiesBranchScopeService } from '../nphies-branch-scope.service';
 import {
   CreateAuthorizationDto,
   ListAuthorizationsQueryDto,
@@ -45,6 +46,7 @@ import {
 export class NphiesAuthorizationController {
   constructor(
     private readonly authorizations: AuthorizationService,
+    private readonly branches: NphiesBranchScopeService,
     private readonly ctx: TenantContextService,
   ) {}
 
@@ -83,6 +85,12 @@ export class NphiesAuthorizationController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    await this.branches.assertRecordInScope(
+      'nphies_authorizations',
+      this.ctx.requireTenantId(),
+      id,
+      user,
+    );
     const { authorization } = await this.authorizations.submit(
       this.ctx.requireTenantId(),
       user.id,
@@ -105,6 +113,12 @@ export class NphiesAuthorizationController {
     @Headers('idempotency-key') idempotencyKey: string | undefined,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    await this.branches.assertRecordInScope(
+      'nphies_authorizations',
+      this.ctx.requireTenantId(),
+      id,
+      user,
+    );
     const key = requireIdempotencyKey(idempotencyKey);
     const { authorization } = await this.authorizations.restate(
       this.ctx.requireTenantId(),
@@ -129,6 +143,12 @@ export class NphiesAuthorizationController {
     @Headers('idempotency-key') idempotencyKey: string | undefined,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    await this.branches.assertRecordInScope(
+      'nphies_authorizations',
+      this.ctx.requireTenantId(),
+      id,
+      user,
+    );
     const key = requireIdempotencyKey(idempotencyKey);
     const { authorization } = await this.authorizations.cancel(
       this.ctx.requireTenantId(),
@@ -142,14 +162,30 @@ export class NphiesAuthorizationController {
   @ApiOperation({ summary: 'List prior authorizations' })
   @Get()
   @RequirePermissions(PERMISSION.NPHIES_READ)
-  list(@Query() query: ListAuthorizationsQueryDto) {
-    return this.authorizations.list(this.ctx.requireTenantId(), query);
+  async list(
+    @Query() query: ListAuthorizationsQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.authorizations.list(tenantId, {
+      ...query,
+      branchIds: await this.branches.listBranchIds(tenantId, user),
+    });
   }
 
   @ApiOperation({ summary: 'One prior authorization, with its adjudication' })
   @Get(':id')
   @RequirePermissions(PERMISSION.NPHIES_READ)
-  get(@Param('id', ParseUUIDPipe) id: string) {
+  async get(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    await this.branches.assertRecordInScope(
+      'nphies_authorizations',
+      this.ctx.requireTenantId(),
+      id,
+      user,
+    );
     return this.authorizations.get(this.ctx.requireTenantId(), id);
   }
 }

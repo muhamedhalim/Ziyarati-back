@@ -7,6 +7,7 @@ import { NphiesProviderProfile } from '../../../entities/Nphies/NphiesProviderPr
 import { AccessControlService } from '../../subscription-billing/access-control.service';
 import { FeatureFlagService } from '../../subscription-billing/feature-flag.service';
 import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { isObaSafeIdentifier } from '../fhir/__fixtures__/synthetic-identifiers';
 import { NPHIES_PROCESS_SETTINGS } from './nphies-gateway.factory';
 import type { NphiesProcessSettings } from './nphies-gateway.factory';
 import { NphiesClientCredential } from './nphies-gateway.provider.interface';
@@ -83,8 +84,12 @@ export function decideTransmit(f: TransmitFacts): GuardDecision {
   if (f.profileEnvironment !== f.processEnvironment) {
     return { allowed: false, refusal: 'ENVIRONMENT_MISMATCH' };
   }
-  // The OBA transport and identity mode is not built until NPHIES confirms it (T063).
+  // The OBA transport and identity mode is not built until NPHIES confirms it (T063). Before that, the `oba`
+  // process still refuses a credential tagged for another environment (T196, Q2 reverse direction).
   if (f.processEnvironment === 'oba') {
+    if (f.credential && f.credential.environment !== f.processEnvironment) {
+      return { allowed: false, refusal: 'ENVIRONMENT_MISMATCH' };
+    }
     return { allowed: false, refusal: 'OBA_MODE_NOT_CONFIRMED' };
   }
   // The three switches (R-28). Any one off: no connection, no state change, no resend budget used.
@@ -124,6 +129,35 @@ export function decideTransmit(f: TransmitFacts): GuardDecision {
     if (!isCredentialUsable(f.credential, f.now)) {
       return { allowed: false, refusal: 'NO_USABLE_CREDENTIAL' };
     }
+  }
+  return { allowed: true };
+}
+
+export interface ObaPersistenceFacts {
+  processEnvironment: TransmitFacts['processEnvironment'];
+  /** Environment tag of the tenant's provider profile, when the write is profile-scoped. */
+  profileEnvironment?: string | null;
+  /** Environment tag of the credential involved, when any. */
+  credentialEnvironment?: string | null;
+  /** Patient / member identifiers about to be persisted or sent. */
+  identifiers?: readonly string[];
+}
+
+/**
+ * Pre-persistence guard for the `oba` process (T196, Q36). Production-tagged tenants, credentials or data are
+ * refused BEFORE anything is written. Outside `oba` it allows (other environments have their own guards).
+ * Values are never echoed in the reason.
+ */
+export function decideObaPersistence(f: ObaPersistenceFacts): GuardDecision {
+  if (f.processEnvironment !== 'oba') return { allowed: true };
+  if (f.profileEnvironment && f.profileEnvironment !== 'oba') {
+    return { allowed: false, refusal: 'ENVIRONMENT_MISMATCH' };
+  }
+  if (f.credentialEnvironment && f.credentialEnvironment !== 'oba') {
+    return { allowed: false, refusal: 'ENVIRONMENT_MISMATCH' };
+  }
+  if ((f.identifiers ?? []).some((v) => !isObaSafeIdentifier(v))) {
+    return { allowed: false, refusal: 'ENVIRONMENT_MISMATCH' };
   }
   return { allowed: true };
 }

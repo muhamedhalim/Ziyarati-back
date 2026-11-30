@@ -65,6 +65,7 @@ import { AdjudicationService } from './claims/adjudication.service';
 import { ClaimSnapshotService } from './claims/claim-snapshot.service';
 import { NphiesClaimController } from './claims/claim.controller';
 import { ClaimService } from './claims/claim.service';
+import { NphiesBranchScopeService } from './nphies-branch-scope.service';
 import { CommunicationService } from './communication/communication.service';
 import { NphiesCommunicationController } from './communication/communication.controller';
 import { NphiesInboundService } from './messaging/nphies-inbound.service';
@@ -146,6 +147,7 @@ import { NphiesProviderProfileService } from './config/provider-profile.service'
     NphiesCodeMappingController,
   ],
   providers: [
+    NphiesBranchScopeService,
     NphiesEvidenceCipher,
     NphiesEvidenceRotationService,
     NphiesLedgerService,
