@@ -814,11 +814,13 @@ describe('NPHIES prior authorization — real Postgres + scripted simulator', ()
     });
 
     it('a partial response drives no financial state: no invoice, payment or treasury row is touched', async () => {
+      // This clinic's rows only: other spec files write payments and invoices to the same database in parallel.
       const count = async () =>
         Number(
           (
             await ds.query(
-              `SELECT (SELECT count(*) FROM payments) + (SELECT count(*) FROM invoices) AS n`,
+              `SELECT (SELECT count(*) FROM payments WHERE "tenantId" = $1) + (SELECT count(*) FROM invoices WHERE "tenantId" = $1) AS n`,
+              [A.tenant],
             )
           )[0].n,
         );

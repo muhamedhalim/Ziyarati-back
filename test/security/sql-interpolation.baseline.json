@@ -61,7 +61,8 @@
       "q(r.parent)": 1,
       "q(s.table)": 2,
       "q(table)": 1,
-      "sql": 1
+      "sql": 1,
+      "table": 1
     },
     "maintenance/trial-plan-cleanup.ts": {
       "real": 1,
@@ -218,8 +219,8 @@
       "d.predicate.replace(/:tenant\\b/g, '$1')": 1,
       "d.table": 1,
       "ledgerStep.predicate.replace(/:tenant\\b/g, '$1')": 1,
-      "step.predicate.replace(/:tenant\\b/g, '$1')": 2,
-      "step.table": 2
+      "step.predicate.replace(/:tenant\\b/g, '$1')": 3,
+      "step.table": 3
     },
     "modules/email/email.templates.ts": {
       "s(v.clinicName, 'their clinic')": 1,
@@ -236,6 +237,31 @@
     },
     "modules/finance-periods/period-lock.ts": {
       "fn": 1
+    },
+    "modules/nphies/authorization/authorization.service.ts": {
+      "where": 1,
+      "params.length - 1": 1,
+      "params.length": 1
+    },
+    "modules/nphies/authorization/preauth-link.service.ts": {
+      "condition": 1
+    },
+    "modules/nphies/claims/claim.service.ts": {
+      "where": 1,
+      "params.length - 1": 1,
+      "params.length": 1
+    },
+    "modules/nphies/communication/communication.service.ts": {
+      "table": 1
+    },
+    "modules/nphies/messaging/stalled-resolution.service.ts": {
+      "table": 2
+    },
+    "modules/nphies/messaging/transaction-preconditions.ts": {
+      "target": 1
+    },
+    "modules/nphies/test-support/nphies-test-cleanup.ts": {
+      "table": 1
     },
     "modules/patient-queue/patient-queue.service.ts": {
       "terminal": 2

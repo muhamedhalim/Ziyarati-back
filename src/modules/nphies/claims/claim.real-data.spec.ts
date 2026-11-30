@@ -679,11 +679,13 @@ describe('NPHIES claims — real Postgres + scripted simulator', () => {
     });
 
     it('partial then complete: no decision while partial (even with the extension present), and no invoice, payment or treasury row is touched', async () => {
+      // This clinic's rows only: other spec files write payments and invoices to the same database in parallel.
       const count = async () =>
         Number(
           (
             await H.ds.query(
-              `SELECT (SELECT count(*) FROM payments) + (SELECT count(*) FROM invoices) AS n`,
+              `SELECT (SELECT count(*) FROM payments WHERE "tenantId" = $1) + (SELECT count(*) FROM invoices WHERE "tenantId" = $1) AS n`,
+              [A.tenant],
             )
           )[0].n,
         );

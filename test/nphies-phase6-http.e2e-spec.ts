@@ -102,7 +102,9 @@ describe('NPHIES Phase 6 routes over HTTP (real guards, simulator, disposable DB
         [[w.a.tenantId, w.b.tenantId]],
       );
       await e2e.dataSource
-        .query(`DELETE FROM user_roles WHERE role_id = ANY($1)`, [extraRoleIds])
+        .query(`DELETE FROM user_roles WHERE "roleId" = ANY($1)`, [
+          extraRoleIds,
+        ])
         .catch(() => undefined);
       await teardownNphiesWorld(e2e, w);
     }

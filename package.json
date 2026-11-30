@@ -205,6 +205,9 @@
       "default",
       "<rootDir>/../test/reporters/skipped-infra.reporter.js"
     ],
-    "testEnvironment": "node"
+    "testEnvironment": "node",
+    "setupFilesAfterEnv": [
+      "<rootDir>/../test/utils/nphies-db-lock.setup.ts"
+    ]
   }
 }
