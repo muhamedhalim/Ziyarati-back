@@ -19,7 +19,9 @@ import {
   WHATSAPP_CONNECTION_STATUS,
   WHATSAPP_ONBOARDING_TYPE,
   WHATSAPP_PROVIDER,
+  WHATSAPP_REGISTRATION_STATUS,
 } from '../whatsapp.constants';
+import { WhatsappPhoneRegistrationService } from './whatsapp-phone-registration.service';
 import { QueueService } from '../../../queue/queue.service';
 
 /**
@@ -56,6 +58,9 @@ const REQUIRED_SCOPES = [
  *   4. subscribe the WABA to our webhook (without it, no inbound events ever
  *                                        arrive — onboarding is incomplete)
  *   5. persist, encrypted, under the AUTHENTICATED tenant
+ *   6. STANDARD only: register the number for Cloud API use (a failure is
+ *      recorded on the row, not fatal — it can be retried from the account).
+ *      A Coexistence number is NEVER registered.
  *
  * Tenant isolation: the tenantId comes from TenantContextService via the
  * controller — never from the request. A phone number already connected to
@@ -76,6 +81,7 @@ export class MetaEmbeddedSignupService {
     private readonly encryption: EncryptionService,
     private readonly queue: QueueService,
     private readonly usage: UsageService,
+    private readonly registration: WhatsappPhoneRegistrationService,
   ) {}
 
   /**
@@ -174,13 +180,10 @@ export class MetaEmbeddedSignupService {
         `(onboardingType=${onboardingType})`,
     );
 
-    // ── 6. Coexistence only ─────────────────────────────────────────────
-    // The number is already registered/usable in the clinic's own WhatsApp
-    // Business App. There is deliberately NO phone-number registration call
-    // anywhere in this service for EITHER onboarding type today — this stage
-    // marker exists so that guarantee is explicit, logged and testable for
-    // Coexistence specifically, rather than an accidental absence that a
-    // future STANDARD-flow change could silently start applying here too.
+    // ── 6. Registration (STANDARD) or sync (Coexistence) ────────────────
+    // A Coexistence number is already live in the clinic's own WhatsApp
+    // Business App and must NOT be registered; the stage marker keeps that
+    // guarantee explicit, logged and testable.
     if (onboardingType === WHATSAPP_ONBOARDING_TYPE.COEXISTENCE) {
       this.stage(
         tenantId,
@@ -194,9 +197,35 @@ export class MetaEmbeddedSignupService {
         exchanged.accessToken,
       );
       await this.kickOffCoexistenceSync(tenantId, account.id);
+    } else {
+      await this.registerNumber(tenantId, account, exchanged.accessToken);
     }
 
     return account;
+  }
+
+  /**
+   * Best-effort like the steps after it: the credential and webhook are valid
+   * either way, and a failed registration stays visible on the account.
+   */
+  private async registerNumber(
+    tenantId: string,
+    account: WhatsappAccount,
+    token: string,
+  ): Promise<void> {
+    try {
+      const outcome = await this.registration.ensureRegistered(
+        tenantId,
+        account,
+        token,
+      );
+      account.registration_status = outcome.registrationStatus;
+      account.registration_error = outcome.registrationError;
+    } catch (err) {
+      this.logger.error(
+        `META_PHONE_REGISTRATION_CHECK_FAILED tenant=${tenantId} phone=${account.phone_number_id}: ${(err as Error)?.message}`,
+      );
+    }
   }
 
   /**
@@ -491,6 +520,13 @@ export class MetaEmbeddedSignupService {
     account.connection_status = WHATSAPP_CONNECTION_STATUS.CONNECTED;
     account.connected_at = new Date();
     account.is_active = true;
+    if (onboardingType === WHATSAPP_ONBOARDING_TYPE.COEXISTENCE) {
+      account.registration_status = null;
+      account.registration_error = null;
+    } else if (!existing) {
+      // Unsendable until step 6 confirms it. A reconnect keeps what it had.
+      account.registration_status = WHATSAPP_REGISTRATION_STATUS.NOT_REGISTERED;
+    }
     // `branch = null` ⇒ a tenant-level number usable by every branch.
     account.branch = dto.branchId ? ({ id: dto.branchId } as Branch) : null;
 

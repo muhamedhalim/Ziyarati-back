@@ -468,3 +468,63 @@ describe('MetaGraphClient.downloadMedia — token only ever reaches Meta hosts (
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('MetaGraphClient phone registration', () => {
+  const config = {
+    httpTimeoutMs: 10_000,
+    graphUrl: (path: string) => `https://graph.facebook.com/v21.0/${path}`,
+  } as unknown as MetaConfig;
+  const ok = (body: unknown) => ({
+    ok: true,
+    status: 200,
+    json: async () => body,
+  });
+  let fetchMock: jest.Mock;
+  let client: MetaGraphClient;
+
+  beforeEach(() => {
+    fetchMock = jest.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
+    client = new MetaGraphClient(config);
+  });
+
+  it('POSTs the PIN in the body, never in the URL', async () => {
+    fetchMock.mockResolvedValueOnce(ok({ success: true }));
+
+    await client.registerPhoneNumber('pid-1', 'tok', '918273');
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://graph.facebook.com/v21.0/pid-1/register');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({
+      messaging_product: 'whatsapp',
+      pin: '918273',
+    });
+  });
+
+  it('treats a response without success as a failure', async () => {
+    fetchMock.mockResolvedValueOnce(ok({}));
+
+    await expect(
+      client.registerPhoneNumber('pid-1', 'tok', '918273'),
+    ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+  });
+
+  it('reads the number status', async () => {
+    fetchMock.mockResolvedValueOnce(
+      ok({
+        status: 'CONNECTED',
+        platform_type: 'CLOUD_API',
+        is_on_biz_app: false,
+      }),
+    );
+
+    await expect(
+      client.getPhoneRegistrationStatus('pid-1', 'tok'),
+    ).resolves.toEqual({
+      status: 'CONNECTED',
+      platformType: 'CLOUD_API',
+      isOnBizApp: false,
+    });
+  });
+});

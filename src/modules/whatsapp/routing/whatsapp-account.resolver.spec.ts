@@ -340,6 +340,32 @@ describe('WhatsappAccountResolver', () => {
     });
   });
 
+  describe('an unregistered number', () => {
+    const unregistered = () =>
+      account({ registration_status: 'NOT_REGISTERED', is_default: true });
+
+    it('is not offered as eligible', async () => {
+      accounts.find.mockResolvedValue([unregistered()]);
+
+      await expect(resolver.usableAccounts(TENANT)).resolves.toEqual([]);
+    });
+
+    it('is refused when selected explicitly', async () => {
+      accounts.findOne.mockResolvedValue(unregistered());
+
+      await expect(resolver.byId(TENANT, 'acc-1')).rejects.toMatchObject({
+        code: ErrorCode.UNPROCESSABLE_ENTITY,
+        publicContext: { registrationStatus: 'NOT_REGISTERED' },
+      });
+    });
+
+    it('does not include a never-checked (NULL) older connection', async () => {
+      accounts.find.mockResolvedValue([account({ registration_status: null })]);
+
+      await expect(resolver.usableAccounts(TENANT)).resolves.toHaveLength(1);
+    });
+  });
+
   describe('no shared platform number (Tech Provider model)', () => {
     it('throws when the tenant has no connected account — never falls back to a shared number', async () => {
       accounts.findOne.mockResolvedValue(null);

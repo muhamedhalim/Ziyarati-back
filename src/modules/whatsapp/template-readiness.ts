@@ -7,6 +7,7 @@ import {
   fixedSourceValue,
   isFixedSource,
   WHATSAPP_CONNECTION_STATUS,
+  WHATSAPP_REGISTRATION_STATUS,
   WHATSAPP_TEMPLATE_STATUS,
 } from './whatsapp.constants';
 
@@ -52,6 +53,7 @@ export interface ReadinessAccount {
   connection_status?: string | null;
   is_active?: boolean | null;
   waba_id?: string | null;
+  registration_status?: string | null;
 }
 
 export interface ReadinessInput {
@@ -114,6 +116,8 @@ export function computeReadiness(
   } else {
     if (
       account.is_active === false ||
+      account.registration_status ===
+        WHATSAPP_REGISTRATION_STATUS.NOT_REGISTERED ||
       (account.connection_status &&
         account.connection_status !== WHATSAPP_CONNECTION_STATUS.CONNECTED)
     ) {

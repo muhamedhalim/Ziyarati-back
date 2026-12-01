@@ -684,7 +684,11 @@ export class StaffService {
       });
       // De-duplicated: a staff member assigned to two of the caller's
       // branches would otherwise appear twice in the id list.
-      allowedUserIds = [...new Set(links.map((l) => l.user.id))];
+      // A removed account keeps its branch_users rows, and the soft-deleted
+      // user loads as null — skip those links.
+      allowedUserIds = [
+        ...new Set(links.flatMap((l) => (l.user ? [l.user.id] : []))),
+      ];
     }
 
     // Role filter (e.g. `doctor`) resolves through the user_roles join,

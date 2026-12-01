@@ -25,6 +25,7 @@ import {
   WHATSAPP_CONNECTION_STATUS,
   WHATSAPP_ONBOARDING_TYPE,
   WHATSAPP_PROVIDER,
+  WHATSAPP_REGISTRATION_STATUS,
 } from './whatsapp.constants';
 
 /**
@@ -254,7 +255,11 @@ export class WhatsappAccountService {
         a.is_active &&
         hasCredentials &&
         !expired &&
-        a.connection_status === WHATSAPP_CONNECTION_STATUS.CONNECTED,
+        a.connection_status === WHATSAPP_CONNECTION_STATUS.CONNECTED &&
+        a.registration_status !== WHATSAPP_REGISTRATION_STATUS.NOT_REGISTERED,
+      registrationStatus: a.registration_status ?? null,
+      registrationError: a.registration_error ?? null,
+      registeredAt: a.registered_at ?? null,
       onboardingType: a.onboarding_type,
       isOnBizApp: a.is_on_biz_app,
       platformType: a.platform_type,
@@ -308,7 +313,9 @@ export class WhatsappAccountService {
 
   /** Strips the access_token secret, exposing only whether credentials exist. */
   private toView(account: WhatsappAccount) {
-    const { access_token, ...rest } = account;
+    // `registration_pin` is `select: false`; dropped here as well in case a
+    // caller ever selects it.
+    const { access_token, registration_pin: _pin, ...rest } = account;
     return { ...rest, hasCredentials: !!access_token };
   }
 }

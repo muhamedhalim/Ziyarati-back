@@ -18,6 +18,7 @@ import {
   MockRepository,
 } from '../../../../test/utils/mock-factories';
 import { UsageService } from '../../subscription-billing/usage.service';
+import { WhatsappPhoneRegistrationService } from './whatsapp-phone-registration.service';
 
 const TENANT = 't1';
 const APP_ID = 'app-123';
@@ -43,7 +44,15 @@ describe('MetaEmbeddedSignupService', () => {
     assertResourceWithinLimit: jest.Mock;
   };
 
+  let registration: { ensureRegistered: jest.Mock };
+
   beforeEach(async () => {
+    registration = {
+      ensureRegistered: jest.fn().mockResolvedValue({
+        registrationStatus: 'REGISTERED',
+        registrationError: null,
+      }),
+    };
     accounts = createMockRepository();
     branches = createMockRepository();
     branches.exists.mockResolvedValue(true);
@@ -106,6 +115,7 @@ describe('MetaEmbeddedSignupService', () => {
         { provide: EncryptionService, useValue: encryption },
         { provide: QueueService, useValue: queue },
         { provide: UsageService, useValue: usage },
+        { provide: WhatsappPhoneRegistrationService, useValue: registration },
         {
           provide: MetaConfig,
           useValue: new MetaConfig(
@@ -540,6 +550,54 @@ describe('MetaEmbeddedSignupService', () => {
       ).resolves.toMatchObject({
         connection_status: WHATSAPP_CONNECTION_STATUS.CONNECTED,
       });
+    });
+  });
+
+  describe('Cloud API registration', () => {
+    it('registers a STANDARD number with the freshly exchanged token', async () => {
+      const account = await service.complete(TENANT, VALID_DTO);
+
+      expect(registration.ensureRegistered).toHaveBeenCalledWith(
+        TENANT,
+        expect.objectContaining({ id: 'acc-1', phone_number_id: 'pid-1' }),
+        'real-token',
+      );
+      expect(account.registration_status).toBe('REGISTERED');
+    });
+
+    it('NEVER registers a Coexistence number', async () => {
+      const account = await service.complete(TENANT, {
+        ...VALID_DTO,
+        onboardingType: 'COEXISTENCE',
+      });
+
+      expect(registration.ensureRegistered).not.toHaveBeenCalled();
+      expect(account.registration_status).toBeNull();
+    });
+
+    it('keeps the connection, unsendable, when the check itself fails', async () => {
+      registration.ensureRegistered.mockRejectedValueOnce(new Error('timeout'));
+
+      const account = await service.complete(TENANT, VALID_DTO);
+
+      expect(account.connection_status).toBe(
+        WHATSAPP_CONNECTION_STATUS.CONNECTED,
+      );
+      expect(account.registration_status).toBe('NOT_REGISTERED');
+    });
+
+    it('does not downgrade a reconnected number before Meta is asked', async () => {
+      accounts.exists.mockResolvedValue(true);
+      accounts.findOne.mockResolvedValue({
+        id: 'acc-1',
+        tenant: { id: TENANT },
+        registration_status: 'REGISTERED',
+      });
+      registration.ensureRegistered.mockRejectedValueOnce(new Error('timeout'));
+
+      const account = await service.complete(TENANT, VALID_DTO);
+
+      expect(account.registration_status).toBe('REGISTERED');
     });
   });
 

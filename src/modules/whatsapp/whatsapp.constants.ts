@@ -319,3 +319,20 @@ export const SEND_REFUSAL_REASON = {
 
 export type SendRefusalReason =
   (typeof SEND_REFUSAL_REASON)[keyof typeof SEND_REFUSAL_REASON];
+
+/** Cloud API registration of a STANDARD number. NULL on the row = never checked. */
+export const WHATSAPP_REGISTRATION_STATUS = {
+  REGISTERED: 'REGISTERED',
+  NOT_REGISTERED: 'NOT_REGISTERED',
+  /** Meta says the number lives in the WhatsApp Business app: never register it. */
+  NOT_REQUIRED: 'NOT_REQUIRED',
+} as const;
+
+/** Closed vocabulary for a failed attempt — safe to store, log and show. */
+export const WHATSAPP_REGISTRATION_ERROR = {
+  PIN_REQUIRED: 'PIN_REQUIRED',
+  PIN_THROTTLED: 'PIN_THROTTLED',
+  RATE_LIMITED: 'RATE_LIMITED',
+  PHONE_NOT_VERIFIED: 'PHONE_NOT_VERIFIED',
+  FAILED: 'FAILED',
+} as const;

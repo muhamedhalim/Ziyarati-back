@@ -227,6 +227,30 @@ export class WhatsappAccount {
   coexistence_last_sync_error?: string | null;
 
   /**
+   * Cloud API registration (`POST /{phone_number_id}/register`) — see
+   * WHATSAPP_REGISTRATION_STATUS. NULL = never checked (rows connected before
+   * registration existed, and Coexistence rows). Only NOT_REGISTERED blocks sending.
+   */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  registration_status?: string | null;
+
+  /** Why the last registration attempt failed — see WHATSAPP_REGISTRATION_ERROR. */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  registration_error?: string | null;
+
+  /** When this platform's register call was accepted by Meta. */
+  @Column({ type: 'timestamptz', nullable: true })
+  registered_at?: Date | null;
+
+  /**
+   * The number's two-step verification PIN, ENCRYPTED (`enc:v1:`). `select:
+   * false` so no query, relation or API view carries it unless it asks by name.
+   * Never returned by the API and never logged.
+   */
+  @Column({ type: 'text', nullable: true, select: false })
+  registration_pin?: string | null;
+
+  /**
    * The tenant's preferred number when no branch-specific one applies. At most
    * one live default per tenant (partial unique index in the migration) — the
    * explicit answer to "which number?", replacing an implicit oldest-row guess.

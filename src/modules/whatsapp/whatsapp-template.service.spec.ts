@@ -965,6 +965,7 @@ describe('WhatsappTemplateService', () => {
         verified_name: 'Clinic',
         // Readiness inputs (additive): status of the connection, never credentials.
         connection_status: null,
+        registration_status: null,
         is_active: null,
       });
       expect(res.data.map((d) => d.needs_refresh)).toEqual([true, false, true]);

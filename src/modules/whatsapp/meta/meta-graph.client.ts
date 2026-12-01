@@ -428,6 +428,56 @@ export class MetaGraphClient {
   }
 
   /**
+   * What Meta says about the number right now. `status` is `CONNECTED` once a
+   * number can send and receive; `isOnBizApp` marks a Coexistence number.
+   */
+  async getPhoneRegistrationStatus(
+    phoneNumberId: string,
+    token: string,
+  ): Promise<{
+    status?: string;
+    platformType?: string;
+    isOnBizApp?: boolean;
+  }> {
+    const json = await this.get<{
+      status?: string;
+      platform_type?: string;
+      is_on_biz_app?: boolean;
+    }>(
+      `${encodeURIComponent(phoneNumberId)}?fields=status,platform_type,is_on_biz_app`,
+      token,
+    );
+    return {
+      status: json.status,
+      platformType: json.platform_type,
+      isOnBizApp: json.is_on_biz_app,
+    };
+  }
+
+  /**
+   * Registers a number for Cloud API use. `pin` becomes the number's two-step
+   * verification PIN, or must equal it when two-step is already on. Meta allows
+   * 10 attempts per number per 72 hours, so this is never retried automatically.
+   * The PIN travels in the body only, which this client never logs.
+   */
+  async registerPhoneNumber(
+    phoneNumberId: string,
+    token: string,
+    pin: string,
+  ): Promise<void> {
+    const json = await this.postJson<{ success?: boolean }>(
+      `${encodeURIComponent(phoneNumberId)}/register`,
+      token,
+      { messaging_product: 'whatsapp', pin },
+    );
+    if (json.success !== true) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'Meta did not confirm the phone number registration.',
+      });
+    }
+  }
+
+  /**
    * Coexistence sync: `POST /{phone_number_id}/smb_app_data`. Meta documents
    * two `sync_type` values, called in order — `smb_app_state_sync` first,
    * `history` second (see `WhatsappCoexistenceSyncService`, which owns that

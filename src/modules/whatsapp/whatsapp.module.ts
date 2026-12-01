@@ -65,6 +65,7 @@ import { WhatsappMessageRouter } from './routing/whatsapp-message.router';
 import { MetaConfig } from './meta/meta.config';
 import { MetaGraphClient } from './meta/meta-graph.client';
 import { MetaEmbeddedSignupService } from './meta/meta-embedded-signup.service';
+import { WhatsappPhoneRegistrationService } from './meta/whatsapp-phone-registration.service';
 import { WhatsappTemplateSyncService } from './meta/whatsapp-template-sync.service';
 import { WhatsappMediaService } from './meta/whatsapp-media.service';
 import { WhatsappCoexistenceSyncService } from './meta/whatsapp-coexistence-sync.service';
@@ -226,6 +227,7 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
     MetaConfig,
     MetaGraphClient,
     MetaEmbeddedSignupService,
+    WhatsappPhoneRegistrationService,
     WhatsappTemplateSyncService,
     WhatsappMediaService,
     WhatsappCoexistenceSyncService,

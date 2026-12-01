@@ -76,6 +76,7 @@ export type WhatsappTemplateView = Omit<
     display_phone_number?: string | null;
     verified_name?: string | null;
     connection_status?: string | null;
+    registration_status?: string | null;
     is_active?: boolean | null;
   } | null;
   /**
@@ -779,6 +780,7 @@ export class WhatsappTemplateService {
             display_phone_number: account.display_phone_number ?? null,
             verified_name: account.verified_name ?? null,
             connection_status: account.connection_status ?? null,
+            registration_status: account.registration_status ?? null,
             is_active: account.is_active ?? null,
           }
         : null,

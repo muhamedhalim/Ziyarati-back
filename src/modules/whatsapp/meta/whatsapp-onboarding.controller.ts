@@ -180,7 +180,10 @@ WhatsApp credential and connects it.
 4. subscribes the WABA to the platform webhook (without this no inbound message
    would ever arrive);
 5. stores the credential encrypted under the caller's tenant, and syncs the
-   WABA's templates.
+   WABA's templates;
+6. registers a STANDARD number for Cloud API use (Coexistence numbers are never
+   registered). A failed registration does not undo the connection: it is
+   reported in \`registrationStatus\` / \`registrationError\`.
 
 **Tenant scoping:** the connection is always saved under the authenticated
 tenant. A phone number already connected to a different tenant is rejected.
@@ -203,6 +206,12 @@ response then lists the numbers so the user can choose).
         displayPhoneNumber: { type: 'string', example: '+966 50 123 4567' },
         verifiedName: { type: 'string', example: 'Smile Dental Clinic' },
         connectionStatus: { type: 'string', example: 'CONNECTED' },
+        registrationStatus: {
+          type: 'string',
+          nullable: true,
+          example: 'REGISTERED',
+        },
+        registrationError: { type: 'string', nullable: true },
         isDefault: { type: 'boolean', example: true },
         connectedAt: { type: 'string', format: 'date-time' },
       },
@@ -247,6 +256,8 @@ response then lists the numbers so the user can choose).
       displayPhoneNumber: account.display_phone_number,
       verifiedName: account.verified_name,
       connectionStatus: account.connection_status,
+      registrationStatus: account.registration_status ?? null,
+      registrationError: account.registration_error ?? null,
       isDefault: account.is_default,
       connectedAt: account.connected_at,
     };

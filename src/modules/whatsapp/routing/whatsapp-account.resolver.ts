@@ -8,6 +8,7 @@ import { EncryptionService } from '../../../common/crypto/encryption.service';
 import {
   WHATSAPP_ACCOUNT_MODE,
   WHATSAPP_CONNECTION_STATUS,
+  WHATSAPP_REGISTRATION_STATUS,
   WhatsappAccountMode,
 } from '../whatsapp.constants';
 
@@ -90,6 +91,17 @@ export class WhatsappAccountResolver {
         message:
           'This WhatsApp connection has expired. Reauthorize your Meta connection to resume sending.',
         publicContext: { reason: 'TOKEN_INVALID', accountId: account.id },
+      });
+    }
+    if (this.isUnregistered(account)) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message:
+          'This WhatsApp number is not registered with Meta yet. Finish registration in Settings → WhatsApp.',
+        publicContext: {
+          reason: 'ACCOUNT_NOT_CONNECTED',
+          accountId: account.id,
+          registrationStatus: account.registration_status,
+        },
       });
     }
     return this.fromEntity(account);
@@ -209,6 +221,12 @@ export class WhatsappAccountResolver {
       );
       return false;
     }
+    if (this.isUnregistered(account)) {
+      this.logger.warn(
+        `Skipping WhatsApp account ${account.id}: number is not registered`,
+      );
+      return false;
+    }
     return !!account.phone_number_id && !!account.access_token;
   }
 
@@ -245,6 +263,14 @@ export class WhatsappAccountResolver {
     // Same sendability rules as every other path — a disconnected branch number
     // must fall through to the tenant default, not silently fail the send.
     return this.isSendable(account) ? account : null;
+  }
+
+  /** NULL (never checked) is NOT unregistered: older connections keep sending. */
+  private isUnregistered(account: WhatsappAccount): boolean {
+    return (
+      account.registration_status ===
+      WHATSAPP_REGISTRATION_STATUS.NOT_REGISTERED
+    );
   }
 
   private isTokenExpired(account: WhatsappAccount): boolean {

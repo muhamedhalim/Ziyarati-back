@@ -53,6 +53,7 @@ export const CREDENTIAL_COLUMNS: readonly CredentialColumn[] = [
   { table: 'integration_webhook_endpoints', column: 'secret_ciphertext' },
   { table: 'webhook_endpoints', column: 'secret_ciphertext' },
   { table: 'whatsapp_accounts', column: 'access_token' },
+  { table: 'whatsapp_accounts', column: 'registration_pin' },
   { table: 'tenant_ai_deployments', column: 'api_key_ciphertext' },
   { table: 'ai_knowledge_bases', column: 'content' },
   { table: 'ai_training_files', column: 'source_text' },

@@ -27,12 +27,15 @@ import {
   ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 
 import { AllowForPlanReconciliation } from '../subscription-billing/decorators/allow-for-plan-reconciliation.decorator';
 import { WhatsappAccountService } from './whatsapp-account.service';
 import { CreateWhatsappAccountDto } from './dto/create-whatsapp-account.dto';
 import { UpdateWhatsappAccountDto } from './dto/update-whatsapp-account.dto';
 import { WhatsappAccountFilterDto } from './dto/whatsapp-account-filter.dto';
+import { RegisterWhatsappNumberDto } from './dto/register-whatsapp-number.dto';
+import { WhatsappPhoneRegistrationService } from './meta/whatsapp-phone-registration.service';
 
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -51,6 +54,14 @@ const S_ERROR = {
     message: { type: 'string' },
     requestId: { type: 'string', format: 'uuid' },
     timestamp: { type: 'string', format: 'date-time' },
+  },
+};
+
+// Meta allows 10 registration attempts per number per 72 hours.
+const REGISTER_THROTTLE = {
+  default: {
+    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : 5,
+    ttl: 60_000,
   },
 };
 
@@ -100,6 +111,7 @@ export class WhatsappAccountController {
   constructor(
     private readonly accounts: WhatsappAccountService,
     private readonly ctx: TenantContextService,
+    private readonly registration: WhatsappPhoneRegistrationService,
   ) {}
 
   @ApiOperation({
@@ -439,6 +451,70 @@ the one everything else falls back to.
   @RequirePermissions(PERMISSION.WHATSAPP_ACCOUNTS_MANAGE)
   setDefault(@Param('id', ParseUUIDPipe) id: string) {
     return this.accounts.setDefault(this.ctx.requireTenantId(), id);
+  }
+
+  @ApiOperation({
+    summary:
+      'Register this number for Cloud API use (or confirm it already is)',
+    description: `
+**Protected — \`whatsapp.accounts.manage\`. Clinic active.**
+
+Asks Meta for the number's state first. A number that is already registered is
+only recorded as such; otherwise it is registered with a two-step verification
+PIN that is generated and stored encrypted by the platform.
+
+Send \`pin\` only when the number already has two-step verification enabled
+(\`registrationError = PIN_REQUIRED\`). The PIN is never returned.
+
+A refusal by Meta is a 200 with \`registrationStatus = NOT_REGISTERED\` and a
+\`registrationError\` of PIN_REQUIRED, PIN_THROTTLED, RATE_LIMITED,
+PHONE_NOT_VERIFIED or FAILED. **422** for a Coexistence account, a disconnected
+or expired connection, or when Meta cannot be asked.
+    `.trim(),
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Account UUID',
+    type: 'string',
+    format: 'uuid',
+  })
+  @ApiOkResponse({
+    description: 'Registration outcome.',
+    schema: {
+      type: 'object',
+      properties: {
+        accountId: { type: 'string', format: 'uuid' },
+        registrationStatus: { type: 'string', example: 'REGISTERED' },
+        registrationError: { type: 'string', nullable: true },
+      },
+    },
+  })
+  @ApiUnauthorizedResponse({
+    description: 'Missing or invalid access token.',
+    schema: S_ERROR,
+  })
+  @ApiForbiddenResponse({
+    description: 'Caller lacks `whatsapp.accounts.manage`, or clinic inactive.',
+    schema: S_ERROR,
+  })
+  @ApiNotFoundResponse({ description: 'Account not found.', schema: S_ERROR })
+  @ApiUnprocessableEntityResponse({
+    description: 'The account cannot be registered.',
+    schema: S_ERROR,
+  })
+  @Throttle(REGISTER_THROTTLE)
+  @Post(':id/register')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(PERMISSION.WHATSAPP_ACCOUNTS_MANAGE)
+  register(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RegisterWhatsappNumberDto,
+  ) {
+    return this.registration.registerAccount(
+      this.ctx.requireTenantId(),
+      id,
+      dto.pin,
+    );
   }
 
   @ApiOperation({
