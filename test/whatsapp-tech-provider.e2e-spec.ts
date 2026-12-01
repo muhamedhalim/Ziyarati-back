@@ -849,7 +849,7 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
         registrationError: null,
       });
       const pin = e2e.metaGraph.registerPhoneNumber.mock.calls[0][2] as string;
-      expect(pin).toMatch(/^d{6}$/);
+      expect(pin).toMatch(/^\d{6}$/);
 
       const [row] = await ds.query(
         'SELECT registration_pin FROM whatsapp_accounts WHERE id = $1',
