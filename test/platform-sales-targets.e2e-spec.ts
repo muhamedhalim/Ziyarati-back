@@ -219,8 +219,8 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
 
       // c1: two March payments, one refunded, one open, one paid at the very start of APRIL.
       await invoice(c1, 'PAID', 200, 'SAR', '2019-03-03T10:00:00Z'); //   first ever -> conversion
-      await invoice(c1, 'PAID', 50, 'SAR', '2019-03-31T23:59:59Z'); //    last second of March
-      await invoice(c1, 'PAID', 999, 'SAR', '2019-04-01T00:00:00Z'); //   first instant of April
+      await invoice(c1, 'PAID', 50, 'SAR', '2019-03-31T23:59:59+03:00'); // last Saudi second of March
+      await invoice(c1, 'PAID', 999, 'SAR', '2019-04-01T00:00:00+03:00'); // first Saudi instant of April (21:00Z in March)
       await invoice(c1, 'REFUNDED', 500, 'SAR', '2019-03-05T10:00:00Z'); // not revenue
       await invoice(c1, 'OPEN', 700, 'SAR', null); //                     not revenue
       await invoice(c1, 'VOID', 300, 'SAR', null); //                     not revenue
@@ -256,7 +256,7 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
       expect(metricOf(b, 0, 'new_clinics')).toMatchObject({ achieved: 1 }); // c5
     });
 
-    it('the month boundary is UTC: the last second is March, the first instant is April', async () => {
+    it('the month boundary is Saudi midnight: the last second is March, the first instant is April', async () => {
       const range = (await get(`/platform/sales/employees/${repA}/targets?from=2019-02&to=2019-04`).expect(200)).body;
       expect(range.months.map((m: { period: string }) => m.period)).toEqual(['2019-02', '2019-03', '2019-04']);
       expect(metricOf(range, 1, 'subscription_revenue').achieved).toBe(350);

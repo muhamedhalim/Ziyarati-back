@@ -12,7 +12,7 @@ import { SystemSettingService } from '../platform/system-setting.service';
 
 import { parseSalesPeriod } from './sales-period.util';
 import type { SalesPeriod } from './sales-period.util';
-import { salesProgress } from './sales-progress.util';
+import { salesPeriodsBetween, salesProgress } from './sales-progress.util';
 import type { SalesMetricRow } from './sales.types';
 import { round2 } from '../../common/utils/money.util';
 
@@ -327,7 +327,7 @@ export class SalesProgressService {
     );
     const rows: SalesMetricRow[] = [];
     const periods = opts.includeUntargeted
-      ? monthsOf(opts.from, opts.to)
+      ? salesPeriodsBetween(opts.from.period, opts.to.period)
       : [...new Set(targets.map((t) => t.period))].map(parseSalesPeriod);
 
     for (const uid of uids) {
@@ -400,23 +400,6 @@ export class SalesProgressService {
       updatedAt: t?.updatedAt ?? null,
     };
   }
-}
-
-function monthsOf(from: SalesPeriod, to: SalesPeriod): SalesPeriod[] {
-  const out: SalesPeriod[] = [];
-  let y = from.start.getUTCFullYear();
-  let m = from.start.getUTCMonth();
-  const endY = to.start.getUTCFullYear();
-  const endM = to.start.getUTCMonth();
-  while (y < endY || (y === endY && m <= endM)) {
-    out.push(parseSalesPeriod(`${y}-${String(m + 1).padStart(2, '0')}`));
-    m += 1;
-    if (m > 11) {
-      m = 0;
-      y += 1;
-    }
-  }
-  return out;
 }
 
 const TARGET_SELECT = `SELECT t.id, t.sales_user_id,

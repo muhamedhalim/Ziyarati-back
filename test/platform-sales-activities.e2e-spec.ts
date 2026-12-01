@@ -257,11 +257,11 @@ describe('Sales Staff Management — field activities (HTTP e2e)', () => {
       expect(c1.data.every((r: { clinic: { id: string } | null }) => r.clinic?.id === clinic1)).toBe(true);
     });
 
-    it('`to` is an inclusive UTC day; `from` starts at 00:00Z', async () => {
+    it('`to` is an inclusive Saudi day; `from` starts at 00:00 Riyadh', async () => {
       const rep = await createRep('days');
       const day = ago(10).slice(0, 10);
-      const first = await log(rep, prospect({ prospectName: 'Late', occurredAt: `${day}T23:30:00.000Z` })).expect(201);
-      const second = await log(rep, prospect({ prospectName: 'Early', occurredAt: `${day}T00:30:00.000Z` })).expect(201);
+      const first = await log(rep, prospect({ prospectName: 'Late', occurredAt: `${day}T23:30:00.000+03:00` })).expect(201);
+      const second = await log(rep, prospect({ prospectName: 'Early', occurredAt: `${day}T00:30:00.000+03:00` })).expect(201);
       const names = async (qs: string) =>
         ((await list(rep, qs).expect(200)).body.data as Array<{ id: string }>).map((r) => r.id);
 

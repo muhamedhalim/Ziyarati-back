@@ -214,7 +214,7 @@ describe('Platform Control Center (HTTP e2e)', () => {
       ).reduce((a, b) => a + b, 0);
       expect(distributionTotal).toBe(tenants.total);
 
-      expect(res.body.timezone).toBe('UTC');
+      expect(res.body.timezone).toBe('Asia/Riyadh');
     });
 
     it('reports advisory MRR without a currency, because plans carry none', async () => {
@@ -229,14 +229,14 @@ describe('Platform Control Center (HTTP e2e)', () => {
   });
 
   describe('summary', () => {
-    it('uses half-open UTC windows with an equal-length comparison period', async () => {
+    it('uses half-open Saudi-calendar windows with an equal-length comparison period', async () => {
       const res = await request(e2e.app.getHttpServer())
         .get(`${BASE}/summary?range=7d`)
         .set(...authHeader(superAdmin.token))
         .expect(200);
 
       const r = res.body.range;
-      expect(r.timezone).toBe('UTC');
+      expect(r.timezone).toBe('Asia/Riyadh');
       const span = Date.parse(r.to) - Date.parse(r.from);
       const prevSpan = Date.parse(r.previousTo) - Date.parse(r.previousFrom);
       expect(prevSpan).toBe(span);

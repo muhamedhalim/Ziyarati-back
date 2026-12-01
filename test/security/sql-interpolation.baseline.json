@@ -260,6 +260,9 @@
     "modules/nphies/messaging/transaction-preconditions.ts": {
       "target": 1
     },
+    "modules/nphies/nphies-branch-scope.service.ts": {
+      "table": 1
+    },
     "modules/nphies/test-support/nphies-test-cleanup.ts": {
       "table": 1
     },
@@ -289,7 +292,13 @@
       "live": 3,
       "ph(args.currency)": 1,
       "ph(query.method)": 1,
-      "where": 5
+      "where": 5,
+      "cardTypeSql('p')": 1,
+      "ph(query.cardType)": 1
+    },
+    "modules/payments/invoice-refund.service.ts": {
+      "paymentsFrom": 2,
+      "lock ? 'FOR UPDATE' : ''": 1
     },
     "modules/payments/settlement-item.service.ts": {
       "rows": 1
@@ -322,7 +331,9 @@
       "q.sortBy": 1,
       "q.tenantId ? ` AND s.\"tenantId\" = $1` : ''": 1,
       "tail": 2,
-      "whereSql": 4
+      "whereSql": 4,
+      "platformMonthStartSql()": 4,
+      "platformMonthStartSql(1)": 1
     },
     "modules/platform-sales/sales-activity.service.ts": {
       "params.length + 1": 1,
@@ -419,7 +430,8 @@
       "util": 1,
       "where": 1,
       "where.join(' AND ')": 5,
-      "whereSql": 7
+      "whereSql": 7,
+      "platformMonthStartSql()": 1
     },
     "modules/platform-users/platform-users.service.ts": {
       "alias": 1
@@ -439,6 +451,9 @@
       "effectivePriceSql('services')": 3,
       "isUuid(trimmed) ? 't.id = $1::uuid' : 't.slug = $1'": 1,
       "scoped.clause": 1
+    },
+    "modules/services/offerable-service.filter.ts": {
+      "s": 1
     },
     "modules/services/service-category-directory.seeder.ts": {
       "options.tenantId ? 'AND id = $1' : ''": 1

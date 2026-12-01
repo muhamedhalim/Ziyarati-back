@@ -54,6 +54,8 @@ export interface MetaGraphMock {
   getWaba: jest.Mock;
   listPhoneNumbers: jest.Mock;
   subscribeAppToWaba: jest.Mock;
+  getPhoneRegistrationStatus: jest.Mock;
+  registerPhoneNumber: jest.Mock;
   listTemplates: jest.Mock;
   createTemplate: jest.Mock;
   getMediaMetadata: jest.Mock;
@@ -96,6 +98,12 @@ export function createMetaGraphMock(
       },
     ]),
     subscribeAppToWaba: jest.fn().mockResolvedValue(undefined),
+    // STANDARD onboarding registers the number: by default Meta reports it as not yet
+    // registered and accepts the register call, so the account ends up sendable.
+    getPhoneRegistrationStatus: jest
+      .fn()
+      .mockResolvedValue({ status: 'PENDING', platformType: 'NOT_APPLICABLE' }),
+    registerPhoneNumber: jest.fn().mockResolvedValue(undefined),
     listTemplates: jest.fn().mockResolvedValue([]),
     // `WhatsappTemplateService.create()`'s only external call — Meta's own
     // verdict is always PENDING at submission time (mapMetaTemplateStatus

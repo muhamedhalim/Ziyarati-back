@@ -793,4 +793,75 @@ describe('WhatsApp Tech Provider (Meta configured) — HTTP e2e', () => {
 
     await scheduled.delete({ id: row.id });
   });
+
+  // ── #20 Cloud API registration through the real HTTP stack ───────────────
+  describe('#20 a number Meta refuses to register cannot send until it is registered', () => {
+    let tenantC: OwnerFixture;
+    let accountId: string;
+
+    beforeAll(async () => {
+      tenantC = await createOwnerFixture(e2e, 'c');
+      e2e.metaGraph.registerPhoneNumber.mockRejectedValueOnce(new Error('Meta refused'));
+      const res = await request(e2e.app.getHttpServer())
+        .post(`${API}/whatsapp/onboarding/complete`)
+        .set(...authHeader(tenantC.token))
+        .send({ code: 'auth-code-reg', wabaId: `waba-reg-${tenantC.tenantId}` })
+        .expect(200);
+      accountId = res.body.id;
+    }, 30_000);
+
+    afterAll(async () => {
+      await cleanupTenant(e2e, tenantC.tenantId);
+    }, 30_000);
+
+    const storedAccount = () =>
+      ds.getRepository(WhatsappAccount).findOneByOrFail({ id: accountId });
+
+    it('keeps the connection but records it as not registered', async () => {
+      await expect(storedAccount()).resolves.toMatchObject({
+        connection_status: 'CONNECTED',
+        registration_status: 'NOT_REGISTERED',
+        registration_error: 'FAILED',
+      });
+    });
+
+    it('another tenant cannot register it', async () => {
+      e2e.metaGraph.registerPhoneNumber.mockClear();
+      await request(e2e.app.getHttpServer())
+        .post(`${API}/whatsapp/accounts/${accountId}/register`)
+        .set(...authHeader(tenantB.token))
+        .send({})
+        .expect(404);
+      expect(e2e.metaGraph.registerPhoneNumber).not.toHaveBeenCalled();
+    });
+
+    it('the owner registers it; the PIN is never returned and is stored encrypted', async () => {
+      e2e.metaGraph.registerPhoneNumber.mockClear();
+      const res = await request(e2e.app.getHttpServer())
+        .post(`${API}/whatsapp/accounts/${accountId}/register`)
+        .set(...authHeader(tenantC.token))
+        .send({})
+        .expect(200);
+
+      expect(res.body).toEqual({
+        accountId,
+        registrationStatus: 'REGISTERED',
+        registrationError: null,
+      });
+      const pin = e2e.metaGraph.registerPhoneNumber.mock.calls[0][2] as string;
+      expect(pin).toMatch(/^d{6}$/);
+
+      const [row] = await ds.query(
+        'SELECT registration_pin FROM whatsapp_accounts WHERE id = $1',
+        [accountId],
+      );
+      expect(row.registration_pin).toMatch(/^enc:v1:/);
+
+      const list = await request(e2e.app.getHttpServer())
+        .get(`${API}/whatsapp/accounts`)
+        .set(...authHeader(tenantC.token))
+        .expect(200);
+      expect(JSON.stringify(list.body)).not.toContain('registration_pin');
+    });
+  });
 });
