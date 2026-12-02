@@ -135,7 +135,11 @@ jobs:
             range="${BASE_SHA}..HEAD"
           fi
           echo "scanning ${range}"
-          docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/gitleaks/gitleaks:v8.21.2 \
+          image="ghcr.io/gitleaks/gitleaks:v8.21.2"
+          # Only the pull is retried (run 46940088308 lost this step to a transient ghcr.io EOF before
+          # gitleaks started); the scan itself runs once, and a pull that never succeeds fails the step.
+          bash scripts/ci/pull-image.sh "$image"
+          docker run --rm -v "$PWD:/repo" -w /repo "$image" \
             git --log-opts="${range}" --redact --no-banner --verbose /repo
 
   # ── Unit tests + coverage ──────────────────────────────────────────────────

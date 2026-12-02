@@ -269,6 +269,14 @@
     "modules/patient-queue/patient-queue.service.ts": {
       "terminal": 2
     },
+    "modules/patient-queue/queue-pending.service.ts": {
+      "extra": 1,
+      "n + 1": 1,
+      "n + 2": 1,
+      "where.from": 1,
+      "where.sql": 3,
+      "where.where": 1
+    },
     "modules/payments/collected-revenue.sql.ts": {
       "bucketSql": 1,
       "clinicMoneyEventsSql()": 5,

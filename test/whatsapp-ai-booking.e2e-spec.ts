@@ -274,13 +274,19 @@ describe('WhatsApp AI booking — own-clinic discovery + server-bound customer, 
       expect.objectContaining({ id: clinicA.serviceId, price: 300 }),
     ]);
 
-    // 3. Doctors at the branch.
+    // 3. Doctors at the branch. The doctor is seeded with PHYSICIAN_PROFILE, so
+    //    the identity comes from the medical profile (`title` = English grade label).
     const doctors = (await call(AI_TOOL.LIST_CLINIC_DOCTORS, {
       branchId: clinicA.branchId,
     })) as any;
     expect(doctors.success).toBe(true);
     expect(doctors.doctors).toEqual([
-      expect.objectContaining({ id: clinicA.staffId, title: null }),
+      expect.objectContaining({
+        id: clinicA.staffId,
+        title: 'Physician',
+        professionalTitle: PHYSICIAN_PROFILE.professional_title,
+        professionalTitleLabel: { en: 'Physician', ar: 'طبيب' },
+      }),
     ]);
 
     // 4. Real availability.
