@@ -9,6 +9,7 @@ import {
 } from '../../../common/validators/identity-document';
 
 import { CUSTOM_ROLE_SENTINEL, ROLE } from '../../../rbac/rbac.constants';
+import { MedicalProfileFieldsDto } from './medical-profile.dto';
 
 /**
  * Updates mutable profile fields. `userId` is immutable (a profile is bound to
@@ -20,13 +21,7 @@ import { CUSTOM_ROLE_SENTINEL, ROLE } from '../../../rbac/rbac.constants';
  * role additionally requires `staff.manage` (checked in the service, not just
  * the controller-level `staff.update` guard) — see `StaffService.update`.
  */
-export class UpdateStaffDto {
-  @ApiPropertyOptional({ description: 'Professional title.', example: 'Lead Physiotherapist', maxLength: 255 })
-  @IsOptional()
-  @IsString()
-  @MaxLength(255)
-  title?: string;
-
+export class UpdateStaffDto extends MedicalProfileFieldsDto {
   @ApiPropertyOptional({ description: 'Biography / profile description.', example: 'Specialises in sports rehabilitation.' })
   @IsOptional()
   @IsString()

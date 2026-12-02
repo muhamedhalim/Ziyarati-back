@@ -12,6 +12,10 @@ import {
 } from '../../public-booking/public-booking-selection';
 import { AiToolHandlerBase } from './ai-tool-handler.base';
 import type { ToolContext } from './ai-tool-dispatch.service';
+import {
+  classificationHint,
+  providerFilterFromArgs,
+} from './provider-filter-args';
 
 // Moved verbatim out of `AiToolDispatchService` (Phase 4 / S-01). Behaviour is unchanged.
 
@@ -178,13 +182,27 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
     return { success: true, ...this.servicesForModel(services) };
   }
 
-  async listBranchDoctors(ctx: ToolContext): Promise<ToolResult> {
+  async listBranchDoctors(
+    ctx: ToolContext,
+    args: Record<string, unknown> = {},
+  ): Promise<ToolResult> {
     const booking = await this.requirePublicContext(ctx, 'branch');
+    const filter = providerFilterFromArgs(args);
     const doctors = await this.discovery.listBranchDoctors(
       booking.tenantId,
       booking.branchId,
+      { ...filter, serviceIds: booking.serviceIds },
     );
-    return { success: true, doctors };
+    return {
+      success: true,
+      doctors,
+      ...(await classificationHint(
+        this.discovery,
+        booking.tenantId,
+        filter,
+        doctors.length,
+      )),
+    };
   }
 
   async selectService(
@@ -216,13 +234,25 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
       };
     }
 
+    const keepDoctor =
+      !booking.staffId ||
+      (
+        await this.discovery.listBranchDoctors(
+          booking.tenantId,
+          booking.branchId,
+          { serviceIds },
+        )
+      ).some((d) => d.id === booking.staffId);
+
     await this.bookingContext.patchSelection(
       ctx.tenantId,
       ctx.aiConversationId,
-      servicesSelectedPatch(serviceIds),
+      servicesSelectedPatch(serviceIds, keepDoctor),
     );
     return {
       success: true,
+      // The model must have the patient choose a doctor again.
+      ...(keepDoctor ? {} : { doctorCleared: true }),
       services: offered.filter(
         (s) => offeredIds.has(s.id) && serviceIds.includes(s.id),
       ),
@@ -240,11 +270,13 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
     const doctors = await this.discovery.listBranchDoctors(
       booking.tenantId,
       booking.branchId,
+      { serviceIds: booking.serviceIds },
     );
     if (!doctors.some((d) => d.id === staffId)) {
       return {
         success: false,
-        error: 'That doctor does not work at the selected branch.',
+        error:
+          'That doctor is not available for the selected services at this branch.',
       };
     }
 

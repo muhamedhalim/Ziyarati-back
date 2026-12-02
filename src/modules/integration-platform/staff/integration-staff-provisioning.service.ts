@@ -5,6 +5,7 @@ import { FindOptionsWhere, In, Repository } from 'typeorm';
 import { IntegrationStaffProvisioning } from '../../../entities/Integration/IntegrationStaffProvisioning';
 import { IntegrationConnection } from '../../../entities/Integration/IntegrationConnection';
 import { StaffProfile } from '../../../entities/Staff/StaffProfile';
+import { parseProfessionalTitle } from '../../../entities/Staff/professional-title.enum';
 import { Tenant } from '../../../entities/SaaS-Core/Tenant';
 import { User } from '../../../entities/Auth&RBAC/User';
 import { AppError, ErrorCode, isUniqueViolation } from '../../../common/errors';
@@ -201,7 +202,12 @@ export class IntegrationStaffProvisioningService {
           email,
           fullName,
           roleSlug: dto.roleSlug,
-          title: asString(profile.title),
+          // A doctor needs a complete medical profile: the grade may come from
+          // the external record, the classifications only from the approver.
+          professionalTitle:
+            dto.professionalTitle ??
+            parseProfessionalTitle(asString(profile.professionalTitle)),
+          classificationIds: dto.classificationIds,
           bio: asString(profile.bio),
           isAvailableForBooking: asBoolean(profile.isAvailableForBooking),
           branchIds: dto.branchIds,

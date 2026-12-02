@@ -14,9 +14,12 @@ describe('WaitlistMatcherService (T157)', () => {
     endAt: new Date('2031-01-01T10:00:00.000Z'),
   };
 
-  const build = (pool: any[]) => {
+  const build = (pool: any[], compatible: string[] = ['svc1']) => {
     const entries: any = {
       find: jest.fn().mockResolvedValue(pool),
+      manager: {
+        query: jest.fn().mockResolvedValue(compatible.map((id) => ({ id }))),
+      },
     };
     const availability = {
       assertBookable: jest.fn().mockResolvedValue(undefined),
@@ -27,6 +30,12 @@ describe('WaitlistMatcherService (T157)', () => {
     );
     return { matcher, entries, availability };
   };
+
+  it('offers nothing when the freed provider cannot perform the service', async () => {
+    const { matcher, entries } = build([{ id: 'e1' }], []);
+    await expect(matcher.findEligibleEntries('t1', slot)).resolves.toEqual([]);
+    expect(entries.find).not.toHaveBeenCalled();
+  });
 
   it('queries a BOUNDED pool (tenant + service + WAITING, ordered priority desc/created_at asc, take capped)', async () => {
     const { matcher, entries } = build([]);

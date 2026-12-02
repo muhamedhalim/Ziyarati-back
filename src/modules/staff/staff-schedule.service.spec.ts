@@ -38,7 +38,8 @@ describe('StaffScheduleService.getAvailability', () => {
   const liveStaff = (id: string, overrides: Partial<StaffProfile> = {}) =>
     ({
       id,
-      title: 'Dr.',
+      is_medical_provider: true,
+      professional_title: 'CONSULTANT',
       is_available_for_booking: true,
       user: { full_name: `Staff ${id}` },
       ...overrides,
@@ -91,7 +92,7 @@ describe('StaffScheduleService.getAvailability', () => {
     expect(result.staff).toEqual([
       {
         staffId: 'staff-1',
-        title: 'Dr.',
+        professionalTitle: 'CONSULTANT',
         name: 'Staff staff-1',
         windows: [{ start: '09:00', end: '13:00' }],
       },
@@ -167,7 +168,7 @@ describe('StaffScheduleService.getAvailability', () => {
     expect(result.staff).toEqual([
       {
         staffId: 'staff-1',
-        title: 'Dr.',
+        professionalTitle: 'CONSULTANT',
         name: 'Staff staff-1',
         // Not clipped by any branch window — none exist to clip against.
         windows: [{ start: '09:00', end: '13:00' }],
@@ -195,7 +196,7 @@ describe('StaffScheduleService.getAvailability', () => {
     expect(result.staff).toEqual([
       {
         staffId: 'staff-1',
-        title: 'Dr.',
+        professionalTitle: 'CONSULTANT',
         name: 'Staff staff-1',
         windows: [{ start: '09:00', end: '11:00' }],
       },

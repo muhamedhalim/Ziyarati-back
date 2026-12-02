@@ -6,6 +6,7 @@ import {
   OneToMany,
   JoinColumn,
   Index,
+  Unique,
   CreateDateColumn,
   DeleteDateColumn,
 } from 'typeorm';
@@ -15,6 +16,8 @@ import { Service } from './Service';
 
 @Entity('service_categories')
 @Index('IDX_service_categories_tenant_parent', ['tenant', 'parent_id'])
+// Target of the composite (categoryId, tenantId) FK on `staff_service_categories`.
+@Unique('UQ_service_categories_id_tenant', ['id', 'tenant'])
 export class ServiceCategory {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

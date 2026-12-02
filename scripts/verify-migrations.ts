@@ -2738,7 +2738,178 @@ async function verify(ds: DataSource) {
       'Month close re-applied; second up is idempotent (one grant)',
       JSON.stringify(await periodHolders()) === JSON.stringify(['owner']),
     );
+
+    await verifyStaffProfessionalProfile(ds, revert);
   }
+}
+
+/**
+ * StaffProfessionalProfile (1730188200000) — against existing-shaped data:
+ * doctors are graded from their old job title, links come from assigned
+ * services, the composite FKs refuse a cross-clinic link, and down/up works.
+ */
+async function verifyStaffProfessionalProfile(
+  ds: DataSource,
+  revert: (name: string) => Promise<void>,
+): Promise<void> {
+  const NAME = 'StaffProfessionalProfile1730188200000';
+  const q = (sql: string, p: unknown[] = []) => ds.query(sql, p);
+  const id = async (sql: string, p: unknown[]): Promise<string> =>
+    (await q(sql, p))[0].id as string;
+  await revert(NAME);
+
+  const tag = `pp-${Date.now()}`;
+  const tenant = (suffix: string) =>
+    id(
+      `INSERT INTO tenants (name, slug, contact_email) VALUES ('ProfileVerify',$1,$2) RETURNING id`,
+      [`${tag}-${suffix}`, `${tag}-${suffix}@example.test`],
+    );
+  const t1 = await tenant('a');
+  const t2 = await tenant('b');
+  let [doctorRole] = await q(
+    `SELECT id FROM roles WHERE slug = 'doctor' AND "tenantId" IS NULL`,
+  );
+  if (!doctorRole) {
+    [doctorRole] = await q(
+      `INSERT INTO roles (name, slug, is_system) VALUES ('Doctor','doctor',true) RETURNING id`,
+    );
+  }
+
+  const staff = async (n: number, title: string | null, doctor: boolean) => {
+    const userId = await id(
+      `INSERT INTO users (email, full_name, "tenantId") VALUES ($1,'Profile Verify',$2) RETURNING id`,
+      [`${tag}-${n}@example.test`, t1],
+    );
+    if (doctor) {
+      await q(`INSERT INTO user_roles ("userId","roleId") VALUES ($1,$2)`, [
+        userId,
+        doctorRole.id,
+      ]);
+    }
+    return id(
+      `INSERT INTO staff_profiles (user_id, "tenantId", title, public_slug) VALUES ($1,$2,$3,$4) RETURNING id`,
+      [userId, t1, title, `${tag}-${n}`],
+    );
+  };
+  const cases: Array<[string | null, string]> = [
+    ['استشاري جلدية', 'CONSULTANT'],
+    ['إستشارى باطنة', 'CONSULTANT'],
+    ['Consultant Cardiologist', 'CONSULTANT'],
+    ['أخصائية تغذية', 'SPECIALIST'],
+    ['اختصاصي علاج طبيعي', 'SPECIALIST'],
+    ['Skin Specialist', 'SPECIALIST'],
+    ['طبيب أسنان', 'PHYSICIAN'],
+    [null, 'PHYSICIAN'],
+  ];
+  const doctors: string[] = [];
+  for (const [i, [title]] of cases.entries()) {
+    doctors.push(await staff(i, title, true));
+  }
+  const manager = await staff(100, 'Consultant of nothing', false);
+
+  const category = (tenantId: string, name: string) =>
+    id(
+      `INSERT INTO service_categories (name, "tenantId") VALUES ($1,$2) RETURNING id`,
+      [name, tenantId],
+    );
+  const own = await category(t1, 'Dermatology');
+  const foreign = await category(t2, 'Dermatology');
+  const service = await id(
+    `INSERT INTO services (name, duration_minutes, "tenantId", "categoryId", public_slug)
+     VALUES ('Peel',30,$1,$2,$3) RETURNING id`,
+    [t1, own, `${tag}-peel`],
+  );
+  for (const staffId of [doctors[0], manager]) {
+    await q(
+      `INSERT INTO staff_services ("staffId","serviceId","tenantId") VALUES ($1,$2,$3)`,
+      [staffId, service, t1],
+    );
+  }
+
+  await ds.runMigrations();
+
+  const hasTitleColumn = async () =>
+    (
+      await q(
+        `SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'staff_profiles' AND column_name = 'title'`,
+      )
+    ).length > 0;
+  check(
+    'Professional profile: the legacy free-text job title column is dropped',
+    !(await hasTitleColumn()),
+  );
+
+  const profiles = (await q(
+    `SELECT id, is_medical_provider AS provider, professional_title::text AS title
+       FROM staff_profiles WHERE "tenantId" = $1`,
+    [t1],
+  )) as Array<{ id: string; provider: boolean; title: string | null }>;
+  const byId = new Map(profiles.map((p) => [p.id, p]));
+  check(
+    'Professional profile: doctors are graded from the old job title (default PHYSICIAN)',
+    cases.every(
+      ([, expected], i) =>
+        byId.get(doctors[i])?.provider === true &&
+        byId.get(doctors[i])?.title === expected,
+    ),
+  );
+  check(
+    'Professional profile: a non-doctor is never made a provider from its title',
+    byId.get(manager)?.provider === false && byId.get(manager)?.title === null,
+  );
+  const links = (await q(
+    `SELECT "staffId" AS s, "categoryId" AS c FROM staff_service_categories WHERE "tenantId" = $1`,
+    [t1],
+  )) as Array<{ s: string; c: string }>;
+  check(
+    'Professional profile: links derived only for providers with assigned services',
+    links.length === 1 && links[0].s === doctors[0] && links[0].c === own,
+  );
+  const refused = async (sql: string, p: unknown[]) =>
+    q(sql, p).then(
+      () => false,
+      () => true,
+    );
+  const link = `INSERT INTO staff_service_categories ("staffId","categoryId","tenantId") VALUES ($1,$2,$3)`;
+  check(
+    'Professional profile: the database refuses a cross-clinic category link',
+    (await refused(link, [doctors[1], foreign, t1])) &&
+      (await refused(link, [doctors[1], foreign, t2])),
+  );
+  check(
+    'Professional profile: a provider without a title is refused',
+    await refused(
+      `UPDATE staff_profiles SET is_medical_provider = true, professional_title = NULL WHERE id = $1`,
+      [manager],
+    ),
+  );
+
+  await revert(NAME);
+  check(
+    'Professional profile down removes the table, columns and type',
+    (
+      await q(
+        `SELECT to_regclass('public.staff_service_categories') IS NULL
+            AND NOT EXISTS (SELECT 1 FROM information_schema.columns
+                             WHERE table_name = 'staff_profiles'
+                               AND column_name IN ('is_medical_provider','professional_title'))
+            AND to_regtype('staff_professional_title_enum') IS NULL AS x`,
+      )
+    )[0].x === true,
+  );
+  check(
+    'Professional profile down restores the title column from the grade',
+    (
+      await q(`SELECT title FROM staff_profiles WHERE id = $1`, [doctors[0]])
+    )[0].title === 'Consultant',
+  );
+  await ds.runMigrations();
+  check(
+    'Professional profile re-applies after down',
+    (await q(`SELECT 1 FROM staff_service_categories WHERE "tenantId" = $1`, [t1]))
+      .length === 1,
+  );
 }
 
 main().catch((e) => {

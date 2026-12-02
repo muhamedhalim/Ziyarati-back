@@ -252,7 +252,7 @@ export async function seedPerfFixture(ds: DataSource, tier: Tier): Promise<void>
 
       const staffId = randomUUID();
       sIds.push(staffId);
-      staffRows.push([staffId, 'Staff', 0, true, now, now, userId, tenantIds[t]]);
+      staffRows.push([staffId, 0, true, now, now, userId, tenantIds[t]]);
 
       userRoleRows.push([randomUUID(), now, userId, s === 0 ? roleIds.owner : roleId]);
 
@@ -263,7 +263,7 @@ export async function seedPerfFixture(ds: DataSource, tier: Tier): Promise<void>
     staffIdsByTenant.push(sIds);
   }
   await bulkInsert(ds, 'users', ['id', 'email', 'full_name', 'password_hash', 'is_active', 'created_at', 'updated_at', 'tenantId'], userRows);
-  await bulkInsert(ds, 'staff_profiles', ['id', 'title', 'booking_buffer_minutes', 'is_available_for_booking', 'created_at', 'updated_at', 'user_id', 'tenantId'], staffRows);
+  await bulkInsert(ds, 'staff_profiles', ['id', 'booking_buffer_minutes', 'is_available_for_booking', 'created_at', 'updated_at', 'user_id', 'tenantId'], staffRows);
   await bulkInsert(ds, 'user_roles', ['id', 'assigned_at', 'userId', 'roleId'], userRoleRows);
   await bulkInsert(ds, 'branch_users', ['id', 'is_primary', 'created_at', 'tenantId', 'branchId', 'userId'], branchUserRows);
   logger.success(`users: ${userRows.length}, staff_profiles: ${staffRows.length}`);

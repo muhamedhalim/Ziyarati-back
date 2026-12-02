@@ -1,4 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+import { ProfessionalTitle } from '../../../entities/Staff/professional-title.enum';
 import type { Type } from '@nestjs/common';
 
 /**
@@ -63,8 +65,19 @@ export class IntegrationStaffDto {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ type: String, nullable: true, example: 'Dr. Huda Salem' })
   fullName!: string | null;
-  @ApiProperty({ type: String, nullable: true, example: 'Dermatologist' })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'Consultant',
+    description: 'English label of `professionalTitle` (read-only).',
+  })
   title!: string | null;
+  @ApiProperty({
+    enum: ProfessionalTitle,
+    nullable: true,
+    description: 'Grade of a medical provider; null for everyone else.',
+  })
+  professionalTitle!: ProfessionalTitle | null;
   @ApiProperty({ type: String, nullable: true }) bio!: string | null;
   @ApiProperty({ example: true }) isAvailableForBooking!: boolean;
   @ApiProperty({ format: 'date-time', example: '2026-10-01T08:00:00.000Z' })

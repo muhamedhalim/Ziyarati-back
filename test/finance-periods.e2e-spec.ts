@@ -125,7 +125,6 @@ describe('Month close — HTTP e2e (spec 018 T109–T115)', () => {
           public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
           tenant: { id: owner.tenantId } as Tenant,
           user: { id: doctorUser.id } as User,
-          title: 'Period Doctor',
           is_available_for_booking: true,
         }),
       )

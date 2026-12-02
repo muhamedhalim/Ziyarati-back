@@ -119,7 +119,6 @@ describe('Finance — partial-failure fault injection (spec 018 T127)', () => {
           public_slug: `stf-${randomUUID().slice(0, 8)}`,
           tenant: { id: owner.tenantId } as Tenant,
           user: { id: user.id } as User,
-          title: 'Fault',
           is_available_for_booking: true,
         }),
       )

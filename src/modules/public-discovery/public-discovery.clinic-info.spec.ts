@@ -289,7 +289,9 @@ describe('PublicDiscoveryService.doctorSchedule', () => {
       if (
         typeof sql === 'string' &&
         sql.includes('staff') &&
-        !sql.includes('staff_specialties')
+        !sql.includes('staff_specialties') &&
+        // Same reasoning for classifications: ids already tenant-resolved.
+        !sql.includes('staff_service_categories l')
       ) {
         expect(params).toContain(TENANT);
       }

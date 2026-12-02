@@ -492,7 +492,6 @@ describe('Integration Platform — FULL HTTP e2e (Postgres + Redis + BullMQ + wo
         .send({
           email: staffEmail,
           fullName: 'Appt Staff',
-          title: 'Dentist',
           roleSlug: 'receptionist',
           branchIds: [branchId],
           primaryBranchId: branchId,

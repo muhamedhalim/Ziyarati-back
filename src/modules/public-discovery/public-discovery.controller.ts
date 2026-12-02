@@ -5,6 +5,7 @@ import {
   Query,
   Res,
   UseInterceptors,
+  ParseEnumPipe,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import {
@@ -35,6 +36,7 @@ import {
   PUBLIC_DISCOVERY_SERVICES_THROTTLE,
   PUBLIC_DISCOVERY_SERVICE_DETAIL_THROTTLE,
 } from './public-discovery.throttle';
+import { ProfessionalTitle } from '../../entities/Staff/professional-title.enum';
 
 /** Raster formats the avatar upload accepts; nothing else may be served from the anonymous proxy. */
 const AVATAR_SERVABLE_CONTENT_TYPE = /^image\/(jpeg|png|webp|gif)$/i;
@@ -250,6 +252,11 @@ export class PublicDiscoveryController {
   @ApiQuery({ name: 'cityId', required: false, format: 'uuid' })
   @ApiQuery({ name: 'specialtySlug', required: false })
   @ApiQuery({ name: 'clinicSlug', required: false })
+  @ApiQuery({
+    name: 'professionalTitle',
+    required: false,
+    enum: ProfessionalTitle,
+  })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiOkResponse({ description: 'Matching doctors, paginated.' })
@@ -262,6 +269,8 @@ export class PublicDiscoveryController {
     @Query('clinicSlug') clinicSlug?: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
+    @Query('professionalTitle', new ParseEnumPipe(ProfessionalTitle, { optional: true }))
+    professionalTitle?: ProfessionalTitle,
   ) {
     const toInt = (v: string | undefined) =>
       v === undefined ? undefined : parseInt(v, 10) || undefined;
@@ -270,6 +279,7 @@ export class PublicDiscoveryController {
       cityId,
       specialtySlug,
       clinicSlug,
+      professionalTitle,
       page: toInt(page),
       pageSize: toInt(pageSize),
     });

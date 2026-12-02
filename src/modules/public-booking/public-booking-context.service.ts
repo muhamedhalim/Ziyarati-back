@@ -17,6 +17,8 @@ import { describeToday } from '../ai/prompt/turn-clock';
 import { isIsoInstant, promptLine } from '../ai/prompt/untrusted-text';
 import { PLATFORM_TIME_ZONE, safeZone } from '../scheduling/timezone.util';
 import { CLINIC_HAS_PLATFORM_ACCESS } from '../public-discovery/public-eligibility';
+import { eligibleProviderSql } from '../staff/provider-eligibility.sql';
+import { professionalTitleLabelSql } from '../../entities/Staff/professional-title.enum';
 
 /** How far the caller needs the selection to have progressed. */
 export type BookingStep =
@@ -524,17 +526,20 @@ export class PublicBookingContextService {
     staffId: string,
   ): Promise<string | null> {
     const rows = await this.dataSource.query(
-      `SELECT COALESCE(u.full_name, sp.title, 'Doctor') AS name
+      `SELECT COALESCE(u.full_name, 'Doctor') AS name, ${professionalTitleLabelSql('sp')} AS title
          FROM staff_profiles sp
          LEFT JOIN users u ON u.id = sp.user_id AND u.deleted_at IS NULL AND u.is_active = true
         WHERE sp.id = $2::uuid
           AND sp."tenantId" = $1::uuid
           AND sp.deleted_at IS NULL
           AND sp.is_available_for_booking = true
+          AND ${eligibleProviderSql('sp')}
         LIMIT 1`,
       [tenantId, staffId],
     );
-    return (rows[0]?.name as string) ?? null;
+    const name = rows[0]?.name as string | undefined;
+    if (!name) return null;
+    return rows[0].title ? `${name}, ${rows[0].title as string}` : name;
   }
 
   /**

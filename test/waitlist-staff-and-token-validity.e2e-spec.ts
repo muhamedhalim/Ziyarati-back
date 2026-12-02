@@ -82,7 +82,6 @@ describe('Waitlist staff routes (T161) + offer-token status codes (T162)', () =>
         public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
         tenant: { id: tenantId } as Tenant,
         user: { id: staffUser.id } as User,
-        title: 'Dr Routes',
         is_available_for_booking: true,
       }),
     );

@@ -6,6 +6,12 @@ import { validate, ValidationError } from 'class-validator';
 
 import { Service } from '../../entities/Services/Service';
 import { ServiceCategory } from '../../entities/Services/ServiceCategory';
+import {
+  AMBIGUOUS_CATEGORY,
+  buildCategoryNameIndex,
+  type CategoryNameIndex,
+  categoryNameKey,
+} from './category-name-index';
 import { AppError, mapTypeOrmError } from '../../common/errors';
 import {
   extractRow,
@@ -82,8 +88,6 @@ const NUMERIC_FIELDS = ['durationMinutes', 'basePrice'] as const;
  * never created implicitly, and a sheet can never point at another tenant's
  * category because only this tenant's rows are ever looked up.
  */
-/** Marker for a bare category name that matches several subcategories. */
-const AMBIGUOUS = Symbol('ambiguous-category');
 
 @Injectable()
 export class ServiceImportService {
@@ -265,10 +269,8 @@ export class ServiceImportService {
       }
 
       if (data.category) {
-        const category = categoryByName.get(
-          data.category.replace(/\s*\/\s*/g, ' / ').toLowerCase(),
-        );
-        if (category === AMBIGUOUS) {
+        const category = categoryByName.get(categoryNameKey(data.category));
+        if (category === AMBIGUOUS_CATEGORY) {
           errors.push(
             `Category "${data.category}" matches more than one subcategory — write it as "Main category / Subcategory"`,
           );
@@ -303,40 +305,11 @@ export class ServiceImportService {
     };
   }
 
-  /**
-   * This tenant's categories keyed by lower-cased name, one query. Subcategories
-   * are also reachable by their path "Main / Sub". A bare name resolves to the
-   * MAIN category of that name when there is one, else to the single
-   * subcategory with it; a bare name shared by several subcategories (the same
-   * sub can sit under two mains) is AMBIGUOUS and must be written as a path.
-   */
-  private async loadCategories(
-    tenantId: string,
-  ): Promise<Map<string, ServiceCategory | typeof AMBIGUOUS>> {
-    const list = await this.categories.find({
-      where: { tenant: { id: tenantId } },
-    });
-    const key = (name: string) => name.trim().toLowerCase();
-    const byId = new Map(list.map((c) => [c.id, c]));
-    const out = new Map<string, ServiceCategory | typeof AMBIGUOUS>();
-
-    for (const c of list) {
-      if (!c.parent_id) out.set(key(c.name), c);
-    }
-    const subsByName = new Map<string, ServiceCategory[]>();
-    for (const c of list) {
-      if (!c.parent_id) continue;
-      const parent = byId.get(c.parent_id);
-      if (parent) out.set(`${key(parent.name)} / ${key(c.name)}`, c);
-      const group = subsByName.get(key(c.name)) ?? [];
-      group.push(c);
-      subsByName.set(key(c.name), group);
-    }
-    for (const [name, subs] of subsByName) {
-      if (out.has(name)) continue; // a main category of that name wins
-      out.set(name, subs.length === 1 ? subs[0] : AMBIGUOUS);
-    }
-    return out;
+  /** This tenant's categories by name or "Main / Sub" path, one query. */
+  private async loadCategories(tenantId: string): Promise<CategoryNameIndex> {
+    return buildCategoryNameIndex(
+      await this.categories.find({ where: { tenant: { id: tenantId } } }),
+    );
   }
 
   /**

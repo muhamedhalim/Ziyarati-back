@@ -34,6 +34,7 @@ import { Tenant } from '../src/entities/SaaS-Core/Tenant';
 import { Customer } from '../src/entities/CRM/Customer';
 import { Service } from '../src/entities/Services/Service';
 import { StaffProfile } from '../src/entities/Staff/StaffProfile';
+import { PHYSICIAN_PROFILE } from './utils/medical-profile';
 import { StaffSchedule } from '../src/entities/Staff/StaffSchedule';
 import { WorkingHour } from '../src/entities/Staff/WorkingHour';
 import { User } from '../src/entities/Auth&RBAC/User';
@@ -92,8 +93,8 @@ describe('POST /appointments — per-booking SQL statement count (P2 / Phase 6)'
         public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
         tenant: { id: owner.tenantId } as Tenant,
         user: { id: staffUser.id } as User,
-        title: `Dr ${suffix}`,
         is_available_for_booking: true,
+        ...PHYSICIAN_PROFILE,
       }),
     );
     await ds.getRepository(WorkingHour).save(

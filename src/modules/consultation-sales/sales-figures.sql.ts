@@ -183,7 +183,7 @@ export async function querySalesBreakdown(
         group: `e.branch_id`,
       },
       doctor: {
-        select: `e.staff_id::text AS key, MAX(COALESCE(NULLIF(sp."title", ''), u."full_name")) AS label`,
+        select: `e.staff_id::text AS key, MAX(u."full_name") AS label`,
         join: `LEFT JOIN "staff_profiles" sp ON sp."id" = e.staff_id
                LEFT JOIN "users" u ON u."id" = sp."user_id"`,
         group: `e.staff_id`,

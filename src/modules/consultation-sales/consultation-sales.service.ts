@@ -250,7 +250,7 @@ export class ConsultationSalesService {
   ): Promise<SalesBreakdownRow[]> {
     return this.breakdown(
       `SELECT cs."staff_id" AS id,
-              MAX(COALESCE(NULLIF(sp."title", ''), u."full_name")) AS name,
+              MAX(u."full_name") AS name,
               COALESCE(SUM(cs."amount"), 0) AS sales, COUNT(*) AS consultations
          ${SALES_FROM}
          LEFT JOIN "staff_profiles" sp ON sp."id" = cs."staff_id"

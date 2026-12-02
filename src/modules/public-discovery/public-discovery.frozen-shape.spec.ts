@@ -31,7 +31,7 @@ const BRANCH_ROW = {
 
 const SERVICE_ROW = { id: 'svc-1', name: 'Cleaning', base_price: '200.00' };
 
-const DOCTOR_ROW = { id: 'doc-1', name: 'Dr. Sara', title: 'Dentist' };
+const DOCTOR_ROW = { id: 'doc-1', name: 'Dr. Sara', title: 'Consultant' };
 
 function build() {
   const query = jest.fn().mockImplementation(async (sql: string) => {
@@ -86,7 +86,7 @@ describe('PublicDiscoveryService — frozen-shape pins (FR-088, SC-020)', () => 
     );
 
     expect(detail.doctors).toEqual([
-      { id: 'doc-1', name: 'Dr. Sara', title: 'Dentist' },
+      { id: 'doc-1', name: 'Dr. Sara', title: 'Consultant' },
     ]);
     expect(Object.keys(detail.doctors[0]).sort()).toEqual(
       ['id', 'name', 'title'].sort(),

@@ -712,19 +712,13 @@ export const APPOINTMENT_BOOKABLE_STAFF_ROLES: readonly RoleSlug[] = [
 ];
 
 /**
- * Roles whose staff appear in the dashboard appointment "Employee" picker and
- * may be assigned as the provider when CREATING or RE-ASSIGNING an appointment:
- * Branch Manager, Doctor and Nurse only. Owner, receptionist, the clinic-wide
- * `manager` and every other/custom role are excluded.
- *
- * Single source of truth for the `bookable` filter on `GET /staff` and the
- * server-side checks in `AppointmentService.create`/`update`. Separate from
- * {@link APPOINTMENT_BOOKABLE_STAFF_ROLES}, which still drives the public
- * "available for booking" default.
+ * Roles bookable as an appointment's provider WITHOUT a medical profile. Every
+ * other provider must have an enabled one (`staff_profiles.is_medical_provider`),
+ * which is what makes a doctor or an owner bookable; their role alone never does.
+ * The whole rule lives in `modules/staff/provider-eligibility.sql.ts`.
  */
-export const APPOINTMENT_EMPLOYEE_ROLES: readonly RoleSlug[] = [
+export const NON_MEDICAL_BOOKABLE_ROLES: readonly RoleSlug[] = [
   ROLE.BRANCH_MANAGER,
-  ROLE.DOCTOR,
   ROLE.NURSE,
 ];
 

@@ -47,20 +47,20 @@ describe('source-of-truth engine', () => {
     it('rejects staff roles/permissions/credentials (mass-assignment defense)', () => {
       for (const field of ['roles', 'permissions', 'password_hash', 'userId', 'commission']) {
         expect(() =>
-          sanitizeExternalInput(INTEGRATION_RESOURCE.STAFF, { title: 'Dr', [field]: 'x' }),
+          sanitizeExternalInput(INTEGRATION_RESOURCE.STAFF, { professionalTitle: 'SPECIALIST', [field]: 'x' }),
         ).toThrow(AppError);
       }
     });
 
     it('allows staff profile-only fields (named to match UpdateStaffDto)', () => {
       const { clean } = sanitizeExternalInput(INTEGRATION_RESOURCE.STAFF, {
-        title: 'Dentist',
+        professionalTitle: 'SPECIALIST',
         bio: 'Hi',
         isAvailableForBooking: true,
         bookingBufferMinutes: 10, // retired: dropped, not rejected
       });
       expect(clean).toEqual({
-        title: 'Dentist',
+        professionalTitle: 'SPECIALIST',
         bio: 'Hi',
         isAvailableForBooking: true,
       });

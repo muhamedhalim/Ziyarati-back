@@ -116,7 +116,6 @@ export class TapBookingFixtures {
         tenant: tenantRef,
         user: { id: doctorUser.id } as User,
         public_slug: `dr-${randomUUID().slice(0, 12)}`,
-        title: 'Consultant',
         is_available_for_booking: true,
       }),
     );

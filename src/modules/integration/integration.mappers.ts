@@ -1,5 +1,9 @@
 import { Service } from '../../entities/Services/Service';
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
+import {
+  ProfessionalTitle,
+  professionalTitleLabel,
+} from '../../entities/Staff/professional-title.enum';
 import { Customer } from '../../entities/CRM/Customer';
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
 import { Branch } from '../../entities/SaaS-Core/Branch';
@@ -68,7 +72,9 @@ export function toIntegrationBranch(b: Branch): IntegrationBranch {
 export interface IntegrationStaff {
   id: string;
   fullName: string | null;
+  /** English label of `professionalTitle` (read-only, kept for existing partners). */
   title: string | null;
+  professionalTitle: ProfessionalTitle | null;
   bio: string | null;
   isAvailableForBooking: boolean;
   createdAt: string;
@@ -78,7 +84,12 @@ export function toIntegrationStaff(p: StaffProfile): IntegrationStaff {
   return {
     id: p.id,
     fullName: p.user?.full_name ?? null,
-    title: p.title ?? null,
+    title: professionalTitleLabel(
+      p.is_medical_provider ? p.professional_title : null,
+    ),
+    professionalTitle: p.is_medical_provider
+      ? (p.professional_title ?? null)
+      : null,
     bio: p.bio ?? null,
     isAvailableForBooking: p.is_available_for_booking,
     createdAt: p.created_at.toISOString(),

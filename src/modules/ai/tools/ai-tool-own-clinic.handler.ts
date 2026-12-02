@@ -8,6 +8,10 @@ import { PublicBookingContextService } from '../../public-booking/public-booking
 import { SESSION_UNSET } from '../../ai-orchestrator/conversation-session.service';
 import { AiToolHandlerBase } from './ai-tool-handler.base';
 import type { ToolContext } from './ai-tool-dispatch.service';
+import {
+  classificationHint,
+  providerFilterFromArgs,
+} from './provider-filter-args';
 
 // Moved verbatim out of `AiToolDispatchService` (Phase 4 / S-01). Behaviour is unchanged.
 /**
@@ -125,7 +129,7 @@ export class OwnClinicToolHandler extends AiToolHandlerBase {
       const doctor = doctors.find((x) => x.id === doctorId);
       lines.push(
         doctor
-          ? `doctor last used: ${this.oneLine(doctor.name)} (id ${doctor.id})`
+          ? `doctor last used: ${this.providerLine(doctor)}`
           : 'CLEARED (no longer valid, ask the patient again): doctor',
       );
     }
@@ -155,7 +159,7 @@ export class OwnClinicToolHandler extends AiToolHandlerBase {
     if (shownDoctors.length) {
       lines.push(
         `doctors at this branch: ${shownDoctors
-          .map((x) => `${this.oneLine(x.name)} (id ${x.id})`)
+          .map((x) => this.providerLine(x))
           .join('; ')}${
           doctors.length > shownDoctors.length
             ? ` (+${doctors.length - shownDoctors.length} more — call list_clinic_doctors)`
@@ -180,6 +184,20 @@ export class OwnClinicToolHandler extends AiToolHandlerBase {
       'These ids and prices came from earlier tool calls in this conversation. Use them directly instead of looking them up again, and never show an id to the patient. For a different branch, call list_clinic_doctors / list_clinic_services with that branch.',
       ...lines.map((l) => (l.startsWith('  ') ? l : `- ${l}`)),
     ].join('\n');
+  }
+
+  /** `name — Consultant · Cardiology (id …)`; one classification keeps the block small. */
+  private providerLine(provider: {
+    id: string;
+    name: string;
+    title?: string | null;
+    classifications?: { name: string }[];
+  }): string {
+    const identity = [provider.title, provider.classifications?.[0]?.name]
+      .filter((part): part is string => !!part)
+      .map((part) => this.oneLine(part))
+      .join(' · ');
+    return `${this.oneLine(provider.name)}${identity ? ` — ${identity}` : ''} (id ${provider.id})`;
   }
 
   /** THIS clinic's own active branches — id, name, address only (no phone/timezone). */
@@ -237,6 +255,8 @@ export class OwnClinicToolHandler extends AiToolHandlerBase {
       return this.badId('branchId', 'list_clinic_branches');
     }
 
+    const filter = providerFilterFromArgs(args);
+
     return this.run(
       ctx,
       AI_TOOL.LIST_CLINIC_DOCTORS,
@@ -257,12 +277,26 @@ export class OwnClinicToolHandler extends AiToolHandlerBase {
           doctors = await this.discovery.listBranchDoctors(
             ctx.tenantId,
             branchId,
+            filter,
           );
         } else {
-          doctors = await this.discovery.listTenantDoctors(ctx.tenantId);
+          doctors = await this.discovery.listTenantDoctors(
+            ctx.tenantId,
+            filter,
+          );
         }
         return {
-          toolResult: { success: true, count: doctors.length, doctors },
+          toolResult: {
+            success: true,
+            count: doctors.length,
+            doctors,
+            ...(await classificationHint(
+              this.discovery,
+              ctx.tenantId,
+              filter,
+              doctors.length,
+            )),
+          },
           resultJson: { branchId: branchId ?? null, count: doctors.length },
         };
       },

@@ -86,6 +86,7 @@ import {
   AppointmentCreatedEvent,
   APPOINTMENT_EVENT,
 } from '../src/events/appointment.events';
+import { doctorProfile } from './utils/medical-profile';
 
 const API = '/api/v1';
 type Res = request.Response;
@@ -389,10 +390,9 @@ describe('Integration API — E2E audit (documented contract vs implementation)'
       body: {
         email: staffEmail,
         fullName: 'Audit Dentist',
-        title: 'Audit Dentist',
-        // A bookable clinician: a receptionist has no public job title, so the
-        // staff listing (and the title lookup below) would not carry one.
+        // A bookable clinician: doctors carry a medical profile.
         roleSlug: 'doctor',
+        ...(await doctorProfile(e2e.dataSource, A.tenantId)),
         branchIds: [branchId],
         primaryBranchId: branchId,
       },
@@ -403,7 +403,7 @@ describe('Integration API — E2E audit (documented contract vs implementation)'
       key: fullKey,
     });
     staffId = staffList.body.data.find(
-      (s: any) => s.title === 'Audit Dentist',
+      (s: any) => s.fullName === 'Audit Dentist',
     ).id;
     for (let d = 0; d <= 6; d++) {
       const sch = await call('post', `/staff/${staffId}/schedules`, {

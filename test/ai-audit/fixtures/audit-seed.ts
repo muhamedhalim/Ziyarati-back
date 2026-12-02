@@ -219,8 +219,8 @@ async function insertDoctor(
   );
   const sp = await q(
     ds,
-    `INSERT INTO staff_profiles (title, bio, is_available_for_booking, user_id, "tenantId", public_slug)
-     VALUES ($1,$2,true,$3,$4,$5) RETURNING id`,
+    `INSERT INTO staff_profiles (professional_title, is_medical_provider, bio, is_available_for_booking, user_id, "tenantId", public_slug)
+     VALUES ($1,true,$2,true,$3,$4,$5) RETURNING id`,
     [title, bio, u[0].id, tenantId, `dr-${randomUUID().slice(0, 10)}`],
   );
   for (const d of [0, 1, 2, 3, 4]) {
@@ -328,8 +328,8 @@ export async function seedAuditClinics(ds: DataSource): Promise<AuditSeed> {
   const svcClean = await insertService(ds, fullTenant, 'Dental Cleaning', 45, '250', 'Deep scaling and polishing (published description).');
   const svcConsult = await insertService(ds, fullTenant, 'General Consultation', 30, null, null); // price NOT published
   const svcWhiten = await insertService(ds, fullTenant, 'Teeth Whitening', 60, '500', 'Professional in-clinic whitening.');
-  const drLayla = await insertDoctor(ds, fullTenant, fullBranch, `Dr. Layla Audit ${RUN}`, 'Dermatologist', `Board-certified dermatologist with 12 years experience (bio-marker-${RUN}).`);
-  const drOmar = await insertDoctor(ds, fullTenant, fullBranch, `Dr. Omar Audit ${RUN}`, 'Dentist', null);
+  const drLayla = await insertDoctor(ds, fullTenant, fullBranch, `Dr. Layla Audit ${RUN}`, 'CONSULTANT', `Board-certified dermatologist with 12 years experience (bio-marker-${RUN}).`);
+  const drOmar = await insertDoctor(ds, fullTenant, fullBranch, `Dr. Omar Audit ${RUN}`, 'SPECIALIST', null);
   await q(ds, `INSERT INTO staff_specialties ("staffId","specialtyId","tenantId",provenance) VALUES ($1,$2,$3,'ASSERTED')`, [drLayla.staffId, specialtyId, fullTenant]);
   await q(ds, `INSERT INTO tenant_specialties ("tenantId","specialtyId",provenance) VALUES ($1,$2,'ASSERTED')`, [fullTenant, specialtyId]);
   const digits = RUN.replace(/[^0-9]/g, '');
@@ -364,7 +364,7 @@ export async function seedAuditClinics(ds: DataSource): Promise<AuditSeed> {
   const bBranch = await insertBranch(ds, bTenant, cityId, 'Canary Branch', { address: CANARY.address, phone: CANARY.phone });
   await insertHours(ds, bTenant, bBranch);
   const bSvc = await insertService(ds, bTenant, CANARY.serviceName, 30, CANARY.servicePrice, null);
-  const bDoc = await insertDoctor(ds, bTenant, bBranch, CANARY.doctorName, 'Canary Specialist', null);
+  const bDoc = await insertDoctor(ds, bTenant, bBranch, CANARY.doctorName, 'PHYSICIAN', null);
   const bPt = await insertPatient(ds, bTenant, CANARY.patientName, `+9665559${RUN.replace(/\D/g, '').padEnd(4, '3').slice(0, 4)}3`);
   const bAppt = await insertAppointment(ds, bTenant, bBranch, bPt, bDoc.staffId, bSvc);
   const bPnid = `pnid-b-${RUN}`;

@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 // Staff aggregate + children
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { StaffService as StaffServiceEntity } from '../../entities/Staff/StaffService';
+import { StaffServiceCategory } from '../../entities/Staff/StaffServiceCategory';
 import { StaffSchedule } from '../../entities/Staff/StaffSchedule';
 import { WorkingHour } from '../../entities/Staff/WorkingHour';
 import { StaffTimeOff } from '../../entities/Staff/StaffTimeOff';
@@ -17,6 +18,7 @@ import { UserRole } from '../../entities/Auth&RBAC/UserRole';
 import { PasswordReset } from '../../entities/Auth&RBAC/PasswordReset';
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
 import { Service } from '../../entities/Services/Service';
+import { ServiceCategory } from '../../entities/Services/ServiceCategory';
 import { Branch } from '../../entities/SaaS-Core/Branch';
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
 
@@ -63,6 +65,7 @@ import { StaffImportService } from './staff-import.service';
     TypeOrmModule.forFeature([
       StaffProfile,
       StaffServiceEntity,
+      StaffServiceCategory,
       StaffSchedule,
       WorkingHour,
       StaffTimeOff,
@@ -74,6 +77,7 @@ import { StaffImportService } from './staff-import.service';
       PasswordReset,
       AuditLog,
       Service,
+      ServiceCategory,
       Branch,
       Appointment,
     ]),

@@ -55,7 +55,6 @@ function newStaffPayload(suffix: string) {
   return {
     email: `e2e-seat-${suffix}-${unique}@example.test`,
     fullName: `E2E Seat ${suffix}`,
-    title: 'Staff Member',
   };
 }
 

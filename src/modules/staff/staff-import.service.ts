@@ -5,6 +5,17 @@ import { plainToInstance } from 'class-transformer';
 import { validate, ValidationError } from 'class-validator';
 
 import { Branch } from '../../entities/SaaS-Core/Branch';
+import { ServiceCategory } from '../../entities/Services/ServiceCategory';
+import {
+  type ProfessionalTitle,
+  parseProfessionalTitle,
+} from '../../entities/Staff/professional-title.enum';
+import {
+  AMBIGUOUS_CATEGORY,
+  buildCategoryNameIndex,
+  type CategoryNameIndex,
+  categoryNameKey,
+} from '../services/category-name-index';
 import { AppError, mapTypeOrmError } from '../../common/errors';
 import {
   extractRow,
@@ -19,10 +30,8 @@ import {
 import { ROLE } from '../../rbac/rbac.constants';
 import type { UploadedFileLike } from '../storage/uploads.controller';
 import { RolesService } from '../auth/roles.service';
-import {
-  CreateStaffWithNewUserDto,
-  isTitleRequired,
-} from './dto/create-staff-with-new-user.dto';
+import { CreateStaffWithNewUserDto } from './dto/create-staff-with-new-user.dto';
+import { isSelectedCategory } from './staff-medical-profile';
 import { StaffService } from './staff.service';
 import {
   STAFF_IMPORT_COLUMNS,
@@ -38,7 +47,10 @@ export interface StaffImportRowData {
   phone?: string;
   /** Role slug (resolved from the slug or the role's name). */
   roleSlug?: string;
-  title?: string;
+  /** Grade as written (code or English/Arabic label); normalised to the code. */
+  professionalTitle?: string;
+  /** Classification names or "Main / Sub" paths, separated by `,` `;` or `،`. */
+  classifications?: string;
   employeeNumber?: string;
   nationalId?: string;
   nationalIdType?: string;
@@ -97,6 +109,8 @@ export class StaffImportService {
   constructor(
     @InjectRepository(Branch)
     private readonly branches: Repository<Branch>,
+    @InjectRepository(ServiceCategory)
+    private readonly categories: Repository<ServiceCategory>,
     private readonly roles: RolesService,
     private readonly staff: StaffService,
   ) {}
@@ -118,7 +132,8 @@ export class StaffImportService {
     file: UploadedFileLike | undefined,
     caller: StaffImportCaller,
   ): Promise<StaffImportCommitResult> {
-    const { preview, branchIds } = await this.validateWithIds(tenantId, file);
+    const { preview, branchIds, classificationIds } =
+      await this.validateWithIds(tenantId, file);
 
     let imported = 0;
     let skipped = 0;
@@ -134,7 +149,11 @@ export class StaffImportService {
         continue;
       }
       try {
-        const dto = this.toDto(row.data, branchIds.get(row.row));
+        const dto = this.toDto(
+          row.data,
+          branchIds.get(row.row),
+          classificationIds.get(row.row),
+        );
         await this.staff.createWithNewUser(
           tenantId,
           dto,
@@ -172,7 +191,8 @@ export class StaffImportService {
       'sara@example.com',
       '+966509876543',
       'doctor',
-      'Dermatologist',
+      'Consultant',
+      'Dermatology',
       'EMP-001',
       '1012345678',
       'NATIONAL_ID',
@@ -204,13 +224,15 @@ export class StaffImportService {
   private toDto(
     data: StaffImportRowData,
     branchId: string | undefined,
+    classificationIds: string[] | undefined,
   ): CreateStaffWithNewUserDto {
     return plainToInstance(CreateStaffWithNewUserDto, {
       email: data.email,
       fullName: data.fullName,
       phone: data.phone,
       roleSlug: data.roleSlug,
-      title: data.title,
+      professionalTitle: data.professionalTitle as ProfessionalTitle,
+      classificationIds,
       employeeNumber: data.employeeNumber,
       nationalId: data.nationalId,
       nationalIdType: data.nationalIdType,
@@ -226,6 +248,8 @@ export class StaffImportService {
     preview: StaffImportPreviewResult;
     /** sheet row number → resolved branch id (only rows that named a branch). */
     branchIds: Map<number, string>;
+    /** sheet row number → resolved classification ids (doctor rows). */
+    classificationIds: Map<number, string[]>;
   }> {
     const { headerIndex, dataRows } = await parseXlsxRows(file, {
       policy: STAFF_IMPORT_UPLOAD_POLICY,
@@ -235,10 +259,15 @@ export class StaffImportService {
       scanRowCeiling: STAFF_IMPORT_SCAN_ROW_CEILING,
     });
 
-    const [assignable, branchList] = await Promise.all([
+    const [assignable, branchList, categoryList] = await Promise.all([
       this.roles.findAssignableForStaff(tenantId),
       this.branches.find({ where: { tenant: { id: tenantId } } }),
+      this.categories.find({
+        where: { tenant: { id: tenantId } },
+        relations: { parent: true },
+      }),
     ]);
+    const categoryIndex = buildCategoryNameIndex(categoryList);
     const roleByKey = new Map<string, string>();
     for (const r of assignable) {
       roleByKey.set(r.slug.toLowerCase(), r.slug);
@@ -250,6 +279,7 @@ export class StaffImportService {
     }
 
     const branchIds = new Map<number, string>();
+    const classificationIds = new Map<number, string[]>();
     const rows: StaffImportRowResult[] = [];
     const seenEmails = new Set<string>();
 
@@ -261,7 +291,8 @@ export class StaffImportService {
         fullName: raw.fullName,
         email: raw.email?.toLowerCase(),
         phone: raw.phone,
-        title: raw.title,
+        professionalTitle: raw.professionalTitle,
+        classifications: raw.classifications,
         employeeNumber: raw.employeeNumber,
         nationalId: raw.nationalId?.toUpperCase(),
         nationalIdType: raw.nationalIdType
@@ -281,8 +312,15 @@ export class StaffImportService {
         );
       } else {
         data.roleSlug = roleSlug;
-        // A receptionist has no job title: same rule as the form and the API.
-        if (!isTitleRequired(roleSlug)) data.title = undefined;
+        // Only doctor rows carry a medical profile: same rule as the form and
+        // the API. The columns are ignored for every other role.
+        if (roleSlug === (ROLE.DOCTOR as string)) {
+          const ids = this.readMedicalProfile(data, categoryIndex, errors);
+          if (ids.length) classificationIds.set(rowNumber, ids);
+        } else {
+          data.professionalTitle = undefined;
+          data.classifications = undefined;
+        }
       }
 
       // The exact resolver `createWithNewUser` applies: a Saudi 10-digit ID is
@@ -300,7 +338,9 @@ export class StaffImportService {
       }
 
       if (roleSlug) {
-        const classErrors = await validate(this.toDto(data, undefined));
+        const classErrors = await validate(
+          this.toDto(data, undefined, classificationIds.get(rowNumber)),
+        );
         errors.push(...this.flattenErrors(classErrors));
       }
 
@@ -335,7 +375,48 @@ export class StaffImportService {
         rows,
       },
       branchIds,
+      classificationIds,
     };
+  }
+
+  /** Normalises a doctor row's grade and resolves its classification names. */
+  private readMedicalProfile(
+    data: StaffImportRowData,
+    index: CategoryNameIndex,
+    errors: string[],
+  ): string[] {
+    const title = parseProfessionalTitle(data.professionalTitle);
+    if (title) data.professionalTitle = title;
+    else {
+      errors.push(
+        'A doctor needs a professional title: Physician, Specialist or Consultant',
+      );
+      data.professionalTitle = undefined;
+    }
+
+    const names = (data.classifications ?? '')
+      .split(/[,;،]/)
+      .map((n) => n.trim())
+      .filter(Boolean);
+    if (!names.length) {
+      errors.push('A doctor needs at least one classification');
+    }
+    const ids = new Set<string>();
+    for (const name of names) {
+      const found = index.get(categoryNameKey(name));
+      if (found === AMBIGUOUS_CATEGORY) {
+        errors.push(
+          `Classification "${name}" matches more than one subcategory — write it as "Main category / Subcategory"`,
+        );
+      } else if (!found || !isSelectedCategory(found)) {
+        errors.push(
+          `Classification "${name}" is not selected for this clinic (Services → Classifications)`,
+        );
+      } else {
+        ids.add(found.id);
+      }
+    }
+    return [...ids];
   }
 
   private flattenErrors(errors: ValidationError[]): string[] {
@@ -364,8 +445,10 @@ export class StaffImportService {
         return 'International format, e.g. +966509876543. Leave empty for none.';
       case 'role':
         return 'Role slug or name (e.g. receptionist, doctor, nurse). Empty = receptionist.';
-      case 'title':
-        return 'Required for every role except receptionist (ignored for receptionists).';
+      case 'professionalTitle':
+        return 'Required for doctors: Physician, Specialist or Consultant. Ignored for other roles.';
+      case 'classifications':
+        return 'Required for doctors: classification names (or "Main / Sub"), separated by commas. Ignored for other roles.';
       case 'employeeNumber':
         return 'Optional internal employee number (up to 50 characters).';
       case 'nationalId':

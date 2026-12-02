@@ -140,7 +140,6 @@ d('StaffTargetsService — real Postgres', () => {
           r(StaffProfile).create({
             tenant: { id: t } as Tenant,
             user: { id: uid } as User,
-            title: 'Dr',
             public_slug: `${slug}-${sfx}`,
             is_available_for_booking: true,
           }),

@@ -259,6 +259,9 @@ describe('PublicDiscoveryService.serviceDetail (C8)', () => {
         slug: 'dr-sara-ahmed',
         name: 'Dr. Sara Ahmed',
         title: 'Dentist',
+        professionalTitle: null,
+        professionalTitleLabel: null,
+        classifications: [],
       },
     ]);
   });

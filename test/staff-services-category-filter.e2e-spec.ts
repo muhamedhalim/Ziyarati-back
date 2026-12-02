@@ -91,7 +91,6 @@ describe('Staff services — category selection is enforced server-side', () => 
         public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
         tenant: { id: owner.tenantId } as Tenant,
         user: { id: user.id } as User,
-        title: 'Dr',
         is_available_for_booking: true,
       }),
     );

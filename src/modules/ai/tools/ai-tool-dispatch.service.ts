@@ -379,7 +379,7 @@ export class AiToolDispatchService {
           );
         case AI_PUBLIC_TOOL.LIST_BRANCH_DOCTORS:
           return await this.recordSessionAttempt(ctx, call.name, args, () =>
-            this.publicBooking.listBranchDoctors(ctx),
+            this.publicBooking.listBranchDoctors(ctx, args),
           );
         case AI_PUBLIC_TOOL.SELECT_SERVICE:
           return await this.recordSessionAttempt(ctx, call.name, args, () =>

@@ -15,6 +15,7 @@ import { parseInstantInZone, resolveZone } from '../scheduling/timezone.util';
 import { CreateWaitlistEntryDto } from './dto/create-waitlist-entry.dto';
 import { UpdateWaitlistEntryDto } from './dto/update-waitlist-entry.dto';
 import { ListWaitlistEntriesQueryDto } from './dto/list-waitlist-entries-query.dto';
+import { assertProviderCompatible } from '../staff/provider-eligibility';
 
 /** Terminal states — an entry here is done; no further transition applies. */
 const TERMINAL_STATES: WaitlistState[] = [
@@ -64,6 +65,13 @@ export class WaitlistService {
         tenantId,
         dto.preferredStaffId,
         'Staff member',
+      );
+      // An entry waiting for a provider who cannot perform it would never match.
+      await assertProviderCompatible(
+        this.entries.manager,
+        tenantId,
+        dto.preferredStaffId,
+        [dto.serviceId],
       );
     }
     if (dto.preferredBranchId) {
@@ -209,6 +217,12 @@ export class WaitlistService {
           tenantId,
           dto.preferredStaffId,
           'Staff member',
+        );
+        await assertProviderCompatible(
+          this.entries.manager,
+          tenantId,
+          dto.preferredStaffId,
+          [entry.service.id],
         );
       }
       entry.preferred_staff = dto.preferredStaffId

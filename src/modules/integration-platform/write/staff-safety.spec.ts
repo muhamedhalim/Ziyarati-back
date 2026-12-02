@@ -15,7 +15,7 @@ const STAFF = INTEGRATION_RESOURCE.STAFF;
 describe('source-of-truth — staff account safety', () => {
   it('allows ONLY approved profile/booking fields', () => {
     expect([...EXTERNAL_WRITABLE_FIELDS[STAFF]].sort()).toEqual(
-      ['bio', 'isAvailableForBooking', 'title'].sort(),
+      ['bio', 'isAvailableForBooking', 'professionalTitle'].sort(),
     );
   });
 
@@ -40,14 +40,14 @@ describe('source-of-truth — staff account safety', () => {
 
   it('keeps approved fields and silently drops unknown noise', () => {
     const { clean } = sanitizeExternalInput(STAFF, {
-      title: 'Lead Physio',
+      professionalTitle: 'SPECIALIST',
       bio: 'Sports rehab',
       isAvailableForBooking: false,
       bookingBufferMinutes: 15,
       somethingUnknown: 'ignored',
     });
     expect(clean).toEqual({
-      title: 'Lead Physio',
+      professionalTitle: 'SPECIALIST',
       bio: 'Sports rehab',
       isAvailableForBooking: false,
     });
@@ -56,10 +56,10 @@ describe('source-of-truth — staff account safety', () => {
 
   it('treats `matchEmail` as a read-only hint: never writable, never rejected', () => {
     // Not an attack (so no 422) …
-    const { clean } = sanitizeExternalInput(STAFF, { matchEmail: 'a@x.com', title: 'T' });
+    const { clean } = sanitizeExternalInput(STAFF, { matchEmail: 'a@x.com', professionalTitle: 'T' });
     // … and never written to the record.
     expect(clean).not.toHaveProperty('matchEmail');
-    expect(clean).toEqual({ title: 'T' });
+    expect(clean).toEqual({ professionalTitle: 'T' });
     // It is also NOT in the protected set — sending it is legitimate.
     expect(protectedFieldsFor(STAFF).has('matchEmail')).toBe(false);
   });

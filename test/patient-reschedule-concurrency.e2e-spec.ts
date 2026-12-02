@@ -103,7 +103,6 @@ describe('Patient reschedule — concurrency (T039, US2, SC-003)', () => {
         public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
         tenant: { id: owner.tenantId } as Tenant,
         user: { id: staffUser.id } as User,
-        title: 'Dr Race',
         is_available_for_booking: true,
       }),
     );

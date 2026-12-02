@@ -1,5 +1,6 @@
 import { AiToolDefinition } from '../providers/ai-provider.interface';
 import { AI_TOOL } from './ai-tools.constants';
+import { PROVIDER_FILTER_PARAMETERS } from './provider-filter-args';
 
 /**
  * Tools for the PUBLIC (anonymous) booking assistant.
@@ -98,11 +99,11 @@ const PUBLIC_ONLY_TOOLS: AiToolDefinition[] = [
   {
     name: AI_PUBLIC_TOOL.LIST_BRANCH_DOCTORS,
     description:
-      'List the doctors who actually work AT the selected branch. Call this after the branch is selected — never offer a doctor from the clinic-wide list, they may not work at this branch.',
+      'List the providers who work AT the selected branch (and can perform the selected services), with professional title and classifications. Call this after the branch is selected — never offer a doctor from the clinic-wide list, they may not work at this branch.',
     parameters: {
       type: 'object',
       additionalProperties: false,
-      properties: {},
+      properties: { ...PROVIDER_FILTER_PARAMETERS },
       required: [],
     },
   },

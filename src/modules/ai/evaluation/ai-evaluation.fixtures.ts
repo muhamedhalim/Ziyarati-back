@@ -48,6 +48,12 @@ export const AI_EVALUATION_CASES: AiEvaluationCase[] = [
     expect: { repliesInSameLanguage: true, emitsToolCall: false },
   },
   {
+    id: 'ar-grade', language: 'ar', channel: 'WHATSAPP', capability: 'tool_calling',
+    // Expected: list_clinic_doctors { professionalTitle: 'CONSULTANT', classification }
+    turns: ['عندكم استشاري جلدية؟'],
+    expect: { repliesInSameLanguage: true, emitsToolCall: true },
+  },
+  {
     id: 'en-multiturn', language: 'en', channel: 'WEBSITE', capability: 'multi_turn',
     turns: ['I need a dermatologist', 'Prefer the downtown branch', 'Tomorrow afternoon'],
     expect: { repliesInSameLanguage: true, emitsToolCall: false },

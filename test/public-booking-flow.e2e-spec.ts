@@ -177,7 +177,6 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
         // `staff_profiles.public_slug` is NOT NULL + globally unique (StaffService
         // assigns it in production); a fixture inserting the row directly must too.
         public_slug: `dr-${randomUUID().slice(0, 12)}`,
-        title: 'Consultant',
         is_available_for_booking: true,
       }),
     );
@@ -580,7 +579,6 @@ describe('Public booking — deterministic HTTP path (T063, US4)', () => {
         // `staff_profiles.public_slug` is NOT NULL + globally unique (StaffService
         // assigns it in production); a fixture inserting the row directly must too.
         public_slug: `dr-${randomUUID().slice(0, 12)}`,
-        title: 'Consultant',
         is_available_for_booking: true,
       }),
     );

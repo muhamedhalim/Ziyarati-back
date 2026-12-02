@@ -180,14 +180,17 @@ describe.each([
     discoveryMethod: 'listBranchDoctors',
     tenantWideMethod: 'listTenantDoctors',
     resultKey: 'doctors',
+    // The (empty) grade / classification filter.
+    filterArgs: [{}],
   },
   {
     tool: AI_TOOL.LIST_CLINIC_SERVICES,
     discoveryMethod: 'listBranchServices',
     tenantWideMethod: 'listTenantServices',
     resultKey: 'services',
+    filterArgs: [],
   },
-])('$tool', ({ tool, discoveryMethod, tenantWideMethod, resultKey }) => {
+])('$tool', ({ tool, discoveryMethod, tenantWideMethod, resultKey, filterArgs }) => {
   it('is refused with no acting user', async () => {
     const { service, branches } = build({});
     const result: Record<string, unknown> = await service.execute(
@@ -230,11 +233,35 @@ describe.each([
     expect(branches.findOne).not.toHaveBeenCalled();
     expect(
       (discovery as never as Record<string, jest.Mock>)[tenantWideMethod],
-    ).toHaveBeenCalledWith(TENANT_A);
+    ).toHaveBeenCalledWith(TENANT_A, ...filterArgs);
     expect(
       (discovery as never as Record<string, jest.Mock>)[discoveryMethod],
     ).not.toHaveBeenCalled();
   });
+
+  if (filterArgs.length) {
+    it('passes "استشاري جلدية" to the roster, and names the real classifications when none match', async () => {
+      const { service, discovery } = build({
+        discovery: {
+          [tenantWideMethod]: jest.fn().mockResolvedValue([]),
+          listProviderClassificationNames: jest
+            .fn()
+            .mockResolvedValue(['Dermatology']),
+        },
+      });
+      const result: Record<string, unknown> = await service.execute(
+        CTX_AUTHENTICATED,
+        call(tool, { professionalTitle: 'CONSULTANT', classification: 'جلدية' }),
+      );
+      expect(
+        (discovery as never as Record<string, jest.Mock>)[tenantWideMethod],
+      ).toHaveBeenCalledWith(TENANT_A, {
+        professionalTitle: 'CONSULTANT',
+        classification: 'جلدية',
+      });
+      expect(result.availableClassifications).toEqual(['Dermatology']);
+    });
+  }
 
   it('F-24: is refused with no acting user even with no branchId', async () => {
     const { service, discovery } = build({});
@@ -294,7 +321,7 @@ describe.each([
 
     expect(
       (discovery as never as Record<string, jest.Mock>)[discoveryMethod],
-    ).toHaveBeenCalledWith(TENANT_A, BRANCH_ID);
+    ).toHaveBeenCalledWith(TENANT_A, BRANCH_ID, ...filterArgs);
     expect(result.success).toBe(true);
     expect(result.count).toBe(1);
     // A service row carries its price state too (F-26, covered below); a

@@ -89,7 +89,6 @@ describe('Finance — idempotency and concurrency sweep (spec 018 T126)', () => 
         public_slug: `stf-${randomUUID().slice(0, 8)}`,
         tenant: { id: owner.tenantId } as Tenant,
         user: { id: user.id } as User,
-        title: 'Idem',
         is_available_for_booking: true,
       }),
     );

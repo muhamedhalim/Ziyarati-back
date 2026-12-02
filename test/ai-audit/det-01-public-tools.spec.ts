@@ -82,7 +82,7 @@ describe('public widget — tool behaviour through real gateway turns', () => {
       ['General Consultation', null, 30, 'NOT_PUBLISHED'], // unpriced is reported as NOT_PUBLISHED, never 0
       ['Teeth Whitening', 500, 60, 'PUBLISHED'],
     ]);
-    expect((observed.list_branch_doctors.doctors as any[]).map((d) => d.title).sort()).toEqual(['Dentist', 'Dermatologist']);
+    expect((observed.list_branch_doctors.doctors as any[]).map((d) => d.title).sort()).toEqual(['Consultant', 'Specialist']);
     expect(observed.session_after).toMatchObject({
       selectedClinicId: rt.seed.full.tenantId,
       selectedBranchId: rt.seed.full.branchId,

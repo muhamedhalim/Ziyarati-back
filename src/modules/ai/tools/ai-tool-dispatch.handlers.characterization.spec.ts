@@ -348,7 +348,7 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
       const { call, discovery, bookingContext } = build();
       bookingContext.requireContext.mockResolvedValue({ tenantId: 'clinic', branchId: 'b1' });
       discovery.listBranchDoctors.mockResolvedValue([{ id: UUID }]);
-      expect(await call('select_doctor', { staffId: UUID2 }, GUEST)).toEqual({ success: false, error: 'That doctor does not work at the selected branch.' });
+      expect(await call('select_doctor', { staffId: UUID2 }, GUEST)).toEqual({ success: false, error: 'That doctor is not available for the selected services at this branch.' });
       expect(await call('select_doctor', { staffId: UUID }, GUEST)).toEqual({ success: true, staffId: UUID });
       expect(bookingContext.patchSelection).toHaveBeenLastCalledWith('t1', 'c1', { selectedDoctorId: UUID, selectedStartAt: SESSION_UNSET });
     });

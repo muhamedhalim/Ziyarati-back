@@ -88,7 +88,6 @@ describe('Reminder rows inherit the existing recovery/idempotency machinery (T06
         public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
         tenant: { id: owner.tenantId } as Tenant,
         user: { id: staffUser.id } as User,
-        title: `Dr ${suffix}`,
         is_available_for_booking: true,
       }),
     );

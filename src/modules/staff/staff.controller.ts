@@ -58,6 +58,11 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { ProfessionalTitle } from '../../entities/Staff/professional-title.enum';
+import {
+  AssignClassificationsDto,
+  UpsertOwnMedicalProfileDto,
+} from './dto/medical-profile.dto';
 import { PERMISSION } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
@@ -85,7 +90,24 @@ const S_STAFF = {
   type: 'object',
   properties: {
     id: { type: 'string', format: 'uuid' },
-    title: { type: 'string', nullable: true, example: 'Senior Dermatologist' },
+    is_medical_provider: { type: 'boolean', example: true },
+    professional_title: {
+      type: 'string',
+      nullable: true,
+      enum: Object.values(ProfessionalTitle),
+    },
+    classifications: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          name: { type: 'string' },
+          parent_id: { type: 'string', format: 'uuid', nullable: true },
+          parent_name: { type: 'string', nullable: true },
+        },
+      },
+    },
     bio: { type: 'string', nullable: true },
     avatar_url: {
       type: 'string',
@@ -306,7 +328,7 @@ const S_AVAILABILITY = {
         type: 'object',
         properties: {
           staffId: { type: 'string', format: 'uuid' },
-          title: { type: 'string', nullable: true },
+          professionalTitle: { type: 'string', nullable: true },
           name: { type: 'string', nullable: true },
           windows: {
             type: 'array',
@@ -735,6 +757,38 @@ work delegates this permission to.
   }
 
   @ApiOperation({
+    summary: "The owner's own medical provider profile",
+    description: `**Protected — requires \`staff.update\` AND the \`owner\` role.** \`staffId\` is null until the profile has been enabled once.`,
+  })
+  @Get('me/medical-profile')
+  @RequirePermissions(PERMISSION.STAFF_UPDATE)
+  ownMedicalProfile(@CurrentUser('id') userId: string) {
+    return this.staff.getOwnMedicalProfile(this.ctx.requireTenantId(), userId);
+  }
+
+  @ApiOperation({
+    summary: 'Enable, edit or disable the owner medical provider profile',
+    description: `**Protected — requires \`staff.update\` AND the \`owner\` role.** Extends the owner's existing account with a professional grade and classifications; no user or seat is created. Disabling hides the owner from every provider list and keeps the data.`,
+  })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'MEDICAL_PROFILE_REQUIRED or CATEGORY_NOT_SELECTED (`publicContext.reason`).',
+    schema: S_ERROR,
+  })
+  @Put('me/medical-profile')
+  @RequirePermissions(PERMISSION.STAFF_UPDATE)
+  upsertOwnMedicalProfile(
+    @CurrentUser('id') userId: string,
+    @Body() dto: UpsertOwnMedicalProfileDto,
+  ) {
+    return this.staff.upsertOwnMedicalProfile(
+      this.ctx.requireTenantId(),
+      userId,
+      dto,
+    );
+  }
+
+  @ApiOperation({
     summary: "The caller's own compensation statement",
     description: `**Protected — requires \`compensation.read_own\`. Clinic must be active.** Returns the CALLER's own statement only: no staff id is accepted, so another doctor's statement cannot be requested. 404 if the caller has no StaffProfile in this tenant.`,
   })
@@ -879,7 +933,7 @@ from another clinic returns 404 (no cross-tenant leak).
     description: `
 **Protected — requires \`staff.update\`. Clinic must be active.**
 
-Updates mutable profile fields (title, bio, avatar, buffer, availability).
+Updates mutable profile fields (medical profile, bio, avatar, availability).
 \`userId\` is immutable.
 
 **Changing the role:** optionally pass \`roleSlug\` (and \`permissionSlugs\`
@@ -1131,6 +1185,63 @@ qualification business-rule hook (extend for licence/skill checks).
   @RequirePermissions(PERMISSION.STAFF_READ)
   listServices(@Param('id', ParseUUIDPipe) id: string) {
     return this.staff.listServices(this.ctx.requireTenantId(), id);
+  }
+
+  @ApiOperation({
+    summary: "Set a medical provider's classifications",
+    description: `**Protected — requires \`staff.update\`. Clinic must be active.** Replace-all. Every id must be a selected category of this clinic; a main classification covers its subs.`,
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Staff profile UUID',
+    type: 'string',
+    format: 'uuid',
+  })
+  @ApiOkResponse({
+    description: 'Classifications assigned; returns the updated profile.',
+    schema: S_STAFF,
+  })
+  @ApiNotFoundResponse({
+    description: 'Staff member not found.',
+    schema: S_ERROR,
+  })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'MEDICAL_PROFILE_REQUIRED, MEDICAL_PROFILE_NOT_ALLOWED or CATEGORY_NOT_SELECTED (`publicContext.reason`).',
+    schema: S_ERROR,
+  })
+  @Put(':id/classifications')
+  @RequirePermissions(PERMISSION.STAFF_UPDATE)
+  assignClassifications(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AssignClassificationsDto,
+  ) {
+    return this.staff.assignClassifications(
+      this.ctx.requireTenantId(),
+      id,
+      dto,
+    );
+  }
+
+  @ApiOperation({
+    summary: "List a medical provider's classifications",
+    description: `**Protected — requires \`staff.read\`. Clinic must be active.**`,
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Staff profile UUID',
+    type: 'string',
+    format: 'uuid',
+  })
+  @ApiOkResponse({ description: 'Assigned classifications.' })
+  @ApiNotFoundResponse({
+    description: 'Staff member not found.',
+    schema: S_ERROR,
+  })
+  @Get(':id/classifications')
+  @RequirePermissions(PERMISSION.STAFF_READ)
+  listClassifications(@Param('id', ParseUUIDPipe) id: string) {
+    return this.staff.listClassifications(this.ctx.requireTenantId(), id);
   }
 
   @ApiOperation({

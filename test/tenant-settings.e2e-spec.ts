@@ -100,7 +100,6 @@ describe('Tenant settings — real Postgres', () => {
         user: { id: doctorUser.id } as User,
         // NOT NULL + globally unique (StaffService assigns it in production).
         public_slug: `dr-${SUITE}`,
-        title: 'Consultant',
         is_available_for_booking: true,
       }),
     );

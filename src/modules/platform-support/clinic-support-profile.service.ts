@@ -7,6 +7,7 @@ import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 
 import { SupportClinicResolver } from './support-clinic.resolver';
 import { isoOrNull } from './support-privacy.util';
+import { eligibleProviderSql } from '../staff/provider-eligibility.sql';
 
 const int = (v: unknown): number => {
   const n = Number(v);
@@ -175,6 +176,7 @@ export class ClinicSupportProfileService {
           WHERE sp."tenantId" = $1 AND sp.deleted_at IS NULL
             AND u.is_active = true AND u.deleted_at IS NULL
             AND sp.is_available_for_booking = true
+            AND ${eligibleProviderSql('sp')}
         )::int AS bookable_staff,
         (SELECT COUNT(*) FROM services s
           WHERE s."tenantId" = $1 AND s.is_active = true AND s.deleted_at IS NULL

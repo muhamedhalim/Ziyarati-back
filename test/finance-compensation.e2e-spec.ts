@@ -102,7 +102,6 @@ describe('Doctor compensation — HTTP e2e (spec 018 T107)', () => {
         public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
         tenant: { id: tenantId } as Tenant,
         user: { id: user.id } as User,
-        title: label,
         is_available_for_booking: true,
       }),
     );

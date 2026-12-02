@@ -62,11 +62,14 @@ import {
 } from '../subscription-billing/usage-metric';
 import { SubscriptionService } from '../subscription-billing/subscription.service';
 import {
-  APPOINTMENT_EMPLOYEE_ROLES,
   OWN_STAFF_SETTABLE_APPOINTMENT_STATUSES,
   isScopedToOwnStaff,
 } from '../../rbac/rbac.constants';
 import { UserRole } from '../../entities/Auth&RBAC/UserRole';
+import {
+  assertProviderCompatible,
+  isEligibleProvider,
+} from '../staff/provider-eligibility';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { StaffScopeService } from '../../core/staff-scope/staff-scope.service';
 import { OnlinePaymentCapabilityService } from '../payments/online-payment-capability.service';
@@ -448,6 +451,33 @@ export class AppointmentsService {
   }
 
   /**
+   * Names the provider on dashboard reads. Loaded apart from the appointments so
+   * that only the account's id and full name ever leave the server; a removed
+   * staff member still names their past appointments.
+   */
+  async withStaffNames<T extends { staff?: StaffProfile | null }>(
+    tenantId: string,
+    rows: T[],
+  ): Promise<T[]> {
+    const ids = [
+      ...new Set(rows.flatMap((r) => (r.staff ? [r.staff.id] : []))),
+    ];
+    if (!ids.length) return rows;
+    const found = await this.appointments.manager.find(StaffProfile, {
+      where: { id: In(ids), tenant: { id: tenantId } },
+      relations: { user: true },
+      select: { id: true, user: { id: true, full_name: true } },
+      withDeleted: true,
+    });
+    const users = new Map(found.map((s) => [s.id, s.user]));
+    for (const row of rows) {
+      const user = row.staff && users.get(row.staff.id);
+      if (row.staff && user) row.staff.user = user;
+    }
+    return rows;
+  }
+
+  /**
    * Runs a transaction that writes an appointment's time window, re-running it
    * when Postgres aborts it as a deadlock victim (40P01).
    *
@@ -518,7 +548,7 @@ export class AppointmentsService {
     // assistant / waitlist / integration-import callers choose their staff
     // from their own rosters and keep their existing behaviour.
     if (options.requireBookableStaff) {
-      await this.assertStaffBookableForAppointments(reads, tenantId, staff.id);
+      await this.assertStaffBookableForAppointments(reads, tenantId, staff);
     }
     const services = await this.loadServices(
       reads,
@@ -531,6 +561,16 @@ export class AppointmentsService {
         reads,
         tenantId,
         dto.mainCategoryId,
+        services.map((s) => s.service.id),
+      );
+    }
+    // Every caller, not only the dashboard: a medical provider is booked only
+    // for services their classifications (and assigned services) cover.
+    if (staff.is_medical_provider) {
+      await assertProviderCompatible(
+        reads,
+        tenantId,
+        staff.id,
         services.map((s) => s.service.id),
       );
     }
@@ -740,6 +780,8 @@ export class AppointmentsService {
     userId: string,
     id: string,
     dto: UpdateAppointmentDto,
+    /** The service set the caller is about to apply via `setServices`, if any. */
+    options: { nextServiceIds?: string[] } = {},
   ): Promise<Appointment> {
     let emittedChanges: string[] = [];
     let madeChanges = false;
@@ -761,18 +803,23 @@ export class AppointmentsService {
         // Validate against the branch the appointment will END UP at — a branch
         // reassignment in the same call has already been applied above, so
         // moving both at once is checked as the pair it actually is.
-        await this.assertStaffAtBranch(
+        const next = await this.assertStaffAtBranch(
           manager,
           tenantId,
           appointment.branch!.id,
           dto.staffId,
           appointment.source === AppointmentSource.PUBLIC_AI,
         );
-        await this.assertStaffBookableForAppointments(
-          manager,
-          tenantId,
-          dto.staffId,
-        );
+        await this.assertStaffBookableForAppointments(manager, tenantId, next);
+        if (next.is_medical_provider) {
+          await assertProviderCompatible(
+            manager,
+            tenantId,
+            next.id,
+            options.nextServiceIds ??
+              (await this.bookedServiceIds(manager, appointment.id)),
+          );
+        }
         appointment.staff = { id: dto.staffId } as StaffProfile;
         changes.push('staff reassigned');
         availabilityAffected = true;
@@ -875,6 +922,12 @@ export class AppointmentsService {
         tenantId,
         appointment.branch!.id,
         dto.serviceIds,
+      );
+      await assertProviderCompatible(
+        manager,
+        tenantId,
+        appointment.staff!.id,
+        services.map((s) => s.service.id),
       );
 
       // Replace set: clear existing rows for THIS appointment, then re-add.
@@ -1937,45 +1990,39 @@ export class AppointmentsService {
   }
 
   /**
-   * Rejects a staff member whose linked account holds none of
-   * `APPOINTMENT_EMPLOYEE_ROLES` (branch manager, doctor, nurse) — e.g. a
-   * receptionist or the clinic owner.
+   * Rejects a staff member who may not be booked at all: neither an enabled
+   * medical provider nor a branch manager / nurse (e.g. a receptionist, or an
+   * owner who has not enabled a medical profile).
    *
-   * This is the server-side half of the "Employee" picker rule: the picker is
-   * filtered by the same constant, but a hand-crafted `POST /appointments`
-   * carrying a receptionist's staff id must fail here regardless of what the
-   * UI offered. Run on CREATE and when an update RE-ASSIGNS the staff member;
-   * an unchanged staff member on an existing appointment is not re-validated.
-   *
-   * Tenant isolation: the staff profile is looked up by (id, tenant) and the
-   * role link is matched through that profile's own user, so a role slug shared
-   * with another clinic can never satisfy the check.
+   * This is the server-side half of the provider picker: both apply
+   * `eligibleProviderSql`, so a hand-crafted `POST /appointments` fails here
+   * whatever the UI offered. Run on CREATE and when an update RE-ASSIGNS the
+   * staff member; an unchanged one on an existing appointment is not re-checked.
+   * `staff` is the tenant-validated row `assertStaffAtBranch` returned.
    */
   private async assertStaffBookableForAppointments(
     manager: EntityManager,
     tenantId: string,
-    staffId: string,
+    staff: StaffProfile,
   ): Promise<void> {
-    const profile = await manager.getRepository(StaffProfile).findOne({
-      where: { id: staffId, tenant: { id: tenantId } },
-      relations: { user: true },
-      select: { id: true, user: { id: true } },
+    if (staff.is_medical_provider) return;
+    if (await isEligibleProvider(manager, tenantId, staff.id)) return;
+    throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+      message:
+        'This staff member cannot be booked for appointments. Choose a medical provider, branch manager, or nurse.',
+      publicContext: { staffId: staff.id },
     });
-    const bookable =
-      !!profile?.user &&
-      (await manager.getRepository(UserRole).exists({
-        where: {
-          user: { id: profile.user.id, tenant: { id: tenantId } },
-          role: { slug: In([...APPOINTMENT_EMPLOYEE_ROLES]) },
-        },
-      }));
-    if (!bookable) {
-      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-        message:
-          'This staff member cannot be booked for appointments. Choose a branch manager, doctor, or nurse.',
-        publicContext: { staffId },
-      });
-    }
+  }
+
+  private async bookedServiceIds(
+    manager: EntityManager,
+    appointmentId: string,
+  ): Promise<string[]> {
+    const rows = await manager.getRepository(AppointmentServiceEntity).find({
+      where: { appointment: { id: appointmentId } },
+      relations: { service: true },
+    });
+    return rows.flatMap((r) => (r.service ? [r.service.id] : []));
   }
 
   /**

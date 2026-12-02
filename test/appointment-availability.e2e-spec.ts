@@ -45,6 +45,10 @@ import { TenantSetting } from '../src/entities/SaaS-Core/TenantSetting';
 import { Customer } from '../src/entities/CRM/Customer';
 import { Service } from '../src/entities/Services/Service';
 import { StaffProfile } from '../src/entities/Staff/StaffProfile';
+import {
+  linkClassification,
+  PHYSICIAN_PROFILE,
+} from './utils/medical-profile';
 import { StaffSchedule } from '../src/entities/Staff/StaffSchedule';
 import { StaffTimeOff } from '../src/entities/Staff/StaffTimeOff';
 import { WorkingHour } from '../src/entities/Staff/WorkingHour';
@@ -132,8 +136,8 @@ describe('Appointment staff-availability enforcement (container-backed) — real
         public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
         tenant: { id: owner.tenantId } as Tenant,
         user: { id: staffUser.id } as User,
-        title: `Dr ${suffix}`,
         is_available_for_booking: true,
+        ...PHYSICIAN_PROFILE,
       }),
     );
 
@@ -398,8 +402,8 @@ describe('Appointment staff-availability enforcement (container-backed) — real
         public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
         tenant: { id: c.owner.tenantId } as Tenant,
         user: { id: user.id } as User,
-        title: `Dr Unscheduled ${suffix}`,
         is_available_for_booking: true,
+        ...PHYSICIAN_PROFILE,
       }),
     );
     return profile.id;
@@ -818,6 +822,13 @@ describe('Appointment staff-availability enforcement (container-backed) — real
       const c = await createClinic('availability-maincat-ok');
       const main = await insertCategory(c.owner.tenantId, 'Main', null);
       const sub = await insertCategory(c.owner.tenantId, 'Sub', main);
+      // The doctor holds the main classification, which covers its subs.
+      await linkClassification(
+        e2e.dataSource,
+        c.owner.tenantId,
+        c.staffId,
+        main,
+      );
 
       await putServiceInCategory(c.serviceId, main);
       const direct = await book(c, at('09:00'), { mainCategoryId: main });

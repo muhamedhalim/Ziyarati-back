@@ -44,7 +44,8 @@ export const BRANCH_EXAMPLE = {
 export const STAFF_EXAMPLE = {
   id: ID.staff,
   fullName: 'Dr. Huda Salem',
-  title: 'Dermatologist',
+  title: 'Consultant',
+  professionalTitle: 'CONSULTANT',
   bio: null,
   isAvailableForBooking: true,
   createdAt: TS,
@@ -136,7 +137,7 @@ export const RESPONSE_EXAMPLES: Record<string, unknown> = {
     ['basePrice'],
   ),
   'POST /integrations/staff/upsert': upsertResult('linked', ID.staff, 'DR-12', [
-    'title',
+    'professionalTitle',
   ]),
   'POST /integrations/appointments/upsert': upsertResult(
     'created',
@@ -170,7 +171,7 @@ export const REQUEST_EXAMPLES: Record<string, unknown> = {
   'POST /integrations/staff/upsert': {
     connectionId: ID.connection,
     externalId: 'DR-12',
-    data: { title: 'Dermatologist', isAvailableForBooking: true },
+    data: { professionalTitle: 'CONSULTANT', isAvailableForBooking: true },
   },
   'POST /integrations/appointments/upsert': {
     connectionId: ID.connection,

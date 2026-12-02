@@ -129,7 +129,6 @@ describe('Report Export (T178, HTTP e2e)', () => {
         public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
         tenant: { id: tenantId } as Tenant,
         user: { id: staffUser.id } as User,
-        title: 'Dr T178',
         is_available_for_booking: true,
       }),
     );

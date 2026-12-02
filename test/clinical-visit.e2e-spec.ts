@@ -95,7 +95,6 @@ describe('Clinical visit from the queue (HTTP e2e)', () => {
         public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
         tenant: { id: owner.tenantId } as Tenant,
         user: { id: user.id } as User,
-        title: label,
         is_available_for_booking: true,
       }),
     );
@@ -159,7 +158,6 @@ describe('Clinical visit from the queue (HTTP e2e)', () => {
             public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
             tenant: { id: owner.tenantId } as Tenant,
             user: { id: user.id } as User,
-            title: label,
             is_available_for_booking: true,
           }),
         )
@@ -554,7 +552,6 @@ describe('Clinical visit from the queue (HTTP e2e)', () => {
           public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
           tenant: { id: foreign.tenantId } as Tenant,
           user: { id: fStaffUser.id } as User,
-          title: 'F',
           is_available_for_booking: true,
         }),
       );

@@ -11,6 +11,7 @@ import {
   DeleteDateColumn,
   Index,
   Unique,
+  Check,
 } from 'typeorm';
 
 import { encryptedFieldTransformer } from '../../common/crypto/field-cipher.registry';
@@ -21,11 +22,22 @@ import { StaffSchedule } from './StaffSchedule';
 import { StaffTimeOff } from './StaffTimeOff';
 import { StaffCommission } from './StaffCommission';
 import { StaffRating } from './StaffRating';
+import { StaffServiceCategory } from './StaffServiceCategory';
+import {
+  ProfessionalTitle,
+  STAFF_PROFESSIONAL_TITLE_ENUM_NAME,
+} from './professional-title.enum';
 import type { IdentityDocumentType } from '../../common/validators/identity-document';
 
 @Entity('staff_profiles')
 @Index(['tenant'])
 @Unique('UQ_staff_profiles_public_slug', ['public_slug'])
+// Target of the composite (staffId, tenantId) FK on `staff_service_categories`.
+@Unique('UQ_staff_profiles_id_tenant', ['id', 'tenant'])
+@Check(
+  'CHK_staff_profiles_provider_title',
+  `NOT "is_medical_provider" OR "professional_title" IS NOT NULL`,
+)
 export class StaffProfile {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -48,8 +60,22 @@ export class StaffProfile {
   @Column({ type: 'varchar', length: 160 })
   public_slug!: string;
 
-  @Column({ nullable: true })
-  title?: string;
+  /**
+   * Professional identity, separate from the account role: only a row with this
+   * flag is a medical provider (a doctor, or an owner who opted in). Never infer
+   * it from `user_roles`.
+   */
+  @Column({ type: 'boolean', default: false })
+  is_medical_provider!: boolean;
+
+  /** Required while {@link is_medical_provider} is true. */
+  @Column({
+    type: 'enum',
+    enum: ProfessionalTitle,
+    enumName: STAFF_PROFESSIONAL_TITLE_ENUM_NAME,
+    nullable: true,
+  })
+  professional_title?: ProfessionalTitle | null;
 
   @Column({
     type: 'text',
@@ -120,6 +146,10 @@ export class StaffProfile {
 
   @OneToMany(() => StaffService, (staffService) => staffService.staff)
   staffServices!: StaffService[];
+
+  /** Classifications this medical provider treats. */
+  @OneToMany(() => StaffServiceCategory, (link) => link.staff)
+  serviceCategories!: StaffServiceCategory[];
 
   @OneToMany(() => StaffSchedule, (schedule) => schedule.staff)
   schedules!: StaffSchedule[];

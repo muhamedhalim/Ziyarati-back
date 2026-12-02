@@ -1099,7 +1099,7 @@ export class FinancialAnalyticsService {
             [tenantId, ids],
           )
         : await this.dataSource.query(
-            `SELECT sp."id"::text AS id, COALESCE(NULLIF(sp."title", ''), u."full_name") AS name
+            `SELECT sp."id"::text AS id, u."full_name" AS name
                FROM "staff_profiles" sp
                LEFT JOIN "users" u ON u."id" = sp."user_id"
               WHERE sp."tenantId" = $1 AND sp."id" = ANY($2::uuid[])`,

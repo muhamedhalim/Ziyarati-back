@@ -150,7 +150,6 @@ describe('Dashboard targets — real Postgres', () => {
       ds.getRepository(StaffProfile).create({
         tenant: { id: ownerA.tenantId } as Tenant,
         user: { id: staffUser.id } as User,
-        title: 'Consultant',
         public_slug: `dr-${SUITE}`,
         is_available_for_booking: true,
       }),

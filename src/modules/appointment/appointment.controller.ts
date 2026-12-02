@@ -401,7 +401,10 @@ Doctor, own appointments only (\`appointments.read_own\`).
       { id: user.id, permissions: user.permissions },
     );
     result.data = redactAppointmentListFinancials(
-      result.data,
+      await this.appointments.withStaffNames(
+        this.ctx.requireTenantId(),
+        result.data,
+      ),
       canViewAppointmentFinancials(user.permissions),
     );
     return result;
@@ -459,6 +462,9 @@ yours".
       id,
       { id: user.id, permissions: user.permissions },
     );
+    await this.appointments.withStaffNames(this.ctx.requireTenantId(), [
+      appointment,
+    ]);
     return redactAppointmentFinancials(
       appointment,
       canViewAppointmentFinancials(user.permissions),

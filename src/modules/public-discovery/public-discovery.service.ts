@@ -33,6 +33,23 @@ import {
   publicClinicLogoUrl,
 } from '../tenant/tenant-logo.util';
 import { PLATFORM_TIME_ZONE } from '../scheduling/timezone.util';
+import {
+  ProfessionalTitle,
+  professionalTitleLabelSql,
+} from '../../entities/Staff/professional-title.enum';
+import {
+  CLASSIFICATIONS_FOR_STAFF_SQL,
+  CLINIC_PROVIDER_CLASSIFICATIONS_SQL,
+  identityFilterSql,
+  providerIdentity,
+  providerIdentityColumns,
+  type ProviderClassification,
+  type ProviderRosterFilter,
+} from './provider-projection';
+import {
+  compatibleWithServicesSql,
+  eligibleProviderSql,
+} from '../staff/provider-eligibility.sql';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -403,12 +420,13 @@ export class PublicDiscoveryService {
       // soft-deleted and non-bookable staff, and any non-clinical user with a
       // profile was rendered to the public as "Doctor" by the COALESCE.
       this.dataSource.query(
-        `SELECT sp.id, COALESCE(u.full_name, sp.title, 'Doctor') AS name, sp.title
+        `SELECT sp.id, COALESCE(u.full_name, 'Doctor') AS name, ${professionalTitleLabelSql('sp')} AS title
            FROM staff_profiles sp
            LEFT JOIN users u ON u.id = sp.user_id AND u.deleted_at IS NULL AND u.is_active = true
           WHERE sp."tenantId" = $1
             AND sp.deleted_at IS NULL
             AND sp.is_available_for_booking = true
+            AND ${eligibleProviderSql('sp')}
           ORDER BY name LIMIT 50`,
         [clinicId],
       ),
@@ -549,18 +567,20 @@ export class PublicDiscoveryService {
         [clinicId],
       ),
       this.dataSource.query(
-        `SELECT sp.id, sp.public_slug, COALESCE(u.full_name, sp.title, 'Doctor') AS name, sp.title
+        `SELECT sp.id, sp.public_slug, COALESCE(u.full_name, 'Doctor') AS name, ${providerIdentityColumns('sp')}
              FROM staff_profiles sp
              LEFT JOIN users u ON u.id = sp.user_id AND u.deleted_at IS NULL AND u.is_active = true
             WHERE sp."tenantId" = $1
               AND sp.deleted_at IS NULL
               AND sp.is_available_for_booking = true
+              AND ${eligibleProviderSql('sp')}
             ORDER BY name LIMIT $2 OFFSET $3`,
         [clinicId, dSize, (dPage - 1) * dSize],
       ),
       this.dataSource.query(
-        `SELECT COUNT(*)::int AS total FROM staff_profiles
-            WHERE "tenantId" = $1 AND deleted_at IS NULL AND is_available_for_booking = true`,
+        `SELECT COUNT(*)::int AS total FROM staff_profiles sp
+            WHERE sp."tenantId" = $1 AND sp.deleted_at IS NULL AND sp.is_available_for_booking = true
+              AND ${eligibleProviderSql('sp')}`,
         [clinicId],
       ),
     ]);
@@ -725,9 +745,20 @@ export class PublicDiscoveryService {
    * projections) but no AI-reachable tool ever read them, so a "what does Dr.
    * X specialize in?" question had no honest answer beyond "not available".
    */
-  async listBranchDoctors(tenantId: string, branchId: string) {
+  async listBranchDoctors(
+    tenantId: string,
+    branchId: string,
+    filter: ProviderRosterFilter = {},
+  ) {
+    const params: unknown[] = [tenantId, branchId];
+    let where = '';
+    if (filter.serviceIds?.length) {
+      params.push([...filter.serviceIds]);
+      where += ` AND ${compatibleWithServicesSql('sp', `$${params.length}::uuid[]`)}`;
+    }
+    where += identityFilterSql('sp', filter, params);
     const rows = await this.dataSource.query(
-      `SELECT DISTINCT sp.id, COALESCE(u.full_name, sp.title, 'Doctor') AS name, sp.title, sp.bio
+      `SELECT DISTINCT sp.id, COALESCE(u.full_name, 'Doctor') AS name, ${providerIdentityColumns('sp')}, sp.bio
          FROM staff_profiles sp
          JOIN staff_schedules ss
            ON ss."staffId" = sp.id AND ss."branchId" = $2 AND ss.is_active = true
@@ -735,18 +766,34 @@ export class PublicDiscoveryService {
         WHERE sp."tenantId" = $1
           AND sp.deleted_at IS NULL
           AND sp.is_available_for_booking = true
+          AND ${eligibleProviderSql('sp')}${where}
         ORDER BY name LIMIT 50`,
-      [tenantId, branchId],
+      params,
     );
-    const specialtiesByStaff = await this.specialtiesForStaff(
-      rows.map((r: Record<string, unknown>) => r.id as string),
+    return this.toRoster(rows);
+  }
+
+  /** Classification names the clinic's providers hold, for a filter that matched nobody. */
+  async listProviderClassificationNames(tenantId: string): Promise<string[]> {
+    const rows: { name: string }[] = await this.dataSource.query(
+      CLINIC_PROVIDER_CLASSIFICATIONS_SQL,
+      [tenantId],
     );
-    return rows.map((r: Record<string, unknown>) => ({
+    return rows.map((r) => r.name);
+  }
+
+  private async toRoster(rows: Record<string, unknown>[]) {
+    const ids = rows.map((r) => r.id as string);
+    const [specialties, classifications] = await Promise.all([
+      this.specialtiesForStaff(ids),
+      this.classificationsForStaff(ids),
+    ]);
+    return rows.map((r) => ({
       id: r.id as string,
       name: r.name as string,
-      title: (r.title as string) ?? null,
+      ...providerIdentity(r, classifications.get(r.id as string)),
       bio: (r.bio as string) ?? null,
-      specialties: specialtiesByStaff.get(r.id as string) ?? [],
+      specialties: specialties.get(r.id as string) ?? [],
     }));
   }
 
@@ -762,9 +809,14 @@ export class PublicDiscoveryService {
    * the same relationship `clinicDetail()`'s clinic-level lists have to
    * `listBranchDoctors()`; booking still resolves the branch-scoped roster.
    */
-  async listTenantDoctors(tenantId: string) {
+  async listTenantDoctors(
+    tenantId: string,
+    filter: ProviderRosterFilter = {},
+  ) {
+    const params: unknown[] = [tenantId];
+    const where = identityFilterSql('sp', filter, params);
     const rows = await this.dataSource.query(
-      `SELECT DISTINCT sp.id, COALESCE(u.full_name, sp.title, 'Doctor') AS name, sp.title, sp.bio
+      `SELECT DISTINCT sp.id, COALESCE(u.full_name, 'Doctor') AS name, ${providerIdentityColumns('sp')}, sp.bio
          FROM staff_profiles sp
          JOIN staff_schedules ss ON ss."staffId" = sp.id AND ss.is_active = true
          JOIN branches b ON b.id = ss."branchId"
@@ -773,19 +825,11 @@ export class PublicDiscoveryService {
         WHERE sp."tenantId" = $1
           AND sp.deleted_at IS NULL
           AND sp.is_available_for_booking = true
+          AND ${eligibleProviderSql('sp')}${where}
         ORDER BY name LIMIT 50`,
-      [tenantId],
+      params,
     );
-    const specialtiesByStaff = await this.specialtiesForStaff(
-      rows.map((r: Record<string, unknown>) => r.id as string),
-    );
-    return rows.map((r: Record<string, unknown>) => ({
-      id: r.id as string,
-      name: r.name as string,
-      title: (r.title as string) ?? null,
-      bio: (r.bio as string) ?? null,
-      specialties: specialtiesByStaff.get(r.id as string) ?? [],
-    }));
+    return this.toRoster(rows);
   }
 
   /**
@@ -1041,10 +1085,11 @@ export class PublicDiscoveryService {
     await this.assertDoctorAtBranch(tenantId, branchId, staffId);
 
     const [profile] = await this.dataSource.query(
-      `SELECT sp.id, COALESCE(u.full_name, sp.title, 'Doctor') AS name, sp.title, sp.bio
+      `SELECT sp.id, COALESCE(u.full_name, 'Doctor') AS name, ${providerIdentityColumns('sp')}, sp.bio
          FROM staff_profiles sp
          LEFT JOIN users u ON u.id = sp.user_id AND u.deleted_at IS NULL AND u.is_active = true
         WHERE sp.id = $2::uuid AND sp."tenantId" = $1::uuid AND sp.deleted_at IS NULL
+          AND ${eligibleProviderSql('sp')}
         LIMIT 1`,
       [tenantId, staffId],
     );
@@ -1058,6 +1103,9 @@ export class PublicDiscoveryService {
       (await this.specialtiesForStaff([profile.id as string])).get(
         profile.id as string,
       ) ?? [];
+    const classifications = (
+      await this.classificationsForStaff([profile.id as string])
+    ).get(profile.id as string);
 
     // Staff schedule ∩ branch open hours — the same intersection
     // `StaffScheduleService.getAvailability` performs per day, expressed here
@@ -1099,7 +1147,7 @@ export class PublicDiscoveryService {
       doctor: {
         id: profile.id as string,
         name: profile.name as string,
-        title: (profile.title as string) ?? null,
+        ...providerIdentity(profile, classifications),
         bio: (profile.bio as string) ?? null,
         specialties,
       },
@@ -1459,7 +1507,7 @@ export class PublicDiscoveryService {
           [specialty.id, city],
         ),
         this.dataSource.query(
-          `SELECT DISTINCT sf.id, sf.public_slug, sf.title, u.full_name,
+          `SELECT DISTINCT sf.id, sf.public_slug, ${providerIdentityColumns('sf')}, u.full_name,
                   t.id AS tenant_id, t.name AS tenant_name, t.slug AS tenant_slug
              FROM staff_profiles sf
              JOIN users u ON u.id = sf.user_id
@@ -1468,12 +1516,13 @@ export class PublicDiscoveryService {
              LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
             WHERE sf.deleted_at IS NULL
               AND sf.is_available_for_booking = true
+              AND ${eligibleProviderSql('sf')}
               AND ${ELIGIBLE_CLINIC}
               AND ($3::uuid IS NULL
                    OR EXISTS (SELECT 1 FROM branches cb
                                WHERE cb."tenantId" = t.id AND cb.is_active = true
                                  AND cb.deleted_at IS NULL AND cb.city_id = $3::uuid))
-            ORDER BY sf.title ASC NULLS LAST, u.full_name ASC NULLS LAST, sf.id ASC
+            ORDER BY title ASC NULLS LAST, u.full_name ASC NULLS LAST, sf.id ASC
             LIMIT $2::int OFFSET (($4::int - 1) * $2::int)`,
           [specialty.id, doctorsPageSize, city, doctorsPage],
         ),
@@ -1486,6 +1535,7 @@ export class PublicDiscoveryService {
              LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
             WHERE sf.deleted_at IS NULL
               AND sf.is_available_for_booking = true
+              AND ${eligibleProviderSql('sf')}
               AND ${ELIGIBLE_CLINIC}
               AND ($2::uuid IS NULL
                    OR EXISTS (SELECT 1 FROM branches cb
@@ -1549,9 +1599,11 @@ export class PublicDiscoveryService {
     cityId?: string;
     specialtySlug?: string;
     clinicSlug?: string;
+    professionalTitle?: ProfessionalTitle;
     page?: number;
     pageSize?: number;
   }) {
+    const grade = filters.professionalTitle ?? null;
     const like = filters.q?.trim() ? `%${filters.q.trim()}%` : null;
     const city = filters.cityId?.trim() || null;
     const specialtySlug = filters.specialtySlug?.trim() || null;
@@ -1565,7 +1617,7 @@ export class PublicDiscoveryService {
     // query's own array), so each is spelled out rather than shared.
     const [rows, [{ total }]] = await Promise.all([
       this.dataSource.query(
-        `SELECT sp.id, sp.public_slug, sp.title, sp.avatar_storage_key,
+        `SELECT sp.id, sp.public_slug, ${providerIdentityColumns('sp')}, sp.avatar_storage_key,
                 u.full_name, t.name AS tenant_name, t.slug AS tenant_slug
            FROM staff_profiles sp
            JOIN users u ON u.id = sp.user_id
@@ -1573,6 +1625,9 @@ export class PublicDiscoveryService {
            LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
           WHERE sp.deleted_at IS NULL
             AND sp.is_available_for_booking = true
+            AND ${eligibleProviderSql('sp')}
+            AND ($7::text IS NULL
+                 OR (sp.is_medical_provider = true AND sp.professional_title::text = $7))
             AND ${ELIGIBLE_CLINIC}
             AND ($2::text IS NULL OR u.full_name ILIKE $2)
             AND ($3::uuid IS NULL
@@ -1586,7 +1641,7 @@ export class PublicDiscoveryService {
             AND ($5::text IS NULL OR t.slug = $5)
           ORDER BY u.full_name ASC NULLS LAST
           LIMIT $1::int OFFSET (($6::int - 1) * $1::int)`,
-        [pageSize, like, city, specialtySlug, clinicSlug, page],
+        [pageSize, like, city, specialtySlug, clinicSlug, page, grade],
       ),
       this.dataSource.query(
         `SELECT COUNT(*)::int AS total
@@ -1596,6 +1651,9 @@ export class PublicDiscoveryService {
            LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
           WHERE sp.deleted_at IS NULL
             AND sp.is_available_for_booking = true
+            AND ${eligibleProviderSql('sp')}
+            AND ($5::text IS NULL
+                 OR (sp.is_medical_provider = true AND sp.professional_title::text = $5))
             AND ${ELIGIBLE_CLINIC}
             AND ($1::text IS NULL OR u.full_name ILIKE $1)
             AND ($2::uuid IS NULL
@@ -1607,18 +1665,21 @@ export class PublicDiscoveryService {
                              JOIN specialties sp3 ON sp3.id = ss3."specialtyId"
                              WHERE ss3."staffId" = sp.id AND sp3.slug = $3))
             AND ($4::text IS NULL OR t.slug = $4)`,
-        [like, city, specialtySlug, clinicSlug],
+        [like, city, specialtySlug, clinicSlug, grade],
       ),
     ]);
 
     const staffIds = rows.map((r: Record<string, unknown>) => r.id as string);
-    const specialtiesByStaff = await this.specialtiesForStaff(staffIds);
+    const [specialtiesByStaff, classificationsByStaff] = await Promise.all([
+      this.specialtiesForStaff(staffIds),
+      this.classificationsForStaff(staffIds),
+    ]);
 
     const items = rows.map((r: Record<string, unknown>) => ({
       id: r.id as string,
       slug: r.public_slug as string,
       name: (r.full_name as string) ?? null,
-      title: (r.title as string) ?? null,
+      ...providerIdentity(r, classificationsByStaff.get(r.id as string)),
       avatarUrl: r.avatar_storage_key
         ? `/api/v1/public/discovery/doctors/${r.public_slug}/avatar`
         : null,
@@ -1639,7 +1700,7 @@ export class PublicDiscoveryService {
    */
   async doctorDetail(slug: string) {
     const rows = await this.dataSource.query(
-      `SELECT sp.id, sp.public_slug, sp.title, sp.bio, sp.avatar_storage_key,
+      `SELECT sp.id, sp.public_slug, ${providerIdentityColumns('sp')}, sp.bio, sp.avatar_storage_key,
               u.full_name, t.id AS tenant_id, t.name AS tenant_name, t.slug AS tenant_slug,
               t.default_currency AS currency
          FROM staff_profiles sp
@@ -1649,6 +1710,7 @@ export class PublicDiscoveryService {
         WHERE sp.public_slug = $1
           AND sp.deleted_at IS NULL
           AND sp.is_available_for_booking = true
+          AND ${eligibleProviderSql('sp')}
           AND ${ELIGIBLE_CLINIC}`,
       [slug.trim()],
     );
@@ -1657,6 +1719,9 @@ export class PublicDiscoveryService {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Doctor not found' });
     }
 
+    const classifications = (
+      await this.classificationsForStaff([doctor.id as string])
+    ).get(doctor.id as string);
     const [branches, specialties, services] = await Promise.all([
       this.dataSource.query(
         `SELECT DISTINCT b.id, b.name, b.address, c.name_ar AS city_ar, c.name_en AS city_en
@@ -1687,7 +1752,7 @@ export class PublicDiscoveryService {
       id: doctor.id as string,
       slug: doctor.public_slug as string,
       name: (doctor.full_name as string) ?? null,
-      title: (doctor.title as string) ?? null,
+      ...providerIdentity(doctor, classifications),
       bio: (doctor.bio as string) ?? null,
       avatarUrl: doctor.avatar_storage_key
         ? `/api/v1/public/discovery/doctors/${doctor.public_slug}/avatar`
@@ -1867,13 +1932,15 @@ export class PublicDiscoveryService {
         [service.tenant_id],
       ),
       this.dataSource.query(
-        `SELECT DISTINCT stf2.id, stf2.public_slug, stf2.title, u.full_name
+        `SELECT DISTINCT stf2.id, stf2.public_slug, ${providerIdentityColumns('stf2')}, u.full_name
            FROM staff_services ss6
            JOIN staff_profiles stf2 ON stf2.id = ss6."staffId"
            JOIN users u ON u.id = stf2.user_id
           WHERE ss6."serviceId" = $1
             AND stf2.deleted_at IS NULL
-            AND stf2.is_available_for_booking = true`,
+            AND stf2.is_available_for_booking = true
+            AND ${eligibleProviderSql('stf2')}
+            AND ${compatibleWithServicesSql('stf2', 'ARRAY[$1]::uuid[]')}`,
         [service.id],
       ),
     ]);
@@ -1906,6 +1973,10 @@ export class PublicDiscoveryService {
           currency: service.currency as string,
         }));
 
+    const doctorClassifications = await this.classificationsForStaff(
+      doctorRows.map((d: Record<string, unknown>) => d.id as string),
+    );
+
     return {
       service: {
         id: service.id as string,
@@ -1931,9 +2002,31 @@ export class PublicDiscoveryService {
         id: d.id as string,
         slug: d.public_slug as string,
         name: (d.full_name as string) ?? null,
-        title: (d.title as string) ?? null,
+        ...providerIdentity(d, doctorClassifications.get(d.id as string)),
       })),
     };
+  }
+
+  /** Bulk-loads each medical provider's selected classifications. */
+  private async classificationsForStaff(
+    staffIds: string[],
+  ): Promise<Map<string, ProviderClassification[]>> {
+    const result = new Map<string, ProviderClassification[]>();
+    if (staffIds.length === 0) return result;
+    const rows = await this.dataSource.query(CLASSIFICATIONS_FOR_STAFF_SQL, [
+      staffIds,
+    ]);
+    for (const r of rows as Record<string, unknown>[]) {
+      const staffId = r.staff_id as string;
+      const list = result.get(staffId) ?? [];
+      list.push({
+        id: r.id as string,
+        name: r.name as string,
+        parentName: (r.parent_name as string) ?? null,
+      });
+      result.set(staffId, list);
+    }
+    return result;
   }
 
   /** Bulk-loads `{slug, nameAr, nameEn}` specialties per staff id (P5 — bilingual, client selects). */
@@ -1986,6 +2079,7 @@ export class PublicDiscoveryService {
         WHERE sp.public_slug = $1
           AND sp.deleted_at IS NULL
           AND sp.is_available_for_booking = true
+          AND ${eligibleProviderSql('sp')}
           AND ${ELIGIBLE_CLINIC}`,
       [slug.trim()],
     );
@@ -2050,6 +2144,7 @@ export class PublicDiscoveryService {
           AND sp."tenantId" = $1
           AND sp.deleted_at IS NULL
           AND sp.is_available_for_booking = true
+          AND ${eligibleProviderSql('sp')}
         LIMIT 1`,
       [tenantId, staffId, branchId],
     );

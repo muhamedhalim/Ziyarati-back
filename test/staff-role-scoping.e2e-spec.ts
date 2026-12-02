@@ -55,6 +55,7 @@ import { Permission } from '../src/entities/Auth&RBAC/Permission';
 import { AuditLog } from '../src/entities/Auth&RBAC/AuditLog';
 import { PERMISSION } from '../src/rbac/rbac.constants';
 import { AppointmentStatus, AppointmentPaymentStatus, AppointmentSource } from '../src/entities/enums';
+import { doctorProfile } from './utils/medical-profile';
 
 const API = '/api/v1';
 
@@ -138,6 +139,7 @@ describe('Staff role scoping (Doctor / "Other") — HTTP e2e', () => {
     await q(`DELETE FROM branches WHERE "tenantId" = $1`);
     await q(`DELETE FROM users WHERE "tenantId" = $1`);
     await q(`DELETE FROM api_logs WHERE "tenantId" = $1`);
+    await q(`DELETE FROM service_categories WHERE "tenantId" = $1`);
     await q(`DELETE FROM tenants WHERE id = $1`);
     await e2e.app.close();
   }, 30_000);
@@ -161,7 +163,7 @@ describe('Staff role scoping (Doctor / "Other") — HTTP e2e', () => {
             email: `${label}-${randomUUID().slice(0, 8)}@example.test`,
             fullName: `Dr ${label}`,
             roleSlug: 'doctor',
-            title: 'General Practitioner',
+            ...(await doctorProfile(e2e.dataSource, owner.tenantId)),
           })
           .expect(201);
         return res.body as { profile: { id: string; user: { id: string } } };
@@ -296,7 +298,7 @@ describe('Staff role scoping (Doctor / "Other") — HTTP e2e', () => {
             email: `${label}-${randomUUID().slice(0, 8)}@example.test`,
             fullName: `Dr ${label}`,
             roleSlug: 'doctor',
-            title: 'General Practitioner',
+            ...(await doctorProfile(e2e.dataSource, owner.tenantId)),
           })
           .expect(201);
         return res.body as { profile: { id: string; user: { id: string } } };
@@ -569,7 +571,7 @@ describe('Staff role scoping (Doctor / "Other") — HTTP e2e', () => {
             email: `${label}-${randomUUID().slice(0, 8)}@example.test`,
             fullName: `Dr ${label}`,
             roleSlug: 'doctor',
-            title: 'General Practitioner',
+            ...(await doctorProfile(e2e.dataSource, owner.tenantId)),
             branchIds: [branchId],
             primaryBranchId: branchId,
           })
@@ -661,7 +663,7 @@ describe('Staff role scoping (Doctor / "Other") — HTTP e2e', () => {
           email: `summary-doc-${randomUUID().slice(0, 8)}@example.test`,
           fullName: 'Dr Summary',
           roleSlug: 'doctor',
-          title: 'General Practitioner',
+          ...(await doctorProfile(e2e.dataSource, owner.tenantId)),
         })
         .expect(201);
       const { profile } = res.body as { profile: { id: string; user: { id: string } } };
@@ -833,7 +835,6 @@ describe('Staff role scoping (Doctor / "Other") — HTTP e2e', () => {
           fullName: `Other ${label}`,
           roleSlug: 'other',
           permissionSlugs,
-          title: 'Front Desk',
         });
     };
 
@@ -970,7 +971,6 @@ describe('Staff role scoping (Doctor / "Other") — HTTP e2e', () => {
           email: `${label}-${randomUUID().slice(0, 8)}@example.test`,
           fullName: `SEC01 ${label}`,
           roleSlug,
-          title: 'Staff',
         });
 
     beforeAll(async () => {
@@ -999,7 +999,7 @@ describe('Staff role scoping (Doctor / "Other") — HTTP e2e', () => {
       const res = await request(e2e.app.getHttpServer())
         .post(`${API}/staff/from-new-user`)
         .set(...authHeader(managerToken))
-        .send({ email, fullName: 'Escalated', roleSlug: richRoleSlug, title: 'Staff' })
+        .send({ email, fullName: 'Escalated', roleSlug: richRoleSlug })
         .expect(403);
       expect(res.body.temporaryPassword).toBeUndefined();
       const created = await e2e.dataSource.getRepository(User).findOne({ where: { email } });

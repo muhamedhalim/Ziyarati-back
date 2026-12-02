@@ -46,7 +46,8 @@ describe('integration.mappers', () => {
   it('toIntegrationStaff never exposes the linked user credentials/contact info or internal auth fields', () => {
     const out = toIntegrationStaff({
       id: 'sp1',
-      title: 'Dr.',
+      is_medical_provider: true,
+      professional_title: 'CONSULTANT',
       bio: 'bio',
       is_available_for_booking: true,
       booking_buffer_minutes: 5,
@@ -65,7 +66,15 @@ describe('integration.mappers', () => {
       ratings: [{ score: 5 }],
     } as any);
     expect(Object.keys(out).sort()).toEqual(
-      ['id', 'fullName', 'title', 'bio', 'isAvailableForBooking', 'createdAt'].sort(),
+      [
+        'id',
+        'fullName',
+        'title',
+        'professionalTitle',
+        'bio',
+        'isAvailableForBooking',
+        'createdAt',
+      ].sort(),
     );
     expect(JSON.stringify(out)).not.toMatch(/password_hash|should-never-appear/);
     expect(JSON.stringify(out)).not.toMatch(/sara@example\.com|0500000000/);

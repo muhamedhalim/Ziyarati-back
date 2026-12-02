@@ -1259,6 +1259,13 @@ export class IntegrationUpsertService {
             userId,
             id,
             patch as never,
+            // A combined provider + service change is judged as the pair.
+            {
+              nextServiceIds:
+                Array.isArray(data.serviceIds) && data.serviceIds.length > 0
+                  ? (data.serviceIds as string[])
+                  : undefined,
+            },
           );
         }
 
@@ -1340,7 +1347,7 @@ export class IntegrationUpsertService {
         });
         if (!s) return null;
         return {
-          title: s.title ?? null,
+          professionalTitle: s.professional_title ?? null,
           bio: s.bio ?? null,
           isAvailableForBooking: s.is_available_for_booking,
         };

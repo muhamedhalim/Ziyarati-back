@@ -58,6 +58,12 @@ describe('default system prompts', () => {
       );
     });
 
+    it('tells the grades apart and takes them from tool data only', () => {
+      expect(prompt).toContain('LIVE FACTS COME FROM A TOOL');
+      expect(prompt).toContain('doctors and their grade (Physician <');
+      expect(prompt).toContain('Specialist < Consultant)');
+    });
+
     it('carries the clinical safety boundary', () => {
       expect(prompt).toContain('CLINICAL SAFETY');
       expect(prompt).toContain('You are not a clinician');

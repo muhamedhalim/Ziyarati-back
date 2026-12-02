@@ -206,6 +206,7 @@ describe('PublicBookingFlowService.selectDoctor', () => {
     expect(discovery.listBranchDoctors).toHaveBeenCalledWith(
       TENANT,
       'branch-1',
+      { serviceIds: ['svc-1'] },
     );
   });
 
@@ -222,6 +223,36 @@ describe('PublicBookingFlowService.selectDoctor', () => {
 
     expect(bookingContext.patchSelection).toHaveBeenCalledWith(TENANT, CONV, {
       selectedDoctorId: 'doc-1',
+      selectedStartAt: SESSION_UNSET,
+    });
+  });
+});
+
+describe('PublicBookingFlowService.selectService', () => {
+  const select = async (compatibleDoctors: string[]) => {
+    const { service, bookingContext, discovery } = build();
+    bookingContext.requireContext.mockResolvedValue({
+      tenantId: TENANT,
+      branchId: 'branch-1',
+      staffId: 'doc-1',
+      serviceIds: ['svc-1'],
+    });
+    discovery.listBranchServices.mockResolvedValue([{ id: 'svc-2' }]);
+    discovery.listBranchDoctors.mockResolvedValue(
+      compatibleDoctors.map((id) => ({ id })),
+    );
+    await service.selectService(TENANT, CONV, PRINCIPAL, ['svc-2']);
+    return bookingContext.patchSelection.mock.calls[0][2];
+  };
+
+  it('keeps a doctor who can perform the new services', async () => {
+    expect(await select(['doc-1'])).toEqual({ selectedServiceIds: ['svc-2'] });
+  });
+
+  it('clears a doctor, and their time, who cannot', async () => {
+    expect(await select(['doc-2'])).toEqual({
+      selectedServiceIds: ['svc-2'],
+      selectedDoctorId: SESSION_UNSET,
       selectedStartAt: SESSION_UNSET,
     });
   });

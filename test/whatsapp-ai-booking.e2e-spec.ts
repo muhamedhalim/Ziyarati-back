@@ -156,7 +156,6 @@ describe('WhatsApp AI booking — own-clinic discovery + server-bound customer, 
         user: { id: user.id } as User,
         // NOT NULL + globally unique (StaffService assigns it in production).
         public_slug: `dr-${randomUUID().slice(0, 12)}`,
-        title: 'Dermatologist',
         is_available_for_booking: true,
       }),
     );
@@ -279,7 +278,7 @@ describe('WhatsApp AI booking — own-clinic discovery + server-bound customer, 
     })) as any;
     expect(doctors.success).toBe(true);
     expect(doctors.doctors).toEqual([
-      expect.objectContaining({ id: clinicA.staffId, title: 'Dermatologist' }),
+      expect.objectContaining({ id: clinicA.staffId, title: null }),
     ]);
 
     // 4. Real availability.

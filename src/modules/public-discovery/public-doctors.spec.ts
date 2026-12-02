@@ -1,3 +1,4 @@
+import { ProfessionalTitle } from '../../entities/Staff/professional-title.enum';
 import { PublicDiscoveryService } from './public-discovery.service';
 import { ErrorCode } from '../../common/errors';
 
@@ -43,6 +44,9 @@ describe('PublicDiscoveryService.searchDoctors (C5)', () => {
         slug: 'dr-sara-ahmed',
         name: 'Dr. Sara Ahmed',
         title: 'Dentist',
+        professionalTitle: null,
+        professionalTitleLabel: null,
+        classifications: [],
         avatarUrl: '/api/v1/public/discovery/doctors/dr-sara-ahmed/avatar',
         clinic: { name: 'Noor', slug: 'noor' },
         specialties: [],
@@ -72,6 +76,43 @@ describe('PublicDiscoveryService.searchDoctors (C5)', () => {
     expect(sql).toMatch(/sp\.is_available_for_booking = true/);
     expect(sql).toMatch(/t\.approval_status = 'APPROVED'/);
     expect(sql).toMatch(/COALESCE\(ts\.public_booking_enabled, false\) = true/);
+  });
+
+  it('lists only bookable providers, and filters by professional grade', async () => {
+    const { service, query } = buildSearch([]);
+    await service.searchDoctors({
+      professionalTitle: ProfessionalTitle.CONSULTANT,
+    });
+    const [sql, params] = query.mock.calls[0];
+    expect(sql).toContain('sp.is_medical_provider = true OR EXISTS');
+    expect(sql).toContain('sp.professional_title::text = $7');
+    expect(params[6]).toBe('CONSULTANT');
+    const [countSql, countParams] = query.mock.calls[1];
+    expect(countSql).toContain('sp.professional_title::text = $5');
+    expect(countParams[4]).toBe('CONSULTANT');
+  });
+
+  it('shows a medical provider grade in both languages with their classifications', async () => {
+    const query = jest.fn(async (sql: string) => {
+      if (sql.includes('COUNT(*)')) return [{ total: 1 }];
+      if (sql.includes('staff_service_categories l'))
+        return [
+          { staff_id: 'staff-1', id: 'c1', name: 'Laser', parent_name: 'Skin' },
+        ];
+      if (sql.includes('FROM staff_profiles sp'))
+        return [
+          { ...DOCTOR_ROW, title: 'Consultant', professional_title: 'CONSULTANT' },
+        ];
+      return [];
+    });
+    const service = new PublicDiscoveryService({ query } as never, {} as never);
+    const [doctor] = (await service.searchDoctors({})).items;
+    expect(doctor).toMatchObject({
+      title: 'Consultant',
+      professionalTitle: 'CONSULTANT',
+      professionalTitleLabel: { en: 'Consultant', ar: 'استشاري' },
+      classifications: [{ id: 'c1', name: 'Laser', parentName: 'Skin' }],
+    });
   });
 
   it('clamps pagination bounds (pageSize capped at 24, page floors at 1)', async () => {
@@ -139,6 +180,9 @@ describe('PublicDiscoveryService.doctorDetail (C6)', () => {
         'slug',
         'name',
         'title',
+        'professionalTitle',
+        'professionalTitleLabel',
+        'classifications',
         'bio',
         'avatarUrl',
         'clinic',

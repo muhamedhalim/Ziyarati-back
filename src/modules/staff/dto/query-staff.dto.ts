@@ -1,6 +1,9 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBooleanString,
+  IsEnum,
   IsInt,
   IsOptional,
   IsString,
@@ -11,17 +14,36 @@ import {
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
+import { ProfessionalTitle } from '../../../entities/Staff/professional-title.enum';
+
 /** Filter + pagination for listing staff (always tenant-scoped). */
 export class QueryStaffDto {
   @ApiPropertyOptional({
-    description: 'Case-insensitive partial match on the staff title.',
-    example: 'derma',
+    description: 'Case-insensitive partial match on the staff name or email.',
+    example: 'sara',
     maxLength: 255,
   })
   @IsOptional()
   @IsString()
   @MaxLength(255)
   search?: string;
+
+  @ApiPropertyOptional({
+    description: 'Only medical providers holding this professional grade.',
+    enum: ProfessionalTitle,
+  })
+  @IsOptional()
+  @IsEnum(ProfessionalTitle)
+  professionalTitle?: ProfessionalTitle;
+
+  @ApiPropertyOptional({
+    description:
+      'Pass `true` for medical providers only, `false` for everyone else.',
+    example: 'true',
+  })
+  @IsOptional()
+  @IsBooleanString()
+  isMedicalProvider?: string;
 
   @ApiPropertyOptional({
     description: 'Filter by booking availability. Pass `true` or `false`.',
@@ -53,12 +75,36 @@ export class QueryStaffDto {
 
   @ApiPropertyOptional({
     description:
-      'Pass `true` to list only staff who may be booked as the provider of a NEW appointment — accounts holding the `branch_manager`, `doctor` or `nurse` role. The clinic owner, receptionists and all other roles are excluded. Combines with `role` and `branchId` as an AND. The role set is defined server-side; it is not client-configurable.',
+      'Pass `true` to list only staff who may be booked as the provider of a NEW appointment: enabled medical providers (doctors, and an owner who enabled a medical profile), branch managers and nurses. Combines with `role` and `branchId` as an AND. The rule is defined server-side.',
     example: 'true',
   })
   @IsOptional()
   @IsBooleanString()
   bookable?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Only bookable providers who can perform ALL of these services (comma-separated ids, max 50). Medical providers must hold a covering classification and, if they have assigned services, these among them; branch managers and nurses are not classified. Implies `bookable=true`.',
+    type: String,
+    example: 'c1d2e3f4-0000-4000-8000-000000000020',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.split(',').filter(Boolean) : value,
+  )
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID(undefined, { each: true })
+  serviceIds?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'Only bookable providers matching this classification: linked to it, to its main category, or to one of its subcategories. Branch managers and nurses are not classified. Implies `bookable=true`.',
+    format: 'uuid',
+  })
+  @IsOptional()
+  @IsUUID()
+  categoryId?: string;
 
   @ApiPropertyOptional({
     description: 'Page number (1-based).',

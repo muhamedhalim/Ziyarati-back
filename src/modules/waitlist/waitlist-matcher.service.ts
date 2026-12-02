@@ -5,6 +5,7 @@ import { In, Repository } from 'typeorm';
 import { WaitlistEntry } from '../../entities/Calendar&Appointments/WaitlistEntry';
 import { WaitlistState } from '../../entities/enums';
 import { AvailabilityService } from '../scheduling/availability.service';
+import { compatibleServiceIds } from '../staff/provider-eligibility';
 
 /**
  * Freed slot's identity — the (tenant-scoped) fields matching cares about.
@@ -67,12 +68,19 @@ export class WaitlistMatcherService {
     tenantId: string,
     slot: FreedSlot,
   ): Promise<WaitlistEntry[]> {
-    if (slot.serviceIds.length === 0) return [];
+    // Never offer a patient a provider the booking would then refuse.
+    const serviceIds = await compatibleServiceIds(
+      this.entries.manager,
+      tenantId,
+      slot.staffId,
+      slot.serviceIds,
+    );
+    if (serviceIds.length === 0) return [];
 
     const pool = await this.entries.find({
       where: {
         tenant: { id: tenantId },
-        service: { id: In(slot.serviceIds) },
+        service: { id: In(serviceIds) },
         state: WaitlistState.WAITING,
       },
       relations: { preferred_staff: true, preferred_branch: true },

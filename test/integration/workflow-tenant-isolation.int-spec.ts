@@ -166,7 +166,6 @@ async function buildFixture(): Promise<Fixture> {
     staffProfiles.create({
       tenant: tenantA,
       user: userA,
-      title: 'Staff A',
       public_slug: `staff-a-${uniq}`,
     } as Partial<StaffProfile>),
   );

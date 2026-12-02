@@ -196,23 +196,26 @@ export class PublicBookingFlowService {
       );
     }
 
+    const keepDoctor =
+      !ctx.staffId ||
+      (
+        await this.discovery.listBranchDoctors(ctx.tenantId, ctx.branchId, {
+          serviceIds,
+        })
+      ).some((d) => d.id === ctx.staffId);
+
     await this.bookingContext.patchSelection(
       guestTenantId,
       conversationId,
-      servicesSelectedPatch(serviceIds),
+      servicesSelectedPatch(serviceIds, keepDoctor),
     );
   }
 
   /**
-   * FR-P003 — deliberately `listBranchDoctors` (branch-only), the EXACT
-   * predicate the AI conversational flow's own `list_branch_doctors`/
-   * `select_doctor` use (`ai-tool-dispatch.service.ts`). An earlier version
-   * of this method filtered further by `staff_services` linkage, which
-   * neither the AI flow nor `AppointmentsService.create` itself enforces —
-   * that made this flow refuse a doctor selection the other path, and the
-   * real write path, would both accept. Reusing the identical predicate is
-   * what FR-P003 ("neither path can book something the other would refuse")
-   * requires.
+   * FR-P003 — the same `listBranchDoctors` call the AI conversational flow's
+   * `list_branch_doctors` / `select_doctor` make, narrowed to the selected
+   * services by the rule `AppointmentsService.create` enforces. Neither path can
+   * offer a provider the write would refuse.
    */
   async listDoctors(
     guestTenantId: string,
@@ -225,7 +228,9 @@ export class PublicBookingFlowService {
       principal,
       'service',
     );
-    return this.discovery.listBranchDoctors(ctx.tenantId, ctx.branchId);
+    return this.discovery.listBranchDoctors(ctx.tenantId, ctx.branchId, {
+      serviceIds: ctx.serviceIds,
+    });
   }
 
   async selectDoctor(
@@ -243,10 +248,11 @@ export class PublicBookingFlowService {
     const doctors = await this.discovery.listBranchDoctors(
       ctx.tenantId,
       ctx.branchId,
+      { serviceIds: ctx.serviceIds },
     );
     if (!doctors.some((d) => d.id === staffId)) {
       throw this.unprocessable(
-        'That doctor does not work at the selected branch.',
+        'That doctor is not available for the selected services at this branch.',
       );
     }
 

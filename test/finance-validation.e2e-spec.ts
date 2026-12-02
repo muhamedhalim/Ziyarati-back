@@ -410,7 +410,6 @@ describe('Finance — validation sweep (spec 018 T128)', () => {
             public_slug: `stf-${randomUUID().slice(0, 8)}`,
             tenant: { id: owner.tenantId } as Tenant,
             user: { id: user.id } as User,
-            title: 'Val',
             is_available_for_booking: true,
           }),
         )

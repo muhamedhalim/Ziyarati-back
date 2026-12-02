@@ -4,6 +4,7 @@ import { generatePolicyPassword } from '../../common/validators/password-policy'
 import {
   DataSource,
   EntityManager,
+  FindOptionsWhere,
   ILike,
   In,
   IsNull,
@@ -13,6 +14,8 @@ import {
 
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { StaffService as StaffServiceEntity } from '../../entities/Staff/StaffService';
+import { StaffServiceCategory } from '../../entities/Staff/StaffServiceCategory';
+import { ProfessionalTitle } from '../../entities/Staff/professional-title.enum';
 import { BranchUser } from '../../entities/Multi Branch/BranchUser';
 import { User } from '../../entities/Auth&RBAC/User';
 import { Role } from '../../entities/Auth&RBAC/Role';
@@ -34,10 +37,25 @@ import { UpdateStaffDto } from './dto/update-staff.dto';
 import { QueryStaffDto } from './dto/query-staff.dto';
 import { AssignServicesDto } from './dto/assign-services.dto';
 import { AssignBranchesDto } from './dto/assign-branches.dto';
+import { CreateStaffWithNewUserDto } from './dto/create-staff-with-new-user.dto';
 import {
-  CreateStaffWithNewUserDto,
-  isTitleRequired,
-} from './dto/create-staff-with-new-user.dto';
+  AssignClassificationsDto,
+  UpsertOwnMedicalProfileDto,
+} from './dto/medical-profile.dto';
+import {
+  assertSelectableCategories,
+  loadClassifications,
+  medicalProfileNotAllowed,
+  medicalProfileRequired,
+  type MedicalProfileChange,
+  NO_MEDICAL_PROFILE,
+  replaceClassifications,
+  resolveMedicalProfileChange,
+  type StaffClassification,
+  touchesMedicalProfile,
+} from './staff-medical-profile';
+import { findProviderIds } from './provider-eligibility';
+import { containsPattern } from '../../common/utils/like.util';
 
 import {
   joinServiceCategory,
@@ -51,7 +69,6 @@ import { EmailService } from '../email/email.service';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import {
   APPOINTMENT_BOOKABLE_STAFF_ROLES,
-  APPOINTMENT_EMPLOYEE_ROLES,
   CUSTOM_ROLE_SENTINEL,
   OWNERSHIP_SCOPED_PERMISSIONS,
   PERMISSION,
@@ -71,6 +88,15 @@ export interface StaffRoleDetail {
   isCustom: boolean;
   /** Present only when `isCustom` — the exact permission slugs it grants. */
   permissionSlugs?: string[];
+}
+
+/** The owner's own medical profile, as read and written by `me/medical-profile`. */
+export interface OwnMedicalProfile {
+  staffId: string | null;
+  isMedicalProvider: boolean;
+  professionalTitle: ProfessionalTitle | null;
+  isAvailableForBooking: boolean;
+  classifications: StaffClassification[];
 }
 
 /** Role snapshot recorded in the audit trail — see `StaffService.auditRoleChange`. */
@@ -147,6 +173,8 @@ export class StaffService {
     private readonly usage: UsageService,
     private readonly email: EmailService,
     private readonly branchScope: BranchScopeService,
+    @InjectRepository(StaffServiceCategory)
+    private readonly staffCategories: Repository<StaffServiceCategory>,
   ) {}
 
   /** Roles this tenant may assign to staff — backs the Add Staff role selector. */
@@ -442,6 +470,17 @@ export class StaffService {
       this.storage.assertAvatarKey(dto.avatarStorageKey, tenantId);
     }
 
+    // Pure validation first: a doctor without a complete medical profile (or a
+    // profile on a role that cannot hold one) fails before anything starts.
+    const targetSlug = catalogueRole?.slug ?? CUSTOM_ROLE_SENTINEL;
+    const medical = resolveMedicalProfileChange({
+      roleSlugs: [targetSlug],
+      becomingDoctor: targetSlug === (ROLE.DOCTOR as string),
+      leavingDoctor: false,
+      current: NO_MEDICAL_PROFILE,
+      input: dto,
+    });
+
     const temporaryPassword = generatePolicyPassword(); // 16 chars, meets the password policy
 
     let assignedRole!: Role;
@@ -501,8 +540,10 @@ export class StaffService {
           manager.getRepository(StaffProfile).create({
             tenant: { id: tenantId } as Tenant,
             user: { id: user.id } as User,
-            // A receptionist has no public job title: ignore any value sent.
-            title: isTitleRequired(assignedRole.slug) ? dto.title : undefined,
+            is_medical_provider:
+              medical.kind === 'set' && medical.isMedicalProvider,
+            professional_title:
+              medical.kind === 'set' ? medical.professionalTitle : null,
             bio: dto.bio,
             avatar_storage_key: dto.avatarStorageKey,
             employee_number: dto.employeeNumber?.trim() || null,
@@ -512,6 +553,15 @@ export class StaffService {
             public_slug: publicSlug,
           }),
         );
+
+        if (medical.kind === 'set' && medical.classificationIds?.length) {
+          await replaceClassifications(
+            manager,
+            tenantId,
+            profile.id,
+            medical.classificationIds,
+          );
+        }
 
         if (dto.branchIds?.length) {
           const found = await manager.getRepository(Branch).find({
@@ -645,9 +695,20 @@ export class StaffService {
   ) {
     const where: Record<string, unknown> = { tenant: { id: tenantId } };
 
-    if (query.search) where.title = ILike(`%${query.search}%`);
     if (query.isAvailable !== undefined) {
       where.is_available_for_booking = query.isAvailable === 'true';
+    }
+    if (query.isMedicalProvider !== undefined) {
+      where.is_medical_provider = query.isMedicalProvider === 'true';
+    }
+    if (query.professionalTitle) {
+      // Only an enabled provider has a grade; asking for non-providers WITH a
+      // grade matches nobody.
+      if (query.isMedicalProvider === 'false') {
+        return { data: [], total: 0, page: query.page, limit: query.limit };
+      }
+      where.is_medical_provider = true;
+      where.professional_title = query.professionalTitle;
     }
 
     // Branch and role filters both narrow down to a set of allowed user ids;
@@ -697,25 +758,10 @@ export class StaffService {
     // slug shared by other tenants can never leak a staff member across
     // tenants.
     //
-    // `bookable=true` narrows the role filter to the roles that may be booked
-    // as an appointment's provider (APPOINTMENT_EMPLOYEE_ROLES). It is
-    // an AND with an explicit `role`: asking for `role=receptionist&bookable=
-    // true` yields nothing rather than letting either filter widen the other.
-    let roleSlugs: string[] | null = query.role ? [query.role] : null;
-    if (query.bookable === 'true') {
-      roleSlugs = roleSlugs
-        ? roleSlugs.filter((slug) =>
-            (APPOINTMENT_EMPLOYEE_ROLES as readonly string[]).includes(slug),
-          )
-        : [...APPOINTMENT_EMPLOYEE_ROLES];
-    }
-    if (roleSlugs !== null) {
-      if (roleSlugs.length === 0) {
-        return { data: [], total: 0, page: query.page, limit: query.limit };
-      }
+    if (query.role) {
       const roleLinks = await this.userRoles.find({
         where: {
-          role: { slug: In(roleSlugs) },
+          role: { slug: query.role },
           user: { tenant: { id: tenantId } },
         },
         relations: { user: true },
@@ -734,8 +780,25 @@ export class StaffService {
       where.user = { id: In(allowedUserIds) };
     }
 
+    // Provider filters AND with everything above, and apply the same rule the
+    // booking write enforces, so the picker never offers a refused provider.
+    if (
+      query.bookable === 'true' ||
+      query.serviceIds?.length ||
+      query.categoryId
+    ) {
+      const providerIds = await findProviderIds(this.staff.manager, tenantId, {
+        serviceIds: query.serviceIds,
+        categoryId: query.categoryId,
+      });
+      if (providerIds.length === 0) {
+        return { data: [], total: 0, page: query.page, limit: query.limit };
+      }
+      where.id = In(providerIds);
+    }
+
     const [data, total] = await this.staff.findAndCount({
-      where,
+      where: this.withNameSearch(where, query.search),
       relations: { user: true },
       order: { created_at: 'DESC', id: 'DESC' }, // id = stable-pagination tiebreaker
       skip: (query.page - 1) * query.limit,
@@ -746,11 +809,48 @@ export class StaffService {
       data.map((profile) => this.withResolvedAvatar(profile, tenantId)),
     );
     return {
-      data: await this.withRoleDetail(data),
+      data: await this.withClassifications(
+        await this.withRoleDetail(data),
+        tenantId,
+      ),
       total,
       page: query.page,
       limit: query.limit,
     };
+  }
+
+  /** `search` matches the linked account's name OR email, on top of every other filter. */
+  private withNameSearch(
+    where: Record<string, unknown>,
+    search: string | undefined,
+  ): FindOptionsWhere<StaffProfile> | FindOptionsWhere<StaffProfile>[] {
+    if (!search) return where as FindOptionsWhere<StaffProfile>;
+    const user = (where.user ?? {}) as Record<string, unknown>;
+    const pattern = ILike(containsPattern(search));
+    return ['full_name', 'email'].map(
+      (column) =>
+        ({
+          ...where,
+          user: { ...user, [column]: pattern },
+        }) as FindOptionsWhere<StaffProfile>,
+    );
+  }
+
+  /** Attaches each medical provider's classifications (one query per page). */
+  private async withClassifications<T extends StaffProfile>(
+    profiles: T[],
+    tenantId: string,
+  ): Promise<(T & { classifications: StaffClassification[] })[]> {
+    const byStaff = await loadClassifications(
+      this.staffCategories,
+      tenantId,
+      profiles.filter((p) => p.is_medical_provider).map((p) => p.id),
+    );
+    return profiles.map((profile) =>
+      Object.assign(profile, {
+        classifications: byStaff.get(profile.id) ?? [],
+      }),
+    );
   }
 
   /**
@@ -792,6 +892,23 @@ export class StaffService {
     }
   }
 
+  /**
+   * Removing a staff member also removes the ACCOUNT, and an owner's staff row
+   * is only their optional medical profile: it is switched off, never removed.
+   */
+  private async assertNotOwnerProfile(
+    tenantId: string,
+    userId: string,
+  ): Promise<void> {
+    const roles = await this.rolesService.listUserRoles(userId, tenantId);
+    if (!roles.some((role) => (role.slug as RoleSlug) === ROLE.OWNER)) return;
+    throw new AppError(ErrorCode.CONFLICT, {
+      message:
+        "The owner's profile is managed from the owner medical profile; disable it there",
+      publicContext: { reason: 'OWNER_PROFILE_USE_DISABLE' },
+    });
+  }
+
   private async loadProfile(
     tenantId: string,
     id: string,
@@ -814,7 +931,10 @@ export class StaffService {
   async findOne(tenantId: string, id: string): Promise<StaffProfile> {
     const profile = await this.loadProfile(tenantId, id);
     await this.withResolvedAvatar(profile, tenantId);
-    const [decorated] = await this.withRoleDetail([profile]);
+    const [decorated] = await this.withClassifications(
+      await this.withRoleDetail([profile]),
+      tenantId,
+    );
     return decorated;
   }
 
@@ -844,8 +964,22 @@ export class StaffService {
     actorUserId?: string,
   ): Promise<StaffProfile> {
     const profile = await this.loadProfile(tenantId, id);
+    // Authorisation and the medical profile are both validated before the first
+    // write, so a refused request changes nothing.
+    const heldRoles = await this.rolesForUpdate(
+      tenantId,
+      profile,
+      dto,
+      callerPermissions,
+      actorUserId,
+    );
+    const medical = await this.planMedicalProfileUpdate(
+      tenantId,
+      profile,
+      dto,
+      heldRoles.map((r) => r.slug),
+    );
 
-    if (dto.title !== undefined) profile.title = dto.title;
     if (dto.bio !== undefined) profile.bio = dto.bio;
     // null (not undefined) so TypeORM actually clears the column.
     if (dto.employeeNumber !== undefined) {
@@ -912,12 +1046,15 @@ export class StaffService {
       await this.changeRole(
         tenantId,
         profile,
+        heldRoles,
         dto.roleSlug,
         dto.permissionSlugs,
         callerPermissions,
         actorUserId,
       );
     }
+
+    await this.applyMedicalProfile(tenantId, id, medical);
 
     // Public-booking exclusion (write-time invariant) — run AFTER any role
     // change above, so "switch this profile TO nurse" always wins even when
@@ -933,6 +1070,297 @@ export class StaffService {
   }
 
   /**
+   * The account's current roles, read only when the request needs them. A role
+   * change is authorised here: `staff.manage`, never one's own role (F-39), and
+   * never an owner/super_admin account.
+   */
+  private async rolesForUpdate(
+    tenantId: string,
+    profile: StaffProfile,
+    dto: UpdateStaffDto,
+    callerPermissions: string[],
+    actorUserId?: string,
+  ): Promise<Role[]> {
+    const changesRole = dto.roleSlug !== undefined;
+    if (!changesRole && !touchesMedicalProfile(dto)) return [];
+    if (changesRole) {
+      if (!callerPermissions.includes(PERMISSION.STAFF_MANAGE)) {
+        throw new AppError(ErrorCode.FORBIDDEN, {
+          message: "Changing a staff member's role requires staff.manage",
+        });
+      }
+      // F-39: nobody changes their own role (self-promotion, or a demotion that strands a clinic).
+      if (actorUserId && actorUserId === profile.user.id) {
+        throw new AppError(ErrorCode.FORBIDDEN, {
+          message: 'You cannot change your own role',
+        });
+      }
+    }
+    const roles = profile.user
+      ? await this.rolesService.listUserRoles(profile.user.id, tenantId)
+      : [];
+    const protectedHeld = changesRole
+      ? roles.find((r) =>
+          ([ROLE.SUPER_ADMIN, ROLE.OWNER] as RoleSlug[]).includes(
+            r.slug as RoleSlug,
+          ),
+        )
+      : undefined;
+    if (protectedHeld) {
+      throw new AppError(ErrorCode.FORBIDDEN, {
+        message: `Cannot change role for a "${protectedHeld.slug}" account`,
+      });
+    }
+    return roles;
+  }
+
+  private async planMedicalProfileUpdate(
+    tenantId: string,
+    profile: StaffProfile,
+    dto: UpdateStaffDto,
+    held: string[],
+  ): Promise<MedicalProfileChange> {
+    if (dto.roleSlug === undefined && !touchesMedicalProfile(dto)) {
+      return { kind: 'keep' };
+    }
+    const next = dto.roleSlug === undefined ? held : [dto.roleSlug];
+    const wasDoctor = held.includes(ROLE.DOCTOR);
+    const willBeDoctor = next.includes(ROLE.DOCTOR);
+    const links = await loadClassifications(this.staffCategories, tenantId, [
+      profile.id,
+    ]);
+    const change = resolveMedicalProfileChange({
+      roleSlugs: next,
+      becomingDoctor: willBeDoctor && !wasDoctor,
+      leavingDoctor: wasDoctor && !willBeDoctor,
+      current: {
+        isMedicalProvider: !!profile.is_medical_provider,
+        professionalTitle: profile.professional_title ?? null,
+        classificationCount: links.get(profile.id)?.length ?? 0,
+      },
+      input: dto,
+    });
+    if (change.kind === 'set' && change.classificationIds) {
+      await assertSelectableCategories(
+        this.dataSource.manager,
+        tenantId,
+        change.classificationIds,
+      );
+    }
+    return change;
+  }
+
+  private async applyMedicalProfile(
+    tenantId: string,
+    staffId: string,
+    change: MedicalProfileChange,
+  ): Promise<void> {
+    if (change.kind === 'keep') return;
+    await this.dataSource.transaction(async (manager) => {
+      await manager.getRepository(StaffProfile).update(
+        { id: staffId, tenant: { id: tenantId } },
+        change.kind === 'clear'
+          ? { is_medical_provider: false, professional_title: null }
+          : {
+              is_medical_provider: change.isMedicalProvider,
+              professional_title: change.professionalTitle,
+            },
+      );
+      if (change.kind === 'clear') {
+        await manager
+          .getRepository(StaffServiceCategory)
+          .delete({ staff: { id: staffId }, tenant: { id: tenantId } });
+      } else if (change.classificationIds) {
+        await replaceClassifications(
+          manager,
+          tenantId,
+          staffId,
+          change.classificationIds,
+        );
+      }
+    });
+  }
+
+  // ───────────────────────────── Classifications ─────────────────────────── //
+
+  /** Replaces a medical provider's classifications. */
+  async assignClassifications(
+    tenantId: string,
+    staffId: string,
+    dto: AssignClassificationsDto,
+  ): Promise<StaffProfile> {
+    const profile = await this.loadProfile(tenantId, staffId);
+    if (!profile.is_medical_provider) throw medicalProfileNotAllowed();
+    if (!dto.classificationIds.length) throw medicalProfileRequired();
+    await this.dataSource.transaction((manager) =>
+      replaceClassifications(manager, tenantId, staffId, dto.classificationIds),
+    );
+    return this.findOne(tenantId, staffId);
+  }
+
+  async listClassifications(
+    tenantId: string,
+    staffId: string,
+  ): Promise<StaffClassification[]> {
+    await this.loadProfile(tenantId, staffId); // tenant ownership
+    const links = await loadClassifications(this.staffCategories, tenantId, [
+      staffId,
+    ]);
+    return links.get(staffId) ?? [];
+  }
+
+  // ──────────────────────── Owner medical profile ────────────────────────── //
+
+  private async ownerRoleSlugs(
+    tenantId: string,
+    userId: string,
+  ): Promise<string[]> {
+    const slugs: string[] = (
+      await this.rolesService.listUserRoles(userId, tenantId)
+    ).map((r) => r.slug);
+    if (!slugs.includes(ROLE.OWNER)) {
+      throw new AppError(ErrorCode.FORBIDDEN, {
+        message: 'Only the clinic owner manages this profile',
+      });
+    }
+    return slugs;
+  }
+
+  /** The owner's single staff row, including one that was soft-deleted. */
+  private findProfileOfUser(
+    tenantId: string,
+    userId: string,
+  ): Promise<StaffProfile | null> {
+    return this.staff.findOne({
+      where: { user: { id: userId }, tenant: { id: tenantId } },
+      withDeleted: true,
+    });
+  }
+
+  private async toOwnMedicalProfile(
+    tenantId: string,
+    profile: StaffProfile | null,
+  ): Promise<OwnMedicalProfile> {
+    if (!profile || profile.deleted_at) {
+      return {
+        staffId: null,
+        isMedicalProvider: false,
+        professionalTitle: null,
+        isAvailableForBooking: false,
+        classifications: [],
+      };
+    }
+    const links = await loadClassifications(this.staffCategories, tenantId, [
+      profile.id,
+    ]);
+    return {
+      staffId: profile.id,
+      isMedicalProvider: profile.is_medical_provider,
+      professionalTitle: profile.professional_title ?? null,
+      isAvailableForBooking: profile.is_available_for_booking,
+      classifications: links.get(profile.id) ?? [],
+    };
+  }
+
+  async getOwnMedicalProfile(
+    tenantId: string,
+    userId: string,
+  ): Promise<OwnMedicalProfile> {
+    await this.ownerRoleSlugs(tenantId, userId);
+    return this.toOwnMedicalProfile(
+      tenantId,
+      await this.findProfileOfUser(tenantId, userId),
+    );
+  }
+
+  /**
+   * Turns the owner's own medical profile on or off. It extends the account the
+   * owner already has (one `staff_profiles` row per user), so no user, seat or
+   * role is created or changed.
+   */
+  async upsertOwnMedicalProfile(
+    tenantId: string,
+    userId: string,
+    dto: UpsertOwnMedicalProfileDto,
+  ): Promise<OwnMedicalProfile> {
+    const roleSlugs = await this.ownerRoleSlugs(tenantId, userId);
+    const existing = await this.findProfileOfUser(tenantId, userId);
+    if (!existing && !dto.enabled) {
+      return this.toOwnMedicalProfile(tenantId, null);
+    }
+    const links = existing
+      ? await loadClassifications(this.staffCategories, tenantId, [existing.id])
+      : null;
+    const change = resolveMedicalProfileChange({
+      roleSlugs,
+      becomingDoctor: false,
+      leavingDoctor: false,
+      current: {
+        isMedicalProvider: !!existing?.is_medical_provider,
+        professionalTitle: existing?.professional_title ?? null,
+        classificationCount: (existing && links?.get(existing.id)?.length) || 0,
+      },
+      input: {
+        isMedicalProvider: dto.enabled,
+        professionalTitle: dto.professionalTitle,
+        classificationIds: dto.classificationIds,
+      },
+    });
+    if (change.kind !== 'set') throw medicalProfileNotAllowed();
+
+    // Booking availability is what the schedule and booking engine read, so a
+    // freshly enabled owner is bookable unless they say otherwise.
+    const available = !dto.enabled
+      ? false
+      : (dto.isAvailableForBooking ??
+        (existing?.is_medical_provider
+          ? existing.is_available_for_booking
+          : true));
+    const fields = {
+      is_medical_provider: change.isMedicalProvider,
+      professional_title: change.professionalTitle,
+      is_available_for_booking: available,
+    };
+    const staffId = await this.dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(StaffProfile);
+      let id = existing?.id;
+      if (id) {
+        if (existing?.deleted_at) await repo.restore({ id });
+        await repo.update({ id, tenant: { id: tenantId } }, fields);
+      } else {
+        const user = await manager
+          .getRepository(User)
+          .findOne({ where: { id: userId } });
+        const created = await repo.save(
+          repo.create({
+            ...fields,
+            tenant: { id: tenantId } as Tenant,
+            user: { id: userId } as User,
+            public_slug: await this.generatePublicSlug(user?.full_name),
+          }),
+        );
+        id = created.id;
+      }
+      if (change.classificationIds) {
+        await replaceClassifications(
+          manager,
+          tenantId,
+          id,
+          change.classificationIds,
+        );
+      }
+      return id;
+    });
+
+    return this.toOwnMedicalProfile(
+      tenantId,
+      await this.staff.findOne({
+        where: { id: staffId, tenant: { id: tenantId } },
+      }),
+    );
+  }
+
+  /**
    * Reassigns an existing staff member's role — generalizes the "replace
    * whatever role(s) the account holds" semantics StaffAccessService.grant()
    * uses for the fixed receptionist case to any assignable role (including
@@ -940,7 +1368,8 @@ export class StaffService {
    * controller already requires: role/permission changes are more sensitive
    * than a title/bio edit (mirrors how the dashboard-access endpoints, which
    * also change roles, require `staff.manage` rather than `staff.update`).
-   * Refuses to touch a super_admin/owner account.
+   * Authorisation (including the refusal to touch a super_admin/owner account)
+   * has already happened in {@link rolesForUpdate}.
    *
    * Everything that mutates state — synthesizing/reusing the custom role,
    * reassigning `user_roles`, and deleting an orphaned custom role the
@@ -953,38 +1382,13 @@ export class StaffService {
   private async changeRole(
     tenantId: string,
     profile: StaffProfile,
+    currentRoles: Role[],
     roleSlug: string,
     permissionSlugs: string[] | undefined,
     callerPermissions: string[],
     actorUserId?: string,
   ): Promise<void> {
-    if (!callerPermissions.includes(PERMISSION.STAFF_MANAGE)) {
-      throw new AppError(ErrorCode.FORBIDDEN, {
-        message: "Changing a staff member's role requires staff.manage",
-      });
-    }
-
     const userId = profile.user.id;
-    // F-39: nobody changes their own role (self-promotion, or a demotion that strands a clinic).
-    if (actorUserId && actorUserId === userId) {
-      throw new AppError(ErrorCode.FORBIDDEN, {
-        message: 'You cannot change your own role',
-      });
-    }
-    const currentRoles = await this.rolesService.listUserRoles(
-      userId,
-      tenantId,
-    );
-    const protectedHeld = currentRoles.find((r) =>
-      ([ROLE.SUPER_ADMIN, ROLE.OWNER] as RoleSlug[]).includes(
-        r.slug as RoleSlug,
-      ),
-    );
-    if (protectedHeld) {
-      throw new AppError(ErrorCode.FORBIDDEN, {
-        message: `Cannot change role for a "${protectedHeld.slug}" account`,
-      });
-    }
 
     // Resolve/validate BEFORE the transaction (pure reads/checks) — a doomed
     // request fails fast without ever opening one.
@@ -1156,6 +1560,9 @@ export class StaffService {
     active: boolean,
   ): Promise<StaffProfile> {
     const profile = await this.loadProfile(tenantId, id);
+    if (!active && profile.user) {
+      await this.assertNotOwnerProfile(tenantId, profile.user.id);
+    }
     // Public-booking exclusion (write-time invariant) — this is a
     // single-purpose, explicit activation endpoint, so an excluded role
     // gets a clear 422 rather than the silent narrowing `create`/
@@ -1185,7 +1592,10 @@ export class StaffService {
   async remove(tenantId: string, id: string, actorId?: string): Promise<void> {
     const profile = await this.loadProfile(tenantId, id);
     const userId = profile.user?.id;
-    if (userId) await this.assertAccountRemovable(tenantId, userId, actorId);
+    if (userId) {
+      await this.assertAccountRemovable(tenantId, userId, actorId);
+      await this.assertNotOwnerProfile(tenantId, userId);
+    }
     // The `max_users` seat cap counts live `users` rows (see
     // UsageService.assertUserSeatWithinLimit), not staff profiles. Removing
     // only the profile used to leave the account live, so the seat was never
@@ -1268,9 +1678,7 @@ export class StaffService {
         existing.map((e) => e.service.id),
       );
       const removable = existing.filter(
-        (e) =>
-          offerableExisting.has(e.service.id) ||
-          !e.service.is_active, // inactive services were always replaced
+        (e) => offerableExisting.has(e.service.id) || !e.service.is_active, // inactive services were always replaced
       );
       if (removable.length) await repo.remove(removable);
 

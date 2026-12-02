@@ -37,6 +37,7 @@ import { Role } from '../src/entities/Auth&RBAC/Role';
 import { UserRole } from '../src/entities/Auth&RBAC/UserRole';
 import { Customer } from '../src/entities/CRM/Customer';
 import { StaffProfile } from '../src/entities/Staff/StaffProfile';
+import { PHYSICIAN_PROFILE } from './utils/medical-profile';
 import { StaffSchedule } from '../src/entities/Staff/StaffSchedule';
 import { WorkingHour } from '../src/entities/Staff/WorkingHour';
 import { Service } from '../src/entities/Services/Service';
@@ -139,8 +140,8 @@ describe('Activity Log — receptionist → owner workflow (HTTP e2e)', () => {
         public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
         tenant: { id: tenantId } as Tenant,
         user: { id: doctorUser.id } as User,
-        title: 'Dentist',
         is_available_for_booking: true,
+        ...PHYSICIAN_PROFILE,
       }),
     );
 

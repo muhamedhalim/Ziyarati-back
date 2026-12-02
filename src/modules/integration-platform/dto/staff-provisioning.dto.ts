@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   IsArray,
   IsEmail,
+  IsEnum,
   IsIn,
   IsInt,
   IsOptional,
@@ -14,6 +15,7 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
+import { ProfessionalTitle } from '../../../entities/Staff/professional-title.enum';
 import { STAFF_PROVISIONING_STATUS } from '../integration-platform.constants';
 
 /** Filter + pagination for the staff provisioning review queue. */
@@ -60,6 +62,25 @@ export class ApproveStaffProvisioningDto {
   @IsString()
   @MaxLength(60)
   roleSlug!: string;
+
+  @ApiPropertyOptional({
+    description: 'Professional grade (required when the role is `doctor`).',
+    enum: ProfessionalTitle,
+  })
+  @IsOptional()
+  @IsEnum(ProfessionalTitle)
+  professionalTitle?: ProfessionalTitle;
+
+  @ApiPropertyOptional({
+    description: 'Classification ids (required when the role is `doctor`).',
+    format: 'uuid',
+    isArray: true,
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID('4', { each: true })
+  classificationIds?: string[];
 
   @ApiPropertyOptional({ description: 'Override the proposed login email.' })
   @IsOptional()

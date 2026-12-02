@@ -114,7 +114,6 @@ describe('Treasury — HTTP e2e (spec 018 T070)', () => {
         public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
         tenant: { id: tenantId } as Tenant,
         user: { id: docUser.id } as User,
-        title: `Doc ${slot}`,
         is_available_for_booking: true,
       }),
     );

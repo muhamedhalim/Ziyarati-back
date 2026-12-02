@@ -112,6 +112,12 @@ export enum ErrorCode {
   /** A VARIABLE-priced service was selected for booking — no booking-time pricing mechanism exists yet (AD-11: blocked, not built); a zero price is never snapshotted. */
   VARIABLE_PRICING_UNSUPPORTED = 'VARIABLE_PRICING_UNSUPPORTED',
 
+  /**
+   * The medical provider cannot perform the booked service(s).
+   * `context.reason`: `CLASSIFICATION_MISMATCH` | `SERVICE_NOT_ASSIGNED`.
+   */
+  PROVIDER_NOT_COMPATIBLE = 'PROVIDER_NOT_COMPATIBLE',
+
   // ── Scheduling / booking ──────────────────────────────────────────────
   /**
    * The availability engine refused the requested window for the selected
@@ -418,6 +424,11 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
     status: HttpStatus.UNPROCESSABLE_ENTITY,
     message:
       'This service uses variable pricing, which cannot be booked online yet. Please arrange this booking directly with the clinic.',
+  },
+
+  [ErrorCode.PROVIDER_NOT_COMPATIBLE]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message: 'This provider cannot perform the selected service(s).',
   },
 
   [ErrorCode.STAFF_NOT_AVAILABLE]: {

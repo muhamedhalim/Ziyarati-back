@@ -1,5 +1,6 @@
 import { AiToolDefinition } from '../providers/ai-provider.interface';
 import { PERMISSION, PermissionSlug } from '../../../rbac/rbac.constants';
+import { PROVIDER_FILTER_PARAMETERS } from './provider-filter-args';
 
 /** Canonical tool names — shared by the schemas and the dispatcher switch. */
 export const AI_TOOL = {
@@ -381,7 +382,7 @@ export const AI_TOOLS: AiToolDefinition[] = [
   {
     name: AI_TOOL.LIST_CLINIC_DOCTORS,
     description:
-      "List THIS clinic's doctors, with their title, bio and specialties. OMIT branchId to answer a general 'who are your doctors?' / 'do you have a specialist for X?' across every branch — do NOT ask which branch first just to answer that. Pass branchId (from list_clinic_branches) only once you actually need branch-scoped doctors, e.g. right before check_availability.",
+      "List THIS clinic's providers, with professional title, classifications, bio and specialties. OMIT branchId to answer a general 'who are your doctors?' / 'do you have a specialist for X?' across every branch — do NOT ask which branch first just to answer that. Pass branchId (from list_clinic_branches) only once you actually need branch-scoped doctors, e.g. right before check_availability.",
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -391,6 +392,7 @@ export const AI_TOOLS: AiToolDefinition[] = [
           description:
             'Branch UUID from list_clinic_branches. Omit for a clinic-wide list.',
         },
+        ...PROVIDER_FILTER_PARAMETERS,
       },
       required: [],
     },

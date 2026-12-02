@@ -33,7 +33,6 @@ import {
 } from '../../entities/enums';
 import { AppError, ErrorCode } from '../../common/errors';
 import { PERMISSION, ROLE } from '../../rbac/rbac.constants';
-import { UserRole } from '../../entities/Auth&RBAC/UserRole';
 import {
   createMockRepository,
   createMockEntityManager,
@@ -268,34 +267,37 @@ describe('AppointmentsService', () => {
     });
 
     describe('requireBookableStaff (dashboard POST /appointments)', () => {
-      const staffWithUser = {
+      const medical = {
         id: 's1',
         is_available_for_booking: true,
-        user: { id: 'u-staff' },
+        is_medical_provider: true,
       };
+      const compatibility = (classified: boolean, assigned: boolean) =>
+        manager.query.mockImplementation(async (sql: string) =>
+          sql.includes('AS classified') ? [{ classified, assigned }] : [],
+        );
+      /** Only the provider-rule statements; booking issues others too. */
+      const providerQueries = () =>
+        manager.query.mock.calls.filter((c: unknown[]) =>
+          /AS classified|pe_r\.slug/.test(String(c[0])),
+        );
 
-      it('books a staff member whose account holds an appointment-eligible role', async () => {
+      it('books a branch manager or nurse found eligible by the shared rule', async () => {
         primeValidRefs();
-        repo(StaffProfile).findOne.mockResolvedValue(staffWithUser);
-        repo(UserRole).exists.mockResolvedValue(true);
+        manager.query.mockResolvedValue([{ '?column?': 1 }]);
 
         await service.create(TENANT, USER, dto, { requireBookableStaff: true });
 
-        // Matched through THIS staff member's own user, inside THIS tenant,
-        // against exactly the appointment-eligible role slugs.
-        expect(repo(UserRole).exists).toHaveBeenCalledWith({
-          where: {
-            user: { id: 'u-staff', tenant: { id: TENANT } },
-            role: { slug: In([ROLE.BRANCH_MANAGER, ROLE.DOCTOR, ROLE.NURSE]) },
-          },
-        });
+        expect(manager.query).toHaveBeenCalledWith(
+          expect.stringContaining("pe_r.slug IN ('branch_manager', 'nurse')"),
+          ['s1', TENANT],
+        );
         expect(repo(Appointment).save).toHaveBeenCalled();
       });
 
       it('rejects a receptionist (or any other role) BEFORE availability, quota or insert', async () => {
         primeValidRefs();
-        repo(StaffProfile).findOne.mockResolvedValue(staffWithUser);
-        repo(UserRole).exists.mockResolvedValue(false);
+        manager.query.mockResolvedValue([]);
 
         await expect(
           service.create(TENANT, USER, dto, { requireBookableStaff: true }),
@@ -306,26 +308,47 @@ describe('AppointmentsService', () => {
         expect(repo(Appointment).save).not.toHaveBeenCalled();
       });
 
-      it('rejects a staff profile that has no linked account (fail closed)', async () => {
+      it('books a compatible medical provider with the compatibility check only', async () => {
         primeValidRefs();
-        repo(StaffProfile).findOne.mockResolvedValue({
-          id: 's1',
-          is_available_for_booking: true,
-        });
+        repo(StaffProfile).findOne.mockResolvedValue(medical);
+        compatibility(true, true);
 
-        await expect(
-          service.create(TENANT, USER, dto, { requireBookableStaff: true }),
-        ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
-        expect(repo(UserRole).exists).not.toHaveBeenCalled();
-        expect(repo(Appointment).save).not.toHaveBeenCalled();
+        await service.create(TENANT, USER, dto, { requireBookableStaff: true });
+
+        expect(providerQueries()).toEqual([
+          [expect.stringContaining('AS classified'), ['s1', TENANT, ['svc1']]],
+        ]);
+        expect(repo(Appointment).save).toHaveBeenCalled();
       });
+
+      it.each([
+        [false, true, 'CLASSIFICATION_MISMATCH'],
+        [true, false, 'SERVICE_NOT_ASSIGNED'],
+        [false, false, 'CLASSIFICATION_MISMATCH'],
+      ])(
+        'refuses an incompatible medical provider from ANY caller (%s, %s)',
+        async (classified, assigned, reason) => {
+          primeValidRefs();
+          repo(StaffProfile).findOne.mockResolvedValue(medical);
+          compatibility(classified, assigned);
+
+          await expect(service.create(TENANT, USER, dto)).rejects.toMatchObject(
+            {
+              code: ErrorCode.PROVIDER_NOT_COMPATIBLE,
+              publicContext: { reason, staffId: 's1' },
+            },
+          );
+          expect(availability.assertBookable).not.toHaveBeenCalled();
+          expect(repo(Appointment).save).not.toHaveBeenCalled();
+        },
+      );
 
       it('is opt-in: assistant/waitlist/import callers skip the role check entirely', async () => {
         primeValidRefs();
 
         await service.create(TENANT, USER, dto);
 
-        expect(repo(UserRole).exists).not.toHaveBeenCalled();
+        expect(providerQueries()).toEqual([]);
         expect(repo(Appointment).save).toHaveBeenCalled();
       });
     });
@@ -1916,7 +1939,7 @@ describe('AppointmentsService', () => {
         is_available_for_booking: true,
         user: { id: 'u-s2' },
       });
-      repo(UserRole).exists.mockResolvedValue(true);
+      manager.query.mockResolvedValue([{ '?column?': 1 }]);
       // Unconfigured legacy clinic — no schedules anywhere, so the branch rule
       // has no opinion and the reassignment proceeds as it always did.
       repo(StaffSchedule).exists.mockResolvedValue(false);
@@ -1941,11 +1964,35 @@ describe('AppointmentsService', () => {
         user: { id: 'u-s2' },
       });
       repo(StaffSchedule).exists.mockResolvedValue(false);
-      repo(UserRole).exists.mockResolvedValue(false);
+      manager.query.mockResolvedValue([]);
 
       await expect(
         service.update(TENANT, USER, 'appt-1', { staffId: 's2' } as any),
       ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+      expect(availability.assertBookable).not.toHaveBeenCalled();
+    });
+
+    it('judges a reassignment to a medical provider against the booked services', async () => {
+      loadConfirmed();
+      repo(StaffProfile).findOne.mockResolvedValue({
+        id: 's2',
+        is_available_for_booking: true,
+        is_medical_provider: true,
+      });
+      repo(StaffSchedule).exists.mockResolvedValue(false);
+      repo(AppointmentServiceEntity).find.mockResolvedValue([
+        { service: { id: 'svc-booked' } },
+      ]);
+      manager.query.mockResolvedValue([{ classified: false, assigned: true }]);
+
+      await expect(
+        service.update(TENANT, USER, 'appt-1', { staffId: 's2' } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.PROVIDER_NOT_COMPATIBLE });
+      expect(manager.query).toHaveBeenCalledWith(expect.any(String), [
+        's2',
+        TENANT,
+        ['svc-booked'],
+      ]);
       expect(availability.assertBookable).not.toHaveBeenCalled();
     });
 
@@ -1972,6 +2019,35 @@ describe('AppointmentsService', () => {
   });
 
   describe('setServices', () => {
+    const compatibility = (classified: boolean) =>
+      manager.query.mockImplementation(async (sql: string) =>
+        sql.includes('AS classified') ? [{ classified, assigned: true }] : [],
+      );
+    beforeEach(() => compatibility(true));
+
+    it('refuses services the appointment provider cannot perform', async () => {
+      repo(Appointment).findOne.mockResolvedValueOnce({
+        id: 'appt-1',
+        tenant: { id: TENANT },
+        status: AppointmentStatus.CONFIRMED,
+        branch: { id: 'b1' },
+        staff: { id: 's1' },
+        start_at: new Date('2026-07-01T10:00:00Z'),
+        end_at: new Date('2026-07-01T10:30:00Z'),
+      });
+      repo(Service).find.mockResolvedValue([
+        { id: 'svc1', duration_minutes: 30, base_price: 100, is_active: true },
+      ]);
+      compatibility(false);
+
+      await expect(
+        service.setServices(TENANT, USER, 'appt-1', {
+          serviceIds: ['svc1'],
+        } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.PROVIDER_NOT_COMPATIBLE });
+      expect(repo(AppointmentServiceEntity).delete).not.toHaveBeenCalled();
+    });
+
     /** An existing 10:00–10:45 appointment (45 min of services attached). */
     const existing = (endMinutes = 45) =>
       repo(Appointment).findOne.mockResolvedValueOnce({

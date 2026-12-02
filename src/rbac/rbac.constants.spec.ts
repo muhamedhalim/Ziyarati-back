@@ -38,7 +38,7 @@ import {
   canViewAppointmentFinancials,
   OWN_STAFF_SETTABLE_APPOINTMENT_STATUSES,
   APPOINTMENT_BOOKABLE_STAFF_ROLES,
-  APPOINTMENT_EMPLOYEE_ROLES,
+  NON_MEDICAL_BOOKABLE_ROLES,
   PUBLIC_BOOKING_EXCLUDED_ROLES,
 } from './rbac.constants';
 import { ASSIGNABLE_STAFF_ROLES } from '../modules/auth/dto/register-user.dto';
@@ -59,15 +59,19 @@ describe('APPOINTMENT_BOOKABLE_STAFF_ROLES', () => {
   });
 });
 
-describe('APPOINTMENT_EMPLOYEE_ROLES', () => {
-  it('is exactly branch manager, doctor and nurse', () => {
-    expect(APPOINTMENT_EMPLOYEE_ROLES).toEqual([
+describe('NON_MEDICAL_BOOKABLE_ROLES', () => {
+  it('is exactly branch manager and nurse: doctors and owners need a medical profile', () => {
+    expect(NON_MEDICAL_BOOKABLE_ROLES).toEqual([
       ROLE.BRANCH_MANAGER,
-      ROLE.DOCTOR,
       ROLE.NURSE,
     ]);
-    for (const excluded of [ROLE.OWNER, ROLE.RECEPTIONIST, ROLE.MANAGER]) {
-      expect(APPOINTMENT_EMPLOYEE_ROLES).not.toContain(excluded);
+    for (const excluded of [
+      ROLE.DOCTOR,
+      ROLE.OWNER,
+      ROLE.RECEPTIONIST,
+      ROLE.MANAGER,
+    ]) {
+      expect(NON_MEDICAL_BOOKABLE_ROLES).not.toContain(excluded);
     }
   });
 });

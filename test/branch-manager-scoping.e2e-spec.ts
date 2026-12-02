@@ -283,7 +283,6 @@ describe('Branch Manager — branch isolation (e2e)', () => {
         public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
         tenant: t,
         user: { id: user.id } as User,
-        title: name,
         is_available_for_booking: true,
       }),
     );
@@ -410,7 +409,6 @@ describe('Branch Manager — branch isolation (e2e)', () => {
           email,
           fullName: 'New Branch Manager',
           roleSlug: ROLE.BRANCH_MANAGER,
-          title: 'Branch Manager',
           branchIds: [fx.branchA],
           primaryBranchId: fx.branchA,
         })
@@ -461,7 +459,6 @@ describe('Branch Manager — branch isolation (e2e)', () => {
           email,
           fullName: 'Would-Be Manager',
           roleSlug: ROLE.MANAGER,
-          title: 'Manager',
         })
         .expect(403);
     });

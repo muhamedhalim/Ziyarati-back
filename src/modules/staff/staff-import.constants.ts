@@ -50,8 +50,13 @@ export const STAFF_IMPORT_COLUMNS: readonly XlsxImportColumn[] = [
   { field: 'phone', headers: ['phone', 'mobile'], required: false },
   { field: 'role', headers: ['role'], required: false },
   {
-    field: 'title',
-    headers: ['job title', 'professional title', 'title'],
+    field: 'professionalTitle',
+    headers: ['professional title', 'job title', 'title'],
+    required: false,
+  },
+  {
+    field: 'classifications',
+    headers: ['classifications', 'classification'],
     required: false,
   },
   {

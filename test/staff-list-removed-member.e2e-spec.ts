@@ -63,7 +63,6 @@ describe('GET /staff with a removed staff member (e2e)', () => {
         public_slug: `stf-${randomUUID().slice(0, 8)}`,
         tenant,
         user: { id: user.id } as User,
-        title: name,
         is_available_for_booking: true,
       });
       return profile.id;

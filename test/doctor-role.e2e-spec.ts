@@ -55,6 +55,7 @@ import {
   AppointmentSource,
 } from '../src/entities/enums';
 import { ROLE, ROLE_PERMISSIONS } from '../src/rbac/rbac.constants';
+import { doctorProfile } from './utils/medical-profile';
 
 const API = '/api/v1';
 
@@ -197,7 +198,6 @@ describe('Doctor role — operational expansion (HTTP e2e)', () => {
   const createStaff = async (
     ownerToken: string,
     roleSlug: string,
-    title: string,
   ) => {
     const res = await request(server())
       .post(`${API}/staff/from-new-user`)
@@ -206,7 +206,12 @@ describe('Doctor role — operational expansion (HTTP e2e)', () => {
         email: `${roleSlug}-${randomUUID().slice(0, 8)}@example.test`,
         fullName: `Test ${roleSlug}`,
         roleSlug,
-        title,
+        ...(roleSlug === ROLE.DOCTOR
+          ? await doctorProfile(
+              e2e.dataSource,
+              ownerToken === owner2.token ? owner2.tenantId : owner.tenantId,
+            )
+          : {}),
       })
       .expect(201);
     return res.body.profile as { id: string; user: { id: string } };
@@ -245,19 +250,19 @@ describe('Doctor role — operational expansion (HTTP e2e)', () => {
     branchA2 = await mkBranch(owner.tenantId, 'Doc A2');
     branchB1 = await mkBranch(owner2.tenantId, 'Doc B1');
 
-    const dA = await createStaff(owner.token, ROLE.DOCTOR, 'Doctor A');
+    const dA = await createStaff(owner.token, ROLE.DOCTOR);
     doctorA = {
       staffId: dA.id,
       userId: dA.user.id,
       token: await mintTokenFor(e2e, dA.user.id, owner.tenantId),
     };
-    const dB = await createStaff(owner.token, ROLE.DOCTOR, 'Doctor B');
+    const dB = await createStaff(owner.token, ROLE.DOCTOR);
     doctorB = {
       staffId: dB.id,
       userId: dB.user.id,
       token: await mintTokenFor(e2e, dB.user.id, owner.tenantId),
     };
-    const n = await createStaff(owner.token, ROLE.NURSE, 'Nurse');
+    const n = await createStaff(owner.token, ROLE.NURSE);
     nurse = {
       staffId: n.id,
       userId: n.user.id,
@@ -271,7 +276,7 @@ describe('Doctor role — operational expansion (HTTP e2e)', () => {
         'doc-recept',
       )
     ).token;
-    const fd = await createStaff(owner2.token, ROLE.DOCTOR, 'Foreign Doctor');
+    const fd = await createStaff(owner2.token, ROLE.DOCTOR);
     foreignDoctor = {
       staffId: fd.id,
       token: await mintTokenFor(e2e, fd.user.id, owner2.tenantId),
@@ -352,6 +357,7 @@ describe('Doctor role — operational expansion (HTTP e2e)', () => {
       await q(`DELETE FROM tenant_settings WHERE tenant_id = $1`);
       await q(`DELETE FROM api_logs WHERE "tenantId" = $1`);
       await q(`DELETE FROM users WHERE "tenantId" = $1`);
+      await q(`DELETE FROM service_categories WHERE "tenantId" = $1`);
       await q(`DELETE FROM tenants WHERE id = $1`);
     }
     await e2e.app.close();
@@ -1251,7 +1257,6 @@ describe('Doctor role — operational expansion (HTTP e2e)', () => {
           email: 'x@example.test',
           fullName: 'X',
           roleSlug: ROLE.OWNER,
-          title: 'X',
         })
         .expect(403);
     });

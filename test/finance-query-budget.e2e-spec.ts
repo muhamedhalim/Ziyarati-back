@@ -316,7 +316,6 @@ describe('Finance — query budgets and N+1 guard (spec 018 T122)', () => {
             public_slug: `stf-${randomUUID().slice(0, 8)}`,
             tenant: { id: owner.tenantId } as Tenant,
             user: { id: user.id } as User,
-            title: 'Bust',
             is_available_for_booking: true,
           }),
         )
@@ -466,7 +465,6 @@ describe('Finance — query budgets and N+1 guard (spec 018 T122)', () => {
             public_slug: `stf-${randomUUID().slice(0, 8)}`,
             tenant: { id: owner.tenantId } as Tenant,
             user: { id: user.id } as User,
-            title: 'Bust',
             is_available_for_booking: true,
           }),
         )

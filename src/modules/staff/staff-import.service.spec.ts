@@ -8,6 +8,8 @@ import type { UploadedFileLike } from '../storage/uploads.controller';
 const XLSX_MIME =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const TENANT = 't1';
+const MAIN_ID = '22222222-2222-4222-8222-222222222222';
+const SUB_ID = '33333333-3333-4333-8333-333333333333';
 const BRANCH_ID = '11111111-1111-4111-8111-111111111111';
 
 async function buildXlsx(rows: unknown[][]): Promise<UploadedFileLike> {
@@ -24,14 +26,15 @@ async function buildXlsx(rows: unknown[][]): Promise<UploadedFileLike> {
   };
 }
 
-/** [fullName, email, phone, role, title, employeeNumber, nationalId, nationalIdType, branch] */
+/** [fullName, email, phone, role, professionalTitle, classifications, employeeNumber, nationalId, nationalIdType, branch] */
 const row = (o: Partial<Record<string, unknown>> = {}): unknown[] => {
   const b: Record<string, unknown> = {
     fullName: 'Sara Ali',
     email: 'sara@clinic.co',
     phone: '',
     role: 'doctor',
-    title: 'Dermatologist',
+    professionalTitle: 'استشاري',
+    classifications: 'Skin / Laser',
     employeeNumber: '',
     nationalId: '',
     nationalIdType: '',
@@ -46,6 +49,7 @@ describe('StaffImportService', () => {
     findAssignableForStaff: jest.fn(),
   };
   const branches = { find: jest.fn() };
+  const categories = { find: jest.fn() };
   const staff = { createWithNewUser: jest.fn() };
   let service: StaffImportService;
 
@@ -56,12 +60,18 @@ describe('StaffImportService', () => {
       { slug: 'doctor', name: 'Doctor' },
     ]);
     branches.find.mockResolvedValue([{ id: BRANCH_ID, name: 'Main' }]);
+    const skin = { id: MAIN_ID, name: 'Skin', parent_id: null, is_active: true };
+    categories.find.mockResolvedValue([
+      skin,
+      { id: SUB_ID, name: 'Laser', parent_id: MAIN_ID, is_active: true, parent: skin },
+    ]);
     staff.createWithNewUser.mockResolvedValue({
       profile: {},
       temporaryPassword: 'secret',
     });
     service = new StaffImportService(
       branches as never,
+      categories as never,
       roles as never,
       staff as never,
     );
@@ -90,7 +100,8 @@ describe('StaffImportService', () => {
       email: 'sara@clinic.co',
       fullName: 'Sara Ali',
       roleSlug: 'doctor',
-      title: 'Dermatologist',
+      professionalTitle: 'CONSULTANT',
+      classificationIds: [SUB_ID],
       branchIds: [BRANCH_ID],
       primaryBranchId: BRANCH_ID,
     });
@@ -103,12 +114,13 @@ describe('StaffImportService', () => {
   it('role may be given by name; blank means receptionist, which needs no job title', async () => {
     const file = await buildXlsx([
       row({ role: 'Doctor', email: 'a@x.co' }),
-      row({ role: '', title: 'ignored', email: 'b@x.co' }),
+      row({ role: '', professionalTitle: 'ignored', email: 'b@x.co' }),
     ]);
     const preview = await service.validateFile(TENANT, file);
     expect(preview.rows.map((r) => r.valid)).toEqual([true, true]);
     expect(preview.rows[1].data.roleSlug).toBe('receptionist');
-    expect(preview.rows[1].data.title).toBeUndefined();
+    expect(preview.rows[1].data.professionalTitle).toBeUndefined();
+    expect(preview.rows[1].data.classifications).toBeUndefined();
   });
 
   it('rejects: bad email, missing name, unknown role, doctor without title, unknown branch, passport without type', async () => {
@@ -116,7 +128,7 @@ describe('StaffImportService', () => {
       row({ email: 'not-an-email' }),
       row({ fullName: '', email: 'b@x.co' }),
       row({ role: 'ceo', email: 'c@x.co' }),
-      row({ title: '', email: 'd@x.co' }),
+      row({ professionalTitle: '', email: 'd@x.co' }),
       row({ branch: 'Nowhere', email: 'e@x.co' }),
       row({ nationalId: 'AB123456', email: 'f@x.co' }),
     ]);
@@ -130,6 +142,17 @@ describe('StaffImportService', () => {
     const result = await service.commit(TENANT, file, { permissions: [] });
     expect(result.imported).toBe(0);
     expect(staff.createWithNewUser).not.toHaveBeenCalled();
+  });
+
+  it('refuses a doctor row without a selected classification', async () => {
+    const file = await buildXlsx([
+      row({ classifications: '', email: 'g@x.co' }),
+      row({ classifications: 'Nothing', email: 'h@x.co' }),
+    ]);
+    const preview = await service.validateFile(TENANT, file);
+    expect(preview.invalidCount).toBe(2);
+    expect(preview.rows[0].errors.join()).toMatch(/at least one classification/);
+    expect(preview.rows[1].errors.join()).toMatch(/"Nothing" is not selected/);
   });
 
   it('a repeated e-mail inside the file is skipped, not created twice', async () => {
@@ -161,7 +184,13 @@ describe('StaffImportService', () => {
       .slice(1)
       .map(String);
     expect(header).toEqual(
-      expect.arrayContaining(['Full Name', 'Email', 'Role', 'Job Title']),
+      expect.arrayContaining([
+        'Full Name',
+        'Email',
+        'Role',
+        'Professional Title',
+        'Classifications',
+      ]),
     );
     expect(header.join()).not.toMatch(/duration|price|pricing/i);
   });

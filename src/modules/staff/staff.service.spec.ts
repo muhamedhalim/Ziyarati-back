@@ -8,6 +8,8 @@ import { EmailService } from '../email/email.service';
 import { BranchScopeService } from '../../core/branch-scope/branch-scope.service';
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { StaffService as StaffServiceEntity } from '../../entities/Staff/StaffService';
+import { StaffServiceCategory } from '../../entities/Staff/StaffServiceCategory';
+import { ServiceCategory } from '../../entities/Services/ServiceCategory';
 import { BranchUser } from '../../entities/Multi Branch/BranchUser';
 import { User } from '../../entities/Auth&RBAC/User';
 import { UserRole } from '../../entities/Auth&RBAC/UserRole';
@@ -40,6 +42,7 @@ describe('StaffService', () => {
   let service: StaffService;
   let staff: MockRepository;
   let staffServices: MockRepository;
+  let staffCategories: MockRepository;
   let branchUsers: MockRepository;
   let users: MockRepository;
   let userRoles: MockRepository;
@@ -79,6 +82,7 @@ describe('StaffService', () => {
   beforeEach(async () => {
     staff = createMockRepository();
     staffServices = createMockRepository();
+    staffCategories = createMockRepository();
     branchUsers = createMockRepository();
     users = createMockRepository();
     userRoles = createMockRepository();
@@ -131,6 +135,10 @@ describe('StaffService', () => {
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         StaffService,
+        {
+          provide: getRepositoryToken(StaffServiceCategory),
+          useValue: staffCategories,
+        },
         { provide: getRepositoryToken(StaffProfile), useValue: staff },
         {
           provide: getRepositoryToken(StaffServiceEntity),
@@ -203,67 +211,58 @@ describe('StaffService', () => {
 
     describe('bookable filter (appointment Employee picker)', () => {
       const query = { page: 1, limit: 10, bookable: 'true' } as any;
+      let providerQuery: jest.Mock;
+      beforeEach(() => {
+        providerQuery = jest.fn().mockResolvedValue([{ id: 'staff-1' }]);
+        (staff as any).manager = { query: providerQuery };
+      });
 
-      it('resolves branch manager, doctor and nurse accounts, scoped to the caller tenant', async () => {
-        userRoles.find.mockResolvedValueOnce([
-          { user: { id: 'u-branch-manager' } },
-          { user: { id: 'u-doctor' } },
-          { user: { id: 'u-nurse' } },
-        ]);
+      it('narrows the tenant list to the ids the shared eligibility rule returns', async () => {
         staff.findAndCount.mockResolvedValueOnce([[{ id: 'staff-1' }], 1]);
 
         await service.findAll(TENANT, query);
 
-        const roleQuery = userRoles.find.mock.calls[0][0];
-        expect(roleQuery.where.role.slug).toEqual(
-          In([ROLE.BRANCH_MANAGER, ROLE.DOCTOR, ROLE.NURSE]),
-        );
-        expect(roleQuery.where.user).toEqual({ tenant: { id: TENANT } });
-        // The staff query itself is narrowed to exactly those accounts AND the tenant.
+        const [sql, params] = providerQuery.mock.calls[0];
+        expect(sql).toContain('sp.is_medical_provider = true');
+        expect(sql).toContain("pe_r.slug IN ('branch_manager', 'nurse')");
+        expect(sql).not.toContain('pc_s');
+        expect(params).toEqual([TENANT]);
         const staffQuery = staff.findAndCount.mock.calls[0][0];
-        expect(staffQuery.where.user).toEqual({
-          id: In(['u-branch-manager', 'u-doctor', 'u-nurse']),
-        });
+        expect(staffQuery.where.id).toEqual(In(['staff-1']));
         expect(staffQuery.where.tenant).toEqual({ id: TENANT });
       });
 
-      it('never offers a receptionist: the role set never contains it', async () => {
-        userRoles.find.mockResolvedValueOnce([]);
-        await service.findAll(TENANT, query);
-        const slugs = (userRoles.find.mock.calls[0][0].where.role.slug as any)
-          .value;
-        expect(slugs).not.toContain(ROLE.RECEPTIONIST);
-        expect(slugs).not.toContain(ROLE.OWNER);
-        expect(slugs).not.toContain(ROLE.MANAGER);
-        expect([...slugs].sort()).toEqual(
-          [ROLE.BRANCH_MANAGER, ROLE.DOCTOR, ROLE.NURSE].sort(),
-        );
+      it('applies the service and classification filters, even without bookable=true', async () => {
+        staff.findAndCount.mockResolvedValueOnce([[{ id: 'staff-1' }], 1]);
+
+        await service.findAll(TENANT, {
+          page: 1,
+          limit: 10,
+          serviceIds: ['svc-1', 'svc-2'],
+          categoryId: 'cat-1',
+        } as any);
+
+        const [sql, params] = providerQuery.mock.calls[0];
+        expect(sql).toContain('ANY($2::uuid[])');
+        expect(sql).toContain('pf_x.id = $3::uuid');
+        expect(params).toEqual([TENANT, ['svc-1', 'svc-2'], 'cat-1']);
       });
 
-      it('returns an empty page without querying staff when no eligible role exists', async () => {
-        userRoles.find.mockResolvedValueOnce([]);
+      it('returns an empty page without querying staff when nobody qualifies', async () => {
+        providerQuery.mockResolvedValueOnce([]);
         const res = await service.findAll(TENANT, query);
         expect(res).toEqual({ data: [], total: 0, page: 1, limit: 10 });
         expect(staff.findAndCount).not.toHaveBeenCalled();
       });
 
-      it('cannot be widened by an explicit role: bookable + role=receptionist is empty', async () => {
-        const res = await service.findAll(TENANT, {
-          ...query,
-          role: ROLE.RECEPTIONIST,
-        });
-        expect(res).toEqual({ data: [], total: 0, page: 1, limit: 10 });
-        expect(userRoles.find).not.toHaveBeenCalled();
-        expect(staff.findAndCount).not.toHaveBeenCalled();
-      });
-
-      it('AND-combines with an explicit role that is itself bookable', async () => {
-        userRoles.find.mockResolvedValueOnce([{ user: { id: 'u-doctor' } }]);
+      it('still ANDs with an explicit role', async () => {
+        userRoles.find.mockResolvedValueOnce([{ user: { id: 'u-nurse' } }]);
         staff.findAndCount.mockResolvedValueOnce([[{ id: 'staff-1' }], 1]);
-        await service.findAll(TENANT, { ...query, role: ROLE.DOCTOR });
-        expect(userRoles.find.mock.calls[0][0].where.role.slug).toEqual(
-          In([ROLE.DOCTOR]),
-        );
+        await service.findAll(TENANT, { ...query, role: ROLE.NURSE });
+        expect(userRoles.find.mock.calls[0][0].where.role.slug).toBe(ROLE.NURSE);
+        const staffQuery = staff.findAndCount.mock.calls[0][0];
+        expect(staffQuery.where.user).toEqual({ id: In(['u-nurse']) });
+        expect(staffQuery.where.id).toEqual(In(['staff-1']));
       });
 
       it('leaves the unfiltered list untouched when bookable is absent or false', async () => {
@@ -288,10 +287,10 @@ describe('StaffService', () => {
     });
 
     it('update saves changed fields', async () => {
-      staff.findOne.mockResolvedValue({ id: 'staff-1', title: 'Old' });
-      await service.update(TENANT, 'staff-1', { title: 'New' } as any);
+      staff.findOne.mockResolvedValue({ id: 'staff-1', bio: 'Old' });
+      await service.update(TENANT, 'staff-1', { bio: 'New' } as any);
       expect(staff.save).toHaveBeenCalledWith(
-        expect.objectContaining({ title: 'New' }),
+        expect.objectContaining({ bio: 'New' }),
       );
     });
 
@@ -584,7 +583,7 @@ describe('StaffService', () => {
         avatar_storage_key: 'kept-key.jpg',
       });
 
-      await service.update(TENANT, 'staff-1', { title: 'New' } as any);
+      await service.update(TENANT, 'staff-1', { bio: 'New' } as any);
 
       expect(storage.assertAvatarKey).not.toHaveBeenCalled();
       expect(storage.deleteObject).not.toHaveBeenCalled();
@@ -608,7 +607,7 @@ describe('StaffService', () => {
           avatar_storage_key: 'kept-key.jpg',
         }); // findOne (update's response)
 
-      await service.update(TENANT, 'staff-1', { title: 'New' } as any);
+      await service.update(TENANT, 'staff-1', { bio: 'New' } as any);
       expect(storage.getSignedDownloadUrl).toHaveBeenCalledTimes(1);
 
       const updateSavedArg = staff.save.mock.calls.at(-1)?.[0];
@@ -756,7 +755,6 @@ describe('StaffService', () => {
     const dto = {
       email: 'New.Staff@Clinic.com',
       fullName: 'New Staff',
-      title: 'Nurse',
       bookingBufferMinutes: 15,
     } as any;
 
@@ -864,7 +862,7 @@ describe('StaffService', () => {
         },
         TENANT,
       );
-      expect(result.profile).toEqual({ id: 'staff-1' });
+      expect(result.profile).toMatchObject({ id: 'staff-1' });
       expect(typeof result.temporaryPassword).toBe('string');
       expect(result.temporaryPassword.length).toBeGreaterThanOrEqual(8);
     });
@@ -909,7 +907,7 @@ describe('StaffService', () => {
 
       const result = await service.createWithNewUser(TENANT, dto);
 
-      expect(result.profile).toEqual({ id: 'staff-9' });
+      expect(result.profile).toMatchObject({ id: 'staff-9' });
       expect(typeof result.temporaryPassword).toBe('string');
       const loggedMessages = warnSpy.mock.calls.map((c) => String(c[0]));
       expect(loggedMessages.some((m) => m.includes('new-user-9'))).toBe(true);
@@ -961,10 +959,16 @@ describe('StaffService', () => {
         id: 'new-user-4',
       });
       staff.findOne.mockResolvedValueOnce({ id: 'staff-4' });
+      repo(ServiceCategory).find.mockResolvedValue([
+        { id: 'cat-1', is_active: true },
+      ]);
+      repo(StaffServiceCategory).find.mockResolvedValue([]);
 
       await service.createWithNewUser(TENANT, {
         ...dto,
         roleSlug: ROLE.DOCTOR,
+        professionalTitle: 'CONSULTANT',
+        classificationIds: ['cat-1'],
       } as any);
 
       expect(rolesService.findAssignableRoleBySlug).toHaveBeenCalledWith(
@@ -1079,7 +1083,7 @@ describe('StaffService', () => {
         },
       );
 
-      expect(result.profile).toEqual({ id: 'staff-10' });
+      expect(result.profile).toMatchObject({ id: 'staff-10' });
       expect(email.sendStaffCredentials).not.toHaveBeenCalled();
     });
 
@@ -1139,21 +1143,97 @@ describe('StaffService', () => {
       await expect(
         service.createWithNewUser(TENANT, dto, [], 'actor-1'),
       ).resolves.toEqual(
-        expect.objectContaining({ profile: { id: 'staff-7' } }),
+        expect.objectContaining({
+          profile: expect.objectContaining({ id: 'staff-7' }),
+        }),
       );
+    });
+  });
+
+  describe('medical provider profile', () => {
+    const doctorRole = { id: 'role-doctor', slug: ROLE.DOCTOR, name: 'Doctor' };
+    const newDoctor = {
+      email: 'dr@clinic.com',
+      fullName: 'Dr New',
+      roleSlug: ROLE.DOCTOR,
+    };
+
+    it('refuses a doctor without a grade and classifications before anything is written', async () => {
+      rolesService.findAssignableRoleBySlug.mockResolvedValueOnce(doctorRole);
+      await expect(
+        service.createWithNewUser(TENANT, newDoctor as any),
+      ).rejects.toMatchObject({
+        code: ErrorCode.UNPROCESSABLE_ENTITY,
+        publicContext: { reason: 'MEDICAL_PROFILE_REQUIRED' },
+      });
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+    });
+
+    it('refuses a classification that is not selected for THIS clinic', async () => {
+      rolesService.findAssignableRoleBySlug.mockResolvedValueOnce(doctorRole);
+      authService.createUserWithRole.mockResolvedValueOnce({ id: 'u-dr' });
+      manager.save.mockResolvedValueOnce({ id: 'staff-dr' });
+      repo(ServiceCategory).find.mockResolvedValueOnce([]); // foreign / unselected
+      await expect(
+        service.createWithNewUser(TENANT, {
+          ...newDoctor,
+          professionalTitle: 'CONSULTANT',
+          classificationIds: ['cat-foreign'],
+        } as any),
+      ).rejects.toMatchObject({
+        publicContext: { reason: 'CATEGORY_NOT_SELECTED' },
+      });
+      expect(repo(StaffServiceCategory).save).not.toHaveBeenCalled();
+    });
+
+    it('assigning classifications to a non-provider is refused', async () => {
+      staff.findOne.mockResolvedValueOnce({
+        id: 'staff-1',
+        is_medical_provider: false,
+      });
+      await expect(
+        service.assignClassifications(TENANT, 'staff-1', {
+          classificationIds: ['c1'],
+        }),
+      ).rejects.toMatchObject({
+        publicContext: { reason: 'MEDICAL_PROFILE_NOT_ALLOWED' },
+      });
+    });
+
+    it('only the owner manages the owner profile', async () => {
+      rolesService.listUserRoles.mockResolvedValueOnce([{ slug: ROLE.MANAGER }]);
+      await expect(
+        service.upsertOwnMedicalProfile(TENANT, 'u1', { enabled: true }),
+      ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    });
+
+    it("never removes an owner's profile, which would delete the account", async () => {
+      staff.findOne.mockResolvedValue({ id: 'staff-o', user: { id: 'u-owner' } });
+      rolesService.listUserRoles.mockResolvedValue([{ slug: ROLE.OWNER }]);
+      userRoles.count.mockResolvedValue(1); // a second owner exists
+      for (const act of [
+        () => service.remove(TENANT, 'staff-o', 'someone-else'),
+        () => service.setAvailability(TENANT, 'staff-o', false),
+      ]) {
+        await expect(act()).rejects.toMatchObject({
+          code: ErrorCode.CONFLICT,
+          publicContext: { reason: 'OWNER_PROFILE_USE_DISABLE' },
+        });
+      }
+      expect(dataSource.transaction).not.toHaveBeenCalled();
     });
   });
 
   describe('update — role changes', () => {
     const loadedProfile = {
       id: 'staff-1',
-      title: 'Old',
+      bio: 'Old',
       user: { id: 'u1', full_name: 'Sara' },
     };
 
     it('leaves the role untouched and skips the staff.manage check when roleSlug is omitted', async () => {
       staff.findOne.mockResolvedValue(loadedProfile);
-      await service.update(TENANT, 'staff-1', { title: 'New' } as any, []);
+      await service.update(TENANT, 'staff-1', { bio: 'New' } as any, []);
       expect(rolesService.listUserRoles).not.toHaveBeenCalled();
     });
 
@@ -1191,7 +1271,7 @@ describe('StaffService', () => {
         service.update(
           TENANT,
           'staff-1',
-          { roleSlug: ROLE.DOCTOR } as any,
+          { roleSlug: ROLE.MANAGER } as any,
           [PERMISSION.STAFF_MANAGE],
           'someone-else',
         ),
@@ -1217,15 +1297,15 @@ describe('StaffService', () => {
         { id: 'r-recep', slug: ROLE.RECEPTIONIST, is_system: true },
       ]);
       rolesService.findAssignableRoleBySlug.mockResolvedValueOnce({
-        id: 'r-doctor',
-        slug: ROLE.DOCTOR,
-        name: 'Doctor',
+        id: 'r-manager',
+        slug: ROLE.MANAGER,
+        name: 'Manager',
       });
 
       await service.update(
         TENANT,
         'staff-1',
-        { roleSlug: ROLE.DOCTOR } as any,
+        { roleSlug: ROLE.MANAGER } as any,
         [PERMISSION.STAFF_MANAGE],
       );
 
@@ -1314,15 +1394,15 @@ describe('StaffService', () => {
         rolePermissions: [],
       });
       rolesService.findAssignableRoleBySlug.mockResolvedValueOnce({
-        id: 'r-doctor',
-        slug: ROLE.DOCTOR,
-        name: 'Doctor',
+        id: 'r-manager',
+        slug: ROLE.MANAGER,
+        name: 'Manager',
       });
 
       await service.update(
         TENANT,
         'staff-1',
-        { roleSlug: ROLE.DOCTOR } as any,
+        { roleSlug: ROLE.MANAGER } as any,
         [PERMISSION.STAFF_MANAGE],
       );
 
@@ -1342,15 +1422,15 @@ describe('StaffService', () => {
       };
       rolesService.listUserRoles.mockResolvedValueOnce([oldRole]);
       rolesService.findAssignableRoleBySlug.mockResolvedValueOnce({
-        id: 'r-doctor',
-        slug: ROLE.DOCTOR,
-        name: 'Doctor',
+        id: 'r-manager',
+        slug: ROLE.MANAGER,
+        name: 'Manager',
       });
 
       await service.update(
         TENANT,
         'staff-1',
-        { roleSlug: ROLE.DOCTOR } as any,
+        { roleSlug: ROLE.MANAGER } as any,
         [PERMISSION.STAFF_MANAGE],
         'actor-1',
       );
@@ -1365,7 +1445,7 @@ describe('StaffService', () => {
             role: expect.objectContaining({ slug: ROLE.RECEPTIONIST }),
           }),
           new_values: expect.objectContaining({
-            role: expect.objectContaining({ slug: ROLE.DOCTOR }),
+            role: expect.objectContaining({ slug: ROLE.MANAGER }),
           }),
         }),
       );

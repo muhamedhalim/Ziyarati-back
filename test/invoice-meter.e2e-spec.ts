@@ -94,7 +94,6 @@ describe('Monthly invoice meter — real Postgres + Redis', () => {
         public_slug: `stf-${suffix}`,
         tenant,
         user: { id: user.id } as User,
-        title: 'Doctor',
         is_available_for_booking: true,
       });
     const customer = await db()

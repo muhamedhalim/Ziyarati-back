@@ -5,25 +5,45 @@ import { CreateStaffWithNewUserDto } from './create-staff-with-new-user.dto';
 
 const base = { email: 'a@b.co', fullName: 'Sara Ali' };
 const check = async (extra: Record<string, unknown>) =>
-  (await validate(plainToInstance(CreateStaffWithNewUserDto, { ...base, ...extra }))).map(
-    (e) => e.property,
-  );
+  (
+    await validate(
+      plainToInstance(CreateStaffWithNewUserDto, { ...base, ...extra }),
+      { whitelist: true, forbidNonWhitelisted: true },
+    )
+  ).map((e) => e.property);
 
-describe('CreateStaffWithNewUserDto.title', () => {
-  it('is optional for a receptionist (explicit slug)', async () => {
-    expect(await check({ roleSlug: 'receptionist' })).not.toContain('title');
+describe('CreateStaffWithNewUserDto medical profile fields', () => {
+  it('are all optional at the DTO level (the role rules live in the service)', async () => {
+    expect(await check({})).toEqual([]);
   });
-  it('is optional when roleSlug is omitted (defaults to receptionist)', async () => {
-    expect(await check({})).not.toContain('title');
+  it('accepts a grade, the flag and classification ids', async () => {
+    expect(
+      await check({
+        roleSlug: 'doctor',
+        isMedicalProvider: true,
+        professionalTitle: 'CONSULTANT',
+        classificationIds: ['11111111-1111-4111-8111-111111111111'],
+      }),
+    ).toEqual([]);
   });
-  it('is required for a doctor', async () => {
-    expect(await check({ roleSlug: 'doctor' })).toContain('title');
-    expect(await check({ roleSlug: 'doctor', title: 'Dermatologist' })).not.toContain('title');
+  it('rejects an unknown grade, a non-uuid and a repeated classification', async () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    expect(await check({ professionalTitle: 'Dermatologist' })).toEqual([
+      'professionalTitle',
+    ]);
+    expect(await check({ classificationIds: ['skin'] })).toEqual([
+      'classificationIds',
+    ]);
+    expect(await check({ classificationIds: [id, id] })).toEqual([
+      'classificationIds',
+    ]);
   });
-  it('is required for the custom "other" role', async () => {
-    expect(await check({ roleSlug: 'other', permissionSlugs: ['x.read'] })).toContain('title');
+  it('no longer accepts the removed free-text job title', async () => {
+    expect(await check({ title: 'Dermatologist' })).toEqual(['title']);
   });
   it('document type stays optional', async () => {
-    expect(await check({ roleSlug: 'receptionist', nationalId: '1012345678' })).not.toContain('nationalIdType');
+    expect(
+      await check({ roleSlug: 'receptionist', nationalId: '1012345678' }),
+    ).not.toContain('nationalIdType');
   });
 });

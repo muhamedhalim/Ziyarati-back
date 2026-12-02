@@ -578,7 +578,7 @@ export class PatientQueueService {
           staff: a.staff
             ? {
                 id: a.staff.id,
-                name: a.staff.title || a.staff.user?.full_name || '',
+                name: a.staff.user?.full_name || '',
               }
             : null,
           appointment: {
@@ -1338,7 +1338,7 @@ export class PatientQueueService {
       staff: entry.staff
         ? {
             id: entry.staff.id,
-            name: entry.staff.title || entry.staff.user?.full_name || '',
+            name: entry.staff.user?.full_name || '',
           }
         : null,
       appointment: {

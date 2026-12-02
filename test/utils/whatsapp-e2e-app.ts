@@ -309,10 +309,11 @@ export async function createOwnerFixture(
  * Grants a user the pre-seeded SYSTEM role `slug` (tenant IS NULL — never a tenant's own custom role
  * of the same slug).
  *
- * Why fixtures need this: `AppointmentsService.assertStaffBookableForAppointments` only accepts a
- * staff member whose linked account holds a branch-manager, doctor or nurse role. A `StaffProfile`
- * saved on its own is therefore not bookable, and `POST /appointments` answers 422. A fixture that
- * models "a bookable doctor" must give the account the doctor role, as production does.
+ * Why fixtures need this: only an enabled medical provider (`staff_profiles.is_medical_provider`,
+ * with a `professional_title`) or an account holding the branch-manager / nurse role is bookable;
+ * anything else gets 422 from `POST /appointments` and is left off the booking rosters. A fixture
+ * that models "a bookable doctor" gives the account the doctor role AND the profile flag, plus a
+ * classification link when it books categorised services.
  */
 export async function grantSystemRole(
   e2e: Pick<E2eApp, 'dataSource'>,

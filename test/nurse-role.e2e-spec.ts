@@ -61,6 +61,7 @@ import {
   ClinicalEntryKind,
 } from '../src/entities/enums';
 import { PERMISSION, ROLE, ROLE_PERMISSIONS } from '../src/rbac/rbac.constants';
+import { doctorProfile } from './utils/medical-profile';
 
 const API = '/api/v1';
 
@@ -145,7 +146,6 @@ describe('Nurse role — full allow/deny matrix (Phase 3, HTTP e2e)', () => {
 
   const createStaff = async (opts: {
     roleSlug: string;
-    title: string;
     isAvailableForBooking?: boolean;
   }) => {
     const res = await request(e2e.app.getHttpServer())
@@ -155,7 +155,9 @@ describe('Nurse role — full allow/deny matrix (Phase 3, HTTP e2e)', () => {
         email: `${opts.roleSlug}-${randomUUID().slice(0, 8)}@example.test`,
         fullName: `Test ${opts.roleSlug}`,
         roleSlug: opts.roleSlug,
-        title: opts.title,
+        ...(opts.roleSlug === ROLE.DOCTOR
+          ? await doctorProfile(e2e.dataSource, owner.tenantId)
+          : {}),
         isAvailableForBooking: opts.isAvailableForBooking,
       })
       .expect(201);
@@ -199,7 +201,6 @@ describe('Nurse role — full allow/deny matrix (Phase 3, HTTP e2e)', () => {
     // the write-time invariant (Phase 1 item 5) at the very entry point. ──
     const nurse = await createStaff({
       roleSlug: ROLE.NURSE,
-      title: 'Staff Nurse',
       isAvailableForBooking: true,
     });
     nurseStaffId = nurse.profile.id;
@@ -208,7 +209,6 @@ describe('Nurse role — full allow/deny matrix (Phase 3, HTTP e2e)', () => {
 
     const doctor = await createStaff({
       roleSlug: ROLE.DOCTOR,
-      title: 'General Practitioner',
       isAvailableForBooking: true,
     });
     doctorStaffId = doctor.profile.id;
@@ -350,6 +350,7 @@ describe('Nurse role — full allow/deny matrix (Phase 3, HTTP e2e)', () => {
       await q(`DELETE FROM tenant_settings WHERE tenant_id = $1`);
       await q(`DELETE FROM api_logs WHERE "tenantId" = $1`);
       await q(`DELETE FROM users WHERE "tenantId" = $1`);
+      await q(`DELETE FROM service_categories WHERE "tenantId" = $1`);
       await q(`DELETE FROM tenants WHERE id = $1`);
     }
     await e2e.app.close();
@@ -402,7 +403,6 @@ describe('Nurse role — full allow/deny matrix (Phase 3, HTTP e2e)', () => {
     it('converting a bookable doctor to nurse flips isAvailableForBooking off, even without asking', async () => {
       const promoted = await createStaff({
         roleSlug: ROLE.DOCTOR,
-        title: 'To Be Converted',
         isAvailableForBooking: true,
       });
       expect(promoted.profile.is_available_for_booking).toBe(true);

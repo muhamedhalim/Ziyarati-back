@@ -6,6 +6,7 @@ import { StaffSchedule } from '../../entities/Staff/StaffSchedule';
 import { WorkingHour } from '../../entities/Staff/WorkingHour';
 import { StaffTimeOff } from '../../entities/Staff/StaffTimeOff';
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
+import type { ProfessionalTitle } from '../../entities/Staff/professional-title.enum';
 import { Branch } from '../../entities/SaaS-Core/Branch';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { BranchUser } from '../../entities/Multi Branch/BranchUser';
@@ -415,7 +416,7 @@ export class StaffScheduleService {
     // 4) Build per-staff bookable windows (schedule ∩ branch open hours).
     const byStaff = new Map<
       string,
-      { staffId: string; title?: string; name?: string; windows: { start: string; end: string }[] }
+      { staffId: string; professionalTitle: ProfessionalTitle | null; name?: string; windows: { start: string; end: string }[] }
     >();
 
     for (const slot of resolvedSlots) {
@@ -437,7 +438,9 @@ export class StaffScheduleService {
       const entry =
         byStaff.get(staffMember.id) ?? {
           staffId: staffMember.id,
-          title: staffMember.title,
+          professionalTitle: staffMember.is_medical_provider
+            ? (staffMember.professional_title ?? null)
+            : null,
           name: staffMember.user?.full_name ?? undefined,
           windows: [],
         };

@@ -53,8 +53,17 @@ export function branchSelectedPatch(
 }
 
 /** Records the service set only. */
-export function servicesSelectedPatch(serviceIds: string[]): SelectionPatch {
-  return { selectedServiceIds: serviceIds };
+export function servicesSelectedPatch(
+  serviceIds: string[],
+  /** `false` when the chosen doctor cannot perform the new services. */
+  keepDoctor = true,
+): SelectionPatch {
+  return {
+    selectedServiceIds: serviceIds,
+    ...(keepDoctor
+      ? {}
+      : { selectedDoctorId: SESSION_UNSET, selectedStartAt: SESSION_UNSET }),
+  };
 }
 
 /** A different doctor has a different calendar, so a previously chosen time is stale. */

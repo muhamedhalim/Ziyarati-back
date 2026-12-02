@@ -168,7 +168,6 @@ describe('Waitlist offer safety (T154, US9, FR-W009/FR-W011)', () => {
         public_slug: `stf-${Math.random().toString(36).slice(2, 10)}`,
         tenant: { id: tenantId } as Tenant,
         user: { id: staffUser.id } as User,
-        title: 'Dr Waitlist',
         is_available_for_booking: true,
       }),
     );
