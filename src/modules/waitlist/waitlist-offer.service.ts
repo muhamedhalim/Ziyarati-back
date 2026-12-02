@@ -129,6 +129,11 @@ export class WaitlistOfferService {
       endAt: freedOverride?.endAt ?? appointment.end_at,
       serviceIds,
     };
+    // A slot that has already started cannot be offered to anyone: the
+    // booking engine does not refuse a past start for staff, so without this a
+    // late cancellation (e.g. an owner closing yesterday's unprocessed visit
+    // from the queue) would send waitlisted patients an offer for the past.
+    if (slot.startAt.getTime() <= Date.now()) return { offered: 0 };
 
     const eligible = await this.matcher.findEligibleEntries(tenantId, slot);
     if (eligible.length === 0) return { offered: 0 };

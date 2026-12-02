@@ -21,14 +21,28 @@ import {
 import { CheckInQueueDto } from './dto/check-in-queue.dto';
 import { QueryQueueDto } from './dto/query-queue.dto';
 import { QueryQueueDayDto } from './dto/query-queue-day.dto';
+import {
+  CancelPendingVisitDto,
+  DismissPendingVisitDto,
+  QueryQueuePendingDto,
+} from './dto/queue-pending.dto';
+import {
+  QueuePendingService,
+  type PendingQueueResult,
+  type PendingResolutionResult,
+} from './queue-pending.service';
 import { Branch } from '../../entities/SaaS-Core/Branch';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { RequireAnyPermission } from '../auth/decorators/require-any-permission.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
 import {
   PERMISSION,
+  ROLE,
   canViewAppointmentFinancials,
 } from '../../rbac/rbac.constants';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
@@ -85,8 +99,88 @@ import {
 export class PatientQueueController {
   constructor(
     private readonly queue: PatientQueueService,
+    private readonly pending: QueuePendingService,
     private readonly ctx: TenantContextService,
   ) {}
+
+  // ─────────────── Pending visits (unprocessed past-day queue visits) ────── //
+
+  /**
+   * Visits whose branch-local day ended without the consultation being
+   * started and completed (`QueuePendingService` holds the one rule). Same
+   * read gate and scope as the board: a doctor sees only their own, a branch
+   * member only their branches. Declared before `:id/*` routes for clarity
+   * (different segment counts, so no shadowing either way).
+   */
+  @Get('pending')
+  @RequireAnyPermission(
+    PERMISSION.APPOINTMENTS_READ,
+    PERMISSION.APPOINTMENTS_READ_OWN,
+  )
+  pendingList(
+    @Query() dto: QueryQueuePendingDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<PendingQueueResult> {
+    return this.pending.list(this.ctx.requireTenantId(), user, dto);
+  }
+
+  /** The sidebar badge — the same predicate and scope as `GET /queue/pending`. */
+  @Get('pending/count')
+  @RequireAnyPermission(
+    PERMISSION.APPOINTMENTS_READ,
+    PERMISSION.APPOINTMENTS_READ_OWN,
+  )
+  pendingCount(
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<{ count: number; asOf: string }> {
+    return this.pending.count(this.ctx.requireTenantId(), user);
+  }
+
+  /**
+   * Owner only: cancel a pending visit through the EXISTING cancellation
+   * workflow. Pinned to the `owner` role server-side AND to
+   * `appointments.cancel`, so neither a doctor, a nurse, a receptionist nor a
+   * custom role holding the permission can reach it. Idempotent.
+   */
+  @Post('pending/:appointmentId/cancel')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(RolesGuard)
+  @Roles(ROLE.OWNER)
+  @RequirePermissions(PERMISSION.APPOINTMENTS_CANCEL)
+  cancelPending(
+    @Param('appointmentId', ParseUUIDPipe) appointmentId: string,
+    @Body() dto: CancelPendingVisitDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<PendingResolutionResult> {
+    return this.pending.cancel(
+      this.ctx.requireTenantId(),
+      user,
+      appointmentId,
+      dto.reason,
+    );
+  }
+
+  /**
+   * Owner only: "Ignore and hide" — records a dismissal; the appointment's
+   * status, history and financial records are not touched. Idempotent.
+   */
+  @Post('pending/:appointmentId/dismiss')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(RolesGuard)
+  @Roles(ROLE.OWNER)
+  @RequirePermissions(PERMISSION.APPOINTMENTS_READ)
+  dismissPending(
+    @Param('appointmentId', ParseUUIDPipe) appointmentId: string,
+    @Body() dto: DismissPendingVisitDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<PendingResolutionResult> {
+    return this.pending.dismiss(
+      this.ctx.requireTenantId(),
+      user,
+      appointmentId,
+      dto.note,
+    );
+  }
 
   @Get()
   @RequireAnyPermission(

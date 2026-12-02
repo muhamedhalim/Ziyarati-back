@@ -51,6 +51,9 @@ const BASE_ACTIVITY_VISIBLE_AUDIT_ACTIONS = [
   'clinical.entry.corrected',
   // Queue management (S10)
   'queue.patient_checked_in',
+  // The owner hiding an unprocessed past-day visit ("Ignore and hide"). A
+  // cancellation from the same screen is the existing `appointment.cancelled`.
+  'queue.pending_dismissed',
   // Waitlist (S9)
   'waitlist.offer_accepted',
   // ── Staff & access administration ───────────────────────────────────────

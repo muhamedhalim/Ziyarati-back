@@ -4,8 +4,10 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { QueueEntry } from '../../entities/Calendar&Appointments/QueueEntry';
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
 import { Branch } from '../../entities/SaaS-Core/Branch';
+import { QueuePendingResolution } from '../../entities/Calendar&Appointments/QueuePendingResolution';
 
 import { PatientQueueService } from './patient-queue.service';
+import { QueuePendingService } from './queue-pending.service';
 import { PatientQueueController } from './patient-queue.controller';
 import { PatientQueueListener } from './patient-queue.listener';
 
@@ -24,13 +26,18 @@ import { ActivityLogModule } from '../activity-log/activity-log.module';
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([QueueEntry, Appointment, Branch]),
+    TypeOrmModule.forFeature([
+      QueueEntry,
+      Appointment,
+      Branch,
+      QueuePendingResolution,
+    ]),
     AppointmentModule,
     // The single clinic-wide audit INSERT path (ActivityAuditService).
     ActivityLogModule,
   ],
   controllers: [PatientQueueController],
-  providers: [PatientQueueService, PatientQueueListener],
+  providers: [PatientQueueService, PatientQueueListener, QueuePendingService],
   exports: [PatientQueueService],
 })
 export class PatientQueueModule {}

@@ -30,15 +30,15 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 220. A table counts under every class it can hold.
+Tables classified: 221. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
 | D0 | 6 |
 | D1 | 71 |
-| D2 | 71 |
+| D2 | 72 |
 | D3 | 5 |
-| D4 | 32 |
+| D4 | 33 |
 | D5 | 43 |
 | D6 | 19 |
 | D7 | 9 |
@@ -87,6 +87,7 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `waitlist_entries` | D2 | patient | Waitlist |
 | `waitlist_offers` | D2 | patient | Waitlist offers |
 | `queue_entries` | D2 | patient | Walk-in queue |
+| `queue_pending_resolutions` | D2, D4 | patient | Owner decision on an unprocessed past-day queue visit; note is free text |
 | `patient_action_links` | D6 | patient | Hashed single-use patient action tokens |
 | `users` | D2, D6 | staff | Staff accounts and password hashes |
 | `patients` | D2, D6 | patient | Patient accounts (marketplace) and password hashes |

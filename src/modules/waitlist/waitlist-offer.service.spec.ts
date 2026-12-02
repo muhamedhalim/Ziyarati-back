@@ -317,5 +317,23 @@ describe('WaitlistOfferService (T158)', () => {
       expect(result).toEqual({ offered: 0 });
       expect(matcher.findEligibleEntries).not.toHaveBeenCalled();
     });
+
+    it('evaluateFreedSlot never offers a slot that has already started (late cancellation of a past visit)', async () => {
+      const { svc, appointmentRepo, matcher, offers } = build();
+      appointmentRepo.findOne.mockResolvedValue({
+        id: 'appt-past',
+        branch: { id: 'branch-1' },
+        staff: { id: 'staff-1' },
+        start_at: new Date(Date.now() - 86_400_000),
+        end_at: new Date(Date.now() - 84_600_000),
+        services: [{ service: { id: 'svc-1' } }],
+      });
+
+      const result = await svc.evaluateFreedSlot('t1', 'appt-past');
+
+      expect(result).toEqual({ offered: 0 });
+      expect(matcher.findEligibleEntries).not.toHaveBeenCalled();
+      expect(offers.save).not.toHaveBeenCalled();
+    });
   });
 });

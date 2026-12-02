@@ -86,6 +86,7 @@ const ROWS: Row[] = [
   ['waitlist_entries', 'D2', P, 'Waitlist'],
   ['waitlist_offers', 'D2', P, 'Waitlist offers'],
   ['queue_entries', 'D2', P, 'Walk-in queue'],
+  ['queue_pending_resolutions', 'D2,D4', P, 'Owner decision on an unprocessed past-day queue visit; note is free text'],
   ['patient_action_links', 'D6', P, 'Hashed single-use patient action tokens'],
   // ── Auth / RBAC ─────────────────────────────────────────────────────────
   ['users', 'D2,D6', S, 'Staff accounts and password hashes'],

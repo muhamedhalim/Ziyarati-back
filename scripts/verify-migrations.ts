@@ -2740,7 +2740,104 @@ async function verify(ds: DataSource) {
     );
 
     await verifyStaffProfessionalProfile(ds, revert);
+    await verifyQueuePendingResolutions(ds, revert);
   }
+}
+
+/**
+ * QueuePendingResolutions (1730188300000) — purely additive: the table and
+ * the arrived-entry index appear, one resolution per appointment is enforced
+ * by the database, an unknown kind is refused, existing queue/appointment
+ * rows are untouched, and down drops exactly what up created.
+ */
+async function verifyQueuePendingResolutions(
+  ds: DataSource,
+  revert: (name: string) => Promise<void>,
+): Promise<void> {
+  const NAME = 'QueuePendingResolutions1730188300000';
+  const q = (sql: string, p: unknown[] = []) => ds.query(sql, p);
+  const id = async (sql: string, p: unknown[]): Promise<string> =>
+    (await q(sql, p))[0].id as string;
+  const has = async (sql: string, p: unknown[] = []) =>
+    (await q(sql, p))[0].x as boolean;
+
+  await revert(NAME);
+  const tag = `qp-${Date.now()}`;
+  const tenant = await id(
+    `INSERT INTO tenants (name, slug, contact_email) VALUES ('PendingVerify',$1,$2) RETURNING id`,
+    [tag, `${tag}@example.test`],
+  );
+  const branch = await id(
+    `INSERT INTO branches (name, "tenantId", timezone) VALUES ('B',$1,'UTC') RETURNING id`,
+    [tenant],
+  );
+  const customer = await id(
+    `INSERT INTO customers (full_name, "tenantId", phone) VALUES ('P',$1,$2) RETURNING id`,
+    [tenant, `+9665${Date.now().toString().slice(-8)}`],
+  );
+  const appt = await id(
+    `INSERT INTO appointments ("tenantId","branchId","customerId",start_at,end_at,status,source,currency)
+     VALUES ($1,$2,$3, now() - interval '1 day', now() - interval '23 hours','CONFIRMED','MANUAL','SAR') RETURNING id`,
+    [tenant, branch, customer],
+  );
+  await q(
+    `INSERT INTO queue_entries ("tenantId","branchId","appointmentId","customerId",business_date,state,arrived_at)
+     VALUES ($1,$2,$3,$4,(now() - interval '1 day')::date,'CANCELLED',now() - interval '1 day')`,
+    [tenant, branch, appt, customer],
+  );
+  const snapshot = async () =>
+    JSON.stringify(
+      await q(
+        `SELECT (SELECT to_jsonb(a) - 'updated_at' FROM appointments a WHERE id = $1) AS a,
+                (SELECT jsonb_agg(to_jsonb(e)) FROM queue_entries e WHERE "appointmentId" = $1) AS e`,
+        [appt],
+      ),
+    );
+  const before = await snapshot();
+
+  await ds.runMigrations();
+  check(
+    'Pending resolutions: table + unique index + arrived-entry index exist',
+    (await has(`SELECT to_regclass('public.queue_pending_resolutions') IS NOT NULL AS x`)) &&
+      (await has(`SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'UQ_queue_pending_resolutions_appointment') AS x`)) &&
+      (await has(`SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'IDX_queue_entries_appointment_arrived') AS x`)),
+  );
+  check(
+    'Pending resolutions: existing appointment / queue rows untouched by up',
+    (await snapshot()) === before,
+  );
+
+  const insert = (kind: string) =>
+    q(
+      `INSERT INTO queue_pending_resolutions ("tenantId","appointmentId",resolution,previous_status)
+       VALUES ($1,$2,$3,'CONFIRMED')`,
+      [tenant, appt, kind],
+    ).then(
+      () => true,
+      () => false,
+    );
+  check(
+    'Pending resolutions: an unknown kind is refused by the CHECK',
+    !(await insert('ARCHIVED')),
+  );
+  check(
+    'Pending resolutions: the database admits ONE resolution per appointment',
+    (await insert('DISMISSED')) && !(await insert('CANCELLED')),
+  );
+
+  await revert(NAME);
+  check(
+    'Pending resolutions down drops the table and index only',
+    (await has(`SELECT to_regclass('public.queue_pending_resolutions') IS NULL AS x`)) &&
+      !(await has(`SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'IDX_queue_entries_appointment_arrived') AS x`)) &&
+      (await snapshot()) === before,
+  );
+  await ds.runMigrations();
+  await ds.runMigrations();
+  check(
+    'Pending resolutions re-applies after down; a second up is a no-op',
+    await has(`SELECT to_regclass('public.queue_pending_resolutions') IS NOT NULL AS x`),
+  );
 }
 
 /**

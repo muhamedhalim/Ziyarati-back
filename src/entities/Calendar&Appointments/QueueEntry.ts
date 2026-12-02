@@ -48,6 +48,12 @@ import { QueueState } from '../enums';
   unique: true,
   where: `"state" NOT IN ('COMPLETED', 'CANCELLED', 'NO_SHOW')`,
 })
+// "Did this appointment ever enter the queue?" — the pending-visit rule looks
+// up arrived entries of ANY state (the day-close sweep closes them, so the
+// partial unique index above no longer covers them). Migration 1730188300000.
+@Index('IDX_queue_entries_appointment_arrived', ['tenant', 'appointment'], {
+  where: `"arrived_at" IS NOT NULL`,
+})
 export class QueueEntry {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
