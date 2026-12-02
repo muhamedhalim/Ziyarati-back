@@ -2806,6 +2806,7 @@ async function verifyStaffProfessionalProfile(
     doctors.push(await staff(i, title, true));
   }
   const manager = await staff(100, 'Consultant of nothing', false);
+  const untitled = doctors[cases.length - 1];
 
   const category = (tenantId: string, name: string) =>
     id(
@@ -2828,16 +2829,12 @@ async function verifyStaffProfessionalProfile(
 
   await ds.runMigrations();
 
-  const hasTitleColumn = async () =>
-    (
-      await q(
-        `SELECT 1 FROM information_schema.columns
-          WHERE table_name = 'staff_profiles' AND column_name = 'title'`,
-      )
-    ).length > 0;
+  const legacyTitle = async (staffId: string): Promise<string | null> =>
+    (await q(`SELECT title FROM staff_profiles WHERE id = $1`, [staffId]))[0]
+      .title as string | null;
   check(
-    'Professional profile: the legacy free-text job title column is dropped',
-    !(await hasTitleColumn()),
+    'Professional profile: the legacy title column survives for the previous image',
+    (await legacyTitle(doctors[0])) === cases[0][0],
   );
 
   const profiles = (await q(
@@ -2899,10 +2896,9 @@ async function verifyStaffProfessionalProfile(
     )[0].x === true,
   );
   check(
-    'Professional profile down restores the title column from the grade',
-    (
-      await q(`SELECT title FROM staff_profiles WHERE id = $1`, [doctors[0]])
-    )[0].title === 'Consultant',
+    'Professional profile down keeps old wording and labels untitled providers',
+    (await legacyTitle(doctors[0])) === cases[0][0] &&
+      (await legacyTitle(untitled)) === 'Physician',
   );
   await ds.runMigrations();
   check(

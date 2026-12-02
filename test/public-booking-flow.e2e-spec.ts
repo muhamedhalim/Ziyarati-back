@@ -38,6 +38,7 @@ import { City } from '../src/entities/System&Lookup/City';
 import { Service } from '../src/entities/Services/Service';
 import { ServicePrice } from '../src/entities/Services/ServicePrice';
 import { StaffProfile } from '../src/entities/Staff/StaffProfile';
+import { PHYSICIAN_PROFILE } from './utils/medical-profile';
 import { StaffSchedule } from '../src/entities/Staff/StaffSchedule';
 import { User } from '../src/entities/Auth&RBAC/User';
 import {
@@ -178,6 +179,7 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
         // assigns it in production); a fixture inserting the row directly must too.
         public_slug: `dr-${randomUUID().slice(0, 12)}`,
         is_available_for_booking: true,
+        ...PHYSICIAN_PROFILE,
       }),
     );
     // Working hours at THIS branch — the link that makes the doctor bookable here.
@@ -580,6 +582,7 @@ describe('Public booking — deterministic HTTP path (T063, US4)', () => {
         // assigns it in production); a fixture inserting the row directly must too.
         public_slug: `dr-${randomUUID().slice(0, 12)}`,
         is_available_for_booking: true,
+        ...PHYSICIAN_PROFILE,
       }),
     );
     for (let day = 0; day < 7; day += 1) {

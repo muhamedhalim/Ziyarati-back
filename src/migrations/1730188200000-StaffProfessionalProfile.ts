@@ -33,9 +33,12 @@ const DOCTOR_PROFILE_PREDICATE_SQL = `sp."deleted_at" IS NULL
  *    a provider, graded from its old job title (default PHYSICIAN);
  *  - backfill: links derived from the services already assigned to those
  *    providers (explicit configuration, not a guess from the role);
- *  - the legacy free-text `staff_profiles.title` is dropped once graded.
- *    `down()` restores the column filled with the English grade; the original
- *    wording is not recoverable.
+ *  - the legacy free-text `staff_profiles.title` is no longer mapped by any
+ *    entity but is deliberately LEFT in place (expand/contract): this migration
+ *    runs before the rollout, while the previous image still selects it, and a
+ *    rollback runs that image again. A later release removes the column.
+ *    `down()` fills only EMPTY titles with the English grade, so a rolled-back
+ *    image can label providers created since; existing wording is kept.
  *
  * New tables need no GRANT (DbRuntimeRole default privileges). Reversible.
  */
@@ -54,18 +57,23 @@ export class StaffProfessionalProfile1730188200000 implements MigrationInterface
          ADD COLUMN IF NOT EXISTS "is_medical_provider" boolean NOT NULL DEFAULT false,
          ADD COLUMN IF NOT EXISTS "professional_title" "staff_professional_title_enum"`,
     );
-    await q.query(
-      `ALTER TABLE "staff_profiles" DROP CONSTRAINT IF EXISTS "CHK_staff_profiles_provider_title"`,
+    await this.addConstraint(
+      q,
+      'staff_profiles',
+      'CHK_staff_profiles_provider_title',
+      'CHECK (NOT "is_medical_provider" OR "professional_title" IS NOT NULL)',
     );
-    await q.query(
-      `ALTER TABLE "staff_profiles" ADD CONSTRAINT "CHK_staff_profiles_provider_title"
-         CHECK (NOT "is_medical_provider" OR "professional_title" IS NOT NULL)`,
+    await this.addConstraint(
+      q,
+      'staff_profiles',
+      'UQ_staff_profiles_id_tenant',
+      'UNIQUE ("id", "tenantId")',
     );
-    await this.addUnique(q, 'staff_profiles', 'UQ_staff_profiles_id_tenant');
-    await this.addUnique(
+    await this.addConstraint(
       q,
       'service_categories',
       'UQ_service_categories_id_tenant',
+      'UNIQUE ("id", "tenantId")',
     );
 
     await q.query(`
@@ -96,16 +104,12 @@ export class StaffProfessionalProfile1730188200000 implements MigrationInterface
 
     await this.backfillProviders(q);
     await this.backfillClassifications(q);
-    await q.query(`ALTER TABLE "staff_profiles" DROP COLUMN IF EXISTS "title"`);
   }
 
   public async down(q: QueryRunner): Promise<void> {
     await q.query(
-      `ALTER TABLE "staff_profiles" ADD COLUMN IF NOT EXISTS "title" character varying`,
-    );
-    await q.query(
       `UPDATE "staff_profiles" SET "title" = INITCAP("professional_title"::text)
-        WHERE "professional_title" IS NOT NULL`,
+        WHERE "professional_title" IS NOT NULL AND "title" IS NULL`,
     );
     await q.query(`DROP TABLE IF EXISTS "staff_service_categories"`);
     await q.query(
@@ -121,17 +125,19 @@ export class StaffProfessionalProfile1730188200000 implements MigrationInterface
     await q.query(`DROP TYPE IF EXISTS "staff_professional_title_enum"`);
   }
 
-  private async addUnique(
+  /** `ADD CONSTRAINT` has no `IF NOT EXISTS`; guard it so a re-run is a no-op. */
+  private async addConstraint(
     q: QueryRunner,
     table: string,
     name: string,
+    definition: string,
   ): Promise<void> {
     await q.query(`
       DO $$ BEGIN
         IF NOT EXISTS (
           SELECT 1 FROM pg_constraint WHERE conname = '${name}' AND conrelid = '"${table}"'::regclass
         ) THEN
-          ALTER TABLE "${table}" ADD CONSTRAINT "${name}" UNIQUE ("id", "tenantId");
+          ALTER TABLE "${table}" ADD CONSTRAINT "${name}" ${definition};
         END IF;
       END $$
     `);

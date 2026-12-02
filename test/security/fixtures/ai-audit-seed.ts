@@ -47,6 +47,7 @@ import { User } from '../../../src/entities/Auth&RBAC/User';
 import { Role } from '../../../src/entities/Auth&RBAC/Role';
 import { UserRole } from '../../../src/entities/Auth&RBAC/UserRole';
 import { StaffProfile } from '../../../src/entities/Staff/StaffProfile';
+import { PHYSICIAN_PROFILE } from '../../utils/medical-profile';
 import { Appointment } from '../../../src/entities/Calendar&Appointments/Appointment';
 import {
   TenantApprovalStatus,
@@ -216,6 +217,8 @@ async function seedTenant(dataSource: DataSource, label: 'a' | 'b'): Promise<AiA
       // NOT NULL and globally unique since the public doctor page shipped; the
       // fixture predates it, which left every spec that seeds through it red.
       public_slug: `${RUN}-${randomUUID().slice(0, 8)}`,
+      // The `doctor` role alone no longer makes anyone a bookable provider.
+      ...PHYSICIAN_PROFILE,
     }),
   );
 

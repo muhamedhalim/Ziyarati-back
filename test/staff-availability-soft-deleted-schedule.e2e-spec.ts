@@ -37,6 +37,7 @@ import {
 import { Branch } from '../src/entities/SaaS-Core/Branch';
 import { WorkingHour } from '../src/entities/Staff/WorkingHour';
 import { StaffProfile } from '../src/entities/Staff/StaffProfile';
+import { PHYSICIAN_PROFILE } from './utils/medical-profile';
 import { StaffSchedule } from '../src/entities/Staff/StaffSchedule';
 import { User } from '../src/entities/Auth&RBAC/User';
 import { UserRole } from '../src/entities/Auth&RBAC/UserRole';
@@ -117,6 +118,7 @@ describe('Availability windows — soft-deleted staff schedule (real Postgres)',
         tenant: { id: owner.tenantId } as Tenant,
         user: { id: liveUser.id } as User,
         is_available_for_booking: true,
+        ...PHYSICIAN_PROFILE,
         public_slug: `${SUITE}-live-${randomUUID().slice(0, 8)}`,
       }),
     );

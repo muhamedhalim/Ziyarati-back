@@ -124,12 +124,17 @@ describe('DataGovernance migration against real PostgreSQL', () => {
   runIf('reverts cleanly and re-applies', async () => {
     // `undoLastMigration()` reverts the NEWEST migration, and this one is no longer the newest:
     // revert from the head until its tables are gone (every newer down() runs too), then re-apply
-    // the whole chain. A hard cap keeps a migration that cannot be reverted from looping forever.
+    // the whole chain. Capped at the chain's own length: a migration that cannot be reverted never
+    // loops forever, and a growing chain never outruns the cap (it did at 100).
     // `transaction: 'none'`: TypeORM's undoLastMigration opens a transaction even for a migration that
     // declares `transaction = false`, so a down() using DROP INDEX CONCURRENTLY (e.g.
     // SubscriptionBillingIntegrityIndexes) cannot run otherwise. That also means `migrate.js revert`
     // cannot roll those migrations back today — tracked as a finding, not hidden by this test.
-    for (let i = 0; i < 100 && (await tableExists('data_subject_requests')); i++) {
+    for (
+      let i = 0;
+      i < ds!.migrations.length && (await tableExists('data_subject_requests'));
+      i++
+    ) {
       await ds!.undoLastMigration({ transaction: 'none' });
     }
     expect(await tableExists('data_subject_requests')).toBe(false);

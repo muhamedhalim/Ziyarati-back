@@ -24,6 +24,7 @@ import { Branch } from '../src/entities/SaaS-Core/Branch';
 import { BranchUser } from '../src/entities/Multi Branch/BranchUser';
 import { Tenant } from '../src/entities/SaaS-Core/Tenant';
 import { StaffProfile } from '../src/entities/Staff/StaffProfile';
+import { PHYSICIAN_PROFILE } from './utils/medical-profile';
 import { User } from '../src/entities/Auth&RBAC/User';
 
 const API = '/api/v1';
@@ -64,6 +65,7 @@ describe('GET /staff with a removed staff member (e2e)', () => {
         tenant,
         user: { id: user.id } as User,
         is_available_for_booking: true,
+        ...PHYSICIAN_PROFILE,
       });
       return profile.id;
     };

@@ -41,6 +41,7 @@ import { Branch } from '../src/entities/SaaS-Core/Branch';
 import { Service } from '../src/entities/Services/Service';
 import { ServicePrice } from '../src/entities/Services/ServicePrice';
 import { StaffProfile } from '../src/entities/Staff/StaffProfile';
+import { PHYSICIAN_PROFILE } from './utils/medical-profile';
 import { StaffSchedule } from '../src/entities/Staff/StaffSchedule';
 import { User } from '../src/entities/Auth&RBAC/User';
 import {
@@ -157,6 +158,7 @@ describe('WhatsApp AI booking — own-clinic discovery + server-bound customer, 
         // NOT NULL + globally unique (StaffService assigns it in production).
         public_slug: `dr-${randomUUID().slice(0, 12)}`,
         is_available_for_booking: true,
+        ...PHYSICIAN_PROFILE,
       }),
     );
     for (let day = 0; day < 7; day += 1) {

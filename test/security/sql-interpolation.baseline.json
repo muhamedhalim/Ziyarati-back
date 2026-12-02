@@ -378,6 +378,9 @@
       "params.length + 2": 1,
       "where": 2
     },
+    "modules/platform-support/clinic-support-profile.service.ts": {
+      "eligibleProviderSql('sp')": 1
+    },
     "modules/platform-support/support-activity.service.ts": {
       "where": 2
     },
@@ -446,11 +449,28 @@
       "filter": 1,
       "table": 1
     },
+    "modules/public-booking/public-booking-context.service.ts": {
+      "eligibleProviderSql('sp')": 1,
+      "professionalTitleLabelSql('sp')": 1
+    },
+    "modules/public-discovery/provider-projection.ts": {
+      "pattern": 1,
+      "sp": 4
+    },
     "modules/public-discovery/public-discovery.service.ts": {
+      "compatibleWithServicesSql('stf2', 'ARRAY[$1]::uuid[]')": 1,
       "effectivePriceSql('s')": 4,
       "effectivePriceSql('services')": 3,
+      "eligibleProviderSql('sf')": 2,
+      "eligibleProviderSql('sp')": 11,
+      "eligibleProviderSql('stf2')": 1,
       "isUuid(trimmed) ? 't.id = $1::uuid' : 't.slug = $1'": 1,
-      "scoped.clause": 1
+      "professionalTitleLabelSql('sp')": 1,
+      "providerIdentityColumns('sf')": 1,
+      "providerIdentityColumns('sp')": 6,
+      "providerIdentityColumns('stf2')": 1,
+      "scoped.clause": 1,
+      "where": 2
     },
     "modules/services/offerable-service.filter.ts": {
       "s": 1
@@ -482,6 +502,26 @@
     },
     "modules/staff/compensation/compensation-totals.sql.ts": {
       "where": 2
+    },
+    "modules/staff/provider-eligibility.sql.ts": {
+      "categoryId": 1,
+      "offerableServiceSql('pa_s', 'pa_c', 'pa_p')": 1,
+      "serviceIds": 2,
+      "sp": 14
+    },
+    "modules/staff/provider-eligibility.ts": {
+      "assignedServicesCoverSql('sp', '$3::uuid[]')": 1,
+      "classificationCoversSql('sp', '$3::uuid[]')": 1,
+      "compatibleWithServicesSql('sp', 'ARRAY[pe_t.id]')": 1,
+      "eligibleProviderSql('sp')": 1,
+      "where.join(' AND ')": 1
+    },
+    "modules/staff/provider-profile-report.sql.ts": {
+      "HAS_ROLE(role)": 1,
+      "detail": 1,
+      "offerableServiceSql('s', 'c', 'p')": 1,
+      "slug": 1,
+      "where": 1
     },
     "modules/subscription-billing/paid-activation.service.ts": {
       "lock ? 'FOR UPDATE' : ''": 1

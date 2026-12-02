@@ -48,6 +48,21 @@ describe('StaffProfessionalProfile migration', () => {
     expect(links).toContain('ON CONFLICT');
   });
 
+  // The previous image still serves (and is what a rollback runs) against this
+  // schema, and it selects the legacy column.
+  it('is expand-only: up() removes nothing the previous image reads', async () => {
+    const sql = (await statements('up')).join('\n');
+    expect(sql).not.toMatch(/\bDROP\s+(TABLE|COLUMN|CONSTRAINT)\b/i);
+  });
+
+  it('down() keeps the legacy title column and never overwrites its wording', async () => {
+    const sql = await statements('down');
+    expect(sql.join('\n')).not.toMatch(/(ADD|DROP) COLUMN[^,;]*"title"/);
+    expect(sql.find((s) => s.includes('SET "title"'))).toContain(
+      '"title" IS NULL',
+    );
+  });
+
   it('down() removes everything up() added', async () => {
     const sql = (await statements('down')).join('\n');
     for (const name of [
