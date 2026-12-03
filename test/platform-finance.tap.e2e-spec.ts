@@ -105,6 +105,17 @@ describe('Platform + clinic finance read APIs (Phase 6) — real Postgres + Redi
         ...over,
       } as unknown as Payment);
 
+  /**
+   * The refund-ledger row behind a seeded `refunded_amount` (completed now): every
+   * collected-revenue figure reads the ledger, and the refund code always writes both.
+   */
+  const seedRefund = (c: Clinic, p: Payment, amount: number) =>
+    db().query(
+      `INSERT INTO refunds ("tenantId", "paymentId", amount, status, completed_at)
+       VALUES ($1, $2, $3, 'SUCCEEDED', now())`,
+      [c.tenantId, p.id, amount],
+    );
+
   const rowsOf = async (query: string) => {
     const res = await get(admin, `/platform/finance/transactions?${query}`);
     expect(res.status).toBe(200);
@@ -166,6 +177,7 @@ describe('Platform + clinic finance read APIs (Phase 6) — real Postgres + Redi
       status: PaymentStatus.PARTIALLY_REFUNDED,
       refunded_amount: 20,
     });
+    await seedRefund(a, seeded.partial, 20);
     // 5-6. failures on each side
     seeded.failedBooking = await seedPayment(a, {
       amount: 75,
@@ -407,6 +419,7 @@ describe('Platform + clinic finance read APIs (Phase 6) — real Postgres + Redi
         status: PaymentStatus.PARTIALLY_REFUNDED,
         refunded_amount: 30,
       });
+      await seedRefund(b, p, 30);
       try {
         const after = (await get(admin, '/platform/finance/kpis')).body;
         expect(after.monthlyRevenue - before.monthlyRevenue).toBeCloseTo(70, 2);
@@ -415,6 +428,7 @@ describe('Platform + clinic finance read APIs (Phase 6) — real Postgres + Redi
           sarRow(after).monthlyRevenue - sarRow(before).monthlyRevenue,
         ).toBeCloseTo(70, 2);
       } finally {
+        await db().query(`DELETE FROM refunds WHERE "paymentId" = $1`, [p.id]);
         await db().getRepository(Payment).delete({ id: p.id });
       }
     });
@@ -452,8 +466,11 @@ describe('Platform + clinic finance read APIs (Phase 6) — real Postgres + Redi
         admin,
         `/platform/finance/metrics/monthlyRevenue?tenantId=${a.tenantId}&purpose=PLATFORM_REVENUE`,
       );
-      // PAID only: the 100 add-on and the 40 upgrade (the partially refunded one is its own status)
-      expect(platform.body.totals.gross).toBeCloseTo(140, 2);
+      // Every CAPTURED platform payment this month (the tile's own status set, audit
+      // 2026-12-03): 100 add-on + 40 upgrade + 60 part-refunded add-on; the month's
+      // revenue is that minus the 20 refunded this month — the 180 of B2's add-ons.
+      expect(platform.body.totals.gross).toBeCloseTo(200, 2);
+      expect(platform.body.summary.primary).toBeCloseTo(180, 2);
     });
 
     it('B4. the per-clinic summary is the clinic’s own money', async () => {

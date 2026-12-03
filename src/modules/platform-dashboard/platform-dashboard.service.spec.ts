@@ -848,12 +848,13 @@ describe('PlatformDashboardService.summary — clinic money only', () => {
       expect(sql).toMatch(/purpose = ANY\(\$\d\)/);
       expect(params).toContainEqual(['BOOKING', 'MANUAL']);
     }
-    // the collected-revenue metric and its series — never a patient payment
+    // the collected-revenue metric and its series — never a patient payment. They
+    // read the shared money-events authority with the PLATFORM purposes, which
+    // renders the (enum-sourced) purposes as literals (audit 2026-12-03).
     expect(collected).toHaveLength(2);
-    for (const [sql, params] of collected) {
-      expect(sql).toMatch(/purpose = ANY\(\$\d\)/);
-      expect(params).toContainEqual(['ADDON', 'BILLING_UPGRADE']);
-      expect(params).not.toContainEqual(['BOOKING', 'MANUAL']);
+    for (const [sql] of collected) {
+      expect(sql).toMatch(/"purpose" IN \('ADDON', 'BILLING_UPGRADE'\)/);
+      expect(sql).not.toMatch(/"purpose" IN \([^)]*'(BOOKING|MANUAL)'/);
     }
   });
 });

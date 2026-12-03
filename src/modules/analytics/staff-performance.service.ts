@@ -10,9 +10,10 @@ import { QueryStaffPerformanceDto } from './dto/query-staff-performance.dto';
 /**
  * Fleet-wide staff performance — a live, cached read (nothing persisted, no
  * `generate` step). Unlike daily/monthly reports, this data is cheap to
- * recompute on demand (bounded by a tenant's staff count) and nothing writes
- * to it through this module, so it only needs a TTL-bound cache, never an
- * invalidation hook — same reasoning as `DailyReportService.list`'s cache use.
+ * recompute on demand (bounded by a tenant's staff count). Its revenue column
+ * moves with payments and refunds, so `SalesCacheListener` drops the `staff`
+ * namespace on every money event (audit 2026-12-03); the TTL only bounds a
+ * missed invalidation.
  */
 @Injectable()
 export class StaffPerformanceService {

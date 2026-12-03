@@ -207,6 +207,8 @@ interface InvoiceFx {
   status: 'PAID' | 'OPEN' | 'REFUNDED' | 'VOID';
   currency: string;
   paidAt: string | null;
+  /** When the (always full) refund completed — set on every REFUNDED invoice, as the refund service does. */
+  refundedAt?: string;
 }
 
 const INVOICES: InvoiceFx[] = [
@@ -231,6 +233,7 @@ const INVOICES: InvoiceFx[] = [
     status: 'REFUNDED',
     currency: 'SAR',
     paidAt: '2033-03-03T08:00:00.000Z',
+    refundedAt: '2033-03-04T08:00:00.000Z',
   },
   {
     tenant: 'T1',
@@ -265,7 +268,17 @@ const REFUNDS: {
     status: 'FAILED',
     createdAt: '2033-03-04T11:00:00.000Z',
   },
+  // The ledger row behind the part-refunded upgrade's `refunded_amount` (40).
+  {
+    payment: 'upgrade-part',
+    amount: 40,
+    status: 'SUCCEEDED',
+    createdAt: '2033-03-06T14:00:00.000Z',
+  },
 ];
+
+const CLINIC_KEYS = () => new Set(CLINIC_PAYMENTS.map((p) => p.key));
+const PLATFORM_KEYS = () => new Set(PLATFORM_PAYMENTS.map((p) => p.key));
 
 const TENANT_CREATED: Record<Tag, string> = {
   T1: '2033-03-02T06:00:00.000Z',
@@ -283,29 +296,58 @@ const EARNING: Status[] = ['PAID', 'PARTIALLY_REFUNDED'];
 
 function oracle(w: { from: string; to: string }) {
   const clinic = CLINIC_PAYMENTS;
+  // Platform income, dated like every collected-revenue figure (audit 2026-12-03):
+  // + money when received, − a refund when it COMPLETES (a closed window never changes).
+  const platformKeys = PLATFORM_KEYS();
+  const currencyOf = (key: string) =>
+    PLATFORM_PAYMENTS.find((p) => p.key === key)?.currency;
   const collectedBy = (cur: string) =>
     sum([
       ...INVOICES.filter(
-        (i) => i.status === 'PAID' && i.currency === cur && inWin(i.paidAt, w),
+        (i) =>
+          (i.status === 'PAID' || i.status === 'REFUNDED') &&
+          i.currency === cur &&
+          inWin(i.paidAt, w),
       ).map((i) => i.amount),
+      ...INVOICES.filter(
+        (i) =>
+          i.status === 'REFUNDED' &&
+          i.currency === cur &&
+          inWin(i.refundedAt ?? null, w),
+      ).map((i) => -i.amount),
       ...PLATFORM_PAYMENTS.filter(
         (p) =>
-          EARNING.includes(p.status) &&
+          CAPTURED.includes(p.status) &&
           p.currency === cur &&
           inWin(p.paidAt, w),
-      ).map((p) => p.amount - p.refunded),
+      ).map((p) => p.amount),
+      ...REFUNDS.filter(
+        (r) =>
+          platformKeys.has(r.payment) &&
+          r.status === 'SUCCEEDED' &&
+          currencyOf(r.payment) === cur &&
+          inWin(r.createdAt, w),
+      ).map((r) => -r.amount),
     ]);
+  const clinicKeys = CLINIC_KEYS();
   return {
     gross: sum(
       clinic
         .filter((p) => CAPTURED.includes(p.status) && inWin(p.paidAt, w))
         .map((p) => p.amount),
     ),
-    net: sum(
-      clinic
+    // Gross captured in the window − clinic refunds completed in the window.
+    net: sum([
+      ...clinic
         .filter((p) => CAPTURED.includes(p.status) && inWin(p.paidAt, w))
-        .map((p) => p.amount - p.refunded),
-    ),
+        .map((p) => p.amount),
+      ...REFUNDS.filter(
+        (r) =>
+          clinicKeys.has(r.payment) &&
+          r.status === 'SUCCEEDED' &&
+          inWin(r.createdAt, w),
+      ).map((r) => -r.amount),
+    ]),
     commission: sum(
       clinic
         .filter((p) => EARNING.includes(p.status) && inWin(p.paidAt, w))
@@ -318,9 +360,14 @@ function oracle(w: { from: string; to: string }) {
         .filter((p) => EARNING.includes(p.status) && inWin(p.paidAt, w))
         .map((p) => p.tenant),
     ).size,
+    // Clinic refunds only, dated by completion (these rows carry no completion
+    // stamp, so their `created_at` is the disclosed fallback).
     refunds: sum(
       REFUNDS.filter(
-        (r) => r.status === 'SUCCEEDED' && inWin(r.createdAt, w),
+        (r) =>
+          clinicKeys.has(r.payment) &&
+          r.status === 'SUCCEEDED' &&
+          inWin(r.createdAt, w),
       ).map((r) => r.amount),
     ),
     newTenants: (Object.keys(TENANT_CREATED) as Tag[]).filter((t) =>
@@ -419,8 +466,8 @@ describe('PlatformDashboardService — real Postgres cross-verification', () => 
     for (const inv of INVOICES) {
       n += 1;
       await ds.query(
-        `INSERT INTO subscription_invoices (tenant_id, subscription_id, amount, status, currency, paid_at, period_start, period_end)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        `INSERT INTO subscription_invoices (tenant_id, subscription_id, amount, status, currency, paid_at, period_start, period_end, refunded_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [
           tenantIds[inv.tenant],
           subIds[inv.tenant],
@@ -431,6 +478,7 @@ describe('PlatformDashboardService — real Postgres cross-verification', () => 
           // Distinct periods: (subscription_id, period_start) is unique.
           new Date(Date.UTC(2040, 0, n)),
           new Date(Date.UTC(2040, 0, n + 1)),
+          inv.refundedAt ?? null,
         ],
       );
     }
@@ -504,8 +552,9 @@ describe('PlatformDashboardService — real Postgres cross-verification', () => 
     });
   });
 
-  it('net volume = captured minus refunded_amount (the finance page’s FIN-X3 figure)', () => {
+  it('net volume = gross captured − refunds completed in the window (gross − refunds = net)', () => {
     expect(cur.net).toBe(275);
+    expect(cur.gross - cur.refunds).toBe(cur.net);
     expect(summary.metrics.netVolume).toMatchObject({
       current: cur.net,
       previous: prev.net,

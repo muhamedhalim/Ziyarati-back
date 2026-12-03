@@ -11,7 +11,7 @@ import { SubscriptionInvoice } from '../../entities/SaaS-Core/SubscriptionInvoic
 import { InvoiceStatus, PaymentStatus } from '../../entities/enums';
 
 import { GatewayWebhookEvent } from './webhooks/gateway-webhook.types';
-import { refundInvoiceEffect } from './invoice-collection';
+import { refundInvoiceEffect, syncInvoiceBalance } from './invoice-collection';
 import { recordCompensationRefundDeduction } from '../staff/compensation/compensation-earning';
 import { TransactionService } from './transaction.service';
 import { SettlementAdjustmentService } from './settlement-adjustment.service';
@@ -672,6 +672,21 @@ export class PaymentWebhookService {
             : payment.refund_status;
       payment.refunded_at = new Date();
       await manager.getRepository(Payment).save(payment);
+    }
+
+    // Audit 2026-12-03: the patient invoice this payment settles follows its money,
+    // exactly as `RefundCompletionService.complete` re-derives it — otherwise a
+    // reconciled refund left the invoice PAID with its old paid amount / balance
+    // (receivables, invoice list and the CRM financial panel disagreed with the payment).
+    if (deltaCents > 0) {
+      const [linkedInvoice]: Array<{ invoiceId: string | null }> =
+        await manager.query(
+          `SELECT "invoiceId" FROM "payments" WHERE "id" = $1`,
+          [payment.id],
+        );
+      if (linkedInvoice?.invoiceId) {
+        await syncInvoiceBalance(manager, tenantId, linkedInvoice.invoiceId);
+      }
     }
 
     const recordedEvent = newRefundId

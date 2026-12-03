@@ -16,15 +16,28 @@ import { QueryMarketplaceTransactionsDto } from './dto/query-marketplace-transac
 import {
   FINANCE_METRICS,
   MEASURE_SQL,
+  paymentStatusesOf,
   type MetricDef,
 } from './metrics.constants';
-import { CAPTURED_PAYMENT_STATUSES, COLLECTED_PAYMENT_STATUSES_SQL } from '../payments/payment-status-sql';
+import {
+  CAPTURED_PAYMENT_STATUSES,
+  CAPTURED_PAYMENT_STATUSES_SQL,
+  COLLECTED_PAYMENT_STATUSES_SQL,
+} from '../payments/payment-status-sql';
+import {
+  EVENT_BRANCH_FILTER_SQL,
+  clinicMoneyEventsSql,
+  queryCollectedRevenueNet,
+  queryCollectedRevenueTotals,
+  queryPlatformCollectedByCurrency,
+  type PlatformCollectedRow,
+} from '../payments/collected-revenue.sql';
+import { fromCents, toCents } from '../../common/utils/money.util';
 import { planMonthlyPriceSql } from '../subscription-billing/subscription-period.util';
 import {
-  PLATFORM_DAY_START_SQL,
+  PLATFORM_TIME_ZONE,
   parsePlatformInstant,
   platformDayStartUtc,
-  platformMonthStartSql,
   platformMonthStartUtc,
 } from '../scheduling/timezone.util';
 
@@ -154,7 +167,13 @@ export class MarketplaceFinanceService {
     if (q.gateway) qb.andWhere('p.gateway = :gw', { gw: q.gateway });
     if (q.paymentMethod) qb.andWhere('p.payment_method = :pm', { pm: q.paymentMethod });
     if (q.currency) qb.andWhere('p.currency = :cur', { cur: q.currency });
-    if (q.status) qb.andWhere('p.status = :status', { status: q.status });
+    // A single status, or a group (CAPTURED / COLLECTED) — the KPI drill-downs use
+    // the groups so their totals are taken over the same rows as the tiles.
+    if (q.status) {
+      qb.andWhere('p.status IN (:...statuses)', {
+        statuses: [...paymentStatusesOf(q.status)],
+      });
+    }
     if (q.settlementStatus) qb.andWhere('p.settlement_status = :ss', { ss: q.settlementStatus });
     if (q.payoutStatus) qb.andWhere('st.status = :ps', { ps: q.payoutStatus });
     if (q.refundStatus) {
@@ -182,6 +201,7 @@ export class MarketplaceFinanceService {
           : 'p.fees_reconciled_at IS NULL',
       );
     }
+    if (q.refundedOnly === 'true') qb.andWhere('p.refunded_amount > 0');
     if (q.hasOpenException === 'true') {
       qb.andWhere(
         `EXISTS (SELECT 1 FROM payment_reconciliation_exceptions rx WHERE rx.payment_id = p.id AND rx.status = 'OPEN')`,
@@ -501,37 +521,63 @@ export class MarketplaceFinanceService {
 
   // ─────────────────────────────── KPIs ────────────────────────────────── //
 
+  /**
+   * The platform calendar's "today" and "this month" as half-open UTC windows —
+   * the SAME windows the KPI tiles and their drill-downs use.
+   */
+  private periodWindows(now = new Date()): Record<'today' | 'month', { start: Date; end: Date }> {
+    const dayStart = platformDayStartUtc(now);
+    const monthStart = platformMonthStartUtc(now);
+    return {
+      today: { start: dayStart, end: new Date(dayStart.getTime() + 86_400_000) },
+      month: {
+        start: monthStart,
+        end: platformMonthStartUtc(new Date(monthStart.getTime() + 32 * 86_400_000)),
+      },
+    };
+  }
+
+  /**
+   * Collected revenue of the clinics in a window, per currency: payments captured
+   * in it − refunds COMPLETED in it. The clinics' own rule and SQL
+   * (`collected-revenue.sql`), across every tenant.
+   */
+  private collectedInWindow(window: { start: Date; end: Date }) {
+    return queryPlatformCollectedByCurrency(this.dataSource, { window });
+  }
+
   async kpis() {
+    const windows = this.periodWindows();
     // Four independent domains (payments, subscriptions, subscription-plan MRR,
     // tenants) — none depends on another's result, so they run concurrently
     // instead of as four sequential round-trips (PERF-BE-005).
-    const [[r], [subs], [mrrRow], [clinics], currencyRows, platformRows, revenueRows] = await Promise.all([
-      // Payment-derived metrics — single pass over the money-kept set (no per-card query).
-      // FIN-X3: a part-refunded payment still earned money, and every revenue figure is
-      // what is left AFTER its refunds (`net_paid`), not the amount first charged.
+    const [[r], [subs], [mrrRow], [clinics], currencyRows, platformRows, revenueRows, today, month] = await Promise.all([
+      // Payment-derived metrics — one pass over the CAPTURED set (audit 2026-12-03):
+      // every expression below is the drill-down's own `MEASURE_SQL` over the same
+      // status set, so a tile always equals its drill-down. Refund-net figures
+      // subtract each payment's refunds (`refunded_amount` mirrors the ledger), so
+      // a fully refunded payment nets to −fees, never to its full amount.
       this.dataSource.query(`
-      WITH paid AS (
-        SELECT *, amount - COALESCE(refunded_amount, 0) AS net_paid
-          FROM payments
-         WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND purpose = ANY($1)
+      WITH captured AS (
+        SELECT * FROM payments p
+         WHERE p.status IN (${CAPTURED_PAYMENT_STATUSES_SQL}) AND p.purpose = ANY($1)
+           AND p.deleted_at IS NULL
       )
       SELECT
-        COALESCE((SELECT SUM(net_paid) FROM paid WHERE paid_at >= ${PLATFORM_DAY_START_SQL}), 0) AS today_revenue,
-        COALESCE((SELECT COUNT(*) FROM paid WHERE paid_at >= ${PLATFORM_DAY_START_SQL}), 0) AS today_transactions,
-        COALESCE((SELECT SUM(net_paid) FROM paid WHERE paid_at >= ${platformMonthStartSql()}), 0) AS month_revenue,
-        COALESCE((SELECT SUM(platform_fee) FROM paid), 0) AS platform_fee_total,
-        COALESCE((SELECT SUM(gateway_fee) FROM paid), 0) AS gateway_fee_total,
-        COALESCE((SELECT SUM(net_paid - gateway_fee) FROM paid), 0) AS net_of_gateway_total,
-        COALESCE((SELECT SUM(COALESCE(net_amount, amount)) FROM paid WHERE settlement_status = 'UNSETTLED'), 0) AS waiting_split,
+        COALESCE((SELECT COUNT(*) FROM captured WHERE paid_at >= $2 AND paid_at < $3), 0) AS today_transactions,
+        COALESCE((SELECT ${MEASURE_SQL.platformFee} FROM captured p), 0) AS platform_fee_total,
+        COALESCE((SELECT ${MEASURE_SQL.gatewayFee} FROM captured p), 0) AS gateway_fee_total,
+        COALESCE((SELECT ${MEASURE_SQL.netOfGateway} FROM captured p), 0) AS net_of_gateway_total,
+        COALESCE((SELECT ${MEASURE_SQL.net} FROM captured p WHERE p.status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND p.settlement_status = 'UNSETTLED'), 0) AS waiting_split,
         COALESCE((SELECT SUM(net_amount) FROM settlements WHERE status IN ('PENDING','PROCESSING')), 0) AS waiting_payout,
         COALESCE((SELECT SUM(net_amount) FROM settlements WHERE status = 'PAID'), 0) AS completed_payouts,
         COALESCE((SELECT COUNT(*) FROM settlements WHERE status IN ('PENDING','PROCESSING')), 0) AS pending_settlements,
-        COALESCE((SELECT COUNT(*) FROM payments WHERE status = 'FAILED' AND purpose = ANY($1)), 0) AS failed_payments,
-        COALESCE((SELECT SUM(rf.amount) FROM refunds rf JOIN payments rp ON rp.id = rf."paymentId" WHERE rf.status = 'SUCCEEDED' AND rp.purpose = ANY($1)), 0) AS refunds_total,
-        COALESCE((SELECT AVG(amount) FROM paid), 0) AS avg_booking_value,
-        COALESCE((SELECT COUNT(DISTINCT "tenantId") FROM paid), 0) AS clinic_count,
-        COALESCE((SELECT SUM(COALESCE(net_amount, amount) - COALESCE(refunded_amount, 0)) FROM paid), 0) AS net_total
-    `, [[...CLINIC_REVENUE_PURPOSES]]),
+        COALESCE((SELECT COUNT(*) FROM payments WHERE status = 'FAILED' AND purpose = ANY($1) AND deleted_at IS NULL), 0) AS failed_payments,
+        COALESCE((SELECT SUM(rf.amount) FROM refunds rf JOIN payments rp ON rp.id = rf."paymentId" WHERE rf.status = 'SUCCEEDED' AND rp.purpose = ANY($1) AND rp.deleted_at IS NULL), 0) AS refunds_total,
+        COALESCE((SELECT ${MEASURE_SQL.avg} FROM captured p), 0) AS avg_booking_value,
+        COALESCE((SELECT COUNT(DISTINCT "tenantId") FROM captured), 0) AS clinic_count,
+        COALESCE((SELECT ${MEASURE_SQL.netAfterRefunds} FROM captured p), 0) AS net_total
+    `, [[...CLINIC_REVENUE_PURPOSES], windows.today.start, windows.today.end]),
       // Subscription metrics (distinct domain — not a payment calculation).
       this.dataSource.query(`
       SELECT
@@ -554,31 +600,53 @@ export class MarketplaceFinanceService {
       // visible to the caller instead of leaving it to be discovered later; the
       // sums themselves are unchanged (additive field, no contract break).
       this.dataSource.query(
-        `SELECT DISTINCT currency FROM payments WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND purpose = ANY($1) AND currency IS NOT NULL ORDER BY currency`,
+        `SELECT DISTINCT currency FROM payments WHERE status IN (${CAPTURED_PAYMENT_STATUSES_SQL}) AND purpose = ANY($1) AND currency IS NOT NULL AND deleted_at IS NULL ORDER BY currency`,
         [[...CLINIC_REVENUE_PURPOSES]],
       ),
       // What the platform itself collected, per currency (never summed across currencies).
       this.platformRevenueByCurrency(),
-      // FIN-X3: the same revenue figures, one row per currency, so a deployment with
-      // more than one currency has a number it can actually show.
+      // FIN-X3: the fee figures, one row per currency.
       this.dataSource.query(
         `SELECT currency,
-                COALESCE(SUM(amount - COALESCE(refunded_amount, 0)) FILTER (WHERE paid_at >= ${PLATFORM_DAY_START_SQL}), 0) AS today_revenue,
-                COALESCE(SUM(amount - COALESCE(refunded_amount, 0)) FILTER (WHERE paid_at >= ${platformMonthStartSql()}), 0) AS month_revenue,
                 COALESCE(SUM(gateway_fee), 0) AS gateway_fees,
                 COALESCE(SUM(platform_fee), 0) AS platform_fees
            FROM payments
-          WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND purpose = ANY($1) AND currency IS NOT NULL
+          WHERE status IN (${CAPTURED_PAYMENT_STATUSES_SQL}) AND purpose = ANY($1) AND currency IS NOT NULL
+            AND deleted_at IS NULL
           GROUP BY currency ORDER BY currency`,
         [[...CLINIC_REVENUE_PURPOSES]],
       ),
+      // Audit 2026-12-03: today's / this month's revenue = captured in the period −
+      // refunds COMPLETED in the period, per currency (the clinics' Collected Revenue).
+      // It used to net each payment's LATER refunds back into the day it was paid, so
+      // yesterday's figure fell when a refund was issued today, and today's never did.
+      this.collectedInWindow(windows.today),
+      this.collectedInWindow(windows.month),
     ]);
 
     const clinicCount = n(r.clinic_count);
+    const sumCollected = (rows: PlatformCollectedRow[]) =>
+      fromCents(rows.reduce((s, x) => s + toCents(x.collectedRevenue), 0));
+    const byCurrency = new Map<string, { todayRevenue: number; monthlyRevenue: number; gatewayFees: number; platformFees: number }>();
+    const entry = (currency: string) => {
+      let e = byCurrency.get(currency);
+      if (!e) {
+        e = { todayRevenue: 0, monthlyRevenue: 0, gatewayFees: 0, platformFees: 0 };
+        byCurrency.set(currency, e);
+      }
+      return e;
+    };
+    for (const c of revenueRows as Record<string, unknown>[]) {
+      const e = entry(c.currency as string);
+      e.gatewayFees = round2(n(c.gateway_fees));
+      e.platformFees = round2(n(c.platform_fees));
+    }
+    for (const c of today) entry(c.currency).todayRevenue = c.collectedRevenue;
+    for (const c of month) entry(c.currency).monthlyRevenue = c.collectedRevenue;
     return {
       // Revenue
-      todayRevenue: round2(n(r.today_revenue)),
-      monthlyRevenue: round2(n(r.month_revenue)),
+      todayRevenue: sumCollected(today),
+      monthlyRevenue: sumCollected(month),
       platformRevenue: round2(n(r.platform_fee_total)),
       clinicRevenue: round2(n(r.net_total)),
       netRevenue: round2(n(r.net_of_gateway_total)),
@@ -611,13 +679,9 @@ export class MarketplaceFinanceService {
        */
       currencies: (currencyRows as { currency: string }[]).map((c) => c.currency),
       /** The revenue / fee figures above, split by currency (use these when `currencies` has more than one). */
-      revenueByCurrency: (revenueRows as Record<string, unknown>[]).map((c) => ({
-        currency: c.currency as string,
-        todayRevenue: round2(n(c.today_revenue)),
-        monthlyRevenue: round2(n(c.month_revenue)),
-        gatewayFees: round2(n(c.gateway_fees)),
-        platformFees: round2(n(c.platform_fees)),
-      })),
+      revenueByCurrency: [...byCurrency.entries()]
+        .sort(([x], [y]) => x.localeCompare(y))
+        .map(([currency, e]) => ({ currency, ...e })),
       /**
        * What ZiyaraTech itself collected — NOT clinic money, so none of the figures above
        * include it: paid subscription invoices and the clinics' add-on / billing-upgrade
@@ -693,11 +757,15 @@ export class MarketplaceFinanceService {
       merged.settlementStatus = def.base.settlementStatus;
     }
     if (def.base?.period && !merged.paidFrom) {
-      const start =
-        def.base.period === 'today'
-          ? platformDayStartUtc()
-          : platformMonthStartUtc();
-      merged.paidFrom = start.toISOString();
+      // The tile's own window, BOTH ends (audit 2026-12-03: only the start was set, so a
+      // payment dated after today — clock skew, imported or test data — counted as
+      // "today" in the drill-down but not on the tile).
+      const window = this.periodWindows()[def.base.period];
+      merged.paidFrom = window.start.toISOString();
+      if (!merged.paidTo) {
+        // `paidTo` is inclusive in `dateRange`; the window end is exclusive.
+        merged.paidTo = new Date(window.end.getTime() - 1).toISOString();
+      }
     }
     const extend = def.base?.refunded
       ? (qb: SelectQueryBuilder<Payment>) => qb.andWhere('p.refunded_amount > 0')
@@ -796,6 +864,31 @@ export class MarketplaceFinanceService {
     }));
   }
 
+  /**
+   * Σ SUCCEEDED refunds COMPLETED in [start, end) on payments matching the drill-down's
+   * filters — any capture date (the capture window is dropped), so a refund issued in
+   * the period on an older payment counts in the period, as on every clinic report.
+   */
+  private async refundsCompletedIn(
+    merged: QueryMarketplaceTransactionsDto,
+    start: Date | null,
+    end: Date | null,
+  ): Promise<number> {
+    const rest: QueryMarketplaceTransactionsDto = { ...merged, paidFrom: undefined, paidTo: undefined };
+    const row = await this.fq(rest)
+      .innerJoin(
+        'refunds',
+        'rf',
+        `rf."paymentId" = p.id AND rf.status = 'SUCCEEDED'
+           AND (CAST(:rfFrom AS timestamptz) IS NULL OR COALESCE(rf.completed_at, rf.created_at) >= :rfFrom)
+           AND (CAST(:rfTo AS timestamptz) IS NULL OR COALESCE(rf.completed_at, rf.created_at) < :rfTo)`,
+        { rfFrom: start, rfTo: end },
+      )
+      .select('COALESCE(SUM(rf.amount), 0)', 'refunds')
+      .getRawOne<{ refunds: string }>();
+    return n(row?.refunds);
+  }
+
   private async paymentsDrilldown(
     metric: string,
     def: MetricDef,
@@ -819,6 +912,21 @@ export class MarketplaceFinanceService {
       ])
       .getRawOne<Record<string, unknown>>();
 
+    // A period-revenue tile (`flow`) is captured − refunds COMPLETED in the period, the
+    // clinics' Collected Revenue. The listed transactions are the captures; the refunds
+    // are taken over the SAME filters (any capture date), dated by completion.
+    let primary = n(totals?.measure);
+    let refundsCompletedInPeriod: number | undefined;
+    if (def.flow) {
+      const start = merged.paidFrom ? parsePlatformInstant(merged.paidFrom) : null;
+      // `paidTo` is inclusive; the refund window is half-open.
+      const end = merged.paidTo
+        ? new Date(parsePlatformInstant(merged.paidTo).getTime() + 1)
+        : null;
+      refundsCompletedInPeriod = await this.refundsCompletedIn(merged, start, end);
+      primary = fromCents(toCents(n(totals?.gross)) - toCents(refundsCompletedInPeriod));
+    }
+
     const [daily, monthly, byStatus, byClinic, byBranch, byGateway, byMethod, byService, transactions] =
       await Promise.all([
         this.trend(merged, extend, measureExpr, 'day'),
@@ -839,7 +947,7 @@ export class MarketplaceFinanceService {
       label: def.label,
       kind: 'payments' as const,
       summary: {
-        primary: round2(n(totals?.measure)),
+        primary: round2(primary),
         primaryLabel: def.label,
         count: n(totals?.cnt),
       },
@@ -850,6 +958,9 @@ export class MarketplaceFinanceService {
         net: round2(n(totals?.net)),
         refunded: round2(n(totals?.refunded)),
         count: n(totals?.cnt),
+        ...(refundsCompletedInPeriod !== undefined
+          ? { refundsCompletedInPeriod: round2(refundsCompletedInPeriod) }
+          : {}),
       },
       statistics: {
         average: round2(n(totals?.avg)),
@@ -859,7 +970,9 @@ export class MarketplaceFinanceService {
       charts: { daily, monthly, byStatus },
       breakdowns: { byClinic, byBranch, byGateway, byMethod, byService },
       transactions,
-      appliedFilters: { ...merged, refundedOnly: !!def.base?.refunded },
+      // Echoed so the drawer's export re-applies EXACTLY these filters (the export DTO
+      // accepts every key here, `refundedOnly` included).
+      appliedFilters: { ...merged, refundedOnly: def.base?.refunded ? 'true' : 'false' },
     };
   }
 
@@ -967,25 +1080,35 @@ export class MarketplaceFinanceService {
     def: MetricDef,
     q: QueryMarketplaceTransactionsDto,
   ) {
-    // Revenue-by-clinic over PAID payments (reuses the payments aggregation path).
+    // Revenue-by-clinic over CAPTURED payments, net of fees and refunds — the KPI
+    // tile's own measure and status set (audit 2026-12-03: this used PAID only, net of
+    // fees but NOT of refunds, and averaged only the top 50 clinics of the breakdown).
     const merged: QueryMarketplaceTransactionsDto = {
       ...q,
-      status: q.status ?? 'PAID',
+      status: q.status ?? 'CAPTURED',
       purpose: q.purpose ?? 'CLINIC_MONEY',
     };
-    const byClinic = await this.breakdown(merged, undefined, MEASURE_SQL.net, {
-      by: 't.id, t.name', key: 't.id', label: 't.name',
-    });
+    const [byClinic, agg] = await Promise.all([
+      this.breakdown(merged, undefined, MEASURE_SQL.netAfterRefunds, {
+        by: 't.id, t.name', key: 't.id', label: 't.name',
+      }),
+      this.fq(merged)
+        .select([
+          `COALESCE(${MEASURE_SQL.netAfterRefunds}, 0) AS total`,
+          'COUNT(DISTINCT t.id) AS clinics',
+        ])
+        .getRawOne<{ total: string; clinics: string }>(),
+    ]);
     const [tot] = await this.dataSource.query(
       `SELECT COUNT(*)::int AS total FROM tenants WHERE deleted_at IS NULL`);
     const totalClinics = n(tot.total);
-    const revenueSum = byClinic.reduce((s, r) => s + r.value, 0);
+    const payingClinics = n(agg?.clinics);
 
     return {
       metric, label: def.label, kind: 'clinics' as const,
       summary: {
         primary: metric === 'averageClinicRevenue'
-          ? (byClinic.length ? round2(revenueSum / byClinic.length) : 0)
+          ? (payingClinics ? round2(n(agg?.total) / payingClinics) : 0)
           : totalClinics,
         primaryLabel: def.label,
         count: totalClinics,
@@ -1007,62 +1130,82 @@ export class MarketplaceFinanceService {
       throw new AppError(ErrorCode.TENANT_NOT_FOUND);
     }
 
-    const [t] = await this.dataSource.query(
-      `SELECT
-         COALESCE(SUM(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS total_revenue,
-         COALESCE(SUM(COALESCE(net_amount, amount)) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS net_revenue,
-         COALESCE(SUM(gateway_fee) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS gateway_fees,
-         COALESCE(SUM(platform_fee) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS platform_fees,
-         COALESCE(SUM(refunded_amount), 0) AS refunds,
-         COALESCE(COUNT(*) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS successful_payments,
-         COALESCE(COUNT(*) FILTER (WHERE status = 'FAILED'), 0) AS failed_payments,
-         COALESCE(AVG(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS avg_booking,
-         COALESCE(MAX(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS highest_booking,
-         COALESCE(MIN(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL})), 0) AS lowest_booking,
-         COALESCE(SUM(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= ${platformMonthStartSql()}), 0) AS this_month,
-         COALESCE(SUM(amount) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= ${platformMonthStartSql(1)} AND paid_at < ${platformMonthStartSql()}), 0) AS last_month
-       FROM payments WHERE "tenantId" = $1 AND purpose = ANY($2)`,
-      [tenantId, [...CLINIC_REVENUE_PURPOSES]],
-    );
-
-    // PAY-005: revenue figures above are in one currency each; report the set so the UI
-    // never stamps one symbol on a mixed total.
-    const currencies: Array<{ currency: string }> = await this.dataSource.query(
-      `SELECT DISTINCT currency FROM payments
-        WHERE "tenantId" = $1 AND purpose = ANY($2) AND currency IS NOT NULL
-          AND status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) ORDER BY currency`,
-      [tenantId, [...CLINIC_REVENUE_PURPOSES]],
-    );
-
-    const daily = await this.dataSource.query(
-      `SELECT to_char(date_trunc('day', paid_at), 'YYYY-MM-DD') AS day,
-              COALESCE(SUM(amount), 0) AS revenue, COUNT(*) AS count
+    // Audit 2026-12-03: one definition with the clinic's own Financial tab
+    // (`collected-revenue.sql`). It used to sum PAID + PARTIALLY_REFUNDED payments at
+    // their FULL amount (a fully refunded payment vanished, a partly refunded one
+    // counted in full) beside a refunds figure taken from every payment, so
+    // "Total Revenue" was neither gross nor net and total − refunds double-counted.
+    //   totalRevenue = gross collections (every captured payment);
+    //   refunds      = refunds completed;
+    //   netRevenue   = totalRevenue − refunds − gateway fees − platform fees;
+    //   periods/charts = collected revenue (captures − refunds completed), Riyadh days.
+    const [totals, [t], currencies] = await Promise.all([
+      queryCollectedRevenueTotals(this.dataSource, { tenantId, currency: null }),
+      this.dataSource.query(
+        `SELECT
+           COALESCE(SUM(gateway_fee), 0) AS gateway_fees,
+           COALESCE(SUM(platform_fee), 0) AS platform_fees,
+           COUNT(*) AS successful_payments,
+           COALESCE(AVG(amount), 0) AS avg_booking,
+           COALESCE(MAX(amount), 0) AS highest_booking,
+           COALESCE(MIN(amount), 0) AS lowest_booking,
+           (SELECT COUNT(*) FROM payments f
+             WHERE f."tenantId" = $1 AND f.purpose = ANY($2) AND f.status = 'FAILED'
+               AND f.deleted_at IS NULL) AS failed_payments
          FROM payments
-        WHERE "tenantId" = $1 AND purpose = ANY($2) AND status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= now() - interval '30 days'
-        GROUP BY 1 ORDER BY 1`,
-      [tenantId, [...CLINIC_REVENUE_PURPOSES]],
-    );
-    const monthly = await this.dataSource.query(
-      `SELECT to_char(date_trunc('month', paid_at), 'YYYY-MM') AS month,
-              COALESCE(SUM(amount), 0) AS revenue, COUNT(*) AS count
-         FROM payments
-        WHERE "tenantId" = $1 AND purpose = ANY($2) AND status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= now() - interval '12 months'
-        GROUP BY 1 ORDER BY 1`,
-      [tenantId, [...CLINIC_REVENUE_PURPOSES]],
-    );
+        WHERE "tenantId" = $1 AND purpose = ANY($2) AND deleted_at IS NULL
+          AND status IN (${CAPTURED_PAYMENT_STATUSES_SQL})`,
+        [tenantId, [...CLINIC_REVENUE_PURPOSES]],
+      ),
+      // PAY-005: report the currency set so the UI never stamps one symbol on a mixed total.
+      this.dataSource.query(
+        `SELECT DISTINCT currency FROM payments
+          WHERE "tenantId" = $1 AND purpose = ANY($2) AND currency IS NOT NULL
+            AND deleted_at IS NULL AND status IN (${CAPTURED_PAYMENT_STATUSES_SQL}) ORDER BY currency`,
+        [tenantId, [...CLINIC_REVENUE_PURPOSES]],
+      ) as Promise<Array<{ currency: string }>>,
+    ]);
 
-    const thisMonth = n(t.this_month);
-    const lastMonth = n(t.last_month);
+    const now = new Date();
+    const thisMonthStart = platformMonthStartUtc(now);
+    const lastMonthStart = platformMonthStartUtc(new Date(thisMonthStart.getTime() - 86_400_000));
+    const nextMonthStart = platformMonthStartUtc(new Date(thisMonthStart.getTime() + 32 * 86_400_000));
+    const justBefore = (d: Date) => new Date(d.getTime() - 1);
+    const base = { tenantId, currency: null };
+    const [thisMonth, lastMonth, daily, monthly] = await Promise.all([
+      queryCollectedRevenueNet(this.dataSource, {
+        ...base,
+        window: { start: thisMonthStart, end: justBefore(nextMonthStart) },
+      }),
+      queryCollectedRevenueNet(this.dataSource, {
+        ...base,
+        window: { start: lastMonthStart, end: justBefore(thisMonthStart) },
+      }),
+      this.collectedBuckets(tenantId, new Date(now.getTime() - 30 * 86_400_000), now, 'YYYY-MM-DD'),
+      this.collectedBuckets(
+        tenantId,
+        platformMonthStartUtc(new Date(thisMonthStart.getTime() - 335 * 86_400_000)),
+        now,
+        'YYYY-MM',
+      ),
+    ]);
     const growth = lastMonth > 0 ? round2(((thisMonth - lastMonth) / lastMonth) * 100) : null;
+    const gatewayFees = round2(n(t.gateway_fees));
+    const platformFees = round2(n(t.platform_fees));
 
     return {
       tenant: { id: tenant[0].id, name: tenant[0].name },
       totals: {
-        totalRevenue: round2(n(t.total_revenue)),
-        netRevenue: round2(n(t.net_revenue)),
-        gatewayFees: round2(n(t.gateway_fees)),
-        platformFees: round2(n(t.platform_fees)),
-        refunds: round2(n(t.refunds)),
+        totalRevenue: totals.grossCollections,
+        netRevenue: fromCents(
+          toCents(totals.grossCollections) -
+            toCents(totals.refunds.total) -
+            toCents(gatewayFees) -
+            toCents(platformFees),
+        ),
+        gatewayFees,
+        platformFees,
+        refunds: totals.refunds.total,
         successfulPayments: n(t.successful_payments),
         failedPayments: n(t.failed_payments),
         currencies: currencies.map((x) => x.currency),
@@ -1071,17 +1214,35 @@ export class MarketplaceFinanceService {
         lowestBooking: round2(n(t.lowest_booking)),
         revenueGrowthPercent: growth,
       },
-      daily: daily.map((d: Record<string, unknown>) => ({
-        day: d.day as string,
-        revenue: round2(n(d.revenue)),
-        count: n(d.count),
-      })),
-      monthly: monthly.map((m: Record<string, unknown>) => ({
-        month: m.month as string,
-        revenue: round2(n(m.revenue)),
-        count: n(m.count),
-      })),
+      daily: daily.map((d) => ({ day: d.bucket, revenue: d.revenue, count: d.count })),
+      monthly: monthly.map((m) => ({ month: m.bucket, revenue: m.revenue, count: m.count })),
     };
+  }
+
+  /**
+   * One clinic's collected revenue per Riyadh day / month in [start, end]: captures −
+   * refunds completed (the clinic's own money events); `count` = captures.
+   */
+  private async collectedBuckets(
+    tenantId: string,
+    start: Date,
+    end: Date,
+    format: 'YYYY-MM-DD' | 'YYYY-MM',
+  ): Promise<Array<{ bucket: string; revenue: number; count: number }>> {
+    const rows: Array<{ bucket: string; sum: string; count: string }> = await this.dataSource.query(
+      `SELECT to_char(e.event_at AT TIME ZONE '${PLATFORM_TIME_ZONE}', '${format}') AS bucket,
+              COALESCE(SUM(e.signed), 0) AS sum,
+              COUNT(*) FILTER (WHERE e.kind = 'COLLECTION') AS count
+         FROM ${clinicMoneyEventsSql()}
+        WHERE ${EVENT_BRANCH_FILTER_SQL}
+        GROUP BY 1 ORDER BY 1`,
+      [tenantId, null, start, end, null],
+    );
+    return rows.map((r) => ({
+      bucket: r.bucket,
+      revenue: fromCents(toCents(r.sum)),
+      count: n(r.count),
+    }));
   }
 
   // ─────────────────────────────── Export ──────────────────────────────── //

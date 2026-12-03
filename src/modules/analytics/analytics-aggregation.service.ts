@@ -841,6 +841,42 @@ export class AnalyticsAggregationService {
       ratings.map((r) => [r.staffId, r.avg_rating]),
     );
 
+    // Audit 2026-12-03: revenue is dated by when the money moved (a booking paid
+    // online today for next week's visit, a refund today of last month's visit),
+    // appointment counts by the visit's start. A practitioner with money in the
+    // window but no visit starting in it used to be dropped — and their revenue
+    // with them, so Σ staff revenue ≠ collected revenue. They are listed with
+    // zero visits instead (the same merge `computeStaffGoalActuals` does).
+    const listed = new Set(counts.map((c) => c.staffId));
+    const moneyOnly = revenue
+      .filter((r) => !listed.has(r.staffId))
+      .map((r) => r.staffId);
+    if (moneyOnly.length > 0) {
+      // Column names come from entity metadata (StaffProfile.user is `user_id`).
+      const names = await this.appointments.manager
+        .getRepository(StaffProfile)
+        .createQueryBuilder('s')
+        .withDeleted()
+        .innerJoin('s.tenant', 't')
+        .leftJoin('s.user', 'u')
+        .select('s.id', 'staffId')
+        .addSelect('u.full_name', 'name')
+        .where('t.id = :tenantId', { tenantId })
+        .andWhere('s.id IN (:...ids)', { ids: moneyOnly })
+        .getRawMany<{ staffId: string; name: string | null }>();
+      const nameOf = new Map(names.map((x) => [x.staffId, x.name]));
+      for (const staffId of moneyOnly) {
+        counts.push({
+          staffId,
+          name: nameOf.get(staffId) ?? '',
+          total_appointments: 0,
+          completed_appointments: 0,
+          cancelled_appointments: 0,
+          no_show_appointments: 0,
+        });
+      }
+    }
+
     return counts
       .map((row) => ({
         ...row,

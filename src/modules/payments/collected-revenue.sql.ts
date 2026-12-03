@@ -98,6 +98,20 @@ export interface MoneyEventsOptions {
    * report discloses instead of converting (FR-A021).
    */
   currency?: '=' | '<>';
+  /**
+   * Super-admin reporting only: every tenant's events. `$1` must then be NULL
+   * (it stays typed in the SQL so the parameter list keeps its shape). Clinic
+   * callers never set this — their statement is unchanged.
+   */
+  allTenants?: boolean;
+  /**
+   * Which payment purposes are money events. Default: the clinic's own money
+   * (BOOKING / MANUAL). The platform's income report passes ADDON /
+   * BILLING_UPGRADE — the SAME dating and refund rule, a different purpose set.
+   */
+  purposes?: readonly string[];
+  /** `true`: the window end ($4) is EXCLUSIVE (half-open windows of the platform dashboard). */
+  endExclusive?: boolean;
 }
 
 /**
@@ -119,6 +133,16 @@ export function clinicMoneyEventsSql(options: MoneyEventsOptions = {}): string {
     options.currency === '<>'
       ? 'p."currency" <> $2::text'
       : '($2::text IS NULL OR p."currency" = $2::text)';
+  const purposesSql = options.purposes
+    ? options.purposes.map((x) => `'${x.replace(/'/g, "''")}'`).join(', ')
+    : CLINIC_PURPOSES_SQL;
+  const paymentTenantSql = options.allTenants
+    ? '$1::uuid IS NULL'
+    : 'p."tenantId" = $1';
+  const refundTenantSql = options.allTenants
+    ? '$1::uuid IS NULL'
+    : 'r."tenantId" = $1';
+  const lt = options.endExclusive ? '<' : '<=';
   return `(
     SELECT p."id" AS payment_id,
            COALESCE(p."paid_at", p."created_at") AS event_at,
@@ -132,16 +156,16 @@ export function clinicMoneyEventsSql(options: MoneyEventsOptions = {}): string {
            a."staffId" AS staff_id
       FROM "payments" p
       LEFT JOIN "appointments" a ON a."id" = p."appointmentId"
-     WHERE p."tenantId" = $1
+     WHERE ${paymentTenantSql}
        AND p."deleted_at" IS NULL
        AND p."status" IN (${CAPTURED_PAYMENT_STATUSES_SQL})
-       AND p."purpose" IN (${CLINIC_PURPOSES_SQL})
+       AND p."purpose" IN (${purposesSql})
        AND ${currencySql}
        AND (($3::timestamptz IS NULL AND $4::timestamptz IS NULL)
-         OR (p."paid_at" >= COALESCE($3::timestamptz, '-infinity') AND p."paid_at" <= COALESCE($4::timestamptz, 'infinity'))
+         OR (p."paid_at" >= COALESCE($3::timestamptz, '-infinity') AND p."paid_at" ${lt} COALESCE($4::timestamptz, 'infinity'))
          OR (p."paid_at" IS NULL
              AND p."created_at" >= COALESCE($3::timestamptz, '-infinity')
-             AND p."created_at" <= COALESCE($4::timestamptz, 'infinity')))
+             AND p."created_at" ${lt} COALESCE($4::timestamptz, 'infinity')))
     UNION ALL
     SELECT p."id",
            COALESCE(r."completed_at", r."created_at"),
@@ -157,16 +181,16 @@ export function clinicMoneyEventsSql(options: MoneyEventsOptions = {}): string {
       JOIN "payments" p ON p."id" = r."paymentId" AND p."tenantId" = r."tenantId"
       LEFT JOIN "appointments" a ON a."id" = p."appointmentId"
       LEFT JOIN "invoices" inv ON inv."id" = p."invoiceId" AND inv."tenantId" = p."tenantId"
-     WHERE r."tenantId" = $1
+     WHERE ${refundTenantSql}
        AND r."status" = 'SUCCEEDED'
        AND p."deleted_at" IS NULL
-       AND p."purpose" IN (${CLINIC_PURPOSES_SQL})
+       AND p."purpose" IN (${purposesSql})
        AND ${currencySql}
        AND (($3::timestamptz IS NULL AND $4::timestamptz IS NULL)
-         OR (r."completed_at" >= COALESCE($3::timestamptz, '-infinity') AND r."completed_at" <= COALESCE($4::timestamptz, 'infinity'))
+         OR (r."completed_at" >= COALESCE($3::timestamptz, '-infinity') AND r."completed_at" ${lt} COALESCE($4::timestamptz, 'infinity'))
          OR (r."completed_at" IS NULL
              AND r."created_at" >= COALESCE($3::timestamptz, '-infinity')
-             AND r."created_at" <= COALESCE($4::timestamptz, 'infinity')))
+             AND r."created_at" ${lt} COALESCE($4::timestamptz, 'infinity')))
   ) e`;
 }
 
@@ -318,6 +342,74 @@ export async function queryOtherCurrencyCollected(
     params(args),
   );
   return { count: Number(row.count), amount: fromCents(rowCents(row.sum)) };
+}
+
+// ─────────────────────── Super-admin (all tenants) ─────────────────────── //
+
+/**
+ * The SAME money events across every tenant, for the super-admin reports
+ * (`/platform/dashboard`, `/platform/finance`). Parameter convention:
+ *   $1 NULL (no tenant) · $2 currency or NULL (every currency) ·
+ *   $3 window start · $4 window end, EXCLUSIVE (half-open windows).
+ * `purposes` defaults to the clinics' money; the platform's own income passes
+ * `PLATFORM_REVENUE_PURPOSES`. A refund counts in the window it COMPLETES in,
+ * exactly as on every clinic screen, so a closed period never changes.
+ */
+export function platformMoneyEventsSql(purposes?: readonly string[]): string {
+  return clinicMoneyEventsSql({
+    allTenants: true,
+    purposes,
+    endExclusive: true,
+  });
+}
+
+export interface PlatformCollectedRow {
+  currency: string;
+  /** Σ captured payments in the window (before refunds). */
+  grossCollections: number;
+  /** Σ refunds COMPLETED in the window. */
+  refunds: number;
+  /** grossCollections − refunds (may be negative). */
+  collectedRevenue: number;
+  /** Number of captured payments in the window. */
+  collections: number;
+}
+
+/** Gross, refunds and collected revenue per currency, every tenant, one statement. Never converted. */
+export async function queryPlatformCollectedByCurrency(
+  db: MoneyDb,
+  args: {
+    window: { start: Date; end: Date } | null;
+    purposes?: readonly string[];
+  },
+): Promise<PlatformCollectedRow[]> {
+  const rows: Array<{
+    currency: string;
+    gross: string;
+    refunds: string;
+    collections: string;
+  }> = await db.query(
+    `SELECT e.currency AS currency,
+            COALESCE(SUM(e.gross), 0) AS gross,
+            COALESCE(SUM(e.refund), 0) AS refunds,
+            COUNT(*) FILTER (WHERE e.kind = 'COLLECTION') AS collections
+       FROM ${platformMoneyEventsSql(args.purposes)}
+      WHERE e.currency IS NOT NULL
+      GROUP BY e.currency
+      ORDER BY e.currency`,
+    [null, null, args.window?.start ?? null, args.window?.end ?? null],
+  );
+  return rows.map((r) => {
+    const gross = rowCents(r.gross);
+    const refunds = rowCents(r.refunds);
+    return {
+      currency: r.currency,
+      grossCollections: fromCents(gross),
+      refunds: fromCents(refunds),
+      collectedRevenue: fromCents(gross - refunds),
+      collections: Number(r.collections),
+    };
+  });
 }
 
 export interface CollectedRevenueGroupRow {

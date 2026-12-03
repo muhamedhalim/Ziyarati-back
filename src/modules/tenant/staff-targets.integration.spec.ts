@@ -185,14 +185,14 @@ d('StaffTargetsService — real Postgres', () => {
         }),
       );
     };
-    const pay = (
+    const pay = async (
       a: Appointment,
       amount: number,
       status: PaymentStatus,
       paidAtIso: string,
       extra: Partial<Payment> = {},
-    ) =>
-      r(Payment).save(
+    ) => {
+      const saved = await r(Payment).save(
         r(Payment).create({
           tenant: { id: tA } as Tenant,
           branch: { id: bA } as Branch,
@@ -204,6 +204,18 @@ d('StaffTargetsService — real Postgres', () => {
           ...extra,
         }),
       );
+      // Collected revenue reads the REFUND LEDGER (spec 018), never the
+      // `refunded_amount` mirror alone: a seeded refund needs its `refunds` row,
+      // completed when the payment was taken (same period as the old expectation).
+      if (Number(extra.refunded_amount ?? 0) > 0) {
+        await ds.query(
+          `INSERT INTO refunds ("tenantId", "paymentId", amount, status, created_at, completed_at)
+           VALUES ($1, $2, $3, 'SUCCEEDED', $4, $4)`,
+          [tA, saved.id, extra.refunded_amount, new Date(paidAtIso)],
+        );
+      }
+      return saved;
+    };
 
     // ── Ahmed, week 2026-03-01..07 (Riyadh), month 2026-03 ─────────────
     const a1 = await appt(
@@ -277,6 +289,7 @@ d('StaffTargetsService — real Postgres', () => {
     for (const t of [tA, tB].filter(Boolean)) {
       for (const sql of [
         `DELETE FROM staff_targets WHERE tenant_id=$1`,
+        `DELETE FROM refunds WHERE "tenantId"=$1`,
         `DELETE FROM payments WHERE "tenantId"=$1`,
         `DELETE FROM appointments WHERE "tenantId"=$1`,
         `DELETE FROM staff_profiles WHERE "tenantId"=$1`,

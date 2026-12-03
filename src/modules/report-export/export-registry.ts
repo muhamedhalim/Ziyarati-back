@@ -269,7 +269,15 @@ export const EXPORT_REGISTRY: Readonly<Record<ReportKey, ExportRegistryEntry>> =
       columns: [
         { key: 'name', header: 'Service' },
         { key: 'appointments', header: 'Appointments' },
-        { key: 'revenue', header: 'Collected revenue (net of refunds)' },
+        // Audit 2026-12-03: this column is the booked list price of every booking
+        // (cancelled and no-show included — `servicePerformance`), labelled "Booked
+        // value" on screen and in the Advanced workbook. It was exported as
+        // "Collected revenue (net of refunds)", which it is not.
+        {
+          key: 'revenue',
+          header:
+            'Booked value (list price, all outcomes — not money received)',
+        },
       ],
       argsDto: QueryAdvancedAnalyticsPageDto,
       paginated: false,

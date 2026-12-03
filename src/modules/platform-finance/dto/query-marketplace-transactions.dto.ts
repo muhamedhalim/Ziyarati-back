@@ -99,6 +99,17 @@ export class QueryMarketplaceTransactionsDto {
   })
   @IsOptional() @IsIn(['true']) hasOpenException?: 'true';
 
+  /**
+   * Only payments with a refund (`refunded_amount > 0`). A KPI drill-down echoes it in
+   * `appliedFilters`, and the drawer's CSV export sends those filters back — without
+   * this field the whitelist rejected every drill-down export with 400 (audit 2026-12-03).
+   */
+  @ApiPropertyOptional({
+    enum: ['true', 'false'],
+    description: 'Only payments that have been (partly) refunded.',
+  })
+  @IsOptional() @IsIn(['true', 'false']) refundedOnly?: 'true' | 'false';
+
   // ── Date ranges (ISO) ───────────────────────────────────────────────────
   @ApiPropertyOptional() @IsOptional() @IsString() createdFrom?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() createdTo?: string;

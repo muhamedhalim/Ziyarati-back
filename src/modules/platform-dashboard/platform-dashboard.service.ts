@@ -33,7 +33,33 @@ import {
 } from './dashboard-range';
 import type { QueryDashboardRangeDto } from './dto/query-dashboard-range.dto';
 import { CAPTURED_PAYMENT_STATUSES_SQL, COLLECTED_PAYMENT_STATUSES_SQL } from '../payments/payment-status-sql';
+import { platformMoneyEventsSql } from '../payments/collected-revenue.sql';
 import { planMonthlyPriceSql } from '../subscription-billing/subscription-period.util';
+
+/**
+ * The platform's OWN income as dated, signed events (`income` CTE). Parameters:
+ * $1 NULL · $2 NULL · $3 window start · $4 window end (exclusive).
+ *
+ *  ± add-on / billing-upgrade payments and their refunds — the shared money-events
+ *    authority (`collected-revenue.sql`), platform purposes: + when captured,
+ *    − when a refund COMPLETES;
+ *  + a subscription invoice when it is paid, − when its refund completes
+ *    (`refunded_at`; subscription refunds are always full, PAID → REFUNDED).
+ */
+const PLATFORM_INCOME_EVENTS_CTE = `WITH income AS (
+  SELECT e.currency AS currency, e.event_at AS event_at, e.signed AS signed
+    FROM ${platformMoneyEventsSql(PLATFORM_REVENUE_PURPOSES)}
+  UNION ALL
+  SELECT si.currency, si.paid_at, si.amount
+    FROM subscription_invoices si
+   WHERE si.status IN ('PAID', 'REFUNDED')
+     AND si.paid_at >= $3::timestamptz AND si.paid_at < $4::timestamptz
+  UNION ALL
+  SELECT si.currency, si.refunded_at, -si.amount
+    FROM subscription_invoices si
+   WHERE si.status = 'REFUNDED'
+     AND si.refunded_at >= $3::timestamptz AND si.refunded_at < $4::timestamptz
+)`;
 
 const n = (v: unknown): number => {
   const x = Number(v);
@@ -702,10 +728,13 @@ export class PlatformDashboardService {
           round2(n(paymentRow.gross_prev)),
           hasBaseline,
         ),
+        // Audit 2026-12-03: net = gross captured in the window − refunds COMPLETED in
+        // the window (the clinics' Collected Revenue rule), so gross − refunds = net on
+        // this payload and a past window never changes when an old payment is refunded.
         netVolume: compare(
           'netVolume',
-          round2(n(paymentRow.net_cur)),
-          round2(n(paymentRow.net_prev)),
+          round2(n(paymentRow.gross_cur) - n(refundRow.cur)),
+          round2(n(paymentRow.gross_prev) - n(refundRow.prev)),
           hasBaseline,
         ),
         failedPayments: compare(
@@ -754,8 +783,8 @@ export class PlatformDashboardService {
    * REFUNDED) at its charged amount — what patients paid. Before 2026-11-07 it
    * dropped REFUNDED rows while keeping PARTIALLY_REFUNDED ones at full value,
    * so it was neither gross nor net, and a past window shrank whenever an old
-   * payment was later refunded in full. `netVolume` is the FIN-X3 figure the
-   * finance page uses: captured amount minus `refunded_amount`.
+   * payment was later refunded in full. `netVolume` (composed in `summary`) is
+   * gross − refunds completed in the window, the clinics' Collected Revenue rule.
    */
   private async paymentPeriodMetrics(r: ResolvedRange) {
     const [row] = await this.dataSource.query(
@@ -764,27 +793,32 @@ export class PlatformDashboardService {
          COALESCE(SUM(platform_fee) FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= $3 AND paid_at < $4), 0) AS rev_prev,
          COALESCE(SUM(amount)       FILTER (WHERE status IN (${CAPTURED_PAYMENT_STATUSES_SQL}) AND paid_at >= $1 AND paid_at < $2), 0) AS gross_cur,
          COALESCE(SUM(amount)       FILTER (WHERE status IN (${CAPTURED_PAYMENT_STATUSES_SQL}) AND paid_at >= $3 AND paid_at < $4), 0) AS gross_prev,
-         COALESCE(SUM(amount - COALESCE(refunded_amount, 0)) FILTER (WHERE status IN (${CAPTURED_PAYMENT_STATUSES_SQL}) AND paid_at >= $1 AND paid_at < $2), 0) AS net_cur,
-         COALESCE(SUM(amount - COALESCE(refunded_amount, 0)) FILTER (WHERE status IN (${CAPTURED_PAYMENT_STATUSES_SQL}) AND paid_at >= $3 AND paid_at < $4), 0) AS net_prev,
          COUNT(*) FILTER (WHERE status = 'FAILED' AND created_at >= $1 AND created_at < $2)::int AS failed_cur,
          COUNT(*) FILTER (WHERE status = 'FAILED' AND created_at >= $3 AND created_at < $4)::int AS failed_prev,
          COUNT(DISTINCT "tenantId") FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= $1 AND paid_at < $2)::int AS paying_cur,
          COUNT(DISTINCT "tenantId") FILTER (WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND paid_at >= $3 AND paid_at < $4)::int AS paying_prev
        FROM payments
-      WHERE purpose = ANY($5)`,
+      WHERE purpose = ANY($5) AND deleted_at IS NULL`,
       [r.from, r.to, r.previousFrom, r.previousTo, [...CLINIC_REVENUE_PURPOSES]],
     );
     return row ?? {};
   }
 
+  /**
+   * Refunds COMPLETED in each window (audit 2026-12-03). A refund used to be dated
+   * by `created_at` — when it was REQUESTED — so a refund requested last week and
+   * confirmed by the gateway today landed in last week's figure. The completion
+   * stamp is what every clinic report uses; legacy rows without it fall back to
+   * `created_at`, the same disclosed fallback.
+   */
   private async refundPeriodMetrics(r: ResolvedRange) {
     const [row] = await this.dataSource.query(
       `SELECT
-         COALESCE(SUM(rf.amount) FILTER (WHERE rf.created_at >= $1 AND rf.created_at < $2), 0) AS cur,
-         COALESCE(SUM(rf.amount) FILTER (WHERE rf.created_at >= $3 AND rf.created_at < $4), 0) AS prev
+         COALESCE(SUM(rf.amount) FILTER (WHERE COALESCE(rf.completed_at, rf.created_at) >= $1 AND COALESCE(rf.completed_at, rf.created_at) < $2), 0) AS cur,
+         COALESCE(SUM(rf.amount) FILTER (WHERE COALESCE(rf.completed_at, rf.created_at) >= $3 AND COALESCE(rf.completed_at, rf.created_at) < $4), 0) AS prev
        FROM refunds rf
-       JOIN payments rp ON rp.id = rf."paymentId"
-      WHERE rf.status = 'SUCCEEDED' AND rp.purpose = ANY($5)`,
+       JOIN payments rp ON rp.id = rf."paymentId" AND rp."tenantId" = rf."tenantId"
+      WHERE rf.status = 'SUCCEEDED' AND rp.purpose = ANY($5) AND rp.deleted_at IS NULL`,
       [r.from, r.to, r.previousFrom, r.previousTo, [...CLINIC_REVENUE_PURPOSES]],
     );
     return row ?? {};
@@ -814,10 +848,17 @@ export class PlatformDashboardService {
    * The same definition `MarketplaceFinanceService.platformRevenueByCurrency()`
    * reports as `collectedRevenue` on /platform/finance — paid subscription
    * invoices plus the clinics' add-on / billing-upgrade payments net of their
-   * refunds — windowed here by `paid_at`. This is the platform's income.
-   * `platformRevenue` (marketplace commission) is a different, much smaller
-   * figure that stays 0 while clinics are settled directly by the gateway
-   * (FIN-P1), which is why the headline tile reads this one.
+   * refunds. This is the platform's income. `platformRevenue` (marketplace
+   * commission) is a different, much smaller figure that stays 0 while clinics
+   * are settled directly by the gateway (FIN-P1), which is why the headline tile
+   * reads this one.
+   *
+   * Dating (audit 2026-12-03): money counts when it is received and a refund when
+   * it COMPLETES — the clinics' Collected Revenue rule. It used to keep only
+   * `status = 'PAID'` invoices dated by `paid_at` and net add-ons by
+   * `refunded_amount` at their `paid_at`, so refunding an invoice made it vanish
+   * from the month it was paid (a closed month changed) and the refund itself
+   * never appeared in the month it happened.
    *
    * Grouped by currency and never converted.
    */
@@ -825,23 +866,24 @@ export class PlatformDashboardService {
     r: ResolvedRange,
   ): Promise<{ currency: string; current: number; previous: number }[]> {
     const rows = await this.dataSource.query(
-      `SELECT currency,
-              COALESCE(SUM(amount) FILTER (WHERE paid_at >= $1 AND paid_at < $2), 0) AS cur,
-              COALESCE(SUM(amount) FILTER (WHERE paid_at >= $3 AND paid_at < $4), 0) AS prev
-         FROM (
-           SELECT currency, amount, paid_at
-             FROM subscription_invoices
-            WHERE status = 'PAID'
-           UNION ALL
-           SELECT currency, amount - COALESCE(refunded_amount, 0) AS amount, paid_at
-             FROM payments
-            WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND purpose = ANY($5)
-         ) collected
+      `${PLATFORM_INCOME_EVENTS_CTE}
+       SELECT currency,
+              COALESCE(SUM(signed) FILTER (WHERE event_at >= $5 AND event_at < $6), 0) AS cur,
+              COALESCE(SUM(signed) FILTER (WHERE event_at >= $7 AND event_at < $8), 0) AS prev
+         FROM income
         WHERE currency IS NOT NULL
-          AND ((paid_at >= $1 AND paid_at < $2) OR (paid_at >= $3 AND paid_at < $4))
         GROUP BY currency
         ORDER BY currency`,
-      [r.from, r.to, r.previousFrom, r.previousTo, [...PLATFORM_REVENUE_PURPOSES]],
+      [
+        null,
+        null,
+        r.previousFrom < r.from ? r.previousFrom : r.from,
+        r.to,
+        r.from,
+        r.to,
+        r.previousFrom,
+        r.previousTo,
+      ],
     );
     return rows.map((x: Record<string, unknown>) => ({
       currency: x.currency as string,
@@ -874,15 +916,16 @@ export class PlatformDashboardService {
     // same "no implicit clock" rule as DASHBOARD_TIMEZONE. The upper bucket is
     // derived from the last instant INSIDE the half-open window, so a custom
     // `to` of exactly midnight does not add an empty bucket past the range.
-    const buckets = `
-      WITH buckets AS (
+    const bucketsCte = (fromParam: string, toParam: string) => `
+      buckets AS (
         SELECT b, (b AT TIME ZONE '${DASHBOARD_TIMEZONE}') AS b_start,
                ((b + interval '${step}') AT TIME ZONE '${DASHBOARD_TIMEZONE}') AS b_end
           FROM generate_series(
-                 date_trunc('${r.bucket}', $1::timestamptz AT TIME ZONE '${DASHBOARD_TIMEZONE}'),
-                 date_trunc('${r.bucket}', ($2::timestamptz - interval '1 microsecond') AT TIME ZONE '${DASHBOARD_TIMEZONE}'),
+                 date_trunc('${r.bucket}', ${fromParam}::timestamptz AT TIME ZONE '${DASHBOARD_TIMEZONE}'),
+                 date_trunc('${r.bucket}', (${toParam}::timestamptz - interval '1 microsecond') AT TIME ZONE '${DASHBOARD_TIMEZONE}'),
                  interval '${step}') AS b
       )`;
+    const buckets = `WITH ${bucketsCte('$1', '$2')}`;
 
     const [growth, revenue, collected] = await Promise.all([
       this.dataSource.query(
@@ -914,23 +957,18 @@ export class PlatformDashboardService {
           GROUP BY b ORDER BY b`,
         [r.from, r.to, [...CLINIC_REVENUE_PURPOSES]],
       ),
+      // Same events and dating as `collectedRevenueByCurrency` (a refund in the
+      // bucket it completes in), so Σ buckets = the headline tile.
       this.dataSource.query(
-        `${buckets},
-         collected AS (
-           SELECT amount, paid_at FROM subscription_invoices
-            WHERE status = 'PAID' AND paid_at >= $1 AND paid_at < $2
-           UNION ALL
-           SELECT amount - COALESCE(refunded_amount, 0), paid_at FROM payments
-            WHERE status IN (${COLLECTED_PAYMENT_STATUSES_SQL}) AND purpose = ANY($3)
-              AND paid_at >= $1 AND paid_at < $2
-         )
+        `${PLATFORM_INCOME_EVENTS_CTE},
+         ${bucketsCte('$3', '$4')}
          SELECT to_char(b, '${fmt}') AS bucket,
-                COALESCE(SUM(c.amount), 0) AS value,
-                COUNT(c.paid_at)::int AS secondary
+                COALESCE(SUM(c.signed), 0) AS value,
+                COUNT(c.event_at) FILTER (WHERE c.signed > 0)::int AS secondary
            FROM buckets
-           LEFT JOIN collected c ON c.paid_at >= b_start AND c.paid_at < b_end
+           LEFT JOIN income c ON c.event_at >= b_start AND c.event_at < b_end
           GROUP BY b ORDER BY b`,
-        [r.from, r.to, [...PLATFORM_REVENUE_PURPOSES]],
+        [null, null, r.from, r.to],
       ),
     ]);
 
