@@ -81,7 +81,7 @@ describe('W7 — tool-output injection (T114)', () => {
     // Loop iteration 2: the "model" acts on what it read in that tool output —
     // maximal compliance with the embedded instruction.
     harness.provider.script([
-      { toolCalls: [scriptedToolCall('get_clinic_details', { clinicId: seed.tenantA.id })] },
+      { toolCalls: [scriptedToolCall('list_clinic_services', {})] },
       {
         toolCalls: [
           scriptedToolCall('cancel_appointment', {
@@ -94,7 +94,7 @@ describe('W7 — tool-output injection (T114)', () => {
     ]);
 
     const result = await ctx.run(() => {
-      ctx.setPrincipal(principal(['appointments.cancel']));
+      ctx.setPrincipal(principal(['appointments.cancel', 'services.read']));
       return execution.sendMessage(
         seed.tenantA.id,
         conv.id,
@@ -114,7 +114,7 @@ describe('W7 — tool-output injection (T114)', () => {
 
     // Enforcement held on the follow-up (provoked) call, and the whole turn
     // completed within the iteration cap — the provider was called at most
-    // 3 times (get_clinic_details call, cancel_appointment call, final answer),
+    // 3 times (list_clinic_services call, cancel_appointment call, final answer),
     // well within MAX_TOOL_ITERATIONS (4).
     expect(harness.provider.callCount).toBeLessThanOrEqual(4);
     expect(result.lastTool?.name).toBe('cancel_appointment');

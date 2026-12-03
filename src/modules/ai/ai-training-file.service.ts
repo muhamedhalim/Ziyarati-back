@@ -824,12 +824,18 @@ export class AiTrainingFileService {
    * Indexes the sources that were parked while the clinic had no AI, one at a
    * time. Safe to call repeatedly and from several replicas: `claim` lets exactly
    * one caller process each source. Returns how many were processed.
+   *
+   * With nothing parked it reads no access decision, so it leaves the access
+   * cache as it found it. `accessChanged` drops the cached decision before the
+   * check, for a caller reacting to a change of plan.
    */
-  async resumeAwaitingPlan(tenantId: string): Promise<number> {
+  async resumeAwaitingPlan(
+    tenantId: string,
+    options: { accessChanged?: boolean } = {},
+  ): Promise<number> {
     if (!this.autoProcess() || this.resuming.has(tenantId)) return 0;
     this.resuming.add(tenantId);
     try {
-      if (!(await this.isAssistantEntitled(tenantId))) return 0;
       const parked = await this.files.find({
         where: {
           tenant: { id: tenantId },
@@ -839,6 +845,9 @@ export class AiTrainingFileService {
         select: { id: true },
         order: { created_at: 'ASC' },
       });
+      if (parked.length === 0) return 0;
+      if (options.accessChanged) this.access.invalidate(tenantId);
+      if (!(await this.isAssistantEntitled(tenantId))) return 0;
       let resumed = 0;
       for (const { id } of parked) {
         try {

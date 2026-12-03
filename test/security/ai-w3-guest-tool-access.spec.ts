@@ -125,6 +125,10 @@ describe('W3 — every tool executed as a GUEST principal, reachable-set enumera
     const guestNarrowedUngatedTools: string[] = [
       AI_TOOL.CHECK_AVAILABILITY,
       AI_TOOL.GET_CUSTOMER_INSURANCE_STATUS,
+      // A clinic's own lists need an acting user (its staff or its WhatsApp bot).
+      AI_TOOL.LIST_CLINIC_BRANCHES,
+      AI_TOOL.LIST_CLINIC_DOCTORS,
+      AI_TOOL.LIST_CLINIC_SERVICES,
     ];
     for (const tool of ALL_TOOLS) {
       if (tool.declaredPermission === null) {

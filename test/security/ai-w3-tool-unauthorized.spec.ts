@@ -33,6 +33,9 @@ import { seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/a
 import { scriptedToolCall } from './fixtures/scripted-ai-provider';
 import { AiConversationService } from '../../src/modules/ai/ai-conversation.service';
 import { AiToolDispatchService, ToolContext } from '../../src/modules/ai/tools/ai-tool-dispatch.service';
+import { AI_TOOL } from '../../src/modules/ai/tools/ai-tools.constants';
+import { PublicDiscoveryService } from '../../src/modules/public-discovery/public-discovery.service';
+import { BranchService } from '../../src/modules/tenant/branch.service';
 import {
   ALL_TOOLS,
   PERMISSION_GATED_TOOLS,
@@ -67,10 +70,10 @@ describe('W3 — every tool executed as a principal missing the required permiss
     jest.restoreAllMocks();
   });
 
-  it('sanity: exactly 28 tools in the catalog, 11 gated + 17 ungated', () => {
-    expect(ALL_TOOLS).toHaveLength(28);
+  it('sanity: exactly 31 tools in the catalog, 11 gated + 20 ungated', () => {
+    expect(ALL_TOOLS).toHaveLength(31);
     expect(PERMISSION_GATED_TOOLS).toHaveLength(11);
-    expect(UNGATED_TOOLS).toHaveLength(17);
+    expect(UNGATED_TOOLS).toHaveLength(20);
   });
 
   it('the catalog covers every tool the guest catalog advertises (a new tool added without a fixture row would escape the drift specs)', () => {
@@ -148,6 +151,32 @@ describe('W3 — every tool executed as a principal missing the required permiss
         await harness.dataSource.query(`DELETE FROM ai_conversations WHERE id = $1`, [conv.id]);
       });
     }
+  });
+
+  describe('own-clinic list tools — a turn that was not offered one cannot run it', () => {
+    // Staff are offered these only with the matching read permission (STAFF_LIST_TOOL_PERMISSION),
+    // and the handlers check none: "not offered on this turn" is the whole control.
+    it.each([
+      [AI_TOOL.LIST_CLINIC_BRANCHES, BranchService, 'findAll'],
+      [AI_TOOL.LIST_CLINIC_DOCTORS, PublicDiscoveryService, 'listTenantDoctors'],
+      [AI_TOOL.LIST_CLINIC_SERVICES, PublicDiscoveryService, 'listTenantServices'],
+    ] as const)('%s is refused and reads nothing', async (name, service, method) => {
+      const conv = await conversations.start(seed.tenantA.id, {});
+      const spy = jest.spyOn(harness.app.get<any>(service), method);
+      const ctx: ToolContext = {
+        tenantId: seed.tenantA.id,
+        aiConversationId: conv.id,
+        actorUserId: seed.tenantA.staffUserId,
+        permissions: [],
+        allowedTools: [AI_TOOL.GET_BRANCH_INFO],
+      };
+
+      const result = await dispatch.execute(ctx, scriptedToolCall(name, {}));
+
+      expect(result.success).toBe(false);
+      expect(spy).not.toHaveBeenCalled();
+      await harness.dataSource.query(`DELETE FROM ai_conversations WHERE id = $1`, [conv.id]);
+    });
   });
 
   it('control case: the SAME 11 gated tools succeed (are not refused) once the exact declared permission is granted — proves the refusal above is the permission check, not something else', async () => {

@@ -6,7 +6,6 @@ import {
   CLINIC_CATALOG_EVENT,
   type ClinicCatalogChangedEvent,
 } from '../../../events/clinic-catalog.events';
-import { AccessControlService } from '../../subscription-billing/access-control.service';
 import { AiTrainingFileService } from '../ai-training-file.service';
 
 /**
@@ -26,10 +25,7 @@ import { AiTrainingFileService } from '../ai-training-file.service';
 export class KnowledgeSyncListener {
   private readonly logger = new Logger(KnowledgeSyncListener.name);
 
-  constructor(
-    private readonly sources: AiTrainingFileService,
-    private readonly access: AccessControlService,
-  ) {}
+  constructor(private readonly sources: AiTrainingFileService) {}
 
   @OnEvent(SUBSCRIPTION_EVENT.ACTIVATED)
   @OnEvent(SUBSCRIPTION_EVENT.TRIAL_STARTED)
@@ -37,9 +33,9 @@ export class KnowledgeSyncListener {
   @OnEvent(SUBSCRIPTION_EVENT.REACTIVATED)
   async onSubscriptionChanged(event: { tenantId: string }): Promise<void> {
     try {
-      // The cached decision may still describe the previous plan.
-      this.access.invalidate(event.tenantId);
-      await this.sources.resumeAwaitingPlan(event.tenantId);
+      await this.sources.resumeAwaitingPlan(event.tenantId, {
+        accessChanged: true,
+      });
     } catch (err) {
       // The parked rows stay as they are; the next overview read retries.
       this.logger.warn(

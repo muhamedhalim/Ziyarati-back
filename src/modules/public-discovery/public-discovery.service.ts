@@ -179,6 +179,8 @@ const MAX_CLOSURES = 10;
 const MAX_BRANCH_SPECIALTIES = 15;
 /** The tool result is token-budgeted; a longer insurer list is flagged partial. */
 const MAX_BRANCH_INSURERS = 30;
+/** One more than is shown, which is how a longer list is detected. */
+const INSURER_FETCH_LIMIT = MAX_BRANCH_INSURERS + 1;
 
 /**
  * The insurer links of the clinic `$1` that count: the link, its registry payer
@@ -1320,7 +1322,7 @@ export class PublicDiscoveryService {
          ${LIVE_INSURER_LINKS_FROM}
           AND (pp."branchId" IS NULL OR pp."branchId" = $2::uuid)
         ORDER BY py.name_en
-        LIMIT ${MAX_BRANCH_INSURERS + 1}`,
+        LIMIT ${INSURER_FETCH_LIMIT}`,
       [tenantId, branchId],
     );
     return rows.map(bilingual);

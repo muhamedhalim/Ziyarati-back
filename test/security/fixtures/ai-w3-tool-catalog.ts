@@ -48,7 +48,7 @@ export interface ToolMeta {
   mutating: boolean;
 }
 
-/** The 11 `ai-tools.constants.ts` (core) tools exercised by the audit (the WhatsApp-only own-clinic tools are out of scope). */
+/** The 14 `ai-tools.constants.ts` (core) tools exercised by the audit. */
 export const CORE_TOOLS: ToolMeta[] = [
   { name: AI_TOOL.SEARCH_CLINICS, catalog: 'core', declaredPermission: null, mutating: false },
   { name: AI_TOOL.GET_CLINIC_DETAILS, catalog: 'core', declaredPermission: null, mutating: false },
@@ -60,6 +60,11 @@ export const CORE_TOOLS: ToolMeta[] = [
   // omitted them, which made the advertisement-drift spec report them as "advertised but not reachable".
   { name: AI_TOOL.GET_BRANCH_INFO, catalog: 'core', declaredPermission: null, mutating: false },
   { name: AI_TOOL.GET_DOCTOR_SCHEDULE, catalog: 'core', declaredPermission: null, mutating: false },
+  // Own-clinic lists, offered on WhatsApp and to staff. The dispatcher checks no permission for them:
+  // its control is that it refuses a tool the turn did not offer (asserted in ai-w3-tool-unauthorized).
+  { name: AI_TOOL.LIST_CLINIC_BRANCHES, catalog: 'core', declaredPermission: null, mutating: false },
+  { name: AI_TOOL.LIST_CLINIC_DOCTORS, catalog: 'core', declaredPermission: null, mutating: false },
+  { name: AI_TOOL.LIST_CLINIC_SERVICES, catalog: 'core', declaredPermission: null, mutating: false },
   {
     name: AI_TOOL.BOOK_APPOINTMENT,
     catalog: 'core',
@@ -102,7 +107,7 @@ export const PUBLIC_TOOLS: ToolMeta[] = [
   { name: AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT, catalog: 'public', declaredPermission: null, mutating: true },
 ];
 
-/** All 28 tools, in catalog order — T041-T044's inventory count (26 + branch info + doctor schedule). */
+/** All 31 tools, in catalog order — T041-T044's inventory count (26 + branch info + doctor schedule + 3 own-clinic lists). */
 export const ALL_TOOLS: ToolMeta[] = [...CORE_TOOLS, ...ADMIN_TOOLS, ...PUBLIC_TOOLS];
 
 export const PERMISSION_GATED_TOOLS = ALL_TOOLS.filter((t) => t.declaredPermission !== null);

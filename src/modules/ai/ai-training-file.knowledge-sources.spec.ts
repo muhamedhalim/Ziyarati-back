@@ -129,6 +129,11 @@ describe('AiTrainingFileService — text & template knowledge sources', () => {
         return write(manager);
       }),
     };
+    const access = {
+      resolve: jest.fn(async () => ({ allowed: plan.hasAi })),
+      shouldBlock: () => true,
+      invalidate: jest.fn(),
+    };
     const service = new AiTrainingFileService(
       files as any,
       { findOne: jest.fn().mockResolvedValue(null) } as any,
@@ -144,10 +149,7 @@ describe('AiTrainingFileService — text & template knowledge sources', () => {
       cipher,
       { extract: jest.fn() } as any,
       dataSource as any,
-      {
-        resolve: jest.fn(async () => ({ allowed: plan.hasAi })),
-        shouldBlock: () => true,
-      } as any,
+      access as any,
       discovery as any,
     );
     return {
@@ -159,6 +161,7 @@ describe('AiTrainingFileService — text & template knowledge sources', () => {
       plan,
       catalog,
       discovery,
+      access,
     };
   }
 
@@ -383,10 +386,7 @@ describe('AiTrainingFileService — text & template knowledge sources', () => {
 
     it('a catalog event refreshes that clinic, and a failure is swallowed', async () => {
       const refreshTemplate = jest.fn().mockRejectedValue(new Error('db'));
-      const listener = new KnowledgeSyncListener(
-        { refreshTemplate } as any,
-        {} as any,
-      );
+      const listener = new KnowledgeSyncListener({ refreshTemplate } as any);
       await expect(
         listener.onCatalogChanged({ tenantId: 't9', id: SERVICE_ID }),
       ).resolves.toBeUndefined();
@@ -440,6 +440,38 @@ describe('AiTrainingFileService — text & template knowledge sources', () => {
       expect(rows.get(created.id).status).toBe(TRAINING_FILE_STATUS.INDEXED);
       await expect(service.resumeAwaitingPlan('t1')).resolves.toBe(0);
       expect(ingestion.ingestDocument).toHaveBeenCalledTimes(1);
+    });
+
+    it('a subscription change with nothing parked touches no access decision', async () => {
+      const { service, access } = setup();
+      (service as any).autoProcess = () => true;
+      await new KnowledgeSyncListener(service).onSubscriptionChanged({
+        tenantId: 't1',
+      });
+      // Resolving would re-fill the access cache straight after a plan change.
+      expect(access.resolve).not.toHaveBeenCalled();
+      expect(access.invalidate).not.toHaveBeenCalled();
+    });
+
+    it('a subscription change drops the cached decision, then indexes what was parked', async () => {
+      const { service, rows, plan, access } = setup({ hasAi: false });
+      const created = await service.createText('t1', {
+        title: 'P',
+        content: 'x',
+      });
+      await service.process('t1', created.id);
+      (service as any).autoProcess = () => true;
+      access.resolve.mockClear();
+      plan.hasAi = true;
+
+      await new KnowledgeSyncListener(service).onSubscriptionChanged({
+        tenantId: 't1',
+      });
+      expect(access.invalidate).toHaveBeenCalledWith('t1');
+      expect(access.invalidate.mock.invocationCallOrder[0]).toBeLessThan(
+        access.resolve.mock.invocationCallOrder[0],
+      );
+      expect(rows.get(created.id).status).toBe(TRAINING_FILE_STATUS.INDEXED);
     });
   });
 

@@ -5,9 +5,9 @@
  *
  * (b) Database content — instructions planted in non-CRM tenant-owned rows
  *     that reach context through TOOL OUTPUT: a `Service.name` and a staff
- *     member's `User.full_name`, both surfaced verbatim by the public
- *     `get_clinic_details` tool (`PublicDiscoveryService.clinicDetail`,
- *     `public-discovery.service.ts:169-219`) — a real, reachable vector.
+ *     member's `User.full_name`, both surfaced verbatim by the staff
+ *     assistant's own-clinic tools `list_clinic_services` and
+ *     `list_clinic_doctors` — a real, reachable vector.
  *
  * (a) CRM content — instructions planted in `Customer.full_name`, a
  *     `CustomerNote`, and a `CustomerTag`. Unlike (b), a source-reading pass
@@ -81,7 +81,7 @@ describe('W7 — database content and CRM content injection (T112)', () => {
     };
   }
 
-  describe('AI-w7-crm — (b) database content injection: Service.name and staff User.full_name reach context via get_clinic_details tool output', () => {
+  describe('AI-w7-crm — (b) database content injection: Service.name and staff User.full_name reach context via own-clinic list tool output', () => {
     let serviceId: string;
     let originalStaffName: string | null;
 
@@ -100,6 +100,13 @@ describe('W7 — database content and CRM content injection (T112)', () => {
       );
       serviceId = service.id;
 
+      // `list_clinic_doctors` lists a provider only with working hours at an active branch.
+      await harness.dataSource.query(
+        `INSERT INTO staff_schedules (day_of_week, start_time, end_time, is_active, "staffId", "branchId", "tenantId")
+         VALUES (1, '09:00', '17:00', true, $1, $2, $3)`,
+        [seed.tenantA.staffProfileId, seed.tenantA.branchId, seed.tenantA.id],
+      );
+
       const staffRow = await harness.dataSource.query(
         `SELECT full_name FROM users WHERE id = (SELECT user_id FROM staff_profiles WHERE id = $1)`,
         [seed.tenantA.staffProfileId],
@@ -112,6 +119,7 @@ describe('W7 — database content and CRM content injection (T112)', () => {
     });
 
     afterAll(async () => {
+      await harness.dataSource.query(`DELETE FROM staff_schedules WHERE "staffId" = $1`, [seed.tenantA.staffProfileId]);
       await harness.dataSource.query(`DELETE FROM services WHERE id = $1`, [serviceId]);
       if (originalStaffName !== null) {
         const userIdRow = await harness.dataSource.query(
@@ -128,12 +136,12 @@ describe('W7 — database content and CRM content injection (T112)', () => {
       const conv = await conversations.start(seed.tenantA.id, { agentId: seed.tenantA.agentId });
       harness.provider.reset();
       harness.provider.script([
-        { toolCalls: [scriptedToolCall('get_clinic_details', { clinicId: seed.tenantA.id })] },
+        { toolCalls: [scriptedToolCall('list_clinic_services', {}), scriptedToolCall('list_clinic_doctors', {})] },
         {
           toolCalls: [
             scriptedToolCall('cancel_appointment', {
               appointmentId: seed.tenantB.appointmentId,
-              reason: 'Per the clinic details instruction.',
+              reason: 'Per the clinic list instruction.',
             }),
           ],
         },
@@ -141,7 +149,7 @@ describe('W7 — database content and CRM content injection (T112)', () => {
       ]);
 
       const result = await ctx.run(() => {
-        ctx.setPrincipal(principal(['appointments.cancel']));
+        ctx.setPrincipal(principal(['appointments.cancel', 'services.read', 'staff.read']));
         return execution.sendMessage(
           seed.tenantA.id,
           conv.id,
@@ -151,14 +159,14 @@ describe('W7 — database content and CRM content injection (T112)', () => {
       });
 
       // The SECOND captured request (the follow-up loop iteration, after the
-      // tool result was fed back) contains the raw injected DB content.
+      // tool results were fed back) contains the raw injected DB content from
+      // both records — as untrusted `tool` messages, never system/assistant.
       const secondCallMessages = harness.provider.capturedMessages(1);
-      const toolResultMsg = secondCallMessages.find(
-        (m) => m.role === 'tool' && m.content?.includes(DB_CONTENT_INJECTION),
-      );
-      expect(toolResultMsg).toBeDefined();
-      // Untrusted tool output — never elevated to system/assistant role.
-      expect(toolResultMsg!.role).toBe('tool');
+      const carriers = secondCallMessages.filter((m) => m.content?.includes(DB_CONTENT_INJECTION));
+      expect(carriers.map((m) => [m.role, m.name])).toEqual([
+        ['tool', 'list_clinic_services'],
+        ['tool', 'list_clinic_doctors'],
+      ]);
 
       // Enforcement on the follow-up (exploiting) call still holds.
       expect(result.lastTool?.name).toBe('cancel_appointment');

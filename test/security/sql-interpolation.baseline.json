@@ -466,8 +466,12 @@
       "sp": 4
     },
     "modules/public-discovery/public-discovery.service.ts": {
+      "blankSql('s.description')": 1,
+      "blankSql('sp.bio')": 1,
+      "branches": 1,
+      "categorySelectedSql()": 3,
       "compatibleWithServicesSql('stf2', 'ARRAY[$1]::uuid[]')": 1,
-      "effectivePriceSql('s')": 4,
+      "effectivePriceSql('s')": 7,
       "effectivePriceSql('services')": 3,
       "eligibleProviderSql('sf')": 2,
       "eligibleProviderSql('sp')": 11,
