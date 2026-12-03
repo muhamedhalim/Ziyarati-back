@@ -28,6 +28,8 @@ import { TenantContextService } from '../../../core/tenant-context/tenant-contex
 import { ActiveTenantGuard } from '../../../core/tenant-context/active-tenant.guard';
 import { RequireActiveSubscription } from '../../subscription-billing/decorators/require-active-subscription.decorator';
 import { RequireFeature } from '../../subscription-billing/decorators/require-feature.decorator';
+import { NoEntitlementRequired } from '../../subscription-billing/decorators/no-entitlement-required.decorator';
+import { AdmitFeatureGrant } from '../../subscription-billing/decorators/admit-feature-grant.decorator';
 import { FeatureKey } from '../../subscription-billing/feature-registry';
 
 /**
@@ -36,13 +38,17 @@ import { FeatureKey } from '../../subscription-billing/feature-registry';
  * the clinic OWNER role server-side (RolesGuard) in addition to
  * `ai.knowledge.manage`, so neither a manager nor a custom role can write.
  * The tenant comes from the authenticated context, never from the request.
+ *
+ * Open to every plan: platform access is required, `ai.assistant` is not —
+ * except for the retrieval preview, which embeds the question (AI work).
  */
 @ApiTags('AI Knowledge')
 @ApiBearerAuth('JWT-auth')
 @Controller('ai/knowledge')
 @UseGuards(PermissionsGuard, ActiveTenantGuard)
 @RequireActiveSubscription()
-@RequireFeature(FeatureKey.AI_ASSISTANT)
+@NoEntitlementRequired(FeatureKey.CORE_WORKSPACE)
+@AdmitFeatureGrant(FeatureKey.AI_ASSISTANT)
 export class AiKnowledgeController {
   constructor(
     private readonly knowledge: AiKnowledgeService,
@@ -60,6 +66,18 @@ export class AiKnowledgeController {
   @RequirePermissions(PERMISSION.AI_KNOWLEDGE_READ)
   overview() {
     return this.knowledge.overview(this.ctx.requireTenantId());
+  }
+
+  @ApiOperation({
+    summary: 'Clinic data the assistant reads automatically',
+    description: `**Protected — \`ai.knowledge.read\`.** Counts and gaps of the clinic's own records the assistant reads live (services, doctors, branches, specialties, insurers, closures, booking policies). Returns no records.`,
+  })
+  @ApiOkResponse({ description: 'Summary.' })
+  @ApiForbiddenResponse({ description: 'Caller lacks `ai.knowledge.read`.' })
+  @Get('clinic-data')
+  @RequirePermissions(PERMISSION.AI_KNOWLEDGE_READ)
+  clinicData() {
+    return this.knowledge.clinicData(this.ctx.requireTenantId());
   }
 
   @ApiOperation({
@@ -84,7 +102,13 @@ export class AiKnowledgeController {
   @Roles(ROLE.OWNER)
   @RequirePermissions(PERMISSION.AI_KNOWLEDGE_MANAGE)
   saveTemplate(@Body() dto: SaveKnowledgeTemplateDto) {
-    return this.knowledge.saveTemplate(this.ctx.requireTenantId(), dto.answers);
+    return this.knowledge.saveTemplate(
+      this.ctx.requireTenantId(),
+      dto.answers,
+      {
+        clearLegacy: dto.clearLegacy,
+      },
+    );
   }
 
   @ApiOperation({
@@ -92,6 +116,7 @@ export class AiKnowledgeController {
     description: `**Protected — \`ai.knowledge.read\`.** Runs the assistant's own retriever for a question and returns the knowledge it would use, with its source.`,
   })
   @ApiOkResponse({ description: 'Matching knowledge.' })
+  @RequireFeature(FeatureKey.AI_ASSISTANT)
   @Post('search')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(PERMISSION.AI_KNOWLEDGE_READ)

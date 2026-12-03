@@ -43,6 +43,12 @@ export type TrainingFileStatus =
 export const TRAINING_FILE_STATUSES: TrainingFileStatus[] =
   Object.values(TRAINING_FILE_STATUS);
 
+/**
+ * `error_code` of a knowledge source that is saved but deliberately NOT embedded
+ * because the clinic does not have `ai.assistant`. The row stays PENDING.
+ */
+export const KNOWLEDGE_AWAITING_PLAN_CODE = 'AI_NOT_IN_PLAN';
+
 /** Supported training-file types (validation only). */
 export const SUPPORTED_FILE_TYPES = ['PDF', 'DOCX', 'TXT', 'MD'] as const;
 

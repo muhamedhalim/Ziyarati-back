@@ -19,7 +19,10 @@ import { AppError, ErrorCode } from '../../common/errors';
 import { UploadTrainingFileDto } from './dto/upload-training-file.dto';
 import { UpdateTrainingFileDto } from './dto/update-training-file.dto';
 import { TrainingFileFilterDto } from './dto/training-file-filter.dto';
-import { TRAINING_FILE_STATUS } from './ai.constants';
+import {
+  KNOWLEDGE_AWAITING_PLAN_CODE,
+  TRAINING_FILE_STATUS,
+} from './ai.constants';
 import { AiKnowledgeIngestionService } from './ingestion/ai-knowledge-ingestion.service';
 import { splitIntoChunks } from './ingestion/text-splitter';
 import { AiBatchService } from './batch/ai-batch.service';
@@ -35,6 +38,8 @@ import { AiBatchCompletedEvent } from '../../events/ai-batch.events';
 import { StorageService } from '../storage/storage.service';
 import { AI_TRAINING_UPLOAD_POLICY } from '../storage/storage.constants';
 import { UsageService } from '../subscription-billing/usage.service';
+import { AccessControlService } from '../subscription-billing/access-control.service';
+import { FeatureKey } from '../subscription-billing/feature-registry';
 import { KnowledgeContentCipher } from './knowledge/knowledge-content-cipher.service';
 import { KnowledgeExtractionService } from './knowledge/knowledge-extraction.service';
 import {
@@ -43,10 +48,17 @@ import {
 } from './knowledge/knowledge-extraction';
 import { sanitizeKnowledgeText } from './knowledge/knowledge-sanitizer';
 import {
+  EMPTY_CATALOG,
+  hasLinkedNotes,
   normalizeTemplateAnswers,
+  readStoredTemplate,
   renderTemplateDocuments,
+  serializeStoredTemplate,
+  type ClinicCatalog,
+  type StoredTemplate,
   type TemplateAnswers,
 } from './knowledge/clinic-knowledge-template';
+import { PublicDiscoveryService } from '../public-discovery/public-discovery.service';
 
 /** Source kinds stored in `file_type`. Files keep their format; inline sources are TEXT / TEMPLATE. */
 export const KNOWLEDGE_SOURCE_TYPE = {
@@ -74,6 +86,32 @@ const MIME_TO_TYPE: Record<string, ExtractableType> = {
 /** Hard cap on one manual-text source (characters). */
 export const MAX_KNOWLEDGE_TEXT_CHARS = 50_000;
 
+/** Cleans + screens each document of a source; documents left empty are dropped. */
+function sanitizeDocuments(raw: string | string[]) {
+  let removedLines = 0;
+  const docs = (Array.isArray(raw) ? raw : [raw])
+    .map((d) => {
+      const cleaned = sanitizeKnowledgeText(d);
+      removedLines += cleaned.removedLines;
+      return cleaned.text;
+    })
+    .filter((d) => d.length > 0);
+  return { docs, removedLines };
+}
+
+/** pg returns [rows, count] for UPDATE ... RETURNING through TypeORM. */
+function returnedRows(result: unknown): number {
+  const list =
+    Array.isArray(result) && Array.isArray(result[0]) ? result[0] : result;
+  return Array.isArray(list) ? list.length : 0;
+}
+
+/** What a source's index was built from — stored as `content_hash`. */
+const hashDocuments = (docs: string[]): string =>
+  createHash('sha256')
+    .update(docs.join('\n\u0000\n').normalize('NFKC'))
+    .digest('hex');
+
 /**
  * AI training files and their physical private-storage indexing lifecycle.
  *
@@ -87,6 +125,13 @@ export const MAX_KNOWLEDGE_TEXT_CHARS = 50_000;
  * lifecycle: receive → extract → clean/screen → chunk → embed → store, with
  * PENDING → PROCESSING → INDEXED | FAILED and retry. Creating or editing a
  * source starts processing in the background; the UI polls the status.
+ *
+ * Sources can be managed on every plan; embedding them is AI work. Without
+ * `ai.assistant` a source is saved and left PENDING (`AI_NOT_IN_PLAN`) with no
+ * tokens spent, and `resumeAwaitingPlan` indexes it once the clinic has AI.
+ *
+ * The template's service and doctor notes are indexed under the live records'
+ * current names, so `refreshTemplate` re-indexes it when those records change.
  */
 @Injectable()
 export class AiTrainingFileService {
@@ -107,7 +152,18 @@ export class AiTrainingFileService {
     private readonly cipher: KnowledgeContentCipher,
     private readonly extraction: KnowledgeExtractionService,
     private readonly dataSource: DataSource,
+    private readonly access: AccessControlService,
+    private readonly discovery: PublicDiscoveryService,
   ) {}
+
+  /** Tenants whose parked sources are being indexed right now (this process). */
+  private readonly resuming = new Set<string>();
+
+  private autoProcess(): boolean {
+    return (
+      String(this.config.get('AI_KNOWLEDGE_AUTO_PROCESS', 'true')) !== 'false'
+    );
+  }
 
   private isInline(file: AiTrainingFile): boolean {
     return INLINE_TYPES.has((file.file_type ?? '').toUpperCase());
@@ -119,11 +175,7 @@ export class AiTrainingFileService {
    * is recovered by `reconcileProcessing` (PROCESSING_INTERRUPTED → retry).
    */
   private kick(tenantId: string, id: string): void {
-    if (
-      String(this.config.get('AI_KNOWLEDGE_AUTO_PROCESS', 'true')) === 'false'
-    ) {
-      return;
-    }
+    if (!this.autoProcess()) return;
     setImmediate(() => {
       this.process(tenantId, id).catch(() => undefined);
     });
@@ -133,8 +185,9 @@ export class AiTrainingFileService {
    * `max_training_files` — a real plan cap on a deliberate clinic upload,
    * denominated in BYTES (Pricing Catalog: "AI training files" is priced per
    * GB). Shared by both upload entry points (metadata registration and
-   * direct content upload) so neither can bypass it. Scoped to AI_ASSISTANT,
-   * so a tenant on a super-admin AI grant has no plan cap and passes.
+   * direct content upload) so neither can bypass it. Scoped to the workspace
+   * capability, so it applies on every plan; a clinic with no plan to meter
+   * (free mode, trial, grant without a subscription) passes.
    */
   private async assertTrainingFileQuota(
     tenantId: string,
@@ -379,6 +432,19 @@ export class AiTrainingFileService {
   }
 
   async getTemplateAnswers(tenantId: string): Promise<TemplateAnswers> {
+    return (await this.readTemplate(tenantId)).answers;
+  }
+
+  /** The saved template (either stored version) with what its notes can link to. */
+  async getTemplate(
+    tenantId: string,
+  ): Promise<StoredTemplate & { catalog: ClinicCatalog }> {
+    const catalog = await this.discovery.catalogNames(tenantId);
+    return { ...(await this.readTemplate(tenantId, catalog)), catalog };
+  }
+
+  /** The decrypted body of the clinic's template, or empty when never saved. */
+  private async openTemplateBody(tenantId: string): Promise<string> {
     const row = await this.files
       .createQueryBuilder('f')
       .addSelect('f.source_text')
@@ -386,17 +452,153 @@ export class AiTrainingFileService {
       .where('t.id = :tenantId', { tenantId })
       .andWhere('f.file_type = :type', { type: KNOWLEDGE_SOURCE_TYPE.TEMPLATE })
       .getOne();
-    return this.parseTemplate(row?.source_text);
+    return this.cipher.open(row?.source_text) ?? '';
   }
 
-  /** Validates, encrypts and stores the answers, then re-processes the template. */
+  /** A version 1 body needs the live records to link its carried-over notes. */
+  private async readTemplate(
+    tenantId: string,
+    catalog?: ClinicCatalog,
+  ): Promise<StoredTemplate> {
+    const body = await this.openTemplateBody(tenantId);
+    const stored = readStoredTemplate(body, catalog);
+    if (stored.version === 2 || catalog) return stored;
+    return readStoredTemplate(
+      body,
+      await this.discovery.catalogNames(tenantId),
+    );
+  }
+
+  /** The documents the template contributes to the index right now. */
+  private async renderTemplate(
+    tenantId: string,
+    answers: TemplateAnswers,
+  ): Promise<string[]> {
+    return renderTemplateDocuments(
+      answers,
+      hasLinkedNotes(answers)
+        ? await this.discovery.catalogNames(tenantId)
+        : EMPTY_CATALOG,
+    );
+  }
+
+  /**
+   * Re-indexes the template when what it renders to is no longer what is
+   * indexed: a linked service or doctor was renamed, deactivated, removed or
+   * offered again. Nothing is written or embedded unless the text differs, so it
+   * is safe to call on any catalog change, repeatedly and from several replicas
+   * (`claim` lets one caller process). A PENDING run whose kick was lost is run
+   * here too. FAILED waits for the owner's retry, parked rows for AI.
+   */
+  async refreshTemplate(tenantId: string): Promise<boolean> {
+    if (!this.autoProcess()) return false;
+    const row = await this.findTemplateSource(tenantId);
+    if (!row) return false;
+    if (row.status === TRAINING_FILE_STATUS.PENDING) {
+      if (row.error_code === KNOWLEDGE_AWAITING_PLAN_CODE) return false;
+    } else if (
+      row.status !== TRAINING_FILE_STATUS.INDEXED ||
+      !(await this.markOutdated(tenantId, row))
+    ) {
+      return false;
+    }
+    try {
+      await this.process(tenantId, row.id);
+    } catch {
+      // Recorded on the row (FAILED + code, retryable), or claimed elsewhere.
+      return false;
+    }
+    return true;
+  }
+
+  /** INDEXED → PENDING, only if the indexed text is out of date. */
+  private async markOutdated(
+    tenantId: string,
+    row: AiTrainingFile,
+  ): Promise<boolean> {
+    const stored = readStoredTemplate(await this.openTemplateBody(tenantId));
+    // A version 1 body is re-indexed when saved or by the upgrade script, not
+    // as a side effect of an unrelated catalog edit.
+    if (stored.version !== 2 || !hasLinkedNotes(stored.answers)) return false;
+    const { docs } = sanitizeDocuments(
+      await this.renderTemplate(tenantId, stored.answers),
+    );
+    if (hashDocuments(docs) === row.content_hash) return false;
+    const result: unknown = await this.dataSource.query(
+      `UPDATE ai_training_files
+          SET status = $3, error_code = NULL, updated_at = now()
+        WHERE id = $1 AND "tenantId" = $2 AND status = $4
+        RETURNING id`,
+      [
+        row.id,
+        tenantId,
+        TRAINING_FILE_STATUS.PENDING,
+        TRAINING_FILE_STATUS.INDEXED,
+      ],
+    );
+    return returnedRows(result) > 0;
+  }
+
+  /**
+   * Worker sweep: the backstop for changes that announce no event (schedules,
+   * branches, categories, a doctor's account name) and for lost background runs.
+   */
+  async refreshStaleTemplates(): Promise<{
+    scanned: number;
+    refreshed: number;
+  }> {
+    if (!this.autoProcess()) return { scanned: 0, refreshed: 0 };
+    const file_type = KNOWLEDGE_SOURCE_TYPE.TEMPLATE;
+    const rows = await this.files.find({
+      where: [
+        { file_type, status: TRAINING_FILE_STATUS.INDEXED },
+        { file_type, status: TRAINING_FILE_STATUS.PENDING },
+      ],
+      relations: { tenant: true },
+    });
+    let refreshed = 0;
+    for (const row of rows) {
+      const tenantId = row.tenant?.id;
+      if (!tenantId) continue;
+      try {
+        if (await this.refreshTemplate(tenantId)) refreshed += 1;
+      } catch (err) {
+        // One clinic's bad row must not stop the others; the next sweep retries.
+        this.logger.warn(
+          `Template refresh failed tenant=${tenantId}: ${(err as Error).message}`,
+        );
+      }
+    }
+    return { scanned: rows.length, refreshed };
+  }
+
+  /** A change that landed while the template was processing is picked up now. */
+  private recheckTemplate(tenantId: string, file: AiTrainingFile): void {
+    if (
+      !this.autoProcess() ||
+      file.file_type !== KNOWLEDGE_SOURCE_TYPE.TEMPLATE ||
+      file.status !== TRAINING_FILE_STATUS.INDEXED
+    )
+      return;
+    setImmediate(() => {
+      this.refreshTemplate(tenantId).catch(() => undefined);
+    });
+  }
+
+  /**
+   * Validates, encrypts and stores the answers, then re-processes the template.
+   * What an upgrade kept from version 1 is preserved unless the owner asks to
+   * clear it.
+   */
   async saveTemplate(
     tenantId: string,
     answers: unknown,
+    options: { clearLegacy?: boolean } = {},
   ): Promise<AiTrainingFile> {
     const normalized = normalizeTemplateAnswers(answers);
-    const body = JSON.stringify(normalized);
-    const size = Buffer.byteLength(body, 'utf8');
+    // The byte quota meters what the owner maintains, not the retained legacy
+    // copy, so upgrading a template can never push a clinic over its allowance.
+    const size = Buffer.byteLength(JSON.stringify(normalized), 'utf8');
     const existing = await this.findTemplateSource(tenantId);
     if (existing?.status === TRAINING_FILE_STATUS.PROCESSING) {
       throw new AppError(ErrorCode.CONFLICT, {
@@ -404,6 +606,11 @@ export class AiTrainingFileService {
       });
     }
     const delta = size - Number(existing?.file_size ?? 0);
+    const legacy =
+      existing && !options.clearLegacy
+        ? readStoredTemplate(await this.openTemplateBody(tenantId)).legacy
+        : {};
+    const body = serializeStoredTemplate(normalized, legacy);
 
     let saved: AiTrainingFile;
     if (existing) {
@@ -432,22 +639,12 @@ export class AiTrainingFileService {
       } catch (err) {
         // Two first saves raced; the partial unique index kept one row.
         if ((err as { code?: string }).code !== '23505') throw err;
-        return this.saveTemplate(tenantId, normalized);
+        return this.saveTemplate(tenantId, normalized, options);
       }
     }
     delete saved.source_text;
     this.kick(tenantId, saved.id);
     return saved;
-  }
-
-  private parseTemplate(stored: string | null | undefined): TemplateAnswers {
-    const json = this.cipher.open(stored);
-    if (!json) return {};
-    try {
-      return normalizeTemplateAnswers(JSON.parse(json));
-    } catch {
-      return {};
-    }
   }
 
   private assertTextContent(content: string): string {
@@ -544,9 +741,7 @@ export class AiTrainingFileService {
         TRAINING_FILE_STATUS.FAILED,
       ],
     );
-    // pg returns [rows, count] for UPDATE ... RETURNING through TypeORM.
-    const list = Array.isArray(rows) && Array.isArray(rows[0]) ? rows[0] : rows;
-    return Array.isArray(list) && list.length > 0;
+    return returnedRows(rows) > 0;
   }
 
   /** Reads a source's text: decrypted inline body, or the private file extracted in a worker. */
@@ -555,16 +750,13 @@ export class AiTrainingFileService {
     file: AiTrainingFile,
     type: string,
   ): Promise<string | string[]> {
-    if (
-      type === KNOWLEDGE_SOURCE_TYPE.TEXT ||
-      type === KNOWLEDGE_SOURCE_TYPE.TEMPLATE
-    ) {
+    if (type === KNOWLEDGE_SOURCE_TYPE.TEMPLATE) {
+      // One per clinic, so it is read by tenant.
+      const { answers } = await this.readTemplate(tenantId);
+      return this.renderTemplate(tenantId, answers);
+    }
+    if (type === KNOWLEDGE_SOURCE_TYPE.TEXT) {
       const withText = await this.loadWithText(tenantId, file.id);
-      if (type === KNOWLEDGE_SOURCE_TYPE.TEMPLATE) {
-        return renderTemplateDocuments(
-          this.parseTemplate(withText.source_text),
-        );
-      }
       const body = this.cipher.open(withText.source_text) ?? '';
       // The title travels with every chunk so a cut chunk still says what it is.
       return `${file.file_name}\n${body}`;
@@ -587,10 +779,102 @@ export class AiTrainingFileService {
     return `${file.file_name}\n${text}`;
   }
 
+  /** May this clinic spend AI work (embedding) right now? */
+  async isAssistantEntitled(tenantId: string): Promise<boolean> {
+    const decision = await this.access.resolve(
+      tenantId,
+      FeatureKey.AI_ASSISTANT,
+    );
+    return (
+      decision.allowed ||
+      !this.access.shouldBlock(decision, {
+        surface: 'service',
+        detail: 'AiTrainingFileService.isAssistantEntitled',
+      })
+    );
+  }
+
+  /**
+   * Parks a source for a clinic without AI. Chunks of an earlier version are
+   * removed first, so text the owner has since edited out can never be retrieved
+   * if AI is enabled before the re-index finishes.
+   */
+  private async parkForPlan(
+    tenantId: string,
+    id: string,
+  ): Promise<AiTrainingFile> {
+    await this.ingestion.cleanupSource(tenantId, id);
+    await this.dataSource.query(
+      `UPDATE ai_training_files
+          SET status = $3, error_code = $4, chunk_count = 0, content_hash = NULL,
+              indexed_at = NULL, updated_at = now()
+        WHERE id = $1 AND "tenantId" = $2 AND status IN ($3, $5)`,
+      [
+        id,
+        tenantId,
+        TRAINING_FILE_STATUS.PENDING,
+        KNOWLEDGE_AWAITING_PLAN_CODE,
+        TRAINING_FILE_STATUS.FAILED,
+      ],
+    );
+    return this.findOne(tenantId, id);
+  }
+
+  /**
+   * Indexes the sources that were parked while the clinic had no AI, one at a
+   * time. Safe to call repeatedly and from several replicas: `claim` lets exactly
+   * one caller process each source. Returns how many were processed.
+   */
+  async resumeAwaitingPlan(tenantId: string): Promise<number> {
+    if (!this.autoProcess() || this.resuming.has(tenantId)) return 0;
+    this.resuming.add(tenantId);
+    try {
+      if (!(await this.isAssistantEntitled(tenantId))) return 0;
+      const parked = await this.files.find({
+        where: {
+          tenant: { id: tenantId },
+          status: TRAINING_FILE_STATUS.PENDING,
+          error_code: KNOWLEDGE_AWAITING_PLAN_CODE,
+        },
+        select: { id: true },
+        order: { created_at: 'ASC' },
+      });
+      let resumed = 0;
+      for (const { id } of parked) {
+        try {
+          await this.process(tenantId, id);
+          resumed += 1;
+        } catch {
+          // Already recorded on the row (FAILED + code, retryable), or another
+          // replica claimed it first.
+        }
+      }
+      return resumed;
+    } finally {
+      this.resuming.delete(tenantId);
+    }
+  }
+
   /** Physical PENDING/FAILED → PROCESSING → INDEXED/FAILED transition. */
   async process(tenantId: string, id: string): Promise<AiTrainingFile> {
+    const file = await this.runProcessing(tenantId, id);
+    this.recheckTemplate(tenantId, file);
+    return file;
+  }
+
+  private async runProcessing(
+    tenantId: string,
+    id: string,
+  ): Promise<AiTrainingFile> {
     let file = await this.findOne(tenantId, id);
     if (file.status === TRAINING_FILE_STATUS.INDEXED) return file;
+    // A run already in flight is left to finish (the claim below refuses it).
+    if (
+      file.status !== TRAINING_FILE_STATUS.PROCESSING &&
+      !(await this.isAssistantEntitled(tenantId))
+    ) {
+      return this.parkForPlan(tenantId, id);
+    }
     if (!(await this.claim(tenantId, id))) {
       file = await this.findOne(tenantId, id);
       if (file.status === TRAINING_FILE_STATUS.INDEXED) return file;
@@ -620,14 +904,7 @@ export class AiTrainingFileService {
       }
 
       // Clean + screen every document (template sections individually).
-      let removedLines = 0;
-      const docs = (Array.isArray(raw) ? raw : [raw])
-        .map((d) => {
-          const cleaned = sanitizeKnowledgeText(d);
-          removedLines += cleaned.removedLines;
-          return cleaned.text;
-        })
-        .filter((d) => d.length > 0);
+      const { docs, removedLines } = sanitizeDocuments(raw);
       file.removed_lines = removedLines;
 
       if (docs.length === 0) {
@@ -637,7 +914,8 @@ export class AiTrainingFileService {
           file.status = TRAINING_FILE_STATUS.INDEXED;
           file.error_code = undefined;
           file.chunk_count = 0;
-          file.content_hash = undefined;
+          // A value, not undefined: `save` would keep the previous hash.
+          file.content_hash = hashDocuments(docs);
           file.indexed_at = new Date();
           return this.files.save(file);
         }
@@ -648,9 +926,7 @@ export class AiTrainingFileService {
         );
       }
       const input: string | string[] = Array.isArray(raw) ? docs : docs[0];
-      const contentHash = createHash('sha256')
-        .update(docs.join('\n\u0000\n').normalize('NFKC'))
-        .digest('hex');
+      const contentHash = hashDocuments(docs);
 
       // Decide the route via the execution policy. Large sources use the async
       // BATCH route when enabled; small ones index synchronously. When batch is
@@ -837,6 +1113,7 @@ export class AiTrainingFileService {
       file.error_code = undefined;
       file.indexed_at = new Date();
       await this.files.save(file);
+      this.recheckTemplate(tenantId, file);
       return;
     }
 

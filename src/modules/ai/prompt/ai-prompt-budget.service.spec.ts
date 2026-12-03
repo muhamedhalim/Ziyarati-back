@@ -63,6 +63,17 @@ describe('AiPromptBudgetService', () => {
     expect(result.truncatedTokens).toBeGreaterThan(0);
   });
 
+  it('gives get_branch_info twice the allowance, and no other tool', () => {
+    const budget = new AiPromptBudgetService(new ConfigService({}));
+    const big = { payload: 'x'.repeat(6000) }; // ~2,000 tokens
+    expect(
+      budget.truncateToolResult(big, 'get_branch_info').truncatedTokens,
+    ).toBe(0);
+    expect(
+      budget.truncateToolResult(big, 'list_clinic_services').truncatedTokens,
+    ).toBeGreaterThan(0);
+  });
+
   it('keeps the complete authorized production tool set under the safe default schema budget', () => {
     const budget = new AiPromptBudgetService(new ConfigService({}));
     const tools = [...AI_TOOLS, ...AI_ADMIN_TOOLS];

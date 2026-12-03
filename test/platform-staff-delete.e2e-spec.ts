@@ -17,6 +17,13 @@ import {
   type E2eApp,
   type OwnerFixture,
 } from './utils/whatsapp-e2e-app';
+import {
+  cookieHeader,
+  loginAndGetJar,
+  snapshotTokens,
+  liveTokens,
+} from './utils/auth-concurrency-fixtures';
+import { AuthService } from '../src/modules/auth/auth.service';
 
 import { Role } from '../src/entities/Auth&RBAC/Role';
 import { User } from '../src/entities/Auth&RBAC/User';
@@ -429,6 +436,91 @@ describe('Platform staff — edit and delete (HTTP e2e)', () => {
         [id],
       );
       expect(kept).toHaveLength(1);
+    });
+  });
+
+  describe('sessions of a signed-in employee', () => {
+    const PASSWORD = 'Del3te!Me-Now';
+
+    it('real cookies, refresh and a new login all stop working once deleted', async () => {
+      const id = await createStaff('session', ROLE.PLATFORM_SUPPORT);
+      // The invitation path: a one-time token sets the first password.
+      const setup = await e2e.app.get(AuthService).issuePasswordSetupToken(id);
+      await request(http())
+        .post(`${API}/auth/reset-password`)
+        .send({ token: setup, newPassword: PASSWORD })
+        .expect(200);
+
+      // Two devices.
+      const first = await loginAndGetJar(e2e, emailOf('session'), PASSWORD);
+      const second = await loginAndGetJar(e2e, emailOf('session'), PASSWORD);
+      const me = (jar: typeof first) =>
+        request(http())
+          .get(`${API}/auth/me`)
+          .set({ Cookie: cookieHeader(jar) });
+      const refresh = (jar: typeof first) =>
+        request(http())
+          .post(`${API}/auth/refresh`)
+          .set({
+            Cookie: cookieHeader(jar),
+            'X-CSRF-Token': jar.csrf_token ?? '',
+          });
+      await me(first).expect(200);
+      await me(second).expect(200);
+      expect(liveTokens(await snapshotTokens(e2e, id))).toHaveLength(2);
+
+      await del(`/platform/staff/${id}`).expect(200);
+
+      for (const jar of [first, second]) {
+        await me(jar).expect(401);
+        await refresh(jar).expect(401);
+      }
+      expect(liveTokens(await snapshotTokens(e2e, id))).toHaveLength(0);
+      await request(http())
+        .post(`${API}/auth/login`)
+        .send({ email: emailOf('session'), password: PASSWORD })
+        .expect(401);
+    });
+
+    it("keeps a support agent's ticket history readable under their name", async () => {
+      const id = await createStaff('agent', ROLE.PLATFORM_SUPPORT);
+      const token = await mint(id, null);
+      const ticket = await post(
+        '/support-tickets',
+        {
+          subject: `Staff delete history ${RUN}`,
+          category: 'technical',
+          priority: 'medium',
+          description: 'History must survive the agent.',
+        },
+        owner.token,
+      ).expect(201);
+      await post(
+        `/platform/support-tickets/${ticket.body.id}/replies`,
+        { note: 'Looking into it now.' },
+        token,
+      ).expect(201);
+
+      await del(`/platform/staff/${id}`).expect(200);
+
+      await post(
+        `/platform/support-tickets/${ticket.body.id}/replies`,
+        { note: 'Still here?' },
+        token,
+      ).expect(401);
+      const view = await get(
+        `/platform/support-tickets/${ticket.body.id}`,
+      ).expect(200);
+      const reply = (
+        view.body.history as Array<{ type: string; note?: string }>
+      ).find((e) => e.note === 'Looking into it now.');
+      expect(JSON.stringify(reply)).toContain('Staff agent');
+      const [row] = (await e2e.dataSource.query(
+        `SELECT "actorId" AS actor, actor_name FROM support_ticket_events
+          WHERE "ticketId" = $1 AND note = 'Looking into it now.'`,
+        [ticket.body.id],
+      )) as Array<{ actor: string; actor_name: string }>;
+      expect(row).toEqual({ actor: id, actor_name: 'Staff agent' });
     });
   });
 

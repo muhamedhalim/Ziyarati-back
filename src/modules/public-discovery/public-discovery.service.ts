@@ -1,4 +1,6 @@
 import { effectivePriceSql } from '../services/service-pricing';
+import { categorySelectedSql } from '../services/offerable-service.filter';
+import { holidayAppliesOn } from '../scheduling/holiday.service';
 import { Injectable, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
@@ -32,7 +34,7 @@ import {
   isStoredLogoKey,
   publicClinicLogoUrl,
 } from '../tenant/tenant-logo.util';
-import { PLATFORM_TIME_ZONE } from '../scheduling/timezone.util';
+import { PLATFORM_TIME_ZONE, zonedYmd } from '../scheduling/timezone.util';
 import {
   ProfessionalTitle,
   professionalTitleLabelSql,
@@ -117,6 +119,108 @@ const CATEGORY_OR_ACTIVE_SUBS = `(
        AND sub.deleted_at IS NULL
   )
 )`;
+
+/**
+ * The category half of "can this service be offered?" for the raw queries the
+ * assistant and public booking read: a category the clinic has not selected in
+ * Services → Categories (or whose main category it has not) takes its services
+ * out. Same rule as `ServiceService.available()`. Needs the `s` (services) alias.
+ */
+const SERVICE_CATEGORY_JOINS = `LEFT JOIN service_categories c ON c.id = s."categoryId"
+         LEFT JOIN service_categories p ON p.id = c."parentId"`;
+
+/** Every service the clinic `$1` offers, clinic-wide. */
+const TENANT_SERVICES_FROM = `FROM services s
+         ${SERVICE_CATEGORY_JOINS}
+        WHERE s."tenantId" = $1 AND s.is_active = true AND s.deleted_at IS NULL
+          AND ${categorySelectedSql()}`;
+
+/** Every doctor bookable at an active branch of the clinic `$1`. Needs DISTINCT. */
+const TENANT_DOCTORS_FROM = `FROM staff_profiles sp
+         JOIN staff_schedules ss ON ss."staffId" = sp.id AND ss.is_active = true
+         JOIN branches b ON b.id = ss."branchId"
+                         AND b."tenantId" = $1 AND b.is_active = true AND b.deleted_at IS NULL
+         LEFT JOIN users u ON u.id = sp.user_id AND u.deleted_at IS NULL AND u.is_active = true
+        WHERE sp."tenantId" = $1
+          AND sp.deleted_at IS NULL
+          AND sp.is_available_for_booking = true
+          AND ${eligibleProviderSql('sp')}`;
+
+export interface CatalogNames {
+  services: Array<{ id: string; name: string }>;
+  doctors: Array<{ id: string; name: string }>;
+}
+
+/**
+ * `PublicDiscoveryService.catalogNames` for a one-off job that has only a
+ * database connection.
+ */
+export async function queryCatalogNames(
+  db: { query(sql: string, parameters?: unknown[]): Promise<unknown> },
+  tenantId: string,
+): Promise<CatalogNames> {
+  const [services, doctors] = await Promise.all([
+    db.query(`SELECT s.id, s.name ${TENANT_SERVICES_FROM} ORDER BY s.name`, [
+      tenantId,
+    ]),
+    db.query(
+      `SELECT DISTINCT sp.id, COALESCE(u.full_name, 'Doctor') AS name
+         ${TENANT_DOCTORS_FROM}
+        ORDER BY name`,
+      [tenantId],
+    ),
+  ]);
+  return { services, doctors } as CatalogNames;
+}
+
+/** How far ahead `branchInfo` reports closures, and how much of each list it returns. */
+const CLOSURE_WINDOW_DAYS = 30;
+const MAX_CLOSURES = 10;
+const MAX_BRANCH_SPECIALTIES = 15;
+/** The tool result is token-budgeted; a longer insurer list is flagged partial. */
+const MAX_BRANCH_INSURERS = 30;
+
+/**
+ * The insurer links of the clinic `$1` that count: the link, its registry payer
+ * and its provider profile are live, and the simulator's test payers never do.
+ * The caller narrows which branches the profile may belong to.
+ */
+const LIVE_INSURER_LINKS_FROM = `FROM nphies_tenant_payers tp
+         JOIN nphies_provider_profiles pp
+           ON pp.id = tp.provider_profile_id AND pp."tenantId" = tp."tenantId"
+         JOIN nphies_payers py
+           ON py.id = tp.payer_id AND py.is_active = true
+          AND py.environment = pp.environment
+        WHERE tp."tenantId" = $1::uuid AND tp.is_active = true
+          AND pp.status <> 'SUSPENDED'
+          AND pp.environment <> 'simulated'`;
+
+/** Ids of the clinic `$1`'s active branches. */
+const ACTIVE_BRANCH_IDS = `SELECT ab.id FROM branches ab
+         WHERE ab."tenantId" = $1::uuid AND ab.is_active = true AND ab.deleted_at IS NULL`;
+
+/** SQL: the column holds no visible text. */
+const blankSql = (column: string): string =>
+  `(${column} IS NULL OR ${column} !~ '\\S')`;
+
+/** The booking rules a patient may be told, from a `tenant_settings` row. */
+const bookingPolicies = (row: Record<string, unknown>) => ({
+  cancellationHours:
+    row.cancellation_hours == null
+      ? DEFAULT_CHANGE_WINDOW_HOURS
+      : n(row.cancellation_hours),
+  paymentRequired: row.payment_required !== false,
+  // Fail closed, like the columns: no settings row means "not enabled".
+  selfCancellationEnabled: row.self_cancellation_enabled === true,
+  selfRescheduleEnabled: row.self_reschedule_enabled === true,
+  bookingConfirmation: (row.booking_confirmation as string) || 'AUTO',
+});
+
+/** "Name EN / الاسم" — one compact string per lookup row. */
+const bilingual = (r: Record<string, unknown>): string =>
+  [r.name_en, r.name_ar]
+    .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+    .join(' / ');
 
 /** Upper bound on the public category index (busiest first). */
 /**
@@ -411,9 +515,12 @@ export class PublicDiscoveryService {
         [clinicId],
       ),
       this.dataSource.query(
-        `SELECT id, name, ${effectivePriceSql('services')} AS base_price FROM services
-          WHERE "tenantId" = $1 AND is_active = true AND deleted_at IS NULL
-          ORDER BY name LIMIT 50`,
+        `SELECT s.id, s.name, ${effectivePriceSql('s')} AS base_price
+           FROM services s
+         ${SERVICE_CATEGORY_JOINS}
+          WHERE s."tenantId" = $1 AND s.is_active = true AND s.deleted_at IS NULL
+            AND ${categorySelectedSql()}
+          ORDER BY s.name LIMIT 50`,
         [clinicId],
       ),
       // F-6: previously an unfiltered `staff_profiles` scan — it published
@@ -716,9 +823,11 @@ export class PublicDiscoveryService {
          FROM services s
          LEFT JOIN service_prices sp
                 ON sp."serviceId" = s.id AND sp."branchId" = $2 AND sp.is_active = true
+         ${SERVICE_CATEGORY_JOINS}
         WHERE s."tenantId" = $1
           AND s.is_active = true
           AND s.deleted_at IS NULL
+          AND ${categorySelectedSql()}
           AND ${BRANCH_OFFERS_SERVICE}
         ORDER BY s.name LIMIT 50`,
       [tenantId, branchId],
@@ -817,19 +926,108 @@ export class PublicDiscoveryService {
     const where = identityFilterSql('sp', filter, params);
     const rows = await this.dataSource.query(
       `SELECT DISTINCT sp.id, COALESCE(u.full_name, 'Doctor') AS name, ${providerIdentityColumns('sp')}, sp.bio
-         FROM staff_profiles sp
-         JOIN staff_schedules ss ON ss."staffId" = sp.id AND ss.is_active = true
-         JOIN branches b ON b.id = ss."branchId"
-                         AND b."tenantId" = $1 AND b.is_active = true AND b.deleted_at IS NULL
-         LEFT JOIN users u ON u.id = sp.user_id AND u.deleted_at IS NULL AND u.is_active = true
-        WHERE sp."tenantId" = $1
-          AND sp.deleted_at IS NULL
-          AND sp.is_available_for_booking = true
-          AND ${eligibleProviderSql('sp')}${where}
+         ${TENANT_DOCTORS_FROM}${where}
         ORDER BY name LIMIT 50`,
       params,
     );
     return this.toRoster(rows);
+  }
+
+  /**
+   * Id and current name of EVERY service and doctor the lists above would offer
+   * (no preview limit): what a clinic's knowledge notes may be attached to.
+   * Own-clinic use only — `tenantId` is the authenticated clinic's.
+   */
+  async catalogNames(tenantId: string): Promise<CatalogNames> {
+    return queryCatalogNames(this.dataSource, tenantId);
+  }
+
+  /**
+   * What the assistant can currently read from a clinic's own records, as
+   * counts and gaps — never the records. Built on the same predicates as the
+   * lists and `branchInfo` above, so it cannot promise more than the assistant
+   * sees. Own-clinic use only — `tenantId` is the authenticated clinic's.
+   */
+  async clinicDataSummary(tenantId: string) {
+    const first = async (sql: string): Promise<Record<string, unknown>> =>
+      (
+        (await this.dataSource.query(sql, [tenantId])) as Record<
+          string,
+          unknown
+        >[]
+      )[0] ?? {};
+    const [services, doctors, branches, specialties, insurers, clinic] =
+      await Promise.all([
+        // "No price" means there is none to quote anywhere — not "free".
+        first(
+          `SELECT count(*)::int AS total,
+                  (count(*) FILTER (WHERE ${blankSql('s.description')}))::int AS no_description,
+                  (count(*) FILTER (WHERE ${effectivePriceSql('s')} IS NULL
+                     AND NOT EXISTS (
+                       SELECT 1 FROM service_prices pr
+                        WHERE pr."serviceId" = s.id AND pr.is_active = true
+                          AND pr."branchId" IN (${ACTIVE_BRANCH_IDS})
+                     )))::int AS no_price
+             ${TENANT_SERVICES_FROM}`,
+        ),
+        first(
+          `SELECT count(DISTINCT sp.id)::int AS total,
+                  (count(DISTINCT sp.id) FILTER (WHERE ${blankSql('sp.bio')}))::int AS no_bio
+             ${TENANT_DOCTORS_FROM}`,
+        ),
+        first(
+          `SELECT count(*)::int AS total,
+                  (count(*) FILTER (WHERE NOT EXISTS (
+                     SELECT 1 FROM working_hours wh
+                      WHERE wh."branchId" = b.id AND wh."tenantId" = b."tenantId"
+                  )))::int AS no_hours
+             FROM branches b
+            WHERE b."tenantId" = $1 AND b.is_active = true AND b.deleted_at IS NULL`,
+        ),
+        first(
+          `SELECT count(*)::int AS total
+             FROM tenant_specialties ts
+             JOIN specialties s ON s.id = ts."specialtyId" AND s.is_active = true
+            WHERE ts."tenantId" = $1::uuid`,
+        ),
+        first(
+          `SELECT count(DISTINCT (py.name_en, py.name_ar))::int AS total
+             ${LIVE_INSURER_LINKS_FROM}
+              AND (pp."branchId" IS NULL OR pp."branchId" IN (${ACTIVE_BRANCH_IDS}))`,
+        ),
+        first(
+          `SELECT t.default_timezone, ts.cancellation_hours, ts.payment_required,
+                  ts.self_cancellation_enabled, ts.self_reschedule_enabled,
+                  ts.booking_confirmation
+             FROM tenants t
+             LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
+            WHERE t.id = $1::uuid`,
+        ),
+      ]);
+    const closures = await this.upcomingClosures(
+      tenantId,
+      (clinic.default_timezone as string) || PLATFORM_TIME_ZONE,
+    );
+    return {
+      services: {
+        total: n(services.total),
+        missingDescription: n(services.no_description),
+        missingPrice: n(services.no_price),
+      },
+      doctors: { total: n(doctors.total), missingBio: n(doctors.no_bio) },
+      branches: {
+        total: n(branches.total),
+        missingWorkingHours: n(branches.no_hours),
+      },
+      specialties: { total: n(specialties.total) },
+      // Zero means "none listed", never "no insurance accepted".
+      insurance: {
+        total: n(insurers.total),
+        configured: n(insurers.total) > 0,
+      },
+      closures: { days: closures.length, withinDays: CLOSURE_WINDOW_DAYS },
+      policies: bookingPolicies(clinic),
+    };
   }
 
   /**
@@ -841,10 +1039,9 @@ export class PublicDiscoveryService {
    */
   async listTenantServices(tenantId: string) {
     const rows = await this.dataSource.query(
-      `SELECT id, name, description, duration_minutes, ${effectivePriceSql('services')} AS base_price, pricing_type
-         FROM services
-        WHERE "tenantId" = $1 AND is_active = true AND deleted_at IS NULL
-        ORDER BY name LIMIT 50`,
+      `SELECT s.id, s.name, s.description, s.duration_minutes, ${effectivePriceSql('s')} AS base_price, s.pricing_type
+         ${TENANT_SERVICES_FROM}
+        ORDER BY s.name LIMIT 50`,
       [tenantId],
     );
     return rows.map((r: Record<string, unknown>) => ({
@@ -948,6 +1145,9 @@ export class PublicDiscoveryService {
     policies: {
       cancellationHours: number;
       paymentRequired: boolean;
+      selfCancellationEnabled: boolean;
+      selfRescheduleEnabled: boolean;
+      bookingConfirmation: string;
     };
     workingHours: {
       dayOfWeek: number;
@@ -956,6 +1156,11 @@ export class PublicDiscoveryService {
       hours: { start: string; end: string }[];
     }[];
     workingHoursConfigured: boolean;
+    upcomingClosures: { date: string; name: string | null }[];
+    specialties: string[];
+    insuranceListConfigured: boolean;
+    insuranceListPartial: boolean;
+    acceptedInsurance: string[];
   }> {
     const scoped = opts.tenantId
       ? {
@@ -973,6 +1178,8 @@ export class PublicDiscoveryService {
       `SELECT b.id, b.name, b.address, b.phone, b.whatsapp_phone, b.timezone,
               b."tenantId" AS tenant_id, t.name AS clinic_name, t.contact_phone,
               ts.cancellation_hours, ts.payment_required,
+              ts.self_cancellation_enabled, ts.self_reschedule_enabled,
+              ts.booking_confirmation,
               COALESCE(c.name_ar, c.name_en) AS city
          FROM branches b
          JOIN tenants t ON t.id = b."tenantId"
@@ -987,13 +1194,27 @@ export class PublicDiscoveryService {
     if (!row)
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Branch not found' });
 
-    const hours = await this.dataSource.query(
-      `SELECT day_of_week, start_time, end_time, is_closed
-         FROM working_hours
-        WHERE "branchId" = $1::uuid AND "tenantId" = $2::uuid
-        ORDER BY day_of_week, start_time`,
-      [branchId, row.tenant_id],
-    );
+    const timezone = (row.timezone as string) || PLATFORM_TIME_ZONE;
+    const [hours, closures, specialties, insurers] = await Promise.all([
+      this.dataSource.query(
+        `SELECT day_of_week, start_time, end_time, is_closed
+           FROM working_hours
+          WHERE "branchId" = $1::uuid AND "tenantId" = $2::uuid
+          ORDER BY day_of_week, start_time`,
+        [branchId, row.tenant_id],
+      ),
+      this.upcomingClosures(row.tenant_id as string, timezone, branchId),
+      this.dataSource.query(
+        `SELECT s.name_en, s.name_ar
+           FROM tenant_specialties ts
+           JOIN specialties s ON s.id = ts."specialtyId" AND s.is_active = true
+          WHERE ts."tenantId" = $1::uuid
+          ORDER BY s.sort_order, s.name_en
+          LIMIT ${MAX_BRANCH_SPECIALTIES}`,
+        [row.tenant_id],
+      ),
+      this.acceptedInsurers(row.tenant_id as string, branchId),
+    ]);
 
     const byDay = new Map<number, Record<string, unknown>[]>();
     for (const h of hours as Record<string, unknown>[]) {
@@ -1009,20 +1230,14 @@ export class PublicDiscoveryService {
         city: (row.city as string) ?? null,
         phone: (row.phone as string) ?? null,
         whatsapp: (row.whatsapp_phone as string) ?? null,
-        timezone: (row.timezone as string) || PLATFORM_TIME_ZONE,
+        timezone,
       },
       clinic: {
         id: row.tenant_id as string,
         name: row.clinic_name as string,
         phone: (row.contact_phone as string) ?? null,
       },
-      policies: {
-        cancellationHours:
-          row.cancellation_hours == null
-            ? DEFAULT_CHANGE_WINDOW_HOURS
-            : n(row.cancellation_hours),
-        paymentRequired: row.payment_required !== false,
-      },
+      policies: bookingPolicies(row),
       workingHours: WEEKDAYS.map((day, dayOfWeek) => {
         const rowsForDay = byDay.get(dayOfWeek);
         if (!rowsForDay?.length) {
@@ -1047,7 +1262,68 @@ export class PublicDiscoveryService {
           : { dayOfWeek, day, status: 'CLOSED' as const, hours: [] };
       }),
       workingHoursConfigured: hours.length > 0,
+      // Lists come LAST: the tool result is truncated from the end.
+      upcomingClosures: closures.slice(0, MAX_CLOSURES),
+      specialties: (specialties as Record<string, unknown>[]).map(bilingual),
+      insuranceListConfigured: insurers.length > 0,
+      insuranceListPartial: insurers.length > MAX_BRANCH_INSURERS,
+      acceptedInsurance: insurers.slice(0, MAX_BRANCH_INSURERS),
     };
+  }
+
+  /**
+   * The days in the next {@link CLOSURE_WINDOW_DAYS} with a holiday closure —
+   * company-wide, or of the given branch (of any active branch when none is
+   * given), recurring ones resolved by the same rule the availability engine
+   * applies.
+   */
+  private async upcomingClosures(
+    tenantId: string,
+    timezone: string,
+    branchId?: string,
+  ): Promise<{ date: string; name: string | null }[]> {
+    const [y, m, d] = zonedYmd(new Date(), timezone).split('-').map(Number);
+    const days = Array.from({ length: CLOSURE_WINDOW_DAYS }, (_, i) =>
+      new Date(Date.UTC(y, m - 1, d + i)).toISOString().slice(0, 10),
+    );
+    const params = [tenantId, days[0], days[days.length - 1]];
+    const branches = branchId ? '$4::uuid' : ACTIVE_BRANCH_IDS;
+    if (branchId) params.push(branchId);
+    const rows: { date: string; name: string | null; is_recurring: boolean }[] =
+      await this.dataSource.query(
+        `SELECT to_char(h.date, 'YYYY-MM-DD') AS date, h.name, h.is_recurring
+           FROM holidays h
+          WHERE h."tenantId" = $1::uuid
+            AND (h."branchId" IS NULL OR h."branchId" IN (${branches}))
+            AND (h.is_recurring = true OR h.date BETWEEN $2::date AND $3::date)
+          ORDER BY h.date`,
+        params,
+      );
+    return days.flatMap((day) => {
+      const holiday = rows.find((h) => holidayAppliesOn(h, day));
+      return holiday ? [{ date: day, name: holiday.name ?? null }] : [];
+    });
+  }
+
+  /**
+   * The insurers this clinic has linked for this branch: payer NAMES only, never
+   * the contract reference. A link counts only while it, its registry payer and
+   * its provider profile are live; the simulator's test payers never count.
+   * Returns one more than the cap, so the caller can tell the list is partial.
+   */
+  private async acceptedInsurers(
+    tenantId: string,
+    branchId: string,
+  ): Promise<string[]> {
+    const rows: Record<string, unknown>[] = await this.dataSource.query(
+      `SELECT DISTINCT py.name_en, py.name_ar
+         ${LIVE_INSURER_LINKS_FROM}
+          AND (pp."branchId" IS NULL OR pp."branchId" = $2::uuid)
+        ORDER BY py.name_en
+        LIMIT ${MAX_BRANCH_INSURERS + 1}`,
+      [tenantId, branchId],
+    );
+    return rows.map(bilingual);
   }
 
   /**

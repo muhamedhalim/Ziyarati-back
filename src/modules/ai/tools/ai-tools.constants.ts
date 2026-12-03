@@ -64,6 +64,34 @@ export const AI_TOOL_PERMISSION: Partial<Record<string, PermissionSlug>> = {
 };
 
 /**
+ * Permission a STAFF turn needs to be offered an own-clinic list tool, matching
+ * the REST routes that list the same records (`GET /branches` needs none).
+ *
+ * Deliberately NOT merged into `AI_TOOL_PERMISSION`: the dispatcher treats a
+ * name in that map as one whose handler checks the permission itself, and skips
+ * its "not offered on this turn" refusal for it. These handlers do not check, so
+ * "not offered" has to stay their control. WhatsApp offers them by channel list;
+ * the bot actor holds neither permission.
+ */
+export const STAFF_LIST_TOOL_PERMISSION: Partial<
+  Record<string, PermissionSlug>
+> = {
+  [AI_TOOL.LIST_CLINIC_DOCTORS]: PERMISSION.STAFF_READ,
+  [AI_TOOL.LIST_CLINIC_SERVICES]: PERMISSION.SERVICES_READ,
+};
+
+/**
+ * Public discovery across clinics — for the anonymous widget only. A signed-in
+ * turn (staff or a clinic's WhatsApp bot) represents exactly one clinic and is
+ * never offered a way to read another.
+ */
+export const CROSS_CLINIC_TOOL_NAMES: string[] = [
+  AI_TOOL.SEARCH_CLINICS,
+  AI_TOOL.GET_CLINIC_DETAILS,
+  AI_TOOL.SEARCH_PUBLIC_AVAILABILITY,
+];
+
+/**
  * The booking toolset exposed to the model.
  *
  * These are INTENT declarations only — the model proposes a call with arguments;
@@ -123,7 +151,9 @@ export const AI_TOOLS: AiToolDefinition[] = [
     description:
       'WHERE a branch is and WHEN it is open — its address, city, phone, timezone, and its published weekly working hours. This is the ONLY tool that answers "what are your working hours?", "when do you open?", "where are you?", "what is your address/phone?". NEVER answer any of those by checking a doctor\'s availability, and never invent hours or a location. ' +
       'Each day comes back as OPEN (with hours), CLOSED (the clinic marked it closed) or NOT_PUBLISHED (the clinic never entered hours for that day) — report those three differently: NOT_PUBLISHED means "the clinic has not published hours for that day", NOT "we are closed". ' +
-      'A null address or phone means the clinic has not published it: say so and offer what you do have, never guess.',
+      'A null address or phone means the clinic has not published it: say so and offer what you do have, never guess. ' +
+      "Also returns the clinic's live cancellation/self-service/payment settings (`policies`), holiday closures in the next 30 days (`upcomingClosures`), its specialties, and the insurers it has listed (`acceptedInsurance`). " +
+      'These settings win over any wording in <knowledge>. When `insuranceListConfigured` is false the insurers are NOT LISTED — never say insurance is not accepted; use <knowledge> notes if any. When `insuranceListPartial` is true, an insurer missing from the list may still be accepted.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -131,7 +161,7 @@ export const AI_TOOLS: AiToolDefinition[] = [
         branchId: {
           type: 'string',
           description:
-            'Branch UUID. On the public website widget, OMIT this — the branch already selected in this conversation is used automatically.',
+            'Branch UUID. On the public website widget, OMIT this — the branch already selected in this conversation is used automatically. A clinic with only one branch may omit it too.',
         },
       },
       required: [],
@@ -371,7 +401,7 @@ export const AI_TOOLS: AiToolDefinition[] = [
   {
     name: AI_TOOL.LIST_CLINIC_BRANCHES,
     description:
-      "List THIS clinic's own active branches (id, name, address). This is the FIRST call in any WhatsApp booking flow — there is no other way to learn a valid branchId. Never invent or guess a branchId; only use one returned here.",
+      "List THIS clinic's own active branches (id, name, address). This is the FIRST call in any booking flow — there is no other way to learn a valid branchId. Never invent or guess a branchId; only use one returned here.",
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -470,22 +500,11 @@ export const WHATSAPP_CHANNEL_TOOL_NAMES: string[] = [
 ];
 
 /**
- * Tools that exist ONLY for the WhatsApp own-clinic discovery step — never
- * meant for the staff/dashboard branch of `availableTools()`, which already
- * has its own operational surfaces for branches, doctors and services.
- *
- * Named separately from `WHATSAPP_CHANNEL_TOOL_NAMES` (which also lists
- * `check_availability` / `book_appointment` / etc. — tools shared with, and
- * pre-existing on, the staff toolset) because the staff branch's filter
- * default-INCLUDES any `AI_TOOLS` entry absent from `AI_TOOL_PERMISSION`
- * (see `AiExecutionService.availableTools()`) — without this explicit
- * exclusion, adding these three to the shared `AI_TOOLS` array would have
- * silently leaked them into the dashboard toolset too.
+ * Tools that exist ONLY for WhatsApp — never offered to the staff/dashboard
+ * branch of `availableTools()`, whose filter default-INCLUDES any `AI_TOOLS`
+ * entry it has no rule for.
  */
 export const WHATSAPP_ONLY_TOOL_NAMES: string[] = [
-  AI_TOOL.LIST_CLINIC_BRANCHES,
-  AI_TOOL.LIST_CLINIC_DOCTORS,
-  AI_TOOL.LIST_CLINIC_SERVICES,
   // Needs a customer bound to the conversation, which only a WhatsApp contact has;
   // staff already list appointments through the dashboard tools.
   AI_TOOL.LIST_MY_APPOINTMENTS,

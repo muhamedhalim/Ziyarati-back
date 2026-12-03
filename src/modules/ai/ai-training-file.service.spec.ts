@@ -105,6 +105,12 @@ describe('AiTrainingFileService physical indexing', () => {
       { extract: jest.fn() } as any,
       // Atomic PENDING/FAILED → PROCESSING claim: one row claimed.
       dataSource as any,
+      // The clinic has AI, so sources are embedded (parking: knowledge-sources spec).
+      {
+        resolve: jest.fn().mockResolvedValue({ allowed: true }),
+        shouldBlock: () => true,
+      } as any,
+      { catalogNames: jest.fn() } as any,
     );
     return {
       service,

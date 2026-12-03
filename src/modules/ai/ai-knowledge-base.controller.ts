@@ -42,6 +42,8 @@ import { TenantContextService } from '../../core/tenant-context/tenant-context.s
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
 import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
+import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
+import { AdmitFeatureGrant } from '../subscription-billing/decorators/admit-feature-grant.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
 import { AllowForPlanReconciliation } from '../subscription-billing/decorators/allow-for-plan-reconciliation.decorator';
 
@@ -77,13 +79,17 @@ const S_KB = {
  *
  * Schema note: no name/status/enabled column — a row is a knowledge chunk;
  * "search" is keyword over content; "rebuild embeddings" is an abstraction seam.
+ *
+ * Reading and deleting knowledge is open to every plan. Create / update /
+ * rebuild embed immediately (AI work), so those keep `ai.assistant`.
  */
 @ApiTags('AI Knowledge Bases')
 @ApiBearerAuth('JWT-auth')
 @Controller('ai/knowledge-bases')
 @UseGuards(PermissionsGuard, ActiveTenantGuard)
 @RequireActiveSubscription()
-@RequireFeature(FeatureKey.AI_ASSISTANT)
+@NoEntitlementRequired(FeatureKey.CORE_WORKSPACE)
+@AdmitFeatureGrant(FeatureKey.AI_ASSISTANT)
 export class AiKnowledgeBaseController {
   constructor(
     private readonly kb: AiKnowledgeBaseService,
@@ -108,6 +114,7 @@ export class AiKnowledgeBaseController {
     description: 'Agent not found in this tenant.',
     schema: S_ERROR,
   })
+  @RequireFeature(FeatureKey.AI_ASSISTANT)
   @Post()
   @UseGuards(RolesGuard)
   @Roles(ROLE.OWNER)
@@ -169,6 +176,7 @@ export class AiKnowledgeBaseController {
     description: 'Agent not found in this tenant, or none configured yet.',
     schema: S_ERROR,
   })
+  @RequireFeature(FeatureKey.AI_ASSISTANT)
   @Post('rebuild')
   @HttpCode(HttpStatus.OK)
   @UseGuards(RolesGuard)
@@ -234,6 +242,7 @@ export class AiKnowledgeBaseController {
     description: 'Knowledge chunk not found.',
     schema: S_ERROR,
   })
+  @RequireFeature(FeatureKey.AI_ASSISTANT)
   @Patch(':id')
   @UseGuards(RolesGuard)
   @Roles(ROLE.OWNER)

@@ -300,12 +300,14 @@ export class AiToolDispatchService {
           return await this.getClinicDetails(ctx, args);
         case AI_TOOL.SEARCH_PUBLIC_AVAILABILITY:
           return await this.searchPublicAvailability(ctx, args);
-        case AI_TOOL.GET_BRANCH_INFO:
+        case AI_TOOL.GET_BRANCH_INFO: {
+          const scoped = await this.ownClinic.withOnlyBranch(ctx, args);
           return await this.ownClinic.remembered(
             ctx,
-            args,
-            await this.getBranchInfo(ctx, args),
+            scoped,
+            await this.getBranchInfo(ctx, scoped),
           );
+        }
         case AI_TOOL.GET_DOCTOR_SCHEDULE:
           return await this.ownClinic.remembered(
             ctx,
@@ -878,8 +880,8 @@ export class AiToolDispatchService {
    * On the public widget it takes NO arguments — the branch comes from the
    * server-side booking session, so there is no id for a prompt injection to
    * point at another clinic. On an authenticated channel (WhatsApp / staff)
-   * `branchId` is required and is scoped to `ctx.tenantId`, so it can only
-   * ever resolve a branch this clinic owns.
+   * `branchId` is required (unless the clinic has only one branch) and is scoped
+   * to `ctx.tenantId`, so it can only ever resolve a branch this clinic owns.
    */
   private async getBranchInfo(
     ctx: ToolContext,
@@ -909,12 +911,13 @@ export class AiToolDispatchService {
         });
         const published = info.workingHours.filter((d) => d.status === 'OPEN');
         return {
+          // `guidance` goes first: an oversized result is cut from the END.
           toolResult: {
             success: true,
-            ...info,
             guidance: info.workingHoursConfigured
-              ? `Report only the days listed. ${published.length} day(s) are OPEN; a day marked CLOSED is a closure the clinic set, and NOT_PUBLISHED means the clinic never entered hours for it — say that, never "we are closed" and never a guessed time.`
+              ? `Report only the days listed. ${published.length} day(s) are OPEN; a day marked CLOSED is a closure the clinic set, and NOT_PUBLISHED means the clinic never entered hours for it — say that, never "we are closed" and never a guessed time. A date in upcomingClosures is closed whatever the weekly hours say.`
               : 'This clinic has NOT published any working hours. Say exactly that and offer to connect the visitor with the clinic team. Never invent hours.',
+            ...info,
           },
           resultJson: {
             branchId,
@@ -1033,7 +1036,7 @@ export class AiToolDispatchService {
       return {
         error: this.badId(
           'branchId and staffId',
-          'get_clinic_details / list_branch_doctors',
+          'list_clinic_branches / list_clinic_doctors',
         ),
       };
     }

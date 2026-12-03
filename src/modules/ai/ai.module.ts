@@ -24,6 +24,7 @@ import { AiKnowledgeBaseService } from './ai-knowledge-base.service';
 import { AiTrainingFileService } from './ai-training-file.service';
 import { AiKnowledgeController } from './knowledge/ai-knowledge.controller';
 import { AiKnowledgeService } from './knowledge/ai-knowledge.service';
+import { KnowledgeSyncListener } from './knowledge/knowledge-sync.listener';
 import { KnowledgeContentCipher } from './knowledge/knowledge-content-cipher.service';
 import { KnowledgeExtractionService } from './knowledge/knowledge-extraction.service';
 import { AiPromptService } from './ai-prompt.service';
@@ -174,6 +175,8 @@ import { AiBatchService } from './batch/ai-batch.service';
     KnowledgeContentCipher,
     KnowledgeExtractionService,
     AiKnowledgeService,
+    // Indexes knowledge parked while the clinic had no AI, once it gets it.
+    KnowledgeSyncListener,
     AiPromptService,
     AiConversationService,
     AiMessageService,

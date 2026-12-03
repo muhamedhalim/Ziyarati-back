@@ -56,7 +56,8 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { ActiveTenantGuard } from '../../core/tenant-context/active-tenant.guard';
 import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
-import { RequireFeature } from '../subscription-billing/decorators/require-feature.decorator';
+import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
+import { AdmitFeatureGrant } from '../subscription-billing/decorators/admit-feature-grant.decorator';
 import { FeatureKey } from '../subscription-billing/feature-registry';
 import { AllowForPlanReconciliation } from '../subscription-billing/decorators/allow-for-plan-reconciliation.decorator';
 
@@ -102,13 +103,19 @@ const S_FILE = {
 /**
  * AI training files (private upload + physical ingestion status). Guarded by
  * PermissionsGuard + ActiveTenantGuard; tenant id comes from TenantContext.
+ *
+ * Knowledge is open to EVERY plan: platform access is required (a locked or
+ * suspended clinic is still refused), `ai.assistant` is not. Embedding the
+ * sources is AI work, so `AiTrainingFileService.process` defers it until the
+ * clinic has AI.
  */
 @ApiTags('AI Training Files')
 @ApiBearerAuth('JWT-auth')
 @Controller('ai/training-files')
 @UseGuards(PermissionsGuard, ActiveTenantGuard)
 @RequireActiveSubscription()
-@RequireFeature(FeatureKey.AI_ASSISTANT)
+@NoEntitlementRequired(FeatureKey.CORE_WORKSPACE)
+@AdmitFeatureGrant(FeatureKey.AI_ASSISTANT)
 export class AiTrainingFileController {
   constructor(
     private readonly files: AiTrainingFileService,

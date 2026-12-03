@@ -46,6 +46,22 @@ export class OwnClinicToolHandler extends AiToolHandlerBase {
     return result;
   }
 
+  /**
+   * A clinic with ONE active branch has no choice to make, so a call that omits
+   * `branchId` means that branch. A guest's branch comes from the booking
+   * session instead, and a supplied id is never replaced.
+   */
+  async withOnlyBranch(
+    ctx: ToolContext,
+    args: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    if (this.isGuest(ctx) || (args.branchId ?? '') !== '') return args;
+    const active = (await this.branches.findAll(ctx.tenantId)).filter(
+      (b) => b.is_active,
+    );
+    return active.length === 1 ? { ...args, branchId: active[0].id } : args;
+  }
+
   /** Best effort: a failed note must never fail the tool call that produced it. */
   async rememberOwnClinicSelection(
     ctx: ToolContext,

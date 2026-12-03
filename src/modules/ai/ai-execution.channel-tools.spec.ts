@@ -1,10 +1,16 @@
 import { AiExecutionService } from './ai-execution.service';
-import { AI_TOOL } from './tools/ai-tools.constants';
+import {
+  AI_TOOL,
+  AI_TOOL_PERMISSION,
+  STAFF_LIST_TOOL_PERMISSION,
+} from './tools/ai-tools.constants';
+import { PERMISSION } from '../../rbac/rbac.constants';
 import {
   DEFAULT_ASSISTANT_SYSTEM_PROMPT,
   DEFAULT_PUBLIC_BOOKING_SYSTEM_PROMPT,
   DEFAULT_WHATSAPP_SYSTEM_PROMPT,
 } from './prompt/default-system-prompt';
+import { BOOKING_CONTEXT_MUTATING_TOOLS } from './tools/ai-public-booking-tools.constants';
 
 /**
  * Focused coverage for the channel matrix `availableTools()` /
@@ -147,24 +153,54 @@ describe('AiExecutionService — availableTools() / defaultSystemPrompt() channe
     });
   });
 
-  describe('staff (dashboard / REST / WebSocket) — unaffected by the new WHATSAPP branch', () => {
-    beforeEach(() => {
+  describe('staff (dashboard / REST / WebSocket) — one clinic, permission-filtered', () => {
+    const staffWith = (...permissions: string[]) =>
       getUser.mockReturnValue({
         id: 'staff-user-1',
         guest: false,
-        permissions: [],
+        permissions,
       });
+
+    beforeEach(() => {
+      staffWith();
     });
 
-    it('gets the staff booking + admin toolset (permission-filtered), and never the WhatsApp own-clinic tools', () => {
+    it('is never offered discovery across clinics, whatever it holds', () => {
+      staffWith(...Object.values(PERMISSION));
       for (const channel of ['REST', 'WEBSOCKET']) {
         const toolNames = names(channel);
-        expect(toolNames).toContain(AI_TOOL.SEARCH_CLINICS); // unauthenticated-safe, still shared
-        expect(toolNames).not.toContain(AI_TOOL.LIST_CLINIC_BRANCHES);
-        expect(toolNames).not.toContain(AI_TOOL.LIST_CLINIC_DOCTORS);
-        expect(toolNames).not.toContain(AI_TOOL.LIST_CLINIC_SERVICES);
+        expect(toolNames).not.toContain(AI_TOOL.SEARCH_CLINICS);
+        expect(toolNames).not.toContain(AI_TOOL.GET_CLINIC_DETAILS);
+        expect(toolNames).not.toContain(AI_TOOL.SEARCH_PUBLIC_AVAILABILITY);
         // Needs a customer bound to the conversation — a WhatsApp contact has one, staff do not.
         expect(toolNames).not.toContain(AI_TOOL.LIST_MY_APPOINTMENTS);
+      }
+    });
+
+    it('reads its own clinic: branches and branch facts need no permission (as `GET /branches`)', () => {
+      const toolNames = names('REST');
+      expect(toolNames).toContain(AI_TOOL.LIST_CLINIC_BRANCHES);
+      expect(toolNames).toContain(AI_TOOL.GET_BRANCH_INFO);
+    });
+
+    it('lists doctors and services only with the permission to read them', () => {
+      expect(names('REST')).not.toContain(AI_TOOL.LIST_CLINIC_DOCTORS);
+      expect(names('REST')).not.toContain(AI_TOOL.LIST_CLINIC_SERVICES);
+
+      staffWith(PERMISSION.STAFF_READ);
+      expect(names('REST')).toContain(AI_TOOL.LIST_CLINIC_DOCTORS);
+      expect(names('REST')).not.toContain(AI_TOOL.LIST_CLINIC_SERVICES);
+
+      staffWith(PERMISSION.SERVICES_READ);
+      expect(names('REST')).toContain(AI_TOOL.LIST_CLINIC_SERVICES);
+      expect(names('REST')).not.toContain(AI_TOOL.LIST_CLINIC_DOCTORS);
+    });
+
+    it('keeps the list tools OUT of AI_TOOL_PERMISSION, so "not offered" still refuses them at dispatch', () => {
+      // The dispatcher skips that refusal for names in the map, trusting their
+      // handlers to check — these handlers do not.
+      for (const name of Object.keys(STAFF_LIST_TOOL_PERMISSION)) {
+        expect(AI_TOOL_PERMISSION).not.toHaveProperty(name);
       }
     });
 
@@ -221,7 +257,7 @@ describe('AiExecutionService — buildBookingContext() per transport (F-28)', ()
       (service as any).buildBookingContext('tenant-1', 'conv-1', channel) as Promise<
         string | undefined
       >;
-    return { build, describeOwnClinicContext, describeSelection };
+    return { service, build, describeOwnClinicContext, describeSelection };
   }
 
   const bot = { id: 'bot-user-1', guest: false, permissions: [] };
@@ -259,6 +295,25 @@ describe('AiExecutionService — buildBookingContext() per transport (F-28)', ()
       expect(describeOwnClinicContext).not.toHaveBeenCalled();
       expect(describeSelection).not.toHaveBeenCalled();
     }
+  });
+
+  it('a mid-turn refresh rebuilds the block for the SAME transport, WhatsApp included', async () => {
+    const { service, describeOwnClinicContext } = make(bot);
+    const messages = [
+      { role: 'system', content: 'prompt' },
+      { role: 'system', content: 'stale block' },
+    ];
+
+    const next = await (service as any).refreshBookingContext(
+      messages,
+      'tenant-1',
+      'conv-1',
+      [{ id: 'c1', name: [...BOOKING_CONTEXT_MUTATING_TOOLS][0] }],
+      'WHATSAPP',
+    );
+
+    expect(describeOwnClinicContext).toHaveBeenCalledWith('tenant-1', 'conv-1');
+    expect(next[1]).toEqual({ role: 'system', content: OWN_CLINIC_BLOCK });
   });
 
   it('no principal at all: no block', async () => {

@@ -41,6 +41,8 @@ describe('AiTrainingFileService.uploadContent — no orphaned object on a failed
       { seal: (s: string) => s, open: (s: string) => s, isSealed: () => false, active: false } as any,
       {} as any,
       {} as any,
+      {} as any,
+      {} as any,
     );
     jest
       .spyOn(service as any, 'assertTrainingFileQuota')

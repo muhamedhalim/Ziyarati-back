@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsDefined,
   IsObject,
   IsOptional,
@@ -50,14 +51,28 @@ export class SaveKnowledgeTemplateDto {
     type: 'object',
     additionalProperties: true,
     example: {
-      clinic_name: 'Al Noor Dental',
       cancellation_policy: 'Free cancellation up to 24 hours before.',
+      service_notes: [
+        {
+          service_id: '2b1f0c4e-8d52-4a53-9d0f-2a1c7e5b9f10',
+          service: 'Teeth cleaning',
+          notes: 'Please brush before your visit.',
+        },
+      ],
       faqs: [{ question: 'Is parking available?', answer: 'Yes, free.' }],
     },
   })
   @IsDefined()
   @IsObject()
   answers!: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description:
+      'Permanently deletes the retained answers from the previous template version.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  clearLegacy?: boolean;
 }
 
 export class KnowledgeSearchDto {

@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { CLINIC_CATALOG_EVENT } from '../../events/clinic-catalog.events';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   Between,
@@ -154,7 +156,13 @@ export class ServiceService {
     private readonly staffServices: Repository<StaffServiceEntity>,
     private readonly categoriesSvc: ServiceCategoryService,
     private readonly dataSource: DataSource,
+    private readonly events: EventEmitter2,
   ) {}
+
+  /** Call after the write: listeners re-read the record. */
+  private announceChange(tenantId: string, id: string): void {
+    this.events.emit(CLINIC_CATALOG_EVENT.SERVICE_CHANGED, { tenantId, id });
+  }
 
   /**
    * Marketplace BE-4 (T065) — assigns `public_slug` for a NEW service.
@@ -301,6 +309,7 @@ export class ServiceService {
     this.applyPromotion(service, dto, await this.isBranchPriced(tenantId, id));
 
     await this.services.save(service);
+    this.announceChange(tenantId, id);
     return withPricing(await this.findOneOrThrow(tenantId, id));
   }
 
@@ -347,6 +356,7 @@ export class ServiceService {
     }
 
     await this.services.softDelete(id);
+    this.announceChange(tenantId, id);
     return { id, deleted: true };
   }
 
@@ -358,6 +368,7 @@ export class ServiceService {
     const service = await this.findOneOrThrow(tenantId, id);
     service.is_active = active;
     await this.services.save(service);
+    this.announceChange(tenantId, id);
     return this.findOneOrThrow(tenantId, id);
   }
 

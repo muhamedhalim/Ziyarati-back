@@ -434,8 +434,11 @@ export const RESOURCE_LIMIT_FEATURE: Readonly<
   customers: FeatureKey.CRM,
   storageBytes: FeatureKey.CORE_WORKSPACE,
   uploadedFiles: FeatureKey.CORE_WORKSPACE,
-  knowledgeBaseFiles: FeatureKey.AI_ASSISTANT,
-  trainingFiles: FeatureKey.AI_ASSISTANT,
+  // Clinic knowledge is manageable on every plan, so its caps belong to the
+  // always-on workspace (like storage) and not to `ai.assistant`: tying them to
+  // AI refused the upload itself on a plan without AI. The plan columns still apply.
+  knowledgeBaseFiles: FeatureKey.CORE_WORKSPACE,
+  trainingFiles: FeatureKey.CORE_WORKSPACE,
   // Reporting-only — see ENFORCED_RESOURCE_LIMITS for why each one is.
   aiRequests: FeatureKey.AI_ASSISTANT,
   crmContacts: FeatureKey.WHATSAPP,

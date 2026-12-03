@@ -1,4 +1,5 @@
 import { Test } from '@nestjs/testing';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DataSource, In } from 'typeorm';
 import { getRepositoryToken } from '@nestjs/typeorm';
 
@@ -49,16 +50,43 @@ describe('ServiceService', () => {
         { provide: getRepositoryToken(StaffServiceEntity), useValue: staffServices },
         { provide: ServiceCategoryService, useValue: categories },
         { provide: DataSource, useValue: dataSource },
+        { provide: EventEmitter2, useValue: events },
       ],
     }).compile();
     svc = mod.get(ServiceService);
   });
+
+  const events = { emit: jest.fn() };
+  beforeEach(() => events.emit.mockClear());
 
   const existing = (over: Record<string, unknown> = {}) => ({
     id: 's1',
     name: 'Cleaning',
     is_active: true,
     ...over,
+  });
+
+  describe('catalog change announcements', () => {
+    it('announces an activation change after saving it', async () => {
+      services.findOne.mockResolvedValue(existing());
+      await svc.setActive(T, 's1', false);
+      expect(events.emit).toHaveBeenCalledWith('clinic.service_changed', {
+        tenantId: T,
+        id: 's1',
+      });
+      expect(services.save.mock.invocationCallOrder[0]).toBeLessThan(
+        events.emit.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('announces nothing when a delete is refused', async () => {
+      services.findOne.mockResolvedValue(existing());
+      appointmentServices.count.mockResolvedValueOnce(1);
+      await expect(svc.remove(T, 's1')).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+      });
+      expect(events.emit).not.toHaveBeenCalled();
+    });
   });
 
   describe('create', () => {

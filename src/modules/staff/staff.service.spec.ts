@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { Logger } from '@nestjs/common';
 import { DataSource, In } from 'typeorm';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import { StaffService } from './staff.service';
 import { EmailService } from '../email/email.service';
@@ -40,6 +41,7 @@ const TENANT = 't1';
 
 describe('StaffService', () => {
   let service: StaffService;
+  let events: { emit: jest.Mock };
   let staff: MockRepository;
   let staffServices: MockRepository;
   let staffCategories: MockRepository;
@@ -132,9 +134,11 @@ describe('StaffService', () => {
       deleteObject: jest.fn().mockResolvedValue(undefined),
     };
 
+    events = { emit: jest.fn() };
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         StaffService,
+        { provide: EventEmitter2, useValue: events },
         {
           provide: getRepositoryToken(StaffServiceCategory),
           useValue: staffCategories,
@@ -303,6 +307,10 @@ describe('StaffService', () => {
       expect(staff.save).toHaveBeenCalledWith(
         expect.objectContaining({ is_available_for_booking: false }),
       );
+      expect(events.emit).toHaveBeenCalledWith('clinic.staff_changed', {
+        tenantId: TENANT,
+        id: 'staff-1',
+      });
     });
 
     it('remove soft-removes the profile AND its user account, then revokes sessions', async () => {

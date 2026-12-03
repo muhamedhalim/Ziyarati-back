@@ -34,6 +34,8 @@ import {
 import {
   AI_TOOLS,
   AI_TOOL_PERMISSION,
+  CROSS_CLINIC_TOOL_NAMES,
+  STAFF_LIST_TOOL_PERMISSION,
   WHATSAPP_CHANNEL_TOOL_NAMES,
   WHATSAPP_ONLY_TOOL_NAMES,
 } from './tools/ai-tools.constants';
@@ -1010,7 +1012,7 @@ export class AiExecutionService {
       if (result.success === false) run.toolFailureCount += 1;
       else run.toolSuccessCount += 1;
       run.lastTool = { name: call.name, result };
-      const toolOutput = this.budgets.truncateToolResult(result);
+      const toolOutput = this.budgets.truncateToolResult(result, call.name);
       run.truncatedPromptTokens += toolOutput.truncatedTokens;
       run.messages.push({
         role: 'tool',
@@ -1027,6 +1029,7 @@ export class AiExecutionService {
       plan.tenantId,
       plan.aiConversationId,
       accepted,
+      plan.channel,
     );
   }
 
@@ -1996,18 +1999,14 @@ export class AiExecutionService {
       );
     }
 
-    // Authenticated principals: the staff booking tools, each advertised only
-    // when the actor could actually execute it. The dispatcher remains the
-    // enforcement point; this is defense-in-depth and keeps the authorized set
-    // within its prompt budget.
+    // Authenticated principals: the own-clinic and booking tools, each advertised
+    // only when the actor could actually execute it. Never the cross-clinic
+    // discovery tools — a staff turn reads its own clinic and no other.
     const booking = AI_TOOLS.filter((tool) => {
-      // Own-clinic discovery is WhatsApp-only — the dashboard has its own
-      // operational surfaces for branches/doctors/services, and without this
-      // exclusion these three would default-include below exactly like every
-      // other permission-less AI_TOOLS entry (search_clinics,
-      // check_availability, etc. — all pre-existing staff tools).
+      if (CROSS_CLINIC_TOOL_NAMES.includes(tool.name)) return false;
       if (WHATSAPP_ONLY_TOOL_NAMES.includes(tool.name)) return false;
-      const required = AI_TOOL_PERMISSION[tool.name];
+      const required =
+        AI_TOOL_PERMISSION[tool.name] ?? STAFF_LIST_TOOL_PERMISSION[tool.name];
       return required ? permissions.has(required) : true;
     });
     const admin = AI_ADMIN_TOOLS.filter((tool) => {
@@ -2337,6 +2336,7 @@ export class AiExecutionService {
     tenantId: string,
     aiConversationId: string,
     calls: AiToolCall[],
+    channel: AiExecutionTransport,
   ): Promise<AiChatMessage[]> {
     if (!calls.some((c) => BOOKING_CONTEXT_MUTATING_TOOLS.has(c.name))) {
       return messages;
@@ -2344,6 +2344,7 @@ export class AiExecutionService {
     const refreshed = await this.buildBookingContext(
       tenantId,
       aiConversationId,
+      channel,
     );
     const systemIndexes = messages
       .map((m, i) => (m.role === 'system' ? i : -1))

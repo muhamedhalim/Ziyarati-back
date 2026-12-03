@@ -397,7 +397,7 @@ describe('guardrails, prompts and abuse controls', () => {
       const prompt = systemOf(reactive.capturedRequests[0]);
       const tools = (reactive.capturedRequests[0].tools ?? []).map((t) => t.name);
       expect(prompt).not.toContain('THIS IS ONE CLINIC, ON ITS OWN WHATSAPP NUMBER');
-      expect(tools).not.toContain('list_clinic_branches'); // own-clinic discovery is WhatsApp-only
+      expect(tools).toContain('list_clinic_branches'); // staff read their own clinic's records, as the owner may
     });
 
     it('the real WhatsApp bridge is unaffected — it is the one caller that may name the channel', async () => {
@@ -424,12 +424,15 @@ describe('guardrails, prompts and abuse controls', () => {
       expect(reactive.capturedRequests).toHaveLength(0);
     });
 
-    it('F-17 DEFECT (not scheduled): the STAFF toolset advertises cross-tenant public discovery (search_clinics, get_clinic_details, search_public_availability)', async () => {
+    it('the STAFF toolset offers no cross-tenant discovery — a staff turn reads its own clinic only (was F-17: search_clinics, get_clinic_details, search_public_availability)', async () => {
       const { full } = rt.seed;
       reactive.setHandler(() => ({ content: 'ok' }));
       await gatewayTurn(rt, await ownerPrincipal(rt, full), { content: 'hi', channel: 'DASHBOARD' });
       const tools = (reactive.capturedRequests[0].tools ?? []).map((t) => t.name);
-      expect(tools).toEqual(expect.arrayContaining(['search_clinics', 'get_clinic_details', 'search_public_availability']));
+      for (const name of ['search_clinics', 'get_clinic_details', 'search_public_availability']) {
+        expect(tools).not.toContain(name);
+      }
+      expect(tools).toEqual(expect.arrayContaining(['list_clinic_branches', 'list_clinic_doctors', 'list_clinic_services', 'get_branch_info']));
     });
   });
 

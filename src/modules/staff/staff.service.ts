@@ -1,4 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { CLINIC_CATALOG_EVENT } from '../../events/clinic-catalog.events';
 import { InjectRepository } from '@nestjs/typeorm';
 import { generatePolicyPassword } from '../../common/validators/password-policy';
 import {
@@ -175,7 +177,13 @@ export class StaffService {
     private readonly branchScope: BranchScopeService,
     @InjectRepository(StaffServiceCategory)
     private readonly staffCategories: Repository<StaffServiceCategory>,
+    private readonly events: EventEmitter2,
   ) {}
+
+  /** Call after the write: listeners re-read the record. */
+  private announceChange(tenantId: string, id: string): void {
+    this.events.emit(CLINIC_CATALOG_EVENT.STAFF_CHANGED, { tenantId, id });
+  }
 
   /** Roles this tenant may assign to staff — backs the Add Staff role selector. */
   async findAssignableRoles(
@@ -1066,6 +1074,7 @@ export class StaffService {
       await this.enforceBookableFlagInvariant(tenantId, id);
     }
 
+    this.announceChange(tenantId, id);
     return this.findOne(tenantId, id);
   }
 
@@ -1586,6 +1595,7 @@ export class StaffService {
     }
     profile.is_available_for_booking = active;
     await this.staff.save(profile);
+    this.announceChange(tenantId, id);
     return this.findOne(tenantId, id);
   }
 
@@ -1607,6 +1617,7 @@ export class StaffService {
         await manager.getRepository(User).softDelete({ id: userId });
       }
     });
+    this.announceChange(tenantId, id);
     // A removed account must not keep working sessions.
     if (userId) {
       await this.authService.revokeAllForUser(userId);

@@ -4,8 +4,10 @@ import type { Request } from 'express';
 
 import { REQUIRE_ACTIVE_SUBSCRIPTION_KEY } from '../decorators/require-active-subscription.decorator';
 import { REQUIRE_FEATURE_KEY } from '../decorators/require-feature.decorator';
+import { ADMIT_FEATURE_GRANT_KEY } from '../decorators/admit-feature-grant.decorator';
 import { AccessControlService } from '../access-control.service';
 import { FeatureKey } from '../feature-registry';
+import { AccessSource } from '../tenant-access-decision';
 import { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
 import { accessDeniedError } from '../access-denial';
 
@@ -82,6 +84,11 @@ export class SubscriptionAccessGuard implements CanActivate {
         detail: `${request.method} ${request.route?.path ?? request.path}`,
       })
     ) {
+      // A plan-free route a super-admin grant also opens (@AdmitFeatureGrant).
+      if (await this.admittedByGrant(context, request, user.tenantId)) {
+        await assertBillableWriteAllowed(request, this.access, user.tenantId);
+        return true;
+      }
       // A locked, over-limit clinic reducing its usage. No billable-write
       // check: the marked handlers only remove or release.
       if (
@@ -103,5 +110,26 @@ export class SubscriptionAccessGuard implements CanActivate {
     // is `shadow` and the denial above was only recorded.
     await assertBillableWriteAllowed(request, this.access, user.tenantId);
     return true;
+  }
+
+  private async admittedByGrant(
+    context: ExecutionContext,
+    request: Request,
+    tenantId: string,
+  ): Promise<boolean> {
+    const grantable = this.reflector.getAllAndOverride<FeatureKey | undefined>(
+      ADMIT_FEATURE_GRANT_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+    if (!grantable) return false;
+    const decision = await resolveForRequest(
+      request,
+      this.access,
+      tenantId,
+      grantable,
+    );
+    return (
+      decision.allowed && decision.source === AccessSource.FEATURE_OVERRIDE
+    );
   }
 }

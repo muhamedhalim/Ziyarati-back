@@ -86,6 +86,7 @@
     "GET /ai/handovers/conversations/:param/notes",
     "GET /ai/knowledge-bases",
     "GET /ai/knowledge-bases/:param",
+    "GET /ai/knowledge/clinic-data",
     "GET /ai/knowledge/overview",
     "GET /ai/knowledge/template",
     "GET /ai/memory",

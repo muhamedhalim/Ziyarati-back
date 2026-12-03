@@ -4,8 +4,10 @@ import { DataSource, Repository } from 'typeorm';
 
 import { AiAgent } from '../../../entities/AI Agent/AiAgent';
 import { AiTrainingFileService } from '../ai-training-file.service';
+import { PublicDiscoveryService } from '../../public-discovery/public-discovery.service';
 import { AiRagService } from '../ai-rag.service';
 import { resolveDefaultAgentId } from '../default-agent.util';
+import { KNOWLEDGE_AWAITING_PLAN_CODE } from '../ai.constants';
 import { AI_EMBEDDING_PROVIDER } from '../providers/ai-provider.interface';
 import type { AiEmbeddingProvider } from '../providers/ai-provider.interface';
 import { PgVectorBootstrapService } from '../rag/pgvector-bootstrap.service';
@@ -37,28 +39,40 @@ export class AiKnowledgeService {
     @Inject(AI_EMBEDDING_PROVIDER)
     private readonly embedder: AiEmbeddingProvider,
     @InjectRepository(AiAgent) private readonly agents: Repository<AiAgent>,
+    private readonly discovery: PublicDiscoveryService,
   ) {}
 
   async overview(tenantId: string) {
-    const [statusRows, chunkRows, updatedRows, answers] = await Promise.all([
-      this.dataSource.query(
-        `SELECT status, count(*)::int AS n FROM ai_training_files
+    const [statusRows, chunkRows, updatedRows, answers, assistantEntitled] =
+      await Promise.all([
+        this.dataSource.query(
+          `SELECT status, count(*)::int AS n,
+                (count(*) FILTER (WHERE error_code = $2))::int AS awaiting
+           FROM ai_training_files
           WHERE "tenantId" = $1 GROUP BY status`,
-        [tenantId],
-      ) as Promise<Array<{ status: string; n: number }>>,
-      this.dataSource.query(
-        `SELECT count(*)::int AS n FROM ai_knowledge_bases WHERE "tenantId" = $1`,
-        [tenantId],
-      ) as Promise<Array<{ n: number }>>,
-      this.dataSource.query(
-        `SELECT GREATEST(
+          [tenantId, KNOWLEDGE_AWAITING_PLAN_CODE],
+        ) as Promise<Array<{ status: string; n: number; awaiting?: number }>>,
+        this.dataSource.query(
+          `SELECT count(*)::int AS n FROM ai_knowledge_bases WHERE "tenantId" = $1`,
+          [tenantId],
+        ) as Promise<Array<{ n: number }>>,
+        this.dataSource.query(
+          `SELECT GREATEST(
                   (SELECT max(updated_at) FROM ai_training_files WHERE "tenantId" = $1),
                   (SELECT max(created_at) FROM ai_knowledge_bases WHERE "tenantId" = $1)
                 ) AS at`,
-        [tenantId],
-      ) as Promise<Array<{ at: Date | null }>>,
-      this.sources.getTemplateAnswers(tenantId),
-    ]);
+          [tenantId],
+        ) as Promise<Array<{ at: Date | null }>>,
+        this.sources.getTemplateAnswers(tenantId),
+        this.sources.isAssistantEntitled(tenantId),
+      ]);
+    const awaitingPlan =
+      statusRows.find((r) => r.status === 'PENDING')?.awaiting ?? 0;
+    // AI may have been enabled with no event to say so (a super-admin grant,
+    // free mode): index whatever is still parked, in the background.
+    if (assistantEntitled && awaitingPlan > 0) {
+      void this.sources.resumeAwaitingPlan(tenantId).catch(() => undefined);
+    }
     let embedded = 0;
     if (this.pgvector.isAvailable()) {
       const rows = (await this.dataSource.query(
@@ -70,10 +84,13 @@ export class AiKnowledgeService {
     const byStatus = Object.fromEntries(statusRows.map((r) => [r.status, r.n]));
     return {
       completion: templateCompletion(answers),
+      assistantEntitled,
       sources: {
         total: statusRows.reduce((n, r) => n + r.n, 0),
         ready: byStatus.INDEXED ?? 0,
-        processing: (byStatus.PROCESSING ?? 0) + (byStatus.PENDING ?? 0),
+        processing:
+          (byStatus.PROCESSING ?? 0) + (byStatus.PENDING ?? 0) - awaitingPlan,
+        awaitingPlan,
         failed: byStatus.FAILED ?? 0,
       },
       chunks: chunkRows[0]?.n ?? 0,
@@ -86,21 +103,37 @@ export class AiKnowledgeService {
     };
   }
 
+  /**
+   * What the assistant already reads from the clinic's own records (counts and
+   * gaps only), so the owner can see there is nothing to retype here.
+   */
+  clinicData(tenantId: string) {
+    return this.discovery.clinicDataSummary(tenantId);
+  }
+
   async template(tenantId: string) {
-    const [answers, source] = await Promise.all([
-      this.sources.getTemplateAnswers(tenantId),
+    const [{ answers, legacy, catalog }, source] = await Promise.all([
+      this.sources.getTemplate(tenantId),
       this.sources.findTemplateSource(tenantId),
     ]);
     return {
       structure: templateStructure(),
       answers,
+      /** Version 1 answers no longer used by the assistant (read-only). */
+      legacy,
+      /** The services and doctors a note can be attached to right now. */
+      linkable: catalog,
       completion: templateCompletion(answers),
       source,
     };
   }
 
-  async saveTemplate(tenantId: string, answers: unknown) {
-    await this.sources.saveTemplate(tenantId, answers);
+  async saveTemplate(
+    tenantId: string,
+    answers: unknown,
+    options: { clearLegacy?: boolean } = {},
+  ) {
+    await this.sources.saveTemplate(tenantId, answers, options);
     return this.template(tenantId);
   }
 

@@ -5,6 +5,7 @@ import { AiChatMessage, AiToolDefinition } from '../providers/ai-provider.interf
 import { RetrievedChunk } from '../ai-rag.service';
 import { AiModelDefinition } from '../routing/ai-model-registry';
 import { neutralizePromptDelimiters } from './untrusted-text';
+import { AI_TOOL } from '../tools/ai-tools.constants';
 
 export interface PromptBudgetTelemetry {
   estimatedInputTokens: number;
@@ -17,6 +18,17 @@ export interface PromptBudgetTelemetry {
 }
 
 export { neutralizePromptDelimiters };
+
+/**
+ * Tools whose result may use a multiple of `AI_PROMPT_TOOL_OUTPUT_TOKENS`.
+ * `get_branch_info` answers hours, closures, policies, specialties and insurers
+ * in one call; at the plain allowance a large clinic's insurer list was cut off
+ * without the model being told. The round as a whole is still fitted to the
+ * input ceiling (`fitRuntime`).
+ */
+const TOOL_OUTPUT_ALLOWANCE: Readonly<Record<string, number>> = {
+  [AI_TOOL.GET_BRANCH_INFO]: 2,
+};
 
 export interface PromptBuildInput {
   systemPrompt?: string;
@@ -180,11 +192,17 @@ export class AiPromptBudgetService {
     return { messages: fitted, truncatedTokens: Math.max(0, before - this.estimateMessages(fitted)) };
   }
 
-  truncateToolResult(value: Record<string, unknown>): { content: string; truncatedTokens: number } {
+  truncateToolResult(
+    value: Record<string, unknown>,
+    toolName = '',
+  ): { content: string; truncatedTokens: number } {
     // A tool result carries clinic-owned text (names, descriptions, addresses).
     // Same treatment as retrieved knowledge: no hidden characters, no wrapper tags.
     const json = neutralizePromptDelimiters(JSON.stringify(value));
-    const content = this.truncate(json, this.maxToolOutputTokens);
+    const content = this.truncate(
+      json,
+      this.maxToolOutputTokens * (TOOL_OUTPUT_ALLOWANCE[toolName] ?? 1),
+    );
     return { content, truncatedTokens: Math.max(0, this.estimate(json) - this.estimate(content)) };
   }
 

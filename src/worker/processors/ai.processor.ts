@@ -70,12 +70,22 @@ export class AiProcessor extends WorkerHost {
       // Durable backstop: finalize any training file stuck in PROCESSING whose
       // batch has since reached a terminal state (DB is the source of truth).
       const reconciled = await this.trainingFiles.reconcileProcessing();
-      if (result.polled > 0 || reconciled.finalized > 0) {
+      // Same sweep: knowledge notes about services/doctors that have changed.
+      const templates = await this.trainingFiles.refreshStaleTemplates();
+      if (
+        result.polled > 0 ||
+        reconciled.finalized > 0 ||
+        templates.refreshed > 0
+      ) {
         this.logger.log(
-          `ai.batchPoll polled=${result.polled} finalized=${result.finalized} filesReconciled=${reconciled.finalized}`,
+          `ai.batchPoll polled=${result.polled} finalized=${result.finalized} filesReconciled=${reconciled.finalized} templatesRefreshed=${templates.refreshed}`,
         );
       }
-      return { ...result, filesReconciled: reconciled.finalized };
+      return {
+        ...result,
+        filesReconciled: reconciled.finalized,
+        templatesRefreshed: templates.refreshed,
+      };
     }
 
     const data = job.data;

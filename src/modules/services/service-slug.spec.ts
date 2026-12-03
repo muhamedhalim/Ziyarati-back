@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { DataSource, QueryFailedError } from 'typeorm';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import { ServiceService } from './service.service';
 import { ServiceCategoryService } from './service-category.service';
@@ -45,6 +46,7 @@ describe('ServiceService.create — public_slug (Marketplace BE-4, T065)', () =>
           useValue: { findOneOrThrow: jest.fn() },
         },
         { provide: DataSource, useValue: dataSource },
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
       ],
     }).compile();
     service = moduleRef.get(ServiceService);
