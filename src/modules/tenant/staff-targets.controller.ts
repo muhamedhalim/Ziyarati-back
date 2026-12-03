@@ -52,9 +52,10 @@ export class StaffTargetsController {
   ) {}
 
   @ApiOperation({
-    summary: 'Staff goals and progress for a day / week / month (owner)',
+    summary:
+      'Doctor / branch manager goals and progress for a day / week / month (owner)',
     description:
-      '**Protected — `owner` role.** Every active staff member of the clinic with their goals and results for the period containing `date` (default today, clinic timezone). Results are computed server-side from completed appointments and net collected revenue.',
+      '**Protected — `owner` role.** Every active doctor and branch manager of the clinic with their goals and results for the period containing `date` (default today, clinic timezone). Other staff appear only if they already hold a goal for that period (`eligible: false`, read-only). Results are computed server-side from completed appointments and net collected revenue.',
   })
   @Get()
   @UseGuards(RolesGuard)
@@ -81,7 +82,7 @@ export class StaffTargetsController {
   @ApiOperation({
     summary: 'Create or change a staff member’s goals for a period (owner)',
     description:
-      '**Protected — `owner` role.** Upsert keyed on (staff, period type, period start). Past periods are rejected; omitted goals keep their value, `null` clears one.',
+      '**Protected — `owner` role.** Upsert keyed on (staff, period type, period start). Only doctors and branch managers (422 `STAFF_NOT_TARGET_ELIGIBLE` otherwise). Past periods are rejected; omitted goals keep their value, `null` clears one.',
   })
   @Put()
   @UseGuards(RolesGuard)

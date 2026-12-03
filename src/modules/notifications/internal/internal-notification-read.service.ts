@@ -140,6 +140,23 @@ export class InternalNotificationReadService {
    * someone else simply matches no row — the check and the write are one
    * statement, with no window between them.
    */
+  /** Reads the caller's notifications about one entity. Idempotent; nobody else's are touched. */
+  async markEntityRead(
+    recipientUserId: string,
+    entityType: string,
+    entityId: string,
+  ): Promise<void> {
+    await this.notifications
+      .createQueryBuilder()
+      .update(InAppNotification)
+      .set({ read_at: () => 'now()' })
+      .where('recipient_user_id = :recipientUserId', { recipientUserId })
+      .andWhere('entity_type = :entityType', { entityType })
+      .andWhere('entity_id = :entityId', { entityId })
+      .andWhere('read_at IS NULL')
+      .execute();
+  }
+
   async markRead(recipientUserId: string, id: string): Promise<void> {
     const result = await this.notifications
       .createQueryBuilder()

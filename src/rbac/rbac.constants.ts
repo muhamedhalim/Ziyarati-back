@@ -712,6 +712,16 @@ export const APPOINTMENT_BOOKABLE_STAFF_ROLES: readonly RoleSlug[] = [
 ];
 
 /**
+ * The only roles whose staff may be given an appointment / revenue goal
+ * (`/staff-targets`). Matched against the SYSTEM role rows a user holds, never
+ * against a job title or a tenant custom role that reuses the slug.
+ */
+export const STAFF_TARGET_ELIGIBLE_ROLES: readonly RoleSlug[] = [
+  ROLE.DOCTOR,
+  ROLE.BRANCH_MANAGER,
+];
+
+/**
  * Roles bookable as an appointment's provider WITHOUT a medical profile. Every
  * other provider must have an enabled one (`staff_profiles.is_medical_provider`),
  * which is what makes a doctor or an owner bookable; their role alone never does.

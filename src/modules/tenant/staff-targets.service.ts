@@ -3,11 +3,13 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 
 import { AppError, ErrorCode } from '../../common/errors';
+import { UserRole } from '../../entities/Auth&RBAC/UserRole';
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import {
   StaffTarget,
   StaffTargetPeriod,
 } from '../../entities/Staff/StaffTarget';
+import { STAFF_TARGET_ELIGIBLE_ROLES } from '../../rbac/rbac.constants';
 import { AnalyticsAggregationService } from '../analytics/analytics-aggregation.service';
 import { todayInZone } from '../analytics/analytics.constants';
 import {
@@ -30,6 +32,8 @@ export const MAX_STAFF_TARGET_DAYS_AHEAD = 366;
 
 export interface StaffTargetRow {
   staff: { id: string; name: string | null };
+  /** Holds a role that may be given goals; false = existing goals are read-only. */
+  eligible: boolean;
   targetId: string | null;
   appointments: TargetMetricProgress;
   revenue: TargetMetricProgress;
@@ -89,7 +93,11 @@ export class StaffTargetsService {
 
   // ───────────────────────────── reads ───────────────────────────── //
 
-  /** Every ACTIVE staff member (or one) with progress for the period. */
+  /**
+   * Every ACTIVE doctor / branch manager (or one) with progress for the period.
+   * Another staff member appears only if they already hold a goal for it, so
+   * existing records stay visible (`eligible: false`).
+   */
   async list(
     tenantId: string,
     q: StaffTargetsQueryDto,
@@ -102,7 +110,9 @@ export class StaffTargetsService {
         message: 'Staff member not found',
       });
     }
-    return this.buildResult(tenantId, tz, range, staff);
+    const result = await this.buildResult(tenantId, tz, range, staff);
+    result.items = result.items.filter((i) => i.eligible || i.targetId);
+    return result;
   }
 
   /** The caller's OWN goals — the staff profile is derived from the token. */
@@ -148,6 +158,12 @@ export class StaffTargetsService {
     if (!member) {
       throw new AppError(ErrorCode.NOT_FOUND, {
         message: 'Staff member not found',
+      });
+    }
+    if (!(await this.eligibleIds(tenantId, [member.id])).has(member.id)) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'Targets can only be assigned to doctors and branch managers',
+        publicContext: { reason: 'STAFF_NOT_TARGET_ELIGIBLE' },
       });
     }
 
@@ -272,6 +288,32 @@ export class StaffTargetsService {
     return qb.getMany();
   }
 
+  /** Which of these staff hold a system role that may be given goals. */
+  private async eligibleIds(
+    tenantId: string,
+    staffIds: string[],
+  ): Promise<Set<string>> {
+    if (!staffIds.length) return new Set();
+    const rows = await this.staff
+      .createQueryBuilder('sp')
+      .innerJoin('sp.tenant', 't')
+      .innerJoin('sp.user', 'u')
+      .innerJoin(UserRole, 'ur', 'ur.userId = u.id')
+      .innerJoin('ur.role', 'r')
+      .select('sp.id', 'id')
+      .distinct(true)
+      .where('t.id = :tenantId', { tenantId })
+      .andWhere('sp.id IN (:...staffIds)', { staffIds })
+      .andWhere('r.slug IN (:...slugs)', {
+        slugs: [...STAFF_TARGET_ELIGIBLE_ROLES],
+      })
+      .andWhere('r.is_system = true')
+      .andWhere('r.tenant IS NULL')
+      .andWhere('r.deleted_at IS NULL')
+      .getRawMany<{ id: string }>();
+    return new Set(rows.map((row) => row.id));
+  }
+
   private async buildResult(
     tenantId: string,
     tz: string,
@@ -281,7 +323,8 @@ export class StaffTargetsService {
     const { currency } =
       await this.aggregation.resolveReportingCurrency(tenantId);
     const ids = staff.map((s) => s.id);
-    const [actuals, rows] = await Promise.all([
+    const [eligible, actuals, rows] = await Promise.all([
+      this.eligibleIds(tenantId, ids),
       ids.length
         ? this.aggregation.computeStaffGoalActuals(
             tenantId,
@@ -317,6 +360,7 @@ export class StaffTargetsService {
         const a = actuals.get(s.id) ?? { completed: 0, revenue: 0 };
         return {
           staff: { id: s.id, name: s.user?.full_name ?? null },
+          eligible: eligible.has(s.id),
           targetId: goal?.id ?? null,
           appointments: computeMetricProgress(
             goal?.appointment_target ?? null,

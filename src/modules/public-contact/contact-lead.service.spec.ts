@@ -29,7 +29,15 @@ function make(
     }),
     update: jest.fn(),
     findAndCount: jest.fn(),
+    manager: {} as { transaction: jest.Mock },
   };
+  const manager = {
+    query: jest.fn().mockResolvedValue(undefined),
+    getRepository: () => leads,
+  };
+  leads.manager.transaction = jest.fn(
+    async (work: (m: typeof manager) => unknown) => work(manager),
+  );
   const email = { send: jest.fn().mockResolvedValue(undefined) };
   const config = {
     get: jest.fn((k: string) =>

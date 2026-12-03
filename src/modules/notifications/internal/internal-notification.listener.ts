@@ -12,6 +12,7 @@ import {
 
 import {
   CONTACT_LEAD_EVENT,
+  type ContactLeadHandledEvent,
   type ContactLeadReceivedEvent,
 } from '../../../events/contact-lead.events';
 
@@ -26,6 +27,7 @@ import {
 } from '../../../events/handover.events';
 
 import { InternalNotificationService } from './internal-notification.service';
+import { InternalNotificationReadService } from './internal-notification-read.service';
 import { preview } from './notification-catalog';
 
 /**
@@ -57,7 +59,10 @@ import { preview } from './notification-catalog';
  */
 @Injectable()
 export class InternalNotificationListener {
-  constructor(private readonly notifications: InternalNotificationService) {}
+  constructor(
+    private readonly notifications: InternalNotificationService,
+    private readonly inbox: InternalNotificationReadService,
+  ) {}
 
   // ───────────────────────────── Public contact form ──────────────────────── //
 
@@ -74,6 +79,16 @@ export class InternalNotificationListener {
       },
       refs: { leadId: event.leadId },
     });
+  }
+
+  /** Handling an enquiry reads it for the person who handled it; read state stays per user. */
+  @OnEvent(CONTACT_LEAD_EVENT.HANDLED)
+  async onContactLeadHandled(event: ContactLeadHandledEvent): Promise<void> {
+    await this.inbox.markEntityRead(
+      event.actorUserId,
+      'ContactLead',
+      event.leadId,
+    );
   }
 
   // ───────────────────────────── Support tickets ──────────────────────────── //

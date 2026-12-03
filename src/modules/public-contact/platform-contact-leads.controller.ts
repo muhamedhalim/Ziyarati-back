@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { PERMISSION } from '../../rbac/rbac.constants';
@@ -76,8 +77,11 @@ export class PlatformContactLeadsController {
   @Post(':id/handled')
   @RequirePermissions(PERMISSION.PLATFORM_SUPPORT_TICKETS_TRIAGE)
   @ApiOperation({ summary: 'Mark an enquiry as handled' })
-  async markHandled(@Param('id', ParseUUIDPipe) id: string) {
-    if (!(await this.leads.markHandled(id))) {
+  async markHandled(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    if (!(await this.leads.markHandled(id, userId))) {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Enquiry not found' });
     }
     return { handled: true };

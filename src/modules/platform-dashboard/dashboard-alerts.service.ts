@@ -489,7 +489,7 @@ export class DashboardAlertsService {
         code: ALERT_CODE.UPGRADE_REQUEST_PENDING,
         severity: 'info',
         params: { count: n(row.c) },
-        cta: { route: '/platform/billing-upgrade-requests' },
+        cta: { route: '/platform/subscriptions', query: { tab: 'requests' } },
       },
     ];
   }

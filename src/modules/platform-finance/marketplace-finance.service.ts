@@ -1086,11 +1086,15 @@ export class MarketplaceFinanceService {
 
   // ─────────────────────────────── Export ──────────────────────────────── //
 
-  /** Builds a CSV (Excel-native) of the filtered result set, capped for safety. */
+  /**
+   * Builds a CSV (Excel-native) of the filtered result set, capped for safety. Financial columns
+   * only: a clinic's booking details (booking, branch, patient, service) do not leave the platform
+   * ledger in a spreadsheet.
+   */
   async exportCsv(q: QueryMarketplaceTransactionsDto): Promise<{ filename: string; content: string }> {
     const rows = await this.listTransactions({ ...q, page: 1, limit: 5000 });
     const headers = [
-      'Transaction', 'Booking', 'Clinic', 'Branch', 'Patient', 'Service',
+      'Transaction', 'Clinic',
       'Gateway', 'Method', 'Gross', 'Gateway Fee', 'Platform Fee', 'Net',
       'Currency', 'Payment Status', 'Split Status', 'Payout Status',
       'Refund Status', 'Settlement Date', 'Paid At', 'Created At',
@@ -1098,14 +1102,14 @@ export class MarketplaceFinanceService {
       'Provider Charge', 'Open Exceptions',
     ];
     const esc = (v: unknown): string => {
-      // SEC-05: patient/clinic names are user-controlled — neutralise formulas.
+      // SEC-05: clinic names are user-controlled — neutralise formulas.
       // Only string values are escaped, so numeric amounts stay numeric.
       const s = v == null ? '' : String(escapeSpreadsheetCell(v));
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const lines = rows.data.map((r) =>
       [
-        r.id, r.bookingId, r.clinicName, r.branchName, r.patientName, r.serviceName,
+        r.id, r.clinicName,
         r.gateway, r.paymentMethod, r.grossAmount, r.gatewayFee, r.platformFee, r.netAmount,
         r.currency, r.paymentStatus, r.splitStatus, r.payoutStatus, r.refundStatus,
         r.settlementDate, r.paidAt, r.createdAt,

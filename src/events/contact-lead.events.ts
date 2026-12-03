@@ -11,6 +11,7 @@
  */
 export const CONTACT_LEAD_EVENT = {
   RECEIVED: 'contact_lead.received',
+  HANDLED: 'contact_lead.handled',
 } as const;
 
 export class ContactLeadReceivedEvent {
@@ -21,5 +22,14 @@ export class ContactLeadReceivedEvent {
     readonly subject: string,
     readonly facilityName: string | null,
     readonly message: string,
+  ) {}
+}
+
+/** A platform operator marked an enquiry handled. */
+export class ContactLeadHandledEvent {
+  static readonly eventName = CONTACT_LEAD_EVENT.HANDLED;
+  constructor(
+    readonly leadId: string,
+    readonly actorUserId: string,
   ) {}
 }

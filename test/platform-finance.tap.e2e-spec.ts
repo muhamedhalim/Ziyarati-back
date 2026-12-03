@@ -351,6 +351,13 @@ describe('Platform + clinic finance read APIs (Phase 6) — real Postgres + Redi
       const [header, ...lines] = (res.body.content as string).split('\n');
       expect(header).toContain('Purpose,Settlement Mode,Fee Status');
       expect(header).toContain('Provider Payout');
+      // financial columns only: no clinic booking details, and every money column kept
+      expect(header).toBe(
+        'Transaction,Clinic,Gateway,Method,Gross,Gateway Fee,Platform Fee,Net,Currency,' +
+          'Payment Status,Split Status,Payout Status,Refund Status,Settlement Date,Paid At,' +
+          'Created At,Purpose,Settlement Mode,Fee Status,Provider Payout,Provider Charge,Open Exceptions',
+      );
+      expect(lines[0].split(',')).toHaveLength(header.split(',').length);
       expect(lines).toHaveLength(1);
       expect(lines[0]).toContain('BOOKING');
       expect(lines[0]).toContain('PROVISIONAL');

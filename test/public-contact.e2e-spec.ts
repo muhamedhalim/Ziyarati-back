@@ -224,10 +224,77 @@ describe('POST /public/contact - website enquiries (CR-05) - real Postgres', () 
     expect(clinicRows).toHaveLength(0);
   });
 
+  it('identical enquiries sent at the same instant store ONE lead and notify each recipient once', async () => {
+    const raceEmail = `${marker}-race@prospect.test`;
+    const message = `${marker} race: five identical submits in parallel`;
+    try {
+      const responses = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          http()
+            .post(`${API}/public/contact`)
+            .send(body({ email: raceEmail, message })),
+        ),
+      );
+      for (const res of responses) expect(res.status).toBe(201);
+      const stored = await e2e.dataSource.query(
+        `SELECT id FROM contact_leads WHERE email = $1`,
+        [raceEmail],
+      );
+      expect(stored).toHaveLength(1);
+      const notified = await e2e.dataSource.query(
+        `SELECT recipient_user_id, count(*)::int AS n FROM in_app_notifications
+          WHERE key = 'CONTACT_LEAD_RECEIVED' AND entity_id = $1 GROUP BY recipient_user_id`,
+        [stored[0].id],
+      );
+      expect(notified.length).toBeGreaterThanOrEqual(2);
+      for (const row of notified) expect(row.n).toBe(1);
+    } finally {
+      await e2e.dataSource
+        .query(`DELETE FROM contact_leads WHERE email = $1`, [raceEmail])
+        .catch(() => undefined);
+    }
+  });
+
+  it("marking an enquiry handled reads the actor's own notification and lowers their unread count, nobody else's", async () => {
+    const readEmail = `${marker}-read@prospect.test`;
+    const unread = async (token: string) =>
+      (
+        await http()
+          .get(`${API}/notifications/inbox/unread-count`)
+          .set(...authHeader(token))
+      ).body.count as number;
+    try {
+      const before = await unread(superAdmin.token);
+      const supportBefore = await unread(support.token);
+      await http()
+        .post(`${API}/public/contact`)
+        .send(body({ email: readEmail, message: `${marker} unread count check` }))
+        .expect(201);
+      // Written inside the submit request itself: no polling needed here.
+      expect(await unread(superAdmin.token)).toBe(before + 1);
+      expect(await unread(support.token)).toBe(supportBefore + 1);
+
+      const [lead] = await e2e.dataSource.query(
+        `SELECT id FROM contact_leads WHERE email = $1`,
+        [readEmail],
+      );
+      await http()
+        .post(`${API}/platform/contact-leads/${lead.id}/handled`)
+        .set(...authHeader(superAdmin.token))
+        .expect(201);
+      expect(await unread(superAdmin.token)).toBe(before);
+      expect(await unread(support.token)).toBe(supportBefore + 1);
+    } finally {
+      await e2e.dataSource
+        .query(`DELETE FROM contact_leads WHERE email = $1`, [readEmail])
+        .catch(() => undefined);
+    }
+  });
+
   it('does NOT report success when the enquiry cannot be stored: 5xx, nothing saved, nobody notified', async () => {
     const repo = e2e.app.get(getRepositoryToken(ContactLead));
     const spy = jest
-      .spyOn(repo, 'save')
+      .spyOn(repo.manager, 'transaction')
       .mockRejectedValueOnce(new Error('simulated db outage'));
     const failMsg = `${marker} this one must fail`;
     const notifBefore = await e2e.dataSource.query(

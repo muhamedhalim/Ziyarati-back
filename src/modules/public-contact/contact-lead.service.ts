@@ -10,6 +10,7 @@ import {
 } from '../../entities/Sales/ContactLead';
 import {
   CONTACT_LEAD_EVENT,
+  ContactLeadHandledEvent,
   ContactLeadReceivedEvent,
 } from '../../events/contact-lead.events';
 import { EmailService } from '../email/email.service';
@@ -35,31 +36,9 @@ export class ContactLeadService {
    * never fails the submit.
    */
   async submit(dto: SubmitContactDto): Promise<void> {
-    let lead: ContactLead;
+    let lead: ContactLead | null;
     try {
-      // A double-click or a retry after a flaky network must not create two leads or two emails.
-      const duplicate = await this.leads.count({
-        where: {
-          email: dto.email,
-          message: dto.message,
-          created_at: MoreThan(
-            new Date(Date.now() - CONTACT_DUPLICATE_WINDOW_MS),
-          ),
-        },
-      });
-      if (duplicate > 0) return;
-
-      lead = await this.leads.save(
-        this.leads.create({
-          full_name: dto.fullName,
-          email: dto.email,
-          phone: dto.phone ?? null,
-          facility_name: dto.facilityName ?? null,
-          subject: dto.subject,
-          message: dto.message,
-          locale: dto.locale ?? 'en',
-        }),
-      );
+      lead = await this.storeUnlessDuplicate(dto);
     } catch (err) {
       this.logger.error(
         `Contact enquiry could NOT be stored (subject=${dto.subject}, locale=${dto.locale ?? 'en'}): ${(err as Error)?.message}`,
@@ -67,6 +46,7 @@ export class ContactLeadService {
       );
       throw err;
     }
+    if (!lead) return;
 
     // In-app notification to customer service + super admin (the internal catalog owns recipients).
     // `emit` never throws on a listener failure, but a synchronous emitter error must still not
@@ -95,6 +75,45 @@ export class ContactLeadService {
         `Contact lead ${lead.id} stored but the notification email failed: ${(err as Error)?.message}`,
       );
     }
+  }
+
+  /**
+   * A double-click or a retry after a flaky network must not create two leads, notifications or
+   * emails. The lock makes "check, then insert" one step: without it, requests arriving at the same
+   * instant all count zero and all insert. It is held only for this transaction and only blocks an
+   * identical sender + message. Resolves to `null` for a duplicate.
+   */
+  private storeUnlessDuplicate(
+    dto: SubmitContactDto,
+  ): Promise<ContactLead | null> {
+    return this.leads.manager.transaction(async (manager) => {
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+        `contact-lead:${dto.email}:${dto.message}`,
+      ]);
+      const leads = manager.getRepository(ContactLead);
+      const duplicate = await leads.count({
+        where: {
+          email: dto.email,
+          message: dto.message,
+          created_at: MoreThan(
+            new Date(Date.now() - CONTACT_DUPLICATE_WINDOW_MS),
+          ),
+        },
+      });
+      if (duplicate > 0) return null;
+
+      return leads.save(
+        leads.create({
+          full_name: dto.fullName,
+          email: dto.email,
+          phone: dto.phone ?? null,
+          facility_name: dto.facilityName ?? null,
+          subject: dto.subject,
+          message: dto.message,
+          locale: dto.locale ?? 'en',
+        }),
+      );
+    });
   }
 
   private async notify(lead: ContactLead): Promise<void> {
@@ -157,8 +176,20 @@ export class ContactLeadService {
     return this.leads.findOne({ where: { id } });
   }
 
-  async markHandled(id: string): Promise<boolean> {
+  async markHandled(id: string, actorUserId: string): Promise<boolean> {
     const res = await this.leads.update({ id }, { status: 'handled' });
-    return Boolean(res.affected);
+    if (!res.affected) return false;
+    // Awaited so the actor's unread count is already correct when the response arrives.
+    try {
+      await this.emitter.emitAsync(
+        CONTACT_LEAD_EVENT.HANDLED,
+        new ContactLeadHandledEvent(id, actorUserId),
+      );
+    } catch (err) {
+      this.logger.error(
+        `Contact lead ${id} marked handled but its notification was not read: ${(err as Error)?.message}`,
+      );
+    }
+    return true;
   }
 }

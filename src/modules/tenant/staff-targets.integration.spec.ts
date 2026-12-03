@@ -134,8 +134,13 @@ d('StaffTargetsService — real Postgres', () => {
       users.push(u.id);
       return u.id;
     };
-    const mkStaff = async (t: string, uid: string, slug: string) =>
-      (
+    const mkStaff = async (t: string, uid: string, slug: string) => {
+      await ds.query(
+        `INSERT INTO user_roles ("userId", "roleId")
+         SELECT $1, id FROM roles WHERE slug = 'doctor' AND "tenantId" IS NULL`,
+        [uid],
+      );
+      return (
         await r(StaffProfile).save(
           r(StaffProfile).create({
             tenant: { id: t } as Tenant,
@@ -145,6 +150,7 @@ d('StaffTargetsService — real Postgres', () => {
           }),
         )
       ).id;
+    };
     ownerId = await mkUser(tA, 'owner');
     ahmed = await mkStaff(tA, await mkUser(tA, 'ahmed'), 'ahmed');
     sara = await mkStaff(tA, await mkUser(tA, 'sara'), 'sara');
