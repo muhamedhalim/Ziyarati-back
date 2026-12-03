@@ -90,8 +90,7 @@ WORKDIR /app
 # resolves to — it makes the assumption explicit rather than changing it.
 ENV NODE_ENV=production \
     PORT=3000 \
-    TZ=UTC \
-    NPM_CONFIG_UPDATE_NOTIFIER=false
+    TZ=UTC
 
 # `tini` as PID 1 reaps zombies and forwards signals. main.ts / worker.ts BOTH
 # install their own SIGTERM/SIGINT handlers for graceful shutdown (app.close()
@@ -107,16 +106,15 @@ ENV NODE_ENV=production \
 # trades bit-for-bit base reproducibility for current OS security patches; the base tag
 # stays pinned and the vulnerability gate in scripts/ecs-deploy.sh is the check.
 #
-# npm stays in the runtime image (one-off ECS tasks run `npm run <script>`, e.g.
-# infra/runbooks/field-encryption-rollout.md), but the copy bundled with the base lags
-# too: npm 11.19.1 ships undici 6.28.0 (CVE-2026-109383 et al., fixed 6.29.1) and
-# brace-expansion 5.0.9 (CVE-2026-102276, fixed 5.0.10). 11.21.2 bundles undici 6.29.1
-# and brace-expansion 5.0.12 (verified on this base, 2026-11-14). Exact version, no range.
-ARG NPM_VERSION=11.21.2
+# npm, npx, corepack and yarn are REMOVED from the runtime image: nothing that serves
+# traffic uses them, and the npm bundled with the base keeps shipping fixable HIGH
+# advisories (2026-12-03: tar 7.5.22; most are fixed only in tar 8, which no npm release
+# bundles). One-off ECS tasks run a package.json script with Node itself:
+#   node --run <script> -- <args>
 RUN apk upgrade --no-cache \
  && apk add --no-cache tini \
- && npm install -g "npm@${NPM_VERSION}" --no-audit --no-fund \
- && npm cache clean --force \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
+ && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
  && mkdir -p /app/certs && chmod 0755 /app/certs
 
 # Non-root. The `node` user (uid/gid 1000) ships with the base image. Nothing in
@@ -154,7 +152,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
 
 ENTRYPOINT ["/sbin/tini", "--"]
 
-# Exec form, and `node` directly — NOT `npm run start:prod`. npm would sit
-# between tini and the app as an extra process that does not forward SIGTERM,
+# Exec form, and `node` directly — NOT through a script runner, which would sit
+# between tini and the app as an extra process that may not forward SIGTERM,
 # silently defeating main.ts's graceful-shutdown handler.
 CMD ["node", "dist/src/main.js"]

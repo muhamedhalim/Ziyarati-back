@@ -14,7 +14,7 @@ Nothing below is applied by the repo. Every step is yours, in this order. The co
 
 Migration `1730170200000-FieldEncryption` adds `data_encryption_keys`, widens `national_id` to `text`, adds `national_id_bidx` and its unique index. Additive; the old plaintext unique index stays until step 7.
 
-Check: `npm run field-encryption -- status` (one-off task, API task definition) prints `encrypted: 0`.
+Check: `node --run field-encryption -- status` (one-off task, API task definition; the image has no `npm`) prints `encrypted: 0`.
 
 ## 2. Create the KMS key (Terraform, `infra-production` environment)
 
