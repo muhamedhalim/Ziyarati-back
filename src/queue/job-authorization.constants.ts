@@ -167,6 +167,14 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   [JOB.NPHIES_POLL_FANOUT]: SYSTEM,
   [JOB.NPHIES_CERT_EXPIRY_SCAN]: SYSTEM,
   [JOB.NPHIES_OUTCOME_UNKNOWN_SWEEP]: SYSTEM,
+  // E-invoicing (spec 021). SYSTEM, though a document belongs to a clinic — DELIBERATELY, like
+  // PAYMENTS_OUTCOME: the sale was already made and the law requires it to be reported, so a clinic
+  // that was suspended or let its plan lapse in the meantime must not leave it unfiled. The trust
+  // anchor is the obligation row: it is re-read by (id, tenantId), and the account, device and
+  // environment come from stored rows.
+  [JOB.ZATCA_SUBMIT]: SYSTEM,
+  [JOB.ZATCA_ARTIFACTS]: SYSTEM,
+  [JOB.ZATCA_RECONCILE]: SYSTEM,
   [JOB.STORAGE_PURGE_OBJECT]: SYSTEM,
   [JOB.STORAGE_PURGE_ERASURE]: SYSTEM,
   [JOB.PAYMENTS_RECONCILE]: SYSTEM,
@@ -245,6 +253,10 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   },
   // Rendered for one tenant's own invoice; `invoices` maps to PAYMENTS below.
   [JOB.ANALYTICS_INVOICE_DOCUMENT]: {
+    tier: 'tenant',
+    featureKey: FeatureKey.PAYMENTS,
+  },
+  [JOB.ANALYTICS_CREDIT_NOTE_DOCUMENT]: {
     tier: 'tenant',
     featureKey: FeatureKey.PAYMENTS,
   },

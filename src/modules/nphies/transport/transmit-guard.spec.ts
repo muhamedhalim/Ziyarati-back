@@ -6,6 +6,7 @@ import {
   decideTransmit,
   isCredentialUsable,
 } from './transmit-guard';
+import { AccessSource } from '../../subscription-billing/tenant-access-decision';
 
 const NOW = new Date('2026-11-28T10:00:00Z');
 const cred = (over: Partial<CredentialFacts> = {}): CredentialFacts => ({
@@ -245,6 +246,47 @@ describe('TransmitGuardService (fresh reads on every call)', () => {
     expect(await b.svc.check('t1', 'p1', NOW)).toEqual({ allowed: true });
     expect(b.accessControl.resolve).toHaveBeenCalledTimes(4);
   });
+
+  // 2026-12-04: Insurance is a plan feature. A plan that includes it IS the
+  // super admin's grant, so its subscriber needs no second per-clinic grant.
+  it('a plan with Insurance enabled satisfies the tenant switch without a per-clinic grant', async () => {
+    const b = build({ flag: false });
+    b.accessControl.resolve.mockResolvedValue({
+      allowed: true,
+      source: AccessSource.ACTIVE_SUBSCRIPTION,
+    });
+    expect(await b.svc.check('t1', 'p1', NOW)).toEqual({ allowed: true });
+    expect(b.flags.isGranted).not.toHaveBeenCalled();
+  });
+
+  it('a plan without Insurance is refused at the entitlement switch', async () => {
+    const b = build({ flag: false });
+    b.accessControl.resolve.mockResolvedValue({
+      allowed: false,
+      source: AccessSource.DENIED,
+      notInPlan: true,
+    });
+    expect(await b.svc.check('t1', 'p1', NOW)).toMatchObject({
+      allowed: false,
+      disabledSwitch: 'ENTITLEMENT',
+    });
+  });
+
+  it.each([
+    AccessSource.TENANT_TRIAL,
+    AccessSource.ADMIN_FREE_ACCESS,
+    AccessSource.PLATFORM_FREE_MODE,
+  ])(
+    'a %s entitlement still needs the explicit per-clinic grant to transmit',
+    async (source) => {
+      const b = build({ flag: false });
+      b.accessControl.resolve.mockResolvedValue({ allowed: true, source });
+      expect(await b.svc.check('t1', 'p1', NOW)).toMatchObject({
+        allowed: false,
+        disabledSwitch: 'FEATURE_FLAG',
+      });
+    },
+  );
 
   it('a profile of another tenant is not found, so nothing is sent', async () => {
     const { svc } = build({ profile: null });

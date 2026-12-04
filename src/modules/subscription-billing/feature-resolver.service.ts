@@ -13,7 +13,12 @@ import { FeatureDependency } from '../../entities/SaaS-Core/FeatureDependency';
 import { AccessControlService } from './access-control.service';
 import { SubscriptionService } from './subscription.service';
 import { UsageService } from './usage.service';
-import { FEATURE_REGISTRY, FeatureKey, isFeatureKey } from './feature-registry';
+import {
+  FEATURE_REGISTRY,
+  FeatureKey,
+  isFeatureKey,
+  isPlanOwnedFeature,
+} from './feature-registry';
 import {
   AccessSource,
   QuotaPolicy,
@@ -223,15 +228,23 @@ export class FeatureResolverService {
         FEATURE_REGISTRY[d.feature_key].alwaysOn === true;
 
       const allowedPlanIds = planMap.get(d.feature_key) ?? [];
-      const planIncluded =
-        allowedPlanIds.length === 0 ||
-        !enforced ||
-        (!!currentPlanId && allowedPlanIds.includes(currentPlanId));
+      // A plan-owned capability (Insurance) is the plan's own switch — mirror
+      // `AccessControlService.decide`, which ignores the matrix and the catalog
+      // default for it under a subscription.
+      const planOwned =
+        isFeatureKey(d.feature_key) && isPlanOwnedFeature(d.feature_key);
+      const planIncluded = planOwned
+        ? !enforced ||
+          (base.planFeatures ?? []).includes(d.feature_key as FeatureKey)
+        : allowedPlanIds.length === 0 ||
+          !enforced ||
+          (!!currentPlanId && allowedPlanIds.includes(currentPlanId));
       const directDeps = depMap.get(d.feature_key) ?? [];
       const depResult = this.resolveDeps(d.feature_key, depMap, decisions);
 
       const usage = this.usageLine(d.usage_metric, breakdown?.metrics);
-      const enabled = override ?? d.default_enabled;
+      const enabled =
+        override ?? (planOwned && enforced ? true : d.default_enabled);
 
       // `available` is the policy's verdict, not ours. A key with no registry
       // entry (a legacy row the sync no longer owns) resolves to `undefined`

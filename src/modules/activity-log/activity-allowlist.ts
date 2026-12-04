@@ -72,6 +72,16 @@ const BASE_ACTIVITY_VISIBLE_AUDIT_ACTIONS = [
   // A human override of the platform's at-most-once send guarantee — exactly
   // the kind of deliberate operator action a clinic should be able to review.
   'notification.retry_override',
+  // ── Tax identity (spec 021): it changes what every later invoice says ──
+  'tax_profile.updated',
+  // E-invoicing onboarding: who connected the clinic and who changed its devices.
+  'zatca.account.connected',
+  'zatca.device.registered',
+  'zatca.device.renewed',
+  'zatca.device.revoked',
+  'zatca.document.resubmitted',
+  // The platform switching a clinic's VAT invoicing or e-invoicing stage.
+  'zatca.stage.changed',
   // Ready-made automation rules: who switched one on or off and when, and which
   // of its settings changed (names only, never message text).
   'notification.rule.enabled',

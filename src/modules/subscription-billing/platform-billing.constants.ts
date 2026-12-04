@@ -15,7 +15,10 @@ import { ConfigService } from '@nestjs/config';
  * and AccessControlService.resolveAccess).
  */
 
-/** Global platform billing mode. Stored as `system_settings.value` under MODE_KEY. */
+/**
+ * Global platform billing mode. Stored as `system_settings.value` under MODE_KEY.
+ * Locked to PAID — see {@link LOCKED_BILLING_MODE}.
+ */
 export enum BillingMode {
   /** Mode A — everyone has access, no subscription required, enforcement OFF. */
   FREE = 'free',
@@ -24,11 +27,37 @@ export enum BillingMode {
 }
 
 /**
- * Default mode when unset. FREE is the safe rollout default: turning enforcement
- * on is an explicit super-admin action, so introducing this system can never
- * retroactively lock out existing tenants ("must not break existing user states").
+ * Default mode when unset — consulted ONLY while the lock below is off (inside
+ * Jest). FREE was the original rollout default; it is kept so the FREE-mode
+ * paths, which are retained rather than deleted, stay testable.
  */
 export const DEFAULT_BILLING_MODE = BillingMode.FREE;
+
+/**
+ * PAID-ONLY PLATFORM (owner decision 2026-12-04): the platform runs exclusively
+ * in PAID mode. The super admin can no longer switch it to FREE, and the
+ * effective mode is PAID whatever `system_settings['billing.mode']` holds — a
+ * stale `free` row, a missing row or a hand-edited one all read as PAID.
+ *
+ * The FREE-mode logic itself (precedence rule 2 in `AccessControlService`, the
+ * trial/messaging checks that consult the mode) is deliberately NOT deleted: it
+ * is simply unreachable while locked. Per-clinic free access is unaffected — it
+ * is the `free_access_overrides` grant (rule 3), not the platform mode.
+ */
+export const LOCKED_BILLING_MODE = BillingMode.PAID;
+
+/**
+ * Whether the PAID lock applies to this process. Always true, except under
+ * Jest (`NODE_ENV=test`), where the existing suites that exercise the retained
+ * FREE-mode paths still need to select the mode. `BILLING_MODE_LOCK_IN_TEST=true`
+ * turns the lock on inside a test process too, so the lock itself is testable.
+ * There is deliberately no switch that turns the lock OFF outside tests.
+ */
+export function isBillingModeLocked(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return env.NODE_ENV !== 'test' || env.BILLING_MODE_LOCK_IN_TEST === 'true';
+}
 
 /** `system_settings.key` under which the global billing mode is persisted. */
 export const BILLING_MODE_SETTING_KEY = 'billing.mode';

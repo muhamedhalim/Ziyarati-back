@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsISO8601,
   IsNumber,
@@ -18,6 +19,7 @@ import {
 } from '../../../common/validators/limits';
 
 import { PricingType } from '../../../entities/Services/Service';
+import { TAX_TREATMENTS, type TaxTreatment } from '../../payments/invoice-tax';
 
 /**
  * Create a bookable service for the caller's tenant.
@@ -129,6 +131,16 @@ export class CreateServiceDto {
   @IsOptional()
   @IsUUID('4')
   mainCategoryId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'VAT treatment. Used only while the clinic issues VAT invoices. `ZERO_HEALTHCARE_CITIZEN` zero-rates the service for a named Saudi citizen; everyone else pays the standard rate.',
+    enum: TAX_TREATMENTS,
+    default: 'STANDARD',
+  })
+  @IsOptional()
+  @IsIn(TAX_TREATMENTS)
+  taxTreatment?: TaxTreatment;
 
   @ApiPropertyOptional({
     description: 'Whether the service is active and bookable.',

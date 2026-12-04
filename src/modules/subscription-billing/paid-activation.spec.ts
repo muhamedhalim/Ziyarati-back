@@ -79,9 +79,68 @@ describe('PUT /platform/billing/mode — first switch to paid', () => {
     expect(mode.set).toHaveBeenCalledWith(BillingMode.PAID);
   });
 
-  it('switching to free is never blocked', async () => {
-    const { c, mode } = controller(null);
-    await c.setMode({ mode: BillingMode.FREE });
-    expect(mode.set).toHaveBeenCalledWith(BillingMode.FREE);
+  // PAID-only platform (2026-12-04): FREE is refused over HTTP in every process,
+  // before and after the activation, and nothing is written.
+  it.each([
+    ['before the activation', null],
+    ['after the activation', { at: '2026-11-12T00:00:00.000Z' }],
+  ])(
+    'switching to free is refused %s (409, billingModeLocked)',
+    async (_l, stamp) => {
+      const { c, mode } = controller(stamp);
+      await expect(c.setMode({ mode: BillingMode.FREE })).rejects.toMatchObject(
+        {
+          code: 'CONFLICT',
+          publicContext: { billingModeLocked: true },
+        },
+      );
+      expect(mode.set).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('PUT /platform/billing/mode — locked (production behaviour)', () => {
+  const saved = process.env.BILLING_MODE_LOCK_IN_TEST;
+  beforeEach(() => {
+    process.env.BILLING_MODE_LOCK_IN_TEST = 'true';
+  });
+  afterEach(() => {
+    if (saved === undefined) delete process.env.BILLING_MODE_LOCK_IN_TEST;
+    else process.env.BILLING_MODE_LOCK_IN_TEST = saved;
+  });
+
+  function controller() {
+    const mode = { set: jest.fn() };
+    const activation = { getStamp: jest.fn().mockResolvedValue(null) };
+    const c = new PlatformBillingAdminController(
+      mode as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      activation as never,
+      {} as never,
+    );
+    return { c, mode, activation };
+  }
+
+  it('free is refused and nothing is written', async () => {
+    const { c, mode } = controller();
+    await expect(c.setMode({ mode: BillingMode.FREE })).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
+    expect(mode.set).not.toHaveBeenCalled();
+  });
+
+  it('paid is a no-op: already paid, no write, no activation needed', async () => {
+    const { c, mode, activation } = controller();
+    await expect(c.setMode({ mode: BillingMode.PAID })).resolves.toEqual({
+      mode: 'paid',
+      locked: true,
+    });
+    expect(mode.set).not.toHaveBeenCalled();
+    expect(activation.getStamp).not.toHaveBeenCalled();
   });
 });

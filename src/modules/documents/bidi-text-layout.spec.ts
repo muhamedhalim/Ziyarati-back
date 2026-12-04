@@ -18,7 +18,10 @@ describe('layoutBidiText (T001/T021 bidi run-splitting)', () => {
 
   it('isolates a Latin invoice number from surrounding Arabic text, unreversed', () => {
     const segs = layoutBidiText('رقم الفاتورة INV-2026 والمبلغ');
-    const latin = segs.filter((s) => s.font === 'latin').map((s) => s.text).join('');
+    const latin = segs
+      .filter((s) => s.font === 'latin')
+      .map((s) => s.text)
+      .join('');
     expect(latin).toContain('INV-2026');
   });
 
@@ -49,5 +52,23 @@ describe('layoutBidiText (T001/T021 bidi run-splitting)', () => {
     const segs = layoutBidiText('التاريخ ١٢٣٤٥ اليوم');
     const digitSeg = segs.find((s) => /[٠-٩]/.test(s.text));
     expect(digitSeg?.text).toBe('٥٤٣٢١');
+  });
+});
+
+describe('punctuation inside right-to-left text', () => {
+  const visual = (text: string) =>
+    layoutBidiText(text)
+      .filter((s) => s.font === 'latin')
+      .map((s) => s.text)
+      .join('');
+
+  it('is put into visual order, brackets mirrored', () => {
+    expect(visual('د. سارة')).toBe(' .');
+    // Left to right on the page: space, opening bracket, the word, closing bracket, space.
+    expect(visual('عيادة (فرع) الرياض')).toBe(' () ');
+  });
+
+  it('leaves Latin runs and numbers as they are', () => {
+    expect(visual('رقم INV-2026-000001')).toContain('INV-2026-000001');
   });
 });

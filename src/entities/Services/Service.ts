@@ -1,3 +1,4 @@
+import type { TaxTreatment } from '../../modules/payments/invoice-tax';
 import {
   Entity,
   PrimaryGeneratedColumn,
@@ -112,6 +113,10 @@ export class Service {
   /** Claim marker of the promotion-boundary sweep (side effects only). Reset when the window changes. */
   @Column({ type: 'timestamptz', nullable: true, select: false })
   promo_ended_processed_at?: Date | null;
+
+  /** VAT treatment (spec 021). Read only while the clinic's VAT invoicing is on. */
+  @Column({ type: 'varchar', length: 24, default: 'STANDARD' })
+  tax_treatment!: TaxTreatment;
 
   @Column({
     default: true,

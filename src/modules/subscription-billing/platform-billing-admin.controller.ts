@@ -21,8 +21,15 @@ import {
 } from '@nestjs/swagger';
 
 import { AppError, ErrorCode } from '../../common/errors';
-import { BillingModeService } from './billing-mode.service';
-import { BillingMode } from './platform-billing.constants';
+import {
+  BillingModeService,
+  billingModeLockedError,
+} from './billing-mode.service';
+import {
+  BillingMode,
+  LOCKED_BILLING_MODE,
+  isBillingModeLocked,
+} from './platform-billing.constants';
 import { PaidActivationService } from './paid-activation.service';
 import { BillingService } from './billing.service';
 import { AccessPolicyModeService } from './access-policy-mode.service';
@@ -52,7 +59,7 @@ import { TenantContextService } from '../../core/tenant-context/tenant-context.s
  * PLATFORM-ONLY billing control plane (super admin).
  *
  * Per the business rule, ALL billing CONTROL — plan creation/editing/activation,
- * the global free/paid mode switch, and free-access overrides — is restricted to
+ * the global billing mode (now locked to PAID), and free-access overrides — is restricted to
  * the super admin (RolesGuard + @Roles(super_admin); super_admin holds the `*`
  * permission wildcard). Tenants only consume billing (browse plans, subscribe,
  * view their own invoices) via the tenant-scoped controllers.
@@ -78,14 +85,18 @@ export class PlatformBillingAdminController {
   // ─────────────────────────── Global billing mode ────────────────────────── //
 
   @ApiOperation({ summary: 'Get the global platform billing mode' })
-  @ApiOkResponse({ description: 'Current mode (free | paid).' })
+  @ApiOkResponse({
+    description:
+      'Current effective mode. `locked: true` = the platform is PAID-only and the mode cannot be switched.',
+  })
   @Get('mode')
   async getMode() {
-    const { mode, configured } = await this.mode.describe();
+    const { mode, configured, locked } = await this.mode.describe();
     const policyMode = this.policy.current;
     return {
       mode,
       configured,
+      locked,
       policyMode,
       // True only when a lapsed trial/subscription is actually refused.
       expiryEnforced: mode === 'paid' && !this.policy.isShadow,
@@ -93,19 +104,26 @@ export class PlatformBillingAdminController {
   }
 
   @ApiOperation({
-    summary: 'Switch the global platform billing mode (free ↔ paid)',
+    summary: 'Billing mode switch — locked to PAID',
     description:
-      'Runtime switch. `free` opens the platform to everyone (enforcement off); `paid` requires a usable subscription (or override). Existing subscriptions/usage are untouched.',
+      'The platform operates in PAID mode only. `free` is always refused (409, `billingModeLocked`). `paid` is accepted as a no-op while locked. Per-clinic free access is granted with a free-access override, not with this switch.',
   })
-  @ApiOkResponse({ description: 'Mode updated.' })
+  @ApiOkResponse({ description: 'Mode unchanged (paid).' })
   @Put('mode')
   @UseGuards(MfaStepUpGuard)
   @HttpCode(HttpStatus.OK)
   async setMode(@Body() dto: SetBillingModeDto) {
-    // SUB-01: the first switch to paid goes through the activation command, which
-    // gives the existing clinics their trial window in the same transaction. A bare
-    // flip would lock all of them at once. After the activation (and any rollback to
-    // free) this switch may move the mode freely in both directions.
+    // PAID-only platform (2026-12-04): no HTTP caller may switch to FREE — not
+    // even inside a test process, where the in-process lock is relaxed only so
+    // the retained FREE-mode logic stays testable through the service.
+    if (dto.mode !== LOCKED_BILLING_MODE) throw billingModeLockedError();
+    if (isBillingModeLocked()) {
+      return { mode: LOCKED_BILLING_MODE, locked: true };
+    }
+
+    // Lock relaxed (Jest only). SUB-01: the first switch to paid goes through the
+    // activation command, which gives the existing clinics their trial window in
+    // the same transaction; a bare flip would lock all of them at once.
     if (
       dto.mode === BillingMode.PAID &&
       !(await this.activation.getStamp())

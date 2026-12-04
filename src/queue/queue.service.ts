@@ -513,6 +513,23 @@ export class QueueService {
   }
 
   /**
+   * An 80 mm receipt somebody is waiting for. The job leaves nothing behind, so the next request
+   * can ask again if it failed; while it is queued, repeated requests collapse into it.
+   */
+  enqueueInvoiceReceipt(data: Omit<AnalyticsInvoiceDocumentJob, 'format'>) {
+    return this.add(
+      QUEUE.ANALYTICS,
+      JOB.ANALYTICS_INVOICE_DOCUMENT,
+      { ...data, format: 'receipt' } as AnalyticsInvoiceDocumentJob,
+      {
+        jobId: `analytics-invoice-receipt-${data.invoiceId}-${data.documentVersion}`,
+        removeOnComplete: true,
+        removeOnFail: true,
+      },
+    );
+  }
+
+  /**
    * T183 (spec 014, US13) — deterministic jobId on `exportJobId`: a
    * redelivered/duplicate enqueue for the SAME export job collapses into
    * the same BullMQ job, never a second generation run.

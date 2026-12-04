@@ -17,6 +17,8 @@ import { FreeAccessOverrideService } from './free-access-override.service';
 import {
   BILLING_MODE_SETTING_KEY,
   BillingMode,
+  LOCKED_BILLING_MODE,
+  isBillingModeLocked,
 } from './platform-billing.constants';
 import { normalizeTrialDays } from './tenant-trial.service';
 
@@ -110,8 +112,13 @@ export interface PaidActivationResult {
  *  3. sets `billing.mode = paid`;
  *  4. re-checks that no approved clinic is left uncovered, and rolls everything
  *     back if one is.
- * Rollback after the fact is `PUT /platform/billing/mode {free}`: instant,
- * non-destructive, and it keeps the windows (they simply run on).
+ *
+ * PAID-ONLY PLATFORM (2026-12-04): the platform is now locked to PAID
+ * (`LOCKED_BILLING_MODE`), so outside tests this command always finds the
+ * platform already paid and refuses (409) — it is kept, not deleted, because
+ * the lock is the newer rule and the command's tests still document SUB-01.
+ * There is no rollback to FREE any more; a clinic that needs time is given a
+ * trial extension or a free-access override instead.
  */
 @Injectable()
 export class PaidActivationService {
@@ -159,8 +166,7 @@ export class PaidActivationService {
 
       if (await this.getStamp(manager)) {
         throw new AppError(ErrorCode.CONFLICT, {
-          message:
-            'The platform was already activated. To go back use the billing mode switch (free); to re-enter paid mode use the same switch.',
+          message: 'The platform was already activated and runs in paid mode.',
         });
       }
       const previousMode = await this.readMode(manager);
@@ -392,8 +398,12 @@ export class PaidActivationService {
     return out;
   }
 
-  /** Straight from the row, not the 15 s cache: this decides whether to switch. */
+  /**
+   * Straight from the row, not the 15 s cache: this decides whether to switch.
+   * Under the PAID lock the row is irrelevant: the platform IS paid.
+   */
   private async readMode(manager: EntityManager): Promise<BillingMode> {
+    if (isBillingModeLocked()) return LOCKED_BILLING_MODE;
     const rows: { value: { mode?: string } }[] = await manager.query(
       `SELECT "value" FROM "system_settings" WHERE "key" = $1`,
       [BILLING_MODE_SETTING_KEY],

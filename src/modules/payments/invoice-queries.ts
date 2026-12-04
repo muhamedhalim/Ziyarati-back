@@ -52,6 +52,8 @@ export interface InvoiceListRow {
   doctor: string | null;
   services: string | null;
   payment_methods: string[];
+  /** How the invoice's e-invoice stands; null when none is owed. */
+  zatca: { status: string; reason: string | null } | null;
   clinic: { name: string | null; phone: string | null };
 }
 
@@ -78,8 +80,15 @@ interface RawRow {
   doctor_name: string | null;
   service_names: string | null;
   methods: string[] | null;
+  zatca: InvoiceListRow['zatca'];
   snapshot: { clinicName?: string | null; clinicPhone?: string | null } | null;
 }
+
+/** The newest e-invoice of invoice `i`'s sale (its credit notes are listed with the invoice). */
+const ZATCA_OF_INVOICE = (column: string) =>
+  `(SELECT ${column} FROM "zatca_documents" z
+      WHERE z."tenantId" = i."tenantId" AND z."invoice_id" = i."id" AND z."source_type" = 'INVOICE'
+      ORDER BY z."created_at" DESC LIMIT 1)`;
 
 const ROW_SELECT = `
   SELECT i."id", i."invoice_number", i."currency", i."total_amount", i."subtotal_amount",
@@ -92,7 +101,8 @@ const ROW_SELECT = `
          (SELECT string_agg(ii."description", ', ' ORDER BY ii."description")
             FROM "invoice_items" ii WHERE ii."invoiceId" = i."id") AS service_names,
          (SELECT array_agg(DISTINCT ${METHOD_KEY_SQL})
-            ${INVOICE_PAYMENT_EXISTS}) AS methods`;
+            ${INVOICE_PAYMENT_EXISTS}) AS methods,
+         ${ZATCA_OF_INVOICE(`json_build_object('status', z."status", 'reason', z."status_reason")`)} AS zatca`;
 
 const ROW_FROM = `
   FROM "invoices" i
@@ -128,6 +138,7 @@ function toRow(r: RawRow): InvoiceListRow {
     doctor: r.doctor_name,
     services: r.service_names,
     payment_methods: r.methods ?? [],
+    zatca: r.zatca,
     clinic: {
       name: r.snapshot?.clinicName ?? null,
       phone: r.snapshot?.clinicPhone ?? null,
@@ -154,6 +165,9 @@ function buildWhere(
     w.push(`i."branchId" = ANY(${ph(scope.branchIds)}::uuid[])`);
   }
   if (query.status) w.push(`i."status" = ${ph(query.status)}`);
+  if (query.zatcaStatus) {
+    w.push(`${ZATCA_OF_INVOICE('z."status"')} = ${ph(query.zatcaStatus)}`);
+  }
   if (query.paymentStatus)
     w.push(`i."payment_status" = ${ph(query.paymentStatus)}`);
   if (query.source) w.push(`i."source" = ${ph(query.source)}`);

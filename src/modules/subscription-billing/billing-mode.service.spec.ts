@@ -3,7 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { BillingModeService } from './billing-mode.service';
 import { SystemSetting } from '../../entities/System&Lookup/SystemSetting';
-import { BillingMode } from './platform-billing.constants';
+import { BillingMode, isBillingModeLocked } from './platform-billing.constants';
 import {
   createMockAccessCache,
   createMockRepository,
@@ -172,5 +172,81 @@ describe('BillingModeService', () => {
         after: { mode: BillingMode.PAID },
       }),
     );
+  });
+
+  // ─────────── PAID-only platform (owner decision 2026-12-04) ─────────── //
+
+  describe('PAID lock', () => {
+    const saved = process.env.BILLING_MODE_LOCK_IN_TEST;
+    beforeEach(() => {
+      process.env.BILLING_MODE_LOCK_IN_TEST = 'true';
+    });
+    afterEach(() => {
+      if (saved === undefined) delete process.env.BILLING_MODE_LOCK_IN_TEST;
+      else process.env.BILLING_MODE_LOCK_IN_TEST = saved;
+    });
+
+    it('is on in every runtime but Jest, and only Jest can relax it', () => {
+      expect(isBillingModeLocked({ NODE_ENV: 'production' })).toBe(true);
+      expect(isBillingModeLocked({ NODE_ENV: 'development' })).toBe(true);
+      expect(isBillingModeLocked({})).toBe(true);
+      expect(
+        isBillingModeLocked({
+          NODE_ENV: 'production',
+          BILLING_MODE_LOCK_IN_TEST: 'false',
+        }),
+      ).toBe(true);
+      expect(isBillingModeLocked({ NODE_ENV: 'test' })).toBe(false);
+      expect(
+        isBillingModeLocked({
+          NODE_ENV: 'test',
+          BILLING_MODE_LOCK_IN_TEST: 'true',
+        }),
+      ).toBe(true);
+    });
+
+    it.each([
+      ['a stored free row', { value: { mode: BillingMode.FREE } }],
+      ['no row at all', null],
+      ['a garbage row', { value: { mode: 'FREE ' } }],
+    ])('reads PAID whatever is stored: %s (no DB read)', async (_l, row) => {
+      settings.findOne.mockResolvedValue(row);
+      expect(await service.get()).toBe(BillingMode.PAID);
+      expect(await service.isPaidMode()).toBe(true);
+      expect(settings.findOne).not.toHaveBeenCalled();
+    });
+
+    it('refuses FREE for every in-process caller, writes and audits nothing', async () => {
+      settings.findOne.mockResolvedValue({ value: { mode: BillingMode.PAID } });
+      await expect(service.set(BillingMode.FREE)).rejects.toMatchObject({
+        code: 'CONFLICT',
+        publicContext: { billingModeLocked: true },
+      });
+      expect(settings.save).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+      expect(accessCache.invalidateAll).not.toHaveBeenCalled();
+    });
+
+    it('still accepts PAID (records it; effective mode unchanged)', async () => {
+      settings.findOne.mockResolvedValue({ value: { mode: BillingMode.FREE } });
+      await expect(service.set(BillingMode.PAID)).resolves.toEqual({
+        mode: BillingMode.PAID,
+      });
+      expect(await service.get()).toBe(BillingMode.PAID);
+    });
+
+    it('a committed FREE written elsewhere is never adopted', async () => {
+      service.adoptCommitted(BillingMode.FREE);
+      expect(await service.get()).toBe(BillingMode.PAID);
+    });
+
+    it('describe() reports locked + PAID while the row says free', async () => {
+      settings.findOne.mockResolvedValue({ value: { mode: BillingMode.FREE } });
+      await expect(service.describe()).resolves.toEqual({
+        mode: BillingMode.PAID,
+        configured: true,
+        locked: true,
+      });
+    });
   });
 });

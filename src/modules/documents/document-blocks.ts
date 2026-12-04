@@ -10,12 +10,25 @@ export type DocumentBlock =
   | { type: 'text'; text: string }
   | { type: 'keyValue'; rows: { label: string; value: string }[] }
   | { type: 'table'; headers: string[]; rows: string[][] }
-  | { type: 'spacer' };
+  | { type: 'spacer' }
+  // Both languages side by side, whatever the document's locale (a Saudi tax invoice must carry
+  // Arabic). Text wraps; values may be in either script.
+  | { type: 'bilingualTitle'; ar: string; en: string }
+  | { type: 'bilingualRows'; rows: { en: string; ar: string; value: string }[] }
+  | {
+      type: 'bilingualTable';
+      /** `width` is a share of the page; the shares add up to 1. */
+      columns: { en: string; ar: string; width: number }[];
+      rows: string[][];
+    }
+  | { type: 'qr'; value: string; caption: { en: string; ar: string } };
 
 /**
  * `render(template, data, locale)` calls `template.toBlocks(data, locale)`
  * to get the locale-resolved content, per contracts/internal-seams.md §7.
  */
 export interface DocumentTemplate {
+  /** `receipt` is an 80 mm roll, one page as long as its content. Default A4. */
+  readonly page?: 'a4' | 'receipt';
   toBlocks(data: unknown, locale: 'ar' | 'en'): DocumentBlock[];
 }

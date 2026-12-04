@@ -385,6 +385,15 @@ export class ScheduleRegistrarService
         '* * * * *',
       );
 
+      // E-invoicing follow-up (spec 021) - every minute: expired leases, due documents, signed XML, missing
+      // obligations and the 24-hour reporting alert. Does nothing while WAFEQ_ZATCA_MODE is disabled.
+      await this.queue.addRepeatable(
+        QUEUE.ZATCA,
+        JOB.ZATCA_RECONCILE,
+        { tenantId: null },
+        '* * * * *',
+      );
+
       // NPHIES outcome-unknown sweep (spec 020, T087 / F-P3-07) - every minute. It re-enqueues OUTCOME_UNKNOWN rows whose
       // backoff (30/60/120 s) has passed, so a resend starts at most one tick after it is due. Per-slot outbox keys and
       // the claim make a repeated tick harmless; the processor also holds a cross-instance lock. Worker process only.
@@ -421,7 +430,7 @@ export class ScheduleRegistrarService
       );
 
       this.logger.log(
-        'Repeatable jobs registered (analytics ×4, settlements, subscriptions ×2, refunds-reaper, notifications-reaper, platform-log-cleanup, usage-report-tick, ai-batch-poll, integration-recover-stale, integration-purge-expired, campaigns-recover-dlq, waitlist-expiry, queue-day-close, export-expiry, birthday-greetings, free-access-expiry-sweep, notification-rules-sweep, campaigns-scheduled-launch, nphies-outcome-unknown-sweep, nphies-poll-fanout)',
+        'Repeatable jobs registered (analytics ×4, settlements, subscriptions ×2, refunds-reaper, notifications-reaper, platform-log-cleanup, usage-report-tick, ai-batch-poll, integration-recover-stale, integration-purge-expired, campaigns-recover-dlq, waitlist-expiry, queue-day-close, export-expiry, birthday-greetings, free-access-expiry-sweep, notification-rules-sweep, campaigns-scheduled-launch, nphies-outcome-unknown-sweep, nphies-poll-fanout, zatca-reconcile)',
       );
     }
   }

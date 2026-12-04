@@ -24,6 +24,8 @@ import {
   FeatureKey,
   grantCovers,
   isFeatureKey,
+  isPlanOwnedFeature,
+  planOwnedFeaturesOf,
 } from './feature-registry';
 import {
   AccessSource,
@@ -80,6 +82,8 @@ interface BaseAccess {
   quotaPolicy: QuotaPolicy;
   subscriptionId?: string;
   planId?: string;
+  /** See {@link TenantAccessDecision.planFeatures}. */
+  planFeatures?: readonly FeatureKey[];
   reason?: string;
   expiresAt?: Date | null;
   /** See {@link TenantAccessDecision.lapsed}. */
@@ -122,6 +126,8 @@ interface BaseAccess {
  *      "Start free trial" click needed, whatever it has bought or left unpaid
  *      meanwhile; at `trial_ends_at` it lapses and rule 4 decides.
  *   4. ACTIVE SUBSCRIPTION       — a usable plan that includes the capability.
+ *      A plan-owned capability (`PLAN_OWNED_FEATURES`: Insurance/NPHIES) is
+ *      included exactly when the plan's own column switches it on.
  *   5. FEATURE OVERRIDE          — a super-admin per-feature grant, covering
  *      the toggled key AND its registry-declared dependency closure, never
  *      anything else.
@@ -294,8 +300,14 @@ export class AccessControlService {
     // 4. A usable subscription grants the capability when the plan includes it
     // and it is switched on for this tenant.
     if (base.allowed && base.source === AccessSource.ACTIVE_SUBSCRIPTION) {
-      const on = this.isFeatureOn(featureKey, flags.get(featureKey), ctx);
-      const included = this.planIncludes(featureKey, base.planId ?? null, ctx);
+      // A plan-owned capability (Insurance) is the plan's binary switch and
+      // nothing else: the catalog default and `feature_plans` do not apply.
+      const planOwned = isPlanOwnedFeature(featureKey);
+      const on =
+        planOwned || this.isFeatureOn(featureKey, flags.get(featureKey), ctx);
+      const included = planOwned
+        ? (base.planFeatures ?? []).includes(featureKey)
+        : this.planIncludes(featureKey, base.planId ?? null, ctx);
       if (on && included) {
         return { ...base, tenantId, featureKey };
       }
@@ -517,17 +529,12 @@ export class AccessControlService {
   ): Promise<boolean> {
     const key = this.firstKnownKey(featureKey);
 
-    // Fast path: with no capability named, the answer collapses to these two
-    // tenant-wide checks and the subscription read can be skipped entirely.
-    // Matters because PlatformUsageService calls this once PER TENANT across a
-    // listing; the full chain there would multiply the fan-out.
-    if (key === null) {
-      if (!(await this.billingMode.isPaidMode(manager))) return false;
-      if (await this.overrides.hasActive(tenantId, manager)) return false;
-      // Rule 3b: a running clinic trial has no plan to enforce against.
-      return (await this.trial.getActive(tenantId, manager)) === null;
-    }
-
+    // No capability named: the tenant-wide decision. This used to be a fast path
+    // that read only the mode, the free-access grant and the trial, so a clinic
+    // in bad standing or with a SUSPENDED subscription, but holding an admin
+    // free-access grant, was REPORTED unmetered — the opposite of the decision
+    // (rules 0 and GAP-10 outrank the grant). Deriving from `resolve` keeps the
+    // usage views in step with enforcement; it costs one subscription read.
     const decision = await this.resolve(tenantId, key, manager);
     // Fail closed: a DENIED tenant is reported as enforced, never unmetered.
     // The usage layer is the ONLY gate on worker and bot paths that never pass
@@ -686,6 +693,7 @@ export class AccessControlService {
         quotaPolicy: QuotaPolicy.PLAN_ENFORCED,
         subscriptionId: subscription.id,
         planId: subscription.plan?.id,
+        planFeatures: planOwnedFeaturesOf(subscription.plan),
         expiresAt: subscription.ends_at,
       };
     }

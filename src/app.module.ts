@@ -47,6 +47,7 @@ import { PublicContactModule } from './modules/public-contact/public-contact.mod
 import { WorkflowModule } from './modules/workflow/workflow.module';
 import { NphiesModule } from './modules/nphies/nphies.module';
 import { PaymentsModule } from './modules/payments/payments.module';
+import { ZatcaModule } from './modules/zatca/zatca.module';
 import { CrmModule } from './modules/crm/crm.module';
 import { SupportTicketsModule } from './modules/support-tickets/support-tickets.module';
 import { BillingUpgradeModule } from './modules/billing-upgrades/billing-upgrade.module';
@@ -213,6 +214,7 @@ import { validate } from './config/env.validation';
     WorkflowModule,
     NphiesModule,
     PaymentsModule,
+    ZatcaModule,
     CrmModule,
     SupportTicketsModule,
     BillingUpgradeModule,

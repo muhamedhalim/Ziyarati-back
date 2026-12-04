@@ -195,14 +195,19 @@ describe('InvoiceService — currency snapshot (T093, FR-I005)', () => {
     it('finalize() bumps document_version to 1 and enqueues a render for that version', async () => {
       const invoice = {
         id: 'inv-1',
-        status: InvoiceStatus.DRAFT,
+        status: InvoiceStatus.OPEN,
         document_version: 0,
       };
+      // The draft is read under its lock inside the transaction; this clinic has no VAT invoicing.
+      invoiceRepoInTx().findOne.mockResolvedValueOnce({
+        ...invoice,
+        status: InvoiceStatus.DRAFT,
+      });
+      manager.query.mockResolvedValue([]);
       invoices.findOne.mockResolvedValueOnce(invoice);
       invoices.save.mockImplementation(async (i: any) => i);
       invoices.findOne.mockResolvedValueOnce({
         ...invoice,
-        status: InvoiceStatus.OPEN,
         document_version: 1,
       });
 

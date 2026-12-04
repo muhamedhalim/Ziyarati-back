@@ -122,6 +122,8 @@ describe('subprocessor register ↔ code', () => {
     'modules/storage/storage.service.ts': 'aws',
     'modules/whatsapp/meta/meta-graph.client.ts': 'meta-whatsapp',
     'modules/whatsapp/providers/meta-whatsapp.provider.ts': 'meta-whatsapp',
+    // The Wafeq ZATCA seam (spec 021). WAFEQ_ZATCA_MODE is `disabled` by default.
+    'modules/zatca/wafeq/wafeq-zatca.client.ts': 'wafeq',
   };
 
   const OUTBOUND_PATTERN =

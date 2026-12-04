@@ -15,6 +15,8 @@ import {
 import type { InvoiceSnapshot } from '../../entities/Payments/Invoice';
 import { AppError, ErrorCode } from '../../common/errors';
 import { fromCents, toCents } from '../../common/utils/money.util';
+import { applyInvoiceTax } from './apply-invoice-tax';
+import { recordInvoiceObligation } from '../zatca/documents/zatca-document.hooks';
 import {
   CAPTURED_PAYMENT_STATUSES,
   CAPTURED_PAYMENT_STATUSES_SQL,
@@ -627,8 +629,10 @@ export async function issueInvoiceForAppointment(
     );
   }
 
+  await applyInvoiceTax(manager, tenantId, invoiceId);
   // Sets the real payment_status (insured / zero-fee / money already taken).
   await syncInvoiceBalance(manager, tenantId, invoiceId);
+  await recordInvoiceObligation(manager, tenantId, invoiceId);
   return { invoiceId, created: true };
 }
 
@@ -1103,6 +1107,8 @@ export async function issueInvoiceForStandalonePayment(
     `UPDATE "payments" SET "invoiceId" = $1 WHERE "id" = $2 AND "tenantId" = $3`,
     [inv.id, paymentId, tenantId],
   );
+  await applyInvoiceTax(manager, tenantId, inv.id);
   await syncInvoiceBalance(manager, tenantId, inv.id);
+  await recordInvoiceObligation(manager, tenantId, inv.id);
   return { invoiceId: inv.id, created: true };
 }

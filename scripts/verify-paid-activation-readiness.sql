@@ -41,7 +41,10 @@ SELECT key, value
                'billing.trial_messages_enabled',
                'billing.trial_followup_interval_days')
  ORDER BY key;
--- No 'billing.mode' row => the code default FREE applies.
+-- Builds from 2026-12-04 IGNORE this row: the platform is locked to PAID
+-- (LOCKED_BILLING_MODE). Before deploying such a build, run this script: the
+-- clinics section 2 reports as locked are refused from the moment it is live.
+-- Older builds: no 'billing.mode' row => the code default FREE applies.
 
 \echo '=== 2. APPROVED CLINICS: trial window x subscription ======================='
 WITH cur AS (

@@ -31,6 +31,7 @@ import { RefundWebhookService } from './refund-webhook.service';
 import { InvoiceService } from './invoice.service';
 import { InvoiceItemService } from './invoice-item.service';
 import { InvoiceDocumentService } from './invoice-document.service';
+import { CreditNoteDocumentService } from './credit-note-document.service';
 import { InvoiceAuditService } from './invoice-audit.service';
 import { SettlementService } from './settlement.service';
 import { SettlementItemService } from './settlement-item.service';
@@ -67,6 +68,10 @@ import { TapGatewayProvider } from './providers/tap/tap-gateway.provider';
 import { TapWebhookVerifier } from './webhooks/tap-webhook.verifier';
 import { TapWebhookHandler } from './webhooks/tap-webhook.handler';
 import { PaymentsSchemaBootstrap } from './payments-schema.bootstrap';
+import { TenantTaxProfile } from '../../entities/Payments/TenantTaxProfile';
+import { TenantTaxProfileVersion } from '../../entities/Payments/TenantTaxProfileVersion';
+import { TaxProfileController } from './tax-profile.controller';
+import { TaxProfileService } from './tax-profile.service';
 
 /**
  * Payments Domain.
@@ -95,6 +100,8 @@ import { PaymentsSchemaBootstrap } from './payments-schema.bootstrap';
       RefundItem,
       Invoice,
       InvoiceItem,
+      TenantTaxProfile,
+      TenantTaxProfileVersion,
       Settlement,
       SettlementItem,
       MerchantAccount,
@@ -133,6 +140,7 @@ import { PaymentsSchemaBootstrap } from './payments-schema.bootstrap';
     TransactionController,
     RefundController,
     InvoiceController,
+    TaxProfileController,
     SettlementController,
     PaymentWebhookController,
     MerchantAccountAdminController,
@@ -154,7 +162,9 @@ import { PaymentsSchemaBootstrap } from './payments-schema.bootstrap';
     InvoiceService,
     InvoiceItemService,
     InvoiceDocumentService,
+    CreditNoteDocumentService,
     InvoiceAuditService,
+    TaxProfileService,
     SettlementService,
     SettlementItemService,
     SettlementAdjustmentService,
@@ -193,6 +203,7 @@ import { PaymentsSchemaBootstrap } from './payments-schema.bootstrap';
     // (worker-role-only) — this service itself stays constructible in
     // either process.
     InvoiceDocumentService,
+    CreditNoteDocumentService,
     // Exposed so the background worker's settlements processor can reuse it.
     SettlementService,
     // Exposed so the background worker's refunds reaper can reuse it.

@@ -267,6 +267,25 @@ export const SUBPROCESSORS: readonly Subprocessor[] = [
     note: 'Registered ahead of the integration so that the first real call cannot be added without a register entry. The legal evidence below is NOT held.',
   }),
   proc({
+    id: 'wafeq',
+    name: 'Wafeq (ZATCA e-invoicing platform)',
+    purpose:
+      'Reporting clinic tax invoices and credit notes to ZATCA, and registering clinic e-invoicing devices',
+    // Nothing is sent: WAFEQ_ZATCA_MODE is `disabled` by default and no module calls the client yet (spec 021).
+    state: 'planned',
+    dataClasses: ['D2', 'D4', 'D5'],
+    flows: [],
+    // Invoice lines name medical services; a zero-rated healthcare invoice also names the patient.
+    healthData: true,
+    egressHosts: ['api.wafeq.com'],
+    region: 'VC (NEEDS WAFEQ CONFIRMATION)',
+    retention:
+      'VC (NEEDS WAFEQ CONFIRMATION; filed tax documents cannot be deleted)',
+    control:
+      'Disabled by default; production key refused outside production; a clinic call requires its connected account; OTP never stored; no Wafeq templates or delivery channels',
+    note: 'Registered ahead of the integration so that the first real call cannot be added without a register entry. The legal evidence below is NOT held.',
+  }),
+  proc({
     id: 'tenant-configured',
     name: 'Clinic-configured partner endpoints',
     purpose:

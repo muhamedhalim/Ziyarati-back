@@ -277,6 +277,11 @@
       "where.sql": 3,
       "where.where": 1
     },
+    "modules/payments/apply-invoice-tax.ts": {
+      "at": 1,
+      "activeProfileSql('$2::timestamptz')": 1,
+      "activeProfileSql('i.\"issued_at\"')": 1
+    },
     "modules/payments/collected-revenue.sql.ts": {
       "bucketSql": 1,
       "clinicMoneyEventsSql()": 5,
@@ -285,6 +290,8 @@
       "keySql": 1
     },
     "modules/payments/invoice-queries.ts": {
+      "ZATCA_OF_INVOICE(`json_build_object('status', z.\"status\", 'reason', z.\"status_reason\")`)": 1,
+      "column": 1,
       "(Number(page.page) - 1) * Number(page.limit)": 1,
       "(Number(query.page) - 1) * Number(query.limit)": 1,
       "Number(page.limit)": 1,

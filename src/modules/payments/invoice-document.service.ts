@@ -6,6 +6,11 @@ import { Invoice } from '../../entities/Payments/Invoice';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { InvoiceSource, InvoiceStatus } from '../../entities/enums';
 import { loadInvoiceView } from './invoice-view';
+import { loadDocumentTax } from './invoice-document-tax';
+import {
+  loadInvoicePrintState,
+  mayBeOwedToZatca,
+} from '../zatca/documents/zatca-print-state';
 import { AppError, ErrorCode } from '../../common/errors';
 import type { InvoiceDocumentData } from '../documents/templates/invoice.template';
 
@@ -30,7 +35,8 @@ import { InvoiceItemService } from './invoice-item.service';
  * read LIVE from `Tenant`/`Customer` (no snapshot column exists for them;
  * FR-I003's broader "reflects clinic/patient identity at issue time" claim
  * is therefore only partially satisfied — see the spec-014 execution report
- * for this documented gap).
+ * for this documented gap). A VAT invoice (spec 021) is the exception: its
+ * seller identity, buyer and figures all come from what was frozen at issue.
  */
 @Injectable()
 export class InvoiceDocumentService {
@@ -68,7 +74,20 @@ export class InvoiceDocumentService {
       });
     }
 
-    const items = await this.itemsService.listForInvoice(tenantId, invoiceId);
+    const listed = await this.itemsService.listForInvoice(tenantId, invoiceId);
+    // VAT invoices have a stored line order, and their figures are matched to it.
+    const items = invoice.tax_profile_version_id
+      ? [...listed].sort((a, b) => (a.line_no ?? 0) - (b.line_no ?? 0))
+      : listed;
+    const zatca = mayBeOwedToZatca(invoice)
+      ? await loadInvoicePrintState(this.invoices.manager, tenantId, invoiceId)
+      : null;
+    const tax = await loadDocumentTax(
+      this.invoices.manager,
+      invoice,
+      items,
+      zatca?.qrCodeData ? zatca.profileVersionId : null,
+    );
 
     // A visit / online invoice also prints its branch, doctor, discount and how
     // much has been paid — all read from the stored invoice, never recomputed.
@@ -98,9 +117,20 @@ export class InvoiceDocumentService {
         contactEmail: invoice.tenant.contact_email,
         contactPhone: invoice.tenant.contact_phone,
       },
+      ...(tax ? { tax } : {}),
+      ...(zatca
+        ? {
+            zatca: {
+              printable: zatca.printable,
+              qrCodeData: zatca.qrCodeData,
+              issuedAt: zatca.issuedAt?.toISOString() ?? null,
+              creditNotes: zatca.creditNotes,
+            },
+          }
+        : {}),
       patient: invoice.customer
         ? {
-            name: invoice.customer.full_name,
+            name: tax ? tax.buyerName : invoice.customer.full_name,
             phone: invoice.customer.phone,
             email: invoice.customer.email,
           }
@@ -130,22 +160,33 @@ export class InvoiceDocumentService {
     invoiceId: string,
     documentVersion: number,
     documentKey: string,
+    format?: 'receipt',
   ): Promise<void> {
+    const notNewer =
+      format === 'receipt'
+        ? '(receipt_rendered_version IS NULL OR receipt_rendered_version <= :documentVersion)'
+        : '(document_rendered_version IS NULL OR document_rendered_version <= :documentVersion)';
     await this.invoices
       .createQueryBuilder()
       .update(Invoice)
-      .set({
-        document_key: documentKey,
-        document_rendered_version: documentVersion,
-      })
+      .set(
+        format === 'receipt'
+          ? {
+              receipt_key: documentKey,
+              receipt_rendered_version: documentVersion,
+            }
+          : {
+              document_key: documentKey,
+              document_rendered_version: documentVersion,
+            },
+      )
       .where('id = :invoiceId AND "tenantId" = :tenantId', {
         invoiceId,
         tenantId,
       })
-      .andWhere(
-        '(document_rendered_version IS NULL OR document_rendered_version <= :documentVersion)',
-        { documentVersion },
-      )
+      .andWhere(notNewer, {
+        documentVersion,
+      })
       .execute();
   }
 }

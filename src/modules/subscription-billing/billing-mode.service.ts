@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 
 import { SystemSetting } from '../../entities/System&Lookup/SystemSetting';
+import { AppError, ErrorCode } from '../../common/errors';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import {
   PlatformAdminAuditService,
@@ -12,6 +13,8 @@ import {
   BillingMode,
   BILLING_MODE_SETTING_KEY,
   DEFAULT_BILLING_MODE,
+  LOCKED_BILLING_MODE,
+  isBillingModeLocked,
 } from './platform-billing.constants';
 import { AccessCacheService } from './access-cache.service';
 
@@ -39,6 +42,11 @@ import { AccessCacheService } from './access-cache.service';
  * cross-replica-consistent cache.
  *
  * Managed ONLY by the super admin (enforced at the controller via RolesGuard).
+ *
+ * PAID-ONLY (2026-12-04, see `LOCKED_BILLING_MODE`): outside Jest the effective
+ * mode is ALWAYS PAID — `get()` never reads the row, and `set(FREE)` is refused.
+ * The stored row is kept (and still written by `set(PAID)`) for history and for
+ * the test suites, which select the mode while the lock is off.
  */
 @Injectable()
 export class BillingModeService {
@@ -62,30 +70,43 @@ export class BillingModeService {
   }
 
   /**
-   * Whether an operator has ever chosen a mode. `configured: false` means the
-   * platform is running on the FREE *default*, where no trial or subscription
-   * expiry is enforced for anyone — the single most common reason "services keep
-   * working after the trial ends". Read straight from the database (not cached).
+   * Whether an operator has ever chosen a mode, and whether the PAID lock is in
+   * force. `configured` reflects the stored row only; with `locked: true` the
+   * effective `mode` is PAID regardless of it. Read straight from the database
+   * (not cached).
    */
-  async describe(): Promise<{ mode: BillingMode; configured: boolean }> {
+  async describe(): Promise<{
+    mode: BillingMode;
+    configured: boolean;
+    locked: boolean;
+  }> {
     const setting = await this.settings.findOne({
       where: { key: BILLING_MODE_SETTING_KEY },
     });
     const raw = (setting?.value as { mode?: string } | undefined)?.mode;
     const configured = raw === BillingMode.PAID || raw === BillingMode.FREE;
-    return { mode: await this.get(), configured };
+    return {
+      mode: await this.get(),
+      configured,
+      locked: isBillingModeLocked(),
+    };
   }
 
-  /** Loud, one-time boot signal when expiry enforcement is off in production. */
+  /**
+   * One-time boot signal. The platform is locked to PAID, so this only reports
+   * a stored row that disagrees with the lock (a leftover `free` from before the
+   * lock, or no row at all) — informational: the row is ignored while locked.
+   */
   async onModuleInit(): Promise<void> {
-    if (process.env.NODE_ENV !== 'production') return;
+    if (!isBillingModeLocked()) return;
     try {
-      const { mode, configured } = await this.describe();
-      if (mode !== BillingMode.PAID) {
-        this.logger.warn(
-          `Billing mode is FREE${configured ? '' : ' (default — never configured)'}: ` +
-            'trial and subscription expiry are NOT enforced for any clinic. ' +
-            'Switch to PAID (PUT /platform/billing/mode) once ready.',
+      const setting = await this.settings.findOne({
+        where: { key: BILLING_MODE_SETTING_KEY },
+      });
+      const raw = (setting?.value as { mode?: string } | undefined)?.mode;
+      if (raw !== LOCKED_BILLING_MODE) {
+        this.logger.log(
+          `Billing mode is locked to PAID; the stored setting (${raw ?? 'unset'}) is ignored.`,
         );
       }
     } catch (err) {
@@ -105,6 +126,8 @@ export class BillingModeService {
    * cache HIT never touches the database at all, manager or not.
    */
   async get(manager?: EntityManager): Promise<BillingMode> {
+    // PAID-only platform: nothing stored can select FREE (no DB read, no cache).
+    if (isBillingModeLocked()) return LOCKED_BILLING_MODE;
     const now = Date.now();
     if (this.cached && now - this.cached.at < BillingModeService.CACHE_TTL_MS) {
       return this.cached.mode;
@@ -119,8 +142,15 @@ export class BillingModeService {
     return (await this.get(manager)) === BillingMode.PAID;
   }
 
-  /** Super-admin switch. Upserts the setting and refreshes the cache. */
+  /**
+   * Upserts the setting and refreshes the cache. While the PAID lock is in force
+   * FREE is refused (409) for EVERY caller — HTTP, seeds, scripts — so no path
+   * can reopen the platform; PAID is accepted (it changes nothing effective).
+   */
   async set(mode: BillingMode): Promise<{ mode: BillingMode }> {
+    if (mode !== LOCKED_BILLING_MODE && isBillingModeLocked()) {
+      throw billingModeLockedError();
+    }
     let setting = await this.settings.findOne({
       where: { key: BILLING_MODE_SETTING_KEY },
     });
@@ -163,6 +193,7 @@ export class BillingModeService {
    * not write, so a rolled-back activation never leaves a stale cache behind.
    */
   adoptCommitted(mode: BillingMode): void {
+    if (mode !== LOCKED_BILLING_MODE && isBillingModeLocked()) return;
     this.cached = { mode, at: Date.now() };
     this.accessCache.invalidateAll();
   }
@@ -179,4 +210,13 @@ export class BillingModeService {
         ? BillingMode.FREE
         : DEFAULT_BILLING_MODE;
   }
+}
+
+/** The one refusal for any attempt to leave PAID mode. */
+export function billingModeLockedError(): AppError {
+  return new AppError(ErrorCode.CONFLICT, {
+    message:
+      'The platform operates in PAID mode only; switching it to FREE is disabled. To give one clinic free access, grant it a free-access override instead.',
+    publicContext: { billingModeLocked: true },
+  });
 }

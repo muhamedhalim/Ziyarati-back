@@ -76,14 +76,17 @@ describe('data classification registry', () => {
   });
 
   it('exposes the lookup helpers', () => {
-    // Exact set: the original pin was ['customers']; the NPHIES tables below (spec 020) are the only additions.
+    // Exact set: the original pin was ['customers']; added since: the NPHIES tables (spec 020) and
+    // `invoices` (spec 021: a zero-rated healthcare VAT invoice freezes the buyer's national ID; the reported document repeats it).
     expect([...tablesHolding('D3')].sort()).toEqual(
       [
         'customers',
         'insurance_coverages',
+        'invoices',
         'nphies_evidence_reencryptions',
         'nphies_exchange_evidence',
         'nphies_practitioner_identities',
+        'zatca_documents',
       ].sort(),
     );
     expect(tablesHolding('D4')).toEqual(

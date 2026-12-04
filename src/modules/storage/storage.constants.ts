@@ -205,6 +205,17 @@ export const REPORT_EXPORT_UPLOAD_POLICY: UploadPolicy = {
   requireExtensionMatch: true,
 };
 
+/**
+ * The signed XML of a reported e-invoice (spec 021), downloaded from the provider by the worker —
+ * never from a client upload.
+ */
+export const ZATCA_XML_UPLOAD_POLICY: UploadPolicy = {
+  name: 'signed e-invoice',
+  allowedTypes: [{ mime: 'application/xml', extensions: ['xml'] }],
+  requireMagicBytes: false,
+  requireExtensionMatch: true,
+};
+
 export function policyAllowsMime(policy: UploadPolicy, mime: string): boolean {
   return policy.allowedTypes.some((t) => t.mime === mime);
 }

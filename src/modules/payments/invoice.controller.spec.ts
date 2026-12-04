@@ -40,6 +40,7 @@ describe('InvoiceController — document routes (T096, T097)', () => {
     res = { status: jest.fn() };
     controller = new InvoiceController(
       invoices as unknown as InvoiceService,
+      {} as never,
       ctx as unknown as TenantContextService,
       storage as unknown as StorageService,
       audit as unknown as InvoiceAuditService,

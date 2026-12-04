@@ -256,6 +256,7 @@ export class ServiceService {
         duration_minutes: dto.durationMinutes,
         pricing_type: dto.pricingType ?? PricingType.FIXED,
         base_price: dto.basePrice,
+        tax_treatment: dto.taxTreatment ?? 'STANDARD',
         is_active: dto.isActive ?? true,
         public_slug: publicSlug,
       });
@@ -305,6 +306,8 @@ export class ServiceService {
       service.duration_minutes = dto.durationMinutes;
     if (dto.pricingType !== undefined) service.pricing_type = dto.pricingType;
     if (dto.basePrice !== undefined) service.base_price = dto.basePrice;
+    if (dto.taxTreatment !== undefined)
+      service.tax_treatment = dto.taxTreatment;
     if (dto.isActive !== undefined) service.is_active = dto.isActive;
     this.applyPromotion(service, dto, await this.isBranchPriced(tenantId, id));
 

@@ -10,6 +10,7 @@ import {
 } from '../../queue/queue.constants';
 import {
   AnalyticsAggregateJob,
+  AnalyticsCreditNoteDocumentJob,
   AnalyticsExportGenerateJob,
   AnalyticsGenerateReportJob,
   AnalyticsInvoiceDocumentJob,
@@ -31,8 +32,11 @@ import { MonthlyReportService } from '../../modules/analytics/monthly-report.ser
 import { AnalyticsRetentionService } from '../../modules/analytics/analytics-retention.service';
 import { BatchResult } from '../../modules/analytics/batch.util';
 import { InvoiceDocumentService } from '../../modules/payments/invoice-document.service';
+import { CreditNoteDocumentService } from '../../modules/payments/credit-note-document.service';
+import { CreditNoteTemplate } from '../../modules/documents/templates/credit-note.template';
 import { DocumentRendererService } from '../../modules/documents/document-renderer.service';
 import { InvoiceTemplate } from '../../modules/documents/templates/invoice.template';
+import { ReceiptTemplate } from '../../modules/documents/templates/receipt.template';
 import { StorageService } from '../../modules/storage/storage.service';
 import { ReportExportService } from '../../modules/report-export/report-export.service';
 import { AccessControlService } from '../../modules/subscription-billing/access-control.service';
@@ -60,6 +64,7 @@ export class AnalyticsProcessor extends WorkerHost {
     private readonly ctx: TenantContextService,
     private readonly authz: WorkerAuthorizationService,
     private readonly invoiceDocuments: InvoiceDocumentService,
+    private readonly creditNotes: CreditNoteDocumentService,
     private readonly renderer: DocumentRendererService,
     private readonly storage: StorageService,
     private readonly reportExport: ReportExportService,
@@ -118,6 +123,14 @@ export class AnalyticsProcessor extends WorkerHost {
       const data = job.data as AnalyticsInvoiceDocumentJob;
       return runInTenantContext(this.ctx, this.authz, job.name, data, () =>
         this.renderInvoiceDocument(data),
+      );
+    }
+
+    if (job.name === JOB.ANALYTICS_CREDIT_NOTE_DOCUMENT) {
+      const data = job.data as AnalyticsCreditNoteDocumentJob;
+      validateJobPayload(job.name, data);
+      return runInTenantContext(this.ctx, this.authz, job.name, data, () =>
+        this.renderCreditNoteDocument(data),
       );
     }
 
@@ -193,21 +206,26 @@ export class AnalyticsProcessor extends WorkerHost {
    */
   private async renderInvoiceDocument(
     data: AnalyticsInvoiceDocumentJob,
-  ): Promise<{ documentKey: string }> {
+  ): Promise<{ documentKey: string } | { skipped: 'awaiting-zatca' }> {
     const documentData = await this.invoiceDocuments.buildDocumentData(
       data.tenantId,
       data.invoiceId,
     );
+    // Without its QR the invoice must not be printed; its arrival asks for a new render.
+    if (documentData.zatca && !documentData.zatca.printable) {
+      return { skipped: 'awaiting-zatca' };
+    }
     const locale = await this.invoiceDocuments.localeFor(data.tenantId);
+    const receipt = data.format === 'receipt';
     const buffer = await this.renderer.render(
-      new InvoiceTemplate(),
+      receipt ? new ReceiptTemplate() : new InvoiceTemplate(),
       documentData,
       locale,
     );
     const stored = await this.storage.upload({
       tenantId: data.tenantId,
       docType: 'invoices',
-      originalName: `${documentData.invoiceNumber}.pdf`,
+      originalName: `${documentData.invoiceNumber}${receipt ? '-receipt' : ''}.pdf`,
       mimeType: 'application/pdf',
       size: buffer.length,
       buffer,
@@ -218,6 +236,38 @@ export class AnalyticsProcessor extends WorkerHost {
       data.tenantId,
       data.invoiceId,
       data.documentVersion,
+      stored.storageKey,
+      data.format,
+    );
+    return { documentKey: stored.storageKey };
+  }
+
+  private async renderCreditNoteDocument(
+    data: AnalyticsCreditNoteDocumentJob,
+  ): Promise<{ documentKey: string } | { skipped: 'awaiting-zatca' }> {
+    const note = await this.creditNotes.buildData(
+      data.tenantId,
+      data.documentId,
+    );
+    if (!note) return { skipped: 'awaiting-zatca' };
+    const buffer = await this.renderer.render(
+      new CreditNoteTemplate(),
+      note.data,
+      await this.invoiceDocuments.localeFor(data.tenantId),
+    );
+    const stored = await this.storage.upload({
+      tenantId: data.tenantId,
+      docType: 'invoices',
+      originalName: `${note.data.invoiceNumber}.pdf`,
+      mimeType: 'application/pdf',
+      size: buffer.length,
+      buffer,
+      quota: 'exempt',
+    });
+    await this.creditNotes.markRendered(
+      data.tenantId,
+      data.documentId,
+      note.qrCodeData,
       stored.storageKey,
     );
     return { documentKey: stored.storageKey };
@@ -302,7 +352,8 @@ export class AnalyticsProcessor extends WorkerHost {
    * (tenant, branch, period_month) unique upsert on the RUN side.
    */
   private async sweepMonthlyReports(template: AnalyticsGenerateReportJob) {
-    const month = template.month ??
+    const month =
+      template.month ??
       previousMonthInZone(DEFAULT_REPORTING_TIMEZONE, new Date());
     let offset = 0;
     let fannedOut = 0;

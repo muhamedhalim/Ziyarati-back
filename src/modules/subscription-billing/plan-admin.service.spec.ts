@@ -623,6 +623,69 @@ describe('PlanAdminService', () => {
   // VER-015 (REQ-PLAN-011) — deactivate must hide the plan from the catalogue
   // WITHOUT affecting existing subscribers (the class's own documented
   // guarantee) — proven here, not assumed.
+  describe('insuranceEnabled — binary plan feature (2026-12-04)', () => {
+    it('create() defaults insurance to OFF and stores an explicit ON', async () => {
+      const base = { name: 'P', price: 10, billingCycle: 'MONTHLY' } as any;
+      await service.create(base);
+      expect(plans.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ insurance_enabled: false }),
+      );
+      await service.create({ ...base, insuranceEnabled: true });
+      expect(plans.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ insurance_enabled: true }),
+      );
+    });
+
+    it('update() switches insurance ON for an IN-USE plan (adds, never removes) and busts the access cache', async () => {
+      plans.findOne.mockResolvedValueOnce(plan({ insurance_enabled: false }));
+      subscriptions.count.mockResolvedValue(3); // in use
+      await service.update('plan-1', { insuranceEnabled: true } as any);
+      expect(plans.save).toHaveBeenCalledWith(
+        expect.objectContaining({ insurance_enabled: true }),
+      );
+      expect(accessCache.invalidateAll).toHaveBeenCalled();
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'platform_admin.plan.update',
+          after: expect.objectContaining({ insuranceEnabled: true }),
+        }),
+      );
+    });
+
+    it('update() refuses switching insurance OFF on an IN-USE plan (422, audited, nothing saved)', async () => {
+      plans.findOne.mockResolvedValueOnce(plan({ insurance_enabled: true }));
+      subscriptions.count.mockResolvedValue(3); // in use
+      await expect(
+        service.update('plan-1', { insuranceEnabled: false } as any),
+      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+      expect(plans.save).not.toHaveBeenCalled();
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'platform_admin.plan.update_rejected',
+        }),
+      );
+    });
+
+    it('update() switches insurance OFF on a plan nobody uses', async () => {
+      plans.findOne.mockResolvedValueOnce(plan({ insurance_enabled: true }));
+      subscriptions.count.mockResolvedValue(0);
+      await service.update('plan-1', { insuranceEnabled: false } as any);
+      expect(plans.save).toHaveBeenCalledWith(
+        expect.objectContaining({ insurance_enabled: false }),
+      );
+    });
+
+    it('re-sending the current OFF value on an in-use plan is not a removal', async () => {
+      plans.findOne.mockResolvedValueOnce(plan({ insurance_enabled: false }));
+      subscriptions.count.mockResolvedValue(3);
+      await service.update('plan-1', {
+        name: 'Renamed',
+        insuranceEnabled: false,
+      } as any);
+      expect(plans.save).toHaveBeenCalled();
+    });
+  });
+
   describe('deactivate — setActive(false) (VER-015 — REQ-PLAN-011)', () => {
     it('deactivating an IN-USE plan is ALLOWED — unlike a term change, availability is never frozen', async () => {
       plans.findOne.mockResolvedValueOnce(plan({ is_active: true }));

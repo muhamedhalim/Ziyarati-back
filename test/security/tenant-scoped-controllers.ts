@@ -118,4 +118,7 @@ export const TENANT_SCOPED_CONTROLLERS: readonly string[] = [
   'WhatsappWebhookController',
   'WorkflowController',
   'WorkingHoursController',
+  'TaxProfileController',
+  'ZatcaDocumentsController',
+  'ZatcaOnboardingController',
 ];

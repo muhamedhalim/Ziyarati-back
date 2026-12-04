@@ -290,7 +290,11 @@ describe('AccessControlService — clinic free trial (rule 3b)', () => {
         getRepository: jest.fn(() => subscriptions),
       } as never;
       await service.isEnforced(CLINIC_A, manager);
-      expect(tenantTrial.getActive).toHaveBeenCalledWith(CLINIC_A, manager);
+      // The trial window travels on the standing read (one `tenants` row).
+      expect(tenantTrial.getAccessState).toHaveBeenCalledWith(
+        CLINIC_A,
+        manager,
+      );
     });
 
     it('isBillableAllowed: a running trial is not blocked by a grace-expired subscription', async () => {

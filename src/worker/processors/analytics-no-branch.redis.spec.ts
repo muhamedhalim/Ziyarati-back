@@ -98,6 +98,7 @@ describe('analytics.generateReport for a tenant with no active branch (real Bull
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
       { permitsAutomation: jest.fn().mockResolvedValue(true) } as never,
     );
     worker = new Worker(

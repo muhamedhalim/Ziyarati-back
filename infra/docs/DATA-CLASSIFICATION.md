@@ -30,18 +30,18 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 221. A table counts under every class it can hold.
+Tables classified: 228. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
 | D0 | 6 |
-| D1 | 71 |
+| D1 | 75 |
 | D2 | 72 |
-| D3 | 5 |
+| D3 | 7 |
 | D4 | 33 |
-| D5 | 43 |
+| D5 | 46 |
 | D6 | 19 |
-| D7 | 9 |
+| D7 | 11 |
 | D8 | 9 |
 
 Never sent outside the boundary by default: D3, D4, D6.
@@ -110,7 +110,14 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `verification_audit_logs` | D7 | staff | Clinic verification audit |
 | `billing_upgrade_requests` | D5 | clinic | Plan upgrade requests |
 | `billing_upgrade_request_events` | D5 | clinic | Upgrade request events |
-| `invoices` | D5 | patient | Patient invoices |
+| `invoices` | D5, D3 | patient | Patient invoices; a VAT invoice freezes the buyer name and, when zero-rated, the national ID (encrypted) |
+| `tenant_tax_profiles` | D1 | clinic | Which tax profile version a clinic is on, and its VAT-invoicing switch |
+| `tenant_tax_profile_versions` | D1, D5 | clinic | Append-only clinic tax identity: VAT and commercial registration numbers, legal name, address |
+| `zatca_connected_accounts` | D1, D5 | clinic | Clinic e-invoicing accounts at the provider: VAT number and provider id |
+| `zatca_devices` | D1 | clinic | Clinic e-invoicing devices; the one-time password is never stored |
+| `zatca_documents` | D5, D3 | patient | Invoices reported to ZATCA: figures, QR code and, encrypted, the document as sent (names the buyer and national ID only when zero-rated); a credit note also keeps its service names and the reason given for it |
+| `zatca_webhook_events` | D7 | clinic | Signed provider deliveries: ids, event type and outcome, never the body |
+| `zatca_document_events` | D7 | clinic | Append-only history of each reported document; codes only |
 | `invoice_items` | D5 | patient | Invoice lines |
 | `payments` | D2, D5 | patient | Patient payments; metadata and failure text can hold payer details |
 | `payment_links` | D5, D6 | patient | Payment link tokens |

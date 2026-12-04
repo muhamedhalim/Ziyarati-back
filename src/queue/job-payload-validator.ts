@@ -62,6 +62,9 @@ const REQUIRED_FIELDS: Partial<Record<string, RequiredFields>> = {
   [JOB.STORAGE_PURGE_ERASURE]: {
     strings: ['tenantId', 'customerId', 'evidenceId'],
   },
+  [JOB.ANALYTICS_CREDIT_NOTE_DOCUMENT]: { strings: ['tenantId', 'documentId'] },
+  [JOB.ZATCA_SUBMIT]: { strings: ['tenantId', 'documentId'] },
+  [JOB.ZATCA_ARTIFACTS]: { strings: ['tenantId', 'documentId'] },
   [JOB.WORKFLOW_RUN]: { strings: ['runId'] },
   [JOB.WORKFLOW_ACTION]: { strings: ['runId'], numbers: ['actionIndex'] },
   [JOB.WEBHOOKS_DELIVER]: { strings: ['webhookDeliveryId'] },

@@ -88,6 +88,11 @@ export const NOT_REACHED: ReadonlyArray<{ table: string; reason: string }> = [
       'Side-effect outbox rows carry a payload, not a tenant column; completed rows age out and pending ones fail once their targets are gone.',
   },
   {
+    table: 'zatca_webhook_events',
+    reason:
+      'Signed provider deliveries carry document ids and an outcome, no tenant column and no body; the sweep removes them after 90 days.',
+  },
+  {
     table: 'usage_report_schedules',
     reason:
       'A platform-operator schedule (recipient emails), not clinic data; it is not keyed by tenant.',

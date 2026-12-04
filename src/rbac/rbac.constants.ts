@@ -212,6 +212,9 @@ export const PERMISSION = {
   REFUNDS_MANAGE: 'refunds.manage',
   INVOICES_READ: 'invoices.read',
   INVOICES_MANAGE: 'invoices.manage',
+  // Tax identity and e-invoicing (spec 021). Seeded by `TaxInvoicing1730188400000`.
+  ZATCA_READ: 'zatca.read',
+  ZATCA_MANAGE: 'zatca.manage',
   SETTLEMENTS_READ: 'settlements.read',
   SETTLEMENTS_MANAGE: 'settlements.manage',
 
@@ -1357,6 +1360,16 @@ export const PERMISSIONS: PermissionDef[] = [
     module: 'payments',
   },
   {
+    slug: PERMISSION.ZATCA_READ,
+    name: 'Read tax profile and e-invoicing status',
+    module: 'zatca',
+  },
+  {
+    slug: PERMISSION.ZATCA_MANAGE,
+    name: 'Manage tax profile and e-invoicing',
+    module: 'zatca',
+  },
+  {
     slug: PERMISSION.SETTLEMENTS_READ,
     name: 'Read settlements',
     module: 'payments',
@@ -2029,6 +2042,8 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.REFUNDS_MANAGE,
     PERMISSION.INVOICES_READ,
     PERMISSION.INVOICES_MANAGE,
+    PERMISSION.ZATCA_READ,
+    PERMISSION.ZATCA_MANAGE,
     PERMISSION.FINANCE_ANALYTICS_READ,
     PERMISSION.TREASURY_READ,
     PERMISSION.TREASURY_MANAGE,
@@ -2157,6 +2172,7 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.REFUNDS_MANAGE,
     PERMISSION.INVOICES_READ,
     PERMISSION.INVOICES_MANAGE,
+    PERMISSION.ZATCA_READ,
     PERMISSION.FINANCE_ANALYTICS_READ,
     PERMISSION.TREASURY_READ,
     PERMISSION.TREASURY_MANAGE,

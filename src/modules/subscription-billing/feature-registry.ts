@@ -450,6 +450,48 @@ export const RESOURCE_LIMIT_FEATURE: Readonly<
 };
 
 /**
+ * Capabilities a PLAN switches on or off with a boolean column of its own,
+ * instead of the catalog default + `feature_plans` matrix every other
+ * capability uses.
+ *
+ * Insurance (`nphies`) is the one entry (owner decision 2026-12-04): a binary
+ * plan feature with no quota — enabled = the whole NPHIES module with unlimited
+ * use, disabled = blocked. For a clinic whose access comes from a usable
+ * SUBSCRIPTION, `AccessControlService` reads ONLY this column for these keys.
+ * The other grant paths are untouched: an administrative suspension still
+ * outranks it, an admin free-access grant / running trial still admit every
+ * capability, and a super-admin per-feature grant still applies on a plan
+ * without it.
+ */
+export const PLAN_OWNED_FEATURES: Readonly<
+  Partial<Record<FeatureKey, 'insurance_enabled'>>
+> = {
+  [FeatureKey.NPHIES]: 'insurance_enabled',
+};
+
+/** Whether `key` is switched by a plan column (see {@link PLAN_OWNED_FEATURES}). */
+export function isPlanOwnedFeature(key: FeatureKey): boolean {
+  return PLAN_OWNED_FEATURES[key] !== undefined;
+}
+
+/** The plan-owned capabilities a plan row switches ON. */
+export function planOwnedFeaturesOf(
+  plan:
+    | Partial<Record<'insurance_enabled', boolean | null | undefined>>
+    | null
+    | undefined,
+): FeatureKey[] {
+  if (!plan) return [];
+  const out: FeatureKey[] = [];
+  for (const [key, column] of Object.entries(PLAN_OWNED_FEATURES) as Array<
+    [FeatureKey, 'insurance_enabled']
+  >) {
+    if (plan[column] === true) out.push(key);
+  }
+  return out;
+}
+
+/**
  * The count caps that are actually ENFORCED at a domain mutation seam.
  *
  * Every entry in {@link RESOURCE_LIMIT_FEATURE} has a `subscription_plans`

@@ -20,6 +20,10 @@ import {
   InvoiceSource,
   InvoiceStatus,
 } from '../../../entities/enums';
+import {
+  ZATCA_DOCUMENT_STATUSES,
+  type ZatcaDocumentStatus,
+} from '../../../entities/Zatca/ZatcaDocument';
 import { IsNotBefore } from '../../../common/validators/date-range';
 import { CARD_TYPES, type CardType } from '../card-types';
 
@@ -103,7 +107,8 @@ export class QueryInvoicesDto {
   agingBucket?: InvoiceAgingBucket;
 
   @ApiPropertyOptional({
-    description: '`true`: only invoices with a balance due. `false`: only settled ones.',
+    description:
+      '`true`: only invoices with a balance due. `false`: only settled ones.',
   })
   @IsOptional()
   @Transform(({ value }) =>
@@ -178,6 +183,14 @@ export class QueryInvoicesDto {
   @IsISO8601()
   @IsNotBefore('from')
   to?: string;
+
+  @ApiPropertyOptional({
+    enum: ZATCA_DOCUMENT_STATUSES,
+    description: "How the invoice's e-invoice stands.",
+  })
+  @IsOptional()
+  @IsIn(ZATCA_DOCUMENT_STATUSES)
+  zatcaStatus?: ZatcaDocumentStatus;
 
   @ApiPropertyOptional({
     description: 'Page number (1-based).',

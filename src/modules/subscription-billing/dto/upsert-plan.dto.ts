@@ -151,6 +151,15 @@ export class CreatePlanDto {
   @IsObject()
   limitDeclarations?: Record<string, 'unlimited'>;
 
+  @ApiPropertyOptional({
+    description:
+      'Insurance (the NPHIES module: eligibility checks, prior authorizations, claims) — a binary plan feature, not a quota. true = subscribers get the whole module with unlimited use; false = it is blocked for them. Defaults to false. On a plan with active subscribers it can be switched ON (nobody loses anything) but not OFF (422: that would strip a paid entitlement — create a new plan instead).',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  insuranceEnabled?: boolean;
+
   @ApiPropertyOptional({ default: true })
   @IsOptional()
   @IsBoolean()
@@ -176,7 +185,8 @@ export class CreatePlanDto {
 
 /**
  * Update a plan. On a plan that already has active subscribers, only `name`,
- * `isActive` and `limitDeclarations` are honoured — economic terms (price,
+ * `isActive`, `limitDeclarations` and switching `insuranceEnabled` ON are
+ * honoured — economic terms (price,
  * billing cycle, every `maxX` limit, `isCustom`) are immutable (422) to
  * protect existing subscriptions; create a new plan instead. On a plan with
  * no active subscribers, every field is fully editable, including clearing a

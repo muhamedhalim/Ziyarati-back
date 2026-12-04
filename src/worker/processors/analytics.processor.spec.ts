@@ -35,6 +35,7 @@ describe('AnalyticsProcessor', () => {
   let storage: { upload: jest.Mock };
   let reportExport: { generateExport: jest.Mock };
   let access: { permitsAutomation: jest.Mock };
+  let creditNotes: { buildData: jest.Mock; markRendered: jest.Mock };
 
   beforeEach(() => {
     dashboard = { refresh: jest.fn().mockResolvedValue({ ok: true }) };
@@ -71,6 +72,7 @@ describe('AnalyticsProcessor', () => {
       generateExport: jest.fn().mockResolvedValue(undefined),
     };
     access = { permitsAutomation: jest.fn().mockResolvedValue(true) };
+    creditNotes = { buildData: jest.fn(), markRendered: jest.fn() };
     processor = new AnalyticsProcessor(
       dashboard as unknown as DashboardMetricService,
       daily as unknown as DailyReportService,
@@ -81,6 +83,7 @@ describe('AnalyticsProcessor', () => {
       new TenantContextService(),
       { assertAuthorized: jest.fn().mockResolvedValue(undefined) } as any,
       invoiceDocuments as unknown as InvoiceDocumentService,
+      creditNotes as never,
       renderer as unknown as DocumentRendererService,
       storage as unknown as StorageService,
       reportExport as unknown as ReportExportService,
@@ -272,7 +275,11 @@ describe('AnalyticsProcessor', () => {
    * (prod job ids analytics-daily-<tenant>-<date>, 2026-10-14 … 2026-10-21).
    */
   it('generateReport per-tenant daily for a tenant with no active branch completes as a recorded skip', async () => {
-    const skipped = { generated: [], failed: [], skipped: 'no_active_branches' };
+    const skipped = {
+      generated: [],
+      failed: [],
+      skipped: 'no_active_branches',
+    };
     daily.generate.mockResolvedValueOnce(skipped);
     await expect(
       processor.process({
@@ -288,7 +295,11 @@ describe('AnalyticsProcessor', () => {
   });
 
   it('generateReport per-tenant monthly for a tenant with no active branch completes as a recorded skip', async () => {
-    const skipped = { generated: [], failed: [], skipped: 'no_active_branches' };
+    const skipped = {
+      generated: [],
+      failed: [],
+      skipped: 'no_active_branches',
+    };
     monthly.generate.mockResolvedValueOnce(skipped);
     await expect(
       processor.process({
@@ -299,7 +310,9 @@ describe('AnalyticsProcessor', () => {
   });
 
   it('generateReport still throws a real (transient) error so BullMQ retries and, if exhausted, records it as failed', async () => {
-    daily.generate.mockRejectedValueOnce(new Error('connect ECONNREFUSED 10.0.0.1:5432'));
+    daily.generate.mockRejectedValueOnce(
+      new Error('connect ECONNREFUSED 10.0.0.1:5432'),
+    );
     await expect(
       processor.process({
         name: JOB.ANALYTICS_GENERATE_REPORT,
@@ -396,6 +409,7 @@ describe('AnalyticsProcessor', () => {
         'inv-1',
         2,
         't1/invoices/x.pdf',
+        undefined,
       );
       expect(res).toEqual({ documentKey: 't1/invoices/x.pdf' });
       expect(daily.generate).not.toHaveBeenCalled();
@@ -429,6 +443,47 @@ describe('AnalyticsProcessor', () => {
         't1',
         expect.objectContaining({ date: '2026-07-01' }),
         { skipWhenNoActiveBranches: true },
+      );
+    });
+  });
+
+  describe('e-invoicing documents (spec 021)', () => {
+    const job = (name: string, data: object) =>
+      processor.process({ name, data } as never);
+
+    it('does not render an invoice that still waits for its QR', async () => {
+      invoiceDocuments.buildDocumentData.mockResolvedValue({
+        invoiceNumber: 'INV-1',
+        zatca: { printable: false },
+      });
+      await expect(
+        job(JOB.ANALYTICS_INVOICE_DOCUMENT, {
+          tenantId: 't1',
+          invoiceId: 'i1',
+          documentVersion: 1,
+        }),
+      ).resolves.toEqual({ skipped: 'awaiting-zatca' });
+      expect(renderer.render).not.toHaveBeenCalled();
+    });
+
+    it('renders a credit note once it may be printed, and not before', async () => {
+      const data = { tenantId: 't1', documentId: 'n1' };
+      creditNotes.buildData.mockResolvedValueOnce(null);
+      await expect(
+        job(JOB.ANALYTICS_CREDIT_NOTE_DOCUMENT, data),
+      ).resolves.toEqual({ skipped: 'awaiting-zatca' });
+      expect(renderer.render).not.toHaveBeenCalled();
+
+      creditNotes.buildData.mockResolvedValueOnce({
+        data: { invoiceNumber: 'CN-1' },
+        qrCodeData: 'QR',
+      });
+      await job(JOB.ANALYTICS_CREDIT_NOTE_DOCUMENT, data);
+      expect(creditNotes.markRendered).toHaveBeenCalledWith(
+        't1',
+        'n1',
+        'QR',
+        't1/invoices/x.pdf',
       );
     });
   });

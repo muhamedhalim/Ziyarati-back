@@ -7,11 +7,13 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   DeleteDateColumn,
+  Unique,
 } from 'typeorm';
 import { Tenant } from './Tenant';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
 
 @Entity('branches')
+@Unique('UQ_branches_id_tenant', ['id', 'tenant'])
 @Index(['tenant'])
 export class Branch {
   @PrimaryGeneratedColumn('uuid')

@@ -440,6 +440,149 @@ describe('AccessControlService', () => {
     });
   });
 
+  // ───────────── Insurance: a binary plan feature (2026-12-04) ─────────────
+
+  describe('Insurance (NPHIES) is the plan on/off switch', () => {
+    const insuredSub = {
+      ...activeSub,
+      plan: { id: 'plan-1', insurance_enabled: true },
+    };
+    const uninsuredSub = {
+      ...activeSub,
+      plan: { id: 'plan-1', insurance_enabled: false },
+    };
+
+    beforeEach(() => billingMode.isPaidMode.mockResolvedValue(true));
+
+    it('plan ON: allowed through the subscription, no quota of its own', async () => {
+      subscriptions.findOne.mockResolvedValue(insuredSub);
+      const d = await service.resolve('t1', FeatureKey.NPHIES);
+      expect(d.allowed).toBe(true);
+      expect(d.source).toBe(AccessSource.ACTIVE_SUBSCRIPTION);
+      expect(d.planFeatures).toEqual([FeatureKey.NPHIES]);
+    });
+
+    it('plan ON wins over the catalog default (nphies is default-off)', async () => {
+      subscriptions.findOne.mockResolvedValue(insuredSub);
+      definitions.find.mockResolvedValue([
+        { feature_key: FeatureKey.NPHIES, default_enabled: false },
+      ]);
+      expect((await service.resolve('t1', FeatureKey.NPHIES)).allowed).toBe(
+        true,
+      );
+    });
+
+    it('plan OFF: denied as "not in plan", and the matrix cannot re-open it', async () => {
+      subscriptions.findOne.mockResolvedValue(uninsuredSub);
+      // A stale feature_plans row naming this plan must not count: the column
+      // is the only authority for a plan-owned capability.
+      featurePlans.find.mockResolvedValue([
+        { feature_key: FeatureKey.NPHIES, plan_id: 'plan-1' },
+      ]);
+      definitions.find.mockResolvedValue([
+        { feature_key: FeatureKey.NPHIES, default_enabled: true },
+      ]);
+      const d = await service.resolve('t1', FeatureKey.NPHIES);
+      expect(d.allowed).toBe(false);
+      expect(d.notInPlan).toBe(true);
+    });
+
+    it('a legacy plan row with no column reads as OFF', async () => {
+      subscriptions.findOne.mockResolvedValue(activeSub);
+      expect((await service.resolve('t1', FeatureKey.NPHIES)).allowed).toBe(
+        false,
+      );
+    });
+
+    it('the plan switch touches nothing else', async () => {
+      subscriptions.findOne.mockResolvedValue(uninsuredSub);
+      expect(
+        (await service.resolve('t1', FeatureKey.APPOINTMENTS)).allowed,
+      ).toBe(true);
+    });
+
+    it('plan OFF + a super-admin per-clinic grant: still allowed (rule 5 kept)', async () => {
+      subscriptions.findOne.mockResolvedValue(uninsuredSub);
+      featureFlags.getStates.mockResolvedValue(granted(FeatureKey.NPHIES));
+      const d = await service.resolve('t1', FeatureKey.NPHIES);
+      expect(d.allowed).toBe(true);
+      expect(d.source).toBe(AccessSource.FEATURE_OVERRIDE);
+    });
+
+    it('plan ON but the feature is administratively suspended: denied', async () => {
+      subscriptions.findOne.mockResolvedValue(insuredSub);
+      featureFlags.getStates.mockResolvedValue(
+        new Map<string, FlagState>([
+          [
+            FeatureKey.NPHIES,
+            {
+              granted: false,
+              suspended: true,
+              source: FeatureFlagSource.PLATFORM_ADMIN,
+            },
+          ],
+        ]),
+      );
+      expect((await service.resolve('t1', FeatureKey.NPHIES)).allowed).toBe(
+        false,
+      );
+    });
+
+    it('plan ON but the subscription is SUSPENDED: denied', async () => {
+      subscriptions.findOne.mockResolvedValue({
+        ...insuredSub,
+        status: SubscriptionStatus.SUSPENDED,
+      });
+      expect((await service.resolve('t1', FeatureKey.NPHIES)).allowed).toBe(
+        false,
+      );
+    });
+
+    it('plan ON but the subscription lapsed (grace expired): denied', async () => {
+      subscriptions.findOne.mockResolvedValue({
+        ...insuredSub,
+        status: SubscriptionStatus.GRACE_EXPIRED,
+        ends_at: longAgo,
+      });
+      const d = await service.resolve('t1', FeatureKey.NPHIES);
+      expect(d.allowed).toBe(false);
+      expect(d.lapsed).toBe(true);
+    });
+
+    it('plan ON but the clinic is suspended (standing): denied', async () => {
+      subscriptions.findOne.mockResolvedValue(insuredSub);
+      standing.approvalStatus = TenantApprovalStatus.SUSPENDED;
+      const d = await service.resolve('t1', FeatureKey.NPHIES);
+      expect(d.allowed).toBe(false);
+      expect(d.tenantBlock).toBeDefined();
+    });
+
+    it('admin free access admits NPHIES whatever the plan says (rule 3 unchanged)', async () => {
+      subscriptions.findOne.mockResolvedValue(uninsuredSub);
+      overrides.getActive.mockResolvedValue({ ends_at: future });
+      const d = await service.resolve('t1', FeatureKey.NPHIES);
+      expect(d.allowed).toBe(true);
+      expect(d.source).toBe(AccessSource.ADMIN_FREE_ACCESS);
+    });
+
+    it('admin free access does NOT outrank a SUSPENDED subscription', async () => {
+      subscriptions.findOne.mockResolvedValue({
+        ...insuredSub,
+        status: SubscriptionStatus.SUSPENDED,
+      });
+      overrides.getActive.mockResolvedValue({ ends_at: future });
+      expect((await service.resolve('t1', FeatureKey.NPHIES)).allowed).toBe(
+        false,
+      );
+    });
+
+    it('no subscription at all: denied', async () => {
+      expect((await service.resolve('t1', FeatureKey.NPHIES)).allowed).toBe(
+        false,
+      );
+    });
+  });
+
   // ─────────────────────────── Suspension ────────────────────────────────
 
   describe('administrative suspension', () => {
@@ -1145,8 +1288,25 @@ describe('AccessControlService', () => {
       expect(await service.isEnforced('t1')).toBe(false);
 
       billingMode.isPaidMode.mockResolvedValue(true);
-      overrides.hasActive.mockResolvedValue(true);
+      overrides.getActive.mockResolvedValue({ ends_at: future });
       expect(await service.isEnforced('t1')).toBe(false);
+    });
+
+    /**
+     * Requirement 3 (2026-12-04): an admin free-access grant must not hide a
+     * SUSPENDED subscription. Enforcement already denied it (GAP-10); the
+     * tenant-wide usage view used to report it unmetered via a fast path that
+     * never read the subscription.
+     */
+    it('a free-access grant does not make a SUSPENDED clinic read as unmetered', async () => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      overrides.getActive.mockResolvedValue({ ends_at: future });
+      subscriptions.findOne.mockResolvedValue({
+        ...activeSub,
+        status: SubscriptionStatus.SUSPENDED,
+      });
+      expect(await service.isEnforced('t1')).toBe(true);
+      expect((await service.resolve('t1', null)).allowed).toBe(false);
     });
 
     it('is true in paid mode with no override', async () => {
@@ -1219,11 +1379,12 @@ describe('AccessControlService', () => {
       expect(featureFlags.getStates).toHaveBeenCalledWith('t1', manager);
     });
 
-    it('skips the subscription read entirely on the tenant-wide fast path', async () => {
+    it('the tenant-wide answer is the tenant-wide decision (no fast path)', async () => {
       billingMode.isPaidMode.mockResolvedValue(true);
       await service.isEnforced('t1');
-      // PlatformUsageService calls this once PER TENANT across a listing.
-      expect(subscriptions.findOne).not.toHaveBeenCalled();
+      // It reads the subscription (suspension outranks a grant) but never the
+      // per-feature catalog: no capability was named.
+      expect(subscriptions.findOne).toHaveBeenCalled();
       expect(featureFlags.getStates).not.toHaveBeenCalled();
     });
   });

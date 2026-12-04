@@ -47,6 +47,7 @@ const PROVIDERS: Array<[RegExp, string]> = [
   [/(^|\.)api\.anthropic\.com$/i, 'anthropic'],
   [/(^|\.)api\.moyasar\.com$/i, 'moyasar'],
   [/(^|\.)api\.geoapify\.com$/i, 'geoapify'],
+  [/(^|\.)api\.wafeq\.com$/i, 'wafeq'],
 ];
 
 const TIMEOUT_CODES = new Set([

@@ -302,6 +302,7 @@ export class PlanAdminService {
         is_active: dto.isActive ?? true,
         is_custom: dto.isCustom ?? false,
         is_public_free_tier: dto.isPublicFreeTier ?? false,
+        insurance_enabled: dto.insuranceEnabled ?? false,
       }),
     );
     await this.audit.record({
@@ -330,7 +331,34 @@ export class PlanAdminService {
         String(v) !== String(plan[k as keyof SubscriptionPlan]),
     );
 
-    if (changesTerms && (await this.isInUse(id))) {
+    // Insurance is an entitlement, not a priced term: switching it ON for a plan
+    // in use only adds to what its subscribers get, so it stays editable.
+    // Switching it OFF would strip a capability live clinics are paying for —
+    // refused exactly like a frozen term (create a new plan instead).
+    const removesInsurance =
+      dto.insuranceEnabled === false && plan.insurance_enabled === true;
+    const inUse =
+      changesTerms || removesInsurance ? await this.isInUse(id) : false;
+
+    if (removesInsurance && inUse) {
+      await this.audit.record({
+        action: PLATFORM_ADMIN_AUDIT_ACTION.PLAN_UPDATE_REJECTED,
+        userId: this.actorId(),
+        entityType: 'subscription_plan',
+        entityId: id,
+        before,
+        after: {
+          attemptedTerms: { insurance_enabled: false },
+          result: 'rejected: plan is in use',
+        },
+      });
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message:
+          'Insurance cannot be switched off on a plan with active subscribers: they would lose a capability they are paying for. Create a new plan version without insurance instead.',
+      });
+    }
+
+    if (changesTerms && inUse) {
       // FND-015 / AD-14: both success and refusal are recorded — an attempt
       // to change frozen economic terms on an in-use plan is exactly the kind
       // of thing platform support needs visibility into.
@@ -395,6 +423,8 @@ export class PlanAdminService {
     if (dto.isCustom !== undefined) plan.is_custom = dto.isCustom;
     if (dto.isPublicFreeTier !== undefined)
       plan.is_public_free_tier = dto.isPublicFreeTier;
+    if (dto.insuranceEnabled !== undefined)
+      plan.insurance_enabled = dto.insuranceEnabled;
 
     const result = await this.plans.save(plan);
     // `is_active` and the limit columns feed the decision (and the quota
@@ -644,6 +674,7 @@ export class PlanAdminService {
       isActive: plan.is_active,
       isCustom: plan.is_custom,
       isPublicFreeTier: plan.is_public_free_tier,
+      insuranceEnabled: plan.insurance_enabled === true,
     };
   }
 

@@ -15,7 +15,8 @@
  *   - after it, no approved clinic is refused, and each new
  *     window's welcome (the ledger is cleared so it is not swallowed);
  *   - three simultaneous activations produce exactly one;
- *   - rolling back to free and forward again is allowed, and re-stamps nothing.
+ *   - there is no way back to free: the HTTP switch refuses it (409) before and
+ *     after the activation (PAID-only platform, 2026-12-04).
  */
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
@@ -284,8 +285,8 @@ describe('Paid activation (SUB-01) — real guards, real Postgres', () => {
     expect(res.status).toBe(409);
     expect(await mode()).toBe('free');
     expect((await windowOf(windowless.tenantId)).trial_started_at).toBeNull();
-    // Going to free is never blocked.
-    expect((await admin.put('/mode', { mode: 'free' })).status).toBe(200);
+    // PAID-only platform (2026-12-04): free is refused over HTTP too.
+    expect((await admin.put('/mode', { mode: 'free' })).status).toBe(409);
   });
 
   // ─────────────────────────────── readiness ─────────────────────────────── //
@@ -457,25 +458,20 @@ describe('Paid activation (SUB-01) — real guards, real Postgres', () => {
       expect((await readiness()).activation).toEqual(before.activation);
     });
 
-    it('allows rolling back to free and forward again, keeping the windows and the stamp', async () => {
+    it('refuses rolling back to free (PAID-only platform), keeping the mode, the windows and the stamp', async () => {
       const w = await windowOf(windowless.tenantId);
       const stamp = (await readiness()).activation;
 
-      expect((await admin.put('/mode', { mode: 'free' })).status).toBe(200);
-      expect(await mode()).toBe('free');
-      expect(await windowOf(windowless.tenantId)).toEqual(w);
-
-      // Back in free mode the one-time stamp still stops a second activation (it
-      // would restart every window).
-      expect(
-        (await activate((await readiness()).clinics.needingWindow)).status,
-      ).toBe(409);
-      expect(await windowOf(windowless.tenantId)).toEqual(w);
-
-      expect((await admin.put('/mode', { mode: 'paid' })).status).toBe(200);
+      const res = await admin.put('/mode', { mode: 'free' });
+      expect(res.status).toBe(409);
       expect(await mode()).toBe('paid');
       expect(await windowOf(windowless.tenantId)).toEqual(w);
       expect((await readiness()).activation).toEqual(stamp);
+
+      // Re-asserting paid stays harmless.
+      expect((await admin.put('/mode', { mode: 'paid' })).status).toBe(200);
+      expect(await mode()).toBe('paid');
+      expect(await windowOf(windowless.tenantId)).toEqual(w);
     });
   });
 

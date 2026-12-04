@@ -7,6 +7,7 @@ import { NphiesProviderProfile } from '../../../entities/Nphies/NphiesProviderPr
 import { AccessControlService } from '../../subscription-billing/access-control.service';
 import { FeatureFlagService } from '../../subscription-billing/feature-flag.service';
 import { FeatureKey } from '../../subscription-billing/feature-registry';
+import { AccessSource } from '../../subscription-billing/tenant-access-decision';
 import { isObaSafeIdentifier } from '../fhir/__fixtures__/synthetic-identifiers';
 import { NPHIES_PROCESS_SETTINGS } from './nphies-gateway.factory';
 import type { NphiesProcessSettings } from './nphies-gateway.factory';
@@ -191,10 +192,17 @@ export class TransmitGuardService {
       tenantId,
       FeatureKey.NPHIES,
     );
-    const flagOn = await this.featureFlags.isGranted(
-      tenantId,
-      FeatureKey.NPHIES,
-    );
+    // The tenant switch is on when a super admin granted NPHIES to this clinic,
+    // OR when the clinic's own paid plan includes Insurance
+    // (`subscription_plans.insurance_enabled`, owner decision 2026-12-04): the
+    // plan toggle IS the super admin's per-plan grant, so a subscriber needs no
+    // second, per-clinic grant. Under a subscription the decision only admits
+    // NPHIES when that column is on. Trial, admin free access and the retained
+    // FREE mode still need the explicit grant here, as before.
+    const flagOn =
+      (entitlement.allowed === true &&
+        entitlement.source === AccessSource.ACTIVE_SUBSCRIPTION) ||
+      (await this.featureFlags.isGranted(tenantId, FeatureKey.NPHIES));
     const cred = await this.credentials.findOne({
       where: { tenantId, providerProfileId, state: 'ACTIVE' },
     });

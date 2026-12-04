@@ -57,4 +57,48 @@ export class InvoiceItem {
     transformer: decimalTransformer,
   })
   total_price!: number;
+
+  // ── VAT (spec 021). NULL on an invoice without VAT figures. ──────────────
+
+  @Column({ type: 'int', nullable: true })
+  line_no?: number | null;
+
+  /** S = standard rated, Z = zero rated. */
+  @Column({ type: 'char', length: 1, nullable: true })
+  tax_category?: string | null;
+
+  /** Basis points: 1500 = 15 %. */
+  @Column({ type: 'int', nullable: true })
+  tax_rate_bp?: number | null;
+
+  @Column({ type: 'varchar', length: 24, nullable: true })
+  exemption_reason?: string | null;
+
+  /** This line's share of the invoice total, VAT included. Differs from `total_price` when the lines missed the total. */
+  @Column({
+    type: 'decimal',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  allocated_gross_amount?: number | null;
+
+  @Column({
+    type: 'decimal',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  net_amount?: number | null;
+
+  @Column({
+    type: 'decimal',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  tax_amount?: number | null;
 }

@@ -96,6 +96,13 @@ export interface TenantAccessDecision {
   subscriptionId?: string;
   /** Present only when `source === ACTIVE_SUBSCRIPTION`. */
   planId?: string;
+  /**
+   * Present only when `source === ACTIVE_SUBSCRIPTION`: the plan-owned
+   * capabilities (`PLAN_OWNED_FEATURES`, e.g. Insurance/NPHIES) that the
+   * deciding plan switches ON. A plan-owned capability absent from this list is
+   * not in the plan, whatever the catalog default or `feature_plans` say.
+   */
+  planFeatures?: readonly FeatureKey[];
   quotaPolicy: QuotaPolicy;
   /** Present only when `source === FEATURE_OVERRIDE`. */
   grantedVia?: GrantProvenance;

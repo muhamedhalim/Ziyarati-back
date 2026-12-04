@@ -174,6 +174,10 @@ export const RISK_OVERRIDES: Partial<Record<PermissionSlug, RiskLevel>> = {
   [PERMISSION.NPHIES_SETTINGS_MANAGE]: 'high', // credentials and mappings
   [PERMISSION.NPHIES_EVIDENCE_READ]: 'critical', // exact submitted message bytes (PHI)
   [PERMISSION.PLATFORM_SUPPORT_NPHIES_READ_DIAGNOSTICS]: 'critical', // cross-tenant, reserved
+
+  // Tax identity and e-invoicing (spec 021): the seller's tax registration.
+  [PERMISSION.ZATCA_READ]: 'medium',
+  [PERMISSION.ZATCA_MANAGE]: 'high',
 };
 
 // ---------------------------------------------------------------------------

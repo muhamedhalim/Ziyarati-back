@@ -1210,6 +1210,50 @@ export const validate = (config: Record<string, unknown>) => {
     NPHIES_EVIDENCE_KMS_KEY_ID_PREVIOUS: Joi.string().allow('', null),
     NPHIES_EVIDENCE_LOCAL_KEK: Joi.string().allow('', null),
     NPHIES_EVIDENCE_LOCAL_KEK_PREVIOUS: Joi.string().allow('', null),
+
+    // ── ZATCA e-invoicing through Wafeq (spec 021) ────────────────────────────
+    // `WAFEQ_ZATCA_MODE` is the most this deployment may do; `disabled` contacts nothing. Key
+    // prefixes and the API base are checked after validation, where no value is ever echoed.
+    WAFEQ_ZATCA_MODE: Joi.string()
+      .valid('disabled', 'simulation', 'simulation_and_production')
+      .empty('')
+      .default('disabled'),
+    WAFEQ_ZATCA_API_BASE: Joi.string().allow('', null),
+    WAFEQ_ZATCA_SIMULATION_API_KEY: Joi.string().allow('', null),
+    WAFEQ_ZATCA_PRODUCTION_API_KEY: Joi.string().allow('', null),
+    WAFEQ_ZATCA_ORGANIZATION_ID: Joi.string().allow('', null),
+    // Webhook signing secrets, one per environment, with the previous one during a rotation.
+    WAFEQ_ZATCA_WEBHOOK_SECRET_SIMULATION: Joi.string().min(16).allow('', null),
+    WAFEQ_ZATCA_WEBHOOK_SECRET_SIMULATION_PREVIOUS: Joi.string()
+      .min(16)
+      .allow('', null),
+    WAFEQ_ZATCA_WEBHOOK_SECRET_PRODUCTION: Joi.string().min(16).allow('', null),
+    WAFEQ_ZATCA_WEBHOOK_SECRET_PRODUCTION_PREVIOUS: Joi.string()
+      .min(16)
+      .allow('', null),
+    WAFEQ_ZATCA_TIMEOUT_MS: Joi.number()
+      .integer()
+      .min(1000)
+      .max(120000)
+      .empty(''),
+    WAFEQ_ZATCA_REGISTER_TIMEOUT_MS: Joi.number()
+      .integer()
+      .min(1000)
+      .max(180000)
+      .empty(''),
+    WAFEQ_ZATCA_VALIDATE_BEFORE_REPORT: Joi.string()
+      .valid('true', 'false')
+      .empty(''),
+    WAFEQ_ZATCA_RATE_LIMIT_PER_MIN: Joi.number()
+      .integer()
+      .min(1)
+      .max(6000)
+      .empty(''),
+    WAFEQ_ZATCA_REPORTING_ALERT_HOURS: Joi.number()
+      .integer()
+      .min(1)
+      .max(23)
+      .empty(''),
   });
 
   const { error, value } = schema.validate(config, {
@@ -1292,6 +1336,91 @@ export const validate = (config: Record<string, unknown>) => {
       `❌ Env validation error: NPHIES_EVIDENCE_LOCAL_KEK is for development only; production evidence ` +
         `must be wrapped by KMS (NPHIES_EVIDENCE_KMS_KEY_ID).`,
     );
+  }
+
+  // ── ZATCA (Wafeq) environment fail-fasts (spec 021, plan §D.2) ────────────
+  // A document filed in the wrong tax environment cannot be removed, so a production key may
+  // exist only where production is both allowed and running. Names only, never values.
+  {
+    const mode = String(value.WAFEQ_ZATCA_MODE);
+    const isProductionRuntime = value.NODE_ENV === 'production';
+    const simulationKey = String(
+      value.WAFEQ_ZATCA_SIMULATION_API_KEY ?? '',
+    ).trim();
+    const productionKey = String(
+      value.WAFEQ_ZATCA_PRODUCTION_API_KEY ?? '',
+    ).trim();
+    const problems: string[] = [];
+    if (mode === 'simulation_and_production' && !isProductionRuntime) {
+      problems.push(
+        'WAFEQ_ZATCA_MODE=simulation_and_production requires NODE_ENV=production',
+      );
+    }
+    if (
+      productionKey &&
+      !(mode === 'simulation_and_production' && isProductionRuntime)
+    ) {
+      problems.push(
+        'WAFEQ_ZATCA_PRODUCTION_API_KEY may only be set with NODE_ENV=production and WAFEQ_ZATCA_MODE=simulation_and_production',
+      );
+    }
+    if (productionKey && !productionKey.startsWith('zatca_live_')) {
+      problems.push(
+        'WAFEQ_ZATCA_PRODUCTION_API_KEY must start with "zatca_live_"',
+      );
+    }
+    if (simulationKey.startsWith('zatca_live_')) {
+      problems.push('WAFEQ_ZATCA_SIMULATION_API_KEY holds a live key');
+    }
+    const secrets = (environment: 'SIMULATION' | 'PRODUCTION') =>
+      ['', '_PREVIOUS']
+        .map((suffix) =>
+          String(
+            value[`WAFEQ_ZATCA_WEBHOOK_SECRET_${environment}${suffix}`] ?? '',
+          ).trim(),
+        )
+        .filter(Boolean);
+    const live = secrets('PRODUCTION');
+    if (
+      live.length > 0 &&
+      !(mode === 'simulation_and_production' && isProductionRuntime)
+    ) {
+      problems.push(
+        'WAFEQ_ZATCA_WEBHOOK_SECRET_PRODUCTION may only be set with NODE_ENV=production and WAFEQ_ZATCA_MODE=simulation_and_production',
+      );
+    }
+    if (secrets('SIMULATION').some((secret) => live.includes(secret))) {
+      problems.push(
+        'The simulation and production webhook secrets must be different',
+      );
+    }
+    // The API key travels to this address.
+    const apiBase = String(value.WAFEQ_ZATCA_API_BASE ?? '').trim();
+    if (apiBase) {
+      let url: URL | undefined;
+      try {
+        url = new URL(apiBase);
+      } catch {
+        url = undefined;
+      }
+      const loopback =
+        !!url && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+      const acceptable =
+        !!url &&
+        !url.username &&
+        !url.password &&
+        (isProductionRuntime
+          ? url.protocol === 'https:' && url.hostname === 'api.wafeq.com'
+          : url.protocol === 'https:' || loopback);
+      if (!acceptable) {
+        problems.push(
+          'WAFEQ_ZATCA_API_BASE must be an https URL (api.wafeq.com in production; http only for loopback outside it)',
+        );
+      }
+    }
+    if (problems.length > 0) {
+      throw new Error(`❌ Env validation error: ${problems.join('; ')}.`);
+    }
   }
 
   // ── API documentation gating defaults (ZT-001) ────────────────────────────

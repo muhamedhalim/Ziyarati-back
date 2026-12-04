@@ -82,6 +82,8 @@ export const QUEUE = {
   NPHIES_INBOUND: 'nphies-inbound',
   /** NPHIES sweeps: stuck SENDING, OUTCOME_UNKNOWN re-drive, held-message re-drive, certificate expiry. */
   NPHIES_MAINTENANCE: 'nphies-maintenance',
+  /** E-invoicing (spec 021): filing documents with ZATCA and the sweep that follows them up. Identifier-only payloads. */
+  ZATCA: 'zatca',
 } as const;
 
 export type QueueName = (typeof QUEUE)[keyof typeof QUEUE];
@@ -220,6 +222,8 @@ export const JOB = {
   ANALYTICS_EXPORT_GENERATE: 'analytics.exportGenerate',
   /** Async invoice PDF rendering (S12), on the existing analytics queue. */
   ANALYTICS_INVOICE_DOCUMENT: 'analytics.invoiceDocument',
+  /** The PDF of one credit note (spec 021). */
+  ANALYTICS_CREDIT_NOTE_DOCUMENT: 'analytics.creditNoteDocument',
   /** Evaluates waitlist entries against a freed slot (S9). */
   PLATFORM_WAITLIST_EVALUATE: 'platform.waitlistEvaluate',
   /** Repeatable sweep: expires waitlist offers past their deadline (S9). */
@@ -294,6 +298,10 @@ export const JOB = {
   NPHIES_INBOUND_APPLY: 'nphies.inbound.apply',
   NPHIES_CERT_EXPIRY_SCAN: 'nphies.cert.expiry-scan',
   NPHIES_OUTCOME_UNKNOWN_SWEEP: 'nphies.outcome-unknown.sweep',
+  // E-invoicing (spec 021).
+  ZATCA_SUBMIT: 'zatca.submit',
+  ZATCA_ARTIFACTS: 'zatca.artifacts',
+  ZATCA_RECONCILE: 'zatca.reconcile',
 } as const;
 
 export type JobName = (typeof JOB)[keyof typeof JOB];

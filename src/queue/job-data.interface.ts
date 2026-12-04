@@ -292,6 +292,8 @@ export interface AnalyticsInvoiceDocumentJob extends BaseJobData {
   tenantId: string;
   invoiceId: string;
   documentVersion: number;
+  /** The 80 mm copy, rendered only when asked for. Absent = the A4 invoice. */
+  format?: 'receipt';
 }
 
 /**
@@ -443,4 +445,16 @@ export interface PlatformFreeAccessNoticeJob extends BaseJobData {
    * detected by comparing against the override's CURRENT `ends_at`.
    */
   endsAt?: string;
+}
+
+/** The PDF of one credit note (spec 021). */
+export interface AnalyticsCreditNoteDocumentJob extends BaseJobData {
+  tenantId: string;
+  documentId: string;
+}
+
+/** E-invoicing (spec 021): one document. Identifiers only; everything else is read from the row. */
+export interface ZatcaDocumentJob extends BaseJobData {
+  tenantId: string;
+  documentId: string;
 }

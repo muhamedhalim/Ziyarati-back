@@ -42,6 +42,8 @@ export interface PublicPlan {
   customCycleUnit: CustomCycleUnit | null;
   limits: PublicPlanLimit[];
   features: PublicPlanFeature[];
+  /** Whether the plan includes Insurance (the NPHIES module), with unlimited use. */
+  insuranceEnabled: boolean;
 }
 
 export interface PublicPlanCatalog {
@@ -134,6 +136,7 @@ export class PublicPlansService {
           name: d.name,
           category: d.category,
         })),
+      insuranceEnabled: plan.insurance_enabled === true,
     };
   }
 

@@ -12,6 +12,7 @@ import { InvoiceStatus, PaymentStatus } from '../../entities/enums';
 
 import { GatewayWebhookEvent } from './webhooks/gateway-webhook.types';
 import { refundInvoiceEffect, syncInvoiceBalance } from './invoice-collection';
+import { recordRefundZatcaEffect } from '../zatca/documents/zatca-document.hooks';
 import { recordCompensationRefundDeduction } from '../staff/compensation/compensation-earning';
 import { TransactionService } from './transaction.service';
 import { SettlementAdjustmentService } from './settlement-adjustment.service';
@@ -602,6 +603,10 @@ export class PaymentWebhookService {
         }),
       );
       newRefundId = reconRefund.id;
+      // Spec 021: the second path that completes a refund owes the same credit note.
+      if (linked?.invoiceId) {
+        await recordRefundZatcaEffect(manager, tenantId, reconRefund.id);
+      }
       // Spec 018 (T061): a reconciled gateway refund also leaves gateway clearing.
       await recordRefundMovement(manager, {
         tenantId,

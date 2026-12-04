@@ -81,6 +81,12 @@ const S_PLAN = {
     is_active: { type: 'boolean', example: true },
     is_custom: { type: 'boolean', example: false },
     is_public_free_tier: { type: 'boolean', example: false },
+    insurance_enabled: {
+      type: 'boolean',
+      example: false,
+      description:
+        'Whether the plan includes Insurance (the NPHIES module), with unlimited use.',
+    },
   },
 };
 

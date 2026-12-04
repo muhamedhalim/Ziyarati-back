@@ -1,5 +1,6 @@
 import { recordRefundMovement } from '../treasury/treasury-hooks';
 import { refundInvoiceEffect, syncInvoiceBalance } from './invoice-collection';
+import { recordRefundZatcaEffect } from '../zatca/documents/zatca-document.hooks';
 import { recordCompensationRefundDeduction } from '../staff/compensation/compensation-earning';
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -197,6 +198,8 @@ export class RefundCompletionService {
     // paid amount / payment status from the payments (the one writer).
     if (linkedInvoiceId) {
       await syncInvoiceBalance(m, tenantId, linkedInvoiceId);
+      // Spec 021: a sale given back owes ZATCA a credit note, committed with the refund.
+      await recordRefundZatcaEffect(m, tenantId, refund.id);
     }
 
     // Spec 018 (T061): the refund leaves its treasury account in the SAME transaction

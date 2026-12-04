@@ -105,6 +105,8 @@ import { IntegrationPlatformModule } from './modules/integration-platform/integr
 // AppModule (the API root) — only here.
 import { DocumentsModule } from './modules/documents/documents.module';
 import { StorageModule } from './modules/storage/storage.module';
+import { ZatcaCoreModule } from './modules/zatca/zatca-core.module';
+import { ZatcaProcessor } from './worker/processors/zatca.processor';
 import { IntegrationImportProcessor } from './worker/processors/integration-import.processor';
 import { IntegrationSyncProcessor } from './worker/processors/integration-sync.processor';
 import { IntegrationInboundProcessor } from './worker/processors/integration-inbound.processor';
@@ -210,6 +212,8 @@ const CRITICAL_PROCESSORS = [
   NphiesMaintenanceProcessor,
   NphiesPollProcessor,
   NphiesInboundProcessor,
+  // E-invoicing (spec 021). Idle unless WAFEQ_ZATCA_MODE allows a provider call.
+  ZatcaProcessor,
   PaymentsProcessor,
   PlatformProcessor,
   // T-303: weekly retention sweep (dry run unless RETENTION_SWEEP_APPLY=true).
@@ -365,6 +369,7 @@ const WORKER_PROVIDERS =
     DocumentsModule,
     // T095 (spec 014, US12) — AnalyticsProcessor uploads rendered invoice PDFs.
     StorageModule,
+    ZatcaCoreModule,
     // T160 (spec 014, US9) — PlatformProcessor's waitlistEvaluate/
     // waitlistExpiry branches.
     WaitlistModule,

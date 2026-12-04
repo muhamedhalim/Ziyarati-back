@@ -16,6 +16,16 @@ import { Branch } from '../SaaS-Core/Branch';
 import { StaffProfile } from '../Staff/StaffProfile';
 import { InvoicePaymentStatus, InvoiceSource, InvoiceStatus } from '../enums';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
+import { encryptedJsonTransformer } from '../../common/crypto/encrypted-json.transformer';
+import type { TaxCategoryTotal } from '../../modules/payments/invoice-tax';
+
+/** Who the invoice was issued to, as the tax document must name them. */
+export interface InvoiceBuyerTaxSnapshot {
+  name: string | null;
+  /** Present only when a zero-rated healthcare line obliges the invoice to state it. */
+  identityType: string | null;
+  identityNumber: string | null;
+}
 
 /** Identity of the parties, frozen on a visit invoice when it is issued. */
 export interface InvoiceSnapshot {
@@ -29,6 +39,8 @@ export interface InvoiceSnapshot {
 
 @Entity('invoices')
 @Unique(['tenant', 'invoice_number'])
+// The target of the e-invoicing documents' (invoice, tenant) foreign key (spec 021).
+@Unique('UQ_invoices_id_tenant', ['id', 'tenant'])
 // A visit has at most ONE live visit/online invoice (hand-made ones are exempt).
 @Index('UQ_invoices_appointment_live', ['tenant', 'appointment'], {
   unique: true,
@@ -180,6 +192,53 @@ export class Invoice {
   @Column({ type: 'jsonb', nullable: true })
   snapshot?: InvoiceSnapshot | null;
 
+  // ── VAT (spec 021). All NULL unless the clinic's VAT invoicing was on at issue; written ONCE
+  // by `applyInvoiceTax`. VAT is inside `total_amount`, never added to it. ─────────────────
+
+  @Column({ type: 'uuid', nullable: true })
+  tax_profile_version_id?: string | null;
+
+  @Column({
+    type: 'decimal',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  taxable_amount?: number | null;
+
+  @Column({
+    type: 'decimal',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  tax_total_amount?: number | null;
+
+  /** `total_amount − taxable_amount − tax_total_amount`: at most a few halalas. */
+  @Column({
+    type: 'decimal',
+    precision: 14,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  payable_rounding_amount?: number | null;
+
+  /** Per VAT category, in halalas. */
+  @Column({ type: 'jsonb', nullable: true })
+  tax_breakdown?: TaxCategoryTotal[] | null;
+
+  /** Encrypted at rest and never selected unless asked for: it can hold a national ID. */
+  @Column({
+    type: 'text',
+    nullable: true,
+    select: false,
+    transformer: encryptedJsonTransformer,
+  })
+  buyer_tax_snapshot?: InvoiceBuyerTaxSnapshot | null;
+
   @CreateDateColumn()
   created_at!: Date;
 
@@ -199,4 +258,11 @@ export class Invoice {
   /** The version `document_key` was actually rendered for. Behind `document_version` = pending. */
   @Column({ type: 'int', nullable: true })
   document_rendered_version?: number | null;
+
+  /** The 80 mm receipt of the same document, rendered only when somebody asks for it. */
+  @Column({ type: 'varchar', nullable: true })
+  receipt_key?: string | null;
+
+  @Column({ type: 'int', nullable: true })
+  receipt_rendered_version?: number | null;
 }

@@ -75,6 +75,7 @@ import { FeatureDefinition } from '../src/entities/SaaS-Core/FeatureDefinition';
 import { FeaturePlan } from '../src/entities/SaaS-Core/FeaturePlan';
 import { Subscription } from '../src/entities/SaaS-Core/Subscription';
 import { SystemSetting } from '../src/entities/System&Lookup/SystemSetting';
+import { isBillingModeLocked } from '../src/modules/subscription-billing/platform-billing.constants';
 import { WhatsappAccount } from '../src/entities/WhatsApp/WhatsappAccount';
 import { MetaConfig } from '../src/modules/whatsapp/meta/meta.config';
 import { MetaGraphClient } from '../src/modules/whatsapp/meta/meta-graph.client';
@@ -290,7 +291,10 @@ async function resolveWhatsappAccess(
   }
 
   const modeRow = await manager.findOne(SystemSetting, { where: { key: BILLING_MODE_SETTING_KEY } });
-  const isPaidMode = (modeRow?.value as { mode?: string } | undefined)?.mode === 'paid';
+  // The platform is locked to PAID (platform-billing.constants): the row only
+  // matters inside a test process.
+  const isPaidMode =
+    isBillingModeLocked() || (modeRow?.value as { mode?: string } | undefined)?.mode === 'paid';
   if (!isPaidMode) {
     return { allowed: true, source: 'PLATFORM_FREE_MODE' };
   }

@@ -2,7 +2,7 @@ import { createHash } from 'crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
 
 import { Invoice } from '../../entities/Payments/Invoice';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
@@ -36,6 +36,20 @@ import {
   type Receivables,
 } from './invoice-queries';
 import { consumeInvoiceUnit } from './invoice-meter';
+import {
+  applyInvoiceTax,
+  isVatInvoicingActive,
+  TAX_CURRENCY,
+} from './apply-invoice-tax';
+import { loadInvoiceZatcaSummary } from '../zatca/documents/zatca-invoice-summary';
+import {
+  loadInvoicePrintState,
+  mayBeOwedToZatca,
+} from '../zatca/documents/zatca-print-state';
+import {
+  cancelDocumentsForVoid,
+  recordInvoiceObligation,
+} from '../zatca/documents/zatca-document.hooks';
 import { loadInvoiceView } from './invoice-view';
 import { CAPTURED_PAYMENT_STATUSES_SQL } from './payment-status-sql';
 import { PAYMENT_PURPOSE } from './payments.constants';
@@ -60,6 +74,22 @@ function isBranchAllowed(scope: BranchScope, branchId: string | null): boolean {
     scope.branchIds === null ||
     (!!branchId && scope.branchIds.includes(branchId))
   );
+}
+
+/** What a VAT invoice cannot be: in another currency, or for nothing. */
+function assertTaxInvoiceable(invoice: Invoice): void {
+  if (invoice.currency !== TAX_CURRENCY) {
+    throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+      message: `A VAT invoice must be in ${TAX_CURRENCY} (this one is in ${invoice.currency})`,
+      publicContext: { reason: 'TAX_CURRENCY' },
+    });
+  }
+  if (!(Number(invoice.total_amount) > 0)) {
+    throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+      message: 'A VAT invoice needs at least one line with an amount',
+      publicContext: { reason: 'TAX_NO_AMOUNT' },
+    });
+  }
 }
 
 @Injectable()
@@ -160,15 +190,30 @@ export class InvoiceService {
     return this.getOne(tenantId, id);
   }
 
-  async addItems(tenantId: string, id: string, dto: AddInvoiceItemsDto) {
-    const invoice = await this.findOne(tenantId, id);
-    if (invoice.status !== InvoiceStatus.DRAFT) {
-      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-        message: `Items can only be added to a DRAFT invoice (status: ${invoice.status})`,
-      });
+  /** The invoice, row-locked: issuing it and changing its lines must not overlap. */
+  private async lockOne(
+    manager: EntityManager,
+    tenantId: string,
+    id: string,
+  ): Promise<Invoice> {
+    const invoice = await manager.getRepository(Invoice).findOne({
+      where: { id, tenant: { id: tenantId } },
+      lock: { mode: 'pessimistic_write', tables: ['invoices'] },
+    });
+    if (!invoice) {
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Invoice not found' });
     }
+    return invoice;
+  }
 
+  async addItems(tenantId: string, id: string, dto: AddInvoiceItemsDto) {
     await this.dataSource.transaction(async (manager) => {
+      const invoice = await this.lockOne(manager, tenantId, id);
+      if (invoice.status !== InvoiceStatus.DRAFT) {
+        throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+          message: `Items can only be added to a DRAFT invoice (status: ${invoice.status})`,
+        });
+      }
       await this.itemsService.addItems(tenantId, id, dto.items, manager);
       await this.itemsService.recalcTotal(tenantId, id, manager);
     });
@@ -178,16 +223,27 @@ export class InvoiceService {
 
   /** DRAFT → OPEN. Stamps `issued_at`, freezes the invoice for payment, and triggers T095's document render. */
   async finalize(tenantId: string, id: string) {
-    const invoice = await this.findOne(tenantId, id);
-    if (invoice.status !== InvoiceStatus.DRAFT) {
-      throw new AppError(ErrorCode.CONFLICT, {
-        message: `Invoice is already ${invoice.status}`,
-      });
-    }
-    invoice.status = InvoiceStatus.OPEN;
-    invoice.issued_at = new Date();
-    await this.invoices.save(invoice);
-    await this.triggerDocumentRender(tenantId, invoice);
+    await this.dataSource.transaction(async (manager) => {
+      const invoice = await this.lockOne(manager, tenantId, id);
+      if (invoice.status !== InvoiceStatus.DRAFT) {
+        throw new AppError(ErrorCode.CONFLICT, {
+          message: `Invoice is already ${invoice.status}`,
+        });
+      }
+      const issuedAt = new Date();
+      if (await isVatInvoicingActive(manager, tenantId, issuedAt)) {
+        assertTaxInvoiceable(invoice);
+      }
+      await manager
+        .getRepository(Invoice)
+        .update(
+          { id, tenant: { id: tenantId } },
+          { status: InvoiceStatus.OPEN, issued_at: issuedAt },
+        );
+      await applyInvoiceTax(manager, tenantId, id);
+      await recordInvoiceObligation(manager, tenantId, id);
+    });
+    await this.triggerDocumentRender(tenantId, await this.findOne(tenantId, id));
     return this.getOne(tenantId, id);
   }
 
@@ -215,18 +271,43 @@ export class InvoiceService {
     tenantId: string,
     id: string,
     scope?: BranchScope,
+    format: 'a4' | 'receipt' = 'a4',
   ): Promise<
     | { state: 'draft' }
-    | { state: 'pending' }
+    | { state: 'pending'; zatca?: { status: string; reason: string | null } }
     | { state: 'ready'; documentKey: string }
   > {
     const invoice = await this.findOne(tenantId, id, scope);
     if (invoice.status === InvoiceStatus.DRAFT) return { state: 'draft' };
-    if (
-      invoice.document_key &&
-      invoice.document_rendered_version === invoice.document_version
-    ) {
-      return { state: 'ready', documentKey: invoice.document_key };
+    // An invoice owed to ZATCA is not handed out before it has its QR code (spec 021), even if
+    // an older rendering exists.
+    if (mayBeOwedToZatca(invoice)) {
+      const zatca = await loadInvoicePrintState(
+        this.dataSource.manager,
+        tenantId,
+        id,
+      );
+      if (zatca && !zatca.printable) {
+        return {
+          state: 'pending',
+          zatca: { status: zatca.status, reason: zatca.reason },
+        };
+      }
+    }
+    const [key, rendered] =
+      format === 'receipt'
+        ? [invoice.receipt_key, invoice.receipt_rendered_version]
+        : [invoice.document_key, invoice.document_rendered_version];
+    if (key && rendered === invoice.document_version) {
+      return { state: 'ready', documentKey: key };
+    }
+    // The A4 document is rendered as invoices change; a receipt only on request.
+    if (format === 'receipt') {
+      await this.queue.enqueueInvoiceReceipt({
+        tenantId,
+        invoiceId: id,
+        documentVersion: invoice.document_version,
+      });
     }
     return { state: 'pending' };
   }
@@ -387,6 +468,8 @@ export class InvoiceService {
       const timezone = await queryReportingTimezone(m, tenantId);
       await assertFinancialDateOpen(m, tenantId, todayInZone(timezone), 'refuse');
 
+      await cancelDocumentsForVoid(m, tenantId, id, args.actorUserId);
+
       // A still-open online attempt must not stay payable on a void invoice.
       await m.query(
         `UPDATE "payments"
@@ -462,7 +545,10 @@ export class InvoiceService {
     if (!isBranchAllowed(scope, view.branchId)) {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Invoice not found' });
     }
-    return view;
+    return {
+      ...view,
+      zatca: await loadInvoiceZatcaSummary(this.dataSource.manager, tenantId, id),
+    };
   }
 
   /** A patient's invoiced / paid / outstanding totals with their invoice and payment history. */

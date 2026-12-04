@@ -100,6 +100,18 @@ export class SubscriptionPlan {
   @Column({ type: 'jsonb', nullable: true })
   limit_declarations?: Record<string, 'unlimited'> | null;
 
+  /**
+   * Insurance (the NPHIES module: eligibility, prior authorization, claims) is a
+   * BINARY plan feature, never a quota: true = a subscriber of this plan has the
+   * whole module with unlimited use; false = every NPHIES route and send is
+   * refused for it. Read by `AccessControlService` as the plan's grant of
+   * `FeatureKey.NPHIES` (see `PLAN_OWNED_FEATURES`). Default false, which is what
+   * every plan granted before this column existed (NPHIES was default-off).
+   * Migration 1730189900000.
+   */
+  @Column({ default: false })
+  insurance_enabled!: boolean;
+
   @Column({ default: true })
   is_active!: boolean;
 

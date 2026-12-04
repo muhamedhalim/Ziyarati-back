@@ -28,6 +28,7 @@ import {
 } from '@nestjs/swagger';
 
 import { InvoiceService } from './invoice.service';
+import { CreditNoteDocumentService } from './credit-note-document.service';
 import {
   InvoiceAuditService,
   INVOICE_AUDIT_ACTION,
@@ -78,6 +79,7 @@ const S_ERROR = {
 export class InvoiceController {
   constructor(
     private readonly invoices: InvoiceService,
+    private readonly creditNotes: CreditNoteDocumentService,
     private readonly ctx: TenantContextService,
     private readonly storage: StorageService,
     private readonly audit: InvoiceAuditService,
@@ -354,7 +356,8 @@ export class InvoiceController {
     summary: 'Get the invoice document (PDF)',
     description:
       '**Protected — `invoices.read`. Clinic active.** T096 (FR-I001, FR-I007, FR-I009, FR-I012). ' +
-      '200 with a short-lived signed URL once rendered; 202 while a render is pending; 409 for a ' +
+      '200 with a short-lived signed URL once rendered; 202 while a render is pending, with ' +
+      '`zatca {status, reason}` while the invoice still waits for its ZATCA QR code; 409 for a ' +
       "DRAFT invoice — nothing to download yet. Another tenant's invoice is a 404, indistinguishable " +
       'from one that does not exist (FR-I008). Recorded to the audit trail (FR-I014).',
   })
@@ -389,11 +392,46 @@ export class InvoiceController {
     @Param('id', ParseUUIDPipe) id: string,
     @Res({ passthrough: true }) res: Response,
   ) {
+    return this.download(id, res, 'a4');
+  }
+
+  @ApiOperation({
+    summary: 'Get the invoice as an 80 mm receipt (PDF)',
+    description:
+      '**Protected — `invoices.read`. Clinic active.** The thermal-printer copy of the invoice, ' +
+      'rendered when first asked for: 202 until it is ready, then 200 with a short-lived signed ' +
+      'URL. The same rules as the A4 document, including no copy before the ZATCA QR code.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'Invoice UUID',
+    type: 'string',
+    format: 'uuid',
+  })
+  @ApiNotFoundResponse({
+    description: 'Invoice not found in this tenant.',
+    schema: S_ERROR,
+  })
+  @ApiConflictResponse({
+    description: 'Invoice is DRAFT — no document to download.',
+    schema: S_ERROR,
+  })
+  @Get(':id/receipt')
+  @RequirePermissions(PERMISSION.INVOICES_READ)
+  async getReceipt(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.download(id, res, 'receipt');
+  }
+
+  private async download(id: string, res: Response, format: 'a4' | 'receipt') {
     const tenantId = this.ctx.requireTenantId();
     const state = await this.invoices.getDocumentState(
       tenantId,
       id,
       await this.branchScope.resolveCurrent(tenantId),
+      format,
     );
 
     if (state.state === 'draft') {
@@ -403,9 +441,70 @@ export class InvoiceController {
     }
     if (state.state === 'pending') {
       res.status(HttpStatus.ACCEPTED);
-      return { status: 'pending' };
+      return {
+        status: 'pending',
+        ...(state.zatca ? { zatca: state.zatca } : {}),
+      };
     }
 
+    const url = await this.storage.getSignedDownloadUrl(
+      state.documentKey,
+      tenantId,
+    );
+    await this.audit.record(
+      INVOICE_AUDIT_ACTION.DOCUMENT_DOWNLOADED,
+      tenantId,
+      id,
+      this.ctx.getUser()?.id,
+    );
+    return { status: 'ready', url };
+  }
+
+  @ApiOperation({
+    summary: 'The credit notes of an invoice',
+    description:
+      '**Protected — `invoices.read`.** E-invoicing credit notes raised by refunds and voids.',
+  })
+  @Get(':id/credit-notes')
+  @RequirePermissions(PERMISSION.INVOICES_READ)
+  async listCreditNotes(@Param('id', ParseUUIDPipe) id: string) {
+    const tenantId = this.ctx.requireTenantId();
+    // Another clinic's or branch's invoice is not found.
+    await this.invoices.findOne(
+      tenantId,
+      id,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
+    return { items: await this.creditNotes.list(tenantId, id) };
+  }
+
+  @ApiOperation({
+    summary: 'A credit note document',
+    description:
+      '**Protected — `invoices.read`.** 200 with a short-lived signed URL once rendered; 202 ' +
+      'while a render is pending, with `zatca {status, reason}` while the note waits for its QR code.',
+  })
+  @Get(':id/credit-notes/:noteId/document')
+  @RequirePermissions(PERMISSION.INVOICES_READ)
+  async getCreditNoteDocument(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('noteId', ParseUUIDPipe) noteId: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const tenantId = this.ctx.requireTenantId();
+    await this.invoices.findOne(
+      tenantId,
+      id,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
+    const state = await this.creditNotes.state(tenantId, id, noteId);
+    if (state.state === 'pending') {
+      res.status(HttpStatus.ACCEPTED);
+      return {
+        status: 'pending',
+        ...(state.zatca ? { zatca: state.zatca } : {}),
+      };
+    }
     const url = await this.storage.getSignedDownloadUrl(
       state.documentKey,
       tenantId,

@@ -353,7 +353,16 @@ export const ERASURE_STEPS: readonly ErasureStep[] = [
     action: 'retain',
     where: `"customerId" = :customer AND "tenantId" = :tenant`,
     reason:
-      'Accounting / tax record. Retention is a legal duty of the clinic; amounts and numbers only, linked to the anonymised patient.',
+      'Accounting / tax record. Retention is a legal duty of the clinic. A VAT invoice keeps the buyer identity frozen on it (name; national ID, encrypted, only where a zero rate requires it).',
+  },
+  {
+    id: 'zatca_documents',
+    table: 'zatca_documents',
+    group: 'retained',
+    action: 'retain',
+    where: `"tenantId" = :tenant AND "invoice_id" IN (SELECT "id" FROM "invoices" WHERE "customerId" = :customer AND "tenantId" = :tenant)`,
+    reason:
+      'Legal hold: invoices and credit notes reported to ZATCA are tax records, kept as sent (encrypted; they name the buyer only when zero-rated). The retention period is for the tax advisor (J10).',
   },
   {
     id: 'payments',
