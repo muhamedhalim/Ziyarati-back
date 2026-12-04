@@ -5,8 +5,9 @@ import {
 } from './webhook-signature';
 
 describe('Standard Webhooks signature', () => {
-  // The published Standard Webhooks example.
-  const secret = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
+  // The published Standard Webhooks example. Not a credential: it is the public test vector from the
+  // specification, and the expected signature below only matches this exact value.
+  const secret = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw'; // gitleaks:allow
   const id = 'msg_p5jXN8AQM9LWM0D4loKWxJek';
   const timestamp = '1614265330';
   const body = Buffer.from('{"test": 2432232314}');

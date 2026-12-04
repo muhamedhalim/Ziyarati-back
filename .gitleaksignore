@@ -118,3 +118,10 @@ fba265167540ac4a95f369d24a9e1822856d488e:tests/load/lab/shim-run.mjs:generic-api
 5bbda30f241681126e1deeadfa9d7da2fa77658c:infra/docs/STAGE-6-REMEDIATION-REPORT.md:aws-access-token:163
 5bbda30f241681126e1deeadfa9d7da2fa77658c:infra/docs/STAGE-6-REMEDIATION-REPORT.md:aws-access-token:181
 5bbda30f241681126e1deeadfa9d7da2fa77658c:infra/docs/STAGE-6-REMEDIATION-REPORT.md:aws-access-token:189
+# Reviewed 2026-12-04 (commit c5cfc8b0, spec 021): three throwaway e2e webhook secrets that base64-decode to
+# "simulation-webhook-secret", "previous-webhook-secret" and "live-webhook-secret-0001", and the public
+# Standard Webhooks example vector. None was ever issued by Wafeq. The code no longer reports them.
+c5cfc8b03525024b81e16a82e0ea5d3e07390df1:src/modules/zatca/webhooks/webhook-signature.spec.ts:generic-api-key:9
+c5cfc8b03525024b81e16a82e0ea5d3e07390df1:test/zatca-submission.e2e-spec.ts:generic-api-key:51
+c5cfc8b03525024b81e16a82e0ea5d3e07390df1:test/zatca-submission.e2e-spec.ts:generic-api-key:52
+c5cfc8b03525024b81e16a82e0ea5d3e07390df1:test/zatca-submission.e2e-spec.ts:generic-api-key:53

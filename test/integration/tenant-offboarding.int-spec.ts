@@ -25,6 +25,7 @@ import {
   type TenantDeletionStep,
 } from '../../src/modules/data-governance/tenant-offboarding.plan';
 import { FINANCE_SPECIFIC, seedFinanceParents } from './support/finance-seed';
+import { ZATCA_SEEDED_TABLES, seedZatcaChain } from './support/zatca-seed';
 import {
   NPHIES_SEEDED_TABLES,
   seedNphiesChain,
@@ -181,6 +182,7 @@ async function seedBoth(): Promise<Seeded> {
     end_at: new Date(day(2).getTime() + 1_800_000),
   });
   for (const w of [a, b]) await seedFinanceParents(w);
+  for (const w of [a, b]) await seedZatcaChain(w);
   // NPHIES (spec 020): a regulatory hold means a clinic WITH NPHIES records can never be offboarded, so only clinic B
   // (the one that must survive) carries a valid chain here, inserted with plain SQL (CHECKs and composite keys).
   // The refusal itself is proven in the dedicated hold test below.
@@ -193,6 +195,7 @@ async function seedBoth(): Promise<Seeded> {
   for (const step of plan) {
     if (step.table === 'tenants' || PLATFORM_SALES.has(step.table)) continue;
     if (NPHIES_SEEDED_TABLES.has(step.table)) continue; // seeded above
+    if (ZATCA_SEEDED_TABLES.has(step.table)) continue; // seeded above
     for (const w of [a, b]) {
       try {
         // An appointment needs its own non-overlapping, well-ordered time slot.

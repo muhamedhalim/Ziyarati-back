@@ -287,7 +287,12 @@
       "clinicMoneyEventsSql()": 5,
       "clinicMoneyEventsSql({ currency: '<>' })": 1,
       "currencySql": 2,
-      "keySql": 1
+      "keySql": 1,
+      "lt": 4,
+      "paymentTenantSql": 1,
+      "platformMoneyEventsSql(args.purposes)": 1,
+      "purposesSql": 2,
+      "refundTenantSql": 1
     },
     "modules/payments/invoice-queries.ts": {
       "ZATCA_OF_INVOICE(`json_build_object('status', z.\"status\", 'reason', z.\"status_reason\")`)": 1,
@@ -335,7 +340,11 @@
       "planMonthlyPriceSql('pl')": 1,
       "r.bucket": 2,
       "step": 2,
-      "usable": 2
+      "usable": 2,
+      "bucketsCte('$3', '$4')": 1,
+      "fromParam": 1,
+      "platformMoneyEventsSql(PLATFORM_REVENUE_PURPOSES)": 1,
+      "toParam": 1
     },
     "modules/platform-finance/marketplace-finance.service.ts": {
       "col": 4,
@@ -348,7 +357,15 @@
       "tail": 2,
       "whereSql": 4,
       "platformMonthStartSql()": 4,
-      "platformMonthStartSql(1)": 1
+      "platformMonthStartSql(1)": 1,
+      "MEASURE_SQL.avg": 1,
+      "MEASURE_SQL.gatewayFee": 1,
+      "MEASURE_SQL.net": 1,
+      "MEASURE_SQL.netAfterRefunds": 1,
+      "MEASURE_SQL.netOfGateway": 1,
+      "MEASURE_SQL.platformFee": 1,
+      "clinicMoneyEventsSql()": 1,
+      "format": 1
     },
     "modules/platform-sales/sales-activity.service.ts": {
       "params.length + 1": 1,

@@ -86,6 +86,8 @@ const PLATFORM_AND_PUBLIC_SURFACES = new Set([
   'subscription-billing/platform-tenant-subscription.controller.ts',
   // The one-time FREE → PAID switch (SUB-01) — RolesGuard, SUPER_ADMIN only.
   'subscription-billing/platform-paid-activation.controller.ts',
+  // E-invoicing operations across clinics (spec 021): super admin only (RolesGuard, MFA step-up to switch).
+  'zatca/platform/zatca-platform.controller.ts',
   'subscription-billing/platform-feature-flag.controller.ts',
   'resource-pricing/platform-resource-catalog.controller.ts',
 
@@ -137,6 +139,9 @@ const PLATFORM_AND_PUBLIC_SURFACES = new Set([
   // unguessable per-session URL token, no tenant principal at all.
   'payments/tap-onboarding-callback.controller.ts',
   'whatsapp/whatsapp-webhook.controller.ts',
+  // Wafeq ZATCA deliveries (spec 021): posted by the provider, authenticated by its signature over the raw
+  // body. A filed document's outcome must be recorded whatever the clinic's billing state is.
+  'zatca/webhooks/zatca-webhook.controller.ts',
   // Phase 11 (US7, T134/T136, spec 014) — a recipient must be able to
   // unsubscribe regardless of the clinic's billing state (see the table
   // above). Bounce/complaint feedback no longer has an HTTP endpoint: it

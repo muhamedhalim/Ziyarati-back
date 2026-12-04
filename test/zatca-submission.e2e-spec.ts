@@ -48,9 +48,12 @@ interface Clinic extends OwnerFixture {
 describe('ZATCA documents (e2e, against the Wafeq simulator)', () => {
   const sim = new WafeqSimulator();
   const stored = new Map<string, string>();
-  const WEBHOOK_SECRET = 'whsec_c2ltdWxhdGlvbi13ZWJob29rLXNlY3JldA==';
-  const OLD_WEBHOOK_SECRET = 'whsec_cHJldmlvdXMtd2ViaG9vay1zZWNyZXQ=';
-  const LIVE_WEBHOOK_SECRET = 'whsec_bGl2ZS13ZWJob29rLXNlY3JldC0wMDAx';
+  // Throwaway signing secrets, built from readable labels so no secret-shaped literal is committed.
+  const testSecret = (label: string) =>
+    `whsec_${Buffer.from(label).toString('base64')}`;
+  const WEBHOOK_SECRET = testSecret('simulation-webhook-secret');
+  const OLD_WEBHOOK_SECRET = testSecret('previous-webhook-secret');
+  const LIVE_WEBHOOK_SECRET = testSecret('live-webhook-secret-0001');
   let settings: Record<string, string>;
   let e2e: E2eApp;
   let submission: ZatcaSubmissionService;

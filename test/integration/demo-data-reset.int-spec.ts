@@ -24,6 +24,7 @@ import {
 import { loadPlannerSchema } from '../../src/modules/data-governance/tenant-offboarding.catalog';
 import { buildTenantDeletionPlan } from '../../src/modules/data-governance/tenant-offboarding.plan';
 import { FINANCE_SPECIFIC, seedFinanceParents } from './support/finance-seed';
+import { ZATCA_SEEDED_TABLES, seedZatcaChain } from './support/zatca-seed';
 import {
   NPHIES_SEEDED_TABLES,
   seedNphiesChain,
@@ -121,10 +122,12 @@ async function seed(
     start_at: day(day0),
     end_at: new Date(day(day0).getTime() + 1_800_000),
   });
+  await seedZatcaChain(w);
   let slot = day0 + 1;
   const unseeded: string[] = [];
   for (const step of plan) {
     if (step.table === 'tenants' || PLATFORM_SALES.has(step.table)) continue;
+    if (ZATCA_SEEDED_TABLES.has(step.table)) continue; // seeded above
     if (NPHIES_SEEDED_TABLES.has(step.table)) continue; // NPHIES rows are seeded explicitly, never by the generic seeder
     try {
       const own =
