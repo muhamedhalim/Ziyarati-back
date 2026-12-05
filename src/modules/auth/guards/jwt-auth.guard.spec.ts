@@ -26,14 +26,18 @@ describe('JwtAuthGuard', () => {
 
   it('bypasses authentication for @Public() routes not marked as API-key routes', () => {
     // isPublic -> true, isApiKeyRoute -> false
-    reflector.getAllAndOverride.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    reflector.getAllAndOverride
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(false);
     expect(guard.canActivate(createMockExecutionContext())).toBe(true);
     expect(apiKeyAuth.canActivate).not.toHaveBeenCalled();
   });
 
   it('delegates to ApiKeyAuthGuard for @Public() routes marked as API-key routes', async () => {
     // isPublic -> true, isApiKeyRoute -> true
-    reflector.getAllAndOverride.mockReturnValueOnce(true).mockReturnValueOnce(true);
+    reflector.getAllAndOverride
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(true);
     apiKeyAuth.canActivate.mockResolvedValue(true);
     const ctx = createMockExecutionContext();
 
@@ -42,20 +46,79 @@ describe('JwtAuthGuard', () => {
   });
 
   it('propagates ApiKeyAuthGuard rejection for a bad API key', async () => {
-    reflector.getAllAndOverride.mockReturnValueOnce(true).mockReturnValueOnce(true);
+    reflector.getAllAndOverride
+      .mockReturnValueOnce(true)
+      .mockReturnValueOnce(true);
     apiKeyAuth.canActivate.mockRejectedValue(
       Object.assign(new Error('bad key'), { code: ErrorCode.UNAUTHORIZED }),
     );
 
-    await expect(guard.canActivate(createMockExecutionContext())).rejects.toMatchObject({
+    await expect(
+      guard.canActivate(createMockExecutionContext()),
+    ).rejects.toMatchObject({
       code: ErrorCode.UNAUTHORIZED,
+    });
+  });
+
+  describe('spec 022 — @PatientRoute()', () => {
+    it('delegates a patient route to the patient access guard (isPublic, !apiKey, isPatient)', async () => {
+      const patientAuth = { canActivate: jest.fn().mockResolvedValue(true) };
+      const g = new JwtAuthGuard(
+        reflector as unknown as Reflector,
+        apiKeyAuth as unknown as ApiKeyAuthGuard,
+        patientAuth,
+      );
+      reflector.getAllAndOverride
+        .mockReturnValueOnce(true)
+        .mockReturnValueOnce(false)
+        .mockReturnValueOnce(true);
+      const ctx = createMockExecutionContext();
+      await expect(g.canActivate(ctx)).resolves.toBe(true);
+      expect(patientAuth.canActivate).toHaveBeenCalledWith(ctx);
+      expect(apiKeyAuth.canActivate).not.toHaveBeenCalled();
+    });
+
+    it('refuses a patient route when no patient guard is bound (fail closed)', () => {
+      reflector.getAllAndOverride
+        .mockReturnValueOnce(true)
+        .mockReturnValueOnce(false)
+        .mockReturnValueOnce(true);
+      expect(() => guard.canActivate(createMockExecutionContext())).toThrow(
+        expect.objectContaining({ code: ErrorCode.UNAUTHORIZED }),
+      );
+    });
+
+    it('propagates the patient guard refusal', async () => {
+      const patientAuth = {
+        canActivate: jest
+          .fn()
+          .mockRejectedValue(
+            Object.assign(new Error('no'), { code: ErrorCode.UNAUTHORIZED }),
+          ),
+      };
+      const g = new JwtAuthGuard(
+        reflector as unknown as Reflector,
+        apiKeyAuth as unknown as ApiKeyAuthGuard,
+        patientAuth,
+      );
+      reflector.getAllAndOverride
+        .mockReturnValueOnce(true)
+        .mockReturnValueOnce(false)
+        .mockReturnValueOnce(true);
+      await expect(
+        g.canActivate(createMockExecutionContext()),
+      ).rejects.toMatchObject({
+        code: ErrorCode.UNAUTHORIZED,
+      });
     });
   });
 
   it('delegates to passport for non-public routes', () => {
     reflector.getAllAndOverride.mockReturnValue(false);
     const superProto = Object.getPrototypeOf(JwtAuthGuard.prototype);
-    const superSpy = jest.spyOn(superProto, 'canActivate').mockReturnValue(true);
+    const superSpy = jest
+      .spyOn(superProto, 'canActivate')
+      .mockReturnValue(true);
 
     expect(guard.canActivate(createMockExecutionContext())).toBe(true);
     expect(superSpy).toHaveBeenCalled();

@@ -237,6 +237,38 @@ run "ai_guest_budget_levels_are_counted_and_alarmed" {
   }
 }
 
+# Spec 022 (T015): patient OTP over SMS is counted and alarmed; Unifonic failures have a provider alarm.
+run "patient_otp_events_are_counted_and_alarmed" {
+  command = plan
+
+  assert {
+    condition = (
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "api-otp-sent") &&
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "api-otp-send-failed") &&
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "api-otp-verify-failed") &&
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "api-otp-locked") &&
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "api-otp-rate-limited") &&
+      contains(keys(aws_cloudwatch_log_metric_filter.json), "api-otp-global-budget-warning") &&
+      contains(keys(aws_cloudwatch_metric_alarm.logs), "warning-otp-send-failures") &&
+      contains(keys(aws_cloudwatch_metric_alarm.logs), "warning-otp-send-spike") &&
+      contains(keys(aws_cloudwatch_metric_alarm.logs), "warning-otp-verify-failure-burst") &&
+      contains(keys(aws_cloudwatch_metric_alarm.logs), "warning-otp-global-budget-80") &&
+      contains(keys(aws_cloudwatch_metric_alarm.logs), "warning-provider-failures-unifonic")
+    )
+    error_message = "patient.otp.* events need metric filters and alarms, and unifonic needs a provider-failure alarm"
+  }
+
+  assert {
+    condition     = aws_cloudwatch_log_metric_filter.json["api-otp-sent"].pattern == "{ $.event = \"patient.otp.sent\" }"
+    error_message = "OtpSent must count patient.otp.sent exactly"
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.logs["warning-otp-send-failures"].dimensions) == 0
+    error_message = "OTP alarms use closed, dimensionless metrics (no phone or client in any dimension)"
+  }
+}
+
 # No two metric filters may feed the same metric from the same log group (double counting).
 run "no_duplicate_json_filters_per_group_and_metric" {
   command = plan

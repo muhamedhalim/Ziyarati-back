@@ -213,6 +213,34 @@ export enum ErrorCode {
   OPENING_PENDING = 'OPENING_PENDING',
   /** 403 — a user may not approve their own item while another approver exists (FR-066). */
   SELF_APPROVAL_NOT_ALLOWED = 'SELF_APPROVAL_NOT_ALLOWED',
+
+  // ── ZiyaraBooking patient sign-in (spec 022, contracts/patient-auth.md) ──
+  /** 422 — not a valid phone number. */
+  PHONE_INVALID = 'PHONE_INVALID',
+  /** 422 — a valid number that cannot receive a code (not a mobile, or its country is not served). */
+  PHONE_NOT_SUPPORTED = 'PHONE_NOT_SUPPORTED',
+  /** 429 — too many codes requested; `context.retryAfterSeconds` says when to try again. */
+  OTP_RATE_LIMITED = 'OTP_RATE_LIMITED',
+  /** 503 — the code could not be sent (SMS provider or code store unavailable). Retryable. */
+  OTP_DELIVERY_UNAVAILABLE = 'OTP_DELIVERY_UNAVAILABLE',
+  /** 400 — wrong, expired, already used or unknown code (one code for all, by design). */
+  OTP_INVALID = 'OTP_INVALID',
+  /** 423 — too many wrong codes for this challenge; request a new code. */
+  OTP_LOCKED = 'OTP_LOCKED',
+  /** 401 — the patient session was revoked (logout, phone change, or a replayed refresh token). */
+  SESSION_REVOKED = 'SESSION_REVOKED',
+  /**
+   * 409 — the new number cannot be used for this account. Deliberately generic: it never says
+   * whether another account holds the number.
+   */
+  PHONE_CHANGE_UNAVAILABLE = 'PHONE_CHANGE_UNAVAILABLE',
+  // Spec 022 (T033) — marketplace listing approval (contract marketplace-listing.md).
+  /** 409 — the listing is not in a state that allows this action. */
+  INVALID_TRANSITION = 'INVALID_TRANSITION',
+  /** 409 — the listing changed since the caller read it (optimistic version). */
+  STALE_LISTING = 'STALE_LISTING',
+  /** 422 — the clinic does not meet every listing requirement; `context.unmet` lists the codes. */
+  LISTING_NOT_READY = 'LISTING_NOT_READY',
 }
 
 export interface ErrorCodeMeta {
@@ -563,5 +591,51 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
   [ErrorCode.SELF_APPROVAL_NOT_ALLOWED]: {
     status: HttpStatus.FORBIDDEN,
     message: 'Another approver must approve this item',
+  },
+
+  [ErrorCode.PHONE_INVALID]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message: 'Enter a valid mobile number',
+  },
+  [ErrorCode.PHONE_NOT_SUPPORTED]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message: 'This number cannot receive a verification code',
+  },
+  [ErrorCode.OTP_RATE_LIMITED]: {
+    status: HttpStatus.TOO_MANY_REQUESTS,
+    message: 'Too many codes requested. Please wait and try again',
+  },
+  [ErrorCode.OTP_DELIVERY_UNAVAILABLE]: {
+    status: HttpStatus.SERVICE_UNAVAILABLE,
+    message:
+      'The verification code could not be sent. Please try again shortly',
+  },
+  [ErrorCode.OTP_INVALID]: {
+    status: HttpStatus.BAD_REQUEST,
+    message: 'The code is incorrect or has expired',
+  },
+  [ErrorCode.OTP_LOCKED]: {
+    status: HttpStatus.LOCKED,
+    message: 'Too many incorrect codes. Request a new code',
+  },
+  [ErrorCode.SESSION_REVOKED]: {
+    status: HttpStatus.UNAUTHORIZED,
+    message: 'Your session has ended. Please sign in again',
+  },
+  [ErrorCode.PHONE_CHANGE_UNAVAILABLE]: {
+    status: HttpStatus.CONFLICT,
+    message: 'This number cannot be used for your account',
+  },
+  [ErrorCode.INVALID_TRANSITION]: {
+    status: HttpStatus.CONFLICT,
+    message: 'This action is not allowed in the current listing status',
+  },
+  [ErrorCode.STALE_LISTING]: {
+    status: HttpStatus.CONFLICT,
+    message: 'The listing was changed by someone else. Reload and try again',
+  },
+  [ErrorCode.LISTING_NOT_READY]: {
+    status: HttpStatus.UNPROCESSABLE_ENTITY,
+    message: 'The clinic does not yet meet every marketplace listing requirement',
   },
 };

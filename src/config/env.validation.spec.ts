@@ -2252,3 +2252,149 @@ describe('env.validation — NPHIES environment (spec 020, T025)', () => {
     expect(msg).not.toContain(OBA_URL);
   });
 });
+
+describe('env.validation — patient portal & SMS (spec 022, T005)', () => {
+  const prod = { ...prodBase, CREDENTIALS_ENCRYPTION_KEY: PROD_ENCRYPTION_KEY };
+  const PATIENT_SECRETS = {
+    PATIENT_JWT_ACCESS_SECRET: 'patient-access-secret-0123456789abcdef0123',
+    PATIENT_JWT_REFRESH_SECRET: 'patient-refresh-secret-0123456789abcdef012',
+    PATIENT_OTP_PEPPER: 'patient-otp-pepper-0123456789abcdef0123456789',
+  };
+
+  it('defaults every flag off and the SMS provider to noop, boots without patient secrets', () => {
+    const value = validate({ ...base });
+    for (const flag of [
+      'PATIENT_OTP_ENABLED',
+      'PATIENT_PORTAL_ENABLED',
+      'MARKETPLACE_LISTING_APPROVAL_ENFORCED',
+      'PUBLIC_REVIEWS_ENABLED',
+      'SERVICE_RECALLS_ENABLED',
+      'ATTRIBUTION_ENABLED',
+      'PUBLIC_AI_BOOKING_REQUIRE_VERIFIED_PATIENT',
+    ]) {
+      expect(value[flag]).toBe('false');
+    }
+    expect(value.SMS_PROVIDER).toBe('noop');
+    expect(value.SMS_ALLOWED_COUNTRY_CODES).toBe('SA');
+    expect(value.SMS_SEND_TIMEOUT_MS).toBe(4000);
+    expect(value.UNIFONIC_BASE_URL).toBe('https://el.cloud.unifonic.com');
+    expect(value.PATIENT_OTP_GLOBAL_HOURLY_MAX).toBe(2000);
+  });
+
+  it('requires the three patient secrets once OTP is on', () => {
+    expect(() => validate({ ...base, PATIENT_OTP_ENABLED: 'true' })).toThrow(
+      /PATIENT_JWT_ACCESS_SECRET, PATIENT_JWT_REFRESH_SECRET, PATIENT_OTP_PEPPER/,
+    );
+    expect(() => validate({ ...base, PATIENT_PORTAL_ENABLED: 'true' })).toThrow(
+      /at least 32/,
+    );
+    expect(() =>
+      validate({ ...base, PATIENT_OTP_ENABLED: 'true', ...PATIENT_SECRETS }),
+    ).not.toThrow();
+  });
+
+  it('refuses a patient secret shorter than 32 characters', () => {
+    expect(() =>
+      validate({
+        ...base,
+        PATIENT_OTP_ENABLED: 'true',
+        ...PATIENT_SECRETS,
+        PATIENT_OTP_PEPPER: 'short',
+      }),
+    ).toThrow(/PATIENT_OTP_PEPPER must be set to at least 32/);
+  });
+
+  it('refuses patient secrets that repeat each other or a staff secret', () => {
+    expect(() =>
+      validate({
+        ...base,
+        PATIENT_OTP_ENABLED: 'true',
+        ...PATIENT_SECRETS,
+        PATIENT_JWT_REFRESH_SECRET: PATIENT_SECRETS.PATIENT_JWT_ACCESS_SECRET,
+      }),
+    ).toThrow(/must all be different/);
+    const staff = 'staff-access-secret-0123456789abcdef012345';
+    expect(() =>
+      validate({
+        ...base,
+        JWT_ACCESS_SECRET: staff,
+        PATIENT_OTP_ENABLED: 'true',
+        ...PATIENT_SECRETS,
+        PATIENT_JWT_ACCESS_SECRET: staff,
+      }),
+    ).toThrow(/must all be different/);
+  });
+
+  it('requires the AppSid and Sender ID when SMS_PROVIDER=unifonic', () => {
+    expect(() => validate({ ...base, SMS_PROVIDER: 'unifonic' })).toThrow(
+      /UNIFONIC_APP_SID and UNIFONIC_SENDER_ID/,
+    );
+    expect(() =>
+      validate({
+        ...base,
+        SMS_PROVIDER: 'unifonic',
+        UNIFONIC_APP_SID: 'app-sid-placeholder',
+        UNIFONIC_SENDER_ID: 'ZiyaraTech',
+      }),
+    ).not.toThrow();
+  });
+
+  it('rejects an unknown provider, a malformed Sender ID, country list or timeout', () => {
+    expect(() => validate({ ...base, SMS_PROVIDER: 'twilio' })).toThrow();
+    expect(() =>
+      validate({ ...base, UNIFONIC_SENDER_ID: 'Ziyara Tech!' }),
+    ).toThrow();
+    expect(() =>
+      validate({ ...base, UNIFONIC_SENDER_ID: 'ThisIsTooLong1' }),
+    ).toThrow();
+    expect(() =>
+      validate({ ...base, SMS_ALLOWED_COUNTRY_CODES: 'sa,ae' }),
+    ).toThrow();
+    expect(() => validate({ ...base, SMS_SEND_TIMEOUT_MS: 500 })).toThrow();
+    expect(
+      validate({ ...base, SMS_ALLOWED_COUNTRY_CODES: 'SA,AE' })
+        .SMS_ALLOWED_COUNTRY_CODES,
+    ).toBe('SA,AE');
+  });
+
+  it('production refuses SMS_PROVIDER=noop while OTP is on', () => {
+    expect(() =>
+      validate({ ...prod, PATIENT_OTP_ENABLED: 'true', ...PATIENT_SECRETS }),
+    ).toThrow(/SMS_PROVIDER=noop would never deliver a code/);
+    expect(() =>
+      validate({
+        ...prod,
+        PATIENT_OTP_ENABLED: 'true',
+        ...PATIENT_SECRETS,
+        SMS_PROVIDER: 'unifonic',
+        UNIFONIC_APP_SID: 'app-sid-placeholder',
+        UNIFONIC_SENDER_ID: 'ZiyaraTech',
+      }),
+    ).not.toThrow();
+  });
+
+  it('production with OTP off still boots on noop (feature not adopted)', () => {
+    expect(() => validate({ ...prod })).not.toThrow();
+  });
+
+  it('production refuses a non-Unifonic or plain-http base URL', () => {
+    const unifonic = {
+      ...prod,
+      SMS_PROVIDER: 'unifonic',
+      UNIFONIC_APP_SID: 'app-sid-placeholder',
+      UNIFONIC_SENDER_ID: 'ZiyaraTech',
+    };
+    expect(() =>
+      validate({
+        ...unifonic,
+        UNIFONIC_BASE_URL: 'https://sms.attacker.example',
+      }),
+    ).toThrow(/unifonic\.com host/);
+    expect(() =>
+      validate({
+        ...unifonic,
+        UNIFONIC_BASE_URL: 'http://el.cloud.unifonic.com',
+      }),
+    ).toThrow(/unifonic\.com host/);
+  });
+});

@@ -90,7 +90,10 @@ const ROWS: Row[] = [
   ['patient_action_links', 'D6', P, 'Hashed single-use patient action tokens'],
   // ── Auth / RBAC ─────────────────────────────────────────────────────────
   ['users', 'D2,D6', S, 'Staff accounts and password hashes'],
-  ['patients', 'D2,D6', P, 'Patient accounts (marketplace) and password hashes'],
+  ['patients', 'D2,D6', P, 'Patient accounts (marketplace): phone, profile, encrypted national id; legacy password hash column'],
+  ['patient_sessions', 'D6', P, 'Hashed marketplace patient refresh tokens (spec 022)'],
+  ['patient_dependents', 'D2', P, 'Family members a marketplace patient books for; encrypted national id (spec 022)'],
+  ['patient_customer_links', 'D2', P, 'Links a marketplace account to its clinic patient records (spec 022)'],
   ['roles', 'D1', '', 'Roles'],
   ['permissions', 'D1', '', 'Permission catalogue'],
   ['role_permissions', 'D1', '', 'Role to permission mapping'],
@@ -239,6 +242,8 @@ const ROWS: Row[] = [
   ['tenant_targets', 'D1', '', 'Monthly clinic / branch appointment and revenue goals (numeric, no personal data)'],
   ['tenant_target_history', 'D1,D2', S, 'Append-only ledger of target changes; stores the acting staff user id'],
   ['tenant_approval_events', 'D1', '', 'Clinic approval history'],
+  ['clinic_marketplace_listings', 'D1', '', 'Clinic marketplace listing profile and review status (spec 022)'],
+  ['clinic_marketplace_listing_events', 'D1', '', 'Clinic marketplace listing decision history (spec 022)'],
   ['tenant_verification_documents', 'D2', C, 'Clinic licence documents'],
   // ── Platform / support / sales ──────────────────────────────────────────
   ['feature_definitions', 'D1', '', 'Feature catalogue'],

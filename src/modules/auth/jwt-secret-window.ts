@@ -13,7 +13,12 @@ import type { ConfigService } from '@nestjs/config';
  * A leaked secret is NOT made safe by this window; rotate it and leave the previous value unset
  * so the leaked one stops working immediately (forced sign-out of everyone).
  */
-export type RotatableJwtSecret = 'JWT_ACCESS_SECRET' | 'JWT_REFRESH_SECRET';
+export type RotatableJwtSecret =
+  | 'JWT_ACCESS_SECRET'
+  | 'JWT_REFRESH_SECRET'
+  // Spec 022: patient session secrets rotate the same way (`<NAME>_PREVIOUS`).
+  | 'PATIENT_JWT_ACCESS_SECRET'
+  | 'PATIENT_JWT_REFRESH_SECRET';
 
 /** `[current, previous?]`. The current secret is required; the previous one is optional. */
 export function secretWindow(

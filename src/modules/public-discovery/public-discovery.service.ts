@@ -8,7 +8,10 @@ import { AppError, ErrorCode } from '../../common/errors';
 import { slugify } from '../../common/utils/slugify.util';
 import { AvailabilityService } from '../scheduling/availability.service';
 import { DEFAULT_CHANGE_WINDOW_HOURS } from '../patient-actions/patient-change-window.service';
-import { CLINIC_HAS_PLATFORM_ACCESS } from './public-eligibility';
+import {
+  CLINIC_HAS_PLATFORM_ACCESS,
+  clinicIsMarketplaceApproved,
+} from './public-eligibility';
 import { PublicDiscoveryAccessService } from './public-discovery-access.service';
 
 const n = (v: unknown): number => {
@@ -34,6 +37,10 @@ import {
   isStoredLogoKey,
   publicClinicLogoUrl,
 } from '../tenant/tenant-logo.util';
+import {
+  isStoredCoverKey,
+  publicClinicCoverUrl,
+} from '../marketplace-listing/listing-cover.util';
 import { PLATFORM_TIME_ZONE, zonedYmd } from '../scheduling/timezone.util';
 import {
   ProfessionalTitle,
@@ -75,12 +82,17 @@ const isUuid = (value: string): boolean => UUID_RE.test(value.trim());
  * "not opted in" rather than "unset, therefore allowed" — the same fail-closed
  * posture the rest of this feature uses. Requires the caller to alias `tenants`
  * as `t` and LEFT JOIN `tenant_settings` as `ts`.
+ *
+ * Spec 022 (T031): and the platform approved its marketplace listing - `TRUE` while
+ * `MARKETPLACE_LISTING_APPROVAL_ENFORCED` is off. A function, not a constant, so the flag is read
+ * per query.
  */
-const ELIGIBLE_CLINIC = `t.approval_status = 'APPROVED'
+const eligibleClinic = (): string => `t.approval_status = 'APPROVED'
    AND t.is_active = true
    AND t.deleted_at IS NULL
    AND COALESCE(ts.public_booking_enabled, false) = true
-   AND ${CLINIC_HAS_PLATFORM_ACCESS}`;
+   AND ${CLINIC_HAS_PLATFORM_ACCESS}
+   AND ${clinicIsMarketplaceApproved()}`;
 
 /**
  * "Explicit configuration wins" — the branch-scoped service rule (D1).
@@ -197,6 +209,25 @@ const LIVE_INSURER_LINKS_FROM = `FROM nphies_tenant_payers tp
           AND pp.status <> 'SUSPENDED'
           AND pp.environment <> 'simulated'`;
 
+/**
+ * The clinic's marketplace listing (spec 022): description and cover for the public clinic page.
+ * Alias `mpl` — the listing gate (`clinicIsMarketplaceApproved`) uses `cml` in its own subquery.
+ */
+const MARKETPLACE_PROFILE_JOIN = `LEFT JOIN clinic_marketplace_listings mpl ON mpl.tenant_id = t.id`;
+const MARKETPLACE_PROFILE_COLUMNS = `mpl.status AS listing_status, mpl.description_ar, mpl.description_en, mpl.cover_storage_key`;
+
+/** One `working_hours` row of a branch as the marketplace shows it (0 = Sunday … 6 = Saturday). */
+interface BranchHours {
+  dayOfWeek: number;
+  open: string | null;
+  close: string | null;
+  closed: boolean;
+}
+
+/** Trimmed text, or null when there is none to show. */
+const textOrNull = (v: unknown): string | null =>
+  typeof v === 'string' && v.trim() ? v.trim() : null;
+
 /** Ids of the clinic `$1`'s active branches. */
 const ACTIVE_BRANCH_IDS = `SELECT ab.id FROM branches ab
          WHERE ab."tenantId" = $1::uuid AND ab.is_active = true AND ab.deleted_at IS NULL`;
@@ -291,7 +322,7 @@ export class PublicDiscoveryService {
          JOIN branches b ON b.city_id = c.id AND b.is_active = true AND b.deleted_at IS NULL
          JOIN tenants t ON t.id = b."tenantId"
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
-        WHERE ${ELIGIBLE_CLINIC}
+        WHERE ${eligibleClinic()}
         ORDER BY c.name_en NULLS LAST
         LIMIT 200`,
     );
@@ -331,7 +362,7 @@ export class PublicDiscoveryService {
            LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
            JOIN branches b
              ON b."tenantId" = t.id AND b.is_active = true AND b.deleted_at IS NULL
-          WHERE ${ELIGIBLE_CLINIC}`,
+          WHERE ${eligibleClinic()}`,
       ),
     ]);
     return {
@@ -416,7 +447,7 @@ export class PublicDiscoveryService {
                ) x) AS services
          FROM tenants t
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
-        WHERE ${ELIGIBLE_CLINIC}
+        WHERE ${eligibleClinic()}
           AND ($1::text IS NULL
                OR t.name ILIKE $1 OR t.slug ILIKE $1
                OR EXISTS (SELECT 1 FROM services sv
@@ -447,7 +478,7 @@ export class PublicDiscoveryService {
       `SELECT COUNT(*)::int AS total
          FROM tenants t
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
-        WHERE ${ELIGIBLE_CLINIC}
+        WHERE ${eligibleClinic()}
           AND ($1::text IS NULL
                OR t.name ILIKE $1 OR t.slug ILIKE $1
                OR EXISTS (SELECT 1 FROM services sv
@@ -488,11 +519,11 @@ export class PublicDiscoveryService {
         ? `SELECT t.id, t.name, t.slug, t.logo_url
              FROM tenants t
              LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
-            WHERE t.id = $1::uuid AND ${ELIGIBLE_CLINIC}`
+            WHERE t.id = $1::uuid AND ${eligibleClinic()}`
         : `SELECT t.id, t.name, t.slug, t.logo_url
              FROM tenants t
              LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
-            WHERE t.slug = $1 AND ${ELIGIBLE_CLINIC}`,
+            WHERE t.slug = $1 AND ${eligibleClinic()}`,
       [trimmed],
     );
     if (!tenant[0])
@@ -597,9 +628,19 @@ export class PublicDiscoveryService {
    * `null` — never a derived, unpersisted slug, which would collide across
    * renames and duplicate names.
    *
-   * Still open: `doctors[].avatarUrl` is absent and `specialties` is always
-   * empty here (the specialty domain exists now, but this projection has not
-   * been extended to read it). Extend, never replace.
+   * Spec 022 v2 (T036, contract `marketplace-listing.md` §Public clinic detail v2):
+   *  - removed `clinic.phone` and `branches[].phone` — ZiyaraBooking never shows a
+   *    clinic phone (FR-P001); the numbers stay in the dashboard and the frozen
+   *    AI projection;
+   *  - added `clinic.description` and `clinic.coverUrl` from the marketplace
+   *    listing, returned only while the listing is APPROVED (with the gate flag
+   *    off a clinic with an unreviewed DRAFT listing is still public, and its
+   *    unreviewed text must not be);
+   *  - `specialties` from `tenant_specialties` (active specialties only);
+   *  - `branches[].location` (both coordinates or null) and `branches[].hours`
+   *    (the branch's `working_hours` rows; a day with no row is unpublished).
+   * `ratingSummary` joins with verified reviews (T062). Extend, never replace.
+   * Still open: `doctors[].avatarUrl` is absent.
    */
   async marketplaceClinicDetail(
     idOrSlug: string,
@@ -625,14 +666,16 @@ export class PublicDiscoveryService {
 
     const tenantRows = await this.dataSource.query(
       isUuid(trimmed)
-        ? `SELECT t.id, t.name, t.slug, t.logo_url, t.contact_phone, t.default_currency, t.default_timezone
+        ? `SELECT t.id, t.name, t.slug, t.logo_url, t.default_currency, t.default_timezone, ${MARKETPLACE_PROFILE_COLUMNS}
              FROM tenants t
              LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
-            WHERE t.id = $1::uuid AND ${ELIGIBLE_CLINIC}`
-        : `SELECT t.id, t.name, t.slug, t.logo_url, t.contact_phone, t.default_currency, t.default_timezone
+             ${MARKETPLACE_PROFILE_JOIN}
+            WHERE t.id = $1::uuid AND ${eligibleClinic()}`
+        : `SELECT t.id, t.name, t.slug, t.logo_url, t.default_currency, t.default_timezone, ${MARKETPLACE_PROFILE_COLUMNS}
              FROM tenants t
              LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
-            WHERE t.slug = $1 AND ${ELIGIBLE_CLINIC}`,
+             ${MARKETPLACE_PROFILE_JOIN}
+            WHERE t.slug = $1 AND ${eligibleClinic()}`,
       [trimmed],
     );
     const tenant = tenantRows[0];
@@ -651,7 +694,7 @@ export class PublicDiscoveryService {
       doctorCount,
     ] = await Promise.all([
       this.dataSource.query(
-        `SELECT b.id, b.name, b.address, b.phone, b.timezone, b.city_id, c.name_ar AS city_ar, c.name_en AS city_en
+        `SELECT b.id, b.name, b.address, b.latitude, b.longitude, b.timezone, b.city_id, c.name_ar AS city_ar, c.name_en AS city_en
              FROM branches b
              LEFT JOIN cities c ON c.id = b.city_id
             WHERE b."tenantId" = $1 AND b.is_active = true AND b.deleted_at IS NULL
@@ -704,7 +747,12 @@ export class PublicDiscoveryService {
     const serviceIds = serviceRows.map(
       (s: Record<string, unknown>) => s.id as string,
     );
-    const [priceRows, allBranchRows]: [
+    const pageBranchIds = branchRows.map(
+      (b: Record<string, unknown>) => b.id as string,
+    );
+    const [priceRows, allBranchRows, hourRows, specialtyRows]: [
+      Record<string, unknown>[],
+      Record<string, unknown>[],
       Record<string, unknown>[],
       Record<string, unknown>[],
     ] = await Promise.all([
@@ -720,7 +768,40 @@ export class PublicDiscoveryService {
         `SELECT id FROM branches WHERE "tenantId" = $1 AND is_active = true AND deleted_at IS NULL`,
         [clinicId],
       ),
+      pageBranchIds.length
+        ? this.dataSource.query(
+            `SELECT wh."branchId" AS branch_id, wh.day_of_week,
+                    to_char(wh.start_time, 'HH24:MI') AS open_time,
+                    to_char(wh.end_time, 'HH24:MI') AS close_time,
+                    wh.is_closed
+               FROM working_hours wh
+              WHERE wh."tenantId" = $1 AND wh."branchId" = ANY($2::uuid[])
+              ORDER BY wh.day_of_week, wh.start_time`,
+            [clinicId, pageBranchIds],
+          )
+        : Promise.resolve([]),
+      this.dataSource.query(
+        `SELECT s.slug, s.name_ar, s.name_en
+           FROM tenant_specialties tsp
+           JOIN specialties s ON s.id = tsp."specialtyId" AND s.is_active = true
+          WHERE tsp."tenantId" = $1
+          ORDER BY s.sort_order, s.name_en`,
+        [clinicId],
+      ),
     ]);
+    const hoursByBranch = new Map<string, BranchHours[]>();
+    for (const h of hourRows) {
+      const list = hoursByBranch.get(h.branch_id as string) ?? [];
+      const closed = h.is_closed === true;
+      list.push({
+        dayOfWeek: n(h.day_of_week),
+        open: closed ? null : (h.open_time as string),
+        close: closed ? null : (h.close_time as string),
+        closed,
+      });
+      hoursByBranch.set(h.branch_id as string, list);
+    }
+    const profileApproved = tenant.listing_status === 'APPROVED';
     const pricesByService = new Map<
       string,
       { branchId: string; price: number }[]
@@ -741,9 +822,20 @@ export class PublicDiscoveryService {
           tenant.id as string,
           tenant.logo_url as string,
         ),
-        phone: (tenant.contact_phone as string) ?? null,
         currency: tenant.default_currency as string,
         timezone: tenant.default_timezone as string,
+        description: profileApproved
+          ? {
+              ar: textOrNull(tenant.description_ar),
+              en: textOrNull(tenant.description_en),
+            }
+          : { ar: null, en: null },
+        coverUrl: profileApproved
+          ? publicClinicCoverUrl(
+              tenant.id as string,
+              tenant.cover_storage_key as string | null,
+            )
+          : null,
       },
       branches: {
         items: branchRows.map((b: Record<string, unknown>) => ({
@@ -756,7 +848,11 @@ export class PublicDiscoveryService {
                 nameEn: (b.city_en as string) ?? null,
               }
             : null,
-          phone: (b.phone as string) ?? null,
+          location:
+            b.latitude != null && b.longitude != null
+              ? { lat: n(b.latitude), lng: n(b.longitude) }
+              : null,
+          hours: hoursByBranch.get(b.id as string) ?? [],
           timezone: (b.timezone as string) || PLATFORM_TIME_ZONE,
         })),
         total: n(branchCount[0]?.total),
@@ -796,13 +892,11 @@ export class PublicDiscoveryService {
         page: dPage,
         pageSize: dSize,
       },
-      // Empty until the specialty domain model lands (T051-T056, Phase 7) —
-      // omitted-as-empty, not stubbed with invented data (Constitution XXIII).
-      specialties: [] as {
-        slug: string;
-        nameAr: string | null;
-        nameEn: string | null;
-      }[],
+      specialties: specialtyRows.map((r) => ({
+        slug: r.slug as string,
+        nameAr: (r.name_ar as string) ?? null,
+        nameEn: (r.name_en as string) ?? null,
+      })),
     };
   }
 
@@ -1169,7 +1263,7 @@ export class PublicDiscoveryService {
           clause: `AND b."tenantId" = $2::uuid`,
           params: [branchId, opts.tenantId],
         }
-      : { clause: `AND ${ELIGIBLE_CLINIC}`, params: [branchId] };
+      : { clause: `AND ${eligibleClinic()}`, params: [branchId] };
 
     // F-09: `t.contact_phone`, `ts.cancellation_hours` and `ts.payment_required`
     // already existed (read by the booking/cancellation code paths) but no
@@ -1460,7 +1554,7 @@ export class PublicDiscoveryService {
          JOIN tenants t ON t.id = ts2."tenantId"
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
         WHERE sp.is_active = true
-          AND ${ELIGIBLE_CLINIC}
+          AND ${eligibleClinic()}
         GROUP BY sp.id, sp.slug, sp.name_ar, sp.name_en, sp.sort_order
        HAVING COUNT(DISTINCT t.id) > 0
         ORDER BY sp.sort_order ASC, sp.name_en ASC NULLS LAST`,
@@ -1536,7 +1630,7 @@ export class PublicDiscoveryService {
         WHERE sc.is_active = true
           AND sc.deleted_at IS NULL
           AND sc."parentId" IS NULL
-          AND ${ELIGIBLE_CLINIC}`,
+          AND ${eligibleClinic()}`,
     )) as Record<string, unknown>[];
 
     interface Group {
@@ -1616,7 +1710,7 @@ export class PublicDiscoveryService {
         WHERE sc.id = ANY($1::uuid[])
           AND sc.is_active = true
           AND sc.deleted_at IS NULL
-          AND ${ELIGIBLE_CLINIC}`,
+          AND ${eligibleClinic()}`,
       [sampleIds],
     )) as Record<string, unknown>[];
 
@@ -1696,7 +1790,7 @@ export class PublicDiscoveryService {
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
         WHERE sc.is_active = true
           AND sc.deleted_at IS NULL
-          AND ${ELIGIBLE_CLINIC}`,
+          AND ${eligibleClinic()}`,
     )) as Record<string, unknown>[];
     // The public identity belongs to MAIN categories only (subcategories are a
     // clinic-side refinement); a main's results include its subcategories'.
@@ -1763,7 +1857,7 @@ export class PublicDiscoveryService {
              FROM tenants t
              JOIN tenant_specialties ts2 ON ts2."tenantId" = t.id AND ts2."specialtyId" = $1
              LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
-            WHERE ${ELIGIBLE_CLINIC}
+            WHERE ${eligibleClinic()}
               AND ($3::uuid IS NULL
                    OR EXISTS (SELECT 1 FROM branches cb
                                WHERE cb."tenantId" = t.id AND cb.is_active = true
@@ -1777,7 +1871,7 @@ export class PublicDiscoveryService {
              FROM tenants t
              JOIN tenant_specialties ts2 ON ts2."tenantId" = t.id AND ts2."specialtyId" = $1
              LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
-            WHERE ${ELIGIBLE_CLINIC}
+            WHERE ${eligibleClinic()}
               AND ($2::uuid IS NULL
                    OR EXISTS (SELECT 1 FROM branches cb
                                WHERE cb."tenantId" = t.id AND cb.is_active = true
@@ -1795,7 +1889,7 @@ export class PublicDiscoveryService {
             WHERE sf.deleted_at IS NULL
               AND sf.is_available_for_booking = true
               AND ${eligibleProviderSql('sf')}
-              AND ${ELIGIBLE_CLINIC}
+              AND ${eligibleClinic()}
               AND ($3::uuid IS NULL
                    OR EXISTS (SELECT 1 FROM branches cb
                                WHERE cb."tenantId" = t.id AND cb.is_active = true
@@ -1814,7 +1908,7 @@ export class PublicDiscoveryService {
             WHERE sf.deleted_at IS NULL
               AND sf.is_available_for_booking = true
               AND ${eligibleProviderSql('sf')}
-              AND ${ELIGIBLE_CLINIC}
+              AND ${eligibleClinic()}
               AND ($2::uuid IS NULL
                    OR EXISTS (SELECT 1 FROM branches cb
                                WHERE cb."tenantId" = t.id AND cb.is_active = true
@@ -1906,7 +2000,7 @@ export class PublicDiscoveryService {
             AND ${eligibleProviderSql('sp')}
             AND ($7::text IS NULL
                  OR (sp.is_medical_provider = true AND sp.professional_title::text = $7))
-            AND ${ELIGIBLE_CLINIC}
+            AND ${eligibleClinic()}
             AND ($2::text IS NULL OR u.full_name ILIKE $2)
             AND ($3::uuid IS NULL
                  OR EXISTS (SELECT 1 FROM branches cb
@@ -1932,7 +2026,7 @@ export class PublicDiscoveryService {
             AND ${eligibleProviderSql('sp')}
             AND ($5::text IS NULL
                  OR (sp.is_medical_provider = true AND sp.professional_title::text = $5))
-            AND ${ELIGIBLE_CLINIC}
+            AND ${eligibleClinic()}
             AND ($1::text IS NULL OR u.full_name ILIKE $1)
             AND ($2::uuid IS NULL
                  OR EXISTS (SELECT 1 FROM branches cb
@@ -1989,7 +2083,7 @@ export class PublicDiscoveryService {
           AND sp.deleted_at IS NULL
           AND sp.is_available_for_booking = true
           AND ${eligibleProviderSql('sp')}
-          AND ${ELIGIBLE_CLINIC}`,
+          AND ${eligibleClinic()}`,
       [slug.trim()],
     );
     const doctor = rows[0] as Record<string, unknown> | undefined;
@@ -2116,7 +2210,7 @@ export class PublicDiscoveryService {
            LEFT JOIN service_prices sp ON sp."serviceId" = s.id AND sp."branchId" = b.id AND sp.is_active = true
           WHERE s.is_active = true
             AND s.deleted_at IS NULL
-            AND ${ELIGIBLE_CLINIC}
+            AND ${eligibleClinic()}
             AND ${BRANCH_OFFERS_SERVICE}
             AND ($2::text IS NULL OR s.name ILIKE $2)
             AND ($3::uuid IS NULL OR b.city_id = $3::uuid)
@@ -2137,7 +2231,7 @@ export class PublicDiscoveryService {
            LEFT JOIN service_prices sp ON sp."serviceId" = s.id AND sp."branchId" = b.id AND sp.is_active = true
           WHERE s.is_active = true
             AND s.deleted_at IS NULL
-            AND ${ELIGIBLE_CLINIC}
+            AND ${eligibleClinic()}
             AND ${BRANCH_OFFERS_SERVICE}
             AND ($1::text IS NULL OR s.name ILIKE $1)
             AND ($2::uuid IS NULL OR b.city_id = $2::uuid)
@@ -2187,7 +2281,7 @@ export class PublicDiscoveryService {
           AND t.slug = $2
           AND s.is_active = true
           AND s.deleted_at IS NULL
-          AND ${ELIGIBLE_CLINIC}`,
+          AND ${eligibleClinic()}`,
       [serviceSlug.trim(), clinicSlug.trim()],
     );
     const service = rows[0] as Record<string, unknown> | undefined;
@@ -2358,7 +2452,7 @@ export class PublicDiscoveryService {
           AND sp.deleted_at IS NULL
           AND sp.is_available_for_booking = true
           AND ${eligibleProviderSql('sp')}
-          AND ${ELIGIBLE_CLINIC}`,
+          AND ${eligibleClinic()}`,
       [slug.trim()],
     );
     const row = rows[0] as
@@ -2382,12 +2476,36 @@ export class PublicDiscoveryService {
          FROM tenants t
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
         WHERE ${isUuid(trimmed) ? 't.id = $1::uuid' : 't.slug = $1'}
-          AND ${ELIGIBLE_CLINIC}`,
+          AND ${eligibleClinic()}`,
       [trimmed],
     );
     const row = rows[0] as { id: string; logo_url: string | null } | undefined;
     if (!row || !isStoredLogoKey(row.logo_url)) return null;
     return { tenantId: row.id, storageKey: row.logo_url as string };
+  }
+
+  /**
+   * Stream source of a clinic's marketplace cover (spec 022, T036): an eligible clinic whose listing is
+   * APPROVED and holds a cover of its own. Anything else is null — the caller answers one uniform 404.
+   */
+  async resolveClinicCoverSource(
+    idOrSlug: string,
+  ): Promise<{ tenantId: string; storageKey: string } | null> {
+    const trimmed = idOrSlug.trim();
+    const rows = await this.dataSource.query(
+      `SELECT t.id, mpl.cover_storage_key
+         FROM tenants t
+         LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
+         JOIN clinic_marketplace_listings mpl ON mpl.tenant_id = t.id AND mpl.status = 'APPROVED'
+        WHERE ${isUuid(trimmed) ? 't.id = $1::uuid' : 't.slug = $1'}
+          AND ${eligibleClinic()}`,
+      [trimmed],
+    );
+    const row = rows[0] as
+      | { id: string; cover_storage_key: string | null }
+      | undefined;
+    if (!row || !isStoredCoverKey(row.cover_storage_key, row.id)) return null;
+    return { tenantId: row.id, storageKey: row.cover_storage_key };
   }
 
   /** Owning tenant of a branch that is publicly bookable RIGHT NOW. Fails closed. */
@@ -2398,7 +2516,7 @@ export class PublicDiscoveryService {
          JOIN tenants t ON t.id = b."tenantId"
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
         WHERE b.id = $1 AND b.is_active = true AND b.deleted_at IS NULL
-          AND ${ELIGIBLE_CLINIC}`,
+          AND ${eligibleClinic()}`,
       [branchId],
     );
     const tenantId: string | undefined = rows[0]?.tenant_id;

@@ -1,7 +1,13 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
-import { PHONE_PATTERN, phoneDigits, phoneSearchDigits } from './phone.util';
+import {
+  PHONE_PATTERN,
+  phoneDigits,
+  phoneMatchDigits,
+  phoneSearchDigits,
+  toE164,
+} from './phone.util';
 import { CreateCustomerDto } from '../../modules/crm/dto/create-customer.dto';
 import { UpdateCustomerDto } from '../../modules/crm/dto/update-customer.dto';
 import { CreateStaffWithNewUserDto } from '../../modules/staff/dto/create-staff-with-new-user.dto';
@@ -102,4 +108,48 @@ describe('phoneSearchDigits', () => {
   it.each(['sara', '05a1', '05', '0', '', 'x 050'])('%s is not a phone search', (term) => {
     expect(phoneSearchDigits(term)).toBeNull();
   });
+});
+
+describe('phoneMatchDigits (spec 022, T025)', () => {
+  it('returns every stored spelling of a Saudi number', () => {
+    expect(phoneMatchDigits('+966501234567').sort()).toEqual(
+      ['00966501234567', '0501234567', '501234567', '966501234567'].sort(),
+    );
+  });
+
+  it.each([
+    '0501234567',
+    '+966 50 123 4567',
+    '00966501234567',
+    '966501234567',
+    '050-123-4567',
+  ])('covers the digits of the stored spelling %s', (stored) => {
+    expect(phoneMatchDigits('+966501234567')).toContain(phoneDigits(stored));
+  });
+
+  it('every variant is the same number (never links a different one)', () => {
+    for (const e164 of ['+966501234567', '+201012345678', '+971501234567']) {
+      for (const v of phoneMatchDigits(e164)) {
+        const asTyped = v.startsWith('00')
+          ? v
+          : v.length > 10 && !v.startsWith('0')
+            ? `+${v}`
+            : v;
+        expect(toE164(asTyped)).toBe(e164);
+      }
+    }
+  });
+
+  it('gives only international spellings for other countries', () => {
+    expect(phoneMatchDigits('+201012345678').sort()).toEqual(
+      ['00201012345678', '201012345678'].sort(),
+    );
+  });
+
+  it.each(['', '0501234567', 'abc', '+96650'])(
+    'returns [] for non-E.164 input %p',
+    (raw) => {
+      expect(phoneMatchDigits(raw)).toEqual([]);
+    },
+  );
 });

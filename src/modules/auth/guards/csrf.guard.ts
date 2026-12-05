@@ -11,6 +11,10 @@ import type { Request } from 'express';
 import { CookieService } from '../cookie.service';
 import { secretWindow } from '../jwt-secret-window';
 import { IS_SKIP_CSRF_KEY } from '../decorators/skip-csrf.decorator';
+import {
+  IS_PATIENT_ROUTE_KEY,
+  IS_PATIENT_SESSION_ROUTE_KEY,
+} from '../decorators/patient-route.decorator';
 import { constantTimeEqual } from '../../../common/utils/constant-time.util';
 import {
   isBoundCsrfToken,
@@ -67,6 +71,22 @@ export class CsrfGuard implements CanActivate {
 
     const cookies = (req.cookies ?? {}) as Record<string, string | undefined>;
 
+    // Spec 022: on a patient route only the patient cookies authorize anything, so only they
+    // carry a CSRF surface there (a staff cookie on the same request authorizes nothing).
+    const targets = [context.getHandler(), context.getClass()];
+    if (
+      this.reflector.getAllAndOverride<boolean>(
+        IS_PATIENT_ROUTE_KEY,
+        targets,
+      ) ||
+      this.reflector.getAllAndOverride<boolean>(
+        IS_PATIENT_SESSION_ROUTE_KEY,
+        targets,
+      )
+    ) {
+      return this.patientCsrfHolds(req, cookies);
+    }
+
     // No auth cookie → not a cookie-authenticated request → no CSRF surface.
     const hasAuthCookie =
       cookies[CookieService.ACCESS_COOKIE] ||
@@ -90,6 +110,47 @@ export class CsrfGuard implements CanActivate {
       return this.sessionBindingHolds(req, cookies, cookieToken);
     }
 
+    throw new ForbiddenException('CSRF token missing or invalid');
+  }
+
+  /**
+   * Spec 022 — patient double-submit check. Applies when a patient session cookie (`zb_pat` or
+   * `zb_pat_rt`) is present; `X-CSRF-Token` must equal `zb_pat_csrf`, and that token must be bound
+   * (HMAC) to the patient session id under the patient access secret window. The session id is
+   * the verified one (`request.patient.sid`) or, on the refresh route, the one named by the
+   * refresh cookie. Binding is mandatory: there is no legacy unbound patient token.
+   */
+  private patientCsrfHolds(
+    req: Request,
+    cookies: Record<string, string | undefined>,
+  ): boolean {
+    if (!cookies.zb_pat && !cookies.zb_pat_rt) return true;
+    const cookieToken = cookies.zb_pat_csrf;
+    const headerToken = req.headers['x-csrf-token'];
+    const headerValue = Array.isArray(headerToken)
+      ? headerToken[0]
+      : headerToken;
+    if (
+      !this.config ||
+      !cookieToken ||
+      !headerValue ||
+      !constantTimeEqual(cookieToken, headerValue)
+    ) {
+      throw new ForbiddenException('CSRF token missing or invalid');
+    }
+    const sid =
+      (req as Request & { patient?: { sid?: string } }).patient?.sid ??
+      unverifiedSid(cookies.zb_pat) ??
+      /^([0-9a-f-]{36})\./.exec(cookies.zb_pat_rt ?? '')?.[1];
+    const secrets = this.config.get<string>('PATIENT_JWT_ACCESS_SECRET')
+      ? secretWindow(this.config, 'PATIENT_JWT_ACCESS_SECRET')
+      : [];
+    if (
+      sid &&
+      secrets.some((s) => verifyBoundCsrfToken(`${s}:csrf`, cookieToken, sid))
+    ) {
+      return true;
+    }
     throw new ForbiddenException('CSRF token missing or invalid');
   }
 

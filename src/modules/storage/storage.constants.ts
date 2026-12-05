@@ -407,3 +407,22 @@ export const CLINIC_LOGO_MAX_BYTES = 2 * 1024 * 1024;
 /** Smallest / largest accepted pixel edge. */
 export const CLINIC_LOGO_MIN_DIMENSION = 64;
 export const CLINIC_LOGO_MAX_DIMENSION = 4096;
+
+// ─── Clinic marketplace cover ───────────────────────────────────────────────
+
+/**
+ * docType (object-key segment `clinic_cover`) for the wide cover image of a clinic's ZiyaraBooking
+ * page (spec 022, T036). Shown to anonymous visitors, so it takes the logo's raster-only,
+ * magic-byte-verified policy.
+ */
+export const CLINIC_COVER_DOC_TYPE = 'clinic-cover';
+export const CLINIC_COVER_UPLOAD_POLICY: UploadPolicy = {
+  ...CLINIC_LOGO_UPLOAD_POLICY,
+  name: 'clinic cover',
+};
+/** Cover size cap (3 MB) — a wide photo, still far under the generic document cap. */
+export const CLINIC_COVER_MAX_BYTES = 3 * 1024 * 1024;
+/** Smallest accepted width / height and largest accepted edge, in pixels. */
+export const CLINIC_COVER_MIN_WIDTH = 960;
+export const CLINIC_COVER_MIN_HEIGHT = 320;
+export const CLINIC_COVER_MAX_DIMENSION = 6000;

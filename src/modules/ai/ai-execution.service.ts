@@ -107,7 +107,10 @@ import { AiModelRouterService } from './routing/ai-model-router.service';
 import { findModel } from './routing/ai-model-registry';
 import { SystemSettingService } from '../platform/system-setting.service';
 import { SettingKey } from '../platform/settings.registry';
-import { CLINIC_HAS_PLATFORM_ACCESS } from '../public-discovery/public-eligibility';
+import {
+  CLINIC_HAS_PLATFORM_ACCESS,
+  clinicIsMarketplaceApproved,
+} from '../public-discovery/public-eligibility';
 
 /**
  * Bounds the ROUNDS of tool calls in a turn so a misbehaving model can't spin
@@ -2417,6 +2420,7 @@ export class AiExecutionService {
           AND t.deleted_at IS NULL
           AND COALESCE(ts.public_booking_enabled, false) = true
           AND ${CLINIC_HAS_PLATFORM_ACCESS}
+          AND ${clinicIsMarketplaceApproved()}
         LIMIT 1`,
       [selected],
     );

@@ -120,6 +120,8 @@ describe('subprocessor register ↔ code', () => {
     'modules/payments/providers/tap/tap-api.client.ts': 'tap',
     'modules/platform/webhook-http-client.ts': 'tenant-configured',
     'modules/storage/storage.service.ts': 'aws',
+    // Spec 022 SMS seam: the only file that calls Unifonic (via an injectable fetch).
+    'modules/sms/providers/unifonic/unifonic-sms.provider.ts': 'unifonic',
     'modules/whatsapp/meta/meta-graph.client.ts': 'meta-whatsapp',
     'modules/whatsapp/providers/meta-whatsapp.provider.ts': 'meta-whatsapp',
     // The Wafeq ZATCA seam (spec 021). WAFEQ_ZATCA_MODE is `disabled` by default.

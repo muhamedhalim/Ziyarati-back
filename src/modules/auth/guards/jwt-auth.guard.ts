@@ -1,8 +1,13 @@
-import { ExecutionContext, Injectable } from '@nestjs/common';
+import { ExecutionContext, Inject, Injectable, Optional } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { IS_API_KEY_ROUTE_KEY } from '../decorators/api-key-route.decorator';
+import { IS_PATIENT_ROUTE_KEY } from '../decorators/patient-route.decorator';
+import {
+  PATIENT_ACCESS_GUARD,
+  type PatientAccessGuardLike,
+} from './patient-access.token';
 import { ApiKeyAuthGuard } from '../../platform/guards/api-key-auth.guard';
 import { AppError, ErrorCode } from '../../../common/errors';
 
@@ -22,12 +27,20 @@ import { AppError, ErrorCode } from '../../../common/errors';
  * suspension / maintenance-mode enforcement for API-key traffic. Resolving
  * the key here closes that gap: whichever credential type is used, the
  * principal exists before any later global guard runs.
+ *
+ * Spec 022: `@PatientRoute()` routes (also `@Public()` for the staff JWT) are
+ * authenticated the same way, by the patient access guard reached through the
+ * `PATIENT_ACCESS_GUARD` token. It sets `request.patient`, never
+ * `request.user`. With no patient guard bound, a patient route is refused.
  */
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
   constructor(
     private readonly reflector: Reflector,
     private readonly apiKeyAuth: ApiKeyAuthGuard,
+    @Optional()
+    @Inject(PATIENT_ACCESS_GUARD)
+    private readonly patientAuth?: PatientAccessGuardLike,
   ) {
     super();
   }
@@ -44,6 +57,14 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       );
       if (isApiKeyRoute) {
         return this.apiKeyAuth.canActivate(context);
+      }
+      const isPatientRoute = this.reflector.getAllAndOverride<boolean>(
+        IS_PATIENT_ROUTE_KEY,
+        [context.getHandler(), context.getClass()],
+      );
+      if (isPatientRoute) {
+        if (!this.patientAuth) throw new AppError(ErrorCode.UNAUTHORIZED);
+        return this.patientAuth.canActivate(context);
       }
       return true;
     }

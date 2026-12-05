@@ -107,6 +107,16 @@ export const NOT_REACHED: ReadonlyArray<{ table: string; reason: string }> = [
     reason:
       'Marketplace patient accounts belong to the patient, not to a clinic; they are removed by the patient, not by clinic offboarding.',
   },
+  {
+    table: 'patient_sessions',
+    reason:
+      'Sign-in sessions of a marketplace patient account (spec 022): they belong to the patient, not to a clinic, and go with the account.',
+  },
+  {
+    table: 'patient_dependents',
+    reason:
+      'Family members a marketplace patient books for (spec 022): patient-side data with no clinic; a clinic only holds the customers rows created when one is booked there, and those are offboarded with the clinic.',
+  },
 ];
 
 const TENANT_COLUMNS = new Set(['tenant_id', 'tenantId']);

@@ -45,6 +45,8 @@ export type EmailTemplateKey =
   | 'doctor_notification'
   | 'patient_notification'
   | 'generic'
+  // Spec 022 (T033) — the platform decided on a clinic's ZiyaraBooking marketplace listing.
+  | 'marketplace_listing_decision'
   // Phase 11 (US7, T132) — marketing family, deliberately separate from every
   // transactional key above: clinic-authored content + an unsubscribe
   // footer. No transactional template gains unsubscribe semantics (FR-E009 —
@@ -677,6 +679,58 @@ export const EMAIL_TEMPLATES: Record<
       html: layout(copy.title, body, ctx, footerHtml),
       text,
     };
+  },
+
+  marketplace_listing_decision: (v, ctx) => {
+    const decision = s(v.decision, '');
+    const titles: Record<string, [string, string]> = {
+      APPROVED: [
+        'Your clinic is now listed on ZiyaraBooking',
+        'أصبحت عيادتك معروضة في زيارة بوكينج',
+      ],
+      REINSTATED: [
+        'Your clinic is listed on ZiyaraBooking again',
+        'عادت عيادتك للظهور في زيارة بوكينج',
+      ],
+      REJECTED: [
+        'Your marketplace listing was not approved',
+        'لم تتم الموافقة على ملف عيادتك في السوق',
+      ],
+      CHANGES_REQUESTED: [
+        'Changes requested to your marketplace listing',
+        'مطلوب تعديلات على ملف عيادتك في السوق',
+      ],
+      SUSPENDED: [
+        'Your clinic was removed from ZiyaraBooking',
+        'تم إيقاف ظهور عيادتك في زيارة بوكينج',
+      ],
+    };
+    const [en, ar] = titles[decision] ?? [
+      'Your marketplace listing was updated',
+      'تم تحديث ملف عيادتك في السوق',
+    ];
+    const reason = s(v.reason, '');
+    return action(
+      t(ctx, en, ar),
+      greet(v, ctx),
+      reason
+        ? t(
+            ctx,
+            `Note from the ZiyaraBooking team: ${reason}`,
+            `ملاحظة من فريق زيارة بوكينج: ${reason}`,
+          )
+        : t(
+            ctx,
+            'Open your marketplace profile for details.',
+            'افتح ملف عيادتك في السوق لمعرفة التفاصيل.',
+          ),
+      {
+        label: t(ctx, 'Open marketplace profile', 'فتح ملف السوق'),
+        url: `${ctx.appUrl}/app/settings?tab=marketplace`,
+      },
+      '',
+      ctx,
+    );
   },
 
   subscription_activated: (v, ctx) =>

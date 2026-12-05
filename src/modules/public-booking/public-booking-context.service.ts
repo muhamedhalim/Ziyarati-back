@@ -16,7 +16,10 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { describeToday } from '../ai/prompt/turn-clock';
 import { isIsoInstant, promptLine } from '../ai/prompt/untrusted-text';
 import { PLATFORM_TIME_ZONE, safeZone } from '../scheduling/timezone.util';
-import { CLINIC_HAS_PLATFORM_ACCESS } from '../public-discovery/public-eligibility';
+import {
+  CLINIC_HAS_PLATFORM_ACCESS,
+  clinicIsMarketplaceApproved,
+} from '../public-discovery/public-eligibility';
 import { eligibleProviderSql } from '../staff/provider-eligibility.sql';
 import { professionalTitleLabelSql } from '../../entities/Staff/professional-title.enum';
 
@@ -180,6 +183,7 @@ export class PublicBookingContextService {
           AND t.deleted_at IS NULL
           AND COALESCE(ts.public_booking_enabled, false) = true
           AND ${CLINIC_HAS_PLATFORM_ACCESS}
+          AND ${clinicIsMarketplaceApproved()}
         LIMIT 1`,
       [branchId],
     );
@@ -223,6 +227,7 @@ export class PublicBookingContextService {
           AND t.deleted_at IS NULL
           AND COALESCE(ts.public_booking_enabled, false) = true
           AND ${CLINIC_HAS_PLATFORM_ACCESS}
+          AND ${clinicIsMarketplaceApproved()}
         LIMIT 1`,
       [clinicId],
     );
@@ -464,6 +469,7 @@ export class PublicBookingContextService {
           AND t.deleted_at IS NULL
           AND COALESCE(ts.public_booking_enabled, false) = true
           AND ${CLINIC_HAS_PLATFORM_ACCESS}
+          AND ${clinicIsMarketplaceApproved()}
         LIMIT 1`,
       [branchId],
     );
@@ -492,6 +498,7 @@ export class PublicBookingContextService {
           AND t.deleted_at IS NULL
           AND COALESCE(ts.public_booking_enabled, false) = true
           AND ${CLINIC_HAS_PLATFORM_ACCESS}
+          AND ${clinicIsMarketplaceApproved()}
         LIMIT 1`,
       [clinicId],
     );

@@ -117,3 +117,34 @@ export function phoneSearchDigits(term: string): string | null {
   else if (digits.startsWith('0')) digits = digits.slice(1);
   return digits.length >= 3 ? digits : null;
 }
+
+/**
+ * Spec 022 (T025) — every digit spelling under which a clinic may have STORED this exact number,
+ * for an exact match against `regexp_replace(customers.phone, '\D', '', 'g')`
+ * (index `IDX_customers_phone_digits`). Never a prefix or substring match.
+ *
+ *   +966501234567 → 966501234567 (international / WhatsApp id), 00966501234567,
+ *                   0501234567 (national, trunk prefix), 501234567 (national significant number)
+ *
+ * The national spellings carry no country, so they are only produced for numbers of the
+ * default country (where a clinic's front desk types them): `0501234567` read as SA can only
+ * be this number. For any other country only the international spellings match, so a number
+ * is never linked to a different one. Returns `[]` for anything that is not valid E.164.
+ */
+export function phoneMatchDigits(
+  e164: string,
+  defaultCountry: CountryCode = DEFAULT_PHONE_COUNTRY,
+): string[] {
+  if (!isValidE164(e164)) return [];
+  const parsed = parsePhoneNumberFromString(e164);
+  if (!parsed) return [];
+  const international = e164.slice(1);
+  const variants = new Set([international, `00${international}`]);
+  if (parsed.country === defaultCountry) {
+    const nsn = String(parsed.nationalNumber);
+    for (const national of [nsn, `0${nsn}`]) {
+      if (toE164(national, defaultCountry) === e164) variants.add(national);
+    }
+  }
+  return Array.from(variants);
+}

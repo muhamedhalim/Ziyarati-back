@@ -93,6 +93,32 @@ locals {
         group   = var.worker_log_group_name, metric = "JobRetries"
         pattern = "{ $.event = \"job.processing.retry_scheduled\" }"
       }
+      # Spec 022 (T015): patient phone OTP over SMS (patient-otp.service.ts, sms.service.ts). Closed
+      # event names, no dimensions: the lines carry no phone, code or client address.
+      "api-otp-sent" = {
+        group   = var.api_log_group_name, metric = "OtpSent"
+        pattern = "{ $.event = \"patient.otp.sent\" }"
+      }
+      "api-otp-send-failed" = {
+        group   = var.api_log_group_name, metric = "OtpSendFailed"
+        pattern = "{ $.event = \"patient.otp.send_failed\" }"
+      }
+      "api-otp-verify-failed" = {
+        group   = var.api_log_group_name, metric = "OtpVerifyFailed"
+        pattern = "{ $.event = \"patient.otp.verify_failed\" }"
+      }
+      "api-otp-locked" = {
+        group   = var.api_log_group_name, metric = "OtpLocked"
+        pattern = "{ $.event = \"patient.otp.locked\" }"
+      }
+      "api-otp-rate-limited" = {
+        group   = var.api_log_group_name, metric = "OtpRateLimited"
+        pattern = "{ $.event = \"patient.otp.rate_limited\" }"
+      }
+      "api-otp-global-budget-warning" = {
+        group   = var.api_log_group_name, metric = "OtpGlobalBudgetWarning"
+        pattern = "{ $.event = \"patient.otp.global_budget_warning\" }"
+      }
     },
     merge([for role, group in { api = var.api_log_group_name, worker = var.worker_log_group_name } : {
       "${role}-fatal" = {
@@ -217,6 +243,28 @@ locals {
         metric = "SendOutcomeUnknown", dims = {}, stat = "Sum"
         op     = "GreaterThanOrEqualToThreshold", threshold = 3, period = 900, evals = 1, missing = "notBreaching"
         desc   = "IDM: >= 3 WhatsApp sends in 15 min have an unknown outcome (timeout/5xx after Meta may have accepted). They are NOT resent; check Meta status, then the SEND_UNCERTAIN rows / outcome_uncertain campaign recipients."
+      }
+      # Spec 022 (T015). Count thresholds per window (the alarm catalogue has no metric math, so the
+      # send-failure share is expressed as an absolute burst; size it from the OtpSent baseline).
+      "warning-otp-send-failures" = {
+        metric = "OtpSendFailed", dims = {}, stat = "Sum"
+        op     = "GreaterThanOrEqualToThreshold", threshold = var.otp_send_failure_threshold, period = 300, evals = 1, missing = "notBreaching"
+        desc   = "Spec 022: >= ${var.otp_send_failure_threshold} patient verification codes could not be sent in 5 min (SMS provider rejecting or down, or the code store unavailable). Patients cannot sign in or confirm marketplace bookings. Check ProviderFailures{Provider=unifonic}, the Unifonic status page and balance, then the status field on patient.otp.send_failed (STORE_UNAVAILABLE = Valkey). Runbook: infra/runbooks/sms-provider-switch.md."
+      }
+      "warning-otp-send-spike" = {
+        metric = "OtpSent", dims = {}, stat = "Sum"
+        op     = "GreaterThanThreshold", threshold = var.otp_send_spike_threshold, period = 300, evals = 1, missing = "notBreaching"
+        desc   = "Spec 022: > ${var.otp_send_spike_threshold} verification SMS sent in 5 min — possible SMS pumping (toll fraud). Check patient.otp.rate_limited by scope and the Unifonic spend; lower PATIENT_OTP_GLOBAL_HOURLY_MAX if the traffic is not real."
+      }
+      "warning-otp-verify-failure-burst" = {
+        metric = "OtpVerifyFailed", dims = {}, stat = "Sum"
+        op     = "GreaterThanOrEqualToThreshold", threshold = var.otp_verify_failure_threshold, period = 300, evals = 1, missing = "notBreaching"
+        desc   = "Spec 022: >= ${var.otp_verify_failure_threshold} wrong or expired verification codes in 5 min — codes are being guessed, or SMS is arriving late. Compare with OtpLocked and OtpSent."
+      }
+      "warning-otp-global-budget-80" = {
+        metric = "OtpGlobalBudgetWarning", dims = {}, stat = "Sum"
+        op     = "GreaterThanOrEqualToThreshold", threshold = 1, period = 300, evals = 1, missing = "notBreaching"
+        desc   = "Spec 022: 80% of the platform-wide hourly OTP budget (PATIENT_OTP_GLOBAL_HOURLY_MAX) is used. At 100% every new sign-in code is refused until the hour ends. Check for a flood first, then raise the budget if the traffic is real."
       }
       "warning-job-retry-storm" = {
         metric = "JobRetries", dims = {}, stat = "Sum"

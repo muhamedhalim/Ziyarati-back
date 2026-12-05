@@ -64,6 +64,15 @@ export const PERMISSION = {
   REVIEWS_READ: 'reviews.read',
   REVIEWS_CREATE: 'reviews.create',
   REVIEWS_MANAGE: 'reviews.manage', // staff replies / moderation
+  // Spec 022: a clinic reports a published patient review to platform moderation (never hides it).
+  REVIEWS_REPORT: 'reviews.report',
+
+  // Spec 022: ZiyaraBooking marketplace listing (profile + submit for platform review).
+  MARKETPLACE_LISTING_MANAGE: 'marketplace.listing.manage',
+
+  // Spec 022: campaign tracking links (attribution).
+  MARKETING_LINKS_READ: 'marketing.links.read',
+  MARKETING_LINKS_MANAGE: 'marketing.links.manage',
 
   // Customers
   CUSTOMERS_CREATE: 'customers.create',
@@ -536,6 +545,12 @@ export const UNTRIAGED_COVERAGE_GAP_SLUGS: ReadonlySet<PermissionSlug> =
     PERMISSION.CUSTOMERS_UPDATE,
     PERMISSION.REPORTS_READ,
     PERMISSION.AI_CHAT,
+    // Spec 022 (T006): catalogued ahead of their controllers. Remove each entry in the change that
+    // adds its enforcing route: marketing.links.* (T075), reviews.report (T063).
+    // (marketplace.listing.manage is enforced by ClinicListingController since T033.)
+    PERMISSION.MARKETING_LINKS_READ,
+    PERMISSION.MARKETING_LINKS_MANAGE,
+    PERMISSION.REVIEWS_REPORT,
     // clinical.records.* enforcing controller landed in T112 — removed here
     // per this set's own rule ("remove each entry the moment its controller
     // lands", mirroring T004's REPORTS_EXPORT precedent).
@@ -1739,6 +1754,27 @@ export const PERMISSIONS: PermissionDef[] = [
     name: 'Read campaign analytics',
     module: 'campaigns',
   },
+  // Spec 022 (T006) — ZiyaraBooking marketplace listing, campaign tracking links, review reports.
+  {
+    slug: PERMISSION.MARKETPLACE_LISTING_MANAGE,
+    name: 'Manage the clinic marketplace listing profile and submit it for review',
+    module: 'marketplace',
+  },
+  {
+    slug: PERMISSION.MARKETING_LINKS_READ,
+    name: 'Read campaign tracking links and their report',
+    module: 'marketing',
+  },
+  {
+    slug: PERMISSION.MARKETING_LINKS_MANAGE,
+    name: 'Create, edit and deactivate campaign tracking links',
+    module: 'marketing',
+  },
+  {
+    slug: PERMISSION.REVIEWS_REPORT,
+    name: 'Report a patient review to platform moderation',
+    module: 'reviews',
+  },
 
   {
     slug: PERMISSION.PLATFORM_API_KEYS_READ,
@@ -2120,6 +2156,11 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.CAMPAIGN_RECIPIENTS_READ,
     PERMISSION.CAMPAIGN_RECIPIENTS_MANAGE,
     PERMISSION.CAMPAIGN_ANALYTICS_READ,
+    // Spec 022 (T006): marketplace listing profile, campaign tracking links, reporting a review.
+    PERMISSION.MARKETPLACE_LISTING_MANAGE,
+    PERMISSION.MARKETING_LINKS_READ,
+    PERMISSION.MARKETING_LINKS_MANAGE,
+    PERMISSION.REVIEWS_REPORT,
     PERMISSION.USERS_MANAGE,
     PERMISSION.ROLES_MANAGE,
     PERMISSION.PLATFORM_API_KEYS_READ,
@@ -2245,6 +2286,11 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.CAMPAIGN_RECIPIENTS_READ,
     PERMISSION.CAMPAIGN_RECIPIENTS_MANAGE,
     PERMISSION.CAMPAIGN_ANALYTICS_READ,
+    // Spec 022 (T006): marketplace listing profile, campaign tracking links, reporting a review.
+    PERMISSION.MARKETPLACE_LISTING_MANAGE,
+    PERMISSION.MARKETING_LINKS_READ,
+    PERMISSION.MARKETING_LINKS_MANAGE,
+    PERMISSION.REVIEWS_REPORT,
     PERMISSION.WHATSAPP_SEND,
     PERMISSION.WHATSAPP_ACCOUNTS_READ,
     PERMISSION.WHATSAPP_ACCOUNTS_MANAGE,
@@ -2411,6 +2457,8 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.CAMPAIGNS_READ,
     PERMISSION.CAMPAIGN_RECIPIENTS_READ,
     PERMISSION.CAMPAIGN_ANALYTICS_READ,
+    // Spec 022 (T006): branch managers see campaign-link performance; managing links stays with owner/manager.
+    PERMISSION.MARKETING_LINKS_READ,
     PERMISSION.WHATSAPP_SEND,
     PERMISSION.WHATSAPP_ACCOUNTS_READ,
     PERMISSION.WHATSAPP_TEMPLATES_READ,

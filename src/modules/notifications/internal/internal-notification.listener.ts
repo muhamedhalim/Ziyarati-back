@@ -22,13 +22,32 @@ import {
 } from '../../../events/tenant.events';
 
 import {
+  MARKETPLACE_LISTING_EVENT,
+  type MarketplaceListingDecidedEvent,
+  type MarketplaceListingDecision,
+  type MarketplaceListingSubmittedEvent,
+} from '../../../events/marketplace-listing.events';
+
+import {
   HANDOVER_EVENT,
   type HandoverRequestedEvent,
 } from '../../../events/handover.events';
 
 import { InternalNotificationService } from './internal-notification.service';
 import { InternalNotificationReadService } from './internal-notification-read.service';
-import { preview } from './notification-catalog';
+import { preview, type NotificationKey } from './notification-catalog';
+
+/** Spec 022 — one catalog key per listing decision (named here so every key stays greppable). */
+const LISTING_DECISION_KEY: Record<
+  MarketplaceListingDecision,
+  NotificationKey
+> = {
+  APPROVED: 'MARKETPLACE_LISTING_APPROVED',
+  REJECTED: 'MARKETPLACE_LISTING_REJECTED',
+  CHANGES_REQUESTED: 'MARKETPLACE_LISTING_CHANGES_REQUESTED',
+  SUSPENDED: 'MARKETPLACE_LISTING_SUSPENDED',
+  REINSTATED: 'MARKETPLACE_LISTING_REINSTATED',
+};
 
 /**
  * Bridges domain events to the INTERNAL notification catalog.
@@ -196,6 +215,31 @@ export class InternalNotificationListener {
       tenantId: event.tenantId,
       actorUserId: event.actorUserId,
       variables: { clinicName: event.clinicName },
+    });
+  }
+
+  // ───────────────────── Marketplace listing (spec 022) ───────────────────── //
+
+  @OnEvent(MARKETPLACE_LISTING_EVENT.SUBMITTED)
+  async onListingSubmitted(
+    event: MarketplaceListingSubmittedEvent,
+  ): Promise<void> {
+    await this.notifications.emit('MARKETPLACE_LISTING_SUBMITTED', {
+      tenantId: event.tenantId,
+      actorUserId: event.actorUserId,
+      variables: { clinicName: event.clinicName },
+      refs: { eventId: event.eventId },
+    });
+  }
+
+  /** The reason is admin-written text for the clinic; previewed like any free text. */
+  @OnEvent(MARKETPLACE_LISTING_EVENT.DECIDED)
+  async onListingDecided(event: MarketplaceListingDecidedEvent): Promise<void> {
+    await this.notifications.emit(LISTING_DECISION_KEY[event.decision], {
+      tenantId: event.tenantId,
+      actorUserId: event.actorUserId,
+      variables: { reason: preview(event.reason) },
+      refs: { eventId: event.eventId },
     });
   }
 

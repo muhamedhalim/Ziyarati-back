@@ -303,6 +303,15 @@ export const ERASURE_STEPS: readonly ErasureStep[] = [
     where: `"tenantId" = :tenant AND (COALESCE("context"::text, '') LIKE '%' || (:customer)::text || '%' OR COALESCE("results"::text, '') LIKE '%' || (:customer)::text || '%')`,
   },
   {
+    // Spec 022: the marketplace account's link to this clinic record. Erasing the clinic patient
+    // ends the link (the account itself belongs to the patient and is erased by them).
+    id: 'patient_customer_links',
+    table: 'patient_customer_links',
+    group: 'identity',
+    action: 'delete',
+    where: `"customerId" = :customer AND "tenantId" = :tenant`,
+  },
+  {
     id: 'patient_action_links',
     table: 'patient_action_links',
     group: 'identity',

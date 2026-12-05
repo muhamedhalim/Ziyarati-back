@@ -22,6 +22,8 @@ import { MetricsService } from './metrics/metrics.service';
 
 import { AuthModule } from './modules/auth/auth.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
+import { PatientAuthModule } from './modules/patient-auth/patient-auth.module';
+import { MarketplaceListingModule } from './modules/marketplace-listing/marketplace-listing.module';
 import { CsrfGuard } from './modules/auth/guards/csrf.guard';
 import { SubscriptionAccessGuard } from './modules/subscription-billing/guards/subscription-access.guard';
 import { FeatureGuard } from './modules/subscription-billing/guards/feature.guard';
@@ -252,6 +254,11 @@ import { validate } from './config/env.validation';
     ReportExportModule,
     ActivityLogModule,
     DataGovernanceModule,
+    // Spec 022: ZiyaraBooking patient identity (OTP, sessions). Exports the patient access guard
+    // the global JwtAuthGuard uses for @PatientRoute() routes.
+    PatientAuthModule,
+    // Spec 022 (US5) — ZiyaraBooking marketplace listing approval.
+    MarketplaceListingModule,
   ],
 
   providers: [
