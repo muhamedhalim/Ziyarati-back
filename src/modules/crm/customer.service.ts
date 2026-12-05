@@ -30,6 +30,7 @@ import { UsageService } from '../subscription-billing/usage.service';
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
 import { countResource } from '../subscription-billing/resource-counts';
 import { normalizePersonName } from '../../common/utils/person-name.util';
+import type { IdentityDocumentType } from '../../common/validators/identity-document';
 
 /** How a consent change reached us — recorded with the date, never inferred later. */
 export type ConsentSource =
@@ -290,6 +291,91 @@ export class CustomerService {
       // The address the visitor typed belongs to a record that is not this person's
       // (or was just taken): book without one rather than fail, or attach.
       if (supplied) return createWith(undefined);
+      throw err;
+    }
+  }
+
+  /**
+   * Spec 022 (T052, contract `public-booking-v2.md` §2) — the clinic record for a family member a
+   * verified patient books for. Clinic-side only; the account link is the caller's.
+   *
+   *   1. the dependant's identity document already belongs to a live patient of this clinic
+   *      (tenant-scoped, through the blind index when encryption is on) → that record;
+   *   2. else the household rule {@link findOrCreateForBooking} uses: the guardian's phone and the
+   *      dependant's name → that record;
+   *   3. else a new record with the dependant's name, date of birth, gender and document, on the
+   *      guardian's phone (the number that receives the clinic's messages). Like every public
+   *      booking the plan's patient cap applies.
+   *
+   * An existing record is never modified (it belongs to the clinic). A concurrent insert is
+   * re-read rather than failing the booking.
+   */
+  async findOrCreateDependentCustomer(
+    tenantId: string,
+    dependent: {
+      fullName: string;
+      dateOfBirth?: string | null;
+      gender?: string | null;
+      nationalId?: string | null;
+      nationalIdType?: IdentityDocumentType | null;
+    },
+    guardianPhone: string,
+  ): Promise<Customer> {
+    const phone = canonicalPhone(guardianPhone.trim());
+    const nationalId = dependent.nationalId?.trim() || null;
+
+    const findExisting = async (): Promise<Customer | undefined> => {
+      if (nationalId) {
+        const [id] = await this.liveIdsByNationalId(tenantId, nationalId);
+        if (id) {
+          const byDocument = await this.customers.findOne({
+            where: { id, tenant: { id: tenantId } },
+          });
+          if (byDocument) return byDocument;
+        }
+      }
+      return this.findSamePatient(
+        this.customers,
+        tenantId,
+        phone,
+        dependent.fullName,
+      );
+    };
+
+    const existing = await findExisting();
+    if (existing) return existing;
+
+    try {
+      const created = await this.create(
+        tenantId,
+        {
+          full_name: dependent.fullName,
+          phone,
+          gender: dependent.gender ?? undefined,
+          date_of_birth: dependent.dateOfBirth ?? undefined,
+          national_id: nationalId ?? undefined,
+          source: 'public_ai',
+        } as CreateCustomerDto,
+        {},
+      );
+      if (nationalId && dependent.nationalIdType) {
+        // The document type travels with the number (ZATCA treats a citizen's invoice differently).
+        await this.customers.update(
+          { id: created.id },
+          { national_id_type: dependent.nationalIdType },
+        );
+        created.national_id_type = dependent.nationalIdType;
+      }
+      return created;
+    } catch (err) {
+      if (
+        err instanceof AppError &&
+        err.code === ErrorCode.USAGE_LIMIT_EXCEEDED
+      ) {
+        throw err;
+      }
+      const raced = await findExisting();
+      if (raced) return raced;
       throw err;
     }
   }
@@ -825,16 +911,24 @@ export class CustomerService {
     nationalId: string,
     excludeId?: string,
   ): Promise<void> {
+    const ids = await this.liveIdsByNationalId(tenantId, nationalId);
+    if (ids.some((id) => id !== excludeId)) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: 'A customer with this ID number already exists',
+      });
+    }
+  }
+
+  /** Ids (at most two) of this tenant's live customers holding `nationalId`. Tenant-scoped like every read here. */
+  private async liveIdsByNationalId(
+    tenantId: string,
+    nationalId: string,
+  ): Promise<string[]> {
     if (!this.fieldCrypto?.enabled) {
       const existing = await this.customers.findOne({
         where: { tenant: { id: tenantId }, national_id: nationalId },
       });
-      if (existing && existing.id !== excludeId) {
-        throw new AppError(ErrorCode.CONFLICT, {
-          message: 'A customer with this ID number already exists',
-        });
-      }
-      return;
+      return existing ? [existing.id] : [];
     }
     // F-20: an encrypted row is found through its blind index; a legacy plaintext row through the
     // column itself. Query-builder parameters bypass the column transformer, so the plaintext
@@ -855,10 +949,6 @@ export class CustomerService {
       )
       .limit(2);
     const rows = await qb.getRawMany<{ id: string }>();
-    if (rows.some((r) => r.id !== excludeId)) {
-      throw new AppError(ErrorCode.CONFLICT, {
-        message: 'A customer with this ID number already exists',
-      });
-    }
+    return rows.map((r) => r.id);
   }
 }

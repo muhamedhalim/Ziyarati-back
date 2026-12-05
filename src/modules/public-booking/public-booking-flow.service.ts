@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import { AppError, ErrorCode } from '../../common/errors';
 import { AppointmentSource } from '../../entities/enums';
+import type { Customer } from '../../entities/CRM/Customer';
 import { AppointmentsService } from '../appointment/appointment.service';
 import {
   APPOINTMENT_AUDIT_ACTION,
@@ -458,12 +459,17 @@ export class PublicBookingFlowService {
    * `/patient/bookings/confirm` (subject taken from the patient account). Same eligibility,
    * same customer resolution, same `AppointmentsService.create` under the clinic's bot actor,
    * same audit and payment-link rules; it also returns the clinic and customer it booked for.
+   *
+   * `resolveCustomer` (T052) replaces the default clinic-record lookup for a subject that is not
+   * the person on the phone — a verified patient's family member. It runs in the same place,
+   * under the clinic's bot actor with the booked clinic's id, so everything after it is unchanged.
    */
   async confirmForSubject(
     guestTenantId: string,
     conversationId: string,
     principal: GuestPrincipal,
     input: ConfirmBookingInput,
+    resolveCustomer?: (tenantId: string) => Promise<Customer>,
   ): Promise<ConfirmedSubjectBooking> {
     const ctx = await this.requireContext(
       guestTenantId,
@@ -479,14 +485,13 @@ export class PublicBookingFlowService {
       this.tenantContext,
       ctx.tenantId,
       async (bot) => {
-        const customer = await this.customers.findOrCreateForBooking(
-          ctx.tenantId,
-          {
-            fullName: input.fullName,
-            phone: input.phone,
-            email: input.email,
-          },
-        );
+        const customer = resolveCustomer
+          ? await resolveCustomer(ctx.tenantId)
+          : await this.customers.findOrCreateForBooking(ctx.tenantId, {
+              fullName: input.fullName,
+              phone: input.phone,
+              email: input.email,
+            });
 
         customerId = customer.id;
 

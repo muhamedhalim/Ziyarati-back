@@ -6,20 +6,29 @@ import {
   IsIn,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
 /**
- * Who the appointment is for. Spec 022 contract `public-booking-v2.md` §2 also defines
- * `{ type: 'DEPENDENT', dependentId }`; that subject arrives with the family-members behaviour
- * (T052), so only `SELF` is accepted until then.
+ * Who the appointment is for (contract `public-booking-v2.md` §2): the patient, or one of their
+ * family members (`DEPENDENT` with that dependant's id; anyone else's id is a 404).
  */
 export class BookingSubjectDto {
-  @ApiProperty({ enum: ['SELF'] })
-  @IsIn(['SELF'])
-  type!: 'SELF';
+  @ApiProperty({ enum: ['SELF', 'DEPENDENT'] })
+  @IsIn(['SELF', 'DEPENDENT'])
+  type!: 'SELF' | 'DEPENDENT';
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Required when type is DEPENDENT.',
+  })
+  @ValidateIf((o: BookingSubjectDto) => o.type === 'DEPENDENT')
+  @IsUUID()
+  dependentId?: string;
 }
 
 /**
@@ -35,7 +44,7 @@ export class PatientConfirmBookingDto {
   @ApiPropertyOptional({
     maxLength: 200,
     description:
-      'Required only when the account has no name yet; stored on the account on success.',
+      'Required only when booking for yourself and the account has no name yet; stored on the account on success.',
   })
   @IsOptional()
   @IsString()

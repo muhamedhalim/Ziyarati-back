@@ -91,6 +91,13 @@ interface Row {
   link_id: string;
 }
 
+/**
+ * FR-F005 (T052): a dependant's clinic record reached through a portal booking may already hold
+ * appointments made elsewhere (matched by their document); the guardian sees only those created
+ * since the link — the link is written just before the booking that made it.
+ */
+const DEPENDENT_HISTORY_SQL = `(l."relationship" <> 'DEPENDENT' OR l."link_source" <> 'PORTAL_BOOKING' OR a."created_at" >= l."created_at")`;
+
 const SELECT_FROM = `
   SELECT a."id", a."tenantId", a."start_at", a."end_at", a."status"::text AS "status",
          a."payment_status"::text AS "payment_status", a."total_amount", a."currency",
@@ -109,7 +116,7 @@ const SELECT_FROM = `
     LEFT JOIN "users" u ON u."id" = sp."user_id"
     LEFT JOIN "patient_dependents" d
       ON d."id" = l."dependent_id" AND d."patient_id" = l."patient_id" AND d."deleted_at" IS NULL
-   WHERE l."patient_id" = $1 AND l."revoked_at" IS NULL`;
+   WHERE l."patient_id" = $1 AND l."revoked_at" IS NULL AND ${DEPENDENT_HISTORY_SQL}`;
 
 /** An upcoming appointment has not ended and is not in a terminal state; everything else is past. */
 const UPCOMING_SQL = `(a."end_at" > now() AND a."status"::text <> ALL($2::text[]))`;
