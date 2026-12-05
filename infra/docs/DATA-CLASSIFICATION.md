@@ -30,17 +30,17 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 228. A table counts under every class it can hold.
+Tables classified: 233. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
 | D0 | 6 |
-| D1 | 75 |
-| D2 | 72 |
+| D1 | 77 |
+| D2 | 74 |
 | D3 | 7 |
 | D4 | 33 |
 | D5 | 46 |
-| D6 | 19 |
+| D6 | 20 |
 | D7 | 11 |
 | D8 | 9 |
 
@@ -90,7 +90,10 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `queue_pending_resolutions` | D2, D4 | patient | Owner decision on an unprocessed past-day queue visit; note is free text |
 | `patient_action_links` | D6 | patient | Hashed single-use patient action tokens |
 | `users` | D2, D6 | staff | Staff accounts and password hashes |
-| `patients` | D2, D6 | patient | Patient accounts (marketplace) and password hashes |
+| `patients` | D2, D6 | patient | Patient accounts (marketplace): phone, profile, encrypted national id; legacy password hash column |
+| `patient_sessions` | D6 | patient | Hashed marketplace patient refresh tokens (spec 022) |
+| `patient_dependents` | D2 | patient | Family members a marketplace patient books for; encrypted national id (spec 022) |
+| `patient_customer_links` | D2 | patient | Links a marketplace account to its clinic patient records (spec 022) |
 | `roles` | D1 | - | Roles |
 | `permissions` | D1 | - | Permission catalogue |
 | `role_permissions` | D1 | - | Role to permission mapping |
@@ -232,6 +235,8 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `tenant_targets` | D1 | - | Monthly clinic / branch appointment and revenue goals (numeric, no personal data) |
 | `tenant_target_history` | D1, D2 | staff | Append-only ledger of target changes; stores the acting staff user id |
 | `tenant_approval_events` | D1 | - | Clinic approval history |
+| `clinic_marketplace_listings` | D1 | - | Clinic marketplace listing profile and review status (spec 022) |
+| `clinic_marketplace_listing_events` | D1 | - | Clinic marketplace listing decision history (spec 022) |
 | `tenant_verification_documents` | D2 | clinic | Clinic licence documents |
 | `feature_definitions` | D1 | - | Feature catalogue |
 | `feature_dependencies` | D1 | - | Feature dependencies |

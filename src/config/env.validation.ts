@@ -1254,6 +1254,80 @@ export const validate = (config: Record<string, unknown>) => {
       .min(1)
       .max(23)
       .empty(''),
+
+    // ── ZiyaraBooking patient portal (spec 022, task T005) ──────────────────
+    // Every feature ships behind a default-off flag. Secrets are required only
+    // once the feature that uses them is switched on (see
+    // `assertPatientPortalEnv` below), so a deployment that has not adopted the
+    // feature boots unchanged.
+    PATIENT_OTP_ENABLED: Joi.string()
+      .valid('true', 'false')
+      .empty('')
+      .default('false'),
+    PATIENT_PORTAL_ENABLED: Joi.string()
+      .valid('true', 'false')
+      .empty('')
+      .default('false'),
+    MARKETPLACE_LISTING_APPROVAL_ENFORCED: Joi.string()
+      .valid('true', 'false')
+      .empty('')
+      .default('false'),
+    PUBLIC_REVIEWS_ENABLED: Joi.string()
+      .valid('true', 'false')
+      .empty('')
+      .default('false'),
+    SERVICE_RECALLS_ENABLED: Joi.string()
+      .valid('true', 'false')
+      .empty('')
+      .default('false'),
+    ATTRIBUTION_ENABLED: Joi.string()
+      .valid('true', 'false')
+      .empty('')
+      .default('false'),
+    PUBLIC_AI_BOOKING_REQUIRE_VERIFIED_PATIENT: Joi.string()
+      .valid('true', 'false')
+      .empty('')
+      .default('false'),
+    // SMS seam (contracts/sms-provider.md). One value selects the provider.
+    SMS_PROVIDER: Joi.string()
+      .valid('noop', 'unifonic')
+      .empty('')
+      .default('noop'),
+    SMS_ALLOWED_COUNTRY_CODES: Joi.string()
+      .pattern(/^[A-Z]{2}(,[A-Z]{2})*$/)
+      .empty('')
+      .default('SA'),
+    SMS_SEND_TIMEOUT_MS: Joi.number()
+      .integer()
+      .min(1000)
+      .max(10000)
+      .empty('')
+      .default(4000),
+    // Secret (`<prefix>/app` in Secrets Manager). Required when SMS_PROVIDER=unifonic.
+    UNIFONIC_APP_SID: Joi.string().allow('').optional(),
+    // Registered alphanumeric Sender ID (3–11 characters).
+    UNIFONIC_SENDER_ID: Joi.string()
+      .pattern(/^[A-Za-z0-9]{3,11}$/)
+      .empty('')
+      .optional(),
+    UNIFONIC_BASE_URL: Joi.string()
+      .uri({ scheme: ['https', 'http'] })
+      .empty('')
+      .default('https://el.cloud.unifonic.com'),
+    // Patient session signing secrets: separate from the staff JWT secrets.
+    PATIENT_JWT_ACCESS_SECRET: Joi.string().allow('').optional(),
+    PATIENT_JWT_REFRESH_SECRET: Joi.string().allow('').optional(),
+    PATIENT_JWT_ACCESS_SECRET_PREVIOUS: Joi.string().allow('').optional(),
+    PATIENT_JWT_REFRESH_SECRET_PREVIOUS: Joi.string().allow('').optional(),
+    // Keyed hash for OTP codes and phone digests held in Valkey.
+    PATIENT_OTP_PEPPER: Joi.string().allow('').optional(),
+    // Platform-wide hourly OTP send budget (SMS-pumping breaker).
+    PATIENT_OTP_GLOBAL_HOURLY_MAX: Joi.number()
+      .integer()
+      .min(1)
+      .max(1_000_000)
+      .empty('')
+      .default(2000),
   });
 
   const { error, value } = schema.validate(config, {
@@ -2081,5 +2155,88 @@ export const validate = (config: Record<string, unknown>) => {
     );
   }
 
+  assertPatientPortalEnv(value);
+
   return value;
 };
+
+/**
+ * Spec 022, task T005 — patient OTP / portal configuration. Names variables
+ * only, never values.
+ *
+ *  - The patient secrets are needed only once OTP or the portal is switched on;
+ *    then each must be at least 32 characters and distinct from every other
+ *    signing secret (a patient token must never verify as a staff token).
+ *  - `SMS_PROVIDER=unifonic` needs its AppSid and Sender ID.
+ *  - Production with OTP on refuses the no-network `noop` provider: every
+ *    patient would wait for a code that is never sent.
+ *  - The Unifonic base URL must be an https Unifonic host in production (the
+ *    host is registered in the subprocessor register).
+ */
+function assertPatientPortalEnv(value: Record<string, unknown>): void {
+  const otpOn = value.PATIENT_OTP_ENABLED === 'true';
+  const portalOn = value.PATIENT_PORTAL_ENABLED === 'true';
+  const production = value.NODE_ENV === 'production';
+
+  if (otpOn || portalOn) {
+    const names = [
+      'PATIENT_JWT_ACCESS_SECRET',
+      'PATIENT_JWT_REFRESH_SECRET',
+      'PATIENT_OTP_PEPPER',
+    ] as const;
+    const short = names.filter((n) => String(value[n] ?? '').length < 32);
+    if (short.length > 0) {
+      throw new Error(
+        `❌ Env validation error: ${short.join(', ')} must be set to at least 32 ` +
+          `random characters when PATIENT_OTP_ENABLED or PATIENT_PORTAL_ENABLED is true.`,
+      );
+    }
+    const configured = [
+      ...names,
+      'JWT_ACCESS_SECRET',
+      'JWT_REFRESH_SECRET',
+    ].map((n) => String(value[n] ?? ''));
+    if (new Set(configured).size < configured.length) {
+      throw new Error(
+        `❌ Env validation error: PATIENT_JWT_ACCESS_SECRET, PATIENT_JWT_REFRESH_SECRET, ` +
+          `PATIENT_OTP_PEPPER, JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must all be different values.`,
+      );
+    }
+  }
+
+  if (value.SMS_PROVIDER === 'unifonic') {
+    const missing = ['UNIFONIC_APP_SID', 'UNIFONIC_SENDER_ID'].filter(
+      (n) => String(value[n] ?? '').trim() === '',
+    );
+    if (missing.length > 0) {
+      throw new Error(
+        `❌ Env validation error: SMS_PROVIDER=unifonic requires ${missing.join(' and ')}.`,
+      );
+    }
+  }
+
+  if (production && otpOn && value.SMS_PROVIDER === 'noop') {
+    throw new Error(
+      `❌ Env validation error: PATIENT_OTP_ENABLED=true in production with ` +
+        `SMS_PROVIDER=noop would never deliver a code. Set SMS_PROVIDER=unifonic ` +
+        `or switch PATIENT_OTP_ENABLED off.`,
+    );
+  }
+
+  if (production && value.SMS_PROVIDER === 'unifonic') {
+    let ok = false;
+    try {
+      const url = new URL(String(value.UNIFONIC_BASE_URL));
+      ok =
+        url.protocol === 'https:' && /(^|\.)unifonic\.com$/i.test(url.hostname);
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      throw new Error(
+        `❌ Env validation error: UNIFONIC_BASE_URL must be an https URL on a ` +
+          `unifonic.com host in production.`,
+      );
+    }
+  }
+}

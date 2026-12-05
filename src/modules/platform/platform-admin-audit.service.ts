@@ -129,6 +129,15 @@ export const PLATFORM_ADMIN_AUDIT_ACTION = {
   // recorded once per clinic by the daily lifecycle sweep.
   TENANT_TRIAL_STARTED: 'tenant.trial.started',
   TENANT_TRIAL_ENDED: 'tenant.trial.ended',
+  // Spec 022 (T033) — ZiyaraBooking marketplace listing decisions.
+  MARKETPLACE_LISTING_APPROVE: 'platform_admin.marketplace_listing.approve',
+  MARKETPLACE_LISTING_RECHECK_CLEARED:
+    'platform_admin.marketplace_listing.recheck_cleared',
+  MARKETPLACE_LISTING_REJECT: 'platform_admin.marketplace_listing.reject',
+  MARKETPLACE_LISTING_REQUEST_CHANGES:
+    'platform_admin.marketplace_listing.request_changes',
+  MARKETPLACE_LISTING_SUSPEND: 'platform_admin.marketplace_listing.suspend',
+  MARKETPLACE_LISTING_REINSTATE: 'platform_admin.marketplace_listing.reinstate',
 } as const;
 
 export type PlatformAdminAuditAction =

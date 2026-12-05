@@ -28,7 +28,11 @@ export class MaintenanceGuard implements CanActivate {
     const isMaintenance = await this.settings.getTyped<boolean>(SettingKey.MAINTENANCE_MODE);
     if (!isMaintenance) return true;
 
-    const req = ctx.switchToHttp().getRequest<{ user?: AuthenticatedUser }>();
+    const req = ctx
+      .switchToHttp()
+      .getRequest<{ user?: AuthenticatedUser; patient?: { id: string } }>();
+    // Spec 022: a signed-in marketplace patient is never a super-admin — maintenance applies.
+    if (req.patient) throw new AppError(ErrorCode.MAINTENANCE_MODE);
     if (!req.user) return true; // unauthenticated / public routes pass through
     if (req.user.roles?.includes(ROLE.SUPER_ADMIN)) return true;
 

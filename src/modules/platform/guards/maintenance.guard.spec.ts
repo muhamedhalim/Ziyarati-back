@@ -34,4 +34,14 @@ describe('MaintenanceGuard', () => {
       statusCode: 503,
     });
   });
+
+  it('spec 022: applies maintenance to a signed-in marketplace patient (never a super-admin)', async () => {
+    const patientCtx = {
+      switchToHttp: () => ({ getRequest: () => ({ patient: { id: 'p1', sid: 's1' } }) }),
+    } as unknown as ExecutionContext;
+    await expect(guard(true).canActivate(patientCtx)).rejects.toMatchObject({
+      code: ErrorCode.MAINTENANCE_MODE,
+    });
+    await expect(guard(false).canActivate(patientCtx)).resolves.toBe(true);
+  });
 });

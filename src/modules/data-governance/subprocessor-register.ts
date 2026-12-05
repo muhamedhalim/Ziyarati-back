@@ -156,6 +156,22 @@ export const SUBPROCESSORS: readonly Subprocessor[] = [
     note: 'The browser fetches map tiles directly from maps.geoapify.com with a separate, referrer-restricted public key; tile requests carry the viewed area, not any account data.',
   }),
   proc({
+    id: 'unifonic',
+    name: 'Unifonic (SMS)',
+    purpose:
+      'One-time verification codes by SMS for ZiyaraBooking patient sign-in (spec 022); the only SMS provider',
+    state: 'planned',
+    dataClasses: ['D2'],
+    flows: [],
+    healthData: false,
+    egressHosts: ['el.cloud.unifonic.com'],
+    referenceHosts: ['docs.unifonic.com', 'unifonic.com'],
+    region: 'VC',
+    retention: 'VC',
+    control:
+      'Only the destination number and a CST-registered template text (a 6-digit code, no health terms, no clinic or appointment detail); Saudi destinations only (SMS_ALLOWED_COUNTRY_CODES); per-number, per-client and platform-wide send limits; off unless PATIENT_OTP_ENABLED and SMS_PROVIDER=unifonic',
+  }),
+  proc({
     id: 'resend',
     name: 'Resend',
     purpose: 'Former transactional email provider; code path removed (Amazon SES is the only provider)',

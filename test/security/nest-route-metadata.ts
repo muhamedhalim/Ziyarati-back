@@ -30,6 +30,10 @@ import { ANY_PERMISSIONS_KEY } from '../../src/modules/auth/decorators/require-a
 import { IS_API_KEY_ROUTE_KEY } from '../../src/modules/auth/decorators/api-key-route.decorator';
 import { REQUIRE_SCOPES_KEY } from '../../src/modules/platform/decorators/require-scopes.decorator';
 import { IS_SKIP_CSRF_KEY } from '../../src/modules/auth/decorators/skip-csrf.decorator';
+import {
+  IS_PATIENT_ROUTE_KEY,
+  IS_PATIENT_SESSION_ROUTE_KEY,
+} from '../../src/modules/auth/decorators/patient-route.decorator';
 import { NotificationWebhookController } from '../../src/modules/notifications/notification-webhook.controller';
 
 type Ctor = new (...args: unknown[]) => unknown;
@@ -72,6 +76,10 @@ export interface RouteDecoratorMetadata {
   isApiKeyRoute: boolean;
   integrationScopes: string[];
   isSkipCsrf: boolean;
+  /** Spec 022 — authenticated by a ZiyaraBooking patient session (`@PatientRoute()`), not staff. */
+  isPatientRoute: boolean;
+  /** Spec 022 — acts on an existing patient session through its refresh cookie. */
+  isPatientSessionRoute: boolean;
 }
 
 export interface RouteEntry {
@@ -124,6 +132,11 @@ function readDecoratorMetadata(handler: HandlerFn, controllerClass: Ctor): Route
     isApiKeyRoute: !!reflector.getAllAndOverride<boolean>(IS_API_KEY_ROUTE_KEY, targets),
     integrationScopes: reflector.getAllAndOverride<string[]>(REQUIRE_SCOPES_KEY, targets) ?? [],
     isSkipCsrf: !!reflector.getAllAndOverride<boolean>(IS_SKIP_CSRF_KEY, targets),
+    isPatientRoute: !!reflector.getAllAndOverride<boolean>(IS_PATIENT_ROUTE_KEY, targets),
+    isPatientSessionRoute: !!reflector.getAllAndOverride<boolean>(
+      IS_PATIENT_SESSION_ROUTE_KEY,
+      targets,
+    ),
   };
 }
 

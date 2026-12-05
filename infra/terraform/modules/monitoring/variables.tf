@@ -190,7 +190,7 @@ variable "enable_failed_login_ip_rule" {
 variable "alarm_providers" {
   description = "Provider labels (provider-instrumentation.ts) that get a failure alarm."
   type        = list(string)
-  default     = ["meta_graph", "openai", "tap"]
+  default     = ["meta_graph", "openai", "tap", "unifonic"]
 }
 
 variable "provider_failure_threshold" {
@@ -320,4 +320,22 @@ variable "paging_endpoints" {
     condition     = alltrue([for e in var.paging_endpoints : contains(["sms", "https", "email", "email-json"], e.protocol)])
     error_message = "paging_endpoints protocol must be sms, https, email or email-json."
   }
+}
+
+variable "otp_send_failure_threshold" {
+  description = "Patient verification codes that could not be sent in 5 minutes before the OTP send-failure alarm fires (spec 022)."
+  type        = number
+  default     = 5
+}
+
+variable "otp_send_spike_threshold" {
+  description = "Verification SMS sent in 5 minutes above which the SMS-pumping alarm fires (spec 022). Size from the OtpSent baseline."
+  type        = number
+  default     = 300
+}
+
+variable "otp_verify_failure_threshold" {
+  description = "Wrong or expired verification codes in 5 minutes that raise the OTP guessing alarm (spec 022)."
+  type        = number
+  default     = 50
 }

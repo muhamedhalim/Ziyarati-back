@@ -34,9 +34,13 @@ function routeLabel(r: RouteEntry): string {
   return `${r.httpMethod} ${r.path} (${r.controller}.${r.handler})`;
 }
 
-/** A route with no principal at all — @Public() and not authenticated by an API key either. */
+/**
+ * A route with no principal at all — @Public() and not authenticated by an API key or a patient
+ * session either (spec 022: `@PatientRoute()` implies @Public() for the STAFF JWT only; the global
+ * JwtAuthGuard authenticates the patient there, so such a route has a principal).
+ */
 function isGenuinelyPublic(r: RouteEntry): boolean {
-  return r.metadata.isPublic && !r.metadata.isApiKeyRoute;
+  return r.metadata.isPublic && !r.metadata.isApiKeyRoute && !r.metadata.isPatientRoute;
 }
 
 /**
@@ -170,6 +174,44 @@ describe('Route-authorization invariants (FR-029…FR-034)', () => {
             `${routeLabel(r)} is on a tenant-scoped controller but ActiveTenantGuard is not in its effective guard set (${r.effectiveGuards.join(', ')})`,
         );
       expectNoViolations('FR-031 tenant-enforcement-missing', violations);
+    });
+  });
+
+  describe('Spec 022 — patient routes stay in their own lane', () => {
+    const PATIENT_PATH = /^\/patient(-auth)?(\/|$)/;
+
+    it('every @PatientRoute()/@PatientSessionRoute() lives under /patient or /patient-auth', () => {
+      const violations = routes
+        .filter((r) => r.metadata.isPatientRoute || r.metadata.isPatientSessionRoute)
+        .filter((r) => !PATIENT_PATH.test(r.path))
+        .map((r) => `${routeLabel(r)} is a patient route outside /patient and /patient-auth`);
+      expectNoViolations('022 patient-route-path', violations);
+    });
+
+    it('every route under /patient or /patient-auth is a patient route or allow-listed public', () => {
+      const allowed = new Set(publicRoutesAllowlist.map((e) => `${e.method} ${e.path}`));
+      const violations = routes
+        .filter((r) => PATIENT_PATH.test(r.path))
+        .filter((r) => !r.metadata.isPatientRoute && !allowed.has(`${r.httpMethod} ${r.path}`))
+        .map(
+          (r) =>
+            `${routeLabel(r)} is under a patient path but is neither @PatientRoute() nor an allow-listed public route (a staff token must never reach patient data)`,
+        );
+      expectNoViolations('022 patient-path-not-patient-route', violations);
+    });
+
+    it('patient routes declare no staff roles/permissions and are never API-key routes', () => {
+      const violations = routes
+        .filter((r) => r.metadata.isPatientRoute)
+        .filter(
+          (r) =>
+            r.metadata.isApiKeyRoute ||
+            r.metadata.roles.length > 0 ||
+            r.metadata.permissions.length > 0 ||
+            r.metadata.anyPermissions.length > 0,
+        )
+        .map((r) => `${routeLabel(r)} mixes patient authentication with staff RBAC or an API key`);
+      expectNoViolations('022 patient-route-rbac', violations);
     });
   });
 

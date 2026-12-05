@@ -17,6 +17,7 @@ describe('provider instrumentation — pure helpers', () => {
     ['https://graph.facebook.com', 'meta_graph'],
     ['https://api.tap.company', 'tap'],
     ['https://api.wafeq.com', 'wafeq'],
+    ['https://el.cloud.unifonic.com', 'unifonic'],
     ['https://api.openai.com', 'openai'],
     ['https://myres.openai.azure.com', 'azure_openai'],
     ['https://tenant-webhook.example.com', 'other'],

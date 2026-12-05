@@ -12,7 +12,6 @@ import { RolePermission } from '../../entities/Auth&RBAC/RolePermission';
 import { RefreshToken } from '../../entities/Auth&RBAC/RefreshToken';
 import { PasswordReset } from '../../entities/Auth&RBAC/PasswordReset';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
-import { Patient } from '../../entities/Patients/Patient';
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
 import { UserMfa } from '../../entities/Auth&RBAC/UserMfa';
 import { MfaChallenge } from '../../entities/Auth&RBAC/MfaChallenge';
@@ -23,7 +22,6 @@ import { MfaController } from './mfa/mfa.controller';
 import { AuthService } from './auth.service';
 import { RolesService } from './roles.service';
 import { PermissionsService } from './permissions.service';
-import { PatientService } from './patient.service';
 import { CookieService } from './cookie.service';
 import { LoginProtectionService } from './login-protection.service';
 import { PrincipalCacheService } from './principal-cache.service';
@@ -51,7 +49,6 @@ import { PlatformModule } from '../platform/platform.module';
       RefreshToken,
       PasswordReset,
       Tenant,
-      Patient,
       AuditLog,
       UserMfa,
       UserMfaRecoveryCode,
@@ -85,7 +82,6 @@ import { PlatformModule } from '../platform/platform.module';
     MfaService,
     RolesService,
     PermissionsService,
-    PatientService,
     CookieService,
     LoginProtectionService,
     JwtStrategy,

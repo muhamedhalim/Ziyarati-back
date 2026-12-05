@@ -314,16 +314,49 @@ export class PublicDiscoveryController {
     @Param('id') id: string,
     @Res({ passthrough: false }) res: Response,
   ): Promise<void> {
-    const source = await this.discovery.resolveClinicLogoSource(id);
+    await this.sendPublicImage(
+      await this.discovery.resolveClinicLogoSource(id),
+      res,
+      'Logo not found',
+    );
+  }
+
+  @Public()
+  @ApiOperation({
+    summary: "A clinic's marketplace cover image",
+    description:
+      'Spec 022 (T036). STREAMS the private S3 object (never a redirect / presigned URL). Addressed by clinic id or slug. ' +
+      'Served only for an eligible clinic whose marketplace listing is APPROVED; unknown, ineligible, unapproved and ' +
+      'cover-less clinics are the SAME 404. The clinic detail hands out a `?v=` versioned URL, cached `immutable`.',
+  })
+  @Throttle(PUBLIC_DISCOVERY_DOCTOR_AVATAR_THROTTLE)
+  @Get('clinics/:id/cover')
+  async clinicCover(
+    @Param('id') id: string,
+    @Res({ passthrough: false }) res: Response,
+  ): Promise<void> {
+    await this.sendPublicImage(
+      await this.discovery.resolveClinicCoverSource(id),
+      res,
+      'Cover not found',
+    );
+  }
+
+  /** Streams an anonymous, CDN-cacheable clinic image (logo or cover). Raster only. */
+  private async sendPublicImage(
+    source: { tenantId: string; storageKey: string } | null,
+    res: Response,
+    notFound: string,
+  ): Promise<void> {
     if (!source) {
-      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Logo not found' });
+      throw new AppError(ErrorCode.NOT_FOUND, { message: notFound });
     }
     const { body, contentType, contentLength, etag } =
       await this.storage.getObjectStream(source.storageKey, source.tenantId);
     // Anonymous + CDN-cached: raster only (SVG can carry script).
     if (!/^image\/(jpeg|png|webp)$/i.test(contentType)) {
       (body as import('stream').Readable).destroy?.();
-      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Logo not found' });
+      throw new AppError(ErrorCode.NOT_FOUND, { message: notFound });
     }
     res.status(200);
     res.setHeader('Content-Type', contentType);

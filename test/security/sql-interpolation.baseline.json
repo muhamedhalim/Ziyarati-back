@@ -82,6 +82,9 @@
       "limitParam": 1,
       "scope": 1
     },
+    "modules/ai/ai-execution.service.ts": {
+      "clinicIsMarketplaceApproved()": 1
+    },
     "modules/ai/ai-metrics.service.ts": {
       "where": 3
     },
@@ -237,6 +240,15 @@
     },
     "modules/finance-periods/period-lock.ts": {
       "fn": 1
+    },
+    "modules/marketplace-listing/listing-readiness.service.ts": {
+      "eligibleProviderSql('sp')": 1
+    },
+    "modules/marketplace-listing/marketplace-listing.service.ts": {
+      "from": 2,
+      "params.length + 1": 1,
+      "params.length + 2": 1,
+      "where.join(' AND ')": 1
     },
     "modules/nphies/authorization/authorization.service.ts": {
       "where": 1,
@@ -482,6 +494,7 @@
       "table": 1
     },
     "modules/public-booking/public-booking-context.service.ts": {
+      "clinicIsMarketplaceApproved()": 4,
       "eligibleProviderSql('sp')": 1,
       "professionalTitleLabelSql('sp')": 1
     },
@@ -497,16 +510,20 @@
       "compatibleWithServicesSql('stf2', 'ARRAY[$1]::uuid[]')": 1,
       "effectivePriceSql('s')": 7,
       "effectivePriceSql('services')": 3,
+      "eligibleClinic()": 26,
       "eligibleProviderSql('sf')": 2,
       "eligibleProviderSql('sp')": 11,
       "eligibleProviderSql('stf2')": 1,
-      "isUuid(trimmed) ? 't.id = $1::uuid' : 't.slug = $1'": 1,
+      "isUuid(trimmed) ? 't.id = $1::uuid' : 't.slug = $1'": 2,
       "professionalTitleLabelSql('sp')": 1,
       "providerIdentityColumns('sf')": 1,
       "providerIdentityColumns('sp')": 6,
       "providerIdentityColumns('stf2')": 1,
       "scoped.clause": 1,
       "where": 2
+    },
+    "modules/public-discovery/public-eligibility.ts": {
+      "alias": 1
     },
     "modules/services/offerable-service.filter.ts": {
       "s": 1

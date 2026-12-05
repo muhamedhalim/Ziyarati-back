@@ -29,6 +29,7 @@ import { SearchCustomersDto } from './dto/search-customers.dto';
 import { UsageService } from '../subscription-billing/usage.service';
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
 import { countResource } from '../subscription-billing/resource-counts';
+import { normalizePersonName } from '../../common/utils/person-name.util';
 
 /** How a consent change reached us — recorded with the date, never inferred later. */
 export type ConsentSource =
@@ -90,20 +91,6 @@ export const PROVIDER_EDITABLE_CUSTOMER_FIELDS: ReadonlySet<string> = new Set([
   'has_chronic_diseases',
   'chronic_diseases',
 ]);
-
-/**
- * A person's name reduced to what identifies them, for a same-person comparison:
- * compatibility-normalised, Arabic diacritics and tatweel dropped, whitespace
- * collapsed, case folded. An empty result never matches anything.
- */
-function normalizePersonName(name: string | null | undefined): string {
-  return (name ?? '')
-    .normalize('NFKC')
-    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
-}
 
 /**
  * Customers — the core CRM aggregate root.

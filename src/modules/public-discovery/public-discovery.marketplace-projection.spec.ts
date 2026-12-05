@@ -34,9 +34,13 @@ function build(opts: {
   doctorCount?: number;
   prices?: Record<string, unknown>[];
   allBranches?: Record<string, unknown>[];
+  hours?: Record<string, unknown>[];
+  specialties?: Record<string, unknown>[];
 }) {
   const query = jest.fn().mockImplementation(async (sql: string) => {
     if (sql.includes('FROM tenants t')) return opts.tenant ?? [];
+    if (sql.includes('FROM working_hours wh')) return opts.hours ?? [];
+    if (sql.includes('FROM tenant_specialties tsp')) return opts.specialties ?? [];
     if (sql.includes('SELECT COUNT(*)::int AS total FROM branches')) return [{ total: opts.branchCount ?? 0 }];
     if (sql.includes('SELECT COUNT(*)::int AS total FROM services')) return [{ total: opts.serviceCount ?? 0 }];
     if (sql.includes('SELECT COUNT(*)::int AS total FROM staff_profiles')) return [{ total: opts.doctorCount ?? 0 }];
@@ -59,7 +63,7 @@ describe('PublicDiscoveryService.marketplaceClinicDetail (C2b)', () => {
     });
   });
 
-  it('returns clinic core fields including phone/currency/timezone (withheld: contact_email, per A1)', async () => {
+  it('returns clinic core fields and never a phone or email (spec 022 v2, FR-P001; contact_email withheld per A1)', async () => {
     const { service } = build({ tenant: [TENANT] });
     const result = await service.marketplaceClinicDetail('noor-dental');
     expect(result.clinic).toEqual({
@@ -67,12 +71,82 @@ describe('PublicDiscoveryService.marketplaceClinicDetail (C2b)', () => {
       name: 'Noor Dental',
       slug: 'noor-dental',
       logoUrl: null,
-      phone: '+201000000000',
       currency: 'EGP',
       timezone: 'Africa/Cairo',
+      description: { ar: null, en: null },
+      coverUrl: null,
     });
     expect(result.clinic).not.toHaveProperty('contact_email');
     expect(result.clinic).not.toHaveProperty('email');
+  });
+
+  it('v2 response carries no phone key anywhere, even when the clinic and branches have numbers (T036)', async () => {
+    const { service, query } = build({
+      tenant: [TENANT],
+      branches: [{ ...BRANCH_A, phone: '+201111111111', whatsapp_phone: '+201222222222' }],
+      allBranches: [BRANCH_A],
+    });
+    const result = await service.marketplaceClinicDetail('noor-dental');
+    expect(JSON.stringify(result)).not.toMatch(/phone|whatsapp|\+20/i);
+    // ...and the numbers are not even read.
+    const tenantSql = query.mock.calls.find((c) => (c[0] as string).includes('FROM tenants t'))?.[0] as string;
+    const branchSql = query.mock.calls.find((c) => (c[0] as string).includes('FROM branches b'))?.[0] as string;
+    expect(tenantSql).not.toMatch(/contact_phone/);
+    expect(branchSql).not.toMatch(/\.phone/);
+  });
+
+  it('shows the listing description and cover only while the listing is APPROVED', async () => {
+    const listing = {
+      description_ar: '  عيادة أسنان عائلية  ',
+      description_en: '',
+      cover_storage_key: 'clinic-1/clinic_cover/abc-123.jpg',
+    };
+    const approved = await build({ tenant: [{ ...TENANT, ...listing, listing_status: 'APPROVED' }] })
+      .service.marketplaceClinicDetail('noor-dental');
+    expect(approved.clinic.description).toEqual({ ar: 'عيادة أسنان عائلية', en: null });
+    expect(approved.clinic.coverUrl).toBe('/api/v1/public/discovery/clinics/clinic-1/cover?v=abc-123');
+
+    for (const status of ['DRAFT', 'PENDING_REVIEW', 'CHANGES_REQUESTED', null]) {
+      const r = await build({ tenant: [{ ...TENANT, ...listing, listing_status: status }] })
+        .service.marketplaceClinicDetail('noor-dental');
+      expect(r.clinic.description).toEqual({ ar: null, en: null });
+      expect(r.clinic.coverUrl).toBeNull();
+    }
+  });
+
+  it("never turns a cover key outside the clinic's own cover folder into a URL", async () => {
+    const r = await build({
+      tenant: [{ ...TENANT, listing_status: 'APPROVED', cover_storage_key: 'clinic-2/clinic_cover/x.jpg' }],
+    }).service.marketplaceClinicDetail('noor-dental');
+    expect(r.clinic.coverUrl).toBeNull();
+  });
+
+  it('returns each branch location (both coordinates or null) and its published hours', async () => {
+    const { service, query } = build({
+      tenant: [TENANT],
+      branches: [
+        { ...BRANCH_A, latitude: '24.7136000', longitude: '46.6753000' },
+        { ...BRANCH_B, latitude: null, longitude: null },
+      ],
+      allBranches: [BRANCH_A, BRANCH_B],
+      hours: [
+        { branch_id: 'branch-a', day_of_week: 0, open_time: '09:00', close_time: '13:00', is_closed: false },
+        { branch_id: 'branch-a', day_of_week: 0, open_time: '16:00', close_time: '21:00', is_closed: false },
+        { branch_id: 'branch-a', day_of_week: 5, open_time: '00:00', close_time: '00:00', is_closed: true },
+      ],
+    });
+    const result = await service.marketplaceClinicDetail('noor-dental');
+    const [a, b] = result.branches.items;
+    expect(a.location).toEqual({ lat: 24.7136, lng: 46.6753 });
+    expect(a.hours).toEqual([
+      { dayOfWeek: 0, open: '09:00', close: '13:00', closed: false },
+      { dayOfWeek: 0, open: '16:00', close: '21:00', closed: false },
+      { dayOfWeek: 5, open: null, close: null, closed: true },
+    ]);
+    expect(b.location).toBeNull();
+    expect(b.hours).toEqual([]);
+    const hoursCall = query.mock.calls.find((c) => (c[0] as string).includes('FROM working_hours wh'));
+    expect(hoursCall?.[1]).toEqual(['clinic-1', ['branch-a', 'branch-b']]);
   });
 
   it('returns explicit totals and page/pageSize for every collection (P7 — no silent truncation)', async () => {
@@ -172,10 +246,18 @@ describe('PublicDiscoveryService.marketplaceClinicDetail (C2b)', () => {
     expect(result.doctors.items.map((d: { slug: string | null }) => d.slug)).toEqual(['dr-sara', null]);
   });
 
-  it('returns an empty specialties array (specialty domain not yet built — omitted, not invented)', async () => {
-    const { service } = build({ tenant: [TENANT] });
+  it('returns the clinic specialties from tenant_specialties (active only), and [] when it has none', async () => {
+    const { service, query } = build({
+      tenant: [TENANT],
+      specialties: [{ slug: 'dentistry', name_ar: 'طب الأسنان', name_en: 'Dentistry' }],
+    });
     const result = await service.marketplaceClinicDetail('noor-dental');
-    expect(result.specialties).toEqual([]);
+    expect(result.specialties).toEqual([{ slug: 'dentistry', nameAr: 'طب الأسنان', nameEn: 'Dentistry' }]);
+    const sql = query.mock.calls.find((c) => (c[0] as string).includes('FROM tenant_specialties tsp'))?.[0] as string;
+    expect(sql).toMatch(/s\.is_active = true/);
+
+    const none = await build({ tenant: [TENANT] }).service.marketplaceClinicDetail('noor-dental');
+    expect(none.specialties).toEqual([]);
   });
 
   it('caps pageSize at 50 and floors page at 1', async () => {

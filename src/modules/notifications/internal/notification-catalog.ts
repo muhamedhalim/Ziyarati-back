@@ -151,6 +151,66 @@ export function preview(text: string | null | undefined): string {
 const ref = (ctx: NotificationEmitContext, name: string): string | null =>
   ctx.refs?.[name] ?? null;
 
+/** Spec 022 — `MARKETPLACE_LISTING_DECIDED` titles, per decision. */
+const LISTING_DECISION_TITLE: Record<
+  NotificationLocale,
+  Record<string, string>
+> = {
+  en: {
+    APPROVED: 'Your clinic is now listed on ZiyaraBooking',
+    REINSTATED: 'Your clinic is listed on ZiyaraBooking again',
+    REJECTED: 'Your marketplace listing was not approved',
+    CHANGES_REQUESTED: 'Changes requested to your marketplace listing',
+    SUSPENDED: 'Your clinic was removed from ZiyaraBooking',
+  },
+  ar: {
+    APPROVED: 'أصبحت عيادتك معروضة في زيارة بوكينج',
+    REINSTATED: 'عادت عيادتك للظهور في زيارة بوكينج',
+    REJECTED: 'لم تتم الموافقة على ملف عيادتك في السوق',
+    CHANGES_REQUESTED: 'مطلوب تعديلات على ملف عيادتك في السوق',
+    SUSPENDED: 'تم إيقاف ظهور عيادتك في زيارة بوكينج',
+  },
+};
+
+/**
+ * Spec 022 — the clinic is told about a platform decision on its marketplace listing; its owner
+ * also gets an email (`marketplace_listing_decision`). Mandatory: a clinic taken off the
+ * marketplace, or asked for changes, must not be able to miss it. Recipients: whoever manages the
+ * listing (`marketplace.listing.manage`). `reason` is the admin's note for the clinic.
+ */
+function listingDecisionSpec(decision: string): NotificationSpec {
+  return {
+    scope: NOTIFICATION_SCOPE.TENANT,
+    category: NOTIFICATION_CATEGORY.ACCOUNT,
+    priority: NOTIFICATION_PRIORITY.HIGH,
+    recipients: tenantPermission(PERMISSION.MARKETPLACE_LISTING_MANAGE),
+    mandatory: true,
+    variables: ['reason'],
+    dedupe: (ctx) => {
+      const eventId = ref(ctx, 'eventId');
+      return eventId ? `listing:decided:${eventId}` : null;
+    },
+    link: () => '/app/settings?tab=marketplace',
+    entity: (ctx) => ({ type: 'Tenant', id: ctx.tenantId ?? undefined }),
+    render: {
+      en: (v) => ({
+        title: LISTING_DECISION_TITLE.en[decision],
+        body:
+          v.reason && v.reason !== MISSING_VARIABLE_PLACEHOLDER
+            ? v.reason
+            : 'Open your marketplace profile for details.',
+      }),
+      ar: (v) => ({
+        title: LISTING_DECISION_TITLE.ar[decision],
+        body:
+          v.reason && v.reason !== MISSING_VARIABLE_PLACEHOLDER
+            ? v.reason
+            : 'افتح ملف عيادتك في السوق لمعرفة التفاصيل.',
+      }),
+    },
+  };
+}
+
 // ─────────────────────────────── The catalog ─────────────────────────────── //
 
 /**
@@ -732,6 +792,49 @@ export const NOTIFICATION_CATALOG = {
       }),
     },
   },
+  // ───────────────────── Marketplace listing (spec 022) ───────────────────── //
+
+  /**
+   * A clinic submitted its ZiyaraBooking marketplace listing for review (spec 022 T033). Same
+   * audience and shape as `VERIFICATION_SUBMITTED`: the platform operators who review it.
+   */
+  MARKETPLACE_LISTING_SUBMITTED: {
+    scope: NOTIFICATION_SCOPE.PLATFORM,
+    category: NOTIFICATION_CATEGORY.ACCOUNT,
+    priority: NOTIFICATION_PRIORITY.NORMAL,
+    recipients: platformPermission(PERMISSION.TENANTS_MANAGE),
+    mandatory: false,
+    variables: ['clinicName'],
+    // One per submission (a clinic may resubmit after changes were requested).
+    dedupe: (ctx) => {
+      const eventId = ref(ctx, 'eventId');
+      return eventId ? `listing:submitted:${eventId}` : null;
+    },
+    link: (ctx) =>
+      ctx.tenantId
+        ? `/platform/marketplace-listings/${ctx.tenantId}`
+        : '/platform/marketplace-listings',
+    entity: (ctx) => ({ type: 'Tenant', id: ctx.tenantId ?? undefined }),
+    render: {
+      en: (v) => ({
+        title: `${v.clinicName} submitted its marketplace listing`,
+        body: `${v.clinicName} asked to be listed on ZiyaraBooking and is awaiting review.`,
+      }),
+      ar: (v) => ({
+        title: `قدّمت ${v.clinicName} ملفها في السوق`,
+        body: `طلبت ${v.clinicName} الظهور في زيارة بوكينج وهي بانتظار المراجعة.`,
+      }),
+    },
+  },
+
+  // The platform decided on the clinic's marketplace listing (spec 022 T033). One key per decision
+  // so each title is its own copy; built by `listingDecisionSpec` below the titles table.
+  MARKETPLACE_LISTING_APPROVED: listingDecisionSpec('APPROVED'),
+  MARKETPLACE_LISTING_REJECTED: listingDecisionSpec('REJECTED'),
+  MARKETPLACE_LISTING_CHANGES_REQUESTED:
+    listingDecisionSpec('CHANGES_REQUESTED'),
+  MARKETPLACE_LISTING_SUSPENDED: listingDecisionSpec('SUSPENDED'),
+  MARKETPLACE_LISTING_REINSTATED: listingDecisionSpec('REINSTATED'),
 } as const satisfies Record<string, NotificationSpec>;
 
 /** Every catalogued key, typed. Derived from the catalog so it cannot drift. */

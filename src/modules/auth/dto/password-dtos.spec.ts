@@ -4,7 +4,6 @@ import { validate } from 'class-validator';
 import { ChangePasswordDto } from './change-password.dto';
 import { LoginDto } from './login.dto';
 import { RegisterOwnerDto } from './register-owner.dto';
-import { RegisterPatientDto } from './register-patient.dto';
 import { RegisterUserDto } from './register-user.dto';
 import { ResetPasswordDto } from './reset-password.dto';
 
@@ -20,7 +19,6 @@ describe('new-password DTOs enforce the 12-char complexity policy', () => {
     ['ChangePasswordDto', ChangePasswordDto, 'newPassword', { currentPassword: 'old' }],
     ['RegisterOwnerDto', RegisterOwnerDto, 'password', {}],
     ['RegisterUserDto', RegisterUserDto, 'password', {}],
-    ['RegisterPatientDto', RegisterPatientDto, 'password', {}],
   ];
 
   describe.each(cases)('%s', (_n, cls, field, extra) => {

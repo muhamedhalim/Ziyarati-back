@@ -113,6 +113,7 @@ describe('UploadsController - generic gateway is confined to its own docTypes (F
     'exports',
     'ai_training',
     'clinic_logo',
+    'clinic_cover',
     'invoices',
     'clinical_attachment',
   ];

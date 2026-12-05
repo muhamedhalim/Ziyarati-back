@@ -21,6 +21,13 @@ export const AUTH_ABUSE_LIMITER_SCOPE = {
   // RL-07: per resolved client address, opt-in (AUTH_REGISTER_OWNER_MAX_PER_CLIENT).
   REGISTER_CLIENT: 'register_client',
   REGISTER_ENDPOINT: 'register_endpoint',
+  // Spec 022 — patient phone OTP (contracts/patient-auth.md §Limits). Subjects are keyed digests
+  // of the phone / client address (never the raw value), or the endpoint-wide literal.
+  OTP_SEND_PHONE: 'otp_send_phone',
+  OTP_SEND_PHONE_DAILY: 'otp_send_phone_daily',
+  OTP_SEND_CLIENT: 'otp_send_client',
+  OTP_VERIFY_CLIENT: 'otp_verify_client',
+  OTP_SEND_GLOBAL: 'otp_send_global',
 } as const;
 
 export type AuthAbuseLimiterScope =
