@@ -1177,6 +1177,64 @@ describe('AiRealtimeGateway — ai:done bookingConfirmation forwarding', () => {
 
     expect(doneEmit(client)).not.toHaveProperty('bookingConfirmation');
   });
+
+  // Spec 022 (T042) — the hand-off to the verified booking sheet.
+  it('forwards bookingHandoff (names only) when the booking tool handed off to phone verification', async () => {
+    const gateway = build({
+      aiConversationId: '00000000-0000-4000-8000-00000000c0a1',
+      reply: { content: 'Please confirm with your mobile number.' },
+      usage: {},
+      streamed: true,
+      lastTool: {
+        name: 'book_public_appointment',
+        result: {
+          success: false,
+          outcome: 'VERIFY_TO_CONFIRM',
+          selection: {
+            clinicName: 'Noor Clinic',
+            serviceNames: ['Cleaning'],
+            doctorName: 'Dr. Sara',
+            startAt: '2026-09-01T07:00:00.000Z',
+            tenantId: 'must-not-leak',
+          },
+          guidance: 'internal text for the model',
+        },
+      },
+    });
+    const client = guest();
+
+    await gateway.onMessage(client, { content: 'book me in' });
+
+    const done = doneEmit(client);
+    expect(done).not.toHaveProperty('bookingConfirmation');
+    expect(done.bookingHandoff).toEqual({
+      outcome: 'VERIFY_TO_CONFIRM',
+      selection: {
+        clinicName: 'Noor Clinic',
+        serviceNames: ['Cleaning'],
+        doctorName: 'Dr. Sara',
+        startAt: '2026-09-01T07:00:00.000Z',
+      },
+    });
+  });
+
+  it('omits bookingHandoff for a real booking and for an ordinary failure', async () => {
+    for (const result of [
+      BOOKED_RESULT,
+      { success: false, error: 'Slot no longer available.' },
+    ]) {
+      const gateway = build({
+        aiConversationId: '00000000-0000-4000-8000-00000000c0a1',
+        reply: { content: 'ok' },
+        usage: {},
+        streamed: true,
+        lastTool: { name: 'book_public_appointment', result },
+      });
+      const client = guest();
+      await gateway.onMessage(client, { content: 'book me in' });
+      expect(doneEmit(client)).not.toHaveProperty('bookingHandoff');
+    }
+  });
 });
 
 /**

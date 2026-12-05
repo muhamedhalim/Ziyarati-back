@@ -22,6 +22,7 @@ import {
   AvailabilityService,
   PublicAvailabilityWindow,
 } from '../scheduling/availability.service';
+import { resolveZone, zonedYmd } from '../scheduling/timezone.util';
 import { PatientActionLinkService } from './patient-action-link.service';
 import { PatientChangeWindowService } from './patient-change-window.service';
 import type { CancelBlockedReason } from './patient-cancellation.service';
@@ -155,7 +156,37 @@ export class PatientRescheduleService {
     link: PatientActionLink,
     startAt: string,
   ): Promise<Appointment> {
-    const appointment = link.appointment;
+    return this.rescheduleAsPatient(tenantId, link.appointment, startAt, {
+      // GAP-20: claim the single-use link BEFORE moving anything. `consume` is a
+      // conditional UPDATE, so of two concurrent requests with the same link only
+      // one gets 1 row back; the other is refused instead of moving the
+      // appointment a second time.
+      acquire: async () => {
+        if ((await this.links.consume(link.id)) !== 1) {
+          throw new AppError(ErrorCode.CONFLICT, {
+            message: 'This link has already been used',
+          });
+        }
+      },
+      // Nothing moved (slot taken, past time, …) — the patient may try again.
+      release: () => this.links.release(link.id),
+    });
+  }
+
+  /**
+   * Spec 022 (T051) — the patient reschedule core, shared by the signed-link path above and the
+   * signed-in portal (`POST /patient/appointments/:id/reschedule`): the same clinic opt-in, clinic
+   * access check, change window, unchanged `AppointmentsService.reschedule(…, PATIENT)` (which
+   * re-validates the slot) and audit. `claim` lets the link path take its single-use link before
+   * the move and give it back if nothing moved; the portal passes none. The caller has already
+   * established that this patient may act on `appointment` in `tenantId`.
+   */
+  async rescheduleAsPatient(
+    tenantId: string,
+    appointment: Appointment,
+    startAt: string,
+    claim?: { acquire: () => Promise<void>; release: () => Promise<void> },
+  ): Promise<Appointment> {
     // BUG-03 — same rule as cancelViaLink: the clinic's opt-in gates the
     // write itself, not just what the page offers.
     const settings = await this.tenantSettings.findOne({
@@ -176,15 +207,7 @@ export class PatientRescheduleService {
     await this.changeWindow.assertWithinWindow(tenantId, appointment.start_at);
     const previousStartAt = appointment.start_at;
 
-    // GAP-20: claim the single-use link BEFORE moving anything. `consume` is a
-    // conditional UPDATE, so of two concurrent requests with the same link only
-    // one gets 1 row back; the other is refused here instead of moving the
-    // appointment a second time.
-    if ((await this.links.consume(link.id)) !== 1) {
-      throw new AppError(ErrorCode.CONFLICT, {
-        message: 'This link has already been used',
-      });
-    }
+    if (claim) await claim.acquire();
 
     let rescheduled: Appointment;
     try {
@@ -196,8 +219,7 @@ export class PatientRescheduleService {
         AppointmentActionOrigin.PATIENT,
       );
     } catch (err) {
-      // Nothing moved (slot taken, past time, …) — the patient may try again.
-      await this.links.release(link.id);
+      if (claim) await claim.release();
       throw err;
     }
 
@@ -218,6 +240,29 @@ export class PatientRescheduleService {
     );
 
     return rescheduled;
+  }
+
+  /**
+   * FR-R007 — the next 14 clinic-local days of times for this appointment, offered with a 409 when
+   * the chosen time was taken (or the window closed) between display and confirmation. "Today" is
+   * the clinic's calendar day (not UTC's): between 00:00 and 03:00 Riyadh time the UTC date is
+   * still yesterday. Used by the portal route (spec 022 T051); the signed-link controller applies
+   * the same rule inline (pinned by its own timezone spec).
+   */
+  async refreshedAvailability(
+    tenantId: string,
+    appointment: Appointment,
+  ): Promise<{ timezone: string; slots: PublicAvailabilityWindow[] }> {
+    const clinicZone = resolveZone(
+      appointment?.branch?.timezone,
+      appointment?.booked_timezone,
+    );
+    return this.getAvailability(
+      tenantId,
+      appointment,
+      zonedYmd(new Date(), clinicZone),
+      zonedYmd(new Date(Date.now() + 14 * 24 * 3600_000), clinicZone),
+    );
   }
 
   private durationMinutes(appointment: Appointment): number {

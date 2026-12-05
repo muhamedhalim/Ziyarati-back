@@ -293,7 +293,7 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
       expect(r).toEqual({ success: true, clinic: { id: UUID }, branches: [{ id: 'b1' }], branchAutoSelected: true, selectedBranch: { id: 'b1' } });
       expect(bookingContext.patchSelection).toHaveBeenLastCalledWith('t1', 'c1', {
         selectedClinicId: UUID, selectedBranchId: 'b1',
-        selectedDoctorId: SESSION_UNSET, selectedServiceIds: SESSION_UNSET, selectedStartAt: SESSION_UNSET,
+        selectedDoctorId: SESSION_UNSET, selectedDoctorMode: SESSION_UNSET, selectedServiceIds: SESSION_UNSET, selectedStartAt: SESSION_UNSET,
       });
     });
 
@@ -318,7 +318,7 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
       expect(await call('select_branch', { branchId: UUID }, GUEST)).toEqual({ success: true, branchId: UUID });
       expect(bookingContext.patchSelection).toHaveBeenLastCalledWith('t1', 'c1', {
         selectedClinicId: 'clinic-A', selectedBranchId: UUID,
-        selectedDoctorId: SESSION_UNSET, selectedServiceIds: SESSION_UNSET, selectedStartAt: SESSION_UNSET,
+        selectedDoctorId: SESSION_UNSET, selectedDoctorMode: SESSION_UNSET, selectedServiceIds: SESSION_UNSET, selectedStartAt: SESSION_UNSET,
       });
     });
 
@@ -350,7 +350,7 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
       discovery.listBranchDoctors.mockResolvedValue([{ id: UUID }]);
       expect(await call('select_doctor', { staffId: UUID2 }, GUEST)).toEqual({ success: false, error: 'That doctor is not available for the selected services at this branch.' });
       expect(await call('select_doctor', { staffId: UUID }, GUEST)).toEqual({ success: true, staffId: UUID });
-      expect(bookingContext.patchSelection).toHaveBeenLastCalledWith('t1', 'c1', { selectedDoctorId: UUID, selectedStartAt: SESSION_UNSET });
+      expect(bookingContext.patchSelection).toHaveBeenLastCalledWith('t1', 'c1', { selectedDoctorId: UUID, selectedDoctorMode: SESSION_UNSET, selectedStartAt: SESSION_UNSET });
     });
 
     it('select_slot needs a strict ISO instant and a chosen doctor', async () => {

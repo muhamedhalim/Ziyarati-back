@@ -43,9 +43,23 @@ export interface PublicBookingContext {
   branchId: string;
   serviceIds: string[];
   staffId?: string;
+  /**
+   * Spec 022 (T040) — `'ANY'` when "any available doctor" was chosen in the step-by-step flow.
+   * `staffId` is then the doctor the server assigned with the time (absent before a time).
+   */
+  doctorMode?: 'ANY';
   startAt?: string;
   customerId?: string;
   aiConversationId: string;
+}
+
+export interface RequireContextOptions {
+  /**
+   * Spec 022 (T040) — let "any available doctor" satisfy the `doctor` step. Only the step-by-step
+   * flow's availability and slot calls pass it; every other caller (the AI tools included) still
+   * needs a concrete doctor, exactly as before.
+   */
+  allowAnyDoctor?: boolean;
 }
 
 /**
@@ -269,6 +283,7 @@ export class PublicBookingContextService {
       | 'selectedClinicId'
       | 'selectedBranchId'
       | 'selectedDoctorId'
+      | 'selectedDoctorMode'
       | 'selectedServiceIds'
       | 'selectedStartAt'
       | 'bookingCustomerId'
@@ -445,6 +460,32 @@ export class PublicBookingContextService {
     ].join('\n');
   }
 
+  /**
+   * Spec 022 (T042) — the display names of a resolved booking context, re-read through the same
+   * eligibility predicates as {@link describeSelection}. Names only, never ids or prices: this is
+   * what the AI handoff shows the visitor before they verify their phone.
+   */
+  async selectionSummary(ctx: PublicBookingContext): Promise<{
+    clinicName: string | null;
+    serviceNames: string[];
+    doctorName: string | null;
+    startAt: string | null;
+  }> {
+    const [clinicName, serviceNames, doctorName] = await Promise.all([
+      this.clinicName(ctx.tenantId),
+      this.serviceNames(ctx.tenantId, ctx.serviceIds),
+      ctx.staffId
+        ? this.doctorName(ctx.tenantId, ctx.staffId)
+        : Promise.resolve(null),
+    ]);
+    return {
+      clinicName,
+      serviceNames,
+      doctorName,
+      startAt: ctx.startAt ?? null,
+    };
+  }
+
   /** Branch + its clinic + city, through the public eligibility predicate. */
   private async branchSnapshot(branchId: string): Promise<{
     id: string;
@@ -560,6 +601,7 @@ export class PublicBookingContextService {
     aiConversationId: string,
     principal: AuthenticatedUser | null | undefined,
     need: BookingStep,
+    opts: RequireContextOptions = {},
   ): Promise<PublicBookingContext> {
     const session = await this.getSelection(
       conversationTenantId,
@@ -585,11 +627,21 @@ export class PublicBookingContextService {
     if (this.reached(need, 'service') && serviceIds.length === 0) {
       throw this.missing('service');
     }
-    if (this.reached(need, 'doctor') && !session.selectedDoctorId) {
+    const anyDoctor = session.selectedDoctorMode === 'ANY';
+    if (
+      this.reached(need, 'doctor') &&
+      !session.selectedDoctorId &&
+      !(anyDoctor && opts.allowAnyDoctor)
+    ) {
       throw this.missing('doctor');
     }
     if (this.reached(need, 'slot') && !session.selectedStartAt) {
       throw this.missing('slot');
+    }
+    // "Any available doctor" assigns the doctor together with the time, so past the slot step a
+    // concrete doctor is required whatever the mode.
+    if (this.reached(need, 'slot') && !session.selectedDoctorId) {
+      throw this.missing('doctor');
     }
 
     return {
@@ -597,6 +649,7 @@ export class PublicBookingContextService {
       branchId,
       serviceIds,
       staffId: session.selectedDoctorId,
+      ...(anyDoctor ? { doctorMode: 'ANY' as const } : {}),
       startAt: session.selectedStartAt,
       customerId: session.bookingCustomerId,
       aiConversationId,

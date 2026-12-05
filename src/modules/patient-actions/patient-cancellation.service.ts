@@ -123,7 +123,30 @@ export class PatientCancellationService {
     link: PatientActionLink,
     reason?: string,
   ): Promise<Appointment> {
-    const appointment = link.appointment;
+    return this.cancelAsPatient(
+      tenantId,
+      link.appointment,
+      reason,
+      async () => {
+        await this.links.consume(link.id);
+      },
+    );
+  }
+
+  /**
+   * Spec 022 (T051) — the patient cancellation core, shared by the signed-link path above and the
+   * signed-in portal (`POST /patient/appointments/:id/cancel`): the same clinic opt-in, change
+   * window, unchanged `AppointmentsService.cancel(…, PATIENT)`, payment-link close and audit.
+   * `afterCancel` runs where the link path consumes its link (after the cancel, before the
+   * audit); the portal passes none. The caller has already established that this patient may act
+   * on `appointment` in `tenantId`.
+   */
+  async cancelAsPatient(
+    tenantId: string,
+    appointment: Appointment,
+    reason?: string,
+    afterCancel?: () => Promise<void>,
+  ): Promise<Appointment> {
     // BUG-03 — the clinic's opt-in is enforced on the WRITE, not only in the
     // GET's display-only eligibility: a clinic that never enabled online
     // cancellation must not have its appointments cancelled by a direct POST
@@ -148,7 +171,7 @@ export class PatientCancellationService {
     );
 
     await this.closeOutstandingPaymentLinks(tenantId, appointment.id);
-    await this.links.consume(link.id);
+    if (afterCancel) await afterCancel();
 
     // FR-G005 — attributable in the one existing audit trail. Records the
     // appointment id and origin only — never the token, its digest, or

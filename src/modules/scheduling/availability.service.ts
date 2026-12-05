@@ -626,6 +626,109 @@ export class AvailabilityService {
     };
   }
 
+  /**
+   * Spec 022 (T040) — "any available doctor": the union of {@link publicWindows} over the given
+   * doctors, so it inherits every rule a single doctor's list obeys (working hours ∩ schedule,
+   * holidays, time off, blocked periods, existing appointments, durations, the horizon cap).
+   * The shape is the same anonymous-safe `{ startAt, endAt }` with no staff identity — which
+   * doctor gets a time is decided only when it is chosen ({@link pickStaffForWindow}).
+   *
+   * Doctors are read one after another, not in parallel: a public request must not fan out
+   * into N concurrent range scans. Callers pass only doctors already eligible for the selection.
+   */
+  async publicWindowsAnyStaff(
+    tenantId: string,
+    params: {
+      branchId: string;
+      staffIds: string[];
+      fromDate: string;
+      toDate: string;
+      slotMinutes?: number;
+      notBefore?: Date;
+    },
+  ): Promise<{ timezone: string; windows: PublicAvailabilityWindow[] }> {
+    const { staffIds, ...rest } = params;
+    if (staffIds.length === 0) {
+      const branch = await this.refs.getBranch(tenantId, params.branchId);
+      return { timezone: safeZone(branch.timezone), windows: [] };
+    }
+
+    let timezone = PLATFORM_TIME_ZONE;
+    const byStart = new Map<string, PublicAvailabilityWindow>();
+    for (const staffId of staffIds) {
+      const one = await this.publicWindows(tenantId, { ...rest, staffId });
+      timezone = one.timezone;
+      for (const w of one.windows) {
+        const key = `${new Date(w.startAt).getTime()}|${new Date(w.endAt).getTime()}`;
+        if (!byStart.has(key)) byStart.set(key, w);
+      }
+    }
+    const windows = [...byStart.values()].sort(
+      (a, b) =>
+        new Date(a.startAt).getTime() - new Date(b.startAt).getTime() ||
+        new Date(a.endAt).getTime() - new Date(b.endAt).getTime(),
+    );
+    return { timezone, windows };
+  }
+
+  /**
+   * Spec 022 (T040) — which doctor takes [start,end) under "any available doctor".
+   *
+   * Deterministic: the doctors with the fewest occupying appointments that branch-local day come
+   * first, then by id; the first one {@link assertBookable} accepts (with the public channel's
+   * `requirePositiveAvailability`) wins. `null` when none is free. This is a pre-check only — the
+   * booking transaction re-validates the chosen doctor and the `appointments_no_overlap`
+   * constraint stays the final guard.
+   */
+  async pickStaffForWindow(
+    tenantId: string,
+    branchId: string,
+    staffIds: string[],
+    start: Date,
+    end: Date,
+  ): Promise<string | null> {
+    if (staffIds.length === 0) return null;
+    const branch = await this.refs.getBranch(tenantId, branchId);
+    const zone = safeZone(branch.timezone);
+    const { dayStart, dayEnd } = zonedDayBoundsUtc(zonedYmd(start, zone), zone);
+
+    const rows: { staff_id: string; n: string }[] =
+      await this.appointments.query(
+        `SELECT a."staffId" AS staff_id, count(*) AS n
+           FROM appointments a
+          WHERE a."tenantId" = $1
+            AND a."staffId" = ANY($2::uuid[])
+            AND a.status::text = ANY($3::text[])
+            AND a.deleted_at IS NULL
+            AND a.start_at < $5
+            AND a.end_at > $4
+          GROUP BY a."staffId"`,
+        [tenantId, staffIds, OCCUPYING_APPOINTMENT_STATUSES, dayStart, dayEnd],
+      );
+    const load = new Map(rows.map((r) => [r.staff_id, Number(r.n)]));
+    const ordered = [...new Set(staffIds)].sort(
+      (a, b) => (load.get(a) ?? 0) - (load.get(b) ?? 0) || a.localeCompare(b),
+    );
+
+    for (const staffId of ordered) {
+      try {
+        await this.assertBookable(tenantId, branchId, staffId, start, end, {
+          requirePositiveAvailability: true,
+        });
+        return staffId;
+      } catch (err) {
+        if (
+          err instanceof AppError &&
+          err.code === ErrorCode.STAFF_NOT_AVAILABLE
+        ) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    return null;
+  }
+
   /** Inclusive YYYY-MM-DD date strings from `from`, capped at
    *  `PUBLIC_AVAILABILITY_HORIZON_DAYS` days — never `to` alone, which an
    *  anonymous caller fully controls. */
@@ -835,7 +938,8 @@ export class AvailabilityService {
     // not a slot it was shown.
     if (
       opts.requirePositiveAvailability &&
-      start.getTime() > Date.now() + PUBLIC_AVAILABILITY_HORIZON_DAYS * 86_400_000
+      start.getTime() >
+        Date.now() + PUBLIC_AVAILABILITY_HORIZON_DAYS * 86_400_000
     ) {
       outsideAvailability = true;
     }

@@ -10,6 +10,10 @@ import {
   doctorSelectedPatch,
   servicesSelectedPatch,
 } from '../../public-booking/public-booking-selection';
+import {
+  aiBookingRequiresVerifiedPatient,
+  VERIFY_TO_CONFIRM,
+} from '../../public-booking/verified-booking-handoff';
 import { AiToolHandlerBase } from './ai-tool-handler.base';
 import type { ToolContext } from './ai-tool-dispatch.service';
 import {
@@ -330,6 +334,21 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
     ctx: ToolContext,
     args: Record<string, unknown>,
   ): Promise<ToolResult> {
+    // Spec 022 (T042) — marketplace guests confirm with a verified phone instead: hand the
+    // complete selection to the booking sheet and book nothing here. Only the anonymous
+    // marketplace widget (a guest principal) is affected; nothing else uses this tool.
+    if (aiBookingRequiresVerifiedPatient() && ctx.principal?.guest === true) {
+      const booking = await this.requirePublicContext(ctx, 'book');
+      const selection = await this.bookingContext.selectionSummary(booking);
+      return {
+        success: false,
+        outcome: VERIFY_TO_CONFIRM,
+        selection,
+        guidance:
+          'Nothing is booked yet. The visitor now confirms this exact booking with their mobile number in the booking panel that has just opened. Tell them that, briefly; do not ask for their name or phone, and do not call book_public_appointment again.',
+      };
+    }
+
     const fullName = this.str(args.fullName);
     const rawPhone = this.str(args.phone);
     if (!fullName || !rawPhone) {
