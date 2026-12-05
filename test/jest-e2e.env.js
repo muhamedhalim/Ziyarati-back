@@ -152,6 +152,8 @@ process.env.RESEND_API_KEY = '';
  */
 for (const key of [
   'OPENAI_API_KEY',
+  'OBSERVE_APP_KEY',
+  'OBSERVE_APP_SECRET',
   'AZURE_OPENAI_API_KEY',
   'TAP_TEST_SECRET_KEY',
   'TAP_LIVE_SECRET_KEY',

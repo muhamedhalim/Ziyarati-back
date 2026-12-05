@@ -59,7 +59,7 @@ const COVER_UPLOAD_LIMITS: MulterLimitsWithNestingDepth = {
 @ApiBearerAuth('JWT-auth')
 // The marketplace profile belongs to the always-on workspace, not a togglable capability
 // (metadata only), and closes with the rest of the workspace when the clinic has no platform
-// access (SUB-06) — such a clinic is not publicly listed anyway (CLINIC_HAS_PLATFORM_ACCESS).
+// access (SUB-06) — such a clinic is not publicly listed anyway (public eligibility requires it).
 @RequireActiveSubscription()
 @NoEntitlementRequired(FeatureKey.CORE_WORKSPACE)
 @Controller('marketplace-listing')
