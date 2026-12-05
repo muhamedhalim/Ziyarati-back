@@ -138,6 +138,8 @@ const PLATFORM_AND_PUBLIC_SURFACES = new Set([
   // patient-action core as the signed-link page, which asks the clinic's access itself
   // (`AccessControlService.permitsAutomation` before a reschedule; cancelling always stays open).
   'patient-portal/patient-appointments.controller.ts',
+  // Spec 022 (US4) — the patient's own family members: patient-side rows with no tenant at all.
+  'patient-portal/dependents.controller.ts',
   // Spec 022 (US5) — the super-admin listing review queue (`@Roles(SUPER_ADMIN)`), platform-wide.
   'marketplace-listing/platform-listing.controller.ts',
   'integration-platform/inbound/inbound-webhook.controller.ts',

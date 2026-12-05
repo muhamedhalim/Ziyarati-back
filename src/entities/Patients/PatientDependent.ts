@@ -7,6 +7,8 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
+import { encryptedFieldTransformer } from '../../common/crypto/field-cipher.registry';
+
 export const DEPENDENT_RELATIONSHIPS = [
   'SON',
   'DAUGHTER',
@@ -23,7 +25,7 @@ export type DependentRelationship = (typeof DEPENDENT_RELATIONSHIPS)[number];
  * A family member a patient books for (spec 022, data-model.md §4). Patient-side data with no
  * tenant: it becomes a clinic `customers` row only when booked at that clinic. The national id is
  * a FieldEncryptionService envelope plus a blind index; residency (citizen / resident / visitor)
- * is derived from `national_id_type`, never stored. Behaviour lives in task T052.
+ * is derived from `national_id_type`, never stored. Behaviour: `DependentsService` (T052).
  */
 @Entity('patient_dependents')
 export class PatientDependent {
@@ -42,7 +44,12 @@ export class PatientDependent {
   @Column({ type: 'varchar', length: 16, nullable: true })
   gender?: string | null;
 
-  @Column({ type: 'text', nullable: true })
+  /** Encrypted on write by the field cipher (like `customers.national_id`); never returned unmasked. */
+  @Column({
+    type: 'text',
+    nullable: true,
+    transformer: encryptedFieldTransformer,
+  })
   national_id?: string | null;
 
   @Column({ type: 'varchar', length: 16, nullable: true })

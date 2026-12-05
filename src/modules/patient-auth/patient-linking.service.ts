@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 
+import { AppError, ErrorCode } from '../../common/errors';
 import { normalizePersonName } from '../../common/utils/person-name.util';
 import { phoneMatchDigits } from '../../common/utils/phone.util';
 import type { PatientLinkRelationship } from '../../entities/Patients/PatientCustomerLink';
@@ -158,6 +159,57 @@ export class PatientLinkingService {
         WHERE "patient_customer_links"."relationship" = 'SAME_PHONE_UNCLAIMED'`,
       [link.patientId, link.tenantId, link.customerId],
     );
+  }
+
+  /**
+   * Spec 022 (T052) — the clinic record a verified patient is booking a family member into belongs
+   * to their account as that dependant's: a `DEPENDENT` link with source `PORTAL_BOOKING`.
+   *
+   * Written BEFORE the appointment (from the booking's customer resolver), so the portal's rule for
+   * these links — show only appointments created since the link (FR-F005: a guardian never sees a
+   * dependant's history made elsewhere) — includes this booking. If the booking then fails, the link
+   * stays and shows nothing until the next booking.
+   *
+   * - A live `SAME_PHONE_UNCLAIMED` link to the record is converted (as claiming it would) and keeps
+   *   its source: that record's appointments were already visible to this account.
+   * - The same dependant already linked: nothing to do.
+   * - The record is already this patient's own, or another dependant's: 409 — one clinic record is
+   *   one person.
+   */
+  async linkDependentBooking(link: {
+    patientId: string;
+    tenantId: string;
+    customerId: string;
+    dependentId: string;
+  }): Promise<void> {
+    const written: unknown[] = await this.dataSource.query(
+      `INSERT INTO "patient_customer_links"
+         ("patient_id", "tenantId", "customerId", "relationship", "dependent_id", "link_source", "verified_at")
+       VALUES ($1, $2, $3, 'DEPENDENT', $4, 'PORTAL_BOOKING', now())
+       ON CONFLICT ("patient_id", "customerId") WHERE "revoked_at" IS NULL
+       DO UPDATE SET "relationship" = 'DEPENDENT', "dependent_id" = $4, "verified_at" = now()
+        WHERE "patient_customer_links"."relationship" = 'SAME_PHONE_UNCLAIMED'
+       RETURNING "id"`,
+      [link.patientId, link.tenantId, link.customerId, link.dependentId],
+    );
+    if (written.length > 0) return;
+
+    const [current] = (await this.dataSource.query(
+      `SELECT "relationship", "dependent_id" FROM "patient_customer_links"
+        WHERE "patient_id" = $1 AND "customerId" = $2 AND "revoked_at" IS NULL`,
+      [link.patientId, link.customerId],
+    )) as Array<{ relationship: string; dependent_id: string | null }>;
+    if (
+      current?.relationship === 'DEPENDENT' &&
+      current.dependent_id === link.dependentId
+    ) {
+      return;
+    }
+    throw new AppError(ErrorCode.CONFLICT, {
+      message:
+        'This clinic already has this person on file as someone else on your account.',
+      publicContext: { reason: 'DEPENDENT_RECORD_CONFLICT' },
+    });
   }
 
   /** FR-A012, per clinic. Pure; exported through the class for unit tests. */

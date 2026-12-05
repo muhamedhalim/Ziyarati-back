@@ -6,7 +6,7 @@ import {
   PROVIDER_EDITABLE_CUSTOMER_FIELDS,
 } from './customer.service';
 import { Customer } from '../../entities/CRM/Customer';
-import { ErrorCode } from '../../common/errors';
+import { AppError, ErrorCode } from '../../common/errors';
 import { StaffScopeService } from '../../core/staff-scope/staff-scope.service';
 import {
   createMockRepository,
@@ -962,6 +962,129 @@ describe('CustomerService', () => {
           phone: PHONE,
         }),
       ).rejects.toThrow('connection lost');
+    });
+  });
+
+  // Spec 022 (T052): the clinic record for a family member a verified patient books for.
+  describe('findOrCreateDependentCustomer', () => {
+    const GUARDIAN = '+966512345678';
+    const CHILD = {
+      fullName: 'Lina Ali',
+      dateOfBirth: '2018-02-01',
+      gender: 'female',
+      nationalId: '1000000008',
+      nationalIdType: 'NATIONAL_ID' as const,
+    };
+    let created: Record<string, unknown>[];
+
+    beforeEach(() => {
+      created = [];
+      customers.count.mockResolvedValue(0);
+      customers.save.mockImplementation(async (e: any) => {
+        const row = { id: `c-new-${created.length + 1}`, ...e };
+        created.push(row);
+        return row;
+      });
+    });
+
+    it('finds the dependant by their document in this clinic first, and leaves that record as it is', async () => {
+      customers.findOne
+        .mockResolvedValueOnce({ id: 'c-doc' }) // the document lookup
+        .mockResolvedValueOnce({ id: 'c-doc', full_name: 'L. Ali' });
+      const c = await service.findOrCreateDependentCustomer(
+        TENANT,
+        CHILD,
+        GUARDIAN,
+      );
+      expect(c.id).toBe('c-doc');
+      expect(customers.findOne).toHaveBeenNthCalledWith(1, {
+        where: { tenant: { id: TENANT }, national_id: '1000000008' },
+      });
+      expect(customers.save).not.toHaveBeenCalled();
+      expect(customers.update).not.toHaveBeenCalled();
+    });
+
+    it("then uses the household rule on the guardian's phone and the dependant's name", async () => {
+      customers.findOne.mockResolvedValue(null);
+      customers.find.mockResolvedValueOnce([
+        { id: 'c-guardian', phone: GUARDIAN, full_name: 'Sara Ali' },
+        { id: 'c-child', phone: GUARDIAN, full_name: 'Lina Ali' },
+      ]);
+      const c = await service.findOrCreateDependentCustomer(
+        TENANT,
+        CHILD,
+        GUARDIAN,
+      );
+      expect(c.id).toBe('c-child');
+      expect(customers.save).not.toHaveBeenCalled();
+    });
+
+    it("otherwise opens a record with the dependant's details on the guardian's phone, document type included", async () => {
+      customers.findOne.mockResolvedValue(null);
+      customers.find.mockResolvedValue([]);
+      const c = await service.findOrCreateDependentCustomer(
+        TENANT,
+        CHILD,
+        GUARDIAN,
+      );
+      expect(created[0]).toMatchObject({
+        full_name: 'Lina Ali',
+        phone: GUARDIAN,
+        gender: 'female',
+        national_id: '1000000008',
+        source: 'public_ai',
+      });
+      expect(customers.update).toHaveBeenCalledWith(
+        { id: c.id },
+        { national_id_type: 'NATIONAL_ID' },
+      );
+      expect(c.national_id_type).toBe('NATIONAL_ID');
+    });
+
+    it('a dependant without a document is matched by the household rule only', async () => {
+      customers.find.mockResolvedValue([]);
+      await service.findOrCreateDependentCustomer(
+        TENANT,
+        { fullName: 'Baby Ali', nationalId: null, nationalIdType: null },
+        GUARDIAN,
+      );
+      expect(customers.findOne).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ national_id: expect.anything() }),
+        }),
+      );
+      expect(created[0]).toMatchObject({ full_name: 'Baby Ali' });
+      expect(customers.update).not.toHaveBeenCalled();
+    });
+
+    it('a concurrent insert of the same person is re-read instead of failing the booking', async () => {
+      customers.findOne
+        .mockResolvedValueOnce(null)
+        // create()'s own uniqueness pre-check sees the racing row...
+        .mockResolvedValueOnce({ id: 'c-raced' })
+        // ...and the retry finds it.
+        .mockResolvedValueOnce({ id: 'c-raced' })
+        .mockResolvedValueOnce({ id: 'c-raced', full_name: 'Lina Ali' });
+      customers.find.mockResolvedValue([]);
+      const c = await service.findOrCreateDependentCustomer(
+        TENANT,
+        CHILD,
+        GUARDIAN,
+      );
+      expect(c.id).toBe('c-raced');
+    });
+
+    it('a plan cap is a real refusal, never retried', async () => {
+      customers.findOne.mockResolvedValue(null);
+      customers.find.mockResolvedValue([]);
+      usage.withCountCap.mockRejectedValueOnce(
+        new AppError(ErrorCode.USAGE_LIMIT_EXCEEDED),
+      );
+      await expect(
+        service.findOrCreateDependentCustomer(TENANT, CHILD, GUARDIAN),
+      ).rejects.toMatchObject({ code: ErrorCode.USAGE_LIMIT_EXCEEDED });
+      // Looked up once, before the insert — no re-read after the refusal.
+      expect(customers.find).toHaveBeenCalledTimes(1);
     });
   });
 
