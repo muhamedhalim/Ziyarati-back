@@ -1,4 +1,5 @@
 import { PublicBookingController } from './public-booking.controller';
+import { PublicBookingSessionService } from './public-booking-session.service';
 
 /**
  * Contract C10 — `booking_session_id` cookie scoping. Same rule as
@@ -7,7 +8,9 @@ import { PublicBookingController } from './public-booking.controller';
  */
 
 function buildController(env: Record<string, string | undefined>) {
-  const config = { get: jest.fn((key: string, fallback?: unknown) => env[key] ?? fallback) };
+  const config = {
+    get: jest.fn((key: string, fallback?: unknown) => env[key] ?? fallback),
+  };
   const guestSessions = {
     resolveSession: jest.fn().mockResolvedValue({
       token: 'guest-tok',
@@ -24,10 +27,12 @@ function buildController(env: Record<string, string | undefined>) {
     getSelection: jest.fn().mockResolvedValue({ stage: 'clinic' }),
   };
   const controller = new PublicBookingController(
-    guestSessions as never,
-    bookingContext as never,
+    new PublicBookingSessionService(
+      guestSessions as never,
+      bookingContext as never,
+      config as never,
+    ),
     flow as never,
-    config as never,
   );
   return { controller };
 }
@@ -55,7 +60,12 @@ describe('PublicBookingController — booking_session_id cookie scoping (C10)', 
     expect(cookie).toHaveBeenCalledWith(
       'booking_session_id',
       'new-conversation-id',
-      expect.objectContaining({ sameSite: 'none', domain: '.ziyaratech.com', secure: true, httpOnly: true }),
+      expect.objectContaining({
+        sameSite: 'none',
+        domain: '.ziyaratech.com',
+        secure: true,
+        httpOnly: true,
+      }),
     );
   });
 
@@ -71,7 +81,10 @@ describe('PublicBookingController — booking_session_id cookie scoping (C10)', 
     expect(cookie).toHaveBeenCalledWith(
       'booking_session_id',
       'new-conversation-id',
-      expect.objectContaining({ sameSite: 'strict', domain: 'app.ziyaratech.com' }),
+      expect.objectContaining({
+        sameSite: 'strict',
+        domain: 'app.ziyaratech.com',
+      }),
     );
   });
 

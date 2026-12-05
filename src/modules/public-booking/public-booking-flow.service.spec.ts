@@ -86,6 +86,7 @@ describe('PublicBookingFlowService.selectClinic', () => {
       selectedClinicId: 'clinic-a',
       selectedBranchId: 'branch-1',
       selectedDoctorId: SESSION_UNSET,
+      selectedDoctorMode: SESSION_UNSET,
       selectedServiceIds: SESSION_UNSET,
       selectedStartAt: SESSION_UNSET,
     });
@@ -142,6 +143,7 @@ describe('PublicBookingFlowService.selectBranch', () => {
       selectedClinicId: 'clinic-a',
       selectedBranchId: 'branch-1',
       selectedDoctorId: SESSION_UNSET,
+      selectedDoctorMode: SESSION_UNSET,
       selectedServiceIds: SESSION_UNSET,
       selectedStartAt: SESSION_UNSET,
     });
@@ -223,6 +225,7 @@ describe('PublicBookingFlowService.selectDoctor', () => {
 
     expect(bookingContext.patchSelection).toHaveBeenCalledWith(TENANT, CONV, {
       selectedDoctorId: 'doc-1',
+      selectedDoctorMode: SESSION_UNSET,
       selectedStartAt: SESSION_UNSET,
     });
   });
@@ -253,6 +256,7 @@ describe('PublicBookingFlowService.selectService', () => {
     expect(await select(['doc-2'])).toEqual({
       selectedServiceIds: ['svc-2'],
       selectedDoctorId: SESSION_UNSET,
+      selectedDoctorMode: SESSION_UNSET,
       selectedStartAt: SESSION_UNSET,
     });
   });
@@ -442,5 +446,246 @@ describe('PublicBookingFlowService.confirm', () => {
     );
     expect(result.paymentLink).toBeUndefined();
     expect(result.hasInsurance).toBe(true);
+  });
+});
+
+describe('spec 022 (T040) — any available doctor', () => {
+  const CTX_ANY = {
+    tenantId: TENANT,
+    branchId: 'branch-1',
+    serviceIds: ['svc-1', 'svc-2'],
+    doctorMode: 'ANY' as const,
+  };
+  const withAny = () =>
+    build({
+      availabilityService: {
+        publicWindows: jest.fn(),
+        publicWindowsAnyStaff: jest.fn(),
+        pickStaffForWindow: jest.fn(),
+      },
+    });
+
+  it('is recorded only when some doctor at the branch performs the selected services', async () => {
+    const { service, bookingContext, discovery } = withAny();
+    bookingContext.requireContext.mockResolvedValue({
+      tenantId: TENANT,
+      branchId: 'branch-1',
+      serviceIds: ['svc-1'],
+    });
+    discovery.listBranchDoctors.mockResolvedValue([]);
+    await expect(
+      service.selectAnyDoctor(TENANT, CONV, PRINCIPAL),
+    ).rejects.toMatchObject({ code: 'UNPROCESSABLE_ENTITY' });
+    expect(bookingContext.patchSelection).not.toHaveBeenCalled();
+
+    discovery.listBranchDoctors.mockResolvedValue([{ id: 'doc-1' }]);
+    await service.selectAnyDoctor(TENANT, CONV, PRINCIPAL);
+    expect(discovery.listBranchDoctors).toHaveBeenCalledWith(
+      TENANT,
+      'branch-1',
+      {
+        serviceIds: ['svc-1'],
+      },
+    );
+    expect(bookingContext.patchSelection).toHaveBeenCalledWith(TENANT, CONV, {
+      selectedDoctorId: SESSION_UNSET,
+      selectedDoctorMode: 'ANY',
+      selectedStartAt: SESSION_UNSET,
+    });
+  });
+
+  it('availability is the union over exactly the eligible doctors, with the selection duration', async () => {
+    const { service, bookingContext, discovery, availabilityService } =
+      withAny();
+    bookingContext.requireContext.mockResolvedValue(CTX_ANY);
+    discovery.listBranchServices.mockResolvedValue([
+      { id: 'svc-1', durationMinutes: 15 },
+      { id: 'svc-2', durationMinutes: 20 },
+    ]);
+    discovery.listBranchDoctors.mockResolvedValue([
+      { id: 'doc-1' },
+      { id: 'doc-2' },
+    ]);
+    (
+      availabilityService as unknown as { publicWindowsAnyStaff: jest.Mock }
+    ).publicWindowsAnyStaff.mockResolvedValue({
+      timezone: 'Asia/Riyadh',
+      windows: [{ startAt: 'a', endAt: 'b' }],
+    });
+
+    const result = await service.availability(
+      TENANT,
+      CONV,
+      PRINCIPAL,
+      '2026-09-01',
+      '2026-09-02',
+    );
+
+    expect(bookingContext.requireContext).toHaveBeenCalledWith(
+      TENANT,
+      CONV,
+      PRINCIPAL,
+      'doctor',
+      { allowAnyDoctor: true },
+    );
+    expect(availabilityService.publicWindows).not.toHaveBeenCalled();
+    expect(
+      (availabilityService as unknown as { publicWindowsAnyStaff: jest.Mock })
+        .publicWindowsAnyStaff,
+    ).toHaveBeenCalledWith(TENANT, {
+      branchId: 'branch-1',
+      staffIds: ['doc-1', 'doc-2'],
+      fromDate: '2026-09-01',
+      toDate: '2026-09-02',
+      slotMinutes: 35,
+      notBefore: expect.any(Date),
+    });
+    // Same anonymous-safe shape — no doctor in it.
+    expect(result).toEqual({
+      timezone: 'Asia/Riyadh',
+      slots: [{ startAt: 'a', endAt: 'b' }],
+    });
+  });
+
+  it('choosing a time assigns a doctor for the whole duration and records both', async () => {
+    const { service, bookingContext, discovery, availabilityService } =
+      withAny();
+    const pick = (
+      availabilityService as unknown as { pickStaffForWindow: jest.Mock }
+    ).pickStaffForWindow;
+    bookingContext.requireContext.mockResolvedValue(CTX_ANY);
+    discovery.listBranchServices.mockResolvedValue([
+      { id: 'svc-1', durationMinutes: 15 },
+      { id: 'svc-2', durationMinutes: 20 },
+    ]);
+    discovery.listBranchDoctors.mockResolvedValue([
+      { id: 'doc-1' },
+      { id: 'doc-2' },
+    ]);
+    pick.mockResolvedValue('doc-2');
+    const start = new Date(Date.now() + 24 * 60 * 60_000);
+
+    await service.selectSlot(TENANT, CONV, PRINCIPAL, start.toISOString());
+
+    expect(pick).toHaveBeenCalledWith(
+      TENANT,
+      'branch-1',
+      ['doc-1', 'doc-2'],
+      start,
+      new Date(start.getTime() + 35 * 60_000),
+    );
+    expect(bookingContext.patchSelection).toHaveBeenCalledWith(TENANT, CONV, {
+      selectedStartAt: start.toISOString(),
+      selectedDoctorId: 'doc-2',
+    });
+  });
+
+  it('a time no eligible doctor can take is a 409 and records nothing', async () => {
+    const { service, bookingContext, discovery, availabilityService } =
+      withAny();
+    bookingContext.requireContext.mockResolvedValue(CTX_ANY);
+    discovery.listBranchServices.mockResolvedValue([
+      { id: 'svc-1', durationMinutes: 15 },
+    ]);
+    discovery.listBranchDoctors.mockResolvedValue([{ id: 'doc-1' }]);
+    (
+      availabilityService as unknown as { pickStaffForWindow: jest.Mock }
+    ).pickStaffForWindow.mockResolvedValue(null);
+
+    await expect(
+      service.selectSlot(
+        TENANT,
+        CONV,
+        PRINCIPAL,
+        new Date(Date.now() + 3_600_000).toISOString(),
+      ),
+    ).rejects.toMatchObject({ code: 'SLOT_ALREADY_BOOKED' });
+    expect(bookingContext.patchSelection).not.toHaveBeenCalled();
+  });
+
+  it('new services keep "any doctor" but drop the doctor assigned to the old time', async () => {
+    const { service, bookingContext, discovery } = withAny();
+    bookingContext.requireContext.mockResolvedValue({
+      ...CTX_ANY,
+      staffId: 'doc-1',
+    });
+    discovery.listBranchServices.mockResolvedValue([{ id: 'svc-3' }]);
+
+    await service.selectService(TENANT, CONV, PRINCIPAL, ['svc-3']);
+
+    expect(discovery.listBranchDoctors).not.toHaveBeenCalled();
+    expect(bookingContext.patchSelection).toHaveBeenCalledWith(TENANT, CONV, {
+      selectedServiceIds: ['svc-3'],
+      selectedDoctorId: SESSION_UNSET,
+      selectedStartAt: SESSION_UNSET,
+    });
+  });
+});
+
+describe('spec 022 (T041) — one confirm core, legacy contract unchanged', () => {
+  const CTX = {
+    tenantId: TENANT,
+    branchId: 'branch-1',
+    staffId: 'doc-1',
+    startAt: '2026-09-01T09:00:00.000Z',
+    serviceIds: ['svc-1'],
+  };
+  const APPT = {
+    id: 'appt-1',
+    status: 'CONFIRMED',
+    payment_status: 'PENDING',
+    start_at: new Date('2026-09-01T09:00:00.000Z'),
+    end_at: new Date('2026-09-01T09:20:00.000Z'),
+    total_amount: 100,
+    currency: 'SAR',
+    booked_timezone: 'Asia/Riyadh',
+    branch: { id: 'branch-1', timezone: 'Asia/Riyadh' },
+    customer: { id: 'cust-1' },
+  };
+  const setup = () => {
+    const ctx = build();
+    ctx.bookingContext.requireContext.mockResolvedValue(CTX);
+    ctx.customers.findOrCreateForBooking.mockResolvedValue({ id: 'cust-1' });
+    ctx.appointments.create.mockResolvedValue(APPT);
+    ctx.paymentLinks.createIfDue.mockResolvedValue(undefined);
+    return ctx;
+  };
+
+  it('the anonymous confirm returns exactly the pre-022 response object', async () => {
+    const { service } = setup();
+    const result = await service.confirm(TENANT, CONV, PRINCIPAL, {
+      fullName: 'Visitor',
+      phone: '+966500000000',
+    });
+    expect(result).toEqual({
+      appointmentId: 'appt-1',
+      status: 'CONFIRMED',
+      paymentStatus: 'PENDING',
+      startAt: APPT.start_at,
+      endAt: APPT.end_at,
+      timezone: 'Asia/Riyadh',
+      totalAmount: 100,
+      currency: 'SAR',
+      hasInsurance: false,
+    });
+  });
+
+  it('confirmForSubject returns the same booking plus the clinic and customer it booked for', async () => {
+    const { service, customers } = setup();
+    const out = await service.confirmForSubject(TENANT, CONV, PRINCIPAL, {
+      fullName: 'Patient One',
+      phone: '+966500000001',
+      email: 'p@example.com',
+    });
+    expect(customers.findOrCreateForBooking).toHaveBeenCalledWith(TENANT, {
+      fullName: 'Patient One',
+      phone: '+966500000001',
+      email: 'p@example.com',
+    });
+    expect(out).toMatchObject({
+      tenantId: TENANT,
+      customerId: 'cust-1',
+      booking: { appointmentId: 'appt-1', hasInsurance: false },
+    });
   });
 });

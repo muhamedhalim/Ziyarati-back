@@ -18,9 +18,12 @@ import {
 import { WhatsappBotActorService } from '../whatsapp/whatsapp-bot-actor.service';
 import { runAsBotActor } from '../whatsapp/bot-actor-run';
 import {
+  anyDoctorSelectedPatch,
+  anyDoctorSlotSelectedPatch,
   branchSelectedPatch,
   clinicSelectedPatch,
   doctorSelectedPatch,
+  servicesSelectedAnyDoctorPatch,
   servicesSelectedPatch,
   slotSelectedPatch,
 } from './public-booking-selection';
@@ -30,6 +33,7 @@ import { AiSession } from '../ai-orchestrator/ai-channel.constants';
 import {
   PublicBookingContext,
   PublicBookingContextService,
+  type RequireContextOptions,
 } from './public-booking-context.service';
 import { resolveZone } from '../scheduling/timezone.util';
 
@@ -49,6 +53,17 @@ export interface ConfirmBookingInput {
   email?: string;
   hasInsurance?: boolean;
   notes?: string;
+}
+
+/**
+ * Spec 022 (T041) — what {@link PublicBookingFlowService.confirmForSubject} returns: the public
+ * booking result plus the clinic-side ids the verified-patient path links to its account. The
+ * legacy `/public/booking/confirm` route returns `booking` only, byte-identical to before.
+ */
+export interface ConfirmedSubjectBooking {
+  booking: ConfirmedBooking;
+  tenantId: string;
+  customerId: string;
 }
 
 export interface ConfirmedBooking {
@@ -196,6 +211,16 @@ export class PublicBookingFlowService {
       );
     }
 
+    // "Any available doctor" survives a service change; the doctor assigned to the old time does not.
+    if (ctx.doctorMode === 'ANY') {
+      await this.bookingContext.patchSelection(
+        guestTenantId,
+        conversationId,
+        servicesSelectedAnyDoctorPatch(serviceIds),
+      );
+      return;
+    }
+
     const keepDoctor =
       !ctx.staffId ||
       (
@@ -263,6 +288,39 @@ export class PublicBookingFlowService {
     );
   }
 
+  /**
+   * Spec 022 (T040) — "any available doctor". Recorded only when at least one doctor at the
+   * branch can perform the selected services (the same `listBranchDoctors` predicate a specific
+   * pick must pass); the doctor itself is assigned when a time is chosen.
+   */
+  async selectAnyDoctor(
+    guestTenantId: string,
+    conversationId: string,
+    principal: GuestPrincipal,
+  ): Promise<void> {
+    const ctx = await this.requireContext(
+      guestTenantId,
+      conversationId,
+      principal,
+      'service',
+    );
+    const doctors = await this.discovery.listBranchDoctors(
+      ctx.tenantId,
+      ctx.branchId,
+      { serviceIds: ctx.serviceIds },
+    );
+    if (doctors.length === 0) {
+      throw this.unprocessable(
+        'No doctor at this branch is available for the selected services.',
+      );
+    }
+    await this.bookingContext.patchSelection(
+      guestTenantId,
+      conversationId,
+      anyDoctorSelectedPatch(),
+    );
+  }
+
   async availability(
     guestTenantId: string,
     conversationId: string,
@@ -275,21 +333,24 @@ export class PublicBookingFlowService {
       conversationId,
       principal,
       'doctor',
+      { allowAnyDoctor: true },
     );
 
-    // Selected-services total duration decides the slot size — the same
-    // window a confirmed booking of these services would actually occupy.
-    const offered = await this.discovery.listBranchServices(
-      ctx.tenantId,
-      ctx.branchId,
-    );
-    const byId = new Map<string, number>(
-      offered.map((s) => [s.id, s.durationMinutes as number]),
-    );
-    const slotMinutes = ctx.serviceIds.reduce(
-      (sum, id) => sum + (byId.get(id) ?? 0),
-      0,
-    );
+    const slotMinutes = await this.selectedMinutes(ctx);
+
+    if (ctx.doctorMode === 'ANY') {
+      const staffIds = await this.eligibleDoctorIds(ctx);
+      const { timezone, windows } =
+        await this.availabilityService.publicWindowsAnyStaff(ctx.tenantId, {
+          branchId: ctx.branchId,
+          staffIds,
+          fromDate,
+          toDate,
+          slotMinutes: slotMinutes > 0 ? slotMinutes : undefined,
+          notBefore: new Date(),
+        });
+      return { timezone, slots: windows };
+    }
 
     const { timezone, windows } = await this.availabilityService.publicWindows(
       ctx.tenantId,
@@ -324,12 +385,40 @@ export class PublicBookingFlowService {
       );
     }
     // Requires a doctor first: a time means nothing without whose calendar it is.
-    await this.requireContext(
+    const ctx = await this.requireContext(
       guestTenantId,
       conversationId,
       principal,
       'doctor',
+      { allowAnyDoctor: true },
     );
+
+    // Spec 022 (T040) — "any available doctor": assign one now, deterministically, among the
+    // eligible doctors free for the whole selected duration. Confirm re-validates the doctor
+    // inside the booking transaction; the overlap constraint stays the final guard.
+    if (ctx.doctorMode === 'ANY') {
+      const minutes = await this.selectedMinutes(ctx);
+      const end = new Date(start.getTime() + Math.max(minutes, 1) * 60_000);
+      const staffId = await this.availabilityService.pickStaffForWindow(
+        ctx.tenantId,
+        ctx.branchId,
+        await this.eligibleDoctorIds(ctx),
+        start,
+        end,
+      );
+      if (!staffId) {
+        throw new AppError(ErrorCode.SLOT_ALREADY_BOOKED, {
+          message:
+            'That time is no longer available with any doctor. Please choose another time.',
+        });
+      }
+      await this.bookingContext.patchSelection(
+        guestTenantId,
+        conversationId,
+        anyDoctorSlotSelectedPatch(startAt, staffId),
+      );
+      return;
+    }
 
     await this.bookingContext.patchSelection(
       guestTenantId,
@@ -354,6 +443,28 @@ export class PublicBookingFlowService {
     principal: GuestPrincipal,
     input: ConfirmBookingInput,
   ): Promise<ConfirmedBooking> {
+    const { booking } = await this.confirmForSubject(
+      guestTenantId,
+      conversationId,
+      principal,
+      input,
+    );
+    return booking;
+  }
+
+  /**
+   * Spec 022 (T041) — the one booking write behind both confirm routes: the legacy anonymous
+   * `/public/booking/confirm` (subject typed by the visitor) and the verified-patient
+   * `/patient/bookings/confirm` (subject taken from the patient account). Same eligibility,
+   * same customer resolution, same `AppointmentsService.create` under the clinic's bot actor,
+   * same audit and payment-link rules; it also returns the clinic and customer it booked for.
+   */
+  async confirmForSubject(
+    guestTenantId: string,
+    conversationId: string,
+    principal: GuestPrincipal,
+    input: ConfirmBookingInput,
+  ): Promise<ConfirmedSubjectBooking> {
     const ctx = await this.requireContext(
       guestTenantId,
       conversationId,
@@ -361,6 +472,7 @@ export class PublicBookingFlowService {
       'book',
     );
     const hasInsurance = input.hasInsurance === true;
+    let customerId: string | undefined;
 
     const appt = await runAsBotActor(
       this.botActor,
@@ -375,6 +487,8 @@ export class PublicBookingFlowService {
             email: input.email,
           },
         );
+
+        customerId = customer.id;
 
         // Bind the customer server-side so nothing later can retarget the
         // booking at someone else's record.
@@ -422,17 +536,45 @@ export class PublicBookingFlowService {
       : await this.paymentLinks.createIfDue(ctx.tenantId, appt);
 
     return {
-      appointmentId: appt.id,
-      status: appt.status,
-      paymentStatus: appt.payment_status,
-      startAt: appt.start_at,
-      endAt: appt.end_at,
-      timezone: resolveZone(appt.booked_timezone, appt.branch?.timezone),
-      totalAmount: appt.total_amount ?? null,
-      currency: appt.currency,
-      hasInsurance,
-      ...(paymentLink ? { paymentLink } : {}),
+      tenantId: ctx.tenantId,
+      customerId: appt.customer?.id ?? customerId!,
+      booking: {
+        appointmentId: appt.id,
+        status: appt.status,
+        paymentStatus: appt.payment_status,
+        startAt: appt.start_at,
+        endAt: appt.end_at,
+        timezone: resolveZone(appt.booked_timezone, appt.branch?.timezone),
+        totalAmount: appt.total_amount ?? null,
+        currency: appt.currency,
+        hasInsurance,
+        ...(paymentLink ? { paymentLink } : {}),
+      },
     };
+  }
+
+  /** Total duration of the selected services at the selected branch — the size of one booking. */
+  private async selectedMinutes(ctx: PublicBookingContext): Promise<number> {
+    const offered = await this.discovery.listBranchServices(
+      ctx.tenantId,
+      ctx.branchId,
+    );
+    const byId = new Map<string, number>(
+      offered.map((s) => [s.id, s.durationMinutes as number]),
+    );
+    return ctx.serviceIds.reduce((sum, id) => sum + (byId.get(id) ?? 0), 0);
+  }
+
+  /** The doctors "any available doctor" may assign: exactly those a specific pick could choose. */
+  private async eligibleDoctorIds(
+    ctx: PublicBookingContext,
+  ): Promise<string[]> {
+    const doctors = await this.discovery.listBranchDoctors(
+      ctx.tenantId,
+      ctx.branchId,
+      { serviceIds: ctx.serviceIds },
+    );
+    return doctors.map((d) => d.id);
   }
 
   private async requireContext(
@@ -440,12 +582,14 @@ export class PublicBookingFlowService {
     conversationId: string,
     principal: GuestPrincipal,
     need: 'clinic' | 'branch' | 'service' | 'doctor' | 'slot' | 'book',
+    opts: RequireContextOptions = {},
   ): Promise<PublicBookingContext> {
     return this.bookingContext.requireContext(
       guestTenantId,
       conversationId,
       principal,
       need,
+      opts,
     );
   }
 

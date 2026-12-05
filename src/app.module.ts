@@ -45,6 +45,9 @@ import { PlatformAiMonitoringModule } from './modules/platform-ai-monitoring/pla
 import { PublicDiscoveryModule } from './modules/public-discovery/public-discovery.module';
 import { GuestChatModule } from './modules/guest-chat/guest-chat.module';
 import { PublicBookingModule } from './modules/public-booking/public-booking.module';
+// Must stay below PublicBookingModule: importing it earlier loads public-booking before the AI
+// module and breaks their existing file-level cycle (AiModule then sees PublicBookingModule as undefined).
+import { PatientPortalModule } from './modules/patient-portal/patient-portal.module';
 import { PublicContactModule } from './modules/public-contact/public-contact.module';
 import { WorkflowModule } from './modules/workflow/workflow.module';
 import { NphiesModule } from './modules/nphies/nphies.module';
@@ -257,6 +260,8 @@ import { validate } from './config/env.validation';
     // Spec 022: ZiyaraBooking patient identity (OTP, sessions). Exports the patient access guard
     // the global JwtAuthGuard uses for @PatientRoute() routes.
     PatientAuthModule,
+    // Spec 022 — signed-in patient features (verified booking confirm, T041).
+    PatientPortalModule,
     // Spec 022 (US5) — ZiyaraBooking marketplace listing approval.
     MarketplaceListingModule,
   ],

@@ -20,6 +20,7 @@ export type SelectionPatch = Pick<
   | 'selectedClinicId'
   | 'selectedBranchId'
   | 'selectedDoctorId'
+  | 'selectedDoctorMode'
   | 'selectedServiceIds'
   | 'selectedStartAt'
 >;
@@ -33,6 +34,7 @@ export function clinicSelectedPatch(
     selectedClinicId: clinicId,
     selectedBranchId: onlyBranchId,
     selectedDoctorId: SESSION_UNSET,
+    selectedDoctorMode: SESSION_UNSET,
     selectedServiceIds: SESSION_UNSET,
     selectedStartAt: SESSION_UNSET,
   };
@@ -47,6 +49,7 @@ export function branchSelectedPatch(
     selectedClinicId: clinicId,
     selectedBranchId: branchId,
     selectedDoctorId: SESSION_UNSET,
+    selectedDoctorMode: SESSION_UNSET,
     selectedServiceIds: SESSION_UNSET,
     selectedStartAt: SESSION_UNSET,
   };
@@ -62,15 +65,54 @@ export function servicesSelectedPatch(
     selectedServiceIds: serviceIds,
     ...(keepDoctor
       ? {}
-      : { selectedDoctorId: SESSION_UNSET, selectedStartAt: SESSION_UNSET }),
+      : {
+          selectedDoctorId: SESSION_UNSET,
+          selectedDoctorMode: SESSION_UNSET,
+          selectedStartAt: SESSION_UNSET,
+        }),
+  };
+}
+
+/**
+ * Spec 022 (T040) — new services while "any available doctor" is chosen: the mode stays, but the
+ * doctor assigned to the old time (and the time itself) no longer fit the new duration.
+ */
+export function servicesSelectedAnyDoctorPatch(
+  serviceIds: string[],
+): SelectionPatch {
+  return {
+    selectedServiceIds: serviceIds,
+    selectedDoctorId: SESSION_UNSET,
+    selectedStartAt: SESSION_UNSET,
   };
 }
 
 /** A different doctor has a different calendar, so a previously chosen time is stale. */
 export function doctorSelectedPatch(staffId: string): SelectionPatch {
-  return { selectedDoctorId: staffId, selectedStartAt: SESSION_UNSET };
+  return {
+    selectedDoctorId: staffId,
+    selectedDoctorMode: SESSION_UNSET,
+    selectedStartAt: SESSION_UNSET,
+  };
+}
+
+/** Spec 022 (T040) — "any available doctor": no doctor until a time is picked. */
+export function anyDoctorSelectedPatch(): SelectionPatch {
+  return {
+    selectedDoctorId: SESSION_UNSET,
+    selectedDoctorMode: 'ANY',
+    selectedStartAt: SESSION_UNSET,
+  };
 }
 
 export function slotSelectedPatch(startAt: string): SelectionPatch {
   return { selectedStartAt: startAt };
+}
+
+/** Spec 022 (T040) — a time under "any available doctor" records the doctor the server assigned. */
+export function anyDoctorSlotSelectedPatch(
+  startAt: string,
+  staffId: string,
+): SelectionPatch {
+  return { selectedStartAt: startAt, selectedDoctorId: staffId };
 }

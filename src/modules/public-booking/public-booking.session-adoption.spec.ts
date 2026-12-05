@@ -1,4 +1,5 @@
 import { PublicBookingController } from './public-booking.controller';
+import { PublicBookingSessionService } from './public-booking-session.service';
 import { PublicBookingContextService } from './public-booking-context.service';
 
 /**
@@ -51,10 +52,12 @@ function buildController(
     getSelection: jest.fn().mockResolvedValue({ stage: 'clinic' }),
   };
   const controller = new PublicBookingController(
-    guestSessions as never,
-    bookingContext as never,
+    new PublicBookingSessionService(
+      guestSessions as never,
+      bookingContext as never,
+      config as never,
+    ),
     flow as never,
-    config as never,
   );
   const cookie = jest.fn();
   const req = {

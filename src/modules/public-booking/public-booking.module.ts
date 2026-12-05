@@ -14,6 +14,7 @@ import { AiBotActorModule } from '../ai-bot-actor/ai-bot-actor.module';
 import { PublicBookingContextService } from './public-booking-context.service';
 import { PublicBookingFlowService } from './public-booking-flow.service';
 import { PublicBookingController } from './public-booking.controller';
+import { PublicBookingSessionService } from './public-booking-session.service';
 
 /**
  * Public AI booking — the seam that lets an ANONYMOUS visitor create a real
@@ -52,7 +53,16 @@ import { PublicBookingController } from './public-booking.controller';
     AiBotActorModule,
   ],
   controllers: [PublicBookingController],
-  providers: [PublicBookingContextService, PublicBookingFlowService],
-  exports: [PublicBookingContextService],
+  providers: [
+    PublicBookingContextService,
+    PublicBookingFlowService,
+    PublicBookingSessionService,
+  ],
+  // The flow + session services are exported for the verified-patient confirm (spec 022, T041).
+  exports: [
+    PublicBookingContextService,
+    PublicBookingFlowService,
+    PublicBookingSessionService,
+  ],
 })
 export class PublicBookingModule {}

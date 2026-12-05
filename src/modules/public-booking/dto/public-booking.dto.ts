@@ -1,4 +1,21 @@
-import { ArrayMaxSize, ArrayNotEmpty, ArrayUnique, IsArray, IsBoolean, IsDateString, IsEmail, IsISO8601, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
+import {
+  ArrayMaxSize,
+  ArrayNotEmpty,
+  ArrayUnique,
+  Equals,
+  IsArray,
+  IsBoolean,
+  IsDateString,
+  IsEmail,
+  IsISO8601,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  MaxLength,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
 import { BULK_IDS_MAX } from '../../../common/validators/limits';
 import { ValidPhone } from '../../../common/validators/phone';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -52,11 +69,23 @@ export class SelectServiceDto {
   serviceIds!: string[];
 }
 
-/** `POST /public/booking/select/doctor`. */
+/**
+ * `POST /public/booking/select/doctor` — `{ staffId }` (a specific doctor) or, spec 022 T040,
+ * `{ any: true }` (any available doctor). Exactly one of the two.
+ */
 export class SelectDoctorDto {
-  @ApiProperty({ format: 'uuid' })
+  @ApiPropertyOptional({ format: 'uuid' })
+  @ValidateIf((o: SelectDoctorDto) => o.any !== true)
   @IsUUID()
-  staffId!: string;
+  staffId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Book with any available doctor at the branch who performs the selected services. The doctor is assigned when a time is chosen.',
+  })
+  @IsOptional()
+  @Equals(true)
+  any?: true;
 }
 
 /** `POST /public/booking/select/slot`. */
@@ -87,7 +116,8 @@ export class ConfirmBookingDto {
   fullName!: string;
 
   @ApiProperty({
-    description: 'Phone in international format (E.164). National spellings such as 0512345678 are normalised using the Saudi default; the stored value is always +<country><number>.',
+    description:
+      'Phone in international format (E.164). National spellings such as 0512345678 are normalised using the Saudi default; the stored value is always +<country><number>.',
     example: '+966512345678',
     maxLength: 16,
   })

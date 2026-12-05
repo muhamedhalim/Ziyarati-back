@@ -137,6 +137,29 @@ export class PatientLinkingService {
     return result;
   }
 
+  /**
+   * Spec 022 (T041) — the clinic record a verified patient just booked as themselves belongs to
+   * their account: a `SELF` link with source `PORTAL_BOOKING`. Idempotent. An existing live
+   * `SAME_PHONE_UNCLAIMED` link to that record is upgraded to `SELF` (the clinic matched it on
+   * this patient's own phone and name); a live `DEPENDENT` link is never changed. Tenant and
+   * customer come from the booking the server just wrote, never from input.
+   */
+  async linkSelfBooking(link: {
+    patientId: string;
+    tenantId: string;
+    customerId: string;
+  }): Promise<void> {
+    await this.dataSource.query(
+      `INSERT INTO "patient_customer_links"
+         ("patient_id", "tenantId", "customerId", "relationship", "link_source", "verified_at")
+       VALUES ($1, $2, $3, 'SELF', 'PORTAL_BOOKING', now())
+       ON CONFLICT ("patient_id", "customerId") WHERE "revoked_at" IS NULL
+       DO UPDATE SET "relationship" = 'SELF', "verified_at" = now()
+        WHERE "patient_customer_links"."relationship" = 'SAME_PHONE_UNCLAIMED'`,
+      [link.patientId, link.tenantId, link.customerId],
+    );
+  }
+
   /** FR-A012, per clinic. Pure; exported through the class for unit tests. */
   classify(
     matches: MatchedCustomer[],

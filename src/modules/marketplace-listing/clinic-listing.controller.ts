@@ -35,6 +35,9 @@ import {
   type MulterLimitsWithNestingDepth,
 } from '../storage/storage.constants';
 import { StorageService } from '../storage/storage.service';
+import { RequireActiveSubscription } from '../subscription-billing/decorators/require-active-subscription.decorator';
+import { NoEntitlementRequired } from '../subscription-billing/decorators/no-entitlement-required.decorator';
+import { FeatureKey } from '../subscription-billing/feature-registry';
 import { ListingVersionDto, UpdateListingDto } from './dto/listing.dto';
 import { ListingCoverService, type CoverFile } from './listing-cover.service';
 import { parseListingVersion, sendPrivateImage } from './listing-cover.util';
@@ -54,6 +57,11 @@ const COVER_UPLOAD_LIMITS: MulterLimitsWithNestingDepth = {
  */
 @ApiTags('Marketplace listing')
 @ApiBearerAuth('JWT-auth')
+// The marketplace profile belongs to the always-on workspace, not a togglable capability
+// (metadata only), and closes with the rest of the workspace when the clinic has no platform
+// access (SUB-06) — such a clinic is not publicly listed anyway (CLINIC_HAS_PLATFORM_ACCESS).
+@RequireActiveSubscription()
+@NoEntitlementRequired(FeatureKey.CORE_WORKSPACE)
 @Controller('marketplace-listing')
 @UseGuards(PermissionsGuard)
 @RequirePermissions(PERMISSION.MARKETPLACE_LISTING_MANAGE)

@@ -126,6 +126,20 @@ const PLATFORM_AND_PUBLIC_SURFACES = new Set([
   // what the flow eventually costs is metered at `AppointmentsService.create`
   // (the same write path the AI tool dispatcher uses), not gated here.
   'public-booking/public-booking.controller.ts',
+  // Spec 022 — ZiyaraBooking patient surfaces. Authorised by the patient's own session
+  // (`@PatientRoute()`, `request.patient`) or the OTP sign-in itself: there is no tenant principal
+  // to evaluate an entitlement against. The booking confirm writes through
+  // `AppointmentsService.create`, where the clinic's plan is metered, exactly like the anonymous
+  // confirm above.
+  'patient-auth/patient-auth.controller.ts',
+  'patient-auth/patient.controller.ts',
+  'patient-portal/patient-booking.controller.ts',
+  // Spec 022 (US3) — the patient's own appointments. Cancel / reschedule go through the same
+  // patient-action core as the signed-link page, which asks the clinic's access itself
+  // (`AccessControlService.permitsAutomation` before a reschedule; cancelling always stays open).
+  'patient-portal/patient-appointments.controller.ts',
+  // Spec 022 (US5) — the super-admin listing review queue (`@Roles(SUPER_ADMIN)`), platform-wide.
+  'marketplace-listing/platform-listing.controller.ts',
   'integration-platform/inbound/inbound-webhook.controller.ts',
   'notifications/notification-webhook.controller.ts',
   'payments/payment-webhook.controller.ts',

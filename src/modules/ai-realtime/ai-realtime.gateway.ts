@@ -40,6 +40,11 @@ import {
 import { parseAllowedOrigins } from '../../config/cors-origins';
 import { resolveHandshakeClientAddress } from '../../config/trust-proxy';
 import { AI_PUBLIC_TOOL } from '../ai/tools/ai-public-booking-tools.constants';
+import {
+  VERIFY_TO_CONFIRM,
+  type BookingHandoffPayload,
+  type BookingHandoffSelection,
+} from '../public-booking/verified-booking-handoff';
 import { AI_MESSAGE_MAX_CHARS } from '../ai/ai.constants';
 
 /**
@@ -1313,8 +1318,28 @@ export class AiRealtimeGateway
       // failed attempt (validation error, slot taken) carries no booking
       // fields to forward at all.
       const lastToolResult = result.lastTool?.result as
-        | ({ success?: boolean } & Partial<PublicBookingConfirmationPayload>)
+        | ({
+            success?: boolean;
+            outcome?: string;
+            selection?: BookingHandoffSelection;
+          } & Partial<PublicBookingConfirmationPayload>)
         | undefined;
+      // Spec 022 (T042) — the assistant handed a complete selection to the verified booking
+      // sheet instead of booking (PUBLIC_AI_BOOKING_REQUIRE_VERIFIED_PATIENT). Names only.
+      const bookingHandoff: BookingHandoffPayload | undefined =
+        result.lastTool?.name === AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT &&
+        lastToolResult?.outcome === VERIFY_TO_CONFIRM &&
+        lastToolResult.selection
+          ? {
+              outcome: VERIFY_TO_CONFIRM,
+              selection: {
+                clinicName: lastToolResult.selection.clinicName ?? null,
+                serviceNames: lastToolResult.selection.serviceNames ?? [],
+                doctorName: lastToolResult.selection.doctorName ?? null,
+                startAt: lastToolResult.selection.startAt ?? null,
+              },
+            }
+          : undefined;
       const bookingConfirmation: PublicBookingConfirmationPayload | undefined =
         result.lastTool?.name === AI_PUBLIC_TOOL.BOOK_PUBLIC_APPOINTMENT &&
         lastToolResult?.success === true
@@ -1345,6 +1370,7 @@ export class AiRealtimeGateway
         // assistant bubble, and switch to listening for AI_EVENT.AGENT_MESSAGE.
         handedOver: result.handedOver ?? false,
         ...(bookingConfirmation ? { bookingConfirmation } : {}),
+        ...(bookingHandoff ? { bookingHandoff } : {}),
       };
       client.emit(AI_EVENT.DONE, done);
       // Notify other viewers of this conversation + the tenant's dashboards

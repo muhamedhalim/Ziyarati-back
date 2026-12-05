@@ -55,6 +55,12 @@ export interface AiSession {
   selectedClinicId?: string;
   selectedBranchId?: string;
   selectedDoctorId?: string;
+  /**
+   * Spec 022 (T040) — `'ANY'` when the visitor asked for "any available doctor" in the
+   * step-by-step flow. `selectedDoctorId` then stays empty until a time is chosen, when the
+   * server assigns the doctor (`PublicBookingFlowService.selectSlot`). Absent = a specific doctor.
+   */
+  selectedDoctorMode?: 'ANY';
   /** Services chosen for the booking; priced per-branch at write time. */
   selectedServiceIds?: string[];
   /** Chosen slot start, ISO-8601 with offset. Re-validated before it is used. */
