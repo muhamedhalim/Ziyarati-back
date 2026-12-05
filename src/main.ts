@@ -6,6 +6,7 @@ import './common/logging/logger-api';
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
+import { ObserveInstrument } from './observe';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { GlobalValidationPipe } from './common/pipes/global-validation.pipe';
 import { createRootLogger } from './common/logging/structured-logger';
@@ -58,6 +59,7 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     rawBody: true,
     logger: rootLogger,
+    instrument: ObserveInstrument,
   });
 
   // ---------------- Client address trust (SEC-02) ----------------

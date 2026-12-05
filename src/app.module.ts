@@ -100,6 +100,7 @@ import { ActivityLogModule } from './modules/activity-log/activity-log.module';
 import { DataGovernanceModule } from './modules/data-governance/data-governance.module';
 
 import { validate } from './config/env.validation';
+import { ObserveModule } from './observe';
 
 @Module({
   imports: [
@@ -108,6 +109,13 @@ import { validate } from './config/env.validation';
       envFilePath: '.env',
       cache: true,
       validate,
+    }),
+
+    // Must stay below ConfigModule.forRoot, which loads .env into process.env.
+    ObserveModule.forRoot({
+      appKey: process.env.OBSERVE_APP_KEY,
+      appSecret: process.env.OBSERVE_APP_SECRET,
+      serviceId: 'ziyaratech',
     }),
 
     // Global event bus for domain events (appointment/payment/subscription).
