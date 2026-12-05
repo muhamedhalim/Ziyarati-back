@@ -17,11 +17,19 @@ import { Client } from 'pg';
 export const NPHIES_DB_SPEC =
   /[\\/]modules[\\/]nphies[\\/].*\.real-data\.spec\.ts$/;
 
+/**
+ * Budget for each hook and test of these files. They open a real data source and seed whole clinics, which
+ * on a loaded runner (coverage, parallel workers) outlasts Jest's 5 s default: the `beforeAll` was cut off
+ * and every test in the file failed with it (Deploy run 309, 51 tests). A file's own timeout still wins.
+ */
+export const NPHIES_DB_TIMEOUT_MS = 60_000;
+
 const LOCK_NAME = 'jest:nphies-real-data';
 /** A file may queue behind every other NPHIES suite, so the wait is far longer than a normal hook. */
 const WAIT_TIMEOUT_MS = 15 * 60_000;
 
 if (NPHIES_DB_SPEC.test(expect.getState().testPath ?? '')) {
+  jest.setTimeout(NPHIES_DB_TIMEOUT_MS);
   let client: Client | undefined;
 
   beforeAll(async () => {

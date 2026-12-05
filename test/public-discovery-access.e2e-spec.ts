@@ -352,12 +352,21 @@ describe('Public discovery excludes locked clinics - real Postgres, real HTTP', 
       /tenant[\\/]tenant\.service\.ts$/,
       /clinic-support-profile\.service\.ts$/,
     ];
+    // Marketplace listing files that only REPORT the clinic's toggle, back to the clinic (readiness
+    // checklist) or the platform admin (read-only context). Pinned to today's mention count, so one more
+    // mention in either file puts it back under the rule below.
+    const reportsTheToggleOnly: [RegExp, number][] = [
+      [/marketplace-listing[\\/]listing-readiness\.service\.ts$/, 1],
+      [/marketplace-listing[\\/]marketplace-listing\.service\.ts$/, 2],
+    ];
     const offenders: string[] = [];
     for (const file of files) {
       if (notDiscovery.some((re) => re.test(file))) continue;
       const src = readFileSync(file, 'utf8');
       const hits = src.match(/public_booking_enabled/g)?.length ?? 0;
       if (hits === 0) continue;
+      if (reportsTheToggleOnly.some(([re, n]) => re.test(file) && hits === n))
+        continue;
       const guarded = src.match(/CLINIC_HAS_PLATFORM_ACCESS/g)?.length ?? 0;
       // each file that reads the flag in SQL must apply the filter at least as often as it reads the flag
       // (a SQL fragment constant counts once for all the queries that interpolate it).

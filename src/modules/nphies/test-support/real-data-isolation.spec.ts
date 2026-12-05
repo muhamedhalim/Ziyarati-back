@@ -6,7 +6,10 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { NPHIES_DB_SPEC } from '../../../../test/utils/nphies-db-lock.setup';
+import {
+  NPHIES_DB_SPEC,
+  NPHIES_DB_TIMEOUT_MS,
+} from '../../../../test/utils/nphies-db-lock.setup';
 
 const SRC = resolve(__dirname, '../../..');
 
@@ -27,6 +30,15 @@ describe('NPHIES database specs are serialised', () => {
     expect(pkg.jest.setupFilesAfterEnv).toContain(
       '<rootDir>/../test/utils/nphies-db-lock.setup.ts',
     );
+  });
+
+  it('gives their database hooks more than the 5 s default', () => {
+    const setup = readFileSync(
+      resolve(SRC, '../test/utils/nphies-db-lock.setup.ts'),
+      'utf8',
+    );
+    expect(setup).toContain('jest.setTimeout(NPHIES_DB_TIMEOUT_MS)');
+    expect(NPHIES_DB_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000);
   });
 
   it('every spec that uses the evidence key against a real database is covered by it', () => {
