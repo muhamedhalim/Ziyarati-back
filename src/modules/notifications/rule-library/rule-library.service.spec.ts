@@ -338,6 +338,44 @@ describe('NotificationRuleLibraryService', () => {
       });
     });
 
+    // Gap 5 (WhatsApp journey audit): one visit, one post-visit message.
+    it('refuses the post-visit follow-up while Settings review requests are on', async () => {
+      ready('post_visit_followup');
+      settings.findOne.mockResolvedValue({
+        id: 's',
+        review_request_delay_minutes: [60],
+      });
+      await expect(service.enable(TENANT, 'r', ACTOR)).rejects.toMatchObject({
+        publicContext: {
+          blockers: expect.arrayContaining([
+            { code: 'REVIEW_REQUEST_CONFLICT' },
+          ]),
+        },
+      });
+      expect(rules.save).not.toHaveBeenCalled();
+    });
+
+    it('allows the post-visit follow-up when no review-request delay is selected', async () => {
+      ready('post_visit_followup');
+      settings.findOne.mockResolvedValue({
+        id: 's',
+        review_request_delay_minutes: [],
+      });
+      await expect(service.enable(TENANT, 'r', ACTOR)).resolves.toBeDefined();
+      expect(rules.save).toHaveBeenCalledWith(
+        expect.objectContaining({ is_active: true }),
+      );
+    });
+
+    it('does not apply the review-request conflict to other rules', async () => {
+      ready('booking_confirmation');
+      settings.findOne.mockResolvedValue({
+        id: 's',
+        review_request_delay_minutes: [30],
+      });
+      await expect(service.enable(TENANT, 'r', ACTOR)).resolves.toBeDefined();
+    });
+
     it('allows the 24h reminder when Settings reminders are on but not near 24h', async () => {
       ready('reminder_24h');
       settings.findOne.mockResolvedValue({

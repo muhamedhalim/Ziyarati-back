@@ -88,7 +88,7 @@ const PUBLIC_ONLY_TOOLS: AiToolDefinition[] = [
   {
     name: AI_PUBLIC_TOOL.LIST_BRANCH_SERVICES,
     description:
-      "List the services actually offered AT the selected branch, with that branch's prices. Call this after the branch is selected — clinic-wide service lists may include services this branch does not offer, and prices can differ per branch.",
+      "List the services actually offered AT the selected branch, with that branch's prices. Call this after the branch is selected — clinic-wide service lists may include services this branch does not offer, and prices can differ per branch. When a doctor is already selected, it returns ONLY the services assigned to that doctor.",
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -127,7 +127,7 @@ const PUBLIC_ONLY_TOOLS: AiToolDefinition[] = [
   {
     name: AI_PUBLIC_TOOL.SELECT_DOCTOR,
     description:
-      'Record the doctor the visitor chose. Must appear in list_branch_doctors for the selected branch.',
+      'Record the doctor the visitor chose. Must appear in list_branch_doctors for the selected branch. May be called before a service is chosen; if the doctor does not offer an already-selected service, that service is cleared (servicesCleared).',
     parameters: {
       type: 'object',
       additionalProperties: false,

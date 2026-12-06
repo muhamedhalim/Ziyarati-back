@@ -110,8 +110,9 @@ const S_SETTINGS = {
       type: 'string',
       enum: ['AUTO', 'MANUAL'],
       example: 'AUTO',
+      deprecated: true,
       description:
-        'Whether bookings are auto-confirmed or require staff approval.',
+        'Deprecated — stored but has no effect: a booking is confirmed at once unless an online payment is due (then on payment). There is no staff-approval step.',
     },
     paymentRequired: { type: 'boolean', example: false },
     cancellationHours: {
@@ -123,8 +124,8 @@ const S_SETTINGS = {
     feedbackDelayMinutes: {
       type: 'number',
       example: 360,
-      description:
-        'Minutes after appointment before the feedback request is sent.',
+      deprecated: true,
+      description: 'Deprecated — stored but has no effect: nothing sends a message on this delay. Post-visit review requests use reviewRequestDelayMinutes.',
     },
     reviewRequestDelayMinutes: {
       type: 'array',
@@ -521,8 +522,9 @@ Updates the mutable profile fields of the caller's own clinic.
 **Protected — any authenticated tenant user.**
 
 Returns the operational configuration of the caller's clinic:
-booking confirmation mode, payment requirements, cancellation policy,
-feedback delay, language, currency, and AI bot toggle.
+payment requirements, cancellation policy, review-request delays,
+reminders, language, currency, and AI bot toggle. \`booking_confirmation\`
+and \`feedback_delay_minutes\` are still returned but have no effect.
 
 **Who can call this:** Any authenticated tenant user.
 
@@ -556,8 +558,8 @@ Only the supplied fields are changed; omitted fields retain their
 current values.
 
 **Key settings:**
-- \`bookingConfirmation\`: \`AUTO\` (instant confirmation) or \`MANUAL\`
-  (staff must approve each booking).
+- \`bookingConfirmation\`: deprecated, no effect — bookings are confirmed at
+  once unless an online payment is due (then on payment).
 - \`cancellationHours\`: How many hours before the appointment
   cancellation is blocked (0 = always allowed).
 - \`botEnabled\`: Enables/disables the WhatsApp AI chatbot for this

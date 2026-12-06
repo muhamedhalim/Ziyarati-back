@@ -7,6 +7,7 @@ import {
   IsBoolean,
   IsDateString,
   IsEmail,
+  IsIn,
   IsISO8601,
   IsOptional,
   IsString,
@@ -105,6 +106,19 @@ export class PublicBookingAvailabilityQueryDto {
   @IsDateString()
   @IsNotBefore('from')
   to!: string;
+}
+
+/**
+ * `GET /public/booking/services` and `GET /public/booking/doctors`. Absent (the default): the
+ * list is narrowed by the other half of the selection — services by the selected doctor, doctors
+ * by the selected services. `branch`: the whole branch, for whichever is chosen first. Never an
+ * authorization input: the branch and clinic still come from the server-owned selection.
+ */
+export class PublicBookingListQueryDto {
+  @ApiPropertyOptional({ enum: ['branch'] })
+  @IsOptional()
+  @IsIn(['branch'])
+  scope?: 'branch';
 }
 
 /** `POST /public/booking/confirm`. */

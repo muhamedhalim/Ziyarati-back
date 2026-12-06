@@ -21,6 +21,14 @@ export const RULE_KEY = {
 
 export type RuleKey = (typeof RULE_KEY)[keyof typeof RULE_KEY];
 
+/** A reminder lead time within this many minutes of 24h counts as "the 24h reminder". */
+export const REMINDER_24H_TOLERANCE_MIN = 60;
+
+/** Whether a Settings → Reminders lead time duplicates the ready-made 24-hour reminder. */
+export function isNear24hReminder(leadMinutes: number): boolean {
+  return Math.abs(leadMinutes - 1440) <= REMINDER_24H_TOLERANCE_MIN;
+}
+
 /** Triggers that no domain event produces: a periodic sweep raises them instead. */
 export const SWEEP_TRIGGER = {
   FOLLOWUP_DUE: 'appointment.followup_due',

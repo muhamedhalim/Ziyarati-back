@@ -20,7 +20,11 @@ import {
   CLINIC_HAS_PLATFORM_ACCESS,
   clinicIsMarketplaceApproved,
 } from '../public-discovery/public-eligibility';
-import { eligibleProviderSql } from '../staff/provider-eligibility.sql';
+import {
+  compatibleWithServicesSql,
+  eligibleProviderSql,
+  explicitlyAssignedServicesSql,
+} from '../staff/provider-eligibility.sql';
 import { professionalTitleLabelSql } from '../../entities/Staff/professional-title.enum';
 
 /** How far the caller needs the selection to have progressed. */
@@ -439,8 +443,31 @@ export class PublicBookingContextService {
       }
     }
 
+    if (
+      session.selectedDoctorMode === 'ANY' &&
+      !session.selectedDoctorId &&
+      branch
+    ) {
+      lines.push(
+        'doctor: any available doctor (the visitor has no preference)',
+      );
+    }
+
+    // Stage-aware: continue from where the visitor already is (the booking page or an earlier
+    // turn), never restart the journey or re-ask for anything listed above.
+    const hasServices =
+      !!session.selectedServiceIds?.length && !stale.includes('service');
+    const hasDoctor = !!session.selectedDoctorId && !stale.includes('doctor');
     const next = branch
-      ? 'The branch is already selected — go straight to list_branch_services / list_branch_doctors / search_public_availability. Do NOT call list_cities or search_clinics again.'
+      ? hasServices && hasDoctor && session.selectedStartAt
+        ? 'Clinic, branch, service(s), doctor and time are ALL selected — do not ask for any of them again. Confirm these details with the visitor and continue to book_public_appointment.'
+        : hasServices && hasDoctor
+          ? 'Service(s) and doctor are already selected — go straight to search_public_availability and offer real free times. Do NOT ask for the clinic, branch, service or doctor again.'
+          : hasDoctor
+            ? 'The doctor is already selected but no service yet — call list_branch_services (it returns ONLY the services this clinic assigned to this doctor) and help the visitor choose one of them. Do NOT ask for the clinic, branch or doctor again, and never offer a service that list does not return. If it returns none, say this doctor has no services available for online booking and offer to choose another doctor.'
+            : hasServices
+              ? 'Service(s) are already selected — call list_branch_doctors and help the visitor choose a doctor who performs them. Do NOT ask for the clinic, branch or service again.'
+              : 'The branch is already selected — go straight to list_branch_services / list_branch_doctors / search_public_availability. Do NOT call list_cities or search_clinics again.'
       : clinicId
         ? 'The clinic is already selected — call select_branch (or get_clinic_details to list its branches). Do NOT call list_cities or search_clinics again.'
         : session.selectedCityId
@@ -643,6 +670,16 @@ export class PublicBookingContextService {
     if (this.reached(need, 'slot') && !session.selectedDoctorId) {
       throw this.missing('doctor');
     }
+    // The booking itself — through either public path — is refused unless the clinic ASSIGNED
+    // every selected service to the selected doctor (team-member configuration). Re-checked here,
+    // at the last step, whatever the selection calls recorded earlier.
+    if (this.reached(need, 'book') && session.selectedDoctorId) {
+      await this.assertDoctorAssigned(
+        tenantId,
+        session.selectedDoctorId,
+        serviceIds,
+      );
+    }
 
     return {
       tenantId,
@@ -654,6 +691,34 @@ export class PublicBookingContextService {
       customerId: session.bookingCustomerId,
       aiConversationId,
     };
+  }
+
+  /**
+   * 422 `PROVIDER_NOT_COMPATIBLE` unless the doctor belongs to the clinic, holds a classification
+   * covering the services, and has each of them EXPLICITLY assigned (`staff_services`). No
+   * "unassigned = unrestricted" fallback on the public surfaces.
+   */
+  private async assertDoctorAssigned(
+    tenantId: string,
+    staffId: string,
+    serviceIds: string[],
+  ): Promise<void> {
+    if (!serviceIds.length) return;
+    const rows: unknown[] = await this.dataSource.query(
+      `SELECT 1 FROM staff_profiles sp
+        WHERE sp.id = $1::uuid AND sp."tenantId" = $2::uuid AND sp.deleted_at IS NULL
+          AND ${compatibleWithServicesSql('sp', '$3::uuid[]')}
+          AND ${explicitlyAssignedServicesSql('sp', '$3::uuid[]')}
+        LIMIT 1`,
+      [staffId, tenantId, serviceIds],
+    );
+    if (rows.length === 0) {
+      throw new AppError(ErrorCode.PROVIDER_NOT_COMPATIBLE, {
+        message:
+          'The selected doctor does not offer one or more of the selected services. Choose another doctor or service.',
+        publicContext: { reason: 'SERVICE_NOT_ASSIGNED' },
+      });
+    }
   }
 
   /** Step ordering — is `need` at or past `step`? */

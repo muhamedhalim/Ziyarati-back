@@ -22,6 +22,8 @@ import {
 import { assertDelay, normalizeConditions } from './rule-conditions';
 import {
   findRuleDef,
+  isNear24hReminder,
+  RULE_KEY,
   RULE_LIBRARY,
   RuleLibraryDef,
 } from './rule-library.catalog';
@@ -36,7 +38,9 @@ export interface EnableBlocker {
     | 'TEMPLATE_NOT_READY'
     | 'STATUS_UNCONFIRMED'
     | 'NO_TIMEZONE'
-    | 'REMINDER_SETTINGS_CONFLICT';
+    | 'REMINDER_SETTINGS_CONFLICT'
+    /** Settings → review requests already message the patient after the visit. */
+    | 'REVIEW_REQUEST_CONFLICT';
   /** Readiness reason codes for `TEMPLATE_NOT_READY` (the template's own explanation). */
   reasons?: string[];
 }
@@ -56,8 +60,6 @@ export const RULE_AUDIT_ACTION = {
 } as const;
 
 const STATS_DAYS = 30;
-/** A reminder lead time within this many minutes of 24h counts as "the 24h reminder". */
-const REMINDER_24H_TOLERANCE_MIN = 60;
 
 /**
  * The ready-made automation rules, on top of the existing rules engine.
@@ -452,6 +454,12 @@ export class NotificationRuleLibraryService {
     ) {
       out.push({ code: 'REMINDER_SETTINGS_CONFLICT' });
     }
+    if (
+      def.key === RULE_KEY.POST_VISIT_FOLLOWUP &&
+      (await this.hasReviewRequestConflict(tenantId))
+    ) {
+      out.push({ code: 'REVIEW_REQUEST_CONFLICT' });
+    }
     void rule;
     return out;
   }
@@ -483,7 +491,7 @@ export class NotificationRuleLibraryService {
     });
     if (!settings?.reminders_enabled) return false;
     const near24h = (settings.reminder_lead_minutes ?? []).some(
-      (m) => Math.abs(m - 1440) <= REMINDER_24H_TOLERANCE_MIN,
+      isNear24hReminder,
     );
     if (!near24h) return false;
     const legacy = await this.rules.count({
@@ -494,6 +502,19 @@ export class NotificationRuleLibraryService {
       },
     });
     return legacy > 0;
+  }
+
+  /**
+   * Settings → review requests (any 30/60/120 delay selected) already message
+   * the patient after a completed visit; this rule would send a second message
+   * for the same visit. Settings refuses the reverse (TenantService).
+   */
+  private async hasReviewRequestConflict(tenantId: string): Promise<boolean> {
+    const settings = await this.settings.findOne({
+      where: { tenant: { id: tenantId } },
+      select: { id: true, review_request_delay_minutes: true },
+    });
+    return (settings?.review_request_delay_minutes ?? []).length > 0;
   }
 
   /** The notification template that points a rule at a WhatsApp template (reused, never duplicated). */

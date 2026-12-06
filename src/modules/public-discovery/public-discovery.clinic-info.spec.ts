@@ -56,6 +56,25 @@ function build(rows: {
   return { service, query };
 }
 
+describe('PublicDiscoveryService.branchInfo — booking confirmation (gap 2)', () => {
+  // No booking path reads `tenant_settings.booking_confirmation`: a booking is
+  // confirmed at once unless online payment is due. The assistant must be told
+  // what really happens, even for a clinic that once stored "MANUAL".
+  it('reports automatic confirmation even when the stored column says MANUAL', async () => {
+    const { service, query } = build({
+      branch: [{ ...BRANCH_ROW, booking_confirmation: 'MANUAL' }],
+    });
+
+    const info = await service.branchInfo(BRANCH);
+
+    expect(info.policies.bookingConfirmation).toBe('AUTO');
+    const branchSql = query.mock.calls
+      .map(([sql]: [string]) => sql)
+      .find((sql: string) => sql.includes('FROM branches b'));
+    expect(branchSql).not.toContain('booking_confirmation');
+  });
+});
+
 describe('PublicDiscoveryService.branchInfo', () => {
   it('returns the location and the published weekly hours', async () => {
     const { service } = build({

@@ -21,11 +21,16 @@ export const SUPPORTED_REMINDER_LEAD_MINUTES = [1440, 180, 60] as const;
 export class UpdateTenantSettingsDto {
   @ApiPropertyOptional({
     description:
-      '`AUTO` — bookings are confirmed instantly without staff intervention. `MANUAL` — each booking requires explicit approval by a staff member.',
+      'Deprecated — stored but has no effect: a booking is confirmed at once unless an online payment is due (then on payment). There is no staff-approval step. Accepted for older clients only.',
     enum: ['AUTO', 'MANUAL'],
     example: 'AUTO',
+    deprecated: true,
   })
-  /** How bookings are confirmed: automatically or manually by staff. */
+  /**
+   * Deprecated (WhatsApp journey audit, gap 2): no booking path reads it, and
+   * the dashboard no longer offers it. Still validated and stored so older
+   * clients keep working.
+   */
   @IsOptional()
   @IsIn(['AUTO', 'MANUAL'])
   bookingConfirmation?: string;
@@ -53,12 +58,16 @@ export class UpdateTenantSettingsDto {
 
   @ApiPropertyOptional({
     description:
-      'Minutes after an appointment before the post-visit feedback request is sent. Default 360 (6 hours). Maximum 10080 (7 days). Set to 0 to send immediately.',
+      'Deprecated — stored but has no effect: nothing sends a message on this delay. Post-visit review requests use reviewRequestDelayMinutes. Accepted for older clients only.',
     minimum: 0,
     maximum: 10080,
     example: 360,
+    deprecated: true,
   })
-  /** Delay before the post-appointment feedback request (default 360 = 6h). */
+  /**
+   * Deprecated (WhatsApp journey audit, gap 3): no code path reads it and no
+   * screen offers it. Still validated and stored so older clients keep working.
+   */
   @IsOptional()
   @IsInt()
   @Min(0)

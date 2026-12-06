@@ -28,6 +28,13 @@ export interface ProviderIdentity {
 
 export interface ProviderRosterFilter {
   serviceIds?: readonly string[];
+  /**
+   * With `serviceIds`: also require each service to be EXPLICITLY assigned to the provider
+   * (`staff_services`), with no "unassigned = performs everything" fallback. The public booking
+   * paths (step-by-step sheet and marketplace assistant) pass it so a doctor is only ever
+   * offered, kept or booked for services the clinic assigned to them.
+   */
+  assignedOnly?: boolean;
   professionalTitle?: ProfessionalTitle;
   /** Free text matched against classification names, e.g. "dermatology". */
   classification?: string;

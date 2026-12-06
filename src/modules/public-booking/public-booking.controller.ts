@@ -29,6 +29,7 @@ import {
   BookingSessionDto,
   ConfirmBookingDto,
   PublicBookingAvailabilityQueryDto,
+  PublicBookingListQueryDto,
   SelectBranchDto,
   SelectClinicDto,
   SelectDoctorDto,
@@ -154,12 +155,14 @@ export class PublicBookingController {
   async services(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
+    @Query() query?: PublicBookingListQueryDto,
   ) {
     const { conversationId, principal } = await this.sessions.resolve(req, res);
     const services = await this.flow.listServices(
       principal.tenantId,
       conversationId,
       principal,
+      query?.scope === 'branch' ? 'branch' : 'selection',
     );
     return { services };
   }
@@ -190,12 +193,14 @@ export class PublicBookingController {
   async doctors(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
+    @Query() query?: PublicBookingListQueryDto,
   ) {
     const { conversationId, principal } = await this.sessions.resolve(req, res);
     const doctors = await this.flow.listDoctors(
       principal.tenantId,
       conversationId,
       principal,
+      query?.scope === 'branch' ? 'branch' : 'selection',
     );
     return { doctors };
   }

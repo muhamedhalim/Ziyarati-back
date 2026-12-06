@@ -87,12 +87,22 @@ export function servicesSelectedAnyDoctorPatch(
   };
 }
 
-/** A different doctor has a different calendar, so a previously chosen time is stale. */
-export function doctorSelectedPatch(staffId: string): SelectionPatch {
+/**
+ * A different doctor has a different calendar, so a previously chosen time is stale. A doctor
+ * may also be chosen BEFORE a service (a doctor's own "Book" button): choosing one that does not
+ * perform the already-selected services clears them (`keepServices = false`) — the mirror of
+ * {@link servicesSelectedPatch} clearing a doctor who cannot perform new services. Either way the
+ * session never holds a doctor/service pair the clinic did not configure.
+ */
+export function doctorSelectedPatch(
+  staffId: string,
+  keepServices = true,
+): SelectionPatch {
   return {
     selectedDoctorId: staffId,
     selectedDoctorMode: SESSION_UNSET,
     selectedStartAt: SESSION_UNSET,
+    ...(keepServices ? {} : { selectedServiceIds: SESSION_UNSET }),
   };
 }
 

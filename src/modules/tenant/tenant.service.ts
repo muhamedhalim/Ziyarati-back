@@ -29,10 +29,19 @@ import { User } from '../../entities/Auth&RBAC/User';
 import { RefreshToken } from '../../entities/Auth&RBAC/RefreshToken';
 import { PasswordReset } from '../../entities/Auth&RBAC/PasswordReset';
 import { ROLE } from '../../rbac/rbac.constants';
+import { NotificationRule } from '../../entities/Notifications/NotificationRule';
+import {
+  isNear24hReminder,
+  RULE_KEY,
+} from '../notifications/rule-library/rule-library.catalog';
 import {
   DEFAULT_TENANT_CURRENCY,
   DEFAULT_TENANT_TIMEZONE,
 } from './tenant-locale.defaults';
+
+/** `REMINDER_TRIGGER_EVENT` (reminder-scheduler.service), kept literal here so
+ *  the tenant module does not import the notification service graph. */
+const REMINDER_TRIGGER_EVENT = 'appointment.reminder';
 
 export interface Paginated<T> {
   data: T[];
@@ -376,6 +385,44 @@ export class TenantService {
     return settings;
   }
 
+  /** Whether the clinic's ready-made "Post-visit follow-up" rule is switched on. */
+  private async hasActivePostVisitRule(tenantId: string): Promise<boolean> {
+    const count = await this.dataSource.getRepository(NotificationRule).count({
+      where: {
+        tenant: { id: tenantId },
+        rule_key: RULE_KEY.POST_VISIT_FOLLOWUP,
+        is_active: true,
+      },
+    });
+    return count > 0;
+  }
+
+  /**
+   * Whether Settings → Reminders would duplicate the ready-made 24-hour
+   * reminder: that rule is switched on AND Settings reminders have a message
+   * to send (an active `appointment.reminder` rule) — the same condition the
+   * rule library uses to refuse the reverse (`REMINDER_SETTINGS_CONFLICT`).
+   */
+  private async hasActive24hReminderRule(tenantId: string): Promise<boolean> {
+    const rules = this.dataSource.getRepository(NotificationRule);
+    const libraryRule = await rules.count({
+      where: {
+        tenant: { id: tenantId },
+        rule_key: RULE_KEY.REMINDER_24H,
+        is_active: true,
+      },
+    });
+    if (libraryRule === 0) return false;
+    const reminderMessage = await rules.count({
+      where: {
+        tenant: { id: tenantId },
+        trigger_event: REMINDER_TRIGGER_EVENT,
+        is_active: true,
+      },
+    });
+    return reminderMessage > 0;
+  }
+
   async updateSettings(
     tenantId: string,
     dto: UpdateTenantSettingsDto,
@@ -396,6 +443,47 @@ export class TenantService {
       await this.access.assertAccess(tenantId, FeatureKey.AI_ASSISTANT, {
         surface: 'http',
         detail: 'PATCH /tenants/me/settings botEnabled',
+      });
+    }
+
+    // Settings → Reminders at ~24h and the ready-made "24-hour reminder" rule
+    // would both remind the patient a day ahead. The rule library refuses
+    // switching that rule on while Settings sends one; this refuses the
+    // reverse. Only a change INTO the ~24h state is checked (switching
+    // reminders on, or adding a ~24h lead time), so re-saving never fails.
+    const sends24h = (
+      enabled: boolean | undefined,
+      leads: number[] | undefined,
+    ) => !!enabled && (leads ?? []).some(isNear24hReminder);
+    if (
+      sends24h(
+        dto.remindersEnabled ?? settings.reminders_enabled,
+        dto.reminderLeadMinutes ?? settings.reminder_lead_minutes,
+      ) &&
+      !sends24h(settings.reminders_enabled, settings.reminder_lead_minutes) &&
+      (await this.hasActive24hReminderRule(tenantId))
+    ) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message:
+          'The "24-hour reminder" automation is on. Turn it off before sending a reminder about a day ahead from Settings, or patients would get two reminders.',
+        publicContext: { reason: 'REMINDER_24H_RULE_CONFLICT' },
+      });
+    }
+
+    // Review requests and the ready-made "Post-visit follow-up" rule both
+    // message the patient after a completed visit. Turning review requests ON
+    // while that rule is active would send two messages for one visit, so it
+    // is refused (the rule library refuses the reverse). Only the off → on
+    // transition is checked: re-saving an unchanged form never fails.
+    if (
+      (dto.reviewRequestDelayMinutes?.length ?? 0) > 0 &&
+      (settings.review_request_delay_minutes ?? []).length === 0 &&
+      (await this.hasActivePostVisitRule(tenantId))
+    ) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message:
+          'The "Post-visit follow-up" automation is on. Turn it off before switching on review requests, or patients would get two messages after each visit.',
+        publicContext: { reason: 'POST_VISIT_RULE_CONFLICT' },
       });
     }
 

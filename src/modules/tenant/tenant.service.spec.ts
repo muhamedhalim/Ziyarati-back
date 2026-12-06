@@ -303,6 +303,9 @@ describe('TenantService', () => {
     });
 
     it('merges the T011 self-service/reminder switches, leaving unspecified fields unchanged', async () => {
+      (dataSource as any).getRepository = jest.fn(() => ({
+        count: jest.fn().mockResolvedValue(0),
+      }));
       settings.findOne.mockResolvedValueOnce({
         id: 'set-1',
         self_cancellation_enabled: false,
@@ -326,7 +329,220 @@ describe('TenantService', () => {
       );
     });
 
+    // Gap 4 (WhatsApp journey audit): one reminder a day ahead, not two.
+    describe('Settings reminders vs the 24-hour reminder rule', () => {
+      let ruleCount: jest.Mock;
+      /** First count = active `reminder_24h` rule, second = active reminder message rule. */
+      const counts = (libraryRule: number, reminderMessage: number) =>
+        ruleCount
+          .mockResolvedValueOnce(libraryRule)
+          .mockResolvedValueOnce(reminderMessage);
+      beforeEach(() => {
+        ruleCount = jest.fn().mockResolvedValue(0);
+        (dataSource as any).getRepository = jest.fn(() => ({
+          count: ruleCount,
+        }));
+      });
+
+      it('refuses switching reminders on at ~24h while the 24-hour rule sends one', async () => {
+        counts(1, 1);
+        settings.findOne.mockResolvedValueOnce({
+          id: 'set-1',
+          reminders_enabled: false,
+          reminder_lead_minutes: [1440],
+        });
+        await expect(
+          service.updateSettings('ten-1', { remindersEnabled: true } as any),
+        ).rejects.toMatchObject({
+          publicContext: { reason: 'REMINDER_24H_RULE_CONFLICT' },
+        });
+        expect(settings.save).not.toHaveBeenCalled();
+        expect(ruleCount).toHaveBeenNthCalledWith(1, {
+          where: {
+            tenant: { id: 'ten-1' },
+            rule_key: 'reminder_24h',
+            is_active: true,
+          },
+        });
+        expect(ruleCount).toHaveBeenNthCalledWith(2, {
+          where: {
+            tenant: { id: 'ten-1' },
+            trigger_event: 'appointment.reminder',
+            is_active: true,
+          },
+        });
+      });
+
+      it('refuses adding a lead time near 24h to reminders that are already on', async () => {
+        counts(1, 1);
+        settings.findOne.mockResolvedValueOnce({
+          id: 'set-1',
+          reminders_enabled: true,
+          reminder_lead_minutes: [60],
+        });
+        await expect(
+          service.updateSettings('ten-1', {
+            reminderLeadMinutes: [60, 1440],
+          } as any),
+        ).rejects.toMatchObject({
+          publicContext: { reason: 'REMINDER_24H_RULE_CONFLICT' },
+        });
+      });
+
+      it('allows reminders that are not near 24h while the 24-hour rule is on', async () => {
+        settings.findOne.mockResolvedValueOnce({
+          id: 'set-1',
+          reminders_enabled: false,
+          reminder_lead_minutes: [],
+        });
+        settings.save.mockImplementationOnce(async (s: any) => s);
+        await expect(
+          service.updateSettings('ten-1', {
+            remindersEnabled: true,
+            reminderLeadMinutes: [180, 60],
+          } as any),
+        ).resolves.toEqual(
+          expect.objectContaining({ reminders_enabled: true }),
+        );
+        expect(ruleCount).not.toHaveBeenCalled();
+      });
+
+      it('allows ~24h reminders when the 24-hour rule is off', async () => {
+        counts(0, 1);
+        settings.findOne.mockResolvedValueOnce({
+          id: 'set-1',
+          reminders_enabled: false,
+          reminder_lead_minutes: [],
+        });
+        settings.save.mockImplementationOnce(async (s: any) => s);
+        await expect(
+          service.updateSettings('ten-1', {
+            remindersEnabled: true,
+            reminderLeadMinutes: [1440],
+          } as any),
+        ).resolves.toBeDefined();
+      });
+
+      it('allows ~24h reminders when Settings reminders have no message to send', async () => {
+        counts(1, 0);
+        settings.findOne.mockResolvedValueOnce({
+          id: 'set-1',
+          reminders_enabled: false,
+          reminder_lead_minutes: [],
+        });
+        settings.save.mockImplementationOnce(async (s: any) => s);
+        await expect(
+          service.updateSettings('ten-1', {
+            remindersEnabled: true,
+            reminderLeadMinutes: [1440],
+          } as any),
+        ).resolves.toBeDefined();
+      });
+
+      it('re-saving reminders that already send at ~24h is never refused', async () => {
+        settings.findOne.mockResolvedValueOnce({
+          id: 'set-1',
+          reminders_enabled: true,
+          reminder_lead_minutes: [1440],
+        });
+        settings.save.mockImplementationOnce(async (s: any) => s);
+        await expect(
+          service.updateSettings('ten-1', {
+            remindersEnabled: true,
+            reminderLeadMinutes: [1440, 60],
+          } as any),
+        ).resolves.toBeDefined();
+        expect(ruleCount).not.toHaveBeenCalled();
+      });
+
+      it('switching reminders off is never refused', async () => {
+        settings.findOne.mockResolvedValueOnce({
+          id: 'set-1',
+          reminders_enabled: true,
+          reminder_lead_minutes: [1440],
+        });
+        settings.save.mockImplementationOnce(async (s: any) => s);
+        await expect(
+          service.updateSettings('ten-1', { remindersEnabled: false } as any),
+        ).resolves.toEqual(
+          expect.objectContaining({ reminders_enabled: false }),
+        );
+        expect(ruleCount).not.toHaveBeenCalled();
+      });
+    });
+
+    // Gap 5 (WhatsApp journey audit): one visit, one post-visit message.
+    describe('review requests vs the post-visit follow-up rule', () => {
+      let ruleCount: jest.Mock;
+      beforeEach(() => {
+        ruleCount = jest.fn().mockResolvedValue(0);
+        (dataSource as any).getRepository = jest.fn(() => ({
+          count: ruleCount,
+        }));
+      });
+
+      it('refuses switching review requests on while the post-visit rule is active', async () => {
+        ruleCount.mockResolvedValue(1);
+        settings.findOne.mockResolvedValueOnce({
+          id: 'set-1',
+          review_request_delay_minutes: [],
+        });
+        await expect(
+          service.updateSettings('ten-1', {
+            reviewRequestDelayMinutes: [60],
+          } as any),
+        ).rejects.toMatchObject({
+          publicContext: { reason: 'POST_VISIT_RULE_CONFLICT' },
+        });
+        expect(settings.save).not.toHaveBeenCalled();
+        expect(ruleCount).toHaveBeenCalledWith({
+          where: {
+            tenant: { id: 'ten-1' },
+            rule_key: 'post_visit_followup',
+            is_active: true,
+          },
+        });
+      });
+
+      it('re-saving already-on review requests is never refused', async () => {
+        ruleCount.mockResolvedValue(1);
+        settings.findOne.mockResolvedValueOnce({
+          id: 'set-1',
+          review_request_delay_minutes: [60],
+        });
+        settings.save.mockImplementationOnce(async (s: any) => s);
+        await expect(
+          service.updateSettings('ten-1', {
+            reviewRequestDelayMinutes: [60, 120],
+            paymentRequired: false,
+          } as any),
+        ).resolves.toEqual(
+          expect.objectContaining({ review_request_delay_minutes: [60, 120] }),
+        );
+        expect(ruleCount).not.toHaveBeenCalled();
+      });
+
+      it('switching review requests off is never refused', async () => {
+        ruleCount.mockResolvedValue(1);
+        settings.findOne.mockResolvedValueOnce({
+          id: 'set-1',
+          review_request_delay_minutes: [60],
+        });
+        settings.save.mockImplementationOnce(async (s: any) => s);
+        await expect(
+          service.updateSettings('ten-1', {
+            reviewRequestDelayMinutes: [],
+          } as any),
+        ).resolves.toEqual(
+          expect.objectContaining({ review_request_delay_minutes: [] }),
+        );
+      });
+    });
+
     it('persists the review-request delay selection', async () => {
+      (dataSource as any).getRepository = jest.fn(() => ({
+        count: jest.fn().mockResolvedValue(0),
+      }));
       settings.findOne.mockResolvedValueOnce({
         id: 'set-1',
         review_request_delay_minutes: [],

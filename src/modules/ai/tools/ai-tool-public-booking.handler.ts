@@ -177,13 +177,35 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
     return { success: true, branchId };
   }
 
+  /**
+   * With a specific doctor already selected (e.g. the visitor came from that doctor's page),
+   * only the services the clinic ASSIGNED to that doctor are returned — never every branch
+   * service as a fallback — so the assistant can only offer what the booking would accept.
+   */
   async listBranchServices(ctx: ToolContext): Promise<ToolResult> {
     const booking = await this.requirePublicContext(ctx, 'branch');
+    const staffId = booking.doctorMode !== 'ANY' ? booking.staffId : undefined;
     const services = await this.discovery.listBranchServices(
       booking.tenantId,
       booking.branchId,
+      staffId ? { staffId } : {},
     );
-    return { success: true, ...this.servicesForModel(services) };
+    const forModel = this.servicesForModel(services);
+    if (!staffId) return { success: true, ...forModel };
+    const scoped =
+      services.length > 0
+        ? 'These are ONLY the services assigned to the selected doctor. Offer only these for this doctor.'
+        : 'The selected doctor has no services available for online booking at this branch. Say so plainly, do not offer other services under this doctor, and offer to choose another doctor (list_branch_doctors).';
+    const priceGuidance = (forModel as { guidance?: unknown }).guidance;
+    return {
+      success: true,
+      ...forModel,
+      scopedToSelectedDoctor: true,
+      guidance:
+        typeof priceGuidance === 'string' && priceGuidance
+          ? `${scoped} ${priceGuidance}`
+          : scoped,
+    };
   }
 
   async listBranchDoctors(
@@ -195,7 +217,7 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
     const doctors = await this.discovery.listBranchDoctors(
       booking.tenantId,
       booking.branchId,
-      { ...filter, serviceIds: booking.serviceIds },
+      { ...filter, serviceIds: booking.serviceIds, assignedOnly: true },
     );
     return {
       success: true,
@@ -244,7 +266,7 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
         await this.discovery.listBranchDoctors(
           booking.tenantId,
           booking.branchId,
-          { serviceIds },
+          { serviceIds, assignedOnly: true },
         )
       ).some((d) => d.id === booking.staffId);
 
@@ -271,26 +293,48 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
     if (!staffId) return this.badId('staffId', 'list_branch_doctors');
 
     const booking = await this.requirePublicContext(ctx, 'branch');
-    const doctors = await this.discovery.listBranchDoctors(
+    const atBranch = await this.discovery.listBranchDoctors(
       booking.tenantId,
       booking.branchId,
-      { serviceIds: booking.serviceIds },
     );
-    if (!doctors.some((d) => d.id === staffId)) {
+    if (!atBranch.some((d) => d.id === staffId)) {
       return {
         success: false,
         error:
-          'That doctor is not available for the selected services at this branch.',
+          'That doctor is not available for online booking at the selected branch. Use an id from list_branch_doctors.',
       };
     }
+
+    // Same rule as the step-by-step flow: services the doctor was not ASSIGNED are cleared,
+    // never kept alongside a doctor who does not perform them.
+    const chosenServices = booking.serviceIds ?? [];
+    const keepServices =
+      chosenServices.length === 0 ||
+      (
+        await this.discovery.listBranchDoctors(
+          booking.tenantId,
+          booking.branchId,
+          { serviceIds: chosenServices, assignedOnly: true },
+        )
+      ).some((d) => d.id === staffId);
 
     await this.bookingContext.patchSelection(
       ctx.tenantId,
       ctx.aiConversationId,
       // F-21: the doctor's calendar differs, so a chosen time is stale.
-      doctorSelectedPatch(staffId),
+      doctorSelectedPatch(staffId, keepServices),
     );
-    return { success: true, staffId };
+    return {
+      success: true,
+      staffId,
+      ...(keepServices
+        ? {}
+        : {
+            servicesCleared: true,
+            guidance:
+              'This doctor does not offer the previously selected service(s), so they were cleared. Tell the visitor, then call list_branch_services to offer the services of this doctor.',
+          }),
+    };
   }
 
   async selectSlot(

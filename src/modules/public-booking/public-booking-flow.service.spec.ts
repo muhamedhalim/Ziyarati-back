@@ -208,8 +208,8 @@ describe('PublicBookingFlowService.selectDoctor', () => {
     expect(discovery.listBranchDoctors).toHaveBeenCalledWith(
       TENANT,
       'branch-1',
-      { serviceIds: ['svc-1'] },
     );
+    expect(bookingContext.patchSelection).not.toHaveBeenCalled();
   });
 
   it('accepts an eligible doctor and resets the slot', async () => {
@@ -485,6 +485,7 @@ describe('spec 022 (T040) — any available doctor', () => {
       'branch-1',
       {
         serviceIds: ['svc-1'],
+        assignedOnly: true,
       },
     );
     expect(bookingContext.patchSelection).toHaveBeenCalledWith(TENANT, CONV, {

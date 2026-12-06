@@ -58,6 +58,7 @@ import {
 import {
   compatibleWithServicesSql,
   eligibleProviderSql,
+  explicitlyAssignedServicesSql,
 } from '../staff/provider-eligibility.sql';
 
 const UUID_RE =
@@ -246,7 +247,11 @@ const bookingPolicies = (row: Record<string, unknown>) => ({
   // Fail closed, like the columns: no settings row means "not enabled".
   selfCancellationEnabled: row.self_cancellation_enabled === true,
   selfRescheduleEnabled: row.self_reschedule_enabled === true,
-  bookingConfirmation: (row.booking_confirmation as string) || 'AUTO',
+  // What actually happens, not the stored `booking_confirmation` column: no
+  // booking path reads that column — a booking is confirmed at once unless an
+  // online payment is due — so a stored "MANUAL" would make the assistant
+  // promise a review step that never happens (WhatsApp journey audit, gap 2).
+  bookingConfirmation: 'AUTO' as const,
 });
 
 /** "Name EN / الاسم" — one compact string per lookup row. */
@@ -911,7 +916,34 @@ export class PublicDiscoveryService {
    * ever read it, so the assistant could never answer "what does this service
    * involve?" beyond the bare name.
    */
-  async listBranchServices(tenantId: string, branchId: string) {
+  async listBranchServices(
+    tenantId: string,
+    branchId: string,
+    opts: { staffId?: string } = {},
+  ) {
+    const params: unknown[] = [tenantId, branchId];
+    let doctorScope = '';
+    if (opts.staffId) {
+      // A selected doctor narrows the list to the services the clinic ASSIGNED to them in the
+      // team-member configuration (`staff_services`) — never every branch service as a fallback,
+      // so a doctor with no assignments gets an empty list. The doctor must still be a bookable
+      // provider of THIS clinic whose classification covers the service (the same predicate
+      // `select_doctor` and the booking write apply).
+      params.push(opts.staffId);
+      const staff = `$${params.length}::uuid`;
+      doctorScope = `
+          AND EXISTS (
+            SELECT 1 FROM staff_services ds_l
+             WHERE ds_l."serviceId" = s.id AND ds_l."staffId" = ${staff}
+               AND ds_l."tenantId" = s."tenantId")
+          AND EXISTS (
+            SELECT 1 FROM staff_profiles ds_sp
+             WHERE ds_sp.id = ${staff} AND ds_sp."tenantId" = s."tenantId"
+               AND ds_sp.deleted_at IS NULL
+               AND ds_sp.is_available_for_booking = true
+               AND ${eligibleProviderSql('ds_sp')}
+               AND ${compatibleWithServicesSql('ds_sp', 'ARRAY[s.id]')})`;
+    }
     const rows = await this.dataSource.query(
       `SELECT s.id, s.name, s.description, s.duration_minutes,
               COALESCE(sp.price, ${effectivePriceSql('s')}) AS price,
@@ -924,9 +956,9 @@ export class PublicDiscoveryService {
           AND s.is_active = true
           AND s.deleted_at IS NULL
           AND ${categorySelectedSql()}
-          AND ${BRANCH_OFFERS_SERVICE}
+          AND ${BRANCH_OFFERS_SERVICE}${doctorScope}
         ORDER BY s.name LIMIT 50`,
-      [tenantId, branchId],
+      params,
     );
     return rows.map((r: Record<string, unknown>) => ({
       id: r.id as string,
@@ -959,7 +991,11 @@ export class PublicDiscoveryService {
     let where = '';
     if (filter.serviceIds?.length) {
       params.push([...filter.serviceIds]);
-      where += ` AND ${compatibleWithServicesSql('sp', `$${params.length}::uuid[]`)}`;
+      const ids = `$${params.length}::uuid[]`;
+      where += ` AND ${compatibleWithServicesSql('sp', ids)}`;
+      if (filter.assignedOnly) {
+        where += ` AND ${explicitlyAssignedServicesSql('sp', ids)}`;
+      }
     }
     where += identityFilterSql('sp', filter, params);
     const rows = await this.dataSource.query(
@@ -1093,8 +1129,7 @@ export class PublicDiscoveryService {
         ),
         first(
           `SELECT t.default_timezone, ts.cancellation_hours, ts.payment_required,
-                  ts.self_cancellation_enabled, ts.self_reschedule_enabled,
-                  ts.booking_confirmation
+                  ts.self_cancellation_enabled, ts.self_reschedule_enabled
              FROM tenants t
              LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
             WHERE t.id = $1::uuid`,
@@ -1275,7 +1310,6 @@ export class PublicDiscoveryService {
               b."tenantId" AS tenant_id, t.name AS clinic_name, t.contact_phone,
               ts.cancellation_hours, ts.payment_required,
               ts.self_cancellation_enabled, ts.self_reschedule_enabled,
-              ts.booking_confirmation,
               COALESCE(c.name_ar, c.name_en) AS city
          FROM branches b
          JOIN tenants t ON t.id = b."tenantId"

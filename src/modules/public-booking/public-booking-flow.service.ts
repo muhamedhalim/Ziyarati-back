@@ -38,6 +38,13 @@ import {
 } from './public-booking-context.service';
 import { resolveZone } from '../scheduling/timezone.util';
 
+/**
+ * What a list call is narrowed by. `'selection'` (the default): services by the selected doctor,
+ * doctors by the selected services. `'branch'`: the whole branch, for whichever of the two the
+ * patient chooses first.
+ */
+export type PublicBookingListScope = 'selection' | 'branch';
+
 /** A guest principal shaped exactly like the WS gateway's own (never
  *  elevated — `roles`/`permissions` stay empty). */
 export interface GuestPrincipal {
@@ -172,10 +179,19 @@ export class PublicBookingFlowService {
     );
   }
 
+  /**
+   * The services to choose from. Once a specific doctor is selected (a doctor's own "Book"
+   * button, or a doctor chosen first) only the services ASSIGNED to that doctor in the clinic's
+   * team configuration are returned — never every branch service as a fallback, so a doctor
+   * with no assignments yields an empty list. `scope: 'branch'` lists the whole branch instead:
+   * the sheet asks for it when the service is chosen BEFORE the doctor, where picking a service
+   * the doctor does not perform clears that doctor ({@link selectService}).
+   */
   async listServices(
     guestTenantId: string,
     conversationId: string,
     principal: GuestPrincipal,
+    scope: PublicBookingListScope = 'selection',
   ) {
     const ctx = await this.requireContext(
       guestTenantId,
@@ -183,7 +199,15 @@ export class PublicBookingFlowService {
       principal,
       'branch',
     );
-    return this.discovery.listBranchServices(ctx.tenantId, ctx.branchId);
+    const staffId =
+      scope === 'selection' && ctx.doctorMode !== 'ANY'
+        ? ctx.staffId
+        : undefined;
+    return this.discovery.listBranchServices(
+      ctx.tenantId,
+      ctx.branchId,
+      staffId ? { staffId } : {},
+    );
   }
 
   async selectService(
@@ -227,6 +251,7 @@ export class PublicBookingFlowService {
       (
         await this.discovery.listBranchDoctors(ctx.tenantId, ctx.branchId, {
           serviceIds,
+          assignedOnly: true,
         })
       ).some((d) => d.id === ctx.staffId);
 
@@ -247,7 +272,18 @@ export class PublicBookingFlowService {
     guestTenantId: string,
     conversationId: string,
     principal: GuestPrincipal,
+    scope: PublicBookingListScope = 'selection',
   ) {
+    // `scope: 'branch'` — every bookable doctor at the branch, for choosing the doctor FIRST.
+    if (scope === 'branch') {
+      const ctx = await this.requireContext(
+        guestTenantId,
+        conversationId,
+        principal,
+        'branch',
+      );
+      return this.discovery.listBranchDoctors(ctx.tenantId, ctx.branchId);
+    }
     const ctx = await this.requireContext(
       guestTenantId,
       conversationId,
@@ -256,9 +292,17 @@ export class PublicBookingFlowService {
     );
     return this.discovery.listBranchDoctors(ctx.tenantId, ctx.branchId, {
       serviceIds: ctx.serviceIds,
+      assignedOnly: true,
     });
   }
 
+  /**
+   * A specific doctor — after the service (the usual order) or BEFORE it (a doctor's own
+   * "Book" button). The doctor must be bookable at the selected branch. Services already chosen
+   * are kept only when the doctor is assigned every one of them; otherwise they are cleared and
+   * the patient picks again from this doctor's own services. The session therefore never holds
+   * a doctor/service pair the clinic did not configure, and confirm re-checks it regardless.
+   */
   async selectDoctor(
     guestTenantId: string,
     conversationId: string,
@@ -269,23 +313,31 @@ export class PublicBookingFlowService {
       guestTenantId,
       conversationId,
       principal,
-      'service',
+      'branch',
     );
-    const doctors = await this.discovery.listBranchDoctors(
+    const atBranch = await this.discovery.listBranchDoctors(
       ctx.tenantId,
       ctx.branchId,
-      { serviceIds: ctx.serviceIds },
     );
-    if (!doctors.some((d) => d.id === staffId)) {
+    if (!atBranch.some((d) => d.id === staffId)) {
       throw this.unprocessable(
-        'That doctor is not available for the selected services at this branch.',
+        'That doctor is not available for online booking at this branch.',
       );
     }
+
+    const keepServices =
+      ctx.serviceIds.length === 0 ||
+      (
+        await this.discovery.listBranchDoctors(ctx.tenantId, ctx.branchId, {
+          serviceIds: ctx.serviceIds,
+          assignedOnly: true,
+        })
+      ).some((d) => d.id === staffId);
 
     await this.bookingContext.patchSelection(
       guestTenantId,
       conversationId,
-      doctorSelectedPatch(staffId),
+      doctorSelectedPatch(staffId, keepServices),
     );
   }
 
@@ -308,7 +360,7 @@ export class PublicBookingFlowService {
     const doctors = await this.discovery.listBranchDoctors(
       ctx.tenantId,
       ctx.branchId,
-      { serviceIds: ctx.serviceIds },
+      { serviceIds: ctx.serviceIds, assignedOnly: true },
     );
     if (doctors.length === 0) {
       throw this.unprocessable(
@@ -577,7 +629,7 @@ export class PublicBookingFlowService {
     const doctors = await this.discovery.listBranchDoctors(
       ctx.tenantId,
       ctx.branchId,
-      { serviceIds: ctx.serviceIds },
+      { serviceIds: ctx.serviceIds, assignedOnly: true },
     );
     return doctors.map((d) => d.id);
   }

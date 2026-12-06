@@ -64,6 +64,26 @@ export function assignedServicesCoverSql(
            AND pa_v."serviceId" = pa_x.id)))`;
 }
 
+/**
+ * Every one of `serviceIds` is EXPLICITLY assigned to the provider through the
+ * team-member service configuration (`staff_services`, written by
+ * `StaffService.assignServices`). Unlike {@link assignedServicesCoverSql} there is
+ * no "no assignments = unrestricted" fallback: the public booking surfaces show a
+ * doctor's services exactly as the clinic configured them, the same link the
+ * Marketplace doctor and service pages already list.
+ */
+export function explicitlyAssignedServicesSql(
+  sp: string,
+  serviceIds: string,
+): string {
+  return `NOT EXISTS (
+     SELECT 1 FROM unnest(${serviceIds}) AS px_x(id)
+      WHERE NOT EXISTS (
+        SELECT 1 FROM staff_services px_l
+         WHERE px_l."staffId" = ${sp}.id AND px_l."tenantId" = ${sp}."tenantId"
+           AND px_l."serviceId" = px_x.id))`;
+}
+
 /** Can perform ALL of these services. Non-medical providers are not classified. */
 export function compatibleWithServicesSql(
   sp: string,
