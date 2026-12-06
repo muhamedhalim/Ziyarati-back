@@ -101,6 +101,7 @@ function service(): PatientAppointmentsService {
     {
       get: (k: string) => (k === 'PATIENT_PORTAL_ENABLED' ? 'true' : undefined),
     } as never,
+    { resolve: async () => ({ allowed: true }) } as never,
   );
 }
 

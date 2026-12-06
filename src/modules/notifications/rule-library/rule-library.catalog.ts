@@ -16,6 +16,7 @@ export const RULE_KEY = {
   FOLLOWUP_DUE: 'followup_due',
   SCHEDULED_PROMOTION: 'scheduled_promotion',
   PATIENT_REENGAGEMENT: 'patient_reengagement',
+  SERVICE_RECALL: 'service_recall',
 } as const;
 
 export type RuleKey = (typeof RULE_KEY)[keyof typeof RULE_KEY];
@@ -24,6 +25,7 @@ export type RuleKey = (typeof RULE_KEY)[keyof typeof RULE_KEY];
 export const SWEEP_TRIGGER = {
   FOLLOWUP_DUE: 'appointment.followup_due',
   PATIENT_REENGAGEMENT: 'customer.reengagement',
+  SERVICE_RECALL: 'customer.service_recall',
   CAMPAIGN_SCHEDULED: 'campaign.scheduled',
 } as const;
 
@@ -146,6 +148,27 @@ export const RULE_LIBRARY: RuleLibraryDef[] = [
       sendWindow: SEND_WINDOW,
       inactivityDays: 180,
       cooldownDays: 90,
+      dailyCap: 100,
+    },
+  },
+  {
+    // Spec 022 (T073, contracts/service-recall.md). A service communication, not marketing: it
+    // has its own consent (the patient's "service recalls" switch, or the clinic's recorded
+    // consent). Which services are recalled, and after how many days, is set on the service.
+    // No template-library entry: the clinic picks one of its own approved templates.
+    key: RULE_KEY.SERVICE_RECALL,
+    name: 'Service recall',
+    trigger: SWEEP_TRIGGER.SERVICE_RECALL,
+    anchor: 'AFTER_EVENT',
+    defaultDelayMinutes: 0,
+    delayRange: [0, 0],
+    usesTemplate: true,
+    marketing: false,
+    available: true,
+    conditions: ['sendWindow', 'cooldownDays', 'dailyCap'],
+    defaultConditions: {
+      sendWindow: { startHour: 10, endHour: 20 },
+      cooldownDays: 30,
       dailyCap: 100,
     },
   },

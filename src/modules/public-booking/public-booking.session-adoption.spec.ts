@@ -58,6 +58,7 @@ function buildController(
       config as never,
     ),
     flow as never,
+    { recordBooking: jest.fn() } as never,
   );
   const cookie = jest.fn();
   const req = {

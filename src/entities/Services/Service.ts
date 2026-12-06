@@ -123,6 +123,14 @@ export class Service {
   })
   is_active!: boolean;
 
+  /** Spec 022 (T072) — remind patients to come back for this service. Needs `recall_interval_days`. */
+  @Column({ type: 'boolean', default: false })
+  recall_enabled!: boolean;
+
+  /** Days after a completed visit that the reminder is due (7..730); null while recalls are off. */
+  @Column({ type: 'int', nullable: true })
+  recall_interval_days?: number | null;
+
   @OneToMany(() => ServicePrice, (price) => price.service)
   prices!: ServicePrice[];
 

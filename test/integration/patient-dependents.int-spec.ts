@@ -139,6 +139,7 @@ function portal(): PatientAppointmentsService {
       payUrlFor: () => undefined,
     } as never,
     portalOn as never,
+    { resolve: async () => ({ allowed: true }) } as never,
   );
 }
 

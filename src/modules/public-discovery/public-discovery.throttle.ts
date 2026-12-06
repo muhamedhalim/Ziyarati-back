@@ -175,3 +175,16 @@ export const PUBLIC_DISCOVERY_DOCTOR_AVATAR_THROTTLE = {
     ttl: 60_000,
   },
 };
+
+/** GET — a clinic's or doctor's verified reviews (spec 022 T062). Paginated, cacheable. */
+export const PUBLIC_DISCOVERY_REVIEWS_LIMIT = 60;
+
+export const PUBLIC_DISCOVERY_REVIEWS_THROTTLE = {
+  default: {
+    limit:
+      process.env.NODE_ENV === 'test'
+        ? 1_000_000
+        : PUBLIC_DISCOVERY_REVIEWS_LIMIT,
+    ttl: 60_000,
+  },
+};

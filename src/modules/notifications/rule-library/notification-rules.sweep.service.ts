@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 
 import { AccessControlService } from '../../subscription-billing/access-control.service';
@@ -75,6 +76,7 @@ export class NotificationRulesSweepService {
     private readonly scheduler: NotificationSchedulerService,
     private readonly library: NotificationRuleLibraryService,
     @Optional() private readonly access?: AccessControlService,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   async sweep(
@@ -88,7 +90,13 @@ export class NotificationRulesSweepService {
          LEFT JOIN notification_templates nt ON nt.id = r."templateId"
         WHERE r.rule_key = ANY($1::text[]) AND r.is_active = true
           AND t.is_active = true AND t.deleted_at IS NULL`,
-      [[RULE_KEY.PATIENT_REENGAGEMENT, RULE_KEY.FOLLOWUP_DUE]],
+      [
+        [
+          RULE_KEY.PATIENT_REENGAGEMENT,
+          RULE_KEY.FOLLOWUP_DUE,
+          RULE_KEY.SERVICE_RECALL,
+        ],
+      ],
     );
 
     const result: RulesSweepResult = {
@@ -104,8 +112,20 @@ export class NotificationRulesSweepService {
       try {
         if (!rule.templateId) continue;
         const followUp = rule.rule_key === RULE_KEY.FOLLOWUP_DUE;
+        const recall = rule.rule_key === RULE_KEY.SERVICE_RECALL;
+        // Spec 022 (T073): recalls are behind their own switch.
+        if (
+          recall &&
+          this.config?.get<string>('SERVICE_RECALLS_ENABLED') !== 'true'
+        ) {
+          continue;
+        }
         const def = findRuleDef(
-          followUp ? RULE_KEY.FOLLOWUP_DUE : RULE_KEY.PATIENT_REENGAGEMENT,
+          followUp
+            ? RULE_KEY.FOLLOWUP_DUE
+            : recall
+              ? RULE_KEY.SERVICE_RECALL
+              : RULE_KEY.PATIENT_REENGAGEMENT,
         )!;
         const cond = normalizeConditions(def, rule.conditions);
         const tz = await this.library.timezoneOf(rule.tenantId);
@@ -120,7 +140,9 @@ export class NotificationRulesSweepService {
         result.processed += 1;
         result.scheduled += followUp
           ? await this.followUpDue(rule, tz, now)
-          : await this.reengage(rule, cond, now);
+          : recall
+            ? await this.serviceRecall(rule, cond, tz, now)
+            : await this.reengage(rule, cond, now);
       } catch (err) {
         // One clinic's failure must not stop the others.
         const message = (err as Error)?.message ?? 'sweep failed';
@@ -229,6 +251,141 @@ export class NotificationRulesSweepService {
       if (rows.length < PAGE) break;
     }
     if (scheduled > 0) await this.library.recordRun(rule.id);
+    return scheduled;
+  }
+
+  /**
+   * Service recalls (spec 022, T073; contracts/service-recall.md). A patient is reminded to come
+   * back for a service when its recall is on, the interval since their latest COMPLETED visit with
+   * it has passed (clinic-local date), and nothing is booked or done with it since. Consent: the
+   * patient's account turned recalls on, or — with no account preference — the clinic's recorded
+   * marketing consent; an account that turned them off, an opt-out, or no phone excludes them
+   * (the dispatcher re-checks at send time).
+   *
+   * `source_ref` pins one message to (customer, service, due date) so a re-run or a concurrent
+   * sweep cannot duplicate it; `cooldownDays` spaces two recalls for the same pair; `dailyCap`
+   * bounds a clinic's day.
+   */
+  private async serviceRecall(
+    rule: DueRule,
+    cond: ReturnType<typeof normalizeConditions>,
+    timeZone: string,
+    now: Date,
+  ): Promise<number> {
+    const cooldownDays = cond.cooldownDays as number;
+    const dailyCap = cond.dailyCap as number;
+    const [{ n }] = await this.dataSource.query(
+      `SELECT COUNT(*)::int AS n FROM scheduled_notifications
+        WHERE "tenantId" = $1 AND notification_rule_id = $2 AND created_at >= ${PLATFORM_DAY_START_SQL}`,
+      [rule.tenantId, rule.id],
+    );
+    let remaining = dailyCap - Number(n);
+    if (remaining <= 0) return 0;
+
+    const today = localDateIn(now, timeZone);
+    let scheduled = 0;
+    let afterCustomer = NIL_UUID;
+    let afterService = NIL_UUID;
+    while (remaining > 0) {
+      const limit = Math.min(PAGE, remaining);
+      const rows: Array<{
+        cid: string;
+        sid: string;
+        aid: string;
+        due: string;
+      }> = await this.dataSource.query(
+        `WITH last AS (
+             SELECT DISTINCT ON (a."customerId", aps."serviceId")
+                    a."customerId" AS cid, aps."serviceId" AS sid, a.id AS aid,
+                    COALESCE(a.completed_at, a.end_at) AS done_at,
+                    ((COALESCE(a.completed_at, a.end_at) AT TIME ZONE $2)::date + s.recall_interval_days) AS due
+               FROM appointments a
+               JOIN appointment_services aps ON aps."appointmentId" = a.id
+               JOIN services s ON s.id = aps."serviceId" AND s."tenantId" = a."tenantId"
+              WHERE a."tenantId" = $1 AND a.deleted_at IS NULL AND a.status = 'COMPLETED'
+                AND s.deleted_at IS NULL AND s.is_active = true
+                AND s.recall_enabled = true AND s.recall_interval_days IS NOT NULL
+              ORDER BY a."customerId", aps."serviceId", COALESCE(a.completed_at, a.end_at) DESC, a.id
+           )
+           SELECT l.cid, l.sid, l.aid, l.due::text AS due
+             FROM last l
+             JOIN customers c ON c.id = l.cid AND c."tenantId" = $1
+            WHERE l.due <= $3::date
+              AND c.deleted_at IS NULL AND c.is_active = true AND c.opted_out_at IS NULL
+              AND COALESCE(BTRIM(c.phone), '') <> ''
+              AND NOT EXISTS (
+                SELECT 1 FROM appointments b
+                  JOIN appointment_services bs ON bs."appointmentId" = b.id
+                 WHERE b."tenantId" = $1 AND b."customerId" = l.cid AND bs."serviceId" = l.sid
+                   AND b.deleted_at IS NULL AND b.id <> l.aid
+                   AND b.status IN ('CONFIRMED','PENDING_PAYMENT','IN_PROGRESS')
+                   AND b.start_at > l.done_at)
+              AND NOT EXISTS (
+                SELECT 1 FROM patient_customer_links pl
+                  JOIN patients pt ON pt.id = pl.patient_id AND pt.deleted_at IS NULL
+                  JOIN patient_communication_preferences pp ON pp.patient_id = pl.patient_id
+                 WHERE pl."tenantId" = $1 AND pl."customerId" = l.cid AND pl.revoked_at IS NULL
+                   AND pl.relationship IN ('SELF','DEPENDENT') AND pp.service_recalls = false)
+              AND (c.marketing_opt_in = true OR EXISTS (
+                SELECT 1 FROM patient_customer_links pl
+                  JOIN patients pt ON pt.id = pl.patient_id AND pt.deleted_at IS NULL
+                  JOIN patient_communication_preferences pp ON pp.patient_id = pl.patient_id
+                 WHERE pl."tenantId" = $1 AND pl."customerId" = l.cid AND pl.revoked_at IS NULL
+                   AND pl.relationship IN ('SELF','DEPENDENT') AND pp.service_recalls = true))
+              AND NOT EXISTS (
+                SELECT 1 FROM scheduled_notifications n
+                 WHERE n."tenantId" = $1 AND n.notification_rule_id = $4 AND n.recipient_id = l.cid
+                   AND (n.source_ref = 'rule:' || $4::text || ':recall:' || l.cid::text || ':' || l.sid::text || ':' || l.due::text
+                     OR (n.source_ref LIKE 'rule:' || $4::text || ':recall:' || l.cid::text || ':' || l.sid::text || ':%'
+                         AND n.created_at > now() - ($5::int * interval '1 day'))))
+              AND (l.cid, l.sid) > ($6::uuid, $7::uuid)
+            ORDER BY l.cid, l.sid
+            LIMIT $8`,
+        [
+          rule.tenantId,
+          timeZone,
+          today,
+          rule.id,
+          cooldownDays,
+          afterCustomer,
+          afterService,
+          limit,
+        ],
+      );
+      if (rows.length === 0) break;
+
+      for (const row of rows) {
+        afterCustomer = row.cid;
+        afterService = row.sid;
+        const row0 = await this.scheduler.schedule(
+          rule.tenantId,
+          {
+            templateId: rule.templateId as string,
+            recipientType: RECIPIENT_TYPE.CUSTOMER,
+            recipientId: row.cid,
+            scheduledAt: now.toISOString(),
+          },
+          // rule:{ruleId}:recall:{customerId}:{serviceId}:{dueDate}
+          `rule:${rule.id}:recall:${row.cid}:${row.sid}:${row.due}`,
+          undefined,
+          rule.id,
+        );
+        if (row0) {
+          scheduled += 1;
+          remaining -= 1;
+        }
+        if (remaining <= 0) break;
+      }
+      if (rows.length < limit) break;
+    }
+    if (scheduled > 0) {
+      this.logger.log({
+        event: 'notification.recall.enqueued',
+        tenantId: rule.tenantId,
+        count: scheduled,
+      });
+      await this.library.recordRun(rule.id);
+    }
     return scheduled;
   }
 

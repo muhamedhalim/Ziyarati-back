@@ -92,6 +92,15 @@ export const RETENTION_TARGETS: readonly RetentionTarget[] = [
     rationale:
       'AI chat transcript. The conversation row and the patient-facing message history are not affected.',
   },
+  {
+    id: 'ATTRIBUTION_VISITS',
+    table: 'attribution_visits',
+    dataClasses: ['D8'],
+    action: 'delete',
+    timestampColumn: 'visited_at',
+    rationale:
+      'Landings from campaign links (utm tags, a relative path, a daily-rotating visitor hash). Spec 022 keeps them 13 months (395 days); the booking attributions that matter for reports live on without them.',
+  },
 ];
 
 /**

@@ -10,6 +10,7 @@ import { CrmModule } from '../crm/crm.module';
 import { AppointmentModule } from '../appointment/appointment.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { AiBotActorModule } from '../ai-bot-actor/ai-bot-actor.module';
+import { AttributionModule } from '../attribution/attribution.module';
 
 import { PublicBookingContextService } from './public-booking-context.service';
 import { PublicBookingFlowService } from './public-booking-flow.service';
@@ -51,6 +52,7 @@ import { PublicBookingSessionService } from './public-booking-session.service';
     AppointmentModule,
     PaymentsModule,
     AiBotActorModule,
+    AttributionModule,
   ],
   controllers: [PublicBookingController],
   providers: [

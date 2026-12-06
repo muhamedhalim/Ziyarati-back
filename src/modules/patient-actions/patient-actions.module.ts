@@ -17,6 +17,7 @@ import { PaymentsModule } from '../payments/payments.module';
 import { SchedulingModule } from '../scheduling/scheduling.module';
 import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
 import { WaitlistModule } from '../waitlist/waitlist.module';
+import { ReviewLinkController } from './review-link.controller';
 
 /**
  * Spec 014 (Clinic Platform Completion) — patient self-service action links
@@ -38,7 +39,12 @@ import { WaitlistModule } from '../waitlist/waitlist.module';
     SubscriptionBillingModule,
     forwardRef(() => WaitlistModule),
   ],
-  controllers: [PatientActionController, WaitlistOfferPublicController],
+  controllers: [
+    PatientActionController,
+    WaitlistOfferPublicController,
+    // Spec 022 (T064) — what a ZiyaraBooking review link is about.
+    ReviewLinkController,
+  ],
   providers: [
     PatientActionLinkService,
     PatientCancellationService,

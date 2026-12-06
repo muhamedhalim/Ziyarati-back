@@ -147,7 +147,7 @@ describe('NotificationRuleLibraryService', () => {
 
   // ── Seeding ────────────────────────────────────────────────────────────────
 
-  describe('the six default rules', () => {
+  describe('the seven default rules', () => {
     it('are created DISABLED, in one idempotent insert that ignores existing rows', async () => {
       await service.list(TENANT);
 
@@ -155,7 +155,7 @@ describe('NotificationRuleLibraryService', () => {
       const values = insertQb.values.mock.calls[0][0] as Array<
         Record<string, unknown>
       >;
-      expect(values).toHaveLength(6);
+      expect(values).toHaveLength(7);
       expect(values.map((v) => v.rule_key).sort()).toEqual(
         RULE_LIBRARY.map((d) => d.key).sort(),
       );

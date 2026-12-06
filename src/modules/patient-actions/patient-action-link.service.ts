@@ -70,6 +70,21 @@ export class PatientActionLinkService {
   }
 
   /**
+   * Spec 022 (T064) — a ZiyaraBooking review link for a completed visit. The visit is in the past,
+   * so the "never outlive its appointment" cap does not apply; it lives the full 7 days. Only the
+   * digest is stored; the plaintext secret is returned once, here.
+   */
+  issueReview(tenantId: string, appointment: Appointment): Promise<string> {
+    return this.issue(
+      tenantId,
+      appointment,
+      PatientActionPurpose.REVIEW,
+      undefined,
+      new Date(Date.now() + MAX_LIFETIME_MS),
+    );
+  }
+
+  /**
    * Resolves a presented secret to its link, or `null` for EVERY invalid
    * case (unknown digest, expired, already consumed) — deliberately
    * indistinguishable from one another so no response signal discloses

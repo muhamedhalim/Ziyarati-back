@@ -23,6 +23,7 @@ import { MetricsService } from './metrics/metrics.service';
 import { AuthModule } from './modules/auth/auth.module';
 import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
 import { PatientAuthModule } from './modules/patient-auth/patient-auth.module';
+import { AttributionModule } from './modules/attribution/attribution.module';
 import { MarketplaceListingModule } from './modules/marketplace-listing/marketplace-listing.module';
 import { CsrfGuard } from './modules/auth/guards/csrf.guard';
 import { SubscriptionAccessGuard } from './modules/subscription-billing/guards/subscription-access.guard';
@@ -269,6 +270,7 @@ import { observeImports } from './observe';
     PatientPortalModule,
     // Spec 022 (US5) — ZiyaraBooking marketplace listing approval.
     MarketplaceListingModule,
+    AttributionModule,
   ],
 
   providers: [

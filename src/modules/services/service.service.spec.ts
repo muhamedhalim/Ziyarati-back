@@ -134,6 +134,68 @@ describe('ServiceService', () => {
     });
   });
 
+  describe('recalls (T072)', () => {
+    it('a new service has recalls off; a create may set both fields', async () => {
+      // name-unique check finds nothing, the final re-read finds the row
+      services.findOne.mockImplementation((o: { where?: { name?: string } }) =>
+        Promise.resolve(o?.where?.name ? null : { id: 's9' }),
+      );
+      services.save.mockResolvedValue({ id: 's9' });
+      await svc.create(T, { name: 'A', durationMinutes: 30 } as never);
+      expect(services.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recall_enabled: false, recall_interval_days: null }),
+      );
+      await svc.create(T, {
+        name: 'B',
+        durationMinutes: 30,
+        recallEnabled: true,
+        recallIntervalDays: 180,
+      } as never);
+      expect(services.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recall_enabled: true, recall_interval_days: 180 }),
+      );
+    });
+
+    it('turning recalls on without an interval is refused', async () => {
+      services.findOne.mockResolvedValue(existing());
+      await expect(
+        svc.update(T, 's1', { recallEnabled: true } as never),
+      ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+      expect(services.save).not.toHaveBeenCalled();
+    });
+
+    it('an update merges with what the service has; clearing the interval switches recalls off', async () => {
+      services.findOne.mockResolvedValue(
+        existing({ recall_enabled: true, recall_interval_days: 90 }),
+      );
+      await svc.update(T, 's1', { recallIntervalDays: 365 } as never);
+      expect(services.save.mock.calls[0][0]).toMatchObject({
+        recall_enabled: true,
+        recall_interval_days: 365,
+      });
+
+      services.findOne.mockResolvedValue(
+        existing({ recall_enabled: true, recall_interval_days: 90 }),
+      );
+      await svc.update(T, 's1', { recallIntervalDays: null } as never);
+      expect(services.save.mock.calls[1][0]).toMatchObject({
+        recall_enabled: false,
+        recall_interval_days: null,
+      });
+    });
+
+    it('an unrelated update leaves the recall columns alone', async () => {
+      services.findOne.mockResolvedValue(
+        existing({ recall_enabled: true, recall_interval_days: 90 }),
+      );
+      await svc.update(T, 's1', { basePrice: 5 } as never);
+      expect(services.save.mock.calls[0][0]).toMatchObject({
+        recall_enabled: true,
+        recall_interval_days: 90,
+      });
+    });
+  });
+
   describe('update', () => {
     it('is NOT_FOUND for a service of another clinic (lookup is tenant-scoped)', async () => {
       services.findOne.mockResolvedValueOnce(null);

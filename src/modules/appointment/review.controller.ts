@@ -23,6 +23,9 @@ import {
 } from '@nestjs/swagger';
 
 import { AppointmentReviewService } from './appointment-review.service';
+import { ReviewModerationService } from './review-moderation.service';
+import { ReportReviewDto } from './dto/review-moderation.dto';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ReplyReviewDto } from './dto/reply-review.dto';
 import { ListReviewsQueryDto } from './dto/list-reviews.query.dto';
 
@@ -89,6 +92,7 @@ export class ReviewController {
   constructor(
     private readonly reviews: AppointmentReviewService,
     private readonly ctx: TenantContextService,
+    private readonly moderation: ReviewModerationService,
   ) {}
 
   @ApiOperation({
@@ -159,5 +163,40 @@ Adds (or replaces) the clinic's public reply to a customer review.
   @RequirePermissions(PERMISSION.REVIEWS_MANAGE)
   reply(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ReplyReviewDto) {
     return this.reviews.reply(this.ctx.requireTenantId(), id, dto);
+  }
+
+  @ApiOperation({
+    summary: 'Report a review to the platform moderators',
+    description: `
+**Protected — requires \`reviews.manage\`. Clinic must be active.**
+
+Spec 022 (T063). A clinic cannot hide, edit or delete a patient's review; it can report one on
+its own clinic (fake, offensive, private information, other). One report per staff member; a
+review reported 3 times appears in the moderators' "reported" filter.
+
+**Tenant scoping:** A review from another clinic returns 404.
+    `.trim(),
+  })
+  @ApiParam({ name: 'id', type: 'string', format: 'uuid' })
+  @ApiOkResponse({ description: 'Reported; returns the report count.' })
+  @ApiNotFoundResponse({
+    description: 'Review not found in this clinic.',
+    schema: S_ERROR,
+  })
+  @Post(':id/report')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(PERMISSION.REVIEWS_MANAGE)
+  report(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ReportReviewDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.moderation.report(
+      this.ctx.requireTenantId(),
+      id,
+      userId,
+      dto.reason,
+      dto.note,
+    );
   }
 }

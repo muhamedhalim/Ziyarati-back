@@ -146,8 +146,20 @@ const PLATFORM_AND_PUBLIC_SURFACES = new Set([
   'patient-portal/preferences.controller.ts',
   'patient-portal/patient-invoices.controller.ts',
   'patient-portal/account.controller.ts',
+  // Spec 022 (US7, T061) — the patient's own reviews. The clinic's `FeatureKey.REVIEWS` is asked
+  // in the service for the appointment's clinic (rule 4), since there is no tenant principal.
+  'patient-portal/patient-reviews.controller.ts',
+  // Spec 022 (T064) — describes a review link; authorised by the link token itself, like the
+  // action-link page, and authorises nothing.
+  'patient-actions/review-link.controller.ts',
   // Spec 022 (US5) — the super-admin listing review queue (`@Roles(SUPER_ADMIN)`), platform-wide.
   'marketplace-listing/platform-listing.controller.ts',
+  // Spec 022 (T075): the campaign visit capture is anonymous (@Public()), and the platform's
+  // campaign report is super admin only (RolesGuard) over aggregates across clinics.
+  'attribution/public-attribution.controller.ts',
+  'attribution/platform-attribution.controller.ts',
+  // Spec 022 (T063) — super-admin review moderation, cross-tenant.
+  'appointment/platform-reviews.controller.ts',
   'integration-platform/inbound/inbound-webhook.controller.ts',
   'notifications/notification-webhook.controller.ts',
   'payments/payment-webhook.controller.ts',

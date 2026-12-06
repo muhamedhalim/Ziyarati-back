@@ -27,6 +27,7 @@ import { PaymentsCoreModule } from '../payments/payments-core.module';
 
 import { AppointmentsService } from './appointment.service';
 import { AppointmentReviewService } from './appointment-review.service';
+import { ReviewModerationModule } from './review-moderation.module';
 import { AppointmentPaymentListener } from './appointment-payment.listener';
 import { AppointmentAuditService } from './appointment-audit.service';
 import { VisitCheckoutService } from './visit-checkout.service';
@@ -72,6 +73,8 @@ import { ReviewController } from './review.controller';
     // The single clinic-wide audit INSERT path (ActivityAuditService), which
     // AppointmentAuditService delegates to.
     ActivityLogModule,
+    // Spec 022 (T063) — clinic reports on reviews; platform moderation.
+    ReviewModerationModule,
   ],
   controllers: [AppointmentController, ReviewController, VisitCheckoutController],
   // AppointmentPaymentListener bridges verified payment events → booking

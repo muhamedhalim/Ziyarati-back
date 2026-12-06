@@ -48,6 +48,7 @@ describe('PatientAppointmentsService', () => {
     opts: {
       rows?: unknown[];
       portal?: boolean;
+      reviews?: boolean;
       em?: Record<string, jest.Mock>;
     } = {},
   ) {
@@ -102,6 +103,9 @@ describe('PatientAppointmentsService', () => {
           : undefined,
       ),
     };
+    const access = {
+      resolve: jest.fn().mockResolvedValue({ allowed: opts.reviews ?? true }),
+    };
     const service = new PatientAppointmentsService(
       dataSource as never,
       appointments as never,
@@ -109,6 +113,7 @@ describe('PatientAppointmentsService', () => {
       reschedule as never,
       paymentLinks as never,
       config as never,
+      access as never,
     );
     return {
       service,
@@ -222,6 +227,7 @@ describe('PatientAppointmentsService', () => {
         'ORDER BY a."start_at" DESC',
       );
       expect(out.items[0].blockedReason).toBe('TERMINAL_STATE');
+      expect(out.items[0].allowed.rebook).toBe(true);
       expect(cancellation.describeCancelEligibility).not.toHaveBeenCalled();
     });
 
@@ -464,6 +470,67 @@ describe('PatientAppointmentsService', () => {
         publicContext: { reason: 'ALREADY_CLAIMED' },
       });
       expect(dataSource.transaction).not.toHaveBeenCalled();
+    });
+  });
+  describe('review eligibility (T061, display only)', () => {
+    const done = (over: Record<string, unknown> = {}) =>
+      row({
+        status: 'COMPLETED',
+        start_at: future(-49),
+        end_at: future(-48),
+        completed_at: future(-48),
+        review_id: null,
+        my_review_id: null,
+        my_review_status: null,
+        ...over,
+      });
+
+    it('a completed visit of mine can be reviewed once, while the clinic takes reviews', async () => {
+      const { service } = build({ rows: [done()] });
+      const [item] = (await service.list(ME, { scope: 'past' })).items;
+      expect(item.allowed.review).toBe(true);
+      expect(item.allowed.rebook).toBe(true);
+      expect(item.allowed.cancel).toBe(false);
+      expect(item.review).toBeNull();
+    });
+
+    it('not after a review exists, and my own review is shown', async () => {
+      const { service } = build({
+        rows: [
+          done({
+            review_id: 'rev-1',
+            my_review_id: 'rev-1',
+            my_review_status: 'PUBLISHED',
+          }),
+        ],
+      });
+      const [item] = (await service.list(ME, { scope: 'past' })).items;
+      expect(item.allowed.review).toBe(false);
+      expect(item.review).toEqual({ id: 'rev-1', status: 'PUBLISHED' });
+    });
+
+    it('not 90 days after the visit, not for a cancelled one, not when the plan has no reviews', async () => {
+      const old = build({ rows: [done({ completed_at: future(-24 * 91) })] });
+      expect(
+        (await old.service.list(ME, { scope: 'past' })).items[0].allowed.review,
+      ).toBe(false);
+      const cancelled = build({ rows: [done({ status: 'CANCELLED' })] });
+      expect(
+        (await cancelled.service.list(ME, { scope: 'past' })).items[0].allowed
+          .review,
+      ).toBe(false);
+      const off = build({ rows: [done()], reviews: false });
+      expect(
+        (await off.service.list(ME, { scope: 'past' })).items[0].allowed.review,
+      ).toBe(false);
+    });
+
+    it('never on an unclaimed (household number) record', async () => {
+      const { service } = build({
+        rows: [done({ relationship: 'SAME_PHONE_UNCLAIMED' })],
+      });
+      const [item] = (await service.list(ME, { scope: 'past' })).items;
+      expect(item.allowed.review).toBe(false);
     });
   });
 });

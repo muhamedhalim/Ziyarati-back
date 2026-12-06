@@ -7,12 +7,14 @@ import { PatientCommunicationPreferences } from '../../entities/Patients/Patient
 import { PatientConsentEvent } from '../../entities/Patients/PatientConsentEvent';
 import { PatientDependent } from '../../entities/Patients/PatientDependent';
 import { PatientFavorite } from '../../entities/Patients/PatientFavorite';
+import { AttributionModule } from '../attribution/attribution.module';
 import { CrmModule } from '../crm/crm.module';
 import { PatientActionsModule } from '../patient-actions/patient-actions.module';
 import { PatientAuthModule } from '../patient-auth/patient-auth.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { PublicBookingModule } from '../public-booking/public-booking.module';
 import { StorageModule } from '../storage/storage.module';
+import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
 import { AccountController } from './account.controller';
 import { AccountService } from './account.service';
 import { DependentsController } from './dependents.controller';
@@ -27,6 +29,9 @@ import { PatientAppointmentsController } from './patient-appointments.controller
 import { PatientAppointmentsService } from './patient-appointments.service';
 import { PatientBookingController } from './patient-booking.controller';
 import { PatientBookingService } from './patient-booking.service';
+import { PatientReviewsController } from './patient-reviews.controller';
+import { PatientReviewsService } from './patient-reviews.service';
+import { RebookService } from './rebook.service';
 
 /**
  * Spec 022 — the signed-in patient's ZiyaraBooking features: the verified booking confirm (T041),
@@ -46,11 +51,13 @@ import { PatientBookingService } from './patient-booking.service';
       Appointment,
     ]),
     CrmModule,
+    AttributionModule,
     PatientAuthModule,
     PublicBookingModule,
     PatientActionsModule,
     PaymentsModule,
     StorageModule,
+    SubscriptionBillingModule,
   ],
   controllers: [
     PatientBookingController,
@@ -60,6 +67,7 @@ import { PatientBookingService } from './patient-booking.service';
     PreferencesController,
     PatientInvoicesController,
     AccountController,
+    PatientReviewsController,
   ],
   providers: [
     PatientBookingService,
@@ -69,6 +77,8 @@ import { PatientBookingService } from './patient-booking.service';
     PreferencesService,
     PatientInvoicesService,
     AccountService,
+    PatientReviewsService,
+    RebookService,
   ],
 })
 export class PatientPortalModule {}

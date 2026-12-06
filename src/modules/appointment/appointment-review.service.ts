@@ -38,7 +38,7 @@ export class AppointmentReviewService {
   ): Promise<CustomerReview> {
     const appointment = await this.appointments.findOne({
       where: { id: appointmentId, tenant: { id: tenantId } },
-      relations: { customer: true },
+      relations: { customer: true, staff: true, branch: true },
     });
     if (!appointment) {
       throw new AppError(ErrorCode.NOT_FOUND, {
@@ -68,6 +68,11 @@ export class AppointmentReviewService {
       appointment: { id: appointmentId } as Appointment,
       rating: dto.rating,
       comment: dto.comment,
+      staffId: appointment.staff?.id ?? null,
+      branchId: appointment.branch?.id ?? null,
+      // Spec 022 (T060) — only a ZiyaraBooking patient's verified review is public; one written
+      // here (no patient account behind it) stays visible to the clinic only.
+      status: 'HIDDEN',
     });
     return this.reviews.save(review);
   }
@@ -97,7 +102,7 @@ export class AppointmentReviewService {
     if (query.customerId) where.customer = { id: query.customerId };
     if (query.minRating) where.rating = MoreThanOrEqual(query.minRating);
 
-    const [data, total] = await this.reviews.findAndCount({
+    const [rows, total] = await this.reviews.findAndCount({
       where,
       relations: { customer: true, appointment: true },
       order: { created_at: 'DESC' },
@@ -105,6 +110,11 @@ export class AppointmentReviewService {
       take: query.limit,
     });
 
+    // Spec 022 (T063) — the clinic sees status, doctor rating and report count (additive), never
+    // which platform admin moderated a review or the author's ZiyaraBooking account.
+    const data = rows.map(
+      ({ moderated_by: _moderator, patient_id: _patient, ...review }) => review,
+    );
     return { data, total, page: query.page, limit: query.limit };
   }
 

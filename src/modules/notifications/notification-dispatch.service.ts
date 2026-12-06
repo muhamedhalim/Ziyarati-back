@@ -300,6 +300,31 @@ export class NotificationDispatchService {
       );
     }
 
+    // Spec 022 (T073): a service recall needs the patient's recall consent, re-read now because
+    // the switch may have changed since the sweep scheduled it. An account that declined wins;
+    // with no account preference the clinic's recorded consent (marketing opt-in) is what counts.
+    if (
+      this.patientPrefs &&
+      notification.notification_rule?.rule_key === RULE_KEY.SERVICE_RECALL
+    ) {
+      const stance = await this.patientPrefs.recallConsent(
+        tenantId,
+        customer.id,
+      );
+      if (
+        stance === 'DECLINED' ||
+        (stance === 'NONE' && !customer.marketing_opt_in)
+      ) {
+        return this.permanent(
+          tenantId,
+          notification,
+          channel,
+          'no consent for service recalls',
+          { skipReason: stance === 'DECLINED' ? 'PATIENT_PREF' : 'NO_CONSENT' },
+        );
+      }
+    }
+
     // 3. CHANNEL SELECTION — WhatsApp-first, email fallback (FR-G010).
     let resolvedChannel = channel;
     let providerTemplateId: string | undefined;

@@ -85,9 +85,9 @@ describe('rule conditions', () => {
   });
 
   describe('the catalog itself', () => {
-    it('defines six distinct rules whose defaults satisfy their own validation', () => {
-      expect(RULE_LIBRARY).toHaveLength(6);
-      expect(new Set(RULE_LIBRARY.map((d) => d.key)).size).toBe(6);
+    it('defines seven distinct rules whose defaults satisfy their own validation', () => {
+      expect(RULE_LIBRARY).toHaveLength(7);
+      expect(new Set(RULE_LIBRARY.map((d) => d.key)).size).toBe(7);
       for (const d of RULE_LIBRARY) {
         expect(() => normalizeConditions(d, d.defaultConditions)).not.toThrow();
         expect(() => assertDelay(d, d.defaultDelayMinutes)).not.toThrow();

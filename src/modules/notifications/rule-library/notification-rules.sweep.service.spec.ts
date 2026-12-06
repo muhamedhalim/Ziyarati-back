@@ -70,7 +70,7 @@ describe('NotificationRulesSweepService — patient re-engagement', () => {
     expect(ruleQuery).toContain('r.is_active = true');
     expect(ruleQuery).toContain('t.is_active = true');
     expect(dataSource.query.mock.calls[0][1]).toEqual([
-      ['patient_reengagement', 'followup_due'],
+      ['patient_reengagement', 'followup_due', 'service_recall'],
     ]);
   });
 
@@ -449,5 +449,100 @@ describe('NotificationRulesSweepService — patient re-engagement', () => {
       expect(refs.some((r) => r.includes(':reengage:'))).toBe(true);
       expect(refs.some((r) => r.includes(':followup:'))).toBe(true);
     });
+  });
+});
+
+describe('NotificationRulesSweepService — service recalls (T073)', () => {
+  let dataSource: { query: jest.Mock };
+  let scheduler: { schedule: jest.Mock };
+  let library: { recordRun: jest.Mock; timezoneOf: jest.Mock };
+  let flag: string | undefined;
+  let service: NotificationRulesSweepService;
+
+  const rule = (over: Record<string, unknown> = {}) => ({
+    id: 'rule-9',
+    tenantId: TENANT,
+    rule_key: 'service_recall',
+    templateId: 'nt-9',
+    conditions: { cooldownDays: 30, dailyCap: 2 },
+    tz: 'Asia/Riyadh',
+    ...over,
+  });
+  const cand = (n: number) => ({
+    cid: `c${n}`,
+    sid: 's1',
+    aid: `a${n}`,
+    due: '2026-10-20',
+  });
+
+  const db = (rows: unknown[], today = 0) =>
+    dataSource.query.mockImplementation((sql: string) => {
+      if (sql.includes('FROM notification_rules'))
+        return Promise.resolve([rule()]);
+      if (sql.includes('COUNT(*)')) return Promise.resolve([{ n: today }]);
+      return Promise.resolve(rows);
+    });
+
+  beforeEach(() => {
+    flag = 'true';
+    dataSource = { query: jest.fn() };
+    scheduler = { schedule: jest.fn().mockResolvedValue({ id: 'n' }) };
+    library = {
+      recordRun: jest.fn().mockResolvedValue(undefined),
+      timezoneOf: jest.fn().mockResolvedValue('Asia/Riyadh'),
+    };
+    service = new NotificationRulesSweepService(
+      dataSource as never,
+      scheduler as never,
+      library as never,
+      undefined,
+      { get: () => flag } as never,
+    );
+  });
+
+  it('does nothing while SERVICE_RECALLS_ENABLED is off', async () => {
+    flag = 'false';
+    db([cand(1)]);
+    const out = await service.sweep(AT_10_RIYADH);
+    expect(out.processed).toBe(0);
+    expect(scheduler.schedule).not.toHaveBeenCalled();
+  });
+
+  it('schedules one message per (customer, service, due date) under the contract source_ref', async () => {
+    db([cand(1)]);
+    const out = await service.sweep(AT_10_RIYADH);
+    expect(out.scheduled).toBe(1);
+    const call = scheduler.schedule.mock.calls[0];
+    expect(call[1]).toMatchObject({ recipientId: 'c1', templateId: 'nt-9' });
+    expect(call[2]).toBe('rule:rule-9:recall:c1:s1:2026-10-20');
+    expect(call[4]).toBe('rule-9');
+  });
+
+  it('stops at the clinic’s daily cap, counting what this rule already scheduled today', async () => {
+    db([cand(1), cand(2), cand(3)], 1);
+    const out = await service.sweep(AT_10_RIYADH);
+    expect(out.scheduled).toBe(1); // cap 2, one already today
+  });
+
+  it('schedules nothing once the cap is reached, and acts only at the clinic-local hour', async () => {
+    db([cand(1)], 2);
+    expect((await service.sweep(AT_10_RIYADH)).scheduled).toBe(0);
+    db([cand(1)]);
+    expect((await service.sweep(AT_15_RIYADH)).processed).toBe(0);
+  });
+
+  it('asks the database for the contract’s conditions (consent, not booked, cooldown, re-run safe)', async () => {
+    db([cand(1)]);
+    await service.sweep(AT_10_RIYADH);
+    const sql = dataSource.query.mock.calls
+      .map((c) => c[0] as string)
+      .find((s) => s.includes('recall_interval_days') && s.includes('WITH last'))!;
+    expect(sql).toContain('s.recall_enabled = true');
+    expect(sql).toContain("b.status IN ('CONFIRMED','PENDING_PAYMENT','IN_PROGRESS')"); // already booked
+    expect(sql).toContain('c.opted_out_at IS NULL');
+    expect(sql).toContain('pp.service_recalls = false'); // an account that declined
+    expect(sql).toContain('c.marketing_opt_in = true OR EXISTS'); // clinic consent or account consent
+    expect(sql).toContain("n.source_ref = 'rule:'"); // exact ref: a re-run adds nothing
+    expect(sql).toContain("interval '1 day'"); // cooldown
   });
 });

@@ -33,6 +33,7 @@ function buildController(env: Record<string, string | undefined>) {
       config as never,
     ),
     flow as never,
+    { recordBooking: jest.fn() } as never,
   );
   return { controller };
 }

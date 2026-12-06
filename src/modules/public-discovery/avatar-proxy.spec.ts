@@ -155,6 +155,7 @@ describe('PublicDiscoveryController.doctorAvatar', () => {
     const controller = new PublicDiscoveryController(
       discovery as never,
       storage as never,
+      {} as never,
     );
 
     await expect(
@@ -182,6 +183,7 @@ describe('PublicDiscoveryController.doctorAvatar', () => {
     const controller = new PublicDiscoveryController(
       discovery as never,
       storage as never,
+      {} as never,
     );
     const res = makeRes();
 
@@ -217,7 +219,11 @@ describe('PublicDiscoveryController.doctorAvatar', () => {
           contentLength: 10,
         }),
       };
-      const controller = new PublicDiscoveryController(discovery as never, storage as never);
+      const controller = new PublicDiscoveryController(
+        discovery as never,
+        storage as never,
+        {} as never,
+      );
       const res = makeRes();
 
       await expect(controller.doctorAvatar('dr-x', res as never)).rejects.toMatchObject({
@@ -247,6 +253,7 @@ describe('PublicDiscoveryController.doctorAvatar', () => {
     const controller = new PublicDiscoveryController(
       discovery as never,
       storage as never,
+      {} as never,
     );
     const res = makeRes();
 

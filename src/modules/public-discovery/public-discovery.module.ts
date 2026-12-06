@@ -6,6 +6,7 @@ import { SubscriptionBillingModule } from '../subscription-billing/subscription-
 
 import { PublicDiscoveryAccessService } from './public-discovery-access.service';
 import { PublicDiscoveryFreshnessInterceptor } from './public-discovery-freshness.interceptor';
+import { PublicReviewsService } from './public-reviews.service';
 import { PublicDiscoveryService } from './public-discovery.service';
 import { PublicDiscoveryController } from './public-discovery.controller';
 
@@ -25,11 +26,13 @@ import { PublicDiscoveryController } from './public-discovery.controller';
     PublicDiscoveryService,
     PublicDiscoveryAccessService,
     PublicDiscoveryFreshnessInterceptor,
+    PublicReviewsService,
   ],
   exports: [
     PublicDiscoveryService,
     PublicDiscoveryAccessService,
     PublicDiscoveryFreshnessInterceptor,
+    PublicReviewsService,
   ],
 })
 export class PublicDiscoveryModule {}
