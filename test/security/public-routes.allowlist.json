@@ -318,5 +318,25 @@
     "method": "POST",
     "path": "/patient-auth/logout",
     "reason": "Spec 022 — @PatientSessionRoute: ends the session named by the patient refresh cookie even after the access token expired; idempotent, CSRF enforced when a session cookie is present."
+  },
+  {
+    "method": "GET",
+    "path": "/public/reviews/link/:token",
+    "reason": "Spec 022 (T064) review deep link: describes the visit a REVIEW-purpose link is for, nothing more. Authorised by the random single-use link token (PatientActionLinkService.resolve); every unknown/expired/consumed/other-purpose token is the same uniform 404. It consumes nothing and authorises nothing: writing a review needs a patient session whose own links reach that appointment, so a forwarded link is useless without the phone. Phone is returned masked. Per-IP @Throttle; not JWT (the patient has no account)."
+  },
+  {
+    "method": "POST",
+    "path": "/public/attribution/visit",
+    "reason": "Spec 022 (T075) marketplace landing report from a tracking link or utm tags; anonymous by design (no account exists yet). Only effect is a visit counter and a signed, httpOnly, host-only attribution cookie; an unknown or inactive code is a uniform 200 with no attribution. @SkipCsrf because it carries no cookie credential and mutates nothing user-owned. Per-client @Throttle (30/min)."
+  },
+  {
+    "method": "GET",
+    "path": "/public/discovery/clinics/:slug/reviews",
+    "reason": "Spec 022 T062 public marketplace page data: a clinic's verified reviews, newest first, PUBLISHED only, each by a patient with a completed visit; the author is shown only as a first name and an initial. 404 while PUBLIC_REVIEWS_ENABLED is off or for a clinic the public pages do not offer. Cursor-paginated with a clamped limit; per-IP @Throttle (PUBLIC_DISCOVERY_REVIEWS_THROTTLE). Read-only, no account involved."
+  },
+  {
+    "method": "GET",
+    "path": "/public/discovery/doctors/:slug/reviews",
+    "reason": "Spec 022 T062 public marketplace page data: a doctor's verified reviews, newest first, PUBLISHED only, each by a patient with a completed visit; the author is shown only as a first name and an initial. Same gating as the clinic listing; the summary averages the doctor ratings. Cursor-paginated with a clamped limit; per-IP @Throttle (PUBLIC_DISCOVERY_REVIEWS_THROTTLE). Read-only, no account involved."
   }
 ]

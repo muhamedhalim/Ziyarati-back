@@ -134,6 +134,16 @@
     "modules/appointment/visit-checkout.service.ts": {
       "lock ? ' FOR UPDATE' : ''": 1
     },
+    "modules/attribution/attribution-report.service.ts": {
+      "KEY[groupBy]('v')": 1,
+      "KEY[groupBy]('b')": 1
+    },
+    "modules/attribution/tracking-links.service.ts": {
+      "where.join(' AND ')": 2,
+      "limit": 1,
+      "(page - 1) * limit": 1,
+      "sets.join(', ')": 1
+    },
     "modules/auth/auth-token-maintenance.service.ts": {
       "table": 1
     },
@@ -503,7 +513,9 @@
     "modules/public-booking/public-booking-context.service.ts": {
       "clinicIsMarketplaceApproved()": 4,
       "eligibleProviderSql('sp')": 1,
-      "professionalTitleLabelSql('sp')": 1
+      "professionalTitleLabelSql('sp')": 1,
+      "compatibleWithServicesSql('sp', '$3::uuid[]')": 1,
+      "explicitlyAssignedServicesSql('sp', '$3::uuid[]')": 1
     },
     "modules/public-discovery/provider-projection.ts": {
       "pattern": 1,
@@ -527,7 +539,11 @@
       "providerIdentityColumns('sp')": 6,
       "providerIdentityColumns('stf2')": 1,
       "scoped.clause": 1,
-      "where": 2
+      "where": 2,
+      "staff": 2,
+      "eligibleProviderSql('ds_sp')": 1,
+      "compatibleWithServicesSql('ds_sp', 'ARRAY[s.id]')": 1,
+      "doctorScope": 1
     },
     "modules/public-discovery/public-eligibility.ts": {
       "alias": 1
@@ -573,8 +589,8 @@
     "modules/staff/provider-eligibility.sql.ts": {
       "categoryId": 1,
       "offerableServiceSql('pa_s', 'pa_c', 'pa_p')": 1,
-      "serviceIds": 2,
-      "sp": 14
+      "serviceIds": 3,
+      "sp": 16
     },
     "modules/staff/provider-eligibility.ts": {
       "assignedServicesCoverSql('sp', '$3::uuid[]')": 1,
