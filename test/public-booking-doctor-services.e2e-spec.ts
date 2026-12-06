@@ -8,6 +8,7 @@ import {
   type E2eApp,
   type OwnerFixture,
 } from './utils/whatsapp-e2e-app';
+import { doctorProfile } from './utils/medical-profile';
 import { PublicDiscoveryService } from '../src/modules/public-discovery/public-discovery.service';
 
 const API = '/api/v1';
@@ -49,7 +50,8 @@ describe('Public booking — doctor-specific services', () => {
       email: `ds-${randomUUID().slice(0, 8)}@example.test`,
       fullName: `Doctor ${randomUUID().slice(0, 6)}`,
       roleSlug: 'doctor',
-      professionalTitle: 'PHYSICIAN',
+      // The medical fields a doctor requires: title + the clinic's classification(s).
+      ...(await doctorProfile(e2e.dataSource, owner.tenantId)),
       branchIds: [branchId],
     });
     expect(res.status).toBe(201);

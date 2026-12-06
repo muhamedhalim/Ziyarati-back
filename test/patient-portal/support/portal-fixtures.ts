@@ -22,7 +22,7 @@ import { StaffSchedule } from '../../../src/entities/Staff/StaffSchedule';
 import { User } from '../../../src/entities/Auth&RBAC/User';
 import { TenantApprovalStatus } from '../../../src/entities/enums';
 import { FreeAccessOverrideService } from '../../../src/modules/subscription-billing/free-access-override.service';
-import { PHYSICIAN_PROFILE } from '../../utils/medical-profile';
+import { assignServices, PHYSICIAN_PROFILE } from '../../utils/medical-profile';
 import type { E2eApp } from '../../utils/whatsapp-e2e-app';
 
 export const API = '/api/v1';
@@ -152,6 +152,8 @@ export async function makeClinic(
       }),
     );
   }
+  // The clinic's explicit doctor↔service assignment — the public surfaces book nothing else.
+  await assignServices(ds, tenant.id, staff.id, [service.id]);
   return {
     tenantId: tenant.id,
     branchId: branch.id,

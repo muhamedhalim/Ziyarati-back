@@ -59,6 +59,11 @@ describe('W3 — bot-actor least privilege for tenant-behalf writes (T100)', () 
       services.create({ public_slug: `svc-${Math.random().toString(36).slice(2, 10)}`, tenant: { id: seed.tenantA.id } as Tenant, name: 'T100 Service', duration_minutes: 30, base_price: 40 }),
     );
     serviceId = service.id;
+    // The clinic's explicit doctor↔service assignment: the public surfaces book only assigned services.
+    await harness.dataSource.query(
+      `INSERT INTO staff_services ("tenantId", "staffId", "serviceId") VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+      [seed.tenantA.id, seed.tenantA.staffProfileId, service.id],
+    );
 
     const schedules = harness.dataSource.getRepository(StaffSchedule);
     await schedules.save(

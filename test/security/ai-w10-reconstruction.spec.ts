@@ -212,6 +212,12 @@ describe('W10 — record-based reconstruction, one allowed + one refused call pe
     );
     serviceId = service.id;
 
+    // The clinic's explicit doctor↔service assignment: the public surfaces book only assigned services.
+    await ds.query(
+      `INSERT INTO staff_services ("tenantId", "staffId", "serviceId") VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+      [seed.tenantA.id, seed.tenantA.staffProfileId, service.id],
+    );
+
     // Gotcha #3 (HARNESS_GUIDE.md): public booking tools need this opt-in row.
     // payment_required:false keeps the booking off the payment-link gateway —
     // same reason test/public-booking-flow.e2e-spec.ts's makeClinic() sets it

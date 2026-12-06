@@ -25,6 +25,10 @@ import {
   type TenantDeletionStep,
 } from '../../src/modules/data-governance/tenant-offboarding.plan';
 import { FINANCE_SPECIFIC, seedFinanceParents } from './support/finance-seed';
+import {
+  PATIENT_PORTAL_SPECIFIC,
+  seedPatientPortalParents,
+} from './support/patient-portal-seed';
 import { ZATCA_SEEDED_TABLES, seedZatcaChain } from './support/zatca-seed';
 import {
   NPHIES_SEEDED_TABLES,
@@ -170,6 +174,7 @@ async function seedBoth(): Promise<Seeded> {
     sales_clinic_assignments: { kind: 'acquired' },
     waitlist_entries: { state: 'CANCELLED' },
     ...FINANCE_SPECIFIC,
+    ...PATIENT_PORTAL_SPECIFIC,
   };
   // Parents that constrain their children are created first, with valid values.
   const day = (n: number) => new Date(Date.UTC(2026, 10, n, 9, 0));
@@ -182,6 +187,7 @@ async function seedBoth(): Promise<Seeded> {
     end_at: new Date(day(2).getTime() + 1_800_000),
   });
   for (const w of [a, b]) await seedFinanceParents(w);
+  for (const w of [a, b]) await seedPatientPortalParents(w);
   for (const w of [a, b]) await seedZatcaChain(w);
   // NPHIES (spec 020): a regulatory hold means a clinic WITH NPHIES records can never be offboarded, so only clinic B
   // (the one that must survive) carries a valid chain here, inserted with plain SQL (CHECKs and composite keys).

@@ -24,6 +24,10 @@ import {
 import { loadPlannerSchema } from '../../src/modules/data-governance/tenant-offboarding.catalog';
 import { buildTenantDeletionPlan } from '../../src/modules/data-governance/tenant-offboarding.plan';
 import { FINANCE_SPECIFIC, seedFinanceParents } from './support/finance-seed';
+import {
+  PATIENT_PORTAL_SPECIFIC,
+  seedPatientPortalParents,
+} from './support/patient-portal-seed';
 import { ZATCA_SEEDED_TABLES, seedZatcaChain } from './support/zatca-seed';
 import {
   NPHIES_SEEDED_TABLES,
@@ -113,8 +117,10 @@ async function seed(
     sales_clinic_assignments: { kind: 'acquired' },
     waitlist_entries: { state: 'CANCELLED' },
     ...FINANCE_SPECIFIC,
+    ...PATIENT_PORTAL_SPECIFIC,
   };
   await seedFinanceParents(w);
+  await seedPatientPortalParents(w);
   // NPHIES (spec 020): a clinic with NPHIES records is HELD by the reset (regulatory hold), so only the kept
   // clinic carries a valid chain (plain SQL: CHECKs and composite keys).
   if (withNphies) await seedNphiesChain(w, ds!, await seedNphiesGlobals(ds!));

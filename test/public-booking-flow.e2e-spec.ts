@@ -38,7 +38,7 @@ import { City } from '../src/entities/System&Lookup/City';
 import { Service } from '../src/entities/Services/Service';
 import { ServicePrice } from '../src/entities/Services/ServicePrice';
 import { StaffProfile } from '../src/entities/Staff/StaffProfile';
-import { PHYSICIAN_PROFILE } from './utils/medical-profile';
+import { assignServices, PHYSICIAN_PROFILE } from './utils/medical-profile';
 import { StaffSchedule } from '../src/entities/Staff/StaffSchedule';
 import { User } from '../src/entities/Auth&RBAC/User';
 import {
@@ -197,6 +197,9 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
       );
     }
 
+    // The clinic's explicit doctor↔service assignment — the public surfaces book nothing else.
+    await assignServices(ds, tenant.id, staff.id, [service.id]);
+
     return {
       tenantId: tenant.id,
       branchId: branch.id,
@@ -274,6 +277,7 @@ describe('Public AI booking — full anonymous cycle, real Postgres', () => {
       ]);
       await q(`DELETE FROM appointments WHERE "tenantId" = $1`, [tenantId]);
       await q(`DELETE FROM staff_schedules WHERE "tenantId" = $1`, [tenantId]);
+      await q(`DELETE FROM staff_services WHERE "tenantId" = $1`, [tenantId]);
       await q(`DELETE FROM staff_profiles WHERE "tenantId" = $1`, [tenantId]);
       await q(`DELETE FROM service_prices WHERE "tenantId" = $1`, [tenantId]);
       await q(`DELETE FROM services WHERE "tenantId" = $1`, [tenantId]);
@@ -599,6 +603,9 @@ describe('Public booking — deterministic HTTP path (T063, US4)', () => {
       );
     }
 
+    // The clinic's explicit doctor↔service assignment — the public surfaces book nothing else.
+    await assignServices(ds, tenant.id, staff.id, [service.id]);
+
     return {
       tenantId: tenant.id,
       branchId: branch.id,
@@ -647,6 +654,7 @@ describe('Public booking — deterministic HTTP path (T063, US4)', () => {
       ]);
       await q(`DELETE FROM appointments WHERE "tenantId" = $1`, [tenantId]);
       await q(`DELETE FROM staff_schedules WHERE "tenantId" = $1`, [tenantId]);
+      await q(`DELETE FROM staff_services WHERE "tenantId" = $1`, [tenantId]);
       await q(`DELETE FROM staff_profiles WHERE "tenantId" = $1`, [tenantId]);
       await q(`DELETE FROM service_prices WHERE "tenantId" = $1`, [tenantId]);
       await q(`DELETE FROM services WHERE "tenantId" = $1`, [tenantId]);

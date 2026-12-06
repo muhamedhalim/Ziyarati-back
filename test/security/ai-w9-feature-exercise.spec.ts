@@ -706,6 +706,11 @@ describe('T133 — AI feature inventory, exercised for real', () => {
           is_active: true,
         }),
       );
+      // The clinic's explicit doctor↔service assignment: the public surfaces book only assigned services.
+      await harness.dataSource.query(
+        `INSERT INTO staff_services ("tenantId", "staffId", "serviceId") VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+        [tenantId, staffProfileId, service.id],
+      );
       const schedules = harness.dataSource.getRepository(StaffSchedule);
       const { dayOfWeek } = await bookableSlot(branchId);
       const schedule = await schedules.save(

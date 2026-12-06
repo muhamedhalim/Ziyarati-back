@@ -27,6 +27,27 @@ export async function linkClassification(
   );
 }
 
+/**
+ * Assigns services to a provider — the explicit `staff_services` link the clinic configures
+ * (`PUT /staff/:id/services`). The public booking surfaces offer and book ONLY assigned services, with
+ * no "unassigned = unrestricted" fallback, so a fixture that inserts a doctor directly and then books
+ * through them must assign the service too.
+ */
+export async function assignServices(
+  ds: DataSource,
+  tenantId: string,
+  staffId: string,
+  serviceIds: string[],
+): Promise<void> {
+  for (const serviceId of serviceIds) {
+    await ds.query(
+      `INSERT INTO staff_services ("tenantId", "staffId", "serviceId") VALUES ($1, $2, $3)
+       ON CONFLICT DO NOTHING`,
+      [tenantId, staffId, serviceId],
+    );
+  }
+}
+
 /** A selected main classification of the clinic, created on first use. */
 export async function ensureClassification(
   ds: DataSource,

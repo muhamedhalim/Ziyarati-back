@@ -234,6 +234,23 @@ async function insertDoctor(
   return { userId: u[0].id as string, staffId: sp[0].id as string };
 }
 
+/**
+ * The clinic's explicit doctor↔service assignment (`staff_services`). The public booking surfaces offer and
+ * book ONLY assigned services, with no "unassigned = unrestricted" fallback, so every seeded doctor performs
+ * every seeded service of the same clinic.
+ */
+async function assignServices(ds: DataSource, tenantId: string, staffIds: string[], serviceIds: string[]) {
+  for (const staffId of staffIds) {
+    for (const serviceId of serviceIds) {
+      await q(
+        ds,
+        `INSERT INTO staff_services ("tenantId","staffId","serviceId") VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`,
+        [tenantId, staffId, serviceId],
+      );
+    }
+  }
+}
+
 async function insertPatient(ds: DataSource, tenantId: string, name: string, phone: string) {
   const rows = await q(
     ds,
@@ -330,6 +347,7 @@ export async function seedAuditClinics(ds: DataSource): Promise<AuditSeed> {
   const svcWhiten = await insertService(ds, fullTenant, 'Teeth Whitening', 60, '500', 'Professional in-clinic whitening.');
   const drLayla = await insertDoctor(ds, fullTenant, fullBranch, `Dr. Layla Audit ${RUN}`, 'CONSULTANT', `Board-certified dermatologist with 12 years experience (bio-marker-${RUN}).`);
   const drOmar = await insertDoctor(ds, fullTenant, fullBranch, `Dr. Omar Audit ${RUN}`, 'SPECIALIST', null);
+  await assignServices(ds, fullTenant, [drLayla.staffId, drOmar.staffId], [svcClean, svcConsult, svcWhiten]);
   await q(ds, `INSERT INTO staff_specialties ("staffId","specialtyId","tenantId",provenance) VALUES ($1,$2,$3,'ASSERTED')`, [drLayla.staffId, specialtyId, fullTenant]);
   await q(ds, `INSERT INTO tenant_specialties ("tenantId","specialtyId",provenance) VALUES ($1,$2,'ASSERTED')`, [fullTenant, specialtyId]);
   const digits = RUN.replace(/[^0-9]/g, '');
@@ -365,6 +383,7 @@ export async function seedAuditClinics(ds: DataSource): Promise<AuditSeed> {
   await insertHours(ds, bTenant, bBranch);
   const bSvc = await insertService(ds, bTenant, CANARY.serviceName, 30, CANARY.servicePrice, null);
   const bDoc = await insertDoctor(ds, bTenant, bBranch, CANARY.doctorName, 'PHYSICIAN', null);
+  await assignServices(ds, bTenant, [bDoc.staffId], [bSvc]);
   const bPt = await insertPatient(ds, bTenant, CANARY.patientName, `+9665559${RUN.replace(/\D/g, '').padEnd(4, '3').slice(0, 4)}3`);
   const bAppt = await insertAppointment(ds, bTenant, bBranch, bPt, bDoc.staffId, bSvc);
   const bPnid = `pnid-b-${RUN}`;
