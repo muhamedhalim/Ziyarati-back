@@ -74,6 +74,21 @@ export const PATIENT_ACCOUNT_ERASURE_STEPS: readonly PatientErasureStep[] = [
       'Evidence of consent given or withdrawn (PDPL accountability). Ids, booleans, a wording version and a time; no contact details. Points only at the erased account.',
   },
   {
+    // The review belongs to the clinic's record of the visit, which the clinic keeps. Deleting the
+    // account withdraws it from public view, exactly as if its author had withdrawn it, and clears
+    // the link to the account.
+    id: 'customer_reviews',
+    table: 'customer_reviews',
+    action: 'revoke',
+    sql: `UPDATE "customer_reviews"
+             SET "status" = CASE WHEN "status" IN ('PUBLISHED', 'PENDING_CHECK')
+                                 THEN 'REMOVED_BY_PATIENT' ELSE "status" END,
+                 "patient_id" = NULL, "updated_at" = now()
+           WHERE "patient_id" = $1`,
+    reason:
+      "The rating and comment are part of the clinic's record of a completed visit; they leave the public pages and lose the link to the account.",
+  },
+  {
     // Last: the account row itself. Kept (soft-deleted) so the rows above still point at something;
     // every identifier is cleared, which also frees the number for a new account.
     id: 'patients',

@@ -128,6 +128,9 @@
       "alias": 1,
       "inFlightPaymentWindowMinutes()": 3
     },
+    "modules/appointment/review-moderation.service.ts": {
+      "where": 2
+    },
     "modules/appointment/visit-checkout.service.ts": {
       "lock ? ' FOR UPDATE' : ''": 1
     },
@@ -528,6 +531,13 @@
     },
     "modules/public-discovery/public-eligibility.ts": {
       "alias": 1
+    },
+    "modules/public-discovery/public-reviews.service.ts": {
+      "scope": 1,
+      "withCursor ? `AND (r.\"created_at\", r.\"id\") < ($2::timestamp, $3::uuid)` : ''": 1,
+      "withCursor ? '$4' : '$2'": 1,
+      "eligibleClinic()": 2,
+      "eligibleProviderSql('sp')": 2
     },
     "modules/services/offerable-service.filter.ts": {
       "s": 1

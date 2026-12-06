@@ -546,10 +546,9 @@ export const UNTRIAGED_COVERAGE_GAP_SLUGS: ReadonlySet<PermissionSlug> =
     PERMISSION.REPORTS_READ,
     PERMISSION.AI_CHAT,
     // Spec 022 (T006): catalogued ahead of their controllers. Remove each entry in the change that
-    // adds its enforcing route: marketing.links.* (T075), reviews.report (T063).
-    // (marketplace.listing.manage is enforced by ClinicListingController since T033.)
-    PERMISSION.MARKETING_LINKS_READ,
-    PERMISSION.MARKETING_LINKS_MANAGE,
+    // adds its enforcing route: reviews.report (T063).
+    // (marketplace.listing.manage is enforced by ClinicListingController since T033;
+    // marketing.links.* by TrackingLinksController since T075.)
     PERMISSION.REVIEWS_REPORT,
     // clinical.records.* enforcing controller landed in T112 — removed here
     // per this set's own rule ("remove each entry the moment its controller

@@ -14,7 +14,11 @@ import {
 } from '../patient-actions/patient-cancellation.service';
 import { PatientRescheduleService } from '../patient-actions/patient-reschedule.service';
 import { PaymentLinkService } from '../payments/payment-link.service';
+import { AccessControlService } from '../subscription-billing/access-control.service';
+import { FeatureKey } from '../subscription-billing/feature-registry';
 import { publicClinicLogoUrl } from '../tenant/tenant-logo.util';
+import type { ReviewStatus } from '../../entities/CRM/CustomerReview';
+import { reviewWindowState } from './patient-reviews.service';
 
 /** Mirrors `AppointmentsService`'s terminal statuses — display only, like the action-link GET. */
 const TERMINAL_STATUSES: readonly string[] = [
@@ -58,6 +62,8 @@ export interface PortalAppointment {
     review: boolean;
   };
   blockedReason: PortalBlockedReason | null;
+  /** The caller's own review of this visit (T061), if they wrote one. */
+  review: { id: string; status: ReviewStatus } | null;
 }
 
 export interface PortalAppointmentDetail extends PortalAppointment {
@@ -89,6 +95,11 @@ interface Row {
   dependent_id: string | null;
   dependent_name: string | null;
   link_id: string;
+  completed_at: Date | null;
+  /** Any review of this visit exists (one per appointment, whoever wrote it). */
+  review_id: string | null;
+  my_review_id: string | null;
+  my_review_status: ReviewStatus | null;
 }
 
 /**
@@ -105,7 +116,10 @@ const SELECT_FROM = `
          t."name" AS "clinic_name", t."slug" AS "clinic_slug", t."logo_url" AS "clinic_logo",
          b."name" AS "branch_name", ci."name_ar" AS "city_ar", ci."name_en" AS "city_en",
          u."full_name" AS "doctor_name", sp."public_slug" AS "doctor_slug",
-         l."relationship", l."dependent_id", d."full_name" AS "dependent_name", l."id" AS "link_id"
+         l."relationship", l."dependent_id", d."full_name" AS "dependent_name", l."id" AS "link_id",
+         a."completed_at", rv."id" AS "review_id",
+         CASE WHEN rv."patient_id" = $1 THEN rv."id" END AS "my_review_id",
+         CASE WHEN rv."patient_id" = $1 THEN rv."status" END AS "my_review_status"
     FROM "patient_customer_links" l
     JOIN "appointments" a
       ON a."customerId" = l."customerId" AND a."tenantId" = l."tenantId" AND a."deleted_at" IS NULL
@@ -116,6 +130,7 @@ const SELECT_FROM = `
     LEFT JOIN "users" u ON u."id" = sp."user_id"
     LEFT JOIN "patient_dependents" d
       ON d."id" = l."dependent_id" AND d."patient_id" = l."patient_id" AND d."deleted_at" IS NULL
+    LEFT JOIN "customer_reviews" rv ON rv."appointment_id" = a."id"
    WHERE l."patient_id" = $1 AND l."revoked_at" IS NULL AND ${DEPENDENT_HISTORY_SQL}`;
 
 /** An upcoming appointment has not ended and is not in a terminal state; everything else is past. */
@@ -168,6 +183,7 @@ export class PatientAppointmentsService {
     private readonly reschedule: PatientRescheduleService,
     private readonly paymentLinks: PaymentLinkService,
     private readonly config: ConfigService,
+    private readonly access: AccessControlService,
   ) {}
 
   async list(
@@ -443,12 +459,17 @@ export class PatientAppointmentsService {
       subject: subjectOf(row),
       allowed,
       blockedReason,
+      review: row.my_review_id
+        ? { id: row.my_review_id, status: row.my_review_status! }
+        : null,
     };
   }
 
   /**
    * Display only, from the same eligibility helpers as the signed-link GET. The write routes
-   * re-check everything themselves. Rebook and review arrive with their own tasks (T070, T061).
+   * re-check everything themselves. A past visit of the caller or their dependant can be booked again (T070; the rebook route re-checks). A completed visit of
+   * the caller or their dependant can be reviewed once, for 90 days, when the clinic's plan
+   * includes reviews (T061; the write route checks it all again).
    */
   private async eligibility(row: Row): Promise<{
     allowed: PortalAppointment['allowed'];
@@ -465,7 +486,10 @@ export class PatientAppointmentsService {
     }
     const startAt = new Date(row.start_at);
     if (TERMINAL_STATUSES.includes(row.status)) {
-      return { allowed: none, blockedReason: 'TERMINAL_STATE' };
+      return {
+        allowed: { ...none, rebook: true, review: await this.canReview(row) },
+        blockedReason: 'TERMINAL_STATE',
+      };
     }
     if (startAt.getTime() <= Date.now()) {
       return { allowed: none, blockedReason: 'PAST' };
@@ -486,6 +510,15 @@ export class PatientAppointmentsService {
       },
       blockedReason: cancel.blockedReason ?? reschedule.blockedReason ?? null,
     };
+  }
+  private async canReview(row: Row): Promise<boolean> {
+    if (row.review_id) return false;
+    if (reviewWindowState(row) !== null) return false;
+    const decision = await this.access.resolve(
+      row.tenantId,
+      FeatureKey.REVIEWS,
+    );
+    return decision.allowed;
   }
 }
 

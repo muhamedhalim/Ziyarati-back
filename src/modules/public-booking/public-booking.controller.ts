@@ -15,6 +15,8 @@ import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 
 import { AppError, ErrorCode } from '../../common/errors';
+import { ATTRIBUTION_COOKIE } from '../attribution/attribution.constants';
+import { AttributionService } from '../attribution/attribution.service';
 
 import { Public } from '../auth/decorators/public.decorator';
 import { SkipCsrf } from '../auth/decorators/skip-csrf.decorator';
@@ -58,6 +60,7 @@ export class PublicBookingController {
   constructor(
     private readonly sessions: PublicBookingSessionService,
     private readonly flow: PublicBookingFlowService,
+    private readonly attribution: AttributionService,
   ) {}
 
   @Public()
@@ -280,11 +283,18 @@ export class PublicBookingController {
     @Body() dto: ConfirmBookingDto,
   ) {
     const { conversationId, principal } = await this.sessions.resolve(req, res);
-    return this.flow.confirm(
+    const booking = await this.flow.confirm(
       principal.tenantId,
       conversationId,
       principal,
       dto,
     );
+    // Spec 022 (T075): tie the booking to the campaign visit in `zb_attr`, if any. Never fails it.
+    await this.attribution.recordBooking(
+      (req.cookies as Record<string, string> | undefined)?.[ATTRIBUTION_COOKIE],
+      booking.appointmentId,
+      'PUBLIC',
+    );
+    return booking;
   }
 }

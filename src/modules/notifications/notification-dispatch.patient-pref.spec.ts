@@ -28,7 +28,8 @@ describe('NotificationDispatchService — the patient’s own reminder switch', 
   const ID = 'notif-1';
   let service: NotificationDispatchService;
   let scheduled: MockRepository;
-  let gate: { declinesReminders: jest.Mock };
+  let gate: { declinesReminders: jest.Mock; recallConsent: jest.Mock };
+  let customerRow: Record<string, unknown>;
 
   const notification = (overrides: Record<string, unknown> = {}) => ({
     id: ID,
@@ -49,13 +50,18 @@ describe('NotificationDispatchService — the patient’s own reminder switch', 
   beforeEach(async () => {
     scheduled = createMockRepository();
     const customers = createMockRepository();
-    customers.findOne.mockResolvedValue({
+    customerRow = {
       id: 'cust-1',
       phone: '+15551234567',
       email: 'patient@example.com',
       opted_out_at: null,
-    });
-    gate = { declinesReminders: jest.fn().mockResolvedValue(true) };
+      marketing_opt_in: false,
+    };
+    customers.findOne.mockImplementation(() => Promise.resolve(customerRow));
+    gate = {
+      declinesReminders: jest.fn().mockResolvedValue(true),
+      recallConsent: jest.fn().mockResolvedValue('NONE'),
+    };
     const moduleRef = await Test.createTestingModule({
       providers: [
         NotificationDispatchService,
@@ -138,5 +144,54 @@ describe('NotificationDispatchService — the patient’s own reminder switch', 
       { id: ID },
       expect.objectContaining({ skip_reason: 'PATIENT_PREF' }),
     );
+  });
+
+  describe('service recalls (T073)', () => {
+    const recall = () =>
+      notification({ notification_rule: { rule_key: 'service_recall' } });
+    const skipped = (reason: string) =>
+      expect(scheduled.update).toHaveBeenCalledWith(
+        { id: ID },
+        expect.objectContaining({ skip_reason: reason }),
+      );
+
+    it('an account that turned recalls off wins, even over the clinic’s consent', async () => {
+      customerRow.marketing_opt_in = true;
+      gate.recallConsent.mockResolvedValueOnce('DECLINED');
+      scheduled.findOne.mockResolvedValueOnce(recall());
+      await service.processScheduled(TENANT, ID);
+      expect(gate.recallConsent).toHaveBeenCalledWith(TENANT, 'cust-1');
+      skipped('PATIENT_PREF');
+    });
+
+    it('with no account preference it needs the clinic’s recorded consent', async () => {
+      gate.recallConsent.mockResolvedValueOnce('NONE');
+      scheduled.findOne.mockResolvedValueOnce(recall());
+      await service.processScheduled(TENANT, ID);
+      skipped('NO_CONSENT');
+    });
+
+    it('sends when the account turned recalls on, or the clinic has consent', async () => {
+      gate.recallConsent.mockResolvedValueOnce('GRANTED');
+      scheduled.findOne.mockResolvedValueOnce(recall());
+      expect(await service.processScheduled(TENANT, ID)).toMatchObject({
+        status: 'rate_limited',
+      });
+
+      customerRow.marketing_opt_in = true;
+      gate.recallConsent.mockResolvedValueOnce('NONE');
+      scheduled.findOne.mockResolvedValueOnce(recall());
+      expect(await service.processScheduled(TENANT, ID)).toMatchObject({
+        status: 'rate_limited',
+      });
+    });
+
+    it('is not asked for other messages', async () => {
+      scheduled.findOne.mockResolvedValueOnce(
+        notification({ notification_rule: { rule_key: 'booking_confirmation' } }),
+      );
+      await service.processScheduled(TENANT, ID);
+      expect(gate.recallConsent).not.toHaveBeenCalled();
+    });
   });
 });

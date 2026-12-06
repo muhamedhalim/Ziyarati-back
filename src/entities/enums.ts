@@ -266,6 +266,12 @@ export enum PatientActionPurpose {
   CANCEL = 'CANCEL',
   RESCHEDULE = 'RESCHEDULE',
   WAITLIST_OFFER = 'WAITLIST_OFFER',
+  /**
+   * Spec 022 (T064) — opens the ZiyaraBooking review page for a completed visit. It only shows what
+   * the visit was; writing the review still needs an OTP-verified patient session for that phone.
+   * The column is a varchar, so no migration.
+   */
+  REVIEW = 'REVIEW',
 }
 
 /**

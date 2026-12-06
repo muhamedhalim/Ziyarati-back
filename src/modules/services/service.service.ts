@@ -257,6 +257,7 @@ export class ServiceService {
         pricing_type: dto.pricingType ?? PricingType.FIXED,
         base_price: dto.basePrice,
         tax_treatment: dto.taxTreatment ?? 'STANDARD',
+        ...this.recallColumns(dto, null),
         is_active: dto.isActive ?? true,
         public_slug: publicSlug,
       });
@@ -309,6 +310,12 @@ export class ServiceService {
     if (dto.taxTreatment !== undefined)
       service.tax_treatment = dto.taxTreatment;
     if (dto.isActive !== undefined) service.is_active = dto.isActive;
+    if (
+      dto.recallEnabled !== undefined ||
+      dto.recallIntervalDays !== undefined
+    ) {
+      Object.assign(service, this.recallColumns(dto, service));
+    }
     this.applyPromotion(service, dto, await this.isBranchPriced(tenantId, id));
 
     await this.services.save(service);
@@ -559,6 +566,34 @@ export class ServiceService {
    * boundary sweep's claim marker. The DB check `CK_services_promotion_valid`
    * is the backstop behind every rule except "ends in the future".
    */
+  /**
+   * Spec 022 (T072) — the recall columns a create/update asks for, merged with what the service
+   * already has. Recalls need an interval; clearing the interval switches them off.
+   */
+  private recallColumns(
+    dto: { recallEnabled?: boolean; recallIntervalDays?: number | null },
+    current: {
+      recall_enabled: boolean;
+      recall_interval_days?: number | null;
+    } | null,
+  ): { recall_enabled: boolean; recall_interval_days: number | null } {
+    const interval =
+      dto.recallIntervalDays !== undefined
+        ? dto.recallIntervalDays
+        : (current?.recall_interval_days ?? null);
+    let enabled = dto.recallEnabled ?? current?.recall_enabled ?? false;
+    if (interval === null) {
+      if (dto.recallEnabled === true) {
+        throw new AppError(ErrorCode.VALIDATION_ERROR, {
+          message:
+            'A recall interval (7-730 days) is required to turn recalls on.',
+        });
+      }
+      enabled = false;
+    }
+    return { recall_enabled: enabled, recall_interval_days: interval };
+  }
+
   private applyPromotion(
     service: Service,
     dto: CreateServiceDto | UpdateServiceDto,

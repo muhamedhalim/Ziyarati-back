@@ -200,6 +200,7 @@ const ROWS: Row[] = [
   ['customer_notes', 'D4', P, 'Staff notes on a patient'],
   ['customer_files', 'D4', P, 'Patient documents (objects in storage)'],
   ['customer_reviews', 'D2', P, 'Patient reviews'],
+  ['review_reports', 'D1', '', "A clinic staff member's report of a review on their clinic (spec 022)"],
   ['customer_segments', 'D1', '', 'Segment definitions'],
   ['customer_tag_relations', 'D2', P, 'Tags applied to a patient'],
   ['customer_tags', 'D1', '', 'Tag definitions'],
@@ -247,6 +248,9 @@ const ROWS: Row[] = [
   ['tenant_approval_events', 'D1', '', 'Clinic approval history'],
   ['clinic_marketplace_listings', 'D1', '', 'Clinic marketplace listing profile and review status (spec 022)'],
   ['clinic_marketplace_listing_events', 'D1', '', 'Clinic marketplace listing decision history (spec 022)'],
+  ['tracking_links', 'D1', '', 'Clinic campaign links: code, target and utm tags; no personal data (spec 022)'],
+  ['attribution_visits', 'D8', '', 'Landings from campaign links: utm tags, relative path and a daily-rotating visitor hash; no IP, name or phone (spec 022)'],
+  ['booking_attributions', 'D1', '', 'The campaign visit an appointment came from; no personal data (spec 022)'],
   ['tenant_verification_documents', 'D2', C, 'Clinic licence documents'],
   // ── Platform / support / sales ──────────────────────────────────────────
   ['feature_definitions', 'D1', '', 'Feature catalogue'],

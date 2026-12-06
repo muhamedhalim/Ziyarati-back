@@ -17,6 +17,7 @@ import {
 import { Throttle } from '@nestjs/throttler';
 
 import { PublicDiscoveryService } from './public-discovery.service';
+import { PublicReviewsService } from './public-reviews.service';
 import { PublicDiscoveryFreshnessInterceptor } from './public-discovery-freshness.interceptor';
 import { StorageService } from '../storage/storage.service';
 import { streamToResponse } from '../storage/stream-to-response';
@@ -35,6 +36,7 @@ import {
   PUBLIC_DISCOVERY_DOCTOR_AVATAR_THROTTLE,
   PUBLIC_DISCOVERY_SERVICES_THROTTLE,
   PUBLIC_DISCOVERY_SERVICE_DETAIL_THROTTLE,
+  PUBLIC_DISCOVERY_REVIEWS_THROTTLE,
 } from './public-discovery.throttle';
 import { ProfessionalTitle } from '../../entities/Staff/professional-title.enum';
 
@@ -53,6 +55,7 @@ export class PublicDiscoveryController {
   constructor(
     private readonly discovery: PublicDiscoveryService,
     private readonly storage: StorageService,
+    private readonly reviews: PublicReviewsService,
   ) {}
 
   @Public()
@@ -143,7 +146,7 @@ export class PublicDiscoveryController {
   @ApiOkResponse({ description: 'Enriched clinic detail for the Marketplace.' })
   @Throttle(PUBLIC_DISCOVERY_MARKETPLACE_CLINIC_THROTTLE)
   @Get('marketplace/clinics/:idOrSlug')
-  marketplaceClinic(
+  async marketplaceClinic(
     @Param('idOrSlug') idOrSlug: string,
     @Query('branchesPage') branchesPage?: string,
     @Query('branchesPageSize') branchesPageSize?: string,
@@ -154,13 +157,58 @@ export class PublicDiscoveryController {
   ) {
     const toInt = (v: string | undefined) =>
       v === undefined ? undefined : parseInt(v, 10) || undefined;
-    return this.discovery.marketplaceClinicDetail(idOrSlug, {
+    const detail = await this.discovery.marketplaceClinicDetail(idOrSlug, {
       branchesPage: toInt(branchesPage),
       branchesPageSize: toInt(branchesPageSize),
       servicesPage: toInt(servicesPage),
       servicesPageSize: toInt(servicesPageSize),
       doctorsPage: toInt(doctorsPage),
       doctorsPageSize: toInt(doctorsPageSize),
+    });
+    // Spec 022 T062 — verified-review summary; null while PUBLIC_REVIEWS_ENABLED is off.
+    return {
+      ...detail,
+      ratingSummary: await this.reviews.clinicDetailSummary(detail.clinic.id),
+    };
+  }
+
+  @Public()
+  @ApiOperation({
+    summary: "A clinic's verified reviews, newest first",
+    description:
+      'Spec 022 T062 (contracts/reviews.md §Public). PUBLISHED reviews only, each by a patient ' +
+      'with a completed visit; the author is shown as a first name and an initial. 404 while ' +
+      'PUBLIC_REVIEWS_ENABLED is off or for a clinic the public pages do not offer.',
+  })
+  @Throttle(PUBLIC_DISCOVERY_REVIEWS_THROTTLE)
+  @Get('clinics/:slug/reviews')
+  clinicReviews(
+    @Param('slug') slug: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.reviews.clinicReviews(slug, {
+      cursor,
+      limit: limit === undefined ? undefined : parseInt(limit, 10),
+    });
+  }
+
+  @Public()
+  @ApiOperation({
+    summary: "A doctor's verified reviews, newest first",
+    description:
+      'Spec 022 T062. Reviews of visits with this doctor; the summary averages the doctor ratings.',
+  })
+  @Throttle(PUBLIC_DISCOVERY_REVIEWS_THROTTLE)
+  @Get('doctors/:slug/reviews')
+  doctorReviews(
+    @Param('slug') slug: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.reviews.doctorReviews(slug, {
+      cursor,
+      limit: limit === undefined ? undefined : parseInt(limit, 10),
     });
   }
 
@@ -296,8 +344,13 @@ export class PublicDiscoveryController {
   @ApiOkResponse({ description: 'Doctor detail.' })
   @Throttle(PUBLIC_DISCOVERY_DOCTOR_DETAIL_THROTTLE)
   @Get('doctors/:slug')
-  doctorDetail(@Param('slug') slug: string) {
-    return this.discovery.doctorDetail(slug);
+  async doctorDetail(@Param('slug') slug: string) {
+    const detail = await this.discovery.doctorDetail(slug);
+    // Spec 022 T062 — the doctor's verified-review summary; null while public reviews are off.
+    return {
+      ...detail,
+      ratingSummary: await this.reviews.doctorSummary(detail.id),
+    };
   }
 
   @Public()

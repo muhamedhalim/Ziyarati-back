@@ -17,6 +17,7 @@ Run by `src/modules/data-governance/retention.service.ts`; a target is inert unt
 | `WHATSAPP_WEBHOOKS` | `whatsapp_webhooks` | delete | D2, D8 | `RETENTION_WHATSAPP_WEBHOOKS_DAYS` | `created_at` | Raw inbound provider payload, kept only for replay and debugging. Unprocessed events are never touched. |
 | `SCHEDULED_NOTIFICATION_VARIABLES` | `scheduled_notifications` | scrub | D2 | `RETENTION_SCHEDULED_NOTIFICATION_VARIABLES_DAYS` | `created_at` | A finished reminder no longer needs the recipient details it was rendered from. The row (status, timing) stays. |
 | `AI_TRANSCRIPTS` | `ai_messages` | delete | D2, D4 | `RETENTION_AI_TRANSCRIPTS_DAYS` | `created_at` | AI chat transcript. The conversation row and the patient-facing message history are not affected. |
+| `ATTRIBUTION_VISITS` | `attribution_visits` | delete | D8 | `RETENTION_ATTRIBUTION_VISITS_DAYS` | `visited_at` | Landings from campaign links (utm tags, a relative path, a daily-rotating visitor hash). Spec 022 keeps them 13 months (395 days); the booking attributions that matter for reports live on without them. |
 
 Never aged out by a schedule:
 

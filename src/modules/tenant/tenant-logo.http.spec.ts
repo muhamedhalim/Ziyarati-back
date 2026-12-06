@@ -14,6 +14,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { UploadRateLimitGuard } from '../../common/throttler/upload-rate-limit.guard';
 import { PublicDiscoveryController } from '../public-discovery/public-discovery.controller';
+import { PublicReviewsService } from '../public-discovery/public-reviews.service';
 import { PublicDiscoveryService } from '../public-discovery/public-discovery.service';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -67,6 +68,7 @@ describe('clinic logo over HTTP (real multer, real controller)', () => {
         },
         { provide: StorageService, useValue: storage },
         { provide: PublicDiscoveryService, useValue: discovery },
+        { provide: PublicReviewsService, useValue: {} },
       ],
     })
       .overrideGuard(RolesGuard)

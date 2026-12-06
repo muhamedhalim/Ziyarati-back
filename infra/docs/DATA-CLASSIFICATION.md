@@ -30,19 +30,19 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 236. A table counts under every class it can hold.
+Tables classified: 240. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
 | D0 | 6 |
-| D1 | 77 |
+| D1 | 80 |
 | D2 | 77 |
 | D3 | 7 |
 | D4 | 33 |
 | D5 | 46 |
 | D6 | 20 |
 | D7 | 11 |
-| D8 | 9 |
+| D8 | 10 |
 
 Never sent outside the boundary by default: D3, D4, D6.
 <!-- END GENERATED: classification-summary -->
@@ -195,6 +195,7 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `customer_notes` | D4 | patient | Staff notes on a patient |
 | `customer_files` | D4 | patient | Patient documents (objects in storage) |
 | `customer_reviews` | D2 | patient | Patient reviews |
+| `review_reports` | D1 | - | A clinic staff member's report of a review on their clinic (spec 022) |
 | `customer_segments` | D1 | - | Segment definitions |
 | `customer_tag_relations` | D2 | patient | Tags applied to a patient |
 | `customer_tags` | D1 | - | Tag definitions |
@@ -240,6 +241,9 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `tenant_approval_events` | D1 | - | Clinic approval history |
 | `clinic_marketplace_listings` | D1 | - | Clinic marketplace listing profile and review status (spec 022) |
 | `clinic_marketplace_listing_events` | D1 | - | Clinic marketplace listing decision history (spec 022) |
+| `tracking_links` | D1 | - | Clinic campaign links: code, target and utm tags; no personal data (spec 022) |
+| `attribution_visits` | D8 | - | Landings from campaign links: utm tags, relative path and a daily-rotating visitor hash; no IP, name or phone (spec 022) |
+| `booking_attributions` | D1 | - | The campaign visit an appointment came from; no personal data (spec 022) |
 | `tenant_verification_documents` | D2 | clinic | Clinic licence documents |
 | `feature_definitions` | D1 | - | Feature catalogue |
 | `feature_dependencies` | D1 | - | Feature dependencies |

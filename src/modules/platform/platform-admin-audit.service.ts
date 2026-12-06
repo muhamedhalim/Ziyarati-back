@@ -138,6 +138,10 @@ export const PLATFORM_ADMIN_AUDIT_ACTION = {
     'platform_admin.marketplace_listing.request_changes',
   MARKETPLACE_LISTING_SUSPEND: 'platform_admin.marketplace_listing.suspend',
   MARKETPLACE_LISTING_REINSTATE: 'platform_admin.marketplace_listing.reinstate',
+  // Spec 022 (T063) — moderation of verified ZiyaraBooking reviews. `tenantId` is the clinic.
+  REVIEW_HIDE: 'platform_admin.review.hide',
+  REVIEW_RESTORE: 'platform_admin.review.restore',
+  REVIEW_PUBLISH: 'platform_admin.review.publish',
 } as const;
 
 export type PlatformAdminAuditAction =

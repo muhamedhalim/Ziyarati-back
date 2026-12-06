@@ -85,6 +85,29 @@ export class CreateServiceDto {
 
   @ApiPropertyOptional({
     description:
+      'Remind patients to come back for this service. Requires `recallIntervalDays`.',
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  recallEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Days after a completed visit that the reminder is due (7-730). Send `null` (on update) to clear.',
+    example: 180,
+    minimum: 7,
+    maximum: 730,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(7)
+  @Max(730)
+  recallIntervalDays?: number | null;
+
+  @ApiPropertyOptional({
+    description:
       'Optional time-boxed OFFER price. Must be > 0 and lower than `basePrice`, and requires `promoStartsAt` + `promoEndsAt`. `basePrice` stays the original price and is never changed by the offer. Send `null` (on update) to remove the offer. Rejected for services priced per branch.',
     example: 400,
     nullable: true,
