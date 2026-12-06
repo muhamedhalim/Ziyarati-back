@@ -34,6 +34,8 @@ import {
   staleReason,
 } from './rule-library/rule-source-ref';
 import { leadMinutesFromReminderSourceRef } from './reminder-source-ref';
+import { PatientPreferenceGate } from './patient-preference-gate.service';
+import { RULE_KEY } from './rule-library/rule-library.catalog';
 import { AppointmentStatus } from '../../entities/enums';
 import { AppError as AppErr, ErrorCode } from '../../common/errors';
 import { RecordLogInput } from './notification-log.service';
@@ -120,6 +122,9 @@ export class NotificationDispatchService {
     // template that needs a link is refused (LINK_UNAVAILABLE), never sent bare.
     @Optional()
     private readonly linkIssuer?: PatientActionLinkVariablesService,
+    // Optional: spec 022 (T054) — the ZiyaraBooking patient's own reminder switch.
+    @Optional()
+    private readonly patientPrefs?: PatientPreferenceGate,
   ) {}
 
   async processScheduled(
@@ -276,6 +281,22 @@ export class NotificationDispatchService {
         {
           skipReason: 'OPTED_OUT',
         },
+      );
+    }
+
+    // Spec 022 (T054): a patient who turned appointment reminders off in their ZiyaraBooking
+    // account does not get them from any clinic that holds a record linked to that account.
+    if (
+      this.patientPrefs &&
+      this.isAppointmentReminder(notification) &&
+      (await this.patientPrefs.declinesReminders(tenantId, customer.id))
+    ) {
+      return this.permanent(
+        tenantId,
+        notification,
+        channel,
+        'patient turned appointment reminders off',
+        { skipReason: 'PATIENT_PREF' },
       );
     }
 
@@ -883,6 +904,14 @@ export class NotificationDispatchService {
    *    (never a late reminder, FR-M005).
    * `null` = fine to send.
    */
+  /** A Settings -> Reminders row, or the rule library's 24-hour reminder. */
+  private isAppointmentReminder(notification: ScheduledNotification): boolean {
+    return (
+      leadMinutesFromReminderSourceRef(notification.source_ref) !== null ||
+      notification.notification_rule?.rule_key === RULE_KEY.REMINDER_24H
+    );
+  }
+
   private async checkReminder(
     notification: ScheduledNotification,
   ): Promise<DispatchOutcome | null> {

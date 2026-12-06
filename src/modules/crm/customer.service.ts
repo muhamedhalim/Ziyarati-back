@@ -38,7 +38,9 @@ export type ConsentSource =
   | 'import'
   | 'integration'
   | 'inbound_keyword'
-  | 'unsubscribe_link';
+  | 'unsubscribe_link'
+  /** Spec 022 (T054): the patient's own choice in their ZiyaraBooking account. */
+  | 'patient_portal';
 
 /** Who/what made a write, for the consent trail. */
 export interface CustomerWriteContext {
@@ -781,6 +783,51 @@ export class CustomerService {
         source === 'inbound_keyword' ? 'inbound_keyword' : 'staff',
       );
     }
+  }
+
+  /**
+   * Spec 022 (T054) — the patient's own marketing choice for this clinic, made in their verified
+   * ZiyaraBooking account (contracts/patient-portal-api.md §Preferences). Recorded and audited like a
+   * staff change, with source `patient_portal`. It never lifts an opt-out the patient sent by reply
+   * (`opted_out_at`): that one is lifted only through the clinic's own channel. Returns whether the
+   * flag changed.
+   */
+  async setMarketingConsentFromPortal(
+    tenantId: string,
+    customerId: string,
+    optedIn: boolean,
+  ): Promise<boolean> {
+    const before = await this.customers.findOne({
+      where: { id: customerId, tenant: { id: tenantId } },
+      select: { id: true, marketing_opt_in: true, opted_out_at: true },
+    });
+    if (!before) return false;
+    if (optedIn && before.opted_out_at) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: 'You stopped messages from this clinic by reply.',
+        publicContext: { reason: 'MARKETING_STOPPED' },
+      });
+    }
+    const was = before.marketing_opt_in === true;
+    if (was === optedIn) return false;
+    await this.customers.update(
+      { id: customerId, tenant: { id: tenantId } },
+      optedIn
+        ? {
+            marketing_opt_in: true,
+            marketing_opt_in_at: new Date(),
+            marketing_opt_in_source: 'patient_portal',
+          }
+        : { marketing_opt_in: false },
+    );
+    await this.auditConsent(
+      tenantId,
+      customerId,
+      was,
+      optedIn,
+      'patient_portal',
+    );
+    return true;
   }
 
   /**

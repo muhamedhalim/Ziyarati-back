@@ -26,7 +26,7 @@ export const DEPENDENT_GENDERS = ['male', 'female'] as const;
 export type DependentGender = (typeof DEPENDENT_GENDERS)[number];
 
 /** A date of birth this century or the last, never in the future. */
-const DOB_SHAPE = /^(19|20)\d{2}-\d{2}-\d{2}$/;
+export const DOB_SHAPE = /^(19|20)\d{2}-\d{2}-\d{2}$/;
 
 const Trim = () =>
   Transform(({ value }: { value: unknown }) =>

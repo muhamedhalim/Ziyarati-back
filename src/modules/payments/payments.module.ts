@@ -198,6 +198,8 @@ import { TaxProfileService } from './tax-profile.service';
   exports: [
     PaymentService,
     InvoiceService,
+    // Spec 022 (T055): the patient portal records invoice downloads in the same trail.
+    InvoiceAuditService,
     // T095 (spec 014, US12) — AnalyticsProcessor (worker) assembles the
     // document data here, then renders it via DocumentRendererService
     // (worker-role-only) — this service itself stays constructible in

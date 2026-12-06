@@ -55,6 +55,8 @@ import { PatientTokenService } from './patient-token.service';
   ],
   exports: [
     PATIENT_ACCESS_GUARD,
+    // Spec 022 (T056): the account page returns the same profile view as `/patient/me`.
+    PatientAuthService,
     PatientOtpService,
     PatientTokenService,
     PatientCookieService,

@@ -30,7 +30,7 @@ export const DEPENDENT_EVENT = {
 
 /** Derived from the document type, never stored (data-model.md §4). */
 export type Residency = 'CITIZEN' | 'RESIDENT' | 'VISITOR';
-const RESIDENCY: Readonly<Record<IdentityDocumentType, Residency>> = {
+export const RESIDENCY: Readonly<Record<IdentityDocumentType, Residency>> = {
   NATIONAL_ID: 'CITIZEN',
   IQAMA: 'RESIDENT',
   PASSPORT: 'VISITOR',
@@ -280,7 +280,7 @@ export function maskDocument(number: string | null | undefined): string | null {
   return `******${number.slice(-4)}`;
 }
 
-function resolveDocument(
+export function resolveDocument(
   current: { number: string | null; type: IdentityDocumentType | null },
   input: {
     number?: string | null;
@@ -300,7 +300,7 @@ function resolveDocument(
 }
 
 /** US4 scenario 1: a Saudi national uses a National ID; a National ID is a Saudi national's. */
-function assertNationalityMatchesDocument(
+export function assertNationalityMatchesDocument(
   nationality: string | null,
   type: IdentityDocumentType | null,
 ): void {

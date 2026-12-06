@@ -47,6 +47,9 @@ export interface PatientProfile {
   nationalityCode: string | null;
   preferredLocale: string | null;
   hasNationalId: boolean;
+  /** Spec 022 (T056): the identity document's type, and `******` + its last four — never the number. */
+  documentType: string | null;
+  documentMasked: string | null;
   createdAt: Date;
 }
 
@@ -189,6 +192,8 @@ export class PatientAuthService {
       nationalityCode: p.nationality_code ?? null,
       preferredLocale: p.preferred_locale ?? null,
       hasNationalId: !!p.national_id,
+      documentType: p.national_id ? (p.national_id_type ?? null) : null,
+      documentMasked: p.national_id ? `******${p.national_id.slice(-4)}` : null,
       createdAt: p.created_at,
     };
   }

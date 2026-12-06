@@ -87,7 +87,7 @@ const isUuid = (value: string): boolean => UUID_RE.test(value.trim());
  * `MARKETPLACE_LISTING_APPROVAL_ENFORCED` is off. A function, not a constant, so the flag is read
  * per query.
  */
-const eligibleClinic = (): string => `t.approval_status = 'APPROVED'
+export const eligibleClinic = (): string => `t.approval_status = 'APPROVED'
    AND t.is_active = true
    AND t.deleted_at IS NULL
    AND COALESCE(ts.public_booking_enabled, false) = true

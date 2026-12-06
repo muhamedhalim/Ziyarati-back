@@ -278,6 +278,10 @@
     "modules/nphies/test-support/nphies-test-cleanup.ts": {
       "table": 1
     },
+    "modules/patient-portal/favorites.service.ts": {
+      "eligibleClinic()": 4,
+      "providerIdentityColumns('sp')": 1
+    },
     "modules/patient-queue/patient-queue.service.ts": {
       "terminal": 2
     },

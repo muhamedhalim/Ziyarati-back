@@ -117,6 +117,11 @@ export const NOT_REACHED: ReadonlyArray<{ table: string; reason: string }> = [
     reason:
       'Family members a marketplace patient books for (spec 022): patient-side data with no clinic; a clinic only holds the customers rows created when one is booked there, and those are offboarded with the clinic.',
   },
+  {
+    table: 'patient_communication_preferences',
+    reason:
+      "A marketplace patient's own reminder and channel choices (spec 022): they belong to the patient, not to a clinic, and go with the account.",
+  },
 ];
 
 const TENANT_COLUMNS = new Set(['tenant_id', 'tenantId']);

@@ -8,6 +8,8 @@ import {
   DeleteDateColumn,
 } from 'typeorm';
 
+import { encryptedFieldTransformer } from '../../common/crypto/field-cipher.registry';
+
 export const PATIENT_STATUSES = ['ACTIVE', 'DEACTIVATED'] as const;
 export type PatientStatus = (typeof PATIENT_STATUSES)[number];
 
@@ -61,8 +63,12 @@ export class Patient {
   @Column({ type: 'char', length: 2, nullable: true })
   nationality_code?: string | null;
 
-  /** FieldEncryptionService envelope; never returned unmasked. */
-  @Column({ type: 'text', nullable: true })
+  /** FieldEncryptionService envelope; never returned unmasked (spec 022 T056 writes it). */
+  @Column({
+    type: 'text',
+    nullable: true,
+    transformer: encryptedFieldTransformer,
+  })
   national_id?: string | null;
 
   @Column({ type: 'varchar', length: 16, nullable: true })

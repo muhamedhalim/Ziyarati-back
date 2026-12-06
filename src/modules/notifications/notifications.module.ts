@@ -1,3 +1,4 @@
+import { PatientPreferenceGate } from './patient-preference-gate.service';
 import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
@@ -124,6 +125,8 @@ import { EmailChannelProvider } from './channels/email-channel.provider';
     InternalNotificationController,
   ],
   providers: [
+    // Spec 022 (T054): the patient's own reminder switch, read by the dispatcher.
+    PatientPreferenceGate,
     NotificationTemplateService,
     NotificationRuleService,
     NotificationRuleLibraryService,

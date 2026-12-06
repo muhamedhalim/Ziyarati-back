@@ -1251,4 +1251,70 @@ describe('CustomerService', () => {
       expect(Array.isArray(arg.where)).toBe(false);
     });
   });
+
+  // Spec 022 (T054): the patient's own marketing choice from their ZiyaraBooking account.
+  describe('setMarketingConsentFromPortal', () => {
+    it('grants with source patient_portal and a timestamp', async () => {
+      customers.findOne.mockResolvedValueOnce({
+        id: 'c-1',
+        marketing_opt_in: false,
+        opted_out_at: null,
+      });
+      await expect(
+        service.setMarketingConsentFromPortal(TENANT, 'c-1', true),
+      ).resolves.toBe(true);
+      expect(customers.update).toHaveBeenCalledWith(
+        { id: 'c-1', tenant: { id: TENANT } },
+        expect.objectContaining({
+          marketing_opt_in: true,
+          marketing_opt_in_source: 'patient_portal',
+          marketing_opt_in_at: expect.any(Date),
+        }),
+      );
+    });
+
+    it('withdraws without touching the last grant date', async () => {
+      customers.findOne.mockResolvedValueOnce({
+        id: 'c-1',
+        marketing_opt_in: true,
+        opted_out_at: null,
+      });
+      await service.setMarketingConsentFromPortal(TENANT, 'c-1', false);
+      expect(customers.update).toHaveBeenCalledWith(
+        { id: 'c-1', tenant: { id: TENANT } },
+        { marketing_opt_in: false },
+      );
+    });
+
+    it('never lifts an opt-out sent by reply', async () => {
+      customers.findOne.mockResolvedValueOnce({
+        id: 'c-1',
+        marketing_opt_in: false,
+        opted_out_at: new Date(),
+      });
+      await expect(
+        service.setMarketingConsentFromPortal(TENANT, 'c-1', true),
+      ).rejects.toMatchObject({
+        publicContext: { reason: 'MARKETING_STOPPED' },
+      });
+      expect(customers.update).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing when the answer is unchanged or the record is gone', async () => {
+      customers.findOne
+        .mockResolvedValueOnce({
+          id: 'c-1',
+          marketing_opt_in: true,
+          opted_out_at: null,
+        })
+        .mockResolvedValueOnce(null);
+      await expect(
+        service.setMarketingConsentFromPortal(TENANT, 'c-1', true),
+      ).resolves.toBe(false);
+      await expect(
+        service.setMarketingConsentFromPortal(TENANT, 'c-2', true),
+      ).resolves.toBe(false);
+      expect(customers.update).not.toHaveBeenCalled();
+    });
+  });
 });

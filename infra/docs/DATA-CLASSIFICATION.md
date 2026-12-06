@@ -30,13 +30,13 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 233. A table counts under every class it can hold.
+Tables classified: 236. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
 | D0 | 6 |
 | D1 | 77 |
-| D2 | 74 |
+| D2 | 77 |
 | D3 | 7 |
 | D4 | 33 |
 | D5 | 46 |
@@ -94,6 +94,9 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `patient_sessions` | D6 | patient | Hashed marketplace patient refresh tokens (spec 022) |
 | `patient_dependents` | D2 | patient | Family members a marketplace patient books for; encrypted national id (spec 022) |
 | `patient_customer_links` | D2 | patient | Links a marketplace account to its clinic patient records (spec 022) |
+| `patient_favorites` | D2 | patient | Clinics and doctors a marketplace patient saved (spec 022) |
+| `patient_communication_preferences` | D2 | patient | A marketplace patient's reminder, recall and channel choices (spec 022) |
+| `patient_consent_events` | D2 | patient | Append-only consents a marketplace patient gave or withdrew, with the wording version (spec 022) |
 | `roles` | D1 | - | Roles |
 | `permissions` | D1 | - | Permission catalogue |
 | `role_permissions` | D1 | - | Role to permission mapping |
