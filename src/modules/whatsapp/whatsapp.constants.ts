@@ -54,6 +54,16 @@ export const WHATSAPP_TEMPLATE_VARIABLE_SOURCE = {
    * never a name: Meta appends exactly this to the button's fixed base.
    */
   RESCHEDULE_TOKEN: 'reschedule_token',
+  /**
+   * Spec 022 (T064) — the ZiyaraBooking review page for the completed visit the
+   * message is about (`{MARKETPLACE_PUBLIC_URL}/review/<secret>`). Issued at send
+   * time, only for review-request / `appointment.completed` messages, only for an
+   * eligible visit. The link describes the visit; writing the review still needs
+   * the patient's own phone sign-in.
+   */
+  REVIEW_URL: 'review_url',
+  /** The opaque secret of the review link, for a dynamic URL button `https://…/review/{{1}}`. */
+  REVIEW_TOKEN: 'review_token',
 } as const;
 
 /**

@@ -405,7 +405,8 @@ export class WhatsappTemplateService {
       // must never be written into a link, and the token must never be printed
       // as message text.
       const isSecureLink =
-        source === WHATSAPP_TEMPLATE_VARIABLE_SOURCE.RESCHEDULE_TOKEN;
+        source === WHATSAPP_TEMPLATE_VARIABLE_SOURCE.RESCHEDULE_TOKEN ||
+        source === WHATSAPP_TEMPLATE_VARIABLE_SOURCE.REVIEW_TOKEN;
       if (isButton !== isSecureLink) {
         throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
           message: isButton

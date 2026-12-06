@@ -31,11 +31,47 @@ export const LINK_CAPABLE_TRIGGERS = [
 export const LINK_VARIABLE = {
   CANCEL: 'cancelUrl',
   RESCHEDULE: 'rescheduleUrl',
+  /** Spec 022 (T064) — ZiyaraBooking review page for a completed visit. */
+  REVIEW: 'reviewUrl',
 } as const;
 export type LinkVariable = (typeof LINK_VARIABLE)[keyof typeof LINK_VARIABLE];
 
 /** The trigger of a Settings → Reminders row (see ReminderSchedulerService). */
 const REMINDER_TRIGGER = 'appointment.reminder';
+
+/**
+ * The trigger of a post-visit review request row (see ReviewRequestListener,
+ * `source_ref` `review-request:{appointmentId}:{minutes}`). It has no rule.
+ */
+export const REVIEW_REQUEST_TRIGGER = 'appointment.review_request';
+
+/**
+ * Spec 022 (T064) — the only messages that may carry a review link: the
+ * post-visit review request, and a clinic rule on `appointment.completed`.
+ * Unlike cancel / reschedule, a message with no trigger (staff- or
+ * workflow-scheduled) may NOT carry one: a review link is only ever offered
+ * about a visit that just ended.
+ */
+export const REVIEW_LINK_TRIGGERS = [
+  REVIEW_REQUEST_TRIGGER,
+  'appointment.completed',
+] as const;
+
+export function triggerSupportsReviewLink(trigger?: string | null): boolean {
+  return (
+    !!trigger && (REVIEW_LINK_TRIGGERS as readonly string[]).includes(trigger)
+  );
+}
+
+/** Can this trigger carry this particular link? */
+export function triggerSupportsLink(
+  trigger: string | null | undefined,
+  link: LinkVariable,
+): boolean {
+  return link === LINK_VARIABLE.REVIEW
+    ? triggerSupportsReviewLink(trigger)
+    : triggerSupportsLinks(trigger);
+}
 
 /**
  * `null`/`undefined` = a message with no rule (scheduled by staff through the
@@ -56,6 +92,8 @@ export function triggerOfRow(row: {
     return row.notification_rule.trigger_event;
   if (row.source_ref?.startsWith('appointment-reminder:'))
     return REMINDER_TRIGGER;
+  if (row.source_ref?.startsWith('review-request:'))
+    return REVIEW_REQUEST_TRIGGER;
   return null;
 }
 
@@ -83,6 +121,9 @@ const SOURCE_TO_LINK: Record<string, LinkVariable> = {
   [SRC.RESCHEDULE_URL]: LINK_VARIABLE.RESCHEDULE,
   // A link button carries only the secret of the reschedule link.
   [SRC.RESCHEDULE_TOKEN]: LINK_VARIABLE.RESCHEDULE,
+  [SRC.REVIEW_URL]: LINK_VARIABLE.REVIEW,
+  // A link button carries only the secret of the review link.
+  [SRC.REVIEW_TOKEN]: LINK_VARIABLE.REVIEW,
 };
 
 /** Placeholder names a free-text (email) body may use for a link. */
@@ -91,6 +132,8 @@ const TEXT_LINK_NAMES: Record<string, LinkVariable> = {
   cancelUrl: LINK_VARIABLE.CANCEL,
   reschedule_url: LINK_VARIABLE.RESCHEDULE,
   rescheduleUrl: LINK_VARIABLE.RESCHEDULE,
+  review_url: LINK_VARIABLE.REVIEW,
+  reviewUrl: LINK_VARIABLE.REVIEW,
 };
 const TEXT_PLACEHOLDER =
   /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}|\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
@@ -132,11 +175,12 @@ export function linksInWhatsappTemplate(
 
 /** Human wording for an error message, e.g. "cancel link, reschedule link". */
 export function describeLinks(links: Iterable<LinkVariable>): string {
-  return [...links]
-    .map((l) =>
-      l === LINK_VARIABLE.CANCEL ? 'cancel link' : 'reschedule link',
-    )
-    .join(', ');
+  const words: Record<LinkVariable, string> = {
+    [LINK_VARIABLE.CANCEL]: 'cancel link',
+    [LINK_VARIABLE.RESCHEDULE]: 'reschedule link',
+    [LINK_VARIABLE.REVIEW]: 'review link',
+  };
+  return [...links].map((l) => words[l]).join(', ');
 }
 
 /**
@@ -149,16 +193,24 @@ export function assertTriggerCanCarryLinks(
   trigger: string | null | undefined,
   links: ReadonlySet<LinkVariable>,
 ): void {
-  if (links.size === 0 || !trigger || triggerSupportsLinks(trigger)) return;
+  if (links.size === 0 || !trigger) return;
+  const unsupported = [...links].filter(
+    (l) => !triggerSupportsLink(trigger, l),
+  );
+  if (unsupported.length === 0) return;
+  const review = unsupported.includes(LINK_VARIABLE.REVIEW);
+  const supported = review ? REVIEW_LINK_TRIGGERS : LINK_CAPABLE_TRIGGERS;
   throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
     message:
-      `This message uses a ${describeLinks(links)}, which "${trigger}" messages cannot carry. ` +
-      `Cancel / reschedule links are only available for: ${LINK_CAPABLE_TRIGGERS.join(', ')}.`,
+      `This message uses a ${describeLinks(unsupported)}, which "${trigger}" messages cannot carry. ` +
+      (review
+        ? `Review links are only available for: ${REVIEW_LINK_TRIGGERS.join(', ')}.`
+        : `Cancel / reschedule links are only available for: ${LINK_CAPABLE_TRIGGERS.join(', ')}.`),
     publicContext: {
       reason: 'LINK_NOT_SUPPORTED_FOR_TRIGGER',
       trigger,
-      links: [...links],
-      supportedTriggers: [...LINK_CAPABLE_TRIGGERS],
+      links: unsupported,
+      supportedTriggers: [...supported],
     },
   });
 }

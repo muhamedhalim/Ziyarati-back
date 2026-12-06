@@ -443,6 +443,25 @@ describe('WhatsappTemplateService — drafts, submit, resubmit, mapping rules', 
       ).resolves.toBeDefined();
     });
 
+    it('spec 022 T064: the review token is a secure link too — button only, never message text', async () => {
+      rowIs(confirmation());
+      await expect(
+        service.setVariableMapping(TENANT, 'tpl-1', {
+          '1': 'patient_first_name',
+          button_0: 'review_token',
+        }),
+      ).resolves.toBeDefined();
+      rowIs(confirmation());
+      await expect(
+        service.setVariableMapping(TENANT, 'tpl-1', { '1': 'review_token' }),
+      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+      // The full review URL is message text, so it can never fill a button.
+      rowIs(confirmation());
+      await expect(
+        service.setVariableMapping(TENANT, 'tpl-1', { button_0: 'review_url' }),
+      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+    });
+
     it('refuses to print the reschedule token as message text', async () => {
       rowIs(confirmation());
       await expect(

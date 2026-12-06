@@ -47,6 +47,8 @@ const TEXT_PLACEHOLDER_SOURCES: Record<string, WhatsappTemplateVariableSource> =
     cancelUrl: SRC.CANCEL_URL,
     reschedule_url: SRC.RESCHEDULE_URL,
     rescheduleUrl: SRC.RESCHEDULE_URL,
+    review_url: SRC.REVIEW_URL,
+    reviewUrl: SRC.REVIEW_URL,
   };
 
 /** `{{name}}` (always a placeholder) or `{name}` (a placeholder only when known). */
@@ -262,7 +264,12 @@ export class NotificationVariableResolver {
       case SRC.PATIENT_FIRST_NAME:
         return this.clean(ctx.customer.full_name)?.split(' ')[0];
       case SRC.RESCHEDULE_TOKEN:
-        return this.tokenOf(ctx.supplied['rescheduleUrl']);
+        return this.tokenOf(
+          ctx.supplied['rescheduleUrl'],
+          'appointment-action',
+        );
+      case SRC.REVIEW_TOKEN:
+        return this.tokenOf(ctx.supplied['reviewUrl'], 'review');
       case SRC.CLINIC_NAME:
         return this.clean(ctx.clinicName);
       case SRC.BRANCH_NAME:
@@ -279,6 +286,9 @@ export class NotificationVariableResolver {
         return this.clean(ctx.supplied['cancelUrl']);
       case SRC.RESCHEDULE_URL:
         return this.clean(ctx.supplied['rescheduleUrl']);
+      // Spec 022 (T064): issued per message, only for an eligible completed visit.
+      case SRC.REVIEW_URL:
+        return this.clean(ctx.supplied['reviewUrl']);
       default:
         return undefined;
     }
@@ -350,13 +360,17 @@ export class NotificationVariableResolver {
   }
 
   /**
-   * The secret at the end of an issued `…/appointment-action/<secret>` link —
-   * what a dynamic URL button appends to its fixed base. Anything that is not
-   * that exact shape yields nothing (the send is then blocked), so a stray
-   * value can never be turned into a path suffix.
+   * The secret at the end of an issued `…/<segment>/<secret>` link
+   * (`appointment-action` or `review`) — what a dynamic URL button appends to
+   * its fixed base. Anything that is not that exact shape yields nothing (the
+   * send is then blocked), so a stray value can never be turned into a path
+   * suffix.
    */
-  private tokenOf(url: unknown): string | undefined {
-    const match = /\/appointment-action\/([A-Za-z0-9_-]{16,200})\/?$/.exec(
+  private tokenOf(
+    url: unknown,
+    segment: 'appointment-action' | 'review',
+  ): string | undefined {
+    const match = new RegExp(`/${segment}/([A-Za-z0-9_-]{16,200})/?$`).exec(
       String(url ?? ''),
     );
     return match?.[1];

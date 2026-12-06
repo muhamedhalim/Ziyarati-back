@@ -1166,6 +1166,8 @@ export class NotificationDispatchService {
     };
     delete out[LINK_VARIABLE.CANCEL];
     delete out[LINK_VARIABLE.RESCHEDULE];
+    // Spec 022 (T064): a review link is only ever the one issued for THIS send.
+    delete out[LINK_VARIABLE.REVIEW];
     return out;
   }
 
