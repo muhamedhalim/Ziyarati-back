@@ -153,8 +153,9 @@ export class WafeqSimulator {
   }
 
   private route(r: SimulatorRequest): { status: number; body?: unknown } {
+    // As Wafeq answers (observed against simulation, 2026-12-07): a 403, not a 401.
     if (r.headers.authorization !== `Api-Key ${this.apiKey}`) {
-      return { status: 401, body: { detail: 'Invalid API key.' } };
+      return denied('Invalid API key');
     }
     if (r.headers['x-zatca-environment'] !== 'simulation') {
       return denied('Environment header is missing or invalid');
@@ -172,6 +173,11 @@ export class WafeqSimulator {
     let m = /^\/zatca\/connected-accounts\/([^/]+)\/$/.exec(r.path);
     if (m) return found(this.accounts.get(m[1]));
 
+    // Every clinic call names its account; Wafeq refuses one it does not know with a 403.
+    if (account !== undefined && !this.accounts.has(account)) {
+      return denied(`Connected account with id ${account} does not exist`);
+    }
+
     if (r.path.startsWith('/zatca/devices/'))
       return this.routeDevices(r, account);
 
@@ -179,7 +185,7 @@ export class WafeqSimulator {
       r.path,
     );
     if (m) return this.routeDocuments(r, account, m[1], m[2]);
-    return { status: 404, body: { detail: 'Not found.' } };
+    return notFound();
   }
 
   private routeDevices(r: SimulatorRequest, account: string) {
@@ -399,12 +405,19 @@ function page(results: unknown[], r: SimulatorRequest) {
 }
 
 const ok = (body: unknown) => ({ status: 200, body });
-const found = (body: unknown) =>
-  body ? ok(body) : { status: 404, body: { detail: 'Not found.' } };
-const denied = (detail: string) => ({
-  status: 403,
-  body: { attr: null, code: 'permission_denied', detail },
+/** Wafeq's error envelope, as its simulation returns it (observed 2026-12-07). */
+const clientError = (status: number, code: string, detail: string) => ({
+  status,
+  body: {
+    type: 'client_error',
+    errors: [{ code, detail, attr: null }],
+    metadata: {},
+  },
 });
+const notFound = () => clientError(404, 'not_found', 'Not found.');
+const found = (body: unknown) => (body ? ok(body) : notFound());
+const denied = (detail: string) =>
+  clientError(403, 'permission_denied', detail);
 const invalid = (attr: string, code: string, detail: string) => ({
   status: 400,
   body: { type: 'validation_error', errors: [{ attr, code, detail }] },

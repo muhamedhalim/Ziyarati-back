@@ -69,17 +69,21 @@ export function classifyRefusal(
       return { kind: 'BLOCKED', reason: 'PROVIDER_AUTH' };
     case 402:
       return { kind: 'BLOCKED', reason: 'PAYMENT_REQUIRED' };
-    case 403:
-      // Wafeq answers a bad or missing key with 403 `permission_denied` too (observed
-      // 2026-12-07: "Invalid API key"); "No active device found" is the other 403.
+    case 403: {
+      // Wafeq answers three different problems with 403 `permission_denied` (observed against
+      // simulation 2026-12-07): "Invalid API key", "Connected account with id … does not exist"
+      // and "No active device found". Only the wording tells them apart.
+      const said = (pattern: RegExp) =>
+        response.errors.some((e) => pattern.test(e.detail ?? ''));
       return {
         kind: 'BLOCKED',
-        reason: response.errors.some((e) =>
-          /api key|authorization|token/i.test(e.detail ?? ''),
-        )
+        reason: said(/api key|authorization|token/i)
           ? 'PROVIDER_AUTH'
-          : 'PERMISSION_DENIED',
+          : said(/connected account\b.*\bdoes not exist/i)
+            ? 'PROVIDER_NOT_FOUND'
+            : 'PERMISSION_DENIED',
       };
+    }
     case 404:
       return { kind: 'BLOCKED', reason: 'PROVIDER_NOT_FOUND' };
     case 429:

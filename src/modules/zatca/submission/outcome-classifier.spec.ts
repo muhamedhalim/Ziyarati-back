@@ -39,6 +39,32 @@ describe('classifyReport', () => {
     });
   });
 
+  it('says the provider no longer knows the account, rather than blaming the device', () => {
+    // Wording observed from Wafeq simulation on 2026-12-07 for an unknown connected account,
+    // on devices, documents, validate and download alike.
+    const goneAccount = response(403, {
+      errors: [
+        {
+          code: 'permission_denied',
+          detail:
+            'Connected account with id 87a66192-52e3-4f93-b69e-59af8d66a73f does not exist',
+        },
+      ],
+    });
+    expect(classifyReport(goneAccount)).toEqual({
+      kind: 'BLOCKED',
+      reason: 'PROVIDER_NOT_FOUND',
+    });
+    // And a retrieve of an unknown id (also observed): 404 `not_found`.
+    const missing = response(404, {
+      errors: [{ code: 'not_found', detail: 'Not found.' }],
+    });
+    expect(classifyReport(missing)).toEqual({
+      kind: 'BLOCKED',
+      reason: 'PROVIDER_NOT_FOUND',
+    });
+  });
+
   it.each<[string, WafeqResponse<WafeqDocumentDetail>, string]>([
     ['201 REPORTED', response(201, {}, 'REPORTED'), 'REPORTED'],
     ['201 QUEUED', response(201, {}, 'QUEUED'), 'SUBMITTED'],

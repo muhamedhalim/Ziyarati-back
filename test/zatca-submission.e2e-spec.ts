@@ -695,6 +695,24 @@ describe('ZATCA documents (e2e, against the Wafeq simulator)', () => {
       expect(reportsOf(document.id)).toHaveLength(0);
     });
 
+    it('stops, blaming the account and not the device, when the provider no longer knows it', async () => {
+      const owner = await clinic('zd-gone');
+      const document = await owed(owner);
+      const account = [...sim.accounts.values()].find(
+        (a) => a.tax_registration_number === owner.vat,
+      )!;
+      sim.accounts.delete(account.id);
+      try {
+        await expect(run(owner, document.id)).resolves.toBe('BLOCKED');
+      } finally {
+        sim.accounts.set(account.id, account);
+      }
+      expect((await reload(document.id)).status_reason).toBe(
+        'PROVIDER_NOT_FOUND',
+      );
+      expect(reportsOf(document.id)).toHaveLength(0);
+    });
+
     it('refuses to file under a taxpayer that did not issue the invoice', async () => {
       const owner = await clinic('zd-trn');
       const document = await owed(owner);
