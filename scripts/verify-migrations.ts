@@ -2086,7 +2086,16 @@ async function verify(ds: DataSource) {
     // up → down (forced, the data is throwaway) → up: everything comes back, once.
     process.env.FINANCE_MIGRATION_FORCE_DOWN = 'true';
     try {
-      // Compensation (slice 6), cash close (slice 5) and Expenses (slice 4) hold FKs into the treasury tables: they go first.
+      // Cash register shifts, compensation (slice 6), cash close (slice 5) and Expenses (slice 4) hold FKs into
+      // the treasury tables: they go first, newest first.
+      await revert('CashRegisterShifts1730191300000');
+      check(
+        'CashRegisterShifts down removes its table, treasury_movements.shiftId and its three permissions',
+        (await q(`SELECT 1 FROM information_schema.tables WHERE table_name = 'cash_register_shifts'`)).length === 0 &&
+          (await q(`SELECT 1 FROM information_schema.columns WHERE table_name = 'treasury_movements' AND column_name = 'shiftId'`))
+            .length === 0 &&
+          (await q(`SELECT 1 FROM permissions WHERE slug LIKE 'cash_shift.%'`)).length === 0,
+      );
       await revert('Compensation1730185800000');
       await revert('CashClose1730185700000');
       await revert('Expenses1730185600000');
@@ -2116,6 +2125,12 @@ async function verify(ds: DataSource) {
             `SELECT 1 FROM pg_constraint WHERE conname IN ('FK_refunds_treasury_account','FK_tenant_finance_settings_default_bank')`,
           )
         ).length === 2,
+    );
+    check(
+      'CashRegisterShifts re-applied; second up is idempotent (table, shift FK, three permissions)',
+      (await q(`SELECT 1 FROM information_schema.tables WHERE table_name = 'cash_register_shifts'`)).length === 1 &&
+        (await q(`SELECT 1 FROM pg_constraint WHERE conname = 'FK_treasury_movements_shift'`)).length === 1 &&
+        (await q(`SELECT 1 FROM permissions WHERE slug LIKE 'cash_shift.%'`)).length === 3,
     );
   }
 
