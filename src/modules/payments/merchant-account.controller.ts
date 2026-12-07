@@ -84,7 +84,16 @@ export class MerchantAccountController {
     const tenantId = this.ctx.requireTenantId();
     // The merchant account is the CLINIC's financial onboarding (spec 018, R15 /
     // FR-071): a branch-restricted caller holding `payments.read` must not see it.
-    if ((await this.branchScope.resolveCurrent(tenantId)).branchIds !== null) {
+    // Nor may the front desk: a cash-register operator without `payments.manage` reads
+    // transactions, never the clinic's payment settings.
+    const permissions = this.ctx.getUser()?.permissions ?? [];
+    const frontDesk =
+      permissions.includes(PERMISSION.CASH_SHIFT_OPERATE) &&
+      !permissions.includes(PERMISSION.PAYMENTS_MANAGE);
+    if (
+      frontDesk ||
+      (await this.branchScope.resolveCurrent(tenantId)).branchIds !== null
+    ) {
       throw new AppError(ErrorCode.NOT_FOUND, {
         message: 'Merchant account not found',
       });

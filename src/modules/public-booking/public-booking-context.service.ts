@@ -21,9 +21,8 @@ import {
   clinicIsMarketplaceApproved,
 } from '../public-discovery/public-eligibility';
 import {
-  compatibleWithServicesSql,
   eligibleProviderSql,
-  explicitlyAssignedServicesSql,
+  configuredServicesSql,
 } from '../staff/provider-eligibility.sql';
 import { professionalTitleLabelSql } from '../../entities/Staff/professional-title.enum';
 
@@ -694,9 +693,8 @@ export class PublicBookingContextService {
   }
 
   /**
-   * 422 `PROVIDER_NOT_COMPATIBLE` unless the doctor belongs to the clinic, holds a classification
-   * covering the services, and has each of them EXPLICITLY assigned (`staff_services`). No
-   * "unassigned = unrestricted" fallback on the public surfaces.
+   * 422 `PROVIDER_NOT_COMPATIBLE` unless the doctor belongs to the clinic and each service is
+   * configured for them (`configuredServicesSql`) — the same rule that listed them.
    */
   private async assertDoctorAssigned(
     tenantId: string,
@@ -707,8 +705,7 @@ export class PublicBookingContextService {
     const rows: unknown[] = await this.dataSource.query(
       `SELECT 1 FROM staff_profiles sp
         WHERE sp.id = $1::uuid AND sp."tenantId" = $2::uuid AND sp.deleted_at IS NULL
-          AND ${compatibleWithServicesSql('sp', '$3::uuid[]')}
-          AND ${explicitlyAssignedServicesSql('sp', '$3::uuid[]')}
+          AND ${configuredServicesSql('sp', '$3::uuid[]')}
         LIMIT 1`,
       [staffId, tenantId, serviceIds],
     );

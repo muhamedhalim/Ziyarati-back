@@ -60,7 +60,7 @@ function build() {
       (
         _t: string,
         _b: string,
-        filter: { serviceIds?: string[]; assignedOnly?: boolean } = {},
+        filter: { serviceIds?: string[]; configuredOnly?: boolean } = {},
       ) =>
         Promise.resolve(
           Object.keys(assigned)
@@ -197,7 +197,7 @@ describe('doctor-first selection (POST /public/booking/select/doctor)', () => {
     expect(discovery.listBranchDoctors).toHaveBeenCalledWith(
       TENANT,
       'branch-1',
-      { serviceIds: [SVC_A], assignedOnly: true },
+      { serviceIds: [SVC_A], configuredOnly: true },
     );
     expect(bookingContext.patchSelection).toHaveBeenCalledWith(
       TENANT,
@@ -247,7 +247,7 @@ describe('service after a doctor (POST /public/booking/select/service)', () => {
     expect(discovery.listBranchDoctors).toHaveBeenCalledWith(
       TENANT,
       'branch-1',
-      { serviceIds: [SVC_A], assignedOnly: true },
+      { serviceIds: [SVC_A], configuredOnly: true },
     );
     expect(bookingContext.patchSelection).toHaveBeenCalledWith(TENANT, CONV, {
       selectedServiceIds: [SVC_A],
@@ -282,7 +282,7 @@ describe('doctor list scope (GET /public/booking/doctors)', () => {
     expect(discovery.listBranchDoctors).toHaveBeenCalledWith(
       TENANT,
       'branch-1',
-      { serviceIds: [SVC_B], assignedOnly: true },
+      { serviceIds: [SVC_B], configuredOnly: true },
     );
   });
 

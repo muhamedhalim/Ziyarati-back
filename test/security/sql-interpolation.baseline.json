@@ -513,8 +513,7 @@
       "clinicIsMarketplaceApproved()": 4,
       "eligibleProviderSql('sp')": 1,
       "professionalTitleLabelSql('sp')": 1,
-      "compatibleWithServicesSql('sp', '$3::uuid[]')": 1,
-      "explicitlyAssignedServicesSql('sp', '$3::uuid[]')": 1
+      "configuredServicesSql('sp', '$3::uuid[]')": 1
     },
     "modules/public-discovery/provider-projection.ts": {
       "pattern": 1,
@@ -524,25 +523,23 @@
       "blankSql('s.description')": 1,
       "blankSql('sp.bio')": 1,
       "branches": 1,
-      "categorySelectedSql()": 3,
-      "compatibleWithServicesSql('stf2', 'ARRAY[$1]::uuid[]')": 1,
+      "categorySelectedSql()": 5,
       "effectivePriceSql('s')": 7,
       "effectivePriceSql('services')": 3,
       "eligibleClinic()": 26,
       "eligibleProviderSql('sf')": 2,
-      "eligibleProviderSql('sp')": 11,
-      "eligibleProviderSql('stf2')": 1,
+      "eligibleProviderSql('sp')": 12,
       "isUuid(trimmed) ? 't.id = $1::uuid' : 't.slug = $1'": 2,
       "professionalTitleLabelSql('sp')": 1,
       "providerIdentityColumns('sf')": 1,
-      "providerIdentityColumns('sp')": 6,
-      "providerIdentityColumns('stf2')": 1,
+      "providerIdentityColumns('sp')": 7,
       "scoped.clause": 1,
       "where": 2,
       "staff": 2,
       "eligibleProviderSql('ds_sp')": 1,
-      "compatibleWithServicesSql('ds_sp', 'ARRAY[s.id]')": 1,
-      "doctorScope": 1
+      "doctorScope": 1,
+      "configuredServicesSql('ds_sp', 'ARRAY[s.id]')": 1,
+      "configuredServicesSql('sp', 'ARRAY[s.id]')": 2
     },
     "modules/public-discovery/public-eligibility.ts": {
       "alias": 1
@@ -589,7 +586,8 @@
       "categoryId": 1,
       "offerableServiceSql('pa_s', 'pa_c', 'pa_p')": 1,
       "serviceIds": 3,
-      "sp": 16
+      "sp": 18,
+      "compatibleWithServicesSql(sp, serviceIds)": 1
     },
     "modules/staff/provider-eligibility.ts": {
       "assignedServicesCoverSql('sp', '$3::uuid[]')": 1,

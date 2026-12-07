@@ -28,10 +28,10 @@ export async function linkClassification(
 }
 
 /**
- * Assigns services to a provider — the explicit `staff_services` link the clinic configures
- * (`PUT /staff/:id/services`). The public booking surfaces offer and book ONLY assigned services, with
- * no "unassigned = unrestricted" fallback, so a fixture that inserts a doctor directly and then books
- * through them must assign the service too.
+ * Assigns services to a provider — the `staff_services` link the clinic configures
+ * (`PUT /staff/:id/services`). The public booking surfaces offer and book only what is configured: the
+ * ticked services, or with none ticked the services in the provider's classifications. A fixture that
+ * books an uncategorised service must therefore assign it.
  */
 export async function assignServices(
   ds: DataSource,

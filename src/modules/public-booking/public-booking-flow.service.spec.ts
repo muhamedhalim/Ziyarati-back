@@ -485,7 +485,7 @@ describe('spec 022 (T040) — any available doctor', () => {
       'branch-1',
       {
         serviceIds: ['svc-1'],
-        assignedOnly: true,
+        configuredOnly: true,
       },
     );
     expect(bookingContext.patchSelection).toHaveBeenCalledWith(TENANT, CONV, {

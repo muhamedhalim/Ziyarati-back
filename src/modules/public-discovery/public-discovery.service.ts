@@ -58,7 +58,7 @@ import {
 import {
   compatibleWithServicesSql,
   eligibleProviderSql,
-  explicitlyAssignedServicesSql,
+  configuredServicesSql,
 } from '../staff/provider-eligibility.sql';
 
 const UUID_RE =
@@ -117,6 +117,22 @@ const BRANCH_OFFERS_SERVICE = `(
         WHERE sp2."serviceId" = s.id AND sp2.is_active = true
      )
    )`;
+
+/**
+ * The service is offered where the provider works: not restricted by branch, or priced at one of
+ * their scheduled branches. Shared by the doctor profile and the service page, so each lists the
+ * other. Needs the `s` (services) and `sp` (staff_profiles) aliases.
+ */
+const PROVIDER_BRANCH_OFFERS_SERVICE = `(
+  NOT EXISTS (
+    SELECT 1 FROM service_prices pr
+     WHERE pr."serviceId" = s.id AND pr.is_active = true)
+  OR EXISTS (
+    SELECT 1 FROM service_prices pr
+      JOIN staff_schedules ssc ON ssc."branchId" = pr."branchId"
+       AND ssc."staffId" = sp.id AND ssc.is_active = true
+     WHERE pr."serviceId" = s.id AND pr.is_active = true)
+)`;
 
 /**
  * A service belongs to a public category when it is attached to that MAIN
@@ -924,25 +940,19 @@ export class PublicDiscoveryService {
     const params: unknown[] = [tenantId, branchId];
     let doctorScope = '';
     if (opts.staffId) {
-      // A selected doctor narrows the list to the services the clinic ASSIGNED to them in the
-      // team-member configuration (`staff_services`) — never every branch service as a fallback,
-      // so a doctor with no assignments gets an empty list. The doctor must still be a bookable
-      // provider of THIS clinic whose classification covers the service (the same predicate
-      // `select_doctor` and the booking write apply).
+      // A selected doctor narrows the list to what the clinic configured for them (see
+      // `configuredServicesSql`) — never every branch service as a fallback. They must also be a
+      // bookable provider of THIS clinic.
       params.push(opts.staffId);
       const staff = `$${params.length}::uuid`;
       doctorScope = `
-          AND EXISTS (
-            SELECT 1 FROM staff_services ds_l
-             WHERE ds_l."serviceId" = s.id AND ds_l."staffId" = ${staff}
-               AND ds_l."tenantId" = s."tenantId")
           AND EXISTS (
             SELECT 1 FROM staff_profiles ds_sp
              WHERE ds_sp.id = ${staff} AND ds_sp."tenantId" = s."tenantId"
                AND ds_sp.deleted_at IS NULL
                AND ds_sp.is_available_for_booking = true
                AND ${eligibleProviderSql('ds_sp')}
-               AND ${compatibleWithServicesSql('ds_sp', 'ARRAY[s.id]')})`;
+               AND ${configuredServicesSql('ds_sp', 'ARRAY[s.id]')})`;
     }
     const rows = await this.dataSource.query(
       `SELECT s.id, s.name, s.description, s.duration_minutes,
@@ -992,10 +1002,10 @@ export class PublicDiscoveryService {
     if (filter.serviceIds?.length) {
       params.push([...filter.serviceIds]);
       const ids = `$${params.length}::uuid[]`;
-      where += ` AND ${compatibleWithServicesSql('sp', ids)}`;
-      if (filter.assignedOnly) {
-        where += ` AND ${explicitlyAssignedServicesSql('sp', ids)}`;
-      }
+      const rule = filter.configuredOnly
+        ? configuredServicesSql
+        : compatibleWithServicesSql;
+      where += ` AND ${rule('sp', ids)}`;
     }
     where += identityFilterSql('sp', filter, params);
     const rows = await this.dataSource.query(
@@ -2145,10 +2155,14 @@ export class PublicDiscoveryService {
       // clinic.slug + slug addresses the service detail route). A service that
       // predates the slug backfill has none; that stays an honest `null`.
       this.dataSource.query(
-        `SELECT DISTINCT s.id, s.public_slug, s.name, s.duration_minutes, ${effectivePriceSql('s')} AS base_price
-           FROM staff_services stf
-           JOIN services s ON s.id = stf."serviceId" AND s.is_active = true AND s.deleted_at IS NULL
-          WHERE stf."staffId" = $1
+        `SELECT s.id, s.public_slug, s.name, s.duration_minutes, ${effectivePriceSql('s')} AS base_price
+           FROM staff_profiles sp
+           JOIN services s ON s."tenantId" = sp."tenantId" AND s.is_active = true AND s.deleted_at IS NULL
+           ${SERVICE_CATEGORY_JOINS}
+          WHERE sp.id = $1
+            AND ${categorySelectedSql()}
+            AND ${configuredServicesSql('sp', 'ARRAY[s.id]')}
+            AND ${PROVIDER_BRANCH_OFFERS_SERVICE}
           ORDER BY s.name ASC`,
         [doctor.id],
       ),
@@ -2297,8 +2311,8 @@ export class PublicDiscoveryService {
    * (a service belongs to exactly one clinic). `offerings` applies the same
    * branch-scoped-pricing rule as `searchServices()`, computed the same way
    * `marketplaceClinicDetail()` does for a single clinic's branch set.
-   * `doctors` comes from the existing `staff_services` link (D1), filtered
-   * to bookable staff.
+   * `doctors` are the bookable providers the clinic configured for the service
+   * (`configuredServicesSql`) — the inverse of the doctor profile's `services`.
    */
   async serviceDetail(clinicSlug: string, serviceSlug: string) {
     const rows = await this.dataSource.query(
@@ -2338,15 +2352,18 @@ export class PublicDiscoveryService {
         [service.tenant_id],
       ),
       this.dataSource.query(
-        `SELECT DISTINCT stf2.id, stf2.public_slug, ${providerIdentityColumns('stf2')}, u.full_name
-           FROM staff_services ss6
-           JOIN staff_profiles stf2 ON stf2.id = ss6."staffId"
-           JOIN users u ON u.id = stf2.user_id
-          WHERE ss6."serviceId" = $1
-            AND stf2.deleted_at IS NULL
-            AND stf2.is_available_for_booking = true
-            AND ${eligibleProviderSql('stf2')}
-            AND ${compatibleWithServicesSql('stf2', 'ARRAY[$1]::uuid[]')}`,
+        `SELECT sp.id, sp.public_slug, ${providerIdentityColumns('sp')}, u.full_name
+           FROM staff_profiles sp
+           JOIN users u ON u.id = sp.user_id
+           JOIN services s ON s.id = $1 AND s."tenantId" = sp."tenantId"
+           ${SERVICE_CATEGORY_JOINS}
+          WHERE sp.deleted_at IS NULL
+            AND sp.is_available_for_booking = true
+            AND ${eligibleProviderSql('sp')}
+            AND ${categorySelectedSql()}
+            AND ${configuredServicesSql('sp', 'ARRAY[s.id]')}
+            AND ${PROVIDER_BRANCH_OFFERS_SERVICE}
+          ORDER BY u.full_name`,
         [service.id],
       ),
     ]);

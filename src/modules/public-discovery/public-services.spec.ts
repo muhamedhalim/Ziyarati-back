@@ -111,7 +111,7 @@ function buildDetail(opts: {
     }
     if (sql.includes('FROM service_prices sp')) return opts.prices ?? [];
     if (sql.includes('FROM branches b')) return opts.branches ?? [];
-    if (sql.includes('FROM staff_services ss6')) return opts.doctors ?? [];
+    if (sql.includes('FROM staff_profiles sp')) return opts.doctors ?? [];
     return [];
   });
   const service = new PublicDiscoveryService({ query } as never, {} as never);

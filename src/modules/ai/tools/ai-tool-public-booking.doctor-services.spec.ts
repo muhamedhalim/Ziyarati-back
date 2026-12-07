@@ -162,7 +162,7 @@ describe('marketplace assistant — doctor-specific services', () => {
 
     expect(discovery.listBranchDoctors).toHaveBeenCalledWith('clinic', 'b1', {
       serviceIds: [SVC_A],
-      assignedOnly: true,
+      configuredOnly: true,
     });
     expect(res).toMatchObject({
       success: true,
@@ -192,7 +192,7 @@ describe('marketplace assistant — doctor-specific services', () => {
 
     expect(discovery.listBranchDoctors).toHaveBeenCalledWith('clinic', 'b1', {
       serviceIds: [SVC_A],
-      assignedOnly: true,
+      configuredOnly: true,
     });
     expect(res).toMatchObject({ success: true, doctorCleared: true });
   });

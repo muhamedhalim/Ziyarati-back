@@ -347,7 +347,9 @@ describe('Provider eligibility', () => {
       clinic.slug as string,
       service.public_slug as string,
     );
-    expect(page.doctors.map((d) => d.id)).toEqual([staff.assigned]);
+    expect(page.doctors.map((d) => d.id).sort()).toEqual(
+      [staff.assigned, staff.laserOnly, staff.skin].sort(),
+    );
     const profile = await discovery.marketplaceClinicDetail(
       clinic.slug as string,
       {},

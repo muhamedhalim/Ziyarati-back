@@ -217,7 +217,7 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
     const doctors = await this.discovery.listBranchDoctors(
       booking.tenantId,
       booking.branchId,
-      { ...filter, serviceIds: booking.serviceIds, assignedOnly: true },
+      { ...filter, serviceIds: booking.serviceIds, configuredOnly: true },
     );
     return {
       success: true,
@@ -266,7 +266,7 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
         await this.discovery.listBranchDoctors(
           booking.tenantId,
           booking.branchId,
-          { serviceIds, assignedOnly: true },
+          { serviceIds, configuredOnly: true },
         )
       ).some((d) => d.id === booking.staffId);
 
@@ -314,7 +314,7 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
         await this.discovery.listBranchDoctors(
           booking.tenantId,
           booking.branchId,
-          { serviceIds: chosenServices, assignedOnly: true },
+          { serviceIds: chosenServices, configuredOnly: true },
         )
       ).some((d) => d.id === staffId);
 

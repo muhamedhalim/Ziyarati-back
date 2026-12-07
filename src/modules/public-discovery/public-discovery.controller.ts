@@ -517,8 +517,9 @@ export class PublicDiscoveryController {
     summary: 'Service detail, clinic-scoped',
     description:
       'Contract C8. A service belongs to exactly one clinic. `offerings` applies the same ' +
-      'branch-scoped pricing rule as the search endpoint. `doctors` comes from the existing ' +
-      'staff_services link, filtered to bookable staff.',
+      'branch-scoped pricing rule as the search endpoint. `doctors` are the bookable providers ' +
+      'the clinic configured for the service: ticked for it, or with nothing ticked, holding its ' +
+      'classification.',
   })
   @ApiOkResponse({ description: 'Service detail.' })
   @Throttle(PUBLIC_DISCOVERY_SERVICE_DETAIL_THROTTLE)

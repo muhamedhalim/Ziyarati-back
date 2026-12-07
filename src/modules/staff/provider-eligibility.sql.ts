@@ -64,26 +64,6 @@ export function assignedServicesCoverSql(
            AND pa_v."serviceId" = pa_x.id)))`;
 }
 
-/**
- * Every one of `serviceIds` is EXPLICITLY assigned to the provider through the
- * team-member service configuration (`staff_services`, written by
- * `StaffService.assignServices`). Unlike {@link assignedServicesCoverSql} there is
- * no "no assignments = unrestricted" fallback: the public booking surfaces show a
- * doctor's services exactly as the clinic configured them, the same link the
- * Marketplace doctor and service pages already list.
- */
-export function explicitlyAssignedServicesSql(
-  sp: string,
-  serviceIds: string,
-): string {
-  return `NOT EXISTS (
-     SELECT 1 FROM unnest(${serviceIds}) AS px_x(id)
-      WHERE NOT EXISTS (
-        SELECT 1 FROM staff_services px_l
-         WHERE px_l."staffId" = ${sp}.id AND px_l."tenantId" = ${sp}."tenantId"
-           AND px_l."serviceId" = px_x.id))`;
-}
-
 /** Can perform ALL of these services. Non-medical providers are not classified. */
 export function compatibleWithServicesSql(
   sp: string,
@@ -92,6 +72,30 @@ export function compatibleWithServicesSql(
   return `(${sp}.is_medical_provider = false OR (
      ${classificationCoversSql(sp, serviceIds)}
      AND ${assignedServicesCoverSql(sp, serviceIds)}))`;
+}
+
+/**
+ * What the clinic CONFIGURED for a provider, as the public Marketplace and booking surfaces show it:
+ * the services ticked on their team-member page (`staff_services`), or, for a medical provider with
+ * none ticked, the services in the classifications chosen for them when they were added.
+ *
+ * Narrower than {@link compatibleWithServicesSql}: an unticked uncategorised service, or a
+ * non-medical provider with nothing ticked, is not configuration, so neither is ever listed (that
+ * would show a doctor every clinic service). Everything it admits is also compatible, so the
+ * booking write accepts it.
+ */
+export function configuredServicesSql(sp: string, serviceIds: string): string {
+  return `(${compatibleWithServicesSql(sp, serviceIds)}
+   AND NOT EXISTS (
+     SELECT 1 FROM unnest(${serviceIds}) AS px_x(id)
+      WHERE NOT EXISTS (
+        SELECT 1 FROM staff_services px_l
+         WHERE px_l."staffId" = ${sp}.id AND px_l."tenantId" = ${sp}."tenantId"
+           AND px_l."serviceId" = px_x.id)
+        AND NOT (${sp}.is_medical_provider = true AND EXISTS (
+          SELECT 1 FROM services px_s
+           WHERE px_s.id = px_x.id AND px_s."tenantId" = ${sp}."tenantId"
+             AND px_s."categoryId" IS NOT NULL))))`;
 }
 
 /**

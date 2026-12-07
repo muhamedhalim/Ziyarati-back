@@ -38,7 +38,12 @@ import { City } from '../src/entities/System&Lookup/City';
 import { Service } from '../src/entities/Services/Service';
 import { ServicePrice } from '../src/entities/Services/ServicePrice';
 import { StaffProfile } from '../src/entities/Staff/StaffProfile';
-import { assignServices, PHYSICIAN_PROFILE } from './utils/medical-profile';
+import {
+  assignServices,
+  ensureClassification,
+  linkClassification,
+  PHYSICIAN_PROFILE,
+} from './utils/medical-profile';
 import { StaffSchedule } from '../src/entities/Staff/StaffSchedule';
 import { User } from '../src/entities/Auth&RBAC/User';
 import {
@@ -685,6 +690,79 @@ describe('Public booking — deterministic HTTP path (T063, US4)', () => {
     await q(`DELETE FROM cities WHERE id = $1`, [cityId]);
     await e2e.app.close();
   }, 120_000);
+
+  it('books a classification-only doctor doctor-first, and nothing outside their configuration', async () => {
+    const clinic = await makeClinic('gamma', cityId);
+    const q = (sql: string, p: unknown[]) => e2e.dataSource.query(sql, p);
+    // The shape "Add Team Member" produces: a classification, no ticked services.
+    await q(`DELETE FROM staff_services WHERE "staffId" = $1`, [
+      clinic.staffId,
+    ]);
+    const eye = await ensureClassification(
+      e2e.dataSource,
+      clinic.tenantId,
+      'Ophthalmology',
+    );
+    await linkClassification(
+      e2e.dataSource,
+      clinic.tenantId,
+      clinic.staffId,
+      eye,
+    );
+    await q(`UPDATE services SET "categoryId" = $1 WHERE id = $2`, [
+      eye,
+      clinic.serviceId,
+    ]);
+    const dental = await ensureClassification(
+      e2e.dataSource,
+      clinic.tenantId,
+      'Dental',
+    );
+    const [filling] = await q(
+      `INSERT INTO services ("tenantId", "categoryId", public_slug, name, duration_minutes, base_price, is_active)
+       VALUES ($1, $2, $3, 'Filling', 30, 100, true) RETURNING id`,
+      [clinic.tenantId, dental, `filling-${randomUUID().slice(0, 8)}`],
+    );
+
+    const client = agent();
+    const post = (path: string, body: object) =>
+      client.post(`${API}/public/booking/${path}`).send(body);
+    await post('select/clinic', { clinicId: clinic.tenantId }).expect(200);
+    await post('select/doctor', { staffId: clinic.staffId }).expect(200);
+    const listed = await client
+      .get(`${API}/public/booking/services`)
+      .expect(200);
+    expect(JSON.stringify(listed.body)).toContain(clinic.serviceId);
+    expect(JSON.stringify(listed.body)).not.toContain(filling.id);
+    await post('select/service', { serviceIds: [clinic.serviceId] }).expect(
+      200,
+    );
+    await post('select/slot', { startAt: HTTP_SLOT_START }).expect(200);
+
+    const patient = {
+      fullName: 'Category Patient',
+      phone: `+96650${phoneTail(7)}`,
+      hasInsurance: false,
+    };
+    // The clinic then ticks a different service: the stale pair is refused at confirm...
+    await assignServices(e2e.dataSource, clinic.tenantId, clinic.staffId, [
+      filling.id,
+    ]);
+    await post('confirm', patient).expect(422);
+    // ...and once the tick is removed the classification applies again.
+    await q(`DELETE FROM staff_services WHERE "staffId" = $1`, [
+      clinic.staffId,
+    ]);
+    const confirmed = await post('confirm', patient).expect(200);
+    const [row] = await q(
+      `SELECT "tenantId", "staffId" FROM appointments WHERE id = $1`,
+      [confirmed.body.appointmentId],
+    );
+    expect(row).toEqual({
+      tenantId: clinic.tenantId,
+      staffId: clinic.staffId,
+    });
+  }, 90_000);
 
   it('walks the whole step chain over HTTP and produces the same shape as the conversational path', async () => {
     const client = agent();

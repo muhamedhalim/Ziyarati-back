@@ -251,7 +251,7 @@ export class PublicBookingFlowService {
       (
         await this.discovery.listBranchDoctors(ctx.tenantId, ctx.branchId, {
           serviceIds,
-          assignedOnly: true,
+          configuredOnly: true,
         })
       ).some((d) => d.id === ctx.staffId);
 
@@ -292,7 +292,7 @@ export class PublicBookingFlowService {
     );
     return this.discovery.listBranchDoctors(ctx.tenantId, ctx.branchId, {
       serviceIds: ctx.serviceIds,
-      assignedOnly: true,
+      configuredOnly: true,
     });
   }
 
@@ -330,7 +330,7 @@ export class PublicBookingFlowService {
       (
         await this.discovery.listBranchDoctors(ctx.tenantId, ctx.branchId, {
           serviceIds: ctx.serviceIds,
-          assignedOnly: true,
+          configuredOnly: true,
         })
       ).some((d) => d.id === staffId);
 
@@ -360,7 +360,7 @@ export class PublicBookingFlowService {
     const doctors = await this.discovery.listBranchDoctors(
       ctx.tenantId,
       ctx.branchId,
-      { serviceIds: ctx.serviceIds, assignedOnly: true },
+      { serviceIds: ctx.serviceIds, configuredOnly: true },
     );
     if (doctors.length === 0) {
       throw this.unprocessable(
@@ -629,7 +629,7 @@ export class PublicBookingFlowService {
     const doctors = await this.discovery.listBranchDoctors(
       ctx.tenantId,
       ctx.branchId,
-      { serviceIds: ctx.serviceIds, assignedOnly: true },
+      { serviceIds: ctx.serviceIds, configuredOnly: true },
     );
     return doctors.map((d) => d.id);
   }

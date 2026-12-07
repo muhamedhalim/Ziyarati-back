@@ -315,6 +315,8 @@ describe('Cash register shifts + receptionist payment access — HTTP e2e', () =
       await post(recep.token, `/invoices/${invoiceId}/document/regenerate`).expect(403);
       await post(recep.token, '/payments/merchant-account/submit', {}).expect(403);
       await get(recep.token, '/settlements').expect(403);
+      await get(recep.token, '/payments/merchant-account').expect(404);
+      await get(owner.token, '/payments/merchant-account').expect(200);
     });
 
     it('a refund of a payment that is not refundable is refused by the backend, whatever the UI shows', async () => {
