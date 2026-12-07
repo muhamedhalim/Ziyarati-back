@@ -324,7 +324,6 @@
       "refundTenantSql": 1
     },
     "modules/payments/invoice-queries.ts": {
-      "ZATCA_OF_INVOICE(`json_build_object('status', z.\"status\", 'reason', z.\"status_reason\")`)": 1,
       "column": 1,
       "(Number(page.page) - 1) * Number(page.limit)": 1,
       "(Number(query.page) - 1) * Number(query.limit)": 1,

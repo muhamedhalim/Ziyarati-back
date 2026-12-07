@@ -24,7 +24,11 @@ import {
   GLOBAL_TABLES,
   type TenantDeletionStep,
 } from '../../src/modules/data-governance/tenant-offboarding.plan';
-import { FINANCE_SPECIFIC, seedFinanceParents } from './support/finance-seed';
+import {
+  FINANCE_SEEDED_TABLES,
+  FINANCE_SPECIFIC,
+  seedFinanceParents,
+} from './support/finance-seed';
 import {
   PATIENT_PORTAL_SPECIFIC,
   seedPatientPortalParents,
@@ -202,6 +206,7 @@ async function seedBoth(): Promise<Seeded> {
     if (step.table === 'tenants' || PLATFORM_SALES.has(step.table)) continue;
     if (NPHIES_SEEDED_TABLES.has(step.table)) continue; // seeded above
     if (ZATCA_SEEDED_TABLES.has(step.table)) continue; // seeded above
+    if (FINANCE_SEEDED_TABLES.has(step.table)) continue; // seeded above
     for (const w of [a, b]) {
       try {
         // An appointment needs its own non-overlapping, well-ordered time slot.

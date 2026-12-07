@@ -77,7 +77,7 @@ describe('VisitFeedbackReadService.list', () => {
     expect(listSql).toContain('WHERE f."tenant_id" = $1');
     expect(listSql).toContain('a."tenantId" = f."tenant_id"');
     expect(listSql).toContain('c."tenantId" = f."tenant_id"');
-    expect(listParams).toEqual([TENANT]);
+    expect(listParams).toEqual([TENANT, null, 20, 0]);
     const [countSql, countParams] = query.mock.calls[1];
     expect(countSql).toContain('WHERE "tenant_id" = $1');
     expect(countParams).toEqual([TENANT]);
@@ -100,21 +100,22 @@ describe('VisitFeedbackReadService.list', () => {
 
     const [sql, params] = query.mock.calls[0];
     expect(sql).toContain('f."answer" = $2');
-    expect(params).toEqual([TENANT, 'NEEDS_IMPROVEMENT']);
+    expect(params).toEqual([TENANT, 'NEEDS_IMPROVEMENT', 20, 0]);
     expect(res.total).toBe(2);
   });
 
-  it('pages with integer LIMIT/OFFSET, clamped whatever the caller passes', async () => {
+  it('binds integer LIMIT/OFFSET, clamped whatever the caller passes', async () => {
     const { service, query } = build();
 
     await service.list(TENANT, { page: 3, limit: 10 });
-    expect(query.mock.calls[0][0]).toContain('LIMIT 10 OFFSET 20');
+    expect(query.mock.calls[0][0]).toContain('LIMIT $3 OFFSET $4');
+    expect(query.mock.calls[0][1]).toEqual([TENANT, null, 10, 20]);
 
     await service.list(TENANT, {
       page: '1; DROP TABLE x' as never,
       limit: 5000 as never,
     });
-    expect(query.mock.calls[2][0]).toContain('LIMIT 100 OFFSET 0');
+    expect(query.mock.calls[2][1]).toEqual([TENANT, null, 100, 0]);
   });
 
   it('a patient record that is gone (erased) shows as no patient, not an error', async () => {

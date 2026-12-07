@@ -477,7 +477,17 @@ describe('treasury core — real Postgres', () => {
             selfApproval: true,
           }),
         );
+        // A gateway payment captured 10 days ago and not paid out. The gauge takes the
+        // OLDEST across tenants, so it needs an old row of its own: other specs seed
+        // future-dated payments, which alone make the age negative.
+        const waiting = randomUUID();
+        await ds.query(
+          `INSERT INTO payments (id,"tenantId",amount,currency,status,gateway,purpose,paid_at,platform_fee,gateway_fee,net_amount)
+         VALUES ($1,$2,10,'SAR','PAID','tap','MANUAL', now() - interval '10 days',0,0,10)`,
+          [waiting, tenantId],
+        );
         const after = (await metrics.collect()).treasury;
+        await ds.query(`DELETE FROM payments WHERE id = $1`, [waiting]);
         expect(
           after.adjustmentsProposedOldestAgeSeconds,
         ).toBeGreaterThanOrEqual(3 * 86_400 - 60);
@@ -485,7 +495,9 @@ describe('treasury core — real Postgres', () => {
           before.clearingOpeningPendingCount + 1,
         );
         expect(after.selfApprovals30d).toBe(before.selfApprovals30d + 1);
-        expect(after.clearingOldestAgeSeconds).toBeGreaterThanOrEqual(0);
+        expect(after.clearingOldestAgeSeconds).toBeGreaterThanOrEqual(
+          10 * 86_400 - 60,
+        );
       },
     );
   });

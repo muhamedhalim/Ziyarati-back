@@ -1,6 +1,9 @@
 import type { DataSource, EntityManager } from 'typeorm';
 
-import { withFinanceGuardsOff } from '../../data-governance/finance-immutable-tables';
+import {
+  NPHIES_GUARD_TRIGGERS,
+  withFinanceGuardsOff,
+} from '../../data-governance/finance-immutable-tables';
 
 /** Postgres SQLSTATE `deadlock_detected`. */
 const DEADLOCK_DETECTED = '40P01';
@@ -14,6 +17,9 @@ const CLEANUP_ATTEMPTS = 5;
  * through the transaction-scoped `withFinanceGuardsOff` switch, which re-enables every guard before
  * the commit. Only ever run it against rows the spec itself created.
  *
+ * Only the NPHIES guards are switched. Switching the finance ones too locked finance tables under the
+ * finance specs running in parallel and deadlocked THEIR transactions (CI run 47780878150).
+ *
  * Switching a trigger takes a table lock, and other database specs run in parallel on the same tables, so
  * Postgres can pick this transaction as a deadlock victim. It is rolled back whole, so it is simply run again.
  * Giving up is not an option: rows (and the evidence data key) left behind fail every later NPHIES suite.
@@ -26,9 +32,13 @@ export async function removeSyntheticNphiesRows(
   for (let attempt = 1; ; attempt++) {
     try {
       await ds.transaction(async (m) => {
-        await withFinanceGuardsOff(m, async () => {
-          await work(m);
-        });
+        await withFinanceGuardsOff(
+          m,
+          async () => {
+            await work(m);
+          },
+          NPHIES_GUARD_TRIGGERS,
+        );
       });
       return;
     } catch (err) {

@@ -23,7 +23,11 @@ import {
 } from '../../src/maintenance/demo-reset/demo-data-reset';
 import { loadPlannerSchema } from '../../src/modules/data-governance/tenant-offboarding.catalog';
 import { buildTenantDeletionPlan } from '../../src/modules/data-governance/tenant-offboarding.plan';
-import { FINANCE_SPECIFIC, seedFinanceParents } from './support/finance-seed';
+import {
+  FINANCE_SEEDED_TABLES,
+  FINANCE_SPECIFIC,
+  seedFinanceParents,
+} from './support/finance-seed';
 import {
   PATIENT_PORTAL_SPECIFIC,
   seedPatientPortalParents,
@@ -134,6 +138,7 @@ async function seed(
   for (const step of plan) {
     if (step.table === 'tenants' || PLATFORM_SALES.has(step.table)) continue;
     if (ZATCA_SEEDED_TABLES.has(step.table)) continue; // seeded above
+    if (FINANCE_SEEDED_TABLES.has(step.table)) continue; // seeded above
     if (NPHIES_SEEDED_TABLES.has(step.table)) continue; // NPHIES rows are seeded explicitly, never by the generic seeder
     try {
       const own =

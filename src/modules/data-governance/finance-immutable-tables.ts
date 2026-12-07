@@ -145,6 +145,11 @@ export const FINANCE_GUARD_TRIGGERS: ReadonlyArray<{
   },
 ];
 
+/** The guards on NPHIES tables only, for work that removes no finance row. */
+export const NPHIES_GUARD_TRIGGERS = FINANCE_GUARD_TRIGGERS.filter((g) =>
+  NPHIES_TABLES.includes(g.table),
+);
+
 /** Thrown when a retention target names a finance table. */
 export function assertNoFinanceRetentionTarget(table: string): void {
   if (FINANCE_TABLES.includes(table)) {
@@ -169,18 +174,23 @@ interface Queryable {
  * and they are re-enabled before this returns, ahead of the caller's COMMIT.
  * Refuses when an expected trigger is missing (the schema is not what this
  * code was written against).
+ *
+ * Switching a trigger locks its table against writers until the transaction
+ * ends. `guards` narrows the switch (and so the locks) to the tables `fn`
+ * actually removes rows from; whole-clinic removals use the default, all.
  */
 export async function withFinanceGuardsOff<T>(
   db: Queryable,
   fn: () => Promise<T>,
+  guards: typeof FINANCE_GUARD_TRIGGERS = FINANCE_GUARD_TRIGGERS,
 ): Promise<T> {
   // SIA-10: only the table owner may switch a trigger. Say so plainly, before any
   // change, if this runs with the runtime role instead of the migration credentials.
   await assertCanSwitchGuardTriggers(
     db,
-    FINANCE_GUARD_TRIGGERS.map((g) => g.table),
+    guards.map((g) => g.table),
   );
-  for (const { table, trigger } of FINANCE_GUARD_TRIGGERS) {
+  for (const { table, trigger } of guards) {
     const found = (await db.query(
       `SELECT 1 FROM pg_trigger WHERE tgname = $1 AND tgrelid = $2::regclass AND NOT tgisinternal`,
       [trigger, table],
@@ -191,11 +201,11 @@ export async function withFinanceGuardsOff<T>(
       );
     }
   }
-  for (const { table, trigger } of FINANCE_GUARD_TRIGGERS) {
+  for (const { table, trigger } of guards) {
     await db.query(`ALTER TABLE "${table}" DISABLE TRIGGER "${trigger}"`);
   }
   const result = await fn();
-  for (const { table, trigger } of FINANCE_GUARD_TRIGGERS) {
+  for (const { table, trigger } of guards) {
     await db.query(`ALTER TABLE "${table}" ENABLE TRIGGER "${trigger}"`);
   }
   return result;

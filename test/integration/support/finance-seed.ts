@@ -37,6 +37,14 @@ export const FINANCE_SPECIFIC: Record<string, Record<string, unknown>> = {
   financial_periods: { period: '2026-01', status: 'CLOSED', snapshot: {} },
 };
 
+/**
+ * Tables `seedFinanceParents` already fills, which the generic seeding loop must skip: a cash box
+ * holds only ONE open shift, so a second generic row would be refused.
+ */
+export const FINANCE_SEEDED_TABLES: ReadonlySet<string> = new Set([
+  'cash_register_shifts',
+]);
+
 /** Create the finance parents (a bank account has no branch; a category needs a name). */
 export async function seedFinanceParents(w: World): Promise<void> {
   await w.make('treasury_accounts', FINANCE_SPECIFIC.treasury_accounts);
@@ -45,6 +53,9 @@ export async function seedFinanceParents(w: World): Promise<void> {
     'recurring_expense_rules',
     FINANCE_SPECIFIC.recurring_expense_rules,
   );
+  // Before the movement: its optional `shiftId` would otherwise create the shift
+  // implicitly, without the override above.
+  await w.make('cash_register_shifts', FINANCE_SPECIFIC.cash_register_shifts);
   await w.make('treasury_movements', FINANCE_SPECIFIC.treasury_movements);
   await w.make('cash_closings', { latest_submission_id: null });
 }

@@ -98,6 +98,13 @@ const ZATCA_OF_INVOICE = (column: string) =>
       WHERE z."tenantId" = i."tenantId" AND z."invoice_id" = i."id" AND z."source_type" = 'INVOICE'
       ORDER BY z."created_at" DESC LIMIT 1)`;
 
+/** The e-invoice summary shown on each invoice row. */
+const ZATCA_SUMMARY_SQL = ZATCA_OF_INVOICE(
+  `json_build_object('status', z."status", 'reason', z."status_reason",
+              'type', z."document_type", 'environment', z."environment",
+              'reportedAt', z."reported_ts")`,
+);
+
 const ROW_SELECT = `
   SELECT i."id", i."invoice_number", i."currency", i."total_amount", i."subtotal_amount",
          i."discount_amount", i."paid_amount", i."balance_due", i."status", i."payment_status", i."source",
@@ -110,11 +117,7 @@ const ROW_SELECT = `
             FROM "invoice_items" ii WHERE ii."invoiceId" = i."id") AS service_names,
          (SELECT array_agg(DISTINCT ${METHOD_KEY_SQL})
             ${INVOICE_PAYMENT_EXISTS}) AS methods,
-         ${ZATCA_OF_INVOICE(
-           `json_build_object('status', z."status", 'reason', z."status_reason",
-              'type', z."document_type", 'environment', z."environment",
-              'reportedAt', z."reported_ts")`,
-         )} AS zatca`;
+         ${ZATCA_SUMMARY_SQL} AS zatca`;
 
 const ROW_FROM = `
   FROM "invoices" i

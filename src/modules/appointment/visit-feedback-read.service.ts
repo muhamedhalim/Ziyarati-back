@@ -46,19 +46,13 @@ export class VisitFeedbackReadService {
     tenantId: string,
     query: ListVisitFeedbackQueryDto,
   ): Promise<VisitFeedbackPage> {
-    // Interpolated into the SQL below, so clamped to integers here whatever
-    // the caller passed (the DTO already validates HTTP input).
+    // Clamped to integers whatever the caller passed (the DTO already
+    // validates HTTP input).
     const page = Math.max(1, Math.trunc(Number(query.page) || 1));
     const limit = Math.min(
       100,
       Math.max(1, Math.trunc(Number(query.limit) || 20)),
     );
-    const params: unknown[] = [tenantId];
-    let filter = '';
-    if (query.answer) {
-      params.push(query.answer);
-      filter = ` AND f."answer" = $${params.length}`;
-    }
 
     const rows: Array<Record<string, unknown>> = await this.feedback.query(
       `SELECT f."id", f."answer", f."answer_text", f."created_at", f."updated_at",
@@ -69,10 +63,11 @@ export class VisitFeedbackReadService {
                 ON a."id" = f."appointment_id" AND a."tenantId" = f."tenant_id"
          LEFT JOIN "customers" c
                 ON c."id" = f."customer_id" AND c."tenantId" = f."tenant_id"
-        WHERE f."tenant_id" = $1${filter}
+        WHERE f."tenant_id" = $1
+          AND ($2::varchar IS NULL OR f."answer" = $2)
         ORDER BY f."updated_at" DESC, f."id"
-        LIMIT ${limit} OFFSET ${(page - 1) * limit}`,
-      params,
+        LIMIT $3 OFFSET $4`,
+      [tenantId, query.answer ?? null, limit, (page - 1) * limit],
     );
 
     const countRows: Array<{ answer: VisitFeedbackAnswer; n: string }> =

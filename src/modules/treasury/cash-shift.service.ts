@@ -90,6 +90,16 @@ const LIST_SELECT = `SELECT ${COLUMNS},
      WHERE t."tenantId" = s."tenantId" AND t."shiftId" = s."id"
   ) mv ON true`;
 
+/** The list filters. Every value is a bind parameter; a NULL one matches all. */
+const LIST_WHERE = `s."tenantId" = $1
+  AND ($2::uuid[] IS NULL OR s."branchId" = ANY($2::uuid[]))
+  AND ($3::uuid IS NULL OR s."opened_by_user_id" = $3)
+  AND ($4::varchar IS NULL OR s."status" = $4)
+  AND ($5::uuid IS NULL OR s."branchId" = $5)
+  AND ($6::uuid IS NULL OR s."accountId" = $6)
+  AND ($7::date IS NULL OR s."opened_at" >= $7::date)
+  AND ($8::date IS NULL OR s."opened_at" < ($8::date + 1))`;
+
 export interface ShiftPosition {
   openingCents: number;
   cashInCents: number;
@@ -336,14 +346,6 @@ export class CashShiftService {
     const onlyUser = CashShiftService.canReadAll(user)
       ? (dto.openedByUserId ?? null)
       : user.id;
-    const where = `s."tenantId" = $1
-        AND ($2::uuid[] IS NULL OR s."branchId" = ANY($2::uuid[]))
-        AND ($3::uuid IS NULL OR s."opened_by_user_id" = $3)
-        AND ($4::varchar IS NULL OR s."status" = $4)
-        AND ($5::uuid IS NULL OR s."branchId" = $5)
-        AND ($6::uuid IS NULL OR s."accountId" = $6)
-        AND ($7::date IS NULL OR s."opened_at" >= $7::date)
-        AND ($8::date IS NULL OR s."opened_at" < ($8::date + 1))`;
     const params: unknown[] = [
       tenantId,
       scope.branchIds,
@@ -358,13 +360,13 @@ export class CashShiftService {
     const limit = dto.limit ?? 20;
     const [rows, [count]] = await Promise.all([
       this.dataSource.query(
-        `${LIST_SELECT} WHERE ${where}
+        `${LIST_SELECT} WHERE ${LIST_WHERE}
           ORDER BY (s."status" = 'OPEN') DESC, s."opened_at" DESC
           LIMIT $9 OFFSET $10`,
         [...params, limit, (page - 1) * limit],
       ) as Promise<ShiftListRow[]>,
       this.dataSource.query(
-        `SELECT COUNT(*)::int AS total FROM "cash_register_shifts" s WHERE ${where}`,
+        `SELECT COUNT(*)::int AS total FROM "cash_register_shifts" s WHERE ${LIST_WHERE}`,
         params,
       ) as Promise<Array<{ total: number }>>,
     ]);
