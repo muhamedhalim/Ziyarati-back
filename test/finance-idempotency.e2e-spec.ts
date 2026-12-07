@@ -740,6 +740,103 @@ describe('Finance — idempotency and concurrency sweep (spec 018 T126)', () => 
     });
   });
 
+  // ── C. cash register shifts (CashRegisterShifts1730191300000) ─────────────
+  // Opening answers 201 (a created shift) on the first call AND on a replay, so it is not
+  // a table-A scenario (those pin 200); the guarantees asserted are the same.
+  describe('C. cash register shifts', () => {
+    let boxId: string;
+    const shiftsByKey = (key: string) =>
+      n(
+        `SELECT count(*)::int n FROM cash_register_shifts WHERE "tenantId" = $1 AND open_idempotency_key = $2`,
+        [owner.tenantId, key],
+      );
+    const closeAt = (id: string, countedAmount: string, key?: string) =>
+      send('post', `/treasury/cash-shifts/${id}/close`, { countedAmount }, key);
+
+    beforeAll(async () => {
+      // The treasury listing creates the branch cash box.
+      const accounts = await get('/treasury/accounts').expect(200);
+      boxId = (
+        accounts.body.data as Array<{
+          id: string;
+          kind: string;
+          branchId: string;
+        }>
+      ).find((a) => a.kind === 'CASH_BOX' && a.branchId === branchId)!.id;
+    });
+
+    it('POST /treasury/cash-shifts: header required; a replay returns the same shift and adds nothing; another payload is 409 KEY_REUSED; a race opens one shift', async () => {
+      const body = { accountId: boxId, openingAmount: '20.00' };
+      const missing = await send('post', '/treasury/cash-shifts', body);
+      expect(missing.status).toBe(400);
+
+      const key = k();
+      const results = await Promise.all(
+        Array.from({ length: RACE }, () =>
+          send('post', '/treasury/cash-shifts', body, key),
+        ),
+      );
+      for (const r of results) expect(r.status).toBe(201);
+      const ids = new Set(results.map((r) => r.body.id as string));
+      expect(ids.size).toBe(1);
+      expect(await shiftsByKey(key)).toBe(1);
+
+      const replay = await send('post', '/treasury/cash-shifts', body, key);
+      expect(replay.status).toBe(201);
+      expect(replay.body.id).toBe([...ids][0]);
+      expect(replay.body.replay).toBe(true);
+
+      const reused = await send(
+        'post',
+        '/treasury/cash-shifts',
+        { accountId: boxId, openingAmount: '21.00' },
+        key,
+      );
+      expect(reused.status).toBe(409);
+      expect(codeOf(reused)).toBe('KEY_REUSED');
+      expect(await shiftsByKey(key)).toBe(1);
+
+      expect((await closeAt([...ids][0], '20.00', k())).status).toBe(200);
+    });
+
+    it('POST /treasury/cash-shifts/:id/close: header required; a replay is 200 and closes once; another payload is 409 KEY_REUSED', async () => {
+      const opened = await send(
+        'post',
+        '/treasury/cash-shifts',
+        { accountId: boxId, openingAmount: '5.00' },
+        k(),
+      );
+      expect(opened.status).toBe(201);
+      const id = opened.body.id as string;
+
+      expect((await closeAt(id, '5.00')).status).toBe(400);
+      const stillOpen = await q(
+        `SELECT status FROM cash_register_shifts WHERE id = $1`,
+        [id],
+      );
+      expect(stillOpen[0].status).toBe('OPEN');
+
+      const key = k();
+      const results = await Promise.all(
+        Array.from({ length: RACE }, () => closeAt(id, '5.00', key)),
+      );
+      for (const r of results) expect(r.status).toBe(200);
+      const replay = await closeAt(id, '5.00', key);
+      expect(replay.status).toBe(200);
+      expect(replay.body.id).toBe(id);
+      expect(replay.body.status).toBe('CLOSED');
+
+      const reused = await closeAt(id, '6.00', key);
+      expect(reused.status).toBe(409);
+      expect(codeOf(reused)).toBe('KEY_REUSED');
+      const [row] = await q(
+        `SELECT status, counted_amount::text AS counted, close_idempotency_key AS key FROM cash_register_shifts WHERE id = $1`,
+        [id],
+      );
+      expect(row).toEqual({ status: 'CLOSED', counted: '5.00', key });
+    });
+  });
+
   it('is table-complete: every handler that requires an Idempotency-Key is covered above', () => {
     const covered = new Set([
       ...SCENARIOS.map((s) => s.name),
@@ -753,6 +850,8 @@ describe('Finance — idempotency and concurrency sweep (spec 018 T126)', () => 
       'POST /treasury/cash-closings/:id/approve',
       'POST /treasury/cash-closings/:id/reject',
       'POST /treasury/clearing-openings/recalculate',
+      'POST /treasury/cash-shifts',
+      'POST /treasury/cash-shifts/:id/close',
     ]);
     const idem: string[] = [];
     for (const ctrl of [

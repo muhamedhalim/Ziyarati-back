@@ -568,7 +568,7 @@ describe('Visit checkout — HTTP e2e', () => {
   });
 
   describe('invoice reads', () => {
-    it('the receptionist reads an invoice and a patient summary (collect permission) but not the clinic-wide list; the owner reads all; another clinic gets 404', async () => {
+    it('the receptionist reads an invoice, a patient summary and (invoices.read, front desk) the clinic list; a nurse reads none of them; the owner reads all; another clinic gets 404', async () => {
       const v = await makeCompleted(700);
       const done = await post(
         receptionist,
@@ -599,7 +599,14 @@ describe('Visit checkout — HTTP e2e', () => {
         },
       ]);
 
-      await get(receptionist, `/invoices`).expect(403);
+      // The receptionist reads the list (invoices.read since CashRegisterShifts1730191300000)
+      // and sees exactly what the owner sees; the nurse holds no invoices.read.
+      const frontDesk = await get(
+        receptionist,
+        `/invoices?customerId=${v.customerId}&paymentStatus=PARTIALLY_PAID`,
+      ).expect(200);
+      expect(frontDesk.body.total).toBe(1);
+      await get(nurse, `/invoices`).expect(403);
       const list = await get(
         owner.token,
         `/invoices?customerId=${v.customerId}&paymentStatus=PARTIALLY_PAID`,

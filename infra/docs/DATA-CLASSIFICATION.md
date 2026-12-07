@@ -30,7 +30,7 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 241. A table counts under every class it can hold.
+Tables classified: 242. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
@@ -39,9 +39,9 @@ Tables classified: 241. A table counts under every class it can hold.
 | D2 | 78 |
 | D3 | 7 |
 | D4 | 33 |
-| D5 | 46 |
+| D5 | 47 |
 | D6 | 20 |
-| D7 | 11 |
+| D7 | 12 |
 | D8 | 10 |
 
 Never sent outside the boundary by default: D3, D4, D6.
@@ -137,6 +137,7 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `treasury_adjustments` | D5, D7 | clinic | Proposed and decided balance corrections with the proposer, decider and reason |
 | `cash_closings` | D5 | clinic | Daily cash close per branch cash box |
 | `cash_closing_submissions` | D5, D7 | clinic | Append-only counted-cash submissions with the counting user and reason |
+| `cash_register_shifts` | D5, D7 | clinic | Cash register shifts: who opened and closed a branch cash box, counted opening and closing cash, expected amount and variance |
 | `expense_categories` | D1 | clinic | Clinic expense categories (system and custom) |
 | `expenses` | D5, D2 | clinic | Clinic costs; the payee is free text and may name a supplier who is an individual |
 | `expense_allocations` | D5 | clinic | Append-only per-branch share of an expense |

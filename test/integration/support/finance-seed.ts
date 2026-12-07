@@ -12,6 +12,9 @@ export const FINANCE_SPECIFIC: Record<string, Record<string, unknown>> = {
   expense_categories: { name: 'Rent' },
   expenses: { allocation: 'SHARED' },
   cash_closing_submissions: { difference: 0 },
+  // An OPEN shift (the column default): CHK_cash_register_shifts_shape requires every
+  // closing field to be NULL, but a `connected` world fills the optional closer FK.
+  cash_register_shifts: { closed_by_user_id: null },
   compensation_agreement_terms: {
     kind: 'PERCENT',
     scope: 'DEFAULT',

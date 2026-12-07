@@ -22,7 +22,7 @@
  * fire webhooks (watch the receiver while `documents` runs).
  */
 import 'dotenv/config';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { ConfigService } from '@nestjs/config';
@@ -34,6 +34,11 @@ import {
   ZatcaConfig,
 } from '../src/modules/zatca/zatca.config';
 import { WafeqZatcaClient } from '../src/modules/zatca/wafeq/wafeq-zatca.client';
+import {
+  classifyRefusal,
+  classifyReport,
+} from '../src/modules/zatca/submission/outcome-classifier';
+import { failureCode } from '../src/modules/zatca/onboarding/zatca-refusal';
 import type {
   WafeqAccountContext,
   WafeqDocumentRequest,
@@ -43,6 +48,7 @@ import type {
 
 const STEPS = [
   'connection',
+  'probes',
   'account',
   'device',
   'documents',
@@ -52,6 +58,13 @@ type Step = (typeof STEPS)[number];
 
 const PLAN: Record<Step, string[]> = {
   connection: ['read usage', 'list connected accounts (read-only)'],
+  probes: [
+    'READ-ONLY, creates nothing: list connected accounts page by page',
+    'read, list and download against an account and ids that do not exist',
+    'validate (never report) a document under an account that does not exist',
+    'call with a deliberately invalid simulation key',
+    'run every answer through our outcome classifier',
+  ],
   account: ['create ONE simulation connected account', 'read it back'],
   device: [
     'register with a deliberately wrong OTP (does the error echo it?)',
@@ -83,7 +96,7 @@ const required = (name: string): string => {
 };
 
 /** Simulation only, whatever the shell or `.env` says; the key goes nowhere but Wafeq or loopback. */
-function simulationClient(): WafeqZatcaClient {
+function simulationClient(keyOverride?: string): WafeqZatcaClient {
   const base = process.env.WAFEQ_ZATCA_API_BASE?.trim();
   if (
     base &&
@@ -94,7 +107,8 @@ function simulationClient(): WafeqZatcaClient {
   }
   const env: Record<string, string | undefined> = {
     WAFEQ_ZATCA_MODE: 'simulation',
-    WAFEQ_ZATCA_SIMULATION_API_KEY: process.env.WAFEQ_ZATCA_SIMULATION_API_KEY,
+    WAFEQ_ZATCA_SIMULATION_API_KEY:
+      keyOverride ?? process.env.WAFEQ_ZATCA_SIMULATION_API_KEY,
     WAFEQ_ZATCA_ORGANIZATION_ID: process.env.WAFEQ_ZATCA_ORGANIZATION_ID,
     WAFEQ_ZATCA_API_BASE: base,
   };
@@ -191,6 +205,110 @@ const steps: Record<
     record(
       'connected accounts',
       summary(await paced(client.listConnectedAccounts(SIM, { pageSize: 20 }))),
+    );
+  },
+
+  /** Read-only: GETs, a validate that cannot file, and answers about things that do not exist. */
+  async probes(client) {
+    const shape = (r: WafeqResponse<unknown>) => ({
+      status: r.status,
+      ok: r.ok,
+      outcomeUnknown: r.outcomeUnknown,
+      transient: r.transient,
+      errorCode: r.errorCode,
+      errors: r.errors,
+      failureCode: failureCode(r),
+      refusal: classifyRefusal(r) ?? null,
+    });
+
+    const page1 = await paced(
+      client.listConnectedAccounts(SIM, { pageSize: 1 }),
+    );
+    record('list connected accounts, page_size=1', summary(page1));
+    const accounts = page1.data?.count ?? 0;
+    if (accounts > 0) {
+      // Something exists after all: stop, so nothing below can touch a real account.
+      record(
+        'stopped',
+        `the simulation organisation has ${accounts} account(s)`,
+      );
+      return;
+    }
+    record(
+      'list connected accounts, page beyond the end',
+      shape(
+        await paced(
+          client.listConnectedAccounts(SIM, { page: 2, pageSize: 1 }),
+        ),
+      ),
+    );
+    record(
+      'get a connected account that does not exist',
+      shape(await paced(client.getConnectedAccount(SIM, randomUUID()))),
+    );
+
+    const ghost = accountContext(randomUUID());
+    record(
+      'list devices of an unknown account',
+      shape(await paced(client.listDevices(ghost))),
+    );
+    record(
+      'get an unknown device',
+      shape(await paced(client.getDevice(ghost, randomUUID()))),
+    );
+    record(
+      'list documents of an unknown account',
+      shape(
+        await paced(
+          client.listDocuments(ghost, 'simplified-invoices', { pageSize: 1 }),
+        ),
+      ),
+    );
+    const missing = await paced(
+      client.getDocument(ghost, 'simplified-invoices', randomUUID()),
+    );
+    record('get an unknown document', shape(missing));
+    record(
+      '…as a report outcome',
+      classifyReport(missing as WafeqResponse<never>),
+    );
+    record(
+      'download XML of an unknown document',
+      shape(
+        await paced(
+          client.downloadDocumentXml(
+            ghost,
+            'simplified-invoices',
+            randomUUID(),
+          ),
+        ),
+      ),
+    );
+    // No VAT number is sent; the account does not exist, so nothing can be filed.
+    const validation = await paced(
+      client.validateDocument(
+        ghost,
+        'simplified-invoices',
+        invoice(`PROBE-${Date.now().toString(36).toUpperCase()}`, '', [
+          line('115.00'),
+        ]),
+      ),
+    );
+    record('validate under an unknown account', {
+      ...shape(validation),
+      data: validation.data,
+    });
+
+    // A made-up key with the right prefix: shows what a revoked or mistyped key looks like.
+    const badKey = await paced(
+      simulationClient(`zatca_sim_${randomUUID().replace(/-/g, '')}`).getUsage(
+        SIM,
+      ),
+    );
+    record('usage with an invalid key', shape(badKey));
+    record(
+      '…as a report outcome',
+      classifyReport(badKey as WafeqResponse<never>),
     );
   },
 

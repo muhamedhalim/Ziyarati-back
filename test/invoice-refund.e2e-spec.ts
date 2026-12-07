@@ -32,6 +32,7 @@ describe('Invoice refunds by service — real Postgres', () => {
   let owner: OwnerFixture;
   let foreign: OwnerFixture;
   let receptionist: string;
+  let nurse: string;
 
   const db = () => e2e.dataSource;
   const http = () => request(e2e.app.getHttpServer());
@@ -129,10 +130,7 @@ describe('Invoice refunds by service — real Postgres', () => {
     ),
   });
 
-  beforeAll(async () => {
-    e2e = await createE2eApp();
-    owner = await createOwnerFixture(e2e, 'ir-owner');
-    foreign = await createOwnerFixture(e2e, 'ir-foreign');
+  async function staffToken(role: string, label: string): Promise<string> {
     const user = await db()
       .getRepository(User)
       .save(
@@ -140,13 +138,13 @@ describe('Invoice refunds by service — real Postgres', () => {
           .getRepository(User)
           .create({
             tenant: { id: owner.tenantId } as Tenant,
-            email: `recept-${randomUUID().slice(0, 8)}@example.test`,
-            full_name: 'Recept',
+            email: `${label}-${randomUUID().slice(0, 8)}@example.test`,
+            full_name: label,
             is_active: true,
           }),
       );
-    await grantSystemRole(e2e, user.id, ROLE.RECEPTIONIST);
-    receptionist = await e2e.jwt.signAsync(
+    await grantSystemRole(e2e, user.id, role);
+    return e2e.jwt.signAsync(
       { sub: user.id, tenantId: owner.tenantId, type: 'access' },
       {
         secret: e2e.config.get<string>(
@@ -156,6 +154,15 @@ describe('Invoice refunds by service — real Postgres', () => {
         expiresIn: '15m',
       },
     );
+  }
+
+  beforeAll(async () => {
+    e2e = await createE2eApp();
+    owner = await createOwnerFixture(e2e, 'ir-owner');
+    foreign = await createOwnerFixture(e2e, 'ir-foreign');
+    receptionist = await staffToken(ROLE.RECEPTIONIST, 'recept');
+    // refunds.manage is held by owner, manager and (front desk) receptionist only.
+    nurse = await staffToken(ROLE.NURSE, 'nurse');
   }, 180_000);
 
   afterAll(async () => {
@@ -415,11 +422,14 @@ describe('Invoice refunds by service — real Postgres', () => {
     await http()
       .get(`${API}/refunds/invoice-context?paymentId=${pay}`)
       .expect(401);
+    await get(nurse, `/refunds/invoice-context?paymentId=${pay}`).expect(403);
+    await quote(pay, [s1], nurse).expect(403);
+    await refund(pay, [s1], 100, randomUUID(), nurse).expect(403);
+    // The front desk holds refunds.manage (CashRegisterShifts1730191300000): the guard lets
+    // the receptionist through to the refund context; the business rules still apply.
     await get(receptionist, `/refunds/invoice-context?paymentId=${pay}`).expect(
-      403,
+      200,
     );
-    await quote(pay, [s1], receptionist).expect(403);
-    await refund(pay, [s1], 100, randomUUID(), receptionist).expect(403);
 
     await get(
       foreign.token,

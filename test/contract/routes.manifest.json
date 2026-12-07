@@ -485,6 +485,7 @@
     "GET /resource-purchases/:param",
     "GET /resource-purchases/usage",
     "GET /reviews",
+    "GET /reviews/visit-feedback",
     "GET /roles",
     "GET /roles/:param",
     "GET /roles/users/:param",

@@ -10,7 +10,9 @@
  *  - the Manager holds the day-to-day money permissions (OD-10 default) and really can use them,
  *    plus treasury read / manage / propose — never the owner-only approvals;
  *  - the Branch manager reads their branch: invoices, payments (slice 2) and treasury (slice 3);
- *  - the Receptionist, Doctor and Nurse are exactly as before.
+ *  - the Doctor and Nurse are exactly as before; the Receptionist gained front-desk payment
+ *    handling only (CashRegisterShifts1730191300000): payments.read, invoices.read and
+ *    refunds.manage, never payments.manage / invoices.manage / settlements.
  */
 import './utils/tap-e2e-env.setup';
 import './utils/tap-e2e-booking.setup';
@@ -263,15 +265,24 @@ describe('Finance foundation (slice 1) — real Postgres + Redis', () => {
       }
     });
 
-    it('Receptionist, Doctor and Nurse gained nothing financial (receptionist keeps only mark-as-paid)', async () => {
+    it('the Receptionist gained only front-desk payment handling; Doctor and Nurse gained nothing financial', async () => {
       const reception = await systemGrants('receptionist');
-      expect(reception).toContain('appointments.payment.collect');
+      // Mark-as-paid, plus read-only payments/invoices and refunds through the server-side
+      // refund policy (CashRegisterShifts1730191300000).
       for (const slug of [
+        'appointments.payment.collect',
         'payments.read',
-        'payments.manage',
-        'refunds.manage',
         'invoices.read',
+        'refunds.manage',
+      ]) {
+        expect(reception).toContain(slug);
+      }
+      // Never edits amounts, invoices or settlements.
+      for (const slug of [
+        'payments.manage',
         'invoices.manage',
+        'settlements.read',
+        'settlements.manage',
       ]) {
         expect(reception).not.toContain(slug);
       }
@@ -336,10 +347,24 @@ describe('Finance foundation (slice 1) — real Postgres + Redis', () => {
         .expect(403);
     });
 
-    it('a Receptionist cannot read payments or invoices (unchanged)', async () => {
+    it('a Receptionist reads payments, invoices, refunds and transactions, but cannot create payments or invoices, nor read settlements', async () => {
       const token = await actorWithRole('receptionist');
-      for (const path of ['/payments', '/invoices', '/refunds']) {
-        await get(token, path).expect(403);
+      for (const path of [
+        '/payments',
+        '/invoices',
+        '/refunds',
+        '/transactions',
+      ]) {
+        await get(token, path).expect(200);
+      }
+      await get(token, '/settlements').expect(403);
+      // payments.manage / invoices.manage: refused by the permission guard, before validation.
+      for (const path of ['/payments', '/invoices']) {
+        await http()
+          .post(`${API}${path}`)
+          .set(...authHeader(token))
+          .send({})
+          .expect(403);
       }
     });
 
