@@ -89,12 +89,13 @@ function service() {
 }
 
 let seq = 0;
-function uniquePhone(): string {
+/**
+ * The operator prefix is fixed at 50: the digits taken from the clock must never choose it, because
+ * 52 is unallocated and the service rightly refuses it as invalid.
+ */
+function uniquePhone(now = Date.now()): string {
   seq += 1;
-  return `+9665${String(Date.now() % 1e6).padStart(6, '0')}${String(seq % 100).padStart(2, '0')}`.slice(
-    0,
-    13,
-  );
+  return `+96650${String(now % 1e5).padStart(5, '0')}${String(seq % 100).padStart(2, '0')}`;
 }
 
 const it_ = (name: string, fn: () => Promise<void>) =>
@@ -109,6 +110,16 @@ describe('PatientOtpService against real Redis (T014)', () => {
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
   });
   afterEach(() => jest.restoreAllMocks());
+
+  it('uses test numbers the service accepts at any time of day', () => {
+    for (let now = 0; now < 1_000_000; now += 997) {
+      const phone = uniquePhone(now);
+      expect(checkSmsRecipient(phone, ['SA'])).toMatchObject({
+        ok: true,
+        e164: phone,
+      });
+    }
+  });
 
   it_(
     'stores no plaintext code or number and sets a 300-second TTL',
