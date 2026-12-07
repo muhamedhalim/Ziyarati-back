@@ -34,6 +34,7 @@ import { WhatsappContactService } from './whatsapp-contact.service';
 import { WhatsappMessagingService } from './whatsapp-messaging.service';
 import { WhatsappExecutionService } from './whatsapp-execution.service';
 import { WhatsappInboundAiService } from './whatsapp-inbound-ai.service';
+import { VisitFeedbackService } from './visit-feedback.service';
 import { WhatsappAiPolicyService } from './whatsapp-ai-policy.service';
 import { WhatsappAiHoursService } from './whatsapp-ai-hours.service';
 import { WorkingHour } from '../../entities/Staff/WorkingHour';
@@ -44,6 +45,7 @@ import { WhatsappNotificationAnalyticsService } from './whatsapp-notification-an
 // READ-ONLY: the notification analytics tab aggregates the outbox's delivery
 // lifecycle (`WhatsappNotificationAnalyticsService`); nothing here writes it.
 import { ScheduledNotification } from '../../entities/Notifications/ScheduledNotification';
+import { VisitFeedback } from '../../entities/CRM/VisitFeedback';
 
 import { WhatsappAccountController } from './whatsapp-account.controller';
 import { WhatsappTemplateController } from './whatsapp-template.controller';
@@ -155,6 +157,8 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
       // READ-ONLY: the clinic's working hours, for the AI schedule mode
       // (`WhatsappAiHoursService`).
       WorkingHour,
+      // Gap 8: a quick-reply answer to a review request (`VisitFeedbackService`).
+      VisitFeedback,
       // READ-ONLY: the contact's AI session, to find the timeline thread it is
       // already bound to (`WhatsappInboundAiService.storeOnTimeline`).
       AiConversation,
@@ -204,6 +208,7 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
     WhatsappMessagingService,
     WhatsappExecutionService,
     WhatsappInboundAiService,
+    VisitFeedbackService,
     // The single decision on whether the AI may answer (clinic switch, plan,
     // human takeover), asked before the model runs and again before the send.
     WhatsappAiPolicyService,

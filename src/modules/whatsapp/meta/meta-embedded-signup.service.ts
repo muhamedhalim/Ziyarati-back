@@ -12,6 +12,7 @@ import { EncryptionService } from '../../../common/crypto/encryption.service';
 
 import { MetaConfig } from './meta.config';
 import { MetaGraphClient } from './meta-graph.client';
+import { isWabaAccessError } from './template-sync-failure';
 import { CompleteEmbeddedSignupDto } from '../dto/complete-embedded-signup.dto';
 import {
   COEXISTENCE_SYNC_STATUS,
@@ -34,6 +35,14 @@ const REQUIRED_SCOPES = [
   'whatsapp_business_management',
   'whatsapp_business_messaging',
 ];
+
+/** Machine-readable reasons a clinic's Embedded Signup was refused by Meta (gap 14). */
+export const META_SIGNUP_REFUSAL = {
+  /** Meta withheld the WhatsApp permissions from the authorization. */
+  PERMISSIONS_NOT_GRANTED: 'META_PERMISSIONS_NOT_GRANTED',
+  /** Meta refused the platform access to the clinic's WABA / number. */
+  ACCESS_NOT_GRANTED: 'META_ACCESS_NOT_GRANTED',
+} as const;
 
 /**
  * Meta Embedded Signup — the onboarding flow that makes ZiyaraTech an
@@ -139,13 +148,17 @@ export class MetaEmbeddedSignupService {
     // both from Meta with the token itself. A caller who posts someone else's
     // wabaId gets a Graph failure here rather than a hijacked connection.
     const waba = await this.trace(tenantId, 'META_WABA_LOOKUP', () =>
-      this.graph.getWaba(dto.wabaId, exchanged.accessToken),
+      this.explainAccessRefusal(() =>
+        this.graph.getWaba(dto.wabaId, exchanged.accessToken),
+      ),
     );
     const phone = await this.trace(tenantId, 'META_PHONE_NUMBER_LOOKUP', () =>
-      this.resolvePhoneNumber(
-        dto.wabaId,
-        dto.phoneNumberId,
-        exchanged.accessToken,
+      this.explainAccessRefusal(() =>
+        this.resolvePhoneNumber(
+          dto.wabaId,
+          dto.phoneNumberId,
+          exchanged.accessToken,
+        ),
       ),
     );
 
@@ -158,7 +171,9 @@ export class MetaEmbeddedSignupService {
 
     // ── 4. Route this WABA's events to the platform webhook ───────────────
     await this.trace(tenantId, 'META_WEBHOOK_SUBSCRIPTION', () =>
-      this.graph.subscribeAppToWaba(waba.id, exchanged.accessToken),
+      this.explainAccessRefusal(() =>
+        this.graph.subscribeAppToWaba(waba.id, exchanged.accessToken),
+      ),
     );
 
     // ── 5. Persist under the authenticated tenant, encrypted ──────────────
@@ -343,6 +358,35 @@ export class MetaEmbeddedSignupService {
   // ──────────────────────────── Private helpers ──────────────────────────── //
 
   /**
+   * WhatsApp journey audit, gap 14 — connecting a clinic's own number depends
+   * on Meta (App Review advanced access + Business Verification). Until Meta
+   * grants that, its Graph API refuses the clinic's WABA with an ACCESS error
+   * (code 10 / 200, or 100 + subcode 33) that reads like a bad request. That
+   * one family is turned into a clinic-facing explanation with a stable
+   * `reason`; every other error passes through unchanged. Meta's code and
+   * subcode are already logged by MetaGraphClient.
+   */
+  private async explainAccessRefusal<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (err) {
+      const ctx = (err as AppError)?.internalContext as
+        | { metaCode?: number; metaSubcode?: number }
+        | undefined;
+      if (!(err instanceof AppError) || !isWabaAccessError(ctx)) throw err;
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message:
+          'Meta did not give ZiyaraTech access to this WhatsApp Business Account. Make sure you selected the ' +
+          'account and number you own and shared them with ZiyaraTech. If you did, Meta has not yet approved ' +
+          'ZiyaraTech to connect numbers for other businesses — contact ZiyaraTech support; nothing on your side ' +
+          'is broken.',
+        publicContext: { reason: META_SIGNUP_REFUSAL.ACCESS_NOT_GRANTED },
+        internalContext: ctx,
+      });
+    }
+  }
+
+  /**
    * The security gate of the whole flow. A token that is valid but was issued
    * for a DIFFERENT app means someone is replaying a token from an app they
    * control — accepting it would attach their WABA to this tenant.
@@ -371,11 +415,18 @@ export class MetaEmbeddedSignupService {
 
     const missing = REQUIRED_SCOPES.filter((s) => !debug.scopes.includes(s));
     if (missing.length > 0) {
+      // Gap 14: Meta also withholds these when the platform's Meta app is not
+      // yet approved for businesses outside its own roles — then accepting
+      // again cannot help, so the message says so instead of only "retry".
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message:
           'The WhatsApp connection did not grant the permissions required to send and manage messages. ' +
-          'Please redo the connection and accept all requested permissions.',
-        publicContext: { missingScopes: missing },
+          'Please redo the connection and accept all requested permissions. If you already did, Meta has not ' +
+          'yet approved ZiyaraTech to connect numbers for your business — contact ZiyaraTech support.',
+        publicContext: {
+          missingScopes: missing,
+          reason: META_SIGNUP_REFUSAL.PERMISSIONS_NOT_GRANTED,
+        },
       });
     }
   }

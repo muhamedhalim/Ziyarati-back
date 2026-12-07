@@ -98,6 +98,10 @@ export class SubjectExportService {
         sql: `SELECT "rating", "comment", "reply", "created_at" FROM "customer_reviews" WHERE ${mine} AND "deleted_at" IS NULL ORDER BY "created_at"`,
       },
       {
+        name: 'visit_feedback',
+        sql: `SELECT "answer", "answer_text", "created_at", "updated_at" FROM "visit_feedback" WHERE "customer_id" = $1 AND "tenant_id" = $2 ORDER BY "created_at"`,
+      },
+      {
         name: 'invoices',
         sql: `SELECT "invoice_number", "total_amount", "currency", "status", "issued_at", "paid_at" FROM "invoices" WHERE ${mine} ORDER BY "issued_at"`,
       },

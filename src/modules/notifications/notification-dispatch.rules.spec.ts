@@ -441,7 +441,9 @@ describe('NotificationDispatchService — failure handling and revalidation', ()
     });
 
     it('re-anchors a Settings reminder whose appointment MOVED later, instead of sending early', async () => {
-      const newStart = new Date(Date.now() + 3 * 24 * 3600_000);
+      // Fixed instant, 13:00 Riyadh: a day before is inside 09:00–21:00, so
+      // quiet hours (gap 10) leave the re-anchored time unchanged.
+      const newStart = new Date('2030-01-10T10:00:00.000Z');
       scheduled.findOne.mockResolvedValueOnce(
         notification({
           source_ref: 'appointment-reminder:appt-1:1440',
@@ -457,6 +459,45 @@ describe('NotificationDispatchService — failure handling and revalidation', ()
         expect.objectContaining({
           status: NOTIFICATION_STATUS.SCHEDULED,
           scheduled_at: new Date(newStart.getTime() - 1440 * 60_000),
+        }),
+      );
+    });
+
+    // Gap 10: rows are scheduled at the quiet-hours time; the send-time check
+    // must agree with the scheduler, or it would move them back to the night.
+    it('sends a Settings reminder sitting at its quiet-hours time (not moved back to the raw time)', async () => {
+      // 08:00 Riyadh visit; 1 h before (07:00) was moved to 20:59 the evening before.
+      const start = new Date('2030-01-10T05:00:00.000Z');
+      scheduled.findOne.mockResolvedValueOnce(
+        notification({
+          source_ref: 'appointment-reminder:appt-1:60',
+          scheduled_at: new Date('2030-01-09T17:59:00.000Z'),
+          appointment: { id: 'appt-1', status: 'CONFIRMED', start_at: start },
+        }),
+      );
+      sendOk();
+      expect((await service.processScheduled(TENANT, ID)).status).toBe('sent');
+      expect(rowUpdates()).not.toContainEqual(
+        expect.objectContaining({ status: NOTIFICATION_STATUS.SCHEDULED }),
+      );
+    });
+
+    it("re-anchors a moved appointment's reminder to the quiet-hours time, not into the night", async () => {
+      // Moved to 08:00 Riyadh; the 1 h reminder belongs at 20:59 the evening before.
+      const newStart = new Date('2030-01-10T05:00:00.000Z');
+      scheduled.findOne.mockResolvedValueOnce(
+        notification({
+          source_ref: 'appointment-reminder:appt-1:60',
+          scheduled_at: new Date(Date.now() - 1000),
+          appointment: { id: 'appt-1', status: 'CONFIRMED', start_at: newStart },
+        }),
+      );
+      const res = await service.processScheduled(TENANT, ID);
+      expect(res.status).toBe('not_due');
+      expect(rowUpdates()).toContainEqual(
+        expect.objectContaining({
+          status: NOTIFICATION_STATUS.SCHEDULED,
+          scheduled_at: new Date('2030-01-09T17:59:00.000Z'),
         }),
       );
     });

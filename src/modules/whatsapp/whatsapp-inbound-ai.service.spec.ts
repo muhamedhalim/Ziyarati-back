@@ -545,6 +545,75 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     expect(input.trustedChannel).toBe(true);
   });
 
+  // Gap 8 (WhatsApp journey audit): a quick-reply tap on a post-visit review
+  // request is recorded as private visit feedback; the AI does not answer it.
+  describe('review-request quick replies (gap 8)', () => {
+    const tap = {
+      messages: [
+        {
+          id: 'wamid-tap-1',
+          from: '966500000000',
+          type: 'button',
+          button: { text: 'Excellent', payload: 'Excellent' },
+          context: { from: '15550000000', id: 'wamid-review-request' },
+        },
+      ],
+    };
+    let visitFeedback: { recordIfFeedbackReply: jest.Mock };
+    beforeEach(() => {
+      visitFeedback = { recordIfFeedbackReply: jest.fn().mockResolvedValue(true) };
+      (service as unknown as { visitFeedback: unknown }).visitFeedback =
+        visitFeedback;
+    });
+
+    it('records the tap and runs no AI turn, but still stores it in the inbox', async () => {
+      await service.handleInboundValue(TENANT, tap as never);
+
+      expect(visitFeedback.recordIfFeedbackReply).toHaveBeenCalledWith(
+        TENANT,
+        expect.objectContaining({ id: 'wamid-tap-1', type: 'button' }),
+        'cust-1',
+      );
+      expect(conversationExecution.recordChannelMessageOnce).toHaveBeenCalledWith(
+        TENANT,
+        'thread-1',
+        'CUSTOMER',
+        'Excellent',
+        undefined,
+        expect.objectContaining({ waMessageId: 'wamid-tap-1' }),
+      );
+      expect(orchestrator.handleStream).not.toHaveBeenCalled();
+      expect(messaging.sendSession).not.toHaveBeenCalled();
+    });
+
+    it('lets the AI answer as before when the message is not a review-request answer', async () => {
+      visitFeedback.recordIfFeedbackReply.mockResolvedValueOnce(false);
+
+      await service.handleInboundValue(TENANT, tap as never);
+
+      expect(orchestrator.handleStream).toHaveBeenCalled();
+    });
+
+    it('falls back to the normal flow when recording fails, instead of losing the message', async () => {
+      visitFeedback.recordIfFeedbackReply.mockRejectedValueOnce(
+        new Error('db down'),
+      );
+
+      await service.handleInboundValue(TENANT, tap as never);
+
+      expect(orchestrator.handleStream).toHaveBeenCalled();
+    });
+
+    it('a STOP is still honoured first', async () => {
+      await service.handleInboundValue(TENANT, {
+        messages: [{ ...tap.messages[0], button: { text: 'STOP' } }],
+      } as never);
+
+      expect(customers.recordOptOut).toHaveBeenCalled();
+      expect(visitFeedback.recordIfFeedbackReply).not.toHaveBeenCalled();
+    });
+  });
+
   describe('per-contact admission (F-16)', () => {
     afterEach(() => jest.restoreAllMocks());
     const inbound = {

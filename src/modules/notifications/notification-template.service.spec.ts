@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { ConfigService } from '@nestjs/config';
 
 import { NotificationTemplateService } from './notification-template.service';
 import { NotificationTemplate } from '../../entities/Notifications/NotificationTemplate';
@@ -226,6 +227,120 @@ describe('NotificationTemplateService', () => {
           service.update(TENANT, 'tpl1', { providerTemplateId: 'wa-x' } as any),
         ).rejects.toMatchObject({ publicContext: { reason: 'TEMPLATE_NOT_APPROVED' } });
       });
+    });
+  });
+
+  // WhatsApp journey audit, gap 7 — a MARKETING template is refused for every
+  // patient without marketing consent, so it cannot be the review request.
+  describe('[gap 7] review-request template must not be Marketing', () => {
+    const marketing = approvedTemplate({ id: 'wa-m', name: 'clinic_rating_request', category: 'MARKETING' });
+    const utility = approvedTemplate({ id: 'wa-u', name: 'visit_feedback_request', category: 'UTILITY' });
+
+    it('refuses linking a Marketing template as the review request', async () => {
+      whatsappTemplates.findOne.mockResolvedValue(marketing);
+      await expect(
+        service.create(TENANT, { name: 'Review', type: 'review_request', channel: 'WHATSAPP', providerTemplateId: 'wa-m' } as any),
+      ).rejects.toMatchObject({
+        code: ErrorCode.UNPROCESSABLE_ENTITY,
+        publicContext: { reason: 'REVIEW_TEMPLATE_MARKETING' },
+      });
+      expect(templates.save).not.toHaveBeenCalled();
+    });
+
+    it('accepts a Utility template, and a Marketing one for other notifications', async () => {
+      templates.save.mockImplementation(async (t: any) => t);
+      whatsappTemplates.findOne.mockResolvedValue(utility);
+      await expect(
+        service.create(TENANT, { name: 'Review', type: 'review_request', channel: 'WHATSAPP', providerTemplateId: 'wa-u' } as any),
+      ).resolves.toMatchObject({ type: 'review_request' });
+      whatsappTemplates.findOne.mockResolvedValue(marketing);
+      await expect(
+        service.create(TENANT, { name: 'Offer', type: 'offer', channel: 'WHATSAPP', providerTemplateId: 'wa-m' } as any),
+      ).resolves.toMatchObject({ type: 'offer' });
+    });
+
+    it('refuses a Marketing Arabic variant, and turning a Marketing-linked template into the review request', async () => {
+      whatsappTemplates.findOne.mockImplementation(async (_t: string, id: string) =>
+        id === 'wa-m' ? { ...marketing, language: 'ar' } : utility,
+      );
+      templates.findOne.mockResolvedValueOnce({ id: 'tpl1', type: 'review_request', provider_template_id: 'wa-u' });
+      await expect(service.update(TENANT, 'tpl1', { providerTemplateIdAr: 'wa-m' } as any)).rejects.toMatchObject({
+        publicContext: { reason: 'REVIEW_TEMPLATE_MARKETING' },
+      });
+      templates.findOne.mockResolvedValueOnce({ id: 'tpl2', type: 'offer', provider_template_id: 'wa-m' });
+      await expect(service.update(TENANT, 'tpl2', { type: 'review_request' } as any)).rejects.toMatchObject({
+        publicContext: { reason: 'REVIEW_TEMPLATE_MARKETING' },
+      });
+    });
+
+    it('does not block an unrelated edit of a template Meta reclassified after linking', async () => {
+      templates.findOne.mockResolvedValueOnce({ id: 'tpl1', type: 'review_request', provider_template_id: 'wa-m' });
+      templates.save.mockImplementation(async (t: any) => t);
+      rules.find.mockResolvedValue([]);
+      whatsappTemplates.findOne.mockResolvedValue(marketing);
+      await expect(service.update(TENANT, 'tpl1', { name: 'Renamed' } as any)).resolves.toMatchObject({ name: 'Renamed' });
+    });
+
+    it('allows it when marketing consent is not enforced', async () => {
+      const moduleRef = await Test.createTestingModule({
+        providers: [
+          NotificationTemplateService,
+          { provide: getRepositoryToken(NotificationTemplate), useValue: templates },
+          { provide: getRepositoryToken(NotificationRule), useValue: rules },
+          { provide: getRepositoryToken(ScheduledNotification), useValue: scheduled },
+          { provide: WhatsappTemplateService, useValue: whatsappTemplates },
+          { provide: ConfigService, useValue: { get: () => 'false' } },
+        ],
+      }).compile();
+      const relaxed = moduleRef.get(NotificationTemplateService);
+      templates.save.mockImplementation(async (t: any) => t);
+      whatsappTemplates.findOne.mockResolvedValue(marketing);
+      await expect(
+        relaxed.create(TENANT, { name: 'Review', type: 'review_request', channel: 'WHATSAPP', providerTemplateId: 'wa-m' } as any),
+      ).resolves.toMatchObject({ type: 'review_request' });
+    });
+  });
+
+  // WhatsApp journey audit, gap 9 — the review request has no rule, so its
+  // links are checked against the review-request trigger when it is saved.
+  describe('[gap 9] links in the review-request template', () => {
+    const withButton = (source: string) =>
+      approvedTemplate({
+        id: 'wa-l',
+        category: 'UTILITY',
+        components: {
+          components: [
+            { type: 'BODY', text: 'Hello {{1}}, how was your visit?' },
+            { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Open', url: 'https://x.test/p/{{1}}' }] },
+          ],
+        },
+        variable_mapping: { '1': 'patient_name', button_0: source },
+      });
+
+    it('accepts a review link button', async () => {
+      templates.save.mockImplementation(async (t: any) => t);
+      whatsappTemplates.findOne.mockResolvedValue(withButton('review_token'));
+      await expect(
+        service.create(TENANT, { name: 'Review', type: 'review_request', channel: 'WHATSAPP', providerTemplateId: 'wa-l' } as any),
+      ).resolves.toMatchObject({ type: 'review_request' });
+    });
+
+    it('refuses a reschedule link, which a post-visit message can never carry', async () => {
+      whatsappTemplates.findOne.mockResolvedValue(withButton('reschedule_token'));
+      await expect(
+        service.create(TENANT, { name: 'Review', type: 'review_request', channel: 'WHATSAPP', providerTemplateId: 'wa-l' } as any),
+      ).rejects.toMatchObject({
+        code: ErrorCode.UNPROCESSABLE_ENTITY,
+        publicContext: { reason: 'LINK_NOT_SUPPORTED_FOR_TRIGGER', links: ['rescheduleUrl'] },
+      });
+      expect(templates.save).not.toHaveBeenCalled();
+    });
+
+    it('refuses a cancel link added to the email text of an existing review-request template', async () => {
+      templates.findOne.mockResolvedValueOnce({ id: 'tpl1', type: 'review_request', content_en: 'Thanks!' });
+      await expect(
+        service.update(TENANT, 'tpl1', { contentEn: 'Thanks! Cancel: {cancelUrl}' } as any),
+      ).rejects.toMatchObject({ publicContext: { reason: 'LINK_NOT_SUPPORTED_FOR_TRIGGER' } });
     });
   });
 });

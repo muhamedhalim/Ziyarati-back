@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { FindOptionsWhere, ILike, Not, Repository } from 'typeorm';
 
@@ -15,12 +16,16 @@ import { WHATSAPP_TEMPLATE_STATUS } from '../whatsapp/whatsapp.constants';
 import { CreateNotificationTemplateDto } from './dto/create-notification-template.dto';
 import { UpdateNotificationTemplateDto } from './dto/update-notification-template.dto';
 import { NotificationTemplateFilterDto } from './dto/notification-template-filter.dto';
-import { NOTIFICATION_STATUS } from './notification.constants';
+import {
+  NOTIFICATION_STATUS,
+  REVIEW_REQUEST_TEMPLATE_TYPE,
+} from './notification.constants';
 import {
   assertTriggerCanCarryLinks,
   LinkVariable,
   linksInText,
   linksInWhatsappTemplate,
+  REVIEW_REQUEST_TRIGGER,
 } from './notification-link-policy';
 
 /**
@@ -39,6 +44,7 @@ export class NotificationTemplateService {
     @InjectRepository(ScheduledNotification)
     private readonly scheduled: Repository<ScheduledNotification>,
     private readonly whatsappTemplates: WhatsappTemplateService,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   async create(
@@ -67,7 +73,63 @@ export class NotificationTemplateService {
       provider_template_id: providerTemplateId,
       provider_template_id_ar: providerTemplateIdAr,
     });
+    await this.assertReviewTemplateSendable(tenantId, template);
     return this.templates.save(template);
+  }
+
+  /**
+   * WhatsApp journey audit, gap 7 — the post-visit review request goes to
+   * every patient, but while `WHATSAPP_ENFORCE_MARKETING_OPT_IN` is on the send
+   * seam (WhatsappExecutionService) refuses a MARKETING-category template for
+   * anyone without marketing consent, i.e. most patients. So a MARKETING
+   * WhatsApp template cannot be made the review-request template: refused here,
+   * when the clinic links it, rather than failing visit after visit. A
+   * UTILITY template (e.g. the library's `visit_feedback_request`) reaches
+   * everyone. A template Meta reclassifies AFTER linking is flagged in Settings.
+   */
+  private async assertReviewTemplateSendable(
+    tenantId: string,
+    template: Pick<
+      NotificationTemplate,
+      | 'type'
+      | 'content_ar'
+      | 'content_en'
+      | 'provider_template_id'
+      | 'provider_template_id_ar'
+    >,
+  ): Promise<void> {
+    if (template.type !== REVIEW_REQUEST_TEMPLATE_TYPE) return;
+    // Gap 9: the review request has no rule, so the rule-side link check never
+    // saw it — a cancel / reschedule link in it would block every send
+    // (LINK_UNAVAILABLE). Its review link is what it is for, and is allowed.
+    assertTriggerCanCarryLinks(
+      REVIEW_REQUEST_TRIGGER,
+      await this.linksUsedBy(tenantId, template),
+    );
+    if (!this.marketingConsentEnforced()) return;
+    for (const waId of [
+      template.provider_template_id,
+      template.provider_template_id_ar,
+    ]) {
+      if (!waId) continue;
+      const wa = await this.whatsappTemplates.findOne(tenantId, waId);
+      if (String(wa.category ?? '').toUpperCase() === 'MARKETING') {
+        throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+          message:
+            `WhatsApp template "${wa.name}" is a Marketing template, so patients who have not ` +
+            'agreed to marketing messages would never receive the review request. ' +
+            'Use a Utility template for review requests.',
+          publicContext: { reason: 'REVIEW_TEMPLATE_MARKETING' },
+        });
+      }
+    }
+  }
+
+  /** Same flag and default as WhatsappExecutionService's consent check. */
+  private marketingConsentEnforced(): boolean {
+    const raw = this.config?.get<string>('WHATSAPP_ENFORCE_MARKETING_OPT_IN');
+    if (raw === undefined || raw === null || raw === '') return true;
+    return String(raw).toLowerCase() !== 'false';
   }
 
   /** Throws unless the WhatsApp template can be linked (approved, sendable, every placeholder bound). */
@@ -192,6 +254,13 @@ export class NotificationTemplateService {
     dto: UpdateNotificationTemplateDto,
   ): Promise<NotificationTemplate> {
     const template = await this.findOne(tenantId, id);
+    const before = {
+      type: template.type,
+      en: template.provider_template_id,
+      ar: template.provider_template_id_ar,
+      textEn: template.content_en,
+      textAr: template.content_ar,
+    };
     if (dto.name !== undefined) template.name = dto.name;
     if (dto.type !== undefined) template.type = dto.type;
     if (dto.channel !== undefined) template.channel = dto.channel;
@@ -219,6 +288,18 @@ export class NotificationTemplateService {
             dto.providerTemplateIdAr === template.provider_template_id_ar,
           )
         : null;
+    }
+    // Gaps 7 and 9: judged when this edit makes it the review request or
+    // changes what it sends — not on an unrelated edit (a rename must not fail
+    // because Meta reclassified an already-linked template; Settings flags that).
+    if (
+      template.type !== before.type ||
+      template.provider_template_id !== before.en ||
+      template.provider_template_id_ar !== before.ar ||
+      template.content_en !== before.textEn ||
+      template.content_ar !== before.textAr
+    ) {
+      await this.assertReviewTemplateSendable(tenantId, template);
     }
     // A template already used by rules must stay sendable by every one of them:
     // a cancel / reschedule link added to the message of a rule whose trigger

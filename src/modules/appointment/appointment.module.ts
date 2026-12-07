@@ -13,6 +13,7 @@ import { ScheduledNotification } from '../../entities/Notifications/ScheduledNot
 
 // Reviews + referenced resources (read-only validation: same-tenant checks)
 import { CustomerReview } from '../../entities/CRM/CustomerReview';
+import { VisitFeedback } from '../../entities/CRM/VisitFeedback';
 import { Branch } from '../../entities/SaaS-Core/Branch';
 import { Customer } from '../../entities/CRM/Customer';
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
@@ -34,6 +35,8 @@ import { VisitCheckoutService } from './visit-checkout.service';
 import { VisitCheckoutController } from './visit-checkout.controller';
 import { AppointmentController } from './appointment.controller';
 import { ReviewController } from './review.controller';
+import { VisitFeedbackController } from './visit-feedback.controller';
+import { VisitFeedbackReadService } from './visit-feedback-read.service';
 
 /**
  * Appointment Domain.
@@ -58,6 +61,8 @@ import { ReviewController } from './review.controller';
       AppointmentReschedule,
       AppointmentCancellation,
       CustomerReview,
+      // READ-ONLY: quick-reply answers to review requests (gap 8).
+      VisitFeedback,
       Branch,
       Customer,
       StaffProfile,
@@ -76,7 +81,12 @@ import { ReviewController } from './review.controller';
     // Spec 022 (T063) — clinic reports on reviews; platform moderation.
     ReviewModerationModule,
   ],
-  controllers: [AppointmentController, ReviewController, VisitCheckoutController],
+  controllers: [
+    AppointmentController,
+    ReviewController,
+    VisitFeedbackController,
+    VisitCheckoutController,
+  ],
   // AppointmentPaymentListener bridges verified payment events → booking
   // confirmation (the ONLY payment-driven confirmation path; no redirects).
   providers: [
@@ -85,6 +95,7 @@ import { ReviewController } from './review.controller';
     AppointmentPaymentListener,
     AppointmentAuditService,
     VisitCheckoutService,
+    VisitFeedbackReadService,
   ],
   exports: [
     AppointmentsService,

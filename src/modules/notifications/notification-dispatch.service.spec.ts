@@ -6,6 +6,7 @@ import { NotificationDispatchService } from './notification-dispatch.service';
 import { NotificationLogService } from './notification-log.service';
 import { ScheduledNotification } from '../../entities/Notifications/ScheduledNotification';
 import { Customer } from '../../entities/CRM/Customer';
+import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { QueueService } from '../../queue/queue.service';
 import { TenantRateLimiterService } from '../../queue/tenant-rate-limiter.service';
 import { WhatsappExecutionService } from '../whatsapp/whatsapp-execution.service';
@@ -37,6 +38,7 @@ describe('NotificationDispatchService.processScheduled', () => {
   let rateLimiter: { consume: jest.Mock };
   let whatsapp: { sendTemplateMessage: jest.Mock };
   let config: { get: jest.Mock };
+  let tenantSettings: { findOne: jest.Mock };
   let emailProvider: { send: jest.Mock };
   let channelFactory: { resolve: jest.Mock };
 
@@ -80,6 +82,8 @@ describe('NotificationDispatchService.processScheduled', () => {
     rateLimiter = { consume: jest.fn().mockResolvedValue({ allowed: true }) };
     whatsapp = { sendTemplateMessage: jest.fn() };
     config = { get: jest.fn().mockReturnValue('en') };
+    // No clinic language unless a test sets one (gap 12).
+    tenantSettings = { findOne: jest.fn().mockResolvedValue(null) };
     emailProvider = {
       send: jest
         .fn()
@@ -108,6 +112,7 @@ describe('NotificationDispatchService.processScheduled', () => {
         { provide: WhatsappExecutionService, useValue: whatsapp },
         { provide: ConfigService, useValue: config },
         { provide: NotificationChannelFactory, useValue: channelFactory },
+        { provide: getRepositoryToken(TenantSetting), useValue: tenantSettings },
       ],
     }).compile();
     service = moduleRef.get(NotificationDispatchService);
@@ -429,6 +434,52 @@ describe('NotificationDispatchService.processScheduled', () => {
         'ptid-default',
         expect.anything(),
       );
+    });
+
+    // WhatsApp journey audit, gap 12 — patient → clinic → platform.
+    describe('a patient with no saved language gets the clinic language', () => {
+      const bilingual = () =>
+        whatsappNotification({
+          template: {
+            id: 'tmpl-1',
+            channel: NOTIFICATION_CHANNEL.WHATSAPP,
+            provider_template_id: 'ptid-default',
+            provider_template_id_ar: 'ptid-ar',
+            variables: {},
+          },
+        });
+      const sentWith = () => whatsapp.sendTemplateMessage.mock.calls[0]?.[1];
+
+      it('an Arabic clinic sends the Arabic variant (the platform default is English)', async () => {
+        customers.findOne.mockResolvedValueOnce(defaultCustomer({ preferred_locale: null }));
+        tenantSettings.findOne.mockResolvedValueOnce({ id: 's1', default_language: 'ar' });
+        scheduled.findOne.mockResolvedValueOnce(bilingual());
+        whatsapp.sendTemplateMessage.mockResolvedValueOnce({ status: 'SENT', providerMessageId: 'w1' });
+        await service.processScheduled(TENANT, ID);
+        expect(sentWith()).toBe('ptid-ar');
+        expect(tenantSettings.findOne).toHaveBeenCalledWith(
+          expect.objectContaining({ where: { tenant: { id: TENANT } } }),
+        );
+      });
+
+      it("the patient's own language still wins over the clinic's", async () => {
+        customers.findOne.mockResolvedValueOnce(defaultCustomer({ preferred_locale: 'en' }));
+        tenantSettings.findOne.mockResolvedValue({ id: 's1', default_language: 'ar' });
+        scheduled.findOne.mockResolvedValueOnce(bilingual());
+        whatsapp.sendTemplateMessage.mockResolvedValueOnce({ status: 'SENT', providerMessageId: 'w1' });
+        await service.processScheduled(TENANT, ID);
+        expect(sentWith()).toBe('ptid-default');
+      });
+
+      it('an unreadable or unknown clinic language falls back to the platform default', async () => {
+        config.get.mockImplementation((k: string) => (k === 'DEFAULT_LOCALE' ? 'ar' : 'en'));
+        customers.findOne.mockResolvedValueOnce(defaultCustomer({ preferred_locale: null }));
+        tenantSettings.findOne.mockRejectedValueOnce(new Error('db down'));
+        scheduled.findOne.mockResolvedValueOnce(bilingual());
+        whatsapp.sendTemplateMessage.mockResolvedValueOnce({ status: 'SENT', providerMessageId: 'w1' });
+        await service.processScheduled(TENANT, ID);
+        expect(sentWith()).toBe('ptid-ar');
+      });
     });
 
     it('marks PERMANENT when the recipient customer row itself is missing — T014 now needs it for the consent gate', async () => {

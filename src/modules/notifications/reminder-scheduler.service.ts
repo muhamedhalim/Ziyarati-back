@@ -4,11 +4,14 @@ import { In, Like, Not, Repository } from 'typeorm';
 
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
+import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { ScheduledNotification } from '../../entities/Notifications/ScheduledNotification';
 
 import { NotificationRuleService } from './notification-rule.service';
 import { NotificationSchedulerService } from './notification-scheduler.service';
 import { RECIPIENT_TYPE, TERMINAL_STATUSES } from './notification.constants';
+import { planReminderSendTimes } from './reminder-send-time';
+import { resolveZone } from '../scheduling/timezone.util';
 
 /** The reminder `source_ref` convention now lives in `reminder-source-ref.ts`
  *  (dependency-free, so the dispatcher can read it without an import cycle);
@@ -57,7 +60,44 @@ export class ReminderSchedulerService {
     private readonly scheduledNotifications: Repository<ScheduledNotification>,
     private readonly rules: NotificationRuleService,
     private readonly scheduler: NotificationSchedulerService,
+    // READ-ONLY: the clinic timezone, for quiet hours (gap 10).
+    @InjectRepository(Tenant)
+    private readonly tenants: Repository<Tenant>,
   ) {}
+
+  /**
+   * The clinic's IANA timezone (Asia/Riyadh when unset or invalid) — the same
+   * source the library rules' send window uses (`timezoneOf`).
+   */
+  async timezoneOf(tenantId: string): Promise<string> {
+    const tenant = await this.tenants.findOne({
+      where: { id: tenantId },
+      select: { id: true, default_timezone: true },
+    });
+    return resolveZone(tenant?.default_timezone?.trim());
+  }
+
+  /**
+   * Gap 10 — when each reminder lead should be sent for an appointment
+   * starting at `startAt`, quiet hours applied (`planReminderSendTimes`).
+   * Planned over the clinic's CONFIGURED leads plus `extraLeads` (rows that
+   * already exist), so a re-anchor and a fresh schedule agree about which
+   * lead quiet hours made redundant.
+   */
+  async planSendTimes(
+    tenantId: string,
+    startAt: Date,
+    extraLeads: readonly number[] = [],
+  ): Promise<Map<number, Date | null>> {
+    const settings = await this.tenantSettings.findOne({
+      where: { tenant: { id: tenantId } },
+    });
+    const configured = settings?.reminders_enabled
+      ? (settings.reminder_lead_minutes ?? [])
+      : [];
+    const tz = await this.timezoneOf(tenantId);
+    return planReminderSendTimes(startAt, [...configured, ...extraLeads], tz);
+  }
 
   /**
    * Every non-terminal reminder row for an appointment (any lead time) —
@@ -116,17 +156,23 @@ export class ReminderSchedulerService {
     // as the confirmation. They are issued by the dispatcher when the reminder
     // is SENT (fresh, so never past their lifetime), not stored here.
 
+    // FR-M004 — `start_at` is a `timestamptz` (an absolute instant) captured
+    // at booking time; subtracting a fixed duration from it is timezone-correct
+    // and immune to a later branch-timezone change. Gap 10 — the result is then
+    // moved into the clinic's 09:00–21:00 window (clinic timezone), like the
+    // library rules; a lead that quiet hours would put within an hour of a
+    // shorter lead's reminder is dropped.
+    const tz = await this.timezoneOf(tenantId);
+    const plan = planReminderSendTimes(
+      appointment.start_at,
+      leadMinutesList,
+      tz,
+    );
+
     for (const leadMinutes of leadMinutesList) {
-      // FR-M004 — `start_at` is a `timestamptz` (an absolute instant)
-      // captured at booking time; subtracting a fixed duration from it is
-      // already timezone-correct and immune to a later branch-timezone
-      // change, with nothing to convert.
-      const scheduledAt = new Date(
-        appointment.start_at.getTime() - leadMinutes * 60_000,
-      );
-      // FR-M005 — an appointment created closer to its start than this lead
-      // time: skip, never send late.
-      if (scheduledAt.getTime() <= Date.now()) continue;
+      const scheduledAt = plan.get(leadMinutes);
+      // FR-M005 — too close to the start (or redundant): skip, never late.
+      if (!scheduledAt) continue;
 
       try {
         await this.scheduler.schedule(

@@ -5,6 +5,8 @@ import { Repository } from 'typeorm';
 
 import { ScheduledNotification } from '../../entities/Notifications/ScheduledNotification';
 import { Customer } from '../../entities/CRM/Customer';
+import { Tenant } from '../../entities/SaaS-Core/Tenant';
+import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { AppError } from '../../common/errors';
 import { scrubFailureReason } from '../../common/utils/log-scrubber.util';
 import { USAGE_METRIC } from '../subscription-billing/usage-metric';
@@ -34,6 +36,8 @@ import {
   staleReason,
 } from './rule-library/rule-source-ref';
 import { leadMinutesFromReminderSourceRef } from './reminder-source-ref';
+import { reminderSendTime } from './reminder-send-time';
+import { resolveZone } from '../scheduling/timezone.util';
 import { PatientPreferenceGate } from './patient-preference-gate.service';
 import { RULE_KEY } from './rule-library/rule-library.catalog';
 import { AppointmentStatus } from '../../entities/enums';
@@ -125,6 +129,17 @@ export class NotificationDispatchService {
     // Optional: spec 022 (T054) — the ZiyaraBooking patient's own reminder switch.
     @Optional()
     private readonly patientPrefs?: PatientPreferenceGate,
+    // Optional: the clinic timezone for a Settings reminder's quiet hours
+    // (gap 10). Without it the platform zone (Asia/Riyadh) is assumed.
+    @Optional()
+    @InjectRepository(Tenant)
+    private readonly tenants?: Repository<Tenant>,
+    // Optional: the clinic's own language (`tenant_settings.default_language`)
+    // picks the WhatsApp template variant for a patient with no saved language
+    // (gap 12). Without it the platform DEFAULT_LOCALE is used, as before.
+    @Optional()
+    @InjectRepository(TenantSetting)
+    private readonly tenantSettings?: Repository<TenantSetting>,
   ) {}
 
   async processScheduled(
@@ -185,7 +200,7 @@ export class NotificationDispatchService {
 
     // Settings -> Reminders rows are re-checked too: the cancel / re-anchor runs
     // in an in-process event listener, which a crash or an error can skip.
-    const reminderCheck = await this.checkReminder(notification);
+    const reminderCheck = await this.checkReminder(notification, tenantId);
     if (reminderCheck) return reminderCheck;
 
     // A deactivated message template is the clinic saying "stop sending this";
@@ -330,6 +345,7 @@ export class NotificationDispatchService {
     let providerTemplateId: string | undefined;
     if (channel === NOTIFICATION_CHANNEL.WHATSAPP) {
       providerTemplateId = await this.resolveProviderTemplateId(
+        tenantId,
         notification,
         customer,
       );
@@ -925,8 +941,10 @@ export class NotificationDispatchService {
    * against its appointment, like rule rows are (`staleReason`):
    *  - appointment gone / cancelled / no-show / completed -> CANCELLED;
    *  - moved and nobody re-anchored the row -> re-anchored to the new
-   *    `start_at - lead` if that is still ahead (re-delayed), else CANCELLED
-   *    (never a late reminder, FR-M005).
+   *    `start_at - lead` (quiet hours applied, gap 10) if that is still ahead
+   *    (re-delayed), else CANCELLED (never a late reminder, FR-M005).
+   *  A row at the raw `start_at - lead` is also accepted: it was scheduled
+   *  before quiet hours existed and is left to go out as planned.
    * `null` = fine to send.
    */
   /** A Settings -> Reminders row, or the rule library's 24-hour reminder. */
@@ -939,6 +957,7 @@ export class NotificationDispatchService {
 
   private async checkReminder(
     notification: ScheduledNotification,
+    tenantId: string,
   ): Promise<DispatchOutcome | null> {
     const lead = leadMinutesFromReminderSourceRef(notification.source_ref);
     if (lead === null) return null;
@@ -963,11 +982,13 @@ export class NotificationDispatchService {
     ) {
       return cancel();
     }
-    const expected = new Date(appt.start_at).getTime() - lead * 60_000;
-    const drift = Math.abs(
-      expected - new Date(notification.scheduled_at).getTime(),
-    );
-    if (drift <= REMINDER_DRIFT_MS) return null;
+    const startAt = new Date(appt.start_at);
+    const rowAt = new Date(notification.scheduled_at).getTime();
+    const raw = startAt.getTime() - lead * 60_000;
+    if (Math.abs(raw - rowAt) <= REMINDER_DRIFT_MS) return null;
+    const tz = await this.reminderTimezone(tenantId);
+    const expected = reminderSendTime(startAt, lead, tz).getTime();
+    if (Math.abs(expected - rowAt) <= REMINDER_DRIFT_MS) return null;
     const waitMs = expected - Date.now();
     if (waitMs <= DUE_SKEW_MS) return cancel();
     await this.scheduled.update(
@@ -979,6 +1000,20 @@ export class NotificationDispatchService {
       },
     );
     return { status: 'not_due', retryAfterMs: waitMs };
+  }
+
+  /** The clinic timezone for quiet hours; never throws (platform zone). */
+  private async reminderTimezone(tenantId?: string | null): Promise<string> {
+    if (!tenantId || !this.tenants) return resolveZone();
+    try {
+      const tenant = await this.tenants.findOne({
+        where: { id: tenantId },
+        select: { id: true, default_timezone: true },
+      });
+      return resolveZone(tenant?.default_timezone?.trim());
+    } catch {
+      return resolveZone();
+    }
   }
 
   /**
@@ -993,18 +1028,42 @@ export class NotificationDispatchService {
    * would otherwise have gone through. `customer` is loaded ONCE by the
    * caller (also needed for the consent gate and channel fallback), not
    * re-queried here.
+   *
+   * WhatsApp journey audit, gap 12 — a patient with no saved language gets
+   * the CLINIC's language (`tenant_settings.default_language`, the same
+   * setting that already picks its invoice and email language), not the
+   * platform-wide DEFAULT_LOCALE: an Arabic clinic's unknown patients used to
+   * get the English variant. Order: patient → clinic → platform.
    */
   private async resolveProviderTemplateId(
+    tenantId: string,
     notification: ScheduledNotification,
     customer: Customer,
   ): Promise<string | undefined> {
     const template = notification.template;
     if (template?.provider_template_id_ar) {
       const locale =
-        customer.preferred_locale ?? this.config.get<string>('DEFAULT_LOCALE');
+        customer.preferred_locale ??
+        (await this.clinicLanguage(tenantId)) ??
+        this.config.get<string>('DEFAULT_LOCALE');
       if (locale === 'ar') return template.provider_template_id_ar;
     }
     return template?.provider_template_id ?? undefined;
+  }
+
+  /** `ar` / `en` from the clinic's settings, or undefined; never throws. */
+  private async clinicLanguage(tenantId: string): Promise<string | undefined> {
+    if (!this.tenantSettings) return undefined;
+    try {
+      const settings = await this.tenantSettings.findOne({
+        where: { tenant: { id: tenantId } },
+        select: { id: true, default_language: true },
+      });
+      const lang = settings?.default_language?.trim().toLowerCase();
+      return lang === 'ar' || lang === 'en' ? lang : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**

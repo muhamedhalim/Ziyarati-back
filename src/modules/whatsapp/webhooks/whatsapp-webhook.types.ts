@@ -28,6 +28,11 @@ export interface MetaWebhookMessage {
   };
   /** Legacy quick-reply button payload. */
   button?: { text?: string; payload?: string };
+  /**
+   * Set when the message replies to an earlier one — for a template's
+   * quick-reply tap, `id` is the wamid of the template message we sent.
+   */
+  context?: { from?: string; id?: string };
   image?: { id?: string; mime_type?: string; caption?: string };
   document?: {
     id?: string;

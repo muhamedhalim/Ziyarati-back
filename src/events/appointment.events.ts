@@ -81,6 +81,12 @@ export class AppointmentCompletedEvent {
      * call sites/tests that construct this event without it keep compiling.
      */
     readonly completedAt?: Date,
+    /**
+     * When the visit was BOOKED to end (`Appointment.end_at`). Lets
+     * `ReviewRequestListener` tell a visit closed on time from one closed
+     * days later (WhatsApp journey audit, gap 6). Optional, like `completedAt`.
+     */
+    readonly scheduledEndAt?: Date,
   ) {}
 }
 

@@ -8,7 +8,7 @@ import { MetaConfig } from './meta.config';
 import { MetaGraphClient } from './meta-graph.client';
 import { WhatsappAccount } from '../../../entities/WhatsApp/WhatsappAccount';
 import { Branch } from '../../../entities/SaaS-Core/Branch';
-import { ErrorCode } from '../../../common/errors';
+import { AppError, ErrorCode } from '../../../common/errors';
 import { EncryptionService } from '../../../common/crypto/encryption.service';
 import { QueueService } from '../../../queue/queue.service';
 import { WHATSAPP_CONNECTION_STATUS } from '../whatsapp.constants';
@@ -351,6 +351,55 @@ describe('MetaEmbeddedSignupService', () => {
         service.complete(TENANT, { ...VALID_DTO, branchId: 'foreign' }),
       ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
       expect(graph.exchangeCode).not.toHaveBeenCalled();
+    });
+  });
+
+  // WhatsApp journey audit, gap 14 — before Meta approves the platform for
+  // other businesses, its refusals read like bad requests. Say what it means.
+  describe('Meta refusing access (App Review / Business Verification pending)', () => {
+    const metaAccessError = (metaCode: number, metaSubcode?: number) =>
+      new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: '(#10) Application does not have permission for this action',
+        internalContext: { metaCode, metaSubcode },
+      });
+
+    it.each([
+      ['getWaba', 10, undefined],
+      ['getWaba', 200, undefined],
+      ['listPhoneNumbers', 100, 33],
+      ['subscribeAppToWaba', 200, undefined],
+    ] as const)('%s refused with code %s explains it and saves nothing', async (step, code, sub) => {
+      (graph[step] as jest.Mock).mockRejectedValueOnce(metaAccessError(code, sub));
+      const err = await service.complete(TENANT, VALID_DTO).catch((e) => e);
+      expect(err).toBeInstanceOf(AppError);
+      expect(err).toMatchObject({
+        code: ErrorCode.UNPROCESSABLE_ENTITY,
+        publicContext: { reason: 'META_ACCESS_NOT_GRANTED' },
+      });
+      expect(err.message).toMatch(/Meta has not yet approved ZiyaraTech/);
+      // Meta's own text is not what the clinic sees.
+      expect(err.message).not.toMatch(/#10/);
+      expect(accounts.save).not.toHaveBeenCalled();
+    });
+
+    it('passes any other Meta error through unchanged', async () => {
+      const other = new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'Invalid parameter',
+        internalContext: { metaCode: 100, metaSubcode: 2018001 },
+      });
+      graph.getWaba.mockRejectedValueOnce(other);
+      await expect(service.complete(TENANT, VALID_DTO)).rejects.toBe(other);
+    });
+
+    it('missing permissions says Meta approval may be the cause, with a reason', async () => {
+      graph.debugToken.mockResolvedValueOnce({ appId: APP_ID, isValid: true, scopes: ['public_profile'] });
+      await expect(service.complete(TENANT, VALID_DTO)).rejects.toMatchObject({
+        publicContext: {
+          reason: 'META_PERMISSIONS_NOT_GRANTED',
+          missingScopes: ['whatsapp_business_management', 'whatsapp_business_messaging'],
+        },
+        message: expect.stringMatching(/accept all requested permissions.*not yet approved/),
+      });
     });
   });
 

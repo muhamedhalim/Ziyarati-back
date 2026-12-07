@@ -160,4 +160,38 @@ describe('ReviewRequestListener.onAppointmentCompleted', () => {
     ).resolves.toBeUndefined();
     expect(scheduler.schedule).toHaveBeenCalledTimes(2);
   });
+
+  // WhatsApp journey audit, gap 6 — visit end is a manual click, so a visit
+  // forgotten and closed days later must not ask "how was your visit?" then.
+  describe('a visit closed long after it was booked to end', () => {
+    const closed = (hoursAfterEnd: number) =>
+      new AppointmentCompletedEvent(
+        TENANT,
+        APPT,
+        CUSTOMER,
+        COMPLETED_AT,
+        new Date(COMPLETED_AT.getTime() - hoursAfterEnd * 60 * 60_000),
+      );
+    beforeEach(() =>
+      settings.findOne.mockResolvedValue({ id: 'ts1', review_request_delay_minutes: [60] }),
+    );
+
+    it('closed later the same day (end-of-day wrap-up) still gets the request, anchored to the close', async () => {
+      await listener.onAppointmentCompleted(closed(8));
+      expect(scheduler.schedule).toHaveBeenCalledTimes(1);
+      expect(scheduler.schedule.mock.calls[0][1].scheduledAt).toBe(
+        new Date(COMPLETED_AT.getTime() + 60 * 60_000).toISOString(),
+      );
+    });
+
+    it('closed more than 24 hours after its booked end gets none', async () => {
+      await listener.onAppointmentCompleted(closed(25));
+      expect(scheduler.schedule).not.toHaveBeenCalled();
+    });
+
+    it('closed early (the visit ran short) is unaffected', async () => {
+      await listener.onAppointmentCompleted(closed(-0.5));
+      expect(scheduler.schedule).toHaveBeenCalledTimes(1);
+    });
+  });
 });

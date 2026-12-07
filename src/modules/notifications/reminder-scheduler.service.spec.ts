@@ -7,6 +7,7 @@ import {
 } from './reminder-scheduler.service';
 import { Appointment } from '../../entities/Calendar&Appointments/Appointment';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
+import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { ScheduledNotification } from '../../entities/Notifications/ScheduledNotification';
 import { NotificationRuleService } from './notification-rule.service';
 import { NotificationSchedulerService } from './notification-scheduler.service';
@@ -47,6 +48,7 @@ describe('ReminderSchedulerService (T049, S3)', () => {
   let appointments: MockRepository;
   let tenantSettings: MockRepository;
   let scheduledNotifications: MockRepository;
+  let tenants: MockRepository;
   let rules: { findActiveByTrigger: jest.Mock };
   let scheduler: { schedule: jest.Mock };
   let linkVariables: { buildLinkVariables: jest.Mock };
@@ -63,7 +65,19 @@ describe('ReminderSchedulerService (T049, S3)', () => {
   ];
 
   beforeEach(async () => {
+    // Gap 10: reminders now respect 09:00–21:00 clinic time, so the clock is
+    // pinned to 12:00 Riyadh; "now + whole days/hours" starts used below then
+    // put every unshifted reminder inside the window.
+    jest.useFakeTimers({
+      now: new Date('2026-12-01T09:00:00.000Z'),
+      doNotFake: [...PIN_CLOCK_ONLY],
+    });
     appointments = createMockRepository();
+    tenants = createMockRepository();
+    tenants.findOne.mockResolvedValue({
+      id: TENANT,
+      default_timezone: 'Asia/Riyadh',
+    });
     tenantSettings = createMockRepository();
     scheduledNotifications = createMockRepository();
     rules = { findActiveByTrigger: jest.fn().mockResolvedValue(activeRule()) };
@@ -87,6 +101,7 @@ describe('ReminderSchedulerService (T049, S3)', () => {
           provide: getRepositoryToken(ScheduledNotification),
           useValue: scheduledNotifications,
         },
+        { provide: getRepositoryToken(Tenant), useValue: tenants },
         { provide: NotificationRuleService, useValue: rules },
         { provide: NotificationSchedulerService, useValue: scheduler },
         { provide: PatientActionLinkVariablesService, useValue: linkVariables },
@@ -306,6 +321,80 @@ describe('ReminderSchedulerService (T049, S3)', () => {
     expect(scheduler.schedule.mock.calls[0][2]).toBe(
       scheduler.schedule.mock.calls[1][2],
     );
+  });
+
+  describe('gap 10 — quiet hours (09:00–21:00 clinic time)', () => {
+    it('moves a reminder out of the night: 1 h before an 08:00 visit goes out at 20:59 the evening before', async () => {
+      tenantSettings.findOne.mockResolvedValueOnce({
+        reminders_enabled: true,
+        reminder_lead_minutes: [60],
+      });
+      // 2026-12-03 08:00 Riyadh.
+      appointments.findOne.mockResolvedValueOnce(
+        appointment({ start_at: new Date('2026-12-03T05:00:00.000Z') }),
+      );
+
+      await service.scheduleFor(TENANT, 'appt-1');
+
+      const [, dto] = scheduler.schedule.mock.calls[0];
+      expect(dto.scheduledAt).toBe('2026-12-02T17:59:00.000Z');
+    });
+
+    it("uses the clinic's timezone from the tenant", async () => {
+      tenants.findOne.mockResolvedValueOnce({
+        id: TENANT,
+        default_timezone: 'Europe/London',
+      });
+      tenantSettings.findOne.mockResolvedValueOnce({
+        reminders_enabled: true,
+        reminder_lead_minutes: [60],
+      });
+      // 05:00 London: 1 h before = 04:00 -> 20:59 London the evening before.
+      appointments.findOne.mockResolvedValueOnce(
+        appointment({ start_at: new Date('2026-12-03T05:00:00.000Z') }),
+      );
+
+      await service.scheduleFor(TENANT, 'appt-1');
+
+      expect(tenants.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: TENANT } }),
+      );
+      const [, dto] = scheduler.schedule.mock.calls[0];
+      expect(dto.scheduledAt).toBe('2026-12-02T20:59:00.000Z');
+    });
+
+    it('schedules one reminder, not two, when quiet hours push two lead times into the same slot', async () => {
+      tenantSettings.findOne.mockResolvedValueOnce({
+        reminders_enabled: true,
+        reminder_lead_minutes: [180, 60],
+      });
+      appointments.findOne.mockResolvedValueOnce(
+        appointment({ start_at: new Date('2026-12-03T05:00:00.000Z') }),
+      );
+
+      await service.scheduleFor(TENANT, 'appt-1');
+
+      expect(scheduler.schedule).toHaveBeenCalledTimes(1);
+      expect(scheduler.schedule.mock.calls[0][2]).toBe(
+        'appointment-reminder:appt-1:60',
+      );
+    });
+
+    it('planSendTimes plans the configured leads plus the given ones, with the same rule', async () => {
+      tenantSettings.findOne.mockResolvedValueOnce({
+        reminders_enabled: true,
+        reminder_lead_minutes: [60],
+      });
+
+      const plan = await service.planSendTimes(
+        TENANT,
+        new Date('2026-12-03T05:00:00.000Z'),
+        [180],
+      );
+
+      expect(plan.get(60)).toEqual(new Date('2026-12-02T17:59:00.000Z'));
+      expect(plan.get(180)).toBeNull();
+    });
   });
 
   it('no customer on the appointment: nothing is scheduled (no recipient to notify)', async () => {

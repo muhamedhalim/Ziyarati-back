@@ -235,6 +235,16 @@ export const ERASURE_STEPS: readonly ErasureStep[] = [
     reason: RECORDS_RETAINED,
   },
   {
+    // Gap 8: the button a patient tapped on a review request — their opinion
+    // of one visit, so it follows the other review records.
+    id: 'visit_feedback',
+    table: 'visit_feedback',
+    group: 'records',
+    action: 'delete',
+    where: `"customer_id" = :customer AND "tenant_id" = :tenant`,
+    reason: RECORDS_RETAINED,
+  },
+  {
     id: 'staff_ratings',
     table: 'staff_ratings',
     group: 'records',

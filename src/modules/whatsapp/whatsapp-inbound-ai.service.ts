@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { toE164 } from '../../common/utils/phone.util';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
@@ -43,6 +43,7 @@ import type {
   MetaWebhookChangeValue,
   MetaWebhookMessage,
 } from './webhooks/whatsapp-webhook.types';
+import { VisitFeedbackService } from './visit-feedback.service';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
@@ -187,6 +188,13 @@ export class WhatsappInboundAiService {
      * cycle — it imports this one).
      */
     private readonly rateLimit: AiWsRateLimitService,
+    /**
+     * Gap 8: records a quick-reply tap on a review-request message as private
+     * visit feedback instead of an AI turn. Optional so the many direct
+     * constructions (tests, the audit harness) need not provide it.
+     */
+    @Optional()
+    private readonly visitFeedback?: VisitFeedbackService,
   ) {}
 
   /**
@@ -374,6 +382,14 @@ export class WhatsappInboundAiService {
         return { kind: 'skip', message };
       }
 
+      // Gap 8: a tap on a post-visit review request ("Excellent") is an answer
+      // to that message, not a question for the assistant. It is already in
+      // the inbox (stored above); record it and end here, so the AI does not
+      // reply to it. A failure falls through to the normal flow.
+      if (await this.recordVisitFeedback(tenantId, message, contact)) {
+        return { kind: 'skip', message };
+      }
+
       return {
         kind: 'ready',
         message,
@@ -497,6 +513,27 @@ export class WhatsappInboundAiService {
     this.logger.warn(
       `${this.cid()} setting ${SettingKey.WHATSAPP_OPT_OUT_KEYWORDS} holds no usable keywords — using the built-in default list. Fix it on /platform/system-settings.`,
     );
+  }
+
+  /** True when the message was a review-request answer and was recorded. Never throws. */
+  private async recordVisitFeedback(
+    tenantId: string,
+    message: MetaWebhookMessage,
+    contact: WhatsappContact,
+  ): Promise<boolean> {
+    if (!this.visitFeedback) return false;
+    try {
+      return await this.visitFeedback.recordIfFeedbackReply(
+        tenantId,
+        message,
+        contact.customer?.id,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `${this.cid()} could not record visit feedback (tenant=${tenantId}): ${(err as Error)?.message}`,
+      );
+      return false;
+    }
   }
 
   /** Records the opt-out and returns true when `content` is an opt-out keyword. */

@@ -200,6 +200,7 @@ const ROWS: Row[] = [
   ['customer_notes', 'D4', P, 'Staff notes on a patient'],
   ['customer_files', 'D4', P, 'Patient documents (objects in storage)'],
   ['customer_reviews', 'D2', P, 'Patient reviews'],
+  ['visit_feedback', 'D2', P, 'Quick-reply answer to a post-visit review request (private to the clinic)'],
   ['review_reports', 'D1', '', "A clinic staff member's report of a review on their clinic (spec 022)"],
   ['customer_segments', 'D1', '', 'Segment definitions'],
   ['customer_tag_relations', 'D2', P, 'Tags applied to a patient'],

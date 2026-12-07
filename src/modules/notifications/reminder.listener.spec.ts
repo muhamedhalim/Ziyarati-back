@@ -13,13 +13,29 @@ const APPT = 'appt-1';
  */
 describe('ReminderListener (T052, S3)', () => {
   let listener: ReminderListener;
-  let reminders: { scheduleFor: jest.Mock; findActiveReminders: jest.Mock };
+  let reminders: {
+    scheduleFor: jest.Mock;
+    findActiveReminders: jest.Mock;
+    planSendTimes: jest.Mock;
+  };
   let scheduler: { cancel: jest.Mock; reschedule: jest.Mock };
 
   beforeEach(async () => {
     reminders = {
       scheduleFor: jest.fn().mockResolvedValue(undefined),
       findActiveReminders: jest.fn().mockResolvedValue([]),
+      // Default: no quiet-hours shift — the raw `start - lead`, or null when
+      // that is past. The real planning rule is pinned in
+      // reminder-send-time.spec.ts; here only how the listener USES it.
+      planSendTimes: jest.fn(
+        async (_t: string, start: Date, leads: number[]) =>
+          new Map(
+            leads.map((lead) => {
+              const at = new Date(start.getTime() - lead * 60_000);
+              return [lead, at.getTime() > Date.now() ? at : null];
+            }),
+          ),
+      ),
     };
     scheduler = {
       cancel: jest.fn().mockResolvedValue(undefined),
@@ -125,6 +141,36 @@ describe('ReminderListener (T052, S3)', () => {
 
       expect(scheduler.cancel).toHaveBeenCalledWith(TENANT, 'sched-1');
       expect(scheduler.reschedule).not.toHaveBeenCalled();
+    });
+
+    it('gap 10: moves each row to the quiet-hours time the scheduler plans, and cancels one quiet hours made redundant', async () => {
+      const newStartAt = new Date('2030-01-10T05:00:00.000Z'); // 08:00 Riyadh
+      reminders.findActiveReminders.mockResolvedValueOnce([
+        { id: 'sched-1', source_ref: `appointment-reminder:${APPT}:60` },
+        { id: 'sched-2', source_ref: `appointment-reminder:${APPT}:180` },
+      ]);
+      reminders.planSendTimes.mockResolvedValueOnce(
+        new Map<number, Date | null>([
+          [60, new Date('2030-01-09T17:59:00.000Z')],
+          [180, null],
+        ]),
+      );
+
+      await listener.onRescheduled({
+        tenantId: TENANT,
+        appointmentId: APPT,
+        newStartAt,
+      } as never);
+
+      expect(reminders.planSendTimes).toHaveBeenCalledWith(
+        TENANT,
+        newStartAt,
+        [60, 180],
+      );
+      expect(scheduler.reschedule).toHaveBeenCalledWith(TENANT, 'sched-1', {
+        scheduledAt: '2030-01-09T17:59:00.000Z',
+      });
+      expect(scheduler.cancel).toHaveBeenCalledWith(TENANT, 'sched-2');
     });
 
     it('ignores a row whose source_ref cannot be parsed for a lead time', async () => {

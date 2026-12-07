@@ -18,6 +18,16 @@ import {
 } from './notification.constants';
 
 /**
+ * WhatsApp journey audit, gap 6 — a visit closed more than this long after it
+ * was booked to end gets no review request. Visit end is a manual staff
+ * action, so a visit forgotten and closed days later (e.g. from the pending
+ * visits list, or a batch clean-up) would otherwise ask "how was your visit?"
+ * days after it — several patients at once in a clean-up. Closing it later the
+ * same day (end-of-day wrap-up) stays well inside the cutoff.
+ */
+export const REVIEW_REQUEST_LATE_COMPLETION_CUTOFF_MS = 24 * 60 * 60_000;
+
+/**
  * Bridges `appointment.completed` to the post-visit review-request settings
  * (`TenantSetting.review_request_delay_minutes`) — a SEPARATE, dedicated path
  * from the generic `NotificationEventListener` (admin-authored
@@ -82,6 +92,17 @@ export class ReviewRequestListener {
     // transitioned to COMPLETED. Falls back to "now" only for the (legacy)
     // case of an event emitted without it, never to `created_at`.
     const completedAt = event.completedAt ?? new Date();
+
+    if (
+      event.scheduledEndAt &&
+      completedAt.getTime() - event.scheduledEndAt.getTime() >
+        REVIEW_REQUEST_LATE_COMPLETION_CUTOFF_MS
+    ) {
+      this.logger.log(
+        `Appointment ${event.appointmentId} was completed more than 24h after it was booked to end — no review request (tenant ${event.tenantId})`,
+      );
+      return;
+    }
 
     for (const minutes of delays) {
       const scheduledAt = new Date(

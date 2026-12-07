@@ -30,13 +30,13 @@ A table is classified by what it **can** contain, not by what a typical row does
 ## Summary
 
 <!-- BEGIN GENERATED: classification-summary -->
-Tables classified: 240. A table counts under every class it can hold.
+Tables classified: 241. A table counts under every class it can hold.
 
 | Class | Tables |
 | --- | --- |
 | D0 | 6 |
 | D1 | 80 |
-| D2 | 77 |
+| D2 | 78 |
 | D3 | 7 |
 | D4 | 33 |
 | D5 | 46 |
@@ -195,6 +195,7 @@ Generated from `data-classification.ts`; regenerate with `UPDATE_COMPLIANCE_DOCS
 | `customer_notes` | D4 | patient | Staff notes on a patient |
 | `customer_files` | D4 | patient | Patient documents (objects in storage) |
 | `customer_reviews` | D2 | patient | Patient reviews |
+| `visit_feedback` | D2 | patient | Quick-reply answer to a post-visit review request (private to the clinic) |
 | `review_reports` | D1 | - | A clinic staff member's report of a review on their clinic (spec 022) |
 | `customer_segments` | D1 | - | Segment definitions |
 | `customer_tag_relations` | D2 | patient | Tags applied to a patient |

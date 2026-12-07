@@ -2560,6 +2560,7 @@ export class AppointmentsService {
             id,
             customerId,
             appointment.completed_at ?? undefined,
+            appointment.end_at ?? undefined,
           ),
         );
         break;

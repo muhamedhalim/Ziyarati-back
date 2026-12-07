@@ -42,7 +42,8 @@ import { NotificationSchedulerService } from './notification-scheduler.service';
  * - RESCHEDULED → cancel or move every pending reminder to the new anchor,
  *   THEN re-run `scheduleFor` so a lead time that was originally too close
  *   to schedule (and so never got a row) gets a fresh chance against the
- *   new time.
+ *   new time. The new anchor is planned exactly as `scheduleFor` plans it
+ *   (quiet hours, gap 10), so the two never disagree.
  */
 @Injectable()
 export class ReminderListener {
@@ -80,16 +81,25 @@ export class ReminderListener {
         event.tenantId,
         event.appointmentId,
       );
+      const leads = active
+        .map((row) => leadMinutesFromReminderSourceRef(row.source_ref))
+        .filter((lead): lead is number => lead != null);
+      const plan = leads.length
+        ? await this.reminders.planSendTimes(
+            event.tenantId,
+            new Date(event.newStartAt),
+            leads,
+          )
+        : new Map<number, Date | null>();
       for (const row of active) {
         const leadMinutes = leadMinutesFromReminderSourceRef(row.source_ref);
         if (leadMinutes == null) continue;
-        const newAnchor = new Date(
-          new Date(event.newStartAt).getTime() - leadMinutes * 60_000,
-        );
+        const newAnchor = plan.get(leadMinutes) ?? null;
         try {
-          if (newAnchor.getTime() <= Date.now()) {
+          if (!newAnchor) {
             // FR-M005 — the moved appointment is now too close for this
-            // lead time: cancel rather than send late.
+            // lead time (or quiet hours put it next to a closer reminder):
+            // cancel rather than send late or twice.
             await this.scheduler.cancel(event.tenantId, row.id);
           } else {
             await this.scheduler.reschedule(event.tenantId, row.id, {

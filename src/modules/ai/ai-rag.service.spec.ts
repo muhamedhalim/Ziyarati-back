@@ -60,6 +60,21 @@ describe('AiRagService — agent-less knowledge retrieval', () => {
     ]);
   });
 
+  /**
+   * Knowledge is OPTIONAL. A clinic that has written no Knowledge and no extra
+   * notes still gets an assistant: retrieval yields nothing, the context block
+   * is empty, and nothing throws — so a turn is never refused (and the widget
+   * never shows "not available") for want of optional configuration.
+   */
+  it('a clinic with no Knowledge or notes at all yields an empty context, never an error', async () => {
+    const { value } = service([]);
+
+    await expect(
+      value.retrieve('tenant-1', null, 'what are your hours?'),
+    ).resolves.toEqual([]);
+    expect(value.assembleContext([])).toBe('');
+  });
+
   it('never queries beyond the requesting tenant (isolation)', async () => {
     const { value, kb } = service([]);
 

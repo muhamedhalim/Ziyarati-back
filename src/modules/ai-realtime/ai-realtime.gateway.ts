@@ -46,6 +46,77 @@ import {
   type BookingHandoffSelection,
 } from '../public-booking/verified-booking-handoff';
 import { AI_MESSAGE_MAX_CHARS } from '../ai/ai.constants';
+import type { TenantAccessDecision } from '../subscription-billing/tenant-access-decision';
+
+/**
+ * How many times `mayUseAi` reads the AI entitlement decision before refusing a
+ * turn as TEMPORARILY unavailable. An uncached decision is 6+ database reads
+ * (`AccessControlService.loadContext`) and is only cached on success, so a
+ * single pool-acquire timeout or dropped connection used to refuse the turn
+ * outright — as FORBIDDEN, which the public widget renders as "the assistant is
+ * not available for this clinic" with no retry. One quick re-read absorbs a
+ * blip; a dependency that is genuinely down still refuses (fail closed).
+ */
+export const AI_ENTITLEMENT_ATTEMPTS = 2;
+/** Upper bound on ONE entitlement read, so a hung query cannot stall the turn until the widget's 60s watchdog fires. */
+export const AI_ENTITLEMENT_TIMEOUT_MS = 5_000;
+/** Pause between attempts — long enough for a pool slot to free up, short enough to be invisible to the visitor. */
+const AI_ENTITLEMENT_RETRY_DELAY_MS = 150;
+
+class EntitlementLookupTimeoutError extends Error {
+  constructor(ms: number) {
+    super(`AI entitlement lookup exceeded ${ms}ms`);
+    this.name = 'EntitlementLookupTimeoutError';
+  }
+}
+
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new EntitlementLookupTimeoutError(ms)), ms);
+  });
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * A privacy-safe category for a failed dependency call. Only the error's class
+ * name and its driver `code` are consulted for the log — never its message,
+ * which for a database error can quote parameter values.
+ */
+export function dependencyErrorCategory(
+  err: unknown,
+): 'timeout' | 'connection' | 'database' | 'unknown' {
+  const e = err as { name?: unknown; code?: unknown; message?: unknown } | null;
+  const name = typeof e?.name === 'string' ? e.name : '';
+  const code = typeof e?.code === 'string' ? e.code : '';
+  const message = typeof e?.message === 'string' ? e.message : '';
+  if (
+    err instanceof EntitlementLookupTimeoutError ||
+    code === 'ETIMEDOUT' ||
+    /timeout/i.test(name) ||
+    /timeout|timed out/i.test(message)
+  ) {
+    return 'timeout';
+  }
+  if (
+    /^(ECONNREFUSED|ECONNRESET|EPIPE|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|57P01|57P03|08\d{3})$/.test(
+      code,
+    ) ||
+    /connection (terminated|refused|reset|closed)|connect E/i.test(message)
+  ) {
+    return 'connection';
+  }
+  if (name === 'QueryFailedError') return 'database';
+  return 'unknown';
+}
+
+/** Why a resolved decision refused the AI capability — a fixed category, never the free-text reason. */
+function denialReason(decision: TenantAccessDecision): string {
+  if (decision.tenantBlock) return 'tenant_blocked';
+  if (decision.lapsed) return 'subscription_lapsed';
+  if (decision.notInPlan) return 'feature_not_in_plan';
+  return 'not_entitled';
+}
 
 /**
  * Wire shape of `book_public_appointment`'s successful `toolResult` (see
@@ -346,34 +417,117 @@ export class AiRealtimeGateway
    *
    * Never throws — a rejected `@SubscribeMessage` handler would surface as an
    * unhandled exception on the wire. Fails CLOSED on an unreadable decision.
+   *
+   * Two different refusals, deliberately kept apart on the wire:
+   *  - the decision says NO → `FORBIDDEN`. The widget shows "not available for
+   *    this clinic" and offers a human; retrying cannot change a billing or
+   *    standing decision.
+   *  - the decision could not be READ (timeout, dropped connection, any thrown
+   *    error) after {@link AI_ENTITLEMENT_ATTEMPTS} tries → `SERVICE_UNAVAILABLE`.
+   *    Still refused — nothing runs on an unverified entitlement — but the
+   *    widget says "temporarily unavailable, try again" and offers a retry.
+   *    These used to be the same FORBIDDEN, which is why an entitled clinic's
+   *    assistant intermittently claimed it was not available at all.
    */
   private async mayUseAi(client: Socket, event: string): Promise<boolean> {
     const tenantId = client.data.tenantId as string | undefined;
-    if (!tenantId) return false;
-    try {
-      const decision = await this.entitlements.resolve(
-        tenantId,
-        FeatureKey.AI_ASSISTANT,
-      );
-      if (decision.allowed) return true;
-      if (
-        !this.entitlements.shouldBlock(decision, {
-          surface: 'websocket',
-          detail: event,
-        })
-      ) {
-        return true; // ACCESS_POLICY_MODE=shadow — recorded, not enforced
-      }
-      this.logger.warn(
-        `Refusing "${event}" for tenant ${tenantId}: not entitled to "${FeatureKey.AI_ASSISTANT}" ` +
-          `(source=${decision.source})`,
-      );
-    } catch (err) {
-      this.logger.error(
-        `AI entitlement check failed for "${event}" (tenant=${tenantId}) — refusing (fail closed): ` +
-          `${(err as Error)?.message}`,
-      );
+    const user = client.data.user as AuthenticatedUser | undefined;
+    const base = {
+      event: 'ai.availability.decision',
+      socketEvent: event,
+      tenantId: tenantId ?? null,
+      principal: user?.guest ? 'guest' : user ? 'staff' : 'none',
+      featureKey: FeatureKey.AI_ASSISTANT,
+    };
+    if (!tenantId) {
+      // Not a statement about the clinic — the socket carries no tenant at all.
+      // UNAUTHORIZED is the code the widget answers with `reconnect()`, which
+      // re-mints the guest session; FORBIDDEN would wrongly blame the clinic.
+      this.logger.warn({
+        ...base,
+        outcome: 'refused',
+        reason: 'missing_tenant_context',
+      });
+      this.endSession(client, 'Socket is not tenant-scoped');
+      return false;
     }
+
+    let decision: TenantAccessDecision | undefined;
+    let lastError: unknown;
+    let attempts = 0;
+    while (!decision && attempts < AI_ENTITLEMENT_ATTEMPTS) {
+      attempts += 1;
+      try {
+        decision = await withTimeout(
+          this.entitlements.resolve(tenantId, FeatureKey.AI_ASSISTANT),
+          AI_ENTITLEMENT_TIMEOUT_MS,
+        );
+      } catch (err) {
+        lastError = err;
+        if (attempts < AI_ENTITLEMENT_ATTEMPTS) {
+          await new Promise((r) =>
+            setTimeout(r, AI_ENTITLEMENT_RETRY_DELAY_MS),
+          );
+        }
+      }
+    }
+
+    if (!decision) {
+      this.logger.error({
+        ...base,
+        outcome: 'unavailable',
+        reason: 'entitlement_check_failed',
+        attempts,
+        errorCategory: dependencyErrorCategory(lastError),
+        errorType: (lastError as Error)?.name ?? typeof lastError,
+        errorCode:
+          typeof (lastError as { code?: unknown })?.code === 'string'
+            ? (lastError as { code: string }).code
+            : undefined,
+      });
+      client.emit(AI_EVENT.ERROR, {
+        code: ErrorCode.SERVICE_UNAVAILABLE,
+        message:
+          'The AI assistant is temporarily unavailable. Please try again shortly.',
+      });
+      return false;
+    }
+
+    if (decision.allowed) {
+      if (attempts > 1) {
+        // A blip absorbed by the retry — worth seeing, since a rising rate of
+        // these is the early signal of pool or database pressure.
+        this.logger.warn({
+          ...base,
+          outcome: 'allowed',
+          reason: 'recovered_after_retry',
+          attempts,
+          errorCategory: dependencyErrorCategory(lastError),
+          accessSource: decision.source,
+        });
+      }
+      return true;
+    }
+    if (
+      !this.entitlements.shouldBlock(decision, {
+        surface: 'websocket',
+        detail: event,
+      })
+    ) {
+      this.logger.log({
+        ...base,
+        outcome: 'shadow_allowed',
+        reason: denialReason(decision),
+        accessSource: decision.source,
+      });
+      return true; // ACCESS_POLICY_MODE=shadow — recorded, not enforced
+    }
+    this.logger.warn({
+      ...base,
+      outcome: 'denied',
+      reason: denialReason(decision),
+      accessSource: decision.source,
+    });
     client.emit(AI_EVENT.ERROR, {
       code: ErrorCode.FORBIDDEN,
       message: 'The AI assistant is not available for this clinic',
@@ -1397,8 +1551,18 @@ export class AiRealtimeGateway
         });
       }
     } catch (err) {
-      this.logger.warn(`onMessage failed: ${(err as Error)?.message}`);
       const normalized = normalizeException(err, this.isProduction);
+      // Category + class + code only: the message of a provider or database
+      // error can quote request content, and this turn is a patient's.
+      this.logger.warn({
+        event: 'ai.turn.failed',
+        tenantId,
+        principal: client.data.user?.guest ? 'guest' : 'staff',
+        code: normalized.code,
+        statusCode: normalized.statusCode,
+        errorCategory: dependencyErrorCategory(err),
+        errorType: (err as Error)?.name ?? typeof err,
+      });
       client.emit(AI_EVENT.ERROR, {
         code: normalized.code,
         message: normalized.message,

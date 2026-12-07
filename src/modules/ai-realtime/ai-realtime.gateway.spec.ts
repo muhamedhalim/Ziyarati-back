@@ -197,12 +197,20 @@ describe('AiRealtimeGateway — AI entitlement on executing events', () => {
     });
 
     it('fails CLOSED when the decision cannot be resolved', async () => {
-      entitlements.resolve.mockRejectedValueOnce(new Error('db down'));
+      // Every attempt fails (a single blip is retried — see
+      // ai-realtime.availability.spec.ts).
+      entitlements.resolve.mockRejectedValue(new Error('db down'));
       const client = socket([PERMISSION.AI_CONVERSATIONS_MANAGE]);
 
       await gateway.onMessage(client, { content: 'hello' });
 
       expect(orchestrator.handleStream).not.toHaveBeenCalled();
+      // Temporarily unavailable — retryable — not "not available for this clinic".
+      expect(client.emit).toHaveBeenCalledWith(AI_EVENT.ERROR, {
+        code: ErrorCode.SERVICE_UNAVAILABLE,
+        message:
+          'The AI assistant is temporarily unavailable. Please try again shortly.',
+      });
     });
 
     // Plan §18 — shadow records the denial and lets the turn run.
