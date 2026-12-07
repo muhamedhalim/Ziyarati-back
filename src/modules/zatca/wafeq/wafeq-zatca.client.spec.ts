@@ -91,6 +91,22 @@ describe('ZatcaConfig', () => {
     }
   });
 
+  it('refuses a simulation key that Wafeq does not bind to simulation', () => {
+    // An accounting `wafeq_` key would follow the X-ZATCA-Environment header alone.
+    const config = zatcaConfig({
+      WAFEQ_ZATCA_MODE: 'simulation',
+      WAFEQ_ZATCA_SIMULATION_API_KEY: 'wafeq_AccountingKeyNotARealSecret',
+    });
+    let error: Error | undefined;
+    try {
+      config.apiKeyFor('simulation');
+    } catch (e) {
+      error = e as Error;
+    }
+    expect(error).toMatchObject({ code: 'KEY_ENVIRONMENT_MISMATCH' });
+    expect(error!.message).not.toContain('NotARealSecret');
+  });
+
   it('gives each environment its own key', () => {
     const config = zatcaConfig({
       WAFEQ_ZATCA_MODE: 'simulation_and_production',

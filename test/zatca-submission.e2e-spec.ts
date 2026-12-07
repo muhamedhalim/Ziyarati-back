@@ -478,7 +478,30 @@ describe('ZATCA documents (e2e, against the Wafeq simulator)', () => {
         uuid: archived.xml_uuid,
         counter: 1,
         invoiceHash: archived.xml_invoice_hash,
+        previousHash: archived.xml_previous_hash,
       });
+      // The QR and the archive are shown inside the one invoice.
+      expect(shown.body).toMatchObject({
+        qrCodeData: archived.qr_code_data,
+        xmlArchived: true,
+        xmlSha256: archived.xml_sha256,
+        attempts: 1,
+      });
+      expect(shown.body).not.toHaveProperty('xmlStorageKey');
+      const xml = await get(
+        owner,
+        `/zatca/documents/${document.id}/xml`,
+      ).expect(200);
+      expect(xml.body).toEqual({
+        url: `https://files.test/${archived.xml_storage_key}`,
+        fileName: `${document.document_number.replace(/[^A-Za-z0-9_-]/g, '_')}.xml`,
+        sha256: archived.xml_sha256,
+      });
+      const audited = await sql(
+        `SELECT count(*)::int AS n FROM "audit_logs" WHERE "action" = 'zatca.document.xml_downloaded' AND "entity_id" = $1`,
+        [document.id],
+      );
+      expect(audited[0].n).toBe(1);
       expect(
         sim.requests.some((r) => r.query.type && r.query.type !== 'xml'),
       ).toBe(false);
@@ -1347,6 +1370,49 @@ describe('ZATCA documents (e2e, against the Wafeq simulator)', () => {
         reportedAt: null,
       });
       await get(owner, '/invoices?zatcaStatus=nonsense').expect(400);
+
+      // The unified list's groups: payment and e-invoice states stay independent.
+      const ids = async (query: string, who: Clinic = owner) =>
+        (await get(who, `/invoices?${query}`).expect(200)).body.data.map(
+          (i: { id: string }) => i.id,
+        );
+      expect(await ids('zatcaGroup=FAILED')).toEqual([failed.invoice_id]);
+      expect(await ids('zatcaGroup=NOT_SUBMITTED')).toEqual([
+        waiting.invoice_id,
+      ]);
+      expect(await ids('zatcaGroup=REPORTED')).toEqual([]);
+      expect(await ids('zatcaGroup=CLEARED')).toEqual([]);
+      expect(await ids('zatcaGroup=INSURANCE_HOLD')).toEqual([]);
+      expect((await ids('zatcaType=SIMPLIFIED')).sort()).toEqual(
+        [failed.invoice_id, waiting.invoice_id].sort(),
+      );
+      expect(await ids('zatcaType=STANDARD')).toEqual([]);
+      expect(await ids('zatcaGroup=FAILED', stranger)).toEqual([]);
+      const row = (await get(owner, '/invoices?zatcaGroup=FAILED').expect(200))
+        .body.data[0];
+      expect(row.zatca).toMatchObject({
+        status: 'FAILED',
+        type: 'SIMPLIFIED_INVOICE',
+        environment: 'simulation',
+        reportedAt: null,
+      });
+      await get(owner, '/invoices?zatcaGroup=nonsense').expect(400);
+      await get(owner, '/invoices?zatcaType=B2B').expect(400);
+      // Not archived yet: no XML link.
+      await get(owner, `/zatca/documents/${failed.id}/xml`).expect(404);
+      await get(stranger, `/zatca/documents/${failed.id}/xml`).expect(404);
+    });
+
+    it('groups an insured invoice as an insurance hold, not a failure', async () => {
+      const owner = await clinic('zd-surface-insured');
+      const insured = await visit(owner, { payment: 'INSURANCE' });
+      const invoiceId = await issueVisit(owner, insured.appointmentId);
+      const ids = async (query: string) =>
+        (await get(owner, `/invoices?${query}`).expect(200)).body.data.map(
+          (i: { id: string }) => i.id,
+        );
+      expect(await ids('zatcaGroup=INSURANCE_HOLD')).toEqual([invoiceId]);
+      expect(await ids('zatcaGroup=FAILED')).toEqual([]);
     });
   });
 
@@ -1399,10 +1465,20 @@ describe('ZATCA documents (e2e, against the Wafeq simulator)', () => {
       (await outbox(documentId)).filter((j) => j.job_name === 'zatca.submit')
         .length;
 
+    /** The body Wafeq documents (zatca.wafeq.com/reference/webhook). */
     const about = (document: { id: string; wafeq_document_id: string }) => ({
-      type: 'zatca.simplified_invoice.reported',
-      data: {
-        document: { id: document.wafeq_document_id, reference: document.id },
+      event_id: randomUUID(),
+      event_type: 'zatca.simplified_invoice.reported',
+      timestamp: new Date().toISOString(),
+      payload: {
+        document: {
+          id: document.wafeq_document_id,
+          document_number: 'ignored',
+          issue_datetime: new Date().toISOString(),
+          supply_date: '2026-12-07',
+        },
+        status: 'reported',
+        response: null,
       },
     });
 
@@ -1486,8 +1562,8 @@ describe('ZATCA documents (e2e, against the Wafeq simulator)', () => {
       const owner = await clinic('zd-hook-unknown');
       const document = await followed(owner);
       await deliver({
-        type: 'x',
-        data: { document: { id: 'zinv_nobody' } },
+        event_type: 'x',
+        payload: { document: { id: 'zinv_nobody' } },
       }).expect(200);
       settings.WAFEQ_ZATCA_WEBHOOK_SECRET_PRODUCTION = LIVE_WEBHOOK_SECRET;
       try {

@@ -87,6 +87,15 @@ export class ZatcaConfig {
           'WAFEQ_ZATCA_SIMULATION_API_KEY holds a live key',
         );
       }
+      // Only a `zatca_sim_` key is bound to simulation by Wafeq itself. Any other key (an
+      // accounting `wafeq_` organisation key, an OAuth token) picks its environment from the
+      // `X-ZATCA-Environment` header alone, so one wrong header would file in production.
+      if (!key.startsWith(WAFEQ_SIMULATION_KEY_PREFIX)) {
+        throw new WafeqConfigError(
+          'KEY_ENVIRONMENT_MISMATCH',
+          `WAFEQ_ZATCA_SIMULATION_API_KEY must start with "${WAFEQ_SIMULATION_KEY_PREFIX}"`,
+        );
+      }
       return key;
     }
     if (environment !== 'production') {

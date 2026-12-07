@@ -73,6 +73,24 @@ export class ZatcaDocumentsController {
     );
   }
 
+  @ApiOperation({
+    summary: 'Short-lived link to the archived signed XML (`zatca.read`)',
+  })
+  @Get(':id/xml')
+  @RequirePermissions(PERMISSION.ZATCA_READ)
+  async xml(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.documents.xmlDownload(
+      tenantId,
+      await this.branchScope.resolveCurrent(tenantId),
+      user.id,
+      id,
+    );
+  }
+
   @ApiOperation({ summary: 'Send a stopped document again (`zatca.manage`)' })
   @Post(':id/resubmit')
   @HttpCode(200)

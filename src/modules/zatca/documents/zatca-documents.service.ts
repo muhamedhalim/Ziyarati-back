@@ -15,6 +15,7 @@ import {
 } from '../../../entities/Zatca/ZatcaDocument';
 import { ZatcaDocumentEvent } from '../../../entities/Zatca/ZatcaDocumentEvent';
 import { ActivityAuditService } from '../../activity-log/activity-audit.service';
+import { StorageService } from '../../storage/storage.service';
 import { refuse } from '../onboarding/zatca-refusal';
 import { ZatcaConfig } from '../zatca.config';
 import {
@@ -24,7 +25,11 @@ import {
 
 export const ZATCA_DOCUMENT_AUDIT_ACTIONS = {
   resubmitted: 'zatca.document.resubmitted',
+  xmlDownloaded: 'zatca.document.xml_downloaded',
 } as const;
+
+/** A signed-XML link lives only as long as a person needs to click it. */
+const XML_URL_TTL_SECONDS = 120;
 
 /** What the clinic sees of a document: never a provider id, a payload or the XML location. */
 export interface ZatcaDocumentView {
@@ -92,6 +97,7 @@ export class ZatcaDocumentsService {
     private readonly dataSource: DataSource,
     private readonly activity: ActivityAuditService,
     private readonly config: ZatcaConfig,
+    private readonly storage: StorageService,
   ) {}
 
   async list(
@@ -193,8 +199,20 @@ export class ZatcaDocumentsService {
             uuid: document.xml_uuid,
             counter: document.xml_counter,
             invoiceHash: document.xml_invoice_hash,
+            previousHash: document.xml_previous_hash,
           }
         : null,
+      /** The archived signed XML can be downloaded (`GET …/:id/xml`). */
+      xmlArchived: !!document.xml_storage_key,
+      xmlSha256: document.xml_sha256,
+      /**
+       * The provider's base64 TLV for the QR, shown once ZATCA has accepted the document. It is the
+       * same string printed on the invoice, so it is no more private than the invoice itself.
+       */
+      qrCodeData: document.status === 'REPORTED' ? document.qr_code_data : null,
+      issuedAt: document.zatca_issue_datetime,
+      sentAt: document.sent_ts,
+      attempts: document.attempt_count,
       history: events.map(
         (e): ZatcaDocumentEventView => ({
           from: e.from_status,
@@ -280,6 +298,45 @@ export class ZatcaDocumentsService {
       after: { status: 'PENDING' },
     });
     return this.get(tenantId, scope, id);
+  }
+
+  /**
+   * A short-lived link to the archived signed XML — the legal electronic document. Only for a
+   * document of the caller's clinic and branch scope; every download is written to the activity
+   * log. 404 until the worker has archived it.
+   */
+  async xmlDownload(
+    tenantId: string,
+    scope: BranchScope,
+    actorUserId: string,
+    id: string,
+  ): Promise<{ url: string; fileName: string; sha256: string | null }> {
+    const document = await this.find(tenantId, scope, id);
+    if (!document.xml_storage_key) {
+      throw refuse(
+        'ZATCA_XML_NOT_ARCHIVED',
+        'The signed XML has not been archived yet',
+        ErrorCode.NOT_FOUND,
+      );
+    }
+    const url = await this.storage.getSignedDownloadUrl(
+      document.xml_storage_key,
+      tenantId,
+      XML_URL_TTL_SECONDS,
+    );
+    await this.activity.record({
+      tenantId,
+      actorUserId,
+      branchId: document.branch_id ?? undefined,
+      action: ZATCA_DOCUMENT_AUDIT_ACTIONS.xmlDownloaded,
+      entityType: 'zatca_document',
+      entityId: id,
+    });
+    return {
+      url,
+      fileName: `${document.document_number.replace(/[^A-Za-z0-9_-]/g, '_')}.xml`,
+      sha256: document.xml_sha256,
+    };
   }
 
   /** Another clinic's document, or one of a branch out of scope, is simply not found. */

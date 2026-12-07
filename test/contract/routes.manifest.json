@@ -603,6 +603,7 @@
     "GET /zatca/devices",
     "GET /zatca/documents",
     "GET /zatca/documents/:param",
+    "GET /zatca/documents/:param/xml",
     "GET /zatca/documents/summary",
     "GET /zatca/status",
     "PATCH /ai/agents/:param",

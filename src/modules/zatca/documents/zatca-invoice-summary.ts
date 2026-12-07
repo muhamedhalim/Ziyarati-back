@@ -3,6 +3,7 @@ import type { EntityManager } from 'typeorm';
 import {
   ZatcaDocument,
   type ZatcaDocumentStatus,
+  type ZatcaDocumentType,
 } from '../../../entities/Zatca/ZatcaDocument';
 
 /** What an invoice screen says about the e-invoice. Provider ids and payloads never leave. */
@@ -12,6 +13,13 @@ export interface InvoiceZatcaSummary {
   reason: string | null;
   reportedAt: Date | null;
   hasWarnings: boolean;
+  documentType: ZatcaDocumentType;
+  environment: 'simulation' | 'production';
+  /**
+   * ZATCA's QR (base64 TLV) once a provider answer confirmed the report: the string printed on the
+   * invoice itself, so whoever may see the invoice may see it.
+   */
+  qrCodeData: string | null;
 }
 
 export async function loadInvoiceZatcaSummary(
@@ -30,6 +38,10 @@ export async function loadInvoiceZatcaSummary(
         reason: document.status_reason,
         reportedAt: document.reported_ts,
         hasWarnings: document.warning_count > 0,
+        documentType: document.document_type,
+        environment: document.environment,
+        qrCodeData:
+          document.status === 'REPORTED' ? document.qr_code_data : null,
       }
     : null;
 }

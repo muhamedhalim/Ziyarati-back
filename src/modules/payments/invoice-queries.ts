@@ -15,6 +15,7 @@ import {
   type QueryInvoicesDto,
 } from './dto/query-invoices.dto';
 import { PLATFORM_TIME_ZONE, parseInstantInZone } from '../scheduling/timezone.util';
+import { ZATCA_STATUS_GROUP_SQL } from '../../entities/Zatca/ZatcaDocument';
 
 /** Anything with a Postgres `query(sql, params)` — a DataSource, an EntityManager. */
 interface Db {
@@ -53,7 +54,14 @@ export interface InvoiceListRow {
   services: string | null;
   payment_methods: string[];
   /** How the invoice's e-invoice stands; null when none is owed. */
-  zatca: { status: string; reason: string | null } | null;
+  zatca: {
+    status: string;
+    reason: string | null;
+    /** `SIMPLIFIED_INVOICE` today; the kind (simplified / standard) is read from it. */
+    type: string;
+    environment: 'simulation' | 'production';
+    reportedAt: string | null;
+  } | null;
   clinic: { name: string | null; phone: string | null };
 }
 
@@ -102,7 +110,11 @@ const ROW_SELECT = `
             FROM "invoice_items" ii WHERE ii."invoiceId" = i."id") AS service_names,
          (SELECT array_agg(DISTINCT ${METHOD_KEY_SQL})
             ${INVOICE_PAYMENT_EXISTS}) AS methods,
-         ${ZATCA_OF_INVOICE(`json_build_object('status', z."status", 'reason', z."status_reason")`)} AS zatca`;
+         ${ZATCA_OF_INVOICE(
+           `json_build_object('status', z."status", 'reason', z."status_reason",
+              'type', z."document_type", 'environment', z."environment",
+              'reportedAt', z."reported_ts")`,
+         )} AS zatca`;
 
 const ROW_FROM = `
   FROM "invoices" i
@@ -167,6 +179,21 @@ function buildWhere(
   if (query.status) w.push(`i."status" = ${ph(query.status)}`);
   if (query.zatcaStatus) {
     w.push(`${ZATCA_OF_INVOICE('z."status"')} = ${ph(query.zatcaStatus)}`);
+  }
+  // Groups and kinds are fixed SQL keyed by a validated enum: nothing from the query is inlined.
+  if (query.zatcaGroup) {
+    w.push(
+      `${ZATCA_OF_INVOICE(ZATCA_STATUS_GROUP_SQL[query.zatcaGroup])} IS TRUE`,
+    );
+  }
+  if (query.zatcaType) {
+    w.push(
+      `${ZATCA_OF_INVOICE(
+        query.zatcaType === 'SIMPLIFIED'
+          ? `z."document_type" LIKE 'SIMPLIFIED%'`
+          : `z."document_type" NOT LIKE 'SIMPLIFIED%'`,
+      )} IS TRUE`,
+    );
   }
   if (query.paymentStatus)
     w.push(`i."payment_status" = ${ph(query.paymentStatus)}`);

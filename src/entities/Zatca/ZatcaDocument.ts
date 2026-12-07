@@ -46,6 +46,36 @@ export const SETTLED_DOCUMENT_STATUSES: readonly ZatcaDocumentStatus[] = [
   'NOT_REQUIRED',
 ];
 
+/**
+ * How the Invoices list groups an invoice's e-invoice (one filter per group). The groups never
+ * overlap, and a group is only ever derived from a stored status: "reported" and "cleared" mean a
+ * provider answer said so. `CLEARED` belongs to standard (B2B) invoices, which are not issued yet,
+ * so it matches nothing today.
+ */
+export const ZATCA_STATUS_GROUPS = [
+  'NOT_SUBMITTED',
+  'PENDING',
+  'REPORTED',
+  'CLEARED',
+  'FAILED',
+  'INSURANCE_HOLD',
+] as const;
+export type ZatcaStatusGroup = (typeof ZATCA_STATUS_GROUPS)[number];
+
+/** SQL over a `zatca_documents` row aliased `z`; constant text, no input. */
+export const ZATCA_STATUS_GROUP_SQL: Record<ZatcaStatusGroup, string> = {
+  NOT_SUBMITTED: `z."status" IN ('PENDING', 'AWAITING_DEVICE', 'WAITING_DEPENDENCY')`,
+  PENDING: `z."status" IN ('SUBMITTING', 'SUBMITTED', 'ERROR', 'UNKNOWN')`,
+  REPORTED: `(z."status" = 'REPORTED' AND z."document_type" LIKE 'SIMPLIFIED%')`,
+  CLEARED: `(z."status" = 'REPORTED' AND z."document_type" NOT LIKE 'SIMPLIFIED%')`,
+  FAILED: `(z."status" IN ('FAILED', 'REJECTED') OR (z."status" = 'BLOCKED' AND z."status_reason" IS DISTINCT FROM 'INSURANCE_HOLD'))`,
+  INSURANCE_HOLD: `(z."status" = 'BLOCKED' AND z."status_reason" = 'INSURANCE_HOLD')`,
+};
+
+/** ZATCA's invoice kinds: simplified (B2C, reported) and standard (B2B, cleared). */
+export const ZATCA_INVOICE_KINDS = ['SIMPLIFIED', 'STANDARD'] as const;
+export type ZatcaInvoiceKind = (typeof ZATCA_INVOICE_KINDS)[number];
+
 export type ZatcaSourceType = 'INVOICE' | 'REFUND' | 'VOID';
 
 export type ZatcaDocumentType = 'SIMPLIFIED_INVOICE' | 'SIMPLIFIED_CREDIT_NOTE';

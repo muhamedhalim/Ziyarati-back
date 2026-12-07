@@ -1446,6 +1446,11 @@ export const validate = (config: Record<string, unknown>) => {
     }
     if (simulationKey.startsWith('zatca_live_')) {
       problems.push('WAFEQ_ZATCA_SIMULATION_API_KEY holds a live key');
+    } else if (simulationKey && !simulationKey.startsWith('zatca_sim_')) {
+      // An accounting (`wafeq_`) key is not bound to simulation; only the header would be.
+      problems.push(
+        'WAFEQ_ZATCA_SIMULATION_API_KEY must start with "zatca_sim_" (create it in the E-invoicing Platform app, Simulation, Settings, API keys)',
+      );
     }
     const secrets = (environment: 'SIMULATION' | 'PRODUCTION') =>
       ['', '_PREVIOUS']

@@ -32,19 +32,25 @@ const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 
 /**
- * Which document a delivery is about. The payload shape comes from an unlisted documentation page,
- * so the places it may name the document are all looked at; nothing else is read.
+ * Which document a delivery is about. Wafeq documents the body as
+ * `{ event_id, event_type, timestamp, payload: { document: { id, document_number, … }, status,
+ * response } }` (zatca.wafeq.com/reference/webhook; the app's webhook settings page says the same),
+ * and its quickstart says an event carries the whole invoice, so `reference` may sit beside
+ * `document`. Older guesses (`data`, a bare `document`) are still read; nothing else is.
  */
-export function subjectOf(payload: unknown): WebhookSubject {
-  const root = object(payload);
-  const data = object(root.data);
-  const document = object(root.document ?? data.document ?? root.data);
+export function subjectOf(body: unknown): WebhookSubject {
+  const root = object(body);
+  const envelope = object(root.payload ?? root.data);
+  const document = object(
+    envelope.document ?? root.document ?? root.payload ?? root.data,
+  );
+  const reference = [envelope.reference, document.reference, root.reference]
+    .map((value) => String(value ?? ''))
+    .find((value) => UUID.test(value));
   return {
-    type: text(root.type ?? root.event_type ?? root.event, 80),
+    type: text(root.event_type ?? root.type ?? root.event, 80),
     documentId: text(document.id, 100),
-    reference: UUID.test(String(document.reference ?? ''))
-      ? String(document.reference)
-      : null,
+    reference: reference ?? null,
   };
 }
 

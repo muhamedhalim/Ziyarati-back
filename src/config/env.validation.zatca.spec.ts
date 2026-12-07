@@ -101,6 +101,15 @@ describe('env validation: ZATCA (Wafeq)', () => {
       /holds a live key/,
     ],
     [
+      'an accounting (organisation) key in the simulation slot',
+      {
+        ...base,
+        WAFEQ_ZATCA_MODE: 'simulation',
+        WAFEQ_ZATCA_SIMULATION_API_KEY: 'wafeq_NotARealSecretValue',
+      },
+      /must start with "zatca_sim_"/,
+    ],
+    [
       'a plain-http API base',
       { ...base, WAFEQ_ZATCA_API_BASE: 'http://wafeq.example.com/v1' },
       /WAFEQ_ZATCA_API_BASE/,

@@ -22,7 +22,11 @@ import {
 } from '../../../entities/enums';
 import {
   ZATCA_DOCUMENT_STATUSES,
+  ZATCA_INVOICE_KINDS,
+  ZATCA_STATUS_GROUPS,
   type ZatcaDocumentStatus,
+  type ZatcaInvoiceKind,
+  type ZatcaStatusGroup,
 } from '../../../entities/Zatca/ZatcaDocument';
 import { IsNotBefore } from '../../../common/validators/date-range';
 import { CARD_TYPES, type CardType } from '../card-types';
@@ -191,6 +195,23 @@ export class QueryInvoicesDto {
   @IsOptional()
   @IsIn(ZATCA_DOCUMENT_STATUSES)
   zatcaStatus?: ZatcaDocumentStatus;
+
+  @ApiPropertyOptional({
+    enum: ZATCA_STATUS_GROUPS,
+    description:
+      "The e-invoice's state as the Invoices list groups it: NOT_SUBMITTED, PENDING (at the provider, no answer yet), REPORTED, CLEARED, FAILED (refused or stopped) or INSURANCE_HOLD. Independent of the payment status.",
+  })
+  @IsOptional()
+  @IsIn(ZATCA_STATUS_GROUPS)
+  zatcaGroup?: ZatcaStatusGroup;
+
+  @ApiPropertyOptional({
+    enum: ZATCA_INVOICE_KINDS,
+    description: 'Simplified (B2C) or standard (B2B) e-invoices only.',
+  })
+  @IsOptional()
+  @IsIn(ZATCA_INVOICE_KINDS)
+  zatcaType?: ZatcaInvoiceKind;
 
   @ApiPropertyOptional({
     description: 'Page number (1-based).',

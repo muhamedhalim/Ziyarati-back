@@ -670,7 +670,13 @@ export class ZatcaSubmissionService {
         `document.id:${document.document_number}`,
       );
       if (!numbered) return { kind: 'unavailable' };
-      candidates = numbered.filter((c) => c.status !== 'FAILED');
+      // Only the exact number counts: if the provider ever ignored or loosened the keyword filter,
+      // somebody else's document must not be read as a conflict (or as ours).
+      candidates = numbered.filter(
+        (c) =>
+          c.status !== 'FAILED' &&
+          c.document?.document_number === document.document_number,
+      );
       byNumber = true;
     }
     for (const candidate of [...candidates].sort(precedence)) {

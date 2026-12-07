@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { ActivityLogModule } from '../activity-log/activity-log.module';
 import { PlatformModule } from '../platform/platform.module';
+import { StorageModule } from '../storage/storage.module';
 import { SubscriptionBillingModule } from '../subscription-billing/subscription-billing.module';
 
 import { ZatcaDocumentsController } from './documents/zatca-documents.controller';
@@ -27,6 +28,7 @@ import { ZatcaCoreModule } from './zatca-core.module';
     PlatformModule,
     SubscriptionBillingModule,
     ActivityLogModule,
+    StorageModule,
     ZatcaCoreModule,
   ],
   controllers: [

@@ -80,6 +80,8 @@ const BASE_ACTIVITY_VISIBLE_AUDIT_ACTIONS = [
   'zatca.device.renewed',
   'zatca.device.revoked',
   'zatca.document.resubmitted',
+  // Who took a copy of the legal electronic document (signed XML).
+  'zatca.document.xml_downloaded',
   // The platform switching a clinic's VAT invoicing or e-invoicing stage.
   'zatca.stage.changed',
   // Ready-made automation rules: who switched one on or off and when, and which

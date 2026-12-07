@@ -21,6 +21,24 @@ const response = (
 });
 
 describe('classifyReport', () => {
+  it('tells a refused API key from a missing device (both are Wafeq 403s)', () => {
+    // Body shape observed from api.wafeq.com on 2026-12-07.
+    const badKey = response(403, {
+      errors: [{ code: 'permission_denied', detail: 'Invalid API key' }],
+    });
+    expect(classifyReport(badKey)).toEqual({
+      kind: 'BLOCKED',
+      reason: 'PROVIDER_AUTH',
+    });
+    const noDevice = response(403, {
+      errors: [{ code: 'permission_denied', detail: 'No active device found' }],
+    });
+    expect(classifyReport(noDevice)).toEqual({
+      kind: 'BLOCKED',
+      reason: 'PERMISSION_DENIED',
+    });
+  });
+
   it.each<[string, WafeqResponse<WafeqDocumentDetail>, string]>([
     ['201 REPORTED', response(201, {}, 'REPORTED'), 'REPORTED'],
     ['201 QUEUED', response(201, {}, 'QUEUED'), 'SUBMITTED'],

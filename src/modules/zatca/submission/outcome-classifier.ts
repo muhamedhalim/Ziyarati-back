@@ -70,7 +70,16 @@ export function classifyRefusal(
     case 402:
       return { kind: 'BLOCKED', reason: 'PAYMENT_REQUIRED' };
     case 403:
-      return { kind: 'BLOCKED', reason: 'PERMISSION_DENIED' };
+      // Wafeq answers a bad or missing key with 403 `permission_denied` too (observed
+      // 2026-12-07: "Invalid API key"); "No active device found" is the other 403.
+      return {
+        kind: 'BLOCKED',
+        reason: response.errors.some((e) =>
+          /api key|authorization|token/i.test(e.detail ?? ''),
+        )
+          ? 'PROVIDER_AUTH'
+          : 'PERMISSION_DENIED',
+      };
     case 404:
       return { kind: 'BLOCKED', reason: 'PROVIDER_NOT_FOUND' };
     case 429:
