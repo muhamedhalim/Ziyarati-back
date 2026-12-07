@@ -121,6 +121,9 @@ describe('activity-allowlist (T023, FR-U007)', () => {
       'finance.compensation.opening_balance',
       'finance.expense.category.changed',
       'finance.expense.recurring_rule.changed',
+      // cash register shifts (not in FR-065; added with the shift lifecycle)
+      'finance.cash_shift.opened',
+      'finance.cash_shift.closed',
     ];
 
     it('the registry lists exactly the FR-065 actions', () => {
@@ -169,6 +172,8 @@ describe('activity-allowlist (T023, FR-U007)', () => {
           'finance.cash_close.submitted',
           'finance.cash_close.approved',
           'finance.cash_close.rejected',
+          'finance.cash_shift.opened',
+          'finance.cash_shift.closed',
           'finance.compensation.agreement.created',
           'finance.compensation.adjustment',
           'finance.compensation.payout.requested',

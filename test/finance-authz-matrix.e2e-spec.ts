@@ -63,11 +63,13 @@ const ROLES: RoleKey[] = [
 /** The spec's permission table (spec.md §Roles and permissions), one row per permission. */
 const SPEC: Record<string, RoleKey[]> = {
   [P.APPOINTMENTS_PAYMENT_COLLECT]: ['owner', 'manager', 'receptionist'],
-  [P.PAYMENTS_READ]: ['owner', 'manager', 'branchManager'],
-  [P.INVOICES_READ]: ['owner', 'manager', 'branchManager'],
+  // Front desk (CashRegisterShifts1730191300000): the receptionist reads payments and invoices
+  // (details, history, printing) and refunds through the server-side refund policy.
+  [P.PAYMENTS_READ]: ['owner', 'manager', 'branchManager', 'receptionist'],
+  [P.INVOICES_READ]: ['owner', 'manager', 'branchManager', 'receptionist'],
   [P.PAYMENTS_MANAGE]: ['owner', 'manager'],
   [P.INVOICES_MANAGE]: ['owner', 'manager'],
-  [P.REFUNDS_MANAGE]: ['owner', 'manager'],
+  [P.REFUNDS_MANAGE]: ['owner', 'manager', 'receptionist'],
   [P.EXPENSES_READ]: ['owner', 'manager', 'branchManager'],
   [P.EXPENSES_CREATE]: ['owner', 'manager', 'branchManager', 'receptionist'],
   [P.EXPENSES_MANAGE]: ['owner', 'manager', 'branchManager'],
@@ -77,6 +79,10 @@ const SPEC: Record<string, RoleKey[]> = {
   [P.TREASURY_ADJUST_PROPOSE]: ['owner', 'manager'],
   [P.TREASURY_ADJUST_APPROVE]: ['owner'],
   [P.CASH_CLOSE_SUBMIT]: ['owner', 'manager', 'branchManager', 'receptionist'],
+  // cash register shifts: operate own / read reports / close a colleague's shift
+  [P.CASH_SHIFT_OPERATE]: ['owner', 'manager', 'branchManager', 'receptionist'],
+  [P.CASH_SHIFT_READ]: ['owner', 'manager', 'branchManager'],
+  [P.CASH_SHIFT_MANAGE]: ['owner', 'manager'],
   [P.COMPENSATION_READ]: ['owner', 'manager'],
   [P.COMPENSATION_MANAGE]: ['owner', 'manager'],
   [P.COMPENSATION_PAYOUT_REQUEST]: ['owner', 'manager'],

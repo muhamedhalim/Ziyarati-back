@@ -207,6 +207,12 @@ export enum ErrorCode {
   INSUFFICIENT_BALANCE = 'INSUFFICIENT_BALANCE',
   /** 409 — the month or record is already closed. */
   ALREADY_CLOSED = 'ALREADY_CLOSED',
+  /** 409 — the cash box already has an open cash register shift. */
+  CASH_SHIFT_ALREADY_OPEN = 'CASH_SHIFT_ALREADY_OPEN',
+  /** 409 — the staff member already has an open cash register shift. */
+  CASH_SHIFT_USER_HAS_OPEN = 'CASH_SHIFT_USER_HAS_OPEN',
+  /** 403 — the shift belongs to another staff member and the caller may not close it. */
+  CASH_SHIFT_NOT_OWNER = 'CASH_SHIFT_NOT_OWNER',
   /** 409 — an opening balance already exists for this account or doctor. */
   OPENING_BALANCE_EXISTS = 'OPENING_BALANCE_EXISTS',
   /** 409 — a gateway-clearing opening proposal is still awaiting Owner approval. */
@@ -579,6 +585,18 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
   [ErrorCode.ALREADY_CLOSED]: {
     status: HttpStatus.CONFLICT,
     message: 'This has already been closed',
+  },
+  [ErrorCode.CASH_SHIFT_ALREADY_OPEN]: {
+    status: HttpStatus.CONFLICT,
+    message: 'This cash register already has an open shift',
+  },
+  [ErrorCode.CASH_SHIFT_USER_HAS_OPEN]: {
+    status: HttpStatus.CONFLICT,
+    message: 'You already have an open cash register shift',
+  },
+  [ErrorCode.CASH_SHIFT_NOT_OWNER]: {
+    status: HttpStatus.FORBIDDEN,
+    message: 'Only the staff member who opened this shift, or an authorized manager, can close it',
   },
   [ErrorCode.OPENING_BALANCE_EXISTS]: {
     status: HttpStatus.CONFLICT,

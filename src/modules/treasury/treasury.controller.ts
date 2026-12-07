@@ -46,6 +46,12 @@ import {
   UpdateTreasuryAccountDto,
 } from './dto/treasury.dto';
 import { CashClosingService } from './cash-closing.service';
+import { CashShiftService } from './cash-shift.service';
+import {
+  CloseCashShiftDto,
+  OpenCashShiftDto,
+  QueryCashShiftsDto,
+} from './dto/cash-shift.dto';
 import { TreasuryAccountsService } from './treasury-accounts.service';
 import { TreasuryAdjustmentsService } from './treasury-adjustments.service';
 import { TreasuryQueryService } from './treasury-query.service';
@@ -74,6 +80,7 @@ export class TreasuryController {
     private readonly adjustments: TreasuryAdjustmentsService,
     private readonly reconciliation: TreasuryReconciliationService,
     private readonly cashClosings: CashClosingService,
+    private readonly cashShifts: CashShiftService,
   ) {}
 
   private scope(tenantId: string) {
@@ -328,6 +335,91 @@ export class TreasuryController {
   ) {
     requireIdempotencyKey(key);
     return this.cashClosings.reject(this.ctx.requireTenantId(), id, dto, {
+      user,
+    });
+  }
+
+  // ── cash register shifts ──────────────────────────────────────────────── //
+
+  @ApiOperation({
+    summary:
+      'The open cash register shift and the cash boxes they may open one on (drives the shift-start prompt)',
+  })
+  @Get('cash-shifts/current')
+  @RequireAnyPermission(
+    PERMISSION.CASH_SHIFT_OPERATE,
+    PERMISSION.CASH_SHIFT_READ,
+  )
+  currentCashShift(@CurrentUser() user: AuthenticatedUser) {
+    return this.cashShifts.current(this.ctx.requireTenantId(), user);
+  }
+
+  @ApiOperation({
+    summary:
+      'Cash register shifts in scope (an operator without cash_shift.read sees only their own)',
+  })
+  @Get('cash-shifts')
+  @RequireAnyPermission(
+    PERMISSION.CASH_SHIFT_OPERATE,
+    PERMISSION.CASH_SHIFT_READ,
+  )
+  listCashShifts(
+    @Query() dto: QueryCashShiftsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.cashShifts.list(this.ctx.requireTenantId(), user, dto);
+  }
+
+  @ApiOperation({
+    summary: 'A cash register shift with its cash movements and history',
+  })
+  @Get('cash-shifts/:id')
+  @RequireAnyPermission(
+    PERMISSION.CASH_SHIFT_OPERATE,
+    PERMISSION.CASH_SHIFT_READ,
+  )
+  getCashShift(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.cashShifts.detail(this.ctx.requireTenantId(), user, id);
+  }
+
+  @ApiOperation({
+    summary:
+      'Open a cash register shift on a branch cash box with the counted opening balance',
+  })
+  @Post('cash-shifts')
+  @RequirePermissions(PERMISSION.CASH_SHIFT_OPERATE)
+  openCashShift(
+    @Body() dto: OpenCashShiftDto,
+    @Headers('idempotency-key') key: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.cashShifts.open(this.ctx.requireTenantId(), dto, {
+      key: requireIdempotencyKey(key),
+      user,
+    });
+  }
+
+  @ApiOperation({
+    summary:
+      'Close a cash register shift with the counted cash (expected amount and difference are server-computed)',
+  })
+  @Post('cash-shifts/:id/close')
+  @HttpCode(HttpStatus.OK)
+  @RequireAnyPermission(
+    PERMISSION.CASH_SHIFT_OPERATE,
+    PERMISSION.CASH_SHIFT_MANAGE,
+  )
+  closeCashShift(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CloseCashShiftDto,
+    @Headers('idempotency-key') key: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.cashShifts.close(this.ctx.requireTenantId(), id, dto, {
+      key: requireIdempotencyKey(key),
       user,
     });
   }

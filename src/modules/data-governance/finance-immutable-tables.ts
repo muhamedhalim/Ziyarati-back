@@ -22,6 +22,7 @@ import { assertCanSwitchGuardTriggers } from '../../config/schema-ddl-policy';
 export const FINANCE_TABLES: readonly string[] = [
   'cash_closing_submissions',
   'cash_closings',
+  'cash_register_shifts',
   'compensation_agreement_terms',
   'compensation_agreements',
   'compensation_entries',
@@ -95,6 +96,7 @@ export const FINANCE_GUARD_TRIGGERS: ReadonlyArray<{
     table: 'cash_closing_submissions',
     trigger: 'cash_closing_submissions_no_mutate',
   },
+  { table: 'cash_register_shifts', trigger: 'cash_register_shifts_guard' },
   {
     table: 'compensation_agreements',
     trigger: 'compensation_agreements_no_mutate',

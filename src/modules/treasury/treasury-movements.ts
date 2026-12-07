@@ -73,6 +73,21 @@ export interface TreasuryMovementInput {
   bypassCashDayRule?: boolean;
 }
 
+/**
+ * Categories that physically move cash in or out of a drawer. Only these are
+ * stamped with the cash box's open register shift: an opening balance, a book
+ * adjustment, a cash-close difference or a reversal corrects the RECORD, not the
+ * cash in the drawer, so it must not change what the shift expects to count.
+ */
+export const SHIFT_CASH_CATEGORIES: ReadonlySet<TreasuryCategory> = new Set<TreasuryCategory>([
+  'PATIENT_COLLECTION',
+  'PATIENT_REFUND',
+  'EXPENSE_PAYMENT',
+  'EXPENSE_REFUND',
+  'COMPENSATION_PAYOUT',
+  'TRANSFER',
+]);
+
 export interface RecordedMovement {
   id: string;
   /** False when `source_key` already existed: this call changed nothing. */
@@ -159,6 +174,7 @@ export async function recordTreasuryMovement(
   const wanted = input.businessDate ?? todayInZone(tz, occurredAt);
   const mode = input.businessDate ? 'refuse' : 'shift';
   let open = await assertFinancialDateOpen(m, tenantId, wanted, mode);
+  let shiftId: string | null = null;
 
   // A cash box is only ever read while its owner-level operations (a cash
   // close, a transfer) are not changing it: writers share the row lock.
@@ -186,6 +202,13 @@ export async function recordTreasuryMovement(
         open = { date: next.date, originalDate: original };
       }
     }
+    // The open register shift of this drawer, read under the same row lock a
+    // shift open / close takes FOR UPDATE: a payment racing a close either lands
+    // in the shift (and in its expected amount) or after it, never in a closed
+    // shift. The insert trigger re-checks that the shift is still OPEN.
+    if (SHIFT_CASH_CATEGORIES.has(input.category)) {
+      shiftId = await openShiftIdOf(m, tenantId, account.id);
+    }
   }
 
   const rows = (await m.query(
@@ -193,8 +216,8 @@ export async function recordTreasuryMovement(
        ("tenantId", "accountId", "branchId", "direction", "amount", "currency", "category",
         "payment_method", "occurred_at", "business_date", "original_business_date",
         "source_type", "source_id", "source_key", "transfer_group_id",
-        "reverses_movement_id", "created_by_user_id", "reason")
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::date,$11::date,$12,$13,$14,$15,$16,$17,$18)
+        "reverses_movement_id", "created_by_user_id", "reason", "shiftId")
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::date,$11::date,$12,$13,$14,$15,$16,$17,$18,$19)
      ON CONFLICT ("tenantId", "source_key") DO NOTHING
      RETURNING "id", "accountId", "direction", "amount", "business_date", "original_business_date"`,
     [
@@ -216,6 +239,7 @@ export async function recordTreasuryMovement(
       input.reversesMovementId ?? null,
       input.createdByUserId ?? null,
       input.reason ?? null,
+      shiftId,
     ],
   )) as MovementRow[];
 
@@ -250,6 +274,20 @@ export async function latestClosedCashDate(
     [tenantId, accountId],
   )) as Array<{ business_date: string | Date }>;
   return rows[0] ? asDate(rows[0].business_date) : null;
+}
+
+/** The OPEN register shift of a cash box, or null (one indexed statement). */
+export async function openShiftIdOf(
+  m: Pick<EntityManager, 'query'>,
+  tenantId: string,
+  accountId: string,
+): Promise<string | null> {
+  const rows = (await m.query(
+    `SELECT "id" FROM "cash_register_shifts"
+      WHERE "tenantId" = $1 AND "accountId" = $2 AND "status" = 'OPEN'`,
+    [tenantId, accountId],
+  )) as Array<{ id: string }>;
+  return rows[0]?.id ?? null;
 }
 
 /** `YYYY-MM-DD` plus whole days, on the calendar (no timezone involved). */

@@ -10,6 +10,7 @@ import type { EntityManager } from 'typeorm';
 
 export const FINANCE_TRANSITION_ENTITY_TYPES = [
   'cash_closing',
+  'cash_shift',
   'treasury_adjustment',
   'compensation_payout',
   'financial_period',

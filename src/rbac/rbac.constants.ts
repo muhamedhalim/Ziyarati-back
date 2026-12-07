@@ -255,6 +255,14 @@ export const PERMISSION = {
   // section. Submit only — approving the difference is `treasury.adjust.approve`.
   CASH_CLOSE_SUBMIT: 'cash_close.submit',
 
+  // Cash register shifts (front-desk drawer lifecycle on a branch cash box).
+  // Seeded by `CashRegisterShifts1730191300000`. Operating one's OWN shift is
+  // separate from viewing shift reports, and closing ANOTHER staff member's
+  // shift is its own explicit grant.
+  CASH_SHIFT_OPERATE: 'cash_shift.operate',
+  CASH_SHIFT_READ: 'cash_shift.read',
+  CASH_SHIFT_MANAGE: 'cash_shift.manage',
+
   // Doctor compensation (spec 018, slice 6): agreements, earned entries, payouts
   // and statements. Seeded by `Compensation1730185800000`, in the release that
   // ships the Compensation tab. `compensation.read_own` is OWNERSHIP-scoped (the
@@ -1462,6 +1470,21 @@ export const PERMISSIONS: PermissionDef[] = [
     module: 'treasury',
   },
   {
+    slug: PERMISSION.CASH_SHIFT_OPERATE,
+    name: 'Open and close own cash register shift',
+    module: 'treasury',
+  },
+  {
+    slug: PERMISSION.CASH_SHIFT_READ,
+    name: 'View cash register shifts',
+    module: 'treasury',
+  },
+  {
+    slug: PERMISSION.CASH_SHIFT_MANAGE,
+    name: "Close other staff members' cash register shifts",
+    module: 'treasury',
+  },
+  {
     slug: PERMISSION.COMPENSATION_READ,
     name: 'View doctor compensation',
     module: 'compensation',
@@ -2086,6 +2109,9 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.TREASURY_ADJUST_APPROVE,
     PERMISSION.TREASURY_OPENING_SET,
     PERMISSION.CASH_CLOSE_SUBMIT,
+    PERMISSION.CASH_SHIFT_OPERATE,
+    PERMISSION.CASH_SHIFT_READ,
+    PERMISSION.CASH_SHIFT_MANAGE,
     PERMISSION.FINANCE_SETTINGS_MANAGE,
     PERMISSION.EXPENSES_READ,
     PERMISSION.EXPENSES_CREATE,
@@ -2218,6 +2244,10 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.TREASURY_MANAGE,
     PERMISSION.TREASURY_ADJUST_PROPOSE,
     PERMISSION.CASH_CLOSE_SUBMIT,
+    // cash register shifts: operate own, read all, close a colleague's shift.
+    PERMISSION.CASH_SHIFT_OPERATE,
+    PERMISSION.CASH_SHIFT_READ,
+    PERMISSION.CASH_SHIFT_MANAGE,
     PERMISSION.EXPENSES_READ,
     PERMISSION.EXPENSES_CREATE,
     PERMISSION.EXPENSES_MANAGE,
@@ -2415,6 +2445,10 @@ export const ROLE_PERMISSIONS: Record<
     // daily cash close (spec 018, slice 5): count and submit their own
     // branch's cash box; approval stays with the Owner.
     PERMISSION.CASH_CLOSE_SUBMIT,
+    // cash register shifts: operate their own and read their branches' shifts;
+    // closing another staff member's shift stays with the Owner / Manager.
+    PERMISSION.CASH_SHIFT_OPERATE,
+    PERMISSION.CASH_SHIFT_READ,
     // expenses (spec 018, slice 4): read, create and manage — every read and
     // write narrowed to this caller's branches through the allocations; no
     // category / recurring-rule configuration (clinic-level).
@@ -2502,6 +2536,19 @@ export const ROLE_PERMISSIONS: Record<
     PERMISSION.EXPENSES_CREATE,
     // may SUBMIT (never approve) their own branch's daily cash close (OD-10).
     PERMISSION.CASH_CLOSE_SUBMIT,
+    // Cash register shifts: open / close their OWN shift on a cash box of a branch
+    // they are assigned to. No shift reports, no closing a colleague's shift.
+    PERMISSION.CASH_SHIFT_OPERATE,
+    // Front-desk payment handling (`CashRegisterShifts1730191300000`): READ-ONLY
+    // payments, refunds, transactions and invoices (details, history, printing and
+    // reprinting the invoice document / receipt) plus refunds through the existing
+    // server-side refund policy (`refunds.manage`: status, remaining-amount and
+    // gateway checks live in RefundService / InvoiceRefundService). Deliberately NOT
+    // `payments.manage` / `invoices.manage` / settlements / merchant settings: a
+    // receptionist never edits amounts, transaction data or payment settings.
+    PERMISSION.PAYMENTS_READ,
+    PERMISSION.INVOICES_READ,
+    PERMISSION.REFUNDS_MANAGE,
     PERMISSION.REVIEWS_READ,
     PERMISSION.CUSTOMERS_CREATE,
     PERMISSION.CUSTOMERS_READ,

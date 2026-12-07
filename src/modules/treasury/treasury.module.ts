@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { ActivityLogModule } from '../activity-log/activity-log.module';
 import { CashClosingService } from './cash-closing.service';
+import { CashShiftService } from './cash-shift.service';
 import { TreasuryAccountsService } from './treasury-accounts.service';
 import { TreasuryAdjustmentsService } from './treasury-adjustments.service';
 import { TreasuryQueryService } from './treasury-query.service';
@@ -24,6 +25,7 @@ import { TreasuryController } from './treasury.controller';
     TreasuryAdjustmentsService,
     TreasuryReconciliationService,
     CashClosingService,
+    CashShiftService,
   ],
   exports: [TreasuryQueryService],
 })

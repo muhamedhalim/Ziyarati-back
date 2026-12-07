@@ -39,6 +39,10 @@ export const FINANCE_ACTIVITY_ACTION_SLICES = {
   'finance.cash_close.submitted': 5,
   'finance.cash_close.approved': 5,
   'finance.cash_close.rejected': 5,
+  // Cash register shifts (front-desk drawer sessions, `treasury/cash-shift.service.ts`).
+  // Ship on top of slice 7, so they carry the released slice.
+  'finance.cash_shift.opened': 7,
+  'finance.cash_shift.closed': 7,
   // Slice 6 — doctor compensation
   'finance.compensation.agreement.created': 6,
   'finance.compensation.adjustment': 6,

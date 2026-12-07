@@ -84,6 +84,7 @@ export const RISK_OVERRIDES: Partial<Record<PermissionSlug, RiskLevel>> = {
   [PERMISSION.SETTLEMENTS_MANAGE]: 'high',
   [PERMISSION.INVOICES_MANAGE]: 'high',
   [PERMISSION.TREASURY_MANAGE]: 'high', // bank accounts, transfers, matching
+  [PERMISSION.CASH_SHIFT_MANAGE]: 'high', // closes another staff member's counted cash
   [PERMISSION.FINANCE_SETTINGS_MANAGE]: 'high', // expense limit, default bank account
   [PERMISSION.EXPENSES_MANAGE]: 'high', // pays, voids and reverses expenses (moves treasury money)
   [PERMISSION.COMPENSATION_READ]: 'high', // every doctor's pay: personal financial data
@@ -252,6 +253,12 @@ export const PERMISSION_DESCRIPTIONS: Partial<Record<PermissionSlug, string>> =
       'Add and archive expense categories and manage recurring expense rules.',
     [PERMISSION.CASH_CLOSE_SUBMIT]:
       'Count a branch cash box at the end of the day and submit the close. The difference is only posted after an approver accepts it.',
+    [PERMISSION.CASH_SHIFT_OPERATE]:
+      'Open a cash register shift on a branch cash box with the counted opening balance, and close your own shift with the counted closing balance.',
+    [PERMISSION.CASH_SHIFT_READ]:
+      'See open and past cash register shifts in scope: who opened them, opening and closing counts, expected balance and variance, and the cash movements of each shift.',
+    [PERMISSION.CASH_SHIFT_MANAGE]:
+      'Close a cash register shift opened by another staff member (for example when they left without closing it).',
     [PERMISSION.COMPENSATION_READ]:
       'View every doctor’s compensation: agreements, earned entries, balances, statements and payouts.',
     [PERMISSION.COMPENSATION_READ_OWN]:

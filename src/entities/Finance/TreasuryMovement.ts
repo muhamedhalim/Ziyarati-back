@@ -148,6 +148,13 @@ export class TreasuryMovement {
   @Column({ type: 'uuid', name: 'created_by_user_id', nullable: true })
   createdByUserId!: string | null;
 
+  /**
+   * The cash register shift that was OPEN on this cash box when the movement was
+   * written (physical cash categories only). A trigger refuses a closed shift.
+   */
+  @Column({ type: 'uuid', name: 'shiftId', nullable: true })
+  shiftId!: string | null;
+
   /** Required for ADJUSTMENT and REVERSAL. */
   @Column({ type: 'text', nullable: true })
   reason!: string | null;
