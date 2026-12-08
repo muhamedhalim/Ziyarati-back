@@ -270,6 +270,29 @@ describe('TenantTrialService', () => {
       });
     });
 
+    it('flags the Guest Discovery system tenant by its reserved slug, and never a clinic', async () => {
+      const { svc, dataSource } = build();
+      const row = {
+        approval_status: 'APPROVED',
+        is_active: true,
+        trial_started_at: null,
+        trial_ends_at: null,
+        trial_running: false,
+      };
+      dataSource.query.mockResolvedValueOnce([
+        { ...row, slug: '__guest_discovery__' },
+      ]);
+      await expect(svc.getAccessState('sys')).resolves.toMatchObject({
+        exists: true,
+        systemTenant: true,
+      });
+      expect(dataSource.query.mock.calls[0][0]).toContain('"slug"');
+
+      dataSource.query.mockResolvedValueOnce([{ ...row, slug: 'guest-discovery' }]);
+      const clinic = await svc.getAccessState('clinic');
+      expect(clinic).not.toHaveProperty('systemTenant');
+    });
+
     it('reports a missing or soft-deleted clinic as not existing (the caller fails closed)', async () => {
       const { svc } = build();
       await expect(svc.getAccessState('ghost')).resolves.toEqual({

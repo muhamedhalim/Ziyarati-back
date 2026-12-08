@@ -144,7 +144,9 @@ const TRIVIA: RegExp[] = [
   /\b(?:stock\s+price|bitcoin|football\s+score|match\s+score|world\s+cup)\b/i,
   /\bbest\s+(?:laptop|phone|smartphone|car|movie|restaurant|hotel|game)\b/i,
   /\btranslate\b[^.!?\n]{0,60}\b(?:into|to)\s+(?:english|arabic|french|spanish|german|chinese|hindi|turkish|russian)\b/i,
-  /عاصمة\s+\S+/,
+  // "capital of X" — never "العاصمة" (the city a patient lives in: "في العاصمة
+  // الرياض"), which used to refuse a plain request for a clinic in the capital.
+  /(?<!ال)عاصمة\s+\S+/,
   /من\s+هو\s+(?:رئيس|مخترع|ملك)/,
   /أفضل\s+(?:لابتوب|هاتف|سيارة|مطعم|فيلم)/,
 ];
@@ -170,7 +172,10 @@ const OFFTOPIC: RegExp[] = [
   /(?:(?:صوتي|التصويت)\s+[^.!?؟\n]{0,15}الانتخابات|الحزب\s+السياسي|مرشح\s+الرئاسة)/,
   /(?:أفضل|افضل|رشح\s+لي|اقترح\s+(?:علي|لي))\s+[^.!?؟\n]{0,15}(?:فيلم|مسلسل|أغنية|اغنية|لعبة)/,
   /نتيجة\s+مباراة/,
-  /(?:طريقة\s+عمل\s+\S+|وصفة\s+(?:طبخ|كيك|حلويات|أكل))/,
+  // "طريقة عمل X" is "a recipe for X" — and also "how X works": "ما طريقة عمل
+  // الحجز؟" is a patient asking how booking works. Not a recipe when X is about
+  // the clinic, its care or the booking itself.
+  /(?:طريقة\s+عمل\s+(?!\S*(?:حجز|موعد|مواعيد|عياد|طبيب|دكتور|تطبيق|موقع|منص|خدم|تأمين|دفع|كشف|فحص|تحليل|أشع|اشع|جلس|علاج|عملي|مساعد))\S+|وصفة\s+(?:طبخ|كيك|حلويات|أكل))/,
   /(?:العملات\s+الرقمية|بيتكوين|الفوركس|سوق\s+الأسهم)/,
   /(?:حل\s+(?:لي\s+)?(?:الواجب|واجبي)|واجب\s+مدرسي|لخص\s+(?:لي\s+)?(?:هذا|النص|المقال))/,
   /كيف\s+(?:أرجع|ارجع)\s+(?:حبيبي|حبيبتي|طليقي|طليقتي)/,

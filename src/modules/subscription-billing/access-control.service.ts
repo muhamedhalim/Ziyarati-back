@@ -640,6 +640,29 @@ export class AccessControlService {
       };
     }
 
+    // Rule 0b — a platform SYSTEM tenant is not a clinic: it has no plan, no
+    // subscription and no bill, so no billing rule below can describe it. The
+    // only one today is the Guest Discovery tenant that hosts the patient-facing
+    // ZiyaraBooking assistant. Its access used to rest on a lazily granted
+    // free-access override row (`GuestSessionService.ensureDiscoveryTenant`):
+    // granted once per process, its failure swallowed, never re-checked — so a
+    // failed grant, a revoked/expired row or a suspended subscription row on it
+    // denied `AI_ASSISTANT`, `isBillableAllowed` and the AI_TOKENS quota for
+    // EVERY visitor, and the widget told patients the assistant was not
+    // available. Clinics are untouched: this matches a reserved slug no clinic
+    // can register (`common/tenancy/system-tenants.ts`).
+    //
+    // Still honoured for it: Rule 0 above (deactivating the tenant) and a
+    // per-feature administrative SUSPENSION (`decide` step 1) — the platform's
+    // operational kill switches, which are not billing.
+    if (standing.systemTenant) {
+      return {
+        allowed: true,
+        source: AccessSource.PLATFORM_FREE_MODE,
+        quotaPolicy: QuotaPolicy.UNMETERED_PLATFORM_FREE,
+      };
+    }
+
     if (!(await this.billingMode.isPaidMode(manager))) {
       return {
         allowed: true,

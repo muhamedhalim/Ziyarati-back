@@ -16,9 +16,10 @@ import { AiMemoryService } from '../ai-memory/ai-memory.service';
 import { AI_CONVERSATION_STATUS } from '../ai/ai.constants';
 import { AppError, ErrorCode } from '../../common/errors';
 import { ttlToMs } from '../../common/utils/ttl';
+import { GUEST_DISCOVERY_TENANT_SLUG } from '../../common/tenancy/system-tenants';
 
 /** Slug of the singleton system tenant that hosts anonymous/guest conversations. */
-const DISCOVERY_TENANT_SLUG = '__guest_discovery__';
+const DISCOVERY_TENANT_SLUG = GUEST_DISCOVERY_TENANT_SLUG;
 
 /**
  * Contact address for that singleton. `tenants.contact_email` is NOT NULL and

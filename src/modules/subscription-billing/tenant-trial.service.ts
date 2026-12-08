@@ -9,6 +9,7 @@ import { BillingModeService } from './billing-mode.service';
 import { resolveTrialEngagementConfig } from './trial-engagement.config';
 import { claimWindowMessage } from './trial-window-ledger';
 import { PLATFORM_ADMIN_AUDIT_ACTION } from '../platform/platform-admin-audit.service';
+import { isSystemTenantSlug } from '../../common/tenancy/system-tenants';
 
 /** A clinic's own free-trial window (`tenants.trial_started_at` / `trial_ends_at`). */
 export interface TenantTrialWindow {
@@ -326,6 +327,10 @@ export class TenantTrialService {
    *
    * `trial` follows {@link getActive}'s rule exactly (exclusive end, database
    * clock), so the two can never disagree about whether a window is running.
+   *
+   * `systemTenant` is present (and `true`) only for a platform-owned system
+   * tenant that is not a clinic — today the Guest Discovery tenant that hosts
+   * the patient-facing assistant (see `common/tenancy/system-tenants.ts`).
    */
   async getAccessState(
     tenantId: string,
@@ -335,6 +340,7 @@ export class TenantTrialService {
     approvalStatus: TenantApprovalStatus | null;
     isActive: boolean;
     trial: TenantTrialWindow | null;
+    systemTenant?: true;
   }> {
     const runner = manager ?? this.dataSource;
     const rows: {
@@ -343,8 +349,9 @@ export class TenantTrialService {
       trial_started_at: Date | null;
       trial_ends_at: Date | null;
       trial_running: boolean;
+      slug?: string | null;
     }[] = await runner.query(
-      `SELECT "approval_status", "is_active", "trial_started_at", "trial_ends_at",
+      `SELECT "approval_status", "is_active", "trial_started_at", "trial_ends_at", "slug",
               ("trial_started_at" IS NOT NULL
                AND "trial_ends_at" > clock_timestamp()) AS "trial_running"
          FROM "tenants"
@@ -371,6 +378,7 @@ export class TenantTrialService {
               endsAt: new Date(row.trial_ends_at),
             }
           : null,
+      ...(isSystemTenantSlug(row.slug) ? { systemTenant: true as const } : {}),
     };
   }
 
