@@ -1,5 +1,5 @@
 /**
- * Guard for `test/utils/nphies-db-lock.setup.ts`: a database spec that touches the single, global evidence data key
+ * Guard for `test/utils/shared-db-lock.setup.ts`: a database spec that touches the single, global evidence data key
  * must be one the lock serialises. Without it a new spec (or a dropped config line) brings back intermittent
  * "duplicate key UQ_data_encryption_keys_active" failures that only show up when workers happen to overlap.
  */
@@ -8,8 +8,8 @@ import { join, resolve } from 'node:path';
 
 import {
   NPHIES_DB_SPEC,
-  NPHIES_DB_TIMEOUT_MS,
-} from '../../../../test/utils/nphies-db-lock.setup';
+  SHARED_DB_TIMEOUT_MS,
+} from '../../../../test/utils/shared-db-lock.setup';
 
 const SRC = resolve(__dirname, '../../..');
 
@@ -28,17 +28,17 @@ describe('NPHIES database specs are serialised', () => {
       readFileSync(resolve(SRC, '../package.json'), 'utf8'),
     ) as { jest: { setupFilesAfterEnv?: string[] } };
     expect(pkg.jest.setupFilesAfterEnv).toContain(
-      '<rootDir>/../test/utils/nphies-db-lock.setup.ts',
+      '<rootDir>/../test/utils/shared-db-lock.setup.ts',
     );
   });
 
   it('gives their database hooks more than the 5 s default', () => {
     const setup = readFileSync(
-      resolve(SRC, '../test/utils/nphies-db-lock.setup.ts'),
+      resolve(SRC, '../test/utils/shared-db-lock.setup.ts'),
       'utf8',
     );
-    expect(setup).toContain('jest.setTimeout(NPHIES_DB_TIMEOUT_MS)');
-    expect(NPHIES_DB_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000);
+    expect(setup).toContain('jest.setTimeout(SHARED_DB_TIMEOUT_MS)');
+    expect(SHARED_DB_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000);
   });
 
   it('every spec that uses the evidence key against a real database is covered by it', () => {

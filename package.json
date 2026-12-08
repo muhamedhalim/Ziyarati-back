@@ -217,7 +217,7 @@
     ],
     "testEnvironment": "node",
     "setupFilesAfterEnv": [
-      "<rootDir>/../test/utils/nphies-db-lock.setup.ts"
+      "<rootDir>/../test/utils/shared-db-lock.setup.ts"
     ]
   }
 }
