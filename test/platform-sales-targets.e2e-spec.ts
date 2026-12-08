@@ -156,6 +156,21 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
   const targetsUrl = (rep: string, period: string, metric: string) =>
     `/platform/sales/employees/${rep}/targets/${period}/${metric}`;
 
+  /** The commission rates every clinic target below uses unless a test says otherwise. */
+  const C = { commissionBasePct: 5, commissionBonusPct: 2 };
+
+  /**
+   * A revenue / conversion target as it existed before the commission model. The API
+   * no longer creates these, so they are written directly — they must stay readable.
+   */
+  async function legacyTarget(rep: string, period: string, metric: string, value: number, currency: string | null = null) {
+    await e2e.dataSource.query(
+      `INSERT INTO sales_targets (sales_user_id, period_month, metric, target_value, currency, bonus_type, version, created_by, updated_by)
+       VALUES ($1, $2::date, $3, $4, $5, 'none', 1, $6, $6)`,
+      [rep, `${period}-01`, metric, value, currency, admin.userId],
+    );
+  }
+
   const metricOf = (body: { months: Array<{ metrics: Array<{ metric: string }> }> }, monthIdx: number, metric: string) =>
     body.months[monthIdx].metrics.find((m) => m.metric === metric) as Record<string, any>;
 
@@ -205,6 +220,10 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
       const c5 = await seedClinic('c5');
       const cRejected = await seedClinic('rej', { status: 'REJECTED' });
       const cDeleted = await seedClinic('del', { deleted: true });
+      // Not yet a secured sale: still being verified / approved, or suspended.
+      const cPendingV = await seedClinic('pendv', { status: 'PENDING_VERIFICATION' });
+      const cPendingA = await seedClinic('penda', { status: 'PENDING_APPROVAL' });
+      const cSuspended = await seedClinic('susp', { status: 'SUSPENDED' });
 
       // repA: c1, c2 acquired in March; c4 acquired in February; rejected + deleted acquired in
       // March (must NOT count); c3 is managed and moves to repB at 2019-03-15T12:00:00Z.
@@ -213,6 +232,9 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
       await own(repA, c4, 'acquired', '2019-02-20T09:00:00Z');
       await own(repA, cRejected, 'acquired', '2019-03-06T09:00:00Z');
       await own(repA, cDeleted, 'acquired', '2019-03-07T09:00:00Z');
+      await own(repA, cPendingV, 'acquired', '2019-03-08T09:00:00Z');
+      await own(repA, cPendingA, 'acquired', '2019-03-08T10:00:00Z');
+      await own(repA, cSuspended, 'acquired', '2019-03-08T11:00:00Z');
       await own(repA, c3, 'managed', '2019-01-01T00:00:00Z', '2019-03-15T12:00:00Z');
       await own(repB, c3, 'managed', '2019-03-15T12:00:00Z');
       await own(repB, c5, 'acquired', '2019-03-05T09:00:00Z');
@@ -235,7 +257,8 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
 
     it('reports the right figure for each metric, without a target set', async () => {
       const a = (await get(`/platform/sales/employees/${repA}/targets?from=${CLOSED}&to=${CLOSED}`).expect(200)).body;
-      // new clinics: c1 + c2. Not c4 (Feb), not the rejected/deleted clinics, not managed c3.
+      // new clinics: c1 + c2 (APPROVED). Not c4 (Feb), not managed c3, and not the rejected, deleted,
+      // pending-verification, pending-approval or suspended clinics: only approved clinics are secured sales.
       expect(metricOf(a, 0, 'new_clinics')).toMatchObject({ achieved: 2, target: null, percentage: null, onTrack: null });
       // revenue (SAR): c1 200 + 50, plus c3's 100 while repA owned it. NOT c1's 999 (April), refunded, open, void.
       expect(metricOf(a, 0, 'subscription_revenue')).toMatchObject({ achieved: 350, currency: 'SAR' });
@@ -268,8 +291,8 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
     });
 
     it('a closed month needs a reason to set a target; then progress, remaining and pace follow', async () => {
-      await put(targetsUrl(repA, CLOSED, 'new_clinics'), { targetValue: 4 }).expect(422);
-      const set = await put(targetsUrl(repA, CLOSED, 'new_clinics'), { targetValue: 4, reason: 'back-fill from the signed plan' }).expect(200);
+      await put(targetsUrl(repA, CLOSED, 'new_clinics'), { ...C, targetValue: 4 }).expect(422);
+      const set = await put(targetsUrl(repA, CLOSED, 'new_clinics'), { ...C, targetValue: 4, reason: 'back-fill from the signed plan' }).expect(200);
       expect(set.body).toMatchObject({
         metric: 'new_clinics',
         target: 4,
@@ -280,14 +303,17 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
         version: 1,
         onTrack: false, // a closed month is on track only if the target was reached
       });
-      await put(targetsUrl(repA, CLOSED, 'subscription_revenue'), {
-        targetValue: 700,
-        currency: 'SAR',
-        reason: 'back-fill',
-      }).expect(200);
-      const conv = await put(targetsUrl(repA, CLOSED, 'paid_conversions'), { targetValue: 2, reason: 'back-fill' }).expect(200);
-      expect(conv.body).toMatchObject({ percentage: 100, isCompleted: true, expectedPercentage: 100, onTrack: true });
-      await put(targetsUrl(repB, CLOSED, 'new_clinics'), { targetValue: 2, reason: 'back-fill' }).expect(200);
+      // The commission rule travels with the target, and its revenue basis is repA's collected SAR.
+      expect(set.body.bonusRule).toEqual({
+        type: 'commission', thresholdPct: null, amount: null, percent: null, currency: 'SAR', basePct: 5, bonusPct: 2,
+      });
+      expect(set.body.commissionBasis).toEqual({ currency: 'SAR', amount: 350, excludedCurrencies: [{ currency: 'USD', amount: 30 }] });
+      // Targets set before the commission model (revenue / conversions) stay readable.
+      await legacyTarget(repA, CLOSED, 'subscription_revenue', 700, 'SAR');
+      await legacyTarget(repA, CLOSED, 'paid_conversions', 2);
+      const list = (await get(`/platform/sales/employees/${repA}/targets?from=${CLOSED}&to=${CLOSED}`).expect(200)).body;
+      expect(metricOf(list, 0, 'paid_conversions')).toMatchObject({ percentage: 100, isCompleted: true, expectedPercentage: 100, onTrack: true });
+      await put(targetsUrl(repB, CLOSED, 'new_clinics'), { ...C, targetValue: 2, reason: 'back-fill' }).expect(200);
     });
 
     it('the team overview aggregates the same figures, revenue per currency', async () => {
@@ -364,16 +390,16 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
 
     it('creates at version 1, updates with the right version, refuses a stale one, and a no-op writes nothing', async () => {
       const url = targetsUrl(rep, OPEN, 'new_clinics');
-      const created = await put(url, { targetValue: 10 }).expect(200);
+      const created = await put(url, { ...C, targetValue: 10 }).expect(200);
       expect(created.body).toMatchObject({ target: 10, version: 1 });
 
-      const updated = await put(url, { targetValue: 12, expectedVersion: 1 }).expect(200);
+      const updated = await put(url, { ...C, targetValue: 12, expectedVersion: 1 }).expect(200);
       expect(updated.body).toMatchObject({ target: 12, version: 2 });
 
-      const stale = await put(url, { targetValue: 15, expectedVersion: 1 }).expect(409);
+      const stale = await put(url, { ...C, targetValue: 15, expectedVersion: 1 }).expect(409);
       expect(stale.body.code).toBe('SALES_TARGET_VERSION_CONFLICT');
 
-      const same = await put(url, { targetValue: 12, expectedVersion: 2 }).expect(200);
+      const same = await put(url, { ...C, targetValue: 12, expectedVersion: 2 }).expect(200);
       expect(same.body.version).toBe(2); // unchanged: no bump
 
       const revs = (await get(`/platform/sales/employees/${rep}/target-revisions?period=${OPEN}&metric=new_clinics`).expect(200)).body;
@@ -385,16 +411,16 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
     });
 
     it('two concurrent updates with the same expectedVersion: exactly one wins', async () => {
-      const url = targetsUrl(rep, OPEN, 'paid_conversions');
-      await put(url, { targetValue: 5 }).expect(200);
+      const url = targetsUrl(rep, '2030-03', 'new_clinics');
+      await put(url, { ...C, targetValue: 5 }).expect(200);
       // Six writers, all holding version 1: the row lock lets exactly one through.
       const results = await Promise.all(
-        [6, 7, 8, 9, 10, 11].map((v) => put(url, { targetValue: v, expectedVersion: 1 })),
+        [6, 7, 8, 9, 10, 11].map((v) => put(url, { ...C, targetValue: v, expectedVersion: 1 })),
       );
       expect(results.filter((r) => r.status === 200)).toHaveLength(1);
       expect(results.filter((r) => r.status === 409)).toHaveLength(5);
-      const now = (await get(`/platform/sales/employees/${rep}/targets?from=${OPEN}&to=${OPEN}`).expect(200)).body;
-      expect(metricOf(now, 0, 'paid_conversions').version).toBe(2);
+      const now = (await get(`/platform/sales/employees/${rep}/targets?from=2030-03&to=2030-03`).expect(200)).body;
+      expect(metricOf(now, 0, 'new_clinics').version).toBe(2);
     });
 
     it('the row lock makes a writer WAIT for a concurrent edit, then see its version', async () => {
@@ -411,7 +437,7 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
           [rep, `${OPEN}-01`],
         );
         let settled = false;
-        const pending = put(targetsUrl(rep, OPEN, 'new_clinics'), { targetValue: 77, expectedVersion: version }).then((r) => {
+        const pending = put(targetsUrl(rep, OPEN, 'new_clinics'), { ...C, targetValue: 77, expectedVersion: version }).then((r) => {
           settled = true;
           return r;
         });
@@ -432,44 +458,67 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
     });
 
     it('two concurrent CREATES of the same target: one 200, one 409 — never two rows', async () => {
-      const url = targetsUrl(rep, OPEN, 'subscription_revenue');
-      const [x, y] = await Promise.all([put(url, { targetValue: 100 }), put(url, { targetValue: 200 })]);
+      const url = targetsUrl(rep, '2030-04', 'new_clinics');
+      const [x, y] = await Promise.all([put(url, { ...C, targetValue: 100 }), put(url, { ...C, targetValue: 200 })]);
       expect([x.status, y.status].sort()).toEqual([200, 409]);
       const rows = await e2e.dataSource.query(
-        `SELECT 1 FROM sales_targets WHERE sales_user_id = $1 AND metric = 'subscription_revenue'`,
+        `SELECT 1 FROM sales_targets WHERE sales_user_id = $1 AND metric = 'new_clinics' AND period_month = '2030-04-01'`,
         [rep],
       );
       expect(rows).toHaveLength(1);
     });
 
-    it('a revenue target defaults its currency to the platform currency and keeps a bonus rule', async () => {
-      const r = await put(targetsUrl(rep, '2030-01', 'subscription_revenue'), {
-        targetValue: 5000,
-        bonusType: 'percent_of_achieved',
-        bonusPercent: 5,
-        bonusThresholdPct: 100,
+    it('a clinic target stores its own commission rates (per employee, per target) in the platform currency', async () => {
+      const r = await put(targetsUrl(rep, '2030-01', 'new_clinics'), {
+        targetValue: 10,
+        commissionBasePct: 4.25,
+        commissionBonusPct: 1.75,
       }).expect(200);
-      expect(r.body.currency).toBe('SAR');
-      expect(r.body.bonusRule).toEqual({ type: 'percent_of_achieved', thresholdPct: 100, amount: null, percent: 5, currency: 'SAR' });
+      expect(r.body.bonusRule).toEqual({
+        type: 'commission', thresholdPct: null, amount: null, percent: null, currency: 'SAR', basePct: 4.25, bonusPct: 1.75,
+      });
+      expect(r.body.commissionBasis).toEqual({ currency: 'SAR', amount: 0, excludedCurrencies: [] });
       // A future month has pace 0: never "behind".
       expect(r.body).toMatchObject({ expectedPercentage: 0, onTrack: true });
+      const [row] = await e2e.dataSource.query(
+        `SELECT bonus_type, bonus_threshold_pct, commission_base_pct, commission_bonus_pct, bonus_currency
+           FROM sales_targets WHERE sales_user_id = $1 AND period_month = '2030-01-01' AND metric = 'new_clinics'`,
+        [rep],
+      );
+      expect(row).toEqual({
+        bonus_type: 'commission', bonus_threshold_pct: null, commission_base_pct: '4.25', commission_bonus_pct: '1.75', bonus_currency: 'SAR',
+      });
+      // Adjusting only a rate is a new version with a revision that keeps the old rate.
+      const adj = await put(targetsUrl(rep, '2030-01', 'new_clinics'), {
+        targetValue: 10, commissionBasePct: 4.25, commissionBonusPct: 3, expectedVersion: 1,
+      }).expect(200);
+      expect(adj.body).toMatchObject({ version: 2, bonusRule: { bonusPct: 3 } });
+      const revs = (await get(`/platform/sales/employees/${rep}/target-revisions?period=2030-01&metric=new_clinics`).expect(200)).body;
+      expect(revs.data[0]).toMatchObject({ before: { commissionBonusPct: 1.75 }, after: { commissionBonusPct: 3 } });
+    });
+
+    it('revenue and conversion targets can no longer be set', async () => {
+      for (const metric of ['subscription_revenue', 'paid_conversions']) {
+        const res = await put(targetsUrl(rep, '2030-05', metric), { ...C, targetValue: 5 }).expect(400);
+        expect(res.body.code).toBe('VALIDATION_ERROR');
+      }
     });
 
     it('clears an open-month target; a missing one is 404; a closed month is kept', async () => {
-      await put(targetsUrl(rep, '2030-02', 'new_clinics'), { targetValue: 3 }).expect(200);
+      await put(targetsUrl(rep, '2030-02', 'new_clinics'), { ...C, targetValue: 3 }).expect(200);
       await del(`${targetsUrl(rep, '2030-02', 'new_clinics')}?reason=typo`).expect(200);
       const after = (await get(`/platform/sales/employees/${rep}/targets?from=2030-02&to=2030-02`).expect(200)).body;
       expect(metricOf(after, 0, 'new_clinics').target).toBeNull();
       const missing = await del(targetsUrl(rep, '2030-02', 'new_clinics')).expect(404);
       expect(missing.body.code).toBe('SALES_TARGET_NOT_FOUND');
 
-      await put(targetsUrl(rep, '2019-05', 'new_clinics'), { targetValue: 3, reason: 'seed' }).expect(200);
+      await put(targetsUrl(rep, '2019-05', 'new_clinics'), { ...C, targetValue: 3, reason: 'seed' }).expect(200);
       const kept = await del(targetsUrl(rep, '2019-05', 'new_clinics')).expect(409);
       expect(kept.body.code).toBe('SALES_TARGET_LOCKED');
     });
 
     it('a target whose bonus is approved is locked: cannot be changed or cleared', async () => {
-      await put(targetsUrl(rep, '2019-06', 'new_clinics'), { targetValue: 3, reason: 'seed' }).expect(200);
+      await put(targetsUrl(rep, '2019-06', 'new_clinics'), { ...C, targetValue: 3, reason: 'seed' }).expect(200);
       const [t] = (await e2e.dataSource.query(
         `SELECT id FROM sales_targets WHERE sales_user_id = $1 AND period_month = '2019-06-01' AND metric = 'new_clinics'`,
         [rep],
@@ -481,7 +530,7 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
          VALUES ($1, $2, '2019-06-01', 'new_clinics', 3, 3, 100, '{}'::jsonb, 100, 'SAR', 'approved', now(), $3, now())`,
         [t.id, rep, admin.userId],
       );
-      const changed = await put(targetsUrl(rep, '2019-06', 'new_clinics'), { targetValue: 99, reason: 'please' }).expect(409);
+      const changed = await put(targetsUrl(rep, '2019-06', 'new_clinics'), { ...C, targetValue: 99, reason: 'please' }).expect(409);
       expect(changed.body.code).toBe('SALES_TARGET_LOCKED');
       await del(targetsUrl(rep, '2019-06', 'new_clinics')).expect(409);
       const list = (await get(`/platform/sales/employees/${rep}/targets?from=2019-06&to=2019-06`).expect(200)).body;
@@ -489,35 +538,38 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
 
       // A VOIDED bonus unlocks the target for a corrected edit (but still blocks deletion, which would orphan the record).
       await e2e.dataSource.query(`UPDATE sales_bonus_records SET status = 'void', void_reason = 'test', voided_by = $2, voided_at = now() WHERE target_id = $1`, [t.id, admin.userId]);
-      await put(targetsUrl(rep, '2019-06', 'new_clinics'), { targetValue: 4, reason: 'corrected' }).expect(200);
+      await put(targetsUrl(rep, '2019-06', 'new_clinics'), { ...C, targetValue: 4, reason: 'corrected' }).expect(200);
     });
 
     it('a deactivated employee gets no new open-month target, but a closed month can still be corrected', async () => {
       const gone = await createRep('gone');
       await patch(`/platform/staff/${gone}/status`, { isActive: false }).expect(200);
-      const refused = await put(targetsUrl(gone, OPEN, 'new_clinics'), { targetValue: 3 }).expect(409);
+      const refused = await put(targetsUrl(gone, OPEN, 'new_clinics'), { ...C, targetValue: 3 }).expect(409);
       expect(refused.body.code).toBe('SALES_EMPLOYEE_INACTIVE');
-      await put(targetsUrl(gone, '2019-07', 'new_clinics'), { targetValue: 3, reason: 'left mid-month' }).expect(200);
+      await put(targetsUrl(gone, '2019-07', 'new_clinics'), { ...C, targetValue: 3, reason: 'left mid-month' }).expect(200);
     });
 
     it('rejects invalid input with 400 and never reaches the database CHECKs (which would be a 500)', async () => {
       const bad: Array<[string, string, object]> = [
-        ['a fraction of a clinic', 'new_clinics', { targetValue: 2.5 }],
-        ['a negative target', 'new_clinics', { targetValue: -1 }],
-        ['a currency on a clinic target', 'new_clinics', { targetValue: 2, currency: 'SAR' }],
-        ['an unsupported currency', 'subscription_revenue', { targetValue: 2, currency: 'JPY' }],
-        ['a percentage bonus on a clinic target', 'new_clinics', { targetValue: 2, bonusType: 'percent_of_achieved', bonusPercent: 5 }],
-        ['a fixed bonus without an amount', 'new_clinics', { targetValue: 2, bonusType: 'fixed_on_threshold', bonusThresholdPct: 100 }],
-        ['a stray bonus amount with no bonus type', 'new_clinics', { targetValue: 2, bonusAmount: 10 }],
-        ['an unknown field', 'new_clinics', { targetValue: 2, achieved: 999 }],
-        ['a client-supplied achieved value', 'new_clinics', { targetValue: 2, bonusPaid: 1000 }],
+        ['a fraction of a clinic', 'new_clinics', { ...C, targetValue: 2.5 }],
+        ['a negative target', 'new_clinics', { ...C, targetValue: -1 }],
+        ['a target of zero clinics', 'new_clinics', { ...C, targetValue: 0 }],
+        ['no base commission', 'new_clinics', { targetValue: 2, commissionBonusPct: 2 }],
+        ['no overachievement bonus', 'new_clinics', { targetValue: 2, commissionBasePct: 5 }],
+        ['a base commission of 0', 'new_clinics', { ...C, targetValue: 2, commissionBasePct: 0 }],
+        ['base + bonus above 100 %', 'new_clinics', { targetValue: 2, commissionBasePct: 80, commissionBonusPct: 30 }],
+        ['an unsupported commission currency', 'new_clinics', { ...C, targetValue: 2, commissionCurrency: 'JPY' }],
+        ['the removed minimum threshold', 'new_clinics', { ...C, targetValue: 2, bonusThresholdPct: 100 }],
+        ['a legacy bonus type', 'new_clinics', { ...C, targetValue: 2, bonusType: 'fixed_on_threshold', bonusAmount: 10 }],
+        ['an unknown field', 'new_clinics', { ...C, targetValue: 2, achieved: 999 }],
+        ['a client-supplied achieved value', 'new_clinics', { ...C, targetValue: 2, bonusPaid: 1000 }],
       ];
       for (const [label, metric, body] of bad) {
         const res = await put(targetsUrl(rep, OPEN, metric), body);
         expect([label, res.status]).toEqual([label, 400]);
       }
-      await put(targetsUrl(rep, OPEN, 'not_a_metric'), { targetValue: 2 }).expect(400);
-      await put(targetsUrl(rep, '2026-13', 'new_clinics'), { targetValue: 2 }).expect(400);
+      await put(targetsUrl(rep, OPEN, 'not_a_metric'), { ...C, targetValue: 2 }).expect(400);
+      await put(targetsUrl(rep, '2026-13', 'new_clinics'), { ...C, targetValue: 2 }).expect(400);
       await get(`/platform/sales/employees/${rep}/targets?from=2020-01&to=2026-12`).expect(400); // > 24 months
       await get(`/platform/sales/employees/${rep}/targets?from=2026-05&to=2026-01`).expect(400); // from > to
     });
@@ -533,7 +585,7 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
     it('a non-employee id is the same 404 on every target route (no existence leak)', async () => {
       for (const id of [support.userId, admin.userId, randomUUID()]) {
         const r1 = await get(`/platform/sales/employees/${id}/targets`).expect(404);
-        const r2 = await put(targetsUrl(id, OPEN, 'new_clinics'), { targetValue: 1 }).expect(404);
+        const r2 = await put(targetsUrl(id, OPEN, 'new_clinics'), { ...C, targetValue: 1 }).expect(404);
         const r3 = await del(targetsUrl(id, OPEN, 'new_clinics')).expect(404);
         const r4 = await get(`/platform/sales/employees/${id}/target-revisions`).expect(404);
         for (const r of [r1, r2, r3, r4]) expect(r.body.code).toBe('SALES_EMPLOYEE_NOT_FOUND');
@@ -587,7 +639,7 @@ describe('Sales Staff Management — targets and progress (HTTP e2e)', () => {
     it('employees list WITH targets: same statement count for 2 and for 12 rows', async () => {
       for (let i = 0; i < 12; i++) {
         const r = await createRep(`qc${i}`);
-        await put(targetsUrl(r, CLOSED, 'new_clinics'), { targetValue: 1, reason: 'qc' }).expect(200);
+        await put(targetsUrl(r, CLOSED, 'new_clinics'), { ...C, targetValue: 1, reason: 'qc' }).expect(200);
       }
       await get(`/platform/sales/employees?limit=2&period=${CLOSED}`); // warm caches
       const small = await statements(`/platform/sales/employees?limit=2&period=${CLOSED}`);

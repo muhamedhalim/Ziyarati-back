@@ -106,11 +106,11 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
     return res.body.id as string;
   }
 
-  async function seedClinic(label: string): Promise<string> {
+  async function seedClinic(label: string, status = 'APPROVED'): Promise<string> {
     const [row] = (await e2e.dataSource.query(
       `INSERT INTO tenants (name, slug, contact_email, approval_status)
-       VALUES ($1, $2, $3, 'APPROVED') RETURNING id`,
-      [`BonE2E ${label}`, `bon-${RUN}-${label}`, `bon-${RUN}-${label}@example.test`],
+       VALUES ($1, $2, $3, $4) RETURNING id`,
+      [`BonE2E ${label}`, `bon-${RUN}-${label}`, `bon-${RUN}-${label}@example.test`, status],
     )) as Array<{ id: string }>;
     createdTenantIds.push(row.id);
     return row.id;
@@ -134,6 +134,33 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
     )) as Array<{ id: string }>;
     createdInvoiceIds.push(row.id);
   }
+
+  /**
+   * A target with a rule from BEFORE the commission model (fixed / revenue-percent with a
+   * threshold, or no rule). The API no longer writes these; they must still preview and approve.
+   */
+  async function legacyTarget(
+    rep: string,
+    period: string,
+    metric: string,
+    cols: { value: number; currency?: string | null; type: string; threshold?: number | null; amount?: number | null; percent?: number | null; bonusCurrency?: string | null },
+  ) {
+    await e2e.dataSource.query(
+      `INSERT INTO sales_targets
+         (sales_user_id, period_month, metric, target_value, currency, bonus_type, bonus_threshold_pct,
+          bonus_amount, bonus_percent, bonus_currency, version, created_by, updated_by)
+       VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11, $11)`,
+      [rep, `${period}-01`, metric, cols.value, cols.currency ?? null, cols.type, cols.threshold ?? null,
+       cols.amount ?? null, cols.percent ?? null, cols.bonusCurrency ?? null, admin.userId],
+    );
+  }
+
+  /** Clinic target with a commission rule: base % at target, base + bonus % above it. */
+  const commission = (targetValue: number, commissionBasePct = 5, commissionBonusPct = 2) => ({
+    targetValue,
+    commissionBasePct,
+    commissionBonusPct,
+  });
 
   const targetUrl = (rep: string, period: string, metric: string) =>
     `/platform/sales/employees/${rep}/targets/${period}/${metric}`;
@@ -171,29 +198,16 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
     await paid(c3, 40, 'USD', '2019-05-13T10:00:00Z'); //  first payment of c3, other currency
 
     const why = { reason: 'back-fill for the e2e' };
-    await put(targetUrl(repA, MAY, 'new_clinics'), {
-      targetValue: 3,
-      bonusType: 'fixed_on_threshold',
-      bonusThresholdPct: 100,
-      bonusAmount: 500,
-      ...why,
-    }).expect(200);
-    await put(targetUrl(repA, MAY, 'subscription_revenue'), {
-      targetValue: 1500,
-      currency: 'SAR',
-      bonusType: 'percent_of_achieved',
-      bonusThresholdPct: 100,
-      bonusPercent: 5,
-      ...why,
-    }).expect(200);
-    await put(targetUrl(repA, MAY, 'paid_conversions'), {
-      targetValue: 5,
-      bonusType: 'fixed_on_threshold',
-      bonusThresholdPct: 100,
-      bonusAmount: 300,
-      ...why,
-    }).expect(200);
-    await put(targetUrl(repA, JUN, 'new_clinics'), { targetValue: 1, ...why }).expect(200); // no bonus rule
+    // The clinic target: 3 clinics, 5 % base, +2 % above target.
+    await put(targetUrl(repA, MAY, 'new_clinics'), { ...commission(3), ...why }).expect(200);
+    // Two targets set before the commission model, kept to prove they still preview and approve unchanged.
+    await legacyTarget(repA, MAY, 'subscription_revenue', {
+      value: 1500, currency: 'SAR', type: 'percent_of_achieved', threshold: 100, percent: 5, bonusCurrency: 'SAR',
+    });
+    await legacyTarget(repA, MAY, 'paid_conversions', {
+      value: 5, type: 'fixed_on_threshold', threshold: 100, amount: 300, bonusCurrency: 'SAR',
+    });
+    await legacyTarget(repA, JUN, 'new_clinics', { value: 1, type: 'none' }); // no bonus rule
   }, 90_000);
 
   afterAll(async () => {
@@ -234,15 +248,20 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
         'paid_conversions',
       ]);
 
-      // 3 of 3 clinics → the 100 % threshold is met → the fixed 500 SAR.
+      // 3 of 3 clinics → target MET → base 5 % of the 2 000 SAR collected = 100; the USD is listed, not converted.
       expect(item(body, 'new_clinics')).toMatchObject({
         state: 'ready',
         target: 3,
         achieved: 3,
         applicable: true,
         thresholdMet: true,
-        amount: 500,
+        amount: 100,
         bonusCurrency: 'SAR',
+        commission: {
+          tier: 'met',
+          ratePct: 5,
+          basis: { currency: 'SAR', amount: 2000, excludedCurrencies: [{ currency: 'USD', amount: 40 }] },
+        },
         record: null,
         voidedCount: 0,
         version: 1,
@@ -276,15 +295,12 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
     });
 
     it('an open month is only a projection', async () => {
-      await put(targetUrl(repB, CURRENT, 'new_clinics'), {
-        targetValue: 1,
-        bonusType: 'fixed_on_threshold',
-        bonusThresholdPct: 100,
-        bonusAmount: 50,
-      }).expect(200);
+      await put(targetUrl(repB, CURRENT, 'new_clinics'), commission(1)).expect(200);
       const body = (await get(previewUrl(repB, CURRENT)).expect(200)).body;
       expect(body.phase).toBe('current');
-      expect(item(body, 'new_clinics')).toMatchObject({ state: 'open', thresholdMet: false, amount: 0 });
+      expect(item(body, 'new_clinics')).toMatchObject({
+        state: 'open', thresholdMet: false, amount: 0, commission: { tier: 'below', ratePct: 0 },
+      });
     });
 
     it('defaults to the current month and shows no items when nothing is targeted', async () => {
@@ -350,7 +366,7 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
         period: MAY,
         metric: 'new_clinics',
         status: 'approved',
-        amount: 500,
+        amount: 100,
         currency: 'SAR',
         targetValue: 3,
         achievedValue: 3,
@@ -359,11 +375,23 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
         paidMarkedAt: null,
         voidReason: null,
       });
-      expect(res.body.rule).toMatchObject({ type: 'fixed_on_threshold', thresholdPct: 100, amount: 500, thresholdMet: true });
+      // Everything needed to re-derive 100 by hand is frozen: 2 000 SAR × 5 % (target met).
+      expect(res.body.rule).toMatchObject({
+        type: 'commission',
+        basePct: 5,
+        bonusPct: 2,
+        thresholdPct: null,
+        tier: 'met',
+        ratePct: 5,
+        revenueBasis: 2000,
+        revenueCurrency: 'SAR',
+        excludedCurrencies: [{ currency: 'USD', amount: 40 }],
+        thresholdMet: true,
+      });
     });
 
     it('the target is now locked: it cannot be changed or cleared', async () => {
-      const put409 = await put(targetUrl(repA, MAY, 'new_clinics'), { targetValue: 99, reason: 'trying to game it' }).expect(409);
+      const put409 = await put(targetUrl(repA, MAY, 'new_clinics'), { ...commission(99), reason: 'trying to game it' }).expect(409);
       expect(put409.body.code).toBe('SALES_TARGET_LOCKED');
       const del409 = await del(targetUrl(repA, MAY, 'new_clinics')).expect(409);
       expect(del409.body.code).toBe('SALES_TARGET_LOCKED');
@@ -376,7 +404,7 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
 
     it('the preview now shows the approved record, and a second approval is a 409', async () => {
       const body = (await get(previewUrl(repA, MAY)).expect(200)).body;
-      expect(item(body, 'new_clinics')).toMatchObject({ state: 'approved', record: { id: bonusId, amount: 500 } });
+      expect(item(body, 'new_clinics')).toMatchObject({ state: 'approved', record: { id: bonusId, amount: 100 } });
       const again = await post(approveUrl(repA, MAY, 'new_clinics')).expect(409);
       expect(again.body.code).toBe('SALES_BONUS_EXISTS');
       expect(await liveRecords('new_clinics')).toHaveLength(1);
@@ -384,13 +412,14 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
 
     it('the frozen record does not move when the underlying data changes afterwards', async () => {
       // A refund AFTER approval must not rewrite history: the snapshot stands (void + re-approve is the correction).
+      // (The refunded 800 SAR would cut the live revenue basis to 1 200 — the frozen 100 does not move.)
       const [inv] = await e2e.dataSource.query(
         `UPDATE subscription_invoices SET status = 'REFUNDED' WHERE id = $1 RETURNING id`,
         [createdInvoiceIds[0]],
       );
       expect(inv).toBeDefined();
       const list = (await get(`/platform/sales/employees/${repA}/bonuses?status=approved`).expect(200)).body;
-      expect(list.data.find((r: { id: string }) => r.id === bonusId)).toMatchObject({ amount: 500, achievedValue: 3 });
+      expect(list.data.find((r: { id: string }) => r.id === bonusId)).toMatchObject({ amount: 100, achievedValue: 3 });
       await e2e.dataSource.query(`UPDATE subscription_invoices SET status = 'PAID' WHERE id = $1`, [createdInvoiceIds[0]]);
     });
 
@@ -401,7 +430,8 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
         [admin.userId, bonusId],
       )) as Array<{ after: Record<string, unknown> }>;
       expect(rows).toHaveLength(1);
-      expect(rows[0].after).toMatchObject({ employeeId: repA, period: MAY, metric: 'new_clinics', amount: 500, currency: 'SAR' });
+      expect(rows[0].after).toMatchObject({ employeeId: repA, period: MAY, metric: 'new_clinics', amount: 100, currency: 'SAR' });
+      expect(rows[0].after.rule).toMatchObject({ tier: 'met', ratePct: 5, revenueBasis: 2000 });
     });
   });
 
@@ -461,13 +491,7 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
       // PostgreSQL does not re-run the statement for it, and a `locked` flag read in the SAME statement as
       // FOR UPDATE would still be the stale `false`. The flag must be read AFTER the lock is granted.
       const rep = await createRep('editrace');
-      await put(targetUrl(rep, MAY, 'new_clinics'), {
-        targetValue: 2,
-        bonusType: 'fixed_on_threshold',
-        bonusThresholdPct: 100,
-        bonusAmount: 10,
-        reason: 'e2e',
-      }).expect(200);
+      await put(targetUrl(rep, MAY, 'new_clinics'), { ...commission(2), reason: 'e2e' }).expect(200);
       const qr = e2e.dataSource.createQueryRunner();
       await qr.connect();
       await qr.startTransaction();
@@ -477,7 +501,7 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
           [rep, `${MAY}-01`],
         );
         let settled = false;
-        const pending = put(targetUrl(rep, MAY, 'new_clinics'), { targetValue: 50, reason: 'sneaky edit' }).then((r) => {
+        const pending = put(targetUrl(rep, MAY, 'new_clinics'), { ...commission(50), reason: 'sneaky edit' }).then((r) => {
           settled = true;
           return r;
         });
@@ -509,13 +533,7 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
     it('a waiting approval whose expectedVersion went stale during the wait is refused', async () => {
       const t = (await get(`/platform/sales/employees/${repB}/targets?from=${JUL}&to=${JUL}`).expect(200)).body;
       expect(t.months[0].metrics.every((m: { targetId: unknown }) => m.targetId === null)).toBe(true);
-      await put(targetUrl(repB, JUL, 'new_clinics'), {
-        targetValue: 1,
-        bonusType: 'fixed_on_threshold',
-        bonusThresholdPct: 100,
-        bonusAmount: 10,
-        reason: 'e2e',
-      }).expect(200);
+      await put(targetUrl(repB, JUL, 'new_clinics'), { ...commission(1), reason: 'e2e' }).expect(200);
       const qr = e2e.dataSource.createQueryRunner();
       await qr.connect();
       await qr.startTransaction();
@@ -527,7 +545,7 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
         const pending = post(approveUrl(repB, JUL, 'new_clinics'), { expectedVersion: 1 });
         await new Promise((r) => setTimeout(r, 300));
         await qr.query(
-          `UPDATE sales_targets SET bonus_amount = 9999, version = version + 1
+          `UPDATE sales_targets SET commission_bonus_pct = 9, version = version + 1
             WHERE sales_user_id = $1 AND period_month = $2::date AND metric = 'new_clinics'`,
           [repB, `${JUL}-01`],
         );
@@ -609,32 +627,30 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
     });
 
     it('after a void the rule can be corrected and approved again; the voided record stays as history', async () => {
+      // Base corrected 5 % → 6 %: 3 of 3 clinics (met) × 2 000 SAR × 6 % = 120.
       await put(targetUrl(repA, MAY, 'new_clinics'), {
-        targetValue: 3,
-        bonusType: 'fixed_on_threshold',
-        bonusThresholdPct: 100,
-        bonusAmount: 600,
-        reason: 'corrected the bonus amount',
+        ...commission(3, 6, 2),
+        reason: 'corrected the base commission',
       }).expect(200);
       const again = await post(approveUrl(repA, MAY, 'new_clinics')).expect(201);
-      expect(again.body).toMatchObject({ status: 'approved', amount: 600 });
+      expect(again.body).toMatchObject({ status: 'approved', amount: 120 });
       expect(again.body.id).not.toBe(newClinicsBonus);
 
       const voided = (await get(`/platform/sales/employees/${repA}/bonuses?status=void`).expect(200)).body;
       expect(voided.data.map((r: { id: string }) => r.id)).toContain(newClinicsBonus);
       const preview = (await get(previewUrl(repA, MAY)).expect(200)).body;
-      expect(item(preview, 'new_clinics')).toMatchObject({ state: 'approved', voidedCount: 1, record: { amount: 600 } });
+      expect(item(preview, 'new_clinics')).toMatchObject({ state: 'approved', voidedCount: 1, record: { amount: 120 } });
       expect(await liveRecords('new_clinics')).toHaveLength(1); // one live row, the void row does not count
     });
 
     it('lists lifetime totals per currency: owed (approved) and paid', async () => {
-      // live now: new_clinics 600 (approved), revenue 100 (approved), conversions 300 (approved). Nothing paid.
+      // live now: new_clinics 120 (approved), revenue 100 (approved), conversions 300 (approved). Nothing paid.
       let list = (await get(`/platform/sales/employees/${repA}/bonuses`).expect(200)).body;
-      expect(list.totals).toEqual({ owed: [{ currency: 'SAR', amount: 1000 }], paid: [] });
+      expect(list.totals).toEqual({ owed: [{ currency: 'SAR', amount: 520 }], paid: [] });
 
       await post(`/platform/sales/employees/${repA}/bonuses/${revenueBonus}/mark-paid`).expect(200);
       list = (await get(`/platform/sales/employees/${repA}/bonuses`).expect(200)).body;
-      expect(list.totals).toEqual({ owed: [{ currency: 'SAR', amount: 900 }], paid: [{ currency: 'SAR', amount: 100 }] });
+      expect(list.totals).toEqual({ owed: [{ currency: 'SAR', amount: 420 }], paid: [{ currency: 'SAR', amount: 100 }] });
       // newest month first, then newest record
       expect(list.data.every((r: { period: string }) => r.period === MAY)).toBe(true);
     });
@@ -659,23 +675,71 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
     });
   });
 
+  // ───────────────────────── commission tiers on real data ─────────────────────────
+
+  describe('commission: below / met / exceeded on real clinics and revenue', () => {
+    let rep: string;
+    const AUG = '2019-08';
+
+    beforeAll(async () => {
+      rep = await createRep('tiers');
+      // 3 APPROVED clinics acquired in August + 1 still pending approval (not a secured sale).
+      const t1 = await seedClinic('t1');
+      const t2 = await seedClinic('t2');
+      const t3 = await seedClinic('t3');
+      const tp = await seedClinic('tp', 'PENDING_APPROVAL');
+      await own(rep, t1, '2019-08-02T09:00:00Z');
+      await own(rep, t2, '2019-08-03T09:00:00Z');
+      await own(rep, t3, '2019-08-04T09:00:00Z');
+      await own(rep, tp, '2019-08-05T09:00:00Z');
+      // 1 000 SAR collected in August from the rep's clinics (the pending clinic's payment still counts as revenue:
+      // commission is a share of what was COLLECTED; only the clinic COUNT requires approval).
+      await paid(t1, 400, 'SAR', '2019-08-10T10:00:00Z');
+      await paid(t2, 350, 'SAR', '2019-08-11T10:00:00Z');
+      await paid(tp, 250, 'SAR', '2019-08-12T10:00:00Z');
+    });
+
+    const preview = async () => item((await get(previewUrl(rep, AUG)).expect(200)).body, 'new_clinics');
+
+    it('exceeded (3 clinics, target 2): (5 + 2) % of 1 000 = 70', async () => {
+      await put(targetUrl(rep, AUG, 'new_clinics'), { ...commission(2), reason: 'e2e' }).expect(200);
+      expect(await preview()).toMatchObject({
+        target: 2, achieved: 3, amount: 70, commission: { tier: 'exceeded', ratePct: 7, basis: { amount: 1000 } },
+      });
+    });
+
+    it('adjusting the target re-tiers the same month: target 3 → met → 5 % = 50', async () => {
+      await put(targetUrl(rep, AUG, 'new_clinics'), { ...commission(3), expectedVersion: 1, reason: 'raised' }).expect(200);
+      expect(await preview()).toMatchObject({ achieved: 3, amount: 50, commission: { tier: 'met', ratePct: 5 } });
+    });
+
+    it('target 4 → below (the pending clinic does not count) → 0', async () => {
+      await put(targetUrl(rep, AUG, 'new_clinics'), { ...commission(4), expectedVersion: 2, reason: 'raised again' }).expect(200);
+      expect(await preview()).toMatchObject({ achieved: 3, amount: 0, thresholdMet: false, commission: { tier: 'below', ratePct: 0 } });
+    });
+
+    it('approval freezes the tier, the rate and the revenue basis', async () => {
+      await put(targetUrl(rep, AUG, 'new_clinics'), { ...commission(2, 4.5, 3.25), expectedVersion: 3, reason: 'final' }).expect(200);
+      const res = await post(approveUrl(rep, AUG, 'new_clinics'), { expectedVersion: 4 }).expect(201);
+      // exceeded → 4.5 + 3.25 = 7.75 % of 1 000 = 77.50
+      expect(res.body).toMatchObject({ amount: 77.5, currency: 'SAR', targetValue: 2, achievedValue: 3, achievementPct: 150 });
+      expect(res.body.rule).toMatchObject({ tier: 'exceeded', ratePct: 7.75, basePct: 4.5, bonusPct: 3.25, revenueBasis: 1000 });
+      const revs = (await get(`/platform/sales/employees/${rep}/target-revisions?period=${AUG}&metric=new_clinics`).expect(200)).body;
+      expect(revs.total).toBe(4); // every adjustment is on record
+    });
+  });
+
   // ───────────────────────── deactivated employee ─────────────────────────
 
   describe('a deactivated employee', () => {
     it('can still be approved for the months they worked (a rep who left may be owed a bonus)', async () => {
       const rep = await createRep('gone');
-      await put(targetUrl(rep, MAY, 'new_clinics'), {
-        targetValue: 1,
-        bonusType: 'fixed_on_threshold',
-        bonusThresholdPct: 100,
-        bonusAmount: 50,
-        reason: 'e2e',
-      }).expect(200);
+      await put(targetUrl(rep, MAY, 'new_clinics'), { ...commission(1), reason: 'e2e' }).expect(200);
       await patch(`/platform/staff/${rep}/status`, { isActive: false }).expect(200);
       const res = await post(approveUrl(rep, MAY, 'new_clinics')).expect(201);
-      // 0 of 1 clinics: the threshold was missed, so the decision is recorded with an amount of 0.
+      // 0 of 1 clinics: below target, so the decision is recorded with an amount of 0.
       expect(res.body).toMatchObject({ status: 'approved', amount: 0, achievedValue: 0 });
-      expect(res.body.rule).toMatchObject({ thresholdMet: false });
+      expect(res.body.rule).toMatchObject({ thresholdMet: false, tier: 'below', ratePct: 0 });
     });
   });
 
@@ -685,8 +749,8 @@ describe('Sales Staff Management — bonuses (HTTP e2e)', () => {
     it('sums what the rules would pay, without any extra query per employee', async () => {
       const res = (await get(`/platform/sales/employees?search=bon-A-${RUN}&period=${MAY}`).expect(200)).body;
       const row = res.data.find((e: { id: string }) => e.id === repA);
-      // new_clinics 600 (corrected rule) + revenue 100 + conversions 300 (threshold now 50 %).
-      expect(row.bonusPreview).toEqual([{ currency: 'SAR', amount: 1000 }]);
+      // new_clinics 120 (corrected rule) + revenue 100 + conversions 300 (threshold now 50 %).
+      expect(row.bonusPreview).toEqual([{ currency: 'SAR', amount: 520 }]);
       const none = (await get(`/platform/sales/employees?search=bon-B-${RUN}&period=${MAY}`).expect(200)).body;
       expect(none.data[0].bonusPreview).toEqual([]);
     });

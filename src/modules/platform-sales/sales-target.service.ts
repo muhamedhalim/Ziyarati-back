@@ -54,6 +54,8 @@ const snapshot = (r: SalesTargetRule): Record<string, unknown> => ({
   bonusAmount: r.bonusAmount,
   bonusPercent: r.bonusPercent,
   bonusCurrency: r.bonusCurrency,
+  commissionBasePct: r.commissionBasePct,
+  commissionBonusPct: r.commissionBonusPct,
 });
 
 const ruleOf = (t: SalesTargetRecord): SalesTargetRule => ({
@@ -64,6 +66,8 @@ const ruleOf = (t: SalesTargetRecord): SalesTargetRule => ({
   bonusAmount: t.bonusAmount,
   bonusPercent: t.bonusPercent,
   bonusCurrency: t.bonusCurrency,
+  commissionBasePct: t.commissionBasePct,
+  commissionBonusPct: t.commissionBonusPct,
 });
 
 export function assertSalesMetric(metric: string): SalesMetric {
@@ -80,7 +84,10 @@ export function assertSalesMetric(metric: string): SalesMetric {
  * Monthly targets.
  *
  * RULES
- *  - One target per (employee, month, metric).
+ *  - One target per (employee, month, metric). New and edited targets are
+ *    CLINIC targets (`new_clinics`) with a `commission` rule — see
+ *    `normalizeSalesTargetRule`. Older revenue / conversion targets stay
+ *    readable, approvable and (in an open month) clearable.
  *  - A month that has CLOSED needs a written reason to create, change or clear
  *    a target in it; a target whose bonus is approved (or has bonus history)
  *    can no longer be touched.
@@ -273,8 +280,9 @@ export class SalesTargetService {
             `INSERT INTO sales_targets
                (sales_user_id, period_month, metric, target_value, currency,
                 bonus_type, bonus_threshold_pct, bonus_amount, bonus_percent,
-                bonus_currency, version, created_by, updated_by)
-             VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11, $11)
+                bonus_currency, commission_base_pct, commission_bonus_pct,
+                version, created_by, updated_by)
+             VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, $13, $13)
              RETURNING id`,
             [
               employeeId,
@@ -287,6 +295,8 @@ export class SalesTargetService {
               rule.bonusAmount,
               rule.bonusPercent,
               rule.bonusCurrency,
+              rule.commissionBasePct,
+              rule.commissionBonusPct,
               actorUserId,
             ],
           )) as Array<{ id: string }>;
@@ -304,7 +314,8 @@ export class SalesTargetService {
           `UPDATE sales_targets
               SET target_value = $2, currency = $3, bonus_type = $4,
                   bonus_threshold_pct = $5, bonus_amount = $6, bonus_percent = $7,
-                  bonus_currency = $8, version = $9, updated_by = $10, updated_at = now()
+                  bonus_currency = $8, commission_base_pct = $9, commission_bonus_pct = $10,
+                  version = $11, updated_by = $12, updated_at = now()
             WHERE id = $1`,
           [
             existing.id,
@@ -315,6 +326,8 @@ export class SalesTargetService {
             rule.bonusAmount,
             rule.bonusPercent,
             rule.bonusCurrency,
+            rule.commissionBasePct,
+            rule.commissionBonusPct,
             version,
             actorUserId,
           ],
@@ -424,6 +437,7 @@ export class SalesTargetService {
       `SELECT t.id, t.sales_user_id, to_char(t.period_month, 'YYYY-MM') AS period,
               t.metric, t.target_value, t.currency, t.bonus_type,
               t.bonus_threshold_pct, t.bonus_amount, t.bonus_percent, t.bonus_currency,
+              t.commission_base_pct, t.commission_bonus_pct,
               t.version, t.updated_at
          FROM sales_targets t
         WHERE t.sales_user_id = $1 AND t.period_month = $2::date AND t.metric = $3
@@ -453,6 +467,8 @@ export class SalesTargetService {
       bonusAmount: n(r.bonus_amount),
       bonusPercent: n(r.bonus_percent),
       bonusCurrency: c(r.bonus_currency),
+      commissionBasePct: n(r.commission_base_pct),
+      commissionBonusPct: n(r.commission_bonus_pct),
       version: r.version as number,
       updatedAt: iso(r.updated_at as Date | string | null),
       locked: live?.locked === true,

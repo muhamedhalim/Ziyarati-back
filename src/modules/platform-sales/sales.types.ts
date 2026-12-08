@@ -155,10 +155,29 @@ export interface SalesClinicHistoryItem {
 
 export interface SalesBonusRule {
   type: SalesBonusType;
+  /** Legacy rules only (`null` for `commission`). */
   thresholdPct: number | null;
+  /** Legacy `fixed_on_threshold` only. */
   amount: number | null;
+  /** Legacy `percent_of_achieved` only. */
   percent: number | null;
+  /** The currency the bonus / commission is paid in. */
   currency: string | null;
+  /** `commission`: % of collected revenue once the clinic target is reached. */
+  basePct: number | null;
+  /** `commission`: extra % on top of the base once the target is exceeded. */
+  bonusPct: number | null;
+}
+
+/**
+ * The money a `commission` rule is calculated on: subscription revenue collected
+ * (PAID invoices, credited to the clinic's owner at `paid_at`) in the month, in
+ * the rule's currency. Revenue in other currencies is listed, never converted.
+ */
+export interface SalesCommissionBasis {
+  currency: string;
+  amount: number;
+  excludedCurrencies: Array<{ currency: string; amount: number }>;
 }
 
 /** Progress of one metric for one employee in one month. */
@@ -182,6 +201,8 @@ export interface SalesMetricRow {
   expectedPercentage: number;
   onTrack: boolean | null;
   bonusRule: SalesBonusRule | null;
+  /** `commission` rules only: the revenue the commission is calculated on. */
+  commissionBasis: SalesCommissionBasis | null;
   /** The target's bonus is approved: it can no longer be changed. */
   locked: boolean;
   /** Revenue collected in other currencies — not counted toward this target. */
@@ -305,6 +326,12 @@ export interface SalesBonusPreviewItem {
   /** What the rule pays for the CURRENT progress. */
   amount: number;
   bonusCurrency: string | null;
+  /** `commission` rules only: tier reached, rate applied and the revenue it applies to. */
+  commission: {
+    tier: 'below' | 'met' | 'exceeded';
+    ratePct: number;
+    basis: SalesCommissionBasis;
+  } | null;
   excludedCurrencies: Array<{ currency: string; amount: number }>;
   state: SalesBonusState;
   /** The approved or paid record, if any. */

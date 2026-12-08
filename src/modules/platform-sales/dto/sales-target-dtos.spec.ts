@@ -63,43 +63,54 @@ describe('QueryTargetRevisionsDto', () => {
 });
 
 describe('SetSalesTargetDto', () => {
-  it('needs only a target value', () => {
-    expect(check(SetSalesTargetDto, { targetValue: 5 }).errors).toHaveLength(0);
-    expect(check(SetSalesTargetDto, {}).fields).toContain('targetValue');
+  const ok = { targetValue: 10, commissionBasePct: 5, commissionBonusPct: 2 };
+
+  it('needs a clinic target and both commission percentages', () => {
+    expect(check(SetSalesTargetDto, ok).errors).toHaveLength(0);
+    expect(check(SetSalesTargetDto, {}).fields).toEqual(
+      expect.arrayContaining(['targetValue', 'commissionBasePct', 'commissionBonusPct']),
+    );
+    expect(check(SetSalesTargetDto, { ...ok, commissionBonusPct: 0 }).errors).toHaveLength(0);
   });
 
-  it('bounds the value: no negatives, no more than cents, nothing past numeric(14,2)', () => {
-    expect(check(SetSalesTargetDto, { targetValue: -1 }).fields).toContain('targetValue');
-    expect(check(SetSalesTargetDto, { targetValue: 1.234 }).fields).toContain('targetValue');
-    expect(check(SetSalesTargetDto, { targetValue: 1e13 }).fields).toContain('targetValue');
-    expect(check(SetSalesTargetDto, { targetValue: 0 }).errors).toHaveLength(0);
-    expect(check(SetSalesTargetDto, { targetValue: 999_999_999_999.99 }).errors).toHaveLength(0);
+  it('the target is a whole number of clinics, at least 1', () => {
+    expect(check(SetSalesTargetDto, { ...ok, targetValue: 0 }).fields).toContain('targetValue');
+    expect(check(SetSalesTargetDto, { ...ok, targetValue: -1 }).fields).toContain('targetValue');
+    expect(check(SetSalesTargetDto, { ...ok, targetValue: 1.5 }).fields).toContain('targetValue');
+    expect(check(SetSalesTargetDto, { ...ok, targetValue: '12' }).inst.targetValue).toBe(12);
+    expect(check(SetSalesTargetDto, { ...ok, targetValue: 'abc' }).fields).toContain('targetValue');
   });
 
-  it('accepts numeric strings (query-style) but not non-numbers', () => {
-    expect(check(SetSalesTargetDto, { targetValue: '12' }).inst.targetValue).toBe(12);
-    expect(check(SetSalesTargetDto, { targetValue: 'abc' }).fields).toContain('targetValue');
+  it('percentages are 0-100 with at most 2 decimals', () => {
+    expect(check(SetSalesTargetDto, { ...ok, commissionBasePct: 101 }).fields).toContain('commissionBasePct');
+    expect(check(SetSalesTargetDto, { ...ok, commissionBonusPct: -1 }).fields).toContain('commissionBonusPct');
+    expect(check(SetSalesTargetDto, { ...ok, commissionBasePct: 1.234 }).fields).toContain('commissionBasePct');
   });
 
-  it('validates the bonus type and the currency codes', () => {
-    expect(check(SetSalesTargetDto, { targetValue: 1, bonusType: 'lottery' }).fields).toContain('bonusType');
-    expect(check(SetSalesTargetDto, { targetValue: 1, currency: 'SAUDI' }).fields).toContain('currency');
-    expect(check(SetSalesTargetDto, { targetValue: 1, bonusCurrency: 'us' }).fields).toContain('bonusCurrency');
+  it('validates the commission currency code', () => {
+    expect(check(SetSalesTargetDto, { ...ok, commissionCurrency: 'SAUDI' }).fields).toContain('commissionCurrency');
+    expect(check(SetSalesTargetDto, { ...ok, commissionCurrency: 'SAR' }).errors).toHaveLength(0);
+  });
+
+  it('refuses the removed minimum-threshold and legacy bonus fields', () => {
+    for (const legacy of ['bonusThresholdPct', 'bonusType', 'bonusAmount', 'bonusPercent', 'bonusCurrency', 'currency']) {
+      expect(check(SetSalesTargetDto, { ...ok, [legacy]: legacy === 'bonusType' ? 'none' : 1 }).fields).toContain(legacy);
+    }
   });
 
   it('expectedVersion is a positive integer', () => {
-    expect(check(SetSalesTargetDto, { targetValue: 1, expectedVersion: 2 }).errors).toHaveLength(0);
-    expect(check(SetSalesTargetDto, { targetValue: 1, expectedVersion: 0 }).fields).toContain('expectedVersion');
-    expect(check(SetSalesTargetDto, { targetValue: 1, expectedVersion: 1.5 }).fields).toContain('expectedVersion');
+    expect(check(SetSalesTargetDto, { ...ok, expectedVersion: 2 }).errors).toHaveLength(0);
+    expect(check(SetSalesTargetDto, { ...ok, expectedVersion: 0 }).fields).toContain('expectedVersion');
+    expect(check(SetSalesTargetDto, { ...ok, expectedVersion: 1.5 }).fields).toContain('expectedVersion');
   });
 
   it('caps the reason at 500 characters', () => {
-    expect(check(SetSalesTargetDto, { targetValue: 1, reason: 'x'.repeat(501) }).fields).toContain('reason');
+    expect(check(SetSalesTargetDto, { ...ok, reason: 'x'.repeat(501) }).fields).toContain('reason');
   });
 
   it('refuses any field the client should never send (achieved value, paid bonus, ids)', () => {
     for (const extra of ['achieved', 'bonusPaid', 'salesUserId', 'periodMonth', 'version']) {
-      expect(check(SetSalesTargetDto, { targetValue: 1, [extra]: 1 }).fields).toContain(extra);
+      expect(check(SetSalesTargetDto, { ...ok, [extra]: 1 }).fields).toContain(extra);
     }
   });
 });

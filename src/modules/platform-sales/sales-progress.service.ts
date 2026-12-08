@@ -30,6 +30,8 @@ export interface SalesTargetRecord {
   bonusAmount: number | null;
   bonusPercent: number | null;
   bonusCurrency: string | null;
+  commissionBasePct: number | null;
+  commissionBonusPct: number | null;
   version: number;
   updatedAt: string | null;
   /** A non-void bonus record exists for this target. */
@@ -48,6 +50,8 @@ interface TargetRow {
   bonus_amount: string | null;
   bonus_percent: string | null;
   bonus_currency: string | null;
+  commission_base_pct: string | null;
+  commission_bonus_pct: string | null;
   version: number;
   updated_at: Date | string | null;
   locked: boolean;
@@ -114,8 +118,12 @@ export class SalesAchieved {
  *
  * ATTRIBUTION (all Saudi calendar months, half-open `[start, end)`):
  *  - `new_clinics`: `acquired` assignments created in the month, for a clinic
- *    that is not deleted or rejected. Credit stays with the acquiring rep even
- *    after a later reassignment.
+ *    that is APPROVED and not deleted (a clinic still pending verification or
+ *    approval, rejected or suspended does not count as a secured sale). The
+ *    clinic's CURRENT status is read, so a clinic approved after month end
+ *    counts for the month it was acquired — until a bonus is approved, which
+ *    freezes the count. Credit stays with the acquiring rep even after a later
+ *    reassignment.
  *  - `subscription_revenue`: PAID invoices whose `paid_at` is in the month,
  *    credited to whoever owned the clinic AT `paid_at`.
  *  - `paid_conversions`: clinics whose FIRST-EVER PAID invoice is in the month,
@@ -214,7 +222,7 @@ export class SalesProgressService {
                  FROM sales_clinic_assignments a
                 INNER JOIN tenants t ON t.id = a.tenant_id
                                     AND t.deleted_at IS NULL
-                                    AND t.approval_status <> 'REJECTED'
+                                    AND t.approval_status = 'APPROVED'
                 WHERE a.sales_user_id = ANY($1::uuid[])
                   AND a.kind = 'acquired'
                   AND a.assigned_at >= $2::timestamptz AND a.assigned_at < $3::timestamptz
@@ -312,12 +320,18 @@ export class SalesProgressService {
     const needed = opts.includeUntargeted
       ? new Set<SalesMetric>(wanted)
       : new Set<SalesMetric>(targets.map((t) => t.metric));
+    // A commission is a share of the month's collected revenue, so a commission
+    // target always needs the revenue figure too (still one query).
+    const hasCommission = targets.some((t) => t.bonusType === 'commission');
+    if (hasCommission) needed.add('subscription_revenue');
     const uids = opts.includeUntargeted
       ? [...opts.employeeIds]
       : [...new Set(targets.map((t) => t.salesUserId))];
     const [achieved, defaultCurrency] = await Promise.all([
       this.achieved(uids, opts.from, opts.to, needed, opts.manager),
-      opts.includeUntargeted || targets.some((t) => t.metric === 'subscription_revenue')
+      opts.includeUntargeted ||
+      hasCommission ||
+      targets.some((t) => t.metric === 'subscription_revenue')
         ? this.defaultCurrency()
         : Promise.resolve('SAR'),
     ]);
@@ -371,6 +385,20 @@ export class SalesProgressService {
     }
 
     const progress = salesProgress(t ? t.targetValue : null, value, period, now);
+
+    let commissionBasis: SalesMetricRow['commissionBasis'] = null;
+    if (t?.bonusType === 'commission') {
+      const basisCurrency = t.bonusCurrency ?? defaultCurrency;
+      const byCurrency = achieved.revenueByCurrency(uid, period.period);
+      commissionBasis = {
+        currency: basisCurrency,
+        amount: round2(byCurrency.get(basisCurrency) ?? 0),
+        excludedCurrencies: [...byCurrency.entries()]
+          .filter(([c, amount]) => c !== basisCurrency && amount > 0)
+          .map(([c, amount]) => ({ currency: c, amount: round2(amount) }))
+          .sort((a, b) => a.currency.localeCompare(b.currency)),
+      };
+    }
     return {
       employeeId: uid,
       metric,
@@ -393,8 +421,11 @@ export class SalesProgressService {
               amount: t.bonusAmount,
               percent: t.bonusPercent,
               currency: t.bonusCurrency,
+              basePct: t.commissionBasePct,
+              bonusPct: t.commissionBonusPct,
             }
           : null,
+      commissionBasis,
       locked: t?.locked ?? false,
       excludedCurrencies: excluded,
       updatedAt: t?.updatedAt ?? null,
@@ -406,6 +437,7 @@ const TARGET_SELECT = `SELECT t.id, t.sales_user_id,
        to_char(t.period_month, 'YYYY-MM') AS period,
        t.metric, t.target_value, t.currency, t.bonus_type,
        t.bonus_threshold_pct, t.bonus_amount, t.bonus_percent, t.bonus_currency,
+       t.commission_base_pct, t.commission_bonus_pct,
        t.version, t.updated_at,
        EXISTS (SELECT 1 FROM sales_bonus_records b
                 WHERE b.target_id = t.id AND b.status <> 'void') AS locked
@@ -424,6 +456,8 @@ function toRecord(r: TargetRow): SalesTargetRecord {
     bonusAmount: num(r.bonus_amount),
     bonusPercent: num(r.bonus_percent),
     bonusCurrency: r.bonus_currency ? r.bonus_currency.trim() : null,
+    commissionBasePct: num(r.commission_base_pct),
+    commissionBonusPct: num(r.commission_bonus_pct),
     version: r.version,
     updatedAt: iso(r.updated_at),
     locked: r.locked,

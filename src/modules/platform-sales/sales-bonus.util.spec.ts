@@ -156,3 +156,55 @@ describe('storedAchievementPct', () => {
     expect(storedAchievementPct(Number.NaN)).toBe(0);
   });
 });
+
+describe('computeBonus — commission (clinic target, % of collected revenue)', () => {
+  const commission = (basePct: number, bonusPct: number): SalesBonusRuleLike => ({
+    type: 'commission',
+    thresholdPct: null,
+    amount: null,
+    percent: null,
+    currency: 'SAR',
+    basePct,
+    bonusPct,
+  });
+
+  it('pays nothing below the target, whatever the revenue', () => {
+    const b = computeBonus(commission(5, 2), 10, 9, 50_000);
+    expect(b).toMatchObject({ applicable: true, thresholdMet: false, tier: 'below', ratePct: 0, amount: 0, basisAmount: 50_000 });
+  });
+
+  it('pays the base % at exactly the target', () => {
+    // 10 of 10 clinics, 40 000 SAR collected → 5 % = 2 000.
+    const b = computeBonus(commission(5, 2), 10, 10, 40_000);
+    expect(b).toMatchObject({ thresholdMet: true, tier: 'met', ratePct: 5, amount: 2_000, currency: 'SAR' });
+  });
+
+  it('pays base + bonus % on ALL commissionable revenue once the target is exceeded (rate step)', () => {
+    // 12 of 10 clinics, 40 000 SAR collected → (5 + 2) % = 2 800.
+    const b = computeBonus(commission(5, 2), 10, 12, 40_000);
+    expect(b).toMatchObject({ tier: 'exceeded', ratePct: 7, amount: 2_800 });
+  });
+
+  it('a bonus of 0 % means exceeding pays the same as meeting', () => {
+    expect(computeBonus(commission(5, 0), 10, 15, 40_000).amount).toBe(2_000);
+  });
+
+  it('rounds half-up to the cent with no float drift', () => {
+    // 1 234.57 × 7.25 % = 89.506... → 89.51
+    expect(computeBonus(commission(5, 2.25), 1, 2, 1_234.57).amount).toBe(89.51);
+    // 0.1 + 0.2 style rates add exactly: 0.1 + 0.2 = 0.3 %
+    expect(computeBonus(commission(0.1, 0.2), 1, 2, 1_000).ratePct).toBe(0.3);
+    expect(computeBonus(commission(0.1, 0.2), 1, 2, 1_000).amount).toBe(3);
+  });
+
+  it('target reached with no revenue collected pays 0 (nothing to take a share of)', () => {
+    expect(computeBonus(commission(5, 2), 3, 4, 0)).toMatchObject({ tier: 'exceeded', amount: 0 });
+  });
+
+  it('an adjusted target changes the tier, not the rates', () => {
+    // Same 11 clinics: target 10 → exceeded (7 %); target raised to 11 → met (5 %); to 12 → below (0).
+    expect(computeBonus(commission(5, 2), 10, 11, 10_000).amount).toBe(700);
+    expect(computeBonus(commission(5, 2), 11, 11, 10_000).amount).toBe(500);
+    expect(computeBonus(commission(5, 2), 12, 11, 10_000).amount).toBe(0);
+  });
+});

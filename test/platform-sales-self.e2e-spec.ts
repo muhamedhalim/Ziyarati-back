@@ -158,10 +158,20 @@ describe('Sales rep self-service + invitation lifecycle (HTTP e2e)', () => {
       `UPDATE sales_clinic_assignments SET assigned_at = '2019-05-02T09:00:00Z' WHERE sales_user_id = $1`,
       [repA.userId],
     );
+    // 1 000 SAR collected in May from one of repA's clinics: the commission basis.
+    await e2e.dataSource.query(
+      `INSERT INTO subscription_invoices
+         (tenant_id, subscription_id, amount, status, paid_at, issued_at, period_start, period_end, currency)
+       SELECT tenant_id::text, $2::text, 1000, 'PAID', '2019-05-10T10:00:00Z', '2019-05-10T10:00:00Z',
+              '2019-05-10T10:00:00Z', '2019-06-10T10:00:00Z', 'SAR'
+         FROM sales_clinic_assignments WHERE sales_user_id = $1 ORDER BY assigned_at LIMIT 1`,
+      [repA.userId, randomUUID()],
+    );
+    // 2 clinics, 5 % base, +2 % above target. repA secured exactly 2 → met → 5 % of 1 000 = 50.
     await api
       .put(
         `/platform/sales/employees/${repA.userId}/targets/${CLOSED}/new_clinics`,
-        { targetValue: 2, bonusType: 'fixed_on_threshold', bonusThresholdPct: 100, bonusAmount: 500, bonusCurrency: 'SAR', reason: 'ADMIN-TARGET-REASON' },
+        { targetValue: 2, commissionBasePct: 5, commissionBonusPct: 2, reason: 'ADMIN-TARGET-REASON' },
         admin.token,
       )
       .expect(200);
@@ -185,6 +195,7 @@ describe('Sales rep self-service + invitation lifecycle (HTTP e2e)', () => {
       await ds.query(`DELETE FROM sales_clinic_assignments WHERE sales_user_id = ANY($1::uuid[])`, [createdUserIds]);
     }
     if (createdTenantIds.length) {
+      await ds.query(`DELETE FROM subscription_invoices WHERE tenant_id = ANY($1::text[])`, [createdTenantIds]);
       await ds.query(`DELETE FROM sales_clinic_assignments WHERE tenant_id = ANY($1::uuid[])`, [createdTenantIds]);
       await ds.query(`DELETE FROM api_logs WHERE "tenantId" = ANY($1::uuid[])`, [createdTenantIds]);
       await ds.query(`DELETE FROM audit_logs WHERE "tenantId" = ANY($1::uuid[])`, [createdTenantIds]);
@@ -326,6 +337,9 @@ describe('Sales rep self-service + invitation lifecycle (HTTP e2e)', () => {
       const res = await api.get(`/platform/sales/me/targets?from=${CLOSED}&to=${CLOSED}`, repA.token).expect(200);
       const row = res.body.months[0].metrics.find((m: { metric: string }) => m.metric === 'new_clinics');
       expect(row).toMatchObject({ target: 2, achieved: 2, isCompleted: true });
+      // The rep sees their own rates and the revenue they are calculated on.
+      expect(row.bonusRule).toMatchObject({ type: 'commission', basePct: 5, bonusPct: 2 });
+      expect(row.commissionBasis).toEqual({ currency: 'SAR', amount: 1000, excludedCurrencies: [] });
       expect(JSON.stringify(res.body)).not.toContain('ADMIN-TARGET-REASON');
       for (const hidden of ['targetId', 'version', 'employeeId']) expect(row).not.toHaveProperty(hidden);
 
@@ -337,7 +351,7 @@ describe('Sales rep self-service + invitation lifecycle (HTTP e2e)', () => {
     it('bonuses show the approved record only: no void reason, no admin names, no voided record', async () => {
       const list = await api.get('/platform/sales/me/bonuses', repA.token).expect(200);
       expect(list.body.total).toBe(1);
-      expect(list.body.data[0]).toMatchObject({ period: CLOSED, status: 'approved', amount: 500 });
+      expect(list.body.data[0]).toMatchObject({ period: CLOSED, status: 'approved', amount: 50 });
       const prev = await api.get(`/platform/sales/me/bonus-preview?period=${CLOSED}`, repA.token).expect(200);
       expect(prev.body.items[0].record).toMatchObject({ status: 'approved' });
       const blob = JSON.stringify([list.body, prev.body]);
@@ -418,7 +432,7 @@ describe('Sales rep self-service + invitation lifecycle (HTTP e2e)', () => {
       ];
       for (const route of adminGets) expect((await api.get(route, repA.token)).status).toBe(403);
       await api.post(`/platform/sales/employees/${repA.userId}/activities`, { type: 'visit', occurredAt: new Date().toISOString(), prospectName: 'x' }, repA.token).expect(403);
-      await api.put(`/platform/sales/employees/${repA.userId}/targets/2099-01/new_clinics`, { targetValue: 1000 }, repA.token).expect(403);
+      await api.put(`/platform/sales/employees/${repA.userId}/targets/2099-01/new_clinics`, { targetValue: 1000, commissionBasePct: 5, commissionBonusPct: 2 }, repA.token).expect(403);
     });
 
     it('a rep has no tenant, so clinic-workspace APIs refuse them', async () => {

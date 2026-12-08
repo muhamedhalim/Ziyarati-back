@@ -1,27 +1,32 @@
 import { AppError, ErrorCode } from '../../common/errors';
-import { SALES_BONUS_TYPE } from '../../entities/Sales/SalesTarget';
 import type {
   SalesBonusType,
   SalesMetric,
 } from '../../entities/Sales/SalesTarget';
-import {
-  SALES_AMOUNT_MAX,
-  SALES_THRESHOLD_PCT_MAX,
-} from './platform-sales.constants';
+import { SALES_AMOUNT_MAX } from './platform-sales.constants';
 import { round2 } from '../../common/utils/money.util';
 
-/** What the admin typed, before validation. Every field is optional. */
+/** The only metric a target can be set for: clinics secured in the month. */
+export const SALES_TARGET_METRIC: SalesMetric = 'new_clinics';
+
+/** What the admin typed, before validation. */
 export interface SalesTargetRuleInput {
+  /** Clinics to secure in the month (whole number, at least 1). */
   targetValue: number;
-  currency?: string | null;
-  bonusType?: SalesBonusType | null;
-  bonusThresholdPct?: number | null;
-  bonusAmount?: number | null;
-  bonusPercent?: number | null;
-  bonusCurrency?: string | null;
+  /** % of collected revenue paid once the target is reached (> 0). */
+  commissionBasePct?: number | null;
+  /** Extra % on top of the base once the target is exceeded (>= 0). */
+  commissionBonusPct?: number | null;
+  /** Revenue currency the commission is calculated on. Default: platform billing currency. */
+  commissionCurrency?: string | null;
 }
 
-/** A target + bonus rule after validation and defaulting — exactly what is stored. */
+/**
+ * A target + its rule exactly as stored. The legacy fields (`currency`,
+ * threshold, fixed amount, legacy percent) are carried so a rule read back from
+ * an older target can be compared and snapshotted, but a NEW rule always has
+ * them `null`.
+ */
 export interface SalesTargetRule {
   targetValue: number;
   currency: string | null;
@@ -30,6 +35,8 @@ export interface SalesTargetRule {
   bonusAmount: number | null;
   bonusPercent: number | null;
   bonusCurrency: string | null;
+  commissionBasePct: number | null;
+  commissionBonusPct: number | null;
 }
 
 const fail = (field: string, message: string): never => {
@@ -41,10 +48,37 @@ const fail = (field: string, message: string): never => {
 
 const present = (v: unknown): boolean => v !== undefined && v !== null;
 
+/** A percentage with at most 2 decimals in `[min, 100]` (`min` exclusive when `exclusive`). */
+function checkPct(
+  field: string,
+  v: unknown,
+  { min, exclusive }: { min: number; exclusive: boolean },
+): number {
+  const n = v as number;
+  if (
+    typeof n !== 'number' ||
+    !Number.isFinite(n) ||
+    (exclusive ? n <= min : n < min) ||
+    n > 100 ||
+    round2(n) !== n
+  ) {
+    fail(
+      field,
+      `${field} must be ${exclusive ? 'above' : 'at least'} ${min} and at most 100, with up to 2 decimals`,
+    );
+  }
+  return n;
+}
+
 /**
- * Validates a target and its bonus rule and fills in the defaults, so the
- * database CHECK constraints (`CHK_sales_targets_currency`, `..._bonus_shape`)
- * are never the thing that reports a mistake — they would surface as a 500.
+ * Validates a clinic target and its commission rule and fills in the defaults,
+ * so the database CHECK constraints (`CHK_sales_targets_bonus_shape`,
+ * `CHK_sales_targets_commission_pct`) are never the thing that reports a
+ * mistake — they would surface as a 500.
+ *
+ * Every target written from now on is:
+ *   metric `new_clinics`, a whole number of clinics >= 1, rule `commission`
+ *   with a base % (> 0) and an overachievement % (>= 0), base + bonus <= 100.
  *
  * Pure: `defaultCurrency` and `allowedCurrencies` are passed in.
  */
@@ -54,139 +88,64 @@ export function normalizeSalesTargetRule(
   defaultCurrency: string,
   allowedCurrencies: readonly string[],
 ): SalesTargetRule {
-  const isRevenue = metric === 'subscription_revenue';
+  if (metric !== SALES_TARGET_METRIC) {
+    fail(
+      'metric',
+      'Targets are set as a number of clinics (new_clinics); revenue and conversion targets are no longer set',
+    );
+  }
 
   const value = input.targetValue;
-  if (!Number.isFinite(value) || value < 0 || value > SALES_AMOUNT_MAX) {
-    fail('targetValue', 'targetValue must be a number of 0 or more');
-  }
-  if (!isRevenue && !Number.isInteger(value)) {
-    fail('targetValue', 'A clinic or conversion target must be a whole number');
-  }
-  const targetValue = round2(value);
-
-  const checkCurrency = (field: string, c: string): string => {
-    const upper = c.toUpperCase();
-    if (!allowedCurrencies.includes(upper)) {
-      fail(field, `${field} must be one of ${allowedCurrencies.join(', ')}`);
-    }
-    return upper;
-  };
-
-  let currency: string | null = null;
-  if (isRevenue) {
-    currency = checkCurrency('currency', input.currency ?? defaultCurrency);
-  } else if (present(input.currency)) {
-    fail('currency', 'currency only applies to a subscription revenue target');
-  }
-
-  const bonusType: SalesBonusType = input.bonusType ?? 'none';
-  if (!(SALES_BONUS_TYPE as readonly string[]).includes(bonusType)) {
-    fail('bonusType', 'Unknown bonus type');
-  }
-
-  const threshold = input.bonusThresholdPct;
-  const checkThreshold = (required: boolean): number | null => {
-    if (!present(threshold)) {
-      if (required) fail('bonusThresholdPct', 'A threshold is required');
-      return null;
-    }
-    const t = threshold as number;
-    if (!Number.isFinite(t) || t <= 0 || t > SALES_THRESHOLD_PCT_MAX) {
-      fail(
-        'bonusThresholdPct',
-        `Threshold must be above 0 and at most ${SALES_THRESHOLD_PCT_MAX}%`,
-      );
-    }
-    return round2(t);
-  };
-
-  if (bonusType === 'none') {
-    for (const f of [
-      'bonusThresholdPct',
-      'bonusAmount',
-      'bonusPercent',
-      'bonusCurrency',
-    ] as const) {
-      if (present(input[f])) fail(f, `${f} requires a bonus type`);
-    }
-    return {
-      targetValue,
-      currency,
-      bonusType,
-      bonusThresholdPct: null,
-      bonusAmount: null,
-      bonusPercent: null,
-      bonusCurrency: null,
-    };
-  }
-
-  if (bonusType === 'fixed_on_threshold') {
-    if (present(input.bonusPercent)) {
-      fail('bonusPercent', 'A fixed bonus has no percentage');
-    }
-    const amount = input.bonusAmount;
-    if (
-      !present(amount) ||
-      !Number.isFinite(amount as number) ||
-      (amount as number) <= 0 ||
-      (amount as number) > SALES_AMOUNT_MAX
-    ) {
-      fail('bonusAmount', 'A fixed bonus needs an amount above 0');
-    }
-    return {
-      targetValue,
-      currency,
-      bonusType,
-      bonusThresholdPct: checkThreshold(true),
-      bonusAmount: round2(amount as number),
-      bonusPercent: null,
-      bonusCurrency: checkCurrency(
-        'bonusCurrency',
-        input.bonusCurrency ?? currency ?? defaultCurrency,
-      ),
-    };
-  }
-
-  // percent_of_achieved
-  if (!isRevenue) {
-    fail(
-      'bonusType',
-      'A percentage bonus applies to subscription revenue targets only',
-    );
-  }
-  if (present(input.bonusAmount)) {
-    fail('bonusAmount', 'A percentage bonus has no fixed amount');
-  }
-  const pct = input.bonusPercent;
   if (
-    !present(pct) ||
-    !Number.isFinite(pct as number) ||
-    (pct as number) <= 0 ||
-    (pct as number) > 100
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > SALES_AMOUNT_MAX
   ) {
-    fail('bonusPercent', 'A percentage bonus needs a percentage above 0 and at most 100');
+    fail('targetValue', 'The target must be a whole number of clinics, at least 1');
   }
-  // The bonus is a share of revenue in the TARGET's currency; there is no FX
-  // conversion anywhere in the platform, so any other bonus currency is refused.
-  if (present(input.bonusCurrency) && input.bonusCurrency!.toUpperCase() !== currency) {
+
+  if (!present(input.commissionBasePct)) {
+    fail('commissionBasePct', 'A base commission percentage is required');
+  }
+  const base = checkPct('commissionBasePct', input.commissionBasePct, {
+    min: 0,
+    exclusive: true,
+  });
+  if (!present(input.commissionBonusPct)) {
+    fail('commissionBonusPct', 'An overachievement bonus percentage is required (0 for none)');
+  }
+  const bonus = checkPct('commissionBonusPct', input.commissionBonusPct, {
+    min: 0,
+    exclusive: false,
+  });
+  if (round2(base + bonus) > 100) {
+    fail('commissionBonusPct', 'Base and bonus together cannot exceed 100%');
+  }
+
+  const raw = input.commissionCurrency ?? defaultCurrency;
+  const currency = String(raw).toUpperCase();
+  if (!allowedCurrencies.includes(currency)) {
     fail(
-      'bonusCurrency',
-      'A percentage bonus is paid in the target currency',
+      'commissionCurrency',
+      `commissionCurrency must be one of ${allowedCurrencies.join(', ')}`,
     );
   }
+
   return {
-    targetValue,
-    currency,
-    bonusType,
-    bonusThresholdPct: checkThreshold(false),
+    targetValue: value,
+    currency: null,
+    bonusType: 'commission',
+    bonusThresholdPct: null,
     bonusAmount: null,
-    bonusPercent: round2(pct as number),
+    bonusPercent: null,
     bonusCurrency: currency,
+    commissionBasePct: base,
+    commissionBonusPct: bonus,
   };
 }
 
-/** Field-by-field equality of two normalized rules — used to skip no-op writes. */
+/** Field-by-field equality of two rules — used to skip no-op writes. */
 export function sameSalesTargetRule(
   a: SalesTargetRule,
   b: SalesTargetRule,
@@ -198,6 +157,8 @@ export function sameSalesTargetRule(
     a.bonusThresholdPct === b.bonusThresholdPct &&
     a.bonusAmount === b.bonusAmount &&
     a.bonusPercent === b.bonusPercent &&
-    a.bonusCurrency === b.bonusCurrency
+    a.bonusCurrency === b.bonusCurrency &&
+    a.commissionBasePct === b.commissionBasePct &&
+    a.commissionBonusPct === b.commissionBonusPct
   );
 }

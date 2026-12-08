@@ -179,7 +179,7 @@ export class SalesBonusService {
       const mine = records.filter((rec) => rec.target_id === r.targetId);
       const live = mine.find((rec) => rec.status !== 'void') ?? null;
       const computed = r.bonusRule
-        ? computeBonus(r.bonusRule, r.target, r.achieved)
+        ? computeBonus(r.bonusRule, r.target, r.achieved, r.commissionBasis?.amount ?? 0)
         : computeBonus(
             { type: 'none', thresholdPct: null, amount: null, percent: null, currency: null },
             r.target,
@@ -204,6 +204,14 @@ export class SalesBonusService {
         thresholdMet: computed.thresholdMet,
         amount: computed.amount,
         bonusCurrency: computed.currency,
+        commission:
+          r.commissionBasis && computed.tier !== undefined
+            ? {
+                tier: computed.tier,
+                ratePct: computed.ratePct ?? 0,
+                basis: r.commissionBasis,
+              }
+            : null,
         excludedCurrencies: r.excludedCurrencies,
         state,
         record: live ? toRecordItem(live) : null,
@@ -339,14 +347,34 @@ export class SalesBonusService {
           amount: t.bonusAmount,
           percent: t.bonusPercent,
           currency: t.bonusCurrency,
+          basePct: t.commissionBasePct,
+          bonusPct: t.commissionBonusPct,
         };
-        const computed = computeBonus(rule, row.target ?? t.targetValue, row.achieved);
-        const snapshot = {
-          ...rule,
-          thresholdMet: computed.thresholdMet,
-          metricCurrency: row.currency,
-          excludedCurrencies: row.excludedCurrencies,
-        };
+        const computed = computeBonus(
+          rule,
+          row.target ?? t.targetValue,
+          row.achieved,
+          row.commissionBasis?.amount ?? 0,
+        );
+        // Everything needed to re-derive the amount by hand is frozen here:
+        // the rule, the tier, the rate and the revenue it was applied to.
+        const snapshot =
+          t.bonusType === 'commission'
+            ? {
+                ...rule,
+                thresholdMet: computed.thresholdMet,
+                tier: computed.tier,
+                ratePct: computed.ratePct,
+                revenueBasis: row.commissionBasis?.amount ?? 0,
+                revenueCurrency: row.commissionBasis?.currency ?? t.bonusCurrency,
+                excludedCurrencies: row.commissionBasis?.excludedCurrencies ?? [],
+              }
+            : {
+                ...rule,
+                thresholdMet: computed.thresholdMet,
+                metricCurrency: row.currency,
+                excludedCurrencies: row.excludedCurrencies,
+              };
         const pct = storedAchievementPct(row.percentage);
 
         const inserted = (await m.query(

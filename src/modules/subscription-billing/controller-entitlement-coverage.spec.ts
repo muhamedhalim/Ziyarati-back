@@ -154,10 +154,9 @@ const PLATFORM_AND_PUBLIC_SURFACES = new Set([
   'patient-actions/review-link.controller.ts',
   // Spec 022 (US5) — the super-admin listing review queue (`@Roles(SUPER_ADMIN)`), platform-wide.
   'marketplace-listing/platform-listing.controller.ts',
-  // Spec 022 (T075): the campaign visit capture is anonymous (@Public()), and the platform's
-  // campaign report is super admin only (RolesGuard) over aggregates across clinics.
+  // Spec 022 (T075): the campaign visit capture is anonymous (@Public()). (The super-admin
+  // cross-clinic campaign report was removed on 2026-12-08.)
   'attribution/public-attribution.controller.ts',
-  'attribution/platform-attribution.controller.ts',
   // Spec 022 (T063) — super-admin review moderation, cross-tenant.
   'appointment/platform-reviews.controller.ts',
   'integration-platform/inbound/inbound-webhook.controller.ts',

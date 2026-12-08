@@ -347,7 +347,12 @@ export class SalesEmployeeService {
     const sums = new Map<string, Map<string, number>>();
     for (const r of rows) {
       if (r.target === null || !r.bonusRule) continue;
-      const b = computeBonus(r.bonusRule, r.target, r.achieved);
+      const b = computeBonus(
+        r.bonusRule,
+        r.target,
+        r.achieved,
+        r.commissionBasis?.amount ?? 0,
+      );
       if (!b.currency || b.amount <= 0) continue;
       const byCurrency = sums.get(r.employeeId) ?? new Map<string, number>();
       byCurrency.set(b.currency, (byCurrency.get(b.currency) ?? 0) + b.amount);

@@ -372,7 +372,7 @@ describe('a visit and a booking (scenario 16)', () => {
   );
 
   it_(
-    'the clinic report and the platform report never mix clinics or reach a patient',
+    'the clinic report never mixes clinics',
     async () => {
       const a = await clinic(factory.world());
       const b = await clinic(factory.world());
@@ -392,16 +392,6 @@ describe('a visit and a booking (scenario 16)', () => {
       expect(ra.rows.map((r) => r.key)).toEqual([`camp-${a.slug}`]);
       const rb = await reports().clinicReport(b.tenantId, {});
       expect(rb.rows.map((r) => r.key)).toEqual([`camp-${b.slug}`]);
-
-      const platform = await reports().platformReport({});
-      const clinics = platform.clinics as Array<{
-        tenantId: string;
-        bookings: number;
-      }>;
-      expect(clinics.map((c) => c.tenantId)).toEqual(
-        expect.arrayContaining([a.tenantId, b.tenantId]),
-      );
-      expect(JSON.stringify(platform)).not.toMatch(/customer|phone|patient/i);
 
       await expect(
         reports().clinicReport(a.tenantId, {

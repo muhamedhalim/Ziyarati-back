@@ -33,7 +33,8 @@ const rate = (bookings: number, visits: number) =>
   visits > 0 ? Math.round((bookings / visits) * 10_000) / 10_000 : null;
 
 /**
- * Spec 022 (T075) — campaign reports. Counts only: no row names a patient. Visits come from
+ * Spec 022 (T075) — the clinic's own campaign report. (The cross-clinic
+ * super-admin overview was removed on 2026-12-08: nothing depended on it.) Counts only: no row names a patient. Visits come from
  * `attribution_visits`, bookings from `booking_attributions`, and "completed" is read from the
  * appointment when the report is built.
  */
@@ -117,76 +118,6 @@ export class AttributionReportService {
       },
     };
   }
-
-  /** Platform view: aggregates across clinics, never a patient or an appointment. */
-  async platformReport(
-    q: { from?: string; to?: string },
-    now: Date = new Date(),
-  ) {
-    const { from, to } = this.range(q.from, q.to, now);
-    const clinics = await this.dataSource.query(
-      `SELECT t.id AS "tenantId", t.name,
-              count(*)::int AS bookings,
-              count(*) FILTER (WHERE a.status = 'COMPLETED')::int AS completed,
-              (SELECT count(*)::int FROM attribution_visits v
-                WHERE v.tenant_id = t.id AND v.visited_at >= $1 AND v.visited_at < $2) AS visits
-         FROM booking_attributions b
-         JOIN appointments a ON a.id = b.appointment_id
-         JOIN tenants t ON t.id = b.tenant_id
-        WHERE b.created_at >= $1 AND b.created_at < $2
-        GROUP BY t.id, t.name
-        ORDER BY bookings DESC, completed DESC, t.name
-        LIMIT 20`,
-      [from, to],
-    );
-    const doctors = await this.dataSource.query(
-      `SELECT sp.id AS "staffId", u.full_name AS name, t.name AS clinic,
-              count(*)::int AS bookings,
-              count(*) FILTER (WHERE a.status = 'COMPLETED')::int AS completed
-         FROM booking_attributions b
-         JOIN appointments a ON a.id = b.appointment_id
-         JOIN staff_profiles sp ON sp.id = a."staffId"
-         LEFT JOIN users u ON u.id = sp.user_id
-         JOIN tenants t ON t.id = b.tenant_id
-        WHERE b.created_at >= $1 AND b.created_at < $2
-        GROUP BY sp.id, u.full_name, t.name
-        ORDER BY bookings DESC, completed DESC, u.full_name
-        LIMIT 20`,
-      [from, to],
-    );
-    const mix = await this.dataSource.query(
-      `SELECT COALESCE(x.source, '') AS source, COALESCE(x.medium, '') AS medium,
-              sum(x.visits)::int AS visits, sum(x.bookings)::int AS bookings
-         FROM (
-           SELECT v.utm_source AS source, v.utm_medium AS medium, count(*) AS visits, 0 AS bookings
-             FROM attribution_visits v
-            WHERE v.visited_at >= $1 AND v.visited_at < $2
-            GROUP BY 1, 2
-           UNION ALL
-           SELECT b.utm_source, b.utm_medium, 0, count(*)
-             FROM booking_attributions b
-            WHERE b.created_at >= $1 AND b.created_at < $2
-            GROUP BY 1, 2
-         ) x
-        GROUP BY 1, 2
-        ORDER BY bookings DESC, visits DESC
-        LIMIT 50`,
-      [from, to],
-    );
-    return {
-      clinics: clinics.map(this.num),
-      doctors: doctors.map(this.num),
-      mix: mix.map(this.num),
-    };
-  }
-
-  private num = (r: Record<string, unknown>) => {
-    const out: Record<string, unknown> = { ...r };
-    for (const k of ['visits', 'bookings', 'completed']) {
-      if (k in out) out[k] = Number(out[k]);
-    }
-    return out;
-  };
 
   private async label(tenantId: string, groupBy: GroupBy, rows: ReportRow[]) {
     const ids = rows

@@ -39,7 +39,7 @@ describe('baseline bodies are valid (so each rejection is caused by the field un
     ['commission', CreateCommissionDto, { commissionType: 'PERCENT', commissionValue: 10 }],
     ['service', CreateServiceDto, { name: 'X', durationMinutes: 30 }],
     ['payment link', CreatePaymentLinkDto, { amount: 10 }],
-    ['sales target', SetSalesTargetDto, { targetValue: 10 }],
+    ['sales target', SetSalesTargetDto, { targetValue: 10, commissionBasePct: 5, commissionBonusPct: 2 }],
   ])('%s', async (_n, type, body) => {
     await expect(run(type, body)).resolves.toBeDefined();
   });
@@ -219,10 +219,11 @@ describe('numeric bounds', () => {
     await rejects(CreateCommissionDto, { commissionType: 'FIXED', commissionValue: 1e15 });
   });
 
-  it('bounds sales-target bonus fields', async () => {
-    await rejects(SetSalesTargetDto, { targetValue: 10, bonusPercent: 101 });
-    await rejects(SetSalesTargetDto, { targetValue: 10, bonusPercent: -1 });
-    await rejects(SetSalesTargetDto, { targetValue: 10, bonusAmount: 1e15 });
-    await rejects(SetSalesTargetDto, { targetValue: 10, bonusThresholdPct: 5000 });
+  it('bounds sales-target commission fields and refuses the removed threshold', async () => {
+    const ok = { targetValue: 10, commissionBasePct: 5, commissionBonusPct: 2 };
+    await rejects(SetSalesTargetDto, { ...ok, commissionBasePct: 101 });
+    await rejects(SetSalesTargetDto, { ...ok, commissionBonusPct: -1 });
+    await rejects(SetSalesTargetDto, { ...ok, targetValue: 1e15 });
+    await rejects(SetSalesTargetDto, { ...ok, bonusThresholdPct: 100 });
   });
 });

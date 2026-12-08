@@ -81,6 +81,7 @@ export interface SalesSelfBonusPreviewItem
     | 'thresholdMet'
     | 'amount'
     | 'bonusCurrency'
+    | 'commission'
     | 'excludedCurrencies'
     | 'state'
   > {

@@ -20,11 +20,13 @@ const existingRow = (over: Record<string, unknown> = {}) => ({
   metric: 'new_clinics',
   target_value: '10.00',
   currency: null,
-  bonus_type: 'none',
+  bonus_type: 'commission',
   bonus_threshold_pct: null,
   bonus_amount: null,
   bonus_percent: null,
-  bonus_currency: null,
+  bonus_currency: 'SAR',
+  commission_base_pct: '5.00',
+  commission_bonus_pct: '2.00',
   version: 3,
   updated_at: NOW,
   locked: false,
@@ -83,7 +85,8 @@ function build() {
   };
 }
 
-const dto = (over: Record<string, unknown> = {}) => ({ targetValue: 10, ...over }) as any;
+const dto = (over: Record<string, unknown> = {}) =>
+  ({ targetValue: 10, commissionBasePct: 5, commissionBonusPct: 2, ...over }) as any;
 
 describe('SalesTargetService.upsert', () => {
   it('creates version 1 with a revision (before = null) and one audit entry', async () => {
@@ -198,6 +201,60 @@ describe('SalesTargetService.upsert', () => {
     const updIdx = t.statements.findIndex((s) => /UPDATE sales_targets/.test(s.sql));
     expect(lockIdx).toBeGreaterThanOrEqual(0);
     expect(lockIdx).toBeLessThan(updIdx);
+  });
+
+  it('stores the commission rates on create and records them in the revision', async () => {
+    const t = build();
+    await t.service.upsert('e1', CURRENT, 'new_clinics', dto({ commissionBasePct: 4.5, commissionBonusPct: 1.5 }), 'admin');
+    const ins = t.statements.find((s) => /INSERT INTO sales_targets/.test(s.sql))!;
+    expect(ins.sql).toMatch(/commission_base_pct, commission_bonus_pct/);
+    // ... bonus_type, threshold, amount, percent, bonus_currency, base, bonus, actor
+    expect(ins.params!.slice(5, 12)).toEqual(['commission', null, null, null, 'SAR', 4.5, 1.5]);
+    const rev = t.statements.find((s) => /INSERT INTO sales_target_revisions/.test(s.sql))!;
+    expect(JSON.parse(rev.params![3] as string)).toMatchObject({
+      bonusType: 'commission',
+      commissionBasePct: 4.5,
+      commissionBonusPct: 1.5,
+      bonusThresholdPct: null,
+    });
+  });
+
+  it('changing only a commission rate is a real change (new version + revision)', async () => {
+    const t = build();
+    t.setExisting(existingRow());
+    await t.service.upsert('e1', CURRENT, 'new_clinics', dto({ commissionBonusPct: 3, expectedVersion: 3 }), 'admin');
+    const upd = t.statements.find((s) => /UPDATE sales_targets/.test(s.sql))!;
+    expect(upd.params).toEqual(expect.arrayContaining([5, 3, 4]));
+    const rev = t.statements.find((s) => /INSERT INTO sales_target_revisions/.test(s.sql))!;
+    expect(JSON.parse(rev.params![2] as string)).toMatchObject({ commissionBonusPct: 2 });
+    expect(JSON.parse(rev.params![3] as string)).toMatchObject({ commissionBonusPct: 3 });
+  });
+
+  it('a legacy rule can be replaced by a commission rule (the old one stays in the revision)', async () => {
+    const t = build();
+    t.setExisting(
+      existingRow({
+        bonus_type: 'fixed_on_threshold',
+        bonus_threshold_pct: '80.00',
+        bonus_amount: '500.00',
+        commission_base_pct: null,
+        commission_bonus_pct: null,
+      }),
+    );
+    await t.service.upsert('e1', CURRENT, 'new_clinics', dto({ expectedVersion: 3 }), 'admin');
+    const rev = t.statements.find((s) => /INSERT INTO sales_target_revisions/.test(s.sql))!;
+    expect(JSON.parse(rev.params![2] as string)).toMatchObject({ bonusType: 'fixed_on_threshold', bonusThresholdPct: 80 });
+    expect(JSON.parse(rev.params![3] as string)).toMatchObject({ bonusType: 'commission', bonusThresholdPct: null });
+  });
+
+  it('a revenue or conversion target can no longer be set', async () => {
+    const t = build();
+    for (const metric of ['subscription_revenue', 'paid_conversions'] as const) {
+      await expect(t.service.upsert('e1', CURRENT, metric, dto(), 'admin')).rejects.toMatchObject({
+        code: ErrorCode.VALIDATION_ERROR,
+      });
+    }
+    expect(t.statements).toHaveLength(0);
   });
 
   it('invalid rules are refused before any statement runs', async () => {

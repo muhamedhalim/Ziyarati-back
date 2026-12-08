@@ -173,15 +173,3 @@ export class AttributionReportQueryDto {
   @IsIn(REPORT_GROUPINGS as unknown as string[])
   groupBy?: (typeof REPORT_GROUPINGS)[number];
 }
-
-export class PlatformAttributionQueryDto {
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/)
-  from?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/)
-  to?: string;
-}

@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 
 import { AttributionReportService } from './attribution-report.service';
 import { AttributionService } from './attribution.service';
-import { PlatformAttributionController } from './platform-attribution.controller';
 import { PublicAttributionController } from './public-attribution.controller';
 import { TrackingLinksController } from './tracking-links.controller';
 import { TrackingLinksService } from './tracking-links.service';
@@ -15,7 +14,6 @@ import { TrackingLinksService } from './tracking-links.service';
   controllers: [
     PublicAttributionController,
     TrackingLinksController,
-    PlatformAttributionController,
   ],
   providers: [
     AttributionService,

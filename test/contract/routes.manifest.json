@@ -352,7 +352,6 @@
     "GET /platform/integrations/webhooks/endpoints",
     "GET /platform/integrations/webhooks/endpoints/:param",
     "GET /platform/integrations/webhooks/events",
-    "GET /platform/marketing/attribution",
     "GET /platform/marketplace-listings",
     "GET /platform/marketplace-listings/:param",
     "GET /platform/marketplace-listings/:param/cover",

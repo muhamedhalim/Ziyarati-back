@@ -3,11 +3,26 @@ import type { SalesBonusType } from '../../entities/Sales/SalesTarget';
 /** The bonus rule of a target, as stored / snapshotted. */
 export interface SalesBonusRuleLike {
   type: SalesBonusType;
+  /** Legacy rules only. */
   thresholdPct: number | null;
+  /** Legacy `fixed_on_threshold` only. */
   amount: number | null;
+  /** Legacy `percent_of_achieved` only. */
   percent: number | null;
   currency: string | null;
+  /** `commission`: % of collected revenue once the target is reached. */
+  basePct?: number | null;
+  /** `commission`: extra % once the target is exceeded. */
+  bonusPct?: number | null;
 }
+
+/**
+ * Where a clinic count stands against its target:
+ *  - `below`    fewer clinics than the target  → no commission
+ *  - `met`      exactly the target             → base %
+ *  - `exceeded` more clinics than the target   → base % + bonus %
+ */
+export type CommissionTier = 'below' | 'met' | 'exceeded';
 
 export interface ComputedBonus {
   /** The rule pays something at all (`type !== 'none'`). */
@@ -18,6 +33,33 @@ export interface ComputedBonus {
   amount: number;
   /** The currency of `amount`; `null` when the rule pays nothing. */
   currency: string | null;
+  /** `commission` only: the tier reached. */
+  tier?: CommissionTier;
+  /** `commission` only: the rate applied to the revenue basis (0 below target). */
+  ratePct?: number;
+  /** `commission` only: the collected revenue the rate is applied to. */
+  basisAmount?: number;
+}
+
+/** The tier a clinic count reaches against a target. */
+export function commissionTier(targetValue: number, achieved: number): CommissionTier {
+  if (achieved < targetValue) return 'below';
+  return achieved === targetValue ? 'met' : 'exceeded';
+}
+
+/**
+ * The commission rate for a tier, in exact hundredths of a percent:
+ * below → 0, met → base, exceeded → base + bonus (a RATE STEP: the higher rate
+ * applies to the whole month's commissionable revenue, not only to the extra clinics).
+ */
+export function commissionRatePct(
+  tier: CommissionTier,
+  basePct: number,
+  bonusPct: number,
+): number {
+  if (tier === 'below') return 0;
+  if (tier === 'met') return basePct;
+  return Number(cents(basePct) + cents(bonusPct)) / 100;
 }
 
 /** `numeric(8,2)` holds at most 999 999.99 — a wildly over-achieved tiny target must not overflow it. */
@@ -55,18 +97,39 @@ function percentOf(achievedValue: number, percent: number): number {
  * What a bonus rule pays for an achievement. PURE — the only place a bonus
  * amount is ever decided, and it runs on the server: the client never sends one.
  *
- *  - `none`                → nothing
- *  - `fixed_on_threshold`  → the fixed amount, once the threshold is met
- *  - `percent_of_achieved` → that share of the achieved revenue (in the target's
- *                            currency), once the threshold — if any — is met
+ *  - `none`        → nothing
+ *  - `commission`  → `achievedValue` is the CLINIC count; `revenueBasis` is the
+ *                    subscription revenue collected for the employee in the month
+ *                    (target currency). Pays `revenueBasis × rate`, where the rate
+ *                    is 0 below target, base % at target, base + bonus % above it.
+ *  - legacy `fixed_on_threshold`  → the fixed amount, once the threshold is met
+ *  - legacy `percent_of_achieved` → that share of the achieved revenue, once the
+ *                                   threshold — if any — is met
+ *    (legacy rules can no longer be created; they are evaluated unchanged so a
+ *    target configured before the commission model keeps its meaning.)
  */
 export function computeBonus(
   rule: SalesBonusRuleLike,
   targetValue: number,
   achievedValue: number,
+  revenueBasis = 0,
 ): ComputedBonus {
   if (rule.type === 'none') {
     return { applicable: false, thresholdMet: false, amount: 0, currency: null };
+  }
+  if (rule.type === 'commission') {
+    const tier = commissionTier(targetValue, achievedValue);
+    const ratePct = commissionRatePct(tier, rule.basePct ?? 0, rule.bonusPct ?? 0);
+    const basis = Math.max(revenueBasis, 0);
+    return {
+      applicable: true,
+      thresholdMet: tier !== 'below',
+      amount: ratePct > 0 ? percentOf(basis, ratePct) : 0,
+      currency: rule.currency,
+      tier,
+      ratePct,
+      basisAmount: basis,
+    };
   }
   const thresholdMet =
     rule.thresholdPct === null
