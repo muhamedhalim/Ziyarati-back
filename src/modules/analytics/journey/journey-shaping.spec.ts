@@ -35,6 +35,7 @@ function row(overrides: Partial<JourneyOverallRow> = {}): JourneyOverallRow {
     arrived: 0,
     called: 0,
     started: 0,
+    call_started: 0,
     completed_with_queue: 0,
     completed_without_start: 0,
     completed_with_timing: 0,
@@ -331,6 +332,9 @@ describe('shapeComparison', () => {
       row({
         booked: 100,
         no_show: 10,
+        wait_start_n: 20,
+        ready_delay_n: 20,
+        consult_n: 20,
         wait_start_p50: 12.34,
         ready_delay_p50: 5,
         consult_p50: 20,

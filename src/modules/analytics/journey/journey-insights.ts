@@ -74,6 +74,18 @@ export interface JourneyInsightsInput {
 const MIN_RULE = JOURNEY_THRESHOLDS.MIN_SAMPLE_RULE;
 const T = JOURNEY_RULE_THRESHOLDS;
 
+/**
+ * The coverage gate the KPIs and breakdown rows apply, for rules that read a
+ * raw row: an alert must never quote a median the page itself withholds.
+ */
+function coverageTooLow(measured: number, completed: number): boolean {
+  const { rate } = shapeCoverage(measured, completed);
+  return rate != null && rate < JOURNEY_THRESHOLDS.MIN_COVERAGE;
+}
+
+const queueUntrusted = (r: JourneyOverallRow): boolean =>
+  coverageTooLow(r.completed_with_queue, r.completed);
+
 function baseInsight(
   partial: Omit<JourneyInsight, 'params' | 'causes' | 'cta'> & {
     params?: Record<string, string | number>;
@@ -542,6 +554,7 @@ function waitToStartAlerts(
   for (const row of branches) {
     if (row.wait_start_n < JOURNEY_THRESHOLDS.MIN_SAMPLE_BREAKDOWN_ROW)
       continue;
+    if (queueUntrusted(row)) continue;
     const label = branchLabels.get(row.dim_key)?.name ?? null;
     evaluate(
       row.wait_start_n,
@@ -565,6 +578,7 @@ function waitToStartIncreasedAlert(
 ): JourneyInsight | null {
   if (!prior) return null;
   if (o.wait_start_n < MIN_RULE || prior.wait_start_n < MIN_RULE) return null;
+  if (queueUntrusted(o) || queueUntrusted(prior)) return null;
   if (
     o.wait_start_p50 == null ||
     prior.wait_start_p50 == null ||
@@ -603,7 +617,13 @@ function readyDelayAlerts(
 ): JourneyInsight[] {
   const out: JourneyInsight[] = [];
   for (const row of staffRows) {
-    const useReady = row.ready_delay_n >= MIN_RULE;
+    const useReady = row.ready_delay_n >= MIN_RULE && !queueUntrusted(row);
+    // The fallback is the start-delay basis, gated on its own coverage.
+    if (
+      !useReady &&
+      coverageTooLow(row.completed - row.completed_without_start, row.completed)
+    )
+      continue;
     const n = useReady ? row.ready_delay_n : row.start_delay_n;
     const p50 = useReady ? row.ready_delay_p50 : row.start_delay_p50;
     const p90 = useReady ? row.ready_delay_p90 : row.start_delay_p90;
@@ -834,6 +854,7 @@ function peakHourWaitAlert(
   if (clinicP50 == null) return [];
   const candidates = hourRows
     .filter((r) => r.wait_start_n >= MIN_RULE && r.wait_start_p50 != null)
+    .filter((r) => !queueUntrusted(r))
     .filter(
       (r) => (r.wait_start_p50 as number) >= clinicP50 * T.PEAK_HOUR_RATIO,
     )
@@ -871,7 +892,10 @@ function branchWaitOutlierAlerts(
   labels: Map<string, JourneyLabel>,
 ): JourneyInsight[] {
   const qualifying = branchRows.filter(
-    (r) => r.wait_start_n >= MIN_RULE && r.wait_start_p50 != null,
+    (r) =>
+      r.wait_start_n >= MIN_RULE &&
+      r.wait_start_p50 != null &&
+      !queueUntrusted(r),
   );
   if (qualifying.length < T.BRANCH_OUTLIER_MIN_QUALIFYING_BRANCHES) return [];
   const branchesMedian = median(

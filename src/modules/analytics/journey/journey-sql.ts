@@ -1,4 +1,8 @@
-import { JOURNEY_KNOWN_TIMEZONES, JOURNEY_LIMITS } from './journey.constants';
+import {
+  JOURNEY_KNOWN_TIMEZONES,
+  JOURNEY_LIMITS,
+  JOURNEY_WITHDRAWN_SKIP_REASONS,
+} from './journey.constants';
 import type { JourneyDimension } from './journey.constants';
 
 /**
@@ -60,6 +64,19 @@ export class JourneyParamBuilder {
     return this.values;
   }
 }
+
+/**
+ * "This reminder row failed to reach the patient" — one definition, shared by
+ * the per-appointment facts and the per-message rows so they cannot drift.
+ */
+const REMINDER_FAILED_SQL = `(
+  sn.status IN ('FAILED', 'SEND_UNCERTAIN')
+  OR (
+    sn.status = 'CANCELLED'
+    AND (sn.skip_reason IS NOT NULL OR sn.failure_reason IS NOT NULL)
+    AND COALESCE(sn.skip_reason, '') NOT IN (${JOURNEY_WITHDRAWN_SKIP_REASONS.map((r) => `'${r}'`).join(', ')})
+  )
+)`;
 
 interface FactsCtes {
   sql: string;
@@ -145,6 +162,8 @@ function buildFactsCtes(opts: JourneyQueryOptions): FactsCtes {
       WHERE qe."tenantId" = ${tenantId}
         AND qe."appointmentId" IN (SELECT id FROM scope_appt)
         AND qe.arrived_at IS NOT NULL -- a skip-before-arrival row (NOT_ARRIVED) is not a queue visit
+        -- completing a never-checked-in row stamps arrived_at = ended_at (closeLiveQueueEntry): not an observed arrival
+        AND qe.arrived_at IS DISTINCT FROM qe.ended_at
       ORDER BY qe."appointmentId", (qe.state = 'COMPLETED') DESC, qe.arrived_at DESC
     ),
     sl AS (
@@ -167,10 +186,7 @@ function buildFactsCtes(opts: JourneyQueryOptions): FactsCtes {
           AND sn.sent_at IS NOT NULL
           AND sn.sent_at <= sa.start_at
         ) AS reminded,
-        bool_or(
-          sn.status IN ('FAILED', 'SEND_UNCERTAIN')
-          OR (sn.status = 'CANCELLED' AND (sn.skip_reason IS NOT NULL OR sn.failure_reason IS NOT NULL))
-        ) AS reminder_failed
+        bool_or(${REMINDER_FAILED_SQL}) AS reminder_failed
       FROM scheduled_notifications sn
       JOIN scope_appt sa ON sa.id = sn."appointmentId"
       WHERE sn."tenantId" = ${tenantId}
@@ -265,6 +281,7 @@ const AGGREGATE_SELECT_LIST = `
   COUNT(*) FILTER (WHERE has_queue)::int AS arrived,
   COUNT(*) FILTER (WHERE was_called)::int AS called,
   COUNT(*) FILTER (WHERE was_started)::int AS started,
+  COUNT(*) FILTER (WHERE was_called AND start_source = 'QUEUE')::int AS call_started,
   COUNT(*) FILTER (WHERE status = 'COMPLETED' AND has_queue)::int AS completed_with_queue,
   COUNT(*) FILTER (WHERE status = 'COMPLETED' AND NOT was_started)::int AS completed_without_start,
   COUNT(*) FILTER (WHERE status = 'COMPLETED' AND consult IS NOT NULL)::int AS completed_with_timing,
@@ -418,9 +435,7 @@ export function buildReminderRowsQuery(opts: JourneyQueryOptions): BuiltQuery {
     SELECT
       CASE
         WHEN sn.status IN ('SENT', 'DELIVERED') THEN 'SENT'
-        WHEN sn.status IN ('FAILED', 'SEND_UNCERTAIN')
-          OR (sn.status = 'CANCELLED' AND (sn.skip_reason IS NOT NULL OR sn.failure_reason IS NOT NULL))
-          THEN 'FAILED'
+        WHEN ${REMINDER_FAILED_SQL} THEN 'FAILED'
         WHEN sn.status = 'CANCELLED' THEN 'CANCELLED'
         ELSE 'PENDING'
       END AS outcome,

@@ -329,7 +329,7 @@ export function shapeStages(
       metricKey: 'journey.call_to_start',
       source: 'QUEUE',
       unit: 'minutes',
-      count: o.started,
+      count: o.call_started,
       duration: kpis.callToStart,
     },
     CONSULTATION: {
@@ -427,12 +427,19 @@ export function shapeComparison(
   if (!prior || !priorRange || prior.booked === 0) {
     return { comparison: null, comparisonUnavailable: 'NO_PRIOR_DATA' };
   }
+  // A prior-period value is held to the same sample/coverage gates as the
+  // current one: a median of two visits is not a baseline.
+  const kpis = shapeKpis(
+    prior,
+    JOURNEY_THRESHOLDS.MIN_SAMPLE_SUMMARY,
+    shapeJourneyCoverages(prior),
+  );
   return {
     comparison: {
       range: priorRange,
-      waitToStartP50: round1(prior.wait_start_p50),
-      readyDelayP50: round1(prior.ready_delay_p50),
-      consultationP50: round1(prior.consult_p50),
+      waitToStartP50: kpis.waitToStart.p50,
+      readyDelayP50: kpis.readyDelay.p50,
+      consultationP50: kpis.consultation.p50,
       noShowRate:
         prior.booked > 0 ? round3(prior.no_show / prior.booked) : null,
     },

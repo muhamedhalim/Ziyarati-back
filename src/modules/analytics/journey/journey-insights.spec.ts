@@ -29,6 +29,7 @@ function row(overrides: Partial<JourneyOverallRow> = {}): JourneyOverallRow {
     arrived: 0,
     called: 0,
     started: 0,
+    call_started: 0,
     completed_with_queue: 0,
     completed_without_start: 0,
     completed_with_timing: 0,

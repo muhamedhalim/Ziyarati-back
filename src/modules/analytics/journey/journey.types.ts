@@ -30,6 +30,8 @@ export interface JourneyOverallRow {
   arrived: number;
   called: number;
   started: number;
+  /** Called AND then started in the queue — the "called to start" stage. */
+  call_started: number;
   completed_with_queue: number;
   completed_without_start: number;
   completed_with_timing: number;

@@ -494,7 +494,7 @@ export const METRIC_REGISTRY: Record<MetricKey, MetricDefinition> = {
     key: 'journey.reminder_failure_rate',
     label: 'Reminder failure rate',
     definition:
-      'Of reminder messages that reached a terminal SENT or FAILED outcome, the proportion that failed (including a cancelled reminder that still carries a failure/skip reason). Pending and successfully cancelled reminders are excluded from this rate.',
+      'Of reminder messages that reached a terminal SENT or FAILED outcome, the proportion that failed (including a cancelled reminder that still carries a failure/skip reason). Pending and cancelled reminders are excluded from this rate, as are reminders withdrawn because the appointment changed or the template was switched off.',
     source: 'journey.JourneyAggregationService (buildReminderRowsQuery)',
   },
   'journey.no_show_share_by_reminder': {

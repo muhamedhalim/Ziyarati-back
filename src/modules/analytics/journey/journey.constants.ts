@@ -25,11 +25,11 @@ export const JOURNEY_STAGE_KEYS = [
 export type JourneyStageKey = (typeof JOURNEY_STAGE_KEYS)[number];
 
 /**
- * Stages the current data model cannot measure at all (plan §3, classes D/E).
- * `customer_reviews` has no reachable writer (only `ROLE.CUSTOMER` holds
- * `reviews.create`, and no signup/booking flow assigns that role —
- * `rbac.constants.ts:320-328`) and no departure/checkout timestamp exists
- * anywhere. This is the hook a later feature flips, not a UI toggle.
+ * Stages these figures do not include (plan §3, classes D/E). No departure
+ * timestamp exists anywhere (the visit checkout records an invoice, not when
+ * the patient left), and post-visit feedback/reviews are collected elsewhere
+ * (`visit_feedback`, `customer_reviews`) but are not part of this aggregate.
+ * This is the hook a later feature flips, not a UI toggle.
  */
 export const JOURNEY_TRACKED_STAGES: Record<JourneyStageKey, boolean> = {
   BOOKING: true,
@@ -130,6 +130,17 @@ export const JOURNEY_KNOWN_SKIP_REASONS = [
 ] as const;
 export type JourneyKnownSkipReason =
   (typeof JOURNEY_KNOWN_SKIP_REASONS)[number];
+
+/**
+ * `skip_reason` values that mean a reminder was deliberately withdrawn, not
+ * that sending it failed: the appointment was rescheduled/cancelled/closed, or
+ * the clinic switched the template off. A CANCELLED row with one of these is
+ * reported as cancelled.
+ */
+export const JOURNEY_WITHDRAWN_SKIP_REASONS = [
+  'APPOINTMENT_CHANGED',
+  'TEMPLATE_INACTIVE',
+] as const;
 
 // ───────────────────────────── Timezones ───────────────────────────────────── //
 
