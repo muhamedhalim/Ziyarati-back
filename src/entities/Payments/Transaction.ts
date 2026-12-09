@@ -4,7 +4,6 @@ import {
   Column,
   ManyToOne,
   CreateDateColumn,
-  Index,
 } from 'typeorm';
 
 import { Tenant } from '../SaaS-Core/Tenant';
@@ -12,7 +11,8 @@ import { Payment } from './Payment';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
 
 // GAP-44: payment detail lookups and the cascade from `payments` scan this FK.
-@Index('IDX_transactions_payment', ['payment'])
+// IDX_transactions_payment retired (audit R-05, migration 1730192300000): the
+// bootstrap/migration-owned idx_txn_payment (paymentId, created_at) serves it.
 @Entity('transactions')
 export class Transaction {
   @PrimaryGeneratedColumn('uuid')

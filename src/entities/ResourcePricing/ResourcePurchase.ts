@@ -33,7 +33,8 @@ export class ResourcePurchase {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @Index()
+  // (tenantId) retired (audit R-09d, migration 1730192500000): the unique
+  // (tenantId, idempotency_key) serves tenant lookups.
   @ManyToOne(() => Tenant, { nullable: false })
   tenant!: Tenant;
 
@@ -88,7 +89,7 @@ export class ResourcePurchase {
   currency!: string;
 
   /** payment_processing | completed | payment_failed | refunded. */
-  @Index()
+  // No index (audit R-14, migration 1730192500000): status is written, never filtered on.
   @Column({ length: 32, default: 'payment_processing' })
   status!: string;
 

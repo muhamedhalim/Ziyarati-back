@@ -1,0 +1,3243 @@
+{
+ "version": 1,
+ "categories": {
+  "NAMING_ONLY_INDEX": {
+   "gate": "baseline",
+   "note": "Same table, key, uniqueness and predicate; only the name differs (migration name vs TypeORM hash name). No schema change."
+  },
+  "NAMING_ONLY_FK": {
+   "gate": "baseline",
+   "note": "Same FK columns and target; only the constraint name differs. No schema change."
+  },
+  "NAMING_OR_KIND_ONLY_UNIQUE": {
+   "gate": "baseline",
+   "note": "Uniqueness on the same columns exists, as a differently-named constraint or as a unique index. Same guarantee."
+  },
+  "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY": {
+   "gate": "baseline",
+   "note": "Index created by a migration and not declared on the entity (partial/expression/ops-specific or migration-owned). Migrations are authoritative; synchronize is disabled."
+  },
+  "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY": {
+   "gate": "baseline",
+   "note": "Unique guard created by a migration (often partial, soft-delete aware) that TypeORM metadata cannot express. Must never be dropped."
+  },
+  "MIGRATION_OWNED_FK_NOT_IN_ENTITY": {
+   "gate": "baseline",
+   "note": "FK created by a migration that the entity does not model (composite (id, tenantId) targets, raw uuid columns). Must never be dropped."
+  },
+  "MIGRATION_OWNED_CHECK_OR_EXCLUDE": {
+   "gate": "baseline",
+   "note": "CHECK/EXCLUDE constraint owned by migrations; TypeORM drops any check it does not know about. Must never be dropped."
+  },
+  "ENTITY_COLUMN_TYPE_MISMATCH": {
+   "gate": "baseline",
+   "note": "KNOWN DEFECT: entity column type differs from the migrated column (e.g. timestamp vs timestamptz, varchar length); TypeORM would DROP and re-ADD the column (data loss). Never synchronize. Reconcile in a separate, behaviour-reviewed change."
+  },
+  "ENTITY_NULLABILITY_MISMATCH": {
+   "gate": "baseline",
+   "note": "Entity relation is nullable while the migrated column is NOT NULL (database is stricter), or vice versa. Database is the authority."
+  },
+  "ENTITY_DEFAULT_MISMATCH": {
+   "gate": "baseline",
+   "note": "Column default differs between entity and migration. No index or integrity impact."
+  },
+  "DB_COLUMN_NOT_IN_ENTITY": {
+   "gate": "baseline",
+   "note": "Column exists in the migrated schema but not on the entity (legacy column kept for compatibility)."
+  },
+  "ENTITY_EXPRESSION_INDEX_UNSUPPORTED": {
+   "gate": "baseline",
+   "note": "Entity declares a plain index; the migration implements it as an expression/COALESCE index TypeORM cannot express."
+  },
+  "LEGITIMATE_MISSING_MIGRATION": {
+   "gate": "baseline",
+   "note": "KNOWN DEFECT: the entity declares an object no migration creates. Tracked in specs/database-indexing-audit/19-completion-implementation-report.md."
+  },
+  "UNCLASSIFIED": {
+   "gate": "fail",
+   "note": "Not recognised by any rule: review and either fix the schema or extend the classifier."
+  }
+ },
+ "entries": [
+  {
+   "sql": "ALTER TABLE \"staff_profiles\" DROP COLUMN \"title\"",
+   "category": "DB_COLUMN_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"ai_messages\" ADD \"agent_user_id\" character varying",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"ai_messages\" DROP COLUMN \"agent_user_id\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_access_logs\" ADD \"created_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_access_logs\" DROP COLUMN \"created_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" ADD \"created_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" ADD \"updated_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" DROP COLUMN \"created_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" DROP COLUMN \"updated_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" ADD \"created_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" ADD \"deleted_at\" TIMESTAMP",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" ADD \"updated_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" DROP COLUMN \"created_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" DROP COLUMN \"deleted_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" DROP COLUMN \"updated_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entry_revisions\" ADD \"created_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entry_revisions\" DROP COLUMN \"created_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"consultation_sales\" ADD \"created_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"consultation_sales\" DROP COLUMN \"created_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_segments\" ADD \"created_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_segments\" ADD \"deleted_at\" TIMESTAMP",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_segments\" ADD \"updated_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_segments\" DROP COLUMN \"created_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_segments\" DROP COLUMN \"deleted_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_segments\" DROP COLUMN \"updated_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"customers\" ADD \"email\" character varying(255)",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"customers\" DROP COLUMN \"email\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_inbound_events\" ADD \"received_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_inbound_events\" ADD \"updated_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_inbound_events\" DROP COLUMN \"received_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_inbound_events\" DROP COLUMN \"updated_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_oauth_states\" ADD \"created_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_oauth_states\" DROP COLUMN \"created_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_staff_provisioning\" ADD \"created_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_staff_provisioning\" ADD \"updated_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_staff_provisioning\" DROP COLUMN \"created_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_staff_provisioning\" DROP COLUMN \"updated_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_webhook_endpoints\" ADD \"created_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_webhook_endpoints\" ADD \"updated_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_webhook_endpoints\" DROP COLUMN \"created_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_webhook_endpoints\" DROP COLUMN \"updated_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"merchant_accounts\" ADD \"created_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"merchant_accounts\" ADD \"updated_at\" TIMESTAMP NOT NULL DEFAULT now()",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"merchant_accounts\" DROP COLUMN \"created_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"merchant_accounts\" DROP COLUMN \"updated_at\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"subscription_usage\" ADD \"subscription_id\" uuid",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"subscription_usage\" DROP COLUMN \"subscription_id\"",
+   "category": "ENTITY_COLUMN_TYPE_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"ai_agents\" ALTER COLUMN \"temperature\" SET DEFAULT '0.2'",
+   "category": "ENTITY_DEFAULT_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"ai_execution_metrics\" ALTER COLUMN \"cost_usd\" DROP DEFAULT",
+   "category": "ENTITY_DEFAULT_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"ai_knowledge_bases\" ALTER COLUMN \"embedding_version\" SET DEFAULT 'v1'",
+   "category": "ENTITY_DEFAULT_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"appointments\" ALTER COLUMN \"version\" DROP DEFAULT",
+   "category": "ENTITY_DEFAULT_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" ALTER COLUMN \"version\" DROP DEFAULT",
+   "category": "ENTITY_DEFAULT_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_staff_provisioning\" ALTER COLUMN \"candidate_staff_ids\" SET DEFAULT '[]'::jsonb",
+   "category": "ENTITY_DEFAULT_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_webhook_endpoints\" ALTER COLUMN \"allowed_events\" SET DEFAULT '[]'::jsonb",
+   "category": "ENTITY_DEFAULT_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_communication_preferences\" ALTER COLUMN \"channels\" SET DEFAULT '[\"whatsapp\"]'::jsonb",
+   "category": "ENTITY_DEFAULT_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"workflows\" ALTER COLUMN \"actions\" SET DEFAULT '[]'::jsonb",
+   "category": "ENTITY_DEFAULT_MISMATCH"
+  },
+  {
+   "sql": "CREATE UNIQUE INDEX \"IDX_90398930d9c2eda2bb150ece58\" ON \"ai_knowledge_bases\" (\"tenantId\", \"agentId\", \"source_id\", \"content_hash\")",
+   "category": "ENTITY_EXPRESSION_INDEX_UNSUPPORTED"
+  },
+  {
+   "sql": "ALTER TABLE \"billing_upgrade_request_events\" ALTER COLUMN \"requestId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"campaign_runs\" ALTER COLUMN \"updated_at\" SET NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_access_logs\" ALTER COLUMN \"customerId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_access_logs\" ALTER COLUMN \"userId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" ALTER COLUMN \"authorId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" ALTER COLUMN \"customerId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" ALTER COLUMN \"authorId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" ALTER COLUMN \"customerId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entry_revisions\" ALTER COLUMN \"changedById\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entry_revisions\" ALTER COLUMN \"entryId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_segments\" ALTER COLUMN \"tenantId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"email_suppressions\" ALTER COLUMN \"tenant_id\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_action_links\" ALTER COLUMN \"appointmentId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_action_links\" ALTER COLUMN \"tenantId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" ALTER COLUMN \"appointmentId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" ALTER COLUMN \"branchId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" ALTER COLUMN \"customerId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" ALTER COLUMN \"tenantId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"support_ticket_events\" ALTER COLUMN \"ticketId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_entries\" ALTER COLUMN \"customerId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_entries\" ALTER COLUMN \"serviceId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_entries\" ALTER COLUMN \"tenantId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_offers\" ALTER COLUMN \"branchId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_offers\" ALTER COLUMN \"entryId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_offers\" ALTER COLUMN \"staffId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_offers\" ALTER COLUMN \"tenantId\" DROP NOT NULL",
+   "category": "ENTITY_NULLABILITY_MISMATCH"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_notes\" ADD CONSTRAINT \"FK_b71973ada351a09b723a89dc703\" FOREIGN KEY (\"conversationId\") REFERENCES \"conversations\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "LEGITIMATE_MISSING_MIGRATION"
+  },
+  {
+   "sql": "ALTER TABLE \"handover_requests\" ADD CONSTRAINT \"FK_4fbed2e45b11ab487299fffeb27\" FOREIGN KEY (\"transferred_from_id\") REFERENCES \"users\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "LEGITIMATE_MISSING_MIGRATION"
+  },
+  {
+   "sql": "ALTER TABLE \"branches\" DROP CONSTRAINT \"CHK_branches_coordinates_paired\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"branches\" DROP CONSTRAINT \"CHK_branches_latitude_range\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"branches\" DROP CONSTRAINT \"CHK_branches_longitude_range\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"cash_register_shifts\" DROP CONSTRAINT \"CHK_cash_register_shifts_counted\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"cash_register_shifts\" DROP CONSTRAINT \"CHK_cash_register_shifts_difference\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"cash_register_shifts\" DROP CONSTRAINT \"CHK_cash_register_shifts_expected\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"cash_register_shifts\" DROP CONSTRAINT \"CHK_cash_register_shifts_shape\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"clinic_marketplace_listing_events\" DROP CONSTRAINT \"CHK_clinic_marketplace_listing_events_action\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"clinic_marketplace_listings\" DROP CONSTRAINT \"CHK_clinic_marketplace_listings_status\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_reviews\" DROP CONSTRAINT \"CHK_customer_reviews_doctor_rating\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_reviews\" DROP CONSTRAINT \"CHK_customer_reviews_status\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"customers\" DROP CONSTRAINT \"CHK_customers_national_id_type\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"data_encryption_keys\" DROP CONSTRAINT \"CHK_data_encryption_keys_status\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"expense_allocations\" DROP CONSTRAINT \"CHK_expense_allocations_amount\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"expense_categories\" DROP CONSTRAINT \"CHK_expense_categories_name\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"expense_payments\" DROP CONSTRAINT \"CHK_expense_payments_amount\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"expense_payments\" DROP CONSTRAINT \"CHK_expense_payments_method\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"expenses\" DROP CONSTRAINT \"CHK_expenses_allocation\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"expenses\" DROP CONSTRAINT \"CHK_expenses_kind\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"expenses\" DROP CONSTRAINT \"CHK_expenses_paid\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"expenses\" DROP CONSTRAINT \"CHK_expenses_payment_status\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"expenses\" DROP CONSTRAINT \"CHK_expenses_source\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"expenses\" DROP CONSTRAINT \"CHK_expenses_status\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"invoice_items\" DROP CONSTRAINT \"CK_invoice_items_tax_figures\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"invoices\" DROP CONSTRAINT \"CHK_invoices_amounts_non_negative\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"invoices\" DROP CONSTRAINT \"CHK_invoices_payment_status\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"invoices\" DROP CONSTRAINT \"CHK_invoices_source\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"invoices\" DROP CONSTRAINT \"CK_invoices_tax_figures\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_consent_events\" DROP CONSTRAINT \"CHK_patient_consent_events_source\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_consent_events\" DROP CONSTRAINT \"CHK_patient_consent_events_tenant\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_consent_events\" DROP CONSTRAINT \"CHK_patient_consent_events_type\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_customer_links\" DROP CONSTRAINT \"CHK_patient_customer_links_dependent\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_customer_links\" DROP CONSTRAINT \"CHK_patient_customer_links_relationship\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_customer_links\" DROP CONSTRAINT \"CHK_patient_customer_links_source\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_dependents\" DROP CONSTRAINT \"CHK_patient_dependents_id_type\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_dependents\" DROP CONSTRAINT \"CHK_patient_dependents_nationality\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_dependents\" DROP CONSTRAINT \"CHK_patient_dependents_relationship\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_dependents\" DROP CONSTRAINT \"CHK_patient_dependents_saudi_national_id\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_favorites\" DROP CONSTRAINT \"CHK_patient_favorites_target\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patients\" DROP CONSTRAINT \"CHK_patients_national_id_type\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patients\" DROP CONSTRAINT \"CHK_patients_nationality_code\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patients\" DROP CONSTRAINT \"CHK_patients_phone_e164\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patients\" DROP CONSTRAINT \"CHK_patients_preferred_locale\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"patients\" DROP CONSTRAINT \"CHK_patients_status\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"payments\" DROP CONSTRAINT \"CHK_payments_paid_has_paid_at\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" DROP CONSTRAINT \"CHK_queue_entries_arrived_at\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_pending_resolutions\" DROP CONSTRAINT \"CHK_queue_pending_resolutions_kind\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"recurring_expense_rules\" DROP CONSTRAINT \"CHK_recurring_expense_rules_allocation\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"recurring_expense_rules\" DROP CONSTRAINT \"CHK_recurring_expense_rules_amount\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"recurring_expense_rules\" DROP CONSTRAINT \"CHK_recurring_expense_rules_day\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"recurring_expense_rules\" DROP CONSTRAINT \"CHK_recurring_expense_rules_frequency\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"recurring_expense_rules\" DROP CONSTRAINT \"CHK_recurring_expense_rules_status\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_catalog\" DROP CONSTRAINT \"CHK_resource_price_catalog_max_quantity\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_catalog\" DROP CONSTRAINT \"CHK_resource_price_catalog_min_quantity\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_catalog\" DROP CONSTRAINT \"CHK_resource_price_catalog_unit_price_minor\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_packages\" DROP CONSTRAINT \"CHK_resource_price_packages_currency\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_packages\" DROP CONSTRAINT \"CHK_resource_price_packages_price\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_packages\" DROP CONSTRAINT \"CHK_resource_price_packages_quantity\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_purchases\" DROP CONSTRAINT \"CHK_resource_purchases_delta_units\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_purchases\" DROP CONSTRAINT \"CHK_resource_purchases_quantity\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_purchases\" DROP CONSTRAINT \"CHK_resource_purchases_total_minor\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_purchases\" DROP CONSTRAINT \"CHK_resource_purchases_unit_price_minor\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_purchases\" DROP CONSTRAINT \"CHK_resource_purchases_unit_size\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"review_reports\" DROP CONSTRAINT \"CHK_review_reports_reason\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"service_categories\" DROP CONSTRAINT \"CHK_service_categories_not_own_parent\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"services\" DROP CONSTRAINT \"CK_services_promotion_valid\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"services\" DROP CONSTRAINT \"CK_services_recall_interval\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"services\" DROP CONSTRAINT \"CK_services_recall_needs_interval\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"services\" DROP CONSTRAINT \"CK_services_tax_treatment\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"staff_profiles\" DROP CONSTRAINT \"CHK_staff_profiles_identity_document\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"subscription_plans\" DROP CONSTRAINT \"CHK_subscription_plans_custom_cycle_value_positive\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_tax_profile_versions\" DROP CONSTRAINT \"CK_tax_profile_registered_complete\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_tax_profile_versions\" DROP CONSTRAINT \"CK_tax_profile_vat_number\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_tax_profiles\" DROP CONSTRAINT \"CK_tax_profiles_zatca_stage\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"treasury_adjustments\" DROP CONSTRAINT \"CHK_treasury_adjustments_source\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"treasury_adjustments\" DROP CONSTRAINT \"CHK_treasury_adjustments_status\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"treasury_movements\" DROP CONSTRAINT \"CHK_treasury_movements_category\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"treasury_movements\" DROP CONSTRAINT \"CHK_treasury_movements_source_type\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"users\" DROP CONSTRAINT \"ck_user_email_lowercase\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_connected_accounts\" DROP CONSTRAINT \"CK_zatca_accounts_active_has_id\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_connected_accounts\" DROP CONSTRAINT \"CK_zatca_accounts_environment\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_connected_accounts\" DROP CONSTRAINT \"CK_zatca_accounts_status\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_devices\" DROP CONSTRAINT \"CK_zatca_devices_active_has_id\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_devices\" DROP CONSTRAINT \"CK_zatca_devices_status\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_document_events\" DROP CONSTRAINT \"CK_zatca_document_events_actor\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_documents\" DROP CONSTRAINT \"CK_zatca_documents_environment\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_documents\" DROP CONSTRAINT \"CK_zatca_documents_source_type\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_documents\" DROP CONSTRAINT \"CK_zatca_documents_status\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_documents\" DROP CONSTRAINT \"CK_zatca_documents_type\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_webhook_events\" DROP CONSTRAINT \"CHK_zatca_webhook_events_environment\"",
+   "category": "MIGRATION_OWNED_CHECK_OR_EXCLUDE"
+  },
+  {
+   "sql": "ALTER TABLE \"ai_batch_items\" DROP CONSTRAINT \"ai_batch_items_batch_job_id_fkey\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"ai_batch_items\" DROP CONSTRAINT \"ai_batch_items_tenant_id_fkey\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"ai_batch_jobs\" DROP CONSTRAINT \"ai_batch_jobs_tenant_id_fkey\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"api_logs\" DROP CONSTRAINT \"FK_api_logs_api_key_id\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"attribution_visits\" DROP CONSTRAINT \"FK_attribution_visits_link\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"attribution_visits\" DROP CONSTRAINT \"FK_attribution_visits_tenant\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"booking_attributions\" DROP CONSTRAINT \"FK_booking_attributions_appointment\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"booking_attributions\" DROP CONSTRAINT \"FK_booking_attributions_link\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"booking_attributions\" DROP CONSTRAINT \"FK_booking_attributions_tenant\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"cash_closing_submissions\" DROP CONSTRAINT \"FK_cash_closing_submissions_adjustment\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"cash_closings\" DROP CONSTRAINT \"FK_cash_closings_latest_submission\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"cash_register_shifts\" DROP CONSTRAINT \"FK_cash_register_shifts_closed_by\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"cash_register_shifts\" DROP CONSTRAINT \"FK_cash_register_shifts_opened_by\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"compensation_agreement_terms\" DROP CONSTRAINT \"FK_compensation_terms_service\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"compensation_agreements\" DROP CONSTRAINT \"FK_compensation_agreements_staff\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"compensation_entries\" DROP CONSTRAINT \"FK_compensation_entries_agreement\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"compensation_entries\" DROP CONSTRAINT \"FK_compensation_entries_reverses\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"compensation_entries\" DROP CONSTRAINT \"FK_compensation_entries_staff\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"compensation_payouts\" DROP CONSTRAINT \"FK_compensation_payouts_staff\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_reviews\" DROP CONSTRAINT \"FK_customer_reviews_branch\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_reviews\" DROP CONSTRAINT \"FK_customer_reviews_patient\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_reviews\" DROP CONSTRAINT \"FK_customer_reviews_staff\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"expense_allocations\" DROP CONSTRAINT \"FK_expense_allocations_branch\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"expense_payments\" DROP CONSTRAINT \"FK_expense_payments_reverses\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"expenses\" DROP CONSTRAINT \"FK_expenses_branch\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"expenses\" DROP CONSTRAINT \"FK_expenses_reverses\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"expenses\" DROP CONSTRAINT \"FK_expenses_rule\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"invoices\" DROP CONSTRAINT \"FK_invoices_tax_profile_version\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_action_links\" DROP CONSTRAINT \"FK_patient_action_links_waitlist_offer\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_communication_preferences\" DROP CONSTRAINT \"FK_patient_communication_preferences_patient\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_consent_events\" DROP CONSTRAINT \"FK_patient_consent_events_patient\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_customer_links\" DROP CONSTRAINT \"FK_patient_customer_links_dependent\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_customer_links\" DROP CONSTRAINT \"FK_patient_customer_links_patient\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_dependents\" DROP CONSTRAINT \"FK_patient_dependents_patient\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_favorites\" DROP CONSTRAINT \"FK_patient_favorites_patient\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_favorites\" DROP CONSTRAINT \"FK_patient_favorites_staff\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_favorites\" DROP CONSTRAINT \"FK_patient_favorites_tenant\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_sessions\" DROP CONSTRAINT \"FK_patient_sessions_patient\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"recurring_expense_rules\" DROP CONSTRAINT \"FK_recurring_expense_rules_branch\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"refunds\" DROP CONSTRAINT \"FK_refunds_treasury_account\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"review_reports\" DROP CONSTRAINT \"FK_review_reports_review\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"review_reports\" DROP CONSTRAINT \"FK_review_reports_tenant\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"review_reports\" DROP CONSTRAINT \"FK_review_reports_user\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_ai_deployments\" DROP CONSTRAINT \"tenant_ai_deployments_tenant_id_fkey\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_finance_settings\" DROP CONSTRAINT \"FK_tenant_finance_settings_default_bank\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_tax_profile_versions\" DROP CONSTRAINT \"FK_tax_profile_versions_tenant\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_tax_profiles\" DROP CONSTRAINT \"FK_tax_profiles_current_version\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_tax_profiles\" DROP CONSTRAINT \"FK_tax_profiles_tenant\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"tracking_links\" DROP CONSTRAINT \"FK_tracking_links_service\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"tracking_links\" DROP CONSTRAINT \"FK_tracking_links_staff\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"treasury_adjustments\" DROP CONSTRAINT \"FK_treasury_adjustments_cash_closing\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"treasury_adjustments\" DROP CONSTRAINT \"FK_treasury_adjustments_movement\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"treasury_movement_matches\" DROP CONSTRAINT \"FK_treasury_movement_matches_tenant\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"treasury_movements\" DROP CONSTRAINT \"FK_treasury_movements_reverses\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"treasury_movements\" DROP CONSTRAINT \"FK_treasury_movements_shift\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"visit_feedback\" DROP CONSTRAINT \"FK_visit_feedback_appointment\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"visit_feedback\" DROP CONSTRAINT \"FK_visit_feedback_customer\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"visit_feedback\" DROP CONSTRAINT \"FK_visit_feedback_notification\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"visit_feedback\" DROP CONSTRAINT \"FK_visit_feedback_tenant\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_connected_accounts\" DROP CONSTRAINT \"FK_zatca_accounts_tenant\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_devices\" DROP CONSTRAINT \"FK_zatca_devices_account\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_devices\" DROP CONSTRAINT \"FK_zatca_devices_branch\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_document_events\" DROP CONSTRAINT \"FK_zatca_document_events_document\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_documents\" DROP CONSTRAINT \"FK_zatca_documents_dependency\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_documents\" DROP CONSTRAINT \"FK_zatca_documents_device\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_documents\" DROP CONSTRAINT \"FK_zatca_documents_invoice\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_documents\" DROP CONSTRAINT \"FK_zatca_documents_tenant\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"zatca_documents\" DROP CONSTRAINT \"FK_zatca_documents_version\"",
+   "category": "MIGRATION_OWNED_FK_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_7894c7c116ed11bd03bf9dfe75\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_ai_agents_role\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_ai_batch_jobs_active\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_ai_batch_jobs_correlation\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_ai_batch_jobs_source\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_ai_conversations_channel\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_ai_memories_expires\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_ai_messages_tenant_created\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_ai_metrics_attribution\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_aiexec_created\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_analytics_events_created\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_analytics_events_tenant_created\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_appointment_services_appt\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_appointment_services_tenant_service\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_attribution_visits_link\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_audit_logs_entity_label_trgm\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_branches_city_active\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_compensation_entries_appointment\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_compensation_entries_branch_date\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_compensation_entries_reverses\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_conversations_owner_type\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_conversations_tenant_lastmsg\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_customer_notes_conversation\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_customer_reviews_patient\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_customer_reviews_staff_status\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_customer_reviews_tenant_created\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_customer_reviews_tenant_status\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_customers_tenant_birth_month_day\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_expenses_open_due\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_expenses_reverses\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_feature_flags_tenant_source\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_invoices_customer\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_invoices_tenant_branch_created\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_password_resets_expires_at\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_password_resets_token_hash\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_patient_action_links_tenant\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_patient_consent_events_patient\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_patient_dependents_patient_live\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_patients_national_id_bidx\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_payments_revenue\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_payments_settlement_claim\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_recurring_expense_rules_due\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_refresh_tokens_expires_at\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_refresh_tokens_family_active\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_refresh_tokens_user_active\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_refund_payment_status\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_scheduled_notifications_rule\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_service_prices_branch_active\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_services_promo_end_unprocessed\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_staff_schedules_branch_active\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_subscription_usage_tenant_period\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_treasury_adjustments_cash_closing\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_treasury_movements_shift\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"idx_txn_payment\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_users_email_trgm\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_users_full_name_trgm\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_whatsapp_contacts_ai_conversation\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_workflow_runs_tenant\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_workflows_tenant\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_api_keys_expires_at\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_api_keys_tenantId\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_api_logs_api_key_id\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_api_logs_created\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_audit_logs_created_at\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_in_app_notifications_recipient_unread\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_integration_conflicts_reason\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_integration_idempotency_expires\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_integration_import_jobs_status\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_integration_inbound_events_received\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_notification_logs_created\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_notification_logs_provider_ref\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_notification_logs_scheduled_notification\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_notification_logs_tenant_created_status\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_notification_rules_tenant_trigger_active\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"ix_outbox_published_at\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_recon_exception_tenant\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_scheduled_notifications_appointment\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_scheduled_notifications_status_scheduled\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_scheduled_notifications_tenant_status_scheduled\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_subscriptions_ends_at\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_subscriptions_status_ends_at\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_tenant_approval_events_created_at\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_tenants_approval_status\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_tenants_created_at\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_verification_docs_pending\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_webhook_logs_created\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_whatsapp_accounts_connection_status\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"review_reports\" DROP CONSTRAINT \"UQ_review_reports_review_user\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"uq_ai_batch_item_source_chunk\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"uq_ai_kb_source_content_hash\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_billing_upgrade_requests_active_target\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_campaign_recipients_provider_ref\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_compensation_terms_scope\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"uq_dashboard_metric\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_data_encryption_keys_active\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_email_suppressions_tenant_email\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_in_app_notifications_recipient_dedupe\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_integration_conflicts_open\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_integration_id_map_external\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_integration_id_map_internal\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_integration_inbound_events_replay\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_integration_oauth_states_state\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_integration_staff_provisioning_open\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_integration_sync_active\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_integration_webhook_endpoints_connection\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"uq_message_status\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"uq_message_wa_id\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_messages_tenant_client_key\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_notification_logs_source_ref\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_nphies_reconciliation_allocations_line\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_patient_favorites_target\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"uq_payments_appointment_pending\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"uq_refund_gateway_id\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"uq_refund_idem\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_resource_purchases_tenant_idempotency\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_scheduled_notifications_provider_ref\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_scheduled_notifications_source_ref\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_sub_invoice_webhook_event\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_subscription_usage_tenant_period_unsubscribed\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_tenant_usage_limit_overrides_active\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"uq_txn_webhook_event\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"uq_user_email_global\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_zatca_devices_live\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_zatca_devices_provider_id\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "ALTER TABLE \"appointments\" ADD CONSTRAINT \"FK_b2eced20c25a7c814ef0ee13f18\" FOREIGN KEY (\"follow_up_set_by_id\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"appointments\" DROP CONSTRAINT \"FK_appointments_follow_up_set_by\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"audit_logs\" ADD CONSTRAINT \"FK_c33f2e04d8b455ce7fe76099f91\" FOREIGN KEY (\"branchId\") REFERENCES \"branches\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"audit_logs\" DROP CONSTRAINT \"FK_audit_logs_branch\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"billing_upgrade_request_events\" ADD CONSTRAINT \"FK_80a3aefd3fe181f07302dcab268\" FOREIGN KEY (\"actorId\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"billing_upgrade_request_events\" ADD CONSTRAINT \"FK_fccb0f6f837306326613f7201a5\" FOREIGN KEY (\"requestId\") REFERENCES \"billing_upgrade_requests\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"billing_upgrade_request_events\" DROP CONSTRAINT \"FK_billing_upgrade_request_events_actor\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"billing_upgrade_request_events\" DROP CONSTRAINT \"FK_billing_upgrade_request_events_request\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"billing_upgrade_requests\" ADD CONSTRAINT \"FK_02526d1f6acb4601ed92fb7e574\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"billing_upgrade_requests\" ADD CONSTRAINT \"FK_4d2103f28eee35407a445904fe1\" FOREIGN KEY (\"requestedById\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"billing_upgrade_requests\" ADD CONSTRAINT \"FK_579aa243f7db1d207b66b83267c\" FOREIGN KEY (\"paymentId\") REFERENCES \"payments\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"billing_upgrade_requests\" ADD CONSTRAINT \"FK_5a851ca993da081932ffd60c9e0\" FOREIGN KEY (\"reviewerId\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"billing_upgrade_requests\" DROP CONSTRAINT \"FK_billing_upgrade_requests_payment\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"billing_upgrade_requests\" DROP CONSTRAINT \"FK_billing_upgrade_requests_requested_by\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"billing_upgrade_requests\" DROP CONSTRAINT \"FK_billing_upgrade_requests_reviewer\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"billing_upgrade_requests\" DROP CONSTRAINT \"FK_billing_upgrade_requests_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"campaign_recipients\" ADD CONSTRAINT \"FK_306fbd084823de7bbe68f7b3e7c\" FOREIGN KEY (\"runId\") REFERENCES \"campaign_runs\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"campaign_recipients\" DROP CONSTRAINT \"FK_campaign_recipients_run\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"campaign_runs\" ADD CONSTRAINT \"FK_0da77bc394534f09110555c437b\" FOREIGN KEY (\"campaignId\") REFERENCES \"campaigns\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"campaign_runs\" ADD CONSTRAINT \"FK_a9df963e97014ef5f6d59a6f121\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"campaign_runs\" DROP CONSTRAINT \"FK_campaign_runs_campaign\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"campaign_runs\" DROP CONSTRAINT \"FK_campaign_runs_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"campaigns\" ADD CONSTRAINT \"FK_4d0f69a23f991dbd8fdc60a27bb\" FOREIGN KEY (\"segment_id\") REFERENCES \"customer_segments\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"campaigns\" DROP CONSTRAINT \"FK_campaigns_segment\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_access_logs\" ADD CONSTRAINT \"FK_4d3745cc7739dd4882f3fec24dd\" FOREIGN KEY (\"entryId\") REFERENCES \"clinical_entries\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_access_logs\" ADD CONSTRAINT \"FK_7b2d38b35c92ab94aca6c6fd7c9\" FOREIGN KEY (\"customerId\") REFERENCES \"customers\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_access_logs\" ADD CONSTRAINT \"FK_aa6c3847f9f49c142abc2460cb6\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_access_logs\" ADD CONSTRAINT \"FK_e4e0d8702dbaf946b8c947d4e6f\" FOREIGN KEY (\"userId\") REFERENCES \"users\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_access_logs\" DROP CONSTRAINT \"FK_clinical_access_logs_customer\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_access_logs\" DROP CONSTRAINT \"FK_clinical_access_logs_entry\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_access_logs\" DROP CONSTRAINT \"FK_clinical_access_logs_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_access_logs\" DROP CONSTRAINT \"FK_clinical_access_logs_user\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" ADD CONSTRAINT \"FK_1009cea82c28dd06d3f5154b82a\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" ADD CONSTRAINT \"FK_290b01af6bb09f1a10b62f0979b\" FOREIGN KEY (\"appointmentId\") REFERENCES \"appointments\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" ADD CONSTRAINT \"FK_3eeec4c9d5dcf3984ecbc242771\" FOREIGN KEY (\"customerId\") REFERENCES \"customers\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" ADD CONSTRAINT \"FK_522d1ae450b24144f99f53e2f25\" FOREIGN KEY (\"branchId\") REFERENCES \"branches\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" ADD CONSTRAINT \"FK_58d8b40c2fb529351514b63bd5e\" FOREIGN KEY (\"authorId\") REFERENCES \"users\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" DROP CONSTRAINT \"FK_clinical_encounters_appointment\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" DROP CONSTRAINT \"FK_clinical_encounters_author\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" DROP CONSTRAINT \"FK_clinical_encounters_branch\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" DROP CONSTRAINT \"FK_clinical_encounters_customer\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_encounters\" DROP CONSTRAINT \"FK_clinical_encounters_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" ADD CONSTRAINT \"FK_001ecc7a78fa5047faca2103675\" FOREIGN KEY (\"encounterId\") REFERENCES \"clinical_encounters\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" ADD CONSTRAINT \"FK_6b52736495c452b3eb5042cf009\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" ADD CONSTRAINT \"FK_8d21d5894f3d2edd13f2813bdae\" FOREIGN KEY (\"authorId\") REFERENCES \"users\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" ADD CONSTRAINT \"FK_a7ac55b4811dea4091427817c1a\" FOREIGN KEY (\"customerId\") REFERENCES \"customers\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" DROP CONSTRAINT \"FK_clinical_entries_author\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" DROP CONSTRAINT \"FK_clinical_entries_customer\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" DROP CONSTRAINT \"FK_clinical_entries_encounter\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entries\" DROP CONSTRAINT \"FK_clinical_entries_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entry_revisions\" ADD CONSTRAINT \"FK_0f7b4308f8010acb91356a52226\" FOREIGN KEY (\"entryId\") REFERENCES \"clinical_entries\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entry_revisions\" ADD CONSTRAINT \"FK_d7554e314305ba68d0106697029\" FOREIGN KEY (\"changedById\") REFERENCES \"users\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entry_revisions\" ADD CONSTRAINT \"FK_fe84793a649bcdc318765211b8f\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entry_revisions\" DROP CONSTRAINT \"FK_clinical_entry_revisions_changed_by\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entry_revisions\" DROP CONSTRAINT \"FK_clinical_entry_revisions_entry\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"clinical_entry_revisions\" DROP CONSTRAINT \"FK_clinical_entry_revisions_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"consultation_sales\" ADD CONSTRAINT \"FK_31e0f928ac8f062617c74cc1a3f\" FOREIGN KEY (\"branchId\") REFERENCES \"branches\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"consultation_sales\" ADD CONSTRAINT \"FK_7b818505c3c21c47181e94e67f3\" FOREIGN KEY (\"appointmentId\") REFERENCES \"appointments\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"consultation_sales\" ADD CONSTRAINT \"FK_ca84d29703278f1c552ad3ffc7e\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"consultation_sales\" DROP CONSTRAINT \"FK_consultation_sales_appointment\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"consultation_sales\" DROP CONSTRAINT \"FK_consultation_sales_branch\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"consultation_sales\" DROP CONSTRAINT \"FK_consultation_sales_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"conversations\" ADD CONSTRAINT \"FK_435caa451c49257f29be8e97090\" FOREIGN KEY (\"ai_mode_changed_by_id\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"conversations\" DROP CONSTRAINT \"FK_conversations_ai_mode_changed_by\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_segments\" ADD CONSTRAINT \"FK_06f6ef8a8eee7fc898a472aa555\" FOREIGN KEY (\"createdById\") REFERENCES \"users\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_segments\" ADD CONSTRAINT \"FK_81350f8ac6abf1e31278c0710a6\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_segments\" DROP CONSTRAINT \"FK_customer_segments_created_by\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"customer_segments\" DROP CONSTRAINT \"FK_customer_segments_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"email_suppressions\" ADD CONSTRAINT \"FK_cf37a6342d5fdfdd38b47cf4d05\" FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"email_suppressions\" DROP CONSTRAINT \"FK_email_suppressions_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"export_jobs\" ADD CONSTRAINT \"FK_a8f786cc4ef5974a6c879989ede\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"export_jobs\" ADD CONSTRAINT \"FK_e767fd60504a0921e270339df7d\" FOREIGN KEY (\"requestedById\") REFERENCES \"users\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"export_jobs\" DROP CONSTRAINT \"FK_export_jobs_requested_by\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"export_jobs\" DROP CONSTRAINT \"FK_export_jobs_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"in_app_notifications\" ADD CONSTRAINT \"FK_2869bdab2c99f07794bfc8ffb07\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"in_app_notifications\" ADD CONSTRAINT \"FK_bf243497b43cbb5d84f3bd2898f\" FOREIGN KEY (\"recipient_user_id\") REFERENCES \"users\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"in_app_notifications\" DROP CONSTRAINT \"FK_in_app_notifications_recipient\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"in_app_notifications\" DROP CONSTRAINT \"FK_in_app_notifications_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_conflicts\" ADD CONSTRAINT \"FK_78dcce686c96b756b9d674580b6\" FOREIGN KEY (\"connectionId\") REFERENCES \"integration_connections\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_conflicts\" ADD CONSTRAINT \"FK_872d54c72e7e666128787a3f587\" FOREIGN KEY (\"resolvedById\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_conflicts\" ADD CONSTRAINT \"FK_b402537e23720bcc6f51d23b307\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_conflicts\" DROP CONSTRAINT \"FK_integration_conflicts_connectionId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_conflicts\" DROP CONSTRAINT \"FK_integration_conflicts_resolvedById\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_conflicts\" DROP CONSTRAINT \"FK_integration_conflicts_tenantId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_connections\" ADD CONSTRAINT \"FK_7899ca089ef0b4af7ece58cc755\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_connections\" DROP CONSTRAINT \"FK_integration_connections_tenantId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_id_map\" ADD CONSTRAINT \"FK_06c00eac6fa296c717ef5e17589\" FOREIGN KEY (\"connectionId\") REFERENCES \"integration_connections\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_id_map\" ADD CONSTRAINT \"FK_ae06b50d99ae6ccfe01063a8d16\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_id_map\" DROP CONSTRAINT \"FK_integration_id_map_connectionId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_id_map\" DROP CONSTRAINT \"FK_integration_id_map_tenantId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_idempotency_keys\" ADD CONSTRAINT \"FK_4fb1580b98a770b5ef2f8dc8f74\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_idempotency_keys\" ADD CONSTRAINT \"FK_9b5af10afba4e85f191de246f96\" FOREIGN KEY (\"connectionId\") REFERENCES \"integration_connections\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_idempotency_keys\" DROP CONSTRAINT \"FK_integration_idem_connectionId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_idempotency_keys\" DROP CONSTRAINT \"FK_integration_idem_tenantId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_import_items\" ADD CONSTRAINT \"FK_243c2fc1d454ebce189332c8c7a\" FOREIGN KEY (\"jobId\") REFERENCES \"integration_import_jobs\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_import_items\" DROP CONSTRAINT \"FK_integration_import_items_jobId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_import_jobs\" ADD CONSTRAINT \"FK_331eb059d4ec660f8eadf283d3d\" FOREIGN KEY (\"connectionId\") REFERENCES \"integration_connections\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_import_jobs\" ADD CONSTRAINT \"FK_9fe3919c0d599b7ffbdb13209b7\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_import_jobs\" ADD CONSTRAINT \"FK_ce40d342b3541b7e38837a9722c\" FOREIGN KEY (\"requestedById\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_import_jobs\" DROP CONSTRAINT \"FK_integration_import_jobs_connectionId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_import_jobs\" DROP CONSTRAINT \"FK_integration_import_jobs_requestedById\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_import_jobs\" DROP CONSTRAINT \"FK_integration_import_jobs_tenantId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_inbound_events\" ADD CONSTRAINT \"FK_38b31351a366e690ae89017b755\" FOREIGN KEY (\"endpointId\") REFERENCES \"integration_webhook_endpoints\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_inbound_events\" ADD CONSTRAINT \"FK_504f2336583cfc0e06357e2e7ff\" FOREIGN KEY (\"connectionId\") REFERENCES \"integration_connections\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_inbound_events\" ADD CONSTRAINT \"FK_b84bf5c941d93e9c9cd25393d35\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_inbound_events\" DROP CONSTRAINT \"FK_integration_inbound_events_connectionId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_inbound_events\" DROP CONSTRAINT \"FK_integration_inbound_events_endpointId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_inbound_events\" DROP CONSTRAINT \"FK_integration_inbound_events_tenantId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_oauth_states\" ADD CONSTRAINT \"FK_006a6b68c6e3cc408dc86ad4029\" FOREIGN KEY (\"connectionId\") REFERENCES \"integration_connections\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_oauth_states\" ADD CONSTRAINT \"FK_5d12bb3fbed24d187ff4c6d1021\" FOREIGN KEY (\"initiatedById\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_oauth_states\" ADD CONSTRAINT \"FK_e31cd420bca118a875a90c08080\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_oauth_states\" DROP CONSTRAINT \"FK_integration_oauth_states_connectionId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_oauth_states\" DROP CONSTRAINT \"FK_integration_oauth_states_initiatedById\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_oauth_states\" DROP CONSTRAINT \"FK_integration_oauth_states_tenantId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_staff_provisioning\" ADD CONSTRAINT \"FK_1359ed369c3fd8e2d9927889cc2\" FOREIGN KEY (\"createdUserId\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_staff_provisioning\" ADD CONSTRAINT \"FK_5a22074f10e968e95d807e05ada\" FOREIGN KEY (\"staffProfileId\") REFERENCES \"staff_profiles\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_staff_provisioning\" ADD CONSTRAINT \"FK_6c0e2b284b1b0b5d4b9fa4e6d3c\" FOREIGN KEY (\"reviewedById\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_staff_provisioning\" ADD CONSTRAINT \"FK_9c5229e5bf48a3b26348489f8ed\" FOREIGN KEY (\"connectionId\") REFERENCES \"integration_connections\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_staff_provisioning\" ADD CONSTRAINT \"FK_e311fdc7b95c49a49a886b79fd9\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_staff_provisioning\" DROP CONSTRAINT \"FK_integration_staff_provisioning_connectionId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_staff_provisioning\" DROP CONSTRAINT \"FK_integration_staff_provisioning_createdUserId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_staff_provisioning\" DROP CONSTRAINT \"FK_integration_staff_provisioning_reviewedById\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_staff_provisioning\" DROP CONSTRAINT \"FK_integration_staff_provisioning_staffProfileId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_staff_provisioning\" DROP CONSTRAINT \"FK_integration_staff_provisioning_tenantId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_sync_jobs\" ADD CONSTRAINT \"FK_1943663609679fe07da56eb7345\" FOREIGN KEY (\"triggeredById\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_sync_jobs\" ADD CONSTRAINT \"FK_780b0096983c16af2569e287d51\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_sync_jobs\" ADD CONSTRAINT \"FK_79b65c8c2836b455f0980e84b22\" FOREIGN KEY (\"connectionId\") REFERENCES \"integration_connections\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_sync_jobs\" DROP CONSTRAINT \"FK_integration_sync_jobs_connectionId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_sync_jobs\" DROP CONSTRAINT \"FK_integration_sync_jobs_tenantId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_sync_jobs\" DROP CONSTRAINT \"FK_integration_sync_jobs_triggeredById\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_webhook_endpoints\" ADD CONSTRAINT \"FK_8c9867b764cb344c8c4830bf0d4\" FOREIGN KEY (\"connectionId\") REFERENCES \"integration_connections\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_webhook_endpoints\" ADD CONSTRAINT \"FK_e4a45ce9311f60e013561a3a0c0\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_webhook_endpoints\" DROP CONSTRAINT \"FK_integration_webhook_endpoints_connectionId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"integration_webhook_endpoints\" DROP CONSTRAINT \"FK_integration_webhook_endpoints_tenantId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"invoice_items\" ADD CONSTRAINT \"FK_e8af4023b5bfefa942b83773cbb\" FOREIGN KEY (\"serviceId\") REFERENCES \"services\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"invoice_items\" DROP CONSTRAINT \"FK_invoice_items_service\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"invoices\" ADD CONSTRAINT \"FK_1e60c34407bf8d83ae612cc079d\" FOREIGN KEY (\"branchId\") REFERENCES \"branches\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"invoices\" ADD CONSTRAINT \"FK_c45df314ecc55ebdbe803a2ed78\" FOREIGN KEY (\"staffId\") REFERENCES \"staff_profiles\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"invoices\" DROP CONSTRAINT \"FK_invoices_branch\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"invoices\" DROP CONSTRAINT \"FK_invoices_staff\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"merchant_accounts\" ADD CONSTRAINT \"FK_27f4395cace861693ce43087d34\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"merchant_accounts\" DROP CONSTRAINT \"merchant_accounts_tenantId_fkey\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"mfa_challenges\" ADD CONSTRAINT \"FK_1715663f6483821e6af6132b35b\" FOREIGN KEY (\"user_id\") REFERENCES \"users\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"mfa_challenges\" DROP CONSTRAINT \"FK_mfa_challenges_user\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"notification_preferences\" ADD CONSTRAINT \"FK_64c90edc7310c6be7c10c96f675\" FOREIGN KEY (\"user_id\") REFERENCES \"users\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"notification_preferences\" DROP CONSTRAINT \"FK_notification_preferences_user\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"nphies_evidence_reencryptions\" ADD CONSTRAINT \"FK_nphies_evidence_reencryptions_evidence\" FOREIGN KEY (\"evidence_id\", \"tenantId\") REFERENCES \"nphies_exchange_evidence\"(\"id\",\"tenantId\") ON DELETE RESTRICT ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"nphies_evidence_reencryptions\" DROP CONSTRAINT \"FK_nphies_evidence_reencryptions_evidence\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_action_links\" ADD CONSTRAINT \"FK_02089dfe4a364ad07d1a616eae9\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_action_links\" ADD CONSTRAINT \"FK_257308d16527fd1a0a611c068b7\" FOREIGN KEY (\"appointmentId\") REFERENCES \"appointments\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_action_links\" DROP CONSTRAINT \"FK_patient_action_links_appointment\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_action_links\" DROP CONSTRAINT \"FK_patient_action_links_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_customer_links\" ADD CONSTRAINT \"FK_9c060e3162e9f9cb0783aa140f4\" FOREIGN KEY (\"customerId\") REFERENCES \"customers\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_customer_links\" ADD CONSTRAINT \"FK_fe74989deadec7cf2b874368f6e\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_customer_links\" DROP CONSTRAINT \"FK_patient_customer_links_customer\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"patient_customer_links\" DROP CONSTRAINT \"FK_patient_customer_links_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"payments\" ADD CONSTRAINT \"FK_43d19956aeab008b49e0804c145\" FOREIGN KEY (\"invoiceId\") REFERENCES \"invoices\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"payments\" DROP CONSTRAINT \"FK_payments_invoice\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" ADD CONSTRAINT \"FK_009d7f9e9207184a263154cb90b\" FOREIGN KEY (\"calledById\") REFERENCES \"users\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" ADD CONSTRAINT \"FK_1eab7eb7b74aa2b79f48077ed4f\" FOREIGN KEY (\"appointmentId\") REFERENCES \"appointments\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" ADD CONSTRAINT \"FK_27b059ea24431ddbf333440e49c\" FOREIGN KEY (\"branchId\") REFERENCES \"branches\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" ADD CONSTRAINT \"FK_5e1b322b4198f9ebf83527ef5a5\" FOREIGN KEY (\"staffId\") REFERENCES \"staff_profiles\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" ADD CONSTRAINT \"FK_5e7d1094b3adbef7b5153b42b0e\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" ADD CONSTRAINT \"FK_939cc5c729e314fc372a1461f61\" FOREIGN KEY (\"customerId\") REFERENCES \"customers\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" DROP CONSTRAINT \"FK_queue_entries_appointment\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" DROP CONSTRAINT \"FK_queue_entries_branch\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" DROP CONSTRAINT \"FK_queue_entries_called_by\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" DROP CONSTRAINT \"FK_queue_entries_customer\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" DROP CONSTRAINT \"FK_queue_entries_staff\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_entries\" DROP CONSTRAINT \"FK_queue_entries_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_pending_resolutions\" ADD CONSTRAINT \"FK_1168a13e6473c060d9df073f6fe\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_pending_resolutions\" ADD CONSTRAINT \"FK_173717a27df4f1a42eab610fa80\" FOREIGN KEY (\"appointmentId\") REFERENCES \"appointments\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_pending_resolutions\" ADD CONSTRAINT \"FK_9af55a4debc04ef6c17e048db63\" FOREIGN KEY (\"resolved_by_id\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_pending_resolutions\" DROP CONSTRAINT \"FK_queue_pending_resolutions_appointment\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_pending_resolutions\" DROP CONSTRAINT \"FK_queue_pending_resolutions_resolved_by\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"queue_pending_resolutions\" DROP CONSTRAINT \"FK_queue_pending_resolutions_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_catalog\" ADD CONSTRAINT \"FK_f176ffd97857d35e8cc4f4804ef\" FOREIGN KEY (\"updatedById\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_catalog\" DROP CONSTRAINT \"FK_resource_price_catalog_updated_by\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_change_events\" ADD CONSTRAINT \"FK_3af58db715d860d3a0bfa7d0f6b\" FOREIGN KEY (\"catalogItemId\") REFERENCES \"resource_price_catalog\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_change_events\" ADD CONSTRAINT \"FK_a30ff34d379f08cb1915141d87f\" FOREIGN KEY (\"actorId\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_change_events\" DROP CONSTRAINT \"FK_resource_price_change_events_actor\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_change_events\" DROP CONSTRAINT \"FK_resource_price_change_events_catalog_item\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_packages\" ADD CONSTRAINT \"FK_bb16a7f797a071b72942efcc490\" FOREIGN KEY (\"updatedById\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_packages\" ADD CONSTRAINT \"FK_df37fdc5c7f6640949cc3ff987e\" FOREIGN KEY (\"catalogItemId\") REFERENCES \"resource_price_catalog\"(\"id\") ON DELETE RESTRICT ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_packages\" DROP CONSTRAINT \"FK_resource_price_packages_catalog\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_packages\" DROP CONSTRAINT \"FK_resource_price_packages_updated_by\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_purchases\" ADD CONSTRAINT \"FK_11232b46d382d014496cb4b5179\" FOREIGN KEY (\"catalogItemId\") REFERENCES \"resource_price_catalog\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_purchases\" ADD CONSTRAINT \"FK_17d1362107d5be64dec0ad4d7c8\" FOREIGN KEY (\"packageId\") REFERENCES \"resource_price_packages\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_purchases\" ADD CONSTRAINT \"FK_268698d1ed9344e3ca99a0a5309\" FOREIGN KEY (\"purchasedById\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_purchases\" ADD CONSTRAINT \"FK_95da6987ec9af82b7d904869fc5\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_purchases\" ADD CONSTRAINT \"FK_c931595f5a8f00f95793b26372f\" FOREIGN KEY (\"paymentId\") REFERENCES \"payments\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_purchases\" DROP CONSTRAINT \"FK_resource_purchases_catalog_item\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_purchases\" DROP CONSTRAINT \"FK_resource_purchases_package\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_purchases\" DROP CONSTRAINT \"FK_resource_purchases_payment\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_purchases\" DROP CONSTRAINT \"FK_resource_purchases_purchased_by\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_purchases\" DROP CONSTRAINT \"FK_resource_purchases_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"scheduled_notifications\" ADD CONSTRAINT \"FK_8e0b790356fde84fa0c46836f14\" FOREIGN KEY (\"notification_rule_id\") REFERENCES \"notification_rules\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"scheduled_notifications\" DROP CONSTRAINT \"FK_scheduled_notifications_rule\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"services\" ADD CONSTRAINT \"FK_ca86ab264854aad267673f10135\" FOREIGN KEY (\"specialtyId\") REFERENCES \"specialties\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"services\" DROP CONSTRAINT \"FK_services_specialty\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"staff_specialties\" ADD CONSTRAINT \"FK_82d8f09d45a0a3677c83ff65410\" FOREIGN KEY (\"staffId\") REFERENCES \"staff_profiles\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"staff_specialties\" ADD CONSTRAINT \"FK_a00158a5b7d8efa5224a7655bf5\" FOREIGN KEY (\"specialtyId\") REFERENCES \"specialties\"(\"id\") ON DELETE RESTRICT ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"staff_specialties\" ADD CONSTRAINT \"FK_b01b18be77f0e77f9502c0c1457\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"staff_specialties\" DROP CONSTRAINT \"FK_staff_specialties_specialty\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"staff_specialties\" DROP CONSTRAINT \"FK_staff_specialties_staff\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"staff_specialties\" DROP CONSTRAINT \"FK_staff_specialties_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"staff_targets\" ADD CONSTRAINT \"FK_86d2da0f8e2005d3d3f1a81a5de\" FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"staff_targets\" ADD CONSTRAINT \"FK_916a7290505918e0f730ed62c50\" FOREIGN KEY (\"staff_id\") REFERENCES \"staff_profiles\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"staff_targets\" DROP CONSTRAINT \"FK_staff_targets_staff\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"staff_targets\" DROP CONSTRAINT \"FK_staff_targets_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"support_ticket_events\" ADD CONSTRAINT \"FK_2d910795e7c54d7c2a6c239428c\" FOREIGN KEY (\"ticketId\") REFERENCES \"support_tickets\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"support_ticket_events\" ADD CONSTRAINT \"FK_6f6952689aa5a604795c87a471f\" FOREIGN KEY (\"actorId\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"support_ticket_events\" DROP CONSTRAINT \"FK_support_ticket_events_actor\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"support_ticket_events\" DROP CONSTRAINT \"FK_support_ticket_events_ticket\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"support_tickets\" ADD CONSTRAINT \"FK_7f39d4242941c82c75c939c7e0c\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"support_tickets\" ADD CONSTRAINT \"FK_ea7348121f2348f83567bcb0696\" FOREIGN KEY (\"createdById\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"support_tickets\" DROP CONSTRAINT \"FK_support_tickets_created_by\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"support_tickets\" DROP CONSTRAINT \"FK_support_tickets_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_specialties\" ADD CONSTRAINT \"FK_8a3389ac5e8a945a4fc2185a0e7\" FOREIGN KEY (\"specialtyId\") REFERENCES \"specialties\"(\"id\") ON DELETE RESTRICT ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_specialties\" ADD CONSTRAINT \"FK_ddbfe270a8ff289122310a1d841\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_specialties\" DROP CONSTRAINT \"FK_tenant_specialties_specialty\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_specialties\" DROP CONSTRAINT \"FK_tenant_specialties_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_targets\" ADD CONSTRAINT \"FK_adc19876748a2c585844383b7df\" FOREIGN KEY (\"tenant_id\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_targets\" ADD CONSTRAINT \"FK_fa8f9c088e6f4a8a93ef686f2e7\" FOREIGN KEY (\"branch_id\") REFERENCES \"branches\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_targets\" DROP CONSTRAINT \"FK_tenant_targets_branch\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_targets\" DROP CONSTRAINT \"FK_tenant_targets_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_usage_limit_overrides\" ADD CONSTRAINT \"FK_4397874cc14d9a517c6a2a68fdd\" FOREIGN KEY (\"grantedById\") REFERENCES \"users\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_usage_limit_overrides\" ADD CONSTRAINT \"FK_55461e54e3c377f2f7c66b545e2\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_usage_limit_overrides\" ADD CONSTRAINT \"FK_d92c04213e1553e9b181fc07460\" FOREIGN KEY (\"sourceRequestId\") REFERENCES \"billing_upgrade_requests\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_usage_limit_overrides\" DROP CONSTRAINT \"FK_tenant_usage_limit_overrides_granted_by\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_usage_limit_overrides\" DROP CONSTRAINT \"FK_tenant_usage_limit_overrides_source_request\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_usage_limit_overrides\" DROP CONSTRAINT \"FK_tenant_usage_limit_overrides_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"user_mfa_recovery_codes\" ADD CONSTRAINT \"FK_b3d901234f33f00af023db83d53\" FOREIGN KEY (\"user_id\") REFERENCES \"users\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"user_mfa_recovery_codes\" DROP CONSTRAINT \"FK_user_mfa_recovery_user\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"user_mfa\" ADD CONSTRAINT \"FK_a3db12d521d7b1f7d17c71e465a\" FOREIGN KEY (\"user_id\") REFERENCES \"users\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"user_mfa\" DROP CONSTRAINT \"FK_user_mfa_user\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_entries\" ADD CONSTRAINT \"FK_8513bd2b5c5c37e2d3f4a31df89\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_entries\" ADD CONSTRAINT \"FK_964b9998035c7bb893856f4a511\" FOREIGN KEY (\"preferredStaffId\") REFERENCES \"staff_profiles\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_entries\" ADD CONSTRAINT \"FK_b43c46bee8c7998940b4ca7c647\" FOREIGN KEY (\"serviceId\") REFERENCES \"services\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_entries\" ADD CONSTRAINT \"FK_b9e9cea9dee1885721ca8a00e41\" FOREIGN KEY (\"preferredBranchId\") REFERENCES \"branches\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_entries\" ADD CONSTRAINT \"FK_f78a6db52b24e00c423d50b582e\" FOREIGN KEY (\"customerId\") REFERENCES \"customers\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_entries\" DROP CONSTRAINT \"FK_waitlist_entries_customer\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_entries\" DROP CONSTRAINT \"FK_waitlist_entries_preferred_branch\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_entries\" DROP CONSTRAINT \"FK_waitlist_entries_preferred_staff\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_entries\" DROP CONSTRAINT \"FK_waitlist_entries_service\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_entries\" DROP CONSTRAINT \"FK_waitlist_entries_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_offers\" ADD CONSTRAINT \"FK_55a7d6862e7847943f06352e31e\" FOREIGN KEY (\"entryId\") REFERENCES \"waitlist_entries\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_offers\" ADD CONSTRAINT \"FK_6fd0e9cf1375803e424d85d92f5\" FOREIGN KEY (\"branchId\") REFERENCES \"branches\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_offers\" ADD CONSTRAINT \"FK_a75092315e3bb3b3fedb75cdff8\" FOREIGN KEY (\"appointmentId\") REFERENCES \"appointments\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_offers\" ADD CONSTRAINT \"FK_b696aaa3240e672233c56e3d885\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_offers\" ADD CONSTRAINT \"FK_f863d3189f29b47242b196b3c8c\" FOREIGN KEY (\"staffId\") REFERENCES \"staff_profiles\"(\"id\") ON DELETE NO ACTION ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_offers\" DROP CONSTRAINT \"FK_waitlist_offers_appointment\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_offers\" DROP CONSTRAINT \"FK_waitlist_offers_branch\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_offers\" DROP CONSTRAINT \"FK_waitlist_offers_entry\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_offers\" DROP CONSTRAINT \"FK_waitlist_offers_staff\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"waitlist_offers\" DROP CONSTRAINT \"FK_waitlist_offers_tenant\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"webhook_deliveries\" ADD CONSTRAINT \"FK_cee6102fdb2f2a57d18324903a5\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"webhook_deliveries\" ADD CONSTRAINT \"FK_e4dca936b75c3f9d0d38ff18457\" FOREIGN KEY (\"webhookEndpointId\") REFERENCES \"webhook_endpoints\"(\"id\") ON DELETE SET NULL ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"webhook_deliveries\" DROP CONSTRAINT \"FK_webhook_deliveries_tenantId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"webhook_deliveries\" DROP CONSTRAINT \"FK_webhook_deliveries_webhookEndpointId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"webhook_endpoints\" ADD CONSTRAINT \"FK_e82953082c6d29f833fe458b14c\" FOREIGN KEY (\"tenantId\") REFERENCES \"tenants\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"webhook_endpoints\" DROP CONSTRAINT \"FK_webhook_endpoints_tenantId\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"workflow_runs\" ADD CONSTRAINT \"FK_986cbc17e1a918a606cdc4be142\" FOREIGN KEY (\"workflowId\") REFERENCES \"workflows\"(\"id\") ON DELETE CASCADE ON UPDATE NO ACTION",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "ALTER TABLE \"workflow_runs\" DROP CONSTRAINT \"FK_workflow_runs_workflow\"",
+   "category": "NAMING_ONLY_FK"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_02526d1f6acb4601ed92fb7e57\" ON \"billing_upgrade_requests\" (\"tenantId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_048231943b356dacf23cb418b8\" ON \"verification_audit_logs\" (\"tenant_id\", \"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_0519d95f5e5e60fe874d701dc7\" ON \"resource_purchases\" (\"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_1456db417d2c88030dd5810b7f\" ON \"resource_price_change_events\" (\"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_1715663f6483821e6af6132b35\" ON \"mfa_challenges\" (\"user_id\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_18f2c35ba2fd17905cf2c12822\" ON \"mfa_challenges\" (\"expires_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_225c928d4fb8f779f5d337f7d4\" ON \"email_logs\" (\"status\", \"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_26fa50e5f50f030087d8f99c32\" ON \"webhook_deliveries\" (\"webhookEndpointId\", \"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_2d910795e7c54d7c2a6c239428\" ON \"support_ticket_events\" (\"ticketId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_301a0d30740befe8d9b07ef0c5\" ON \"appointment_cancellations\" (\"appointmentId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_3af58db715d860d3a0bfa7d0f6\" ON \"resource_price_change_events\" (\"catalogItemId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_40e6166323455bce520b11f670\" ON \"campaign_runs\" (\"tenantId\", \"campaignId\", \"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_41ad284e86a5bffcfbdc7ff243\" ON \"usage_report_schedules\" (\"is_active\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_43aac4771312ac794c2954f6e1\" ON \"appointments\" (\"tenantId\", \"start_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_493501a045c9b57addac3fef3a\" ON \"support_ticket_events\" (\"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_4c0d50bb04cf7976e922b5781d\" ON \"customers\" (\"tenantId\", \"phone\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_5260c7f166cd8b8e65a034f514\" ON \"ai_execution_metrics\" (\"ai_conversation_id\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_52b5e421e13f674c6218ca204d\" ON \"webhook_deliveries\" (\"tenantId\", \"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_55461e54e3c377f2f7c66b545e\" ON \"tenant_usage_limit_overrides\" (\"tenantId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_554ea3110329dc73faf3e5a76a\" ON \"billing_upgrade_requests\" (\"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_6a1eb29e4c0df861ef2893e406\" ON \"appointments\" (\"branchId\", \"status\", \"start_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_7848ab97e1ac9dddf781103de5\" ON \"payments\" (\"paid_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_7899ca089ef0b4af7ece58cc75\" ON \"integration_connections\" (\"tenantId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_7bbc89f0109d9d6b7902dfeeef\" ON \"appointment_reschedules\" (\"appointmentId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_7e40d530e6754955640f966d91\" ON \"workflows\" (\"trigger_event\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_7f39d4242941c82c75c939c7e0\" ON \"support_tickets\" (\"tenantId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_82013b41f4246f8f0c432bf55a\" ON \"support_tickets\" (\"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_8a3389ac5e8a945a4fc2185a0e\" ON \"tenant_specialties\" (\"specialtyId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_8c2e1ec6cf6456d519dcef5bd8\" ON \"ai_memories\" (\"tenantId\", \"customer_id\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_90213a20c94916e46cd2131364\" ON \"payments\" (\"appointmentId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_986cbc17e1a918a606cdc4be14\" ON \"workflow_runs\" (\"workflowId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_9eaf6f5c87b8f71872b1bffc95\" ON \"email_logs\" (\"tenant_id\", \"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_9f2883f8faa2ffaff56e0989c7\" ON \"whatsapp_webhooks\" (\"tenantId\", \"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_a00158a5b7d8efa5224a7655bf\" ON \"staff_specialties\" (\"specialtyId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_a5d6277b53ff29474fa0510a9e\" ON \"ai_execution_metrics\" (\"correlation_id\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_af873188d7ca4d42631b94a4d4\" ON \"specialties\" (\"is_active\", \"sort_order\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_b3d901234f33f00af023db83d5\" ON \"user_mfa_recovery_codes\" (\"user_id\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_ca86ab264854aad267673f1013\" ON \"services\" (\"specialtyId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_clinical_access_logs_customer\" ON \"clinical_access_logs\" (\"tenantId\", \"customerId\", \"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_clinical_encounters_timeline\" ON \"clinical_encounters\" (\"tenantId\", \"customerId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_clinical_entries_kind\" ON \"clinical_entries\" (\"tenantId\", \"customerId\", \"kind\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_clinical_entries_timeline\" ON \"clinical_entries\" (\"tenantId\", \"customerId\", \"recorded_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_clinical_entry_revisions_entry\" ON \"clinical_entry_revisions\" (\"entryId\", \"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_d400d7e470e962a3fb913bdc7a\" ON \"appointment_status_logs\" (\"appointmentId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_d65b6c8dca93b9d207f5f582b8\" ON \"campaigns\" (\"tenantId\", \"lifecycle\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_d9f6f57a62f3b6be6f7e8b999e\" ON \"billing_upgrade_requests\" (\"status\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_dd61324057463c8fe8e27d4adb\" ON \"billing_upgrade_request_events\" (\"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_e2404276b874581ef88cb7d167\" ON \"campaign_runs\" (\"execution\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_e6c70753e072adbd25ea521c89\" ON \"appointment_services\" (\"serviceId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_e82953082c6d29f833fe458b14\" ON \"webhook_endpoints\" (\"tenantId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_f7ff2cc948a8dcba27426462e1\" ON \"admin_notifications\" (\"is_read\", \"created_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_fccb0f6f837306326613f7201a\" ON \"billing_upgrade_request_events\" (\"requestId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_patient_action_links_appointment_purpose\" ON \"patient_action_links\" (\"appointmentId\", \"purpose\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_queue_entries_appointment_arrived\" ON \"queue_entries\" (\"tenantId\", \"appointmentId\") WHERE \"arrived_at\" IS NOT NULL",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_queue_entries_live\" ON \"queue_entries\" (\"tenantId\", \"branchId\", \"business_date\", \"state\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_queue_entries_staff\" ON \"queue_entries\" (\"tenantId\", \"branchId\", \"business_date\", \"staffId\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_waitlist_entries_dup_lookup\" ON \"waitlist_entries\" (\"tenantId\", \"customerId\", \"serviceId\", \"state\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_waitlist_entries_expiry\" ON \"waitlist_entries\" (\"tenantId\", \"state\", \"expires_at\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_waitlist_entries_match\" ON \"waitlist_entries\" (\"tenantId\", \"serviceId\", \"state\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_waitlist_offers_entry_state\" ON \"waitlist_offers\" (\"entryId\", \"state\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE INDEX \"IDX_waitlist_offers_expiry\" ON \"waitlist_offers\" (\"tenantId\", \"state\", \"responds_by\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE UNIQUE INDEX \"IDX_1a7b47099f7f9185e8869f42d8\" ON \"feature_definitions\" (\"feature_key\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE UNIQUE INDEX \"IDX_27bc711a89a033d5318df5e020\" ON \"support_tickets\" (\"ticket_number\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE UNIQUE INDEX \"IDX_34e9ffce289c74b1ebc3a1faf3\" ON \"email_logs\" (\"idempotency_key\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE UNIQUE INDEX \"IDX_4220fb0edd652faf395a40df59\" ON \"customer_segments\" (\"tenantId\", \"name\") WHERE \"deleted_at\" IS NULL",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE UNIQUE INDEX \"IDX_ce3ee439834cb618d55e009e08\" ON \"customers\" (\"tenantId\", \"national_id\") WHERE \"national_id\" IS NOT NULL AND \"deleted_at\" IS NULL",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE UNIQUE INDEX \"IDX_fbd833f031b18a738d3fb881ea\" ON \"customers\" (\"tenantId\", \"email\") WHERE \"deleted_at\" IS NULL",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE UNIQUE INDEX \"UQ_nphies_evidence_reencryptions_evidence\" ON \"nphies_evidence_reencryptions\" (\"evidence_id\")",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE UNIQUE INDEX \"UQ_queue_entries_appointment_live\" ON \"queue_entries\" (\"tenantId\", \"appointmentId\") WHERE \"state\" NOT IN ('COMPLETED', 'CANCELLED', 'NO_SHOW')",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE UNIQUE INDEX \"UQ_waitlist_entries_active_dup\" ON \"waitlist_entries\" (\"tenantId\", \"customerId\", \"serviceId\") WHERE \"state\" IN ('WAITING', 'OFFERED')",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "CREATE UNIQUE INDEX \"UQ_waitlist_offers_entry_pending_slot\" ON \"waitlist_offers\" (\"entryId\", \"start_at\") WHERE \"state\" = 'PENDING'",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_admin_notif_read_created\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_ai_memories_tenant_customer\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_aiexec_conv\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_aiexec_correlation\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_appointments_tenant_start_at\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_billing_upgrade_request_events_created_at\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_billing_upgrade_request_events_request\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_billing_upgrade_requests_created_at\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_billing_upgrade_requests_status\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_billing_upgrade_requests_tenant\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_campaign_runs_execution\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_campaign_runs_tenant_campaign_created\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_campaigns_tenant_lifecycle\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_clinical_access_logs_customer\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_clinical_encounters_timeline\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_clinical_entries_kind\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_clinical_entries_timeline\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_clinical_entry_revisions_entry\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_customers_tenant_phone\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_email_logs_status_created\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_email_logs_tenant_created\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_mfa_challenges_expires\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_mfa_challenges_user\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_patient_action_links_appointment_purpose\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_payments_appointment\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_payments_paid_at\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_queue_entries_appointment_arrived\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_queue_entries_live\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_queue_entries_staff\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_resource_price_change_events_catalog_item\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_resource_price_change_events_created_at\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_resource_purchases_created_at\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_services_specialty\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_specialties_active_sort\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_staff_specialties_specialty\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_support_ticket_events_created_at\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_support_ticket_events_ticket\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_support_tickets_created_at\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_support_tickets_tenant\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_tenant_specialties_specialty\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_tenant_usage_limit_overrides_tenant\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_usage_report_schedules_active\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_user_mfa_recovery_user\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_verif_audit_tenant_created\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_waitlist_entries_dup_lookup\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_waitlist_entries_expiry\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_waitlist_entries_match\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_waitlist_offers_entry_state\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_waitlist_offers_expiry\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_whatsapp_webhook_tenant_created\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_workflow_runs_workflow\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IDX_workflows_trigger\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_appointments_branch_status_start\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_appt_cancellations_appointment\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_appt_reschedules_appointment\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_appt_services_service\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_appt_status_logs_appointment\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_integration_connections_tenantId\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_webhook_deliveries_endpointId_created\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_webhook_deliveries_tenantId_created\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"IX_webhook_endpoints_tenantId\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_customer_segments_tenant_name_live\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_customers_tenant_email\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_customers_tenant_national_id\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_email_logs_idempotency\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_feature_definitions_key\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_queue_entries_appointment_live\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_waitlist_entries_active_dup\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_waitlist_offers_entry_pending_slot\"",
+   "category": "NAMING_ONLY_INDEX"
+  },
+  {
+   "sql": "ALTER TABLE \"campaign_recipients\" ADD CONSTRAINT \"UQ_90a88c8e3585fdf5d42baf55e9d\" UNIQUE (\"provider_ref\")",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"campaign_recipients\" ADD CONSTRAINT \"uq_recipient_run_customer\" UNIQUE (\"runId\", \"customerId\")",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"feature_dependencies\" ADD CONSTRAINT \"UQ_b6213489172d930aad1af693ffd\" UNIQUE (\"feature_key\", \"requires_key\")",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"feature_dependencies\" DROP CONSTRAINT \"UQ_feature_deps_key_req\"",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"feature_plans\" ADD CONSTRAINT \"UQ_e4c1b11db1f065439463f2f1cf2\" UNIQUE (\"feature_key\", \"plan_id\")",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"feature_plans\" DROP CONSTRAINT \"UQ_feature_plans_key_plan\"",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"notification_preferences\" ADD CONSTRAINT \"UQ_notification_preferences_user_category\" UNIQUE (\"user_id\", \"category\")",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"nphies_evidence_reencryptions\" DROP CONSTRAINT \"UQ_nphies_evidence_reencryptions_evidence\"",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"resource_price_catalog\" ADD CONSTRAINT \"UQ_0310657f4cc6599648498c390e5\" UNIQUE (\"item_key\")",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"scheduled_notifications\" ADD CONSTRAINT \"UQ_7c6e2a78ea61f45fdcb94e54a2c\" UNIQUE (\"provider_ref\")",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"services\" ADD CONSTRAINT \"UQ_services_tenant_public_slug\" UNIQUE (\"tenantId\", \"public_slug\")",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"staff_profiles\" ADD CONSTRAINT \"UQ_29b6e82790fdecec5b926c82074\" UNIQUE (\"public_slug\")",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"staff_specialties\" ADD CONSTRAINT \"UQ_320c86fd6f4e92ded274db8caab\" UNIQUE (\"staffId\", \"specialtyId\")",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"staff_specialties\" DROP CONSTRAINT \"UQ_staff_specialties_staff_specialty\"",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"subscription_usage\" ADD CONSTRAINT \"UQ_ae1768ded35ab90427e2a213808\" UNIQUE (\"subscription_id\", \"period_month\")",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"subscription_usage\" DROP CONSTRAINT \"UQ_ae1768ded35ab90427e2a213808\"",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"support_tickets\" DROP CONSTRAINT \"UQ_support_tickets_ticket_number\"",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_specialties\" ADD CONSTRAINT \"UQ_90fc96d00e5e92e085449640423\" UNIQUE (\"tenantId\", \"specialtyId\")",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "ALTER TABLE \"tenant_specialties\" DROP CONSTRAINT \"UQ_tenant_specialties_tenant_specialty\"",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_notification_preferences_user_category\"",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"uq_recipient_run_customer\"",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_resource_price_catalog_item_key\"",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_services_tenant_public_slug\"",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_staff_profiles_public_slug\"",
+   "category": "NAMING_OR_KIND_ONLY_UNIQUE"
+  }
+ ]
+}

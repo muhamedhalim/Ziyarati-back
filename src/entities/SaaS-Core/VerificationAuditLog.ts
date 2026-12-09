@@ -20,7 +20,8 @@ export class VerificationAuditLog {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @Index()
+  // Single-column index retired (audit R-09a, migration 1730192500000): the
+  // class-level (tenant_id, created_at) index serves it.
   @Column({ type: 'uuid' })
   tenant_id!: string;
 

@@ -1,0 +1,11 @@
+-- Catalog snapshot (READ-ONLY) consumed by synthetic-index-dataset.py. Run against a database
+-- built from migrations (never Production): psql -At -f synthetic-index-catalog.sql > catalog.json
+select json_build_object(
+ 'columns', (select json_agg(json_build_object('t',c.table_name,'c',c.column_name,'type',c.data_type,'udt',c.udt_name,'null',c.is_nullable='YES','def',c.column_default,'len',c.character_maximum_length,'ord',c.ordinal_position) order by c.table_name,c.ordinal_position) from information_schema.columns c where c.table_schema='public'),
+ 'enums', (select json_object_agg(t.typname, (select json_agg(e.enumlabel order by e.enumsortorder) from pg_enum e where e.enumtypid=t.oid)) from pg_type t where t.typtype='e'),
+ 'fks', (select json_agg(json_build_object('t',cl.relname,'name',con.conname,'cols',(select json_agg(a.attname order by k.o) from unnest(con.conkey) with ordinality k(n,o) join pg_attribute a on a.attrelid=con.conrelid and a.attnum=k.n),'rt',rc.relname,'rcols',(select json_agg(a.attname order by k.o) from unnest(con.confkey) with ordinality k(n,o) join pg_attribute a on a.attrelid=con.confrelid and a.attnum=k.n),'del',con.confdeltype)) from pg_constraint con join pg_class cl on cl.oid=con.conrelid join pg_class rc on rc.oid=con.confrelid where con.contype='f'),
+ 'checks', (select json_agg(json_build_object('t',cl.relname,'name',con.conname,'def',pg_get_constraintdef(con.oid))) from pg_constraint con join pg_class cl on cl.oid=con.conrelid join pg_namespace n on n.oid=cl.relnamespace where con.contype in ('c','x') and n.nspname='public'),
+ 'uniques', (select json_agg(json_build_object('t',ct.relname,'name',ci.relname,'def',pg_get_indexdef(i.indexrelid))) from pg_index i join pg_class ci on ci.oid=i.indexrelid join pg_class ct on ct.oid=i.indrelid join pg_namespace n on n.oid=ct.relnamespace where i.indisunique and not i.indisprimary and n.nspname='public'),
+ 'triggers', (select json_agg(json_build_object('t',c.relname,'name',tg.tgname,'def',pg_get_triggerdef(tg.oid))) from pg_trigger tg join pg_class c on c.oid=tg.tgrelid join pg_namespace n on n.oid=c.relnamespace where not tg.tgisinternal and n.nspname='public'),
+ 'rows', (select json_object_agg(relname, n_live_tup) from pg_stat_user_tables)
+);

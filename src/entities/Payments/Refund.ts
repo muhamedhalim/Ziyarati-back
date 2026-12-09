@@ -15,7 +15,8 @@ import { User } from '../Auth&RBAC/User';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
 
 // GAP-44: refund lookups by payment and the cascade from `payments` scan this FK.
-@Index('IDX_refunds_payment', ['payment'])
+// IDX_refunds_payment retired (audit R-06, migration 1730192300000): served by
+// idx_refund_payment_status (paymentId, status).
 // Refunds by the period they completed in (migration RefundCompletedAtInvoiceBalance).
 @Index('IDX_refunds_completed_at', ['tenant', 'completed_at'], {
   where: `"status" = 'SUCCEEDED'`,

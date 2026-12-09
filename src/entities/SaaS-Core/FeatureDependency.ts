@@ -3,7 +3,6 @@ import {
   PrimaryGeneratedColumn,
   Column,
   Unique,
-  Index,
   CreateDateColumn,
 } from 'typeorm';
 
@@ -18,7 +17,7 @@ export class FeatureDependency {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @Index()
+  // Single-column index retired (audit R-09i): the unique (feature_key, requires_key) serves it.
   @Column()
   feature_key!: string;
 

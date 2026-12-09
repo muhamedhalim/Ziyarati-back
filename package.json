@@ -30,6 +30,7 @@
     "ai-knowledge:upgrade-templates": "node dist/src/ai-knowledge-template-upgrade-run.js",
     "storage:ledger": "node dist/src/storage-ledger.js",
     "migration:verify": "ts-node -r tsconfig-paths/register scripts/verify-migrations.ts",
+    "schema:drift-check": "ts-node -r tsconfig-paths/register scripts/schema-drift-check.ts",
     "start:worker:dev": "ts-node -r tsconfig-paths/register src/worker.ts",
     "dev": "concurrently -n api,worker -c blue,green \"npm:start:dev\" \"npm:start:worker:dev\"",
     "dev:prod-build": "concurrently -n api,worker -c blue,green \"npm:start:prod\" \"npm:start:worker\"",

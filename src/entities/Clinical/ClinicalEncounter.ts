@@ -24,6 +24,10 @@ import { User } from '../Auth&RBAC/User';
  */
 @Entity('clinical_encounters')
 @Index('IDX_clinical_encounters_timeline', ['tenant', 'customer'])
+// Appointment-delete FK check (tenant offboarding), audit M-11.
+@Index('IDX_clinical_encounters_appointment_fk', ['appointment'], {
+  where: '"appointmentId" IS NOT NULL',
+})
 // One encounter per appointment (queue clinical popup finds-or-creates it).
 // It also serves every (tenant, appointment) lookup, because `appointmentId = $n`
 // implies the predicate. The non-unique twin was retired (indexing audit R-08,

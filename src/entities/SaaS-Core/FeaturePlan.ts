@@ -3,7 +3,6 @@ import {
   PrimaryGeneratedColumn,
   Column,
   Unique,
-  Index,
   CreateDateColumn,
 } from 'typeorm';
 
@@ -20,7 +19,7 @@ export class FeaturePlan {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @Index()
+  // Single-column index retired (audit R-09j): the unique (feature_key, plan_id) serves it.
   @Column()
   feature_key!: string;
 

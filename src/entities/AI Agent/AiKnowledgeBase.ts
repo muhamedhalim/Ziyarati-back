@@ -11,7 +11,8 @@ import { AiAgent } from './AiAgent';
 import { Tenant } from '../SaaS-Core/Tenant';
 
 @Entity('ai_knowledge_bases')
-@Index(['tenant', 'agent'])
+// (tenantId, agentId) retired (audit R-09f, migration 1730192500000): the first
+// two keys of the unique below are plain columns and serve it.
 // The migration uses an equivalent COALESCE(source_id, nil-uuid) expression so
 // NULL/manual sources are also race-safe under PostgreSQL uniqueness rules.
 @Index(['tenant', 'agent', 'source_id', 'content_hash'], { unique: true })

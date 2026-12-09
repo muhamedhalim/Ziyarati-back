@@ -31,15 +31,17 @@ export class AiExecutionMetric {
   @Column({ type: 'uuid', nullable: true })
   ai_conversation_id?: string;
 
-  @Index()
+  // No standalone index (audit R-10, migration 1730192600000): no reader filters
+  // on channel alone; tenant analytics use idx_ai_metrics_attribution.
   @Column({ length: 20 })
   channel!: string;
 
-  @Index()
+  // No standalone index (audit R-10): only whole-table GROUP BY model reads it.
   @Column({ length: 60 })
   model!: string;
 
-  @Index()
+  // No standalone index: it was declared here but never created by any migration
+  // (D-01 drift); feature is the 2nd key of idx_ai_metrics_attribution.
   @Column({ length: 80, default: 'chat' })
   feature!: string;
 
@@ -169,7 +171,7 @@ export class AiExecutionMetric {
    * Nullable only for rows written before this column existed; every new row
    * carries a value (the resolver always returns one).
    */
-  @Index()
+  // No index (audit R-10, migration 1730192600000): no query filters on it.
   @Column({ type: 'varchar', length: 40, nullable: true })
   processing_mode?: string | null;
 

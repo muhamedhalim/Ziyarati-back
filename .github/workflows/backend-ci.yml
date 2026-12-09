@@ -304,6 +304,12 @@ jobs:
       - name: AI vector schema exists after the migration chain (extension, ai_kb_embeddings, indexes)
         run: node scripts/ci/require-pgvector.js post
 
+      # D-01 (database indexing audit): entity metadata vs the migration-built schema.
+      # Read-only against the just-provisioned CI database; fails on drift that is not in the
+      # reviewed baseline (scripts/schema-drift-baseline.json) and on stale baseline entries.
+      - name: Schema drift gate (entities vs migrations)
+        run: npm run schema:drift-check
+
       - name: Integration tests (real Postgres/Redis; test/integration/*.int-spec.ts)
         run: npm run test:integration -- --testPathIgnorePatterns "redis-resilience"
 

@@ -35,13 +35,22 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/** The text of `up()`: from `up(` to `down(` when down follows, else to the end. */
+/**
+ * The forward-path text of a migration: the whole file minus the body of its
+ * `down()` method (found by brace matching), so helpers that `up()` calls,
+ * wherever they are defined, are still seen.
+ */
 function upBody(source: string): string {
-  const up = source.search(/\basync\s+up\s*\(/);
-  if (up < 0) return '';
-  const rest = source.slice(up);
-  const down = rest.search(/\basync\s+down\s*\(/);
-  return down > 0 ? rest.slice(0, down) : rest;
+  const down = source.search(/\basync\s+down\s*\(/);
+  if (down < 0) return source;
+  const open = source.indexOf('{', source.indexOf(')', down));
+  let depth = 0;
+  for (let i = open; i < source.length; i++) {
+    if (source[i] === '{') depth++;
+    else if (source[i] === '}' && --depth === 0)
+      return source.slice(0, down) + source.slice(i + 1);
+  }
+  return source.slice(0, down);
 }
 
 /** Index name → last DDL verb ('CREATE' | 'DROP') across all migration up() bodies, in timestamp order. */
@@ -52,10 +61,15 @@ export function migrationIndexFates(): Map<string, 'CREATE' | 'DROP'> {
     .sort((a, b) => Number(a.split('-')[0]) - Number(b.split('-')[0]));
   for (const f of files) {
     const body = upBody(readFileSync(join(MIGRATIONS, f), 'utf8'));
-    const events: Array<{ at: number; name: string; verb: 'CREATE' | 'DROP' }> = [];
-    for (const m of body.matchAll(CREATE_RE)) events.push({ at: m.index!, name: m[1], verb: 'CREATE' });
-    for (const m of body.matchAll(DROP_RE)) events.push({ at: m.index!, name: m[1], verb: 'DROP' });
-    events.sort((a, b) => a.at - b.at).forEach((e) => fates.set(e.name, e.verb));
+    const events: Array<{ at: number; name: string; verb: 'CREATE' | 'DROP' }> =
+      [];
+    for (const m of body.matchAll(CREATE_RE))
+      events.push({ at: m.index!, name: m[1], verb: 'CREATE' });
+    for (const m of body.matchAll(DROP_RE))
+      events.push({ at: m.index!, name: m[1], verb: 'DROP' });
+    events
+      .sort((a, b) => a.at - b.at)
+      .forEach((e) => fates.set(e.name, e.verb));
   }
   return fates;
 }
@@ -85,9 +99,25 @@ describe('bootstrap index ownership (indexing audit D-03)', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('migrations own every index a bootstrap re-asserts (no bootstrap-only index)', () => {
+    // Bootstraps may only RE-ASSERT an index a migration creates (dev used to
+    // boot with synchronize). An index that only a bootstrap creates is a
+    // schema change outside the migration history: a fresh database built
+    // from migrations alone would lack it, and no migration could retire it.
+    const fates = migrationIndexFates();
+    const orphans = [...bootstrapCreatedIndexes()]
+      .filter(([name]) => fates.get(name) !== 'CREATE')
+      .map(([name, files]) => `${name} (only in ${files.join(', ')})`);
+    expect(orphans).toEqual([]);
+  });
+
   it('sees the R-01 retirement: idx_customers_tenant_created is dropped and no bootstrap creates it', () => {
-    expect(migrationIndexFates().get('idx_customers_tenant_created')).toBe('DROP');
-    expect(bootstrapCreatedIndexes().has('idx_customers_tenant_created')).toBe(false);
+    expect(migrationIndexFates().get('idx_customers_tenant_created')).toBe(
+      'DROP',
+    );
+    expect(bootstrapCreatedIndexes().has('idx_customers_tenant_created')).toBe(
+      false,
+    );
   });
 
   it('still sees bootstrap-owned indexes (the scanner is not vacuous)', () => {

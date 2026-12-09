@@ -4,7 +4,6 @@ import {
   Column,
   ManyToOne,
   CreateDateColumn,
-  Index,
   JoinColumn,
 } from 'typeorm';
 
@@ -14,7 +13,8 @@ import { Appointment } from '../Calendar&Appointments/Appointment';
 import { NotificationRule } from './NotificationRule';
 
 @Entity('scheduled_notifications')
-@Index(['scheduled_at', 'status'])
+// (scheduled_at, status) retired (audit R-04, migration 1730192400000): the due
+// sweep and tenant lists use the (status, scheduled_at) / (tenant, status, scheduled_at) indexes.
 export class ScheduledNotification {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

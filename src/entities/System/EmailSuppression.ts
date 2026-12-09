@@ -4,7 +4,6 @@ import {
   Column,
   ManyToOne,
   CreateDateColumn,
-  Index,
   JoinColumn,
 } from 'typeorm';
 
@@ -28,7 +27,8 @@ import { Tenant } from '../SaaS-Core/Tenant';
  * (reminders, receipts, confirmations), which is FR-E009's hard requirement.
  */
 @Entity('email_suppressions')
-@Index('IDX_email_suppressions_tenant', ['tenant'])
+// IDX_email_suppressions_tenant retired (audit R-09c, migration 1730192500000):
+// UQ_email_suppressions_tenant_email serves tenant lookups.
 export class EmailSuppression {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

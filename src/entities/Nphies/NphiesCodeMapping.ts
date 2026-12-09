@@ -21,7 +21,8 @@ import { NphiesCode } from './NphiesCode';
   ['tenantId', 'serviceId', 'claimType', 'codeId'],
   { unique: true },
 )
-@Index('IDX_nphies_code_mappings_service', ['tenantId', 'serviceId'])
+// IDX_nphies_code_mappings_service retired (audit R-09g, migration 1730192500000):
+// prefix of the unique above.
 @Check(
   'CHK_nphies_code_mappings_claim_type',
   "\"claim_type\" IN ('PROFESSIONAL','DENTAL','VISION')",

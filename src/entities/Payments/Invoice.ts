@@ -38,6 +38,10 @@ export interface InvoiceSnapshot {
 }
 
 @Entity('invoices')
+// Appointment-delete FK check (tenant offboarding, demo reset), audit M-11.
+@Index('IDX_invoices_appointment_fk', ['appointment'], {
+  where: '"appointmentId" IS NOT NULL',
+})
 @Unique(['tenant', 'invoice_number'])
 // The target of the e-invoicing documents' (invoice, tenant) foreign key (spec 021).
 @Unique('UQ_invoices_id_tenant', ['id', 'tenant'])

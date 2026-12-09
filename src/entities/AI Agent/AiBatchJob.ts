@@ -2,7 +2,6 @@ import {
   Column,
   CreateDateColumn,
   Entity,
-  Index,
   PrimaryGeneratedColumn,
   Unique,
   UpdateDateColumn,
@@ -29,7 +28,8 @@ export class AiBatchJob {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  @Index('idx_ai_batch_jobs_tenant')
+  // idx_ai_batch_jobs_tenant retired (audit R-09e, migration 1730192500000):
+  // uq_ai_batch_job_idempotency (tenant_id, idempotency_key) serves it.
   @Column({ type: 'uuid' })
   tenant_id!: string;
 

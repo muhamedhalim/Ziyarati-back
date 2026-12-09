@@ -38,9 +38,14 @@ import {
   'CHK_payments_cash_tender',
   '("amount_received" IS NULL AND "change_due" IS NULL) OR ("amount_received" IS NOT NULL AND "change_due" IS NOT NULL AND "change_due" >= 0 AND "amount_received" = "amount" + "change_due")',
 )
-@Index(['tenant', 'status'])
+// (tenant, status) prefix index retired (audit R-03, migration 1730192300000):
+// idx_payments_settlement_claim (tenant, status, …) serves every such lookup.
 @Index(['paid_at'])
 @Index(['appointment'])
+// Customer-delete FK check (tenant offboarding), audit M-11, migration 1730192700000.
+@Index('IDX_payments_customer_fk', ['customer'], {
+  where: '"customerId" IS NOT NULL',
+})
 // Explicit name: the migration creates the same index, so a dev `synchronize`
 // boot recognises it instead of adding a differently-named duplicate.
 @Index('idx_payments_tenant_purpose_status', ['tenant', 'purpose', 'status'])

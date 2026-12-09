@@ -5,7 +5,6 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   OneToMany,
-  Index,
 } from 'typeorm';
 
 import { RolePermission } from '../Auth&RBAC/RolePermission';
@@ -15,6 +14,8 @@ import type {
 } from '../../rbac/permission-metadata';
 
 @Entity('permissions')
+// No single-column indexes on module / scope / risk_level / is_deprecated (audit
+// R-12, migration 1730192600000): a ~150-row static catalog is always seq-scanned.
 export class Permission {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -25,7 +26,6 @@ export class Permission {
   @Column({ unique: true })
   slug!: string;
 
-  @Index()
   @Column({ nullable: true })
   module?: string;
 
@@ -40,7 +40,6 @@ export class Permission {
    * Layer the permission operates at (platform | tenant | branch | system).
    * Backfilled from the metadata registry; defaults to `tenant`.
    */
-  @Index()
   @Column({ type: 'varchar', length: 16, default: 'tenant' })
   scope!: PermissionScope;
 
@@ -49,7 +48,6 @@ export class Permission {
    * Persisted from the deterministic metadata registry — never used for
    * authorization, only for audit reporting.
    */
-  @Index()
   @Column({ type: 'varchar', length: 16, default: 'medium' })
   risk_level!: RiskLevel;
 
@@ -57,7 +55,6 @@ export class Permission {
    * Whether the slug is being phased out. Deprecated permissions stay visible
    * and are never auto-removed from roles; deprecation is an audit signal.
    */
-  @Index()
   @Column({ type: 'boolean', default: false })
   is_deprecated!: boolean;
 

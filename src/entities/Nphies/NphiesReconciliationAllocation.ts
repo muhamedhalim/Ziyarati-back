@@ -18,9 +18,8 @@ import { decimalTransformer } from '../../common/transformers/decimal.transforme
  * An amount of a payment advice allocated to a claim of the same tenant (data-model D6). An allocation that does not resolve to this tenant's claim is quarantined instead of stored here.
  */
 @Index('IDX_nphies_reconciliation_allocations_claim', ['tenantId', 'claimId'])
-@Index('IDX_nphies_reconciliation_allocations_reconciliation', [
-  'reconciliationId',
-])
+// IDX_nphies_reconciliation_allocations_reconciliation retired (audit R-09h,
+// migration 1730192500000): UQ_nphies_reconciliation_allocations_line leads with it.
 @Check('CHK_nphies_reconciliation_allocations_amount', '"amount" >= 0')
 @Entity('nphies_reconciliation_allocations')
 export class NphiesReconciliationAllocation {

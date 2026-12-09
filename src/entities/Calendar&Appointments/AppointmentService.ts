@@ -12,7 +12,8 @@ import { Tenant } from '../SaaS-Core/Tenant';
 import { decimalTransformer } from '../../common/transformers/decimal.transformer';
 
 @Entity('appointment_services')
-@Index(['appointment'])
+// (appointmentId) retired (audit R-07, migration 1730192400000): served by
+// idx_appointment_services_appt (appointmentId, serviceId).
 @Index(['service'])
 export class AppointmentService {
   @PrimaryGeneratedColumn('uuid')

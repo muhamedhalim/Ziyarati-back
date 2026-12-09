@@ -26,7 +26,8 @@ export enum SpecialtyProvenance {
 @Entity('tenant_specialties')
 @Unique(['tenant', 'specialty'])
 @Index(['specialty'])
-@Index(['tenant'])
+// (tenantId) retired (audit R-09b, migration 1730192500000): the unique
+// (tenantId, specialtyId) serves tenant lookups.
 export class TenantSpecialty {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

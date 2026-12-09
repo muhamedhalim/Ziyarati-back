@@ -8,7 +8,7 @@
 select version(), now() as captured_at, pg_postmaster_start_time() as started_at,
        (select stats_reset from pg_stat_database where datname = current_database()) as db_stats_reset;
 
-\echo ## counts (canonical schema at 1730192200000: 837 indexes, 258 tables)
+\echo ## counts (canonical schema at 1730192800000: 813 indexes, 258 tables, excluding the migrations table)
 select count(*) as indexes,
        count(*) filter (where i.indisprimary) as primary_keys,
        count(*) filter (where i.indisunique and not i.indisprimary) as unique_non_pk,
@@ -18,7 +18,7 @@ from pg_index i
 join pg_class ct on ct.oid = i.indrelid
 join pg_namespace n on n.oid = ct.relnamespace
 left join pg_constraint c on c.conindid = i.indexrelid and c.conrelid = i.indrelid and c.contype in ('p','u','x')
-where n.nspname = 'public';
+where n.nspname = 'public' and ct.relname <> 'migrations';
 
 \echo ## inventory
 with idx as (
@@ -47,7 +47,7 @@ with idx as (
   join pg_am am on am.oid = ci.relam
   left join pg_constraint con on con.conindid = i.indexrelid and con.conrelid = i.indrelid and con.contype in ('p','u','x')
   left join pg_stat_user_indexes s on s.indexrelid = i.indexrelid
-  where n.nspname = 'public'
+  where n.nspname = 'public' and ct.relname <> 'migrations'
 )
 select tbl, idxname, method, uniq, pk, valid, keycols, coalesce(inclcols, '') as inclcols, has_expr,
        coalesce(pred, '') as pred, coalesce(contype, '') as contype, coalesce(conname, '') as conname,

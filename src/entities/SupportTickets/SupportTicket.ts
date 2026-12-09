@@ -40,17 +40,17 @@ export class SupportTicket {
   subject!: string;
 
   /** 'technical' | 'administrative' | 'other' */
-  @Index()
+  // category / priority / status: no standalone indexes (audit R-13, migration
+  // 1730192600000). The admin list sorts by created_at (indexed) and filters the
+  // low-volume ticket table in memory.
   @Column({ length: 24 })
   category!: string;
 
   /** 'low' | 'medium' | 'high' | 'urgent' */
-  @Index()
   @Column({ length: 16 })
   priority!: string;
 
   /** 'open' | 'in_progress' | 'waiting_for_tenant' | 'resolved' | 'closed' */
-  @Index()
   @Column({ length: 24, default: 'open' })
   status!: string;
 
