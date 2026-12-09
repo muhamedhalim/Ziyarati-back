@@ -1120,12 +1120,26 @@ async function verify(ds: DataSource) {
     'ClinicalEncounterUnique: partial unique index exists after the chain',
     await idxExists('UQ_clinical_encounters_appointment'),
   );
+  // The non-unique twin IDX_clinical_encounters_appointment was retired later
+  // in the chain (ClinicalEncountersRedundantIndex1730192100000, audit R-08),
+  // so "drops only the index" is checked as: every OTHER index on the table
+  // is unchanged by the revert.
+  const encIndexes = async () =>
+    (
+      (await ds.query(
+        `SELECT indexname FROM pg_indexes WHERE tablename = 'clinical_encounters' ORDER BY 1`,
+      )) as { indexname: string }[]
+    )
+      .map((r) => r.indexname)
+      .filter((n) => n !== 'UQ_clinical_encounters_appointment')
+      .join(',');
+  const encIndexesBefore = await encIndexes();
   await revert('ClinicalEncounterUniquePerAppointment1730147000000');
   check(
-    'ClinicalEncounterUnique down drops only the index (table + non-unique index stay)',
+    'ClinicalEncounterUnique down drops only the index (table + every other index stay)',
     !(await idxExists('UQ_clinical_encounters_appointment')) &&
       (await tableExists('clinical_encounters')) &&
-      (await idxExists('IDX_clinical_encounters_appointment')),
+      (await encIndexes()) === encIndexesBefore,
   );
   {
     // FK enforcement is switched off for this one session only, so the legacy

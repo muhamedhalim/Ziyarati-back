@@ -17,6 +17,9 @@ import { Tenant } from '../SaaS-Core/Tenant';
  * `AiMonitoringService` (platform) read this table — no duplicate capture.
  */
 @Entity('ai_execution_metrics')
+// Tenant AI analytics: tenantId + created_at range (AiMetricsService.scope()).
+// It replaced IDX_aiexec_tenant (indexing audit M-09, migration 1730192200000).
+@Index('IDX_ai_execution_metrics_tenant_created', ['tenant', 'created_at'])
 export class AiExecutionMetric {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

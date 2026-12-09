@@ -4,7 +4,6 @@ import {
   Column,
   OneToOne,
   OneToMany,
-  Index,
   CreateDateColumn,
   UpdateDateColumn,
   DeleteDateColumn,
@@ -19,7 +18,9 @@ import { FeatureFlag } from './FeatureFlag';
 import { TenantApprovalStatus } from '../enums';
 
 @Entity('tenants')
-@Index(['slug'], { unique: true })
+// slug uniqueness is the UNIQUE constraint from `@Column({ unique: true })`
+// below. The duplicate unique `@Index(['slug'])` was removed (indexing audit
+// R-02, migration TenantsSlugDuplicateUnique1730192000000).
 export class Tenant {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
