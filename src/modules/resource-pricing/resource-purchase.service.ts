@@ -174,8 +174,8 @@ export class ResourcePurchaseService {
 
     // AFTER commit — the gateway call never happens inside a lock (mirrors
     // PaymentService.create's own two-phase discipline). `rp:${purchase.id}`
-    // sidesteps `payments.idempotency_key`'s GLOBAL uniqueness entirely,
-    // since purchase.id is a v4 UUID (plan §13).
+    // is unique under any scoping of `payments.idempotency_key` (per tenant
+    // since migration 1730191900000), since purchase.id is a v4 UUID (plan §13).
     const totalMajor = Number(totalMinor) / 100;
     const { payment, redirectUrl } = await this.paymentService.create(
       tenantId,

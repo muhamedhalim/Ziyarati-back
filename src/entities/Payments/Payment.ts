@@ -46,8 +46,12 @@ import {
 @Index('idx_payments_tenant_purpose_status', ['tenant', 'purpose', 'status'])
 // A visit may be paid in several counter instalments (partial payments), so
 // there is deliberately NO one-counter-payment-per-visit index any more: the
-// guarantees are the invoice row lock, the balance check and the unique
-// `idempotency_key` (migration InvoiceCollections dropped the old index).
+// guarantees are the invoice row lock, the balance check and the per-tenant
+// unique `idempotency_key` (migration InvoiceCollections dropped the old index).
+@Index('UQ_payments_tenant_idempotency_key', ['tenant', 'idempotency_key'], {
+  unique: true,
+  where: '"idempotency_key" IS NOT NULL',
+})
 @Index('IDX_payments_invoice', ['invoice'], {
   where: `"invoiceId" IS NOT NULL`,
 })
@@ -121,9 +125,13 @@ export class Payment {
   })
   gateway_payment_id?: string;
 
+  /**
+   * Unique PER TENANT (`UQ_payments_tenant_idempotency_key`, class-level
+   * index above), as `CreatePaymentDto` documents. It was globally unique until
+   * migration PaymentsTenantScopedIdempotency1730191900000 (indexing audit T-07).
+   */
   @Column({
     nullable: true,
-    unique: true,
   })
   idempotency_key?: string;
 

@@ -48,6 +48,8 @@ import { decimalTransformer } from '../../common/transformers/decimal.transforme
  * Index Scan, no sort (3 buffers) on a 1,200-row tenant.
  */
 @Index(['tenant', 'start_at'])
+// FK check when a calendar slot is deleted (AvailabilityPathIndexes1730191800000).
+@Index('IDX_appointments_slot', ['slot'], { where: '"slot_id" IS NOT NULL' })
 @Index(
   'IDX_appointments_tenant_follow_up_due',
   ['tenant', 'follow_up_due_on'],

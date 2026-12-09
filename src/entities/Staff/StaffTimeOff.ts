@@ -4,12 +4,15 @@ import {
   Column,
   ManyToOne,
   CreateDateColumn,
+  Index,
 } from 'typeorm';
 
 import { Tenant } from '../SaaS-Core/Tenant';
 import { StaffProfile } from './StaffProfile';
 
 @Entity('staff_time_off')
+// Availability overlap check + list; covers the CASCADE FK (AvailabilityPathIndexes1730191800000).
+@Index('IDX_staff_time_off_staff_start', ['staff', 'start_date'])
 export class StaffTimeOff {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

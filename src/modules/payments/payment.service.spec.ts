@@ -395,16 +395,16 @@ describe('PaymentService.create (booking payments)', () => {
       expect(keyA).toBe(keyB);
     });
 
-    it('the derived key embeds the tenant id (the underlying unique index is GLOBAL, not tenant-scoped)', async () => {
+    it('the derived key embeds the tenant id (self-namespaced under any scoping of the unique index)', async () => {
       await service.create('tenant-A', { amount: 75, customerId: 'cust-1' } as any);
       const keyA = payments.save.mock.calls[0][0].idempotency_key;
 
       await service.create('tenant-B', { amount: 75, customerId: 'cust-1' } as any);
       const keyB = payments.save.mock.calls[1][0].idempotency_key;
 
-      // Same customer+amount, DIFFERENT tenants — must never collide, since
-      // `UQ_59dcef70bd19850783c84f840e5` on `payments.idempotency_key` is a
-      // plain global unique constraint (no tenant column in it at all).
+      // Same customer+amount, DIFFERENT tenants — must never collide. The
+      // unique index is per tenant now (UQ_payments_tenant_idempotency_key),
+      // but the key stays self-namespaced so it never relied on that.
       expect(keyA).not.toBe(keyB);
     });
 

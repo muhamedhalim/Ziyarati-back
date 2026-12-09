@@ -750,7 +750,7 @@ export async function recordCounterPayment(
   if (args.assertAccess) await args.assertAccess({ branchId: inv.branchId });
 
   // 1. Replay of a payment this key already recorded.
-  const replay = await findPaymentByKey(manager, key);
+  const replay = await findPaymentByKey(manager, tenantId, key);
   if (replay) {
     if (!sameSubmission(replay)) {
       throw new AppError(ErrorCode.CONFLICT, {
@@ -890,7 +890,7 @@ export async function recordCounterPayment(
   );
   if (inserted.length === 0) {
     // The unique key turned us away (a concurrent identical request won).
-    const winner = await findPaymentByKey(manager, key);
+    const winner = await findPaymentByKey(manager, tenantId, key);
     if (winner && sameSubmission(winner)) {
       return {
         paymentId: winner.id,
@@ -980,15 +980,23 @@ export async function recordCounterPayment(
   };
 }
 
+/**
+ * Tenant-scoped: `payments.idempotency_key` is unique per tenant
+ * (`UQ_payments_tenant_idempotency_key`), so the same key string may exist in
+ * another clinic. Even though counter keys embed the tenant id, a key-only
+ * lookup could return another clinic's payment whose client key happened to
+ * spell this one.
+ */
 async function findPaymentByKey(
   manager: EntityManager,
+  tenantId: string,
   key: string,
 ): Promise<ExistingPayment | null> {
   const rows: ExistingPayment[] = await manager.query(
     `SELECT "id", "invoiceId", "amount", "payment_method", "paid_at",
             "card_type", "amount_received"
-       FROM "payments" WHERE "idempotency_key" = $1 LIMIT 1`,
-    [key],
+       FROM "payments" WHERE "tenantId" = $1 AND "idempotency_key" = $2 LIMIT 1`,
+    [tenantId, key],
   );
   return rows[0] ?? null;
 }

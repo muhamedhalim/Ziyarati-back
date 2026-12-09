@@ -45,13 +45,11 @@ export class AnalyticsSchemaBootstrap implements OnApplicationBootstrap {
       ON payments ("tenantId", "branchId", status, paid_at)
     `,
     );
-    await this.run(
-      'customers created index',
-      `
-      CREATE INDEX IF NOT EXISTS idx_customers_tenant_created
-      ON customers ("tenantId", created_at)
-    `,
-    );
+    // customers ("tenantId", created_at) is deliberately NOT here any more:
+    // it duplicated `IDX_customers_tenant_created` (identifiers are
+    // case-sensitive, so `IF NOT EXISTS` never matched). The survivor is owned
+    // by migrations and the `Customer` entity; the duplicate was retired by
+    // `RetireDuplicateCustomersIndex1730191700000` (indexing audit R-01/D-03).
     await this.run(
       'ai_messages created index',
       `

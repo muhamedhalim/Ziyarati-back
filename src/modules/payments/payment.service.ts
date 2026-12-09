@@ -561,12 +561,11 @@ export class PaymentService {
    * (deduplicated); a genuinely later distinct payment (next bucket, or a
    * different amount/customer) does not.
    *
-   * The existing `idempotency_key` unique constraint is GLOBAL (not
-   * tenant-scoped — `UQ_59dcef70bd19850783c84f840e5` on `payments`, unlike
-   * `refunds`' tenant-scoped `uq_refund_idem`), so the tenant id is embedded
-   * directly in the derived string: this makes the key self-namespaced and
-   * collision-safe regardless of that constraint shape, without requiring a
-   * schema change.
+   * `idempotency_key` is unique per tenant (`UQ_payments_tenant_idempotency_key`,
+   * like `refunds`' `uq_refund_idem`; it was global until migration
+   * PaymentsTenantScopedIdempotency1730191900000). The tenant id stays embedded
+   * in the derived string anyway: it keeps the key self-namespaced, so it is
+   * collision-safe under either constraint shape.
    */
   private deriveManualIdempotencyKey(
     tenantId: string,

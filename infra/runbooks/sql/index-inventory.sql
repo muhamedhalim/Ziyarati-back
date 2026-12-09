@@ -8,7 +8,7 @@
 select version(), now() as captured_at, pg_postmaster_start_time() as started_at,
        (select stats_reset from pg_stat_database where datname = current_database()) as db_stats_reset;
 
-\echo ## counts (canonical schema at 1730191600000: 837 indexes, 258 tables)
+\echo ## counts (canonical schema at 1730191900000: 839 indexes, 258 tables)
 select count(*) as indexes,
        count(*) filter (where i.indisprimary) as primary_keys,
        count(*) filter (where i.indisunique and not i.indisprimary) as unique_non_pk,

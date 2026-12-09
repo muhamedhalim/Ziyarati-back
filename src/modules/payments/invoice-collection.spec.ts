@@ -150,6 +150,8 @@ interface FakePayment {
   status: string;
   payment_method: string | null;
   idempotency_key: string;
+  /** Owning clinic; seeded rows without one belong to TENANT. */
+  tenantId?: string;
   paid_at: Date;
   card_type?: string | null;
   amount_received?: string | null;
@@ -226,15 +228,25 @@ function fakeDb(
         }
         return [];
       }
-      if (sql.includes('"idempotency_key" = $1')) {
+      // Mirrors UQ_payments_tenant_idempotency_key: keys are unique PER TENANT.
+      if (sql.includes('"tenantId" = $1 AND "idempotency_key" = $2')) {
         return state.payments
-          .filter((p) => p.idempotency_key === params[0])
+          .filter(
+            (p) => (p.tenantId ?? TENANT) === params[0] && p.idempotency_key === params[1],
+          )
           .slice(0, 1);
       }
       if (sql.includes("SET status = 'FAILED'")) return [];
       if (sql.includes('INSERT INTO "payments"')) {
         const key = params[8] as string;
-        if (state.payments.some((p) => p.idempotency_key === key)) return [];
+        const tenant = params[0] as string;
+        if (
+          state.payments.some(
+            (p) => (p.tenantId ?? TENANT) === tenant && p.idempotency_key === key,
+          )
+        ) {
+          return [];
+        }
         const p: FakePayment = {
           id: `p${state.nextId++}`,
           invoiceId: params[4] as string,
@@ -243,6 +255,7 @@ function fakeDb(
           status: 'PAID',
           payment_method: params[9] as string,
           idempotency_key: key,
+          tenantId: tenant,
           paid_at: new Date(),
           card_type: params[14] as string | null,
           amount_received:
@@ -369,6 +382,27 @@ describe('recordCounterPayment — partial payments on ONE invoice', () => {
     expect(state.payments).toHaveLength(1);
     expect(state.transactions).toBe(1);
     expect(b.balance.paidAmount).toBe(400);
+  });
+
+  it('T-07: the replay lookup is tenant-scoped — another clinic\'s payment under the same key string is never returned', async () => {
+    const { state, manager } = fakeDb();
+    // Another clinic holds a payment whose key spells exactly this clinic's
+    // derived counter key (legal now that keys are unique per tenant).
+    state.payments.push({
+      id: 'foreign',
+      invoiceId: 'other-invoice',
+      amount: '400.00',
+      refunded_amount: '0.00',
+      status: 'PAID',
+      payment_method: 'cash',
+      idempotency_key: `counter:${TENANT}:k1`,
+      tenantId: 'another-clinic',
+      paid_at: new Date(),
+    });
+    const a = await pay(manager, 400, 'k1');
+    expect(a.replay).toBeFalsy();
+    expect(a.paymentId).not.toBe('foreign');
+    expect(state.payments.filter((p) => (p.tenantId ?? TENANT) === TENANT)).toHaveLength(1);
   });
 
   it('a key reused for a DIFFERENT amount or method is a 409, never a silent second payment', async () => {

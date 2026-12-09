@@ -27,6 +27,9 @@ import { CustomerTagRelation } from '../CRM/CustomerTagRelation';
 // performance. `national_id` is the sole hard identity key (see below). See
 // migration CrmCustomerSoftDeleteAwareUniqueness1730059000000.
 @Index(['tenant', 'phone'])
+// Newest-first patient lists and analytics by tenant. Owned by migrations
+// (CustomerSegments1730071000000); declared here so `synchronize` keeps it.
+@Index('IDX_customers_tenant_created', ['tenant', 'created_at'])
 // FND-040/M-01: tenant-scoped, matching the sibling phone index above — was
 // UNIQUE (email) globally (migration CustomerTenantScopedEmail1730019000000).
 // Scoped to LIVE rows only (`deleted_at IS NULL`) — a soft-deleted customer's
