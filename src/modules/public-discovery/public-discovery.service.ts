@@ -10,7 +10,9 @@ import { AvailabilityService } from '../scheduling/availability.service';
 import { DEFAULT_CHANGE_WINDOW_HOURS } from '../patient-actions/patient-change-window.service';
 import {
   CLINIC_HAS_PLATFORM_ACCESS,
+  VISIBLE_WHILE_LOCKED,
   clinicIsMarketplaceApproved,
+  onlineBookingUnavailable,
 } from './public-eligibility';
 import { PublicDiscoveryAccessService } from './public-discovery-access.service';
 
@@ -74,10 +76,15 @@ const UUID_RE =
 const isUuid = (value: string): boolean => UUID_RE.test(value.trim());
 
 /**
- * The eligibility predicate every public query shares: an APPROVED, active,
- * non-deleted clinic that has explicitly opted in to public booking AND currently
- * has operational platform access (a locked clinic - trial ended, subscription
- * lapsed - is not offered to patients; SUB-18).
+ * The VISIBILITY predicate every public page/listing query shares: an APPROVED,
+ * active, non-deleted clinic that has explicitly opted in to public booking.
+ *
+ * Deliberately NOT gated on platform access (owner decision 2026-12-09): a locked
+ * clinic - trial ended, subscription lapsed - stays visible, so its page and the
+ * patient assistant on it keep working; only an online BOOKING is refused, via
+ * the booking pipeline, which selects `CLINIC_HAS_PLATFORM_ACCESS AS booking_open`
+ * next to this predicate (no row = unknown clinic -> 404; row but not open ->
+ * {@link onlineBookingUnavailable}).
  *
  * `COALESCE(ts.public_booking_enabled, false)` makes a MISSING settings row mean
  * "not opted in" rather than "unset, therefore allowed" — the same fail-closed
@@ -92,7 +99,7 @@ export const eligibleClinic = (): string => `t.approval_status = 'APPROVED'
    AND t.is_active = true
    AND t.deleted_at IS NULL
    AND COALESCE(ts.public_booking_enabled, false) = true
-   AND ${CLINIC_HAS_PLATFORM_ACCESS}
+   AND ${VISIBLE_WHILE_LOCKED}
    AND ${clinicIsMarketplaceApproved()}`;
 
 /**
@@ -322,11 +329,15 @@ export class PublicDiscoveryService {
     @Optional() private readonly clinicAccess?: PublicDiscoveryAccessService,
   ) {}
 
-  /** 404 - exactly like an unknown clinic - when this clinic is locked right now. */
-  private async assertClinicOpen(tenantId: string): Promise<void> {
-    if (this.clinicAccess && !(await this.clinicAccess.hasAccess(tenantId))) {
-      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Clinic not found' });
-    }
+  /**
+   * Can this (visible) clinic take an online booking RIGHT NOW? The real access decision, never the
+   * 30 s eligibility table, so a page reports a clinic that just locked at once. A locked clinic is
+   * still shown (owner decision 2026-12-09) - this only drives the page's booking affordance and the
+   * assistant's guidance; the booking pipeline enforces the lock itself. Fails closed (false) when
+   * the decision cannot be read; `true` when no access service is wired (unit tests).
+   */
+  async isClinicBookingOpen(tenantId: string): Promise<boolean> {
+    return this.clinicAccess ? this.clinicAccess.hasAccess(tenantId) : true;
   }
 
   /**
@@ -459,6 +470,7 @@ export class PublicDiscoveryService {
 
     const rows = await this.dataSource.query(
       `SELECT t.id, t.name, t.slug, t.logo_url,
+              (${CLINIC_HAS_PLATFORM_ACCESS}) AS booking_open,
               (SELECT COUNT(*)::int FROM branches b
                 WHERE b."tenantId" = t.id AND b.is_active = true AND b.deleted_at IS NULL) AS branches,
               (SELECT string_agg(x.name, ', ') FROM (
@@ -489,6 +501,8 @@ export class PublicDiscoveryService {
       logoUrl: publicClinicLogoUrl(r.id as string, r.logo_url as string),
       branchCount: n(r.branches),
       services: (r.services as string) ?? null,
+      /** False: listed, but not taking online bookings right now (SUB-18 lock applies to booking only). */
+      bookingAvailable: r.booking_open !== false,
     }));
 
     if (!paginated) {
@@ -549,7 +563,6 @@ export class PublicDiscoveryService {
     );
     if (!tenant[0])
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Clinic not found' });
-    await this.assertClinicOpen(tenant[0].id as string);
 
     // Every downstream query in this method is keyed on the RESOLVED uuid, not
     // the caller-supplied identifier — a slug lookup must not leak into the
@@ -704,7 +717,7 @@ export class PublicDiscoveryService {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Clinic not found' });
 
     const clinicId = tenant.id as string;
-    await this.assertClinicOpen(clinicId);
+    const bookingAvailable = await this.isClinicBookingOpen(clinicId);
 
     const [
       branchRows,
@@ -835,6 +848,8 @@ export class PublicDiscoveryService {
     const allBranchIds: string[] = allBranchRows.map((b) => b.id as string);
 
     return {
+      /** False: shown, but online booking is refused right now - the page offers the assistant instead. */
+      bookingAvailable,
       clinic: {
         id: tenant.id as string,
         name: tenant.name as string,
@@ -2134,6 +2149,9 @@ export class PublicDiscoveryService {
     if (!doctor) {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Doctor not found' });
     }
+    const bookingAvailable = await this.isClinicBookingOpen(
+      doctor.tenant_id as string,
+    );
 
     const classifications = (
       await this.classificationsForStaff([doctor.id as string])
@@ -2169,6 +2187,7 @@ export class PublicDiscoveryService {
     ]);
 
     return {
+      bookingAvailable,
       id: doctor.id as string,
       slug: doctor.public_slug as string,
       name: (doctor.full_name as string) ?? null,
@@ -2336,6 +2355,9 @@ export class PublicDiscoveryService {
     if (!service) {
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Service not found' });
     }
+    const bookingAvailable = await this.isClinicBookingOpen(
+      service.tenant_id as string,
+    );
 
     const [priceRows, branchRows, doctorRows] = await Promise.all([
       this.dataSource.query(
@@ -2401,6 +2423,7 @@ export class PublicDiscoveryService {
     );
 
     return {
+      bookingAvailable,
       service: {
         id: service.id as string,
         slug: service.public_slug as string,
@@ -2559,10 +2582,14 @@ export class PublicDiscoveryService {
     return { tenantId: row.id, storageKey: row.cover_storage_key };
   }
 
-  /** Owning tenant of a branch that is publicly bookable RIGHT NOW. Fails closed. */
+  /**
+   * Owning tenant of a branch that is publicly bookable RIGHT NOW. Fails closed. Booking pipeline
+   * (availability): a visible clinic that cannot take an online booking is refused with
+   * `ONLINE_BOOKING_UNAVAILABLE`, an unknown/hidden one with 404.
+   */
   private async tenantOfPublicBranch(branchId: string): Promise<string> {
     const rows = await this.dataSource.query(
-      `SELECT b."tenantId" AS tenant_id
+      `SELECT b."tenantId" AS tenant_id, (${CLINIC_HAS_PLATFORM_ACCESS}) AS booking_open
          FROM branches b
          JOIN tenants t ON t.id = b."tenantId"
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
@@ -2573,6 +2600,7 @@ export class PublicDiscoveryService {
     const tenantId: string | undefined = rows[0]?.tenant_id;
     if (!tenantId)
       throw new AppError(ErrorCode.NOT_FOUND, { message: 'Branch not found' });
+    if (rows[0].booking_open === false) throw onlineBookingUnavailable();
     return tenantId;
   }
 

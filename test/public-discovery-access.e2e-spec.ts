@@ -1,16 +1,20 @@
 /**
- * Locked clinics are not offered to patients (subscription audit 2026-11-11, SUB-18).
+ * Locked clinics stay VISIBLE but cannot be booked online (SUB-18, as amended by the owner decision of
+ * 2026-12-09: "visible, booking off").
  *
- * Real Postgres, real HTTP on the anonymous routes, real access decisions. Proves:
- *   - listings and every lookup exclude a clinic that has no operational access (trial ended,
- *     subscription lapsed, never subscribed) and keep one that does (running trial, paid, admin grant);
- *   - the exclusion is applied by the backend query, not by the page - a locked clinic's own page and
- *     the booking lookups answer 404, exactly like an unknown clinic;
- *   - direct access never waits on the eligibility table: a clinic that locks stops answering at once
- *     even before the table is refreshed;
- *   - the table follows the decision both ways (lock -> excluded, access restored -> offered), on an
- *     invalidation event, and in FREE mode nobody is hidden;
- *   - a static guard: every SQL site that tests `public_booking_enabled` also applies the access filter.
+ * Before that decision a locked clinic was erased from the whole patient journey - its page 404'd and
+ * the patient assistant on it ran with no clinic context. Now:
+ *   - listings and pages show every opted-in clinic, and flag one that has no operational access
+ *     (trial ended, subscription lapsed, never subscribed) as `bookingAvailable: false`;
+ *   - the booking pipeline refuses it with ONLINE_BOOKING_UNAVAILABLE (409) - never a 404, because the
+ *     patient can see it - and still serves an open clinic (running trial, paid, admin grant);
+ *   - a page's flag never waits on the eligibility table: a clinic that locks reports it at once;
+ *   - the table follows the decision both ways, on an invalidation event, and in FREE mode nobody is
+ *     locked;
+ *   - a static guard: every SQL site that tests `public_booking_enabled` either applies the access
+ *     filter (booking) or says explicitly that it does not (`VISIBLE_WHILE_LOCKED`, visibility).
+ *
+ * Real Postgres, real HTTP on the anonymous routes, real access decisions.
  */
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
@@ -98,12 +102,28 @@ describe('Public discovery excludes locked clinics - real Postgres, real HTTP', 
     );
   /** The access decision is cached ~5 s per clinic; make a change visible to the guards. */
   const expireDecisionCache = () => new Promise((r) => setTimeout(r, 5500));
-  const listed = async (c: Clinic) => {
+  /** The clinic's listing card, or undefined when it is not listed at all. */
+  const card = async (
+    c: Clinic,
+  ): Promise<{ id: string; bookingAvailable: boolean } | undefined> => {
     const res = await http()
       .get(`${API}/public/discovery/clinics`)
-      .query({ pageSize: 50 });
+      .query({ page: 1, pageSize: 24, q: c.slug });
     expect(res.status).toBe(200);
-    return JSON.stringify(res.body).includes(c.tenantId);
+    const body = res.body?.data ?? res.body;
+    const items: { id: string; bookingAvailable: boolean }[] =
+      body.items ?? body;
+    return items.find((i) => i.id === c.tenantId);
+  };
+  const listed = async (c: Clinic) => (await card(c)) !== undefined;
+  const bookableInListing = async (c: Clinic) =>
+    (await card(c))?.bookingAvailable === true;
+  const pageFlag = async (c: Clinic) => {
+    const res = await http().get(
+      `${API}/public/discovery/marketplace/clinics/${c.slug}`,
+    );
+    expect(res.status).toBe(200);
+    return (res.body?.data ?? res.body).bookingAvailable as boolean;
   };
   const locked = async (c: Clinic) =>
     (
@@ -198,33 +218,30 @@ describe('Public discovery excludes locked clinics - real Postgres, real HTTP', 
     expect(await locked(openGrant)).toBe(false);
   });
 
-  it('the public listing offers clinics with access and not the locked ones', async () => {
-    expect(await listed(openTrial)).toBe(true);
-    expect(await listed(openPaid)).toBe(true);
-    expect(await listed(openGrant)).toBe(true);
-    expect(await listed(lockedEnded)).toBe(false);
-    expect(await listed(lockedNever)).toBe(false);
-    expect(await listed(lockedLapsed)).toBe(false);
+  it('the public listing shows every opted-in clinic and flags the locked ones as not bookable', async () => {
+    for (const c of [openTrial, openPaid, openGrant]) {
+      expect(await listed(c)).toBe(true);
+      expect(await bookableInListing(c)).toBe(true);
+    }
+    for (const c of [lockedEnded, lockedNever, lockedLapsed]) {
+      expect(await listed(c)).toBe(true);
+      expect(await bookableInListing(c)).toBe(false);
+    }
   });
 
-  it('a locked clinic’s own pages answer 404 - by id, by slug and on the marketplace projection', async () => {
+  it('a locked clinic’s own pages answer 200 - by id, by slug and on the marketplace projection - flagged not bookable', async () => {
     for (const c of [lockedEnded, lockedNever, lockedLapsed]) {
       expect(
         (await http().get(`${API}/public/discovery/clinics/${c.tenantId}`))
           .status,
-      ).toBe(404);
+      ).toBe(200);
       expect(
         (await http().get(`${API}/public/discovery/clinics/${c.slug}`)).status,
-      ).toBe(404);
-      expect(
-        (
-          await http().get(
-            `${API}/public/discovery/marketplace/clinics/${c.slug}`,
-          )
-        ).status,
-      ).toBe(404);
+      ).toBe(200);
+      expect(await pageFlag(c)).toBe(false);
     }
     for (const c of [openTrial, openPaid, openGrant]) {
+      expect(await pageFlag(c)).toBe(true);
       expect(
         (await http().get(`${API}/public/discovery/clinics/${c.tenantId}`))
           .status,
@@ -239,17 +256,16 @@ describe('Public discovery excludes locked clinics - real Postgres, real HTTP', 
     }
   });
 
-  it('the booking lookups refuse a locked clinic and serve an open one', async () => {
+  it('the booking lookups refuse a locked clinic with ONLINE_BOOKING_UNAVAILABLE and serve an open one', async () => {
+    for (const c of [lockedEnded, lockedNever, lockedLapsed]) {
+      await expect(
+        booking.resolveTenantFromBranch(c.branchId),
+      ).rejects.toMatchObject({ code: 'ONLINE_BOOKING_UNAVAILABLE' });
+    }
+    // An unknown branch is still the uniform 404.
     await expect(
-      booking.resolveTenantFromBranch(lockedEnded.branchId),
-    ).rejects.toMatchObject({
-      code: 'NOT_FOUND',
-    });
-    await expect(
-      booking.resolveTenantFromBranch(lockedLapsed.branchId),
-    ).rejects.toMatchObject({
-      code: 'NOT_FOUND',
-    });
+      booking.resolveTenantFromBranch(randomUUID()),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(await booking.resolveTenantFromBranch(openPaid.branchId)).toBe(
       openPaid.tenantId,
     );
@@ -258,18 +274,19 @@ describe('Public discovery excludes locked clinics - real Postgres, real HTTP', 
     );
   });
 
-  it('direct access does not wait for the table: a clinic that just locked stops answering at once', async () => {
+  it('a page does not wait for the table: a clinic that just locked reports it at once, and stays visible', async () => {
     // Lock the open trial clinic WITHOUT refreshing the table.
     await setWindow(openTrial.tenantId, -20, -1);
     await expireDecisionCache();
     expect(await locked(openTrial)).toBe(false); // the table is stale…
+    expect(await pageFlag(openTrial)).toBe(false); // …but its page already says booking is off
     expect(
       (
         await http().get(
           `${API}/public/discovery/clinics/${openTrial.tenantId}`,
         )
       ).status,
-    ).toBe(404); // …but the clinic's own page already refuses it
+    ).toBe(200); // and it is still shown
     // Restore, for the following tests.
     await setWindow(openTrial.tenantId, -1, 13);
     await expireDecisionCache();
@@ -280,13 +297,14 @@ describe('Public discovery excludes locked clinics - real Postgres, real HTTP', 
     await expireDecisionCache();
     await discoveryAccess.refresh([openTrial.tenantId]);
     expect(await locked(openTrial)).toBe(true);
-    expect(await listed(openTrial)).toBe(false);
+    expect(await listed(openTrial)).toBe(true);
+    expect(await bookableInListing(openTrial)).toBe(false);
 
     await setWindow(openTrial.tenantId, -1, 13);
     await expireDecisionCache();
     await discoveryAccess.refresh([openTrial.tenantId]);
     expect(await locked(openTrial)).toBe(false);
-    expect(await listed(openTrial)).toBe(true);
+    expect(await bookableInListing(openTrial)).toBe(true);
   }, 40_000);
 
   it('an access invalidation re-derives that clinic by itself', async () => {
@@ -310,7 +328,7 @@ describe('Public discovery excludes locked clinics - real Postgres, real HTTP', 
     try {
       await discoveryAccess.refresh();
       expect(await locked(lockedEnded)).toBe(false);
-      expect(await listed(lockedEnded)).toBe(true);
+      expect(await bookableInListing(lockedEnded)).toBe(true);
     } finally {
       await mode.set(BillingMode.PAID);
       await expireDecisionCache();
@@ -330,7 +348,7 @@ describe('Public discovery excludes locked clinics - real Postgres, real HTTP', 
     expect(await listed(hidden)).toBe(false);
   });
 
-  it('every SQL site that tests public_booking_enabled also applies the access filter (static guard)', () => {
+  it('every SQL site that tests public_booking_enabled applies the access filter or explicitly opts out (static guard)', () => {
     const root = join(__dirname, '..', 'src');
     const files: string[] = [];
     const walk = (dir: string) => {
@@ -367,7 +385,11 @@ describe('Public discovery excludes locked clinics - real Postgres, real HTTP', 
       if (hits === 0) continue;
       if (reportsTheToggleOnly.some(([re, n]) => re.test(file) && hits === n))
         continue;
-      const guarded = src.match(/CLINIC_HAS_PLATFORM_ACCESS/g)?.length ?? 0;
+      // A read is accounted for by the booking filter OR by the explicit visibility marker: since the
+      // 2026-12-09 decision a page/listing/assistant query shows a locked clinic on purpose, and says so.
+      const guarded =
+        (src.match(/CLINIC_HAS_PLATFORM_ACCESS/g)?.length ?? 0) +
+        (src.match(/VISIBLE_WHILE_LOCKED/g)?.length ?? 0);
       // each file that reads the flag in SQL must apply the filter at least as often as it reads the flag
       // (a SQL fragment constant counts once for all the queries that interpolate it).
       const constantDefinesBoth = /const ELIGIBLE_CLINIC/.test(src);

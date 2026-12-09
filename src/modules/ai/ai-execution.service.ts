@@ -108,7 +108,7 @@ import { findModel } from './routing/ai-model-registry';
 import { SystemSettingService } from '../platform/system-setting.service';
 import { SettingKey } from '../platform/settings.registry';
 import {
-  CLINIC_HAS_PLATFORM_ACCESS,
+  VISIBLE_WHILE_LOCKED,
   clinicIsMarketplaceApproved,
 } from '../public-discovery/public-eligibility';
 
@@ -768,7 +768,15 @@ export class AiExecutionService {
       dto.content,
       undefined,
       embedTiming,
-      { channel, aiConversationId, idempotencyKey: requestKey },
+      {
+        channel,
+        aiConversationId,
+        idempotencyKey: requestKey,
+        // The patient's query is retrieved against the selected clinic's Knowledge, but its
+        // embedding is paid from the CONVERSATION's quota (the platform-owned guest tenant): the
+        // patient-facing assistant never consumes a clinic's subscription AI tokens.
+        ...(knowledgeTenantId !== tenantId ? { quotaTenantId: tenantId } : {}),
+      },
     );
     const ragRetrievalMs = Date.now() - ragStart;
     // Fetch a wider recent window, then let the centralized token budget retain
@@ -2390,6 +2398,10 @@ export class AiExecutionService {
    *    `PublicBookingContextService.patchSelection`, and only AFTER
    *    `PublicDiscoveryService.clinicDetail` has proven the clinic is APPROVED,
    *    active, not soft-deleted and opted in to public booking.
+   *  - Its platform access is deliberately NOT required (owner decision
+   *    2026-12-09): a clinic that is visible on ZiyaraBooking but locked keeps
+   *    its Knowledge in the assistant, so a visitor on its page still gets real
+   *    answers about it; only an online booking is refused (SUB-18).
    *  - It is re-validated HERE on every turn against live data, not trusted as
    *    recorded, so an opt-out or deactivation mid-conversation takes effect
    *    immediately — the same posture as
@@ -2419,7 +2431,7 @@ export class AiExecutionService {
           AND t.is_active = true
           AND t.deleted_at IS NULL
           AND COALESCE(ts.public_booking_enabled, false) = true
-          AND ${CLINIC_HAS_PLATFORM_ACCESS}
+          AND ${VISIBLE_WHILE_LOCKED}
           AND ${clinicIsMarketplaceApproved()}
         LIMIT 1`,
       [selected],

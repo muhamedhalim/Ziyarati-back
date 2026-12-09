@@ -54,6 +54,91 @@ const BRANCH = {
   city: 'الرياض',
 };
 
+describe('PublicBookingContextService — a visible clinic that cannot take online bookings (owner decision 2026-12-09)', () => {
+  it('keeps the clinic AND its branch in the context block, and tells the model booking there is unavailable', async () => {
+    const { describe: run, query } = build(
+      { selectedClinicId: 'clinic-a', selectedBranchId: 'branch-1' },
+      {
+        branch: [BRANCH],
+        clinic: [{ name: 'Locked Clinic', booking_open: false }],
+      },
+    );
+    const block = (await run())!;
+    expect(block).toContain('clinic: Locked Clinic (id clinic-a)');
+    expect(block).toContain('branch: Olaya');
+    expect(block).toContain('clinic online booking: NOT AVAILABLE');
+    expect(block).not.toContain('CONFIRMED by the database');
+    expect(block).toMatch(
+      /Do NOT call select_branch, search_public_availability, select_slot or book_public_appointment/,
+    );
+    expect(block).not.toMatch(/CLEARED/);
+    // No billing state ever reaches a prompt an anonymous visitor's turn is answered from.
+    expect(block).not.toMatch(/subscri|billing|quota|plan\b|trial|payment/i);
+    // Visibility reads: the lock is selected as a flag, never applied as a filter.
+    for (const [sql] of query.mock.calls as [string][]) {
+      if (sql.includes('FROM tenants t') || sql.includes('FROM branches b'))
+        expect(sql).toContain('visible while locked');
+    }
+  });
+
+  it('an open clinic is still reported as CONFIRMED bookable', async () => {
+    const { describe: run } = build(
+      { selectedClinicId: 'clinic-a' },
+      { clinic: [{ name: 'Open Clinic', booking_open: true }] },
+    );
+    const block = (await run())!;
+    expect(block).toContain('clinic bookability: CONFIRMED by the database');
+    expect(block).not.toContain('NOT AVAILABLE');
+  });
+
+  it('the booking pipeline refuses it with ONLINE_BOOKING_UNAVAILABLE; an unknown branch is still a plain 404', async () => {
+    const locked = build(
+      {},
+      { branch: [{ tenant_id: 'clinic-a', booking_open: false }] },
+    );
+    const svc = (locked as unknown as { describe: unknown; query: jest.Mock })
+      .query;
+    const service = new PublicBookingContextService(
+      { query: svc } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await expect(
+      service.resolveTenantFromBranch('branch-1'),
+    ).rejects.toMatchObject({
+      code: 'ONLINE_BOOKING_UNAVAILABLE',
+    });
+    const [sql] = svc.mock.calls[0] as [string];
+    expect(sql).toMatch(/AS booking_open/);
+
+    const open = build(
+      {},
+      { branch: [{ tenant_id: 'clinic-b', booking_open: true }] },
+    );
+    const service2 = new PublicBookingContextService(
+      { query: open.query } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await expect(service2.resolveTenantFromBranch('branch-2')).resolves.toBe(
+      'clinic-b',
+    );
+
+    const none = build({}, { branch: [] });
+    const service3 = new PublicBookingContextService(
+      { query: none.query } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    await expect(
+      service3.resolveTenantFromBranch('branch-x'),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+});
+
 describe('PublicBookingContextService.describeSelection', () => {
   it("states today's date even before anything has been selected", async () => {
     // The model has no clock. Asked for "tomorrow" it produced a date from its

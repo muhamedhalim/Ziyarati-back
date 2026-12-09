@@ -155,7 +155,7 @@ describe('PublicDiscoveryService.serviceDetail (C8)', () => {
     });
     const result = await service.serviceDetail('noor', 'teeth-cleaning');
     expect(Object.keys(result).sort()).toEqual(
-      ['service', 'clinic', 'offerings', 'doctors'].sort(),
+      ['bookingAvailable', 'service', 'clinic', 'offerings', 'doctors'].sort(),
     );
     expect(Object.keys(result.service).sort()).toEqual(
       [

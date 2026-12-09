@@ -35,6 +35,19 @@ function build(rows: Record<string, unknown>[], countRow?: { total: number }) {
 }
 
 describe('PublicDiscoveryService.searchClinics — pagination (C1, BE-6)', () => {
+  it('lists a clinic that cannot take online bookings right now, flagged — never hidden (owner decision 2026-12-09)', async () => {
+    const { service, query } = build([{ ...CLINIC_ROW, booking_open: false }]);
+    const result = (await service.searchClinics(undefined, 12)) as Array<{
+      bookingAvailable: boolean;
+    }>;
+    expect(result).toHaveLength(1);
+    expect(result[0].bookingAvailable).toBe(false);
+    // The lock is SELECTED as a flag, not applied as a filter.
+    const [sql] = query.mock.calls[0];
+    expect(sql).toMatch(/AS booking_open/);
+    expect(sql).toContain('visible while locked');
+  });
+
   it('returns a bare array, capped at 24, when page/pageSize are both absent (legacy shape, byte-identical)', async () => {
     const { service, query } = build([CLINIC_ROW]);
 
@@ -49,6 +62,7 @@ describe('PublicDiscoveryService.searchClinics — pagination (C1, BE-6)', () =>
         logoUrl: null,
         branchCount: 2,
         services: 'Cleaning, Whitening',
+        bookingAvailable: true,
       },
     ]);
     // Exactly one query — no count query fired for the legacy path.
@@ -75,6 +89,7 @@ describe('PublicDiscoveryService.searchClinics — pagination (C1, BE-6)', () =>
           logoUrl: null,
           branchCount: 2,
           services: 'Cleaning, Whitening',
+          bookingAvailable: true,
         },
       ],
       total: 37,

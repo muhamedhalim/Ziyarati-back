@@ -142,6 +142,14 @@ export interface AiEmbeddingContext {
   aiConversationId?: string;
   idempotencyKey?: string;
   signal?: AbortSignal;
+  /**
+   * The tenant whose AI_TOKENS QUOTA pays for this embedding, when it is not `tenantId`. Set only for
+   * the patient-facing assistant: its retrieval is scoped to the selected clinic's Knowledge
+   * (`tenantId`), but the patient's query must never consume that clinic's subscription quota — it
+   * is charged to the conversation's own (platform) tenant instead. `tenantId` still owns the scope,
+   * the cache key, data residency and the cost-ledger attribution.
+   */
+  quotaTenantId?: string;
 }
 
 /**

@@ -120,6 +120,14 @@ export enum ErrorCode {
 
   // ── Scheduling / booking ──────────────────────────────────────────────
   /**
+   * 409 — the clinic is shown on ZiyaraBooking (page, listings, the patient assistant's context) but
+   * cannot take an online booking right now (it has no operational platform access — SUB-18). Raised
+   * only by the public booking pipeline, never by a page or the assistant itself, and deliberately
+   * says nothing about WHY (no billing state reaches an anonymous visitor). The client offers the
+   * assistant / the clinic's own contact details instead of a booking step.
+   */
+  ONLINE_BOOKING_UNAVAILABLE = 'ONLINE_BOOKING_UNAVAILABLE',
+  /**
    * The availability engine refused the requested window for the selected
    * staff member — outside working hours, on time off, a holiday, inside a
    * blocked period, the staff member is not bookable, or they already have an
@@ -465,6 +473,11 @@ export const ERROR_CODE_METADATA: Record<ErrorCode, ErrorCodeMeta> = {
     message: 'This provider cannot perform the selected service(s).',
   },
 
+  [ErrorCode.ONLINE_BOOKING_UNAVAILABLE]: {
+    status: HttpStatus.CONFLICT,
+    message:
+      'This clinic is not accepting online bookings on ZiyaraBooking at the moment. You can still ask about the clinic, its doctors and services, or contact the clinic directly.',
+  },
   [ErrorCode.STAFF_NOT_AVAILABLE]: {
     status: HttpStatus.CONFLICT,
     message: 'Staff member is not available at this time.',

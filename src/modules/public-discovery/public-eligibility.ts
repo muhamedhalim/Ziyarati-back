@@ -1,9 +1,20 @@
+import { AppError, ErrorCode } from '../../common/errors';
+
 /**
  * The clinic is NOT locked: it has operational platform access (subscription audit 2026-11-11, SUB-18).
  *
- * One SQL fragment for every anonymous query that offers a clinic to a patient - search, listings,
- * clinic pages, booking, the AI assistants. A clinic that is locked (trial ended, subscription lapsed)
- * must not be offered, because the patient could pick it and only then fail at confirmation.
+ * WHERE IT APPLIES (owner decision 2026-12-09, "visible, booking off"). A locked clinic (trial ended,
+ * subscription lapsed or suspended, never subscribed) stays VISIBLE to patients: its page, the
+ * listings and the patient-facing assistant's context keep working, so a visitor on that clinic's
+ * page can always ask the assistant about it. What the lock refuses is an online BOOKING: this
+ * fragment belongs on the booking pipeline only (branch -> services -> availability -> hold ->
+ * confirm) and on clinic-operated follow-ups (a handover to the clinic's inbox). Before that
+ * decision it was applied to every public query, which erased a locked clinic from the whole
+ * patient journey - its page 404'd and the assistant on it ran with no clinic context at all.
+ *
+ * A visibility query that deliberately does NOT apply it says so with {@link VISIBLE_WHILE_LOCKED},
+ * so the static guards can tell an intended omission from a forgotten one.
+ *
  * Requires the caller to alias `tenants` as `t`. The table behind it is `public_discovery_locked`,
  * derived from the real access decision by `PublicDiscoveryAccessService` - never from rules
  * restated in SQL. A deny list: a clinic nobody has judged yet is offered (see the migration).
@@ -11,6 +22,13 @@
 export const CLINIC_HAS_PLATFORM_ACCESS = `NOT EXISTS (
      SELECT 1 FROM public_discovery_locked pdl WHERE pdl.tenant_id = t.id
    )`;
+
+/**
+ * Marks a patient-facing VISIBILITY query (page, listing, assistant context) that intentionally
+ * shows a clinic whatever its platform access — see {@link CLINIC_HAS_PLATFORM_ACCESS} for why.
+ * Renders `TRUE`; it exists so the omission of the booking lock is explicit and checkable.
+ */
+export const VISIBLE_WHILE_LOCKED = `TRUE /* visible while locked: SUB-18 applies to booking only */`;
 
 /**
  * Spec 022 (T031, contract `marketplace-listing.md` §Public gate) - is the listing approval gate on?
@@ -40,3 +58,10 @@ export function clinicIsMarketplaceApproved(alias = 't'): string {
       WHERE cml.tenant_id = ${alias}.id AND cml.status = 'APPROVED'
    )`;
 }
+
+/**
+ * Refusal for a clinic that is VISIBLE on ZiyaraBooking but cannot take an online booking right now
+ * (see {@link CLINIC_HAS_PLATFORM_ACCESS}). Raised only by the booking pipeline. Names no billing state.
+ */
+export const onlineBookingUnavailable = (): AppError =>
+  new AppError(ErrorCode.ONLINE_BOOKING_UNAVAILABLE);

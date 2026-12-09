@@ -18,7 +18,9 @@ import { isIsoInstant, promptLine } from '../ai/prompt/untrusted-text';
 import { PLATFORM_TIME_ZONE, safeZone } from '../scheduling/timezone.util';
 import {
   CLINIC_HAS_PLATFORM_ACCESS,
+  VISIBLE_WHILE_LOCKED,
   clinicIsMarketplaceApproved,
+  onlineBookingUnavailable,
 } from '../public-discovery/public-eligibility';
 import {
   eligibleProviderSql,
@@ -183,12 +185,19 @@ export class PublicBookingContextService {
    * Fails closed on every dimension: the branch must be active and not
    * soft-deleted, and its clinic must be APPROVED, active, not soft-deleted,
    * and have opted in to public booking.
+   *
+   * And it must be able to take an online booking right now (SUB-18). A clinic
+   * that is visible on ZiyaraBooking but locked is refused with
+   * `ONLINE_BOOKING_UNAVAILABLE` rather than the uniform 404, because the
+   * visitor can already see it: the client and the assistant then explain that
+   * online booking is unavailable instead of claiming the clinic does not exist.
    */
   async resolveTenantFromBranch(branchId: string): Promise<string> {
     if (!branchId) throw this.notFound();
 
-    const rows: { tenant_id: string }[] = await this.dataSource.query(
-      `SELECT b."tenantId" AS tenant_id
+    const rows: { tenant_id: string; booking_open: boolean }[] =
+      await this.dataSource.query(
+        `SELECT b."tenantId" AS tenant_id, (${CLINIC_HAS_PLATFORM_ACCESS}) AS booking_open
          FROM branches b
          JOIN tenants t ON t.id = b."tenantId"
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
@@ -199,14 +208,15 @@ export class PublicBookingContextService {
           AND t.is_active = true
           AND t.deleted_at IS NULL
           AND COALESCE(ts.public_booking_enabled, false) = true
-          AND ${CLINIC_HAS_PLATFORM_ACCESS}
+          AND ${VISIBLE_WHILE_LOCKED}
           AND ${clinicIsMarketplaceApproved()}
         LIMIT 1`,
-      [branchId],
-    );
+        [branchId],
+      );
 
     const tenantId = rows[0]?.tenant_id;
     if (!tenantId) throw this.notFound();
+    if (rows[0].booking_open === false) throw onlineBookingUnavailable();
     return tenantId;
   }
 
@@ -379,6 +389,11 @@ export class PublicBookingContextService {
     }
 
     const clinicId = branch?.tenantId ?? session.selectedClinicId;
+    // A visible clinic that cannot take an online booking right now (SUB-18 — the lock applies to
+    // booking only). The assistant keeps the clinic as context and answers about it; it is told not
+    // to start a booking it will be refused, and never told why (no billing state in a prompt that
+    // an anonymous visitor's turn is answered from).
+    let bookingClosed = false;
     if (clinicId) {
       // Cross-check: a recorded clinic that disagrees with the branch's real
       // owner means something wrote a selection it did not validate. Report
@@ -390,12 +405,19 @@ export class PublicBookingContextService {
       ) {
         return null;
       }
-      const clinic = await this.clinicName(clinicId);
+      const clinic = await this.clinicSnapshot(clinicId);
       if (clinic) {
-        lines.push(`clinic: ${promptLine(clinic)} (id ${clinicId})`);
-        lines.push(
-          'clinic bookability: CONFIRMED by the database (approved, active, public booking enabled).',
-        );
+        lines.push(`clinic: ${promptLine(clinic.name)} (id ${clinicId})`);
+        if (clinic.bookingOpen) {
+          lines.push(
+            'clinic bookability: CONFIRMED by the database (approved, active, public booking enabled).',
+          );
+        } else {
+          bookingClosed = true;
+          lines.push(
+            'clinic online booking: NOT AVAILABLE right now. The clinic is listed on ZiyaraBooking and you may answer any question about it, but an online booking at it will be refused.',
+          );
+        }
       } else {
         stale.push('clinic');
       }
@@ -457,21 +479,23 @@ export class PublicBookingContextService {
     const hasServices =
       !!session.selectedServiceIds?.length && !stale.includes('service');
     const hasDoctor = !!session.selectedDoctorId && !stale.includes('doctor');
-    const next = branch
-      ? hasServices && hasDoctor && session.selectedStartAt
-        ? 'Clinic, branch, service(s), doctor and time are ALL selected — do not ask for any of them again. Confirm these details with the visitor and continue to book_public_appointment.'
-        : hasServices && hasDoctor
-          ? 'Service(s) and doctor are already selected — go straight to search_public_availability and offer real free times. Do NOT ask for the clinic, branch, service or doctor again.'
-          : hasDoctor
-            ? 'The doctor is already selected but no service yet — call list_branch_services (it returns ONLY the services this clinic assigned to this doctor) and help the visitor choose one of them. Do NOT ask for the clinic, branch or doctor again, and never offer a service that list does not return. If it returns none, say this doctor has no services available for online booking and offer to choose another doctor.'
-            : hasServices
-              ? 'Service(s) are already selected — call list_branch_doctors and help the visitor choose a doctor who performs them. Do NOT ask for the clinic, branch or service again.'
-              : 'The branch is already selected — go straight to list_branch_services / list_branch_doctors / search_public_availability. Do NOT call list_cities or search_clinics again.'
-      : clinicId
-        ? 'The clinic is already selected — call select_branch (or get_clinic_details to list its branches). Do NOT call list_cities or search_clinics again.'
-        : session.selectedCityId
-          ? 'A city is already chosen — call search_clinics with that cityId. Do NOT call list_cities again.'
-          : 'Nothing has been selected yet — start from list_cities or search_clinics.';
+    const next = bookingClosed
+      ? 'Online booking at this clinic is not available right now. Keep helping the visitor with this clinic: answer questions about its services, doctors, branches, hours and location (get_clinic_details, get_branch_info and the clinic Knowledge). Do NOT call select_branch, search_public_availability, select_slot or book_public_appointment for this clinic. If the visitor wants to book, say kindly that online booking is unavailable for this clinic at the moment and offer two options: contacting the clinic directly, or finding another clinic to book online (search_clinics). Never speculate about the reason.'
+      : branch
+        ? hasServices && hasDoctor && session.selectedStartAt
+          ? 'Clinic, branch, service(s), doctor and time are ALL selected — do not ask for any of them again. Confirm these details with the visitor and continue to book_public_appointment.'
+          : hasServices && hasDoctor
+            ? 'Service(s) and doctor are already selected — go straight to search_public_availability and offer real free times. Do NOT ask for the clinic, branch, service or doctor again.'
+            : hasDoctor
+              ? 'The doctor is already selected but no service yet — call list_branch_services (it returns ONLY the services this clinic assigned to this doctor) and help the visitor choose one of them. Do NOT ask for the clinic, branch or doctor again, and never offer a service that list does not return. If it returns none, say this doctor has no services available for online booking and offer to choose another doctor.'
+              : hasServices
+                ? 'Service(s) are already selected — call list_branch_doctors and help the visitor choose a doctor who performs them. Do NOT ask for the clinic, branch or service again.'
+                : 'The branch is already selected — go straight to list_branch_services / list_branch_doctors / search_public_availability. Do NOT call list_cities or search_clinics again.'
+        : clinicId
+          ? 'The clinic is already selected — call select_branch (or get_clinic_details to list its branches). Do NOT call list_cities or search_clinics again.'
+          : session.selectedCityId
+            ? 'A city is already chosen — call search_clinics with that cityId. Do NOT call list_cities again.'
+            : 'Nothing has been selected yet — start from list_cities or search_clinics.';
 
     return [
       'ESTABLISHED BOOKING CONTEXT (server-verified against the database this turn).',
@@ -512,7 +536,10 @@ export class PublicBookingContextService {
     };
   }
 
-  /** Branch + its clinic + city, through the public eligibility predicate. */
+  /**
+   * Branch + its clinic + city, through the public VISIBILITY predicate: this feeds the assistant's
+   * context block, which must keep naming a locked clinic's branch (booking is refused elsewhere).
+   */
   private async branchSnapshot(branchId: string): Promise<{
     id: string;
     name: string;
@@ -535,7 +562,7 @@ export class PublicBookingContextService {
           AND t.is_active = true
           AND t.deleted_at IS NULL
           AND COALESCE(ts.public_booking_enabled, false) = true
-          AND ${CLINIC_HAS_PLATFORM_ACCESS}
+          AND ${VISIBLE_WHILE_LOCKED}
           AND ${clinicIsMarketplaceApproved()}
         LIMIT 1`,
       [branchId],
@@ -553,10 +580,20 @@ export class PublicBookingContextService {
       : null;
   }
 
-  /** The clinic's REAL name — only if it is still publicly bookable right now. */
+  /** The clinic's REAL name — only if it is still publicly listed right now. */
   private async clinicName(clinicId: string): Promise<string | null> {
+    return (await this.clinicSnapshot(clinicId))?.name ?? null;
+  }
+
+  /**
+   * A publicly VISIBLE clinic's real name, and whether it can take an online booking right now.
+   * `null` when the clinic is not (or no longer) listed at all.
+   */
+  private async clinicSnapshot(
+    clinicId: string,
+  ): Promise<{ name: string; bookingOpen: boolean } | null> {
     const rows = await this.dataSource.query(
-      `SELECT t.name
+      `SELECT t.name, (${CLINIC_HAS_PLATFORM_ACCESS}) AS booking_open
          FROM tenants t
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
         WHERE t.id = $1::uuid
@@ -564,12 +601,15 @@ export class PublicBookingContextService {
           AND t.is_active = true
           AND t.deleted_at IS NULL
           AND COALESCE(ts.public_booking_enabled, false) = true
-          AND ${CLINIC_HAS_PLATFORM_ACCESS}
+          AND ${VISIBLE_WHILE_LOCKED}
           AND ${clinicIsMarketplaceApproved()}
         LIMIT 1`,
       [clinicId],
     );
-    return (rows[0]?.name as string) ?? null;
+    const row = rows[0];
+    return row
+      ? { name: row.name as string, bookingOpen: row.booking_open !== false }
+      : null;
   }
 
   private async cityName(cityId: string): Promise<string | null> {

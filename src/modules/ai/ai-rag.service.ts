@@ -66,7 +66,13 @@ export class AiRagService {
       /** AI-013 (FR-065-FR-067): which path actually produced the result — set on every return, including the attempted-then-fell-back case. */
       retrievalMode?: 'vector' | 'keyword';
     },
-    attribution?: { channel?: string; aiConversationId?: string; idempotencyKey?: string },
+    attribution?: {
+      channel?: string;
+      aiConversationId?: string;
+      idempotencyKey?: string;
+      /** See `AiEmbeddingContext.quotaTenantId`. */
+      quotaTenantId?: string;
+    },
   ): Promise<RetrievedChunk[]> {
     const topK = Math.max(1, Math.min(20, limit ?? Number(this.config.get<number>('RAG_TOP_K', 5))));
 
@@ -132,7 +138,12 @@ export class AiRagService {
     query: string,
     topK: number,
     timing?: { embeddingMs?: number; embeddingTokens?: number; embeddingCacheHits?: number },
-    attribution?: { channel?: string; aiConversationId?: string; idempotencyKey?: string },
+    attribution?: {
+      channel?: string;
+      aiConversationId?: string;
+      idempotencyKey?: string;
+      quotaTenantId?: string;
+    },
   ): Promise<{ chunks: RetrievedChunk[]; hadCandidates: boolean }> {
     const embedStart = Date.now();
     const embedding = await this.embedder.embed(tenantId, [query], {
@@ -140,6 +151,7 @@ export class AiRagService {
       channel: attribution?.channel ?? 'INTERNAL',
       aiConversationId: attribution?.aiConversationId,
       idempotencyKey: attribution?.idempotencyKey ? `${attribution.idempotencyKey}:rag` : undefined,
+      ...(attribution?.quotaTenantId ? { quotaTenantId: attribution.quotaTenantId } : {}),
     });
     const { vectors } = embedding;
     if (timing) timing.embeddingMs = Date.now() - embedStart;

@@ -33,7 +33,10 @@ import { AiToolConfirmationGate } from './ai-tool-confirmation-gate';
 import { AppointmentChangeToolHandler } from './ai-tool-appointment-change.handler';
 import type { AiToolHandlerDeps } from './ai-tool-handler.base';
 import { OwnClinicToolHandler } from './ai-tool-own-clinic.handler';
-import { PublicBookingToolHandler } from './ai-tool-public-booking.handler';
+import {
+  ONLINE_BOOKING_GUIDANCE,
+  PublicBookingToolHandler,
+} from './ai-tool-public-booking.handler';
 import { AI_PUBLIC_TOOL } from './ai-public-booking-tools.constants';
 import { PublicBookingContextService } from '../../public-booking/public-booking-context.service';
 import { ConversationSessionService } from '../../ai-orchestrator/conversation-session.service';
@@ -651,8 +654,19 @@ export class AiToolDispatchService {
       args,
       async () => {
         const detail = await this.discovery.clinicDetail(clinicId);
+        // `clinicDetail` is a frozen shape (C2); booking availability is reported beside it.
+        const bookingAvailable = await this.discovery
+          .isClinicBookingOpen(clinicId)
+          .catch(() => false);
         return {
-          toolResult: { success: true, ...detail },
+          toolResult: {
+            success: true,
+            ...detail,
+            onlineBooking: bookingAvailable ? 'available' : 'unavailable',
+            ...(bookingAvailable
+              ? {}
+              : { onlineBookingGuidance: ONLINE_BOOKING_GUIDANCE }),
+          },
           resultJson: { clinicId },
         };
       },

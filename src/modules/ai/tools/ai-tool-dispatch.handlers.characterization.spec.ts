@@ -50,6 +50,7 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
     const discovery = {
       cityCoverage: jest.fn(),
       clinicDetail: jest.fn(),
+      isClinicBookingOpen: jest.fn(async () => true),
       listBranchServices: jest.fn(),
       listBranchDoctors: jest.fn(),
     };
@@ -290,11 +291,58 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
 
       discovery.clinicDetail.mockResolvedValue({ clinic: { id: UUID }, branches: [{ id: 'b1' }] });
       const r = await call('select_clinic', { clinicId: UUID }, GUEST);
-      expect(r).toEqual({ success: true, clinic: { id: UUID }, branches: [{ id: 'b1' }], branchAutoSelected: true, selectedBranch: { id: 'b1' } });
-      expect(bookingContext.patchSelection).toHaveBeenLastCalledWith('t1', 'c1', {
-        selectedClinicId: UUID, selectedBranchId: 'b1',
-        selectedDoctorId: SESSION_UNSET, selectedDoctorMode: SESSION_UNSET, selectedServiceIds: SESSION_UNSET, selectedStartAt: SESSION_UNSET,
+      expect(r).toEqual({
+        success: true,
+        clinic: { id: UUID },
+        branches: [{ id: 'b1' }],
+        branchAutoSelected: true,
+        selectedBranch: { id: 'b1' },
+        onlineBooking: 'available',
       });
+    });
+
+    it('select_clinic keeps a visible clinic that is not taking online bookings as the context, and says so (owner decision 2026-12-09)', async () => {
+      const { call, discovery, bookingContext } = build();
+      discovery.clinicDetail.mockResolvedValue({
+        clinic: { id: UUID },
+        branches: [{ id: 'b1' }],
+      });
+      discovery.isClinicBookingOpen.mockResolvedValueOnce(false);
+      const r = await call('select_clinic', { clinicId: UUID }, GUEST);
+      expect(r.success).toBe(true);
+      expect(r.onlineBooking).toBe('unavailable');
+      expect(r.onlineBookingGuidance).toEqual(
+        expect.stringContaining('not available'),
+      );
+      // No billing vocabulary may reach the model (an anonymous visitor's turn is answered from it).
+      expect(JSON.stringify(r)).not.toMatch(
+        /subscri|billing|quota|plan|trial|payment/i,
+      );
+      // The clinic is still recorded: the assistant answers about it with real context.
+      expect(bookingContext.patchSelection).toHaveBeenLastCalledWith(
+        't1',
+        'c1',
+        expect.objectContaining({ selectedClinicId: UUID }),
+      );
+    });
+
+    it('select_clinic never fails because the booking status could not be read — the clinic stays selected, reported unavailable', async () => {
+      const { call, discovery, bookingContext } = build();
+      discovery.clinicDetail.mockResolvedValue({
+        clinic: { id: UUID },
+        branches: [],
+      });
+      discovery.isClinicBookingOpen.mockRejectedValueOnce(
+        new Error('pool timeout'),
+      );
+      const r = await call('select_clinic', { clinicId: UUID }, GUEST);
+      expect(r.success).toBe(true);
+      expect(r.onlineBooking).toBe('unavailable');
+      expect(bookingContext.patchSelection).toHaveBeenLastCalledWith(
+        't1',
+        'c1',
+        expect.objectContaining({ selectedClinicId: UUID }),
+      );
     });
 
     it('select_clinic adds re-selection guidance in the conversation language when something was already chosen', async () => {

@@ -308,7 +308,14 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
       success: true,
       quote,
     });
-    await this.settleUsage(tenantId, tokens, reserved, fundedBy, ledgerWrite);
+    // `reserved` is only ever non-zero for CONTENT (indexing), which never carries `quotaTenantId`.
+    await this.settleUsage(
+      context.quotaTenantId ?? tenantId,
+      tokens,
+      reserved,
+      fundedBy,
+      ledgerWrite,
+    );
     if (providerAttempts > 1) {
       await this.costs.record({
         tenantId,

@@ -128,6 +128,28 @@ describe('OpenAiEmbeddingProvider - AI-token metering', () => {
     expect(usage.increment).toHaveBeenCalledWith('t1', AI, 7);
   });
 
+  it('the patient assistant: a query scoped to a clinic is charged to quotaTenantId, never to that clinic', async () => {
+    const { provider, usage, costs } = setup({ actualTokens: 7 });
+    await provider.embed('clinic-tenant', [TEXT], {
+      kind: 'QUERY',
+      quotaTenantId: 'guest-discovery-tenant',
+    });
+    expect(usage.increment).toHaveBeenCalledWith(
+      'guest-discovery-tenant',
+      AI,
+      7,
+    );
+    expect(usage.increment).not.toHaveBeenCalledWith(
+      'clinic-tenant',
+      AI,
+      expect.anything(),
+    );
+    // Cost attribution (visibility, not quota) stays with the clinic whose Knowledge was searched.
+    expect(costs.record).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: 'clinic-tenant' }),
+    );
+  });
+
   it('memory embeddings are metered like queries', async () => {
     const { provider, usage } = setup({ actualTokens: 5 });
     await provider.embed('t1', [TEXT], { kind: 'MEMORY' });

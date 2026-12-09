@@ -176,6 +176,7 @@ describe('PublicDiscoveryService.doctorDetail (C6)', () => {
     const result = await service.doctorDetail('dr-sara-ahmed');
     expect(Object.keys(result).sort()).toEqual(
       [
+        'bookingAvailable',
         'id',
         'slug',
         'name',

@@ -24,6 +24,10 @@ import {
 // Moved verbatim out of `AiToolDispatchService` (Phase 4 / S-01). Behaviour is unchanged.
 
 
+/** Shown to the model when a selected clinic is visible but not taking online bookings (SUB-18). */
+export const ONLINE_BOOKING_GUIDANCE =
+  'Online booking at this clinic is not available right now. Keep helping with this clinic (its services, doctors, branches, hours, location), but do not start a booking here: offer to contact the clinic directly or to find another clinic for online booking. Never speculate about the reason.';
+
 export class PublicBookingToolHandler extends AiToolHandlerBase {
   /**
    * The cities that have bookable clinics — AND the counts that stop an empty
@@ -116,12 +120,25 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
       clinicSelectedPatch(clinicId, only?.id),
     );
 
+    // Owner decision 2026-12-09: a clinic that is visible but cannot take an online booking right
+    // now is still SELECTED — it is the context the visitor is asking about — and the model is told
+    // up front that a booking there will be refused, instead of discovering it mid-flow.
+    // Never fails the selection: an unreadable status is reported as "unavailable" (fail closed for
+    // booking), while the clinic itself stays selected as the conversation's context.
+    const bookingAvailable = await this.discovery
+      .isClinicBookingOpen(clinicId)
+      .catch(() => false);
+
     return {
       success: true,
       clinic: detail.clinic,
       branches,
       branchAutoSelected: !!only,
       selectedBranch: only ?? null,
+      onlineBooking: bookingAvailable ? 'available' : 'unavailable',
+      ...(bookingAvailable
+        ? {}
+        : { onlineBookingGuidance: ONLINE_BOOKING_GUIDANCE }),
       ...(hadPriorSelection
         ? { reselectionGuidance: this.reselectionGuidance(session.language) }
         : {}),
