@@ -7,5 +7,8 @@
  * Explicit values (a DTO field, an existing row) always win; this only fills a
  * gap and never rewrites existing data.
  */
-export const DEFAULT_TENANT_TIMEZONE = 'Asia/Riyadh';
+import { PLATFORM_TIME_ZONE } from '../scheduling/timezone.util';
+
+/** The platform zone itself — one source (`timezone.util`), not a second literal. */
+export const DEFAULT_TENANT_TIMEZONE = PLATFORM_TIME_ZONE;
 export const DEFAULT_TENANT_CURRENCY = 'SAR';

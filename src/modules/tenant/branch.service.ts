@@ -69,10 +69,10 @@ export class BranchService {
       country_code: dto.countryCode ?? null,
       phone: dto.phone,
       whatsapp_phone: dto.whatsappPhone,
-      // The branch form no longer asks for a timezone, so an unspecified one
-      // inherits the clinic's own default rather than a hard-coded 'UTC'.
-      timezone:
-        dto.timezone ?? tenant?.default_timezone ?? DEFAULT_TENANT_TIMEZONE,
+      // Every branch runs on Saudi time. The DTO only accepts Asia/Riyadh, and a
+      // clinic row still carrying a legacy zone is NOT inherited — that is how
+      // a new branch used to come out as 'UTC'.
+      timezone: DEFAULT_TENANT_TIMEZONE,
       is_active: true,
     });
     // Plan limit: max_branches. The tenant's existing (non-deleted) branches are

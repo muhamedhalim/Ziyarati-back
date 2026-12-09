@@ -2,6 +2,7 @@ import { HttpException, type Logger } from '@nestjs/common';
 
 import { AppError } from '../../../common/errors';
 import { promptLine } from '../prompt/untrusted-text';
+import { describeInstant, zonedHhmm } from '../../scheduling/timezone.util';
 import type { ToolContext } from './ai-tool-dispatch.service';
 
 /** The structured result handed back to the model as the `tool` message. */
@@ -102,15 +103,42 @@ export function toolOneLine(text: string | null | undefined): string {
 }
 
 /** 'HH:MM' of an ISO instant in `zone` — what the patient is actually told. */
+/**
+ * The local (Saudi) date and times of a booked appointment, for a tool result.
+ * A tool result that carries only `startAt` (a UTC instant) invites the model to
+ * read the hour straight off it — "09:56Z" told to a patient who chose 12:56 PM.
+ * Every booking-shaped result spreads this next to the instants.
+ */
+export function toolLocalAppointmentTimes(
+  startAt: Date | string,
+  endAt: Date | string | null | undefined,
+  zone: string | null | undefined,
+): {
+  localDate?: string;
+  localStartTime?: string;
+  localStartTime12?: string;
+  localEndTime?: string;
+  timezone?: string;
+  timeNote: string;
+} {
+  const start = describeInstant(startAt, zone);
+  const end = endAt ? describeInstant(endAt, zone) : null;
+  return {
+    ...(start
+      ? {
+          localDate: start.date,
+          localStartTime: start.time,
+          localStartTime12: start.time12,
+          timezone: start.timezone,
+        }
+      : {}),
+    ...(end ? { localEndTime: end.time } : {}),
+    timeNote:
+      'Tell the patient localDate and localStartTime12 (clinic local time). startAt/endAt are internal UTC instants: never read a time from them.',
+  };
+}
+
 export function toolLocalHhmm(iso: string, zone: string): string {
-  try {
-    return new Intl.DateTimeFormat('en-GB', {
-      timeZone: zone,
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).format(new Date(iso));
-  } catch {
-    return iso.slice(11, 16);
-  }
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso.slice(11, 16) : zonedHhmm(d, zone);
 }

@@ -136,7 +136,9 @@ describe('describeSelection — continues from the current booking stage', () =>
       selectedServiceIds: ['s1'],
       selectedStartAt: '2030-09-01T07:00:00Z',
     });
-    expect(block).toContain('slot: 2030-09-01T07:00:00Z');
+    // Saudi wall time first (07:00Z == 10:00 Riyadh); the instant is kept only as a reference.
+    expect(block).toContain('slot: 2030-09-01 at 10:00 AM (10:00) local clinic time');
+    expect(block).toContain('internal instant 2030-09-01T07:00:00Z');
     expect(block).toContain('are ALL selected');
   });
 

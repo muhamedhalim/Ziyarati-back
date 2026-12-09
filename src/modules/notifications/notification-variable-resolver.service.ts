@@ -16,6 +16,7 @@ import {
   orderedBodyParameters,
   urlButtonParameters,
 } from '../whatsapp/template-variables.util';
+import { resolveZone } from '../scheduling/timezone.util';
 
 /**
  * Names a clinic can write inside a free-text (email) body, mapped to the SAME
@@ -336,8 +337,9 @@ export class NotificationVariableResolver {
       : 'en-GB';
   }
 
+  /** The appointment's zone through the one resolver (snapshot → branch → Asia/Riyadh). */
   private zone(a: Appointment): string {
-    return a.booked_timezone || a.branch?.timezone || 'Asia/Riyadh';
+    return resolveZone(a.booked_timezone, a.branch?.timezone);
   }
 
   private formatDate(a: Appointment, locale: string): string {

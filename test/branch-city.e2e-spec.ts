@@ -55,7 +55,7 @@ describe('Branch city / location (e2e)', () => {
     ownerB = await createOwnerFixture(e2e, 'cityb');
 
     // Clinic A: publicly bookable (so the marketplace can see it) and with a
-    // non-default timezone, to prove new branches inherit it.
+    // legacy non-Saudi clinic zone, to prove a new branch does NOT inherit it.
     await e2e.dataSource.getRepository(TenantSetting).save(
       e2e.dataSource.getRepository(TenantSetting).create({
         tenant: { id: ownerA.tenantId } as Tenant,
@@ -134,8 +134,8 @@ describe('Branch city / location (e2e)', () => {
 
       expect(res.body.city).toMatchObject({ name_en: cityNames.en, name_ar: null });
       expect(res.body.city_id).toBe(res.body.city.id);
-      // Inherits the clinic's own timezone now that the form no longer asks.
-      expect(res.body.timezone).toBe('Africa/Cairo');
+      // Every branch runs on Saudi time; a legacy clinic zone is not inherited.
+      expect(res.body.timezone).toBe('Asia/Riyadh');
       const [row] = await q(`SELECT city_id FROM branches WHERE id = $1`, [mainBranchId]);
       expect(row.city_id).toBe(res.body.city.id);
     });
@@ -182,7 +182,7 @@ describe('Branch city / location (e2e)', () => {
     it('changes only the city and keeps every other field', async () => {
       const res = await patch(ownerA.token, mainBranchId, { city: cityNames.edited }).expect(200);
       expect(res.body.name).toBe('Main Branch');
-      expect(res.body.timezone).toBe('Africa/Cairo');
+      expect(res.body.timezone).toBe('Asia/Riyadh');
       expect(res.body.city.name_en).toBe(cityNames.edited);
     });
 

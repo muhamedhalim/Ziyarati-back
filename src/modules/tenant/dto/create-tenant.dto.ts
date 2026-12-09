@@ -1,6 +1,7 @@
 import { IsEmail, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import { URL_MAX } from '../../../common/validators/limits';
 import { ValidOptionalPhone } from '../../../common/validators/phone';
+import { IsPlatformTimeZone } from '../../../common/validators/platform-time-zone';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsCommercialRegistrationNumber } from '../../../common/validators/commercial-registration';
 
@@ -101,12 +102,13 @@ export class CreateTenantDto {
   defaultCurrency?: string;
 
   @ApiPropertyOptional({
-    description: 'Default timezone for the clinic (IANA timezone identifier).',
+    description:
+      'Clinic timezone. The platform runs on Saudi time, so the only accepted value is `Asia/Riyadh` (also the default).',
     example: 'Asia/Riyadh',
-    maxLength: 64,
+    enum: ['Asia/Riyadh'],
   })
   @IsOptional()
   @IsString()
-  @MaxLength(64)
+  @IsPlatformTimeZone()
   defaultTimezone?: string;
 }

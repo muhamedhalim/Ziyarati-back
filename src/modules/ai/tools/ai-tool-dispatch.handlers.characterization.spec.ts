@@ -200,7 +200,8 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
       const first = await call('reschedule_appointment', { appointmentId: UUID, newStartAt: iso }, STAFF);
       expect(first).toMatchObject({ confirmationRequired: true });
       const done = await call('reschedule_appointment', { appointmentId: UUID, newStartAt: iso }, { ...STAFF, turnId: 'turn-2' });
-      expect(done).toEqual({ success: true, appointmentId: UUID, startAt: 'S', endAt: 'E' });
+      // 'S'/'E' are not instants, so no local fields can be derived — only the guidance note rides along.
+      expect(done).toEqual({ success: true, appointmentId: UUID, startAt: 'S', endAt: 'E', timeNote: expect.stringMatching(/never read a time from them/) });
       expect(appointments.reschedule).toHaveBeenCalledWith('t1', 'u1', UUID, { newStartAt: iso, reason: undefined }, 'STAFF');
     });
 
@@ -406,7 +407,8 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
       expect((await call('select_slot', { startAt: 'five pm' }, GUEST)).error).toContain('startAt must be the ISO-8601 timestamp exactly as returned');
       bookingContext.requireContext.mockResolvedValue({ tenantId: 'clinic', branchId: 'b1' });
       const iso = '2026-11-02T09:00:00.000Z';
-      expect(await call('select_slot', { startAt: iso }, GUEST)).toEqual({ success: true, startAt: iso });
+      // Echoed back in Saudi wall time (09:00Z == 12:00 Riyadh) so the reply is never built from the UTC hour.
+      expect(await call('select_slot', { startAt: iso }, GUEST)).toEqual(expect.objectContaining({ success: true, startAt: iso, localDate: '2026-11-02', localStartTime: '12:00', localStartTime12: '12:00 PM', timezone: 'Asia/Riyadh' }));
       expect(bookingContext.requireContext).toHaveBeenLastCalledWith('t1', 'c1', GUEST.principal, 'doctor');
     });
 

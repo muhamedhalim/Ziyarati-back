@@ -25,7 +25,7 @@ const _fmtCache = new Map<string, Intl.DateTimeFormat>();
 const _validCache = new Map<string, boolean>();
 const VALID_CACHE_MAX = 500;
 
-/** Validate an IANA zone id; falls callers back to UTC when invalid/misconfigured. */
+/** Validate an IANA zone id; callers fall back to Asia/Riyadh when invalid/misconfigured. */
 export function isValidTimeZone(tz: string | null | undefined): boolean {
   if (!tz) return false;
   const known = _validCache.get(tz);
@@ -261,4 +261,66 @@ export function platformMonthStartSql(monthsBack = 0): string {
  */
 export function parsePlatformInstant(value: string): Date {
   return parseInstantInZone(value, PLATFORM_TIME_ZONE);
+}
+
+/**
+ * How the platform zone is named to people. Patients and staff are never shown
+ * an IANA id or "UTC" — a stored instant is UTC, the time they read is Saudi.
+ */
+export const PLATFORM_TIME_ZONE_LABEL = 'Saudi time (GMT+3)';
+
+/**
+ * True only for the platform zone. Clinics and branches are Saudi: a branch or
+ * clinic zone that differs from it would make the same appointment read at two
+ * different times on two screens, so no write path may store anything else.
+ */
+export function isPlatformTimeZone(tz: unknown): boolean {
+  return tz === PLATFORM_TIME_ZONE;
+}
+
+/** 'HH:MM' (24h) wall clock of an instant in `tz` (bad / missing zone = Riyadh). */
+export function zonedHhmm(date: Date, tz: string | null | undefined): string {
+  const p = partsInZone(date, safeZone(tz));
+  return `${String(p.h).padStart(2, '0')}:${String(p.mi).padStart(2, '0')}`;
+}
+
+/** One instant as the person reading it sees it — never as a UTC instant. */
+export interface LocalInstant {
+  /** Local calendar date, `YYYY-MM-DD`. */
+  date: string;
+  /** Local wall clock, 24h `HH:MM`. */
+  time: string;
+  /** Local wall clock, 12h `h:MM AM|PM`. */
+  time12: string;
+  /** `DD/MM/YYYY - hh:MM AM|PM`, the shape used in booking confirmations. */
+  display: string;
+  /** The IANA zone these fields are in. */
+  timezone: string;
+}
+
+/**
+ * An instant (Date or ISO string with `Z`/offset) rendered in the business zone.
+ * This is the ONE place that turns a stored instant into the date and time a
+ * patient is told; the AI tools, the booking context block and notifications
+ * all go through it so none of them can show the UTC hour by mistake.
+ * Returns null for an unparseable value.
+ */
+export function describeInstant(
+  value: Date | string,
+  tz?: string | null,
+): LocalInstant | null {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const zone = safeZone(tz);
+  const p = partsInZone(date, zone);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const h12 = p.h % 12 === 0 ? 12 : p.h % 12;
+  const ampm = p.h < 12 ? 'AM' : 'PM';
+  return {
+    date: `${p.y}-${pad(p.mo)}-${pad(p.d)}`,
+    time: `${pad(p.h)}:${pad(p.mi)}`,
+    time12: `${h12}:${pad(p.mi)} ${ampm}`,
+    display: `${pad(p.d)}/${pad(p.mo)}/${p.y} - ${pad(h12)}:${pad(p.mi)} ${ampm}`,
+    timezone: zone,
+  };
 }

@@ -1,5 +1,6 @@
 import { Transform, type TransformFnParams } from 'class-transformer';
 import { ValidOptionalPhone } from '../../../common/validators/phone';
+import { IsPlatformTimeZone } from '../../../common/validators/platform-time-zone';
 import {
   POSTAL_MAX_LENGTH,
   ValidOptionalPostalCode,
@@ -196,12 +197,12 @@ export class CreateBranchDto {
 
   @ApiPropertyOptional({
     description:
-      "IANA timezone identifier for this branch. Used for scheduling and notifications. Defaults to the clinic's `defaultTimezone` if not set.",
+      'Branch timezone. The platform runs on Saudi time, so the only accepted value is `Asia/Riyadh` (also the default).',
     example: 'Asia/Riyadh',
-    maxLength: 64,
+    enum: ['Asia/Riyadh'],
   })
   @IsOptional()
   @IsString()
-  @MaxLength(64)
+  @IsPlatformTimeZone()
   timezone?: string;
 }

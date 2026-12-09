@@ -1,4 +1,6 @@
-// MUST stay the first import — see common/logging/tracing.ts.
+// Pins the process clock to UTC on any host (imports nothing; see the file).
+import './common/process-timezone';
+// MUST stay the first import after it — see common/logging/tracing.ts.
 import './common/logging/tracing-worker';
 // Second: JSON logging for module-load-time Logger calls too (WorkerModule
 // logs its WORKER_ROLE decision while it is being imported).

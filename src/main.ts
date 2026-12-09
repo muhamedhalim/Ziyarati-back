@@ -1,4 +1,6 @@
-// MUST stay the first import: optional OpenTelemetry has to patch http/pg/
+// Pins the process clock to UTC on any host (imports nothing; see the file).
+import './common/process-timezone';
+// MUST stay the first import after it: optional OpenTelemetry has to patch http/pg/
 // ioredis before anything loads them (no-op unless OTEL_ENABLED=true).
 import './common/logging/tracing-api';
 // Second: JSON logging for module-load-time Logger calls too.

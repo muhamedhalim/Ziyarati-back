@@ -161,6 +161,42 @@ describe('PublicBookingContextService.describeSelection', () => {
     await expect(f.describe()).resolves.toContain('Asia/Riyadh');
   });
 
+  describe('the selected slot is stated in Saudi wall time (12:56 PM was confirmed as 09:56 AM)', () => {
+    // 2026-12-13 12:56 Riyadh == 09:56Z — what select_slot stores.
+    const SLOT = '2026-12-13T09:56:00.000Z';
+
+    it('states 12:56 PM, never the UTC hour as a time to tell the visitor', async () => {
+      const f = build(
+        { selectedBranchId: 'branch-1', selectedStartAt: SLOT },
+        {
+          branch: [{ ...BRANCH, timezone: 'Asia/Riyadh' }],
+          clinic: [{ name: 'noor' }],
+        },
+      );
+      const block = (await f.describe())!;
+      const slotLine = block.split('\n').find((l) => l.startsWith('- slot:'))!;
+      expect(slotLine).toContain('2026-12-13 at 12:56 PM (12:56)');
+      expect(slotLine).toContain('never read hours from it');
+      expect(slotLine).not.toMatch(/09:56(?!:00\.000Z)/);
+      expect(slotLine).not.toMatch(/UTC/);
+    });
+
+    it('is the same whatever the visitor device zone is', async () => {
+      const f = build(
+        {
+          selectedBranchId: 'branch-1',
+          selectedStartAt: SLOT,
+          timezone: 'Pacific/Kiritimati',
+        },
+        {
+          branch: [{ ...BRANCH, timezone: 'Asia/Riyadh' }],
+          clinic: [{ name: 'noor' }],
+        },
+      );
+      expect(await f.describe()).toContain('2026-12-13 at 12:56 PM');
+    });
+  });
+
   it("prefers the BRANCH's timezone over the visitor's once a branch is selected", async () => {
     // The availability engine reads every `date` as the BRANCH's local calendar
     // date. Resolving "tomorrow" against the visitor's browser zone instead put
@@ -181,13 +217,15 @@ describe('PublicBookingContextService.describeSelection', () => {
     expect(block).not.toContain('America/New_York');
   });
 
-  it("still uses the visitor's timezone while no branch is selected", async () => {
+  it("never uses the visitor's device timezone, even before a branch is selected (Saudi time is the platform clock)", async () => {
     const f = build({ timezone: 'America/New_York' });
 
-    await expect(f.describe()).resolves.toContain('America/New_York');
+    const block = await f.describe();
+    expect(block).toContain('Asia/Riyadh');
+    expect(block).not.toContain('America/New_York');
   });
 
-  it('falls back to UTC rather than failing on an unusable timezone', async () => {
+  it('falls back to Asia/Riyadh rather than failing on an unusable timezone', async () => {
     const f = build({ timezone: 'Not/AZone' });
 
     const block = await f.describe();

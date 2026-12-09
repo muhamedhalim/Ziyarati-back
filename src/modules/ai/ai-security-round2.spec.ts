@@ -508,7 +508,15 @@ describe('tool dispatch', () => {
           guestCtx,
           call(AI_PUBLIC_TOOL.SELECT_SLOT, { startAt }),
         );
-        expect(res).toEqual({ success: true, startAt });
+        // Both spellings are 12:00 Saudi time, and are echoed back as such.
+        expect(res).toEqual(
+          expect.objectContaining({
+            success: true,
+            startAt,
+            localStartTime: '12:00',
+            timezone: 'Asia/Riyadh',
+          }),
+        );
         expect(patchSelection).toHaveBeenCalledWith('guest-discovery', CONV, {
           selectedStartAt: startAt,
         });

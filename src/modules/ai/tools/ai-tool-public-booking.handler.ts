@@ -1,7 +1,8 @@
 import { AppointmentSource } from '../../../entities/enums';
 import { toE164 } from '../../../common/utils/phone.util';
 import { isIsoInstant } from '../prompt/untrusted-text';
-import { type ToolResult } from './ai-tool-args';
+import { safeZone } from '../../scheduling/timezone.util';
+import { toolLocalAppointmentTimes, type ToolResult } from './ai-tool-args';
 import { AI_PUBLIC_TOOL } from './ai-public-booking-tools.constants';
 import { runAsBotActor } from '../../whatsapp/bot-actor-run';
 import {
@@ -378,7 +379,13 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
         selectedStartAt: startAt,
       },
     );
-    return { success: true, startAt };
+    // Echo the choice back in clinic time so the very next sentence the model
+    // writes cannot be built from the UTC hour of `startAt`.
+    return {
+      success: true,
+      startAt,
+      ...toolLocalAppointmentTimes(startAt, null, undefined),
+    };
   }
 
   /**
@@ -502,6 +509,11 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
             paymentStatus: appt.payment_status,
             startAt: appt.start_at,
             endAt: appt.end_at,
+            ...toolLocalAppointmentTimes(
+              appt.start_at,
+              appt.end_at,
+              appt.branch?.timezone,
+            ),
             totalAmount: appt.total_amount ?? null,
             currency: appt.currency,
             hasInsurance,
@@ -510,7 +522,7 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
             // client (the ZiyaraTech Marketplace) needs this to label the
             // appointment time correctly; guessing the visitor's browser
             // timezone would be wrong whenever it differs from the clinic's.
-            timezone: appt.branch.timezone,
+            timezone: safeZone(appt.branch?.timezone),
             ...(paymentLink ? { paymentLink } : {}),
           },
         };

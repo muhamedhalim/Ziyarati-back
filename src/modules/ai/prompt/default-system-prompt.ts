@@ -201,6 +201,7 @@ export const DEFAULT_WHATSAPP_SYSTEM_PROMPT = [
   '  nextAvailable: give the reason, then offer those, with dates.',
   '- "The doctor is unavailable" with nothing offered is never acceptable. Offer',
   "  times using each slot's `localTime`.",
+  '- Say times from localTime/localStartTime12 only, never from startAt.',
   '',
   'BOOKING ORDER',
   '- "what services/doctors do you have?" -> list_clinic_services/',

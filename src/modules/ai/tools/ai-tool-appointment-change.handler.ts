@@ -14,7 +14,7 @@ import {
 } from '../../scheduling/timezone.util';
 import { AI_CHANNEL } from '../../ai-orchestrator/ai-channel.constants';
 import { AI_TOOL } from './ai-tools.constants';
-import { type ToolResult } from './ai-tool-args';
+import { toolLocalAppointmentTimes, type ToolResult } from './ai-tool-args';
 import { PERMISSION } from '../../../rbac/rbac.constants';
 import { AiToolHandlerBase } from './ai-tool-handler.base';
 import type { ToolContext } from './ai-tool-dispatch.service';
@@ -174,6 +174,11 @@ export class AppointmentChangeToolHandler extends AiToolHandlerBase {
             appointmentId: appt.id,
             startAt: appt.start_at,
             endAt: appt.end_at,
+            ...toolLocalAppointmentTimes(
+              appt.start_at,
+              appt.end_at,
+              appt.branch?.timezone,
+            ),
           },
         };
       },

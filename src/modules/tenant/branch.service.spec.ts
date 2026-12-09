@@ -157,7 +157,7 @@ describe('BranchService', () => {
       });
     });
 
-    it('create derives the tenant from the argument only and inherits the clinic default timezone', async () => {
+    it('create derives the tenant from the argument only and is always on Saudi time (a legacy clinic zone is NOT inherited)', async () => {
       branches.count.mockResolvedValueOnce(0);
       await service.create(TENANT, { name: 'Main', city: 'Riyadh' } as any);
       expect(tenants.findOne).toHaveBeenCalledWith(
@@ -166,19 +166,19 @@ describe('BranchService', () => {
       expect(branches.save).toHaveBeenCalledWith(
         expect.objectContaining({
           tenant: { id: TENANT },
-          timezone: 'Africa/Cairo',
+          timezone: 'Asia/Riyadh',
         }),
       );
     });
 
-    it('an explicit timezone from an API caller still wins over the clinic default', async () => {
+    it('a non-Saudi zone that slipped past the DTO is still never stored', async () => {
       branches.count.mockResolvedValueOnce(0);
       await service.create(TENANT, {
         name: 'Main',
         timezone: 'Asia/Dubai',
       } as any);
       expect(branches.save).toHaveBeenCalledWith(
-        expect.objectContaining({ timezone: 'Asia/Dubai' }),
+        expect.objectContaining({ timezone: 'Asia/Riyadh' }),
       );
     });
 

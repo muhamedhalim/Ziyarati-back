@@ -312,7 +312,9 @@ describe('CQ-04 — zone validation (4 copies → 1)', () => {
     (tz) => {
       expect(isValidTimeZone(tz)).toBe(legacyValid(tz));
       expect(analyticsIsValid(tz)).toBe(legacyValid(tz));
-      expect(importIsValid(tz)).toBe(legacyValid(tz));
+      // The clinic import is deliberately STRICTER since the 2026-12 Saudi-time
+      // standard: a zone is importable only if it is valid AND Asia/Riyadh.
+      expect(importIsValid(tz)).toBe(legacyValid(tz) && tz === 'Asia/Riyadh');
       expect(safeTimeZone(tz)).toBe(legacySafeTimeZone(tz));
     },
   );

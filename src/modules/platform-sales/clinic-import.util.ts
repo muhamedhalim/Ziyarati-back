@@ -1,5 +1,5 @@
 import { isEmail } from 'class-validator';
-import { isValidTimeZone } from '../scheduling/timezone.util';
+import { isPlatformTimeZone, isValidTimeZone } from '../scheduling/timezone.util';
 import { toE164 } from '../../common/utils/phone.util';
 import { CR_NUMBER_REGEX } from '../../common/validators/commercial-registration';
 
@@ -176,8 +176,9 @@ export function slugify(name: string): string {
     .replace(/-+$/g, '');
 }
 
+/** Only the platform zone (Asia/Riyadh) is importable — every clinic runs on Saudi time. */
 export function isValidTimezone(tz: string): boolean {
-  return isValidTimeZone(tz);
+  return isValidTimeZone(tz) && isPlatformTimeZone(tz);
 }
 
 const key = (v: string): string => v.trim().toLowerCase();

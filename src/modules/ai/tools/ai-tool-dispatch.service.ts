@@ -24,6 +24,8 @@ import {
   toolActorUserId,
   toolBadId,
   toolErrorMessage,
+  toolLocalAppointmentTimes,
+  toolLocalHhmm,
   toolStr,
   toolUuid,
   type ToolResult,
@@ -1100,16 +1102,7 @@ export class AiToolDispatchService {
 
   /** 'HH:MM' of an ISO instant in `zone` — what the patient is actually told. */
   private localHhmm(iso: string, zone: string): string {
-    try {
-      return new Intl.DateTimeFormat('en-GB', {
-        timeZone: zone,
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      }).format(new Date(iso));
-    } catch {
-      return iso.slice(11, 16);
-    }
+    return toolLocalHhmm(iso, zone);
   }
 
   /** `days` calendar days after a YYYY-MM-DD, as YYYY-MM-DD. */
@@ -1443,6 +1436,11 @@ export class AiToolDispatchService {
           paymentStatus: appt.payment_status,
           startAt: appt.start_at,
           endAt: appt.end_at,
+          ...toolLocalAppointmentTimes(
+            appt.start_at,
+            appt.end_at,
+            appt.branch?.timezone,
+          ),
           hasInsurance,
           ...(paymentLink ? { paymentLink } : {}),
         },

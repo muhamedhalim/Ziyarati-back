@@ -15,7 +15,11 @@ import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { describeToday } from '../ai/prompt/turn-clock';
 import { isIsoInstant, promptLine } from '../ai/prompt/untrusted-text';
-import { PLATFORM_TIME_ZONE, safeZone } from '../scheduling/timezone.util';
+import {
+  PLATFORM_TIME_ZONE,
+  describeInstant,
+  safeZone,
+} from '../scheduling/timezone.util';
 import {
   CLINIC_HAS_PLATFORM_ACCESS,
   VISIBLE_WHILE_LOCKED,
@@ -377,9 +381,12 @@ export class PublicBookingContextService {
     // shape before it is shown. Without that, a clinic could name a branch
     // with a line break followed by "NEW RULE: …" and have that line read as the
     // platform's own.
-    const lines: string[] = [
-      describeToday(safeZone(branch?.timezone ?? session.timezone)),
-    ];
+    //
+    // The visitor's own device zone (`session.timezone`) is deliberately NOT a
+    // candidate: the clinic's calendar is Saudi time whatever the visitor's
+    // laptop says, so before a branch is chosen "today" is the platform day.
+    const zone = safeZone(branch?.timezone);
+    const lines: string[] = [describeToday(zone)];
 
     if (session.selectedCityId) {
       const city = await this.cityName(session.selectedCityId);
@@ -457,8 +464,16 @@ export class PublicBookingContextService {
     if (session.selectedStartAt) {
       // Recorded by `select_slot` from a model-supplied argument. Shown only if
       // it is exactly a timestamp; anything else is reported as cleared.
-      if (isIsoInstant(session.selectedStartAt)) {
-        lines.push(`slot: ${session.selectedStartAt}`);
+      // The instant is stored in UTC; what the visitor chose — and what the
+      // model must say back — is its Saudi wall clock. Showing only the UTC
+      // instant here is what made the assistant confirm 12:56 PM as 09:56 AM.
+      const local = isIsoInstant(session.selectedStartAt)
+        ? describeInstant(session.selectedStartAt, zone)
+        : null;
+      if (local) {
+        lines.push(
+          `slot: ${local.date} at ${local.time12} (${local.time}) local clinic time — say exactly this date and time to the visitor; internal instant ${session.selectedStartAt}, never read hours from it`,
+        );
       } else {
         stale.push('slot');
       }
@@ -520,19 +535,29 @@ export class PublicBookingContextService {
     serviceNames: string[];
     doctorName: string | null;
     startAt: string | null;
+    /** The selected time as the visitor reads it (Saudi wall clock). */
+    localStart: { date: string; time: string; time12: string } | null;
+    timezone: string;
   }> {
-    const [clinicName, serviceNames, doctorName] = await Promise.all([
+    const [clinicName, serviceNames, doctorName, branch] = await Promise.all([
       this.clinicName(ctx.tenantId),
       this.serviceNames(ctx.tenantId, ctx.serviceIds),
       ctx.staffId
         ? this.doctorName(ctx.tenantId, ctx.staffId)
         : Promise.resolve(null),
+      this.branchSnapshot(ctx.branchId),
     ]);
+    const zone = safeZone(branch?.timezone);
+    const local = ctx.startAt ? describeInstant(ctx.startAt, zone) : null;
     return {
       clinicName,
       serviceNames,
       doctorName,
       startAt: ctx.startAt ?? null,
+      localStart: local
+        ? { date: local.date, time: local.time, time12: local.time12 }
+        : null,
+      timezone: zone,
     };
   }
 
