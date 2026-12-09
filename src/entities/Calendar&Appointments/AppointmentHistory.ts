@@ -4,6 +4,7 @@ import {
   Column,
   ManyToOne,
   CreateDateColumn,
+  Index,
 } from 'typeorm';
 
 import { Appointment } from './Appointment';
@@ -11,6 +12,7 @@ import { Tenant } from '../SaaS-Core/Tenant';
 import { AppointmentStatus } from '../enums';
 
 @Entity('appointment_history')
+@Index('IDX_appointment_history_appointment_created', ['appointment', 'created_at'])
 export class AppointmentHistory {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

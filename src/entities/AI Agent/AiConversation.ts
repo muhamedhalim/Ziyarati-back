@@ -4,6 +4,7 @@ import {
   ManyToOne,
   Column,
   CreateDateColumn,
+  Index,
 } from 'typeorm';
 
 import { Tenant } from '../SaaS-Core/Tenant';
@@ -11,6 +12,7 @@ import { Conversation } from '../Conversations/Conversation';
 import { AiAgent } from './AiAgent';
 
 @Entity('ai_conversations')
+@Index('IDX_ai_conversations_tenant_created', ['tenant', 'created_at'])
 export class AiConversation {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

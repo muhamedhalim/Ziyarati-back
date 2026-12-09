@@ -1,9 +1,10 @@
-import { Column, CreateDateColumn, Entity, ManyToOne, PrimaryGeneratedColumn } from "typeorm";
+import { Column, CreateDateColumn, Entity, ManyToOne, PrimaryGeneratedColumn, Index } from "typeorm";
 import { Customer } from "./Customer";
 import { Tenant } from "../SaaS-Core/Tenant";
 import { User } from "../Auth&RBAC/User";
 
 @Entity('customer_files')
+@Index('IDX_customer_files_tenant_customer_created', ['tenant', 'customer', 'created_at'])
 export class CustomerFile {
   @PrimaryGeneratedColumn('uuid')
   id!: string;

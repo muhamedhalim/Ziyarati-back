@@ -32,8 +32,8 @@
  *                             legacy NULL provider) that is PAID/REFUNDED or carries a charge,
  *                             refund or webhook reference
  *   RECONCILIATION_EXCEPTION  a payment-reconciliation exception names one of its charge ids
- *   SCHEDULED_FROM_OTHER_PLAN a subscription on a plan that is staying has this plan as its
- *                             scheduled next plan
+ *   SCHEDULED_FROM_OTHER_PLAN a subscription on a plan that is staying (or on no plan at all) has
+ *                             this plan as its scheduled next plan
  *   INVOICE_OF_OTHER_SUBSCRIPTION an invoice bills this plan for a subscription that is staying
  * A plan with any blocker is HELD WHOLE: not one of its rows is deleted, and the report says why.
  */
@@ -230,9 +230,11 @@ async function blockersFor(
          OR e.details::text ILIKE '%' || i.id::text || '%'`,
     [planId],
   );
+  // `planId` is nullable: `<> ALL` (like NOT IN) is NULL, not TRUE, for a subscription with no
+  // current plan, which would drop it from the count and let the delete erase its schedule.
   const [pending] = await db.query(
     `SELECT count(*)::int AS n FROM subscriptions s
-      WHERE s.pending_plan_id = $1 AND s."planId" <> ALL($2::uuid[])`,
+      WHERE s.pending_plan_id = $1 AND (s."planId" = ANY($2::uuid[])) IS NOT TRUE`,
     [planId, going],
   );
   const [foreign] = await db.query(
