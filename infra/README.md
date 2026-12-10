@@ -21,6 +21,7 @@ committed, and what is not verified.
 | [docs/SCALING.md](docs/SCALING.md) | metric → threshold → action roadmap and the live autoscaling review |
 | [docs/COST.md](docs/COST.md) | cost model, measured estimate, forensics, optimization plan/results, RDS right-sizing |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | CI/CD pipelines, task-definition ownership, rollback, and the CI/CD workflow audit |
+| [terraform/README.md](terraform/README.md) | Terraform entry point: roots, modules, variables, state, outputs, commands, security controls |
 | [docs/TERRAFORM.md](docs/TERRAFORM.md) | layout, state, workflow, tests |
 | [runbooks/railway-to-aws-migration.md](runbooks/railway-to-aws-migration.md) | Railway / R2 / Resend → AWS: plan, DNS cutover, superseded data-migration runbook |
 | [runbooks/org-guardrails-rollout.md](runbooks/org-guardrails-rollout.md) | organisation SCP rollout procedure (cited by `compliance/production-gate.yaml`) |
