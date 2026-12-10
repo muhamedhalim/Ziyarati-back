@@ -28,7 +28,7 @@ MAX_HOURS="${STAGING_MAX_HOURS:-8}"
 DRY=0
 
 log() { printf '[staging %s] %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
-die() { log "REFUSED: $*"; exit 1; }
+die() { log "REFUSED: $*" >&2; exit 1; } # stderr, so a die inside $(...) is still shown
 tf() { terraform -chdir="$TF_DIR" "$@"; }
 mut() { if ((DRY)); then log "DRY-RUN would run: $*"; else "$@"; fi; }
 
@@ -56,13 +56,30 @@ assert_staging() {
 
 tf_init() { tf init -input=false -reconfigure -backend-config=backend.hcl >/dev/null; }
 
-get_state() { aws ssm get-parameter --name "$STATE_PARAM" --query Parameter.Value --output text 2>/dev/null || echo '{"status":"unknown"}'; }
+# A read that tells "the resource does not exist" apart from "this identity could not read it".
+#   probe <absent-value> <not-found-regex> <aws args...>
+# Prints the output, <absent-value> when AWS answers with a not-found error, or ERROR:<code> (exit 1) for any other
+# failure. Swallowing every error used to make an AccessDenied look like a stopped stack ("rds: missing").
+probe() {
+  local absent="$1" notfound="$2" out err code; shift 2
+  err="$(mktemp)"
+  if out="$(aws "$@" 2>"$err")"; then rm -f "$err"; printf '%s' "$out"; return 0; fi
+  if grep -Eq "$notfound" "$err"; then rm -f "$err"; printf '%s' "$absent"; return 0; fi
+  code="$(grep -oE '\(([A-Za-z]+)\)' "$err" | head -1 | tr -d '()')"; rm -f "$err"
+  printf 'ERROR:%s' "${code:-unknown}"; return 1
+}
+
+read_state() { probe '{"status":"unknown"}' 'ParameterNotFound' ssm get-parameter --name "$STATE_PARAM" --query Parameter.Value --output text; }
+get_state() { # for commands that act on the state: an unreadable state parameter stops them
+  local s; s="$(read_state)" || die "cannot read ${STATE_PARAM} (${s}); use the operator role (infra/scripts/operator-session.sh)"
+  printf '%s\n' "$s"
+}
 put_state() { # status [startedAt]
   local started="${2:-}"
   mut aws ssm put-parameter --name "$STATE_PARAM" --type String --overwrite \
     --value "$(jq -nc --arg s "$1" --arg at "$started" --arg u "$(date -u +%FT%TZ)" '{status:$s,startedAt:$at,updatedAt:$u}')" >/dev/null
 }
-rds_status() { aws rds describe-db-instances --db-instance-identifier "$DB_ID" --query 'DBInstances[0].DBInstanceStatus' --output text 2>/dev/null || echo missing; }
+rds_status() { probe missing 'DBInstanceNotFound' rds describe-db-instances --db-instance-identifier "$DB_ID" --query 'DBInstances[0].DBInstanceStatus' --output text || true; }
 
 # --- plan checks ----------------------------------------------------------------------------------
 # $1 = plan json, $2 = stop|start. Prints offending addresses; returns 1 if there are any.
@@ -114,17 +131,30 @@ dns_remove_api() {
 # --- commands -------------------------------------------------------------------------------------
 cmd_status() {
   assert_staging
-  log "state parameter : $(get_state)"
-  log "rds             : $(rds_status)"
-  log "ecs services    : $(aws ecs describe-services --cluster "$CLUSTER" --services "${CLUSTER}-api" "${CLUSTER}-worker" --query 'services[?status==`ACTIVE`].[serviceName,runningCount,desiredCount]' --output text 2>/dev/null | tr '\n' ';' || true)"
-  log "load balancers  : $(aws elbv2 describe-load-balancers --names "${CLUSTER}-api" --query 'LoadBalancers[0].State.Code' --output text 2>/dev/null || echo none)"
-  log "nat gateways    : $(aws ec2 describe-nat-gateways --filter "Name=tag:Name,Values=${CLUSTER}*" "Name=state,Values=available,pending" --query 'length(NatGateways)' --output text 2>/dev/null || echo 0)"
-  log "valkey          : $(aws elasticache describe-replication-groups --replication-group-id "$VALKEY_ID" --query 'ReplicationGroups[0].Status' --output text 2>/dev/null || echo none)"
+  local unreadable=0 v
+  show() { log "$1: $2"; [[ "$2" == ERROR:* ]] && unreadable=$((unreadable + 1)); return 0; }
+  v="$(read_state)" || true; show "state parameter " "$v"
+  show "rds             " "$(rds_status)"
+  v="$(probe '' 'ClusterNotFound' ecs describe-services --cluster "$CLUSTER" --services "${CLUSTER}-api" "${CLUSTER}-worker" --query 'services[?status==`ACTIVE`].[serviceName,runningCount,desiredCount]' --output text)" || true
+  [[ "$v" == ERROR:* ]] || v="$(tr '\n' ';' <<<"$v")"
+  show "ecs services    " "$v"
+  v="$(probe none 'LoadBalancerNotFound' elbv2 describe-load-balancers --names "${CLUSTER}-api" --query 'LoadBalancers[0].State.Code' --output text)" || true
+  show "load balancers  " "$v"
+  v="$(probe 0 'NatGatewayNotFound' ec2 describe-nat-gateways --filter "Name=tag:Name,Values=${CLUSTER}*" "Name=state,Values=available,pending" --query 'length(NatGateways)' --output text)" || true
+  show "nat gateways    " "$v"
+  v="$(probe none 'ReplicationGroupNotFound' elasticache describe-replication-groups --replication-group-id "$VALKEY_ID" --query 'ReplicationGroups[0].Status' --output text)" || true
+  show "valkey          " "$v"
+  if ((unreadable)); then
+    log "status INCOMPLETE: ${unreadable} read(s) failed, so the values above do not describe the stack."
+    log "Use the operator role: eval \"\$(bash infra/scripts/operator-session.sh <MFA code>)\""
+    return 1
+  fi
 }
 
 cmd_stop() {
   assert_staging
-  put_state stopping "$(jq -r '.startedAt // ""' <<<"$(get_state)")"
+  local st; st="$(get_state)"
+  put_state stopping "$(jq -r '.startedAt // ""' <<<"$st")"
   tf_init
   local targets=() addr
   while IFS= read -r addr; do [[ -n "$addr" ]] && targets+=("-target=$addr"); done \
@@ -171,6 +201,7 @@ wait_rds() {
       available) return 0 ;;
       stopped) aws rds start-db-instance --db-instance-identifier "$DB_ID" >/dev/null ;;
       missing) die "RDS ${DB_ID} does not exist; provision the stack first (runbook section 2)" ;;
+      ERROR:*) die "cannot read RDS ${DB_ID} (${s}); use the operator role" ;;
     esac
     sleep 20
   done
@@ -179,6 +210,7 @@ wait_rds() {
 
 cmd_start() {
   assert_staging
+  get_state >/dev/null # refuse before the first write if this identity cannot even read the stack
   put_state starting
   log "starting RDS"
   if ((DRY)); then log "DRY-RUN would start RDS (status now: $(rds_status))"; else wait_rds; fi

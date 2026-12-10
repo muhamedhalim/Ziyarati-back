@@ -44,6 +44,8 @@ jobs:
     environment: infra-staging
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false # the job never pushes; keep the token out of .git/config
       - name: Region must be the platform region
         run: test "$AWS_REGION" = "$PLATFORM_REGION"
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
@@ -53,17 +55,25 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
       - name: backend.hcl (staging state only)
         working-directory: infra/terraform/environments/staging
+        # Values reach the script through env, never `${{ }}` inside `run:` (GitHub script-injection guidance).
+        env:
+          TFSTATE_BUCKET: ${{ vars.STAGING_TFSTATE_BUCKET }}
+          TFSTATE_KMS_KEY_ARN: ${{ vars.STAGING_TFSTATE_KMS_KEY_ARN }}
         run: |
           printf 'bucket     = "%s"\nregion     = "%s"\nkey        = "platform/%s/terraform.tfstate"\nkms_key_id = "%s"\n' \
-            "${{ vars.STAGING_TFSTATE_BUCKET }}" "$AWS_REGION" "$AWS_REGION" "${{ vars.STAGING_TFSTATE_KMS_KEY_ARN }}" > backend.hcl
+            "$TFSTATE_BUCKET" "$AWS_REGION" "$AWS_REGION" "$TFSTATE_KMS_KEY_ARN" > backend.hcl
       - name: staging-power ${{ inputs.action }}
         env:
           TF_VAR_edge_proxy_token: ${{ secrets.STAGING_EDGE_PROXY_TOKEN }}
           STAGING_MAX_HOURS: ${{ vars.STAGING_MAX_HOURS || '8' }}
+          ACTION: ${{ inputs.action }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
+          # Re-check the choice here: an API dispatch is the only caller that could send anything else.
+          case "$ACTION" in status|start|stop|dns-sync) ;; *) echo "unknown action" >&2; exit 64 ;; esac
           flags=""
-          if [ "${{ inputs.dry_run }}" = "true" ]; then flags="--dry-run"; fi
-          bash infra/scripts/staging-power.sh "${{ inputs.action }}" $flags
+          if [ "$DRY_RUN" = "true" ]; then flags="--dry-run"; fi
+          bash infra/scripts/staging-power.sh "$ACTION" $flags
 
   guard:
     if: github.event_name == 'schedule' && vars.STAGING_TF_ROLE_ARN != ''
@@ -71,6 +81,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false # the job never pushes; keep the token out of .git/config
       - name: Region must be the platform region
         run: test "$AWS_REGION" = "$PLATFORM_REGION"
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
@@ -80,9 +92,13 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
       - name: backend.hcl (staging state only)
         working-directory: infra/terraform/environments/staging
+        # Values reach the script through env, never `${{ }}` inside `run:` (GitHub script-injection guidance).
+        env:
+          TFSTATE_BUCKET: ${{ vars.STAGING_TFSTATE_BUCKET }}
+          TFSTATE_KMS_KEY_ARN: ${{ vars.STAGING_TFSTATE_KMS_KEY_ARN }}
         run: |
           printf 'bucket     = "%s"\nregion     = "%s"\nkey        = "platform/%s/terraform.tfstate"\nkms_key_id = "%s"\n' \
-            "${{ vars.STAGING_TFSTATE_BUCKET }}" "$AWS_REGION" "$AWS_REGION" "${{ vars.STAGING_TFSTATE_KMS_KEY_ARN }}" > backend.hcl
+            "$TFSTATE_BUCKET" "$AWS_REGION" "$AWS_REGION" "$TFSTATE_KMS_KEY_ARN" > backend.hcl
       - name: guard
         env:
           TF_VAR_edge_proxy_token: ${{ secrets.STAGING_EDGE_PROXY_TOKEN }}

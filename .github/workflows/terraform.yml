@@ -124,6 +124,8 @@ jobs:
 
       - name: Offline test - staging on-demand power switch (staging-power.sh)
         run: bash infra/scripts/tests/staging-power.test.sh
+      - name: Offline test - staging power workflow hardening (staging-power.yml)
+        run: node --test infra/scripts/tests/staging-power-workflow.test.cjs
 
       - name: Offline test - pre-migration recovery point (predeploy-recovery-point.sh)
         run: bash infra/scripts/tests/predeploy-recovery-point.test.sh

@@ -749,6 +749,7 @@ All of these are read at **build time**, so changing one needs a **redeploy**.
 | `NEXT_PUBLIC_API_PUBLIC_URL` | Public | Optional | `https://api.<staging-domain>` | Address shown to partners in the Developer Portal |
 | `NEXT_PUBLIC_MAP_TILES_KEY`, `NEXT_PUBLIC_MAP_TILES_ORIGIN` | Public | Optional | Staging-restricted tile key | Branch map |
 | `NEXT_PUBLIC_CONTACT_WHATSAPP`, `NEXT_PUBLIC_CONTACT_PHONE` | Public | Optional | Test values | Contact page |
+| `SITE_INDEXING` | Server only | Only for a staging site hosted as its own Vercel project | `off` | Forces `robots.txt` disallow-all, an empty sitemap and `X-Robots-Tag: noindex` (`app/seo/site.ts`). Needed when staging runs in a project's **Production** environment, where `VERCEL_ENV=production` would otherwise make it indexable. Never set it on the production project. |
 | `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_COOKIE_DOMAIN` | Public | **Leave unset** | n/a | Direct API routing. Staging Terraform uses proxy mode (`direct_api_routing = false`). Setting only one side breaks every login. |
 
 Nothing else is read: `git grep "process.env"` in `Ziyarati-font` shows no other build or runtime variable besides `NODE_ENV`, `TZ`, `VERCEL_ENV` (set by Vercel) and `ZIYARATI_*` names that appear only inside code samples shown to partners in the Developer Portal (`developer-docs-guide.ts`), not as variables the site reads.
@@ -810,6 +811,20 @@ The ❌ rows were not accessed or changed during this work. Check each one in th
 5. **Domain** 🔴: Settings → Domains → add `www.<staging-domain>` → *Git Branch* = `staging`. Then add the record Vercel shows (`CNAME www → <target shown by Vercel>`) in the **Route 53** staging zone, because the staging subtree is delegated to Route 53, not Vercel DNS. `dns-sync` never touches this record. Vercel issues the certificate once it resolves.
 6. **Deployment Protection:** if Vercel Authentication is on for Preview, testers need a Vercel login on `www.<staging-domain>` (or a protection bypass). That is acceptable for staging; it does not affect API calls made by the rewrite.
 7. **Redeploy** after any variable change: push to `staging`, or Deployments → latest `staging` deployment → *Redeploy* without the build cache (every variable above is baked in at build time).
+
+### F.2a Topology actually found (audit 2026-12-10)
+
+The live staging frontend does **not** follow F.2. It is a **separate Vercel project, `ziyarati-font-staging`**, connected to the same
+`Ziyarati-font` repository, whose **Production** environment tracks `master` (so every push to `master` rebuilds staging as well). Consequences
+and what was set on that project only (the production project `ziyarati-font` and production DNS were not changed):
+
+| Item | Found | Action |
+|---|---|---|
+| Runtime environment | `VERCEL_ENV=production`, so the site was indexable and its canonical/sitemap pointed at the production host | `SITE_INDEXING=off` and `NEXT_PUBLIC_SITE_URL=https://www.<staging-domain>` added (take effect on the next build of a commit that contains the `SITE_INDEXING` code) |
+| Node.js | 26.x (build log: `DEP0205`) | set to 24.x |
+| Domain | only `ziyarati-font-staging.vercel.app`; login cannot work there (cookie domain and `FRONTEND_ORIGIN` are `<staging-domain>`) | `www.<staging-domain>` added to the project; it stays *Invalid Configuration* until the operator adds `CNAME www.<staging-domain> → <target shown by Vercel>` in the **Route 53** staging zone |
+| Variables | `BACKEND_ORIGIN`, `NEXT_PUBLIC_WS_URL` (Production scope); values not readable without Vercel 2FA | the proxy answers `502 Upstream unavailable` while staging is stopped, which shows the target is not the (healthy) production API; confirm the values equal `https://api.<staging-domain>` |
+| Deployment Protection | Standard (production domain public) | unchanged; acceptable while only synthetic data exists |
 
 ### F.3 Cross-checks between Vercel and the backend
 
@@ -914,6 +929,7 @@ Every row is verified against repository code and staging tfvars. Whether the *l
 | ☐ | CORS and WebSocket | The AI assistant connects (Socket.IO handshake 101 or polling 200, no `UNAUTHORIZED`) |
 | ☐ | Swagger | Disabled by design (`ENABLE_API_DOCS=false`): `/docs` returns 404. Enabling it would expose the full route list publicly; it needs a reviewed tfvars change and its own header set first. Use local Swagger instead. |
 | ☐ | Sandbox integrations | Tap test payment uses sandbox; webhook reaches `/api/v1/payments/webhooks/tap`; no live keys in `zt/staging/app` |
+| ☐ | Automated staging smoke | `Ziyarati-font`: `STAGING_BASE_URL=https://www.<staging-domain> npm run test:e2e:staging` (or **Actions → Staging smoke**). Public pages, no production/local requests, noindex, `/api` proxy → health, readiness, a database read, the auth guard; with `STAGING_E2E_EMAIL`/`STAGING_E2E_PASSWORD` also cookie scope, Secure/HttpOnly and sign-out. It refuses production and local hosts |
 | ☐ | Logs and monitoring | `aws logs tail /ziyaratech/staging/api --since 10m`; the staging alarms (minimal set) are `OK` |
 
 ---
@@ -936,6 +952,7 @@ Every row is verified against repository code and staging tfvars. Whether the *l
 | Problem | Cause and fix |
 |---|---|
 | `REFUSED: account … is not …` | Wrong AWS profile or account. Check `aws sts get-caller-identity`. |
+| `status INCOMPLETE` / `ERROR:AccessDenied…` in `status` | The identity cannot read the stack (the `ziyarati-terraform` user is denied staging reads). The values are unknown, not "stopped": open an operator session through the approved MFA process and retry. `start`, `stop` and `guard` refuse to act in this case |
 | `REFUSED: AWS_REGION must be eu-central-1` | `export AWS_REGION=eu-central-1` |
 | `backend.hcl bucket is not a zt-staging-tfstate bucket` | `backend.hcl` points at production or is a copy of the example; refill it from `staging-state` outputs |
 | `No value for required variable account_id` | Manual Terraform run without `export TF_VAR_account_id=...` (the script sets it itself) |

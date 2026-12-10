@@ -18,6 +18,13 @@ mkdir -p "$TMP/bin" "$TMP/staging"
 cat >"$TMP/bin/aws" <<'EOF'
 #!/usr/bin/env bash
 echo "aws $*" >>"$CALLS"
+# FAKE_DENY=1: every read except STS fails the way a hardened IAM user does (AccessDenied, exit 254).
+if [[ -n "${FAKE_DENY:-}" && "$*" != *"sts get-caller-identity"* ]]; then
+  echo "aws: [ERROR]: An error occurred (AccessDenied) when calling the X operation: not authorized" >&2; exit 254
+fi
+if [[ -n "${FAKE_RDS_MISSING:-}" && "$*" == *"rds describe-db-instances"* ]]; then
+  echo "aws: [ERROR]: An error occurred (DBInstanceNotFound) when calling the DescribeDBInstances operation: DBInstance zt-staging-pg not found." >&2; exit 254
+fi
 case "$*" in
   *"sts get-caller-identity"*) echo "${FAKE_ACCOUNT:-270370109141}" ;;
   *"ssm get-parameter"*) if [[ -n "${FAKE_STATE:-}" ]]; then echo "$FAKE_STATE"; else echo '{"status":"running","startedAt":"2026-01-01T00:00:00Z"}'; fi ;;
@@ -134,6 +141,26 @@ echo "guard"
 grep -q "stop-db-instance" "$CALLS" && bad "guard stopped a fresh session" || ok "guard leaves a fresh session alone"
 : >"$CALLS"; out="$(FAKE_STATE='{"status":"stopped"}' FAKE_RDS=available bash "$SCRIPT" guard 2>&1)"; echo "$out" | tail -3
 grep -q "stop-db-instance" "$CALLS" && ok "guard re-stops an RDS AWS restarted" || bad "guard re-stop"
+
+echo "unreadable AWS is not reported as a stopped stack"
+out="$(FAKE_DENY=1 bash "$SCRIPT" status 2>&1)"; rc=$?
+expect "status fails when reads are denied" "$rc" 1
+[[ "$out" == *"rds             : ERROR:AccessDenied"* ]] && ok "rds shows ERROR:AccessDenied" || bad "rds shows ERROR:AccessDenied"
+[[ "$out" == *"rds             : missing"* || "$out" == *"valkey          : none"* || "$out" == *"load balancers  : none"* ]] && bad "denied reads printed as absent resources" || ok "denied reads are never printed as missing/none"
+[[ "$out" == *"status INCOMPLETE"* ]] && ok "says the status is incomplete" || bad "says the status is incomplete"
+out="$(FAKE_RDS_MISSING=1 bash "$SCRIPT" status 2>&1)"; rc=$?
+expect "a genuinely absent RDS is still a successful status" "$rc" 0
+[[ "$out" == *"rds             : missing"* ]] && ok "absent RDS shows missing" || bad "absent RDS shows missing"
+: >"$CALLS"; out="$(FAKE_DENY=1 bash "$SCRIPT" guard 2>&1)"; rc=$?
+expect "guard refuses when the state cannot be read" "$rc" 1
+grep -q "stop-db-instance" "$CALLS" && bad "guard acted on an unreadable state" || ok "guard made no change"
+[[ "$out" == *"cannot read /ziyaratech/staging/power-state"* ]] && ok "guard says why" || bad "guard says why"
+: >"$CALLS"; out="$(FAKE_DENY=1 bash "$SCRIPT" start 2>&1)"; rc=$?
+expect "start refuses when the state cannot be read" "$rc" 1
+grep -Eq "start-db-instance|terraform apply" "$CALLS" && bad "start mutated with unreadable AWS" || ok "start made no change"
+: >"$CALLS"; out="$(FAKE_DENY=1 bash "$SCRIPT" stop 2>&1)"; rc=$?
+expect "stop refuses when the state cannot be read" "$rc" 1
+grep -Eq "stop-db-instance|terraform apply|terraform plan" "$CALLS" && bad "stop acted with unreadable AWS" || ok "stop made no change"
 
 printf '\nstaging-power: %d passed, %d failed\n' "$pass" "$failn"
 [[ "$failn" -eq 0 ]]

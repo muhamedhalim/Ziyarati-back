@@ -199,3 +199,24 @@ Operational facts learned while running it (all fixed in the scripts or recorded
 
 Not yet in place: an Actions role (`STAGING_TF_ROLE_ARN`), so the scheduled 8-hour guard does not run from GitHub yet; the Environment cost
 allocation tag is inactive, so the tag-filtered budget `zt-staging-monthly` ($20) reads $0 until it is activated in Billing.
+
+## 11. Best-practices audit (2026-12-10)
+
+Static review against AWS Well-Architected, Terraform, Vercel/Next.js and OWASP/GitHub-Actions hardening guidance. **No AWS
+runtime access was available** (the `ziyarati-terraform` user is denied staging reads; no operator session was opened), so every
+AWS runtime check below is *Blocked*, not passed.
+
+| Area | Finding | Status |
+|---|---|---|
+| Isolation | Own VPC, state bucket, KMS, `zt/staging/*` secrets, ECR repo, `enable_account_baseline=false`, account pin; cookies scoped to the staging domain (`staging-isolation.spec.ts`) | OK (static) |
+| Data stores | RDS encrypted + `rds.force_ssl`, final snapshot on delete; Valkey TLS `required` + AUTH; S3 public-access block, TLS-only policy, KMS, versioning | OK (static). Trivy: no CRITICAL; HIGH findings are the documented `.trivyignore.yaml` exceptions |
+| Edge | ALB TLS 1.3 policy, invalid headers dropped, desync defensive, HTTP→HTTPS; WAF in count mode | OK (static); WAF count mode is a staging choice |
+| `staging-power.sh status` | AccessDenied printed as "rds missing / valkey none" | **Fixed**: reads distinguish not-found from unreadable; `start/stop/guard` refuse (49 offline tests) |
+| `staging-power.yml` | `${{ }}` expanded inside `run:`; checkout token persisted | **Fixed**: values via `env:`, action re-validated, `persist-credentials: false` (`staging-power-workflow.test.cjs`, in CI) |
+| Frontend topology | Separate Vercel project with `VERCEL_ENV=production`: indexable, canonical = production, Node 26, no staging domain | **Fixed** on that project + `SITE_INDEXING` code switch (README §F.2a); DNS CNAME pending (operator) |
+| E2E | No automated check of a deployed staging | **Added** `Ziyarati-font/e2e/staging` + *Staging smoke* workflow |
+| Image | `image_tag` `37d76fc6a065` (2026-11-10) is 148 commits behind `master` | Open: build/push/deploy needs AWS and approval |
+| Auto-stop | Scheduled guard inactive (no `STAGING_TF_ROLE_ARN`) | Open: needs a least-privilege OIDC role (IAM, owner) |
+| Cost visibility | `Environment` cost-allocation tag inactive, so `zt-staging-monthly` reads $0 | Open: Billing console (owner) |
+| Vercel protection | Hobby plan: the staging production domain cannot be protected | Accepted (synthetic data only) |
+
