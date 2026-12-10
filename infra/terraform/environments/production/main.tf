@@ -23,6 +23,17 @@ terraform {
 
 
 locals {
+  # Account-specific names are derived from var.account_id (TF_VAR_account_id in CI and locally) so that
+  # committed tfvars never carry the account id. Explicit lists stay supported and are kept first.
+  db_access_operator_arns = concat(
+    var.db_access_operator_arns,
+    [for n in var.db_access_operator_user_names : "arn:aws:iam::${var.account_id}:user/${n}"],
+  )
+  protected_bucket_names = concat(
+    var.protected_bucket_names,
+    var.protect_state_bucket ? ["zt-${var.environment}-tfstate-${var.account_id}"] : [],
+  )
+
   default_tags = {
     Project     = "ZiyaraTech"
     Environment = var.environment
@@ -80,7 +91,7 @@ module "platform" {
 
   enable_interface_endpoints = var.enable_interface_endpoints
   enable_db_access           = var.enable_db_access
-  db_access_operator_arns    = var.db_access_operator_arns
+  db_access_operator_arns    = local.db_access_operator_arns
 
   enable_log_data_protection = var.enable_log_data_protection
 
@@ -108,7 +119,7 @@ module "platform" {
   enable_field_encryption_key     = var.enable_field_encryption_key
   enable_security_log_alarms      = var.enable_security_log_alarms
   legacy_admin_user_name          = var.legacy_admin_user_name
-  protected_bucket_names          = var.protected_bucket_names
+  protected_bucket_names          = local.protected_bucket_names
 
   external_health_check_regions = var.external_health_check_regions
 

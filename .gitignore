@@ -68,6 +68,20 @@ docs
 /docs/*
 !/docs/PARTNER_INTEGRATION_GUIDE.md
 
+# Developer reference docs cited by tracked code/README are TRACKED (scanned for secrets and private infrastructure
+# identifiers before un-ignoring, 2026-12-10). Audit reports, evidence folders and generated output stay ignored.
+# Never put a secret, account id or real infrastructure address in these files.
+!/docs/ARCHITECTURE.md
+!/docs/DEPLOYMENT.md
+!/docs/FINANCIAL-RULES.md
+!/docs/SECURITY_DATASTORE_PRODUCTION.md
+!/docs/PRIVACY-REQUESTS-LOCK-POLICY.md
+!/docs/timezone-saudi-standard.md
+!/docs/PAID-ACTIVATION-RUNBOOK.md
+!/docs/runbooks/
+/docs/runbooks/*
+!/docs/runbooks/finance-scripts.md
+
 # NPHIES (spec 020) evidence and decision records are TRACKED, and only these: the regression baseline and the
 # facility records under docs/nphies/, and the one KSA-egress ADR. Everything else in docs/ (including the rest
 # of docs/infrastructure/ and the generated docs/schema/) stays ignored. Never put a secret in these files.

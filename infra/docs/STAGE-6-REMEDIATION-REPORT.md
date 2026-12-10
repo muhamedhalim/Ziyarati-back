@@ -151,7 +151,7 @@ One blocker found: a production apply of the new alarms cannot exclude the postp
 
 ## 12. Addendum: MFA enabled, Phase A prepared (2026-11-16, still not applied)
 
-**Changed in AWS by the owner:** a virtual MFA device was enabled for `ziyarati-terraform` (serial `arn:aws:iam::270370109141:mfa/ziyarati-terraform`, EnableDate 2026-11-16T14:52:40+00:00). Nothing else changed in AWS; no apply, no key action, no policy change was made by the assistant.
+**Changed in AWS by the owner:** a virtual MFA device was enabled for `ziyarati-terraform` (serial `arn:aws:iam::<account-id>:mfa/ziyarati-terraform`, EnableDate 2026-11-16T14:52:40+00:00). Nothing else changed in AWS; no apply, no key action, no policy change was made by the assistant.
 
 **Examined (read-only, live AWS, 2026-11-16):**
 

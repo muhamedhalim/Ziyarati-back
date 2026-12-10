@@ -8,7 +8,7 @@ bastion, the new secret, DBeaver or Terraform that account. The admin credential
 ops `psql` task (phase B) and the one-time role creation (phase C).
 
 ## Who can do what, and what is NOT enforced
-Named operator (the only principal that will read the secret and start tunnels): `arn:aws:iam::270370109141:user/ziyarati-terraform`
+Named operator (the only principal that will read the secret and start tunnels): `arn:aws:iam::<account-id>:user/ziyarati-terraform`
 (the credentials on the operator's laptop; `aws sts get-caller-identity` must show exactly this ARN).
 
 | Control | What it does | Strength |
@@ -33,7 +33,7 @@ SHA-256: `a8c6738a4ec022a3dad9c54e414040261638434a73033eb22cf0dea9c417f285`. v1 
 Never run `terraform plan` here: the plan is a reviewed artefact. If apply says the plan is stale, STOP and get a new review and checksum.
 ```powershell
 Set-Location D:\projects\Ziyarati-full\Ziyarati-back\infra\terraform\environments\production
-$env:TF_VAR_account_id = "270370109141"
+$env:TF_VAR_account_id = "<account-id>"   # the EXPECTED_ACCOUNT pin in infra/scripts/zt-power.sh
 $expected = "a8c6738a4ec022a3dad9c54e414040261638434a73033eb22cf0dea9c417f285"
 if ((Get-FileHash .\dbaccess-targeted-v3.tfplan -Algorithm SHA256).Hash.ToLower() -ne $expected) { throw "plan file changed: stop" }
 terraform show -no-color .\dbaccess-targeted-v3.tfplan | Select-String "^Plan:"      # must read: Plan: 11 to add, 0 to change, 0 to destroy.

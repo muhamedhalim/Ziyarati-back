@@ -66,7 +66,7 @@ module "platform" {
   vpc_cidr                 = var.vpc_cidr
   nat_gateway_count        = var.nat_gateway_count
 
-  # Staging shares AWS account 270370109141 with production (owner decision 2026-11-10). Two consequences,
+  # Staging shares the production AWS account (owner decision 2026-11-10). Two consequences,
   # both pinned here so a plan can never touch production's account-wide singletons or share its images:
   #  - CloudTrail, GuardDuty, Access Analyzer and Budgets are owned by the production stack: never create them again.
   #  - its own ECR repository, so staging never pulls or overwrites a production image.

@@ -1,12 +1,12 @@
-environment      = "production"
-account_id       = "270370109141"
+environment = "production"
+# account_id is NOT committed: export TF_VAR_account_id=<production account id> before plan/apply.
 approved_regions = ["eu-central-1"] # D-1 confirmed by the owner in chat, 2026-10-08
 aws_region       = "eu-central-1"
 
 # P0-1 / SEC-01: humans assume zt-production-operator with MFA. Keep mfa_enforced_group_names empty
 # until the owner has an MFA device and has proven the role (see runbooks/phase1-operator-steps.md).
-operator_principal_arns  = ["arn:aws:iam::270370109141:user/ziyarati-terraform"]
-mfa_enforced_group_names = []
+operator_principal_user_names = ["ziyarati-terraform"] # ARN built from TF_VAR_account_id
+mfa_enforced_group_names      = []
 
 # Stage 6 / IAM hardening (2026-11-16), PHASED. Reference: infra/runbooks/iam-admin-user-hardening.md.
 #   phase A (this file as committed): the group keeps AdministratorAccess and gains the assume-operator and

@@ -111,7 +111,7 @@ enable_security_log_alarms = true
 # CloudTrail bucket is always included). The legacy key alarm stays empty until the owner has cut over to the
 # MFA operator role and deactivated the key (runbooks/iam-admin-user-hardening.md): set it to
 # "ziyarati-terraform" in that same change, otherwise it fires on every workstation call.
-protected_bucket_names = ["zt-production-tfstate-270370109141"]
+protect_state_bucket   = true # = zt-production-tfstate-<account_id>, built from TF_VAR_account_id
 legacy_admin_user_name = ""
 
 # 2026-11-11 owner-requested: GuardDuty malware scan on the uploads bucket (R2-5) and the KMS key
@@ -244,8 +244,8 @@ enable_air_gapped_backup = true
 # request/latency metrics unreadable. Three locations is the AWS minimum.
 external_health_check_regions = ["eu-west-1", "us-east-1", "ap-southeast-1"]
 
-enable_db_access        = true
-db_access_operator_arns = ["arn:aws:iam::270370109141:user/ziyarati-terraform"]
+enable_db_access              = true
+db_access_operator_user_names = ["ziyarati-terraform"] # ARN built from TF_VAR_account_id
 
 # P1-3 / P1-5 (2026-11-14). The queue backlog alarms are safe before the worker image that emits the metrics is live
 # (missing data does not breach). The canary adds about USD 10/month.

@@ -57,7 +57,7 @@ aws iam create-virtual-mfa-device --virtual-mfa-device-name ziyarati-terraform -
 Open `mfa-seed.txt`, type the base32 string into an authenticator app (Google Authenticator, Authy, 1Password) as a time-based account, then **delete the file**. Wait for two consecutive codes and enable:
 
 ```bash
-aws iam enable-mfa-device --user-name ziyarati-terraform --serial-number arn:aws:iam::270370109141:mfa/ziyarati-terraform --authentication-code1 <first code> --authentication-code2 <next code>
+aws iam enable-mfa-device --user-name ziyarati-terraform --serial-number arn:aws:iam::<account-id>:mfa/ziyarati-terraform --authentication-code1 <first code> --authentication-code2 <next code>
 aws iam list-mfa-devices --user-name ziyarati-terraform
 ```
 
@@ -76,7 +76,7 @@ Expected plan: 8 to add, 2 to change, 0 to destroy (operator role + admin attach
 ```bash
 eval "$(infra/scripts/operator-session.sh 123456)"        # Git Bash / WSL; 123456 = current MFA code
 aws sts get-caller-identity                                 # Arn must contain assumed-role/zt-production-operator
-aws s3 ls s3://zt-production-tfstate-270370109141 --region eu-central-1
+aws s3 ls s3://zt-production-tfstate-<account-id> --region eu-central-1
 terraform -chdir=infra/terraform/bootstrap plan -var-file=production.tfvars -lock=false
 ```
 
@@ -87,7 +87,7 @@ PowerShell instead of Git Bash:
 aws sts get-caller-identity
 ```
 
-A wrong code, or a call without MFA, must be refused: also run `aws sts assume-role --role-arn arn:aws:iam::270370109141:role/zt-production-operator --role-session-name nomfa` and confirm `AccessDenied`.
+A wrong code, or a call without MFA, must be refused: also run `aws sts assume-role --role-arn arn:aws:iam::<account-id>:role/zt-production-operator --role-session-name nomfa` and confirm `AccessDenied`.
 
 ### 4. Workstation profile (what replaces the standing key)
 
@@ -102,9 +102,9 @@ For plain AWS CLI use only, this profile prompts for the code itself:
 ```ini
 # ~/.aws/config
 [profile zt-operator]
-role_arn = arn:aws:iam::270370109141:role/zt-production-operator
+role_arn = arn:aws:iam::<account-id>:role/zt-production-operator
 source_profile = default
-mfa_serial = arn:aws:iam::270370109141:mfa/ziyarati-terraform
+mfa_serial = arn:aws:iam::<account-id>:mfa/ziyarati-terraform
 duration_seconds = 3600
 region = eu-central-1
 ```

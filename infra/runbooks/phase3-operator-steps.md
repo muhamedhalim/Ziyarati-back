@@ -37,11 +37,11 @@ the check that closes it. Findings: F-12, F-13, F-14, F-23, F-37, F-42 (audit 20
 Prerequisites (yours): the domain `ziyaratech-staging.com` is registered; written approval of `eu-central-1` is added as
 `approved_regions = ["eu-central-1"]` in `environments/staging/terraform.tfvars`; budget ceiling agreed.
 
-One-time provisioning, in order (the shared account is `270370109141`; production is never targeted):
+One-time provisioning, in order (the shared account is `<account-id>`, i.e. the `EXPECTED_ACCOUNT` pin in `infra/scripts/staging-power.sh`; production is never targeted):
 
 1. **DNS zone.** `aws route53 create-hosted-zone --name ziyaratech-staging.com --caller-reference staging-1`, then set the four
    returned nameservers at the registrar.
-2. **State.** `cd infra/terraform/environments/staging-state && terraform init && terraform apply -var account_id=270370109141 -var region=eu-central-1 -var 'approved_regions=["eu-central-1"]'`.
+2. **State.** `cd infra/terraform/environments/staging-state && terraform init && TF_VAR_account_id=<account-id> terraform apply -var region=eu-central-1 -var 'approved_regions=["eu-central-1"]'`.
    Copy `bucket` and `kms_key_arn` into `environments/staging/backend.hcl` (from `backend.hcl.example`) and, for Actions,
    into the repository variables `STAGING_TFSTATE_BUCKET`, `STAGING_TFSTATE_KMS_KEY_ARN`.
 3. **Secrets.** After the first apply creates the `zt/staging/*` containers, store freshly generated values (never copies of

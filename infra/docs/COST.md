@@ -351,7 +351,7 @@ No Savings Plan or RI has been priced; discounts were not retrievable. Order of 
 
 > **Former file:** `AWS-COST-FORENSICS.md`
 
-Audit date: **2026-10-15**. Account `270370109141`, region `eu-central-1`. Read-only. Companion reports: [Ziyarati-back/infra/docs/COST.md (Part E)](#contents), [Ziyarati-back/infra/docs/COST.md (Part C)](#contents), [Ziyarati-back/infra/docs/INFRASTRUCTURE-AUDITS.md (Part E)](./INFRASTRUCTURE-AUDITS.md).
+Audit date: **2026-10-15**. Account `<account-id>`, region `eu-central-1`. Read-only. Companion reports: [Ziyarati-back/infra/docs/COST.md (Part E)](#contents), [Ziyarati-back/infra/docs/COST.md (Part C)](#contents), [Ziyarati-back/infra/docs/INFRASTRUCTURE-AUDITS.md (Part E)](./INFRASTRUCTURE-AUDITS.md).
 
 Labels used throughout: **[C]** confirmed from an AWS API response, **[E]** estimate derived from confirmed figures (arithmetic shown), **[H]** hypothesis, **[U]** not verifiable with the access available.
 
@@ -590,7 +590,7 @@ Every step: take a manual RDS snapshot and note the current task-definition revi
 
 > **Former file:** `AWS-COST-OPTIMIZATION-RESULTS.md`
 
-Updated **2026-10-15**. Account `270370109141`, `eu-central-1`. **No Terraform apply, deployment or AWS modification was performed in either phase.** Related: [plan](#contents), [estimate](#contents), [RDS review](#contents), [forensics](#contents), [evidence](./INFRASTRUCTURE-AUDITS.md).
+Updated **2026-10-15**. Account `<account-id>`, `eu-central-1`. **No Terraform apply, deployment or AWS modification was performed in either phase.** Related: [plan](#contents), [estimate](#contents), [RDS review](#contents), [forensics](#contents), [evidence](./INFRASTRUCTURE-AUDITS.md).
 
 ### 1. Where each change stands
 
@@ -702,7 +702,7 @@ Failure behaviour with one gateway (AZ-`c`, the survivor): an AZ-`c` outage remo
 
 > **Former file:** `AWS-RDS-RIGHT-SIZING-REVIEW.md`
 
-Review date: **2026-10-15**. Account `270370109141`, `eu-central-1`. Read-only analysis; **nothing was applied or modified in AWS**. Related: [Ziyarati-back/infra/docs/COST.md (Part D)](#contents) F-1, [Ziyarati-back/infra/docs/COST.md (Part E)](#contents) OPT-04, [Ziyarati-back/infra/docs/COST.md (Part F)](#contents). Labels: **[C]** confirmed from AWS output, **[E]** estimate derived from confirmed figures, **[U]** unverified.
+Review date: **2026-10-15**. Account `<account-id>`, `eu-central-1`. Read-only analysis; **nothing was applied or modified in AWS**. Related: [Ziyarati-back/infra/docs/COST.md (Part D)](#contents) F-1, [Ziyarati-back/infra/docs/COST.md (Part E)](#contents) OPT-04, [Ziyarati-back/infra/docs/COST.md (Part F)](#contents). Labels: **[C]** confirmed from AWS output, **[E]** estimate derived from confirmed figures, **[U]** unverified.
 
 ### 1. Decision
 

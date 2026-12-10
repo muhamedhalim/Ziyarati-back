@@ -34,6 +34,16 @@ variable "operator_principal_arns" {
   default     = []
 }
 
+variable "operator_principal_user_names" {
+  description = "IAM user NAMES in this account allowed to assume the MFA operator role. Turned into ARNs with var.account_id, so committed tfvars carry no account id. Combined with operator_principal_arns."
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for n in var.operator_principal_user_names : can(regex("^[A-Za-z0-9+=,.@_-]{1,64}$", n))])
+    error_message = "operator_principal_user_names must be IAM user names, not ARNs."
+  }
+}
+
 variable "mfa_enforced_group_names" {
   description = "P0-1: IAM groups that get the deny-without-MFA policy attached. Leave empty until the operator has an MFA device AND has proven the operator role works, otherwise the long-lived key is locked out."
   type        = list(string)

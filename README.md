@@ -165,13 +165,34 @@ Versions are taken from `package.json` and `package-lock.json` (resolved version
 
 | Requirement | Notes |
 |---|---|
-| **Node.js 24.22.1+ (24.x) or 22.23.4+** | Match CI and the Docker image: 24.22.1. Older 24.x releases fail the `engines` check. |
+| **Node.js 24.22.1** (pinned in `.nvmrc`) | `engines` allows `^22.23.4 \|\| >=24.22.1 <25`; CI, the Docker image and the deploy workflow all use exactly 24.22.1. On an older 24.x, `npm ci` prints an `EBADENGINE` warning (there is no `engine-strict`) and you are running a release older than the one tested. See [§4.1](#41-installing-the-pinned-nodejs-version). |
 | **npm** | Comes with Node. The repo uses `package-lock.json`, so use `npm ci`. |
 | **Docker + Docker Compose** | Runs the local PostgreSQL (pgvector) and Redis from `docker-compose.yml`, and the production-shaped stack. |
 | **PostgreSQL with pgvector** | Provided by Docker. A migration runs `CREATE EXTENSION vector`. |
 | **Redis 7** | Provided by Docker. |
 | **Optional external accounts** | OpenAI (AI assistant), Tap Payments, Meta (WhatsApp), AWS S3/SES, ZATCA/Wafeq, NPHIES. Each is optional for a local boot; features that need one are unavailable until it is configured. |
 | **Terraform 1.16.x and the AWS CLI** | Only for infrastructure work. See [`infra/terraform/README.md`](infra/terraform/README.md). |
+
+### 4.1 Installing the pinned Node.js version
+
+The repository pins **24.22.1** in [`.nvmrc`](.nvmrc), the same version as CI and the `Dockerfile`. Use a version manager so the project's version doesn't change your machine-wide Node:
+
+```bash
+# macOS / Linux: nvm (reads .nvmrc)
+nvm install            # installs 24.22.1 from .nvmrc
+nvm use
+
+# fnm (reads .nvmrc; works on Windows too)
+fnm use --install-if-missing
+
+# Windows: nvm-windows (does NOT read .nvmrc; pass the version)
+nvm install 24.22.1
+nvm use 24.22.1
+
+node --version         # expect v24.22.1
+```
+
+Then run `npm ci`. Don't lower `engines` to match an older local Node.
 
 ---
 
@@ -210,7 +231,7 @@ Minimum local overrides in `.env`. All values are placeholders, so generate your
 
 ```dotenv
 NODE_ENV=development
-PORT=3000
+PORT=3001
 
 # Local Docker datastores (docker-compose.yml)
 DATABASE_URL=postgresql://postgres:postgres@localhost:5433/ziyaratech
@@ -223,8 +244,8 @@ DB_SSL_CA=
 JWT_ACCESS_SECRET=<random-hex-1>
 JWT_REFRESH_SECRET=<random-hex-2>
 
-# Browser origin(s) of the frontend (comma-separated). Default: http://localhost:3000
-FRONTEND_ORIGIN=http://localhost:3001
+# Browser origin(s) of the frontend (comma-separated). Ziyarati-font runs on 3000 locally
+FRONTEND_ORIGIN=http://localhost:3000
 
 # Never enable synchronize; the schema comes from migrations
 TYPEORM_SYNCHRONIZE=false
@@ -275,11 +296,11 @@ npm run dev        # API (watch mode) + worker, side by side
 Check that the API is up:
 
 ```bash
-curl http://localhost:3000/api/v1/health
+curl http://localhost:3001/api/v1/health
 # {"status":"ok","timestamp":"..."}
 ```
 
-To run the frontend against this API, start `Ziyarati-font` on another port (for example `npm run dev -- -p 3001`) and set `BACKEND_ORIGIN=http://localhost:3000` in the frontend's `.env.local`. See that repository's README.
+Local ports follow the frontend's pinned contract (`Ziyarati-font/e2e/rtl/README.md`): **API on 3001, frontend on 3000**. Start `Ziyarati-font` with `npm run dev` and set `BACKEND_ORIGIN=http://127.0.0.1:3001` and `NEXT_PUBLIC_WS_URL=http://localhost:3001` in its `.env.local`. See that repository's README.
 
 ---
 
@@ -305,9 +326,9 @@ To run the frontend against this API, start `Ziyarati-font` on another port (for
 | `JWT_ACCESS_SECRET` | **Required** | n/a | Access-token signing secret | `openssl rand -hex 32` |
 | `JWT_REFRESH_SECRET` | **Required** | n/a | Refresh-token secret; must differ from the access secret | `openssl rand -hex 32` |
 | `NODE_ENV` | Optional | `development` | `development` \| `production` \| `test`. `production` enables Secure cookies, HSTS, DB certificate validation and all fail-fasts. | `development` |
-| `PORT` | Optional | `3000` | API listen port | `3000` |
-| `FRONTEND_ORIGIN` | Prod-required | `http://localhost:3000` | Comma-separated CORS and WebSocket origin allow-list (exact match) | `http://localhost:3001` |
-| `APP_URL` | Optional | first `FRONTEND_ORIGIN` | Base URL for links in emails and OAuth redirects | `http://localhost:3001` |
+| `PORT` | Optional | `3000` | API listen port (use `3001` locally next to the frontend) | `3001` |
+| `FRONTEND_ORIGIN` | Prod-required | `http://localhost:3000` | Comma-separated CORS and WebSocket origin allow-list (exact match) | `http://localhost:3000` |
+| `APP_URL` | Optional | first `FRONTEND_ORIGIN` | Base URL for links in emails and OAuth redirects | `http://localhost:3000` |
 | `DB_SSL_CA` / `DB_SSL_CA_CERT` | Prod-required (exactly one) | n/a | Database CA (path or inline PEM); ignored outside production | n/a locally |
 | `TYPEORM_SYNCHRONIZE` | Optional, dev-only | `false` | Schema auto-sync. **Destructive**: drops indexes, constraints and columns that entities don't describe. Keep `false`. | `false` |
 | `MIGRATIONS_ON_BOOT` | Optional | `true` | Run pending migrations at API boot | `true` |
@@ -400,7 +421,7 @@ Scripts that run `dist/...` need `npm run build` first and read configuration fr
 | `npm run trial-plans:cleanup` | Clean up trial plans |
 | `npm run storage:ledger` | Storage usage ledger |
 | `npm run zatca:stage`, `npm run tax-invoicing:switch` | ZATCA onboarding helpers |
-| `npm run analytics:rebuild-reports`, `npm run sales:backfill*`, `npm run invoices:rederive-balances`, … | Finance and analytics backfills. See `package.json` and `docs/runbooks/finance-scripts.md` (local doc) before running them against real data. |
+| `npm run analytics:rebuild-reports`, `npm run sales:backfill*`, `npm run invoices:rederive-balances`, … | Finance and analytics backfills. See `package.json` and [`docs/runbooks/finance-scripts.md`](docs/runbooks/finance-scripts.md) before running them against real data. |
 
 ---
 
@@ -413,7 +434,7 @@ Swagger is implemented in [`src/config/api-docs.ts`](src/config/api-docs.ts) wit
 | Internal API ("Clinic SaaS API"): every controller | `ENABLE_API_DOCS` | `/docs` | `/docs-json` | `/docs-yaml` | `JWT-auth` (HTTP Bearer, JWT) |
 | Integration API ("Ziyarati Integration API"): `IntegrationModule` only, plus the partner guide | `ENABLE_INTEGRATION_DOCS` | `/docs/integrations` | `/docs/integrations-json` | `/docs/integrations-yaml` | `ApiKey-auth` (`X-API-Key` header) |
 
-> The docs are mounted **outside** the `/api/v1` global prefix, so the UI is at `http://localhost:3000/docs`, not `/api/v1/docs`. The API operations listed inside the document do carry the `/api/v1` prefix.
+> The docs are mounted **outside** the `/api/v1` global prefix, so the UI is at `http://localhost:3001/docs` (with the local `PORT=3001`), not `/api/v1/docs`. The API operations listed inside the document do carry the `/api/v1` prefix.
 
 ### 8.1 When Swagger is available
 
@@ -440,8 +461,8 @@ When a flag is off, the document is never built or mounted. The UI, `-json` and 
    ```bash
    npm run start:dev
    ```
-3. Open **http://localhost:3000/docs**. The raw spec is at **http://localhost:3000/docs-json**.
-4. Check what is mounted: `curl http://localhost:3000/` returns `{"status":"ok", ..., "docs":"/docs", "integrationDocs":"/docs/integrations", "health":"/api/v1/health"}`.
+3. Open **http://localhost:3001/docs**. The raw spec is at **http://localhost:3001/docs-json**.
+4. Check what is mounted: `curl http://localhost:3001/` returns `{"status":"ok", ..., "docs":"/docs", "integrationDocs":"/docs/integrations", "health":"/api/v1/health"}`.
 
 ### 8.3 Authenticating in Swagger (JWT)
 
@@ -450,7 +471,7 @@ The login endpoint returns tokens **only as HttpOnly cookies**, never in the JSO
 **Option A: Bearer token (works for every method)**
 
 1. In Swagger, run `POST /api/v1/auth/login` with `{"email": "...", "password": "..."}`. Add `tenantSlug` only when the same email is registered at more than one clinic. The response is `{"user": {...}}`, and the browser stores the cookies.
-2. Open DevTools → Application → Cookies → `http://localhost:3000`, and copy the value of `access_token`.
+2. Open DevTools → Application → Cookies → `http://localhost:3001`, and copy the value of `access_token`.
 3. **Delete the `access_token`, `refresh_token` and `csrf_token` cookies.** While the auth cookie is present, every POST/PUT/PATCH/DELETE must carry a matching `X-CSRF-Token` header, which Swagger UI does not send, so those requests would fail with `403 CSRF token missing or invalid`.
 4. Click **Authorize**, paste the token into `JWT-auth` without a `Bearer ` prefix, and confirm. The document applies `JWT-auth` to every operation, and `persistAuthorization` keeps it across page reloads.
 5. Access tokens expire after `JWT_ACCESS_TTL` (default `15m`). Repeat to get a fresh one.
@@ -507,6 +528,21 @@ All REST routes are under **`/api/v1`**. For the authoritative, complete list, u
 
 The partner-facing integration guide is in [`docs/PARTNER_INTEGRATION_GUIDE.md`](docs/PARTNER_INTEGRATION_GUIDE.md).
 
+### Further reading (tracked in `docs/`)
+
+| Document | Topic |
+|---|---|
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Code-derived architecture and module catalogue |
+| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Production runtime topology, migrations, required environment |
+| [`docs/SECURITY_DATASTORE_PRODUCTION.md`](docs/SECURITY_DATASTORE_PRODUCTION.md) | Production PostgreSQL/Redis authentication requirements |
+| [`docs/FINANCIAL-RULES.md`](docs/FINANCIAL-RULES.md) | Finance metric and calculation rules |
+| [`docs/timezone-saudi-standard.md`](docs/timezone-saudi-standard.md) | Asia/Riyadh as the business clock |
+| [`docs/PRIVACY-REQUESTS-LOCK-POLICY.md`](docs/PRIVACY-REQUESTS-LOCK-POLICY.md) | Privacy requests while a clinic is locked |
+| [`docs/PAID-ACTIVATION-RUNBOOK.md`](docs/PAID-ACTIVATION-RUNBOOK.md) | FREE → PAID activation runbook |
+| [`docs/runbooks/finance-scripts.md`](docs/runbooks/finance-scripts.md) | Finance scripts and release runbook |
+
+Audit reports and evidence under `docs/` are deliberately git-ignored (see `.gitignore`).
+
 ---
 
 ## 10. Testing
@@ -555,7 +591,7 @@ npm run test:integration
 
 Specs that need missing infrastructure print a warning locally. They **fail** when `CI=true` or `REQUIRE_TESTCONTAINERS=1` is set (`test/utils/require-infra.ts`).
 
-**HTTP e2e and security.** `test/jest-e2e.env.js` **ignores `DATABASE_URL`**. It rebuilds it from `DB_HOST`, `DB_PORT` (default `5432`), `DB_USERNAME`, `DB_PASSWORD` and `E2E_DB_NAME` (default `ziyarati_e2e`), forces `TYPEORM_SYNCHRONIZE=false`, and uses `ZT_E2E_REDIS_URL` (default `redis://127.0.0.1:63790`). In the same shell as the exports above (so `DB_*` point at the disposable container), prepare the e2e database once, from migrations and the seed:
+**HTTP e2e and security.** `test/jest-e2e.env.js` **ignores `DATABASE_URL`**. It rebuilds it from `DB_HOST`, `DB_PORT` (default `5432`), `DB_USERNAME`, `DB_PASSWORD` and `E2E_DB_NAME` (default `ziyarati_e2e`), forces `TYPEORM_SYNCHRONIZE=false`, and uses `ZT_E2E_REDIS_URL` (default `redis://127.0.0.1:63790`). In the same shell as the exports above (so `DB_*` point at the disposable container), prepare the e2e database once, from migrations and the seed. There is no `pretest:e2e` npm script; `setup-e2e-db.js` migrates from `dist/`, so build first:
 
 ```bash
 npm run build
@@ -638,7 +674,9 @@ flowchart LR
 - `infra/scripts/ecs-deploy.sh` runs the migration as a one-off ECS task, rolls out the API and worker, checks the deployed image digest against the pushed one, and runs smoke tests. An optional pre-deploy AWS Backup recovery point and last-good-SHA pointer are controlled by repository variables.
 - `compliance/production-gate.yaml` lists the evidence that a production deploy requires (`node infra/scripts/production-gate.cjs validate|enforce`). See [`compliance/README.md`](compliance/README.md).
 
-Details: [`infra/docs/DEPLOYMENT.md`](infra/docs/DEPLOYMENT.md).
+**Staging** has no CI deploy job: `deploy-aws.yml` is production-only by design. Staging is started, deployed and stopped by an operator; follow the on-demand staging guide in [`infra/terraform/README.md`](infra/terraform/README.md#on-demand-staging-environment---complete-deployment-guide).
+
+Details: [`infra/docs/DEPLOYMENT.md`](infra/docs/DEPLOYMENT.md) (pipeline) and [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) (runtime topology, migrations, required production environment).
 
 ---
 
@@ -657,8 +695,8 @@ Details: [`infra/docs/DEPLOYMENT.md`](infra/docs/DEPLOYMENT.md).
 | Frontend requests blocked by CORS, or the WebSocket is refused | Add the frontend's exact origin to `FRONTEND_ORIGIN` and restart |
 | `403 CSRF token missing or invalid` | Cookie-authenticated mutation without `X-CSRF-Token`; see §8.3 |
 | Swagger 404 | See §8.4 |
-| `npm ci` engine warning or error | Use Node 24.22.1+ (or 22.23.4+) |
-| Port 3000 already in use | Set `PORT` in `.env`, or run the frontend on another port |
+| `npm ci` prints `EBADENGINE` | Your Node is older than `engines` allows; switch to the `.nvmrc` version (§4.1) |
+| Port 3001 or 3000 already in use | Another API or frontend is running; stop it or change `PORT` and the frontend's `BACKEND_ORIGIN` together |
 | Jobs never processed | The worker is not running (`npm run dev` starts both), or `WORKER_ROLE` excludes the queue |
 
 ---

@@ -1,6 +1,6 @@
 # Right-sizing for early-stage usage, 2026-10-16
 
-Region `eu-central-1`, account `270370109141`. **Status: Terraform edits and a reviewed plan are ready; the apply was
+Region `eu-central-1`, account `<account-id>`. **Status: Terraform edits and a reviewed plan are ready; the apply was
 blocked by the session's permission classifier and has NOT run.** Nothing in AWS was changed by this task.
 "Measured" = Cost Explorer / CloudWatch / AWS CLI. "Estimate" = my arithmetic from measured unit rates.
 

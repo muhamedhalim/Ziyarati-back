@@ -1,5 +1,19 @@
 # Staging, on-demand architecture and cost
 
+> **Reading this document (status note added 2026-12-10).** The "Status 2026-11-10" line just below was written
+> *before* provisioning and is superseded by §10, which records the stack as applied on 2026-11-10. Keep three things
+> apart:
+>
+> | Kind | What it covers | Where |
+> |---|---|---|
+> | Documented implementation | the design, cost model and lifecycle | §1–§9 |
+> | Verified configuration | Terraform root, `staging-power.sh` and its offline tests, `staging-power.yml` | checked against the code on 2026-12-10 (static only) |
+> | Operational status (running or stopped **now**) | **not recorded in this document** | ask AWS: `bash infra/scripts/staging-power.sh status` (read-only) |
+>
+> Staging is designed to be **stopped when idle**, with an 8-hour auto-stop, but that guard runs from GitHub only once
+> `STAGING_TF_ROLE_ARN` exists (§10). Never assume it is running or stopped without running `status`.
+> The step-by-step operator guide is in `infra/terraform/README.md` ("On-Demand Staging Environment").
+
 Status 2026-11-10: **design approved; tooling implemented and tested offline; nothing is provisioned, no Terraform was
 planned or applied, production was not touched.** Provisioning waits for the items in section 7 (domain, written region
 approval, budget ceiling).
@@ -25,7 +39,7 @@ Prices are AWS list prices for eu-central-1 from memory, rounded. Confirm with t
 | # | Fact | Consequence |
 |---|---|---|
 | 1 | `ziyaratech-staging.com` does not resolve (NXDOMAIN, 2026-11-10). You will register it. | ACM certificates cannot validate until it exists and DNS is delegated. |
-| 2 | The account `270370109141` is shared with production. `bootstrap/` assumes one account per environment and creates the account-wide GitHub OIDC provider. | Do **not** run `bootstrap` for staging. Create only a staging state bucket and KMS key by hand (section 6). Reuse the existing OIDC provider (the staging root already references it by ARN). |
+| 2 | The account `<account-id>` is shared with production. `bootstrap/` assumes one account per environment and creates the account-wide GitHub OIDC provider. | Do **not** run `bootstrap` for staging. Create only a staging state bucket and KMS key by hand (section 6). Reuse the existing OIDC provider (the staging root already references it by ARN). |
 | 3 | The staging root does not pass `enable_account_baseline`, and the platform default is `true`. | In the shared account it would try to create a second CloudTrail, GuardDuty detector, Access Analyzer and Budget. The staging root must set it to `false`. |
 | 4 | `approved_regions = []` in staging, so every plan fails closed. | Needs your written region approval (not given yet). |
 | 5 | `ALB`, `WAF`, `ElastiCache` and `NAT` are plain resources inside `modules/platform`; ECS and the redis-url secret depend on them. | Making them stoppable needs a `staging_active` switch (section 3), not just a script. |
@@ -53,7 +67,7 @@ services, and the alarms that reference the ALB. The redis-url secret object per
 
 **Start** (`staging-start`, GitHub Actions `workflow_dispatch`, environment `infra-staging` with you as reviewer; or
 `infra/scripts/staging.sh start` from your shell):
-1. Refuse to run unless the AWS account is `270370109141` and the stack/state is staging.
+1. Refuse to run unless the AWS account (STS) is the pinned `EXPECTED_ACCOUNT` and the stack/state is staging.
 2. `aws rds start-db-instance`, wait for `available`.
 3. `terraform apply -var staging_active=true` (NAT, ALB, WAF, Valkey, ECS services). Plan summary is printed and must show
    zero changes to persistent resources.
@@ -118,7 +132,7 @@ many requests adds cents, not dollars.
 
 - Own VPC `10.30.0.0/16`, own RDS, Valkey, bucket, KMS, `zt/staging/*` secrets, ECR repository name `ziyaratech/backend` is
   shared per account today, so staging gets its own repository (`ziyaratech-staging/backend`) to avoid sharing images.
-- Own state bucket `zt-staging-tfstate-270370109141` and KMS key, created by hand (not `bootstrap`). The apply role/user
+- Own state bucket `zt-staging-tfstate-<account-id>` and KMS key, created by hand (not `bootstrap`). The apply role/user
   for staging gets a policy limited to `zt-staging-*` resources if feasible; the current `ziyarati-terraform` user is an
   account admin, so isolation is by procedure and the guard checks, not by IAM, until that is narrowed.
 - `enable_account_baseline = false`; no secrets copied from production; `TAP_ENV=sandbox`; patient payments flags `false`;
@@ -158,7 +172,7 @@ Multi-AZ and DR assessments.
 
 **Risk accepted with this domain.** Production cookies are scoped to `ziyaratech.com`, so a browser signed in to production sends them to `*.ziyaratech-staging.ziyaratech.com`. Staging rejects them (different JWT secrets) but receives the header. Mitigations: staging cookies are scoped to the staging host only (pinned by `staging-isolation.spec.ts`), test in a browser profile that is not signed in to production, never use real accounts in staging. A staging host can still try to set cookies on the parent domain; staging code does not, and the CSRF token is session-bound.
 
-**Plan review (read-only, local state, no remote write).** `terraform plan`: **226 to add, 0 to change, 0 to destroy**, 15 data reads. Every name is `zt-staging-*` or `ziyaratech-staging/backend`; the only account id is 270370109141; no production resource is referenced. Created: VPC, subnets, 1 NAT, ALB + WAF, RDS `db.t4g.micro` single-AZ encrypted private (7-day backups, no deletion protection), Valkey 1 node, ECS cluster with API and worker, 3 S3 buckets, 1 KMS key, 3 secrets, ECR, SES identity, 8 IAM roles. First plan produced 68 CloudWatch alarms ($6.80/month), a Route 53 health check and account-wide duplicate security alerts; staging now sets `minimal_alarms`, no external health check and no account-wide event rules, leaving 4 alarms. Default behaviour of the shared modules is unchanged (monitoring tests 8/8, platform 22/22).
+**Plan review (read-only, local state, no remote write).** `terraform plan`: **226 to add, 0 to change, 0 to destroy**, 15 data reads. Every name is `zt-staging-*` or `ziyaratech-staging/backend`; the only account id is <account-id>; no production resource is referenced. Created: VPC, subnets, 1 NAT, ALB + WAF, RDS `db.t4g.micro` single-AZ encrypted private (7-day backups, no deletion protection), Valkey 1 node, ECS cluster with API and worker, 3 S3 buckets, 1 KMS key, 3 secrets, ECR, SES identity, 8 IAM roles. First plan produced 68 CloudWatch alarms ($6.80/month), a Route 53 health check and account-wide duplicate security alerts; staging now sets `minimal_alarms`, no external health check and no account-wide event rules, leaving 4 alarms. Default behaviour of the shared modules is unchanged (monitoring tests 8/8, platform 22/22).
 
 **IAM review.** The 8 roles are task, execution, migrate, ops-execution, backup, RDS-monitoring and `zt-staging-github-deploy`. The deploy role trusts only `repo:muhamedhalim/Ziyarati-back:environment:staging` through the existing OIDC provider and can push to the staging ECR repository, register task definitions, update the staging cluster and pass only the staging task roles. Applying needs an identity that can create all of the above; today that is the `ziyarati-terraform` admin user. A least-privilege apply role (`STAGING_TF_ROLE_ARN`) is still to be designed and is not required for the first apply from your shell.
 
@@ -166,7 +180,7 @@ Multi-AZ and DR assessments.
 
 ## 10. Provisioned and verified (2026-11-10)
 
-Account `270370109141`, region `eu-central-1`, domain `ziyaratech-staging.ziyaratech.com`. API: `https://api.ziyaratech-staging.ziyaratech.com`.
+Account `<account-id>`, region `eu-central-1`, domain `ziyaratech-staging.ziyaratech.com`. API: `https://api.ziyaratech-staging.ziyaratech.com`.
 Applied: state root (7 resources), ACM certificate (1), full stack (225, ECS at zero tasks), then task definitions / autoscaling in
 targeted applies (the RDS parameter group shows a cosmetic in-place diff, `"0"` vs `"off"`, that was deliberately not applied by hand but is
 applied by every `start`; it changes no effective value). Production was never targeted.

@@ -4,7 +4,7 @@
 |---|---|
 | **Added** | 2026-10-16 |
 | **Code** | `infra/scripts/zt-power.sh`, test `infra/scripts/tests/zt-power.test.sh` |
-| **Scope** | Production, account `270370109141`, `eu-central-1` only (hard-coded; other account/region = refuse) |
+| **Scope** | Production, account `<account-id>`, `eu-central-1` only (account pinned as `EXPECTED_ACCOUNT` in `zt-power.sh`; other account/region = refuse) |
 | **Verified** | Offline only (70 scenarios, stateful fake `aws`/`curl`; reviewed twice, 2026-10-16). **Not yet run against live AWS**: the authoring machine had no AWS access. First run: `zt-status`, then `zt-stop --dry-run`, `zt-start --dry-run`. |
 
 ## Install (CloudShell, once; `$HOME` persists)
@@ -52,7 +52,7 @@ While stopped, the ALB answers 503 on `api.ziyaratech.com`; DNS is untouched.
 2. **Network**: for every API subnet the governing route table is resolved (explicit association, else the VPC **main** table); it needs an *active* `0.0.0.0/0` route. A NAT target must be `available`; a non-NAT active target (e.g. igw) is warned, not rejected; blackhole/missing/no table stops the start (fix via Terraform).
 3. **RDS**: start if stopped (waits through `stopping`), wait `available`; warns if backup retention is 0.
 4. **Valkey**: must exist and be `available` (it is never removed by this tool; missing = stop with instructions).
-5. **Image**: takes the task definition each service *already points at* (stop does not change it), requires status ACTIVE, **refuses `:bootstrap`/untagged** on every container, and confirms existence per registry: private ECR in account `270370109141`/`eu-central-1` via `ecr describe-images` on the image's own repository; `public.ecr.aws` via the anonymous registry API (token + manifest HEAD, read-only); private ECR of another account/region is refused; any other registry is warned as unverifiable (ECS pulls it on start). If the service's revision differs from the one saved at stop (someone deployed meanwhile) it refuses unless `ZT_ACCEPT_TASKDEF_CHANGE=1`. It never registers a task definition.
+5. **Image**: takes the task definition each service *already points at* (stop does not change it), requires status ACTIVE, **refuses `:bootstrap`/untagged** on every container, and confirms existence per registry: private ECR in account `<account-id>`/`eu-central-1` via `ecr describe-images` on the image's own repository; `public.ecr.aws` via the anonymous registry API (token + manifest HEAD, read-only); private ECR of another account/region is refused; any other registry is warned as unverifiable (ECS pulls it on start). If the service's revision differs from the one saved at stop (someone deployed meanwhile) it refuses unless `ZT_ACCEPT_TASKDEF_CHANGE=1`. It never registers a task definition.
 6. Restores autoscaling min/max, sets desired (worker, then API), waits for a single COMPLETED PRIMARY deployment on the expected revision (catches circuit-breaker rollback).
 7. **Verify**: ALB targets healthy (>= desired API count), `GET /api/v1/health` 200, `/api/v1/system/health/readiness` ok/busy (covers DB + Redis wiring). State -> `running`.
 

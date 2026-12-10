@@ -74,11 +74,36 @@ describe('staging environment isolation', () => {
     expect(main).toMatch(
       /ecr_repository_name\s*=\s*"ziyaratech-staging\/backend"/,
     );
-    expect(staging).toMatch(/account_id\s*=\s*"270370109141"/);
+    // The account id is not committed in tfvars; the power switch pins it (EXPECTED_ACCOUNT, next test)
+    // and hands Terraform only the identity it has just verified.
+    expect(staging).not.toMatch(/^\s*account_id\s*=/m);
+    const power = readFileSync(
+      join(TF, '..', 'scripts', 'staging-power.sh'),
+      'utf8',
+    );
+    const pinCheck = power.indexOf('[[ "$acct" == "$EXPECTED_ACCOUNT" ]]');
+    const exportAt = power.indexOf('export TF_VAR_account_id="$acct"');
+    expect(pinCheck).toBeGreaterThan(-1);
+    expect(exportAt).toBeGreaterThan(pinCheck);
     // The production default must stay what it was, so production plans show no change.
     expect(read('modules', 'platform', 'variables.tf')).toMatch(
       /variable "ecr_repository_name"[\s\S]*?default\s*=\s*"ziyaratech\/backend"/,
     );
+  });
+
+  it('staging-state refuses any account but the pin, checked against STS before touching state', () => {
+    const state = read('environments', 'staging-state', 'main.tf');
+    // The trusted expected id is the staging-power.sh pin, not a shape check.
+    expect(state).toMatch(/expected_account_id\s*=\s*regex\([^\n]*EXPECTED_ACCOUNT[^\n]*staging-power\.sh/);
+    expect(state).toMatch(/condition\s*=\s*var\.account_id == local\.expected_account_id/);
+    expect(state).not.toMatch(/can\(regex\("\^\[0-9\]\{12\}\$"/);
+    // Real identity: provider allowed_account_ids plus an explicit STS precondition on each state resource.
+    expect(state).toMatch(/allowed_account_ids\s*=\s*\[var\.account_id\]/);
+    expect(state).toMatch(/data "aws_caller_identity" "current"/);
+    const sts = state.match(
+      /condition\s*=\s*data\.aws_caller_identity\.current\.account_id == local\.expected_account_id/g,
+    );
+    expect(sts?.length).toBe(2);
   });
 
   it('the power switch is hard-wired to staging and never names a production resource', () => {

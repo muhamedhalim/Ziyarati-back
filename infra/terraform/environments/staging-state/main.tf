@@ -4,7 +4,8 @@
 # provider, which already exists in this (shared) account. This root creates only what staging state needs, under
 # `zt-staging-*` names, and nothing that production owns. Its own state is LOCAL (a few resources, applied once).
 #
-#   terraform init && terraform apply -var account_id=270370109141 -var region=<approved> -var 'approved_regions=["<approved>"]'
+#   export TF_VAR_account_id=<shared account id>   # must equal EXPECTED_ACCOUNT in infra/scripts/staging-power.sh; never commit it
+#   terraform init && terraform apply -var region=<approved> -var 'approved_regions=["<approved>"]'
 #   terraform output   # -> bucket, kms_key_arn: put them in the staging backend.hcl / GitHub variables
 terraform {
   required_version = ">= 1.10.0"
@@ -16,11 +17,20 @@ terraform {
   }
 }
 
+# Trusted expected account: the EXPECTED_ACCOUNT pin in infra/scripts/staging-power.sh, the same pin every staging
+# power/deploy run checks against STS (asserted by src/config/staging-isolation.spec.ts). Reading it from there keeps
+# one source of truth; plan fails if the pin is missing or malformed.
+locals {
+  expected_account_id = regex("(?m)^EXPECTED_ACCOUNT=\"([0-9]{12})\"", file("${path.module}/../../../scripts/staging-power.sh"))[0]
+}
+
 variable "account_id" {
   type = string
   validation {
-    condition     = var.account_id == "270370109141"
-    error_message = "The staging state lives in the shared account 270370109141 (owner decision 2026-11-10)."
+    # Owner decision 2026-11-10: staging state lives in the account shared with production, and only there.
+    # Supplied as TF_VAR_account_id (never committed in tfvars); it must equal the pin, not merely look like an id.
+    condition     = var.account_id == local.expected_account_id
+    error_message = "account_id must equal EXPECTED_ACCOUNT in infra/scripts/staging-power.sh (the shared staging account)."
   }
 }
 
@@ -45,10 +55,21 @@ provider "aws" {
   }
 }
 
+# Real identity from STS (sts:GetCallerIdentity). allowed_account_ids above already refuses other accounts when the
+# provider is configured; the preconditions below repeat that check explicitly so no state resource is planned, created
+# or changed unless the credentials belong to the pinned account.
+data "aws_caller_identity" "current" {}
+
 resource "aws_kms_key" "state" {
   description             = "zt-staging terraform state"
   enable_key_rotation     = true
   deletion_window_in_days = 30
+  lifecycle {
+    precondition {
+      condition     = data.aws_caller_identity.current.account_id == local.expected_account_id
+      error_message = "The AWS credentials in use (STS) are not for the pinned staging account; refusing to touch staging state."
+    }
+  }
 }
 
 resource "aws_kms_alias" "state" {
@@ -58,6 +79,12 @@ resource "aws_kms_alias" "state" {
 
 resource "aws_s3_bucket" "state" {
   bucket = "zt-staging-tfstate-${var.account_id}"
+  lifecycle {
+    precondition {
+      condition     = data.aws_caller_identity.current.account_id == local.expected_account_id
+      error_message = "The AWS credentials in use (STS) are not for the pinned staging account; refusing to touch staging state."
+    }
+  }
 }
 
 resource "aws_s3_bucket_versioning" "state" {

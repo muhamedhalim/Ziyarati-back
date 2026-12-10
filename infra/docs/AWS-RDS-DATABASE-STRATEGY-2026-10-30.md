@@ -1,6 +1,6 @@
 # ZiyaraTech — AWS RDS & Database Strategy Audit (2026-10-30)
 
-Account `270370109141`, `eu-central-1`. Tags: **[V]** verified live (AWS CLI / read-only SQL today), **[C]** derived from code, **[A]** assumption.
+Account `<account-id>`, `eu-central-1`. Tags: **[V]** verified live (AWS CLI / read-only SQL today), **[C]** derived from code, **[A]** assumption.
 No AWS resource was modified. One read-only `psql` ECS task (`zt-production-psql`, `default_transaction_read_only=on`) was run; it printed counts/sizes/names only, no row contents.
 No secret values appear here.
 

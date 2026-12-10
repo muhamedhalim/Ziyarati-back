@@ -6,7 +6,7 @@
 #   zt-power.sh start  [--dry-run]
 #   zt-power.sh status
 #
-# Runs from AWS CloudShell (aws cli v2, jq, curl). Pinned to account 270370109141 / eu-central-1.
+# Runs from AWS CloudShell (aws cli v2, jq, curl). Pinned to account EXPECTED_ACCOUNT (below) / eu-central-1.
 #
 # STOP : API -> worker scaled to 0 (autoscaling min/max parked at 0), then RDS stopped if it is
 #        Single-AZ. KEPT (never touched): RDS data/backups/KMS, Valkey, ALB, NAT, WAF, ECR, DNS.

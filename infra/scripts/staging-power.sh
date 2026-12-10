@@ -43,6 +43,8 @@ assert_staging() {
   local acct region
   acct="$(aws sts get-caller-identity --query Account --output text)" || die "no AWS credentials"
   [[ "$acct" == "$EXPECTED_ACCOUNT" ]] || die "account ${acct} is not ${EXPECTED_ACCOUNT}"
+  # environments/staging/terraform.tfvars does not commit account_id; feed Terraform the identity just verified.
+  export TF_VAR_account_id="$acct"
   region="${AWS_REGION:-${AWS_DEFAULT_REGION:-}}"
   [[ "$region" == "$EXPECTED_REGION" ]] || die "AWS_REGION must be ${EXPECTED_REGION} (got '${region}')"
   [[ -f "$TF_DIR/main.tf" && "$(basename "$TF_DIR")" == "staging" ]] || die "Terraform directory is not environments/staging"

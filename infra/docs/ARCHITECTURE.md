@@ -46,7 +46,7 @@ Status of the stack at the time of the 2026-10-15 AWS audit ([INFRASTRUCTURE-AUD
 | Area | Part B says | Live (2026-10-15) | Status |
 |---|---|---|---|
 | Region | `me-central-1` (UAE), region is a variable | **`eu-central-1`** — owner decision D-1, 2026-10-08 ([DATA-RESIDENCY.md](./DATA-RESIDENCY.md)) | **Outdated** in Part B; Part C/COST-MODEL prices assumed `me-central-1` |
-| Accounts | Separate staging + production under AWS Organizations | One account (`270370109141`), **not in an Organization**, **no staging stack** | **Differs** |
+| Accounts | Separate staging + production under AWS Organizations | One account (`<account-id>`), **not in an Organization**, **no staging stack** | **Differs** |
 | Compute | ECS Fargate: API + worker + migrate task, one image | API 2 tasks (min 2, max 6), worker 1 (min 1, max 3); live API task def `:15` **1 vCPU / 2 GB**, worker `:13` **0.5 vCPU / 1 GB** | Matches; sizes in Terraform (0.5/1 and 0.25/1) are **committed but not applied** ([COST.md](./COST.md)) |
 | Database | RDS PostgreSQL 17, `db.t4g.medium`, Multi-AZ | RDS PostgreSQL 17.9 **`db.t3.medium`**, Multi-AZ, gp3 50→200 GB; `t4g.medium` change is committed, not applied | **Differs** (pending) |
 | Redis | ElastiCache Valkey 8, cluster mode off, primary + replica | Valkey 8.0.1, 2 × `cache.t4g.small`; `micro` committed, not applied | Matches design; size pending |

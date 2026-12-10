@@ -44,7 +44,13 @@ locals {
   ]
   gh_sub_apply = "repo:${var.github_repository}:environment:infra-${var.environment}"
 
-  operator_enabled      = length(var.operator_principal_arns) > 0
+  # Effective operator principals: explicit ARNs plus IAM user names in THIS account. The names form keeps
+  # the account id out of committed tfvars; the ARN is built from var.account_id (TF_VAR_account_id).
+  operator_principal_arns = concat(
+    var.operator_principal_arns,
+    [for n in var.operator_principal_user_names : "arn:${data.aws_partition.current.partition}:iam::${var.account_id}:user/${n}"],
+  )
+  operator_enabled      = length(local.operator_principal_arns) > 0
   manage_deployer_group = var.deployer_group_name != ""
 }
 
@@ -327,13 +333,13 @@ resource "aws_iam_role_policy" "tf_apply_no_unmask" {
 # session lasts one hour and log unmasking stays denied. The key itself is deleted by the
 # owner after the role is proven (runbooks/phase1-operator-steps.md), not by Terraform.
 data "aws_iam_policy_document" "operator_assume" {
-  count = length(var.operator_principal_arns) > 0 ? 1 : 0
+  count = local.operator_enabled ? 1 : 0
 
   statement {
     actions = ["sts:AssumeRole"]
     principals {
       type        = "AWS"
-      identifiers = var.operator_principal_arns
+      identifiers = local.operator_principal_arns
     }
     condition {
       test     = "Bool"
@@ -360,7 +366,7 @@ data "aws_iam_policy_document" "operator_assume" {
 }
 
 resource "aws_iam_role" "operator" {
-  count = length(var.operator_principal_arns) > 0 ? 1 : 0
+  count = local.operator_enabled ? 1 : 0
 
   name                 = "zt-${var.environment}-operator"
   assume_role_policy   = data.aws_iam_policy_document.operator_assume[0].json
@@ -368,14 +374,14 @@ resource "aws_iam_role" "operator" {
 }
 
 resource "aws_iam_role_policy_attachment" "operator_admin" {
-  count = length(var.operator_principal_arns) > 0 ? 1 : 0
+  count = local.operator_enabled ? 1 : 0
 
   role       = aws_iam_role.operator[0].name
   policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/AdministratorAccess"
 }
 
 resource "aws_iam_role_policy" "operator_no_unmask" {
-  count = length(var.operator_principal_arns) > 0 ? 1 : 0
+  count = local.operator_enabled ? 1 : 0
 
   name   = "deny-log-unmask"
   role   = aws_iam_role.operator[0].id
@@ -397,7 +403,7 @@ locals {
 }
 
 data "aws_iam_policy_document" "operator_guardrails" {
-  count = length(var.operator_principal_arns) > 0 && var.operator_guardrails ? 1 : 0
+  count = local.operator_enabled && var.operator_guardrails ? 1 : 0
 
   statement {
     sid    = "NoAuditOrDetectionDisable"
@@ -446,7 +452,7 @@ data "aws_iam_policy_document" "operator_guardrails" {
 }
 
 resource "aws_iam_role_policy" "operator_guardrails" {
-  count = length(var.operator_principal_arns) > 0 && var.operator_guardrails ? 1 : 0
+  count = local.operator_enabled && var.operator_guardrails ? 1 : 0
 
   name   = "guardrails"
   role   = aws_iam_role.operator[0].id
@@ -565,7 +571,7 @@ resource "aws_iam_group_policy_attachments_exclusive" "deployers" {
   lifecycle {
     precondition {
       condition     = var.deployer_group_keeps_admin || (local.operator_enabled && var.operator_role_proven)
-      error_message = "Refusing to detach AdministratorAccess: set operator_principal_arns (so the MFA operator role exists) AND operator_role_proven = true after you have assumed the role with MFA and run a real command through it."
+      error_message = "Refusing to detach AdministratorAccess: set operator_principal_user_names or operator_principal_arns (so the MFA operator role exists) AND operator_role_proven = true after you have assumed the role with MFA and run a real command through it."
     }
     precondition {
       condition     = !contains(var.mfa_enforced_group_names, var.deployer_group_name) || (local.operator_enabled && var.operator_role_proven)

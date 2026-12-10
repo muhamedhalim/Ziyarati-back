@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NODE_VERSION: "24"
+  NODE_VERSION: "24.22.1" # exact, same as backend-ci.yml / Dockerfile / .nvmrc: a bare "24" can resolve to an older cached 24.x
 
 jobs:
   codeql:

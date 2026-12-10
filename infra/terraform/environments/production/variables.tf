@@ -252,6 +252,22 @@ variable "db_access_operator_arns" {
   default     = []
 }
 
+variable "db_access_operator_user_names" {
+  description = "IAM user NAMES in this account allowed to read the human read-only DB credential. Turned into ARNs with var.account_id; combined with db_access_operator_arns."
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for n in var.db_access_operator_user_names : can(regex("^[A-Za-z0-9+=,.@_-]{1,64}$", n))])
+    error_message = "db_access_operator_user_names must be IAM user names, not ARNs."
+  }
+}
+
+variable "protect_state_bucket" {
+  description = "Add this environment's Terraform state bucket (zt-<environment>-tfstate-<account_id>) to protected_bucket_names without committing the account id."
+  type        = bool
+  default     = false
+}
+
 variable "waf_rate_rules_block_only" {
   description = "T-201: staged rate-rule enforcement (names of the rate rules that block; the rest stay COUNT). null = all follow waf_rate_rules_block."
   type        = list(string)

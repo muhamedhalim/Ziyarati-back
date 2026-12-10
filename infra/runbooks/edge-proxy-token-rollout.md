@@ -16,7 +16,7 @@ Pairs with `Ziyarati-font/vercel.json` (`regions: ["fra1"]`) which puts the prox
    Rollback: `aws secretsmanager put-secret-value --secret-id zt/production/app --version-stage` back to `AWSPREVIOUS` (`update-secret-version-stage`).
 3. **Terraform** (`infra/terraform/environments/production`):
    - uncomment `"EDGE_PROXY_TOKEN",` in `app_secret_keys` (terraform.tfvars, "RL-01 FLIP");
-   - `$env:TF_VAR_edge_proxy_token` = the secret value; `-var account_id=270370109141`;
+   - `$env:TF_VAR_edge_proxy_token` = the secret value; `-var account_id=<account-id>`;
    - the live task definitions carry env drift (EMAIL_PROVIDER, AUTH_REGISTER_OWNER_ENDPOINT_CEILING, Tap secrets): run `terraform plan` first and apply only
      with `-target` for the WAF module and the secret list, or reconcile the drift deliberately — never accept a plan that silently replaces both task definitions.
 4. **Vercel** (dashboard, Production env): add `EDGE_PROXY_TOKEN` = the same value (server-only, NOT `NEXT_PUBLIC_`), then redeploy. `vercel.json` (`fra1`) ships with that deploy.

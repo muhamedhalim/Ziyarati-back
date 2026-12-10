@@ -1,6 +1,6 @@
 # Production validation — read-only evidence pass (2026-11-16)
 
-Stage 6 of the gap audit. Every check below was a read-only call (identity, describe, list, lookup) made with the `ziyarati-terraform` IAM user in account `270370109141`, region `eu-central-1`, plus unauthenticated `HEAD` requests to the public sites. Nothing was changed. No GitHub, Vercel, database or production-settings access was available, so those checks are listed as NOT CHECKED, not as passing.
+Stage 6 of the gap audit. Every check below was a read-only call (identity, describe, list, lookup) made with the `ziyarati-terraform` IAM user in account `<account-id>`, region `eu-central-1`, plus unauthenticated `HEAD` requests to the public sites. Nothing was changed. No GitHub, Vercel, database or production-settings access was available, so those checks are listed as NOT CHECKED, not as passing.
 
 **Update, same day, after owner decisions (all follow-up calls were also read-only; no AWS, Terraform, subscription or repository change was made):** V-2 is explained, V-1 and V-3 stay open (V-1 as an accepted risk), V-4 is an accepted architectural decision with a compensating-control assessment below. See "Owner decisions" and "Standalone account vs SCPs".
 

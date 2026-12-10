@@ -318,7 +318,7 @@ Keep Railway untouched for 14 days after a successful cutover.
 > only in case real data ever has to be moved. Cutover now = `Ziyarati-back/infra/runbooks/railway-to-aws-migration.md (Part C)`.
 
 Status 2026-10-08. Nothing in this file has been run. `api.ziyaratech.com` still points to Railway;
-Railway is untouched; the AWS stack (eu-central-1, acct 270370109141) is healthy with an **empty**
+Railway is untouched; the AWS stack (eu-central-1, acct <account-id>) is healthy with an **empty**
 RDS (PG 17.9, 170 tables, 160 migrations applied, 426 migration-seeded rows, 17 MB).
 Follows `Ziyarati-back/infra/runbooks/railway-to-aws-migration.md (Part B)` (phases M2/M3) and adds what that document does not cover.
 
@@ -372,7 +372,7 @@ aws secretsmanager create-secret --region eu-central-1 \
 
 ```bash
 aws iam put-role-policy --role-name zt-production-ecs-ops-execution --policy-name tmp-railway-migration \
-  --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"secretsmanager:GetSecretValue","Resource":"arn:aws:secretsmanager:eu-central-1:270370109141:secret:zt/production/railway-source-url-*"}]}'
+  --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"secretsmanager:GetSecretValue","Resource":"arn:aws:secretsmanager:eu-central-1:<account-id>:secret:zt/production/railway-source-url-*"}]}'
 ```
 
 #### 2.3 Register the one-off task definition `zt-production-dbmigrate`
@@ -385,7 +385,7 @@ Image: `public.ecr.aws/docker/library/postgres:17-alpine` (use `:18-alpine` only
 $def = @{
   family='zt-production-dbmigrate'; requiresCompatibilities=@('FARGATE'); networkMode='awsvpc'
   cpu='1024'; memory='4096'; ephemeralStorage=@{sizeInGiB=100}
-  executionRoleArn='arn:aws:iam::270370109141:role/zt-production-ecs-ops-execution'
+  executionRoleArn='arn:aws:iam::<account-id>:role/zt-production-ecs-ops-execution'
   runtimePlatform=@{operatingSystemFamily='LINUX'; cpuArchitecture='X86_64'}
   tags=@(@{key='Purpose';value='railway-migration'})
   containerDefinitions=@(@{
@@ -394,8 +394,8 @@ $def = @{
       @{name='PGHOST';value='zt-production-pg.cj6ci86wm85b.eu-central-1.rds.amazonaws.com'},
       @{name='PGDATABASE';value='ziyarati'}, @{name='PGUSER';value='ziyarati_admin'}, @{name='PGSSLMODE';value='require'})
     secrets=@(
-      @{name='PGPASSWORD';valueFrom='arn:aws:secretsmanager:eu-central-1:270370109141:secret:rds!db-51b486e2-ca1b-4cda-baef-64d81359e892-8eGNmz:password::'},
-      @{name='SRC_URL';valueFrom='arn:aws:secretsmanager:eu-central-1:270370109141:secret:zt/production/railway-source-url-XXXXXX'})
+      @{name='PGPASSWORD';valueFrom='arn:aws:secretsmanager:eu-central-1:<account-id>:secret:rds!db-51b486e2-ca1b-4cda-baef-64d81359e892-8eGNmz:password::'},
+      @{name='SRC_URL';valueFrom='arn:aws:secretsmanager:eu-central-1:<account-id>:secret:zt/production/railway-source-url-XXXXXX'})
     logConfiguration=@{logDriver='awslogs';options=@{'awslogs-group'='/ziyaratech/production/ops';'awslogs-region'='eu-central-1';'awslogs-stream-prefix'='ops'}}
   })
 } | ConvertTo-Json -Depth 8

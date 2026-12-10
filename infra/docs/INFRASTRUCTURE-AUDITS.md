@@ -60,7 +60,7 @@
 |---|---|---|---|
 | B — Current-state audit | 2026-09-24 | The **pre-migration** system (Railway, R2, Resend) at `Ziyarati-back@90a0ba7` | Code and config reading |
 | C — Well-Architected review | 2026-10-05 | The **designed** AWS stack (Terraform, workflows, scripts) | `terraform fmt/validate`, mocked `terraform test`, Trivy; **nothing applied** at that time |
-| D — AWS infrastructure audit | 2026-10-15 | The **live** account `270370109141`, `eu-central-1` | Read-only AWS API + `terraform plan` |
+| D — AWS infrastructure audit | 2026-10-15 | The **live** account `<account-id>`, `eu-central-1` | Read-only AWS API + `terraform plan` |
 | E — Audit evidence | 2026-10-15 | How to reproduce every finding in D and the cost/autoscaling reports | Commands, windows, identity |
 
 ### A.2 Where the verdicts stand
@@ -504,7 +504,7 @@ Run on a real **staging** account before production; each box is a gate in §9.
 
 > **Former file:** `AWS-INFRASTRUCTURE-AUDIT.md`
 
-Audit date: **2026-10-15**. Account `270370109141` (not in an AWS Organization; no account alias), region `eu-central-1`, environment `production`. Read-only audit as IAM user `ziyarati-terraform`. Labels: **[C]** confirmed from AWS/Terraform output, **[E]** derived, **[H]** hypothesis, **[U]** unverified. Related: [Ziyarati-back/infra/docs/SCALING.md (Part C)](./SCALING.md), [Ziyarati-back/infra/docs/COST.md (Part D)](./COST.md), [ARCHITECTURE.md](ARCHITECTURE.md), [TERRAFORM.md](TERRAFORM.md).
+Audit date: **2026-10-15**. Account `<account-id>` (not in an AWS Organization; no account alias), region `eu-central-1`, environment `production`. Read-only audit as IAM user `ziyarati-terraform`. Labels: **[C]** confirmed from AWS/Terraform output, **[E]** derived, **[H]** hypothesis, **[U]** unverified. Related: [Ziyarati-back/infra/docs/SCALING.md (Part C)](./SCALING.md), [Ziyarati-back/infra/docs/COST.md (Part D)](./COST.md), [ARCHITECTURE.md](ARCHITECTURE.md), [TERRAFORM.md](TERRAFORM.md).
 
 ### 1. What runs where
 
@@ -563,7 +563,7 @@ Files: `.github/workflows/terraform.yml`, `deploy-aws.yml`, `ai-audit.yml`. Remo
 | What runs on PR / push to master (paths `infra/terraform/**` etc.) | `terraform fmt -check`, region gate, `validate` for 4 roots, Trivy IaC scan (HIGH/CRITICAL fail), `terraform test` for 17 modules, SCP semantic tests, deploy-image and ECR-scan gate tests, production gate. Then a **read-only plan** with `zt-production-tf-plan` (`-lock=false`, summary to the job page). |
 | App deployment | `deploy-aws.yml`: push to master (ignoring `infra/**`, `docs/**`, `*.md`) → build/test/image → preflight → reviewer approval on the `production` Environment → ECR push (immutable SHA tag) → `ecs-deploy.sh` (scan gate, migration task, roll, rollback check, image verification, smoke test). Rollback = rerun with `image_tag`. |
 | Drift detection | **None scheduled.** The only cron is `ai-audit.yml` (02:00 daily, application AI audit). |
-| State | S3 `zt-production-tfstate-270370109141`, KMS-encrypted, versioned, native lockfile; plan job uses `-lock=false` by design (read-only role). |
+| State | S3 `zt-production-tfstate-<account-id>`, KMS-encrypted, versioned, native lockfile; plan job uses `-lock=false` by design (read-only role). |
 | AWS account/region selection | explicit: `vars.AWS_ACCOUNT_ID_PRODUCTION`, `vars.AWS_REGION`, `region-gate.sh` rejects unapproved regions |
 | Failure reporting | job summary + step failures; no notification channel to the on-call alias (see SNS finding) |
 | Gaps | (1) no scheduled drift plan; (2) no cost estimate step (e.g. infracost) in PRs; (3) the Terraform apply role and the deploy role are separate (good); (4) one long-lived access key on the `ziyarati-terraform` IAM user (created 2026-10-05) is used for local operation — prefer SSO/role assumption **[C]** |
@@ -602,7 +602,7 @@ How to reproduce every finding in the other reports ([infrastructure](#contents)
 | Item | Value |
 |---|---|
 | Date / window | 2026-10-15; metrics window 2026-10-08 → 2026-10-14 (7 days, hourly), billing 2025-10 → 2026-10-14 |
-| Account / region | `270370109141` / `eu-central-1` (account has one production stack; not an Organization member) |
+| Account / region | `<account-id>` / `eu-central-1` (account has one production stack; not an Organization member) |
 | Caller | IAM user `ziyarati-terraform` (`sts get-caller-identity`) — all calls read-only except one local `terraform plan` (see §6) |
 | Environment verified | resource names `zt-production-*`, tags `Project=ZiyaraTech`; VPC `vpc-011cbf7b238620b72`; RDS endpoint `zt-production-pg.*` — matches `terraform.tfvars` of `environments/production` |
 | Not done (by rule) | no `apply`/`destroy`, no scaling test, no resource creation/deletion, no IAM change, no commitment purchase, no application/Terraform source change |
@@ -694,7 +694,7 @@ One ALB access-log object set (6 files, 2026-10-14, a few minutes of traffic, 3,
 
 ### 6. Terraform plan details
 
-`terraform plan -input=false -lock=false -no-color -refresh=true` in `infra/terraform/environments/production` with `TF_VAR_account_id=270370109141`, existing `.terraform` directory, remote S3 backend. Read-only on AWS (no state lock taken; same flags as the CI plan job). No `-out` file was written, no apply. The `Ziyarati-back` working tree was clean at `daf8b95` (= `origin/master`, the deployed image tag), so the plan reflects committed code. (An earlier draft of this report said the repository had no commits; that referred to the parent folder `D:\projects\Ziyarati-full`, which is not the repository.) Output was reduced to resource addresses and action counts; plan text was not retained.
+`terraform plan -input=false -lock=false -no-color -refresh=true` in `infra/terraform/environments/production` with `TF_VAR_account_id=<account-id>`, existing `.terraform` directory, remote S3 backend. Read-only on AWS (no state lock taken; same flags as the CI plan job). No `-out` file was written, no apply. The `Ziyarati-back` working tree was clean at `daf8b95` (= `origin/master`, the deployed image tag), so the plan reflects committed code. (An earlier draft of this report said the repository had no commits; that referred to the parent folder `D:\projects\Ziyarati-full`, which is not the repository.) Output was reduced to resource addresses and action counts; plan text was not retained.
 
 ### 7. Validation of the audit itself
 

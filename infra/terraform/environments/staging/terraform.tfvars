@@ -15,7 +15,8 @@
 approved_regions = ["eu-central-1"] # owner approval 2026-11-10: eu-central-1 for staging, same as production
 
 # Shared with production by owner decision (2026-11-10); infra/scripts/staging-power.sh refuses any other account.
-account_id = "270370109141"
+# account_id is NOT committed: staging-power.sh exports TF_VAR_account_id from the verified caller identity;
+# for a manual plan, export TF_VAR_account_id=<shared account id> yourself.
 
 # eu-central-1 is the platform's only region (D-1, 2026-10-08); staging follows production.
 # approved_regions stays empty, so staging still fails closed until it is deliberately approved.

@@ -150,7 +150,7 @@ Hard limits to remember:
 
 > **Former file:** `AWS-AUTOSCALING-REVIEW.md`
 
-Audit date: **2026-10-15**. Account `270370109141`, `eu-central-1`. Read-only; no scaling test was run (no instances created or terminated). Labels: **[C]** confirmed from AWS API output, **[E]** derived, **[H]** hypothesis, **[U]** unverified. Related: [Ziyarati-back/infra/docs/SCALING.md (Part B)](#contents), [Ziyarati-back/infra/docs/COST.md (Part D)](./COST.md).
+Audit date: **2026-10-15**. Account `<account-id>`, `eu-central-1`. Read-only; no scaling test was run (no instances created or terminated). Labels: **[C]** confirmed from AWS API output, **[E]** derived, **[H]** hypothesis, **[U]** unverified. Related: [Ziyarati-back/infra/docs/SCALING.md (Part B)](#contents), [Ziyarati-back/infra/docs/COST.md (Part D)](./COST.md).
 
 ### 1. Answer first
 

@@ -27,7 +27,7 @@ official verification, `VC` needs vendor confirmation, `CV` needs code verificat
 
 ### A.1 Where things stand
 
-- **Hosting:** the platform runs on AWS account `270370109141`, Region **`eu-central-1`** (Frankfurt), chosen by the
+- **Hosting:** the platform runs on AWS account `<account-id>`, Region **`eu-central-1`** (Frankfurt), chosen by the
   owner's chat decision D-1 of 2026-10-08. **Frankfurt is outside the Kingdom.** No AWS Region is inside Saudi
   Arabia as far as this repository knows (`OV`: re-check the official Regions page; not re-checked on 2026-10-15).
   Whether health data may be hosted in Frankfurt (L1/L2) is **unanswered**. D-1 is a technical allow-list entry,
@@ -46,8 +46,8 @@ official verification, `VC` needs vendor confirmation, `CV` needs code verificat
 | Database | RDS `zt-production-pg`, PostgreSQL 17.9, **single-AZ** (`MultiAZ=false`, owner-approved cost cut 2026-10-16; audit F-14), storage encrypted with a KMS key, not publicly accessible, 35-day point-in-time recovery plus a daily AWS Backup plan (8 recovery points), Performance Insights on. Instance class is `db.t3.small` | `rds describe-db-instances`, `describe-db-snapshots` |
 | Database host in use | The `zt/production/database-url` secret points at `zt-production-pg.…eu-central-1.rds.amazonaws.com` | Secrets Manager (host only read) |
 | Cache / queue | ElastiCache Valkey `zt-production-valkey` (replication group), Multi-AZ, at-rest and in-transit encryption on, `cache.t4g.small`; the `redis-url` secret points at `….euc1.cache.amazonaws.com` | `elasticache describe-replication-groups`, Secrets Manager |
-| Compute | ECS cluster `zt-production`, API task definition `zt-production-api:16`; `STORAGE_PROVIDER=s3`, `EMAIL_PROVIDER=ses`, `PAYMENT_PROVIDER=tap`, `TAP_ENV=live`, `S3_BUCKET=zt-production-uploads-270370109141` | `ecs describe-task-definition` |
-| Object storage | Bucket `zt-production-uploads-270370109141` in `eu-central-1`: SSE-KMS, versioning enabled, **4 objects (≈ 6.2 MB)** | `s3api get-bucket-location / encryption / versioning`, `s3 ls` |
+| Compute | ECS cluster `zt-production`, API task definition `zt-production-api:16`; `STORAGE_PROVIDER=s3`, `EMAIL_PROVIDER=ses`, `PAYMENT_PROVIDER=tap`, `TAP_ENV=live`, `S3_BUCKET=zt-production-uploads-<account-id>` | `ecs describe-task-definition` |
+| Object storage | Bucket `zt-production-uploads-<account-id>` in `eu-central-1`: SSE-KMS, versioning enabled, **4 objects (≈ 6.2 MB)** | `s3api get-bucket-location / encryption / versioning`, `s3 ls` |
 | Other buckets | `alb-logs`, `cloudtrail`, `flowlogs`, `tfstate` buckets, all `eu-central-1` | `s3api get-bucket-location` |
 | No Railway / R2 / Resend wiring | The running API task definition has **no** environment variable or secret name containing `R2_`, `railway`, `resend` or `cloudflare`; the app secret `zt/production/app` holds only JWT, credentials-encryption, META, METRICS, OPENAI and unsubscribe keys | task definition, `get-secret-value` (key names only) |
 | DNS | `api.ziyaratech.com` resolves to `zt-production-api-….eu-central-1.elb.amazonaws.com` | `nslookup` |

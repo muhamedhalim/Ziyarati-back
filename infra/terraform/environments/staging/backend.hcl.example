@@ -1,5 +1,6 @@
 # cp backend.hcl.example backend.hcl  (backend.hcl is git-ignored)
-# Values come from `terraform -chdir=infra/terraform/bootstrap output`.
+# Values come from `terraform -chdir=infra/terraform/environments/staging-state output` (NOT bootstrap:
+# staging shares the production account and has its own state bucket and KMS key).
 bucket     = "zt-staging-tfstate-<ACCOUNT_ID>"
 # Region and key are per-deployment-region so that moving region means a NEW state,
 # never an in-place edit of the existing one (that would recreate the stack).

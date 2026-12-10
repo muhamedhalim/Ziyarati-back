@@ -16,8 +16,9 @@
  * (or any `dotenv/config` import) runs. dotenv only fills in keys that are NOT
  * already set, so these values win over `.env` without needing `override: true`.
  *
- * Run `node test/setup-e2e-db.js` (or `npm run pretest:e2e`) at least once
- * before this suite to create/migrate the target database.
+ * Run `npm run build && node test/setup-e2e-db.js` at least once before this
+ * suite to create/migrate the target database (the script migrates from
+ * `dist/`, so the build must come first). There is no `pretest:e2e` npm script.
  */
 require('dotenv/config');
 const HOST = process.env.DB_HOST || 'localhost';
