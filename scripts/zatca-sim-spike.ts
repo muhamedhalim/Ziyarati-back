@@ -70,7 +70,7 @@ const PLAN: Record<Step, string[]> = {
   ],
   'account-update': [
     'read the connected account and check it holds --vat',
-    'PATCH only the fields given (--name, --address, --city, --country, --clear-category)',
+    'PATCH only the fields given (--name, --address, --city, --country, --category, --clear-category)',
     'read it back',
   ],
   account: [
@@ -343,6 +343,12 @@ const steps: Record<
       if (value !== undefined) changes[field] = value;
     }
     if (args.includes('--clear-category')) changes.business_category = '';
+    const category = flag('category');
+    if (category !== undefined) {
+      if (!category.trim() || category.length > 200)
+        throw new Error('--category must be 1-200 characters');
+      changes.business_category = category;
+    }
     if (!Object.keys(changes).length) throw new Error('Nothing to change');
     record('requested changes', changes);
     const updated = await paced(

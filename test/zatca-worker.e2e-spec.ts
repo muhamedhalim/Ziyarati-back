@@ -13,6 +13,7 @@ import {
   createOwnerFixture,
   type E2eApp,
 } from './utils/whatsapp-e2e-app';
+import { readPdfQrCodes } from './utils/pdf-file-qr';
 import { WafeqSimulator } from './utils/wafeq-simulator';
 
 import { StorageService } from '../src/modules/storage/storage.service';
@@ -175,6 +176,8 @@ describe('ZATCA filing through the worker (e2e, against the Wafeq simulator)', (
     expect(answer.body.status).toBe('ready');
     const key = String(answer.body.url).replace('https://files.test/', '');
     expect(stored.get(key)?.subarray(0, 5).toString()).toBe('%PDF-');
+    // What a phone scans from the printed file is exactly the QR the provider returned.
+    expect(readPdfQrCodes(stored.get(key)!)).toEqual([document.qr_code_data]);
 
     const receipt = () =>
       http()
@@ -190,6 +193,7 @@ describe('ZATCA filing through the worker (e2e, against the Wafeq simulator)', (
       String(slip.body.url).replace('https://files.test/', ''),
     );
     expect(roll?.toString('latin1')).toMatch(/\/MediaBox \[0 0 226\.77 \d+\]/);
+    expect(readPdfQrCodes(roll!)).toEqual([document.qr_code_data]);
   }, 120_000);
 
   it('clears a burst from two clinics with a busy device, each document filed exactly once', async () => {
