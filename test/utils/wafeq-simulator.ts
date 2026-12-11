@@ -82,6 +82,8 @@ export class WafeqSimulator {
   /** How long each answer takes, so that a test can make requests overlap. */
   latencyMs = 0;
 
+  /** Signed-URL token -> XML: downloads answer 302 to `/storage/<token>`, as Wafeq does. */
+  private readonly storage = new Map<string, string>();
   private faults: SimulatorFault[] = [];
   private server?: http.Server;
   baseUrl = '';
@@ -149,10 +151,21 @@ export class WafeqSimulator {
       typeof answer!.body === 'string'
         ? answer!.body
         : JSON.stringify(answer!.body ?? {}),
+      answer!.headers,
     );
   }
 
-  private route(r: SimulatorRequest): { status: number; body?: unknown } {
+  private route(r: SimulatorRequest): {
+    status: number;
+    body?: unknown;
+    headers?: Record<string, string>;
+  } {
+    // The signed storage URL: no API key needed (and none must be sent).
+    const stored = /^\/storage\/([^/]+)$/.exec(r.path);
+    if (stored) {
+      const xml = this.storage.get(stored[1]);
+      return xml ? { status: 200, body: xml } : notFound();
+    }
     // As Wafeq answers (observed against simulation, 2026-12-07): a 403, not a 401.
     if (r.headers.authorization !== `Api-Key ${this.apiKey}`) {
       return denied('Invalid API key');
@@ -243,7 +256,7 @@ export class WafeqSimulator {
     account: string,
     kind: string,
     rest: string,
-  ): { status: number; body?: unknown } {
+  ): { status: number; body?: unknown; headers?: Record<string, string> } {
     const mine = [...this.documents.values()].filter(
       (d) => d.account === account && d.kind === kind,
     );
@@ -286,7 +299,16 @@ export class WafeqSimulator {
       if (r.query.type !== 'xml') {
         return invalid('type', 'invalid', 'Only xml is simulated.');
       }
-      return { status: 200, body: signedXml(doc, mine.indexOf(doc) + 1) };
+      // Observed 2026-12-11: a 302 to a short-lived signed storage URL, not the XML itself.
+      const token = randomUUID();
+      this.storage.set(token, signedXml(doc, mine.indexOf(doc) + 1));
+      return {
+        status: 302,
+        body: '',
+        headers: {
+          location: `${this.baseUrl.replace(/\/v1$/, '')}/storage/${token}?X-Goog-Signature=simulated`,
+        },
+      };
     }
     if (m![2] === 'retry/') {
       if (doc.detail.status !== 'ERROR') {

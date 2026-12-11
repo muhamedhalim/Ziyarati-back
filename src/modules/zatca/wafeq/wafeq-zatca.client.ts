@@ -33,11 +33,21 @@ interface CallOptions {
   secrets?: string[];
   /** The success body is a document, not JSON. */
   text?: boolean;
+  /**
+   * Wafeq answers a download with a 302 to a short-lived signed storage URL (observed against
+   * simulation 2026-12-11). Only then is one redirect followed — to an allow-listed host, and
+   * WITHOUT the API key or any Wafeq header.
+   */
+  signedRedirect?: boolean;
 }
 
 /** Wafeq features this platform must never use: its templates and its delivery channels. */
 const FORBIDDEN_DOCUMENT_FIELDS = ['template', 'channels'] as const;
 const PRINTABLE_ASCII = /^[\x20-\x7e]+$/;
+/** Where Wafeq's signed download URLs point (Google Cloud Storage). */
+const SIGNED_DOWNLOAD_HOSTS: ReadonlySet<string> = new Set([
+  'storage.googleapis.com',
+]);
 
 /**
  * The single seam between ZiyaraTech and Wafeq's ZATCA API.
@@ -293,6 +303,7 @@ export class WafeqZatcaClient {
       context: account(context),
       query: { type: 'xml' },
       text: true,
+      signedRedirect: true,
     });
   }
 
@@ -333,15 +344,38 @@ export class WafeqZatcaClient {
       options.timeoutMs ?? this.config.timeoutMs,
     );
     try {
-      const res = await globalThis.fetch(url, {
+      let res = await globalThis.fetch(url, {
         method,
         headers,
         body:
           options.body !== undefined ? JSON.stringify(options.body) : undefined,
         signal: controller.signal,
-        // A redirect would carry the API key to wherever it points.
-        redirect: 'error',
+        // A followed redirect would carry the API key to wherever it points.
+        redirect: options.signedRedirect ? 'manual' : 'error',
       });
+      if (options.signedRedirect && res.status >= 300 && res.status < 400) {
+        const target = signedDownloadTarget(res.headers.get('location'), url);
+        await res.body?.cancel().catch(() => undefined);
+        if (!target) {
+          this.logger.warn(`${label} -> ${res.status} (REDIRECT_REFUSED)`);
+          return {
+            ok: false,
+            status: res.status,
+            data: null,
+            outcomeUnknown: false,
+            transient: false,
+            errorCode: 'REDIRECT_REFUSED',
+            errors: [],
+          };
+        }
+        // A signed URL carries its own authorisation: nothing of ours goes with it.
+        res = await globalThis.fetch(target, {
+          method: 'GET',
+          headers: { Accept: '*/*' },
+          signal: controller.signal,
+          redirect: 'error',
+        });
+      }
       const raw = await res.text();
       const parsed =
         res.ok && options.text ? raw || null : scrubValues(parse(raw), secrets);
@@ -382,6 +416,35 @@ export class WafeqZatcaClient {
       clearTimeout(timer);
     }
   }
+}
+
+/**
+ * The one redirect a download may follow: https to an allow-listed storage host, or the API's own
+ * origin when that is a loopback simulator. Anything else (another host, plain http, credentials in
+ * the URL, no Location) is refused.
+ */
+function signedDownloadTarget(
+  location: string | null,
+  from: string,
+): string | undefined {
+  if (!location) return undefined;
+  let target: URL;
+  try {
+    target = new URL(location, from);
+  } catch {
+    return undefined;
+  }
+  if (target.username || target.password) return undefined;
+  const origin = new URL(from);
+  if (target.protocol === 'https:' && SIGNED_DOWNLOAD_HOSTS.has(target.host)) {
+    return target.toString();
+  }
+  const loopback =
+    origin.protocol === 'http:' &&
+    /^(127\.0\.0\.1|localhost)$/.test(origin.hostname);
+  return loopback && target.origin === origin.origin
+    ? target.toString()
+    : undefined;
 }
 
 /** Platform calls never carry a clinic header, whatever object the caller passes. */

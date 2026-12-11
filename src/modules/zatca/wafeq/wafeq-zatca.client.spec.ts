@@ -279,7 +279,47 @@ describe('WafeqZatcaClient against the local simulator', () => {
       reported.data!.document.id,
     );
     expect(xml.data).toContain('<SimulatedInvoice');
-    expect(lastRequest().query).toEqual({ type: 'xml' });
+    const [download, storage] = wafeq.requests.slice(-2);
+    expect(download.query).toEqual({ type: 'xml' });
+    // Wafeq answers with a 302 to a signed storage URL: followed once, with none of our headers.
+    expect(storage.path).toMatch(/^\/storage\//);
+    expect(storage.headers.authorization).toBeUndefined();
+    expect(storage.headers['x-zatca-environment']).toBeUndefined();
+    expect(storage.headers['x-zatca-connected-account-id']).toBeUndefined();
+  });
+
+  it.each([
+    ['another host', 'https://evil.example/storage/x'],
+    ['plain http to a storage host', 'http://storage.googleapis.com/b/x'],
+    ['credentials in the URL', 'https://u:p@storage.googleapis.com/b/x'],
+    ['no Location', undefined],
+  ])('refuses a download redirect to %s', async (_, location) => {
+    await register();
+    const reported = await client.reportDocument(
+      account,
+      'simplified-invoices',
+      document(),
+    );
+    wafeq.fail({
+      match: /GET .*download/,
+      when: 'before',
+      status: 302,
+      rawBody: '',
+      headers: location ? { location } : {},
+    });
+    const before = wafeq.requests.length;
+    const xml = await client.downloadDocumentXml(
+      account,
+      'simplified-invoices',
+      reported.data!.document.id,
+    );
+    expect(xml).toMatchObject({
+      ok: false,
+      status: 302,
+      errorCode: 'REDIRECT_REFUSED',
+      outcomeUnknown: false,
+    });
+    expect(wafeq.requests).toHaveLength(before + 1);
   });
 
   it.each([
