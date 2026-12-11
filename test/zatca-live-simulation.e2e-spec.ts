@@ -100,6 +100,20 @@ export function readQr(base64: string): Record<number, string> {
       throw new Error('ZATCA_LIVE_ACCOUNT is required');
     if (!/^3\d{13}3$/.test(profile.vatNumber ?? ''))
       throw new Error('The profile needs vatNumber');
+    // Every field the invoice or the tax profile needs comes from the taxpayer; nothing is defaulted.
+    for (const field of [
+      'vatEffectiveFrom',
+      'legalNameAr',
+      'crNumber',
+      'buildingNumber',
+      'street',
+      'district',
+      'city',
+      'postalCode',
+    ]) {
+      if (!profile[field]?.trim())
+        throw new Error(`The profile needs ${field}`);
+    }
     const settings: Record<string, string> = {
       WAFEQ_ZATCA_MODE: 'simulation',
       WAFEQ_ZATCA_SIMULATION_API_KEY: key,
@@ -199,7 +213,7 @@ export function readQr(base64: string): Record<number, string> {
     await http()
       .put(`${API}/tenant-tax-profile`)
       .set(...authHeader(fixture.token))
-      .send({ vatRegistered: true, vatEffectiveFrom: '2026-01-01', ...profile })
+      .send({ vatRegistered: true, ...profile })
       .expect(200);
     await sql(
       `UPDATE "tenant_tax_profiles" SET "vat_invoicing_enabled" = true, "zatca_stage" = 'SIMULATION'
