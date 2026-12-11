@@ -21,7 +21,7 @@ import type {
 } from './wafeq-zatca.types';
 
 interface CallOptions {
-  method: 'GET' | 'POST';
+  method: 'GET' | 'POST' | 'PATCH';
   path: string;
   /** What gets logged: the path with every id replaced. */
   operation: string;
@@ -89,6 +89,21 @@ export class WafeqZatcaClient {
       operation: '/zatca/connected-accounts/',
       context: platformOnly(context),
       body: input,
+    });
+  }
+
+  /** `PATCH`: only the fields given change. Wafeq allows it with a simulation key. */
+  updateConnectedAccount(
+    context: WafeqPlatformContext,
+    id: string,
+    changes: Partial<WafeqConnectedAccountInput>,
+  ): Promise<WafeqResponse<WafeqConnectedAccount>> {
+    return this.call({
+      method: 'PATCH',
+      path: `/zatca/connected-accounts/${segment(id)}/`,
+      operation: '/zatca/connected-accounts/:id/',
+      context: platformOnly(context),
+      body: changes,
     });
   }
 

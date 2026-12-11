@@ -51,6 +51,7 @@ const STEPS = [
   'connection',
   'probes',
   'account',
+  'account-update',
   'device',
   'devices',
   'documents',
@@ -66,6 +67,11 @@ const PLAN: Record<Step, string[]> = {
     'validate (never report) a document under an account that does not exist',
     'call with a deliberately invalid simulation key',
     'run every answer through our outcome classifier',
+  ],
+  'account-update': [
+    'read the connected account and check it holds --vat',
+    'PATCH only the fields given (--name, --address, --city, --country, --clear-category)',
+    'read it back',
   ],
   account: [
     'list connected accounts; if one already holds this VAT number, read it back and stop',
@@ -317,6 +323,38 @@ const steps: Record<
     record(
       '…as a report outcome',
       classifyReport(badKey as WafeqResponse<never>),
+    );
+  },
+
+  /** Changes only the given fields of ONE existing account; never its VAT number. */
+  async 'account-update'(client) {
+    const id = required('account');
+    const vat = required('vat');
+    const before = await paced(client.getConnectedAccount(SIM, id));
+    record('connected account before', summary(before));
+    if (!before.ok || before.data?.tax_registration_number !== vat) {
+      throw new Error(
+        'Account not found or not this VAT number; nothing changed',
+      );
+    }
+    const changes: Record<string, string> = {};
+    for (const field of ['name', 'address', 'city', 'country'] as const) {
+      const value = flag(field);
+      if (value !== undefined) changes[field] = value;
+    }
+    if (args.includes('--clear-category')) changes.business_category = '';
+    if (!Object.keys(changes).length) throw new Error('Nothing to change');
+    record('requested changes', changes);
+    const updated = await paced(
+      client.updateConnectedAccount(SIM, id, changes),
+    );
+    record('PATCH connected account', summary(updated));
+    if (updated.outcomeUnknown) {
+      record('STOP', 'outcome unknown: read the account before anything else');
+    }
+    record(
+      'connected account after',
+      summary(await paced(client.getConnectedAccount(SIM, id))),
     );
   },
 
