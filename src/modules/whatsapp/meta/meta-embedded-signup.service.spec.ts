@@ -53,6 +53,12 @@ describe('MetaEmbeddedSignupService', () => {
   };
   /** The clinic's live account rows, as `countResource` reads them. */
   let liveRows: number;
+  /** The fake `accounts.manager`; `MockRepository` does not declare one. */
+  let manager: {
+    transaction: jest.Mock;
+    getRepository: () => MockRepository;
+    query: jest.Mock;
+  };
 
   let registration: { ensureRegistered: jest.Mock };
 
@@ -106,7 +112,7 @@ describe('MetaEmbeddedSignupService', () => {
     // The repository's own manager: the signup's transaction, the slot lookup
     // and the shared count all go through it.
     liveRows = 0;
-    const manager = {
+    manager = {
       transaction: jest.fn(async (run: (m: unknown) => unknown) =>
         run(manager),
       ),
@@ -704,7 +710,7 @@ describe('MetaEmbeddedSignupService', () => {
 
       expect(usage.lockCountCaps).toHaveBeenCalledWith(
         TENANT,
-        accounts.manager,
+        manager,
       );
       // pre-Meta, pre-webhook, and the deciding one inside the transaction
       expect(usage.assertResourceWithinLimit).toHaveBeenCalledTimes(3);
@@ -713,7 +719,7 @@ describe('MetaEmbeddedSignupService', () => {
         'whatsappNumbers',
         1,
         1,
-        accounts.manager,
+        manager,
       );
       // lock taken before the deciding count
       expect(usage.lockCountCaps.mock.invocationCallOrder[0]).toBeLessThan(
