@@ -475,7 +475,25 @@ describe('MetaEmbeddedSignupService', () => {
   describe('token expiry', () => {
     it('treats a long-lived System User token (no expiry) as non-expiring', async () => {
       const account = await service.complete(TENANT, VALID_DTO);
-      expect(account.token_expires_at).toBeUndefined();
+      // null (not undefined) so the column is actually written — see the next test.
+      expect(account.token_expires_at).toBeNull();
+    });
+
+    it('a reconnect with a non-expiring token clears the old, past expiry', async () => {
+      accounts.findOne.mockImplementation(async (opts) =>
+        isSlotLookup(opts)
+          ? null
+          : {
+              id: 'acc-1',
+              tenant: { id: TENANT },
+              token_expires_at: new Date(Date.now() - 60_000),
+            },
+      );
+
+      const account = await service.complete(TENANT, VALID_DTO);
+
+      expect(account.id).toBe('acc-1');
+      expect(account.token_expires_at).toBeNull();
     });
 
     it("prefers debug_token's expires_at over the exchange's expires_in", async () => {

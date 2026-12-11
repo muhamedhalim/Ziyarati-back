@@ -291,7 +291,7 @@ export class WhatsappAccountResolver {
       phoneNumberId: account.phone_number_id,
       wabaId: account.waba_id,
       accessToken: this.encryption.decrypt(account.access_token),
-      tokenExpiresAt: account.token_expires_at,
+      tokenExpiresAt: account.token_expires_at ?? undefined,
     };
   }
 }

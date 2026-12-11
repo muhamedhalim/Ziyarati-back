@@ -158,7 +158,7 @@ export class WhatsappAccount {
     type: 'timestamptz',
     nullable: true,
   })
-  token_expires_at?: Date;
+  token_expires_at?: Date | null;
 
   /** When Embedded Signup completed successfully. */
   @Column({

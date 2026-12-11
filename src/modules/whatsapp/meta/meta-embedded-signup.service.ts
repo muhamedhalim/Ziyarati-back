@@ -712,10 +712,12 @@ export class MetaEmbeddedSignupService {
     account.display_phone_number = phone.displayPhoneNumber;
     account.verified_name = phone.verifiedName;
     account.access_token = this.encryption.encrypt(exchanged.accessToken);
-    account.token_expires_at = this.resolveExpiry(
-      exchanged.expiresInSeconds,
-      debug.expiresAt,
-    );
+    // `null`, never `undefined`, for a non-expiring token: TypeORM skips
+    // `undefined` on save, so a reconnect with a permanent System User token
+    // would keep the OLD token's past expiry — the number would stay
+    // "Token expired" (and unsendable) right after a successful reauthorize.
+    account.token_expires_at =
+      this.resolveExpiry(exchanged.expiresInSeconds, debug.expiresAt) ?? null;
     account.connection_status = WHATSAPP_CONNECTION_STATUS.CONNECTED;
     account.connected_at = new Date();
     account.is_active = true;
