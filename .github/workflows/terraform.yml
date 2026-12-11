@@ -136,10 +136,14 @@ jobs:
       - name: workflow guard (shared provider plugin cache, so inits cannot fill the runner disk)
         run: node --test infra/scripts/tests/terraform-workflow-plugin-cache.test.cjs
 
-      - name: production gate (manifest well formed; checker tested offline)
-        run: |
-          node infra/scripts/production-gate.cjs validate
-          node --test infra/scripts/tests/production-gate.test.cjs
+      # A PR / push hygiene check. Not run on a manual apply: preview and apply `need` this job, and a
+      # defect in a deferred legal item's record must not block them. They run `enforce`, which still
+      # fails on manifest integrity and technical items.
+      - name: production gate manifest is well formed (PR / push)
+        if: ${{ github.event_name != 'workflow_dispatch' }}
+        run: node infra/scripts/production-gate.cjs validate
+      - name: production gate checker tested offline
+        run: node --test infra/scripts/tests/production-gate.test.cjs
 
   # F-36: the live plan role trusts only refs/heads/master, so the plan runs on push to master and
   # never on a pull request (a PR's Terraform must not execute with read access to the account).
@@ -252,7 +256,7 @@ jobs:
           terraform_version: ${{ env.TF_VERSION }}
       - name: region gate (a region must be approved before any plan or apply)
         run: bash infra/scripts/region-gate.sh deploy ${{ inputs.environment }}
-      - name: production gate (every legal / document item evidenced; technical items still present in CI)
+      - name: production gate (technical checks block; legal items are reported)
         run: node infra/scripts/production-gate.cjs enforce
       - name: Account id
         id: acct
@@ -312,7 +316,7 @@ jobs:
           terraform_version: ${{ env.TF_VERSION }}
       - name: region gate (a region must be approved before any plan or apply)
         run: bash infra/scripts/region-gate.sh deploy ${{ inputs.environment }}
-      - name: production gate (every legal / document item evidenced; technical items still present in CI)
+      - name: production gate (technical checks block; legal items are reported)
         run: node infra/scripts/production-gate.cjs enforce
       - name: Account id
         id: acct

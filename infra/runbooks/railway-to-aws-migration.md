@@ -234,7 +234,7 @@ Not migrated, drained (see cutover step 0 and audit §4). Expected after cutover
 Moving real data from Railway / R2 / Resend to AWS creates a new hosting location for patient data. Before Phase M3:
 
 - The hosting Region is approved in writing and the `legal-hosting-approval` item in `compliance/production-gate.yaml` is satisfied (`Ziyarati-back/infra/docs/DATA-RESIDENCY.md (Part C)`). The owner's 2026-10-08 chat decision for `eu-central-1` is not that approval.
-- `node infra/scripts/production-gate.cjs enforce` passes: DPAs, SCC or counsel's alternative, SCPs applied with simulator evidence, restore drill, incident-response runbook (`INCIDENT-RESPONSE.md`).
+- DPAs, SCC or counsel's alternative, SCPs applied with simulator evidence, restore drill and incident-response runbook (`INCIDENT-RESPONSE.md`) are checked **by hand** in `compliance/production-gate.yaml`: `production-gate.cjs enforce` passing does not show them (they are non-blocking there).
 - Phase M2 rehearsal uses **synthetic data** until the first item is satisfied.
 - The cutover is a **new stack and a new state key** for the target Region, never an in-place Region change.
 - After cutover, collect deletion evidence from Railway, Cloudflare R2 and Resend and add it to the register (`SUBPROCESSORS.md`); the 14-day rollback window is a retention of patient data at the old host and should be as short as the rollback risk allows.

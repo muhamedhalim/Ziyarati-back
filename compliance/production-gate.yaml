@@ -7,17 +7,16 @@
 #                   this repository, or `external: <where the document is kept>`.
 #   * technical items are proven by tests, not by this file (`ci_verified`).
 #
-# TEMPORARY DEFERRALS (2026-10-10): the seven open legal/document items carry deferred_until /
-# deferred_owner / deferred_reason. They are still `open`, still tracked, and still reported on every
-# run. deploy-aws.yml opts in with PRODUCTION_GATE_ALLOW_DEFERRALS=true; terraform apply does not.
-# Review by 2026-12-10 (extended 2026-11-11 by owner decision; max 90 days ahead is enforced). Assign real owners. To restore strict
-# enforcement: remove the env var from deploy-aws.yml, or delete the three deferred_* lines per item.
+# DEFERRED ITEMS: the seven open legal/document items are tracked and reported on every run, and
+# never block a deploy or an apply (DEFERRED_IDS in infra/scripts/production-gate.cjs). They are still
+# `open`: deferring is not satisfying. Review by 2027-05-10 (`validate` allows at most 180 days ahead).
+# Assign real owners.
 #
 # This file changes only by reviewed pull request. It is a gate on deploys; it is
 # NOT a statement that the platform complies with the PDPL or any other law.
 #
 # Checked by infra/scripts/production-gate.cjs
-#   validate  every PR (terraform.yml `static`)
+#   validate  every PR and push (terraform.yml `static`, not on a manual apply run)
 #   enforce   before `terraform apply` to production and before a production image deploy
 version: 1
 items:
@@ -28,7 +27,7 @@ items:
     evidence: ""
     approved_by: ""
     date: ""
-    deferred_until: "2027-5-10"
+    deferred_until: "2027-05-10"
     deferred_owner: "UNASSIGNED"
     deferred_reason: "Hosting location approval needs counsel; owner accepted deploying eu-central-1 meanwhile (decision D-1, not a legal approval)."
 
@@ -39,7 +38,7 @@ items:
     evidence: ""
     approved_by: ""
     date: ""
-    deferred_until: "2027-5-10"
+    deferred_until: "2027-05-10"
     deferred_owner: "UNASSIGNED"
     deferred_reason: "Transfer inventory review is outstanding; deploy proceeds under owner risk acceptance while it is completed."
 
@@ -50,7 +49,7 @@ items:
     evidence: ""
     approved_by: ""
     date: ""
-    deferred_until: "2027-5-10"
+    deferred_until: "2027-05-10"
     deferred_owner: "UNASSIGNED"
     deferred_reason: "Processor DPAs are still being obtained; deploy proceeds under owner risk acceptance until they are held."
 
@@ -61,7 +60,7 @@ items:
     evidence: ""
     approved_by: ""
     date: ""
-    deferred_until: "2027-5-10"
+    deferred_until: "2027-05-10"
     deferred_owner: "UNASSIGNED"
     deferred_reason: "SCCs or counsel alternative not yet obtained; deploy proceeds under owner risk acceptance until counsel responds."
 
@@ -111,7 +110,7 @@ items:
     evidence: ""
     approved_by: ""
     date: ""
-    deferred_until: "2027-5-10"
+    deferred_until: "2027-05-10"
     deferred_owner: "UNASSIGNED"
     deferred_reason: "Organisation SCP rollout and simulator evidence are pending; deploy proceeds under owner risk acceptance."
 
@@ -122,7 +121,7 @@ items:
     evidence: ""
     approved_by: ""
     date: ""
-    deferred_until: "2027-5-10"
+    deferred_until: "2027-05-10"
     deferred_owner: "UNASSIGNED"
     deferred_reason: "Staging restore drill not yet performed or recorded; deploy proceeds under owner risk acceptance."
 
@@ -133,6 +132,6 @@ items:
     evidence: ""
     approved_by: ""
     date: ""
-    deferred_until: "2027-5-10"
+    deferred_until: "2027-05-10"
     deferred_owner: "UNASSIGNED"
     deferred_reason: "Incident-response runbook not yet completed or exercised; deploy proceeds under owner risk acceptance."

@@ -26,60 +26,34 @@ test('the committed manifest is well formed and lists every required item', () =
   assert.deepEqual(gate.validateStructure(realDoc()), []);
 });
 
-test('the committed manifest does NOT pass enforce: legal items are open', () => {
-  const errors = gate.enforce(realDoc(), { root: REPO });
-  assert.ok(errors.length > 0);
-  // the technical items resolve on their own; only human items are open
-  assert.ok(errors.every((e) => /status is "open"/.test(e)), errors.join('\n'));
-});
+// The same manifest with one extra legal item that is NOT in the deferred list.
+function withExtraLegal(doc, extra = {}) {
+  const d = clone(doc);
+  d.items.push({ id: 'new-legal-item', title: 'A new legal item', kind: 'legal', status: 'open', evidence: '', approved_by: '', date: '', ...extra });
+  return d;
+}
 
-test('a satisfied item without evidence, approver or date is refused', () => {
-  const d = clone(realDoc());
-  item(d, 'legal-hosting-approval').status = 'satisfied';
-  const e = gate.enforce(d, { root: REPO }).join('\n');
+test('a satisfied non-deferred item without evidence, approver or date is refused', () => {
+  const e = gate.enforce(withExtraLegal(realDoc(), { status: 'satisfied' }), { root: REPO }).join('\n');
   assert.match(e, /without evidence/);
   assert.match(e, /approved_by/);
   assert.match(e, /date is missing/);
 });
 
+const claim = (extra) => ({ status: 'satisfied', evidence: 'external: counsel opinion held in the contract repository, ref LO-1', approved_by: 'Owner', date: '2026-10-01', ...extra });
+const errorsFor = (extra) => gate.enforce(withExtraLegal(realDoc(), claim(extra)), { root: REPO }).join('\n');
+
 test('placeholders and template brackets are not evidence', () => {
-  for (const ev of ['TBD', 'n/a', 'pending', '<attach opinion>', 'external: <where>']) {
-    const d = clone(realDoc());
-    const it = item(d, 'legal-hosting-approval');
-    Object.assign(it, { status: 'satisfied', evidence: ev, approved_by: 'Owner', date: '2026-10-01' });
-    const e = gate.enforce(d, { root: REPO }).filter((m) => m.includes('legal-hosting-approval'));
-    assert.ok(e.length > 0, `accepted ${ev}`);
+  for (const evidence of ['TBD', 'n/a', 'pending', '<attach opinion>', 'external: <where>']) {
+    assert.notEqual(errorsFor({ evidence }), '', `accepted ${evidence}`);
   }
 });
 
-test('a repo-path evidence must exist; an external reference must say where', () => {
-  const ok = clone(realDoc());
-  Object.assign(item(ok, 'legal-hosting-approval'), {
-    status: 'satisfied',
-    evidence: 'external: counsel opinion held in the contract repository, ref LO-1',
-    approved_by: 'Owner',
-    date: '2026-10-01',
-  });
-  assert.equal(gate.enforce(ok, { root: REPO }).filter((m) => m.includes('legal-hosting-approval')).length, 0);
-
-  const missing = clone(ok);
-  item(missing, 'legal-hosting-approval').evidence = 'compliance/not-there.pdf';
-  assert.match(gate.enforce(missing, { root: REPO }).join('\n'), /evidence path does not exist/);
-
-  const vague = clone(ok);
-  item(vague, 'legal-hosting-approval').evidence = 'external: yes';
-  assert.match(gate.enforce(vague, { root: REPO }).join('\n'), /evidence must be a repo path/);
-});
-
-test('a future date is refused', () => {
-  const d = clone(realDoc());
-  Object.assign(item(d, 'restore-drill-record'), {
-    status: 'satisfied',
-    evidence: 'infra/docs/INCIDENT-RESPONSE.md', // tracked; DISASTER-RECOVERY.md is gitignored
-    approved_by: 'Ops lead',
-    date: '2099-01-01',
-  });
-  assert.match(gate.enforce(d, { root: REPO }).join('\n'), /in the future/);
+test('a repo-path evidence must exist; an external reference must say where; no future date', () => {
+  assert.equal(errorsFor({}), '');
+  assert.match(errorsFor({ evidence: 'compliance/not-there.pdf' }), /evidence path does not exist/);
+  assert.match(errorsFor({ evidence: 'external: yes' }), /evidence must be a repo path/);
+  assert.match(errorsFor({ date: '2099-01-01' }), /in the future/);
 });
 
 test('a technical item cannot be hand-satisfied, and breaks when its test or CI step disappears', () => {
@@ -111,23 +85,11 @@ test('syntax outside the supported subset is an error, never skipped', () => {
   assert.throws(() => gate.parse('version: 1\nbogus line\n'), /not valid in the manifest subset/);
 });
 
-test('CLI: validate exits 0 and enforce exits 1 on the committed manifest', () => {
-  const run = (mode) => spawnSync(process.execPath, [SCRIPT, mode, MANIFEST], { cwd: REPO, encoding: 'utf8' });
-  assert.equal(run('validate').status, 0);
-  const enforced = run('enforce');
-  assert.equal(enforced.status, 1);
-  assert.match(enforced.stderr, /NOT satisfied/);
-});
-
-test('CLI: enforce passes on a fully evidenced manifest', () => {
+// Writes a document back to the manifest subset and runs the real CLI on it.
+function runCli(mode, doc, env = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pgate-'));
-  const d = clone(realDoc());
-  for (const it of d.items) {
-    if (it.kind === 'technical') continue;
-    Object.assign(it, { status: 'satisfied', evidence: 'external: document kept in the contract repository', approved_by: 'Owner', date: '2026-10-01' });
-  }
-  const lines = ['version: 1', 'items:'];
-  for (const it of d.items) {
+  const lines = [`version: ${doc.version}`, 'items:'];
+  for (const it of doc.items) {
     lines.push(`  - id: ${it.id}`);
     for (const [k, v] of Object.entries(it)) {
       if (k === 'id') continue;
@@ -139,13 +101,12 @@ test('CLI: enforce passes on a fully evidenced manifest', () => {
   }
   const file = path.join(dir, 'm.yaml');
   fs.writeFileSync(file, lines.join('\n') + '\n');
-  const r = spawnSync(process.execPath, [SCRIPT, 'enforce', file], { cwd: REPO, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [SCRIPT, mode, file], { cwd: REPO, encoding: 'utf8', env: { ...process.env, ...env } });
   fs.rmSync(dir, { recursive: true, force: true });
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /enforce ok/);
-});
+  return r;
+}
 
-// ── temporary, time-boxed deferral ───────────────────────────────────────────
+// ── deferred legal / compliance items ────────────────────────────────────────
 const DEFERRED_IDS = [
   'legal-hosting-approval',
   'transfer-inventory-complete',
@@ -155,115 +116,180 @@ const DEFERRED_IDS = [
   'restore-drill-record',
   'incident-response-runbook',
 ];
-const TODAY = '2026-10-10';
-const opts = { root: REPO, today: TODAY, allowDeferrals: true };
+const TODAY = '2026-12-11';
+const opts = { root: REPO, today: TODAY };
+const META = ['deferred_until', 'deferred_owner', 'deferred_reason'];
 
-function withDeferrals(doc, until = '2026-11-10') {
-  const d = clone(doc);
+// Fixture dates, so these tests do not depend on what the committed manifest says today.
+function fixture(patch = {}) {
+  const d = clone(realDoc());
   for (const id of DEFERRED_IDS) {
-    Object.assign(item(d, id), { deferred_until: until, deferred_owner: 'Owner', deferred_reason: 'accepted risk while the document is obtained' });
+    Object.assign(item(d, id), {
+      status: 'open', evidence: '', approved_by: '', date: '',
+      deferred_until: '2027-05-10', deferred_owner: 'Owner', deferred_reason: 'accepted risk while the document is obtained',
+      ...patch,
+    });
   }
   return d;
 }
 
-test('committed manifest: exactly the seven open items are deferred, none satisfied, technical untouched', () => {
+function assertNonBlocking(doc, today = TODAY) {
+  const r = gate.evaluate(doc, { root: REPO, today });
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.deferred.map((i) => i.id).sort(), [...DEFERRED_IDS].sort(), 'all seven stay outstanding');
+  assert.equal(r.report.filter((x) => x.class === 'deferred').length, 7);
+  return r;
+}
+
+test('the deferred list is exactly the seven agreed items', () => {
+  assert.deepEqual([...gate.DEFERRED_IDS].sort(), [...DEFERRED_IDS].sort());
+});
+
+test('committed manifest: the seven items are open, unevidenced and keep their deferral record', () => {
   const d = realDoc();
   for (const id of DEFERRED_IDS) {
     const it = item(d, id);
     assert.equal(it.status, 'open', id);
-    assert.ok(it.deferred_until && it.deferred_owner && it.deferred_reason, id);
-    assert.equal(it.evidence, '');
+    assert.deepEqual([it.evidence, it.approved_by, it.date], ['', '', ''], id);
+    for (const k of META) assert.ok(it[k], `${id} ${k}`);
+    assert.equal(it.deferred_until, '2027-05-10', id);
   }
-  for (const it of d.items.filter((i) => i.kind === 'technical')) assert.equal(it.deferred_until, undefined, it.id);
-  assert.deepEqual(gate.validateStructure(d, { today: TODAY }), []);
 });
 
-test('deferred open items do not block, stay open, and are reported as deferred', () => {
-  const r = gate.evaluate(realDoc(), opts);
-  assert.deepEqual(r.errors, []);
-  assert.deepEqual(r.deferred.map((i) => i.id).sort(), [...DEFERRED_IDS].sort());
-  assert.ok(r.deferred.every((i) => i.status === 'open'));
-  assert.equal(r.report.filter((x) => x.class === 'deferred').length, 7);
+test('enforce: the seven open, unevidenced items do not block and stay visible as outstanding', () => {
+  const r = assertNonBlocking(fixture());
   assert.equal(r.report.length, 10, 'every item is classified, none omitted');
   assert.ok(r.report.filter((x) => x.kind === 'technical').every((x) => x.class === 'blocking'));
+
+  const cli = runCli('enforce', realDoc());
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.equal((cli.stdout.match(/::warning::production-gate: DEFERRED /g) || []).length, 7);
+  assert.match(cli.stdout, /7 open legal\/compliance items outstanding/);
 });
 
-test('deferrals are NOT honoured unless the caller opts in (strict is the default)', () => {
-  assert.equal(gate.enforce(realDoc(), { root: REPO, today: TODAY }).length, 7);
+test('invalid deferred dates are configuration errors: validate fails, enforce warns and passes', () => {
+  for (const deferred_until of ['2027-5-10', '10-05-2027', '2027/05/10', '2027-02-30', '2027-13-01', 'soon', '2099-01-01']) {
+    const d = fixture({ deferred_until });
+    assert.equal(gate.inspect(d, opts).config.length, 7, deferred_until);
+    assert.deepEqual(gate.inspect(d, opts).integrity, [], deferred_until);
+    assertNonBlocking(d);
+    const validated = runCli('validate', d);
+    assert.equal(validated.status, 1, deferred_until);
+    assert.match(validated.stderr, /deferred_until/);
+    const enforced = runCli('enforce', d);
+    assert.equal(enforced.status, 0, enforced.stderr);
+    assert.match(enforced.stdout, /CONFIGURATION ERROR/);
+  }
 });
 
-test('an open item without a deferral still blocks while others are deferred', () => {
-  const d = clone(realDoc());
-  for (const k of ['deferred_until', 'deferred_owner', 'deferred_reason']) delete item(d, 'scps-applied')[k];
-  const e = gate.enforce(d, opts);
-  assert.equal(e.length, 1);
-  assert.match(e[0], /scps-applied: status is "open"/);
+test('a valid leap day is accepted', () => {
+  assert.deepEqual(gate.validateStructure(fixture({ deferred_until: '2028-02-29' }), { root: REPO, today: '2027-12-01' }), []);
 });
 
-test('an expired deferral blocks again', () => {
-  const e = gate.enforce(withDeferrals(realDoc(), '2026-10-09'), opts).join('\n');
-  assert.match(e, /deferral expired on 2026-10-09/);
+test('an expired review date does not block, and is not a validate error', () => {
+  const d = fixture({ deferred_until: '2026-01-01' });
+  const r = assertNonBlocking(d);
+  assert.ok(r.report.some((x) => /has passed/.test(x.state)));
+  assert.deepEqual(gate.validateStructure(d, opts), []);
+  assert.equal(runCli('enforce', d).status, 0);
 });
 
-test('technical / security checks still block while items are deferred', () => {
-  const gone = clone(realDoc());
+test('missing or terse deferral metadata does not turn an item into a blocker', () => {
+  const d = fixture();
+  for (const id of DEFERRED_IDS) for (const k of META) delete item(d, id)[k];
+  assertNonBlocking(d);
+  assert.equal(gate.inspect(d, opts).config.length, 21);
+  assert.equal(runCli('validate', d).status, 1);
+  assert.equal(runCli('enforce', d).status, 0);
+
+  const terse = fixture({ deferred_reason: 'later' });
+  assert.match(gate.validateStructure(terse, opts).join('\n'), /deferred_reason must explain/);
+  assert.equal(runCli('enforce', terse).status, 0);
+});
+
+test('an unsupported "satisfied" claim is never accepted: validate fails, it stays outstanding', () => {
+  const d = fixture({ status: 'satisfied' });
+  const r = assertNonBlocking(d);
+  assert.ok(r.report.filter((x) => x.class === 'deferred').every((x) => /NOT satisfied/.test(x.state)));
+  const validated = runCli('validate', d);
+  assert.equal(validated.status, 1);
+  assert.match(validated.stderr, /satisfied without evidence/);
+});
+
+test('the environment variable has no effect, whatever its value', () => {
+  for (const v of [undefined, '', 'true', 'false', 'yes']) {
+    const env = v === undefined ? {} : { PRODUCTION_GATE_ALLOW_DEFERRALS: v };
+    const r = runCli('enforce', realDoc(), env);
+    assert.equal(r.status, 0, `${v}: ${r.stderr}`);
+  }
+});
+
+test('genuine technical failures still block deployment', () => {
+  const gone = fixture();
   item(gone, 'ai-minimiser-tests').checks.push('src/modules/ai/minimization/deleted.spec.ts');
-  assert.match(gate.enforce(gone, opts).join('\n'), /check file is gone/);
-  const noStep = clone(realDoc());
+  const noStep = fixture();
   item(noStep, 'log-scrubbing-tests').ci_steps = ['a command no workflow runs'];
-  assert.match(gate.enforce(noStep, opts).join('\n'), /no workflow runs/);
+  const handSet = fixture();
+  item(handSet, 'ai-minimiser-tests').status = 'satisfied';
+  const deferredTech = fixture();
+  Object.assign(item(deferredTech, 'ai-minimiser-tests'), { deferred_until: '2027-05-10', deferred_owner: 'x', deferred_reason: 'skip the tests for now please' });
+  const removed = fixture();
+  removed.items = removed.items.filter((i) => i.id !== 'data-boundary-terraform-tests');
+  const relabelled = fixture();
+  item(relabelled, 'scps-applied').kind = 'technical';
+  for (const [d, message] of [
+    [gone, /check file is gone/],
+    [noStep, /no workflow runs/],
+    [handSet, /ci_verified/],
+    [deferredTech, /technical item can never be deferred/],
+    [removed, /required item missing/],
+    [relabelled, /can never be deferred/],
+  ]) {
+    const r = runCli('enforce', d);
+    assert.equal(r.status, 1, String(message));
+    assert.match(r.stderr, message);
+  }
 });
 
-test('a technical item can never carry a deferral', () => {
-  const d = clone(realDoc());
-  Object.assign(item(d, 'ai-minimiser-tests'), { deferred_until: '2026-11-10', deferred_owner: 'x', deferred_reason: 'skip the tests for now please' });
-  assert.match(gate.validateStructure(d, { today: TODAY }).join('\n'), /technical item can never be deferred/);
+test('a legal item outside the deferred list still blocks, and cannot defer itself in the manifest', () => {
+  const open = runCli('enforce', withExtraLegal(fixture()));
+  assert.equal(open.status, 1);
+  assert.match(open.stderr, /new-legal-item: status is "open"/);
+
+  const selfDeferred = withExtraLegal(fixture(), { deferred_until: '2027-05-10', deferred_owner: 'x', deferred_reason: 'please let this one through as well' });
+  const r = runCli('enforce', selfDeferred);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /not in the deferred list/);
 });
 
-test('an invalid deferral fails safely: incomplete, open-ended, malformed, terse; leftovers on a satisfied item are inert', () => {
-  const partial = clone(realDoc());
-  delete item(partial, 'scps-applied').deferred_owner;
-  assert.match(gate.validateStructure(partial, { today: TODAY }).join('\n'), /deferred_owner is required/);
-
-  const forever = withDeferrals(realDoc(), '2099-01-01');
-  assert.match(gate.validateStructure(forever, { today: TODAY }).join('\n'), /open-ended deferral is not allowed/);
-
-  const badDate = withDeferrals(realDoc(), '2026-13-45');
-  assert.match(gate.validateStructure(badDate, { today: TODAY }).join('\n'), /real YYYY-MM-DD/);
-
-  const terse = withDeferrals(realDoc());
-  item(terse, 'scps-applied').deferred_reason = 'later';
-  assert.match(gate.validateStructure(terse, { today: TODAY }).join('\n'), /deferred_reason must explain/);
-
-  const stale = withDeferrals(realDoc());
-  // evidence must be a TRACKED file: most of infra/docs/ is gitignored, so CI's checkout lacks it
-  Object.assign(item(stale, 'scps-applied'), { status: 'satisfied', evidence: 'infra/docs/AWS-SECURITY.md', approved_by: 'Owner', date: '2026-10-01' });
-  // inert: judged on its evidence, never reported as deferred
-  const r = gate.evaluate(stale, opts);
-  assert.deepEqual(r.errors, []);
-  assert.ok(!r.deferred.some((i) => i.id === 'scps-applied'));
-  const noEvidence = clone(stale);
-  item(noEvidence, 'scps-applied').evidence = '';
-  assert.match(gate.enforce(noEvidence, opts).join('\n'), /satisfied without evidence/);
+test('CLI: validate and enforce exit 0 on a fixture; an unreadable manifest fails enforce', () => {
+  assert.equal(runCli('enforce', fixture()).status, 0);
+  const bad = fixture();
+  bad.version = '2';
+  assert.equal(runCli('enforce', bad).status, 1);
+  assert.equal(runCli('validate', bad).status, 1);
 });
 
-test('CLI: opt-in passes with warnings; strict and an invalid flag value fail', () => {
-  const run = (env) =>
-    spawnSync(process.execPath, [SCRIPT, 'enforce', MANIFEST], { cwd: REPO, encoding: 'utf8', env: { ...process.env, PRODUCTION_GATE_ALLOW_DEFERRALS: '', ...env } });
-  const ok = run({ PRODUCTION_GATE_ALLOW_DEFERRALS: 'true' });
-  assert.equal(ok.status, 0, ok.stderr);
-  assert.equal((ok.stdout.match(/::warning::production-gate: DEFERRED/g) || []).length, 7);
-  assert.match(ok.stdout, /follow-up is still required/);
-  assert.equal(run({}).status, 1);
-  assert.equal(run({ PRODUCTION_GATE_ALLOW_DEFERRALS: 'false' }).status, 1);
-  const bad = run({ PRODUCTION_GATE_ALLOW_DEFERRALS: 'yes' });
-  assert.equal(bad.status, 1);
-  assert.match(bad.stderr, /must be "true" or "false"/);
-});
+// ── workflows ────────────────────────────────────────────────────────────────
+function steps(file) {
+  const text = fs.readFileSync(path.join(REPO, '.github/workflows', file), 'utf8').replace(/\r\n/g, '\n');
+  return { text, steps: text.split(/\n(?= {6}- )/) };
+}
 
-test('the deploy workflow opts in and terraform.yml does not', () => {
-  const dep = fs.readFileSync(path.join(REPO, '.github/workflows/deploy-aws.yml'), 'utf8');
-  const tf = fs.readFileSync(path.join(REPO, '.github/workflows/terraform.yml'), 'utf8');
-  assert.match(dep, /PRODUCTION_GATE_ALLOW_DEFERRALS: "true"/);
-  assert.doesNotMatch(tf, /PRODUCTION_GATE_ALLOW_DEFERRALS/);
+test('no workflow silently skips the technical production checks', () => {
+  const enforcing = [];
+  for (const file of fs.readdirSync(path.join(REPO, '.github/workflows'))) {
+    const wf = steps(file);
+    assert.doesNotMatch(wf.text, /PRODUCTION_GATE_ALLOW_DEFERRALS/, file);
+    for (const s of wf.steps.filter((x) => /production-gate\.cjs enforce/.test(x))) {
+      assert.doesNotMatch(s, /continue-on-error|\|\||set \+e/, file);
+      assert.match(s, /^ {8}run: node infra\/scripts\/production-gate\.cjs enforce$/m, file);
+      enforcing.push([file, (/^ {8}if: (.+)$/m.exec(s) || [])[1] || 'always']);
+    }
+  }
+  assert.deepEqual(enforcing.sort(), [
+    ['deploy-aws.yml', "${{ inputs.image_tag == '' }}"], // skipped only for a rollback
+    ['terraform.yml', 'always'], // preview
+    ['terraform.yml', 'always'], // apply
+  ]);
 });

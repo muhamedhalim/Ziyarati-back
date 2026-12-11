@@ -72,7 +72,7 @@ WebSocket auth, upload abuse. Run only against staging. Findings are tracked and
    to gate item `incident-response-runbook`.
 2. **DPAs.** Obtain and file agreements with OpenAI, Meta, Tap, Vercel, AWS and GitHub. Update
    `compliance/production-gate.yaml` (reviewed PR) with owner names, dates and evidence paths; remove every `UNASSIGNED`.
-   Strict `production-gate.cjs enforce` must pass without the deferral flag.
+   `production-gate.cjs validate` must pass. Passing `enforce` does not show these items are done: the seven are non-blocking (`compliance/README.md`).
 3. **Retention values.** After counsel answers L12, set the matching `RETENTION_*_DAYS` in `app_environment` for the
    worker. The weekly job then logs `would delete N ... older than Nd` (dry run). Review two consecutive reports, compare
    with `node dist/src/retention-run.js` run as a one-off task, then set `RETENTION_SWEEP_APPLY=true`. Clinical records,

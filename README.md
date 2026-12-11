@@ -672,7 +672,7 @@ flowchart LR
 - The `production` GitHub Environment requires a reviewer approval. Only one production deploy runs at a time.
 - AWS access uses GitHub OIDC (`zt-production-github-deploy` role), with no long-lived keys.
 - `infra/scripts/ecs-deploy.sh` runs the migration as a one-off ECS task, rolls out the API and worker, checks the deployed image digest against the pushed one, and runs smoke tests. An optional pre-deploy AWS Backup recovery point and last-good-SHA pointer are controlled by repository variables.
-- `compliance/production-gate.yaml` lists the evidence that a production deploy requires (`node infra/scripts/production-gate.cjs validate|enforce`). See [`compliance/README.md`](compliance/README.md).
+- `compliance/production-gate.yaml` lists the production release evidence (technical items block a deploy; the deferred legal/document items are only reported) (`node infra/scripts/production-gate.cjs validate|enforce`). See [`compliance/README.md`](compliance/README.md).
 
 **Staging** has no CI deploy job: `deploy-aws.yml` is production-only by design. Staging is started, deployed and stopped by an operator; follow the on-demand staging guide in [`infra/terraform/README.md`](infra/terraform/README.md#on-demand-staging-environment---complete-deployment-guide).
 

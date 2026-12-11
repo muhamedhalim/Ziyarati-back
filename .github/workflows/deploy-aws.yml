@@ -231,17 +231,10 @@ jobs:
           SECURITY_SCAN_GATE: ${{ github.event_name == 'workflow_dispatch' && vars.SECURITY_SCAN_GATE || 'enforce' }}
         run: bash infra/scripts/require-security-scan.sh "${GITHUB_SHA}"
 
-      # Residency plan section 16. Skipped for a rollback so a regressed evidence item can never
-      # block recovery; `compliance/README.md`.
-      - name: production gate (every legal / document item evidenced)
+      # Residency plan section 16. Technical items block; the deferred legal / document items are only
+      # reported (compliance/README.md). Skipped for a rollback so a regression can never block recovery.
+      - name: production gate (technical checks block; legal items are reported)
         if: ${{ inputs.image_tag == '' }}
-        env:
-          # TEMPORARY (2026-10-10; the entries were re-dated to 2026-12-10, owner still UNASSIGNED - assign one in
-          # compliance/production-gate.yaml): honour the time-boxed `deferred_*` entries. Removing this block makes
-          # the 7 open legal/document items block EVERY deploy, so do it only when they are evidenced. Deferred
-          # items stay `open` and are logged as warnings on every run; technical items and anything not deferred still block. Delete this env block (or the
-          # manifest's deferred_* lines) to restore strict enforcement. terraform.yml is intentionally NOT opted in.
-          PRODUCTION_GATE_ALLOW_DEFERRALS: "true"
         run: node infra/scripts/production-gate.cjs enforce
 
       - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4

@@ -461,7 +461,7 @@ What the suites assert is catalogued in [`../docs/TERRAFORM.md`](../docs/TERRAFO
 | Logging | PHI-safe RDS logging (`log_parameter_max_length=0`); CloudWatch Logs data-protection policy |
 | Resilience | RDS PITR and final snapshot, deletion protection; AWS Backup with vault lock and an air-gapped vault; restore testing; ECS circuit breaker with rollback |
 | Cost | AWS Budgets and Cost Anomaly Detection; Postgres connection-budget precondition fails a plan that could exhaust connections |
-| Release gate | `compliance/production-gate.yaml` evidence is enforced before a production apply and a production deploy |
+| Release gate | `compliance/production-gate.yaml` technical items block a production apply and deploy; the seven legal/document items are reported, not blocking |
 
 ---
 

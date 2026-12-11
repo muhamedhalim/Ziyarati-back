@@ -20,7 +20,7 @@ console, or because they change running systems. Nothing here is applied by merg
 | Repository variables | `PREDEPLOY_RECOVERY_POINT=on`, `PREDEPLOY_BACKUP_VAULT=zt-production-primary`, `PREDEPLOY_BACKUP_RDS_ARN`, `PREDEPLOY_BACKUP_ROLE_ARN` (output `backup_role_arn`), `LAST_GOOD_SHA_PARAM=/ziyaratech/production/last-good-sha` (see `phase3-operator-steps.md` section 1) |
 | Branch protection on `master` | Require pull request, require status checks `static`, `unit`, `e2e` (the real job names; the documented check `security` does not exist), no force pushes, include administrators |
 | `production` Environment | Required reviewer: a second person if one exists, otherwise record the single-owner acceptance |
-| `compliance/production-gate.yaml` | Assign a real `deferred_owner` for the 7 deferred items (still "UNASSIGNED"; review date 2026-12-10) |
+| `compliance/production-gate.yaml` | Assign a real `deferred_owner` for the 7 deferred items (still "UNASSIGNED"; review date 2027-05-10) |
 | Optional | Repository variable `SECURITY_SCAN_GATE=warn` downgrades the new security-scan deploy gate in an emergency |
 
 Export the branch-protection settings (`gh api repos/<owner>/<repo>/branches/master/protection`) and file it as the

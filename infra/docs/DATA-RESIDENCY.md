@@ -58,7 +58,7 @@ official verification, `VC` needs vendor confirmation, `CV` needs code verificat
 | Alerts | All alarms and SNS topics for project alerts are in `eu-central-1`. The us-east-1 health-check alarm and topic were destroyed on 2026-10-15 (Terraform: 0 add, 0 change, 4 destroy; AWS re-checked: 0 alarms, 0 topics) | `cloudwatch describe-alarms`, `sns list-topics` |
 | Organisation SCPs | The account is **not** a member of an AWS Organization, so no SCP can apply | `organizations describe-organization` |
 | Terraform | Production state holds 275 entries and has been applied. A fresh plan still shows **51 add, 8 change, 3 destroy** (logging/observability, task-definition replacements, in-place RDS/ElastiCache/budget changes). None of those items concerns Regions | `terraform plan` (read-only) |
-| Release gate | `compliance/production-gate.yaml`: `legal-hosting-approval` is `open`; seven legal/document items are open with a temporary deferral to review by 2026-11-10 (deploy workflow opts in to deferrals) | file read |
+| Release gate | `compliance/production-gate.yaml`: `legal-hosting-approval` is `open`; seven legal/document items are open and deferred (review by 2027-05-10): reported, not deployment blockers | file read |
 
 ### A.3 Controls that exist (written, tested) versus controls that are live
 
@@ -141,7 +141,7 @@ Classes are defined in `DATA-CLASSIFICATION.md`; processors in `SUBPROCESSORS.md
 | Resource | Single-Region KMS keys; replication denied in module design | module tests | `terraform test` | single-Region resources observed |
 | Organisation | SCPs: deny unapproved Regions, deny copy/replication features, deny disabling audit; no per-Region exception | `modules/org-guardrails` | `policies.tftest.hcl`, `scp-semantics.test.cjs` | **not applied** (no Organization) |
 | Application | Minimiser, vision gate, WhatsApp / e-mail content policy, log and job-payload scrubbing | `src/` | `npx jest` | deployed; flags see A.4 |
-| Release | `production-gate.yaml` must be evidenced before a production deploy (deferrals allowed to 2026-11-10) | `infra/scripts/production-gate.cjs enforce` | `production-gate.test.cjs` | deferrals in effect |
+| Release | `production-gate.yaml`: technical items block a deploy; the seven legal/document items are tracked, not blocking | `infra/scripts/production-gate.cjs enforce` | `production-gate.test.cjs` | deferrals in effect |
 
 ### What it does not do
 

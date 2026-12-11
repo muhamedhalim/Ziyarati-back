@@ -1,6 +1,6 @@
 # Compliance manifest
 
-`production-gate.yaml` is the production-readiness gate from the Saudi data-residency plan (section 16). It is a **release gate**, not a compliance certificate: it records whether the evidence a production deploy needs exists, and it fails the deploy when it does not.
+`production-gate.yaml` is the production-readiness gate from the Saudi data-residency plan (section 16). It is a **release gate**, not a compliance certificate: it records whether the evidence a production deploy needs exists. Technical items block a deploy; the seven deferred legal / document items are tracked and reported but do not.
 
 ## States
 
@@ -16,8 +16,8 @@ Every `legal` / `document` item is `open` today. Do not change one without the d
 ## Commands
 
 ```bash
-node infra/scripts/production-gate.cjs validate   # structure only; passes while items are open
-node infra/scripts/production-gate.cjs enforce    # fails unless every item is satisfied
+node infra/scripts/production-gate.cjs validate   # manifest integrity and item records; passes while items are open
+node infra/scripts/production-gate.cjs enforce    # fails on technical items, manifest integrity, or a non-deferred open item
 node --test infra/scripts/tests/production-gate.test.cjs
 ```
 
@@ -25,7 +25,7 @@ node --test infra/scripts/tests/production-gate.test.cjs
 
 | Workflow | Mode | When |
 |---|---|---|
-| `terraform.yml` `static` | validate | every pull request |
+| `terraform.yml` `static` | validate | pull request and push (not a manual apply run) |
 | `terraform.yml` `preview`, `apply` | enforce | manual production apply |
 | `deploy-aws.yml` `deploy-production` | enforce | production deploy; **skipped for a rollback** (`image_tag` set), so a regressed item can never block recovery |
 
@@ -48,11 +48,19 @@ node --test infra/scripts/tests/production-gate.test.cjs
 | `restore-drill-record` | a dated restore drill with measured RTO/RPO |
 | `incident-response-runbook` | runbook completed and exercised once |
 
-## Temporary deferral (2026-10-10)
+## Deferred legal and compliance items
 
-The seven open `legal` / `document` items carry `deferred_until`, `deferred_owner` and `deferred_reason` in `production-gate.yaml`. They stay `open`, keep their (empty) evidence, and are printed as `::warning::` on every run with "follow-up is still required".
+The seven `legal` / `document` items (`legal-hosting-approval`, `transfer-inventory-complete`, `dpa-critical-processors`, `scc-or-alternative`, `scps-applied`, `restore-drill-record`, `incident-response-runbook`) are listed in `DEFERRED_IDS` in `production-gate.cjs`. They stay `open`, keep their (empty) evidence, and are printed as `::warning::` on every run with "follow-up is still required". **This is not legal approval or a statement of PDPL compliance.**
 
-- **Honoured only when** `PRODUCTION_GATE_ALLOW_DEFERRALS=true`. `deploy-aws.yml` sets it; `terraform.yml` (production apply) does not, so apply stays strict.
-- **Never deferrable:** `technical` items (tests, CI steps). Anything open without a deferral still blocks.
-- **Expires** at `deferred_until` (max 90 days ahead is enforced) and then blocks again. Review date today: 2026-11-10. Owners are `UNASSIGNED` — assign them.
-- **Restore strict enforcement:** remove the `PRODUCTION_GATE_ALLOW_DEFERRALS` env block from `deploy-aws.yml` (or delete the `deferred_*` lines). A satisfied item's leftover `deferred_*` fields are ignored.
+| Situation | `validate` | `enforce` |
+|---|---|---|
+| open, with valid `deferred_*` fields | pass | pass, reported as outstanding |
+| review date (`deferred_until`) passed | pass | pass, reported as passed |
+| `deferred_*` missing, malformed, or more than 180 days ahead | **fail** | pass, `CONFIGURATION ERROR` warning |
+| `satisfied` without valid evidence | **fail** | pass, reported as NOT satisfied |
+
+- No environment variable changes this.
+- Any other `legal` / `document` item blocks `enforce` until satisfied, and cannot be deferred in the manifest.
+- Technical items and manifest integrity always block; they can never be deferred.
+- Review date today: 2027-05-10. Owners are `UNASSIGNED` — assign them.
+- **To make an item blocking again:** remove its id from `DEFERRED_IDS` and delete its `deferred_*` lines, in a reviewed pull request.
