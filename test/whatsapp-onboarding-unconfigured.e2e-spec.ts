@@ -48,7 +48,12 @@ describe('WhatsApp Tech Provider (Meta NOT configured) — HTTP e2e', () => {
       .get(`${API}/whatsapp/onboarding/status`)
       .set(...authHeader(tenant.token))
       .expect(200);
-    expect(res.body).toEqual({ configured: false });
+    // Exactly these keys: a boolean and the clinic's own number allowance —
+    // never an app id, config id or secret.
+    expect(res.body).toEqual({
+      configured: false,
+      numbers: { used: 0, limit: null, remaining: null, canConnectNew: true },
+    });
   });
 
   it('the onboarding dialog config endpoint fails loudly (422) rather than serving partial values', async () => {
@@ -67,7 +72,14 @@ describe('WhatsApp Tech Provider (Meta NOT configured) — HTTP e2e', () => {
     const body = JSON.stringify(status.body);
     expect(body).not.toMatch(/secret/i);
     expect(body).not.toMatch(/verify.?token/i);
-    expect(Object.keys(status.body).sort()).toEqual(['configured']);
+    // The boolean plus the clinic's own number allowance (counts only).
+    expect(Object.keys(status.body).sort()).toEqual(['configured', 'numbers']);
+    expect(Object.keys(status.body.numbers).sort()).toEqual([
+      'canConnectNew',
+      'limit',
+      'remaining',
+      'used',
+    ]);
   });
 
   it('the webhook GET handshake fails closed when no verify token is configured', async () => {

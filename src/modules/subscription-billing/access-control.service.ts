@@ -25,7 +25,7 @@ import {
   grantCovers,
   isFeatureKey,
   isPlanOwnedFeature,
-  planOwnedFeaturesOf,
+  planGrantedFeaturesOf,
 } from './feature-registry';
 import {
   AccessSource,
@@ -302,12 +302,18 @@ export class AccessControlService {
     if (base.allowed && base.source === AccessSource.ACTIVE_SUBSCRIPTION) {
       // A plan-owned capability (Insurance) is the plan's binary switch and
       // nothing else: the catalog default and `feature_plans` do not apply.
+      // A capability the plan includes by SELLING an allowance of it (WhatsApp,
+      // via `max_whatsapp_numbers`) is on and included whatever those say; a
+      // plan that sells none falls through to them unchanged.
       const planOwned = isPlanOwnedFeature(featureKey);
+      const planGranted = (base.planFeatures ?? []).includes(featureKey);
       const on =
-        planOwned || this.isFeatureOn(featureKey, flags.get(featureKey), ctx);
-      const included = planOwned
-        ? (base.planFeatures ?? []).includes(featureKey)
-        : this.planIncludes(featureKey, base.planId ?? null, ctx);
+        planOwned ||
+        planGranted ||
+        this.isFeatureOn(featureKey, flags.get(featureKey), ctx);
+      const included =
+        planGranted ||
+        (!planOwned && this.planIncludes(featureKey, base.planId ?? null, ctx));
       if (on && included) {
         return { ...base, tenantId, featureKey };
       }
@@ -716,7 +722,7 @@ export class AccessControlService {
         quotaPolicy: QuotaPolicy.PLAN_ENFORCED,
         subscriptionId: subscription.id,
         planId: subscription.plan?.id,
-        planFeatures: planOwnedFeaturesOf(subscription.plan),
+        planFeatures: planGrantedFeaturesOf(subscription.plan),
         expiresAt: subscription.ends_at,
       };
     }

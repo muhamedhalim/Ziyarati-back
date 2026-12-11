@@ -492,6 +492,76 @@ export function planOwnedFeaturesOf(
 }
 
 /**
+ * Capabilities a PLAN includes because it SELLS an allowance of a resource that
+ * cannot be used without them, keyed by the allowance's limit column.
+ *
+ * WhatsApp (2026-12-11, plan-limits audit): `max_whatsapp_numbers` is how a plan
+ * sells connected numbers, but WhatsApp itself ships `defaultEnabled: false`, so
+ * a clinic on a plan that sold it "1 number" got 403 on every WhatsApp route
+ * (connect included) unless a super admin also granted the capability to that
+ * clinic by hand. A plan that sells at least one number now includes WhatsApp.
+ *
+ * Unlike {@link PLAN_OWNED_FEATURES} this only ever ADDS: when the plan sells
+ * none (0) or never decided (NULL, not declared), the catalog default,
+ * `feature_plans` and per-tenant grants decide exactly as before. An
+ * administrative suspension still outranks it (rule 1 of the policy).
+ */
+export const PLAN_ALLOWANCE_FEATURES: Readonly<
+  Partial<Record<FeatureKey, 'max_whatsapp_numbers'>>
+> = {
+  [FeatureKey.WHATSAPP]: 'max_whatsapp_numbers',
+};
+
+type PlanAllowanceRow = Partial<
+  Record<'max_whatsapp_numbers', number | string | null | undefined>
+> & {
+  limit_declarations?: Record<string, unknown> | null;
+};
+
+/**
+ * True when the plan sells some of `column`: a positive number, or NULL that the
+ * plan declares `"unlimited"` (see `PlanLimitStatusService`). Zero, and NULL that
+ * nobody declared ("not configured"), sell nothing.
+ */
+function sellsAllowance(
+  plan: PlanAllowanceRow,
+  column: 'max_whatsapp_numbers',
+): boolean {
+  const raw = plan[column];
+  if (raw !== null && raw !== undefined) return Number(raw) > 0;
+  return plan.limit_declarations?.[column] === 'unlimited';
+}
+
+/** The capabilities a plan row includes by selling an allowance (see {@link PLAN_ALLOWANCE_FEATURES}). */
+export function planAllowanceFeaturesOf(
+  plan: PlanAllowanceRow | null | undefined,
+): FeatureKey[] {
+  if (!plan) return [];
+  const out: FeatureKey[] = [];
+  for (const [key, column] of Object.entries(PLAN_ALLOWANCE_FEATURES) as Array<
+    [FeatureKey, 'max_whatsapp_numbers']
+  >) {
+    if (sellsAllowance(plan, column)) out.push(key);
+  }
+  return out;
+}
+
+/**
+ * Every capability the plan row itself switches on: its plan-owned switches
+ * plus what it includes by selling an allowance. This is what an access
+ * decision carries as `planFeatures`.
+ */
+export function planGrantedFeaturesOf(
+  plan:
+    | (PlanAllowanceRow &
+        Partial<Record<'insurance_enabled', boolean | null | undefined>>)
+    | null
+    | undefined,
+): FeatureKey[] {
+  return [...planOwnedFeaturesOf(plan), ...planAllowanceFeaturesOf(plan)];
+}
+
+/**
  * The count caps that are actually ENFORCED at a domain mutation seam.
  *
  * Every entry in {@link RESOURCE_LIMIT_FEATURE} has a `subscription_plans`

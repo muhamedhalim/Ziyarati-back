@@ -10,6 +10,7 @@ import { SystemSettingService } from '../platform/system-setting.service';
 import { SettingKey } from '../platform/settings.registry';
 import { PLAN_LIMIT_FIELDS } from './plan-admin.service';
 import { PlanLimitStatusService } from './plan-limit-status.service';
+import { planAllowanceFeaturesOf } from './feature-registry';
 import { SubscriptionService } from './subscription.service';
 
 /** One configured limit. A limit that is "not configured" is omitted entirely. */
@@ -93,7 +94,6 @@ export class PublicPlansService {
           is_active: true,
           is_deprecated: false,
           visibility: 'public',
-          default_enabled: true,
         },
         order: { category: 'ASC', name: 'ASC' },
       }),
@@ -118,6 +118,7 @@ export class PublicPlansService {
     defs: FeatureDefinition[],
     restrictedTo: Map<string, Set<string>>,
   ): PublicPlan {
+    const granted = new Set<string>(planAllowanceFeaturesOf(plan));
     return {
       id: plan.id,
       name: plan.name,
@@ -128,6 +129,10 @@ export class PublicPlansService {
       limits: this.limits(plan),
       features: defs
         .filter((d) => {
+          // Sold by the plan itself (WhatsApp when it sells numbers), listed
+          // whatever the catalog default says.
+          if (granted.has(d.feature_key)) return true;
+          if (!d.default_enabled) return false;
           const allowed = restrictedTo.get(d.feature_key);
           return !allowed || allowed.has(plan.id);
         })

@@ -136,15 +136,32 @@ show a clear message, without treating an unconfigured platform as an error to
 retry (which \`GET config\` does, by design — it must fail loudly for the dialog
 that actually depends on those values).
 
-**Security:** returns \`configured\` only. Never the app id, config id, or any
-secret — this endpoint exists purely so the UI has a stable value to branch on.
+It also reports the clinic's connected-number allowance (\`numbers\`), computed
+exactly as the plan cap is enforced, so the UI can show "1 of 2 numbers" and
+refuse to open Meta's dialog when no new number would be admitted
+(\`canConnectNew: false\`). Every live account row counts, connected or not:
+removing a number frees its slot, disconnecting it does not. \`limit\` is null
+when no cap applies. The backend still enforces the cap on \`complete\`.
+
+**Security:** never returns the app id, config id, or any secret.
     `.trim(),
   })
   @ApiOkResponse({
     description: 'Onboarding configuration status.',
     schema: {
       type: 'object',
-      properties: { configured: { type: 'boolean', example: false } },
+      properties: {
+        configured: { type: 'boolean', example: false },
+        numbers: {
+          type: 'object',
+          properties: {
+            used: { type: 'integer', example: 1 },
+            limit: { type: 'integer', nullable: true, example: 2 },
+            remaining: { type: 'integer', nullable: true, example: 1 },
+            canConnectNew: { type: 'boolean', example: true },
+          },
+        },
+      },
     },
   })
   @ApiUnauthorizedResponse({
@@ -159,7 +176,7 @@ secret — this endpoint exists purely so the UI has a stable value to branch on
   @Get('status')
   @RequirePermissions(PERMISSION.WHATSAPP_ACCOUNTS_MANAGE)
   status() {
-    return this.signup.status();
+    return this.signup.status(this.ctx.requireTenantId());
   }
 
   @ApiOperation({

@@ -97,10 +97,14 @@ export interface TenantAccessDecision {
   /** Present only when `source === ACTIVE_SUBSCRIPTION`. */
   planId?: string;
   /**
-   * Present only when `source === ACTIVE_SUBSCRIPTION`: the plan-owned
-   * capabilities (`PLAN_OWNED_FEATURES`, e.g. Insurance/NPHIES) that the
-   * deciding plan switches ON. A plan-owned capability absent from this list is
-   * not in the plan, whatever the catalog default or `feature_plans` say.
+   * Present only when `source === ACTIVE_SUBSCRIPTION`: the capabilities the
+   * deciding plan row itself switches ON (`planGrantedFeaturesOf`) — its
+   * plan-owned switches (`PLAN_OWNED_FEATURES`, e.g. Insurance/NPHIES) and what
+   * it includes by selling an allowance (`PLAN_ALLOWANCE_FEATURES`, e.g.
+   * WhatsApp when it sells at least one number). A plan-owned capability absent
+   * from this list is not in the plan, whatever the catalog default or
+   * `feature_plans` say; an allowance capability absent from it falls back to
+   * them.
    */
   planFeatures?: readonly FeatureKey[];
   quotaPolicy: QuotaPolicy;

@@ -609,6 +609,39 @@ export class UsageService {
   }
 
   /**
+   * Takes the per-tenant cap mutex (see {@link lockTenantForCaps}) inside the
+   * caller's transaction, for a seam that can only tell UNDER the lock whether
+   * its write adds to a count — e.g. a WhatsApp signup that may reconnect a
+   * number the clinic already holds or fill a slot it already reserved. Such a
+   * seam then checks with {@link assertResourceWithinLimit} (passing `manager`)
+   * only when the write adds. Prefer {@link withCountCap} whenever the answer
+   * is known before the transaction.
+   */
+  async lockCountCaps(tenantId: string, manager: EntityManager): Promise<void> {
+    await this.lockTenantForCaps(tenantId, manager);
+  }
+
+  /**
+   * What a clinic holds of one count-capped resource and the cap the
+   * enforcement seam would apply right now — the SAME resolution
+   * ({@link countCapLimit}: plan, admin override and purchased capacity, scoped by
+   * the access policy) and the SAME count ({@link countResource}), so a screen
+   * that shows "1 of 2" agrees with the refusal to the unit. `limit` is null when
+   * no cap applies (unlimited plan, trial, free access, grant). Read-only, no
+   * lock: an answer for display and for refusing early, never for admitting.
+   */
+  async resourceCapacity(
+    tenantId: string,
+    metric: ResourceMetric,
+  ): Promise<{ used: number; limit: number | null }> {
+    const [cap, used] = await Promise.all([
+      this.countCapLimit(tenantId, { resource: metric }),
+      countResource(this.subscriptions.manager, tenantId, metric),
+    ]);
+    return { used, limit: cap ? cap.limit : null };
+  }
+
+  /**
    * The per-tenant mutex every count cap and the seat cap share, held until the
    * caller's transaction ends.
    *

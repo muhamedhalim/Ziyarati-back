@@ -25,6 +25,7 @@ function def(overrides: Partial<FeatureDefinition> = {}): FeatureDefinition {
     feature_key: 'crm',
     name: 'CRM',
     category: 'Core',
+    default_enabled: true,
     ...overrides,
   } as FeatureDefinition;
 }
@@ -170,7 +171,7 @@ describe('PublicPlansService', () => {
       ]);
     });
 
-    it('only asks the database for public, active, non-deprecated, on-by-default features', async () => {
+    it('only asks the database for public, active, non-deprecated features', async () => {
       const { service, findDefs } = build({ plans: [plan()] });
       await service.getCatalog();
       expect(findDefs).toHaveBeenCalledWith(
@@ -179,10 +180,77 @@ describe('PublicPlansService', () => {
             is_active: true,
             is_deprecated: false,
             visibility: 'public',
-            default_enabled: true,
           },
         }),
       );
+    });
+
+    it('an off-by-default feature is an opt-in, not part of any plan', async () => {
+      const { service } = build({
+        plans: [plan()],
+        defs: [def({ feature_key: 'campaigns', default_enabled: false })],
+      });
+      const { plans } = await service.getCatalog();
+      expect(plans[0].features).toEqual([]);
+    });
+
+    describe('WhatsApp on a plan that sells numbers', () => {
+      const whatsapp = () =>
+        def({
+          feature_key: 'whatsapp',
+          name: 'WhatsApp',
+          category: 'Communication',
+          default_enabled: false,
+        });
+      const keysOf = async (p: SubscriptionPlan, featurePlans = []) => {
+        const { service } = build({
+          plans: [p],
+          defs: [whatsapp()],
+          featurePlans,
+        });
+        return (await service.getCatalog()).plans[0].features.map((f) => f.key);
+      };
+
+      it('is listed when the plan sells at least one number', async () => {
+        await expect(
+          keysOf(
+            plan({ max_whatsapp_numbers: 1 } as Partial<SubscriptionPlan>),
+          ),
+        ).resolves.toEqual(['whatsapp']);
+      });
+
+      it('is listed when the plan declares numbers unlimited', async () => {
+        await expect(
+          keysOf(
+            plan({
+              max_whatsapp_numbers: null,
+              limit_declarations: { max_whatsapp_numbers: 'unlimited' },
+            } as Partial<SubscriptionPlan>),
+          ),
+        ).resolves.toEqual(['whatsapp']);
+      });
+
+      it('is listed even when feature_plans maps WhatsApp to other plans', async () => {
+        await expect(
+          keysOf(
+            plan({ max_whatsapp_numbers: 2 } as Partial<SubscriptionPlan>),
+            [{ feature_key: 'whatsapp', plan_id: 'other-plan' }] as never,
+          ),
+        ).resolves.toEqual(['whatsapp']);
+      });
+
+      it('is not listed for zero numbers or an undecided (NULL) allowance', async () => {
+        await expect(
+          keysOf(
+            plan({ max_whatsapp_numbers: 0 } as Partial<SubscriptionPlan>),
+          ),
+        ).resolves.toEqual([]);
+        await expect(
+          keysOf(
+            plan({ max_whatsapp_numbers: null } as Partial<SubscriptionPlan>),
+          ),
+        ).resolves.toEqual([]);
+      });
     });
   });
 });

@@ -645,6 +645,119 @@ describe('AccessControlService', () => {
 
   // ───────────────────────── Plan entitlement ────────────────────────────
 
+  describe('WhatsApp is included by a plan that SELLS numbers (plan-limits audit 2026-12-11)', () => {
+    const planWith = (plan: Record<string, unknown>) => ({
+      ...activeSub,
+      plan: { id: 'plan-1', ...plan },
+    });
+
+    beforeEach(() => billingMode.isPaidMode.mockResolvedValue(true));
+
+    it('ROOT CAUSE: a plan selling 1 number used to 403 WhatsApp (default-off, no grant) — now allowed and metered', async () => {
+      subscriptions.findOne.mockResolvedValue(
+        planWith({ max_whatsapp_numbers: 1 }),
+      );
+      const d = await service.resolve('t1', FeatureKey.WHATSAPP);
+      expect(d.allowed).toBe(true);
+      expect(d.source).toBe(AccessSource.ACTIVE_SUBSCRIPTION);
+      expect(d.quotaPolicy).toBe(QuotaPolicy.PLAN_ENFORCED);
+      expect(d.planFeatures).toEqual([FeatureKey.WHATSAPP]);
+    });
+
+    it('wins over a catalog default of OFF and a feature_plans row naming another plan', async () => {
+      subscriptions.findOne.mockResolvedValue(
+        planWith({ max_whatsapp_numbers: 3 }),
+      );
+      definitions.find.mockResolvedValue([
+        { feature_key: FeatureKey.WHATSAPP, default_enabled: false },
+      ]);
+      featurePlans.find.mockResolvedValue([
+        { feature_key: FeatureKey.WHATSAPP, plan_id: 'plan-OTHER' },
+      ]);
+      expect((await service.resolve('t1', FeatureKey.WHATSAPP)).allowed).toBe(
+        true,
+      );
+    });
+
+    it('a NULL allowance the plan declares "unlimited" also sells numbers', async () => {
+      subscriptions.findOne.mockResolvedValue(
+        planWith({
+          max_whatsapp_numbers: null,
+          limit_declarations: { max_whatsapp_numbers: 'unlimited' },
+        }),
+      );
+      expect((await service.resolve('t1', FeatureKey.WHATSAPP)).allowed).toBe(
+        true,
+      );
+    });
+
+    it.each([
+      ['zero numbers', { max_whatsapp_numbers: 0 }],
+      [
+        'an undecided (NULL, undeclared) allowance',
+        { max_whatsapp_numbers: null },
+      ],
+      ['a legacy plan row without the column', {}],
+    ])(
+      '%s sells nothing: the catalog default still decides (OFF → denied)',
+      async (_l, plan) => {
+        subscriptions.findOne.mockResolvedValue(planWith(plan));
+        const d = await service.resolve('t1', FeatureKey.WHATSAPP);
+        expect(d.allowed).toBe(false);
+        expect(d.notInPlan).toBe(true);
+      },
+    );
+
+    it('zero numbers does not take WhatsApp away when the catalog turns it on', async () => {
+      subscriptions.findOne.mockResolvedValue(
+        planWith({ max_whatsapp_numbers: 0 }),
+      );
+      definitions.find.mockResolvedValue([
+        { feature_key: FeatureKey.WHATSAPP, default_enabled: true },
+      ]);
+      expect((await service.resolve('t1', FeatureKey.WHATSAPP)).allowed).toBe(
+        true,
+      );
+    });
+
+    it('an administrative suspension still outranks the plan', async () => {
+      subscriptions.findOne.mockResolvedValue(
+        planWith({ max_whatsapp_numbers: 2 }),
+      );
+      featureFlags.getStates.mockResolvedValue(
+        new Map<string, FlagState>([
+          [
+            FeatureKey.WHATSAPP,
+            { granted: false, suspended: true } as FlagState,
+          ],
+        ]),
+      );
+      expect((await service.resolve('t1', FeatureKey.WHATSAPP)).allowed).toBe(
+        false,
+      );
+    });
+
+    it('a lapsed subscription is not rescued by the numbers it sold', async () => {
+      subscriptions.findOne.mockResolvedValue({
+        ...planWith({ max_whatsapp_numbers: 2 }),
+        status: SubscriptionStatus.CANCELLED,
+        ends_at: past,
+      });
+      expect((await service.resolve('t1', FeatureKey.WHATSAPP)).allowed).toBe(
+        false,
+      );
+    });
+
+    it('selling numbers includes WhatsApp only, not Campaigns', async () => {
+      subscriptions.findOne.mockResolvedValue(
+        planWith({ max_whatsapp_numbers: 2 }),
+      );
+      expect((await service.resolve('t1', FeatureKey.CAMPAIGNS)).allowed).toBe(
+        false,
+      );
+    });
+  });
+
   describe('plan entitlement', () => {
     beforeEach(() => {
       billingMode.isPaidMode.mockResolvedValue(true);

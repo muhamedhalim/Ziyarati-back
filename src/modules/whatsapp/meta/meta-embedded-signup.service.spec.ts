@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
 import { Logger } from '@nestjs/common';
+import { QueryFailedError } from 'typeorm';
 
 import { MetaEmbeddedSignupService } from './meta-embedded-signup.service';
 import { MetaConfig } from './meta.config';
@@ -25,6 +26,11 @@ const APP_ID = 'app-123';
 
 const VALID_DTO = { code: 'auth-code', wabaId: 'waba-1' };
 
+/** A lookup for a row with NO number attached (a reserved slot). */
+const isSlotLookup = (opts: { where?: { phone_number_id?: unknown } }) =>
+  (opts?.where?.phone_number_id as { _type?: string } | undefined)?._type ===
+  'isNull';
+
 describe('MetaEmbeddedSignupService', () => {
   let service: MetaEmbeddedSignupService;
   let accounts: MockRepository;
@@ -42,7 +48,11 @@ describe('MetaEmbeddedSignupService', () => {
   let usage: {
     withCountCap: jest.Mock;
     assertResourceWithinLimit: jest.Mock;
+    lockCountCaps: jest.Mock;
+    resourceCapacity: jest.Mock;
   };
+  /** The clinic's live account rows, as `countResource` reads them. */
+  let liveRows: number;
 
   let registration: { ensureRegistered: jest.Mock };
 
@@ -93,6 +103,18 @@ describe('MetaEmbeddedSignupService', () => {
       enqueueWhatsappCoexistenceSync: jest.fn().mockResolvedValue(undefined),
     };
 
+    // The repository's own manager: the signup's transaction, the slot lookup
+    // and the shared count all go through it.
+    liveRows = 0;
+    const manager = {
+      transaction: jest.fn(async (run: (m: unknown) => unknown) =>
+        run(manager),
+      ),
+      getRepository: () => accounts,
+      query: jest.fn(async () => [{ n: String(liveRows) }]),
+    };
+    (accounts as unknown as { manager: unknown }).manager = manager;
+
     // Admits every write unless a test says otherwise.
     usage = {
       withCountCap: jest.fn(
@@ -104,6 +126,8 @@ describe('MetaEmbeddedSignupService', () => {
         ) => write({ getRepository: () => accounts }),
       ),
       assertResourceWithinLimit: jest.fn(),
+      lockCountCaps: jest.fn(),
+      resourceCapacity: jest.fn(),
     };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
@@ -405,10 +429,10 @@ describe('MetaEmbeddedSignupService', () => {
 
   describe('multi-tenant isolation', () => {
     it('rejects connecting a number already held by ANOTHER tenant', async () => {
-      accounts.findOne.mockResolvedValueOnce({
-        id: 'other',
-        tenant: { id: 'tenant-2' },
-      });
+      // Every lookup of the number finds it under tenant-2; no reserved slot.
+      accounts.findOne.mockImplementation(async (opts) =>
+        isSlotLookup(opts) ? null : { id: 'other', tenant: { id: 'tenant-2' } },
+      );
 
       await expect(service.complete(TENANT, VALID_DTO)).rejects.toMatchObject({
         code: ErrorCode.CONFLICT,
@@ -418,10 +442,10 @@ describe('MetaEmbeddedSignupService', () => {
     });
 
     it('does not reveal WHICH tenant holds the number', async () => {
-      accounts.findOne.mockResolvedValueOnce({
-        id: 'other',
-        tenant: { id: 'tenant-2' },
-      });
+      // Every lookup of the number finds it under tenant-2; no reserved slot.
+      accounts.findOne.mockImplementation(async (opts) =>
+        isSlotLookup(opts) ? null : { id: 'other', tenant: { id: 'tenant-2' } },
+      );
 
       await expect(service.complete(TENANT, VALID_DTO)).rejects.not.toThrow(
         /tenant-2/,
@@ -429,9 +453,10 @@ describe('MetaEmbeddedSignupService', () => {
     });
 
     it('allows the SAME tenant to reconnect its own number (token refresh)', async () => {
-      accounts.findOne
-        .mockResolvedValueOnce({ id: 'acc-1', tenant: { id: TENANT } }) // availability
-        .mockResolvedValueOnce({ id: 'acc-1', tenant: { id: TENANT } }); // upsert target
+      // availability check and upsert target both find the clinic's own row
+      accounts.findOne.mockImplementation(async (opts) =>
+        isSlotLookup(opts) ? null : { id: 'acc-1', tenant: { id: TENANT } },
+      );
 
       const account = await service.complete(TENANT, VALID_DTO);
 
@@ -652,7 +677,6 @@ describe('MetaEmbeddedSignupService', () => {
 
   describe('plan limit on WhatsApp numbers', () => {
     const full = new Error('limit reached');
-    const caps = () => usage.withCountCap.mock.calls[0][1];
 
     it('refuses before Meta is called when there is no room', async () => {
       usage.assertResourceWithinLimit.mockRejectedValueOnce(full);
@@ -674,13 +698,41 @@ describe('MetaEmbeddedSignupService', () => {
       expect(accounts.save).not.toHaveBeenCalled();
     });
 
-    it('inserts a new number under the cap', async () => {
+    it('checks the cap again under the tenant lock before inserting a new number', async () => {
+      liveRows = 1;
       await service.complete(TENANT, VALID_DTO);
 
-      expect(caps()).toEqual([{ resource: 'whatsappNumbers' }]);
+      expect(usage.lockCountCaps).toHaveBeenCalledWith(
+        TENANT,
+        accounts.manager,
+      );
+      // pre-Meta, pre-webhook, and the deciding one inside the transaction
+      expect(usage.assertResourceWithinLimit).toHaveBeenCalledTimes(3);
+      expect(usage.assertResourceWithinLimit).toHaveBeenLastCalledWith(
+        TENANT,
+        'whatsappNumbers',
+        1,
+        1,
+        accounts.manager,
+      );
+      // lock taken before the deciding count
+      expect(usage.lockCountCaps.mock.invocationCallOrder[0]).toBeLessThan(
+        usage.assertResourceWithinLimit.mock.invocationCallOrder[2],
+      );
     });
 
-    it('reconnects a number the clinic already holds without a slot', async () => {
+    it('a refusal under the lock persists nothing (a concurrent signup took the slot)', async () => {
+      usage.assertResourceWithinLimit
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(full);
+
+      await expect(service.complete(TENANT, VALID_DTO)).rejects.toBe(full);
+
+      expect(accounts.save).not.toHaveBeenCalled();
+    });
+
+    it('reconnects a number the clinic already holds without needing room', async () => {
       accounts.exists.mockResolvedValue(true);
       accounts.findOne.mockResolvedValue({
         id: 'acc-1',
@@ -690,7 +742,112 @@ describe('MetaEmbeddedSignupService', () => {
       await service.complete(TENANT, VALID_DTO);
 
       expect(usage.assertResourceWithinLimit).not.toHaveBeenCalled();
-      expect(caps()).toEqual([]);
+      expect(usage.lockCountCaps).toHaveBeenCalled();
+      expect(accounts.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'acc-1', phone_number_id: 'pid-1' }),
+      );
+    });
+
+    it('fills a reserved slot instead of inserting a second row', async () => {
+      liveRows = 1;
+      const slot = {
+        id: 'slot-1',
+        tenant: { id: TENANT },
+        branch: { id: 'branch-9' },
+        phone_number_id: null,
+        connection_status: 'PENDING',
+      };
+      accounts.findOne.mockImplementation(async (opts) =>
+        isSlotLookup(opts) ? slot : null,
+      );
+
+      await service.complete(TENANT, VALID_DTO);
+
+      expect(usage.assertResourceWithinLimit).not.toHaveBeenCalled();
+      expect(accounts.create).not.toHaveBeenCalled();
+      expect(accounts.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'slot-1',
+          phone_number_id: 'pid-1',
+          connection_status: WHATSAPP_CONNECTION_STATUS.CONNECTED,
+          registration_status: 'NOT_REGISTERED',
+          branch: { id: 'branch-9' },
+        }),
+      );
+    });
+
+    it('maps a lost cross-tenant race on the live-number index to 409', async () => {
+      const dup = Object.assign(
+        new QueryFailedError('INSERT', [], new Error('duplicate key')),
+        { code: '23505' },
+      );
+      accounts.save.mockRejectedValueOnce(dup);
+
+      await expect(service.complete(TENANT, VALID_DTO)).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+      });
+    });
+
+    describe('numberCapacity (what the Connect screen shows)', () => {
+      it('reports room left under a finite limit', async () => {
+        usage.resourceCapacity.mockResolvedValue({ used: 1, limit: 2 });
+
+        await expect(service.numberCapacity(TENANT)).resolves.toEqual({
+          used: 1,
+          limit: 2,
+          remaining: 1,
+          canConnectNew: true,
+        });
+      });
+
+      it('refuses a new number at the limit', async () => {
+        usage.resourceCapacity.mockResolvedValue({ used: 1, limit: 1 });
+
+        await expect(service.numberCapacity(TENANT)).resolves.toMatchObject({
+          remaining: 0,
+          canConnectNew: false,
+        });
+      });
+
+      it('refuses any number on a zero allowance', async () => {
+        usage.resourceCapacity.mockResolvedValue({ used: 0, limit: 0 });
+
+        await expect(service.numberCapacity(TENANT)).resolves.toMatchObject({
+          remaining: 0,
+          canConnectNew: false,
+        });
+      });
+
+      it('admits a new number at the limit when a reserved slot is free', async () => {
+        usage.resourceCapacity.mockResolvedValue({ used: 1, limit: 1 });
+        accounts.findOne.mockImplementation(async (opts) =>
+          isSlotLookup(opts) ? { id: 'slot-1' } : null,
+        );
+
+        await expect(service.numberCapacity(TENANT)).resolves.toMatchObject({
+          canConnectNew: true,
+        });
+      });
+
+      it('has no limit when no cap applies (unlimited, trial, grant)', async () => {
+        usage.resourceCapacity.mockResolvedValue({ used: 4, limit: null });
+
+        await expect(service.numberCapacity(TENANT)).resolves.toEqual({
+          used: 4,
+          limit: null,
+          remaining: null,
+          canConnectNew: true,
+        });
+      });
+
+      it('rides along on the onboarding status', async () => {
+        usage.resourceCapacity.mockResolvedValue({ used: 0, limit: 1 });
+
+        await expect(service.status(TENANT)).resolves.toEqual({
+          configured: true,
+          numbers: { used: 0, limit: 1, remaining: 1, canConnectNew: true },
+        });
+      });
     });
   });
 });

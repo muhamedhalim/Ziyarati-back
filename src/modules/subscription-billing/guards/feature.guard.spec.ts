@@ -94,6 +94,20 @@ describe('FeatureGuard', () => {
     });
   });
 
+  it('reports a paying clinic whose plan lacks the capability as FEATURE_NOT_IN_PLAN (TE-12)', async () => {
+    access.resolve
+      .mockResolvedValueOnce({
+        ...deny('plan does not include it'),
+        notInPlan: true,
+      })
+      .mockResolvedValueOnce(allow({ featureKey: null }));
+
+    await expect(guard.canActivate(contextFor())).rejects.toMatchObject({
+      code: ErrorCode.FEATURE_NOT_IN_PLAN,
+      statusCode: 403,
+    });
+  });
+
   it('reports a billing problem as NO_ACTIVE_SUBSCRIPTION, not a generic 403', async () => {
     // A tenant with no access path at all needs the "choose a plan" remedy;
     // telling them the FEATURE is unavailable would send them to the wrong place.

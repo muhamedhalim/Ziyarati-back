@@ -9,7 +9,8 @@
  *
  *   npm run zatca:sim-spike -- connection --run
  *   npm run zatca:sim-spike -- account --vat <15 digits> --run
- *   ZATCA_SPIKE_OTP=<otp> npm run zatca:sim-spike -- device --account <id> --run
+ *   ZATCA_SPIKE_OTP=<otp> npm run zatca:sim-spike -- device --account <id> --vat <15 digits> --run
+ *   npm run zatca:sim-spike -- devices --account <id> --run
  *   npm run zatca:sim-spike -- documents --account <id> --vat <15 digits> [--corpus 200] --run
  *   npm run zatca:sim-spike -- scope --account <id> --account2 <id> --vat <vat> --vat2 <vat> --run
  *
@@ -51,6 +52,7 @@ const STEPS = [
   'probes',
   'account',
   'device',
+  'devices',
   'documents',
   'scope',
 ] as const;
@@ -65,11 +67,17 @@ const PLAN: Record<Step, string[]> = {
     'call with a deliberately invalid simulation key',
     'run every answer through our outcome classifier',
   ],
-  account: ['create ONE simulation connected account', 'read it back'],
-  device: [
-    'register with a deliberately wrong OTP (does the error echo it?)',
-    'register with ZATCA_SPIKE_OTP, then find it by common_name',
+  account: [
+    'list connected accounts; if one already holds this VAT number, read it back and stop',
+    'otherwise create ONE simulation connected account',
+    'read it back',
   ],
+  device: [
+    'read the connected account and check it holds --vat',
+    'list its devices; stop if one is already there',
+    'register ONE device with ZATCA_SPIKE_OTP (no wrong-OTP probe), then find it by common_name',
+  ],
+  devices: ['READ-ONLY: list the account devices and read each one back'],
   documents: [
     'validate a 10.00 SAR VAT-inclusive line and a price corpus (rounding)',
     'validate a line discount (allowance semantics)',
@@ -313,6 +321,38 @@ const steps: Record<
   },
 
   async account(client) {
+    const vat = required('vat');
+    if (!/^\d{15}$/.test(vat))
+      throw new Error('--vat must be exactly 15 digits');
+
+    // Creates at most one account: look first, and stop on anything but a clean "none".
+    const existing: Array<{ id: string }> = [];
+    for (let page = 1; ; page += 1) {
+      const listed = await paced(
+        client.listConnectedAccounts(SIM, { page, pageSize: 50 }),
+      );
+      if (!listed.ok || !Array.isArray(listed.data?.results)) {
+        record('list before create', summary(listed));
+        throw new Error('Could not list connected accounts; nothing created');
+      }
+      existing.push(
+        ...listed.data.results.filter((a) => a.tax_registration_number === vat),
+      );
+      if (!listed.data.next) break;
+      if (page >= 20)
+        throw new Error('Too many accounts to check; nothing created');
+    }
+    record('accounts already holding this VAT number', existing.length);
+    if (existing.length) {
+      for (const a of existing) {
+        record(
+          'read existing connected account (not creating another)',
+          summary(await paced(client.getConnectedAccount(SIM, a.id))),
+        );
+      }
+      return;
+    }
+
     const created = await paced(
       client.createConnectedAccount(SIM, {
         name: flag('name') ?? `ZiyaraTech spike ${Date.now()}`,
@@ -320,10 +360,17 @@ const steps: Record<
         city: 'Riyadh',
         country: 'SA',
         business_category: 'Healthcare',
-        tax_registration_number: required('vat'),
+        tax_registration_number: vat,
       }),
     );
     record('create connected account', summary(created));
+    if (created.outcomeUnknown) {
+      record(
+        'STOP',
+        'outcome unknown: list connected accounts before anything else; do not run this again',
+      );
+      return;
+    }
     if (created.data?.id) {
       record(
         'read connected account',
@@ -332,32 +379,69 @@ const steps: Record<
     }
   },
 
+  /**
+   * Registers ONE device, once. No wrong-OTP probe: only the real OTP is ever sent. Refuses when the
+   * account is not the expected taxpayer or already has a device, and never retries.
+   */
   async device(client) {
     const context = accountContext(required('account'));
+    const vat = required('vat');
     const otp = process.env.ZATCA_SPIKE_OTP?.trim();
     if (!otp) throw new Error('Set ZATCA_SPIKE_OTP');
-    const commonName = flag('name') ?? `ZT-SPIKE-S-${Date.now()}`;
+    if (!/^\d{6}$/.test(otp))
+      throw new Error('ZATCA_SPIKE_OTP must be 6 digits');
+    const commonName = flag('name') ?? `ZT-SIM-${Date.now()}`;
 
-    const wrong = otp === '999999' ? '999998' : '999999';
-    const refused = await paced(
-      client.registerDevice(context, { commonName, otp: wrong }),
+    const account = await paced(
+      client.getConnectedAccount(SIM, context.connectedAccountId),
     );
-    record('wrong OTP', {
-      ...summary(refused),
-      // The client replaces an echoed OTP, so a marker proves the provider echoed it.
-      providerEchoedOtp: JSON.stringify(refused).includes('[REDACTED]'),
-    });
+    record('connected account', summary(account));
+    if (!account.ok || account.data?.tax_registration_number !== vat) {
+      throw new Error('Account not found or not this VAT number; nothing sent');
+    }
+    const before = await paced(client.listDevices(context, { pageSize: 50 }));
+    record('devices before', summary(before));
+    if (!before.ok || !Array.isArray(before.data?.results)) {
+      throw new Error('Could not list devices; nothing sent');
+    }
+    const live = before.data.results.filter((d) => d.status !== 'revoked');
+    if (live.length) {
+      record(
+        'STOP',
+        `the account already has ${live.length} device(s); nothing sent`,
+      );
+      return;
+    }
 
-    record(
-      'register device',
-      summary(await paced(client.registerDevice(context, { commonName, otp }))),
+    const registered = await paced(
+      client.registerDevice(context, { commonName, otp }),
     );
+    record('register device', { commonName, ...summary(registered) });
+    if (registered.outcomeUnknown) {
+      record(
+        'STOP',
+        'outcome unknown: run the read-only "devices" step; do not run this again',
+      );
+    }
     record(
       'find device by common_name',
       summary(
         await paced(client.listDevices(context, { keyword: commonName })),
       ),
     );
+  },
+
+  /** Read-only: the account's devices, each read back by id. */
+  async devices(client) {
+    const context = accountContext(required('account'));
+    const listed = await paced(client.listDevices(context, { pageSize: 50 }));
+    record('devices', summary(listed));
+    for (const d of listed.data?.results ?? []) {
+      record(
+        `device ${d.id}`,
+        summary(await paced(client.getDevice(context, d.id))),
+      );
+    }
   },
 
   async documents(client, outDir) {

@@ -1,11 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Not, Repository } from 'typeorm';
+import { EntityManager, IsNull, Not, Repository } from 'typeorm';
 
 import { WhatsappAccount } from '../../../entities/WhatsApp/WhatsappAccount';
 import { Tenant } from '../../../entities/SaaS-Core/Tenant';
 import { Branch } from '../../../entities/SaaS-Core/Branch';
 import { AppError, ErrorCode } from '../../../common/errors';
+import { isUniqueViolation } from '../../../common/errors/typeorm-error.mapper';
 import { countResource } from '../../subscription-billing/resource-counts';
 import { UsageService } from '../../subscription-billing/usage.service';
 import { EncryptionService } from '../../../common/crypto/encryption.service';
@@ -35,6 +36,19 @@ const REQUIRED_SCOPES = [
   'whatsapp_business_management',
   'whatsapp_business_messaging',
 ];
+
+/**
+ * A clinic's connected-number allowance. `limit`/`remaining` are null when no cap
+ * applies (an unlimited plan, a running trial, free access, a feature grant).
+ * Every live account row counts, connected or not: removing a number frees its
+ * slot, disconnecting or deactivating it does not.
+ */
+export interface WhatsappNumberCapacity {
+  used: number;
+  limit: number | null;
+  remaining: number | null;
+  canConnectNew: boolean;
+}
 
 /** Machine-readable reasons a clinic's Embedded Signup was refused by Meta (gap 14). */
 export const META_SIGNUP_REFUSAL = {
@@ -110,8 +124,35 @@ export class MetaEmbeddedSignupService {
    * error response. Never returns a secret — `embeddedSignupConfigured` is a
    * derived boolean, not a value.
    */
-  status(): { configured: boolean } {
-    return { configured: this.config.embeddedSignupConfigured };
+  async status(tenantId: string): Promise<{
+    configured: boolean;
+    numbers: WhatsappNumberCapacity;
+  }> {
+    return {
+      configured: this.config.embeddedSignupConfigured,
+      numbers: await this.numberCapacity(tenantId),
+    };
+  }
+
+  /**
+   * The clinic's WhatsApp number allowance as the cap will apply it: the same
+   * count and the same effective limit (`UsageService.resourceCapacity`), so the
+   * screen and the refusal agree. `canConnectNew` says whether a NEW number
+   * would be admitted right now: under the limit, unlimited, or a reserved slot
+   * to fill. Reconnecting a number the clinic already holds never needs room.
+   */
+  async numberCapacity(tenantId: string): Promise<WhatsappNumberCapacity> {
+    const [{ used, limit }, slot] = await Promise.all([
+      this.usage.resourceCapacity(tenantId, 'whatsappNumbers'),
+      this.adoptableSlot(this.accounts.manager, tenantId),
+    ]);
+    const remaining = limit === null ? null : Math.max(limit - used, 0);
+    return {
+      used,
+      limit,
+      remaining,
+      canConnectNew: limit === null || used < limit || !!slot,
+    };
   }
 
   /**
@@ -477,11 +518,14 @@ export class MetaEmbeddedSignupService {
   }
 
   /**
-   * Refuses (422) a signup that would add a number over the plan limit.
-   * Reconnecting a number the clinic already holds is not an addition. Without
-   * a phone number id the signup may still be such a reconnect, so it is only
-   * refused here if the clinic holds no number at all; the second call, with
-   * the id Meta returned, settles it.
+   * Refuses (422) a signup that would add a number over the plan limit, BEFORE
+   * Meta is asked to route the number's events here. A signup adds nothing when
+   * it reconnects a number the clinic already holds, or fills a slot the clinic
+   * already reserved (a row with no number yet, see `adoptableSlot`). Without a
+   * phone number id the signup may still be such a reconnect, so it is only
+   * refused here if the clinic holds no number at all; the second call, with the
+   * id Meta returned, settles it. Advisory only: `persist` decides again under
+   * the tenant lock, which is what makes the cap hold under concurrency.
    */
   private async assertNumberSlot(
     tenantId: string,
@@ -495,14 +539,39 @@ export class MetaEmbeddedSignupService {
       },
     });
     if (mayReconnect) return;
-    const held = await this.accounts.count({
-      where: { tenant: { id: tenantId }, deleted_at: IsNull() },
-    });
+    if (await this.adoptableSlot(this.accounts.manager, tenantId)) return;
+    const held = await countResource(
+      this.accounts.manager,
+      tenantId,
+      'whatsappNumbers',
+    );
     await this.usage.assertResourceWithinLimit(
       tenantId,
       'whatsappNumbers',
       held,
     );
+  }
+
+  /**
+   * The clinic's oldest live account row with no number attached yet: a slot
+   * reserved through `POST /whatsapp/accounts` (connection PENDING). It already
+   * counts against `max_whatsapp_numbers`, so the clinic's next NEW number fills
+   * it instead of inserting a second row. Before this, a reserved slot used up a
+   * one-number plan and the real number was then refused at "1/1".
+   */
+  private adoptableSlot(
+    manager: EntityManager,
+    tenantId: string,
+  ): Promise<WhatsappAccount | null> {
+    return manager.getRepository(WhatsappAccount).findOne({
+      where: {
+        tenant: { id: tenantId },
+        phone_number_id: IsNull(),
+        deleted_at: IsNull(),
+      },
+      relations: { branch: true },
+      order: { created_at: 'ASC' },
+    });
   }
 
   /** @see WhatsappAccountService.assertPhoneNumberUnclaimed — same invariant. */
@@ -544,16 +613,95 @@ export class MetaEmbeddedSignupService {
     phone: { id: string; displayPhoneNumber?: string; verifiedName?: string },
     onboardingType: string,
   ): Promise<WhatsappAccount> {
-    const existing = await this.accounts.findOne({
-      where: {
-        phone_number_id: phone.id,
-        tenant: { id: tenantId },
-        deleted_at: IsNull(),
-      },
-    });
+    // Everything below runs under the tenant's cap lock, and the question "does
+    // this signup ADD a number?" is answered under it too: a reconnect or a
+    // reserved slot adds nothing, a new number is counted and inserted while
+    // every other signup or slot reservation of this clinic waits. Two
+    // concurrent signups therefore cannot pass the cap together, and two for
+    // the SAME new number cannot both insert (the second sees the first's row).
+    let saved: WhatsappAccount;
+    try {
+      saved = await this.accounts.manager.transaction(async (manager) => {
+        await this.usage.lockCountCaps(tenantId, manager);
+        const repo = manager.getRepository(WhatsappAccount);
+        const existing = await repo.findOne({
+          where: {
+            phone_number_id: phone.id,
+            tenant: { id: tenantId },
+            deleted_at: IsNull(),
+          },
+        });
+        const slot = existing
+          ? null
+          : await this.adoptableSlot(manager, tenantId);
+        if (!existing && !slot) {
+          const held = await countResource(
+            manager,
+            tenantId,
+            'whatsappNumbers',
+          );
+          await this.usage.assertResourceWithinLimit(
+            tenantId,
+            'whatsappNumbers',
+            held,
+            1,
+            manager,
+          );
+        }
+        const target =
+          existing ??
+          slot ??
+          repo.create({ tenant: { id: tenantId } as Tenant });
+        this.fillConnection(target, {
+          isNewNumber: !existing,
+          fromSlot: !!slot,
+          dto,
+          exchanged,
+          debug,
+          waba,
+          phone,
+          onboardingType,
+        });
+        return repo.save(target);
+      });
+    } catch (err) {
+      // The live-number unique index is the last word on a number another
+      // clinic connected between `assertPhoneNumberAvailable` and this insert.
+      if (isUniqueViolation(err)) {
+        this.logger.warn(
+          `Tenant ${tenantId} lost a race for a phone_number_id another tenant connected`,
+        );
+        throw new AppError(ErrorCode.CONFLICT, {
+          message:
+            'This WhatsApp phone number is already connected to another account on this platform.',
+        });
+      }
+      throw err;
+    }
+    await this.ensureTenantHasDefault(tenantId, saved);
+    return saved;
+  }
 
-    const account =
-      existing ?? this.accounts.create({ tenant: { id: tenantId } as Tenant });
+  /**
+   * Writes the verified Meta connection onto `account`: a reconnect of a number
+   * the clinic holds, a reserved slot, or a new row. A new number starts
+   * unsendable until registration confirms it; a reconnect keeps the
+   * registration state it had.
+   */
+  private fillConnection(
+    account: WhatsappAccount,
+    c: {
+      isNewNumber: boolean;
+      fromSlot: boolean;
+      dto: CompleteEmbeddedSignupDto;
+      exchanged: { accessToken: string; expiresInSeconds?: number };
+      debug: { expiresAt?: number };
+      waba: { id: string; ownerBusinessId?: string };
+      phone: { id: string; displayPhoneNumber?: string; verifiedName?: string };
+      onboardingType: string;
+    },
+  ): void {
+    const { dto, exchanged, debug, waba, phone, onboardingType } = c;
 
     account.provider = WHATSAPP_PROVIDER.META_CLOUD;
     account.mode = WHATSAPP_ACCOUNT_MODE.CUSTOM;
@@ -574,23 +722,14 @@ export class MetaEmbeddedSignupService {
     if (onboardingType === WHATSAPP_ONBOARDING_TYPE.COEXISTENCE) {
       account.registration_status = null;
       account.registration_error = null;
-    } else if (!existing) {
+    } else if (c.isNewNumber) {
       // Unsendable until step 6 confirms it. A reconnect keeps what it had.
       account.registration_status = WHATSAPP_REGISTRATION_STATUS.NOT_REGISTERED;
     }
-    // `branch = null` ⇒ a tenant-level number usable by every branch.
-    account.branch = dto.branchId ? ({ id: dto.branchId } as Branch) : null;
-
-    // A reconnect takes no new slot. A new number is counted and inserted
-    // under one lock, so concurrent signups cannot pass the cap together.
-    const saved = await this.usage.withCountCap(
-      tenantId,
-      existing ? [] : [{ resource: 'whatsappNumbers' }],
-      (manager) => countResource(manager, tenantId, 'whatsappNumbers'),
-      (manager) => manager.getRepository(WhatsappAccount).save(account),
-    );
-    await this.ensureTenantHasDefault(tenantId, saved);
-    return saved;
+    // `branch = null` ⇒ a tenant-level number usable by every branch. A filled
+    // slot keeps the branch it was reserved for unless the signup names one.
+    if (dto.branchId) account.branch = { id: dto.branchId } as Branch;
+    else if (!c.fromSlot) account.branch = null;
   }
 
   /**

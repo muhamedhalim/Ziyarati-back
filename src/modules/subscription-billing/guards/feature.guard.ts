@@ -107,6 +107,12 @@ export class FeatureGuard implements CanActivate {
       }
     }
 
+    // A paying clinic whose plan does not include this capability (TE-12): the
+    // same 403, but with the code the clinic UI answers with "upgrade your
+    // plan" instead of a generic "no permission" (which sent a clinic on a
+    // plan without WhatsApp looking for a missing staff permission).
+    if (decision.notInPlan) throw accessDeniedError(decision, featureKey);
+
     throw new AppError(ErrorCode.FORBIDDEN, {
       message: `The "${featureKey}" feature is not available for your subscription`,
       publicContext: { featureKey, source: decision.source },

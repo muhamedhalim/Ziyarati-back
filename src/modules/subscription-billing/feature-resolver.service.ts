@@ -233,10 +233,15 @@ export class FeatureResolverService {
       // default for it under a subscription.
       const planOwned =
         isFeatureKey(d.feature_key) && isPlanOwnedFeature(d.feature_key);
+      // The plan row switches it on itself: a plan-owned switch, or an
+      // allowance it sells (WhatsApp numbers) — mirrors `decide` rule 4.
+      const planGranted =
+        enforced &&
+        (base.planFeatures ?? []).includes(d.feature_key as FeatureKey);
       const planIncluded = planOwned
-        ? !enforced ||
-          (base.planFeatures ?? []).includes(d.feature_key as FeatureKey)
-        : allowedPlanIds.length === 0 ||
+        ? !enforced || planGranted
+        : planGranted ||
+          allowedPlanIds.length === 0 ||
           !enforced ||
           (!!currentPlanId && allowedPlanIds.includes(currentPlanId));
       const directDeps = depMap.get(d.feature_key) ?? [];
@@ -244,7 +249,8 @@ export class FeatureResolverService {
 
       const usage = this.usageLine(d.usage_metric, breakdown?.metrics);
       const enabled =
-        override ?? (planOwned && enforced ? true : d.default_enabled);
+        override ??
+        ((planOwned && enforced) || planGranted ? true : d.default_enabled);
 
       // `available` is the policy's verdict, not ours. A key with no registry
       // entry (a legacy row the sync no longer owns) resolves to `undefined`
