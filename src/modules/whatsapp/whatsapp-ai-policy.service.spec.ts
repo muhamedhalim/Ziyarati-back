@@ -16,6 +16,7 @@ import {
   QuotaPolicy,
 } from '../subscription-billing/tenant-access-decision';
 import { MetricsService } from '../../metrics/metrics.service';
+import { WhatsappAccountResolver } from './routing/whatsapp-account.resolver';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import {
   createMockRepository,
@@ -34,6 +35,7 @@ describe('WhatsappAiPolicyService', () => {
   let access: { resolve: jest.Mock; shouldBlock: jest.Mock };
   let metrics: { recordWhatsappAiDecision: jest.Mock };
   let hours: { isOpen: jest.Mock };
+  let accountResolver: { hasUsableAccount: jest.Mock };
 
   const granted = (key: FeatureKey | null) => ({
     allowed: true,
@@ -53,6 +55,8 @@ describe('WhatsappAiPolicyService', () => {
   beforeEach(async () => {
     tenantSettings = createMockRepository();
     tenantSettings.findOne.mockResolvedValue({ id: 'ts', bot_enabled: true });
+    // The clinic has a number that can send unless a test says otherwise.
+    accountResolver = { hasUsableAccount: jest.fn().mockResolvedValue(true) };
     conversations = createMockRepository();
     conversations.findOne.mockResolvedValue({ id: 'conv-1', owner_type: 'AI' });
     aiConversations = createMockRepository();
@@ -87,6 +91,7 @@ describe('WhatsappAiPolicyService', () => {
         { provide: AccessControlService, useValue: access },
         { provide: MetricsService, useValue: metrics },
         { provide: WhatsappAiHoursService, useValue: hours },
+        { provide: WhatsappAccountResolver, useValue: accountResolver },
         { provide: TenantContextService, useValue: new TenantContextService() },
       ],
     }).compile();
@@ -1038,6 +1043,44 @@ describe('WhatsappAiPolicyService', () => {
         reason: AI_POLICY_REASON.NOT_ASSIGNED_TO_AI,
       });
       expect(metrics.recordWhatsappAiDecision).not.toHaveBeenCalled();
+    });
+  });
+
+  // Settings audit 2026-12-11 (T-08).
+  describe('no sendable WhatsApp number', () => {
+    it('refuses with NO_SENDABLE_NUMBER when the clinic has no number that can send', async () => {
+      accountResolver.hasUsableAccount.mockResolvedValue(false);
+      await expect(policy.evaluate(TENANT, SUBJECT, 'pre_ai')).resolves.toEqual(
+        {
+          allowed: false,
+          reason: 'NO_SENDABLE_NUMBER',
+        },
+      );
+      expect(accountResolver.hasUsableAccount).toHaveBeenCalledWith(TENANT);
+    });
+
+    it('the clinic switch is reported first (cheaper, and the more useful reason)', async () => {
+      accountResolver.hasUsableAccount.mockResolvedValue(false);
+      tenantSettings.findOne.mockResolvedValue({
+        id: 'ts',
+        bot_enabled: false,
+      });
+      await expect(policy.evaluate(TENANT, SUBJECT, 'pre_ai')).resolves.toEqual(
+        {
+          allowed: false,
+          reason: 'CLINIC_AI_DISABLED',
+        },
+      );
+    });
+
+    it('fails closed when the lookup throws', async () => {
+      accountResolver.hasUsableAccount.mockRejectedValue(new Error('db'));
+      await expect(policy.evaluate(TENANT, SUBJECT, 'pre_ai')).resolves.toEqual(
+        {
+          allowed: false,
+          reason: 'POLICY_READ_FAILED',
+        },
+      );
     });
   });
 });

@@ -46,7 +46,11 @@ describe('AvailabilityService — named outcomes and range search', () => {
   let slotService: { findAvailableForDay: jest.Mock };
   let blockedService: { findOverlapping: jest.Mock };
   let holidayService: { findForDate: jest.Mock; findCandidates: jest.Mock };
-  let staffSchedule: { getAvailability: jest.Mock; hasAnySchedule: jest.Mock };
+  let staffSchedule: {
+    getAvailability: jest.Mock;
+    hasAnySchedule: jest.Mock;
+    branchOpenWindows: jest.Mock;
+  };
   let staffTimeOff: { isOffOn: jest.Mock; findOverlappingRange: jest.Mock };
 
   /**
@@ -94,6 +98,8 @@ describe('AvailabilityService — named outcomes and range search', () => {
     staffSchedule = {
       getAvailability: jest.fn().mockResolvedValue(null),
       hasAnySchedule: jest.fn().mockResolvedValue(true),
+      // Branch hours not configured: the branch imposes no constraint.
+      branchOpenWindows: jest.fn().mockResolvedValue(null),
     };
     staffTimeOff = {
       isOffOn: jest.fn().mockResolvedValue(false),

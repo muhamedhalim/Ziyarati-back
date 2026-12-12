@@ -112,7 +112,10 @@ describe('NotificationDispatchService.processScheduled', () => {
         { provide: WhatsappExecutionService, useValue: whatsapp },
         { provide: ConfigService, useValue: config },
         { provide: NotificationChannelFactory, useValue: channelFactory },
-        { provide: getRepositoryToken(TenantSetting), useValue: tenantSettings },
+        {
+          provide: getRepositoryToken(TenantSetting),
+          useValue: tenantSettings,
+        },
       ],
     }).compile();
     service = moduleRef.get(NotificationDispatchService);
@@ -289,7 +292,9 @@ describe('NotificationDispatchService.processScheduled', () => {
     it('O-01: a WhatsApp send goes through the tenant-scoped execution service, never the platform-global channel provider', async () => {
       const platformProvider = { name: 'meta-whatsapp-cloud', send: jest.fn() };
       channelFactory.resolve.mockImplementation((channel?: string) =>
-        channel === NOTIFICATION_CHANNEL.WHATSAPP ? platformProvider : emailProvider,
+        channel === NOTIFICATION_CHANNEL.WHATSAPP
+          ? platformProvider
+          : emailProvider,
       );
       scheduled.findOne.mockResolvedValueOnce(whatsappNotification());
       whatsapp.sendTemplateMessage.mockResolvedValueOnce({
@@ -451,10 +456,18 @@ describe('NotificationDispatchService.processScheduled', () => {
       const sentWith = () => whatsapp.sendTemplateMessage.mock.calls[0]?.[1];
 
       it('an Arabic clinic sends the Arabic variant (the platform default is English)', async () => {
-        customers.findOne.mockResolvedValueOnce(defaultCustomer({ preferred_locale: null }));
-        tenantSettings.findOne.mockResolvedValueOnce({ id: 's1', default_language: 'ar' });
+        customers.findOne.mockResolvedValueOnce(
+          defaultCustomer({ preferred_locale: null }),
+        );
+        tenantSettings.findOne.mockResolvedValueOnce({
+          id: 's1',
+          default_language: 'ar',
+        });
         scheduled.findOne.mockResolvedValueOnce(bilingual());
-        whatsapp.sendTemplateMessage.mockResolvedValueOnce({ status: 'SENT', providerMessageId: 'w1' });
+        whatsapp.sendTemplateMessage.mockResolvedValueOnce({
+          status: 'SENT',
+          providerMessageId: 'w1',
+        });
         await service.processScheduled(TENANT, ID);
         expect(sentWith()).toBe('ptid-ar');
         expect(tenantSettings.findOne).toHaveBeenCalledWith(
@@ -463,20 +476,35 @@ describe('NotificationDispatchService.processScheduled', () => {
       });
 
       it("the patient's own language still wins over the clinic's", async () => {
-        customers.findOne.mockResolvedValueOnce(defaultCustomer({ preferred_locale: 'en' }));
-        tenantSettings.findOne.mockResolvedValue({ id: 's1', default_language: 'ar' });
+        customers.findOne.mockResolvedValueOnce(
+          defaultCustomer({ preferred_locale: 'en' }),
+        );
+        tenantSettings.findOne.mockResolvedValue({
+          id: 's1',
+          default_language: 'ar',
+        });
         scheduled.findOne.mockResolvedValueOnce(bilingual());
-        whatsapp.sendTemplateMessage.mockResolvedValueOnce({ status: 'SENT', providerMessageId: 'w1' });
+        whatsapp.sendTemplateMessage.mockResolvedValueOnce({
+          status: 'SENT',
+          providerMessageId: 'w1',
+        });
         await service.processScheduled(TENANT, ID);
         expect(sentWith()).toBe('ptid-default');
       });
 
       it('an unreadable or unknown clinic language falls back to the platform default', async () => {
-        config.get.mockImplementation((k: string) => (k === 'DEFAULT_LOCALE' ? 'ar' : 'en'));
-        customers.findOne.mockResolvedValueOnce(defaultCustomer({ preferred_locale: null }));
+        config.get.mockImplementation((k: string) =>
+          k === 'DEFAULT_LOCALE' ? 'ar' : 'en',
+        );
+        customers.findOne.mockResolvedValueOnce(
+          defaultCustomer({ preferred_locale: null }),
+        );
         tenantSettings.findOne.mockRejectedValueOnce(new Error('db down'));
         scheduled.findOne.mockResolvedValueOnce(bilingual());
-        whatsapp.sendTemplateMessage.mockResolvedValueOnce({ status: 'SENT', providerMessageId: 'w1' });
+        whatsapp.sendTemplateMessage.mockResolvedValueOnce({
+          status: 'SENT',
+          providerMessageId: 'w1',
+        });
         await service.processScheduled(TENANT, ID);
         expect(sentWith()).toBe('ptid-ar');
       });
@@ -569,6 +597,127 @@ describe('NotificationDispatchService.processScheduled', () => {
       });
       const res = await service.processScheduled(TENANT, ID);
       expect(res).toEqual({ status: 'sent', providerRef: 'w1' });
+    });
+  });
+
+  // Settings audit 2026-12-11 (T-06): the clinic's CURRENT switch governs a
+  // row that was queued while it was on.
+  describe('clinic setting re-check at send time', () => {
+    const START = new Date('2030-01-10T10:00:00.000Z');
+    const reminderRow = (lead: number) =>
+      whatsappNotification({
+        source_ref: `appointment-reminder:appt-1:${lead}`,
+        scheduled_at: new Date(START.getTime() - lead * 60_000),
+        appointment: {
+          id: 'appt-1',
+          status: AppointmentStatus.CONFIRMED,
+          start_at: START,
+        },
+      });
+    const reviewRow = (minutes: number) =>
+      whatsappNotification({
+        source_ref: `review-request:appt-1:${minutes}`,
+        template: {
+          id: 'tmpl-rr',
+          channel: NOTIFICATION_CHANNEL.WHATSAPP,
+          type: REVIEW_REQUEST_TEMPLATE_TYPE,
+          provider_template_id: 'ptid',
+          variables: {},
+          content_en: 'hello',
+        },
+        appointment: { id: 'appt-1', status: AppointmentStatus.COMPLETED },
+      });
+    const expectCancelled = (res: unknown) => {
+      expect(res).toEqual({ status: 'noop', reason: 'setting-disabled' });
+      expect(scheduled.update).toHaveBeenCalledWith(
+        { id: ID },
+        expect.objectContaining({
+          status: 'CANCELLED',
+          skip_reason: 'SETTING_DISABLED',
+        }),
+      );
+      expect(whatsapp.sendTemplateMessage).not.toHaveBeenCalled();
+    };
+
+    it('cancels a queued reminder after the clinic switched reminders OFF', async () => {
+      scheduled.findOne.mockResolvedValueOnce(reminderRow(1440));
+      tenantSettings.findOne.mockResolvedValue({
+        id: 's1',
+        reminders_enabled: false,
+        reminder_lead_minutes: [1440],
+      });
+      expectCancelled(await service.processScheduled(TENANT, ID));
+    });
+
+    it('cancels a queued reminder whose lead time was removed', async () => {
+      scheduled.findOne.mockResolvedValueOnce(reminderRow(1440));
+      tenantSettings.findOne.mockResolvedValue({
+        id: 's1',
+        reminders_enabled: true,
+        reminder_lead_minutes: [60],
+      });
+      expectCancelled(await service.processScheduled(TENANT, ID));
+    });
+
+    it('cancels a queued review request after its delay was switched off', async () => {
+      scheduled.findOne.mockResolvedValueOnce(reviewRow(30));
+      tenantSettings.findOne.mockResolvedValue({
+        id: 's1',
+        review_request_delay_minutes: [120],
+      });
+      expectCancelled(await service.processScheduled(TENANT, ID));
+    });
+
+    it('sends a review request whose delay is still selected, reading the settings tenant-scoped', async () => {
+      scheduled.findOne.mockResolvedValueOnce(reviewRow(30));
+      tenantSettings.findOne.mockResolvedValue({
+        id: 's1',
+        review_request_delay_minutes: [30],
+      });
+      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
+        status: 'SENT',
+        providerMessageId: 'w1',
+      });
+      expect(await service.processScheduled(TENANT, ID)).toEqual({
+        status: 'sent',
+        providerRef: 'w1',
+      });
+      expect(tenantSettings.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { tenant: { id: TENANT } } }),
+      );
+    });
+
+    it('leaves every other notification alone (no settings read for it)', async () => {
+      scheduled.findOne.mockResolvedValueOnce(
+        whatsappNotification({ source_ref: 'rule:x' }),
+      );
+      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
+        status: 'SENT',
+        providerMessageId: 'w1',
+      });
+      tenantSettings.findOne.mockResolvedValue(null);
+      expect(await service.processScheduled(TENANT, ID)).toEqual({
+        status: 'sent',
+        providerRef: 'w1',
+      });
+      expect(tenantSettings.findOne).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          select: expect.objectContaining({ reminders_enabled: true }),
+        }),
+      );
+    });
+
+    it('sends as scheduled when the settings cannot be read (unchanged behaviour)', async () => {
+      scheduled.findOne.mockResolvedValueOnce(reviewRow(30));
+      tenantSettings.findOne.mockRejectedValue(new Error('db down'));
+      whatsapp.sendTemplateMessage.mockResolvedValueOnce({
+        status: 'SENT',
+        providerMessageId: 'w1',
+      });
+      expect(await service.processScheduled(TENANT, ID)).toEqual({
+        status: 'sent',
+        providerRef: 'w1',
+      });
     });
   });
 

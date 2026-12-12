@@ -45,6 +45,9 @@ import {
 } from '@nestjs/swagger';
 
 import { TenantService } from './tenant.service';
+import { TenantSettingsViewService } from './tenant-settings-view.service';
+import { TenantSpecialtiesService } from './tenant-specialties.service';
+import { ReplaceTenantSpecialtiesDto } from './dto/replace-tenant-specialties.dto';
 import { TenantVerificationService } from './tenant-verification.service';
 import { CreateTenantDto } from './dto/create-tenant.dto';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
@@ -125,7 +128,8 @@ const S_SETTINGS = {
       type: 'number',
       example: 360,
       deprecated: true,
-      description: 'Deprecated — stored but has no effect: nothing sends a message on this delay. Post-visit review requests use reviewRequestDelayMinutes.',
+      description:
+        'Deprecated — stored but has no effect: nothing sends a message on this delay. Post-visit review requests use reviewRequestDelayMinutes.',
     },
     reviewRequestDelayMinutes: {
       type: 'array',
@@ -263,6 +267,8 @@ export class TenantController {
     private readonly targetsService: TenantTargetsService,
     private readonly logos: TenantLogoService,
     private readonly storage: StorageService,
+    private readonly settingsView: TenantSettingsViewService,
+    private readonly specialties: TenantSpecialtiesService,
   ) {}
 
   // ─────────────────────────── Platform admin ────────────────────────────── //
@@ -446,6 +452,41 @@ Updates the mutable profile fields of the caller's own clinic.
   }
 
   @ApiOperation({
+    summary: "My clinic's marketplace specialties (self-service)",
+    description:
+      "Any authenticated tenant user; always the caller's own clinic. The active specialty catalogue with this clinic's selection (`selected`), and which entries were set by ZiyaraTech (`locked`, not removable by the clinic).",
+  })
+  @ApiOkResponse({ description: 'Specialty catalogue with the selection.' })
+  @Get('me/specialties')
+  mySpecialties() {
+    return this.specialties.list(this.ctx.requireTenantId());
+  }
+
+  @ApiOperation({
+    summary: "Set my clinic's marketplace specialties (owner self-service)",
+    description:
+      "Owner only. Replaces the clinic's own selection (an entry set by ZiyaraTech stays). Drives the public specialty filter and the listing readiness item `SPECIALTY`; an approved listing is flagged for re-check. 422 for an unknown or retired specialty.",
+  })
+  @ApiOkResponse({ description: 'Specialty catalogue with the new selection.' })
+  @ApiBadRequestResponse({ description: 'Validation failed.', schema: S_ERROR })
+  @ApiForbiddenResponse({
+    description: 'Caller is not the clinic `owner`.',
+    schema: S_ERROR,
+  })
+  @Put('me/specialties')
+  @Roles(ROLE.OWNER)
+  setMySpecialties(
+    @Body() dto: ReplaceTenantSpecialtiesDto,
+    @CurrentUser('id') actorId: string,
+  ) {
+    return this.specialties.replace(
+      this.ctx.requireTenantId(),
+      dto.specialtyIds,
+      actorId,
+    );
+  }
+
+  @ApiOperation({
     summary: "Upload / replace my clinic's logo (owner self-service)",
     description:
       'Owner only. `multipart/form-data` with an image under `file` (PNG, JPEG or WEBP, max 2 MB, 64-4096 px per side). ' +
@@ -544,8 +585,12 @@ and \`feedback_delay_minutes\` are still returned but have no effect.
     schema: S_ERROR,
   })
   @Get('me/settings')
-  mySettings() {
-    return this.tenantService.getSettings(this.ctx.requireTenantId());
+  async mySettings() {
+    const tenantId = this.ctx.requireTenantId();
+    return this.settingsView.view(
+      tenantId,
+      await this.tenantService.getSettings(tenantId),
+    );
   }
 
   @ApiOperation({
@@ -588,14 +633,15 @@ current values.
   })
   @Patch('me/settings')
   @Roles(ROLE.OWNER, ROLE.MANAGER)
-  updateMySettings(
+  async updateMySettings(
     @Body() dto: UpdateTenantSettingsDto,
     @CurrentUser('id') actorId: string,
   ) {
-    return this.tenantService.updateSettings(
-      this.ctx.requireTenantId(),
-      dto,
-      actorId,
+    const tenantId = this.ctx.requireTenantId();
+    // The same view as GET: the dashboard seeds its cache from this response.
+    return this.settingsView.view(
+      tenantId,
+      await this.tenantService.updateSettings(tenantId, dto, actorId),
     );
   }
 

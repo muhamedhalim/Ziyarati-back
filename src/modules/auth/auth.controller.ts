@@ -28,7 +28,11 @@ import {
 } from '@nestjs/swagger';
 
 import { Throttle } from '@nestjs/throttler';
-import { LOGIN_THROTTLE, REFRESH_THROTTLE } from './auth-abuse.constants';
+import {
+  CHANGE_PASSWORD_THROTTLE,
+  LOGIN_THROTTLE,
+  REFRESH_THROTTLE,
+} from './auth-abuse.constants';
 import { AuthService, TokenContext, isMfaPending } from './auth.service';
 import { RegisterOwnerDto } from './dto/register-owner.dto';
 import { RegisterUserDto } from './dto/register-user.dto';
@@ -591,6 +595,7 @@ super-admin).
     schema: S_ERROR,
   })
   @AllowPasswordChangePending()
+  @Throttle(CHANGE_PASSWORD_THROTTLE)
   @Post('change-password')
   @HttpCode(HttpStatus.NO_CONTENT)
   changePassword(

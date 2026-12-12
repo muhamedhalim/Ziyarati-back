@@ -237,6 +237,15 @@ const LIVE_INSURER_LINKS_FROM = `FROM nphies_tenant_payers tp
  * The clinic's marketplace listing (spec 022): description and cover for the public clinic page.
  * Alias `mpl` — the listing gate (`clinicIsMarketplaceApproved`) uses `cml` in its own subquery.
  */
+/**
+ * The currency a patient is shown — the one bookings are CHARGED in
+ * (`tenant_settings.currency`, read by `readBookingSettings`), falling back to
+ * the tenant default only when the setting is blank. Before (settings audit
+ * 2026-12-11, T-11) the public pages showed `tenants.default_currency` while
+ * the booking charged `tenant_settings.currency`. Requires `t` + `ts`.
+ */
+const CLINIC_CURRENCY_SQL = `COALESCE(NULLIF(btrim(ts.currency), ''), t.default_currency)`;
+
 const MARKETPLACE_PROFILE_JOIN = `LEFT JOIN clinic_marketplace_listings mpl ON mpl.tenant_id = t.id`;
 const MARKETPLACE_PROFILE_COLUMNS = `mpl.status AS listing_status, mpl.description_ar, mpl.description_en, mpl.cover_storage_key`;
 
@@ -700,12 +709,12 @@ export class PublicDiscoveryService {
 
     const tenantRows = await this.dataSource.query(
       isUuid(trimmed)
-        ? `SELECT t.id, t.name, t.slug, t.logo_url, t.default_currency, t.default_timezone, ${MARKETPLACE_PROFILE_COLUMNS}
+        ? `SELECT t.id, t.name, t.slug, t.logo_url, ${CLINIC_CURRENCY_SQL} AS default_currency, t.default_timezone, ${MARKETPLACE_PROFILE_COLUMNS}
              FROM tenants t
              LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
              ${MARKETPLACE_PROFILE_JOIN}
             WHERE t.id = $1::uuid AND ${eligibleClinic()}`
-        : `SELECT t.id, t.name, t.slug, t.logo_url, t.default_currency, t.default_timezone, ${MARKETPLACE_PROFILE_COLUMNS}
+        : `SELECT t.id, t.name, t.slug, t.logo_url, ${CLINIC_CURRENCY_SQL} AS default_currency, t.default_timezone, ${MARKETPLACE_PROFILE_COLUMNS}
              FROM tenants t
              LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
              ${MARKETPLACE_PROFILE_JOIN}
@@ -2133,7 +2142,7 @@ export class PublicDiscoveryService {
     const rows = await this.dataSource.query(
       `SELECT sp.id, sp.public_slug, ${providerIdentityColumns('sp')}, sp.bio, sp.avatar_storage_key,
               u.full_name, t.id AS tenant_id, t.name AS tenant_name, t.slug AS tenant_slug,
-              t.default_currency AS currency
+              ${CLINIC_CURRENCY_SQL} AS currency
          FROM staff_profiles sp
          JOIN users u ON u.id = sp.user_id
          JOIN tenants t ON t.id = sp."tenantId"
@@ -2267,7 +2276,7 @@ export class PublicDiscoveryService {
     const [rows, [{ total }]] = await Promise.all([
       this.dataSource.query(
         `SELECT s.id, s.public_slug, s.name, s.description, s.duration_minutes,
-                COALESCE(sp.price, ${effectivePriceSql('s')}) AS price, t.default_currency AS currency,
+                COALESCE(sp.price, ${effectivePriceSql('s')}) AS price, ${CLINIC_CURRENCY_SQL} AS currency,
                 t.name AS clinic_name, t.slug AS clinic_slug,
                 b.id AS branch_id, b.name AS branch_name
            FROM services s
@@ -2339,7 +2348,7 @@ export class PublicDiscoveryService {
               spec.slug AS specialty_slug, spec.name_ar AS specialty_name_ar,
               spec.name_en AS specialty_name_en,
               t.id AS tenant_id, t.name AS tenant_name, t.slug AS tenant_slug,
-              t.default_currency AS currency
+              ${CLINIC_CURRENCY_SQL} AS currency
          FROM services s
          JOIN tenants t ON t.id = s."tenantId"
          LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id

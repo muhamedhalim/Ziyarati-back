@@ -44,6 +44,7 @@ import type {
   MetaWebhookMessage,
 } from './webhooks/whatsapp-webhook.types';
 import { VisitFeedbackService } from './visit-feedback.service';
+import { WhatsappAfterHoursReplyService } from './whatsapp-after-hours-reply.service';
 
 const PG_UNIQUE_VIOLATION = '23505';
 
@@ -195,6 +196,13 @@ export class WhatsappInboundAiService {
      */
     @Optional()
     private readonly visitFeedback?: VisitFeedbackService,
+    /**
+     * Settings audit 2026-12-11 (T-02): the clinic's optional after-hours text,
+     * for a message the AI may not answer only because the clinic is closed.
+     * Optional for the same reason as `visitFeedback`.
+     */
+    @Optional()
+    private readonly afterHours?: WhatsappAfterHoursReplyService,
   ) {}
 
   /**
@@ -631,6 +639,14 @@ export class WhatsappInboundAiService {
     );
     if (!decision.allowed) {
       await this.recordSuppressed(tenantId, item, decision.reason);
+      if (decision.reason === AI_POLICY_REASON.OUTSIDE_ALLOWED_HOURS) {
+        await this.afterHours?.maybeReply(tenantId, {
+          conversationId: item.conversationId,
+          to: item.waId,
+          accountId: item.accountId,
+          subject: this.subjectOf(item),
+        });
+      }
       return;
     }
 

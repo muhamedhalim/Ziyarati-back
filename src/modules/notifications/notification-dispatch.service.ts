@@ -81,6 +81,13 @@ const DUE_SKEW_MS = 30_000;
 /** A Settings reminder further than this from `start_at - lead` was not re-anchored. */
 const REMINDER_DRIFT_MS = 60_000;
 
+/** `review-request:{appointmentId}:{minutes}` → minutes; null for any other ref. */
+function reviewDelayFromSourceRef(sourceRef?: string | null): number | null {
+  if (!sourceRef?.startsWith('review-request:')) return null;
+  const value = Number(sourceRef.split(':').pop());
+  return Number.isFinite(value) ? value : null;
+}
+
 const NOTIF_RATE_PER_MIN = Number(process.env.NOTIF_RATE_PER_MIN ?? '120');
 const LOG_RETENTION_DAYS = Number(process.env.NOTIF_LOG_RETENTION_DAYS ?? '90');
 
@@ -202,6 +209,15 @@ export class NotificationDispatchService {
     // in an in-process event listener, which a crash or an error can skip.
     const reminderCheck = await this.checkReminder(notification, tenantId);
     if (reminderCheck) return reminderCheck;
+
+    // Settings audit 2026-12-11 (T-06): a Settings reminder or review request
+    // obeys the clinic's CURRENT switch, not the one at scheduling time —
+    // switching it (or that one lead time) off stops rows already queued.
+    const settingCheck = await this.checkClinicSettingStillOn(
+      notification,
+      tenantId,
+    );
+    if (settingCheck) return settingCheck;
 
     // A deactivated message template is the clinic saying "stop sending this";
     // rows scheduled before it was switched off obey it too.
@@ -953,6 +969,60 @@ export class NotificationDispatchService {
       leadMinutesFromReminderSourceRef(notification.source_ref) !== null ||
       notification.notification_rule?.rule_key === RULE_KEY.REMINDER_24H
     );
+  }
+
+  /**
+   * A Settings -> Reminders row (`appointment-reminder:{id}:{lead}`) or a
+   * post-visit review request (`review-request:{id}:{minutes}`) is sent only
+   * while the clinic still has that setting on for that lead/delay
+   * (`reminders_enabled` + `reminder_lead_minutes`, or
+   * `review_request_delay_minutes`). Otherwise CANCELLED with
+   * `SETTING_DISABLED`, never sent. `null` = fine to send (also when the
+   * settings cannot be read — the row behaves as it always did).
+   */
+  private async checkClinicSettingStillOn(
+    notification: ScheduledNotification,
+    tenantId: string,
+  ): Promise<DispatchOutcome | null> {
+    const lead = leadMinutesFromReminderSourceRef(notification.source_ref);
+    const reviewDelay = reviewDelayFromSourceRef(notification.source_ref);
+    if ((lead === null && reviewDelay === null) || !this.tenantSettings) {
+      return null;
+    }
+    let settings: TenantSetting | null;
+    try {
+      settings = await this.tenantSettings.findOne({
+        where: { tenant: { id: tenantId } },
+        select: {
+          id: true,
+          reminders_enabled: true,
+          reminder_lead_minutes: true,
+          review_request_delay_minutes: true,
+        },
+      });
+    } catch (err) {
+      this.logger.warn(
+        `could not read clinic settings for scheduled notification ${notification.id} — sending as scheduled: ${(err as Error)?.message}`,
+      );
+      return null;
+    }
+    const stillOn =
+      lead !== null
+        ? !!settings?.reminders_enabled &&
+          (settings.reminder_lead_minutes ?? []).includes(lead)
+        : (settings?.review_request_delay_minutes ?? []).includes(
+            reviewDelay as number,
+          );
+    if (stillOn) return null;
+    await this.scheduled.update(
+      { id: notification.id },
+      {
+        status: NOTIFICATION_STATUS.CANCELLED,
+        processing_at: null,
+        skip_reason: 'SETTING_DISABLED',
+      },
+    );
+    return { status: 'noop', reason: 'setting-disabled' };
   }
 
   private async checkReminder(

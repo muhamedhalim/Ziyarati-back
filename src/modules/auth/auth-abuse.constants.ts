@@ -73,6 +73,14 @@ export const LOGIN_THROTTLE = {
 export const REFRESH_THROTTLE = {
   default: { limit: relaxedLimit(60), ttl: 60_000 },
 };
+/**
+ * Settings audit 2026-12-11 (T-14): `POST /auth/change-password` re-checks the
+ * CURRENT password, so it is a credential endpoint too — bounded like login
+ * (a signed-in session must not be usable to guess the current password fast).
+ */
+export const CHANGE_PASSWORD_THROTTLE = {
+  default: { limit: relaxedLimit(10), ttl: 60_000 },
+};
 
 export function isTestEnvironment(): boolean {
   return process.env.NODE_ENV === 'test';

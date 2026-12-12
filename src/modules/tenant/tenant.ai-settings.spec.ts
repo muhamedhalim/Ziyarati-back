@@ -131,8 +131,12 @@ describe('TenantService.updateSettings — WhatsApp AI settings', () => {
       const other = build(stored());
       await other.service.updateSettings('t1', { currency: 'SAR' }, 'u1');
 
+      // No AI-switch record. (The currency change itself is covered by the
+      // generic `tenant.settings_updated` record — see its own describe.)
       expect(same.audit.record).not.toHaveBeenCalled();
-      expect(other.audit.record).not.toHaveBeenCalled();
+      expect(other.audit.record).not.toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'tenant.ai_assistant_toggled' }),
+      );
     });
   });
 
@@ -208,7 +212,9 @@ describe('TenantService.updateSettings — WhatsApp AI settings', () => {
         ai_schedule_mode: 'OUTSIDE_WORKING_HOURS',
         ai_assignment_mode: 'ASSIGNED_ONLY',
       });
-      expect(f.audit.record).not.toHaveBeenCalled();
+      expect(f.audit.record).not.toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'tenant.ai_policy_updated' }),
+      );
     });
 
     it('re-sending the current values is not a change: nothing audited', async () => {
@@ -233,6 +239,95 @@ describe('TenantService.updateSettings — WhatsApp AI settings', () => {
       );
 
       expect(f.access.assertAccess).not.toHaveBeenCalled();
+    });
+  });
+
+  // Settings audit 2026-12-11 (T-02 / D-1).
+  describe('aiAfterHoursMessage', () => {
+    it('is saved trimmed', async () => {
+      const f = build(stored());
+      await f.service.updateSettings(
+        't1',
+        { aiAfterHoursMessage: '  We are closed — back at 9.  ' },
+        'u1',
+      );
+      expect(f.saved[0]).toMatchObject({
+        ai_after_hours_message: 'We are closed — back at 9.',
+      });
+    });
+
+    it('blank or null removes it (stored as NULL), and omitting it keeps it', async () => {
+      const blank = build(stored({ ai_after_hours_message: 'old' }));
+      await blank.service.updateSettings(
+        't1',
+        { aiAfterHoursMessage: '   ' },
+        'u1',
+      );
+      expect(blank.saved[0]).toMatchObject({ ai_after_hours_message: null });
+
+      const nul = build(stored({ ai_after_hours_message: 'old' }));
+      await nul.service.updateSettings(
+        't1',
+        { aiAfterHoursMessage: null },
+        'u1',
+      );
+      expect(nul.saved[0]).toMatchObject({ ai_after_hours_message: null });
+
+      const kept = build(stored({ ai_after_hours_message: 'old' }));
+      await kept.service.updateSettings(
+        't1',
+        { aiHumanTakeoverMinutes: 5 },
+        'u1',
+      );
+      expect(kept.saved[0]).toMatchObject({ ai_after_hours_message: 'old' });
+    });
+  });
+
+  // Settings audit 2026-12-11 (T-13): every setting change leaves a trail.
+  describe('tenant.settings_updated audit', () => {
+    it('records only the columns that changed, with before and after', async () => {
+      const f = build(
+        stored({
+          payment_required: true,
+          cancellation_hours: 24,
+          currency: 'SAR',
+        }),
+      );
+      await f.service.updateSettings(
+        't1',
+        { paymentRequired: false, cancellationHours: 24, currency: 'SAR' },
+        'u1',
+      );
+      expect(f.audit.record).toHaveBeenCalledWith({
+        tenantId: 't1',
+        actorUserId: 'u1',
+        action: 'tenant.settings_updated',
+        entityType: 'tenant_settings',
+        entityId: 'ts-1',
+        before: { payment_required: true },
+        after: { payment_required: false },
+      });
+    });
+
+    it('compares arrays by value, so re-saving the same lead times records nothing', async () => {
+      const f = build(
+        stored({ reminders_enabled: true, reminder_lead_minutes: [1440, 60] }),
+      );
+      await f.service.updateSettings(
+        't1',
+        { remindersEnabled: true, reminderLeadMinutes: [1440, 60] },
+        'u1',
+      );
+      expect(f.audit.record).not.toHaveBeenCalled();
+    });
+
+    it('does not duplicate the dedicated AI records', async () => {
+      const f = build(stored({ bot_enabled: true }));
+      await f.service.updateSettings('t1', { botEnabled: false }, 'u1');
+      expect(f.audit.record).toHaveBeenCalledTimes(1);
+      expect(f.audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'tenant.ai_assistant_toggled' }),
+      );
     });
   });
 });

@@ -6,6 +6,7 @@ import { Conversation } from '../../entities/Conversations/Conversation';
 import { Customer } from '../../entities/CRM/Customer';
 import { AiConversation } from '../../entities/AI Agent/AiConversation';
 import { WhatsappAiHoursService } from './whatsapp-ai-hours.service';
+import { WhatsappAccountResolver } from './routing/whatsapp-account.resolver';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { MetricsService } from '../../metrics/metrics.service';
@@ -40,6 +41,7 @@ import {
  * reason:
  *   1. subscription / feature entitlement   → SUBSCRIPTION_DISABLED | FEATURE_DISABLED
  *   2. the clinic's own switch              → CLINIC_AI_DISABLED
+ *   2b. no number can deliver a reply       → NO_SENDABLE_NUMBER
  *   3. the patient is excluded              → PATIENT_AI_DISABLED
  *   4. staff paused this conversation       → CONVERSATION_AI_DISABLED
  *   5. a person owns the conversation       → HUMAN_TAKEOVER
@@ -79,6 +81,7 @@ export class WhatsappAiPolicyService {
     private readonly hours: WhatsappAiHoursService,
     private readonly metrics: MetricsService,
     private readonly ctx: TenantContextService,
+    private readonly accountResolver: WhatsappAccountResolver,
   ) {}
 
   async evaluate(
@@ -115,6 +118,13 @@ export class WhatsappAiPolicyService {
       const clinic = await this.readClinicSettings(tenantId);
       if (!clinic.botEnabled) {
         return { allowed: false, reason: AI_POLICY_REASON.CLINIC_AI_DISABLED };
+      }
+
+      // Settings audit 2026-12-11 (T-08): a reply goes out from the receiving
+      // number or, failing that, the clinic's default — with NO sendable number
+      // at all, the turn could only be paid for and never delivered.
+      if (!(await this.accountResolver.hasUsableAccount(tenantId))) {
+        return { allowed: false, reason: AI_POLICY_REASON.NO_SENDABLE_NUMBER };
       }
 
       // Fail closed: `null` (not omitted) means "stored, but no thread". Every

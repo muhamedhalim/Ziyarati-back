@@ -4,6 +4,8 @@ import request from 'supertest';
 import { Readable } from 'stream';
 
 import { TenantController } from './tenant.controller';
+import { TenantSettingsViewService } from './tenant-settings-view.service';
+import { TenantSpecialtiesService } from './tenant-specialties.service';
 import { TenantService } from './tenant.service';
 import { TenantVerificationService } from './tenant-verification.service';
 import { TenantTargetsService } from './tenant-targets.service';
@@ -57,6 +59,8 @@ describe('clinic logo over HTTP (real multer, real controller)', () => {
         { provide: TenantService, useValue: {} },
         { provide: TenantVerificationService, useValue: {} },
         { provide: TenantTargetsService, useValue: {} },
+        { provide: TenantSettingsViewService, useValue: {} },
+        { provide: TenantSpecialtiesService, useValue: {} },
         {
           provide: TenantContextService,
           useValue: { requireTenantId: () => TENANT },

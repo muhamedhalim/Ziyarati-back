@@ -33,7 +33,9 @@ describe('StaffScheduleService.getAvailability', () => {
   let branchUsers: MockRepository;
   let scheduleQb: MockQueryBuilder;
 
-  const openBranchHours = [{ start_time: '09:00:00', end_time: '17:00:00' }];
+  const openBranchHours = [
+    { day_of_week: 0, start_time: '09:00:00', end_time: '17:00:00' },
+  ];
 
   const liveStaff = (id: string, overrides: Partial<StaffProfile> = {}) =>
     ({
@@ -130,7 +132,12 @@ describe('StaffScheduleService.getAvailability', () => {
 
   it('returns open:false without querying schedules when the branch has an EXPLICIT closed row for that day', async () => {
     workingHours.find.mockResolvedValueOnce([
-      { start_time: '00:00:00', end_time: '00:00:00', is_closed: true },
+      {
+        day_of_week: 0,
+        start_time: '00:00:00',
+        end_time: '00:00:00',
+        is_closed: true,
+      },
     ]);
 
     const result = await service.getAvailability(TENANT, BRANCH, DATE);
@@ -145,13 +152,40 @@ describe('StaffScheduleService.getAvailability', () => {
     expect(schedules.createQueryBuilder).not.toHaveBeenCalled();
   });
 
+  // Settings audit 2026-12-11 (T-01): one rule with the WhatsApp AI schedule —
+  // once the branch lists ANY hours, a weekday it did not list is CLOSED.
+  it('treats an UNLISTED weekday as closed once the branch has hours on other days', async () => {
+    workingHours.find.mockResolvedValueOnce([
+      {
+        day_of_week: 1,
+        start_time: '09:00:00',
+        end_time: '17:00:00',
+        is_closed: false,
+      },
+    ]);
+
+    const result = await service.getAvailability(TENANT, BRANCH, DATE);
+
+    expect(result).toMatchObject({ open: false, staff: [] });
+    expect(schedules.createQueryBuilder).not.toHaveBeenCalled();
+  });
+
+  it('reads every working-hours row of the branch, tenant-scoped (configured-ness depends on the other days)', async () => {
+    await service.branchOpenWindows(TENANT, BRANCH, 0);
+    expect(workingHours.find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { branch: { id: BRANCH }, tenant: { id: TENANT } },
+      }),
+    );
+  });
+
   // Regression guard for the reported bug: an employee with a recorded
   // Sunday schedule showed "No available times" because `Branch.create()`
   // never seeds `WorkingHour` rows — a branch starts with NONE configured,
   // for any day. The absence of a row must mean "branch hours not
   // configured for this day" (no additional constraint), never "closed" —
   // only an explicit `is_closed: true` row is a real closure.
-  it('does NOT treat a day with NO WorkingHour rows at all as closed — the staff\'s own schedule still governs (the reported bug)', async () => {
+  it("does NOT treat a day with NO WorkingHour rows at all as closed — the staff's own schedule still governs (the reported bug)", async () => {
     workingHours.find.mockResolvedValueOnce([]); // nothing configured for Sunday, at all
     scheduleQb.getMany.mockResolvedValueOnce([
       {
@@ -174,12 +208,19 @@ describe('StaffScheduleService.getAvailability', () => {
         windows: [{ start: '09:00', end: '13:00' }],
       },
     ]);
-    expect((result as { branchHoursConfigured: boolean }).branchHoursConfigured).toBe(false);
+    expect(
+      (result as { branchHoursConfigured: boolean }).branchHoursConfigured,
+    ).toBe(false);
   });
 
-  it('still clips staff hours to the branch\'s ACTUAL configured open windows when hours ARE set for the day', async () => {
+  it("still clips staff hours to the branch's ACTUAL configured open windows when hours ARE set for the day", async () => {
     workingHours.find.mockResolvedValueOnce([
-      { start_time: '09:00:00', end_time: '11:00:00', is_closed: false },
+      {
+        day_of_week: 0,
+        start_time: '09:00:00',
+        end_time: '11:00:00',
+        is_closed: false,
+      },
     ]);
     scheduleQb.getMany.mockResolvedValueOnce([
       {
@@ -201,7 +242,9 @@ describe('StaffScheduleService.getAvailability', () => {
         windows: [{ start: '09:00', end: '11:00' }],
       },
     ]);
-    expect((result as { branchHoursConfigured: boolean }).branchHoursConfigured).toBe(true);
+    expect(
+      (result as { branchHoursConfigured: boolean }).branchHoursConfigured,
+    ).toBe(true);
   });
 
   it('throws NOT_FOUND for an invalid/foreign branch instead of crashing', async () => {
@@ -467,7 +510,9 @@ describe('StaffScheduleService.createSchedule / updateSchedule — branch assign
 
     it('allows a second, non-overlapping shift on the same day (08–12 then 16–20)', async () => {
       noBranchAssignment();
-      schedules.find.mockResolvedValue([existing('s1', '08:00:00', '12:00:00')]);
+      schedules.find.mockResolvedValue([
+        existing('s1', '08:00:00', '12:00:00'),
+      ]);
       await expect(
         service.createSchedule(TENANT, STAFF_ID, {
           ...dto,
@@ -480,7 +525,9 @@ describe('StaffScheduleService.createSchedule / updateSchedule — branch assign
 
     it('allows back-to-back shifts (12:00 end / 12:00 start) — half-open ranges', async () => {
       noBranchAssignment();
-      schedules.find.mockResolvedValue([existing('s1', '08:00:00', '12:00:00')]);
+      schedules.find.mockResolvedValue([
+        existing('s1', '08:00:00', '12:00:00'),
+      ]);
       await expect(
         service.createSchedule(TENANT, STAFF_ID, {
           ...dto,
@@ -492,7 +539,9 @@ describe('StaffScheduleService.createSchedule / updateSchedule — branch assign
 
     it('rejects an overlapping shift with 409 and names the conflicting row', async () => {
       noBranchAssignment();
-      schedules.find.mockResolvedValue([existing('s1', '08:00:00', '12:00:00')]);
+      schedules.find.mockResolvedValue([
+        existing('s1', '08:00:00', '12:00:00'),
+      ]);
       await expect(
         service.createSchedule(TENANT, STAFF_ID, {
           ...dto,
@@ -530,7 +579,9 @@ describe('StaffScheduleService.createSchedule / updateSchedule — branch assign
         is_active: true,
       });
       // The overlap query already excludes `s2` (Not(id)); only the sibling remains.
-      schedules.find.mockResolvedValue([existing('s1', '08:00:00', '12:00:00')]);
+      schedules.find.mockResolvedValue([
+        existing('s1', '08:00:00', '12:00:00'),
+      ]);
 
       await expect(
         service.updateSchedule(TENANT, STAFF_ID, 's2', { endTime: '21:00' }),
@@ -539,7 +590,9 @@ describe('StaffScheduleService.createSchedule / updateSchedule — branch assign
       const where = schedules.find.mock.calls[0][0].where;
       expect(where.id).toBeDefined(); // Not(scheduleId)
 
-      schedules.find.mockResolvedValue([existing('s1', '08:00:00', '12:00:00')]);
+      schedules.find.mockResolvedValue([
+        existing('s1', '08:00:00', '12:00:00'),
+      ]);
       await expect(
         service.updateSchedule(TENANT, STAFF_ID, 's2', { startTime: '11:00' }),
       ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });

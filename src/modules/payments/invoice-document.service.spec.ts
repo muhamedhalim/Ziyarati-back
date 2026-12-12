@@ -7,9 +7,13 @@ import { Invoice } from '../../entities/Payments/Invoice';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { InvoiceSource, InvoiceStatus } from '../../entities/enums';
 import { ErrorCode } from '../../common/errors';
+import { InvoiceTemplate } from '../documents/templates/invoice.template';
+import { TenantTaxProfileVersion } from '../../entities/Payments/TenantTaxProfileVersion';
 import {
+  createMockEntityManager,
   createMockRepository,
   createMockQueryBuilder,
+  MockEntityManager,
   MockRepository,
 } from '../../../test/utils/mock-factories';
 
@@ -25,6 +29,8 @@ describe('InvoiceDocumentService (T091 — FR-I002, FR-I005, FR-I007, FR-I008)',
   let invoices: MockRepository;
   let tenantSettings: MockRepository;
   let itemsService: { listForInvoice: jest.Mock };
+  let manager: MockEntityManager;
+  let taxVersions: MockRepository;
 
   const finalizedInvoice = (overrides: Record<string, unknown> = {}) => ({
     id: 'inv-1',
@@ -55,6 +61,11 @@ describe('InvoiceDocumentService (T091 — FR-I002, FR-I005, FR-I007, FR-I008)',
     invoices = createMockRepository();
     tenantSettings = createMockRepository();
     itemsService = { listForInvoice: jest.fn().mockResolvedValue([]) };
+    taxVersions = createMockRepository();
+    manager = createMockEntityManager(
+      new Map([[TenantTaxProfileVersion, taxVersions]]),
+    );
+    (invoices as unknown as { manager: unknown }).manager = manager;
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -239,7 +250,7 @@ describe('InvoiceDocumentService (T091 — FR-I002, FR-I005, FR-I007, FR-I008)',
           collected_by_name: 'Reception',
         },
       ]);
-    (invoices as unknown as { manager: unknown }).manager = { query };
+    manager.query = query;
 
     const data = await service.buildDocumentData(TENANT, 'inv-1');
 
@@ -269,5 +280,111 @@ describe('InvoiceDocumentService (T091 — FR-I002, FR-I005, FR-I007, FR-I008)',
     );
     const data = await service.buildDocumentData(TENANT, 'inv-1');
     expect(data.patient).toBeNull();
+  });
+
+  describe('legal identity comes from the Tax Profile (settings audit T-09)', () => {
+    const version = (overrides: Record<string, unknown> = {}) => ({
+      id: 'tpv-1',
+      legal_name_ar: 'شركة زياراتي الطبية',
+      legal_name_en: 'Ziyarati Medical Company',
+      cr_number: '1010123456',
+      ...overrides,
+    });
+
+    it('a non-VAT invoice prints the Tax Profile version saved at or before its issue time', async () => {
+      invoices.findOne.mockResolvedValueOnce(finalizedInvoice());
+      taxVersions.findOne.mockResolvedValueOnce(version());
+
+      const data = await service.buildDocumentData(TENANT, 'inv-1');
+
+      expect(data.clinic.legalName).toBe('شركة زياراتي الطبية');
+      expect(data.clinic.registrationNumber).toBe('1010123456');
+      const query = taxVersions.findOne.mock.calls[0][0];
+      expect(query.where.tenantId).toBe(TENANT);
+      // LessThanOrEqual(issued_at): the newest version in force at issue, never a later one.
+      expect(query.where.created_at.type).toBe('lessThanOrEqual');
+      expect(query.where.created_at.value).toEqual(
+        new Date('2026-01-15T00:00:00.000Z'),
+      );
+      expect(query.order).toEqual({ created_at: 'DESC' });
+    });
+
+    it('prints the English registered name when the clinic documents are in English', async () => {
+      invoices.findOne.mockResolvedValueOnce(finalizedInvoice());
+      tenantSettings.findOne.mockResolvedValueOnce({ default_language: 'en' });
+      taxVersions.findOne.mockResolvedValueOnce(version());
+
+      const data = await service.buildDocumentData(TENANT, 'inv-1');
+
+      expect(data.clinic.legalName).toBe('Ziyarati Medical Company');
+    });
+
+    it('an invoice issued under a frozen version reads THAT version, not the latest', async () => {
+      invoices.findOne.mockResolvedValueOnce(
+        finalizedInvoice({ tax_profile_version_id: 'tpv-old' }),
+      );
+      taxVersions.findOne.mockImplementation(
+        async (q: { where: { id?: string } }) =>
+          q.where.id === 'tpv-old'
+            ? version({ id: 'tpv-old', cr_number: '1010000001' })
+            : null,
+      );
+      // loadDocumentTax reads the seller block and the buyer snapshot.
+      (
+        taxVersions as MockRepository & { findOneOrFail?: jest.Mock }
+      ).findOneOrFail = jest
+        .fn()
+        .mockResolvedValue(
+          version({ id: 'tpv-old', vat_number: '300000000000003' }),
+        );
+
+      const data = await service.buildDocumentData(TENANT, 'inv-1');
+
+      expect(data.clinic.registrationNumber).toBe('1010000001');
+      expect(taxVersions.findOne).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'tpv-old', tenantId: TENANT } }),
+      );
+    });
+
+    it('falls back to the Profile value only for a field the Tax Profile leaves empty', async () => {
+      invoices.findOne.mockResolvedValueOnce(finalizedInvoice());
+      taxVersions.findOne.mockResolvedValueOnce(
+        version({
+          legal_name_ar: null,
+          legal_name_en: null,
+          cr_number: '1010123456',
+        }),
+      );
+
+      const data = await service.buildDocumentData(TENANT, 'inv-1');
+
+      expect(data.clinic.legalName).toBe('Ziyarati Medical Co.');
+      expect(data.clinic.registrationNumber).toBe('1010123456');
+    });
+
+    it('the rendered invoice prints the Tax Profile identity, not a stale Profile copy', async () => {
+      invoices.findOne.mockResolvedValueOnce(finalizedInvoice());
+      taxVersions.findOne.mockResolvedValueOnce(version());
+
+      const data = await service.buildDocumentData(TENANT, 'inv-1');
+      const printed = JSON.stringify(
+        new InvoiceTemplate().toBlocks(data, 'ar'),
+      );
+
+      expect(printed).toContain('شركة زياراتي الطبية');
+      expect(printed).toContain('1010123456');
+      expect(printed).not.toContain('Ziyarati Medical Co.');
+      expect(printed).not.toContain('CR-12345');
+    });
+
+    it('with no Tax Profile at issue time it keeps the existing Profile fallback', async () => {
+      invoices.findOne.mockResolvedValueOnce(finalizedInvoice());
+      taxVersions.findOne.mockResolvedValueOnce(null);
+
+      const data = await service.buildDocumentData(TENANT, 'inv-1');
+
+      expect(data.clinic.legalName).toBe('Ziyarati Medical Co.');
+      expect(data.clinic.registrationNumber).toBe('CR-12345');
+    });
   });
 });

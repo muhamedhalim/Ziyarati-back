@@ -52,6 +52,7 @@ import {
   zonedHhmmToUtc,
   zonedYmd,
 } from './timezone.util';
+import { MINUTES_PER_DAY, weekdayOfYmd } from './branch-hours';
 
 /** S8 abuse control — see {@link AvailabilityService.publicWindows}. */
 export const PUBLIC_AVAILABILITY_HORIZON_DAYS = 14;
@@ -884,6 +885,7 @@ export class AvailabilityService {
       positive,
       enforceWhenUndefined,
       staffHasSchedule,
+      branchBound,
     ] = await Promise.all([
       this.holidayService.findForDate(tenantId, branchId, dateStr),
       this.blockedService.findOverlapping(
@@ -910,6 +912,7 @@ export class AvailabilityService {
       ),
       this.enforceWorkingHours(tenantId, opts.manager),
       this.staffSchedule.hasAnySchedule(tenantId, staffId),
+      this.branchOpenIntervals(tenantId, branchId, dateStr, zone, dayEnd),
     ]);
 
     const holiday = holidays.length > 0;
@@ -917,6 +920,7 @@ export class AvailabilityService {
     const occupied = occupying.length > 0;
 
     let outsideAvailability = false;
+    let outsideBranchHours = false;
     if (positive.length > 0) {
       outsideAvailability =
         subtractIntervals({ start, end }, positive).length > 0;
@@ -932,6 +936,16 @@ export class AvailabilityService {
       // member — see `hasAnySchedule`. A staff member with no schedule at all
       // keeps the original unrestricted default.
       outsideAvailability = true;
+    } else if (branchBound !== null) {
+      // A staff member with no schedule at all, at a clinic that does not
+      // enforce working hours: no PERSONAL constraint — but the BRANCH's own
+      // published hours still bound every booking (settings audit 2026-12-11,
+      // T-01). Before, such a person could be booked at 03:00 on a day the
+      // branch is closed. A branch with no hours configured (`null`) still
+      // imposes nothing.
+      outsideBranchHours =
+        subtractIntervals({ start, end }, branchBound).length > 0;
+      outsideAvailability = outsideBranchHours;
     }
     // GAP-05: the public channel is only ever OFFERED the next
     // PUBLIC_AVAILABILITY_HORIZON_DAYS days; a hand-crafted start beyond that is
@@ -974,7 +988,9 @@ export class AvailabilityService {
     if (outsideAvailability) {
       add(
         BookabilityReason.OUTSIDE_WORKING_HOURS,
-        "the window is outside the staff member's working availability",
+        outsideBranchHours
+          ? "the window is outside the branch's opening hours"
+          : "the window is outside the staff member's working availability",
       );
     }
 
@@ -1025,6 +1041,35 @@ export class AvailabilityService {
   }
 
   // ──────────────────────────── Private helpers ──────────────────────────── //
+
+  /**
+   * The branch's open windows on the local `dateStr` as absolute intervals, or
+   * `null` when the branch has no working hours configured at all — the shared
+   * rule in `branch-hours.ts` (an unlisted or closed day is `[]`).
+   */
+  private async branchOpenIntervals(
+    tenantId: string,
+    branchId: string,
+    dateStr: string,
+    zone: string,
+    dayEnd: Date,
+  ): Promise<Interval[] | null> {
+    const windows = await this.staffSchedule.branchOpenWindows(
+      tenantId,
+      branchId,
+      weekdayOfYmd(dateStr),
+    );
+    if (windows === null) return null;
+    const hhmm = (m: number) =>
+      `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+    return windows.map((w) => ({
+      start: zonedHhmmToUtc(dateStr, hhmm(w.start), zone),
+      end:
+        w.end >= MINUTES_PER_DAY
+          ? dayEnd
+          : zonedHhmmToUtc(dateStr, hhmm(w.end), zone),
+    }));
+  }
 
   /** POSITIVE availability = recurring (StaffSchedule ∩ WorkingHour) ∪ CalendarSlots. */
   private async computePositiveWindows(

@@ -22,6 +22,9 @@ import { BranchService } from './branch.service';
 import { BranchCityService } from './branch-city.service';
 import { TenantVerificationService } from './tenant-verification.service';
 import { TenantLogoService } from './tenant-logo.service';
+import { TenantSettingsViewService } from './tenant-settings-view.service';
+import { TenantSpecialtiesService } from './tenant-specialties.service';
+import { PaymentsCoreModule } from '../payments/payments-core.module';
 
 import { TenantController } from './tenant.controller';
 import { BranchController } from './branch.controller';
@@ -73,6 +76,9 @@ import { ActivityLogModule } from '../activity-log/activity-log.module';
     ActivityLogModule,
     // Branch-scope authority for the per-branch targets.
     BranchScopeModule,
+    // The booking's own "can this clinic take an online payment?" answer, shown
+    // next to the "payment required" setting (settings audit 2026-12-11, T-07).
+    PaymentsCoreModule,
   ],
   controllers: [
     TenantController,
@@ -88,6 +94,8 @@ import { ActivityLogModule } from '../activity-log/activity-log.module';
     BranchCityService,
     TenantVerificationService,
     TenantLogoService,
+    TenantSettingsViewService,
+    TenantSpecialtiesService,
   ],
   exports: [TenantService, BranchService, TenantVerificationService],
 })

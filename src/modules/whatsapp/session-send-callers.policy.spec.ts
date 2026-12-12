@@ -17,6 +17,9 @@ const SRC = join(__dirname, '..', '..');
 
 const POLICY: Record<string, { kind: 'reply' | 'initiated'; mustContain?: string }> = {
   'modules/whatsapp/whatsapp-inbound-ai.service.ts': { kind: 'reply' },
+  // The clinic's after-hours text answers the message the patient just sent
+  // (settings audit 2026-12-11, T-02) — a reply inside the service window.
+  'modules/whatsapp/whatsapp-after-hours-reply.service.ts': { kind: 'reply' },
   'modules/ai-realtime/agent-whatsapp-dispatcher.service.ts': { kind: 'reply' },
   'modules/workflow/workflow-action.executor.ts': {
     kind: 'initiated',

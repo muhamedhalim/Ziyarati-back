@@ -38,6 +38,12 @@ export const AI_POLICY_REASON = {
    * silent rather than answer past a pause it cannot see.
    */
   NO_CONVERSATION: 'NO_CONVERSATION',
+  /**
+   * The clinic has no WhatsApp number that can send right now (every number is
+   * disconnected, expired, unregistered or switched off). The message is stored;
+   * the AI is not run, because its answer could never be delivered.
+   */
+  NO_SENDABLE_NUMBER: 'NO_SENDABLE_NUMBER',
   /** A setting the decision depends on could not be read — fails closed. */
   POLICY_READ_FAILED: 'POLICY_READ_FAILED',
 } as const;

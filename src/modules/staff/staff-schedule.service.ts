@@ -16,6 +16,10 @@ import { CreateScheduleDto } from './dto/create-schedule.dto';
 import { UpdateScheduleDto } from './dto/update-schedule.dto';
 import { CreateWorkingHoursDto } from './dto/create-working-hours.dto';
 import { UpdateWorkingHoursDto } from './dto/update-working-hours.dto';
+import {
+  MinuteWindow,
+  branchOpenWindowsForWeekday,
+} from '../scheduling/branch-hours';
 
 const MINUTES_PER_DAY = 24 * 60;
 
@@ -317,40 +321,19 @@ export class StaffScheduleService {
     // `dateStr` is the branch's LOCAL calendar date — see `weekdayOf`.
     const dayOfWeek = weekdayOf(dateStr); // 0=Sun … 6=Sat
 
-    // 1) Is the branch open that day?
-    //
-    // `Branch.create()` never seeds default `WorkingHour` rows — a clinic
-    // starts with NONE configured, for ANY day, until an admin explicitly
-    // visits Branches → Working Hours. That means "no WorkingHour row for
-    // this day" is an extremely common, entirely normal state — most clinics
-    // set up staff schedules first — and it must NOT be conflated with "the
-    // branch is explicitly closed", or a correctly-scheduled staff member
-    // would show zero availability on their own working day for a reason
-    // that has nothing to do with them. Only an explicit `is_closed: true`
-    // row is a real closure; the absence of any row for the day means
-    // "branch hours aren't configured for this day", so the branch imposes
-    // no additional constraint and the staff member's own schedule alone
-    // defines the bookable window (still gated by every other check below —
-    // is_available_for_booking, time off, blocked slots, existing bookings).
-    const allBranchHours = await this.workingHours.find({
-      where: { branch: { id: branchId }, tenant: { id: tenantId }, day_of_week: dayOfWeek },
-    });
-    const explicitlyClosed = allBranchHours.some((w) => w.is_closed);
-    if (explicitlyClosed) {
+    // 1) Is the branch open that day? — the ONE shared rule
+    // (`scheduling/branch-hours.ts`), the same one the WhatsApp AI schedule
+    // reads: a branch with NO hours configured imposes no constraint (a single
+    // all-day window, so the staff member's own hours pass through untouched);
+    // once it lists any hours, only the listed windows are open and an unlisted
+    // weekday — like an explicit `is_closed` row — is CLOSED.
+    const openWindows = await this.branchOpenWindows(tenantId, branchId, dayOfWeek);
+    if (openWindows !== null && openWindows.length === 0) {
       return { date: dateStr, branchId, dayOfWeek, open: false, staff: [] };
     }
-    const branchHours = allBranchHours.filter((w) => !w.is_closed);
-    const branchHoursConfigured = branchHours.length > 0;
-    // Unconfigured ⇒ a single all-day window, so intersecting a staff slot
-    // against it below is a no-op and the staff's own hours pass through
-    // untouched. Configured ⇒ the real, admin-set open windows, exactly as
-    // before.
-    const openWindows = branchHoursConfigured
-      ? branchHours.map((w) => ({
-          start: toMinutes(w.start_time),
-          end: toMinutes(w.end_time),
-        }))
-      : [{ start: 0, end: MINUTES_PER_DAY }];
+    const branchHoursConfigured = openWindows !== null;
+    const windowsToIntersect: MinuteWindow[] =
+      openWindows ?? [{ start: 0, end: MINUTES_PER_DAY }];
 
     // 2) Active staff schedules at this branch/day.
     //
@@ -428,7 +411,7 @@ export class StaffScheduleService {
       const sEnd = toMinutes(slot.end_time);
 
       const windows: { start: string; end: string }[] = [];
-      for (const w of openWindows) {
+      for (const w of windowsToIntersect) {
         const start = Math.max(sStart, w.start);
         const end = Math.min(sEnd, w.end);
         if (start < end) windows.push({ start: toHHMM(start), end: toHHMM(end) });
@@ -457,12 +440,37 @@ export class StaffScheduleService {
       // all-day window) when none exist for this day, so a caller can tell
       // "the branch imposed no constraint because nobody configured it"
       // apart from "the branch is open all day by design".
-      branchHours: branchHoursConfigured
-        ? openWindows.map((w) => ({ start: toHHMM(w.start), end: toHHMM(w.end) }))
-        : [],
+      branchHours: (openWindows ?? []).map((w) => ({
+        start: toHHMM(w.start),
+        end: toHHMM(w.end),
+      })),
       branchHoursConfigured,
       staff: [...byStaff.values()],
     };
+  }
+
+  /**
+   * The branch's open windows (local minutes) on `dayOfWeek`, or `null` when the
+   * branch has no working hours configured at all — see `branch-hours.ts`.
+   * Reads every row of the branch (a week is a handful of rows): whether the
+   * branch is "configured" depends on its other days too.
+   */
+  async branchOpenWindows(
+    tenantId: string,
+    branchId: string,
+    dayOfWeek: number,
+  ): Promise<MinuteWindow[] | null> {
+    const rows = await this.workingHours.find({
+      where: { branch: { id: branchId }, tenant: { id: tenantId } },
+      select: {
+        id: true,
+        day_of_week: true,
+        start_time: true,
+        end_time: true,
+        is_closed: true,
+      },
+    });
+    return branchOpenWindowsForWeekday(rows ?? [], dayOfWeek);
   }
 
   // ──────────────────────────── Private helpers ──────────────────────────── //

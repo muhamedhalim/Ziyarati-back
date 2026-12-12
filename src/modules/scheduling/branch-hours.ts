@@ -1,0 +1,109 @@
+import { safeZone, zonedDayBoundsUtc, zonedYmd } from './timezone.util';
+
+/**
+ * THE meaning of a branch's `working_hours` rows — "when is this branch open?".
+ *
+ * Booking (`StaffScheduleService.getAvailability` → `AvailabilityService`) and
+ * the WhatsApp AI schedule (`WhatsappAiHoursService`) both read the same rows,
+ * and until this module existed they read them differently: booking treated a
+ * weekday with no row as "the branch imposes no constraint", the AI treated it
+ * as "closed". One rule now, in one place:
+ *
+ *  - NO rows at all for the branch → hours are NOT CONFIGURED (`null`): the
+ *    branch imposes no constraint and nothing can be judged from its hours.
+ *  - Rows exist → only the listed windows are open. A weekday with no open row
+ *    is CLOSED, and an explicit `is_closed` row closes its whole day.
+ *
+ * Holidays are a separate, harder rule (a holiday closes the day whatever the
+ * hours say); callers apply them with `holidayAppliesOn`.
+ */
+
+/** The slice of a `working_hours` row the rule needs. */
+export interface BranchHoursRow {
+  day_of_week: number; // 0 = Sunday … 6 = Saturday, in the branch's local calendar
+  start_time: string; // 'HH:MM[:SS]'
+  end_time: string;
+  is_closed: boolean;
+}
+
+/** A local open window, in minutes since the branch's local midnight. */
+export interface MinuteWindow {
+  start: number;
+  end: number;
+}
+
+export const MINUTES_PER_DAY = 24 * 60;
+
+export const hhmmToMinutes = (hhmm: string): number => {
+  const [h, m] = hhmm.slice(0, 5).split(':').map(Number);
+  return h * 60 + m;
+};
+
+/** A window whose end is not after its start crosses midnight (legacy rows). */
+const crossesMidnight = (r: BranchHoursRow): boolean =>
+  hhmmToMinutes(r.end_time) <= hhmmToMinutes(r.start_time);
+
+/**
+ * The open windows of `weekday` (local minutes), or `null` when the branch has
+ * no hours configured at all. `[]` = closed that day.
+ *
+ * An overnight window (22:00–02:00) contributes its own day's part here
+ * (22:00–24:00) and its tail to the next weekday (00:00–02:00).
+ */
+export function branchOpenWindowsForWeekday(
+  rows: readonly BranchHoursRow[],
+  weekday: number,
+): MinuteWindow[] | null {
+  if (rows.length === 0) return null;
+  if (rows.some((r) => r.day_of_week === weekday && r.is_closed)) return [];
+
+  const previous = (weekday + 6) % 7;
+  const windows: MinuteWindow[] = [];
+  for (const r of rows) {
+    if (r.is_closed) continue;
+    const start = hhmmToMinutes(r.start_time);
+    const end = hhmmToMinutes(r.end_time);
+    if (r.day_of_week === weekday) {
+      windows.push({ start, end: crossesMidnight(r) ? MINUTES_PER_DAY : end });
+    } else if (
+      r.day_of_week === previous &&
+      crossesMidnight(r) &&
+      end > 0 &&
+      // An explicit closed row on the previous day closes its overnight tail too.
+      !rows.some((x) => x.day_of_week === previous && x.is_closed)
+    ) {
+      windows.push({ start: 0, end });
+    }
+  }
+  return windows.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * Weekday (0=Sun … 6=Sat) of a 'YYYY-MM-DD' LOCAL calendar date, computed from
+ * the date parts alone (no instant, so no zone can shift it).
+ */
+export function weekdayOfYmd(ymd: string): number {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
+/**
+ * Is a branch open at `at`, judged in the BRANCH's own timezone?
+ *
+ *  - `null` — no hours configured, so open/closed cannot be judged.
+ *  - `true` / `false` — per {@link branchOpenWindowsForWeekday}.
+ */
+export function isOpenAt(
+  rows: readonly BranchHoursRow[],
+  timezone: string | null | undefined,
+  at: Date,
+): boolean | null {
+  if (rows.length === 0) return null;
+  const tz = safeZone(timezone);
+  const ymd = zonedYmd(at, tz);
+  const minute = Math.floor(
+    (at.getTime() - zonedDayBoundsUtc(ymd, tz).dayStart.getTime()) / 60_000,
+  );
+  const windows = branchOpenWindowsForWeekday(rows, weekdayOfYmd(ymd)) ?? [];
+  return windows.some((w) => minute >= w.start && minute < w.end);
+}

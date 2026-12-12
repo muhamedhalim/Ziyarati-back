@@ -100,6 +100,14 @@ export class Conversation {
   @Column({ type: 'timestamptz', nullable: true })
   ai_paused_until?: Date | null;
 
+  /**
+   * When the clinic's after-hours reply last went out on this conversation —
+   * the claim that keeps it to once per closed period (settings audit
+   * 2026-12-11, T-02). NULL = never sent.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  ai_after_hours_replied_at?: Date | null;
+
   /** When `ai_mode` last changed — shown in the conversation's AI status. */
   @Column({ type: 'timestamptz', nullable: true })
   ai_mode_changed_at?: Date | null;

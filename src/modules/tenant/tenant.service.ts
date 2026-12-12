@@ -35,6 +35,11 @@ import {
   RULE_KEY,
 } from '../notifications/rule-library/rule-library.catalog';
 import {
+  LEGAL_IDENTITY_CONFLICT,
+  legalIdentityConflicts,
+  loadCurrentTaxIdentity,
+} from '../payments/legal-identity';
+import {
   DEFAULT_TENANT_CURRENCY,
   DEFAULT_TENANT_TIMEZONE,
 } from './tenant-locale.defaults';
@@ -202,6 +207,7 @@ export class TenantService {
     if (emailChanged) {
       await this.assertContactEmailAvailable(newEmail, tenant.id);
     }
+    await this.assertLegalIdentityMatchesTaxProfile(tenant, dto);
 
     Object.assign(tenant, {
       name: dto.name ?? tenant.name,
@@ -247,10 +253,12 @@ export class TenantService {
 
     if (rekeyedUserId) {
       // After commit: the owner signs in again with the new address.
-      await this.dataSource.getRepository(RefreshToken).update(
-        { user: { id: rekeyedUserId }, revoked_at: IsNull() },
-        { revoked_at: new Date() },
-      );
+      await this.dataSource
+        .getRepository(RefreshToken)
+        .update(
+          { user: { id: rekeyedUserId }, revoked_at: IsNull() },
+          { revoked_at: new Date() },
+        );
     }
     await this.activityAudit.record({
       tenantId: tenant.id,
@@ -262,6 +270,47 @@ export class TenantService {
       after: { email: newEmail, loginUserUpdated: rekeyedUserId !== null },
     });
     return saved;
+  }
+
+  /**
+   * Settings audit T-09: the Tax Profile owns the clinic's legal identity. A
+   * Profile save that CHANGES the legal name or CR number to a value the Tax
+   * Profile contradicts is refused (422 LEGAL_IDENTITY_CONFLICT, naming the
+   * fields) — neither side is overwritten or synchronised. A value the save
+   * leaves untouched is not re-judged, so an unrelated edit (phone, email)
+   * never fails on data that predates this rule.
+   */
+  private async assertLegalIdentityMatchesTaxProfile(
+    tenant: Tenant,
+    dto: UpdateTenantDto,
+  ): Promise<void> {
+    const nextLegalName = this.optionalText(dto.legalName, tenant.legal_name);
+    const nextCr =
+      dto.commercialRegistrationNumber || tenant.commercial_registration_number;
+    const submitted = {
+      legalName:
+        nextLegalName !== tenant.legal_name ? nextLegalName : undefined,
+      commercialRegistrationNumber:
+        nextCr !== tenant.commercial_registration_number ? nextCr : undefined,
+    };
+    if (
+      submitted.legalName === undefined &&
+      submitted.commercialRegistrationNumber === undefined
+    ) {
+      return;
+    }
+    const tax = await loadCurrentTaxIdentity(
+      this.dataSource.manager,
+      tenant.id,
+    );
+    const fields = legalIdentityConflicts(submitted, tax);
+    if (fields.length > 0) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message:
+          'The legal name or commercial registration number differs from the registered Tax Profile; correct it in the Tax Profile first',
+        publicContext: { reason: LEGAL_IDENTITY_CONFLICT, fields },
+      });
+    }
   }
 
   /**
@@ -301,7 +350,9 @@ export class TenantService {
       });
     }
 
-    await manager.getRepository(User).update({ id: ownerId }, { email: newEmail });
+    await manager
+      .getRepository(User)
+      .update({ id: ownerId }, { email: newEmail });
     await manager
       .createQueryBuilder()
       .update(PasswordReset)
@@ -429,6 +480,7 @@ export class TenantService {
     actorUserId?: string,
   ): Promise<TenantSetting> {
     const settings = await this.getSettings(tenantId);
+    const before = snapshotAudited(settings);
     const botWasEnabled = settings.bot_enabled;
     const aiModesBefore = {
       ai_schedule_mode: settings.ai_schedule_mode,
@@ -503,6 +555,11 @@ export class TenantService {
         dto.aiHumanTakeoverMinutes ?? settings.ai_human_takeover_minutes,
       ai_schedule_mode: dto.aiScheduleMode ?? settings.ai_schedule_mode,
       ai_assignment_mode: dto.aiAssignmentMode ?? settings.ai_assignment_mode,
+      // Blank or null removes the after-hours text (then nothing is sent).
+      ai_after_hours_message:
+        dto.aiAfterHoursMessage !== undefined
+          ? dto.aiAfterHoursMessage?.trim() || null
+          : (settings.ai_after_hours_message ?? null),
       enforce_staff_working_hours:
         dto.enforceStaffWorkingHours ?? settings.enforce_staff_working_hours,
       // The clinic's opt-in to the PUBLIC (anonymous) booking assistant. Every
@@ -536,6 +593,22 @@ export class TenantService {
         entityId: saved.id,
         before: { bot_enabled: botWasEnabled },
         after: { bot_enabled: dto.botEnabled },
+      });
+    }
+
+    // Settings audit 2026-12-11 (T-13): every other setting change leaves a
+    // trail too — one record carrying only the columns that changed. The AI
+    // switch and AI modes keep their own dedicated records above/below.
+    const changed = diffAudited(before, snapshotAudited(saved));
+    if (changed) {
+      await this.activityAudit.record({
+        tenantId,
+        actorUserId,
+        action: 'tenant.settings_updated',
+        entityType: 'tenant_settings',
+        entityId: saved.id,
+        before: changed.before,
+        after: changed.after,
       });
     }
 
@@ -703,4 +776,58 @@ export class TenantService {
       });
     }
   }
+}
+
+/**
+ * The `tenant_settings` columns the generic `tenant.settings_updated` audit
+ * covers — every column the settings PATCH writes except the three that keep
+ * their own dedicated records (`bot_enabled` → `tenant.ai_assistant_toggled`,
+ * the AI modes → `tenant.ai_policy_updated`).
+ */
+const AUDITED_SETTING_COLUMNS = [
+  'booking_confirmation',
+  'payment_required',
+  'cancellation_hours',
+  'feedback_delay_minutes',
+  'review_request_delay_minutes',
+  'default_language',
+  'currency',
+  'ai_human_takeover_minutes',
+  'ai_after_hours_message',
+  'enforce_staff_working_hours',
+  'public_booking_enabled',
+  'self_cancellation_enabled',
+  'self_reschedule_enabled',
+  'reminders_enabled',
+  'reminder_lead_minutes',
+] as const satisfies readonly (keyof TenantSetting)[];
+
+type AuditedSettings = Record<
+  (typeof AUDITED_SETTING_COLUMNS)[number],
+  unknown
+>;
+
+function snapshotAudited(row: TenantSetting): AuditedSettings {
+  const out = {} as AuditedSettings;
+  for (const k of AUDITED_SETTING_COLUMNS) {
+    const v = row[k];
+    out[k] = Array.isArray(v) ? [...v] : (v ?? null);
+  }
+  return out;
+}
+
+/** Only the columns whose value changed, or null when none did. */
+function diffAudited(
+  before: AuditedSettings,
+  after: AuditedSettings,
+): { before: Record<string, unknown>; after: Record<string, unknown> } | null {
+  const b: Record<string, unknown> = {};
+  const a: Record<string, unknown> = {};
+  for (const k of AUDITED_SETTING_COLUMNS) {
+    if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) {
+      b[k] = before[k];
+      a[k] = after[k];
+    }
+  }
+  return Object.keys(a).length > 0 ? { before: b, after: a } : null;
 }

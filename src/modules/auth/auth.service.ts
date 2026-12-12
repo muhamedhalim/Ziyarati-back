@@ -1542,6 +1542,24 @@ export class AuthService {
       message: 'Password changed; all sessions revoked',
       user_id: userId,
     });
+    // Settings audit 2026-12-11 (T-14): a durable trail, like the 2FA changes
+    // (`auth.mfa.*`). Identifiers only — never a password or a hash. A write
+    // failure never undoes the change it records.
+    try {
+      await this.auditLogs.save(
+        this.auditLogs.create({
+          user: { id: userId } as User,
+          action: 'auth.password_changed',
+          entity_type: 'User',
+          entity_id: userId,
+          new_values: { sessionsRevoked: true },
+        }),
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Password-change audit write failed: ${(err as Error).message}`,
+      );
+    }
   }
 
   // ----------------------------------------------------------------------- //

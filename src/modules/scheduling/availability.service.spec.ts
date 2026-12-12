@@ -31,7 +31,11 @@ describe('AvailabilityService.assertBookable', () => {
   let slotService: { findAvailableForDay: jest.Mock };
   let blockedService: { findOverlapping: jest.Mock };
   let holidayService: { findForDate: jest.Mock; findCandidates: jest.Mock };
-  let staffSchedule: { getAvailability: jest.Mock; hasAnySchedule: jest.Mock };
+  let staffSchedule: {
+    getAvailability: jest.Mock;
+    hasAnySchedule: jest.Mock;
+    branchOpenWindows: jest.Mock;
+  };
   let staffTimeOff: { isOffOn: jest.Mock; findOverlappingRange: jest.Mock };
 
   /** A calendar slot covering the whole day → positive availability covers the booking. */
@@ -71,6 +75,8 @@ describe('AvailabilityService.assertBookable', () => {
       // No employee-specific working-days set by default — preserves the
       // pre-existing unrestricted default for staff nobody has configured.
       hasAnySchedule: jest.fn().mockResolvedValue(false),
+      // Branch hours not configured: the branch imposes no constraint.
+      branchOpenWindows: jest.fn().mockResolvedValue(null),
     };
     staffTimeOff = {
       isOffOn: jest.fn().mockResolvedValue(false),
@@ -377,6 +383,56 @@ describe('AvailabilityService.assertBookable', () => {
       staffSchedule.hasAnySchedule.mockResolvedValue(false);
       enforceWorkingHours(false);
       await expect(assert()).resolves.toBeUndefined();
+    });
+
+    // Settings audit 2026-12-11 (T-01): branch hours bound EVERY booking,
+    // including a staff member with no schedule of their own. START is
+    // Wednesday 2026-07-01 10:00 UTC (the branch zone in this spec).
+    describe('branch opening hours bound a staff member with no schedule', () => {
+      it('allows a window inside the branch hours', async () => {
+        nothingConfigured();
+        enforceWorkingHours(false);
+        staffSchedule.branchOpenWindows.mockResolvedValue([
+          { start: 9 * 60, end: 17 * 60 },
+        ]);
+        await expect(assert()).resolves.toBeUndefined();
+      });
+
+      it('rejects a window outside the branch hours, naming the branch', async () => {
+        nothingConfigured();
+        enforceWorkingHours(false);
+        staffSchedule.branchOpenWindows.mockResolvedValue([
+          { start: 13 * 60, end: 17 * 60 },
+        ]);
+        await expect(assert()).rejects.toMatchObject({
+          code: ErrorCode.STAFF_NOT_AVAILABLE,
+          publicContext: {
+            reasonCodes: [BookabilityReason.OUTSIDE_WORKING_HOURS],
+            reasons: ["the window is outside the branch's opening hours"],
+          },
+        });
+      });
+
+      it('rejects a day the branch is closed (unlisted weekday)', async () => {
+        nothingConfigured();
+        enforceWorkingHours(false);
+        staffSchedule.branchOpenWindows.mockResolvedValue([]);
+        await expect(assert()).rejects.toMatchObject({
+          publicContext: {
+            reasonCodes: [BookabilityReason.OUTSIDE_WORKING_HOURS],
+          },
+        });
+      });
+
+      it('asks for the branch-local weekday of the booking (Wednesday = 3)', async () => {
+        nothingConfigured();
+        await assert();
+        expect(staffSchedule.branchOpenWindows).toHaveBeenCalledWith(
+          TENANT,
+          BRANCH,
+          3,
+        );
+      });
     });
 
     // GAP-05 — the anonymous public channel is only ever offered configured slots.

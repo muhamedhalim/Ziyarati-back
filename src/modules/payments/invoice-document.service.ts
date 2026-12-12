@@ -15,6 +15,12 @@ import { AppError, ErrorCode } from '../../common/errors';
 import type { InvoiceDocumentData } from '../documents/templates/invoice.template';
 
 import { InvoiceItemService } from './invoice-item.service';
+import {
+  legalNameFor,
+  loadTaxIdentityAt,
+  type LegalIdentitySource,
+} from './legal-identity';
+import { TenantTaxProfileVersion } from '../../entities/Payments/TenantTaxProfileVersion';
 
 /**
  * Spec 014 (Clinic Platform Completion) — T091/T094 (US12, FR-I001, FR-I002,
@@ -37,6 +43,11 @@ import { InvoiceItemService } from './invoice-item.service';
  * is therefore only partially satisfied — see the spec-014 execution report
  * for this documented gap). A VAT invoice (spec 021) is the exception: its
  * seller identity, buyer and figures all come from what was frozen at issue.
+ *
+ * Settings audit T-09: the legal name and commercial registration number come
+ * from the Tax Profile — the version the invoice was issued under, or for a
+ * non-VAT invoice the newest version saved at or before its issue time. Only
+ * when that version does not fill a field does the Profile value print.
  */
 @Injectable()
 export class InvoiceDocumentService {
@@ -95,6 +106,8 @@ export class InvoiceDocumentService {
       invoice.source === InvoiceSource.MANUAL
         ? null
         : await loadInvoiceView(this.invoices.manager, tenantId, invoiceId);
+    const identity = await this.legalIdentityAtIssue(tenantId, invoice);
+    const locale = await this.localeFor(tenantId);
 
     return {
       visit: view
@@ -112,8 +125,12 @@ export class InvoiceDocumentService {
         : null,
       clinic: {
         name: invoice.tenant.name,
-        legalName: invoice.tenant.legal_name,
-        registrationNumber: invoice.tenant.commercial_registration_number,
+        legalName:
+          legalNameFor(identity, locale) ?? invoice.tenant.legal_name ?? null,
+        registrationNumber:
+          identity?.cr_number?.trim() ||
+          invoice.tenant.commercial_registration_number ||
+          null,
         contactEmail: invoice.tenant.contact_email,
         contactPhone: invoice.tenant.contact_phone,
       },
@@ -147,6 +164,30 @@ export class InvoiceDocumentService {
       })),
       total: Number(invoice.total_amount),
     };
+  }
+
+  /** The Tax Profile version in force when the invoice was issued (T-09). */
+  private async legalIdentityAtIssue(
+    tenantId: string,
+    invoice: Invoice,
+  ): Promise<LegalIdentitySource | null> {
+    const manager = this.invoices.manager;
+    if (invoice.tax_profile_version_id) {
+      return manager.getRepository(TenantTaxProfileVersion).findOne({
+        where: { id: invoice.tax_profile_version_id, tenantId },
+        select: {
+          id: true,
+          legal_name_ar: true,
+          legal_name_en: true,
+          cr_number: true,
+        },
+      });
+    }
+    return loadTaxIdentityAt(
+      manager,
+      tenantId,
+      invoice.issued_at ?? invoice.created_at,
+    );
   }
 
   /**

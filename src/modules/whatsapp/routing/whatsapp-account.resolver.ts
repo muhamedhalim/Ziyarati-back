@@ -208,26 +208,44 @@ export class WhatsappAccountResolver {
    * keep sending, which is exactly what "disconnect" must prevent.
    */
   private isSendable(account: WhatsappAccount): boolean {
-    if (!account.is_active) return false;
+    const problem = this.unsendableReason(account);
+    if (problem && problem !== 'inactive' && problem !== 'no credentials') {
+      this.logger.warn(`Skipping WhatsApp account ${account.id}: ${problem}`);
+    }
+    return problem === null;
+  }
+
+  /** Why this row cannot send right now, or null when it can. No side effects. */
+  private unsendableReason(account: WhatsappAccount): string | null {
+    if (!account.is_active) return 'inactive';
     if (account.connection_status !== WHATSAPP_CONNECTION_STATUS.CONNECTED) {
-      this.logger.warn(
-        `Skipping WhatsApp account ${account.id}: connection is ${account.connection_status}`,
-      );
-      return false;
+      return `connection is ${account.connection_status}`;
     }
-    if (this.isTokenExpired(account)) {
-      this.logger.warn(
-        `Skipping WhatsApp account ${account.id}: access token expired`,
-      );
-      return false;
-    }
-    if (this.isUnregistered(account)) {
-      this.logger.warn(
-        `Skipping WhatsApp account ${account.id}: number is not registered`,
-      );
-      return false;
-    }
-    return !!account.phone_number_id && !!account.access_token;
+    if (this.isTokenExpired(account)) return 'access token expired';
+    if (this.isUnregistered(account)) return 'number is not registered';
+    return account.phone_number_id && account.access_token
+      ? null
+      : 'no credentials';
+  }
+
+  /**
+   * Does the clinic have ANY number that can send right now? The same rule as
+   * {@link usableAccounts}, without its per-account warnings — the WhatsApp AI
+   * policy asks this for every inbound message (settings audit 2026-12-11,
+   * T-08): with no sendable number, an AI turn could only be paid for and then
+   * never delivered.
+   */
+  async hasUsableAccount(tenantId: string): Promise<boolean> {
+    const candidates = await this.accounts.find({
+      where: {
+        tenant: { id: tenantId },
+        is_active: true,
+        deleted_at: IsNull(),
+      },
+    });
+    return candidates.some(
+      (account) => this.unsendableReason(account) === null,
+    );
   }
 
   /** Clinic-facing wording for a non-CONNECTED account (no provider internals). */

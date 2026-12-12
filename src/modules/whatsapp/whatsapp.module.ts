@@ -36,8 +36,10 @@ import { WhatsappExecutionService } from './whatsapp-execution.service';
 import { WhatsappInboundAiService } from './whatsapp-inbound-ai.service';
 import { VisitFeedbackService } from './visit-feedback.service';
 import { WhatsappAiPolicyService } from './whatsapp-ai-policy.service';
+import { WhatsappAfterHoursReplyService } from './whatsapp-after-hours-reply.service';
 import { WhatsappAiHoursService } from './whatsapp-ai-hours.service';
 import { WorkingHour } from '../../entities/Staff/WorkingHour';
+import { Holiday } from '../../entities/Calendar&Appointments/Holiday';
 import { ContactTurnLockService } from './contact-turn-lock.service';
 import { AiBotActorModule } from '../ai-bot-actor/ai-bot-actor.module';
 import { WhatsappAnalyticsService } from './whatsapp-analytics.service';
@@ -157,6 +159,8 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
       // READ-ONLY: the clinic's working hours, for the AI schedule mode
       // (`WhatsappAiHoursService`).
       WorkingHour,
+      // READ-ONLY: holidays close the clinic for the AI schedule too.
+      Holiday,
       // Gap 8: a quick-reply answer to a review request (`VisitFeedbackService`).
       VisitFeedback,
       // READ-ONLY: the contact's AI session, to find the timeline thread it is
@@ -213,6 +217,8 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
     // human takeover), asked before the model runs and again before the send.
     WhatsappAiPolicyService,
     WhatsappAiHoursService,
+    // The clinic's optional after-hours text (settings audit 2026-12-11, T-02).
+    WhatsappAfterHoursReplyService,
     // Serializes AI turns per contact (the webhook worker runs concurrently).
     ContactTurnLockService,
     // F-16: per-contact admission for WhatsappInboundAiService. The realtime

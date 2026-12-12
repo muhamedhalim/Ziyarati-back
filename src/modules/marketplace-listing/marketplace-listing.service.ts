@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { isListingApprovalEnforced } from '../public-discovery/public-eligibility';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DataSource, EntityManager } from 'typeorm';
 
@@ -580,6 +581,12 @@ export class MarketplaceListingService {
       decisionReason: listing.decision_reason,
       requestedItems: listing.requested_items ?? [],
       needsRecheck: listing.needs_recheck,
+      // Settings audit 2026-12-11 (T-05): whether this platform actually hides a
+      // clinic from ZiyaraBooking until its listing is APPROVED
+      // (`MARKETPLACE_LISTING_APPROVAL_ENFORCED`). Off = an unapproved clinic
+      // with online booking on is already listed (only the description and
+      // cover wait for approval), and the dashboard must say so.
+      approvalEnforced: isListingApprovalEnforced(),
       history,
     };
   }

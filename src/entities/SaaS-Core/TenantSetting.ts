@@ -91,6 +91,15 @@ export class TenantSetting {
   ai_assignment_mode!: string;
 
   /**
+   * Optional after-hours reply (settings audit 2026-12-11, T-02): the clinic's
+   * own text, sent when `ai_schedule_mode = WORKING_HOURS` and a patient writes
+   * while the clinic is closed — at most once per conversation per closed period
+   * (`conversations.ai_after_hours_replied_at`). NULL = no reply (silence).
+   */
+  @Column({ type: 'text', nullable: true })
+  ai_after_hours_message?: string | null;
+
+  /**
    * Whether this clinic is discoverable and bookable by ANONYMOUS visitors
    * through the public AI assistant.
    *

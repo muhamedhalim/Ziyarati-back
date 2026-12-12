@@ -401,4 +401,39 @@ describe('WhatsappAccountResolver', () => {
       });
     });
   });
+
+  // Settings audit 2026-12-11 (T-08): the AI policy's "can any number reply?".
+  describe('hasUsableAccount', () => {
+    it('true when at least one live, connected number has credentials', async () => {
+      accounts.find.mockResolvedValueOnce([
+        account({
+          id: 'a',
+          connection_status: WHATSAPP_CONNECTION_STATUS.DISCONNECTED,
+        }),
+        account({ id: 'b' }),
+      ]);
+      await expect(resolver.hasUsableAccount(TENANT)).resolves.toBe(true);
+    });
+
+    it('false when every number is disconnected, expired or without credentials', async () => {
+      accounts.find.mockResolvedValueOnce([
+        account({
+          id: 'a',
+          connection_status: WHATSAPP_CONNECTION_STATUS.DISCONNECTED,
+        }),
+        account({ id: 'b', token_expires_at: new Date(Date.now() - 1000) }),
+        account({ id: 'c', access_token: undefined }),
+      ]);
+      await expect(resolver.hasUsableAccount(TENANT)).resolves.toBe(false);
+    });
+
+    it("reads only this tenant's live, active rows", async () => {
+      accounts.find.mockResolvedValueOnce([]);
+      await resolver.hasUsableAccount(TENANT);
+      expect(accounts.find.mock.calls[0][0].where).toMatchObject({
+        tenant: { id: TENANT },
+        is_active: true,
+      });
+    });
+  });
 });

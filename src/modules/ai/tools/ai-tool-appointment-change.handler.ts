@@ -5,7 +5,10 @@ import {
   AppointmentStatus,
 } from '../../../entities/enums';
 import { QueryAppointmentsDto } from '../../appointment/dto/query-appointments.dto';
-import { DEFAULT_CHANGE_WINDOW_HOURS, isWithinChangeWindow } from '../../patient-actions/patient-change-window.service';
+import {
+  DEFAULT_CHANGE_WINDOW_HOURS,
+  isWithinChangeWindow,
+} from '../../patient-actions/patient-change-window.service';
 import {
   parseInstantInZone,
   resolveZone,
@@ -402,7 +405,9 @@ export class AppointmentChangeToolHandler extends AiToolHandlerBase {
         error: `${reason} Do not retry. Tell the patient, and offer to connect them with the clinic team (request_human_handover).`,
       };
     }
-    const hours = await this.changeWindowHours(ctx.tenantId);
+    // The settings row already read above — one read per decision, so the
+    // switch and the window can never come from two different snapshots.
+    const hours = settings.cancellation_hours ?? DEFAULT_CHANGE_WINDOW_HOURS;
     if (!isWithinChangeWindow(appointment.start_at, hours)) {
       const reason = `Clinic policy: an appointment can only be changed at least ${hours} hours before it starts, and this one starts sooner.`;
       await this.recordAttempt(ctx, tool, args, 'REFUSED', reason);
@@ -614,5 +619,4 @@ export class AppointmentChangeToolHandler extends AiToolHandlerBase {
           : 'Refer to an appointment by its date, time and doctor — never show the id. Only these appointments can be cancelled or moved; one with canChangeOnline false is inside the clinic change window, so do not try it: offer to connect the patient with the clinic team instead.',
     };
   }
-
 }

@@ -122,3 +122,42 @@ describe('UpdateTenantSettingsDto.reviewRequestDelayMinutes', () => {
     expect(errors).toHaveLength(1);
   });
 });
+
+// Settings audit 2026-12-11 (T-12): only the two clinic languages that exist.
+describe('UpdateTenantSettingsDto — defaultLanguage', () => {
+  const check = (v: unknown) =>
+    validate(plainToInstance(UpdateTenantSettingsDto, { defaultLanguage: v }));
+
+  it.each(['ar', 'en'])('accepts %s', async (v) => {
+    expect(await check(v)).toHaveLength(0);
+  });
+
+  it.each(['fr', 'ar-SA', 'EN', ''])(
+    'refuses %p (every reader would fall back to Arabic)',
+    async (v) => {
+      const errors = await check(v);
+      expect(errors[0]?.property).toBe('defaultLanguage');
+    },
+  );
+});
+
+// Settings audit 2026-12-11 (T-02 / D-1).
+describe('UpdateTenantSettingsDto — aiAfterHoursMessage', () => {
+  const check = (v: unknown) =>
+    validate(
+      plainToInstance(UpdateTenantSettingsDto, { aiAfterHoursMessage: v }),
+    );
+
+  it('accepts a text, an empty string and null (null/blank remove it)', async () => {
+    expect(await check('We are closed.')).toHaveLength(0);
+    expect(await check('')).toHaveLength(0);
+    expect(await check(null)).toHaveLength(0);
+  });
+
+  it('refuses more than 1000 characters and non-strings', async () => {
+    expect((await check('x'.repeat(1001)))[0]?.property).toBe(
+      'aiAfterHoursMessage',
+    );
+    expect((await check(42))[0]?.property).toBe('aiAfterHoursMessage');
+  });
+});

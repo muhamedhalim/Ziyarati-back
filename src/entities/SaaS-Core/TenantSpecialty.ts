@@ -15,6 +15,8 @@ import { Specialty } from '../System&Lookup/Specialty';
 export enum SpecialtyProvenance {
   DERIVED = 'DERIVED',
   ASSERTED = 'ASSERTED',
+  /** The clinic chose it (Settings → Profile, settings audit 2026-12-11, T-04). */
+  CLINIC = 'CLINIC',
 }
 
 /**

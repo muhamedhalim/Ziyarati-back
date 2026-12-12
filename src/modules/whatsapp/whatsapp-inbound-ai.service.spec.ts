@@ -14,6 +14,8 @@ import { AiConversation } from '../../entities/AI Agent/AiConversation';
 import { Conversation } from '../../entities/Conversations/Conversation';
 import { Customer } from '../../entities/CRM/Customer';
 import { WhatsappAiPolicyService } from './whatsapp-ai-policy.service';
+import { WhatsappAfterHoursReplyService } from './whatsapp-after-hours-reply.service';
+import { WhatsappAccountResolver } from './routing/whatsapp-account.resolver';
 import { WhatsappAiHoursService } from './whatsapp-ai-hours.service';
 import {
   ContactTurnBusyError,
@@ -81,6 +83,8 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
   let messageRepo: MockRepository;
   let access: { resolve: jest.Mock; shouldBlock: jest.Mock };
   let tenantSettings: MockRepository;
+  let hoursSvc: { isOpen: jest.Mock };
+  let afterHours: { maybeReply: jest.Mock };
   let metrics: {
     recordWhatsappAiTurnFailure: jest.Mock;
     recordWhatsappAiDecision: jest.Mock;
@@ -138,6 +142,8 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     contacts.findOne.mockResolvedValue(EXISTING_CONTACT);
     // The clinic has NOT switched its AI assistant off unless a test says so.
     tenantSettings = createMockRepository();
+    hoursSvc = { isOpen: jest.fn() };
+    afterHours = { maybeReply: jest.fn().mockResolvedValue(false) };
     tenantSettings.findOne.mockResolvedValue({ id: 'ts-1', bot_enabled: true });
     orchestrator = {
       hasRequestClaim: jest.fn().mockResolvedValue(false),
@@ -226,7 +232,13 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
         // below are about what the bridge does with their answers.
         WhatsappAiPolicyService,
         // Schedule mode is ALWAYS here, so the hours are never consulted.
-        { provide: WhatsappAiHoursService, useValue: { isOpen: jest.fn() } },
+        { provide: WhatsappAiHoursService, useValue: hoursSvc },
+        { provide: WhatsappAfterHoursReplyService, useValue: afterHours },
+        // The policy's "can any number deliver a reply?" rule (T-08).
+        {
+          provide: WhatsappAccountResolver,
+          useValue: { hasUsableAccount: jest.fn().mockResolvedValue(true) },
+        },
         ContactTurnLockService,
         { provide: DistributedLockService, useValue: locks },
         { provide: MessageStatusService, useValue: messageStatus },
@@ -1623,6 +1635,59 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     };
     const decisions = (stage: string) =>
       metrics.recordWhatsappAiDecision.mock.calls.filter((c) => c[2] === stage);
+
+    // Settings audit 2026-12-11 (T-02 / D-1): the clinic's after-hours text is
+    // offered ONLY for a message refused because the clinic is closed.
+    describe('after-hours reply', () => {
+      it('is offered for an OUTSIDE_ALLOWED_HOURS refusal, with the thread, the patient and the receiving number — and the AI never runs', async () => {
+        tenantSettings.findOne.mockResolvedValue({
+          id: 'ts-1',
+          bot_enabled: true,
+          ai_schedule_mode: 'WORKING_HOURS',
+          ai_assignment_mode: 'ALL',
+        });
+        conversationsRepo.findOne.mockResolvedValue(thread('AI'));
+        hoursSvc.isOpen.mockResolvedValue(false);
+
+        await service.handleInboundValue(TENANT, inbound());
+
+        expect(orchestrator.handleStream).not.toHaveBeenCalled();
+        expect(afterHours.maybeReply).toHaveBeenCalledWith(
+          TENANT,
+          expect.objectContaining({
+            conversationId: 'thread-1',
+            to: '966500000000',
+          }),
+        );
+      });
+
+      it('is NOT offered for any other refusal (the clinic switched the AI off)', async () => {
+        tenantSettings.findOne.mockResolvedValue({
+          id: 'ts-1',
+          bot_enabled: false,
+        });
+        conversationsRepo.findOne.mockResolvedValue(thread('AI'));
+
+        await service.handleInboundValue(TENANT, inbound());
+
+        expect(afterHours.maybeReply).not.toHaveBeenCalled();
+      });
+
+      it('is NOT offered while the clinic is open (the AI answers instead)', async () => {
+        tenantSettings.findOne.mockResolvedValue({
+          id: 'ts-1',
+          bot_enabled: true,
+          ai_schedule_mode: 'WORKING_HOURS',
+          ai_assignment_mode: 'ALL',
+        });
+        conversationsRepo.findOne.mockResolvedValue(thread('AI'));
+        hoursSvc.isOpen.mockResolvedValue(true);
+
+        await service.handleInboundValue(TENANT, inbound());
+
+        expect(afterHours.maybeReply).not.toHaveBeenCalled();
+      });
+    });
 
     /**
      * P1c — staff and clinic controls, enforced here on the backend. Each case

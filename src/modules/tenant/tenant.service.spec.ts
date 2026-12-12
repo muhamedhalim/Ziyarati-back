@@ -6,6 +6,7 @@ import { TenantService } from './tenant.service';
 import { AccessControlService } from '../subscription-billing/access-control.service';
 import { ActivityAuditService } from '../activity-log/activity-audit.service';
 import { TenantTrialService } from '../subscription-billing/tenant-trial.service';
+import { TenantTaxProfile } from '../../entities/Payments/TenantTaxProfile';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { TenantSetting } from '../../entities/SaaS-Core/TenantSetting';
 import { TenantApprovalEvent } from '../../entities/SaaS-Core/TenantApprovalEvent';
@@ -51,7 +52,10 @@ describe('TenantService', () => {
         TenantService,
         { provide: getRepositoryToken(Tenant), useValue: tenants },
         { provide: getRepositoryToken(TenantSetting), useValue: settings },
-        { provide: getRepositoryToken(TenantApprovalEvent), useValue: approvalEvents },
+        {
+          provide: getRepositoryToken(TenantApprovalEvent),
+          useValue: approvalEvents,
+        },
         { provide: DataSource, useValue: dataSource },
         { provide: AccessControlService, useValue: access },
         { provide: ActivityAuditService, useValue: { record: jest.fn() } },
@@ -64,7 +68,11 @@ describe('TenantService', () => {
   afterEach(() => jest.clearAllMocks());
 
   describe('create', () => {
-    const dto = { name: 'Clinic', slug: 'clinic', contactEmail: 'c@x.com' } as any;
+    const dto = {
+      name: 'Clinic',
+      slug: 'clinic',
+      contactEmail: 'c@x.com',
+    } as any;
 
     it('creates a tenant with default settings and a CREATED audit event', async () => {
       tenants.findOne.mockResolvedValueOnce(null); // slug free
@@ -72,8 +80,14 @@ describe('TenantService', () => {
 
       await service.create(dto, 'admin-1');
 
-      expect(manager.create).toHaveBeenCalledWith(Tenant, expect.objectContaining({ slug: 'clinic' }));
-      expect(manager.create).toHaveBeenCalledWith(TenantSetting, expect.any(Object));
+      expect(manager.create).toHaveBeenCalledWith(
+        Tenant,
+        expect.objectContaining({ slug: 'clinic' }),
+      );
+      expect(manager.create).toHaveBeenCalledWith(
+        TenantSetting,
+        expect.any(Object),
+      );
       expect(manager.create).toHaveBeenCalledWith(
         TenantApprovalEvent,
         expect.objectContaining({ action: 'CREATED', acted_by: 'admin-1' }),
@@ -84,7 +98,9 @@ describe('TenantService', () => {
 
     it('rejects a taken slug', async () => {
       tenants.findOne.mockResolvedValueOnce({ id: 'existing' });
-      await expect(service.create(dto, 'admin-1')).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+      await expect(service.create(dto, 'admin-1')).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+      });
     });
 
     it('rejects a contact email already in use', async () => {
@@ -92,7 +108,9 @@ describe('TenantService', () => {
       const qb = createMockQueryBuilder();
       qb.getOne.mockResolvedValueOnce({ id: 'existing' }); // email taken
       tenants.createQueryBuilder.mockReturnValueOnce(qb);
-      await expect(service.create(dto, 'admin-1')).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+      await expect(service.create(dto, 'admin-1')).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+      });
     });
   });
 
@@ -281,7 +299,10 @@ describe('TenantService', () => {
 
       await service.approve('ten-1', 'admin-1');
 
-      expect(manager.create).not.toHaveBeenCalledWith(Branch, expect.anything());
+      expect(manager.create).not.toHaveBeenCalledWith(
+        Branch,
+        expect.anything(),
+      );
     });
   });
 
@@ -296,10 +317,17 @@ describe('TenantService', () => {
     });
 
     it('updates existing settings', async () => {
-      settings.findOne.mockResolvedValueOnce({ id: 'set-1', payment_required: true });
+      settings.findOne.mockResolvedValueOnce({
+        id: 'set-1',
+        payment_required: true,
+      });
       settings.save.mockImplementationOnce(async (s: any) => s);
-      const result = await service.updateSettings('ten-1', { paymentRequired: false } as any);
-      expect(result).toEqual(expect.objectContaining({ payment_required: false }));
+      const result = await service.updateSettings('ten-1', {
+        paymentRequired: false,
+      } as any);
+      expect(result).toEqual(
+        expect.objectContaining({ payment_required: false }),
+      );
     });
 
     it('merges the T011 self-service/reminder switches, leaving unspecified fields unchanged', async () => {
@@ -574,8 +602,18 @@ describe('TenantService', () => {
   describe('queries', () => {
     it('lists tenants with status filter, search and pagination', async () => {
       tenants.findAndCount.mockResolvedValueOnce([[{ id: 'ten-1' }], 1]);
-      const res = await service.findAll({ page: 1, limit: 20, status: TenantApprovalStatus.APPROVED, search: 'clin' } as any);
-      expect(res).toEqual({ data: [{ id: 'ten-1' }], total: 1, page: 1, limit: 20 });
+      const res = await service.findAll({
+        page: 1,
+        limit: 20,
+        status: TenantApprovalStatus.APPROVED,
+        search: 'clin',
+      } as any);
+      expect(res).toEqual({
+        data: [{ id: 'ten-1' }],
+        total: 1,
+        page: 1,
+        limit: 20,
+      });
     });
 
     it('returns a tenant by id', async () => {
@@ -615,18 +653,28 @@ describe('TenantService', () => {
 
     it('throws when a tenant is not found', async () => {
       tenants.findOne.mockResolvedValueOnce(null);
-      await expect(service.findById('nope')).rejects.toMatchObject({ code: ErrorCode.TENANT_NOT_FOUND });
+      await expect(service.findById('nope')).rejects.toMatchObject({
+        code: ErrorCode.TENANT_NOT_FOUND,
+      });
     });
 
     it('updates the tenant profile', async () => {
-      tenants.findOne.mockResolvedValueOnce({ id: 'ten-1', name: 'Old', contact_email: 'a@x.com' });
+      tenants.findOne.mockResolvedValueOnce({
+        id: 'ten-1',
+        name: 'Old',
+        contact_email: 'a@x.com',
+      });
       tenants.save.mockImplementationOnce(async (t: any) => t);
       const res = await service.updateProfile('ten-1', { name: 'New' } as any);
       expect(res).toEqual(expect.objectContaining({ name: 'New' }));
     });
 
     describe('contact email change also re-keys the owner login', () => {
-      const tenantRow = () => ({ id: 'ten-1', name: 'C', contact_email: 'Old@X.com' });
+      const tenantRow = () => ({
+        id: 'ten-1',
+        name: 'C',
+        contact_email: 'Old@X.com',
+      });
       let refreshTokens: MockRepository;
       let userRepo: MockRepository;
 
@@ -641,16 +689,27 @@ describe('TenantService', () => {
 
       it('writes a canonical email to the tenant AND the owner user, then revokes sessions', async () => {
         manager.query.mockResolvedValueOnce([{ id: 'owner-1' }]);
-        const res = await service.updateProfile('ten-1', { contactEmail: ' New@X.com ' } as any, 'owner-1');
+        const res = await service.updateProfile(
+          'ten-1',
+          { contactEmail: ' New@X.com ' } as any,
+          'owner-1',
+        );
 
         expect(res.contact_email).toBe('new@x.com');
-        expect(userRepo.update).toHaveBeenCalledWith({ id: 'owner-1' }, { email: 'new@x.com' });
+        expect(userRepo.update).toHaveBeenCalledWith(
+          { id: 'owner-1' },
+          { email: 'new@x.com' },
+        );
         expect(refreshTokens.update).toHaveBeenCalledTimes(1);
       });
 
       it('leaves the login untouched when no owner logs in with the old contact email', async () => {
         manager.query.mockResolvedValueOnce([]);
-        await service.updateProfile('ten-1', { contactEmail: 'new@x.com' } as any, 'owner-1');
+        await service.updateProfile(
+          'ten-1',
+          { contactEmail: 'new@x.com' } as any,
+          'owner-1',
+        );
 
         expect(userRepo.update).not.toHaveBeenCalled();
         expect(refreshTokens.update).not.toHaveBeenCalled();
@@ -663,7 +722,11 @@ describe('TenantService', () => {
         userRepo.createQueryBuilder.mockReturnValueOnce(qb);
 
         await expect(
-          service.updateProfile('ten-1', { contactEmail: 'taken@x.com' } as any, 'owner-1'),
+          service.updateProfile(
+            'ten-1',
+            { contactEmail: 'taken@x.com' } as any,
+            'owner-1',
+          ),
         ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
         expect(userRepo.update).not.toHaveBeenCalled();
         expect(refreshTokens.update).not.toHaveBeenCalled();
@@ -672,26 +735,158 @@ describe('TenantService', () => {
       it('maps a raced unique violation to a 409', async () => {
         manager.query.mockResolvedValueOnce([{ id: 'owner-1' }]);
         userRepo.update.mockRejectedValueOnce(
-          new QueryFailedError('UPDATE users', [], Object.assign(new Error('dup'), { code: '23505' }) as any),
+          new QueryFailedError(
+            'UPDATE users',
+            [],
+            Object.assign(new Error('dup'), { code: '23505' }) as any,
+          ),
         );
 
         await expect(
-          service.updateProfile('ten-1', { contactEmail: 'race@x.com' } as any, 'owner-1'),
+          service.updateProfile(
+            'ten-1',
+            { contactEmail: 'race@x.com' } as any,
+            'owner-1',
+          ),
         ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
         expect(refreshTokens.update).not.toHaveBeenCalled();
       });
 
       it('is a plain profile save when the email only differs by case', async () => {
-        await service.updateProfile('ten-1', { contactEmail: 'old@x.com', name: 'N' } as any);
+        await service.updateProfile('ten-1', {
+          contactEmail: 'old@x.com',
+          name: 'N',
+        } as any);
         expect(dataSource.transaction).not.toHaveBeenCalled();
         expect(tenants.save).toHaveBeenCalled();
       });
     });
 
+    describe('legal identity must match the Tax Profile (settings audit T-09)', () => {
+      let taxProfiles: MockRepository;
+      let taxVersions: MockRepository;
+      const tenantRow = () => ({
+        id: 'ten-1',
+        name: 'C',
+        contact_email: 'a@x.com',
+        legal_name: 'Old Legal Co.',
+        commercial_registration_number: '1010000000',
+      });
+
+      beforeEach(() => {
+        taxProfiles = createMockRepository();
+        taxVersions = createMockRepository();
+        manager.getRepository.mockImplementation((entity: unknown) =>
+          entity === TenantTaxProfile ? taxProfiles : taxVersions,
+        );
+        tenants.findOne.mockResolvedValueOnce(tenantRow());
+        tenants.save.mockImplementation(async (t: any) => t);
+      });
+
+      const withTaxProfile = (version: Record<string, unknown>) => {
+        taxProfiles.findOne.mockResolvedValueOnce({
+          tenantId: 'ten-1',
+          current_version_id: 'tpv-1',
+        });
+        taxVersions.findOne.mockResolvedValueOnce({ id: 'tpv-1', ...version });
+      };
+
+      it('saves a legal name and CR that match the Tax Profile (Arabic or English name)', async () => {
+        withTaxProfile({
+          legal_name_ar: 'شركة زياراتي',
+          legal_name_en: 'Ziyarati Co.',
+          cr_number: '1010123456',
+        });
+        const res = await service.updateProfile('ten-1', {
+          legalName: '  ziyarati   co. ',
+          commercialRegistrationNumber: '1010123456',
+        } as any);
+        expect(res.legal_name).toBe('  ziyarati   co. ');
+        expect(res.commercial_registration_number).toBe('1010123456');
+        expect(tenants.save).toHaveBeenCalled();
+      });
+
+      it('refuses a conflicting legal name with 422 LEGAL_IDENTITY_CONFLICT and writes nothing', async () => {
+        withTaxProfile({
+          legal_name_ar: 'شركة زياراتي',
+          legal_name_en: 'Ziyarati Co.',
+          cr_number: '1010123456',
+        });
+        await expect(
+          service.updateProfile('ten-1', {
+            legalName: 'Another Name LLC',
+          } as any),
+        ).rejects.toMatchObject({
+          code: ErrorCode.UNPROCESSABLE_ENTITY,
+          publicContext: {
+            reason: 'LEGAL_IDENTITY_CONFLICT',
+            fields: ['legalName'],
+          },
+        });
+        expect(tenants.save).not.toHaveBeenCalled();
+        expect(taxVersions.save).not.toHaveBeenCalled();
+      });
+
+      it('refuses a conflicting CR number and names that field only', async () => {
+        withTaxProfile({
+          legal_name_ar: 'شركة زياراتي',
+          legal_name_en: null,
+          cr_number: '1010123456',
+        });
+        await expect(
+          service.updateProfile('ten-1', {
+            commercialRegistrationNumber: '2020999999',
+          } as any),
+        ).rejects.toMatchObject({
+          code: ErrorCode.UNPROCESSABLE_ENTITY,
+          publicContext: {
+            reason: 'LEGAL_IDENTITY_CONFLICT',
+            fields: ['commercialRegistrationNumber'],
+          },
+        });
+        expect(tenants.save).not.toHaveBeenCalled();
+      });
+
+      it('saves freely when the clinic has no Tax Profile (existing fallback)', async () => {
+        taxProfiles.findOne.mockResolvedValueOnce(null);
+        const res = await service.updateProfile('ten-1', {
+          legalName: 'Any Name',
+          commercialRegistrationNumber: '3030303030',
+        } as any);
+        expect(res.legal_name).toBe('Any Name');
+        expect(taxVersions.findOne).not.toHaveBeenCalled();
+      });
+
+      it('saves a value the Tax Profile leaves empty', async () => {
+        withTaxProfile({
+          legal_name_ar: null,
+          legal_name_en: null,
+          cr_number: null,
+        });
+        const res = await service.updateProfile('ten-1', {
+          legalName: 'Any Name',
+        } as any);
+        expect(res.legal_name).toBe('Any Name');
+      });
+
+      it('does not re-judge unchanged values, so an unrelated edit still saves', async () => {
+        const res = await service.updateProfile('ten-1', {
+          legalName: 'Old Legal Co.',
+          contactPhone: '+966500000001',
+        } as any);
+        expect(res.contact_phone).toBe('+966500000001');
+        expect(taxProfiles.findOne).not.toHaveBeenCalled();
+      });
+    });
+
     it('returns the approval-event history', async () => {
       tenants.findOne.mockResolvedValueOnce({ id: 'ten-1', settings: null });
-      approvalEvents.find.mockResolvedValueOnce([{ id: 'ev-1', action: 'APPROVED' }]);
-      await expect(service.getApprovalEvents('ten-1')).resolves.toEqual([{ id: 'ev-1', action: 'APPROVED' }]);
+      approvalEvents.find.mockResolvedValueOnce([
+        { id: 'ev-1', action: 'APPROVED' },
+      ]);
+      await expect(service.getApprovalEvents('ten-1')).resolves.toEqual([
+        { id: 'ev-1', action: 'APPROVED' },
+      ]);
     });
   });
 });

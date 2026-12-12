@@ -1,4 +1,17 @@
-import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import {
+  ArrayMaxSize,
+  ArrayUnique,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { Transform } from 'class-transformer';
 import { CURRENCY_CODE_PATTERN } from '../../../common/utils/currency-code.util';
 import { BULK_IDS_MAX } from '../../../common/validators/limits';
@@ -14,6 +27,12 @@ const AI_ASSIGNMENT_MODE_VALUES = Object.values(AI_ASSIGNMENT_MODE);
 
 /** The only review-request delays the frontend offers and the backend schedules. */
 export const SUPPORTED_REVIEW_REQUEST_DELAY_MINUTES = [30, 60, 120] as const;
+
+/** The clinic languages the product has (settings audit 2026-12-11, T-12). */
+export const SUPPORTED_CLINIC_LANGUAGES = ['ar', 'en'] as const;
+
+/** Longest after-hours text (mirrors `AI_AFTER_HOURS_MESSAGE_MAX`). */
+export const AI_AFTER_HOURS_MESSAGE_MAX_LENGTH = 1000;
 
 /** The only supported reminder lead times, in minutes: 1 day, 3 hours, 1 hour. */
 export const SUPPORTED_REMINDER_LEAD_MINUTES = [1440, 180, 60] as const;
@@ -90,13 +109,12 @@ export class UpdateTenantSettingsDto {
 
   @ApiPropertyOptional({
     description:
-      "Default display language for the clinic's patient-facing interfaces (BCP 47 language tag).",
+      "The clinic's language: the WhatsApp template variant for a patient with no saved language, and the language of invoices and of emails to the clinic. Only `ar` and `en` exist — every reader falls back to Arabic for anything else, so anything else is refused.",
+    enum: SUPPORTED_CLINIC_LANGUAGES,
     example: 'ar',
-    maxLength: 10,
   })
   @IsOptional()
-  @IsString()
-  @MaxLength(10)
+  @IsIn([...SUPPORTED_CLINIC_LANGUAGES])
   defaultLanguage?: string;
 
   @ApiPropertyOptional({
@@ -160,6 +178,19 @@ export class UpdateTenantSettingsDto {
   @IsOptional()
   @IsIn(AI_ASSIGNMENT_MODE_VALUES)
   aiAssignmentMode?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Optional after-hours WhatsApp reply. With `aiScheduleMode = WORKING_HOURS`, a patient who writes while the clinic is closed gets this text (never an AI answer), at most once per conversation per closed period. Send an empty string or null to remove it (then nothing is sent, as before). Max 1000 characters.',
+    maxLength: AI_AFTER_HOURS_MESSAGE_MAX_LENGTH,
+    nullable: true,
+    example:
+      'We are closed now. We open Sunday–Thursday 9:00–17:00 and will reply then.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(AI_AFTER_HOURS_MESSAGE_MAX_LENGTH)
+  aiAfterHoursMessage?: string | null;
 
   @ApiPropertyOptional({
     description:

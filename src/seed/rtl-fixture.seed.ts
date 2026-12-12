@@ -350,6 +350,13 @@ export async function seedRtlFixture(manager: EntityManager): Promise<void> {
         amount: invoice.total_amount,
         currency: 'SAR',
         status: paymentStatuses[i % paymentStatuses.length],
+        // CHK_payments_paid_has_paid_at: a collected payment records when.
+        paid_at: [
+          PaymentStatus.PAID,
+          PaymentStatus.PARTIALLY_REFUNDED,
+        ].includes(paymentStatuses[i % paymentStatuses.length])
+          ? invoice.issued_at
+          : undefined,
         settlement_status: SettlementStatus.UNSETTLED,
       }),
     ),

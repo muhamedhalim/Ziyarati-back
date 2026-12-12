@@ -140,6 +140,8 @@ export type JourneyKnownSkipReason =
 export const JOURNEY_WITHDRAWN_SKIP_REASONS = [
   'APPOINTMENT_CHANGED',
   'TEMPLATE_INACTIVE',
+  // The clinic switched reminders / review requests (or that lead time) off.
+  'SETTING_DISABLED',
 ] as const;
 
 // ───────────────────────────── Timezones ───────────────────────────────────── //
