@@ -776,7 +776,10 @@ describe('AccessControlService', () => {
       ['a positive allowance (bigint string)', { max_ai_tokens: '100000' }],
       [
         'a declared "unlimited" allowance',
-        { max_ai_tokens: null, limit_declarations: { max_ai_tokens: 'unlimited' } },
+        {
+          max_ai_tokens: null,
+          limit_declarations: { max_ai_tokens: 'unlimited' },
+        },
       ],
     ])('%s includes it, metered', async (_l, plan) => {
       subscriptions.findOne.mockResolvedValue(planWith(plan));
@@ -815,6 +818,119 @@ describe('AccessControlService', () => {
       ]) {
         expect((await resolve(key)).allowed).toBe(false);
       }
+    });
+  });
+
+  describe('Campaigns is included by a plan that SELLS campaigns (patient-messaging audit 2026-12-12)', () => {
+    const planWith = (plan: Record<string, unknown>) => ({
+      ...activeSub,
+      plan: { id: 'plan-1', ...plan },
+    });
+    const resolve = (key: FeatureKey) => service.resolve('t1', key);
+
+    beforeEach(() => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      // The production catalogue row: default OFF (verified live 2026-12-12 —
+      // `/feature-flags/effective` reported enabled:false, blockedReason:"disabled").
+      definitions.find.mockResolvedValue([
+        { feature_key: FeatureKey.CAMPAIGNS, default_enabled: false },
+      ]);
+    });
+
+    it('ROOT CAUSE: a Silver subscriber (10 a month, no grant) used to get FEATURE_NOT_IN_PLAN — now allowed and metered', async () => {
+      subscriptions.findOne.mockResolvedValue(planWith({ max_campaigns: 10 }));
+      const d = await resolve(FeatureKey.CAMPAIGNS);
+      expect(d.allowed).toBe(true);
+      expect(d.source).toBe(AccessSource.ACTIVE_SUBSCRIPTION);
+      expect(d.quotaPolicy).toBe(QuotaPolicy.PLAN_ENFORCED);
+      expect(d.notInPlan).toBeUndefined();
+      expect(d.planFeatures).toEqual([FeatureKey.CAMPAIGNS]);
+    });
+
+    it('the live plan shape (numbers + tokens + campaigns) includes all three allowances', async () => {
+      subscriptions.findOne.mockResolvedValue(
+        planWith({
+          max_whatsapp_numbers: 2,
+          max_ai_tokens: '2000000',
+          max_campaigns: 10,
+        }),
+      );
+      const d = await resolve(FeatureKey.CAMPAIGNS);
+      expect(d.allowed).toBe(true);
+      expect(d.planFeatures).toEqual([
+        FeatureKey.WHATSAPP,
+        FeatureKey.AI_ASSISTANT,
+        FeatureKey.CAMPAIGNS,
+      ]);
+    });
+
+    it('wins over a feature_plans row naming another plan', async () => {
+      subscriptions.findOne.mockResolvedValue(planWith({ max_campaigns: 5 }));
+      featurePlans.find.mockResolvedValue([
+        { feature_key: FeatureKey.CAMPAIGNS, plan_id: 'plan-OTHER' },
+      ]);
+      expect((await resolve(FeatureKey.CAMPAIGNS)).allowed).toBe(true);
+    });
+
+    it('a NULL allowance the plan declares "unlimited" also includes it', async () => {
+      subscriptions.findOne.mockResolvedValue(
+        planWith({
+          max_campaigns: null,
+          limit_declarations: { max_campaigns: 'unlimited' },
+        }),
+      );
+      expect((await resolve(FeatureKey.CAMPAIGNS)).allowed).toBe(true);
+    });
+
+    it.each([
+      ['zero campaigns', { max_campaigns: 0 }],
+      ['an undecided (NULL, undeclared) allowance', { max_campaigns: null }],
+      ['a legacy plan row without the column', {}],
+      [
+        'WhatsApp numbers and AI tokens only',
+        { max_whatsapp_numbers: 3, max_ai_tokens: '100000' },
+      ],
+    ])(
+      '%s sells no campaigns: the catalog default still decides (OFF → FEATURE_NOT_IN_PLAN)',
+      async (_l, plan) => {
+        subscriptions.findOne.mockResolvedValue(planWith(plan));
+        const d = await resolve(FeatureKey.CAMPAIGNS);
+        expect(d.allowed).toBe(false);
+        expect(d.notInPlan).toBe(true);
+      },
+    );
+
+    it('selling campaigns includes neither WhatsApp nor the AI assistant', async () => {
+      subscriptions.findOne.mockResolvedValue(planWith({ max_campaigns: 30 }));
+      definitions.find.mockResolvedValue([
+        { feature_key: FeatureKey.CAMPAIGNS, default_enabled: false },
+        { feature_key: FeatureKey.WHATSAPP, default_enabled: false },
+        { feature_key: FeatureKey.AI_ASSISTANT, default_enabled: false },
+      ]);
+      expect((await resolve(FeatureKey.WHATSAPP)).allowed).toBe(false);
+      expect((await resolve(FeatureKey.AI_ASSISTANT)).allowed).toBe(false);
+    });
+
+    it('an administrative suspension still outranks the plan', async () => {
+      subscriptions.findOne.mockResolvedValue(planWith({ max_campaigns: 10 }));
+      featureFlags.getStates.mockResolvedValue(
+        new Map<string, FlagState>([
+          [
+            FeatureKey.CAMPAIGNS,
+            { granted: false, suspended: true } as FlagState,
+          ],
+        ]),
+      );
+      expect((await resolve(FeatureKey.CAMPAIGNS)).allowed).toBe(false);
+    });
+
+    it('a lapsed subscription is not rescued by the campaigns it sold', async () => {
+      subscriptions.findOne.mockResolvedValue({
+        ...planWith({ max_campaigns: 10 }),
+        status: SubscriptionStatus.CANCELLED,
+        ends_at: past,
+      });
+      expect((await resolve(FeatureKey.CAMPAIGNS)).allowed).toBe(false);
     });
   });
 
@@ -1090,13 +1206,14 @@ describe('AccessControlService', () => {
    * trial or a feature grant. The decision itself now refuses it.
    */
   describe('clinic standing (rule 0)', () => {
-    const NOT_IN_GOOD_STANDING: Array<[string, TenantApprovalStatus, boolean]> = [
-      ['never verified', TenantApprovalStatus.PENDING_VERIFICATION, false],
-      ['awaiting approval', TenantApprovalStatus.PENDING_APPROVAL, false],
-      ['rejected', TenantApprovalStatus.REJECTED, false],
-      ['suspended', TenantApprovalStatus.SUSPENDED, false],
-      ['approved but deactivated', TenantApprovalStatus.APPROVED, false],
-    ];
+    const NOT_IN_GOOD_STANDING: Array<[string, TenantApprovalStatus, boolean]> =
+      [
+        ['never verified', TenantApprovalStatus.PENDING_VERIFICATION, false],
+        ['awaiting approval', TenantApprovalStatus.PENDING_APPROVAL, false],
+        ['rejected', TenantApprovalStatus.REJECTED, false],
+        ['suspended', TenantApprovalStatus.SUSPENDED, false],
+        ['approved but deactivated', TenantApprovalStatus.APPROVED, false],
+      ];
 
     it.each(NOT_IN_GOOD_STANDING)(
       '%s: DENIED with tenantBlock — even in platform FREE mode',
@@ -1373,13 +1490,16 @@ describe('AccessControlService', () => {
       ['PENDING_PAYMENT only', SubscriptionStatus.PENDING_PAYMENT],
       ['CANCELLED', SubscriptionStatus.CANCELLED],
       ['SUSPENDED', SubscriptionStatus.SUSPENDED],
-    ])('refuses a tenant whose newest subscription is %s — nothing to meter against', async (_l, status) => {
-      billingMode.isPaidMode.mockResolvedValue(true);
-      subscriptions.findOne.mockResolvedValue({ ...activeSub, status });
-      await expect(
-        service.meteringPlan('t1', undefined, FeatureKey.APPOINTMENTS, site),
-      ).rejects.toMatchObject({ code: ErrorCode.NO_ACTIVE_SUBSCRIPTION });
-    });
+    ])(
+      'refuses a tenant whose newest subscription is %s — nothing to meter against',
+      async (_l, status) => {
+        billingMode.isPaidMode.mockResolvedValue(true);
+        subscriptions.findOne.mockResolvedValue({ ...activeSub, status });
+        await expect(
+          service.meteringPlan('t1', undefined, FeatureKey.APPOINTMENTS, site),
+        ).rejects.toMatchObject({ code: ErrorCode.NO_ACTIVE_SUBSCRIPTION });
+      },
+    );
 
     it('a newer CANCELLED row masks an older ACTIVE one (the authority reads only the newest)', async () => {
       billingMode.isPaidMode.mockResolvedValue(true);
@@ -1448,7 +1568,12 @@ describe('AccessControlService', () => {
       billingMode.isPaidMode.mockResolvedValue(true);
       subscriptions.findOne.mockResolvedValue(activeSub);
       await expect(
-        service.meteringPlan('t1', undefined, ['nope', FeatureKey.APPOINTMENTS], site),
+        service.meteringPlan(
+          't1',
+          undefined,
+          ['nope', FeatureKey.APPOINTMENTS],
+          site,
+        ),
       ).resolves.toEqual({ subscriptionId: 'sub-1' });
     });
   });

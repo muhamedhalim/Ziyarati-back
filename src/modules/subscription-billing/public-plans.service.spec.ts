@@ -252,5 +252,60 @@ describe('PublicPlansService', () => {
         ).resolves.toEqual([]);
       });
     });
+
+    // Patient-messaging audit 2026-12-12: the live `/public/plans` listed no
+    // `campaigns` on Starter (5/month), Silver (10) or Gold (30) because the
+    // capability is default-off and was not tied to the allowance plans sell.
+    describe('Campaigns on a plan that sells campaigns', () => {
+      const campaigns = () =>
+        def({
+          feature_key: 'campaigns',
+          name: 'Campaigns',
+          category: 'Growth',
+          default_enabled: false,
+        });
+      const keysOf = async (p: SubscriptionPlan, featurePlans = []) => {
+        const { service } = build({
+          plans: [p],
+          defs: [campaigns()],
+          featurePlans,
+        });
+        return (await service.getCatalog()).plans[0].features.map((f) => f.key);
+      };
+
+      it.each([
+        ['Starter', 5],
+        ['Silver', 10],
+        ['Gold', 30],
+      ])('is listed on %s (%i a month)', async (_name, max) => {
+        await expect(
+          keysOf(plan({ max_campaigns: max } as Partial<SubscriptionPlan>)),
+        ).resolves.toEqual(['campaigns']);
+      });
+
+      it('is listed when the plan declares campaigns unlimited', async () => {
+        await expect(
+          keysOf(
+            plan({
+              max_campaigns: null,
+              limit_declarations: { max_campaigns: 'unlimited' },
+            } as unknown as Partial<SubscriptionPlan>),
+          ),
+        ).resolves.toEqual(['campaigns']);
+      });
+
+      it('is not listed for zero campaigns or an undecided (NULL) allowance', async () => {
+        await expect(
+          keysOf(plan({ max_campaigns: 0 } as Partial<SubscriptionPlan>)),
+        ).resolves.toEqual([]);
+        await expect(
+          keysOf(
+            plan({
+              max_campaigns: null,
+            } as unknown as Partial<SubscriptionPlan>),
+          ),
+        ).resolves.toEqual([]);
+      });
+    });
   });
 });

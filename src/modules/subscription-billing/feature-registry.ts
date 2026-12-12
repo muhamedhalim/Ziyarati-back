@@ -491,7 +491,10 @@ export function planOwnedFeaturesOf(
   return out;
 }
 
-type PlanAllowanceColumn = 'max_whatsapp_numbers' | 'max_ai_tokens';
+type PlanAllowanceColumn =
+  | 'max_whatsapp_numbers'
+  | 'max_ai_tokens'
+  | 'max_campaigns';
 
 /**
  * Capabilities a PLAN includes because it SELLS an allowance of a resource that
@@ -511,6 +514,14 @@ type PlanAllowanceColumn = 'max_whatsapp_numbers' | 'max_ai_tokens';
  * that sells AI tokens includes `ai.assistant`, capped by that allowance.
  * Selling WhatsApp numbers alone includes no AI.
  *
+ * Campaigns (2026-12-12, patient-messaging audit): the same gap again. Every
+ * plan sells campaigns with `max_campaigns` ("Campaigns / month" on the pricing
+ * page, metered per month by `UsageService`), but `campaigns` ships default-off,
+ * so a paying clinic with 0 of 10 used got 403 FEATURE_NOT_IN_PLAN on every
+ * `/campaigns` route. A plan that sells at least one campaign a month now
+ * includes the capability; how many it may create is still the monthly meter's
+ * call. Selling WhatsApp numbers or AI tokens alone includes no campaigns.
+ *
  * Unlike {@link PLAN_OWNED_FEATURES} this only ever ADDS: when the plan sells
  * none (0) or never decided (NULL, not declared), the catalog default,
  * `feature_plans` and per-tenant grants decide exactly as before. An
@@ -521,6 +532,7 @@ export const PLAN_ALLOWANCE_FEATURES: Readonly<
 > = {
   [FeatureKey.WHATSAPP]: 'max_whatsapp_numbers',
   [FeatureKey.AI_ASSISTANT]: 'max_ai_tokens',
+  [FeatureKey.CAMPAIGNS]: 'max_campaigns',
 };
 
 type PlanAllowanceRow = Partial<
