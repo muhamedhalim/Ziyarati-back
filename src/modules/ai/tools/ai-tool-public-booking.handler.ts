@@ -371,7 +371,34 @@ export class PublicBookingToolHandler extends AiToolHandlerBase {
       };
     }
     // Requires a doctor first: a time means nothing without whose calendar it is.
-    await this.requirePublicContext(ctx, 'doctor');
+    const booking = await this.requirePublicContext(ctx, 'doctor');
+
+    // Only a time the shared engine would OFFER is recorded. The model used to
+    // be able to store any well-formed instant here (a time it made up, or one
+    // taken since it was listed); the patient then gave their details and
+    // only the final booking refused it. Same rule, same engine as the slot
+    // list and the booking gate — re-checked again inside the booking itself.
+    const { minutes } = await this.discovery.serviceSelection(
+      booking.tenantId,
+      booking.branchId,
+      booking.serviceIds,
+    );
+    const check = await this.availability.verifySlot(booking.tenantId, {
+      branchId: booking.branchId,
+      staffId: booking.staffId!,
+      start: new Date(startAt!),
+      minutes,
+    });
+    if (!check.bookable) {
+      return {
+        success: false,
+        errorCode: 'SLOT_NOT_AVAILABLE',
+        error: `That time cannot be booked (${check.reasons.join('; ')}).`,
+        guidance:
+          'Do not record or confirm this time. Call search_public_availability and offer only the times it returns.',
+      };
+    }
+
     await this.bookingContext.patchSelection(
       ctx.tenantId,
       ctx.aiConversationId,

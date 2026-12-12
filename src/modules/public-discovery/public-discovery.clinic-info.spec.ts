@@ -252,7 +252,7 @@ describe('PublicDiscoveryService.doctorSchedule', () => {
       profile: [{ id: DOCTOR, name: 'Dr X', title: null }],
       schedule: [
         { day_of_week: 4, start_time: '08:00:00', end_time: '12:00:00' },
-        // Evening shift entirely after branch close -> collapsed to empty by LEAST/GREATEST.
+        // A degenerate (end before start) row contributes nothing.
         { day_of_week: 4, start_time: '20:00:00', end_time: '19:00:00' },
       ],
     });
@@ -260,7 +260,11 @@ describe('PublicDiscoveryService.doctorSchedule', () => {
     const res = await service.doctorSchedule(TENANT, BRANCH, DOCTOR);
 
     expect(res.weekly).toEqual([
-      { dayOfWeek: 4, day: 'Thursday', hours: [{ start: '08:00', end: '12:00' }] },
+      {
+        dayOfWeek: 4,
+        day: 'Thursday',
+        hours: [{ start: '08:00', end: '12:00' }],
+      },
     ]);
   });
 
@@ -268,7 +272,7 @@ describe('PublicDiscoveryService.doctorSchedule', () => {
     const { service } = build({
       pairing: pairingOk,
       profile: [{ id: DOCTOR, name: 'Dr X', title: null }],
-      // GREATEST/LEAST already collapsed this to an empty interval.
+      // An empty interval contributes nothing.
       schedule: [
         { day_of_week: 2, start_time: '18:00:00', end_time: '18:00:00' },
       ],
@@ -277,6 +281,46 @@ describe('PublicDiscoveryService.doctorSchedule', () => {
     const res = await service.doctorSchedule(TENANT, BRANCH, DOCTOR);
 
     expect(res.weekly).toEqual([]);
+  });
+
+  it('applies the SAME branch-hours rule as booking: an unlisted weekday of a configured branch is closed', async () => {
+    const { service } = build({
+      pairing: pairingOk,
+      profile: [{ id: DOCTOR, name: 'Dr X', title: null }],
+      // Branch open Sun–Thu 09:00–17:00, Friday explicitly closed, Saturday
+      // never listed. Booking treats Saturday as CLOSED.
+      hours: [
+        ...[0, 1, 2, 3, 4].map((d) => ({
+          day_of_week: d,
+          start_time: '09:00:00',
+          end_time: '17:00:00',
+          is_closed: false,
+        })),
+        {
+          day_of_week: 5,
+          start_time: '00:00:00',
+          end_time: '00:00:00',
+          is_closed: true,
+        },
+      ],
+      schedule: [
+        { day_of_week: 1, start_time: '08:00:00', end_time: '18:00:00' },
+        { day_of_week: 5, start_time: '10:00:00', end_time: '14:00:00' },
+        { day_of_week: 6, start_time: '10:00:00', end_time: '14:00:00' },
+      ],
+    });
+
+    const res = await service.doctorSchedule(TENANT, BRANCH, DOCTOR);
+
+    // The SQL this replaced fell back to the doctor's own hours for Saturday
+    // and told the patient "works Saturdays" — a day nothing can be booked.
+    expect(res.weekly).toEqual([
+      {
+        dayOfWeek: 1,
+        day: 'Monday',
+        hours: [{ start: '09:00', end: '17:00' }],
+      },
+    ]);
   });
 
   it('refuses a doctor who does not work at that branch', async () => {

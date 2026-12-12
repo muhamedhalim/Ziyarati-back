@@ -330,13 +330,23 @@ describe('tool dispatch', () => {
     const discovery = {
       searchClinics: jest.fn().mockResolvedValue({ data: [], total: 0 }),
       listCities: jest.fn().mockResolvedValue([]),
+      serviceSelection: jest.fn().mockResolvedValue({
+        minutes: 30,
+        notOfferedAtBranch: [],
+        notOfferedByDoctor: [],
+      }),
       ...overrides.discovery,
+    };
+    const availability = {
+      verifySlot: jest
+        .fn()
+        .mockResolvedValue({ bookable: true, reasonCodes: [], reasons: [] }),
     };
     const patchSelection = jest.fn().mockResolvedValue({});
     const requireContext = jest.fn().mockResolvedValue({});
     const service = new AiToolDispatchService(
       {} as never, // appointments
-      {} as never, // availability
+      availability as never,
       discovery as never,
       {} as never, // dashboardMetrics
       {} as never, // subscriptions
@@ -354,7 +364,14 @@ describe('tool dispatch', () => {
       { get: jest.fn().mockResolvedValue({}) } as never, // sessions
       { findAll: jest.fn().mockResolvedValue([]) } as never, // branches
     );
-    return { service, discovery, patchSelection, requireContext, dataSource };
+    return {
+      service,
+      discovery,
+      availability,
+      patchSelection,
+      requireContext,
+      dataSource,
+    };
   }
 
   describe('only a tool that was offered this turn can run', () => {
@@ -497,6 +514,28 @@ describe('tool dispatch', () => {
         call(AI_PUBLIC_TOOL.SELECT_SLOT, { startAt }),
       );
       expect(res.success).toBe(false);
+      expect(patchSelection).not.toHaveBeenCalled();
+    });
+
+    it('refuses a well-formed time the shared engine would not offer', async () => {
+      const { service, availability, patchSelection } = build();
+      availability.verifySlot.mockResolvedValueOnce({
+        bookable: false,
+        reasonCodes: ['fully_booked'],
+        reasons: ['The doctor is fully booked at that time'],
+      });
+      const res = await service.execute(
+        guestCtx,
+        call(AI_PUBLIC_TOOL.SELECT_SLOT, {
+          startAt: '2026-11-02T09:00:00.000Z',
+        }),
+      );
+      expect(res).toEqual(
+        expect.objectContaining({
+          success: false,
+          errorCode: 'SLOT_NOT_AVAILABLE',
+        }),
+      );
       expect(patchSelection).not.toHaveBeenCalled();
     });
 

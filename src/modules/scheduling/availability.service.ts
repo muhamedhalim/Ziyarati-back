@@ -57,6 +57,26 @@ import { MINUTES_PER_DAY, weekdayOfYmd } from './branch-hours';
 /** S8 abuse control — see {@link AvailabilityService.publicWindows}. */
 export const PUBLIC_AVAILABILITY_HORIZON_DAYS = 14;
 
+/**
+ * Every `DayWindows.reason` the engine can produce — the vocabulary both AI
+ * channels (and any client) branch on. Kept in one place so a consumer can
+ * never test for a spelling the engine does not emit.
+ */
+export const DAY_REASON = {
+  STAFF_INACTIVE: 'staff_inactive',
+  HOLIDAY: 'holiday',
+  TIME_OFF: 'time_off',
+  /** No active schedule anywhere and no calendar slot: hours are UNKNOWN. */
+  SCHEDULE_UNKNOWN: 'schedule_unknown',
+  /** Has a schedule — but only at OTHER branches, never at this one. */
+  NOT_AT_BRANCH: 'not_at_branch',
+  /** Works at this branch, just not on this weekday (or the branch is closed). */
+  NOT_WORKING_THAT_DAY: 'not_working_that_day',
+  FULLY_BOOKED: 'fully_booked',
+  NO_GAP_LONG_ENOUGH: 'no_gap_long_enough',
+  DAY_ALREADY_PAST: 'day_already_past',
+} as const;
+
 /** The ENTIRE anonymous-safe shape — nothing else may ever be added here. */
 export interface PublicAvailabilityWindow {
   startAt: string;
@@ -128,6 +148,20 @@ export interface AssertBookableOptions {
    * Staff booking keeps the permissive default.
    */
   requirePositiveAvailability?: boolean;
+  /**
+   * Refuse a start beyond `PUBLIC_AVAILABILITY_HORIZON_DAYS` from now — the
+   * furthest any patient-facing slot list ever offers. Defaults to
+   * `requirePositiveAvailability` (its historical coupling); a caller whose
+   * slot list is not anchored at "today" (patient self-reschedule) passes
+   * `false` explicitly.
+   */
+  enforceBookingHorizon?: boolean;
+}
+
+/** Which schedules a staff member has — the three "no hours today" cases. */
+interface ScheduleFootprint {
+  anywhere: boolean;
+  atBranch: boolean;
 }
 
 /** Everything {@link AvailabilityService.rangeWindows} reads once per range. */
@@ -139,6 +173,12 @@ interface RangePreload {
   occupying: Appointment[];
   /** weekday (0=Sun…6) → that weekday's roster, memoised as a promise. */
   rosterByWeekday: Map<number, Promise<{ start: string; end: string }[]>>;
+  /**
+   * Read at most once per range, and only if some day has no hours — it used
+   * to be re-queried for EVERY empty day (up to 14 identical reads for a
+   * doctor who works one day a week).
+   */
+  footprint?: Promise<ScheduleFootprint>;
 }
 
 interface OccupancyOptions {
@@ -354,7 +394,7 @@ export class AvailabilityService {
     // A staff member who is not bookable at all is not "fully booked" — say so,
     // or the caller reports a permanent state as a scheduling accident.
     if (!staff.is_available_for_booking) {
-      return empty('staff_inactive', BookabilityReason.STAFF_INACTIVE);
+      return empty(DAY_REASON.STAFF_INACTIVE, BookabilityReason.STAFF_INACTIVE);
     }
 
     const [holidays, offToday] = pre
@@ -370,8 +410,8 @@ export class AvailabilityService {
       // `reason` is the pre-existing lowercase string, kept for back-compat;
       // `reasonCode` is the stable enum a client should branch on.
       return holidays.length > 0
-        ? empty('holiday', BookabilityReason.HOLIDAY)
-        : empty('time_off', BookabilityReason.TIME_OFF);
+        ? empty(DAY_REASON.HOLIDAY, BookabilityReason.HOLIDAY)
+        : empty(DAY_REASON.TIME_OFF, BookabilityReason.TIME_OFF);
     }
 
     const [positive, busy] = pre
@@ -415,21 +455,34 @@ export class AvailabilityService {
     // had nothing else to offer, which is exactly how the same sentence gets
     // repeated at a patient turn after turn.
     if (positive.length === 0) {
-      // No schedule rows AT ALL for this person (nor calendar slots): their
-      // working hours are UNKNOWN, which is not the same as "off today". The
-      // AI/booking UI must not invent hours nor claim a day off.
-      const hasSchedule = await this.staffSchedule.hasAnySchedule(
+      // Three different facts, three different answers:
+      //  - no schedule rows AT ALL (nor calendar slots): working hours are
+      //    UNKNOWN, which is not "off today" — nobody may invent hours;
+      //  - schedules exist, but only at OTHER branches: the doctor does not
+      //    work HERE at all. This used to be reported as "not working that
+      //    day" for every single date, which reads as a temporary gap and sent
+      //    the assistant searching day after day for a doctor who never comes;
+      //  - schedules at this branch, none this weekday: a day off.
+      const footprint = await this.scheduleFootprint(
         tenantId,
+        q.branchId,
         q.staffId!,
+        pre,
       );
-      if (!hasSchedule) {
+      if (!footprint.anywhere) {
         return empty(
-          'schedule_unknown',
+          DAY_REASON.SCHEDULE_UNKNOWN,
+          BookabilityReason.OUTSIDE_WORKING_HOURS,
+        );
+      }
+      if (!footprint.atBranch) {
+        return empty(
+          DAY_REASON.NOT_AT_BRANCH,
           BookabilityReason.OUTSIDE_WORKING_HOURS,
         );
       }
       return empty(
-        'not_working_that_day',
+        DAY_REASON.NOT_WORKING_THAT_DAY,
         BookabilityReason.OUTSIDE_WORKING_HOURS,
       );
     }
@@ -438,7 +491,7 @@ export class AvailabilityService {
       positive.flatMap((p) => subtractIntervals(p, busy)),
     );
     if (free.length === 0)
-      return empty('fully_booked', BookabilityReason.OCCUPIED);
+      return empty(DAY_REASON.FULLY_BOOKED, BookabilityReason.OCCUPIED);
 
     if (q.slotMinutes) {
       // CHUNK FIRST, THEN drop the past ones. Clamping the raw window to `now`
@@ -453,12 +506,12 @@ export class AvailabilityService {
       // Free time existed but no CONTIGUOUS block was long enough for the
       // requested duration. A distinct outcome from "fully booked": a shorter
       // service would still fit, and saying so is actionable.
-      if (chunked.length === 0) return empty('no_gap_long_enough');
+      if (chunked.length === 0) return empty(DAY_REASON.NO_GAP_LONG_ENOUGH);
 
       const upcoming = opts.notBefore
         ? chunked.filter((w) => w.start >= opts.notBefore!)
         : chunked;
-      if (upcoming.length === 0) return empty('day_already_past');
+      if (upcoming.length === 0) return empty(DAY_REASON.DAY_ALREADY_PAST);
       free = upcoming;
     } else if (opts.notBefore) {
       // No fixed slot size: report the remainder of each window, starting at
@@ -469,7 +522,7 @@ export class AvailabilityService {
       free = free
         .map((w) => ({ start: maxDate(w.start, floor), end: w.end }))
         .filter((w) => w.end > w.start);
-      if (free.length === 0) return empty('day_already_past');
+      if (free.length === 0) return empty(DAY_REASON.DAY_ALREADY_PAST);
     }
 
     return {
@@ -730,6 +783,56 @@ export class AvailabilityService {
     return null;
   }
 
+  /**
+   * Is [start, start + minutes) a time a PATIENT-FACING slot list would offer
+   * right now? The same `evaluate` the booking gate runs, under the rules the
+   * AI channels book with (positive availability required, inside the public
+   * horizon, not in the past) — so a time is accepted at SELECTION exactly when
+   * it would be accepted at booking, and a time the model made up is refused
+   * before the patient is asked for their details.
+   *
+   * A pre-check only: the booking transaction re-runs `assertBookable` and the
+   * `appointments_no_overlap` constraint stays the final word.
+   */
+  async verifySlot(
+    tenantId: string,
+    params: {
+      branchId: string;
+      staffId: string;
+      start: Date;
+      minutes: number;
+    },
+  ): Promise<{
+    bookable: boolean;
+    reasonCodes: BookabilityReason[];
+    reasons: string[];
+  }> {
+    const { branchId, staffId, start, minutes } = params;
+    if (Number.isNaN(start.getTime()) || start.getTime() <= Date.now()) {
+      return {
+        bookable: false,
+        reasonCodes: [],
+        reasons: ['the time has already passed'],
+      };
+    }
+    const end = new Date(start.getTime() + Math.max(minutes, 1) * 60_000);
+    const result = await this.evaluate(
+      tenantId,
+      branchId,
+      staffId,
+      start,
+      end,
+      {
+        requirePositiveAvailability: true,
+      },
+    );
+    return {
+      bookable: result.available,
+      reasonCodes: result.reasonCodes,
+      reasons: result.reasons,
+    };
+  }
+
   /** Inclusive YYYY-MM-DD date strings from `from`, capped at
    *  `PUBLIC_AVAILABILITY_HORIZON_DAYS` days — never `to` alone, which an
    *  anonymous caller fully controls. */
@@ -951,7 +1054,7 @@ export class AvailabilityService {
     // PUBLIC_AVAILABILITY_HORIZON_DAYS days; a hand-crafted start beyond that is
     // not a slot it was shown.
     if (
-      opts.requirePositiveAvailability &&
+      (opts.enforceBookingHorizon ?? opts.requirePositiveAvailability) &&
       start.getTime() >
         Date.now() + PUBLIC_AVAILABILITY_HORIZON_DAYS * 86_400_000
     ) {
@@ -1041,6 +1144,35 @@ export class AvailabilityService {
   }
 
   // ──────────────────────────── Private helpers ──────────────────────────── //
+
+  /**
+   * Does this person have schedules anywhere, and at this branch? Asked only
+   * when a day has no hours at all; the branch question only if the first is
+   * yes. Within a range it is read once and shared by every empty day.
+   */
+  private scheduleFootprint(
+    tenantId: string,
+    branchId: string,
+    staffId: string,
+    pre?: RangePreload,
+  ): Promise<ScheduleFootprint> {
+    const read = async (): Promise<ScheduleFootprint> => {
+      const anywhere = await this.staffSchedule.hasAnySchedule(
+        tenantId,
+        staffId,
+      );
+      if (!anywhere) return { anywhere: false, atBranch: false };
+      const atBranch = await this.staffSchedule.hasAnySchedule(
+        tenantId,
+        staffId,
+        branchId,
+      );
+      return { anywhere: true, atBranch };
+    };
+    if (!pre) return read();
+    pre.footprint ??= read();
+    return pre.footprint;
+  }
 
   /**
    * The branch's open windows on the local `dateStr` as absolute intervals, or

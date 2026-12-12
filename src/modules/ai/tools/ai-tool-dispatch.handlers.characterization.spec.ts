@@ -53,6 +53,11 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
       isClinicBookingOpen: jest.fn(async () => true),
       listBranchServices: jest.fn(),
       listBranchDoctors: jest.fn(),
+      serviceSelection: jest.fn(async () => ({
+        minutes: 30,
+        notOfferedAtBranch: [],
+        notOfferedByDoctor: [],
+      })),
     };
     const bookingContext = {
       getSelection: jest.fn(async () => ({})),
@@ -62,6 +67,13 @@ describe('AiToolDispatchService — appointment-change and public-booking tools 
     };
     const deps: any[] = new Array(18).fill({});
     deps[0] = appointments;
+    deps[1] = {
+      verifySlot: jest.fn(async () => ({
+        bookable: true,
+        reasonCodes: [],
+        reasons: [],
+      })),
+    };
     deps[2] = discovery;
     deps[9] = { query };
     deps[11] = tenants;

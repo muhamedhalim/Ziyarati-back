@@ -60,6 +60,7 @@ export interface AiToolHandlerDeps {
 export abstract class AiToolHandlerBase {
   protected readonly appointments: AppointmentsService;
   protected readonly discovery: PublicDiscoveryService;
+  protected readonly availability: AvailabilityService;
   protected readonly customers: CustomerService;
   protected readonly dataSource: DataSource;
   protected readonly tenants: TenantService;
@@ -76,6 +77,7 @@ export abstract class AiToolHandlerBase {
   constructor(deps: AiToolHandlerDeps) {
     this.appointments = deps.appointments;
     this.discovery = deps.discovery;
+    this.availability = deps.availability;
     this.customers = deps.customers;
     this.dataSource = deps.dataSource;
     this.tenants = deps.tenants;

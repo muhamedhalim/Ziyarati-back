@@ -79,6 +79,39 @@ export function branchOpenWindowsForWeekday(
 }
 
 /**
+ * A staff member's shift on one weekday, clipped to the branch's open windows
+ * for that weekday — THE "schedule ∩ branch hours" rule.
+ *
+ * `branchWindows` is what {@link branchOpenWindowsForWeekday} returned:
+ *  - `null` (branch hours not configured) → the shift passes through untouched;
+ *  - `[]` (closed that day) → nothing;
+ *  - otherwise → each overlap of the shift with an open window.
+ *
+ * Booking (`StaffScheduleService.getAvailability`) and the roster the assistant
+ * reads (`PublicDiscoveryService.doctorSchedule`) both call this, so "the doctor
+ * works Friday 09:00–17:00" can never be said about a day booking treats as
+ * closed. Before, the roster re-implemented the intersection in SQL and treated
+ * an unlisted weekday of a CONFIGURED branch as open.
+ */
+export function clipShiftToBranchHours(
+  shift: MinuteWindow,
+  branchWindows: readonly MinuteWindow[] | null,
+): MinuteWindow[] {
+  const open = branchWindows ?? [{ start: 0, end: MINUTES_PER_DAY }];
+  const out: MinuteWindow[] = [];
+  for (const w of open) {
+    const start = Math.max(shift.start, w.start);
+    const end = Math.min(shift.end, w.end);
+    if (start < end) out.push({ start, end });
+  }
+  return out;
+}
+
+/** Minutes since midnight → 'HH:MM' (24:00 for an end-of-day boundary). */
+export const minutesToHhmm = (m: number): string =>
+  `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+/**
  * Weekday (0=Sun … 6=Sat) of a 'YYYY-MM-DD' LOCAL calendar date, computed from
  * the date parts alone (no instant, so no zone can shift it).
  */

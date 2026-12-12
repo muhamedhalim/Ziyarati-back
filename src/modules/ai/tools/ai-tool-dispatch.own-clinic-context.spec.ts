@@ -90,6 +90,11 @@ function build(
       { id: 's-1', name: 'Dental cleaning', durationMinutes: 30, price: 150 },
       { id: 's-2', name: 'Consultation', durationMinutes: 30, price: null },
     ]),
+    serviceSelection: jest.fn().mockResolvedValue({
+      minutes: 30,
+      notOfferedAtBranch: [],
+      notOfferedByDoctor: [],
+    }),
     ...overrides.discovery,
   };
   const availability = {
@@ -158,6 +163,7 @@ describe('remembering the working branch and doctor (write side)', () => {
       call(AI_TOOL.CHECK_AVAILABILITY, {
         branchId: BRANCH_MAIN,
         staffId: DOCTOR_OMAR,
+        serviceIds: ['s-1'],
         date: '2026-09-22',
       }),
     );
@@ -166,6 +172,24 @@ describe('remembering the working branch and doctor (write side)', () => {
       selectedBranchId: BRANCH_MAIN,
       selectedDoctorId: DOCTOR_OMAR,
     });
+  });
+
+  it('refuses on WhatsApp without a service (slot length unknown) and records nothing', async () => {
+    const { service, patchSelection } = build({ session: {} });
+
+    const res = (await service.execute(
+      WHATSAPP_CTX,
+      call(AI_TOOL.CHECK_AVAILABILITY, {
+        branchId: BRANCH_MAIN,
+        staffId: DOCTOR_OMAR,
+        slotMinutes: 15, // a model-chosen length is never used on WhatsApp
+      }),
+    )) as never as Record<string, unknown>;
+
+    expect(res.success).toBe(false);
+    expect(res.errorCode).toBe('SERVICE_REQUIRED');
+    expect(res.guidance).toContain('Do not say the doctor is unavailable');
+    expect(patchSelection).not.toHaveBeenCalled();
   });
 
   it('writes nothing when the branch and doctor are already the recorded ones', async () => {
@@ -178,6 +202,7 @@ describe('remembering the working branch and doctor (write side)', () => {
       call(AI_TOOL.CHECK_AVAILABILITY, {
         branchId: BRANCH_MAIN,
         staffId: DOCTOR_OMAR,
+        serviceIds: ['s-1'],
         date: '2026-09-22',
       }),
     );

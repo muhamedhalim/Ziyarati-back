@@ -31,8 +31,31 @@ function build(overrides: Partial<Record<string, unknown>> = {}) {
     clinicDetail: jest.fn(),
     listBranchServices: jest.fn(),
     listBranchDoctors: jest.fn(),
+    // The shared duration resolver, fed from the same fixture the tests give
+    // `listBranchServices` (id + durationMinutes), so each test states its
+    // service durations once.
+    serviceSelection: jest.fn(),
   };
-  const availabilityService = { publicWindows: jest.fn() };
+  discovery.serviceSelection.mockImplementation(
+    async (_t: string, _b: string, ids: string[] = []) => {
+      const offered = ((await discovery.listBranchServices()) ?? []) as {
+        id: string;
+        durationMinutes?: number;
+      }[];
+      const byId = new Map(offered.map((o) => [o.id, o.durationMinutes ?? 0]));
+      return {
+        minutes: ids.reduce((sum, id) => sum + (byId.get(id) ?? 0), 0),
+        notOfferedAtBranch: [],
+        notOfferedByDoctor: [],
+      };
+    },
+  );
+  const availabilityService = {
+    publicWindows: jest.fn(),
+    verifySlot: jest
+      .fn()
+      .mockResolvedValue({ bookable: true, reasonCodes: [], reasons: [] }),
+  };
   const customers = { findOrCreateForBooking: jest.fn() };
   const appointments = { create: jest.fn() };
   const paymentLinks = { createIfDue: jest.fn() };
@@ -328,6 +351,33 @@ describe('PublicBookingFlowService.selectSlot', () => {
     });
   });
 
+  it('refuses a time the shared engine would not offer, and records nothing', async () => {
+    const { service, bookingContext, availabilityService } = build();
+    bookingContext.requireContext.mockResolvedValue({
+      tenantId: TENANT,
+      branchId: 'branch-1',
+      staffId: 'doc-1',
+      serviceIds: [],
+    });
+    availabilityService.verifySlot.mockResolvedValue({
+      bookable: false,
+      reasonCodes: ['OCCUPIED'],
+      reasons: ['the staff member already has an appointment in this window'],
+    });
+    const future = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
+
+    await expect(
+      service.selectSlot(TENANT, CONV, PRINCIPAL, future),
+    ).rejects.toMatchObject({ code: 'SLOT_ALREADY_BOOKED' });
+    expect(availabilityService.verifySlot).toHaveBeenCalledWith(TENANT, {
+      branchId: 'branch-1',
+      staffId: 'doc-1',
+      start: new Date(future),
+      minutes: 0,
+    });
+    expect(bookingContext.patchSelection).not.toHaveBeenCalled();
+  });
+
   it('rejects a time that has already passed, before touching the session', async () => {
     const { service, bookingContext } = build();
     const past = new Date(Date.now() - 60_000).toISOString();
@@ -462,6 +512,7 @@ describe('spec 022 (T040) — any available doctor', () => {
         publicWindows: jest.fn(),
         publicWindowsAnyStaff: jest.fn(),
         pickStaffForWindow: jest.fn(),
+        verifySlot: jest.fn(),
       },
     });
 

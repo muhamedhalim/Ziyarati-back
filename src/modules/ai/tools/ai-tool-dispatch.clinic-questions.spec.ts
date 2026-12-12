@@ -91,6 +91,26 @@ function build(
     }),
   };
 
+  // The shared duration resolver (`serviceSelection`), fed from the same
+  // `listBranchServices` fixture a test gives, unless the test mocks it itself.
+  if (!('serviceSelection' in discovery) && 'listBranchServices' in discovery) {
+    discovery.serviceSelection = jest.fn(
+      async (_t: string, _b: string, ids: string[] = []) => {
+        const offered = ((await (
+          discovery.listBranchServices as jest.Mock
+        )()) ?? []) as { id: string; durationMinutes?: number }[];
+        const byId = new Map(
+          offered.map((o) => [o.id, o.durationMinutes ?? 0]),
+        );
+        return {
+          minutes: ids.reduce((sum, id) => sum + (byId.get(id) ?? 0), 0),
+          notOfferedAtBranch: ids.filter((id) => !byId.has(id)),
+          notOfferedByDoctor: [],
+        };
+      },
+    );
+  }
+
   const service = new AiToolDispatchService(
     {} as never, // appointments
     (opts.availability ?? {}) as never,
@@ -147,11 +167,17 @@ const EMPTY_DAY = (date: string, reason: string) => ({
 
 /** YYYY-MM-DD of today (Asia/Riyadh, the zone the mocked branch uses) plus `n` days. */
 function ymdFromToday(n: number): string {
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Riyadh',
+  }).format(new Date());
   const d = new Date(`${today}T00:00:00.000Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
+
+/** Dates relative to today: a fixed calendar date goes stale (and is now refused as past). */
+const FUTURE_EARLIER = ymdFromToday(2);
+const FUTURE_DAY = ymdFromToday(3);
 
 describe('get_branch_info — the hours and location question', () => {
   const INFO = {
@@ -293,42 +319,60 @@ describe('get_doctor_schedule — the working-days question', () => {
 
 describe('search_public_availability — never a dead end', () => {
   it('sizes slots from the SELECTED SERVICE, not from the model', async () => {
-    const publicRangeAvailability = jest
+    const rangeWindows = jest
       .fn()
       .mockResolvedValue({ timezone: 'Asia/Riyadh', days: [BOOKABLE_DAY] });
-    const { service } = build({
-      publicRangeAvailability,
-      // A 45-minute service is on the session.
-      listBranchServices: jest
-        .fn()
-        .mockResolvedValue([{ id: SERVICE, durationMinutes: 45, price: 250 }]),
-    });
+    const { service } = build(
+      {
+        // A 45-minute service is on the session.
+        listBranchServices: jest
+          .fn()
+          .mockResolvedValue([
+            { id: SERVICE, durationMinutes: 45, price: 250 },
+          ]),
+      },
+      { availability: { rangeWindows } },
+    );
 
     const res = (await service.execute(
       GUEST_CTX,
-      call(AI_TOOL.SEARCH_PUBLIC_AVAILABILITY, { date: '2026-09-02' }),
+      call(AI_TOOL.SEARCH_PUBLIC_AVAILABILITY, { date: FUTURE_DAY }),
     )) as never as Record<string, unknown>;
 
     expect(res.success).toBe(true);
     expect(res.appointmentMinutes).toBe(45);
-    expect(publicRangeAvailability).toHaveBeenCalledWith(
-      BRANCH,
-      DOCTOR,
-      expect.objectContaining({ slotMinutes: 45 }),
+    expect(rangeWindows).toHaveBeenCalledWith(
+      CLINIC,
+      expect.objectContaining({
+        branchId: BRANCH,
+        staffId: DOCTOR,
+        slotMinutes: 45,
+      }),
     );
   });
 
   it('renders each slot in the BRANCH timezone, not UTC', async () => {
-    const { service } = build({
-      publicRangeAvailability: jest
-        .fn()
-        .mockResolvedValue({ timezone: 'Asia/Riyadh', days: [BOOKABLE_DAY] }),
-      listBranchServices: jest.fn().mockResolvedValue([]),
-    });
+    const { service } = build(
+      {
+        listBranchServices: jest
+          .fn()
+          .mockResolvedValue([
+            { id: SERVICE, durationMinutes: 45, price: 250 },
+          ]),
+      },
+      {
+        availability: {
+          rangeWindows: jest.fn().mockResolvedValue({
+            timezone: 'Asia/Riyadh',
+            days: [BOOKABLE_DAY],
+          }),
+        },
+      },
+    );
 
     const res = (await service.execute(
       GUEST_CTX,
-      call(AI_TOOL.SEARCH_PUBLIC_AVAILABILITY, { date: '2026-09-02' }),
+      call(AI_TOOL.SEARCH_PUBLIC_AVAILABILITY, { date: FUTURE_DAY }),
     )) as never as Record<string, unknown>;
 
     const days = res.days as { date: string; slots: { localTime: string }[] }[];
@@ -337,24 +381,30 @@ describe('search_public_availability — never a dead end', () => {
   });
 
   it('keeps looking when the requested day is empty, and returns real alternatives', async () => {
-    const publicRangeAvailability = jest
+    const rangeWindows = jest
       .fn()
       // Pass 1 — the day the visitor asked about.
       .mockResolvedValueOnce({
         timezone: 'Asia/Riyadh',
-        days: [EMPTY_DAY('2026-09-01', 'not_working_that_day')],
+        days: [EMPTY_DAY(FUTURE_EARLIER, 'not_working_that_day')],
       })
       // Pass 2 — the automatic forward search.
       .mockResolvedValueOnce({ timezone: 'Asia/Riyadh', days: [BOOKABLE_DAY] });
 
-    const { service } = build({
-      publicRangeAvailability,
-      listBranchServices: jest.fn().mockResolvedValue([]),
-    });
+    const { service } = build(
+      {
+        listBranchServices: jest
+          .fn()
+          .mockResolvedValue([
+            { id: SERVICE, durationMinutes: 45, price: 250 },
+          ]),
+      },
+      { availability: { rangeWindows } },
+    );
 
     const res = (await service.execute(
       GUEST_CTX,
-      call(AI_TOOL.SEARCH_PUBLIC_AVAILABILITY, { date: '2026-09-01' }),
+      call(AI_TOOL.SEARCH_PUBLIC_AVAILABILITY, { date: FUTURE_EARLIER }),
     )) as never as Record<string, unknown>;
 
     // The reason the asked-for day failed, in words the model can relay...
@@ -365,38 +415,50 @@ describe('search_public_availability — never a dead end', () => {
     // ...and real times to offer instead, which is what was missing.
     const next = res.nextAvailable as { date: string; slots: unknown[] }[];
     expect(next).toHaveLength(1);
-    expect(next[0].date).toBe('2026-09-02');
+    expect(next[0].date).toBe(BOOKABLE_DAY.date);
     expect(next[0].slots).toHaveLength(2);
     expect(res.guidance).toContain('Do NOT stop at "unavailable"');
-    expect(publicRangeAvailability).toHaveBeenCalledTimes(2);
+    expect(rangeWindows).toHaveBeenCalledTimes(2);
   });
 
   it('costs exactly one search when the requested day works', async () => {
-    const publicRangeAvailability = jest
+    const rangeWindows = jest
       .fn()
       .mockResolvedValue({ timezone: 'Asia/Riyadh', days: [BOOKABLE_DAY] });
-    const { service } = build({
-      publicRangeAvailability,
-      listBranchServices: jest.fn().mockResolvedValue([]),
-    });
+    const { service } = build(
+      {
+        listBranchServices: jest
+          .fn()
+          .mockResolvedValue([
+            { id: SERVICE, durationMinutes: 45, price: 250 },
+          ]),
+      },
+      { availability: { rangeWindows } },
+    );
 
     await service.execute(
       GUEST_CTX,
-      call(AI_TOOL.SEARCH_PUBLIC_AVAILABILITY, { date: '2026-09-02' }),
+      call(AI_TOOL.SEARCH_PUBLIC_AVAILABILITY, { date: FUTURE_DAY }),
     );
 
     // No speculative forward scan when there was nothing to recover from.
-    expect(publicRangeAvailability).toHaveBeenCalledTimes(1);
+    expect(rangeWindows).toHaveBeenCalledTimes(1);
   });
 
   it('answers the open-ended "when is the doctor free?" with no date at all', async () => {
-    const publicRangeAvailability = jest
+    const rangeWindows = jest
       .fn()
       .mockResolvedValue({ timezone: 'Asia/Riyadh', days: [BOOKABLE_DAY] });
-    const { service } = build({
-      publicRangeAvailability,
-      listBranchServices: jest.fn().mockResolvedValue([]),
-    });
+    const { service } = build(
+      {
+        listBranchServices: jest
+          .fn()
+          .mockResolvedValue([
+            { id: SERVICE, durationMinutes: 45, price: 250 },
+          ]),
+      },
+      { availability: { rangeWindows } },
+    );
 
     const res = (await service.execute(
       GUEST_CTX,
@@ -406,25 +468,34 @@ describe('search_public_availability — never a dead end', () => {
     expect(res.success).toBe(true);
     expect(res.requestedDate).toBeUndefined();
     // Open-ended searches collect several days rather than one.
-    expect(publicRangeAvailability).toHaveBeenCalledWith(
-      BRANCH,
-      DOCTOR,
+    expect(rangeWindows).toHaveBeenCalledWith(
+      CLINIC,
       expect.objectContaining({ maxDaysWithSlots: 3 }),
     );
   });
 
   it('says so plainly — once — when the whole window really is empty', async () => {
-    const { service } = build({
-      publicRangeAvailability: jest.fn().mockResolvedValue({
-        timezone: 'Asia/Riyadh',
-        days: [EMPTY_DAY('2026-09-01', 'fully_booked')],
-      }),
-      listBranchServices: jest.fn().mockResolvedValue([]),
-    });
+    const { service } = build(
+      {
+        listBranchServices: jest
+          .fn()
+          .mockResolvedValue([
+            { id: SERVICE, durationMinutes: 45, price: 250 },
+          ]),
+      },
+      {
+        availability: {
+          rangeWindows: jest.fn().mockResolvedValue({
+            timezone: 'Asia/Riyadh',
+            days: [EMPTY_DAY(FUTURE_EARLIER, 'fully_booked')],
+          }),
+        },
+      },
+    );
 
     const res = (await service.execute(
       GUEST_CTX,
-      call(AI_TOOL.SEARCH_PUBLIC_AVAILABILITY, { date: '2026-09-01' }),
+      call(AI_TOOL.SEARCH_PUBLIC_AVAILABILITY, { date: FUTURE_EARLIER }),
     )) as never as Record<string, unknown>;
 
     expect(res.slotCount).toBe(0);
@@ -435,10 +506,17 @@ describe('search_public_availability — never a dead end', () => {
   });
 
   it('rejects a malformed date instead of silently searching the wrong day', async () => {
-    const { service } = build({
-      publicRangeAvailability: jest.fn(),
-      listBranchServices: jest.fn().mockResolvedValue([]),
-    });
+    const rangeWindows = jest.fn();
+    const { service } = build(
+      {
+        listBranchServices: jest
+          .fn()
+          .mockResolvedValue([
+            { id: SERVICE, durationMinutes: 45, price: 250 },
+          ]),
+      },
+      { availability: { rangeWindows } },
+    );
 
     const res = (await service.execute(
       GUEST_CTX,
@@ -447,20 +525,27 @@ describe('search_public_availability — never a dead end', () => {
 
     expect(res.success).toBe(false);
     expect(res.error).toContain('YYYY-MM-DD');
+    expect(rangeWindows).not.toHaveBeenCalled();
   });
 
   it('caps daysAhead at the anonymous horizon however large the model asks for', async () => {
     // The service searches from max(today, requested date) in the branch's zone, so a hard-coded
     // calendar date goes stale (it was a time-bomb once the date passed). Use a date 3 days ahead.
     const requested = ymdFromToday(3);
-    const publicRangeAvailability = jest.fn().mockResolvedValue({
+    const rangeWindows = jest.fn().mockResolvedValue({
       timezone: 'Asia/Riyadh',
       days: [EMPTY_DAY(requested, 'fully_booked')],
     });
-    const { service } = build({
-      publicRangeAvailability,
-      listBranchServices: jest.fn().mockResolvedValue([]),
-    });
+    const { service } = build(
+      {
+        listBranchServices: jest
+          .fn()
+          .mockResolvedValue([
+            { id: SERVICE, durationMinutes: 45, price: 250 },
+          ]),
+      },
+      { availability: { rangeWindows } },
+    );
 
     await service.execute(
       GUEST_CTX,
@@ -470,9 +555,11 @@ describe('search_public_availability — never a dead end', () => {
       }),
     );
 
-    const forwardSearch = publicRangeAvailability.mock.calls[1][2];
-    // requested+1 .. requested+14 — 14 days, the pre-existing abuse control.
-    expect(forwardSearch.toDate).toBe(ymdFromToday(3 + 14));
+    const forwardSearch = rangeWindows.mock.calls[1][1];
+    // requested+1 onward, but never past the LAST BOOKABLE day (today+13):
+    // a day the booking gate would refuse is never offered.
+    expect(forwardSearch.fromDate).toBe(ymdFromToday(4));
+    expect(forwardSearch.toDate).toBe(ymdFromToday(13));
   });
 });
 
@@ -484,7 +571,7 @@ describe('check_availability — the authenticated channel gets the same contrac
       .fn()
       .mockResolvedValueOnce({
         timezone: 'Asia/Riyadh',
-        days: [EMPTY_DAY('2026-09-01', 'holiday')],
+        days: [EMPTY_DAY(FUTURE_EARLIER, 'holiday')],
       })
       .mockResolvedValueOnce({ timezone: 'Asia/Riyadh', days: [BOOKABLE_DAY] });
 
@@ -495,7 +582,7 @@ describe('check_availability — the authenticated channel gets the same contrac
       call(AI_TOOL.CHECK_AVAILABILITY, {
         branchId: BRANCH,
         staffId: DOCTOR,
-        date: '2026-09-01',
+        date: FUTURE_EARLIER,
         slotMinutes: 45,
       }),
     )) as never as Record<string, unknown>;
@@ -516,7 +603,7 @@ describe('check_availability — the authenticated channel gets the same contrac
 
     const res = (await service.execute(
       STAFF_CTX,
-      call(AI_TOOL.CHECK_AVAILABILITY, { date: '2026-09-01' }),
+      call(AI_TOOL.CHECK_AVAILABILITY, { date: FUTURE_EARLIER }),
     )) as never as Record<string, unknown>;
 
     expect(res.success).toBe(false);

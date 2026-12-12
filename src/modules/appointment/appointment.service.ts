@@ -358,7 +358,9 @@ export class AppointmentsService {
     const boundZone = zoneless
       ? await this.listBoundZone(tenantId, query.branchId)
       : PLATFORM_TIME_ZONE;
-    const fromAt = query.from ? parseInstantInZone(query.from, boundZone) : undefined;
+    const fromAt = query.from
+      ? parseInstantInZone(query.from, boundZone)
+      : undefined;
     const toAt = query.to ? parseInstantInZone(query.to, boundZone) : undefined;
 
     if (fromAt && toAt) {
@@ -530,8 +532,16 @@ export class AppointmentsService {
     // All references validated within the same tenant scope AND against the
     // selected BRANCH — a service or doctor belonging to the clinic is not
     // enough, it has to be offered/working at the branch being booked.
-    // Public AI bookings are additionally strict (see assertStaffAtBranch).
-    const strictBranchScope = dto.source === AppointmentSource.PUBLIC_AI;
+    // Both AI channels are additionally strict (see assertStaffAtBranch): they
+    // may only book what the shared availability engine OFFERS, and it offers
+    // nothing for a doctor without a schedule at this branch. The WhatsApp bot
+    // used to book under the permissive staff rules, so a time the model made
+    // up (a no-schedule doctor at 03:00 inside branch hours) was accepted there
+    // while the website bot refused the identical request.
+    const aiChannel =
+      dto.source === AppointmentSource.PUBLIC_AI ||
+      dto.source === AppointmentSource.WHATSAPP_BOT;
+    const strictBranchScope = aiChannel;
     // Also yields the branch `timezone` snapshotted onto the booking below, so
     // the booked local wall-time stays stable if the branch is later moved to
     // another timezone.
@@ -581,7 +591,9 @@ export class AppointmentsService {
     const { endAt, totalAmount } = this.computeWindowAndTotal(
       startAt,
       services,
-      dto.endAt ? parseInstantInZone(dto.endAt, branch.timezone).toISOString() : undefined,
+      dto.endAt
+        ? parseInstantInZone(dto.endAt, branch.timezone).toISOString()
+        : undefined,
     );
     // PD-6 (AI-027): the assistant's own booking sources reject a past
     // startAt; every other source (MANUAL, PLATFORM) is unaffected.
@@ -608,8 +620,9 @@ export class AppointmentsService {
       {
         preloadedBranch: branch,
         preloadedStaff: staff,
-        // GAP-05: the anonymous channel may only book what it was offered.
-        requirePositiveAvailability: dto.source === AppointmentSource.PUBLIC_AI,
+        // GAP-05: an AI channel may only book what it was offered — same rule
+        // for the website and the WhatsApp assistant.
+        requirePositiveAvailability: aiChannel,
       },
     );
 
@@ -1406,7 +1419,21 @@ export class AppointmentsService {
         appointment.staff.id,
         newStart,
         newEnd,
-        { excludeAppointmentId: appointment.id, manager },
+        {
+          excludeAppointmentId: appointment.id,
+          manager,
+          // A PATIENT move (portal, action link, WhatsApp assistant) is only
+          // ever offered positive-availability slots (`publicWindows` /
+          // `check_availability`), so it may only land on one. Staff keep the
+          // permissive default. No horizon here: the portal's own slot list is
+          // not anchored at today.
+          ...(origin === AppointmentActionOrigin.PATIENT
+            ? {
+                requirePositiveAvailability: true,
+                enforceBookingHorizon: false,
+              }
+            : {}),
+        },
       );
 
       appointment.start_at = newStart;

@@ -19,6 +19,7 @@ import { UpdateWorkingHoursDto } from './dto/update-working-hours.dto';
 import {
   MinuteWindow,
   branchOpenWindowsForWeekday,
+  clipShiftToBranchHours,
 } from '../scheduling/branch-hours';
 
 const MINUTES_PER_DAY = 24 * 60;
@@ -163,10 +164,23 @@ export class StaffScheduleService {
    * day" (the admin explicitly defined a working-days set for this person,
    * so a day outside it must be enforced regardless of the tenant-wide
    * `enforce_staff_working_hours` toggle).
+   *
+   * With `branchId`, the same question narrowed to ONE branch — what lets the
+   * availability engine tell "works here, just not that day" apart from "works
+   * only at another branch" (two answers that used to read identically).
    */
-  async hasAnySchedule(tenantId: string, staffId: string): Promise<boolean> {
+  async hasAnySchedule(
+    tenantId: string,
+    staffId: string,
+    branchId?: string,
+  ): Promise<boolean> {
     return this.schedules.exists({
-      where: { staff: { id: staffId }, tenant: { id: tenantId }, is_active: true },
+      where: {
+        staff: { id: staffId },
+        tenant: { id: tenantId },
+        is_active: true,
+        ...(branchId ? { branch: { id: branchId } } : {}),
+      },
     });
   }
 
@@ -407,15 +421,12 @@ export class StaffScheduleService {
       if (!staffMember.is_available_for_booking) continue;
       if (onLeaveStaff.has(staffMember.id)) continue;
 
-      const sStart = toMinutes(slot.start_time);
-      const sEnd = toMinutes(slot.end_time);
-
-      const windows: { start: string; end: string }[] = [];
-      for (const w of windowsToIntersect) {
-        const start = Math.max(sStart, w.start);
-        const end = Math.min(sEnd, w.end);
-        if (start < end) windows.push({ start: toHHMM(start), end: toHHMM(end) });
-      }
+      // The ONE schedule ∩ branch-hours rule (`scheduling/branch-hours.ts`),
+      // shared with the roster the assistant reads (`doctorSchedule`).
+      const windows = clipShiftToBranchHours(
+        { start: toMinutes(slot.start_time), end: toMinutes(slot.end_time) },
+        windowsToIntersect,
+      ).map((w) => ({ start: toHHMM(w.start), end: toHHMM(w.end) }));
       if (windows.length === 0) continue;
 
       const entry =

@@ -473,6 +473,23 @@ export class PublicBookingFlowService {
       return;
     }
 
+    // A specific doctor gets the same pre-check "any available doctor" already
+    // had (`pickStaffForWindow`): the time must be one the shared engine would
+    // offer for the whole selected duration. Confirm re-validates it anyway.
+    const minutes = await this.selectedMinutes(ctx);
+    const check = await this.availabilityService.verifySlot(ctx.tenantId, {
+      branchId: ctx.branchId,
+      staffId: ctx.staffId!,
+      start,
+      minutes,
+    });
+    if (!check.bookable) {
+      throw new AppError(ErrorCode.SLOT_ALREADY_BOOKED, {
+        message:
+          'That time is no longer available. Please choose another time.',
+      });
+    }
+
     await this.bookingContext.patchSelection(
       guestTenantId,
       conversationId,
@@ -610,16 +627,18 @@ export class PublicBookingFlowService {
     };
   }
 
-  /** Total duration of the selected services at the selected branch — the size of one booking. */
+  /**
+   * Total duration of the selected services at the selected branch — the size
+   * of one booking. The shared resolver both AI assistants use, so the widget,
+   * the website bot and the WhatsApp bot size a slot identically.
+   */
   private async selectedMinutes(ctx: PublicBookingContext): Promise<number> {
-    const offered = await this.discovery.listBranchServices(
+    const { minutes } = await this.discovery.serviceSelection(
       ctx.tenantId,
       ctx.branchId,
+      ctx.serviceIds,
     );
-    const byId = new Map<string, number>(
-      offered.map((s) => [s.id, s.durationMinutes as number]),
-    );
-    return ctx.serviceIds.reduce((sum, id) => sum + (byId.get(id) ?? 0), 0);
+    return minutes;
   }
 
   /** The doctors "any available doctor" may assign: exactly those a specific pick could choose. */

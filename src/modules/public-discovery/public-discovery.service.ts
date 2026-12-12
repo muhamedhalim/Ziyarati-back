@@ -1,6 +1,13 @@
 import { effectivePriceSql } from '../services/service-pricing';
 import { categorySelectedSql } from '../services/offerable-service.filter';
 import { holidayAppliesOn } from '../scheduling/holiday.service';
+import {
+  BranchHoursRow,
+  branchOpenWindowsForWeekday,
+  clipShiftToBranchHours,
+  hhmmToMinutes,
+  minutesToHhmm,
+} from '../scheduling/branch-hours';
 import { Injectable, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
@@ -62,6 +69,7 @@ import {
   eligibleProviderSql,
   configuredServicesSql,
 } from '../staff/provider-eligibility.sql';
+import { compatibleServiceIds } from '../staff/provider-eligibility';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1005,6 +1013,73 @@ export class PublicDiscoveryService {
   }
 
   /**
+   * THE length of one booking for a set of selected services at a branch — the
+   * size every offered slot must have, because it is exactly the window
+   * `AppointmentsService.create` will write (`computeWindowAndTotal` sums the
+   * same `services.duration_minutes`).
+   *
+   * One resolver for every channel. It replaces two private copies (the AI
+   * dispatcher's `selectedServiceMinutes` and the REST flow's
+   * `selectedMinutes`) that both looked the ids up in `listBranchServices` —
+   * a list capped at 50 rows and filtered to publicly-categorised services, so
+   * a selected service outside that list silently counted as 0 minutes and the
+   * slot list fell back to raw open windows.
+   *
+   * Applies the booking write's own rules, as data instead of exceptions:
+   *  - `notOfferedAtBranch`: inactive/unknown, or branch-priced elsewhere only
+   *    (`loadServices` → `resolveBranchPrices`);
+   *  - `notOfferedByDoctor`: the provider cannot perform it
+   *    (`assertProviderCompatible`), checked only when `staffId` is given.
+   */
+  async serviceSelection(
+    tenantId: string,
+    branchId: string,
+    serviceIds: readonly string[],
+    opts: { staffId?: string } = {},
+  ): Promise<{
+    minutes: number;
+    notOfferedAtBranch: string[];
+    notOfferedByDoctor: string[];
+  }> {
+    const ids = [...new Set(serviceIds)];
+    if (ids.length === 0) {
+      return { minutes: 0, notOfferedAtBranch: [], notOfferedByDoctor: [] };
+    }
+    const rows: { id: string; duration_minutes: unknown }[] =
+      await this.dataSource.query(
+        `SELECT s.id, s.duration_minutes
+           FROM services s
+           LEFT JOIN service_prices sp
+                  ON sp."serviceId" = s.id AND sp."branchId" = $2 AND sp.is_active = true
+          WHERE s."tenantId" = $1
+            AND s.id = ANY($3::uuid[])
+            AND s.is_active = true
+            AND s.deleted_at IS NULL
+            AND ${BRANCH_OFFERS_SERVICE}`,
+        [tenantId, branchId, ids],
+      );
+    const minutesById = new Map(rows.map((r) => [r.id, n(r.duration_minutes)]));
+    const offered = ids.filter((id) => minutesById.has(id));
+    const compatible = opts.staffId
+      ? new Set(
+          await compatibleServiceIds(
+            this.dataSource.manager,
+            tenantId,
+            opts.staffId,
+            offered,
+          ),
+        )
+      : null;
+    return {
+      minutes: ids.reduce((sum, id) => sum + (minutesById.get(id) ?? 0), 0),
+      notOfferedAtBranch: ids.filter((id) => !minutesById.has(id)),
+      notOfferedByDoctor: compatible
+        ? offered.filter((id) => !compatible.has(id))
+        : [],
+    };
+  }
+
+  /**
    * Doctors who actually work AT a branch (D2): a doctor is bookable there iff
    * they hold an ACTIVE `staff_schedules` row for that branch. That table
    * already carried `branchId`; it was consulted only deep inside availability
@@ -1084,10 +1159,7 @@ export class PublicDiscoveryService {
    * the same relationship `clinicDetail()`'s clinic-level lists have to
    * `listBranchDoctors()`; booking still resolves the branch-scoped roster.
    */
-  async listTenantDoctors(
-    tenantId: string,
-    filter: ProviderRosterFilter = {},
-  ) {
+  async listTenantDoctors(tenantId: string, filter: ProviderRosterFilter = {}) {
     const params: unknown[] = [tenantId];
     const where = identityFilterSql('sp', filter, params);
     const rows = await this.dataSource.query(
@@ -1246,35 +1318,6 @@ export class PublicDiscoveryService {
       date,
       slotMinutes,
     } as never);
-  }
-
-  /**
-   * Public MULTI-DAY free-slot lookup — the same per-day computation as
-   * {@link publicAvailability}, run across a range so a caller can answer "when
-   * is this doctor next free?" instead of only "is he free on this exact day?".
-   *
-   * Tenant and branch/doctor pairing are validated identically; only the shape
-   * of the answer differs. Slot computation stays entirely in
-   * `AvailabilityService.rangeWindows`.
-   */
-  async publicRangeAvailability(
-    branchId: string,
-    staffId: string,
-    params: {
-      fromDate: string;
-      toDate: string;
-      slotMinutes?: number;
-      maxDaysWithSlots?: number;
-      notBefore?: Date;
-    },
-  ) {
-    const tenantId = await this.tenantOfPublicBranch(branchId);
-    await this.assertDoctorAtBranch(tenantId, branchId, staffId);
-    return this.availability.rangeWindows(tenantId, {
-      branchId,
-      staffId,
-      ...params,
-    });
   }
 
   /**
@@ -1499,7 +1542,7 @@ export class PublicDiscoveryService {
    * This is the SCHEDULE (which days and hours they are rostered), never the
    * AVAILABILITY (what is actually still free once bookings, blocks, holidays
    * and time off are subtracted). Callers that need bookable times must use
-   * `publicRangeAvailability`; the returned `note` says so, because conflating
+   * `AvailabilityService.rangeWindows` (via the AI availability tool); the returned `note` says so, because conflating
    * the two is precisely how a fully-booked Tuesday gets offered to a patient.
    */
   async doctorSchedule(
@@ -1547,40 +1590,55 @@ export class PublicDiscoveryService {
       await this.classificationsForStaff([profile.id as string])
     ).get(profile.id as string);
 
-    // Staff schedule ∩ branch open hours — the same intersection
-    // `StaffScheduleService.getAvailability` performs per day, expressed here
-    // as the weekly pattern. An unconfigured branch day imposes no constraint
-    // (see that method's own note), so LEFT JOIN and fall back to the
-    // schedule's own window rather than dropping the day.
-    const rows = await this.dataSource.query(
-      `SELECT ss.day_of_week,
-              GREATEST(ss.start_time, COALESCE(wh.start_time, ss.start_time)) AS start_time,
-              LEAST(ss.end_time,   COALESCE(wh.end_time,   ss.end_time))   AS end_time
-         FROM staff_schedules ss
-         LEFT JOIN working_hours wh
-                ON wh."branchId" = ss."branchId"
-               AND wh.day_of_week = ss.day_of_week
-               AND wh.is_closed = false
-        WHERE ss."staffId" = $2::uuid
-          AND ss."tenantId" = $1::uuid
-          AND ss."branchId" = $3::uuid
-          AND ss.is_active = true
-          AND NOT EXISTS (
-                SELECT 1 FROM working_hours whc
-                 WHERE whc."branchId" = ss."branchId"
-                   AND whc.day_of_week = ss.day_of_week
-                   AND whc.is_closed = true)
-        ORDER BY ss.day_of_week, start_time`,
-      [tenantId, staffId, branchId],
-    );
+    // Staff schedule ∩ branch open hours, through the SAME rule booking uses
+    // (`branchOpenWindowsForWeekday` + `clipShiftToBranchHours`, which
+    // `StaffScheduleService.getAvailability` also calls). This used to be a
+    // separate SQL intersection that disagreed with booking in two ways: a
+    // weekday with NO `working_hours` row at a branch that HAS hours was shown
+    // as a working day (booking treats it as closed), and an overnight branch
+    // window was ignored. The assistant then said "Dr. X works Fridays" and the
+    // availability tool answered "not working that day".
+    const [scheduleRows, hourRows] = await Promise.all([
+      this.dataSource.query(
+        `SELECT ss.day_of_week, ss.start_time, ss.end_time
+           FROM staff_schedules ss
+          WHERE ss."staffId" = $2::uuid
+            AND ss."tenantId" = $1::uuid
+            AND ss."branchId" = $3::uuid
+            AND ss.is_active = true
+          ORDER BY ss.day_of_week, ss.start_time`,
+        [tenantId, staffId, branchId],
+      ) as Promise<Record<string, unknown>[]>,
+      this.dataSource.query(
+        `SELECT day_of_week, start_time, end_time, is_closed
+           FROM working_hours
+          WHERE "branchId" = $1::uuid AND "tenantId" = $2::uuid`,
+        [branchId, tenantId],
+      ) as Promise<BranchHoursRow[]>,
+    ]);
 
     const byDay = new Map<number, { start: string; end: string }[]>();
-    for (const r of rows as Record<string, unknown>[]) {
+    for (const r of scheduleRows) {
       const d = n(r.day_of_week);
-      const start = hhmm(r.start_time as string);
-      const end = hhmm(r.end_time as string);
-      if (start >= end) continue; // schedule and branch hours do not overlap
-      byDay.set(d, [...(byDay.get(d) ?? []), { start, end }]);
+      const clipped = clipShiftToBranchHours(
+        {
+          start: hhmmToMinutes(hhmm(r.start_time as string)),
+          end: hhmmToMinutes(hhmm(r.end_time as string)),
+        },
+        branchOpenWindowsForWeekday(
+          (hourRows ?? []).map((h) => ({
+            ...h,
+            day_of_week: n(h.day_of_week),
+          })),
+          d,
+        ),
+      );
+      for (const w of clipped) {
+        byDay.set(d, [
+          ...(byDay.get(d) ?? []),
+          { start: minutesToHhmm(w.start), end: minutesToHhmm(w.end) },
+        ]);
+      }
     }
 
     return {

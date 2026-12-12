@@ -266,6 +266,61 @@ describe('AppointmentsService', () => {
       expect(result).toBe(reloaded);
     });
 
+    describe('both AI channels book under ONE rule set (website = WhatsApp)', () => {
+      const future = new Date(Date.now() + 2 * 86_400_000).toISOString();
+
+      it.each(['PUBLIC_AI', 'WHATSAPP_BOT'])(
+        '%s may only book what the shared engine offers (positive availability)',
+        async (source) => {
+          primeValidRefs();
+          // A schedule at THIS branch: the doctor works here.
+          repo(StaffSchedule).exists.mockResolvedValue(true);
+
+          await service.create(TENANT, USER, {
+            ...dto,
+            startAt: future,
+            source,
+          });
+
+          expect(availability.assertBookable).toHaveBeenCalledWith(
+            TENANT,
+            'b1',
+            's1',
+            expect.any(Date),
+            expect.any(Date),
+            expect.objectContaining({ requirePositiveAvailability: true }),
+          );
+        },
+      );
+
+      it.each(['PUBLIC_AI', 'WHATSAPP_BOT'])(
+        '%s refuses a doctor with no schedule at the branch, before availability is even asked',
+        async (source) => {
+          primeValidRefs(); // no staff_schedules rows anywhere
+
+          await expect(
+            service.create(TENANT, USER, { ...dto, startAt: future, source }),
+          ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+          expect(availability.assertBookable).not.toHaveBeenCalled();
+        },
+      );
+
+      it('staff (MANUAL) bookings keep the permissive legacy rules', async () => {
+        primeValidRefs();
+
+        await service.create(TENANT, USER, { ...dto, source: 'MANUAL' });
+
+        expect(availability.assertBookable).toHaveBeenCalledWith(
+          TENANT,
+          'b1',
+          's1',
+          expect.any(Date),
+          expect.any(Date),
+          expect.objectContaining({ requirePositiveAvailability: false }),
+        );
+      });
+    });
+
     describe('requireBookableStaff (dashboard POST /appointments)', () => {
       const medical = {
         id: 's1',
