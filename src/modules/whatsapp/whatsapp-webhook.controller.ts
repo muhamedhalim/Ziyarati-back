@@ -200,7 +200,9 @@ and stores the event (\`processed = false\`). Authentication is via signature, n
 JWT; the tenant is NEVER taken from the request body.
 
 **Failure scenarios:** invalid signature → 401. Duplicate event → accepted +
-\`deduplicated: true\`.
+\`deduplicated: true\`. A signed change whose own timestamp is outside the
+7-day anti-replay window (or missing/malformed) → 200 with \`skipped\`, never
+stored or processed (a 401 would only make Meta re-send it for 7 days).
     `.trim(),
   })
   @ApiOkResponse({
@@ -211,6 +213,7 @@ JWT; the tenant is NEVER taken from the request body.
         accepted: { type: 'boolean', example: true },
         id: { type: 'string', format: 'uuid' },
         deduplicated: { type: 'boolean', example: false },
+        skipped: { type: 'integer', example: 0 },
       },
     },
   })

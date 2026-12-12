@@ -41,6 +41,27 @@ const META_TOLERANCE_SECONDS = 7 * 24 * 60 * 60; // 604800 — evidence/webhook-
  */
 const settle = () => new Promise((r) => setTimeout(r, 500));
 
+/**
+ * Incident 2026-12-12: a correctly SIGNED Meta delivery outside the freshness
+ * window is acknowledged (200, so Meta stops re-sending it for 7 days) and is
+ * never stored or processed. The anti-replay guarantee is "never processed",
+ * which this asserts against the real database.
+ */
+async function expectAcknowledgedNotStored(e2e: E2eApp, payload: string, wamid: string) {
+  const res = await request(e2e.app.getHttpServer())
+    .post(`${API}/whatsapp/webhooks/events`)
+    .set('Content-Type', 'application/json')
+    .set('X-Hub-Signature-256', signWebhookBody(payload, TEST_META_ENV.META_APP_SECRET))
+    .send(payload)
+    .expect(200);
+  expect(res.body).toMatchObject({ accepted: false, skipped: 1 });
+  const rows = await e2e.dataSource.query(
+    `SELECT count(*)::int AS n FROM whatsapp_webhooks WHERE idempotency_key = $1`,
+    [`message:${wamid}`],
+  );
+  expect(rows[0].n).toBe(0);
+}
+
 function metaPayload(wamid: string, unixSeconds: string | undefined): string {
   const message: Record<string, unknown> = {
     id: wamid,
@@ -116,28 +137,18 @@ describe('Webhook replay protection (ZT-H02) — HTTP e2e', () => {
       expect(second.body).toMatchObject({ accepted: true, id: first.body.id, deduplicated: true });
     });
 
-    it('T055-3 a stale replay (older than the 7-day tolerance) is refused', async () => {
+    it('T055-3 a stale replay (older than the 7-day tolerance) is acknowledged but never stored', async () => {
       const wamid = `wamid.${randomUUID()}`;
       const staleSeconds = String(Math.floor(Date.now() / 1000) - META_TOLERANCE_SECONDS - 10);
       const payload = metaPayload(wamid, staleSeconds);
-      await request(e2e.app.getHttpServer())
-        .post(`${API}/whatsapp/webhooks/events`)
-        .set('Content-Type', 'application/json')
-        .set('X-Hub-Signature-256', signWebhookBody(payload, TEST_META_ENV.META_APP_SECRET))
-        .send(payload)
-        .expect(401);
+      await expectAcknowledgedNotStored(e2e, payload, wamid);
     });
 
-    it('T055-4 a future timestamp (beyond the tolerance) is refused', async () => {
+    it('T055-4 a future timestamp (beyond the tolerance) is acknowledged but never stored', async () => {
       const wamid = `wamid.${randomUUID()}`;
       const futureSeconds = String(Math.floor(Date.now() / 1000) + META_TOLERANCE_SECONDS + 10);
       const payload = metaPayload(wamid, futureSeconds);
-      await request(e2e.app.getHttpServer())
-        .post(`${API}/whatsapp/webhooks/events`)
-        .set('Content-Type', 'application/json')
-        .set('X-Hub-Signature-256', signWebhookBody(payload, TEST_META_ENV.META_APP_SECRET))
-        .send(payload)
-        .expect(401);
+      await expectAcknowledgedNotStored(e2e, payload, wamid);
     });
 
     it('T055-5 a timestamp just inside the tolerance boundary is still accepted (inclusive boundary)', async () => {
@@ -158,15 +169,10 @@ describe('Webhook replay protection (ZT-H02) — HTTP e2e', () => {
       expect(res.body.accepted).toBe(true);
     });
 
-    it('T055-6 a malformed timestamp is refused', async () => {
+    it('T055-6 a malformed timestamp is acknowledged but never stored', async () => {
       const wamid = `wamid.${randomUUID()}`;
       const payload = metaPayload(wamid, 'not-a-timestamp');
-      await request(e2e.app.getHttpServer())
-        .post(`${API}/whatsapp/webhooks/events`)
-        .set('Content-Type', 'application/json')
-        .set('X-Hub-Signature-256', signWebhookBody(payload, TEST_META_ENV.META_APP_SECRET))
-        .send(payload)
-        .expect(401);
+      await expectAcknowledgedNotStored(e2e, payload, wamid);
     });
 
     it('T055-7 an invalid signature is refused BEFORE the freshness check runs (signature is the outer gate)', async () => {
