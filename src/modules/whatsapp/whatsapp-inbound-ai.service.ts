@@ -87,6 +87,16 @@ function isTransientSendFailure(error?: string): boolean {
  *  - `ready`  — stored; `conversationId` is its timeline thread (`null` only
  *               when no thread could be resolved).
  */
+/**
+ * Decision reason (log + `whatsapp_ai_decisions_total`) for a stored message the
+ * AI does not answer because it is backlog, not a live message — see
+ * `notLiveReason`. Per message, so not one of the conversation-level
+ * `AI_POLICY_REASON`s that `WhatsappAiPolicyService.explain` reports to staff.
+ */
+const MESSAGE_NOT_LIVE = 'MESSAGE_NOT_LIVE';
+/** Meta's customer-service window: a free-form reply is refused after it. */
+const AI_REPLY_MAX_MESSAGE_AGE_MS = 24 * 60 * 60 * 1000;
+
 type IngestedMessage =
   | { kind: 'skip'; message: MetaWebhookMessage }
   | { kind: 'failed'; message: MetaWebhookMessage; error: unknown }
@@ -398,6 +408,17 @@ export class WhatsappInboundAiService {
         return { kind: 'skip', message };
       }
 
+      // Stored above (staff see it), but not something to answer now.
+      const notLive = this.notLiveReason(message, account);
+      if (notLive) {
+        this.metrics.recordWhatsappAiDecision('SKIP', MESSAGE_NOT_LIVE, 'pre_ai');
+        this.logger.log(
+          `${this.cid()} WHATSAPP_AI_DECISION decision=SKIP reason=${MESSAGE_NOT_LIVE} ` +
+            `detail=${notLive} stage=pre_ai tenant=${tenantId} conversation=${conversationId ?? '-'}`,
+        );
+        return { kind: 'skip', message };
+      }
+
       return {
         kind: 'ready',
         message,
@@ -497,6 +518,40 @@ export class WhatsappInboundAiService {
    * message. Tenant-scoped and live-only, like every other inbound lookup of
    * `phone_number_id` — the tenant itself was already resolved from it.
    */
+  /**
+   * Why an inbound message must not be answered by the AI even though it is a
+   * real, signed message from the patient — or `null` when it is live.
+   *
+   * Production 2026-12-12: connecting a number in Coexistence mode makes Meta
+   * deliver the number's WhatsApp Business app backlog through the same
+   * `messages` webhook. Those are conversations the clinic already handled by
+   * hand; an AI reply to them would answer days-old questions, and outside
+   * Meta's 24 h customer-service window a free-form reply is refused anyway.
+   *  - `before_connection`: sent before this number was connected to the
+   *    platform — backlog by definition.
+   *  - `older_than_24h`: older than the window a reply could be delivered in.
+   * A message without a usable timestamp is treated as live (as before).
+   */
+  private notLiveReason(
+    message: MetaWebhookMessage,
+    account: WhatsappAccount | null,
+  ): 'before_connection' | 'older_than_24h' | null {
+    const sentSeconds = Number(message.timestamp);
+    if (!Number.isFinite(sentSeconds) || sentSeconds <= 0) return null;
+    const sentMs = sentSeconds * 1000;
+    const connectedMs = account?.connected_at
+      ? new Date(account.connected_at).getTime()
+      : NaN;
+    // A minute of grace: Meta's clock and ours, and a message sent during signup.
+    if (Number.isFinite(connectedMs) && sentMs < connectedMs - 60_000) {
+      return 'before_connection';
+    }
+    if (Date.now() - sentMs > AI_REPLY_MAX_MESSAGE_AGE_MS) {
+      return 'older_than_24h';
+    }
+    return null;
+  }
+
   private async resolveInboundAccount(
     tenantId: string,
     phoneNumberId: string | undefined,

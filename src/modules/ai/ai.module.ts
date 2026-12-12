@@ -220,6 +220,8 @@ import { AiBatchService } from './batch/ai-batch.service';
   ],
   exports: [
     AiAgentService,
+    // The realtime gateway reads the latest reply when a client re-joins.
+    AiMessageService,
     AiKnowledgeBaseService,
     AiConversationService,
     // Re-exported so existing consumers (the realtime gateway, the

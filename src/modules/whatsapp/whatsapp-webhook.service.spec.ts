@@ -638,7 +638,7 @@ describe('WhatsappWebhookService', () => {
       expect(webhooks.create.mock.calls[0][0].idempotency_key).toBe('legacy-1');
     });
 
-    it('still verifies the signature and freshness ONCE for the whole POST, before any unit is stored', async () => {
+    it('still verifies the signature ONCE for the whole POST, before any unit is stored', async () => {
       verifier.verify.mockReturnValueOnce(false);
       await expect(
         service.ingest(
@@ -651,6 +651,77 @@ describe('WhatsappWebhookService', () => {
         ),
       ).rejects.toMatchObject({ code: ErrorCode.UNAUTHORIZED });
       expect(webhooks.save).not.toHaveBeenCalled();
+    });
+  });
+
+  // Production incident 2026-12-12: Coexistence onboarding made Meta deliver the
+  // number's backlog; every stale item was refused 401 and re-sent by Meta for
+  // up to 7 days, and the verdict was taken on the FIRST change of the POST, so
+  // one stale item also refused the live messages batched with it.
+  describe('freshness is judged per unit, and a stale unit is acknowledged, not refused', () => {
+    const DAY = 24 * 60 * 60;
+    const change = (wamid: string, ageSeconds: number) => ({
+      field: 'messages',
+      value: {
+        metadata: { phone_number_id: 'pid-1' },
+        messages: [
+          {
+            id: wamid,
+            from: '966500000000',
+            type: 'text',
+            text: { body: 'hi' },
+            timestamp: String(Math.floor(Date.now() / 1000) - ageSeconds),
+          },
+        ],
+      },
+    });
+    const post = (...changes: unknown[]) => ({
+      object: 'whatsapp_business_account',
+      entry: [{ id: 'waba-1', changes }],
+    });
+    let n = 0;
+    beforeEach(() => {
+      n = 0;
+      webhooks.save.mockImplementation(async (v: object) => ({ ...v, id: `evt-${++n}` }));
+    });
+
+    it('a live message batched BEHIND a stale backlog item is stored and processed', async () => {
+      const res = await service.ingest(
+        post(change('w.old', 30 * DAY), change('w.live', 5)) as never,
+        RAW,
+        'sha256=ok',
+      );
+
+      expect(webhooks.create.mock.calls.map((c) => c[0].idempotency_key)).toEqual(['message:w.live']);
+      expect(queue.enqueueWhatsappWebhook).toHaveBeenCalledTimes(1);
+      expect(res).toEqual({ accepted: true, id: 'evt-1', skipped: 1 });
+    });
+
+    it('an all-stale POST is acknowledged (no 401 for Meta to retry) and stores nothing', async () => {
+      await expect(
+        service.ingest(post(change('w.a', 9 * DAY), change('w.b', 30 * DAY)) as never, RAW, 'sha256=ok'),
+      ).resolves.toEqual({ accepted: false, skipped: 2 });
+      expect(webhooks.save).not.toHaveBeenCalled();
+      expect(queue.enqueueWhatsappWebhook).not.toHaveBeenCalled();
+    });
+
+    it('a future-dated unit is never stored either', async () => {
+      await expect(
+        service.ingest(post(change('w.f', -9 * DAY)) as never, RAW, 'sha256=ok'),
+      ).resolves.toEqual({ accepted: false, skipped: 1 });
+      expect(webhooks.save).not.toHaveBeenCalled();
+    });
+
+    it('a message 6 days old is still inside the window and stored (Meta retries for 7 days)', async () => {
+      await service.ingest(post(change('w.six', 6 * DAY)) as never, RAW, 'sha256=ok');
+      expect(webhooks.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('an invalid signature is still refused with 401 before any freshness verdict', async () => {
+      verifier.verify.mockReturnValueOnce(false);
+      await expect(
+        service.ingest(post(change('w.x', 30 * DAY)) as never, RAW, 'sha256=bad'),
+      ).rejects.toMatchObject({ code: ErrorCode.UNAUTHORIZED });
     });
   });
 
@@ -1221,20 +1292,23 @@ describe('WhatsappWebhookService', () => {
       expect(webhooks.save).not.toHaveBeenCalled();
     });
 
-    it('refuses a replay older than the freshness window', async () => {
+    // Incident 2026-12-12: a signed stale unit is acknowledged (so Meta stops
+    // re-sending it for 7 days) but never stored or processed.
+    it('never stores a replay older than the freshness window, and acknowledges it', async () => {
       const old = Math.floor(Date.now() / 1000) - 8 * 24 * 60 * 60;
-      await expect(service.ingest(templateStatusBody({ time: old }), RAW, 'sha256=ok')).rejects.toMatchObject({
-        code: ErrorCode.UNAUTHORIZED,
+      await expect(service.ingest(templateStatusBody({ time: old }), RAW, 'sha256=ok')).resolves.toEqual({
+        accepted: false,
+        skipped: 1,
       });
       expect(webhooks.save).not.toHaveBeenCalled();
+      expect(queue.enqueueWhatsappWebhook).not.toHaveBeenCalled();
     });
 
-    it('fails closed when a template event carries no time at all', async () => {
+    it('fails closed when a template event carries no time at all: not stored, acknowledged', async () => {
       const body = templateStatusBody();
       delete (body.entry[0] as { time?: number }).time;
-      await expect(service.ingest(body, RAW, 'sha256=ok')).rejects.toMatchObject({
-        code: ErrorCode.UNAUTHORIZED,
-      });
+      await expect(service.ingest(body, RAW, 'sha256=ok')).resolves.toEqual({ accepted: false, skipped: 1 });
+      expect(webhooks.save).not.toHaveBeenCalled();
     });
 
     describe('processing (worker)', () => {

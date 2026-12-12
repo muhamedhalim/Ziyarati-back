@@ -46,6 +46,7 @@ import {
   type BookingHandoffSelection,
 } from '../public-booking/verified-booking-handoff';
 import { AI_MESSAGE_MAX_CHARS } from '../ai/ai.constants';
+import { AiMessageService } from '../ai/ai-message.service';
 import type { TenantAccessDecision } from '../subscription-billing/tenant-access-decision';
 
 /**
@@ -394,6 +395,8 @@ export class AiRealtimeGateway
     private readonly entitlements: AccessControlService,
     private readonly wsRateLimit: AiWsRateLimitService,
     @Optional() config?: ConfigService,
+    /** Reads the latest reply for a client re-joining after a dropped socket (`ai:join`). */
+    @Optional() private readonly messages?: AiMessageService,
   ) {
     // RL-04: the guest per-source bound must key on the same client address
     // the HTTP throttler trusts, not the TCP peer (the ALB). Read once — both
@@ -669,6 +672,47 @@ export class AiRealtimeGateway
   }
 
   /**
+   * Delivers a finished turn's `ai:done` to whoever asked for it.
+   *
+   * Normally that is the socket the message came in on. If that socket is gone
+   * by the time the answer is ready — a rolling deploy or AZ rebalance draining
+   * its instance, a mobile network switch — the client has (or soon will have)
+   * a NEW socket, possibly on another instance, and a plain `client.emit` was a
+   * silent no-op: the answer was saved but never shown, and the widget sat on
+   * "thinking" until its timeout. Production 2026-12-12: 11 API rollouts in 3
+   * days plus an AZ rebalance, each dropping every socket on a task, and no
+   * error anywhere — the symptom "it works, then just stops answering".
+   *
+   * The fallback is the PRINCIPAL's room (same tenant + same user/guest id),
+   * never the conversation room: that one can hold another clinic's agent, and
+   * this payload carries the reply and any booking confirmation.
+   */
+  private deliverDone(
+    client: Socket,
+    tenantId: string,
+    done: { aiConversationId: string } & Record<string, unknown>,
+  ): void {
+    // Only an explicit `false` means the socket is gone (Socket.IO keeps a
+    // boolean here); anything else is treated as still connected.
+    if (client.connected !== false) {
+      client.emit(AI_EVENT.DONE, done);
+      return;
+    }
+    const user = client.data.user as AuthenticatedUser | undefined;
+    if (!user?.id) return;
+    this.logger.warn({
+      event: 'ai.reply.redelivered',
+      reason: 'origin_socket_disconnected',
+      tenantId,
+      principal: user.guest ? 'guest' : 'staff',
+      aiConversationId: done.aiConversationId,
+    });
+    this.server
+      .to(room.principal(tenantId, user.id))
+      .emit(AI_EVENT.DONE, { ...done, redelivered: true });
+  }
+
+  /**
    * `UNAUTHORIZED` is the code the clients already treat as "this connection is
    * not authenticated" (the widget's `TERMINAL_AUTH_CODES`), so an ended session
    * lands in the same handling as a refused handshake instead of a spinner.
@@ -900,6 +944,10 @@ export class AiRealtimeGateway
       const inboxEntitled =
         inbox && (await this.tenantHasAccess(user.tenantId!, 'connect'));
       if (inboxEntitled) client.join(room.tenant(user.tenantId!));
+      // The principal's own room: where a reply whose socket dropped mid-turn
+      // is redelivered (see `deliverDone`). Joined before CONNECTED is emitted,
+      // so a client that has just reconnected is already reachable.
+      if (user.tenantId) client.join(room.principal(user.tenantId, user.id));
       client.emit(AI_EVENT.CONNECTED, {
         userId: user.id,
         tenantId: user.tenantId,
@@ -997,7 +1045,22 @@ export class AiRealtimeGateway
       return { joined: null };
     }
     client.join(room.conversation(body.aiConversationId));
-    return { joined: body.aiConversationId };
+    // A client re-joins after every reconnect. If its socket dropped while a
+    // turn was running and the answer was saved before it got a new socket,
+    // nothing else will ever deliver that answer (`deliverDone` reaches only
+    // connected sockets): hand back the latest reply so the client can show it.
+    // The client only uses it when it is still waiting on a turn. Best-effort —
+    // a failed read must not fail the join.
+    const lastReply = await this.messages
+      ?.latestAssistantReply(
+        client.data.tenantId as string,
+        body.aiConversationId,
+      )
+      .catch(() => null);
+    return {
+      joined: body.aiConversationId,
+      ...(lastReply ? { lastReply } : {}),
+    };
   }
 
   /**
@@ -1526,7 +1589,7 @@ export class AiRealtimeGateway
         ...(bookingConfirmation ? { bookingConfirmation } : {}),
         ...(bookingHandoff ? { bookingHandoff } : {}),
       };
-      client.emit(AI_EVENT.DONE, done);
+      this.deliverDone(client, tenantId, done);
       // Notify other viewers of this conversation + the tenant's dashboards
       // (the Agent Inbox refreshes on this signal even while HANDED_OVER).
       //

@@ -42,6 +42,10 @@ import {
   createClientAddressMiddleware,
 } from './config/trust-proxy';
 import { applyHttpTimeouts, resolveHttpTimeouts } from './config/http-timeouts';
+import {
+  META_WEBHOOK_EVENTS_PATH,
+  metaWebhookBodyParser,
+} from './modules/whatsapp/webhooks/meta-webhook-body-parser';
 
 async function bootstrap() {
   // Every Logger call in the process goes through the structured logger: one
@@ -63,6 +67,11 @@ async function bootstrap() {
     logger: rootLogger,
     instrument: observeInstrument(),
   });
+
+  // Meta's webhook deliveries can exceed the global 100 KB JSON limit
+  // (Coexistence backlog). Registered before Nest adds its own parser in
+  // `init()`, so this route alone gets a larger, still bounded, limit.
+  app.use(META_WEBHOOK_EVENTS_PATH, metaWebhookBodyParser());
 
   // ---------------- Client address trust (SEC-02) ----------------
   // Must precede every middleware/guard that reads `req.ip`. 0 (default) is

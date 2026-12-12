@@ -43,7 +43,10 @@ import {
 import { CreateWhatsappWebhookDto } from './dto/create-whatsapp-webhook.dto';
 import { UpdateWhatsappWebhookDto } from './dto/update-whatsapp-webhook.dto';
 import { WhatsappWebhookFilterDto } from './dto/whatsapp-webhook-filter.dto';
-import { verifyTimestamp } from '../integration-platform/inbound/inbound-signature';
+import {
+  verifyTimestamp,
+  type TimestampVerdict,
+} from '../integration-platform/inbound/inbound-signature';
 import { WEBHOOK_SIGNATURE_SCHEME } from '../integration-platform/integration-platform.constants';
 import { COEXISTENCE_SYNC_STATUS } from './whatsapp.constants';
 import { parsePlatformInstant } from '../scheduling/timezone.util';
@@ -177,27 +180,18 @@ export class WhatsappWebhookService {
     body: WhatsappWebhookBody,
     rawBody: Buffer | undefined,
     signatureHeader?: string,
-  ): Promise<{ accepted: boolean; id?: string; deduplicated?: boolean }> {
+  ): Promise<{
+    accepted: boolean;
+    id?: string;
+    deduplicated?: boolean;
+    /** Signed units acknowledged but not stored: outside the freshness window. */
+    skipped?: number;
+  }> {
     if (!this.verifier.verify(signatureHeader, rawBody)) {
       throw new AppError(ErrorCode.UNAUTHORIZED, {
         message: 'Invalid webhook signature',
       });
     }
-
-    // ZT-H02 — freshness check, AFTER signature verification (so an invalid
-    // signature is refused first — signature is the outer gate) and BEFORE
-    // the dedup lookup. Reuses `verifyTimestamp` from the integration
-    // platform's inbound-signature module rather than a second
-    // implementation (Constitution V). Passing HMAC_SHA256_TIMESTAMPED
-    // (not HMAC_SHA256_BODY) selects the branch that actually performs the
-    // comparison — HMAC_SHA256_BODY always short-circuits to 'ok', which is
-    // correct for THAT scheme's own callers (whose timestamp genuinely is
-    // not bound into their MAC) but not for Meta: Meta's HMAC covers the
-    // entire raw body, and the message/status timestamp is a field INSIDE
-    // that signed body, so it is cryptographically bound to the signature
-    // even though it is not literally concatenated as `{ts}.{body}` the way
-    // the integration platform's own TIMESTAMPED scheme constructs its MAC.
-    this.enforceEventFreshness(body);
 
     // One stored event per (entry, change). Meta may batch several into one
     // POST — different WABAs (so different clinics) or several change fields —
@@ -207,14 +201,52 @@ export class WhatsappWebhookService {
     // legacy `{ payload }` wrapper) is stored exactly as before.
     const units = this.splitIntoUnits(body);
     const results: { id: string; deduplicated: boolean }[] = [];
+    let skipped = 0;
     for (const unit of units) {
+      // ZT-H02 — anti-replay freshness, per UNIT, after the signature (the
+      // outer gate) and before the dedup lookup. See `eventFreshness`.
+      const verdict = this.eventFreshness(unit);
+      if (verdict !== 'ok') {
+        skipped += 1;
+        this.reportNotProcessed(unit, verdict);
+        continue;
+      }
       results.push(await this.persistUnit(unit));
     }
+    if (results.length === 0) return { accepted: false, skipped };
     return {
       accepted: true,
       id: results[0].id,
       ...(results.every((r) => r.deduplicated) ? { deduplicated: true } : {}),
+      ...(skipped > 0 ? { skipped } : {}),
     };
+  }
+
+  /**
+   * A signed unit the freshness rule will not let in: acknowledged (200) and
+   * never stored or processed. One structured line per unit, ids and ages only
+   * — never message content or a phone number.
+   */
+  private reportNotProcessed(
+    unit: WhatsappWebhookBody,
+    verdict: Exclude<TimestampVerdict, 'ok'>,
+  ): void {
+    this.metrics?.recordWhatsappInboundEvent('not_fresh');
+    const presented = Number(this.extractEventTimestamp(unit));
+    const ageSeconds = Number.isFinite(presented)
+      ? Math.floor(Date.now() / 1000) - Math.floor(presented)
+      : undefined;
+    this.logger.warn(
+      `[cid=${this.ctx.getCorrelationId() ?? '-'}] WHATSAPP_WEBHOOK_UNIT_NOT_PROCESSED ` +
+        `verdict=${verdict} field=${this.unitField(unit) ?? '-'} ` +
+        `ageSeconds=${ageSeconds ?? '-'} — acknowledged so Meta stops retrying; not stored`,
+    );
+  }
+
+  /** The change `field` of a single-unit body (`messages`, `history`, …), if any. */
+  private unitField(unit: WhatsappWebhookBody): string | undefined {
+    const field = unit?.entry?.[0]?.changes?.[0]?.field;
+    return typeof field === 'string' ? field.slice(0, 64) : undefined;
   }
 
   /**
@@ -890,12 +922,27 @@ export class WhatsappWebhookService {
   }
 
   /**
-   * ZT-H02 — refuses a signature-valid payload whose authenticated
-   * timestamp falls outside `META_WEBHOOK_FRESHNESS_TOLERANCE_SECONDS`.
-   * Every `TimestampVerdict` is handled explicitly; none falls through
-   * unhandled (FR-050).
+   * ZT-H02 — the anti-replay verdict for ONE signature-valid unit: whether its
+   * authenticated timestamp lies within `META_WEBHOOK_FRESHNESS_TOLERANCE_SECONDS`.
+   *
+   * Only `'ok'` is ever stored or processed; that is the whole replay guarantee.
+   * Any other verdict is ACKNOWLEDGED (200) by `ingest`, not refused with 401.
+   * Production incident 2026-12-12: Coexistence onboarding made Meta deliver the
+   * number's WhatsApp Business app backlog, items far older than 7 days. Each was
+   * refused 401 (663 in under 2 h), and Meta answers a non-200 by re-sending the
+   * SAME payload for up to 7 days — it can never become fresh, so the 401 bought
+   * no protection (the unit was not going to be processed either way) and only
+   * produced an endless retry queue on the clinic's only webhook endpoint, after
+   * which no live message was accepted at all. The verdict was also taken on the
+   * FIRST change of the whole POST, so one stale item refused a batch that
+   * carried live patient messages; it is now taken per unit.
+   *
+   * Reuses `verifyTimestamp` (Constitution V). HMAC_SHA256_TIMESTAMPED selects
+   * the branch that compares: Meta's HMAC covers the whole raw body, and the
+   * message/status timestamp is a field inside it, so it is bound to the
+   * signature.
    */
-  private enforceEventFreshness(body: WhatsappWebhookBody): void {
+  private eventFreshness(body: WhatsappWebhookBody): TimestampVerdict {
     const presented = this.extractEventTimestamp(body);
 
     // Coexistence — `history`/`smb_app_state_sync` payload schemas are not
@@ -914,42 +961,17 @@ export class WhatsappWebhookService {
         this.logger.debug(
           `Skipping freshness check for "${field}" — no asserted timestamp field for this Coexistence event type`,
         );
-        return;
+        return 'ok';
       }
     }
 
-    const verdict = verifyTimestamp(
+    // 'missing' stays fail-closed (spec FR-051): a shape with no discoverable
+    // timestamp is never processed — only no longer answered with 401.
+    return verifyTimestamp(
       WEBHOOK_SIGNATURE_SCHEME.HMAC_SHA256_TIMESTAMPED,
       presented,
       META_WEBHOOK_FRESHNESS_TOLERANCE_SECONDS,
     );
-    switch (verdict) {
-      case 'ok':
-        return;
-      case 'stale':
-        throw new AppError(ErrorCode.UNAUTHORIZED, {
-          message:
-            'Webhook event timestamp is outside the accepted freshness window',
-        });
-      case 'future':
-        throw new AppError(ErrorCode.UNAUTHORIZED, {
-          message: 'Webhook event timestamp is in the future',
-        });
-      case 'malformed':
-        throw new AppError(ErrorCode.UNAUTHORIZED, {
-          message: 'Webhook event timestamp is malformed',
-        });
-      case 'missing':
-        // A payload shape carrying no discoverable timestamp must not
-        // silently bypass the freshness window (spec FR-051) — every
-        // event type this integration actually processes (`messages`,
-        // `message_status`) reliably carries one (Meta's own webhook
-        // reference), so requiring it here is a fail-closed choice on a
-        // genuinely anomalous shape, not a gap for a real event type.
-        throw new AppError(ErrorCode.UNAUTHORIZED, {
-          message: 'Webhook event carries no verifiable timestamp',
-        });
-    }
   }
 
   /**

@@ -48,4 +48,14 @@ export type AiEvent = (typeof AI_EVENT)[keyof typeof AI_EVENT];
 export const room = {
   tenant: (tenantId: string) => `tenant:${tenantId}`,
   conversation: (aiConversationId: string) => `conv:${aiConversationId}`,
+  /**
+   * Every socket of ONE authenticated principal (a staff user or a guest
+   * identity) in one tenant. The ids are server-verified at the handshake and
+   * stable across reconnects, so a reply whose socket dropped mid-turn can still
+   * reach the same person's new socket — on any instance, via the Redis adapter —
+   * and nobody else (unlike the conversation room, which can hold another
+   * clinic's agent during a guest handover).
+   */
+  principal: (tenantId: string, principalId: string) =>
+    `principal:${tenantId}:${principalId}`,
 };

@@ -333,7 +333,7 @@ export class MetricsService {
    */
   private readonly whatsappInboundEvents = new Counter({
     name: 'whatsapp_inbound_events_total',
-    help: 'WhatsApp webhook units persisted, by result (accepted, deduplicated, no_tenant).',
+    help: 'WhatsApp webhook units, by result (accepted, deduplicated, no_tenant; not_fresh = signed but outside the anti-replay window, acknowledged and not stored).',
     labelNames: ['result'] as const,
     registers: [this.registry],
   });
@@ -661,7 +661,8 @@ export class MetricsService {
   }
 
   recordWhatsappInboundEvent(
-    result: 'accepted' | 'deduplicated' | 'no_tenant',
+    /** `not_fresh`: signed, but outside the anti-replay window — acknowledged, never stored. */
+    result: 'accepted' | 'deduplicated' | 'no_tenant' | 'not_fresh',
   ): void {
     this.whatsappInboundEvents.inc({ result });
   }

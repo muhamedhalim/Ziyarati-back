@@ -1515,7 +1515,9 @@ describe('AiRealtimeGateway — CSWSH remediation (F-3 / F-4 / F-6)', () => {
 
     it('never joins a guest to the tenant room, and registers no presence for it', async () => {
       const client = await connect(guestUser());
-      expect(client.join).not.toHaveBeenCalled();
+      // Only its OWN principal room (reply redelivery), never the shared tenant room.
+      expect(client.join).not.toHaveBeenCalledWith(`tenant:${T}`);
+      expect(client.join.mock.calls).toEqual([[`principal:${T}:g1`]]);
       expect(presence.connect).not.toHaveBeenCalled();
       expect(client.data.presenceRegistered).toBeUndefined();
       expect(client.emit).toHaveBeenCalledWith(AI_EVENT.CONNECTED, {
@@ -1539,7 +1541,8 @@ describe('AiRealtimeGateway — CSWSH remediation (F-3 / F-4 / F-6)', () => {
           PERMISSION.AI_CONVERSATIONS_READ,
         ]),
       );
-      expect(client.join).not.toHaveBeenCalled();
+      expect(client.join).not.toHaveBeenCalledWith(`tenant:${T}`);
+      expect(client.join.mock.calls).toEqual([[`principal:${T}:u1`]]);
       expect(presence.connect).not.toHaveBeenCalled();
     });
 
