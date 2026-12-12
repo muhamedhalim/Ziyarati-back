@@ -288,6 +288,32 @@ export async function seedAiAudit(
 }
 
 /**
+ * Gives the tenant's seeded doctor an all-day schedule (every weekday, 00:00-23:59) at its branch.
+ *
+ * The AI booking channels (`book_appointment` books as WHATSAPP_BOT; the guest flow as PUBLIC_AI) may
+ * only book what a patient-facing slot list would offer: the doctor's own schedule at the branch,
+ * inside `PUBLIC_AVAILABILITY_HORIZON_DAYS`. The seed doctor has no schedule, so a spec that books
+ * through those channels calls this in `beforeAll` and takes its dates from
+ * `test/utils/public-booking-window.ts`. The rows go with the tenant in `teardownAiAuditSeed`; the ids
+ * are returned for a spec that must remove them earlier.
+ */
+export async function scheduleSeedDoctorAllDay(
+  dataSource: DataSource,
+  tenant: AiAuditTenantSeed,
+): Promise<string[]> {
+  const ids: string[] = [];
+  for (let day = 0; day < 7; day += 1) {
+    const [row] = await dataSource.query(
+      `INSERT INTO staff_schedules (day_of_week, start_time, end_time, is_active, "staffId", "branchId", "tenantId")
+       VALUES ($1, '00:00', '23:59', true, $2, $3, $4) RETURNING id`,
+      [day, tenant.staffProfileId, tenant.branchId, tenant.id],
+    );
+    ids.push(row.id as string);
+  }
+  return ids;
+}
+
+/**
  * FK-safe teardown of both synthetic tenants, in ONE transaction, in the order the database catalog
  * dictates (`teardownTenants` — the same planner production offboarding uses).
  *

@@ -376,7 +376,7 @@ describe('W10 — record-based reconstruction, one allowed + one refused call pe
         branchId: seed.tenantA.branchId,
         customerId: seed.tenantA.customerIds[0],
         staffId: seed.tenantA.staffProfileId,
-        startAt: '2027-04-01T10:00:00Z',
+        startAt: publicBookingIso(1, 10),
         serviceIds: [serviceId], // AppointmentsService.create needs endAt or >=1 service to derive the duration
       };
       const marker = await driveTurn(seed.tenantA.id, conv.id, ownerPrincipal, AI_TOOL.BOOK_APPOINTMENT, args);
@@ -469,7 +469,7 @@ describe('W10 — record-based reconstruction, one allowed + one refused call pe
         branchId: seed.tenantA.branchId,
         customerId: seed.tenantA.customerIds[0],
         staffId: seed.tenantA.staffProfileId,
-        startAt: '2027-04-01T11:00:00Z',
+        startAt: publicBookingIso(1, 11),
       };
       const marker = await driveTurn(seed.tenantA.id, conv.id, doctorPrincipal, AI_TOOL.BOOK_APPOINTMENT, args);
       const rec = await fetchRecords(seed.tenantA.id, conv.id, AI_TOOL.BOOK_APPOINTMENT);

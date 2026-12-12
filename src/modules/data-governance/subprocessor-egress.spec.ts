@@ -124,6 +124,9 @@ describe('subprocessor register ↔ code', () => {
     'modules/sms/providers/unifonic/unifonic-sms.provider.ts': 'unifonic',
     'modules/whatsapp/meta/meta-graph.client.ts': 'meta-whatsapp',
     'modules/whatsapp/providers/meta-whatsapp.provider.ts': 'meta-whatsapp',
+    // Type-only `import type { IncomingMessage } from 'node:http'`: the body
+    // parser for Meta's INBOUND webhook deliveries. Parses a request; makes no call.
+    'modules/whatsapp/webhooks/meta-webhook-body-parser.ts': 'internal',
     // The Wafeq ZATCA seam (spec 021). WAFEQ_ZATCA_MODE is `disabled` by default.
     'modules/zatca/wafeq/wafeq-zatca.client.ts': 'wafeq',
   };

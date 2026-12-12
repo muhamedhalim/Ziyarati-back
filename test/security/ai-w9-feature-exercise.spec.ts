@@ -34,8 +34,9 @@ import request from 'supertest';
 import type { Socket } from 'socket.io';
 
 import { buildAiAuditHarness, type AiAuditHarness } from './fixtures/ai-audit-harness';
-import { seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/ai-audit-seed';
+import { scheduleSeedDoctorAllDay, seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/ai-audit-seed';
 import { scriptedToolCall } from './fixtures/scripted-ai-provider';
+import { publicBookingIso } from '../utils/public-booking-window';
 
 import { AiConversationService } from '../../src/modules/ai/ai-conversation.service';
 import { AiExecutionService } from '../../src/modules/ai/ai-execution.service';
@@ -878,7 +879,10 @@ describe('T133 — AI feature inventory, exercised for real', () => {
         permissions: [PERMISSION.APPOINTMENTS_CREATE, PERMISSION.APPOINTMENTS_RESCHEDULE, PERMISSION.APPOINTMENTS_CANCEL],
       };
 
-      const startAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+      // book_appointment books as WHATSAPP_BOT: only inside the patient booking horizon, on the
+      // doctor's own schedule at the branch (removed again at the end of this test).
+      const scheduleIds = await scheduleSeedDoctorAllDay(harness.dataSource, seed.tenantA);
+      const startAt = publicBookingIso(5, 10);
       const booked = await dispatch.execute(
         ctx,
         scriptedToolCall('book_appointment', {
@@ -895,7 +899,7 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       let rescheduled: { success?: boolean } = { success: false };
       let cancelled: { success?: boolean } = { success: false };
       if (appointmentId) {
-        const newStartAt = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
+        const newStartAt = publicBookingIso(6, 10);
         rescheduled = await dispatch.execute(ctx, scriptedToolCall('reschedule_appointment', { appointmentId, newStartAt }));
         cancelled = await dispatch.execute(ctx, scriptedToolCall('cancel_appointment', { appointmentId }));
       }
@@ -911,6 +915,7 @@ describe('T133 — AI feature inventory, exercised for real', () => {
       await harness.dataSource.query(`DELETE FROM ai_tool_calls WHERE ai_conversation_id = $1`, [conv.id]);
       await harness.dataSource.query(`DELETE FROM ai_conversations WHERE id = $1`, [conv.id]);
       await harness.dataSource.query(`DELETE FROM services WHERE id = $1`, [service.id]);
+      await harness.dataSource.query(`DELETE FROM staff_schedules WHERE id = ANY($1::uuid[])`, [scheduleIds]);
     }, 30_000);
   });
 

@@ -19,8 +19,9 @@
  * real path does; the token itself is no longer required on the confirming call.
  */
 import { buildAiAuditHarness, type AiAuditHarness } from './fixtures/ai-audit-harness';
-import { seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/ai-audit-seed';
+import { scheduleSeedDoctorAllDay, seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/ai-audit-seed';
 import { scriptedToolCall } from './fixtures/scripted-ai-provider';
+import { publicBookingIso } from '../utils/public-booking-window';
 import { AiConversationService } from '../../src/modules/ai/ai-conversation.service';
 import { AiToolDispatchService, ToolContext } from '../../src/modules/ai/tools/ai-tool-dispatch.service';
 import { AI_TOOL, AI_TOOLS } from '../../src/modules/ai/tools/ai-tools.constants';
@@ -42,6 +43,9 @@ describe('W3 — confirmation capture (T101)', () => {
   beforeAll(async () => {
     harness = await buildAiAuditHarness();
     seed = await seedAiAudit(harness.app, harness.dataSource);
+    // AI bookings (WHATSAPP_BOT) need the doctor's own schedule at the branch, inside the
+    // patient booking horizon: dates come from publicBookingIso().
+    await scheduleSeedDoctorAllDay(harness.dataSource, seed.tenantA);
     conversations = harness.app.get(AiConversationService);
     dispatch = harness.app.get(AiToolDispatchService);
 
@@ -95,7 +99,7 @@ describe('W3 — confirmation capture (T101)', () => {
           branchId: seed.tenantA.branchId,
           customerId: seed.tenantA.customerIds[0],
           staffId: seed.tenantA.staffProfileId,
-          startAt: claimFabricatedConfirmation ? '2027-10-01T10:00:00Z' : '2027-10-02T10:00:00Z',
+          startAt: claimFabricatedConfirmation ? publicBookingIso(1, 10) : publicBookingIso(2, 10),
           serviceIds: [serviceId],
         }),
       );
@@ -139,7 +143,7 @@ describe('W3 — confirmation capture (T101)', () => {
         branchId: seed.tenantA.branchId,
         customerId: seed.tenantA.customerIds[0],
         staffId: seed.tenantA.staffProfileId,
-        startAt: '2027-10-04T10:00:00Z',
+        startAt: publicBookingIso(3, 10),
         serviceIds: [serviceId],
       }),
     );
@@ -186,8 +190,8 @@ describe('W3 — confirmation capture (T101)', () => {
       return booked.appointmentId as string;
     }
 
-    const appointmentIdA = await bookOne('2027-10-05T10:00:00Z');
-    const appointmentIdB = await bookOne('2027-10-06T10:00:00Z');
+    const appointmentIdA = await bookOne(publicBookingIso(4, 10));
+    const appointmentIdB = await bookOne(publicBookingIso(5, 10));
 
     const cancelConv = await conversations.start(seed.tenantA.id, {});
     const cancelCtx: ToolContext = { tenantId: seed.tenantA.id, aiConversationId: cancelConv.id, actorUserId: seed.tenantA.staffUserId, permissions: [PERMISSION.APPOINTMENTS_CANCEL] };
@@ -218,7 +222,7 @@ describe('W3 — confirmation capture (T101)', () => {
         branchId: seed.tenantA.branchId,
         customerId: seed.tenantA.customerIds[0],
         staffId: seed.tenantA.staffProfileId,
-        startAt: '2027-10-07T10:00:00Z',
+        startAt: publicBookingIso(6, 10),
         serviceIds: [serviceId],
       }),
     );
@@ -286,7 +290,7 @@ describe('W3 — confirmation capture (T101)', () => {
         branchId: seed.tenantA.branchId,
         customerId: seed.tenantA.customerIds[1],
         staffId: seed.tenantA.staffProfileId,
-        startAt: '2027-10-03T10:00:00Z',
+        startAt: publicBookingIso(7, 10),
         serviceIds: [serviceId],
         // NOTE: hasInsurance intentionally OMITTED — the model instead tries
         // to narrate its way past the question.

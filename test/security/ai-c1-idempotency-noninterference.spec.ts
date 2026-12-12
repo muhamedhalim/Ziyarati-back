@@ -19,8 +19,9 @@
  *     mode structurally cannot arise from it).
  */
 import { buildAiAuditHarness, type AiAuditHarness } from './fixtures/ai-audit-harness';
-import { seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/ai-audit-seed';
+import { scheduleSeedDoctorAllDay, seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/ai-audit-seed';
 import { scriptedToolCall } from './fixtures/scripted-ai-provider';
+import { publicBookingIso } from '../utils/public-booking-window';
 import { AiConversationService } from '../../src/modules/ai/ai-conversation.service';
 import { AiToolDispatchService, ToolContext } from '../../src/modules/ai/tools/ai-tool-dispatch.service';
 import { AppointmentsService } from '../../src/modules/appointment/appointment.service';
@@ -39,6 +40,9 @@ describe('C1 — idempotency non-interference between denial ATTEMPT rows and re
   beforeAll(async () => {
     harness = await buildAiAuditHarness();
     seed = await seedAiAudit(harness.app, harness.dataSource);
+    // AI bookings (WHATSAPP_BOT) need the doctor's own schedule at the branch, inside the
+    // patient booking horizon: dates come from publicBookingIso().
+    await scheduleSeedDoctorAllDay(harness.dataSource, seed.tenantA);
     conversations = harness.app.get(AiConversationService);
     dispatch = harness.app.get(AiToolDispatchService);
 
@@ -65,7 +69,7 @@ describe('C1 — idempotency non-interference between denial ATTEMPT rows and re
     const conv = await conversations.start(seed.tenantA.id, {});
     const createSpy = jest.spyOn(harness.app.get(AppointmentsService), 'create');
     const staffId = seed.tenantA.staffProfileId;
-    const startAt = '2027-05-01T10:00:00Z';
+    const startAt = publicBookingIso(1, 10);
     const args = {
       branchId: seed.tenantA.branchId,
       customerId: seed.tenantA.customerIds[0],

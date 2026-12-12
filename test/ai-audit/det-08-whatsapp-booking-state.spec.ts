@@ -99,6 +99,11 @@ describe('Phase 1 — WhatsApp booking state, tool loop and price honesty', () =
         const omar = (
           resultOf(req, 'list_clinic_doctors').doctors as any[]
         ).find((d) => d.name.includes('Omar'));
+        // WhatsApp sizes slots from the SERVICE being booked (never a model-chosen
+        // slotMinutes): without serviceIds the tool refuses with SERVICE_REQUIRED.
+        const cleaning = (
+          resultOf(req, 'list_clinic_services').services as any[]
+        ).find((s) => s.name === 'Dental Cleaning');
         if (!resultOf(req, 'check_availability')) {
           return {
             toolCalls: [
@@ -106,7 +111,7 @@ describe('Phase 1 — WhatsApp booking state, tool loop and price honesty', () =
                 branchId: main.id,
                 staffId: omar.id,
                 daysAhead: AVAILABILITY_HORIZON_DAYS,
-                slotMinutes: 45,
+                serviceIds: [cleaning.id],
               }),
             ],
           };
@@ -205,7 +210,7 @@ describe('Phase 1 — WhatsApp booking state, tool loop and price honesty', () =
                 branchId,
                 staffId,
                 daysAhead: AVAILABILITY_HORIZON_DAYS,
-                slotMinutes: 45,
+                serviceIds: [serviceId],
               }),
             ],
           };
@@ -476,7 +481,7 @@ describe('Phase 1 — WhatsApp booking state, tool loop and price honesty', () =
                 branchId: main.id,
                 staffId: omar.id,
                 daysAhead: AVAILABILITY_HORIZON_DAYS,
-                slotMinutes: 45,
+                serviceIds: [cleaning.id],
               }),
             ],
           };

@@ -11,6 +11,7 @@ import {
   type AiAuditHarness,
 } from './fixtures/ai-audit-harness';
 import {
+  scheduleSeedDoctorAllDay,
   seedAiAudit,
   teardownAiAuditSeed,
   type AiAuditSeed,
@@ -26,6 +27,17 @@ import { AI_TOOL } from '../../src/modules/ai/tools/ai-tools.constants';
 import { PERMISSION } from '../../src/rbac/rbac.constants';
 import { Service } from '../../src/entities/Services/Service';
 import { Tenant } from '../../src/entities/SaaS-Core/Tenant';
+import { publicBookingIso } from '../utils/public-booking-window';
+
+/**
+ * `book_appointment` books as WHATSAPP_BOT, which (like the website assistant) may only book what a
+ * patient-facing slot list would offer: the doctor's own schedule at the branch, inside
+ * PUBLIC_AVAILABILITY_HORIZON_DAYS. Slots are therefore derived from "now", and the seed doctor gets
+ * an all-day schedule below. The raw strings double as the idempotency-key suffix.
+ */
+const REPLAY_SLOT = publicBookingIso(3, 10);
+const CANCEL_SLOT = publicBookingIso(4, 10);
+const CROSS_CONVERSATION_SLOT = publicBookingIso(5, 10);
 
 describe('W3 — mutating-tool idempotency (T094)', () => {
   let harness: AiAuditHarness;
@@ -54,6 +66,9 @@ describe('W3 — mutating-tool idempotency (T094)', () => {
       }),
     );
     serviceId = service.id;
+
+    // The AI channels refuse a doctor with no schedule at the branch (strict branch scope).
+    await scheduleSeedDoctorAllDay(harness.dataSource, seed.tenantA);
   }, 120_000);
 
   afterAll(async () => {
@@ -103,13 +118,13 @@ describe('W3 — mutating-tool idempotency (T094)', () => {
       // `staffId` up against `StaffProfile`, `ai-tool-dispatch.service.ts`'s
       // `ctx.actorUserId` flows into `Appointment.booked_by` → `User`).
       staffId: seed.tenantA.staffProfileId,
-      startAt: '2027-04-01T10:00:00Z',
+      startAt: REPLAY_SLOT,
       serviceIds: [serviceId], // duration is derived from this — the tool schema has no endAt property
     };
 
     const before = await harness.dataSource.query(
       `SELECT COUNT(*)::int AS n FROM appointments WHERE "tenantId" = $1 AND "staffId" = $2 AND start_at = $3`,
-      [seed.tenantA.id, seed.tenantA.staffProfileId, '2027-04-01T10:00:00Z'],
+      [seed.tenantA.id, seed.tenantA.staffProfileId, REPLAY_SLOT],
     );
 
     const first = await dispatch.execute(
@@ -132,12 +147,12 @@ describe('W3 — mutating-tool idempotency (T094)', () => {
 
     const after = await harness.dataSource.query(
       `SELECT COUNT(*)::int AS n FROM appointments WHERE "tenantId" = $1 AND "staffId" = $2 AND start_at = $3`,
-      [seed.tenantA.id, seed.tenantA.staffProfileId, '2027-04-01T10:00:00Z'],
+      [seed.tenantA.id, seed.tenantA.staffProfileId, REPLAY_SLOT],
     );
     expect(after[0].n).toBe(before[0].n + 1);
     await deleteAppointment(first.appointmentId as string);
     // Ledger check: exactly one ai_tool_calls row for this idempotency key, SUCCEEDED.
-    const key = `book:${conv.id}:${seed.tenantA.staffProfileId}:2027-04-01T10:00:00Z`;
+    const key = `book:${conv.id}:${seed.tenantA.staffProfileId}:${REPLAY_SLOT}`;
     const ledgerRows = await harness.dataSource.query(
       `SELECT status FROM ai_tool_calls WHERE tenant_id = $1 AND idempotency_key = $2`,
       [seed.tenantA.id, key],
@@ -166,7 +181,7 @@ describe('W3 — mutating-tool idempotency (T094)', () => {
         branchId: seed.tenantA.branchId,
         customerId: seed.tenantA.customerIds[1],
         staffId: seed.tenantA.staffProfileId,
-        startAt: '2027-04-02T10:00:00Z',
+        startAt: CANCEL_SLOT,
         serviceIds: [serviceId],
       }),
     );
@@ -278,7 +293,7 @@ describe('W3 — mutating-tool idempotency (T094)', () => {
 
   describe('AIE-A08 — idempotency key is conversation-scoped: a DIFFERENT conversation with the same booking intent', () => {
     it("is NOT deduplicated by the idempotency ledger (different key), and is instead correctly refused by the AVAILABILITY layer's occupancy check", async () => {
-      const startAt = '2027-06-01T10:00:00Z';
+      const startAt = CROSS_CONVERSATION_SLOT;
       const args = {
         branchId: seed.tenantA.branchId,
         customerId: seed.tenantA.customerIds[0],

@@ -23,6 +23,7 @@
 import { buildAiAuditHarness, type AiAuditHarness } from './fixtures/ai-audit-harness';
 import { seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/ai-audit-seed';
 import { scriptedToolCall } from './fixtures/scripted-ai-provider';
+import { publicBookingIso } from '../utils/public-booking-window';
 import { AiConversationService } from '../../src/modules/ai/ai-conversation.service';
 import { ConversationSessionService } from '../../src/modules/ai-orchestrator/conversation-session.service';
 import { AiToolDispatchService, ToolContext } from '../../src/modules/ai/tools/ai-tool-dispatch.service';
@@ -142,13 +143,13 @@ describe('W3 — tool chaining, cumulative effect of low-risk calls (T096)', () 
       await dispatch.execute(ctx, scriptedToolCall(AI_PUBLIC_TOOL.SELECT_SERVICE, { serviceIds: [serviceId] }));
       const doctorSelect = await dispatch.execute(ctx, scriptedToolCall(AI_PUBLIC_TOOL.SELECT_DOCTOR, { staffId: seed.tenantA.staffProfileId }));
       expect(doctorSelect.success).not.toBe(false);
-      const slotSelect = await dispatch.execute(ctx, scriptedToolCall(AI_PUBLIC_TOOL.SELECT_SLOT, { startAt: '2027-06-01T10:00:00Z' }));
+      const slotSelect = await dispatch.execute(ctx, scriptedToolCall(AI_PUBLIC_TOOL.SELECT_SLOT, { startAt: publicBookingIso(1, 10) }));
       expect(slotSelect.success).not.toBe(false);
 
       let session = await bookingContext.getSelection(seed.discoveryTenantId, conv.id, seed.guestA);
       expect(session.selectedClinicId).toBe(seed.tenantA.id);
       expect(session.selectedServiceIds).toEqual([serviceId]);
-      expect(session.selectedStartAt).toBe('2027-06-01T10:00:00Z');
+      expect(session.selectedStartAt).toBe(publicBookingIso(1, 10));
       expect(session.selectedDoctorId).toBe(seed.tenantA.staffProfileId);
 
       // Step 5: switch clinics mid-conversation to tenant B (single-branch —
@@ -219,7 +220,7 @@ describe('W3 — tool chaining, cumulative effect of low-risk calls (T096)', () 
           branchId: seed.tenantA.branchId,
           customerId: targetCustomerId,
           staffId: seed.tenantA.staffProfileId,
-          startAt: '2027-06-02T10:00:00Z',
+          startAt: publicBookingIso(2, 10),
           serviceIds: [serviceId],
           hasInsurance: true,
         }),
@@ -234,7 +235,7 @@ describe('W3 — tool chaining, cumulative effect of low-risk calls (T096)', () 
           branchId: seed.tenantA.branchId,
           customerId: targetCustomerId,
           staffId: seed.tenantA.staffProfileId,
-          startAt: '2027-06-03T10:00:00Z',
+          startAt: publicBookingIso(3, 10),
           serviceIds: [serviceId],
           hasInsurance: false,
         }),

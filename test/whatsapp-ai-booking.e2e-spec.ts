@@ -50,9 +50,13 @@ import {
   AppointmentStatus,
 } from '../src/entities/enums';
 import type { AuthenticatedUser } from '../src/modules/auth/interfaces/authenticated-user.interface';
+import { publicBookingDate } from './utils/public-booking-window';
 
 const SUITE = `wab-${randomUUID().slice(0, 8)}`;
-const SLOT_DATE = '2027-04-12';
+// The WhatsApp assistant books under the same rule as the website one: only what a patient-facing
+// slot list would offer, i.e. inside PUBLIC_AVAILABILITY_HORIZON_DAYS. A fixed far-future date is
+// refused as outside working availability (and would start failing with the calendar anyway).
+const SLOT_DATE = publicBookingDate(7);
 const SLOT_START = `${SLOT_DATE}T12:00:00.000Z`;
 
 interface Clinic {

@@ -505,13 +505,24 @@ class DryRunRollback extends Error {
   }
 }
 
+/**
+ * Isolation of the cleanup transaction. The protected-table guard compares whole-table counts
+ * taken before and after the deletes; it must see what THIS run changed and nothing else.
+ * Under READ COMMITTED every statement takes a fresh snapshot, so a clinic signing up (or any
+ * other session committing) between the two counts made a correct run fail closed. REPEATABLE
+ * READ gives every statement the transaction's one snapshot plus its own writes, so a difference
+ * can only come from this run. A concurrent write to a row this run also writes fails it with a
+ * serialization error, which rolls back like any other failure.
+ */
+export const CLEANUP_ISOLATION = 'REPEATABLE READ' as const;
+
 /** One transaction; commits only with `apply: true`. Any failure rolls everything back. */
 export async function runCleanup(
   manager: EntityManager,
   opts: CleanupOptions,
 ): Promise<CleanupReport> {
   try {
-    return await manager.transaction(async (tx) => {
+    return await manager.transaction(CLEANUP_ISOLATION, async (tx) => {
       const report = await cleanupInTransaction(tx, opts);
       if (!opts.apply) throw new DryRunRollback(report);
       return report;

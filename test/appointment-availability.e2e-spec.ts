@@ -58,6 +58,7 @@ import { AppError, ErrorCode, mapTypeOrmError } from '../src/common/errors';
 import { QueryFailedError } from 'typeorm';
 import { AppointmentsService } from '../src/modules/appointment/appointment.service';
 import { BookabilityReason } from '../src/modules/scheduling/scheduling.constants';
+import { nextPublicBookingWeekday } from './utils/public-booking-window';
 
 const API = '/api/v1';
 
@@ -71,6 +72,16 @@ const API = '/api/v1';
 const DAY = '2031-05-14';
 const WEDNESDAY = 3;
 const at = (hhmm: string): string => `${DAY}T${hhmm}:00.000Z`;
+
+/**
+ * The AI channels (PUBLIC_AI and, since the availability unification, WHATSAPP_BOT) may only book
+ * what a patient-facing slot list would offer: positive availability AND inside the
+ * `PUBLIC_AVAILABILITY_HORIZON_DAYS` window. `DAY` is years out, so every AI booking on it is
+ * refused as outside working availability. Cross-source cases therefore use the next Wednesday
+ * (the fixture's only scheduled weekday) inside that window; reception books the same instant.
+ */
+const AI_DAY = nextPublicBookingWeekday(WEDNESDAY);
+const aiAt = (hhmm: string): string => `${AI_DAY}T${hhmm}:00.000Z`;
 
 interface ClinicFixture {
   owner: OwnerFixture;
@@ -577,20 +588,20 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     // The AI assistant's own source value, through the same seam its tool
     // dispatcher calls — so this is the real cross-surface interaction, not a
     // reception-vs-reception duplicate wearing an AI label.
-    const first = await bookAsAi(clinic, at('10:00'));
+    const first = await bookAsAi(clinic, aiAt('10:00'));
     expect(first.status).toBe(201);
 
-    const second = await book(clinic, at('10:00'));
+    const second = await book(clinic, aiAt('10:00'));
     expect(second.status).toBe(409);
     expect(second.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
     expect(second.body.context.reasonCodes).toContain(BookabilityReason.OCCUPIED);
   });
 
   it('reception books first, then the AI is rejected for the same slot', async () => {
-    const first = await book(clinic, at('10:00'));
+    const first = await book(clinic, aiAt('10:00'));
     expect(first.status).toBe(201);
 
-    const second = await bookAsAi(clinic, at('10:00'));
+    const second = await bookAsAi(clinic, aiAt('10:00'));
     expect(second.status).toBe(409);
     expect(second.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
   });
@@ -604,8 +615,8 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     // ENTIRE transaction (appointment, services, status log, history, quota
     // increment) rolls back.
     const [a, b] = await Promise.all([
-      bookAsAi(clinic, at('10:00')),
-      book(clinic, at('10:00')),
+      bookAsAi(clinic, aiAt('10:00')),
+      book(clinic, aiAt('10:00')),
     ]);
 
     const statuses = [a.status, b.status].sort();

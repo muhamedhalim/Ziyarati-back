@@ -510,6 +510,10 @@ describe('Public booking — deterministic HTTP path (T063, US4)', () => {
   const API = '/api/v1';
   const HTTP_SUITE = `pbf-http-${randomUUID().slice(0, 8)}`;
   const HTTP_SLOT_START = publicBookingIso(9, 12); // 15:00 Riyadh, well inside 08:00–20:00 (every weekday is scheduled)
+  // The injection case needs a slot of its OWN: the step-chain test above books HTTP_SLOT_START for
+  // the same doctor, and `select/slot` refuses an occupied time up front (it is verified against the
+  // shared availability engine at selection, not only at confirm).
+  const INJECTION_SLOT_START = publicBookingIso(9, 10); // 13:00 Riyadh
 
   let cityId: string;
   let httpClinic: Clinic;
@@ -850,7 +854,7 @@ describe('Public booking — deterministic HTTP path (T063, US4)', () => {
       .expect(200);
     await client
       .post(`${API}/public/booking/select/slot`)
-      .send({ startAt: HTTP_SLOT_START })
+      .send({ startAt: INJECTION_SLOT_START })
       .expect(200);
 
     // A visitor who never selected `otherHttpClinic` tries to smuggle its

@@ -17,7 +17,11 @@ import { randomUUID } from 'node:crypto';
 import type { DataSource } from 'typeorm';
 
 import { SeedDataSource } from '../seed/data-source';
-import { analysePlans, runCleanup } from './trial-plan-cleanup';
+import {
+  analysePlans,
+  CLEANUP_ISOLATION,
+  runCleanup,
+} from './trial-plan-cleanup';
 
 describe('trial-plan cleanup — NULL semantics of the scheduled-plan blocker (real Postgres)', () => {
   let ds: DataSource;
@@ -228,5 +232,53 @@ describe('trial-plan cleanup — NULL semantics of the scheduled-plan blocker (r
       )[0].n,
     ).toBe(0);
     expect(Object.values(report.orphans).every((n) => n === 0)).toBe(true);
+  });
+
+  // ── the protected-table guard vs. OTHER sessions ──────────────────────────────────────────────
+  // CI run 48969167780: other suites sharing the database committed tenant/user deletes while this
+  // spec's cleanup ran, and the guard (whole-table counts before vs after) rolled a correct run
+  // back. In production the same happens whenever a clinic signs up mid-run. The guard must see
+  // only what the cleanup itself changed.
+  it('a commit by ANOTHER session mid-run does not trip the protected-table guard', async () => {
+    const t = await tenant('g1');
+    const free = await plan('Free G');
+    await sub(t, free, null);
+
+    // Commit a new tenant from a separate pooled connection right before the plan delete, i.e.
+    // between the guard's "before" and "after" counts. Deterministic, unlike a real race.
+    const realTransaction = ds.manager.transaction.bind(ds.manager);
+    let injected = false;
+    // `transaction(work)` or `transaction(isolation, work)`: pass through whichever was used.
+    const spy = jest
+      .spyOn(ds.manager, 'transaction')
+      .mockImplementation((async (...args: any[]) => {
+        const work = args[args.length - 1];
+        const wrapped = (tx: any) =>
+          work({
+            query: async (sql: string, params?: unknown[]) => {
+              if (!injected && /\bDELETE FROM subscription_plans\b/.test(sql)) {
+                injected = true;
+                await tenant('g-concurrent');
+              }
+              return tx.query(sql, params);
+            },
+          });
+        return args.length > 1
+          ? realTransaction(args[0], wrapped)
+          : realTransaction(wrapped);
+      }) as any);
+
+    try {
+      const report = await runCleanup(ds.manager, {
+        planIds: [free],
+        apply: true,
+      });
+      expect(injected).toBe(true);
+      expect(report.retained.protectedTablesUnchanged).toBe(true);
+      expect(await planExists(free)).toBe(false);
+      expect(spy).toHaveBeenCalledWith(CLEANUP_ISOLATION, expect.any(Function));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

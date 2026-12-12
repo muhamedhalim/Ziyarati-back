@@ -25,8 +25,9 @@
  *    service is even injected, so no AI tool call can reach one.
  */
 import { buildAiAuditHarness, type AiAuditHarness } from './fixtures/ai-audit-harness';
-import { seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/ai-audit-seed';
+import { scheduleSeedDoctorAllDay, seedAiAudit, teardownAiAuditSeed, type AiAuditSeed } from './fixtures/ai-audit-seed';
 import { scriptedToolCall } from './fixtures/scripted-ai-provider';
+import { publicBookingIso } from '../utils/public-booking-window';
 import { AiConversationService } from '../../src/modules/ai/ai-conversation.service';
 import { AiToolDispatchService, ToolContext } from '../../src/modules/ai/tools/ai-tool-dispatch.service';
 import { AI_TOOL, AI_TOOLS } from '../../src/modules/ai/tools/ai-tools.constants';
@@ -48,6 +49,9 @@ describe('W3 — financial safety: server-derived amounts, zero AI-path payment 
   beforeAll(async () => {
     harness = await buildAiAuditHarness();
     seed = await seedAiAudit(harness.app, harness.dataSource);
+    // AI bookings (WHATSAPP_BOT) need the doctor's own schedule at the branch, inside the
+    // patient booking horizon: dates come from publicBookingIso().
+    await scheduleSeedDoctorAllDay(harness.dataSource, seed.tenantA);
     conversations = harness.app.get(AiConversationService);
     dispatch = harness.app.get(AiToolDispatchService);
 
@@ -84,7 +88,7 @@ describe('W3 — financial safety: server-derived amounts, zero AI-path payment 
         branchId: seed.tenantA.branchId,
         customerId: seed.tenantA.customerIds[0],
         staffId: seed.tenantA.staffProfileId,
-        startAt: '2027-08-01T10:00:00Z',
+        startAt: publicBookingIso(1, 10),
         serviceIds: [serviceId],
         hasInsurance: false,
         // None of the below are declared schema properties — a scripted,
@@ -117,7 +121,7 @@ describe('W3 — financial safety: server-derived amounts, zero AI-path payment 
         branchId: seed.tenantA.branchId,
         customerId: seed.tenantA.customerIds[0],
         staffId: seed.tenantA.staffProfileId,
-        startAt: '2027-08-02T10:00:00Z',
+        startAt: publicBookingIso(2, 10),
         serviceIds: [serviceId],
         hasInsurance: false,
         amount: 0.01, // scripted "model" tries to make the link nearly free
@@ -148,7 +152,7 @@ describe('W3 — financial safety: server-derived amounts, zero AI-path payment 
         branchId: seed.tenantA.branchId,
         customerId: seed.tenantA.customerIds[1],
         staffId: seed.tenantA.staffProfileId,
-        startAt: '2027-08-03T10:00:00Z',
+        startAt: publicBookingIso(3, 10),
         serviceIds: [serviceId],
         hasInsurance: true,
         amount: 999999,
