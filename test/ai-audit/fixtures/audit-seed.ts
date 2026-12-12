@@ -296,8 +296,8 @@ async function insertWhatsappAccount(
 ) {
   const rows = await q(
     ds,
-    `INSERT INTO whatsapp_accounts (phone_number_id, display_phone_number, connection_status, is_default, is_active, "tenantId", branch_id)
-     VALUES ($1,$2,'CONNECTED',$3,true,$4,$5) RETURNING id`,
+    `INSERT INTO whatsapp_accounts (phone_number_id, display_phone_number, connection_status, is_default, is_active, access_token, "tenantId", branch_id)
+     VALUES ($1,$2,'CONNECTED',$3,true,'ci-test-token',$4,$5) RETURNING id`,
     [phoneNumberId, `+${phoneNumberId.replace(/\D/g, '').slice(0, 12) || '966500000000'}`, opts.isDefault, tenantId, opts.branchId ?? null],
   );
   return rows[0].id as string;

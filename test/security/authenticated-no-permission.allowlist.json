@@ -31,6 +31,11 @@
   },
   {
     "method": "GET",
+    "path": "/tenants/me/specialties",
+    "reason": "Self-service read: the active specialty catalogue with the caller's OWN clinic's selection, resolved from the authenticated tenant context (no id parameter, so another clinic's selection cannot be addressed). Read-only and every staff role sees it, like GET /tenants/me; the write (PUT /tenants/me/specialties) is owner-only via @Roles."
+  },
+  {
+    "method": "GET",
     "path": "/branches",
     "reason": "Clinic reference data every staff role needs to pick a branch; tenant-scoped from the principal, ActiveTenantGuard enforced, and branch-restricted roles are narrowed by the branch-scope service."
   },

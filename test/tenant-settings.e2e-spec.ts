@@ -612,7 +612,7 @@ describe('Tenant settings — real Postgres', () => {
       // is under test is whether the clinic's own switch lets a turn START.
       // A turn needs a thread, which comes from the account the message arrived on.
       await e2e.dataSource.query(
-        `INSERT INTO whatsapp_accounts (phone_number_id, connection_status, is_default, is_active, "tenantId") VALUES ($1,'CONNECTED',true,true,$2)`,
+        `INSERT INTO whatsapp_accounts (phone_number_id, connection_status, is_default, is_active, access_token, "tenantId") VALUES ($1,'CONNECTED',true,true,'e2e-test-token',$2)`,
         [`pnid-${SUITE}`, ownerA.tenantId],
       );
       handleStream = jest

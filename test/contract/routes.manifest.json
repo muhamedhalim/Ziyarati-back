@@ -552,6 +552,7 @@
     "GET /tenants/me",
     "GET /tenants/me/logo",
     "GET /tenants/me/settings",
+    "GET /tenants/me/specialties",
     "GET /tenants/me/targets",
     "GET /tenants/me/targets/changes",
     "GET /tenants/me/targets/history",
@@ -1154,6 +1155,7 @@
     "PUT /subscriptions/trial-feedback",
     "PUT /tenant-tax-profile",
     "PUT /tenants/me/logo",
+    "PUT /tenants/me/specialties",
     "PUT /whatsapp/templates/:param/variable-mapping"
   ]
 }

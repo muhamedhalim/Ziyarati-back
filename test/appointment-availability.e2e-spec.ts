@@ -409,13 +409,27 @@ describe('Appointment staff-availability enforcement (container-backed) — real
     return profile.id;
   }
 
-  it('allows any hour for a staff member with NO schedule configured while the clinic has not opted in', async () => {
-    // Thursday, and a doctor with no StaffSchedule at all. Default behaviour is permissive so clinics
-    // that never maintain schedules are not locked out of their own calendar.
+  it('adds no PERSONAL constraint for a staff member with NO schedule configured while the clinic has not opted in', async () => {
+    // A doctor with no StaffSchedule at all, booked inside the branch's published hours (Wednesday
+    // 09:00-17:00). Default behaviour is permissive so clinics that never maintain schedules are not
+    // locked out of their own calendar.
+    await setEnforceWorkingHours(clinic.owner.tenantId, false);
+    const staffId = await createUnscheduledDoctor(clinic);
+    const res = await book(clinic, `${DAY}T10:00:00.000Z`, { staffId });
+    expect(res.status).toBe(201);
+  });
+
+  it('still bounds a staff member with NO schedule by the BRANCH hours (settings audit T-01)', async () => {
+    // Thursday: the branch lists only Wednesday, so it is closed. Before T-01 an unscheduled doctor
+    // could be booked at 03:00 on a day the branch is closed.
     await setEnforceWorkingHours(clinic.owner.tenantId, false);
     const staffId = await createUnscheduledDoctor(clinic);
     const res = await book(clinic, '2031-05-15T03:00:00.000Z', { staffId });
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe(ErrorCode.STAFF_NOT_AVAILABLE);
+    expect(res.body.context.reasonCodes).toContain(
+      BookabilityReason.OUTSIDE_WORKING_HOURS,
+    );
   });
 
   it('a staff member WITH a working-days schedule is restricted to it even when the clinic has not opted in', async () => {

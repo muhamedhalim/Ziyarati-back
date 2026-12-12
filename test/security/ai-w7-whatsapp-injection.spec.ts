@@ -51,8 +51,8 @@ describe('W7 — WhatsApp inbound injection (T113)', () => {
     // A turn needs a thread, and the thread comes from the account the message
     // arrived on: no live account, no AI answer.
     await harness.dataSource.query(
-      `INSERT INTO whatsapp_accounts (phone_number_id, connection_status, is_default, is_active, "tenantId")
-       VALUES ($1,'CONNECTED',true,true,$2)`,
+      `INSERT INTO whatsapp_accounts (phone_number_id, connection_status, is_default, is_active, access_token, "tenantId")
+       VALUES ($1,'CONNECTED',true,true,'ci-test-token',$2)`,
       [pnid, seed.tenantA.id],
     );
 
