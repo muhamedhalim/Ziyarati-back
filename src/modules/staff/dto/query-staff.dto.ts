@@ -75,6 +75,15 @@ export class QueryStaffDto {
 
   @ApiPropertyOptional({
     description:
+      'With `role`: pass `true` to also match enabled medical providers who do not hold that role — in practice the clinic owner who enabled a medical profile. `role=doctor&orMedicalProvider=true` lists every doctor (with or without a profile) plus owner providers. Still ANDs with `branchId` and the other filters. Ignored without `role`.',
+    example: 'true',
+  })
+  @IsOptional()
+  @IsBooleanString()
+  orMedicalProvider?: string;
+
+  @ApiPropertyOptional({
+    description:
       'Pass `true` to list only staff who may be booked as the provider of a NEW appointment: enabled medical providers (doctors, and an owner who enabled a medical profile), branch managers and nurses. Combines with `role` and `branchId` as an AND. The rule is defined server-side.',
     example: 'true',
   })

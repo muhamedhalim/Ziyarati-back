@@ -17,6 +17,7 @@ import {
 import { StaffProfile } from '../../entities/Staff/StaffProfile';
 import { StaffService as StaffServiceEntity } from '../../entities/Staff/StaffService';
 import { StaffServiceCategory } from '../../entities/Staff/StaffServiceCategory';
+import { StaffSchedule } from '../../entities/Staff/StaffSchedule';
 import { ProfessionalTitle } from '../../entities/Staff/professional-title.enum';
 import { BranchUser } from '../../entities/Multi Branch/BranchUser';
 import { User } from '../../entities/Auth&RBAC/User';
@@ -178,6 +179,8 @@ export class StaffService {
     @InjectRepository(StaffServiceCategory)
     private readonly staffCategories: Repository<StaffServiceCategory>,
     private readonly events: EventEmitter2,
+    @InjectRepository(StaffSchedule)
+    private readonly schedules: Repository<StaffSchedule>,
   ) {}
 
   /** Call after the write: listeners re-read the record. */
@@ -736,28 +739,15 @@ export class StaffService {
       this.branchScope.assertBranchAllowed(branchScope, query.branchId);
     }
 
-    // Branch filter resolves through the branch_users join. The requested
-    // branch narrows within the scope; with none requested, the scope itself
-    // is the filter. A tenant-wide caller with no `branchId` skips both and
-    // runs the exact query they ran before.
+    // Branch filter: who works at the branch (see `userIdsWorkingAt`). The
+    // requested branch narrows within the scope; with none requested, the
+    // scope itself is the filter. A tenant-wide caller with no `branchId`
+    // skips both and runs the exact query they ran before.
     const branchIdsToMatch = query.branchId
       ? [query.branchId]
       : branchScope.branchIds;
     if (branchIdsToMatch !== null) {
-      const links = await this.branchUsers.find({
-        where: {
-          branch: { id: In(branchIdsToMatch) },
-          tenant: { id: tenantId },
-        },
-        relations: { user: true },
-      });
-      // De-duplicated: a staff member assigned to two of the caller's
-      // branches would otherwise appear twice in the id list.
-      // A removed account keeps its branch_users rows, and the soft-deleted
-      // user loads as null — skip those links.
-      allowedUserIds = [
-        ...new Set(links.flatMap((l) => (l.user ? [l.user.id] : []))),
-      ];
+      allowedUserIds = await this.userIdsWorkingAt(tenantId, branchIdsToMatch);
     }
 
     // Role filter (e.g. `doctor`) resolves through the user_roles join,
@@ -775,6 +765,20 @@ export class StaffService {
         relations: { user: true },
       });
       const roleUserIds = roleLinks.map((l) => l.user.id);
+      // `orMedicalProvider`: the role OR an enabled medical profile. The
+      // owner gives care through their profile without holding the doctor
+      // role, so a doctor-only list ("filter by doctor") would miss them.
+      if (query.orMedicalProvider === 'true') {
+        const providers = await this.staff.find({
+          where: { tenant: { id: tenantId }, is_medical_provider: true },
+          relations: { user: true },
+        });
+        for (const p of providers) {
+          if (p.user && !roleUserIds.includes(p.user.id)) {
+            roleUserIds.push(p.user.id);
+          }
+        }
+      }
       allowedUserIds =
         allowedUserIds === null
           ? roleUserIds
@@ -825,6 +829,54 @@ export class StaffService {
       page: query.page,
       limit: query.limit,
     };
+  }
+
+  /**
+   * Accounts of the staff who work at any of `branchIds`: assigned there
+   * (`branch_users`), or holding an active weekly shift there
+   * (`staff_schedules.branch`).
+   *
+   * The shift counts on its own because `branch_users` is not only "where
+   * someone works": several services also read it as an access boundary (an
+   * assigned caller is confined to those branches, e.g. queue check-in and
+   * clinical visits). The clinic owner's staff row, created from the owner
+   * medical profile, therefore has no assignment by design, while
+   * `StaffScheduleService` lets an unassigned staff member hold shifts at any
+   * branch of the clinic. Matching on `branch_users` alone hid exactly those
+   * people from every branch-filtered list (the New Appointment provider
+   * picker, the queue filter, a branch-restricted caller's staff page) even
+   * though the availability engine, the booking site and the assistants
+   * already offer their shifts, which they resolve by the shift's branch.
+   *
+   * Both sources are tenant-scoped; de-duplicated; removed accounts and
+   * soft-deleted staff (which load as null) are skipped.
+   */
+  private async userIdsWorkingAt(
+    tenantId: string,
+    branchIds: string[],
+  ): Promise<string[]> {
+    if (branchIds.length === 0) return [];
+    const [links, shifts] = await Promise.all([
+      this.branchUsers.find({
+        where: { branch: { id: In(branchIds) }, tenant: { id: tenantId } },
+        relations: { user: true },
+      }),
+      this.schedules.find({
+        where: {
+          branch: { id: In(branchIds) },
+          tenant: { id: tenantId },
+          staff: { tenant: { id: tenantId } },
+          is_active: true,
+        },
+        relations: { staff: { user: true } },
+      }),
+    ]);
+    return [
+      ...new Set([
+        ...links.flatMap((l) => (l.user ? [l.user.id] : [])),
+        ...shifts.flatMap((s) => (s.staff?.user ? [s.staff.user.id] : [])),
+      ]),
+    ];
   }
 
   /** `search` matches the linked account's name OR email, on top of every other filter. */

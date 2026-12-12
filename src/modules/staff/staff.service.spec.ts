@@ -12,6 +12,7 @@ import { StaffService as StaffServiceEntity } from '../../entities/Staff/StaffSe
 import { StaffServiceCategory } from '../../entities/Staff/StaffServiceCategory';
 import { ServiceCategory } from '../../entities/Services/ServiceCategory';
 import { BranchUser } from '../../entities/Multi Branch/BranchUser';
+import { StaffSchedule } from '../../entities/Staff/StaffSchedule';
 import { User } from '../../entities/Auth&RBAC/User';
 import { UserRole } from '../../entities/Auth&RBAC/UserRole';
 import { AuditLog } from '../../entities/Auth&RBAC/AuditLog';
@@ -46,6 +47,7 @@ describe('StaffService', () => {
   let staffServices: MockRepository;
   let staffCategories: MockRepository;
   let branchUsers: MockRepository;
+  let schedules: MockRepository;
   let users: MockRepository;
   let userRoles: MockRepository;
   let auditLogs: MockRepository;
@@ -86,6 +88,7 @@ describe('StaffService', () => {
     staffServices = createMockRepository();
     staffCategories = createMockRepository();
     branchUsers = createMockRepository();
+    schedules = createMockRepository();
     users = createMockRepository();
     userRoles = createMockRepository();
     auditLogs = createMockRepository();
@@ -149,6 +152,7 @@ describe('StaffService', () => {
           useValue: staffServices,
         },
         { provide: getRepositoryToken(BranchUser), useValue: branchUsers },
+        { provide: getRepositoryToken(StaffSchedule), useValue: schedules },
         { provide: getRepositoryToken(User), useValue: users },
         { provide: getRepositoryToken(UserRole), useValue: userRoles },
         { provide: getRepositoryToken(AuditLog), useValue: auditLogs },
@@ -200,6 +204,140 @@ describe('StaffService', () => {
         branchId: 'b1',
       } as any);
       expect(res).toEqual({ data: [], total: 0, page: 1, limit: 10 });
+    });
+
+    describe('branch filter: who works at the branch', () => {
+      const query = { page: 1, limit: 10, branchId: 'b1' } as any;
+      const listedUserIds = () =>
+        (
+          staff.findAndCount.mock.calls[0][0].where.user.id as {
+            value: string[];
+          }
+        ).value;
+
+      it('includes an unassigned staff member (e.g. the owner) who holds an active shift there', async () => {
+        branchUsers.find.mockResolvedValueOnce([{ user: { id: 'u-doctor' } }]);
+        schedules.find.mockResolvedValueOnce([
+          { staff: { id: 'sp-owner', user: { id: 'u-owner' } } },
+        ]);
+        staff.findAndCount.mockResolvedValueOnce([[], 0]);
+
+        await service.findAll(TENANT, query);
+
+        expect(listedUserIds().sort()).toEqual(['u-doctor', 'u-owner']);
+        // Only ACTIVE shifts at the requested branch, in this tenant, count.
+        expect(schedules.find).toHaveBeenCalledWith({
+          where: {
+            branch: { id: In(['b1']) },
+            tenant: { id: TENANT },
+            staff: { tenant: { id: TENANT } },
+            is_active: true,
+          },
+          relations: { staff: { user: true } },
+        });
+      });
+
+      it('de-duplicates someone both assigned and scheduled, and skips removed accounts', async () => {
+        branchUsers.find.mockResolvedValueOnce([
+          { user: { id: 'u1' } },
+          { user: null },
+        ]);
+        schedules.find.mockResolvedValueOnce([
+          { staff: { user: { id: 'u1' } } },
+          { staff: null },
+          { staff: { user: null } },
+        ]);
+        staff.findAndCount.mockResolvedValueOnce([[], 0]);
+
+        await service.findAll(TENANT, query);
+
+        expect(listedUserIds()).toEqual(['u1']);
+      });
+
+      it('still returns nobody when neither an assignment nor a shift matches', async () => {
+        const res = await service.findAll(TENANT, query);
+        expect(res).toEqual({ data: [], total: 0, page: 1, limit: 10 });
+        expect(staff.findAndCount).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('role filter with orMedicalProvider', () => {
+      const listedUserIds = () =>
+        (
+          staff.findAndCount.mock.calls[0][0].where.user.id as {
+            value: string[];
+          }
+        ).value;
+
+      it('adds enabled medical providers without the role (the owner) to role=doctor', async () => {
+        userRoles.find.mockResolvedValueOnce([
+          { user: { id: 'u-doctor' } },
+          { user: { id: 'u-legacy-doctor' } },
+        ]);
+        staff.find.mockResolvedValueOnce([
+          { user: { id: 'u-doctor' } },
+          { user: { id: 'u-owner' } },
+          { user: null },
+        ]);
+        staff.findAndCount.mockResolvedValueOnce([[], 0]);
+
+        await service.findAll(TENANT, {
+          page: 1,
+          limit: 10,
+          role: 'doctor',
+          orMedicalProvider: 'true',
+        } as any);
+
+        expect(staff.find).toHaveBeenCalledWith({
+          where: { tenant: { id: TENANT }, is_medical_provider: true },
+          relations: { user: true },
+        });
+        expect(listedUserIds()).toEqual([
+          'u-doctor',
+          'u-legacy-doctor',
+          'u-owner',
+        ]);
+      });
+
+      it('keeps role=doctor alone unchanged (no provider lookup)', async () => {
+        userRoles.find.mockResolvedValueOnce([{ user: { id: 'u-doctor' } }]);
+        staff.findAndCount.mockResolvedValueOnce([[], 0]);
+
+        await service.findAll(TENANT, {
+          page: 1,
+          limit: 10,
+          role: 'doctor',
+        } as any);
+
+        expect(staff.find).not.toHaveBeenCalled();
+        expect(listedUserIds()).toEqual(['u-doctor']);
+      });
+
+      it('still ANDs with the branch filter', async () => {
+        branchUsers.find.mockResolvedValueOnce([{ user: { id: 'u-doctor' } }]);
+        schedules.find.mockResolvedValueOnce([
+          { staff: { user: { id: 'u-owner' } } },
+        ]);
+        userRoles.find.mockResolvedValueOnce([
+          { user: { id: 'u-doctor' } },
+          { user: { id: 'u-doctor-elsewhere' } },
+        ]);
+        staff.find.mockResolvedValueOnce([
+          { user: { id: 'u-owner' } },
+          { user: { id: 'u-owner-elsewhere' } },
+        ]);
+        staff.findAndCount.mockResolvedValueOnce([[], 0]);
+
+        await service.findAll(TENANT, {
+          page: 1,
+          limit: 10,
+          branchId: 'b1',
+          role: 'doctor',
+          orMedicalProvider: 'true',
+        } as any);
+
+        expect(listedUserIds().sort()).toEqual(['u-doctor', 'u-owner']);
+      });
     });
 
     it('lists staff with search + availability filters', async () => {
