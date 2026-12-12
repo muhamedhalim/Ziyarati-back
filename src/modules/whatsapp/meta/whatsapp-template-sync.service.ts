@@ -464,7 +464,7 @@ export class WhatsappTemplateSyncService {
     syncedAt: Date,
     startedAt: Date,
   ): Promise<'created' | 'updated' | 'skipped'> {
-    const existing = await this.findLocal(tenantId, remote);
+    const existing = await this.findLocal(tenantId, accountId, wabaId, remote);
 
     // Something wrote this row (a webhook, a refresh) AFTER our snapshot began:
     // the snapshot is the older of the two, so it must not win.
@@ -496,28 +496,60 @@ export class WhatsappTemplateSyncService {
 
   /**
    * Match on Meta's id first (survives renames); fall back to
-   * (tenant, name, language) to adopt a pre-sync local row instead of colliding
-   * with its UNIQUE constraint. Soft-deleted rows are INCLUDED — the unique key
-   * covers them, so a tombstone is the row to reuse, not a reason to insert.
+   * (tenant, THIS WABA, name, language) to adopt a pre-sync local row instead
+   * of colliding with its UNIQUE key. Soft-deleted rows are INCLUDED — the
+   * unique key covers them, so a tombstone is the row to reuse, not a reason
+   * to insert.
+   *
+   * The name fallback never crosses WABAs: the same name on another WABA of
+   * this clinic is a different Meta template with its own approval, and
+   * matching it would move that row (and its verdict) onto this WABA. The one
+   * WABA-less row it may take over is a never-submitted draft (no Meta id, no
+   * WABA yet) whose account is this one or unset — the clinic's own copy of
+   * the template that Meta now reports here.
    */
   private async findLocal(
     tenantId: string,
+    accountId: string,
+    wabaId: string,
     remote: MetaTemplate,
   ): Promise<WhatsappTemplate | null> {
     const byProviderId = await this.templates.findOne({
       where: { tenant: { id: tenantId }, provider_template_id: remote.id },
       withDeleted: true,
+      relations: { whatsapp_account: true },
     });
     if (byProviderId) return byProviderId;
 
-    return this.templates.findOne({
+    const onThisWaba = await this.templates.findOne({
       where: {
         tenant: { id: tenantId },
+        waba_id: wabaId,
         name: remote.name,
         language: remote.language,
       },
       withDeleted: true,
     });
+    if (onThisWaba) return onThisWaba;
+
+    const draft = await this.templates.findOne({
+      where: {
+        tenant: { id: tenantId },
+        waba_id: IsNull(),
+        provider_template_id: IsNull(),
+        name: remote.name,
+        language: remote.language,
+        deleted_at: IsNull(),
+      },
+      relations: { whatsapp_account: true },
+    });
+    if (
+      draft &&
+      (!draft.whatsapp_account || draft.whatsapp_account.id === accountId)
+    ) {
+      return draft;
+    }
+    return null;
   }
 
   /**

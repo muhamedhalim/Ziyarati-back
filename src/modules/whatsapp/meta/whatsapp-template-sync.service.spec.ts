@@ -148,6 +148,62 @@ describe('WhatsappTemplateSyncService', () => {
       );
     });
 
+    it('the name fallback is scoped to THIS WABA — another WABA’s same-named template is never taken over', async () => {
+      graph.listTemplates.mockResolvedValueOnce([remote()]);
+      templates.findOne
+        .mockResolvedValueOnce(null) // no provider-id match
+        .mockResolvedValueOnce(null) // nothing of that name on waba-1
+        .mockResolvedValueOnce(null); // no WABA-less draft either
+
+      const result = await service.syncAccount(TENANT);
+
+      const nameLookup = templates.findOne.mock.calls[1][0];
+      expect(nameLookup.where).toMatchObject({
+        tenant: { id: TENANT },
+        waba_id: 'waba-1',
+        name: 'appointment_reminder',
+        language: 'ar',
+      });
+      // A NEW row for waba-1: the other WABA's row (and its verdict) is untouched.
+      expect(result).toMatchObject({ created: 1, updated: 0 });
+      expect(templates.save).toHaveBeenCalledWith(
+        expect.not.objectContaining({ id: expect.anything() }),
+      );
+    });
+
+    it('takes over a never-submitted, WABA-less draft of this account (the clinic’s own copy)', async () => {
+      graph.listTemplates.mockResolvedValueOnce([remote()]);
+      templates.findOne
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: 'draft-1',
+          whatsapp_account: { id: 'acc-1' },
+        });
+
+      await service.syncAccount(TENANT);
+      expect(templates.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'draft-1', waba_id: 'waba-1' }),
+      );
+    });
+
+    it('does not take over a WABA-less draft meant for ANOTHER account', async () => {
+      graph.listTemplates.mockResolvedValueOnce([remote()]);
+      templates.findOne
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: 'draft-other',
+          whatsapp_account: { id: 'acc-2' },
+        });
+
+      const result = await service.syncAccount(TENANT);
+      expect(result).toMatchObject({ created: 1 });
+      expect(templates.save).not.toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'draft-other' }),
+      );
+    });
+
     it('stamps last_synced_at on the account', async () => {
       await service.syncAccount(TENANT);
       expect(accounts.update).toHaveBeenCalledWith(

@@ -39,14 +39,17 @@ export class WhatsappCampaignDeliveryProvider implements CampaignDeliveryProvide
     return channel === CAMPAIGN_CHANNEL.WHATSAPP;
   }
 
-  async send(payload: CampaignDeliveryPayload): Promise<CampaignDeliveryResult> {
+  async send(
+    payload: CampaignDeliveryPayload,
+  ): Promise<CampaignDeliveryResult> {
     // WhatsApp business-initiated messages MUST use an approved template — a
     // campaign without one can never succeed, so fail it permanently rather
     // than burning retries on it.
     if (!payload.templateId) {
       return {
         success: false,
-        error: 'Campaign has no WhatsApp template; business-initiated sends require one',
+        error:
+          'Campaign has no WhatsApp template; business-initiated sends require one',
         transient: false,
       };
     }
@@ -65,7 +68,10 @@ export class WhatsappCampaignDeliveryProvider implements CampaignDeliveryProvide
         },
       );
 
-      if (result.status === WHATSAPP_DELIVERY_STATUS.SENT && result.providerMessageId) {
+      if (
+        result.status === WHATSAPP_DELIVERY_STATUS.SENT &&
+        result.providerMessageId
+      ) {
         return { success: true, providerRef: result.providerMessageId };
       }
 
@@ -105,15 +111,23 @@ export class WhatsappCampaignDeliveryProvider implements CampaignDeliveryProvide
    * retrying it just burns quota and delays the run's completion. Genuine
    * infrastructure faults are left unclassified for the dispatcher's heuristic.
    */
-  private classifyThrown(err: unknown, payload: CampaignDeliveryPayload): CampaignDeliveryResult {
+  private classifyThrown(
+    err: unknown,
+    payload: CampaignDeliveryPayload,
+  ): CampaignDeliveryResult {
     const message = (err as Error)?.message ?? 'WhatsApp send failed';
 
     if (err instanceof AppError) {
       const permanent: ErrorCode[] = [
         ErrorCode.NOT_FOUND, // no connected account / template / customer
         ErrorCode.BAD_REQUEST, // malformed recipient
-        ErrorCode.UNPROCESSABLE_ENTITY, // inactive account, unapproved template, quota exhausted
+        ErrorCode.UNPROCESSABLE_ENTITY, // inactive account, unapproved template
         ErrorCode.FORBIDDEN,
+        // Plan / billing refusals: the same answer on every retry within the run.
+        ErrorCode.USAGE_LIMIT_EXCEEDED, // message quota exhausted
+        ErrorCode.FEATURE_NOT_IN_PLAN,
+        ErrorCode.NO_ACTIVE_SUBSCRIPTION,
+        ErrorCode.SUBSCRIPTION_GRACE_EXPIRED,
       ];
       if (permanent.includes(err.code)) {
         return { success: false, error: message, transient: false };

@@ -1106,6 +1106,7 @@
     "POST /whatsapp/templates/:param/submit",
     "POST /whatsapp/templates/library/:param/adopt",
     "POST /whatsapp/templates/library/:param/apply-update",
+    "POST /whatsapp/templates/library/bulk",
     "POST /whatsapp/templates/validate",
     "POST /whatsapp/webhooks",
     "POST /whatsapp/webhooks/:param/retry",

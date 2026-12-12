@@ -104,7 +104,9 @@ export class CampaignService {
         channel: dto.channel ?? CAMPAIGN_CHANNEL.WHATSAPP,
         email_subject: dto.email_subject,
         email_body: dto.email_body,
-        scheduled_at: dto.scheduledAt ? parsePlatformInstant(dto.scheduledAt) : undefined,
+        scheduled_at: dto.scheduledAt
+          ? parsePlatformInstant(dto.scheduledAt)
+          : undefined,
         throttle_per_minute: dto.throttlePerMinute ?? 30,
         daily_cap: dto.dailyCap,
         monthly_cap: dto.monthlyCap,
@@ -228,9 +230,20 @@ export class CampaignService {
   }
 
   /** Hard delete. CASCADE removes recipients. Use archive to keep history. */
+  /**
+   * Hard-delete is for drafts only. A DRAFT has never been launched (no
+   * lifecycle transition returns to DRAFT), so it has no runs or delivery
+   * history. Any other lifecycle keeps its history: use archive instead.
+   * Deleting does not give back the campaign's monthly-quota unit.
+   */
   async remove(tenantId: string, id: string): Promise<void> {
-    await this.findOne(tenantId, id);
-    await this.campaigns.delete({ id });
+    const campaign = await this.findOne(tenantId, id);
+    if (campaign.lifecycle !== CampaignLifecycle.DRAFT) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: `A campaign in lifecycle "${campaign.lifecycle}" cannot be deleted; archive it instead`,
+      });
+    }
+    await this.campaigns.delete({ id: campaign.id, tenant: { id: tenantId } });
   }
 
   /** Soft-archive: set `deleted_at` + lifecycle ARCHIVED so it is hidden but retained. */

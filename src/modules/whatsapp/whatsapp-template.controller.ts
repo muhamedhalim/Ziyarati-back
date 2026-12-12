@@ -15,6 +15,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -27,6 +28,7 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiParam,
+  ApiQuery,
   ApiTags,
   ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
@@ -36,6 +38,8 @@ import { WhatsappTemplateService } from './whatsapp-template.service';
 import { WhatsappExecutionService } from './whatsapp-execution.service';
 import { WhatsappTemplateLibraryService } from './template-library/template-library.service';
 import { AdoptLibraryTemplateDto } from './dto/adopt-library-template.dto';
+import { BulkLibraryTemplatesDto } from './dto/bulk-library-templates.dto';
+import { ApplyLibraryUpdateDto } from './dto/apply-library-update.dto';
 import { ResubmitWhatsappTemplateDto } from './dto/resubmit-whatsapp-template.dto';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ValidateWhatsappTemplateDto } from './dto/validate-whatsapp-template.dto';
@@ -158,6 +162,18 @@ const S_SEND_RESULT = {
  * WhatsApp templates + template-message sending. Guarded by PermissionsGuard +
  * ActiveTenantGuard; tenant id from TenantContext.
  */
+/**
+ * A bulk library call can make up to 100 sequential Meta calls; Meta allows
+ * 100 template creations per WABA per hour. A few calls a minute is plenty
+ * for a person, and stops a script from looping it.
+ */
+const LIBRARY_BULK_THROTTLE = {
+  default: {
+    limit: process.env.NODE_ENV === 'test' ? 1_000_000 : 3,
+    ttl: 60_000,
+  },
+};
+
 @ApiTags('WhatsApp Templates')
 @ApiBearerAuth('JWT-auth')
 @Controller('whatsapp/templates')
@@ -189,7 +205,7 @@ template that does not exist on the WABA.
 supplied by the caller — see \`PATCH :id/status\` (GAP-002). The WABA is taken
 from the tenant's resolved account, never from the request body.
 
-Unique per (tenant, name, language) — a duplicate returns 409.
+Unique per (tenant, WABA, name, language) — a duplicate on the same WABA returns 409.
 
 **Who can call this:** Owner, Manager (\`whatsapp.templates.manage\`).
     `.trim(),
@@ -281,10 +297,51 @@ library is pre-approved, and nothing is ever submitted to Meta by adopting one.
   @ApiOkResponse({
     description: 'Library entries with the clinic’s copy attached.',
   })
+  @ApiQuery({
+    name: 'accountId',
+    required: false,
+    description:
+      'WhatsApp account whose WABA the copies are shown for (re-validated against the tenant). Omitted = the default connected account. Meta approves per WABA, so each WABA has its own copies and statuses.',
+  })
   @Get('library')
   @RequirePermissions(PERMISSION.WHATSAPP_TEMPLATES_READ)
-  library() {
-    return this.library_.list(this.ctx.requireTenantId());
+  library(
+    @Query('accountId', new ParseUUIDPipe({ optional: true }))
+    accountId?: string,
+  ) {
+    return this.library_.list(this.ctx.requireTenantId(), accountId);
+  }
+
+  @ApiOperation({
+    summary: 'Adopt (and optionally submit) several library templates',
+    description: `
+**Protected, requires \`whatsapp.templates.manage\`.**
+
+Adopts each listed entry as a draft on ONE account's WABA (idempotent), and with
+\`submit: true\` submits each new draft to Meta, one at a time. A copy already
+with Meta is never sent again. If Meta throttles, times out, refuses the token or
+reports the WABA's template cap, the batch **stops calling Meta**; the rest are
+returned as \`not_attempted\` and a later call sends only those.
+
+Per-item outcomes: \`adopted\`, \`existing\`, \`submitted\`, \`already_submitted\`,
+\`not_attempted\`, \`failed\` (with the error). A \`submitted\` item's \`status\` is
+Meta's answer (normally pending) — **never an approval**.
+    `.trim(),
+  })
+  @ApiOkResponse({ description: 'Per-entry outcomes.' })
+  @ApiUnprocessableEntityResponse({
+    description: 'submit requested but no connected account/WABA to submit to.',
+    schema: S_ERROR,
+  })
+  @Post('library/bulk')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(LIBRARY_BULK_THROTTLE)
+  @RequirePermissions(PERMISSION.WHATSAPP_TEMPLATES_MANAGE)
+  bulkLibrary(
+    @Body() dto: BulkLibraryTemplatesDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.library_.bulk(this.ctx.requireTenantId(), dto, userId);
   }
 
   @ApiOperation({
@@ -339,8 +396,14 @@ instead). The clinic's phone / offer link and data-source choices are kept.
   applyLibraryUpdate(
     @Param('key') key: string,
     @CurrentUser('id') userId: string,
+    @Body() dto: ApplyLibraryUpdateDto,
   ) {
-    return this.library_.applyUpdate(this.ctx.requireTenantId(), key, userId);
+    return this.library_.applyUpdate(
+      this.ctx.requireTenantId(),
+      key,
+      userId,
+      dto.accountId,
+    );
   }
 
   @ApiOperation({

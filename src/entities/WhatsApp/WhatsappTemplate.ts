@@ -5,7 +5,6 @@ import {
   ManyToOne,
   CreateDateColumn,
   Index,
-  Unique,
   DeleteDateColumn,
 } from 'typeorm';
 
@@ -22,14 +21,17 @@ import { WhatsappAccount } from './WhatsappAccount';
  * which WABA the template belongs to — a campaign may only send a template
  * through an account on that same WABA, so this must be stored, not inferred.
  */
+/*
+ * Identity is per WABA, not per tenant (1730193200000-WhatsappTemplatePerWabaIdentity):
+ *  - UNIQUE (tenantId, COALESCE(waba_id, ''), name, language), soft-deleted rows included;
+ *  - UNIQUE (tenantId, COALESCE(waba_id, ''), library_key) over live library copies.
+ * Meta scopes a template (and its approval) to one WABA, so the same library entry
+ * on two WABAs of one clinic is two rows. Both keys are EXPRESSION indexes that
+ * TypeORM metadata cannot declare: the migration owns them (drift baseline), and
+ * synchronize is disabled.
+ */
 @Entity('whatsapp_templates')
-@Unique(['tenant', 'name', 'language'])
 @Index('IDX_whatsapp_template_waba', ['waba_id'])
-// Mirrors 1730126000000-WhatsappTemplateLibrary.ts (the migration is the DDL).
-@Index('UQ_whatsapp_templates_tenant_library_key', ['tenant', 'library_key'], {
-  unique: true,
-  where: '"library_key" IS NOT NULL AND "deleted_at" IS NULL',
-})
 export class WhatsappTemplate {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -77,7 +79,9 @@ export class WhatsappTemplate {
   provider_template_id?: string;
 
   /**
-   * WABA this template belongs to. Copied from the synced account rather than
+   * WABA this template belongs to (for a draft: the WABA it will be submitted
+   * to, from its account; NULL while it has no account). Part of the row's
+   * identity — see the class comment. Copied from the synced account rather than
    * joined at read time: a campaign's WABA-match check runs per recipient on
    * the send hot path, and the template can outlive the account row it came
    * from (reconnects create a new account for the same WABA).

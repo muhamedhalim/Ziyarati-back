@@ -234,6 +234,43 @@ describe('Campaigns allowance — ordinary subscribers, real Postgres + Redis', 
       expect(await used(c.subscriptionId)).toBe(1);
     });
 
+    it('only a draft can be deleted: a scheduled or active campaign gets 409 and is kept', async () => {
+      const c = await plain('cmp-delguard', 2);
+      const first = await create(c.token);
+      expect(first.status).toBe(201);
+      const id = data(first).id;
+      const del = () =>
+        http()
+          .delete(`${API}/campaigns/${id}`)
+          .set(...authHeader(c.token));
+
+      const schedule = await http()
+        .post(`${API}/campaigns/${id}/schedule`)
+        .set(...authHeader(c.token))
+        .send({
+          scheduledAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+        });
+      expect(schedule.status).toBe(200);
+      const scheduled = await del();
+      expect(scheduled.status).toBe(409);
+      expect(scheduled.body.code).toBe('CONFLICT');
+
+      // A launched campaign (its delivery history must survive).
+      await db().query(
+        `UPDATE campaigns SET lifecycle = 'ACTIVE' WHERE id = $1`,
+        [id],
+      );
+      expect((await del()).status).toBe(409);
+      expect(await rows(c.tenantId)).toBe(1);
+
+      // Archive is the way out, and it keeps the row.
+      const archive = await http()
+        .post(`${API}/campaigns/${id}/archive`)
+        .set(...authHeader(c.token));
+      expect([200, 201]).toContain(archive.status);
+      expect(await rows(c.tenantId)).toBe(1);
+    });
+
     it('edit and schedule are free: both still work at the cap and use nothing', async () => {
       const c = await plain('cmp-edit', 1);
       const first = await create(c.token);

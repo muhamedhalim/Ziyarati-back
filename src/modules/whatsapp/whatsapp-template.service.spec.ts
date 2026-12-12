@@ -218,7 +218,7 @@ describe('WhatsappTemplateService', () => {
       expect(templates.save).not.toHaveBeenCalled();
     });
 
-    it('rejects a duplicate name+language before calling Meta', async () => {
+    it('rejects a duplicate name+language ON THE SAME WABA before calling Meta', async () => {
       templates.findOne.mockResolvedValueOnce({ id: 'existing' });
       await expect(
         service.create(TENANT, baseDto({ name: 'welcome' })),
@@ -226,6 +226,13 @@ describe('WhatsappTemplateService', () => {
         code: ErrorCode.CONFLICT,
       });
       expect(graph.createTemplate).not.toHaveBeenCalled();
+      // The duplicate check is per WABA: the same name on another WABA of this
+      // clinic is a different Meta template with its own approval.
+      expect(templates.findOne.mock.calls[0][0].where).toMatchObject({
+        tenant: { id: TENANT },
+        waba_id: expect.any(String),
+        name: 'welcome',
+      });
     });
 
     it('revives a soft-deleted row with the same key instead of colliding with it', async () => {

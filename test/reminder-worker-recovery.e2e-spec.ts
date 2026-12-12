@@ -43,6 +43,8 @@ import {
   RECIPIENT_TYPE,
 } from '../src/modules/notifications/notification.constants';
 import { reminderSourceRef } from '../src/modules/notifications/reminder-scheduler.service';
+import { NotificationDispatchService } from '../src/modules/notifications/notification-dispatch.service';
+import { QueueService } from '../src/queue/queue.service';
 
 describe('Reminder rows inherit the existing recovery/idempotency machinery (T061, US3)', () => {
   let e2e: E2eApp;
@@ -233,5 +235,44 @@ describe('Reminder rows inherit the existing recovery/idempotency machinery (T06
     // via the SAME CLAIM guarantee proven above.
     const reclaimed = await claim(id);
     expect(reclaimed.affected).toBe(1);
+  });
+
+  it('an orphaned due row (its BullMQ job never enqueued or lost) is re-enqueued by the real reap sweep', async () => {
+    // A due SCHEDULED row with no job: the gap between the row insert and the
+    // enqueue (e.g. a crash, or Redis down at schedule time).
+    const due = await seedReminderRow(30);
+    // Not due yet: the sweep must leave it to its own delayed job.
+    const future = await seedReminderRow(15);
+    await e2e.dataSource
+      .getRepository(ScheduledNotification)
+      .update(
+        { id: future },
+        { scheduled_at: new Date(Date.now() + 3_600_000) },
+      );
+
+    const queue = e2e.app.get(QueueService);
+    const enqueue = jest
+      .spyOn(queue, 'enqueueNotificationDispatchBulk')
+      .mockResolvedValue([]);
+    try {
+      const res = await e2e.app
+        .get(NotificationDispatchService)
+        .reapAndRequeue();
+      expect(res.requeued).toBeGreaterThanOrEqual(1);
+      const sent = enqueue.mock.calls.flatMap(([jobs]) => jobs);
+      expect(sent).toContainEqual({
+        tenantId: owner.tenantId,
+        notificationId: due,
+      });
+      expect(sent.map((j) => j.notificationId)).not.toContain(future);
+    } finally {
+      enqueue.mockRestore();
+    }
+
+    // The sweep only enqueues; the row is still waiting to be claimed once.
+    const row = await e2e.dataSource
+      .getRepository(ScheduledNotification)
+      .findOne({ where: { id: due } });
+    expect(row?.status).toBe(NOTIFICATION_STATUS.SCHEDULED);
   });
 });

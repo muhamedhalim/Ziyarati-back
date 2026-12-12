@@ -1092,6 +1092,18 @@
    "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
   },
   {
+   "sql": "DROP INDEX \"public\".\"IDX_booking_attributions_link\"",
+   "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_whatsapp_templates_tenant_waba_name_language\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
+   "sql": "DROP INDEX \"public\".\"UQ_whatsapp_templates_tenant_waba_library_key\"",
+   "category": "MIGRATION_OWNED_UNIQUE_NOT_IN_ENTITY"
+  },
+  {
    "sql": "DROP INDEX \"public\".\"IDX_audit_logs_entity_label_trgm\"",
    "category": "MIGRATION_OWNED_INDEX_NOT_IN_ENTITY"
   },

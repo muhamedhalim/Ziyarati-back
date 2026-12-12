@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { FindOptionsWhere, ILike, Repository } from 'typeorm';
+import { FindOptionsWhere, ILike, IsNull, Repository } from 'typeorm';
 
 import { WhatsappTemplate } from '../../entities/WhatsApp/WhatsappTemplate';
 import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
@@ -94,7 +94,8 @@ export type WhatsappTemplateView = Omit<
 };
 
 /**
- * WhatsApp message templates. Unique per (tenant, name, language).
+ * WhatsApp message templates. Unique per (tenant, WABA, name, language): Meta
+ * scopes a template — and its approval — to one WABA.
  *
  * Templates are META'S data. `create` therefore SUBMITS to Meta first and only
  * persists once Meta has accepted — the local row is a mirror of something that
@@ -113,7 +114,7 @@ export class WhatsappTemplateService {
   private readonly logger = new Logger('WhatsappTemplateService');
 
   /**
-   * In-flight creates, keyed tenant|name|language. A double click (or a client
+   * In-flight creates, keyed tenant|account|name|language. A double click (or a client
    * retry racing its own first attempt) arrives while the first request is
    * still waiting on Meta; without this both pass the duplicate check and both
    * POST. Process-local on purpose — across instances the duplicate rejection
@@ -159,7 +160,7 @@ export class WhatsappTemplateService {
     tenantId: string,
     dto: CreateWhatsappTemplateDto,
   ): Promise<WhatsappTemplate> {
-    const key = `${tenantId}|${dto.name}|${dto.language}`;
+    const key = `${tenantId}|${dto.accountId ?? ''}|${dto.name}|${dto.language}`;
     const running = this.inFlightCreates.get(key);
     if (running) return running;
 
@@ -183,22 +184,6 @@ export class WhatsappTemplateService {
       }),
     );
 
-    // `withDeleted`: the unique key (tenant, name, language) also covers
-    // soft-deleted rows. A tombstone is REVIVED below instead of colliding.
-    const existing = await this.templates.findOne({
-      where: {
-        tenant: { id: tenantId },
-        name: dto.name,
-        language: dto.language,
-      },
-      withDeleted: true,
-    });
-    if (existing && !existing.deleted_at) {
-      throw new AppError(ErrorCode.CONFLICT, {
-        message: 'A template with this name and language already exists',
-      });
-    }
-
     const components = this.toMetaComponents(dto.components);
     // Checked BEFORE Meta is called: a bad binding must not leave a template
     // on the WABA that we then refuse to mirror.
@@ -221,6 +206,24 @@ export class WhatsappTemplateService {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message:
           'This WhatsApp account has no connected WhatsApp Business Account. Connect WhatsApp before creating a template.',
+      });
+    }
+
+    // `withDeleted`: the unique key (tenant, WABA, name, language) also covers
+    // soft-deleted rows. A tombstone is REVIVED below instead of colliding.
+    // The same name on ANOTHER WABA of this clinic is a different template.
+    const existing = await this.templates.findOne({
+      where: {
+        tenant: { id: tenantId },
+        waba_id: account.wabaId,
+        name: dto.name,
+        language: dto.language,
+      },
+      withDeleted: true,
+    });
+    if (existing && !existing.deleted_at) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message: 'A template with this name and language already exists',
       });
     }
 
@@ -262,6 +265,7 @@ export class WhatsappTemplateService {
         const winner = await this.templates.findOne({
           where: {
             tenant: { id: tenantId },
+            waba_id: account.wabaId,
             name: dto.name,
             language: dto.language,
           },
@@ -543,6 +547,29 @@ export class WhatsappTemplateService {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message:
           'This WhatsApp account has no connected WhatsApp Business Account. Connect WhatsApp before submitting a template.',
+      });
+    }
+
+    // The target WABA may already hold this name+language as ANOTHER row of
+    // this clinic (a hand-made or synced template, or a copy made for this
+    // WABA under another account). Meta would refuse the duplicate anyway;
+    // refusing here keeps one row per (WABA, name, language) and spends no
+    // Meta call.
+    const sibling = await this.templates.findOne({
+      where: {
+        tenant: { id: tenantId },
+        waba_id: account.wabaId,
+        name: row.name,
+        language: row.language,
+        deleted_at: IsNull(),
+      },
+      select: { id: true },
+    });
+    if (sibling && sibling.id !== row.id) {
+      throw new AppError(ErrorCode.CONFLICT, {
+        message:
+          'A template with this name and language already exists on this WhatsApp Business Account.',
+        publicContext: { reason: 'NAME_CONFLICT', name: row.name },
       });
     }
 

@@ -83,8 +83,25 @@ describe('library routes are not captured by `:id`', () => {
     );
     expect(res.status).toBe(200);
     expect(res.body).toEqual([{ key: 'appointment_reminder_24h' }]);
-    expect(templateLibrary.list).toHaveBeenCalledWith(TENANT);
+    // No account named: the library service falls back to the default account's WABA.
+    expect(templateLibrary.list).toHaveBeenCalledWith(TENANT, undefined);
     expect(templates.findOneView).not.toHaveBeenCalled();
+  });
+
+  it('GET /whatsapp/templates/library?accountId= passes a uuid through, and refuses anything else', async () => {
+    templateLibrary.list.mockResolvedValue([]);
+    const ok = await request(app.getHttpServer()).get(
+      `/whatsapp/templates/library?accountId=${UUID}`,
+    );
+    expect(ok.status).toBe(200);
+    expect(templateLibrary.list).toHaveBeenCalledWith(TENANT, UUID);
+
+    templateLibrary.list.mockClear();
+    const bad = await request(app.getHttpServer()).get(
+      '/whatsapp/templates/library?accountId=not-a-uuid',
+    );
+    expect(bad.status).toBe(400);
+    expect(templateLibrary.list).not.toHaveBeenCalled();
   });
 
   it('`:id` routes still take a uuid and still reject anything else with the uuid error', async () => {

@@ -9,7 +9,7 @@ import { WhatsappTemplate } from '../../../entities/WhatsApp/WhatsappTemplate';
 import { WhatsappAccount } from '../../../entities/WhatsApp/WhatsappAccount';
 import { Tenant } from '../../../entities/SaaS-Core/Tenant';
 import { ActivityAuditService } from '../../activity-log/activity-audit.service';
-import { ErrorCode } from '../../../common/errors';
+import { AppError, ErrorCode } from '../../../common/errors';
 import {
   createMockRepository,
   MockRepository,
@@ -178,10 +178,12 @@ describe('WhatsappTemplateLibraryService', () => {
     });
 
     it('is idempotent: adopting again returns the existing copy and writes nothing', async () => {
-      templates.findOne.mockResolvedValue({
-        id: 'tpl-existing',
-        library_key: 'appointment_reminder_24h',
-      });
+      templates.find.mockResolvedValue([
+        {
+          id: 'tpl-existing',
+          library_key: 'appointment_reminder_24h',
+        },
+      ]);
       const res = await service.adopt(TENANT, 'appointment_reminder_24h', {});
       expect(res.created).toBe(false);
       expect(templates.save).not.toHaveBeenCalled();
@@ -189,13 +191,15 @@ describe('WhatsappTemplateLibraryService', () => {
     });
 
     it('converges on the winner when two requests race (unique violation)', async () => {
-      templates.findOne
-        .mockResolvedValueOnce(null) // by key
-        .mockResolvedValueOnce(null) // by name
-        .mockResolvedValueOnce({
-          id: 'tpl-winner',
-          library_key: 'appointment_reminder_24h',
-        }); // by key again
+      templates.find
+        .mockResolvedValueOnce([]) // by key
+        .mockResolvedValueOnce([]) // by name
+        .mockResolvedValueOnce([
+          {
+            id: 'tpl-winner',
+            library_key: 'appointment_reminder_24h',
+          },
+        ]); // by key again
       templates.save.mockRejectedValueOnce({ code: '23505' });
       const res = await service.adopt(TENANT, 'appointment_reminder_24h', {});
       expect(res.created).toBe(false);
@@ -203,14 +207,16 @@ describe('WhatsappTemplateLibraryService', () => {
     });
 
     it('refuses to take over a name a different (non-library) template already uses', async () => {
-      templates.findOne
-        .mockResolvedValueOnce(null) // by key
-        .mockResolvedValueOnce({
-          id: 'other',
-          name: 'appointment_reminder_24h',
-          language: 'ar',
-          deleted_at: null,
-        });
+      templates.find
+        .mockResolvedValueOnce([]) // by key
+        .mockResolvedValueOnce([
+          {
+            id: 'other',
+            name: 'appointment_reminder_24h',
+            language: 'ar',
+            deleted_at: null,
+          },
+        ]);
       await expect(
         service.adopt(TENANT, 'appointment_reminder_24h', {}),
       ).rejects.toMatchObject({
@@ -221,13 +227,15 @@ describe('WhatsappTemplateLibraryService', () => {
     });
 
     it('revives a soft-deleted tombstone of the same name instead of colliding', async () => {
-      templates.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({
-        id: 'tomb',
-        name: 'appointment_reminder_24h',
-        language: 'ar',
-        deleted_at: new Date(),
-        provider_template_id: 'old-meta',
-      });
+      templates.find.mockResolvedValueOnce([]).mockResolvedValueOnce([
+        {
+          id: 'tomb',
+          name: 'appointment_reminder_24h',
+          language: 'ar',
+          deleted_at: new Date(),
+          provider_template_id: 'old-meta',
+        },
+      ]);
       await service.adopt(TENANT, 'appointment_reminder_24h', {});
       const saved = templates.save.mock.calls[0][0];
       expect(saved.id).toBe('tomb');
@@ -405,7 +413,7 @@ describe('WhatsappTemplateLibraryService', () => {
     });
 
     it('re-copies the current revision onto a draft, keeping the clinic’s phone and its own bindings', async () => {
-      templates.findOne.mockResolvedValue(row());
+      templates.find.mockResolvedValue([row()]);
       await service.applyUpdate(TENANT, 'appointment_reminder_24h', 'user-1');
       const saved = templates.save.mock.calls[0][0];
       expect(saved.library_version).toBe(1);
@@ -423,9 +431,9 @@ describe('WhatsappTemplateLibraryService', () => {
     it.each(['pending_review', 'approved', 'rejected'])(
       'never touches a %s template',
       async (status) => {
-        templates.findOne.mockResolvedValue(
+        templates.find.mockResolvedValue([
           row({ status, provider_template_id: 'meta-1' }),
-        );
+        ]);
         await expect(
           service.applyUpdate(TENANT, 'appointment_reminder_24h'),
         ).rejects.toMatchObject({
@@ -437,7 +445,7 @@ describe('WhatsappTemplateLibraryService', () => {
     );
 
     it('does nothing when already on the latest version', async () => {
-      templates.findOne.mockResolvedValue(row({ library_version: 1 }));
+      templates.find.mockResolvedValue([row({ library_version: 1 })]);
       await expect(
         service.applyUpdate(TENANT, 'appointment_reminder_24h'),
       ).rejects.toMatchObject({
@@ -447,12 +455,324 @@ describe('WhatsappTemplateLibraryService', () => {
     });
 
     it('404s a template this tenant never adopted', async () => {
-      templates.findOne.mockResolvedValue(null);
+      templates.find.mockResolvedValue([]);
       await expect(
         service.applyUpdate(TENANT, 'appointment_reminder_24h'),
       ).rejects.toMatchObject({
         code: ErrorCode.NOT_FOUND,
       });
+    });
+  });
+
+  // ─────────────────────────── one copy per WABA ─────────────────────────── //
+
+  describe('per-WABA copies (Meta approves per WABA)', () => {
+    const WABA_A = { id: 'acc-a', waba_id: 'waba-A', is_default: true };
+    const WABA_B = { id: 'acc-b', waba_id: 'waba-B', is_default: false };
+    const copyOn = (waba: string, account: string, over: object = {}) => ({
+      id: `tpl-${waba}`,
+      name: 'appointment_reminder_24h',
+      language: 'ar',
+      library_key: 'appointment_reminder_24h',
+      library_version: 1,
+      status: WHATSAPP_TEMPLATE_STATUS.APPROVED,
+      provider_template_id: `meta-${waba}`,
+      waba_id: waba,
+      whatsapp_account: { id: account },
+      ...over,
+    });
+
+    beforeEach(() => {
+      accounts.find.mockResolvedValue([WABA_A, WABA_B]);
+      accounts.findOne.mockImplementation(
+        async ({ where }: any) =>
+          [WABA_A, WABA_B].find((a) => a.id === where.id) ?? null,
+      );
+    });
+
+    it('list shows only the viewed WABA’s copy: WABA A’s approval is never shown on WABA B', async () => {
+      const onA = copyOn('waba-A', 'acc-a');
+      templates.find.mockResolvedValueOnce([onA]).mockResolvedValueOnce([]);
+      const forB = await service.list(TENANT, 'acc-b');
+      const entry = forB.find((e) => e.key === 'appointment_reminder_24h')!;
+      expect(entry.adopted).toBeNull();
+
+      templates.find.mockResolvedValueOnce([onA]).mockResolvedValueOnce([]);
+      const forA = await service.list(TENANT, 'acc-a');
+      expect(
+        forA.find((e) => e.key === 'appointment_reminder_24h')!.adopted,
+      ).toMatchObject({ id: 'tpl-waba-A', status: 'approved' });
+    });
+
+    it('a name clash is reported only on the WABA where the other template lives', async () => {
+      const handMade = {
+        id: 'hand',
+        name: 'appointment_reminder_24h',
+        language: 'ar',
+        library_key: null,
+        waba_id: 'waba-A',
+        whatsapp_account: { id: 'acc-a' },
+      };
+      templates.find
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([handMade]);
+      const forB = await service.list(TENANT, 'acc-b');
+      expect(
+        forB.find((e) => e.key === 'appointment_reminder_24h')!.name_conflict,
+      ).toBe(false);
+      templates.find
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([handMade]);
+      const forA = await service.list(TENANT, 'acc-a');
+      expect(
+        forA.find((e) => e.key === 'appointment_reminder_24h')!.name_conflict,
+      ).toBe(true);
+    });
+
+    it('adopting on WABA B while WABA A holds an approved copy creates a separate draft targeted at WABA B', async () => {
+      templates.find
+        .mockResolvedValueOnce([copyOn('waba-A', 'acc-a')]) // by key: only A's copy
+        .mockResolvedValueOnce([]); // by name on WABA B: free
+      const res = await service.adopt(TENANT, 'appointment_reminder_24h', {
+        accountId: 'acc-b',
+      });
+      expect(res.created).toBe(true);
+      const saved = templates.save.mock.calls[0][0];
+      expect(saved).toMatchObject({
+        waba_id: 'waba-B',
+        whatsapp_account: { id: 'acc-b' },
+        status: WHATSAPP_TEMPLATE_STATUS.DRAFT,
+        provider_template_id: null,
+      });
+      // The name lookup was scoped to WABA B.
+      expect(templates.find.mock.calls[1][0].where).toMatchObject({
+        tenant: { id: TENANT },
+        waba_id: 'waba-B',
+      });
+    });
+
+    it('a legacy WABA-less draft of the same account is still that account’s copy (no duplicate)', async () => {
+      templates.find.mockResolvedValueOnce([
+        copyOn('x', 'acc-a', {
+          id: 'legacy',
+          waba_id: null,
+          provider_template_id: null,
+          status: WHATSAPP_TEMPLATE_STATUS.DRAFT,
+        }),
+      ]);
+      const res = await service.adopt(TENANT, 'appointment_reminder_24h', {
+        accountId: 'acc-a',
+      });
+      expect(res).toMatchObject({ created: false, template: { id: 'legacy' } });
+      expect(templates.save).not.toHaveBeenCalled();
+    });
+  });
+
+  // ───────────────────────────────── bulk ───────────────────────────────── //
+
+  describe('bulk', () => {
+    const ACC = { id: 'acc-a', waba_id: 'waba-A', is_default: true };
+    let submit: jest.Mock;
+    const metaError = (
+      meta: Record<string, unknown>,
+      message = 'Meta said no',
+    ) =>
+      Object.assign(
+        new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+          message,
+          publicContext: { meta },
+        }),
+      );
+
+    beforeEach(() => {
+      accounts.find.mockResolvedValue([ACC]);
+      accounts.findOne.mockImplementation(async ({ where }: any) =>
+        where.id === ACC.id ? ACC : null,
+      );
+      submit = jest.fn(async (_t: string, id: string) => ({
+        id,
+        status: 'pending_review',
+      }));
+      (templateService as any).submit = submit;
+      // Every adopt creates a fresh draft (`tpl-new`) through the real adopt path.
+      templateService.findOneView.mockImplementation(async (_t, id) => ({
+        id,
+        status: WHATSAPP_TEMPLATE_STATUS.DRAFT,
+        provider_template_id: null,
+      }));
+    });
+
+    it('without submit: adopts each key as a draft on the pinned WABA and never calls Meta', async () => {
+      const res = await service.bulk(TENANT, {
+        keys: ['appointment_confirmation', 'appointment_reminder_24h'],
+      });
+      expect(res).toMatchObject({
+        accountId: 'acc-a',
+        wabaId: 'waba-A',
+        submitRequested: false,
+        stoppedReason: null,
+      });
+      expect(res.items.map((i) => i.outcome)).toEqual(['adopted', 'adopted']);
+      expect(submit).not.toHaveBeenCalled();
+      for (const call of templates.save.mock.calls)
+        expect(call[0]).toMatchObject({ waba_id: 'waba-A' });
+    });
+
+    it('with submit: sends each new draft once, reporting Meta’s status — never “approved” by itself', async () => {
+      const res = await service.bulk(TENANT, {
+        keys: ['appointment_confirmation', 'appointment_reminder_24h'],
+        submit: true,
+      });
+      expect(submit).toHaveBeenCalledTimes(2);
+      expect(res.items).toEqual([
+        expect.objectContaining({
+          outcome: 'submitted',
+          status: 'pending_review',
+        }),
+        expect.objectContaining({
+          outcome: 'submitted',
+          status: 'pending_review',
+        }),
+      ]);
+    });
+
+    it('is safe to repeat: a copy already with Meta is reported, not sent again', async () => {
+      templates.find.mockImplementation(async ({ where }: any) =>
+        where.library_key
+          ? [
+              {
+                id: 'tpl-sent',
+                library_key: where.library_key,
+                waba_id: 'waba-A',
+                status: 'pending_review',
+                provider_template_id: 'meta-1',
+              },
+            ]
+          : [],
+      );
+      templateService.toView.mockImplementation((r: any) => r);
+      const res = await service.bulk(TENANT, {
+        keys: ['appointment_confirmation'],
+        submit: true,
+      });
+      expect(res.items[0]).toMatchObject({
+        outcome: 'already_submitted',
+        status: 'pending_review',
+      });
+      expect(submit).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        { kind: 'rate_limited', retriable: true, metaCode: 4 },
+        'META_RATE_LIMITED',
+      ],
+      [
+        { kind: 'timeout', retriable: true, outcomeUnknown: true },
+        'META_OUTCOME_UNKNOWN',
+      ],
+      [
+        { kind: 'unavailable', retriable: true, httpStatus: 503 },
+        'META_UNAVAILABLE',
+      ],
+      [
+        { kind: 'rejected', retriable: false, metaCode: 200 },
+        'META_ACCESS_DENIED',
+      ],
+      [
+        {
+          kind: 'rejected',
+          retriable: false,
+          metaCode: 100,
+          metaSubcode: 2388019,
+        },
+        'META_TEMPLATE_LIMIT',
+      ],
+    ])(
+      'stops calling Meta after %j and reports the rest as not attempted (%s)',
+      async (meta, reason) => {
+        submit
+          .mockResolvedValueOnce({ id: 'tpl-new', status: 'pending_review' })
+          .mockRejectedValueOnce(metaError(meta));
+        const res = await service.bulk(TENANT, {
+          keys: [
+            'appointment_confirmation',
+            'appointment_reminder_24h',
+            'appointment_confirmation_en',
+          ],
+          submit: true,
+        });
+        expect(submit).toHaveBeenCalledTimes(2);
+        expect(res.stoppedReason).toBe(reason);
+        expect(res.items.map((i) => i.outcome)).toEqual([
+          'submitted',
+          'failed',
+          'not_attempted',
+        ]);
+      },
+    );
+
+    it('one template Meta rejects on its own merits does not stop the batch', async () => {
+      submit.mockRejectedValueOnce(
+        metaError({
+          kind: 'rejected',
+          retriable: false,
+          metaCode: 100,
+          metaDetail: 'Body exceeds the character limit',
+        }),
+      );
+      const res = await service.bulk(TENANT, {
+        keys: ['appointment_confirmation', 'appointment_reminder_24h'],
+        submit: true,
+      });
+      expect(res.stoppedReason).toBeNull();
+      expect(res.items.map((i) => i.outcome)).toEqual(['failed', 'submitted']);
+      expect(res.items[0].error).toMatchObject({
+        code: ErrorCode.UNPROCESSABLE_ENTITY,
+      });
+    });
+
+    it('an unknown key fails alone, without leaking anything', async () => {
+      const res = await service.bulk(TENANT, {
+        keys: ['no_such_template', 'appointment_confirmation'],
+      });
+      expect(res.items[0]).toMatchObject({
+        key: 'no_such_template',
+        outcome: 'failed',
+        error: { code: ErrorCode.NOT_FOUND },
+      });
+      expect(res.items[1].outcome).toBe('adopted');
+    });
+
+    it('refuses to submit when there is no WABA to submit to', async () => {
+      accounts.find.mockResolvedValue([]);
+      await expect(
+        service.bulk(TENANT, {
+          keys: ['appointment_confirmation'],
+          submit: true,
+        }),
+      ).rejects.toMatchObject({
+        code: ErrorCode.UNPROCESSABLE_ENTITY,
+        publicContext: { reason: 'NO_TARGET_WABA' },
+      });
+      expect(submit).not.toHaveBeenCalled();
+      expect(templates.save).not.toHaveBeenCalled();
+    });
+
+    it('never lets a client name another tenant’s account', async () => {
+      accounts.findOne.mockResolvedValue(null);
+      await expect(
+        service.bulk(TENANT, {
+          keys: ['appointment_confirmation'],
+          accountId: 'foreign',
+          submit: true,
+        }),
+      ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
+      expect(accounts.findOne.mock.calls[0][0].where).toMatchObject({
+        id: 'foreign',
+        tenant: { id: TENANT },
+      });
+      expect(submit).not.toHaveBeenCalled();
     });
   });
 });

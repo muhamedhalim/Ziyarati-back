@@ -5,7 +5,9 @@ import { WhatsappExecutionService } from '../../whatsapp/whatsapp-execution.serv
 import { WHATSAPP_DELIVERY_STATUS } from '../../whatsapp/whatsapp.constants';
 import { AppError, ErrorCode } from '../../../common/errors';
 
-function payload(overrides: Partial<CampaignDeliveryPayload> = {}): CampaignDeliveryPayload {
+function payload(
+  overrides: Partial<CampaignDeliveryPayload> = {},
+): CampaignDeliveryPayload {
   return {
     tenantId: 't1',
     campaignId: 'camp-1',
@@ -46,16 +48,22 @@ describe('WhatsappCampaignDeliveryProvider', () => {
         providerMessageId: 'wamid.ABC',
       });
 
-      const result = await provider.send(payload({ metadata: { '1': 'Sara' } }));
+      const result = await provider.send(
+        payload({ metadata: { '1': 'Sara' } }),
+      );
 
-      expect(execution.sendTemplateMessage).toHaveBeenCalledWith('t1', 'tpl-1', {
-        customerId: 'cust-1',
-        variables: { '1': 'Sara' },
-      });
+      expect(execution.sendTemplateMessage).toHaveBeenCalledWith(
+        't1',
+        'tpl-1',
+        {
+          customerId: 'cust-1',
+          variables: { '1': 'Sara' },
+        },
+      );
       expect(result).toEqual({ success: true, providerRef: 'wamid.ABC' });
     });
 
-    it('returns the wamid as the providerRef (the dispatcher\'s idempotency key)', async () => {
+    it("returns the wamid as the providerRef (the dispatcher's idempotency key)", async () => {
       execution.sendTemplateMessage.mockResolvedValueOnce({
         status: WHATSAPP_DELIVERY_STATUS.SENT,
         providerMessageId: 'wamid.XYZ',
@@ -120,16 +128,25 @@ describe('WhatsappCampaignDeliveryProvider', () => {
 
       // No wamid = nothing to write to the UNIQUE provider_ref guard, so this
       // must not be recorded as a successful send.
-      await expect(provider.send(payload())).resolves.toMatchObject({ success: false });
+      await expect(provider.send(payload())).resolves.toMatchObject({
+        success: false,
+      });
     });
   });
 
   describe('never throws (dispatcher contract)', () => {
     it.each([
       ['no connected account', ErrorCode.NOT_FOUND],
-      ['inactive account / unapproved template / quota exhausted', ErrorCode.UNPROCESSABLE_ENTITY],
+      [
+        'inactive account / unapproved template / quota exhausted',
+        ErrorCode.UNPROCESSABLE_ENTITY,
+      ],
       ['malformed recipient', ErrorCode.BAD_REQUEST],
       ['forbidden', ErrorCode.FORBIDDEN],
+      ['message quota exhausted', ErrorCode.USAGE_LIMIT_EXCEEDED],
+      ['feature not in plan', ErrorCode.FEATURE_NOT_IN_PLAN],
+      ['no active subscription', ErrorCode.NO_ACTIVE_SUBSCRIPTION],
+      ['grace period ended', ErrorCode.SUBSCRIPTION_GRACE_EXPIRED],
     ])('classifies %s as PERMANENT (no retry)', async (_label, code) => {
       execution.sendTemplateMessage.mockRejectedValueOnce(
         new AppError(code, { message: 'nope' }),
@@ -141,7 +158,9 @@ describe('WhatsappCampaignDeliveryProvider', () => {
     });
 
     it('leaves an infrastructure fault unclassified for the retry heuristic', async () => {
-      execution.sendTemplateMessage.mockRejectedValueOnce(new Error('ECONNRESET'));
+      execution.sendTemplateMessage.mockRejectedValueOnce(
+        new Error('ECONNRESET'),
+      );
 
       const result = await provider.send(payload());
 

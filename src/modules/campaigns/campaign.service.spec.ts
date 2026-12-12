@@ -438,11 +438,32 @@ describe('CampaignService', () => {
       expect(res.deleted_at).toBeInstanceOf(Date);
     });
 
-    it('remove hard-deletes', async () => {
-      campaigns.findOne.mockResolvedValueOnce({ id: 'camp1' });
+    it('remove hard-deletes a DRAFT, scoped to the tenant', async () => {
+      campaigns.findOne.mockResolvedValueOnce({
+        id: 'camp1',
+        lifecycle: CampaignLifecycle.DRAFT,
+      });
       await service.remove(TENANT, 'camp1');
-      expect(campaigns.delete).toHaveBeenCalledWith({ id: 'camp1' });
+      expect(campaigns.delete).toHaveBeenCalledWith({
+        id: 'camp1',
+        tenant: { id: TENANT },
+      });
     });
+
+    it.each([
+      CampaignLifecycle.SCHEDULED,
+      CampaignLifecycle.ACTIVE,
+      CampaignLifecycle.PAUSED,
+    ])(
+      'remove refuses a %s campaign with CONFLICT and deletes nothing',
+      async (lifecycle) => {
+        campaigns.findOne.mockResolvedValueOnce({ id: 'camp1', lifecycle });
+        await expect(service.remove(TENANT, 'camp1')).rejects.toMatchObject({
+          code: ErrorCode.CONFLICT,
+        });
+        expect(campaigns.delete).not.toHaveBeenCalled();
+      },
+    );
 
     it('duplicate clones config into a new DRAFT', async () => {
       campaigns.findOne

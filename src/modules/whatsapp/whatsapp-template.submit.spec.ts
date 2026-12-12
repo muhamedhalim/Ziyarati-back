@@ -292,6 +292,24 @@ describe('WhatsappTemplateService — drafts, submit, resubmit, mapping rules', 
       expect(row.status).toBe(WHATSAPP_TEMPLATE_STATUS.DRAFT);
     });
 
+    it('refuses (409, no Meta call) when this WABA already holds the name+language as ANOTHER row', async () => {
+      templates.findOne
+        .mockResolvedValueOnce(draft()) // the draft itself
+        .mockResolvedValueOnce({ id: 'other-on-waba-1' }); // sibling on the target WABA
+
+      await expect(service.submit(TENANT, 'tpl-1')).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+        publicContext: { reason: 'NAME_CONFLICT' },
+      });
+      expect(graph.createTemplate).not.toHaveBeenCalled();
+      expect(templates.findOne.mock.calls[1][0].where).toMatchObject({
+        tenant: { id: TENANT },
+        waba_id: 'waba-1',
+        name: 'appointment_reminder_24h',
+        language: 'ar',
+      });
+    });
+
     it('queries by tenant — a draft of another clinic is 404', async () => {
       templates.findOne.mockResolvedValue(null);
       await expect(service.submit(TENANT, 'foreign')).rejects.toMatchObject({

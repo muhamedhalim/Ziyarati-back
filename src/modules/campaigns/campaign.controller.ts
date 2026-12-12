@@ -314,8 +314,9 @@ dedicated lifecycle endpoints, not this one.
     description: `
 **Protected — requires \`campaigns.manage\`. Clinic must be active.**
 
-Hard-deletes the campaign and (via CASCADE) its recipients. To keep history,
-use **archive** instead.
+Hard-deletes a \`DRAFT\` campaign. Any other lifecycle returns 409: use
+**archive** (or cancel) instead, which keeps the delivery history. Deleting
+does not give back the campaign's monthly-quota unit.
 
 **Who can call this:** Owner, Manager (\`campaigns.manage\`).
     `.trim(),
@@ -336,6 +337,10 @@ use **archive** instead.
     schema: S_ERROR,
   })
   @ApiNotFoundResponse({ description: 'Campaign not found.', schema: S_ERROR })
+  @ApiConflictResponse({
+    description: 'Campaign is not a DRAFT; archive it instead.',
+    schema: S_ERROR,
+  })
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @RequirePermissions(PERMISSION.CAMPAIGNS_MANAGE)
@@ -474,7 +479,7 @@ transition). This is the produce step a future delayed-queue job hooks into.
     description: `
 **Protected — requires \`campaigns.manage\`. Clinic must be active.**
 
-Transitions the campaign to \`RUNNING\`. By default a campaign with zero
+Transitions the campaign to \`ACTIVE\` (from \`DRAFT\` or \`SCHEDULED\`). By default a campaign with zero
 recipients is rejected (422) — pass \`force=true\` to override. This is the
 enqueue seam; actual per-recipient delivery is performed by the execution
 layer / future worker.
@@ -489,7 +494,7 @@ layer / future worker.
     format: 'uuid',
   })
   @ApiOkResponse({
-    description: 'Campaign launched (RUNNING).',
+    description: 'Campaign launched (ACTIVE).',
     schema: S_CAMPAIGN,
   })
   @ApiUnauthorizedResponse({
@@ -521,7 +526,7 @@ layer / future worker.
 
   @ApiOperation({
     summary: 'Pause a running campaign',
-    description: `**Protected — requires \`campaigns.manage\`. Clinic must be active.** \`RUNNING\` → \`PAUSED\` (409 otherwise).`,
+    description: `**Protected — requires \`campaigns.manage\`. Clinic must be active.** \`ACTIVE\` or \`SCHEDULED\` → \`PAUSED\` (409 otherwise).`,
   })
   @ApiParam({
     name: 'id',
@@ -552,7 +557,7 @@ layer / future worker.
 
   @ApiOperation({
     summary: 'Resume a paused campaign',
-    description: `**Protected — requires \`campaigns.manage\`. Clinic must be active.** \`PAUSED\` → \`RUNNING\` (409 otherwise).`,
+    description: `**Protected — requires \`campaigns.manage\`. Clinic must be active.** \`PAUSED\` → \`ACTIVE\` (409 otherwise).`,
   })
   @ApiParam({
     name: 'id',
@@ -586,7 +591,7 @@ layer / future worker.
     description: `
 **Protected — requires \`campaigns.manage\`. Clinic must be active.**
 
-Transitions a non-terminal campaign to \`CANCELLED\`. \`reason\` is accepted for
+Transitions a non-terminal campaign to \`ARCHIVED\` (there is no separate CANCELLED state). \`reason\` is accepted for
 audit logging only (no column to persist it).
 
 **Who can call this:** Owner, Manager (\`campaigns.manage\`).
