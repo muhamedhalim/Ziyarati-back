@@ -491,6 +491,8 @@ export function planOwnedFeaturesOf(
   return out;
 }
 
+type PlanAllowanceColumn = 'max_whatsapp_numbers' | 'max_ai_tokens';
+
 /**
  * Capabilities a PLAN includes because it SELLS an allowance of a resource that
  * cannot be used without them, keyed by the allowance's limit column.
@@ -501,19 +503,28 @@ export function planOwnedFeaturesOf(
  * (connect included) unless a super admin also granted the capability to that
  * clinic by hand. A plan that sells at least one number now includes WhatsApp.
  *
+ * AI assistant, including the WhatsApp chatbot (2026-12-12): the same gap one
+ * layer down. A plan sells AI with `max_ai_tokens`, but `ai.assistant` also
+ * ships default-off, so a clinic could connect its number and was then refused
+ * switching the chatbot on ("your plan does not include this"). The chatbot has
+ * no key of its own: it is the AI assistant answering on WhatsApp, so a plan
+ * that sells AI tokens includes `ai.assistant`, capped by that allowance.
+ * Selling WhatsApp numbers alone includes no AI.
+ *
  * Unlike {@link PLAN_OWNED_FEATURES} this only ever ADDS: when the plan sells
  * none (0) or never decided (NULL, not declared), the catalog default,
  * `feature_plans` and per-tenant grants decide exactly as before. An
  * administrative suspension still outranks it (rule 1 of the policy).
  */
 export const PLAN_ALLOWANCE_FEATURES: Readonly<
-  Partial<Record<FeatureKey, 'max_whatsapp_numbers'>>
+  Partial<Record<FeatureKey, PlanAllowanceColumn>>
 > = {
   [FeatureKey.WHATSAPP]: 'max_whatsapp_numbers',
+  [FeatureKey.AI_ASSISTANT]: 'max_ai_tokens',
 };
 
 type PlanAllowanceRow = Partial<
-  Record<'max_whatsapp_numbers', number | string | null | undefined>
+  Record<PlanAllowanceColumn, number | string | null | undefined>
 > & {
   limit_declarations?: Record<string, unknown> | null;
 };
@@ -525,7 +536,7 @@ type PlanAllowanceRow = Partial<
  */
 function sellsAllowance(
   plan: PlanAllowanceRow,
-  column: 'max_whatsapp_numbers',
+  column: PlanAllowanceColumn,
 ): boolean {
   const raw = plan[column];
   if (raw !== null && raw !== undefined) return Number(raw) > 0;
@@ -539,7 +550,7 @@ export function planAllowanceFeaturesOf(
   if (!plan) return [];
   const out: FeatureKey[] = [];
   for (const [key, column] of Object.entries(PLAN_ALLOWANCE_FEATURES) as Array<
-    [FeatureKey, 'max_whatsapp_numbers']
+    [FeatureKey, PlanAllowanceColumn]
   >) {
     if (sellsAllowance(plan, column)) out.push(key);
   }

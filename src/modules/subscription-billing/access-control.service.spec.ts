@@ -758,6 +758,66 @@ describe('AccessControlService', () => {
     });
   });
 
+  describe('the AI assistant (the WhatsApp chatbot) is included by a plan that SELLS AI tokens', () => {
+    const planWith = (plan: Record<string, unknown>) => ({
+      ...activeSub,
+      plan: { id: 'plan-1', ...plan },
+    });
+    const resolve = (key: FeatureKey) => service.resolve('t1', key);
+
+    beforeEach(() => {
+      billingMode.isPaidMode.mockResolvedValue(true);
+      definitions.find.mockResolvedValue([
+        { feature_key: FeatureKey.AI_ASSISTANT, default_enabled: false },
+      ]);
+    });
+
+    it.each([
+      ['a positive allowance (bigint string)', { max_ai_tokens: '100000' }],
+      [
+        'a declared "unlimited" allowance',
+        { max_ai_tokens: null, limit_declarations: { max_ai_tokens: 'unlimited' } },
+      ],
+    ])('%s includes it, metered', async (_l, plan) => {
+      subscriptions.findOne.mockResolvedValue(planWith(plan));
+      const d = await resolve(FeatureKey.AI_ASSISTANT);
+      expect(d.allowed).toBe(true);
+      expect(d.quotaPolicy).toBe(QuotaPolicy.PLAN_ENFORCED);
+      expect(d.planFeatures).toEqual([FeatureKey.AI_ASSISTANT]);
+    });
+
+    it.each([
+      ['zero tokens', { max_ai_tokens: '0' }],
+      ['an undecided allowance', { max_ai_tokens: null }],
+      ['WhatsApp numbers only', { max_whatsapp_numbers: 3 }],
+    ])('%s includes no AI', async (_l, plan) => {
+      subscriptions.findOne.mockResolvedValue(planWith(plan));
+      const d = await resolve(FeatureKey.AI_ASSISTANT);
+      expect(d.allowed).toBe(false);
+      expect(d.notInPlan).toBe(true);
+    });
+
+    it('selling tokens does not include batch, residency, campaigns or WhatsApp', async () => {
+      subscriptions.findOne.mockResolvedValue(
+        planWith({ max_ai_tokens: '100000' }),
+      );
+      definitions.find.mockResolvedValue([
+        { feature_key: FeatureKey.AI_BATCH_PROCESSING, default_enabled: false },
+        { feature_key: FeatureKey.AI_DATA_RESIDENCY, default_enabled: false },
+        { feature_key: FeatureKey.CAMPAIGNS, default_enabled: false },
+        { feature_key: FeatureKey.WHATSAPP, default_enabled: false },
+      ]);
+      for (const key of [
+        FeatureKey.AI_BATCH_PROCESSING,
+        FeatureKey.AI_DATA_RESIDENCY,
+        FeatureKey.CAMPAIGNS,
+        FeatureKey.WHATSAPP,
+      ]) {
+        expect((await resolve(key)).allowed).toBe(false);
+      }
+    });
+  });
+
   describe('plan entitlement', () => {
     beforeEach(() => {
       billingMode.isPaidMode.mockResolvedValue(true);
