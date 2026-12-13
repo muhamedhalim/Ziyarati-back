@@ -254,7 +254,11 @@ describe('SubscriptionsProcessor', () => {
       // CR-08: a conditional UPDATE that re-states the selection predicate, never save().
       expect(subscriptions.save).not.toHaveBeenCalled();
       expect(subscriptions.update).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'sub-1', ends_at: expect.anything(), status: expect.anything() }),
+        expect.objectContaining({
+          id: 'sub-1',
+          ends_at: expect.anything(),
+          status: expect.anything(),
+        }),
         expect.objectContaining({
           status: SubscriptionStatus.PAST_DUE,
           grace_started_at: expect.any(Date),
@@ -293,7 +297,10 @@ describe('SubscriptionsProcessor', () => {
 
       expect(subscriptions.save).not.toHaveBeenCalled();
       expect(subscriptions.update).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'sub-2', status: SubscriptionStatus.PAST_DUE }),
+        expect.objectContaining({
+          id: 'sub-2',
+          status: SubscriptionStatus.PAST_DUE,
+        }),
         expect.objectContaining({
           status: SubscriptionStatus.GRACE_EXPIRED,
           grace_expired_at: expect.any(Date),
@@ -326,7 +333,9 @@ describe('SubscriptionsProcessor', () => {
       };
       primeEmptyExcept({ 3: [sub] });
       // The settlement committed in between: the conditional UPDATE matches no row any more.
-      (subscriptions.update as jest.Mock).mockResolvedValueOnce({ affected: 0 });
+      (subscriptions.update as jest.Mock).mockResolvedValueOnce({
+        affected: 0,
+      });
 
       const result = await runCheck();
 
@@ -344,7 +353,9 @@ describe('SubscriptionsProcessor', () => {
         tenant: TENANT,
       };
       primeEmptyExcept({ 5: [sub] });
-      (subscriptions.update as jest.Mock).mockResolvedValueOnce({ affected: 0 });
+      (subscriptions.update as jest.Mock).mockResolvedValueOnce({
+        affected: 0,
+      });
 
       const result = await runCheck();
 

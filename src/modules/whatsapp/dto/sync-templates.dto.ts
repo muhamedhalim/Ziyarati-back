@@ -5,7 +5,7 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 export class SyncTemplatesDto {
   @ApiPropertyOptional({
     description:
-      'WhatsApp account whose WABA to sync. Omit to use the clinic\'s default account. Must belong to the caller\'s tenant.',
+      "WhatsApp account whose WABA to sync. Omit to use the clinic's default account. Must belong to the caller's tenant.",
     format: 'uuid',
   })
   @IsOptional()

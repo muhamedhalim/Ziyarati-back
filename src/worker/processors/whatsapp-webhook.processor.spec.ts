@@ -11,7 +11,9 @@ describe('WhatsappWebhookProcessor', () => {
   let queue: { enqueueWhatsappDlq: jest.Mock };
 
   beforeEach(() => {
-    webhooks = { processEvent: jest.fn().mockResolvedValue({ processed: true }) };
+    webhooks = {
+      processEvent: jest.fn().mockResolvedValue({ processed: true }),
+    };
     queue = { enqueueWhatsappDlq: jest.fn().mockResolvedValue(undefined) };
     processor = new WhatsappWebhookProcessor(
       webhooks as unknown as WhatsappWebhookService,
@@ -24,7 +26,11 @@ describe('WhatsappWebhookProcessor', () => {
   afterEach(() => jest.clearAllMocks());
 
   it('restores the job tenant context and delegates to processEvent', async () => {
-    const job = { data: { webhookEventId: 'evt-1', tenantId: 't1' }, attemptsMade: 0, name: 'whatsapp.webhookProcess' };
+    const job = {
+      data: { webhookEventId: 'evt-1', tenantId: 't1' },
+      attemptsMade: 0,
+      name: 'whatsapp.webhookProcess',
+    };
     const res = await processor.process(job as any);
     expect(webhooks.processEvent).toHaveBeenCalledWith(
       'evt-1',
@@ -52,7 +58,11 @@ describe('WhatsappWebhookProcessor', () => {
 
   it('[IDM-11] the deferral error is not treated as a failure (no DLQ park)', async () => {
     await processor.onFailed(
-      { data: { webhookEventId: 'e', tenantId: 't1' }, attemptsMade: 5, opts: { attempts: 5 } } as any,
+      {
+        data: { webhookEventId: 'e', tenantId: 't1' },
+        attemptsMade: 5,
+        opts: { attempts: 5 },
+      } as any,
       new DelayedError(),
     );
     expect(queue.enqueueWhatsappDlq).not.toHaveBeenCalled();
@@ -60,13 +70,24 @@ describe('WhatsappWebhookProcessor', () => {
 
   describe('onFailed', () => {
     it('does NOT park a job that still has retries left', async () => {
-      const job = { data: { webhookEventId: 'evt-1', tenantId: 't1' }, id: 'j1', attemptsMade: 1, opts: { attempts: 5 } };
+      const job = {
+        data: { webhookEventId: 'evt-1', tenantId: 't1' },
+        id: 'j1',
+        attemptsMade: 1,
+        opts: { attempts: 5 },
+      };
       await processor.onFailed(job as any, new Error('boom'));
       expect(queue.enqueueWhatsappDlq).not.toHaveBeenCalled();
     });
 
     it('parks the job in the whatsapp DLQ once retries are exhausted', async () => {
-      const job = { data: { webhookEventId: 'evt-1', tenantId: 't1' }, id: 'j1', name: 'whatsapp.webhookProcess', attemptsMade: 5, opts: { attempts: 5 } };
+      const job = {
+        data: { webhookEventId: 'evt-1', tenantId: 't1' },
+        id: 'j1',
+        name: 'whatsapp.webhookProcess',
+        attemptsMade: 5,
+        opts: { attempts: 5 },
+      };
       await processor.onFailed(job as any, new Error('boom'));
 
       expect(queue.enqueueWhatsappDlq).toHaveBeenCalledWith(
@@ -81,18 +102,38 @@ describe('WhatsappWebhookProcessor', () => {
     });
 
     it('[IDM-18] parks an UnrecoverableError on its FIRST attempt (it never becomes "exhausted")', async () => {
-      const job = { data: { webhookEventId: 'evt-1', tenantId: 't1' }, id: 'j1', name: 'whatsapp.webhookProcess', attemptsMade: 1, opts: { attempts: 5 } };
-      await processor.onFailed(job as any, new UnrecoverableError('bad payload'));
+      const job = {
+        data: { webhookEventId: 'evt-1', tenantId: 't1' },
+        id: 'j1',
+        name: 'whatsapp.webhookProcess',
+        attemptsMade: 1,
+        opts: { attempts: 5 },
+      };
+      await processor.onFailed(
+        job as any,
+        new UnrecoverableError('bad payload'),
+      );
       expect(queue.enqueueWhatsappDlq).toHaveBeenCalledWith(
-        expect.objectContaining({ sourceQueue: QUEUE.WHATSAPP_WEBHOOK, attemptsMade: 1 }),
+        expect.objectContaining({
+          sourceQueue: QUEUE.WHATSAPP_WEBHOOK,
+          attemptsMade: 1,
+        }),
       );
     });
 
     it('does not throw when the DLQ enqueue itself fails', async () => {
       queue.enqueueWhatsappDlq.mockRejectedValueOnce(new Error('redis down'));
-      const job = { data: { webhookEventId: 'evt-1', tenantId: 't1' }, id: 'j1', name: 'whatsapp.webhookProcess', attemptsMade: 5, opts: { attempts: 5 } };
+      const job = {
+        data: { webhookEventId: 'evt-1', tenantId: 't1' },
+        id: 'j1',
+        name: 'whatsapp.webhookProcess',
+        attemptsMade: 5,
+        opts: { attempts: 5 },
+      };
 
-      await expect(processor.onFailed(job as any, new Error('boom'))).resolves.toBeUndefined();
+      await expect(
+        processor.onFailed(job as any, new Error('boom')),
+      ).resolves.toBeUndefined();
     });
   });
 });

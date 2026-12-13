@@ -14,19 +14,30 @@ import { ValidWaId } from '../../../common/validators/phone';
 
 /** One contact in a bulk import. */
 export class BulkWhatsappContactItemDto {
-  @ApiProperty({ description: 'WhatsApp id / phone (E.164 digits).', example: '966501234567', maxLength: 100 })
+  @ApiProperty({
+    description: 'WhatsApp id / phone (E.164 digits).',
+    example: '966501234567',
+    maxLength: 100,
+  })
   @IsString()
   @MaxLength(100)
   @ValidWaId()
   waId!: string;
 
-  @ApiPropertyOptional({ description: 'Display name.', example: 'Sara Al-Amin', maxLength: 255 })
+  @ApiPropertyOptional({
+    description: 'Display name.',
+    example: 'Sara Al-Amin',
+    maxLength: 255,
+  })
   @IsOptional()
   @IsString()
   @MaxLength(255)
   displayName?: string;
 
-  @ApiPropertyOptional({ description: 'Link to a customer (tenant-scoped).', format: 'uuid' })
+  @ApiPropertyOptional({
+    description: 'Link to a customer (tenant-scoped).',
+    format: 'uuid',
+  })
   @IsOptional()
   @IsUUID()
   customerId?: string;

@@ -65,7 +65,10 @@ export class WebhookDeliveryProcessor extends WorkerHost {
   ) {
     super();
     this.timeoutMs =
-      config.get<number>('WEBHOOK_DELIVERY_TIMEOUT_MS', WEBHOOK_DELIVERY_DEFAULT_TIMEOUT_MS) ?? WEBHOOK_DELIVERY_DEFAULT_TIMEOUT_MS;
+      config.get<number>(
+        'WEBHOOK_DELIVERY_TIMEOUT_MS',
+        WEBHOOK_DELIVERY_DEFAULT_TIMEOUT_MS,
+      ) ?? WEBHOOK_DELIVERY_DEFAULT_TIMEOUT_MS;
   }
 
   async process(job: Job<WebhookDeliverJob>): Promise<void> {

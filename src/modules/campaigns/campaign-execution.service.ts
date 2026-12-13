@@ -1,4 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
+import {
+  assertTemplateOnSenderWaba,
+  templateWabaId,
+} from '../whatsapp/template-waba.util';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Repository } from 'typeorm';
 
@@ -419,44 +423,21 @@ export class CampaignExecutionService {
       });
     }
 
-    // Account resolution and template validation are independent lookups —
-    // neither consumes the other's result — so they run concurrently
-    // (PERF-BE-005). Explicit account when bound; otherwise the tenant default
-    // (throws 404 when the clinic has not connected a number yet). Template
-    // throws 422 unless it is APPROVED (and tenant-owned).
-    const [account, template] = await Promise.all([
-      this.whatsappRouter.resolveForSend(
-        tenantId,
-        campaign.whatsapp_account
-          ? { accountId: campaign.whatsapp_account.id }
-          : {},
-      ),
-      this.templates.getSendableTemplate(tenantId, campaign.template.id),
-    ]);
-
-    this.assertSameWaba(account, template);
-  }
-
-  /**
-   * A template belongs to a WABA. Sending it from a number on a DIFFERENT WABA
-   * is rejected by Meta, so catch it at launch rather than per recipient.
-   *
-   * Only enforced when both sides know their WABA: templates authored locally
-   * before template-sync existed carry no `waba_id`, and failing those would
-   * break campaigns that work today. Once synced, the check is exact.
-   */
-  private assertSameWaba(
-    account: { wabaId?: string },
-    template: { waba_id?: string; name: string },
-  ): void {
-    if (!account.wabaId || !template.waba_id) return;
-    if (account.wabaId === template.waba_id) return;
-
-    throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-      message:
-        `Template "${template.name}" belongs to a different WhatsApp Business Account than the ` +
-        "number this campaign sends from. Pick a template from the sending number's account.",
+    // Template first, then the sender ON the template's WABA (the same order
+    // and the same rule as the send seam, WhatsappExecutionService): the
+    // campaign's bound number when set (held to the rule), else the clinic's
+    // number on the template's WABA. Template throws 422 unless APPROVED and
+    // tenant-owned; the WABA rule is unconditional (audit G5) — a template with
+    // no known WABA is refused at launch rather than per recipient.
+    const template = await this.templates.getSendableTemplate(
+      tenantId,
+      campaign.template.id,
+    );
+    const account = await this.whatsappRouter.resolveForSend(tenantId, {
+      accountId: campaign.whatsapp_account?.id,
+      wabaId: templateWabaId(template),
     });
+    assertTemplateOnSenderWaba(template, account.wabaId);
   }
 
   private async loadOwned(tenantId: string, id: string): Promise<Campaign> {

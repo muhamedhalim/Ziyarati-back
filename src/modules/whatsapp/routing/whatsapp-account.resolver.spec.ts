@@ -152,6 +152,58 @@ describe('WhatsappAccountResolver', () => {
     });
   });
 
+  describe('forBranchOnWaba (sender chosen from the template, audit R4)', () => {
+    it("keeps the usual default number when it is already on the template's WABA", async () => {
+      accounts.find.mockResolvedValue([
+        account({ id: 'default-a', is_default: true, waba_id: 'waba-A' }),
+        account({ id: 'other-b', waba_id: 'waba-B' }),
+      ]);
+      expect(
+        (await resolver.forBranchOnWaba(TENANT, undefined, 'waba-A')).id,
+      ).toBe('default-a');
+    });
+
+    it("switches to the clinic's number on the template's WABA when the default is elsewhere", async () => {
+      accounts.find.mockResolvedValue([
+        account({ id: 'default-a', is_default: true, waba_id: 'waba-A' }),
+        account({ id: 'other-b', waba_id: 'waba-B' }),
+      ]);
+      const resolved = await resolver.forBranchOnWaba(
+        TENANT,
+        undefined,
+        'waba-B',
+      );
+      expect(resolved).toMatchObject({ id: 'other-b', wabaId: 'waba-B' });
+    });
+
+    it('refuses with NO_ACCOUNT_ON_TEMPLATE_WABA when no usable number is on that WABA', async () => {
+      accounts.find.mockResolvedValue([
+        account({ id: 'default-a', is_default: true, waba_id: 'waba-A' }),
+      ]);
+      await expect(
+        resolver.forBranchOnWaba(TENANT, undefined, 'waba-Z'),
+      ).rejects.toMatchObject({
+        code: ErrorCode.UNPROCESSABLE_ENTITY,
+        publicContext: { reason: 'NO_ACCOUNT_ON_TEMPLATE_WABA' },
+      });
+    });
+
+    it('keeps the original NO_ACCOUNT refusal when the clinic has no usable number at all', async () => {
+      accounts.find.mockResolvedValue([]);
+      await expect(
+        resolver.forBranchOnWaba(TENANT, undefined, 'waba-A'),
+      ).rejects.toMatchObject({ publicContext: { reason: 'NO_ACCOUNT' } });
+    });
+
+    it("only ever considers this tenant's accounts", async () => {
+      accounts.find.mockResolvedValue([account({ waba_id: 'waba-A' })]);
+      await resolver.forBranchOnWaba(TENANT, undefined, 'waba-A');
+      for (const call of accounts.find.mock.calls) {
+        expect(call[0].where).toMatchObject({ tenant: { id: TENANT } });
+      }
+    });
+  });
+
   describe('forTenant (multi-number selection)', () => {
     it('uses the account explicitly flagged as default', async () => {
       accounts.find.mockResolvedValueOnce([

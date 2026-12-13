@@ -5,10 +5,14 @@ import { WhatsappContactService } from './whatsapp-contact.service';
 import { WhatsappContact } from '../../entities/WhatsApp/WhatsappContact';
 import { Customer } from '../../entities/CRM/Customer';
 import { ErrorCode } from '../../common/errors';
-import { createMockRepository, MockRepository } from '../../../test/utils/mock-factories';
+import {
+  createMockRepository,
+  MockRepository,
+} from '../../../test/utils/mock-factories';
 
 const TENANT = 't1';
-const uniqueViolation = () => Object.assign(new Error('duplicate key'), { code: '23505' });
+const uniqueViolation = () =>
+  Object.assign(new Error('duplicate key'), { code: '23505' });
 
 describe('WhatsappContactService', () => {
   let service: WhatsappContactService;
@@ -19,7 +23,10 @@ describe('WhatsappContactService', () => {
     contacts = createMockRepository();
     customers = createMockRepository();
     contacts.create.mockImplementation((v: object) => ({ ...v }));
-    contacts.save.mockImplementation(async (v: object) => ({ id: 'contact-1', ...v }));
+    contacts.save.mockImplementation(async (v: object) => ({
+      id: 'contact-1',
+      ...v,
+    }));
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
@@ -38,14 +45,19 @@ describe('WhatsappContactService', () => {
       const res = await service.create(TENANT, { waId: '966501234567' });
       expect(res).toMatchObject({ wa_id: '966501234567' });
       expect(contacts.create).toHaveBeenCalledWith(
-        expect.objectContaining({ tenant: { id: TENANT }, wa_id: '966501234567' }),
+        expect.objectContaining({
+          tenant: { id: TENANT },
+          wa_id: '966501234567',
+        }),
       );
     });
 
     it('maps a unique-constraint race on (tenant, wa_id) to a clean 409, not a raw DB error', async () => {
       contacts.save.mockRejectedValueOnce(uniqueViolation());
 
-      await expect(service.create(TENANT, { waId: '966501234567' })).rejects.toMatchObject({
+      await expect(
+        service.create(TENANT, { waId: '966501234567' }),
+      ).rejects.toMatchObject({
         code: ErrorCode.CONFLICT,
       });
     });
@@ -54,7 +66,9 @@ describe('WhatsappContactService', () => {
       const err = new Error('connection lost');
       contacts.save.mockRejectedValueOnce(err);
 
-      await expect(service.create(TENANT, { waId: '966501234567' })).rejects.toBe(err);
+      await expect(
+        service.create(TENANT, { waId: '966501234567' }),
+      ).rejects.toBe(err);
     });
   });
 
@@ -63,7 +77,9 @@ describe('WhatsappContactService', () => {
       contacts.findOne.mockResolvedValueOnce({ id: 'contact-1', wa_id: 'old' });
       contacts.save.mockRejectedValueOnce(uniqueViolation());
 
-      await expect(service.update(TENANT, 'contact-1', { waId: 'taken' })).rejects.toMatchObject({
+      await expect(
+        service.update(TENANT, 'contact-1', { waId: 'taken' }),
+      ).rejects.toMatchObject({
         code: ErrorCode.CONFLICT,
       });
     });
@@ -73,7 +89,9 @@ describe('WhatsappContactService', () => {
       contacts.findOne.mockResolvedValueOnce({ id: 'contact-1', wa_id: 'old' });
       contacts.save.mockRejectedValueOnce(err);
 
-      await expect(service.update(TENANT, 'contact-1', { waId: 'new' })).rejects.toBe(err);
+      await expect(
+        service.update(TENANT, 'contact-1', { waId: 'new' }),
+      ).rejects.toBe(err);
     });
   });
 

@@ -34,7 +34,7 @@ export class CreateWhatsappAccountDto {
 
   @ApiPropertyOptional({
     description:
-      'Account mode. `CUSTOM` = the clinic\'s own WhatsApp number (default). `PLATFORM` = a platform-provisioned account for this tenant (still tenant-owned; the platform operates no shared number).',
+      "Account mode. `CUSTOM` = the clinic's own WhatsApp number (default). `PLATFORM` = a platform-provisioned account for this tenant (still tenant-owned; the platform operates no shared number).",
     enum: WHATSAPP_ACCOUNT_MODES,
     default: WHATSAPP_ACCOUNT_MODE.CUSTOM,
     example: WHATSAPP_ACCOUNT_MODE.CUSTOM,
@@ -45,7 +45,7 @@ export class CreateWhatsappAccountDto {
 
   @ApiPropertyOptional({
     description:
-      'Make this the clinic\'s default sending number. At most one default per clinic — setting this unsets the previous one.',
+      "Make this the clinic's default sending number. At most one default per clinic — setting this unsets the previous one.",
     example: false,
   })
   @IsOptional()

@@ -1,8 +1,4 @@
-import {
-  ALL_QUEUES,
-  DISPATCH_ONLY_QUEUES,
-  QUEUE,
-} from './queue.constants';
+import { ALL_QUEUES, DISPATCH_ONLY_QUEUES, QUEUE } from './queue.constants';
 import {
   DEFAULT_OVERSUBSCRIPTION_WARN_RATIO,
   estimateWorkerPoolBudget,

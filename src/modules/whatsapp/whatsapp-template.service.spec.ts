@@ -820,7 +820,7 @@ describe('WhatsappTemplateService', () => {
     it('allows an approved template', async () => {
       templates.findOne.mockResolvedValueOnce(tpl());
       await expect(
-        service.getSendableTemplate(TENANT, 'tpl1', 'waba-1'),
+        service.getSendableTemplate(TENANT, 'tpl1', { wabaId: 'waba-1' }),
       ).resolves.toMatchObject({
         id: 'tpl1',
       });
@@ -829,10 +829,40 @@ describe('WhatsappTemplateService', () => {
     it('refuses to send through a number on a different WABA', async () => {
       templates.findOne.mockResolvedValueOnce(tpl());
       await expect(
-        service.getSendableTemplate(TENANT, 'tpl1', 'waba-OTHER'),
+        service.getSendableTemplate(TENANT, 'tpl1', { wabaId: 'waba-OTHER' }),
       ).rejects.toMatchObject({
         publicContext: { reason: 'WABA_MISMATCH' },
       });
+    });
+
+    it('G5: the WABA rule is mandatory once a sender is given — an unknown WABA on either side is refused', async () => {
+      templates.findOne.mockResolvedValueOnce(tpl({ waba_id: null }));
+      await expect(
+        service.getSendableTemplate(TENANT, 'tpl1', { wabaId: 'waba-1' }),
+      ).rejects.toMatchObject({
+        publicContext: { reason: 'TEMPLATE_WABA_UNKNOWN' },
+      });
+      templates.findOne.mockResolvedValueOnce(tpl());
+      await expect(
+        service.getSendableTemplate(TENANT, 'tpl1', { wabaId: undefined }),
+      ).rejects.toMatchObject({
+        publicContext: { reason: 'SENDER_WABA_UNKNOWN' },
+      });
+    });
+
+    it('a legacy row without waba_id is held to the WABA of the account it was created through', async () => {
+      templates.findOne.mockResolvedValueOnce(
+        tpl({ waba_id: null, whatsapp_account: { waba_id: 'waba-1' } }),
+      );
+      await expect(
+        service.getSendableTemplate(TENANT, 'tpl1', { wabaId: 'waba-1' }),
+      ).resolves.toMatchObject({ id: 'tpl1' });
+      templates.findOne.mockResolvedValueOnce(
+        tpl({ waba_id: null, whatsapp_account: { waba_id: 'waba-1' } }),
+      );
+      await expect(
+        service.getSendableTemplate(TENANT, 'tpl1', { wabaId: 'waba-2' }),
+      ).rejects.toMatchObject({ publicContext: { reason: 'WABA_MISMATCH' } });
     });
 
     it('refuses a template shape this platform cannot fill (header/button parameters)', async () => {

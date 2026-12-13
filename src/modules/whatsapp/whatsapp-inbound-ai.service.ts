@@ -411,7 +411,11 @@ export class WhatsappInboundAiService {
       // Stored above (staff see it), but not something to answer now.
       const notLive = this.notLiveReason(message, account);
       if (notLive) {
-        this.metrics.recordWhatsappAiDecision('SKIP', MESSAGE_NOT_LIVE, 'pre_ai');
+        this.metrics.recordWhatsappAiDecision(
+          'SKIP',
+          MESSAGE_NOT_LIVE,
+          'pre_ai',
+        );
         this.logger.log(
           `${this.cid()} WHATSAPP_AI_DECISION decision=SKIP reason=${MESSAGE_NOT_LIVE} ` +
             `detail=${notLive} stage=pre_ai tenant=${tenantId} conversation=${conversationId ?? '-'}`,
@@ -1318,11 +1322,17 @@ export class WhatsappInboundAiService {
   ): WhatsappSessionPayload['interactive'] | undefined {
     const view = [result?.next, result?.current, result].find(
       (v): v is Record<string, unknown> =>
-        !!v && typeof v === 'object' && typeof (v as Record<string, unknown>).step === 'string',
+        !!v &&
+        typeof v === 'object' &&
+        typeof (v as Record<string, unknown>).step === 'string',
     );
     if (!view) return undefined;
     if (view.step === 'SLOT') {
-      return this.list('Choose a time', this.slotRows(view).slice(0, 10), 'Available times');
+      return this.list(
+        'Choose a time',
+        this.slotRows(view).slice(0, 10),
+        'Available times',
+      );
     }
     const labels: Record<string, [string, string]> = {
       LOCATION: ['Choose a city', 'Cities'],

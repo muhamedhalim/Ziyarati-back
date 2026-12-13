@@ -49,7 +49,12 @@ const ACCOUNT = {
   wabaId: 'waba-1',
   source: 'TENANT' as const,
 };
-const TEMPLATE = { id: 'tpl-1', name: 'welcome', language: 'en' };
+const TEMPLATE = {
+  id: 'tpl-1',
+  name: 'welcome',
+  language: 'en',
+  waba_id: 'waba-1',
+};
 
 describe('WhatsappExecutionService', () => {
   let service: WhatsappExecutionService;
@@ -565,6 +570,7 @@ describe('WhatsappExecutionService', () => {
     // jsonb object column").
     describe('template-variable completeness (FND-021 — manual templated send)', () => {
       const TEMPLATE_WITH_VARS = {
+        waba_id: 'waba-1',
         id: 'tpl-2',
         name: 'appointment_reminder',
         language: 'en',
@@ -635,21 +641,59 @@ describe('WhatsappExecutionService', () => {
         );
       });
 
-      it("asks the template service to check the template against the SENDER's WABA", async () => {
+      it("routes the sender ONTO the template's WABA (template first, sender second — audit R4)", async () => {
         templates.getSendableTemplate.mockResolvedValueOnce(TEMPLATE_WITH_VARS);
         await service.sendTemplateMessage(TENANT, 'tpl-2', {
           toWaId: '966500000000',
+          branchId: 'br-1',
           variables: { '1': 'Sara', '2': 'x' },
         } as any);
         expect(templates.getSendableTemplate).toHaveBeenCalledWith(
           TENANT,
           'tpl-2',
-          'waba-1',
         );
+        expect(router.resolveForSend).toHaveBeenCalledWith(TENANT, {
+          accountId: undefined,
+          branchId: 'br-1',
+          wabaId: 'waba-1',
+        });
+      });
+
+      it('G5: refuses before Meta when the resolved sender is on another WABA (explicit accountId)', async () => {
+        templates.getSendableTemplate.mockResolvedValueOnce(TEMPLATE_WITH_VARS);
+        router.resolveForSend.mockResolvedValueOnce({
+          ...ACCOUNT,
+          wabaId: 'waba-2',
+        });
+        await expect(
+          service.sendTemplateMessage(TENANT, 'tpl-2', {
+            accountId: 'acc-2',
+            toWaId: '966500000000',
+            variables: { '1': 'Sara', '2': 'x' },
+          } as any),
+        ).rejects.toMatchObject({ publicContext: { reason: 'WABA_MISMATCH' } });
+        expect(messaging.send).not.toHaveBeenCalled();
+      });
+
+      it('G5: refuses a template whose WABA is unknown instead of skipping the check', async () => {
+        templates.getSendableTemplate.mockResolvedValueOnce({
+          ...TEMPLATE_WITH_VARS,
+          waba_id: undefined,
+        });
+        await expect(
+          service.sendTemplateMessage(TENANT, 'tpl-2', {
+            toWaId: '966500000000',
+            variables: { '1': 'Sara', '2': 'x' },
+          } as any),
+        ).rejects.toMatchObject({
+          publicContext: { reason: 'TEMPLATE_WABA_UNKNOWN' },
+        });
+        expect(messaging.send).not.toHaveBeenCalled();
       });
 
       describe('dynamic link button', () => {
         const WITH_BUTTON = {
+          waba_id: 'waba-1',
           id: 'tpl-3',
           name: 'appointment_confirmation_ar',
           language: 'ar',
@@ -810,7 +854,10 @@ describe('WhatsappExecutionService', () => {
           const q = logs.createQueryBuilder();
           (logs.createQueryBuilder as jest.Mock).mockReturnValue(q);
           (q.execute as jest.Mock).mockResolvedValue({ affected: 1 });
-          (logs.findOneBy as jest.Mock).mockResolvedValue({ id: 'log-1', status: 'SENT' });
+          (logs.findOneBy as jest.Mock).mockResolvedValue({
+            id: 'log-1',
+            status: 'SENT',
+          });
 
           await once();
 
@@ -825,7 +872,9 @@ describe('WhatsappExecutionService', () => {
 
         it('a repeat with the same key (unique violation, row already claimed) NEVER sends and returns the current state', async () => {
           logs.create.mockImplementation((v: object) => ({ ...v }));
-          logs.save.mockRejectedValueOnce(Object.assign(new Error('dup'), { code: '23505' }));
+          logs.save.mockRejectedValueOnce(
+            Object.assign(new Error('dup'), { code: '23505' }),
+          );
           (logs.findOneBy as jest.Mock).mockResolvedValue({
             id: 'log-1',
             status: WHATSAPP_DELIVERY_STATUS.SENT,
@@ -852,11 +901,15 @@ describe('WhatsappExecutionService', () => {
           (logs.createQueryBuilder as jest.Mock).mockReturnValue(q);
           (q.execute as jest.Mock).mockResolvedValue({ affected: 1 });
           // claim ok, then the template lookup refuses the send
-          templates.getSendableTemplate.mockRejectedValueOnce(new Error('template not approved'));
+          templates.getSendableTemplate.mockRejectedValueOnce(
+            new Error('template not approved'),
+          );
 
           await expect(once()).rejects.toThrow('template not approved');
           expect(q.set).toHaveBeenCalledWith(
-            expect.objectContaining({ status: WHATSAPP_DELIVERY_STATUS.FAILED }),
+            expect.objectContaining({
+              status: WHATSAPP_DELIVERY_STATUS.FAILED,
+            }),
           );
           expect(messaging.send).not.toHaveBeenCalled();
         });
@@ -881,10 +934,12 @@ describe('WhatsappExecutionService', () => {
         it('marks send_attempted BEFORE calling Meta', async () => {
           claimOk();
           const order: string[] = [];
-          (logs.update as jest.Mock).mockImplementation(async (_w, set: any) => {
-            if (set.send_attempted === true) order.push('marker');
-            return { affected: 1 };
-          });
+          (logs.update as jest.Mock).mockImplementation(
+            async (_w, set: any) => {
+              if (set.send_attempted === true) order.push('marker');
+              return { affected: 1 };
+            },
+          );
           messaging.send.mockImplementationOnce(async () => {
             order.push('send');
             return { success: true, providerMessageId: 'wamid.1' };
@@ -903,7 +958,9 @@ describe('WhatsappExecutionService', () => {
           const res = await run();
           expect(logs.update).toHaveBeenCalledWith(
             { id: 'log-1' },
-            expect.objectContaining({ status: WHATSAPP_DELIVERY_STATUS.UNCERTAIN }),
+            expect.objectContaining({
+              status: WHATSAPP_DELIVERY_STATUS.UNCERTAIN,
+            }),
           );
           expect(res).toMatchObject({ status: 'FAILED', ambiguous: true });
         });
@@ -935,7 +992,9 @@ describe('WhatsappExecutionService', () => {
           await run();
           expect(logs.update).toHaveBeenCalledWith(
             { id: 'log-1' },
-            expect.objectContaining({ status: WHATSAPP_DELIVERY_STATUS.FAILED }),
+            expect.objectContaining({
+              status: WHATSAPP_DELIVERY_STATUS.FAILED,
+            }),
           );
         });
 
@@ -945,11 +1004,13 @@ describe('WhatsappExecutionService', () => {
             success: true,
             providerMessageId: 'wamid.ok',
           });
-          (logs.update as jest.Mock).mockImplementation(async (_w, set: any) => {
-            if (set.status === WHATSAPP_DELIVERY_STATUS.SENT)
-              throw new Error('db down');
-            return { affected: 1 };
-          });
+          (logs.update as jest.Mock).mockImplementation(
+            async (_w, set: any) => {
+              if (set.status === WHATSAPP_DELIVERY_STATUS.SENT)
+                throw new Error('db down');
+              return { affected: 1 };
+            },
+          );
           const res = await run();
           expect(res).toMatchObject({
             status: WHATSAPP_DELIVERY_STATUS.SENT,
@@ -1186,11 +1247,13 @@ describe('WhatsappExecutionService', () => {
         scheduledAt,
       } as any);
 
-      expect(router.resolveForSend).toHaveBeenCalled();
       expect(templates.getSendableTemplate).toHaveBeenCalledWith(
         TENANT,
         'tpl-1',
-        'waba-1',
+      );
+      expect(router.resolveForSend).toHaveBeenCalledWith(
+        TENANT,
+        expect.objectContaining({ wabaId: 'waba-1' }),
       );
       expect(queue.enqueueWhatsappSend).toHaveBeenCalledWith(
         expect.objectContaining({ tenantId: TENANT, templateId: 'tpl-1' }),

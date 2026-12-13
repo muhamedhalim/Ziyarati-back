@@ -573,7 +573,9 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     };
     let visitFeedback: { recordIfFeedbackReply: jest.Mock };
     beforeEach(() => {
-      visitFeedback = { recordIfFeedbackReply: jest.fn().mockResolvedValue(true) };
+      visitFeedback = {
+        recordIfFeedbackReply: jest.fn().mockResolvedValue(true),
+      };
       (service as unknown as { visitFeedback: unknown }).visitFeedback =
         visitFeedback;
     });
@@ -586,7 +588,9 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
         expect.objectContaining({ id: 'wamid-tap-1', type: 'button' }),
         'cust-1',
       );
-      expect(conversationExecution.recordChannelMessageOnce).toHaveBeenCalledWith(
+      expect(
+        conversationExecution.recordChannelMessageOnce,
+      ).toHaveBeenCalledWith(
         TENANT,
         'thread-1',
         'CUSTOMER',
@@ -1353,7 +1357,8 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
     // Production 2026-12-12: Coexistence onboarding replays the number's
     // WhatsApp Business app backlog through the same `messages` webhook.
     describe('backlog is stored but never answered by the AI', () => {
-      const secondsAgo = (n: number) => String(Math.floor(Date.now() / 1000) - n);
+      const secondsAgo = (n: number) =>
+        String(Math.floor(Date.now() / 1000) - n);
       const connectedMinutesAgo = (m: number) =>
         accounts.findOne.mockResolvedValue({
           id: 'acc-1',
@@ -1363,27 +1368,44 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
       it('a message sent BEFORE the number was connected: stored, no AI, logged as MESSAGE_NOT_LIVE', async () => {
         connectedMinutesAgo(10);
 
-        await service.handleInboundValue(TENANT, inbound({ timestamp: secondsAgo(3 * 3600) }));
+        await service.handleInboundValue(
+          TENANT,
+          inbound({ timestamp: secondsAgo(3 * 3600) }),
+        );
 
-        expect(conversationExecution.recordChannelMessageOnce).toHaveBeenCalledTimes(1);
+        expect(
+          conversationExecution.recordChannelMessageOnce,
+        ).toHaveBeenCalledTimes(1);
         expect(orchestrator.handleStream).not.toHaveBeenCalled();
         expect(messaging.sendSession).not.toHaveBeenCalled();
-        expect(metrics.recordWhatsappAiDecision).toHaveBeenCalledWith('SKIP', 'MESSAGE_NOT_LIVE', 'pre_ai');
+        expect(metrics.recordWhatsappAiDecision).toHaveBeenCalledWith(
+          'SKIP',
+          'MESSAGE_NOT_LIVE',
+          'pre_ai',
+        );
       });
 
       it('a message older than the 24 h reply window: stored, no AI, even on a long-connected number', async () => {
         connectedMinutesAgo(30 * 24 * 60);
 
-        await service.handleInboundValue(TENANT, inbound({ timestamp: secondsAgo(25 * 3600) }));
+        await service.handleInboundValue(
+          TENANT,
+          inbound({ timestamp: secondsAgo(25 * 3600) }),
+        );
 
-        expect(conversationExecution.recordChannelMessageOnce).toHaveBeenCalledTimes(1);
+        expect(
+          conversationExecution.recordChannelMessageOnce,
+        ).toHaveBeenCalledTimes(1);
         expect(orchestrator.handleStream).not.toHaveBeenCalled();
       });
 
       it('a live message after connection is answered as before', async () => {
         connectedMinutesAgo(10);
 
-        await service.handleInboundValue(TENANT, inbound({ timestamp: secondsAgo(5) }));
+        await service.handleInboundValue(
+          TENANT,
+          inbound({ timestamp: secondsAgo(5) }),
+        );
 
         expect(orchestrator.handleStream).toHaveBeenCalledTimes(1);
       });
@@ -1391,7 +1413,10 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
       it('a message sent during signup (within a minute of connecting) is still answered', async () => {
         connectedMinutesAgo(0);
 
-        await service.handleInboundValue(TENANT, inbound({ timestamp: secondsAgo(30) }));
+        await service.handleInboundValue(
+          TENANT,
+          inbound({ timestamp: secondsAgo(30) }),
+        );
 
         expect(orchestrator.handleStream).toHaveBeenCalledTimes(1);
       });
@@ -2651,7 +2676,9 @@ describe('WhatsappInboundAiService — opt-out short-circuit (FND-024)', () => {
         mirroredMessageId: 'm-3',
       });
       messageRepo.findOne.mockRejectedValue(new Error('db blip'));
-      await service.handleInboundValue(TENANT, inbound('w-o4b')).catch(() => undefined);
+      await service
+        .handleInboundValue(TENANT, inbound('w-o4b'))
+        .catch(() => undefined);
       expect(messaging.sendSession).not.toHaveBeenCalled();
     });
 

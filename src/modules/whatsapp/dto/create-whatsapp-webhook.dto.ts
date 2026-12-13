@@ -16,7 +16,11 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
  * `idempotency_key`).
  */
 export class CreateWhatsappWebhookDto {
-  @ApiPropertyOptional({ description: 'Event type.', example: 'messages', maxLength: 100 })
+  @ApiPropertyOptional({
+    description: 'Event type.',
+    example: 'messages',
+    maxLength: 100,
+  })
   @IsOptional()
   @IsString()
   @MaxLength(100)
@@ -37,7 +41,11 @@ export class CreateWhatsappWebhookDto {
   @MaxLength(255)
   idempotencyKey?: string;
 
-  @ApiPropertyOptional({ description: 'Whether the event is already processed.', example: false, default: false })
+  @ApiPropertyOptional({
+    description: 'Whether the event is already processed.',
+    example: false,
+    default: false,
+  })
   @IsOptional()
   @IsBoolean()
   processed?: boolean;

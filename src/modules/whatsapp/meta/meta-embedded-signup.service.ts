@@ -206,6 +206,9 @@ export class MetaEmbeddedSignupService {
     // Reject a number already held by ANOTHER tenant before we subscribe the
     // webhook — otherwise we'd start routing its events with nowhere to put them.
     await this.assertPhoneNumberAvailable(tenantId, phone.id);
+    // …and a WABA another clinic already holds (audit R3): templates, their
+    // approvals, quality and the template cap live on the WABA at Meta.
+    await this.assertWabaAvailable(this.accounts.manager, tenantId, waba.id);
     // Now that the number is known for certain, and before Meta is told to
     // route its events here.
     await this.assertNumberSlot(tenantId, phone.id);
@@ -599,6 +602,49 @@ export class MetaEmbeddedSignupService {
   }
 
   /**
+   * One WABA, one clinic (policy approved 2026-12-13; audit R3). Templates are
+   * owned by the WABA at Meta, not by the number, so a second clinic on the same
+   * WABA would share — and could delete — the first clinic's templates, and both
+   * would share one quality rating and one 250-template cap.
+   *
+   * Allowed: a WABA no other clinic holds, and a clinic that ALREADY holds a
+   * live number on this WABA (re-auth / another number of its own). The latter
+   * also keeps a pre-existing shared WABA working for its current clinics —
+   * those are reported by `scripts/check-shared-wabas.sql`, never changed here.
+   * Never reveals which clinic holds it.
+   */
+  private async assertWabaAvailable(
+    manager: EntityManager,
+    tenantId: string,
+    wabaId: string,
+  ): Promise<void> {
+    const holders: Array<{ tenantId: string }> = await manager.query(
+      `SELECT DISTINCT "tenantId" AS "tenantId"
+         FROM whatsapp_accounts
+        WHERE waba_id = $1 AND deleted_at IS NULL`,
+      [wabaId],
+    );
+    if (holders.length === 0) return;
+    if (holders.some((h) => h.tenantId === tenantId)) {
+      if (holders.length > 1) {
+        this.logger.warn(
+          `Tenant ${tenantId} re-connected to WABA ${wabaId}, which is shared with ${holders.length - 1} other tenant(s) from before the one-WABA-one-clinic rule; see scripts/check-shared-wabas.sql`,
+        );
+      }
+      return;
+    }
+    this.logger.warn(
+      `Tenant ${tenantId} attempted to connect WABA ${wabaId}, already held by another tenant`,
+    );
+    throw new AppError(ErrorCode.CONFLICT, {
+      message:
+        'This WhatsApp Business Account is already connected to another clinic on ZiyaraTech. ' +
+        'Each clinic must connect its own WhatsApp Business Account, because templates and their approvals belong to the account.',
+      publicContext: { reason: 'WABA_HELD_BY_OTHER_CLINIC' },
+    });
+  }
+
+  /**
    * Upserts the connection. Reconnecting the SAME number updates the existing
    * row (rotating the credential) rather than inserting a duplicate — the
    * partial unique index would reject the insert anyway, and clinics re-run
@@ -623,6 +669,14 @@ export class MetaEmbeddedSignupService {
     try {
       saved = await this.accounts.manager.transaction(async (manager) => {
         await this.usage.lockCountCaps(tenantId, manager);
+        // Serialises every signup onto this WABA (whatever the clinic), then
+        // re-checks under the lock: two clinics racing onto one WABA cannot
+        // both pass. The tenant cap lock above does not cover this — it is
+        // per clinic.
+        await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+          `wa-waba:${waba.id}`,
+        ]);
+        await this.assertWabaAvailable(manager, tenantId, waba.id);
         const repo = manager.getRepository(WhatsappAccount);
         const existing = await repo.findOne({
           where: {

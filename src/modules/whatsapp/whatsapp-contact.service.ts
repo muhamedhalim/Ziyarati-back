@@ -33,24 +33,34 @@ export class WhatsappContactService {
   constructor(
     @InjectRepository(WhatsappContact)
     private readonly contacts: Repository<WhatsappContact>,
-    @InjectRepository(Customer) private readonly customers: Repository<Customer>,
+    @InjectRepository(Customer)
+    private readonly customers: Repository<Customer>,
   ) {}
 
-  async create(tenantId: string, dto: CreateWhatsappContactDto): Promise<WhatsappContact> {
+  async create(
+    tenantId: string,
+    dto: CreateWhatsappContactDto,
+  ): Promise<WhatsappContact> {
     if (dto.customerId) await this.assertCustomer(tenantId, dto.customerId);
 
     const contact = this.contacts.create({
       tenant: { id: tenantId } as Tenant,
-      customer: dto.customerId ? ({ id: dto.customerId } as Customer) : undefined,
+      customer: dto.customerId
+        ? ({ id: dto.customerId } as Customer)
+        : undefined,
       wa_id: dto.waId,
       display_name: dto.displayName,
     });
     try {
       return await this.contacts.save(contact);
     } catch (err) {
-      if (dto.waId && (err as { code?: string })?.code === PG_UNIQUE_VIOLATION) {
+      if (
+        dto.waId &&
+        (err as { code?: string })?.code === PG_UNIQUE_VIOLATION
+      ) {
         throw new AppError(ErrorCode.CONFLICT, {
-          message: 'A contact with this WhatsApp ID already exists for this tenant',
+          message:
+            'A contact with this WhatsApp ID already exists for this tenant',
         });
       }
       throw err;
@@ -60,7 +70,9 @@ export class WhatsappContactService {
   /** Idempotent bulk import — existing wa_ids for the tenant are skipped. */
   async bulkImport(tenantId: string, dto: BulkImportWhatsappContactsDto) {
     // Validate any referenced customers belong to the tenant.
-    const customerIds = [...new Set(dto.contacts.map((c) => c.customerId).filter(Boolean))] as string[];
+    const customerIds = [
+      ...new Set(dto.contacts.map((c) => c.customerId).filter(Boolean)),
+    ] as string[];
     if (customerIds.length) {
       const found = await this.customers.count({
         where: { id: In(customerIds), tenant: { id: tenantId } },
@@ -90,7 +102,9 @@ export class WhatsappContactService {
       const rows = toInsert.map((c) =>
         this.contacts.create({
           tenant: { id: tenantId } as Tenant,
-          customer: c.customerId ? ({ id: c.customerId } as Customer) : undefined,
+          customer: c.customerId
+            ? ({ id: c.customerId } as Customer)
+            : undefined,
           wa_id: c.waId,
           display_name: c.displayName,
         }),
@@ -107,7 +121,8 @@ export class WhatsappContactService {
             await this.contacts.save(row);
             imported += 1;
           } catch (rowErr) {
-            if ((rowErr as { code?: string })?.code !== PG_UNIQUE_VIOLATION) throw rowErr;
+            if ((rowErr as { code?: string })?.code !== PG_UNIQUE_VIOLATION)
+              throw rowErr;
           }
         }
       }
@@ -132,7 +147,8 @@ export class WhatsappContactService {
         s: `%${filter.search}%`,
       });
     }
-    if (filter.customerId) qb.andWhere('customer.id = :cid', { cid: filter.customerId });
+    if (filter.customerId)
+      qb.andWhere('customer.id = :cid', { cid: filter.customerId });
     if (filter.hasCustomer === 'true') qb.andWhere('customer.id IS NOT NULL');
     if (filter.hasCustomer === 'false') qb.andWhere('customer.id IS NULL');
 
@@ -177,9 +193,13 @@ export class WhatsappContactService {
     } catch (err) {
       // Re-pointing a contact at a number another contact of this tenant already holds trips
       // `UQ_whatsapp_contact_tenant_wa_id`; that is a conflict, not a server error.
-      if (dto.waId && (err as { code?: string })?.code === PG_UNIQUE_VIOLATION) {
+      if (
+        dto.waId &&
+        (err as { code?: string })?.code === PG_UNIQUE_VIOLATION
+      ) {
         throw new AppError(ErrorCode.CONFLICT, {
-          message: 'A contact with this WhatsApp ID already exists for this tenant',
+          message:
+            'A contact with this WhatsApp ID already exists for this tenant',
         });
       }
       throw err;
@@ -191,7 +211,10 @@ export class WhatsappContactService {
     await this.contacts.remove(contact);
   }
 
-  private async assertCustomer(tenantId: string, customerId: string): Promise<void> {
+  private async assertCustomer(
+    tenantId: string,
+    customerId: string,
+  ): Promise<void> {
     const ok = await this.customers.exists({
       where: { id: customerId, tenant: { id: tenantId } },
     });

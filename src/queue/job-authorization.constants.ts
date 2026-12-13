@@ -122,6 +122,20 @@ export const JOB_AUTHZ_POLICY: Partial<Record<JobName, JobAuthzPolicy>> = {
   // forever, not protect anything. Always carries a real tenantId (kicked off
   // by an authenticated onboarding call), so `tenant`, not `system-or-tenant`.
   [JOB.WHATSAPP_COEXISTENCE_SYNC]: TENANT,
+  // Submits the clinic's templates to ITS OWN WABA at Meta — a WhatsApp
+  // capability, so a clinic that lost WhatsApp access is refused here too (the
+  // HTTP endpoints that start a run already require it).
+  // Daily fan-out over connected accounts: reads account rows only, queues
+  // per-tenant jobs, which carry the entitlement check below.
+  [JOB.WHATSAPP_TEMPLATE_RECONCILE]: SYSTEM,
+  [JOB.WHATSAPP_TEMPLATE_SYNC]: {
+    tier: 'tenant',
+    featureKey: FeatureKey.WHATSAPP,
+  },
+  [JOB.WHATSAPP_TEMPLATE_BULK_SUBMIT]: {
+    tier: 'tenant',
+    featureKey: FeatureKey.WHATSAPP,
+  },
   [JOB.CAMPAIGNS_LAUNCH]: { tier: 'tenant', featureKey: FeatureKey.CAMPAIGNS },
   [JOB.CAMPAIGNS_FANOUT_CHUNK]: {
     tier: 'tenant',

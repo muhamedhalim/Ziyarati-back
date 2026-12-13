@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { scrubFailureReason } from '../../../common/utils/log-scrubber.util';
+import { DEFAULT_GRAPH_API_VERSION } from '../meta/graph-api-version';
 
 import {
   WhatsappMessageProvider,
@@ -22,7 +23,8 @@ import { WhatsappAccountResolver } from '../routing/whatsapp-account.resolver';
 export class MetaWhatsappProvider implements WhatsappMessageProvider {
   readonly name = 'meta-whatsapp-cloud';
   private readonly logger = new Logger('MetaWhatsappProvider');
-  private readonly version = process.env.WHATSAPP_API_VERSION ?? 'v21.0';
+  private readonly version =
+    process.env.WHATSAPP_API_VERSION ?? DEFAULT_GRAPH_API_VERSION;
   private readonly timeoutMs = Number(
     process.env.WHATSAPP_HTTP_TIMEOUT_MS ?? '10000',
   );

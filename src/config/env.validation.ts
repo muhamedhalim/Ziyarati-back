@@ -5,6 +5,7 @@ import {
   DEFAULT_AI_MODEL_ID,
 } from '../modules/ai/routing/ai-model-registry';
 import { formatFromAddress } from '../modules/email/email.config';
+import { DEFAULT_GRAPH_API_VERSION } from '../modules/whatsapp/meta/graph-api-version';
 
 export const validate = (config: Record<string, unknown>) => {
   const schema = Joi.object({
@@ -662,7 +663,7 @@ export const validate = (config: Record<string, unknown>) => {
     META_EMBEDDED_SIGNUP_CONFIG_ID: Joi.string().allow('', null),
     META_GRAPH_API_VERSION: Joi.string()
       .pattern(/^v\d+\.\d+$/)
-      .default('v21.0'),
+      .default(DEFAULT_GRAPH_API_VERSION),
     META_WEBHOOK_VERIFY_TOKEN: Joi.string().allow('', null),
     // Per-IP budget for POST /whatsapp/webhooks/events (Meta delivers every
     // clinic's events from a few shared addresses). The HMAC check, not this, is
@@ -1143,6 +1144,25 @@ export const validate = (config: Record<string, unknown>) => {
     // pattern as META_GRAPH_API_VERSION above.
     WHATSAPP_API_VERSION: Joi.string().pattern(/^v\d+\.\d+$/),
     WHATSAPP_HTTP_TIMEOUT_MS: Joi.number().integer().min(1000),
+    // Library bulk-submit runs (WhatsappTemplateBulkJobService, worker): Meta
+    // template creations per WABA per rolling hour (Meta's own cap is 100), and
+    // the pause between two creations of one run.
+    WHATSAPP_TEMPLATE_CREATES_PER_HOUR: Joi.number()
+      .integer()
+      .min(1)
+      .max(100)
+      .default(60),
+    WHATSAPP_TEMPLATE_BULK_SPACING_MS: Joi.number()
+      .integer()
+      .min(0)
+      .max(60000)
+      .default(1000),
+    // Template sync: max `message_templates` pages (100 each) read per WABA.
+    WHATSAPP_TEMPLATE_SYNC_MAX_PAGES: Joi.number()
+      .integer()
+      .min(1)
+      .max(100)
+      .default(20),
 
     // LEGACY shared-number notification channel only
     // (meta-whatsapp-cloud.provider.ts). The per-tenant Independent Tech

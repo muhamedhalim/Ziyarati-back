@@ -6,6 +6,7 @@ import { WhatsappExecutionService } from '../whatsapp/whatsapp-execution.service
 import { WhatsappTemplateService } from '../whatsapp/whatsapp-template.service';
 import { WHATSAPP_DELIVERY_STATUS } from '../whatsapp/whatsapp.constants';
 import { WorkflowRecipientResolver } from './workflow-recipient.resolver';
+import { WhatsappServiceWindowService } from '../whatsapp/whatsapp-service-window.service';
 import {
   WORKFLOW_ACTION_TYPE,
   WORKFLOW_RECIPIENT_TYPE,
@@ -18,7 +19,10 @@ describe('WorkflowActionExecutor', () => {
   let whatsappExecution: {
     claimBySourceRef: jest.Mock;
     finalizeBySourceRef: jest.Mock;
+    sendTemplateMessage: jest.Mock;
+    failUnsentClaim: jest.Mock;
   };
+  let serviceWindow: { isOpen: jest.Mock };
   let whatsappTemplates: { getSendableTemplate: jest.Mock };
   let recipients: { resolve: jest.Mock; placeholderValues: jest.Mock };
   let executor: WorkflowActionExecutor;
@@ -47,7 +51,13 @@ describe('WorkflowActionExecutor', () => {
         .fn()
         .mockResolvedValue({ claimed: true, log: { id: 'log-1' } }),
       finalizeBySourceRef: jest.fn().mockResolvedValue(undefined),
+      sendTemplateMessage: jest.fn().mockResolvedValue({
+        status: WHATSAPP_DELIVERY_STATUS.SENT,
+        providerMessageId: 'wamid.T',
+      }),
+      failUnsentClaim: jest.fn().mockResolvedValue(undefined),
     };
+    serviceWindow = { isOpen: jest.fn().mockResolvedValue(true) };
     whatsappTemplates = { getSendableTemplate: jest.fn() };
     recipients = {
       resolve: jest.fn().mockResolvedValue(CUSTOMER_CONTACT),
@@ -61,6 +71,7 @@ describe('WorkflowActionExecutor', () => {
       whatsappExecution as unknown as WhatsappExecutionService,
       whatsappTemplates as unknown as WhatsappTemplateService,
       recipients as unknown as WorkflowRecipientResolver,
+      serviceWindow as unknown as WhatsappServiceWindowService,
     );
   });
 
@@ -70,6 +81,7 @@ describe('WorkflowActionExecutor', () => {
       recipientType?: string;
       config?: Record<string, unknown>;
       dryRun?: boolean;
+      context?: Record<string, unknown>;
     } = {},
   ) =>
     executor.execute(
@@ -82,7 +94,7 @@ describe('WorkflowActionExecutor', () => {
           overrides.recipientType ?? WORKFLOW_RECIPIENT_TYPE.CUSTOMER,
         config: overrides.config ?? {},
       } as never,
-      {},
+      overrides.context ?? {},
       overrides.dryRun,
     );
 
@@ -213,22 +225,32 @@ describe('WorkflowActionExecutor', () => {
         );
       });
 
-      it("does not touch an approved template's rendered body", async () => {
+      it('fills workflow placeholders inside TEMPLATE variables, then sends the template (not text)', async () => {
+        recipients.placeholderValues.mockResolvedValue({
+          customerName: 'Sara',
+        });
         whatsappTemplates.getSendableTemplate.mockResolvedValue({
-          components: {
-            components: [{ type: 'BODY', text: 'Hi {{customerName}}' }],
-          },
+          id: 'tpl-1',
+          name: 'reminder',
+          language: 'ar',
+          components: { components: [{ type: 'BODY', text: 'Hi {{1}}' }] },
         });
 
         await run({
           type: WORKFLOW_ACTION_TYPE.WHATSAPP,
-          config: { templateId: 'tpl-1', variables: { customerName: 'Sara' } },
+          config: {
+            templateId: 'tpl-1',
+            variables: { '1': '{{customerName}}' },
+          },
         });
 
-        expect(recipients.placeholderValues).not.toHaveBeenCalled();
-        expect(whatsappMessaging.sendSession).toHaveBeenCalledWith(
-          expect.objectContaining({ text: 'Hi Sara' }),
+        expect(whatsappExecution.sendTemplateMessage).toHaveBeenCalledWith(
+          't1',
+          'tpl-1',
+          expect.objectContaining({ variables: { '1': 'Sara' } }),
+          { logId: 'log-1' },
         );
+        expect(whatsappMessaging.sendSession).not.toHaveBeenCalled();
       });
     });
 
@@ -251,28 +273,145 @@ describe('WorkflowActionExecutor', () => {
       expect(whatsappExecution.claimBySourceRef).not.toHaveBeenCalled();
     });
 
-    it('renders an approved template by id (never asking the caller for its Meta id) and substitutes variables', async () => {
-      whatsappTemplates.getSendableTemplate.mockResolvedValue({
+    describe('TEMPLATE path (audit R1: type=template, never free text)', () => {
+      const TEMPLATE = {
         id: 'tpl-1',
+        name: 'appointment_reminder_ar',
+        language: 'ar',
         components: {
           components: [{ type: 'BODY', text: 'Hi {{1}}, see you on {{2}}.' }],
         },
+      };
+      beforeEach(() => {
+        whatsappTemplates.getSendableTemplate.mockResolvedValue(TEMPLATE);
       });
-      const res = await run({
-        type: WORKFLOW_ACTION_TYPE.WHATSAPP,
-        config: {
-          templateId: 'tpl-1',
-          variables: { '1': 'Sara', '2': '2026-06-15' },
-        },
+      const send = (over: Partial<Parameters<typeof run>[0]> = {}) =>
+        run({
+          type: WORKFLOW_ACTION_TYPE.WHATSAPP,
+          config: {
+            templateId: 'tpl-1',
+            variables: { '1': 'Sara', '2': '2026-06-15' },
+          },
+          ...over,
+        });
+
+      it('claims a QUEUED row by the business key and hands it to the send seam with the variables', async () => {
+        const res = await send({
+          context: { customerId: 'cus-1', branchId: 'br-1' },
+        });
+        expect(whatsappTemplates.getSendableTemplate).toHaveBeenCalledWith(
+          't1',
+          'tpl-1',
+        );
+        expect(whatsappExecution.claimBySourceRef).toHaveBeenCalledWith(
+          't1',
+          expect.any(String),
+          EXPECTED_KEY,
+          WHATSAPP_DELIVERY_STATUS.QUEUED,
+        );
+        expect(whatsappExecution.sendTemplateMessage).toHaveBeenCalledWith(
+          't1',
+          'tpl-1',
+          {
+            customerId: 'cus-1',
+            toWaId: undefined,
+            branchId: 'br-1',
+            variables: { '1': 'Sara', '2': '2026-06-15' },
+          },
+          { logId: 'log-1' },
+        );
+        expect(whatsappMessaging.sendSession).not.toHaveBeenCalled();
+        expect(serviceWindow.isOpen).not.toHaveBeenCalled();
+        expect(res).toMatchObject({ status: 'SUCCEEDED' });
       });
-      expect(whatsappTemplates.getSendableTemplate).toHaveBeenCalledWith(
-        't1',
-        'tpl-1',
-      );
-      expect(whatsappMessaging.sendSession).toHaveBeenCalledWith(
-        expect.objectContaining({ text: 'Hi Sara, see you on 2026-06-15.' }),
-      );
-      expect(res).toMatchObject({ status: 'SUCCEEDED' });
+
+      it('addresses a STAFF recipient by number (no patient consent to apply)', async () => {
+        await send({
+          recipientType: WORKFLOW_RECIPIENT_TYPE.STAFF,
+          context: { staffId: 's1' },
+        });
+        expect(whatsappExecution.sendTemplateMessage).toHaveBeenCalledWith(
+          't1',
+          'tpl-1',
+          expect.objectContaining({
+            customerId: undefined,
+            toWaId: CUSTOMER_CONTACT.phone,
+          }),
+          { logId: 'log-1' },
+        );
+      });
+
+      it('settles the claimed row FAILED (never left SENDING) when the seam refuses (consent, WABA, quota)', async () => {
+        whatsappExecution.sendTemplateMessage.mockRejectedValueOnce(
+          new Error(
+            'This recipient has not given marketing consent for WhatsApp',
+          ),
+        );
+        const res = await send();
+        expect(whatsappExecution.failUnsentClaim).toHaveBeenCalledWith(
+          't1',
+          'log-1',
+          expect.stringContaining('marketing consent'),
+        );
+        expect(res).toMatchObject({ status: 'FAILED' });
+      });
+
+      it('re-hands a row still QUEUED to the seam (its atomic claim decides), but never a final one', async () => {
+        whatsappExecution.claimBySourceRef.mockResolvedValueOnce({
+          claimed: false,
+          log: { id: 'log-1', status: WHATSAPP_DELIVERY_STATUS.QUEUED },
+        });
+        await send();
+        expect(whatsappExecution.sendTemplateMessage).toHaveBeenCalledTimes(1);
+
+        whatsappExecution.claimBySourceRef.mockResolvedValueOnce({
+          claimed: false,
+          log: { id: 'log-1', status: WHATSAPP_DELIVERY_STATUS.SENT },
+        });
+        const res = await send();
+        expect(whatsappExecution.sendTemplateMessage).toHaveBeenCalledTimes(1);
+        expect(res).toMatchObject({ status: 'SUCCEEDED' });
+      });
+
+      it('reports a duplicate in-flight claim without sending twice', async () => {
+        whatsappExecution.sendTemplateMessage.mockResolvedValueOnce({
+          status: WHATSAPP_DELIVERY_STATUS.SENDING,
+          duplicate: true,
+        });
+        const res = await send();
+        expect(res).toMatchObject({
+          status: 'SUCCEEDED',
+          detail: expect.stringContaining('in flight'),
+        });
+      });
+
+      it('reports a Meta failure as FAILED, and an ambiguous one as "unknown"', async () => {
+        whatsappExecution.sendTemplateMessage.mockResolvedValueOnce({
+          status: WHATSAPP_DELIVERY_STATUS.FAILED,
+          error: '(#132001) Template name does not exist in the translation',
+        });
+        expect(await send()).toMatchObject({
+          status: 'FAILED',
+          detail: expect.stringContaining('132001'),
+        });
+        whatsappExecution.sendTemplateMessage.mockResolvedValueOnce({
+          status: WHATSAPP_DELIVERY_STATUS.FAILED,
+          ambiguous: true,
+          error: 'timeout',
+        });
+        expect(await send()).toMatchObject({
+          status: 'FAILED',
+          detail: expect.stringContaining('unknown'),
+        });
+      });
+
+      it('a dry run validates template + variables, never claims or sends', async () => {
+        const res = await send({ dryRun: true });
+        expect(res).toMatchObject({ status: 'SUCCEEDED' });
+        expect(res.detail).toContain('appointment_reminder_ar');
+        expect(whatsappExecution.claimBySourceRef).not.toHaveBeenCalled();
+        expect(whatsappExecution.sendTemplateMessage).not.toHaveBeenCalled();
+      });
     });
 
     it('fails with the missing variable names when the template needs a variable not supplied', async () => {
@@ -286,7 +425,8 @@ describe('WorkflowActionExecutor', () => {
       });
       expect(res).toMatchObject({ status: 'FAILED' });
       expect(res.detail).toContain('1');
-      expect(whatsappMessaging.sendSession).not.toHaveBeenCalled();
+      expect(whatsappExecution.claimBySourceRef).not.toHaveBeenCalled();
+      expect(whatsappExecution.sendTemplateMessage).not.toHaveBeenCalled();
     });
 
     it('surfaces a not-approved/not-found template as a FAILED outcome (never throws out of execute())', async () => {
@@ -346,10 +486,13 @@ describe('WorkflowActionExecutor', () => {
         WHATSAPP_DELIVERY_STATUS.UNCERTAIN,
         expect.any(Object),
       );
-      expect(res).toMatchObject({ status: 'FAILED', detail: expect.stringContaining('unknown') });
+      expect(res).toMatchObject({
+        status: 'FAILED',
+        detail: expect.stringContaining('unknown'),
+      });
     });
 
-    it('finalizes the claim as FAILED (not left dangling) when no usable WhatsApp account resolves', async () => {
+    it('fails WITHOUT claiming (nothing left dangling) when no usable WhatsApp account resolves', async () => {
       whatsappRouter.resolveForSend.mockRejectedValueOnce(
         new Error('no account'),
       );
@@ -357,12 +500,49 @@ describe('WorkflowActionExecutor', () => {
         type: WORKFLOW_ACTION_TYPE.WHATSAPP,
         config: { text: 'hi' },
       });
-      expect(whatsappExecution.finalizeBySourceRef).toHaveBeenCalledWith(
-        'log-1',
-        WHATSAPP_DELIVERY_STATUS.FAILED,
-        expect.any(Object),
-      );
+      expect(whatsappExecution.claimBySourceRef).not.toHaveBeenCalled();
       expect(res).toMatchObject({ status: 'FAILED' });
+    });
+
+    describe('free text and the 24-hour customer service window', () => {
+      it("checks the window on the resolved number for the run's patient", async () => {
+        await run({
+          type: WORKFLOW_ACTION_TYPE.WHATSAPP,
+          config: { text: 'hi' },
+          context: { customerId: 'cus-1' },
+        });
+        expect(serviceWindow.isOpen).toHaveBeenCalledWith(
+          't1',
+          'acc-1',
+          'cus-1',
+        );
+      });
+
+      it('SKIPS free text when the window is closed: no claim, no send, a reason that names templates', async () => {
+        serviceWindow.isOpen.mockResolvedValue(false);
+        const res = await run({
+          type: WORKFLOW_ACTION_TYPE.WHATSAPP,
+          config: { text: 'hi' },
+          context: { customerId: 'cus-1' },
+        });
+        expect(res.status).toBe('SKIPPED');
+        expect(res.detail).toMatch(/24 hours/);
+        expect(res.detail).toMatch(/template/);
+        expect(res.detail).not.toContain(CUSTOMER_CONTACT.phone);
+        expect(whatsappExecution.claimBySourceRef).not.toHaveBeenCalled();
+        expect(whatsappMessaging.sendSession).not.toHaveBeenCalled();
+      });
+
+      it('a dry run reports the closed window too', async () => {
+        serviceWindow.isOpen.mockResolvedValue(false);
+        const res = await run({
+          type: WORKFLOW_ACTION_TYPE.WHATSAPP,
+          config: { text: 'hi' },
+          dryRun: true,
+        });
+        expect(res.status).toBe('SKIPPED');
+        expect(res.detail?.startsWith('[dry run]')).toBe(true);
+      });
     });
 
     it('dry run resolves the recipient and renders the template, but never claims/sends, and never echoes the phone number', async () => {
@@ -378,7 +558,10 @@ describe('WorkflowActionExecutor', () => {
     });
 
     describe('opt-out (business-initiated sends honour STOP)', () => {
-      const OPTED_OUT = { ...CUSTOMER_CONTACT, optedOutAt: new Date('2026-10-01') };
+      const OPTED_OUT = {
+        ...CUSTOMER_CONTACT,
+        optedOutAt: new Date('2026-10-01'),
+      };
 
       it('SKIPS a CUSTOMER recipient who opted out: no claim, no send, not a failure', async () => {
         recipients.resolve.mockResolvedValue(OPTED_OUT);
@@ -408,7 +591,10 @@ describe('WorkflowActionExecutor', () => {
 
       it('still validates the message first (a missing text is a FAILED config error, not a silent skip)', async () => {
         recipients.resolve.mockResolvedValue(OPTED_OUT);
-        const res = await run({ type: WORKFLOW_ACTION_TYPE.WHATSAPP, config: {} });
+        const res = await run({
+          type: WORKFLOW_ACTION_TYPE.WHATSAPP,
+          config: {},
+        });
         expect(res.status).toBe('FAILED');
       });
 
@@ -424,7 +610,10 @@ describe('WorkflowActionExecutor', () => {
       });
 
       it('sends normally to a CUSTOMER who has not opted out', async () => {
-        recipients.resolve.mockResolvedValue({ ...CUSTOMER_CONTACT, optedOutAt: null });
+        recipients.resolve.mockResolvedValue({
+          ...CUSTOMER_CONTACT,
+          optedOutAt: null,
+        });
         const res = await run({
           type: WORKFLOW_ACTION_TYPE.WHATSAPP,
           config: { text: 'hi' },

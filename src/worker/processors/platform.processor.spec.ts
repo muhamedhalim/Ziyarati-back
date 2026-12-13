@@ -581,12 +581,16 @@ describe('PlatformProcessor', () => {
         name: JOB.PLATFORM_TRIAL_MESSAGE,
         data: { tenantId: null, messageId: 'm-1' },
       } as any);
-      expect(trialEngagement.deliver).toHaveBeenCalledWith({ messageId: 'm-1' });
+      expect(trialEngagement.deliver).toHaveBeenCalledWith({
+        messageId: 'm-1',
+      });
     });
 
     it('lets a delivery failure propagate so BullMQ retries the job', async () => {
       const { processor, trialEngagement } = build('token-t');
-      trialEngagement.deliver.mockRejectedValueOnce(new Error('email could not be queued'));
+      trialEngagement.deliver.mockRejectedValueOnce(
+        new Error('email could not be queued'),
+      );
       await expect(
         processor.process({
           name: JOB.PLATFORM_TRIAL_MESSAGE,
@@ -627,7 +631,13 @@ describe('PlatformProcessor', () => {
       it('ignores failures of other jobs', () => {
         const { processor, trialEngagement } = build('t');
         processor.onFailed(
-          { name: JOB.PLATFORM_FREE_ACCESS_NOTICE, id: 'j2', attemptsMade: 5, opts: { attempts: 5 }, data: {} } as any,
+          {
+            name: JOB.PLATFORM_FREE_ACCESS_NOTICE,
+            id: 'j2',
+            attemptsMade: 5,
+            opts: { attempts: 5 },
+            data: {},
+          } as any,
           new Error('boom'),
         );
         expect(trialEngagement.markFailed).not.toHaveBeenCalled();
@@ -636,28 +646,44 @@ describe('PlatformProcessor', () => {
       it('a failure to record the failure is swallowed (logged), never thrown', () => {
         const { processor, trialEngagement } = build('t');
         trialEngagement.markFailed.mockRejectedValueOnce(new Error('db down'));
-        expect(() => processor.onFailed(failedJob(5, 5), new Error('boom'))).not.toThrow();
+        expect(() =>
+          processor.onFailed(failedJob(5, 5), new Error('boom')),
+        ).not.toThrow();
       });
     });
   });
 
   describe('platform.trialEngagementSweep — lock guard + heartbeat (M5)', () => {
-    const sweepJob = { name: JOB.PLATFORM_TRIAL_ENGAGEMENT_SWEEP, data: {} } as any;
+    const sweepJob = {
+      name: JOB.PLATFORM_TRIAL_ENGAGEMENT_SWEEP,
+      data: {},
+    } as any;
 
     it('acquires the lock, runs the sweep, heartbeats and releases on a COMPLETED run — even zero-claimed', async () => {
       const { processor, lock, metrics, trialEngagement } = build('token-te');
       const result = await processor.process(sweepJob);
       expect(trialEngagement.sweep).toHaveBeenCalledTimes(1);
       expect(result).toEqual({ claimed: 0, batches: 1 });
-      expect(metrics.setWorkerHeartbeat).toHaveBeenCalledWith('platform.trialEngagementSweep');
-      expect(lock.release).toHaveBeenCalledWith('lock:trial-engagement-sweep', 'token-te');
+      expect(metrics.setWorkerHeartbeat).toHaveBeenCalledWith(
+        'platform.trialEngagementSweep',
+      );
+      expect(lock.release).toHaveBeenCalledWith(
+        'lock:trial-engagement-sweep',
+        'token-te',
+      );
     });
 
     it('still heartbeats when the feature is switched off (the sweep ran; it just had nothing to do)', async () => {
       const { processor, metrics, trialEngagement } = build('token-te');
-      trialEngagement.sweep.mockResolvedValueOnce({ claimed: 0, batches: 0, skipped: 'disabled' });
+      trialEngagement.sweep.mockResolvedValueOnce({
+        claimed: 0,
+        batches: 0,
+        skipped: 'disabled',
+      });
       await processor.process(sweepJob);
-      expect(metrics.setWorkerHeartbeat).toHaveBeenCalledWith('platform.trialEngagementSweep');
+      expect(metrics.setWorkerHeartbeat).toHaveBeenCalledWith(
+        'platform.trialEngagementSweep',
+      );
     });
 
     it('a lock-unavailable run logs a visible skip, runs NO sweep and emits NO heartbeat', async () => {

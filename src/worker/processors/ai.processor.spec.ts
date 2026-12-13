@@ -3,11 +3,15 @@ import { JOB } from '../../queue/queue.constants';
 import { AiProcessor } from './ai.processor';
 
 function buildProcessor(overrides: { retention?: jest.Mock } = {}) {
-  const exec = { sendMessage: jest.fn().mockResolvedValue({ message: { id: 'm1' } }) };
+  const exec = {
+    sendMessage: jest.fn().mockResolvedValue({ message: { id: 'm1' } }),
+  };
   const retention = {
     purgeExpiredAttempts:
       overrides.retention ??
-      jest.fn().mockResolvedValue({ deleted: 0, cutoff: '2026-01-01T00:00:00.000Z' }),
+      jest
+        .fn()
+        .mockResolvedValue({ deleted: 0, cutoff: '2026-01-01T00:00:00.000Z' }),
   };
   const processor = new AiProcessor(
     exec as any,

@@ -56,16 +56,31 @@ export interface TemplateSyncResult {
  * seconds) — inside the HMAC-signed body, so authenticated.
  */
 export interface TemplateWebhookEvent {
-  field: 'message_template_status_update' | 'template_category_update';
+  field:
+    | 'message_template_status_update'
+    | 'template_category_update'
+    | 'message_template_quality_update'
+    | 'message_template_components_update';
   wabaId: string;
   templateId: string;
   eventTime: number;
   event?: string;
   reason?: string | null;
   rejectionRecommendation?: string;
+  /** Status update: Meta's `other_info` (pause/lock) or `disable_info`, as one line. */
+  statusDetail?: string;
   category?: string;
   /** `template_category_update` only: a scheduled, not-yet-applied change. */
   impendingCategoryChange?: boolean;
+  /** Category update: the category before (applied) … */
+  previousCategory?: string;
+  /** … or the one Meta will switch to (impending), at `categoryUpdateAt` (Unix s). */
+  correctCategory?: string;
+  categoryUpdateAt?: number;
+  /** Quality update: GREEN / YELLOW / RED / UNKNOWN. */
+  qualityScore?: string;
+  /** Components update: the new texts Meta reports (buttons are not mirrored). */
+  componentTexts?: { body?: string; header?: string; footer?: string };
 }
 
 export type TemplateWebhookOutcome =
@@ -342,9 +357,32 @@ export class WhatsappTemplateSyncService {
       relations: { tenant: true },
       select: { id: true, tenant: { id: true } },
     });
+    const holders = await this.holderTenants(wabaId);
     return [
-      ...new Set(rows.map((r) => r.tenant?.id).filter((t): t is string => !!t)),
+      ...new Set(
+        rows
+          .map((r) => r.tenant?.id)
+          .filter((t): t is string => !!t && holders.has(t)),
+      ),
     ];
+  }
+
+  /**
+   * Tenant isolation for webhooks (audit R3): the clinics that CURRENTLY hold a
+   * live number on this WABA. A template row of a clinic that disconnected the
+   * WABA (or whose WABA moved to another clinic) is not touched by events about
+   * it — that clinic is no longer the WABA's holder, and its stale copy is not
+   * sendable anyway (the send path needs a number on the template's WABA).
+   */
+  private async holderTenants(wabaId: string): Promise<Set<string>> {
+    const accounts = await this.accounts.find({
+      where: { waba_id: wabaId, deleted_at: IsNull() },
+      relations: { tenant: true },
+      select: { id: true, tenant: { id: true } },
+    });
+    return new Set(
+      accounts.map((a) => a.tenant?.id).filter((t): t is string => !!t),
+    );
   }
 
   /**
@@ -365,13 +403,18 @@ export class WhatsappTemplateSyncService {
   async applyWebhookEvent(
     ev: TemplateWebhookEvent,
   ): Promise<TemplateWebhookOutcome> {
-    const rows = await this.templates.find({
+    const found = await this.templates.find({
       where: {
         waba_id: ev.wabaId,
         provider_template_id: ev.templateId,
         deleted_at: IsNull(),
       },
+      relations: { tenant: true },
     });
+    const holders = await this.holderTenants(ev.wabaId);
+    const rows = found.filter(
+      (r) => !!r.tenant?.id && holders.has(r.tenant.id),
+    );
     if (rows.length === 0)
       return { applied: false, reason: 'unknown-template' };
 
@@ -379,11 +422,48 @@ export class WhatsappTemplateSyncService {
     // Strictly-before-the-NEXT-second keeps same-second events applicable.
     const notNewerThan = new Date((ev.eventTime + 1) * 1000);
 
+    if (ev.field === 'message_template_quality_update') {
+      if (!ev.qualityScore) return { applied: false, reason: 'ignored' };
+      // Ordered on its OWN clock: a rating is independent of the review status,
+      // so it neither waits for nor blocks a status event.
+      const res = await this.guardedUpdate(
+        rows,
+        notNewerThan,
+        { quality_score: ev.qualityScore, quality_score_at: at },
+        'quality_score_at',
+      );
+      return res > 0
+        ? { applied: true, rows: res }
+        : { applied: false, reason: 'stale' };
+    }
+
+    if (ev.field === 'message_template_components_update') {
+      return this.applyComponentTexts(rows, ev, at, notNewerThan);
+    }
+
     if (ev.field === 'template_category_update') {
-      if (ev.impendingCategoryChange || !ev.category)
-        return { applied: false, reason: 'ignored' };
+      if (ev.impendingCategoryChange) {
+        // Announced, not applied: the template keeps its category (and price)
+        // until Meta switches it; the clinic is shown what is coming.
+        if (!ev.correctCategory) return { applied: false, reason: 'ignored' };
+        const res = await this.guardedUpdate(rows, notNewerThan, {
+          pending_category: ev.correctCategory,
+          pending_category_at: ev.categoryUpdateAt
+            ? new Date(ev.categoryUpdateAt * 1000)
+            : null,
+        });
+        return res > 0
+          ? { applied: true, rows: res }
+          : { applied: false, reason: 'stale' };
+      }
+      if (!ev.category) return { applied: false, reason: 'ignored' };
       const res = await this.guardedUpdate(rows, notNewerThan, {
         category: ev.category,
+        ...(ev.previousCategory
+          ? { previous_category: ev.previousCategory }
+          : {}),
+        pending_category: null,
+        pending_category_at: null,
         last_synced_at: at,
       });
       return res > 0
@@ -409,6 +489,19 @@ export class WhatsappTemplateSyncService {
         : { applied: false, reason: 'stale' };
     }
 
+    if (event === 'FLAGGED') {
+      // A quality warning on a template that stays APPROVED (sendable): kept
+      // as Meta's word, the review status is untouched.
+      const res = await this.guardedUpdate(rows, notNewerThan, {
+        meta_status: 'FLAGGED',
+        meta_status_detail: ev.statusDetail ?? null,
+        last_synced_at: at,
+      });
+      return res > 0
+        ? { applied: true, rows: res }
+        : { applied: false, reason: 'stale' };
+    }
+
     if (TEMPLATE_EVENTS_WITHOUT_STATUS_CHANGE.has(event)) {
       return { applied: false, reason: 'no-status-change' };
     }
@@ -426,6 +519,8 @@ export class WhatsappTemplateSyncService {
 
     const res = await this.guardedUpdate(rows, notNewerThan, {
       status,
+      meta_status: event.slice(0, 30),
+      meta_status_detail: ev.statusDetail ?? null,
       rejected_reason: (reason ?? null) as unknown as string,
       ...(ev.category ? { category: ev.category } : {}),
       last_synced_at: at,
@@ -437,21 +532,73 @@ export class WhatsappTemplateSyncService {
     return { applied: true, rows: res };
   }
 
+  /**
+   * Writes `patch` on the rows not already written by something NEWER, judged
+   * on `clock` (`last_synced_at` for the review state; a field with its own
+   * clock — the quality rating — passes its own column).
+   */
   private async guardedUpdate(
     rows: WhatsappTemplate[],
     notNewerThan: Date,
     patch: Partial<WhatsappTemplate>,
+    clock: 'last_synced_at' | 'quality_score_at' = 'last_synced_at',
   ): Promise<number> {
     const result = await this.templates
       .createQueryBuilder()
       .update(WhatsappTemplate)
       .set(patch as never)
       .where('id IN (:...ids)', { ids: rows.map((r) => r.id) })
-      .andWhere('(last_synced_at IS NULL OR last_synced_at < :bound)', {
+      .andWhere(`(${clock} IS NULL OR ${clock} < :bound)`, {
         bound: notNewerThan,
       })
       .execute();
     return result.affected ?? 0;
+  }
+
+  /**
+   * `message_template_components_update`: Meta reports the template's texts
+   * after an edit. The stored components are updated IN PLACE (body, text
+   * header, footer); buttons and examples are left to the next pull, which
+   * carries the full structure. The status change that follows an edit comes
+   * as its own status event.
+   */
+  private async applyComponentTexts(
+    rows: WhatsappTemplate[],
+    ev: TemplateWebhookEvent,
+    at: Date,
+    notNewerThan: Date,
+  ): Promise<TemplateWebhookOutcome> {
+    const texts = ev.componentTexts;
+    if (!texts || (!texts.body && !texts.header && !texts.footer))
+      return { applied: false, reason: 'ignored' };
+    let applied = 0;
+    for (const row of rows) {
+      const envelope = row.components as
+        | { components?: Array<Record<string, unknown>> }
+        | undefined;
+      const list = Array.isArray(envelope?.components)
+        ? envelope!.components!.map((c) => ({ ...c }))
+        : null;
+      if (!list) continue;
+      for (const c of list) {
+        const type = String(c.type ?? '').toUpperCase();
+        if (type === 'BODY' && texts.body) c.text = texts.body;
+        if (type === 'FOOTER' && texts.footer) c.text = texts.footer;
+        if (
+          type === 'HEADER' &&
+          texts.header &&
+          String(c.format ?? 'TEXT').toUpperCase() === 'TEXT'
+        )
+          c.text = texts.header;
+      }
+      applied += await this.guardedUpdate([row], notNewerThan, {
+        components: { ...envelope, components: list },
+        last_synced_at: at,
+      });
+    }
+    return applied > 0
+      ? { applied: true, rows: applied }
+      : { applied: false, reason: 'stale' };
   }
 
   // ──────────────────────────── Private helpers ──────────────────────────── //

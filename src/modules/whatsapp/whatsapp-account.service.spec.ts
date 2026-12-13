@@ -81,7 +81,10 @@ describe('WhatsappAccountService', () => {
 
     it('creates an UNCONNECTED slot — credentials only come from Embedded Signup', async () => {
       accounts.save.mockResolvedValueOnce({ id: 'acc-1' });
-      accounts.findOne.mockResolvedValueOnce({ id: 'acc-1', branch: { id: 'b1' } });
+      accounts.findOne.mockResolvedValueOnce({
+        id: 'acc-1',
+        branch: { id: 'b1' },
+      });
 
       await service.create(TENANT, { branchId: 'b1' } as never);
 
@@ -102,10 +105,9 @@ describe('WhatsappAccountService', () => {
         branch: { id: 'b1' },
       });
 
-      const res = (await service.create(TENANT, { branchId: 'b1' } as never)) as Record<
-        string,
-        unknown
-      >;
+      const res = (await service.create(TENANT, {
+        branchId: 'b1',
+      } as never)) as Record<string, unknown>;
 
       expect(res.access_token).toBeUndefined();
       expect(res.hasCredentials).toBe(true);
@@ -125,7 +127,9 @@ describe('WhatsappAccountService', () => {
 
     it('rejects a branch from another tenant with 422', async () => {
       branches.exists.mockResolvedValueOnce(false);
-      await expect(service.create(TENANT, { branchId: 'x' } as never)).rejects.toMatchObject({
+      await expect(
+        service.create(TENANT, { branchId: 'x' } as never),
+      ).rejects.toMatchObject({
         code: ErrorCode.UNPROCESSABLE_ENTITY,
       });
     });
@@ -133,7 +137,11 @@ describe('WhatsappAccountService', () => {
 
   describe('default account selection', () => {
     it('unsets the previous default and sets the new one in ONE transaction', async () => {
-      accounts.findOne.mockResolvedValue({ id: 'acc-2', is_active: true, branch: null });
+      accounts.findOne.mockResolvedValue({
+        id: 'acc-2',
+        is_active: true,
+        branch: null,
+      });
 
       await service.setDefault(TENANT, 'acc-2');
 
@@ -154,7 +162,11 @@ describe('WhatsappAccountService', () => {
     });
 
     it('refuses to make an inactive account the default', async () => {
-      accounts.findOne.mockResolvedValueOnce({ id: 'acc-2', is_active: false, branch: null });
+      accounts.findOne.mockResolvedValueOnce({
+        id: 'acc-2',
+        is_active: false,
+        branch: null,
+      });
 
       await expect(service.setDefault(TENANT, 'acc-2')).rejects.toMatchObject({
         code: ErrorCode.UNPROCESSABLE_ENTITY,
@@ -179,7 +191,7 @@ describe('WhatsappAccountService', () => {
   });
 
   describe('tenant isolation', () => {
-    it('scopes every lookup to the caller\'s tenant', async () => {
+    it("scopes every lookup to the caller's tenant", async () => {
       accounts.findOne.mockResolvedValueOnce({ id: 'acc-1', branch: null });
 
       await service.findOne(TENANT, 'acc-1');
@@ -190,7 +202,7 @@ describe('WhatsappAccountService', () => {
       });
     });
 
-    it('returns 404 for another tenant\'s account', async () => {
+    it("returns 404 for another tenant's account", async () => {
       accounts.findOne.mockResolvedValueOnce(null);
       await expect(service.findOne(TENANT, 'foreign')).rejects.toMatchObject({
         code: ErrorCode.NOT_FOUND,
@@ -210,7 +222,9 @@ describe('WhatsappAccountService', () => {
         branch: null,
       });
 
-      expect((await service.connectionStatus(TENANT, 'acc-1')).connected).toBe(true);
+      expect((await service.connectionStatus(TENANT, 'acc-1')).connected).toBe(
+        true,
+      );
     });
 
     it('reports EXPIRED (not connected) once the token expiry has passed', async () => {
@@ -241,7 +255,9 @@ describe('WhatsappAccountService', () => {
         branch: null,
       });
 
-      expect((await service.connectionStatus(TENANT, 'acc-1')).connected).toBe(false);
+      expect((await service.connectionStatus(TENANT, 'acc-1')).connected).toBe(
+        false,
+      );
     });
   });
 
@@ -300,11 +316,13 @@ describe('WhatsappAccountService', () => {
       );
     });
 
-    it('is tenant-scoped — another tenant\'s account is a 404', async () => {
+    it("is tenant-scoped — another tenant's account is a 404", async () => {
       accounts.findOne.mockResolvedValueOnce(null);
-      await expect(service.disconnect(TENANT, 'foreign')).rejects.toMatchObject({
-        code: ErrorCode.NOT_FOUND,
-      });
+      await expect(service.disconnect(TENANT, 'foreign')).rejects.toMatchObject(
+        {
+          code: ErrorCode.NOT_FOUND,
+        },
+      );
     });
 
     it('is idempotent for an already-disconnected account', async () => {
@@ -335,7 +353,10 @@ describe('WhatsappAccountService', () => {
         { id: 'acc-1', branch: null, access_token: 'enc:v1:secret' },
       ]);
 
-      const [view] = (await service.findEligible(TENANT)) as Record<string, unknown>[];
+      const [view] = (await service.findEligible(TENANT)) as Record<
+        string,
+        unknown
+      >[];
 
       expect(view.access_token).toBeUndefined();
       expect(view.hasCredentials).toBe(true);
@@ -368,7 +389,7 @@ describe('WhatsappAccountService', () => {
       expect(accounts.remove).not.toHaveBeenCalled();
     });
 
-    it('is tenant-scoped — another tenant\'s account is a 404, never removed', async () => {
+    it("is tenant-scoped — another tenant's account is a 404, never removed", async () => {
       accounts.findOne.mockResolvedValueOnce(null);
 
       await expect(service.remove(TENANT, 'foreign')).rejects.toMatchObject({

@@ -8,6 +8,8 @@ import {
   WhatsappSendJob,
   WhatsappCoexistenceSyncJob,
   WhatsappDlqJob,
+  WhatsappTemplateBulkSubmitJob,
+  WhatsappTemplateSyncJob,
 } from '../../queue/job-data.interface';
 import { runInTenantContext } from '../../queue/tenant-context.runner';
 import { validateJobPayload } from '../../queue/job-payload-validator';
@@ -22,6 +24,8 @@ import { WhatsappExecutionService } from '../../modules/whatsapp/whatsapp-execut
 import { SendTemplateMessageDto } from '../../modules/whatsapp/dto/send-template-message.dto';
 import { WHATSAPP_DELIVERY_STATUS } from '../../modules/whatsapp/whatsapp.constants';
 import { WhatsappCoexistenceSyncService } from '../../modules/whatsapp/meta/whatsapp-coexistence-sync.service';
+import { WhatsappTemplateBulkJobService } from '../../modules/whatsapp/template-library/template-bulk-job.service';
+import { WhatsappTemplateReconcileService } from '../../modules/whatsapp/meta/whatsapp-template-reconcile.service';
 import { classifyMetaFailure } from '../../modules/notifications/meta-error-classification';
 
 /**
@@ -52,13 +56,44 @@ export class WhatsappProcessor extends WorkerHost {
     private readonly authz: WorkerAuthorizationService,
     private readonly queue: QueueService,
     private readonly coexistenceSync: WhatsappCoexistenceSyncService,
+    private readonly templateBulk: WhatsappTemplateBulkJobService,
+    private readonly templateReconcile: WhatsappTemplateReconcileService,
   ) {
     super();
   }
 
-  async process(job: Job<WhatsappSendJob | WhatsappCoexistenceSyncJob>) {
+  async process(
+    job: Job<
+      | WhatsappSendJob
+      | WhatsappCoexistenceSyncJob
+      | WhatsappTemplateBulkSubmitJob
+    >,
+  ) {
     const data = job.data;
     validateJobPayload(job.name, data);
+
+    if (job.name === JOB.WHATSAPP_TEMPLATE_RECONCILE) {
+      return runInTenantContext(this.ctx, this.authz, job.name, data, () =>
+        this.templateReconcile.fanOut(),
+      );
+    }
+
+    if (job.name === JOB.WHATSAPP_TEMPLATE_SYNC) {
+      const sync = data as WhatsappTemplateSyncJob;
+      return runInTenantContext(this.ctx, this.authz, job.name, sync, () =>
+        this.templateReconcile.syncOne(sync.tenantId, sync.accountId),
+      );
+    }
+
+    if (job.name === JOB.WHATSAPP_TEMPLATE_BULK_SUBMIT) {
+      const bulk = data as WhatsappTemplateBulkSubmitJob;
+      this.logger.log(
+        `[cid=${bulk.correlationId ?? '-'}] ${job.name} tenant=${bulk.tenantId} run=${bulk.bulkJobId} attempt=${job.attemptsMade + 1}`,
+      );
+      return runInTenantContext(this.ctx, this.authz, job.name, bulk, () =>
+        this.templateBulk.runSlice(bulk.tenantId, bulk.bulkJobId),
+      );
+    }
 
     if (job.name === JOB.WHATSAPP_COEXISTENCE_SYNC) {
       const syncData = data as WhatsappCoexistenceSyncJob;
@@ -140,10 +175,27 @@ export class WhatsappProcessor extends WorkerHost {
     const permanent = err instanceof UnrecoverableError;
     if (!exhausted && !permanent) return;
 
+    // A bulk-submit run the worker gave up on is STOPPED (resumable), never
+    // left "running" — that would block every later run on its WABA.
+    if (job.name === JOB.WHATSAPP_TEMPLATE_BULK_SUBMIT) {
+      const bulk = job.data as unknown as WhatsappTemplateBulkSubmitJob;
+      await this.templateBulk
+        .markWorkerFailed(bulk.tenantId, bulk.bulkJobId)
+        .catch((e) =>
+          this.logger.error(
+            `markWorkerFailed failed: ${(e as Error)?.message}`,
+          ),
+        );
+    }
+
     // The retries parked the claimed row back in QUEUED; settle it now.
     if (data.logId && job.name !== JOB.WHATSAPP_COEXISTENCE_SYNC) {
       await this.exec
-        .failQueuedSend(data.tenantId, data.logId, err?.message ?? 'send failed')
+        .failQueuedSend(
+          data.tenantId,
+          data.logId,
+          err?.message ?? 'send failed',
+        )
         .catch((e) =>
           this.logger.error(`failQueuedSend failed: ${(e as Error)?.message}`),
         );

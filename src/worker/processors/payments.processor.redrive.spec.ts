@@ -139,7 +139,13 @@ describe('PaymentsProcessor — exhausted payments.outcome re-drive (FIN-X1)', (
       new Error('transient'),
     );
     processor.onFailed(
-      { name: JOB.PAYMENTS_RECONCILE, id: 'j4', attemptsMade: 5, opts: { attempts: 5 }, data: {} } as any,
+      {
+        name: JOB.PAYMENTS_RECONCILE,
+        id: 'j4',
+        attemptsMade: 5,
+        opts: { attempts: 5 },
+        data: {},
+      } as any,
       new Error('x'),
     );
     await flush();

@@ -1,4 +1,7 @@
-import { WHATSAPP_TEMPLATE_STATUS, WhatsappTemplateStatus } from './whatsapp.constants';
+import {
+  WHATSAPP_TEMPLATE_STATUS,
+  WhatsappTemplateStatus,
+} from './whatsapp.constants';
 
 /**
  * Meta's template review statuses → our local vocabulary.
@@ -54,7 +57,10 @@ export function mapMetaTemplateStatus(
  * must NOT move the stored status: FLAGGED is a quality warning on a template
  * that is still APPROVED; UNARCHIVED/DELETED are handled by the caller.
  */
-export const TEMPLATE_EVENTS_WITHOUT_STATUS_CHANGE = new Set(['FLAGGED', 'UNARCHIVED']);
+export const TEMPLATE_EVENTS_WITHOUT_STATUS_CHANGE = new Set([
+  'FLAGGED',
+  'UNARCHIVED',
+]);
 
 /**
  * Meta's `rejected_reason` / webhook `reason` carries the literal string `NONE`

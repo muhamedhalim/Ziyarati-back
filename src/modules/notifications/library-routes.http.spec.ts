@@ -9,6 +9,7 @@ import { NotificationRuleLibraryService } from './rule-library/rule-library.serv
 import { WhatsappTemplateController } from '../whatsapp/whatsapp-template.controller';
 import { WhatsappTemplateService } from '../whatsapp/whatsapp-template.service';
 import { WhatsappTemplateLibraryService } from '../whatsapp/template-library/template-library.service';
+import { WhatsappTemplateBulkJobService } from '../whatsapp/template-library/template-bulk-job.service';
 import { WhatsappExecutionService } from '../whatsapp/whatsapp-execution.service';
 import { TenantContextService } from '../../core/tenant-context/tenant-context.service';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -41,6 +42,7 @@ describe('library routes are not captured by `:id`', () => {
         { provide: NotificationRuleLibraryService, useValue: ruleLibrary },
         { provide: WhatsappTemplateService, useValue: templates },
         { provide: WhatsappTemplateLibraryService, useValue: templateLibrary },
+        { provide: WhatsappTemplateBulkJobService, useValue: {} },
         { provide: WhatsappExecutionService, useValue: {} },
         {
           provide: TenantContextService,

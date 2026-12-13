@@ -1,4 +1,10 @@
-import { IsArray, IsIn, IsOptional, ValidateNested, ArrayMaxSize } from 'class-validator';
+import {
+  IsArray,
+  IsIn,
+  IsOptional,
+  ValidateNested,
+  ArrayMaxSize,
+} from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 

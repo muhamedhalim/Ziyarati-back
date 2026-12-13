@@ -20,6 +20,10 @@ import { WhatsappTemplateService } from './whatsapp-template.service';
 import { WhatsappMessagingService } from './whatsapp-messaging.service';
 import { WhatsappMessageRouter } from './routing/whatsapp-message.router';
 import { SendTemplateMessageDto } from './dto/send-template-message.dto';
+import {
+  assertTemplateOnSenderWaba,
+  templateWabaId,
+} from './template-waba.util';
 import { UsageService } from '../subscription-billing/usage.service';
 import { USAGE_METRIC } from '../subscription-billing/usage-metric';
 import { SubscriptionService } from '../subscription-billing/subscription.service';
@@ -185,16 +189,10 @@ export class WhatsappExecutionService {
     // account/template/recipient (fail fast on a genuinely new send).
     await this.subscriptions.assertBillableActionAllowed(tenantId);
 
-    const account = await this.router.resolveForSend(tenantId, {
-      accountId: dto.accountId,
-      branchId: dto.branchId,
-    });
-    // The sender's WABA is passed so a template can never go out through a
-    // number on a different WhatsApp Business Account than the one it lives on.
-    const template = await this.templates.getSendableTemplate(
+    const { account, template } = await this.resolveSenderForTemplate(
       tenantId,
       templateId,
-      account.wabaId,
+      dto,
     );
     const recipient = await this.resolveRecipient(tenantId, dto);
 
@@ -575,7 +573,9 @@ export class WhatsappExecutionService {
         .update(NotificationLog)
         .set({
           status: WHATSAPP_DELIVERY_STATUS.FAILED,
-          error_message: scrubFailureReason((err as Error)?.message ?? 'refused'),
+          error_message: scrubFailureReason(
+            (err as Error)?.message ?? 'refused',
+          ),
         })
         .where(
           'id = :logId AND "tenantId" = :tenantId AND status = :sending AND send_attempted = false',
@@ -707,15 +707,25 @@ export class WhatsappExecutionService {
     tenantId: string,
     channel: string,
     sourceRef: string,
+    // QUEUED: the row is then handed to `sendTemplateMessage(..., { logId })`,
+    // whose own atomic claim (QUEUED -> SENDING) is the at-most-once guard —
+    // the workflow's TEMPLATE path. SENDING (default): the caller sends itself
+    // and finalises via `finalizeBySourceRef` — the free-form session path.
+    initialStatus:
+      | typeof WHATSAPP_DELIVERY_STATUS.SENDING
+      | typeof WHATSAPP_DELIVERY_STATUS.QUEUED = WHATSAPP_DELIVERY_STATUS.SENDING,
   ): Promise<{ claimed: boolean; log: NotificationLog }> {
     try {
       const log = await this.logs.save(
         this.logs.create({
           tenant: { id: tenantId } as Tenant,
           channel,
-          status: WHATSAPP_DELIVERY_STATUS.SENDING,
+          status: initialStatus,
           source_ref: sourceRef,
-          claimed_at: new Date(),
+          claimed_at:
+            initialStatus === WHATSAPP_DELIVERY_STATUS.SENDING
+              ? new Date()
+              : undefined,
         }),
       );
       return { claimed: true, log };
@@ -726,6 +736,39 @@ export class WhatsappExecutionService {
       }
       throw err;
     }
+  }
+
+  /**
+   * A `sendTemplateMessage` call on a claimed row THREW before reaching Meta (a
+   * refusal: missing variable, opt-out, quota...). Settles the row as FAILED so
+   * it is neither left SENDING until the stale window nor re-sent by a retry.
+   * Guarded: only a row whose provider call never started moves — a row Meta may
+   * have seen (`send_attempted`) or one already SENT / UNCERTAIN is untouched.
+   */
+  async failUnsentClaim(
+    tenantId: string,
+    logId: string,
+    reason: string,
+  ): Promise<void> {
+    await this.logs
+      .createQueryBuilder()
+      .update(NotificationLog)
+      .set({
+        status: WHATSAPP_DELIVERY_STATUS.FAILED,
+        error_message: scrubFailureReason(reason),
+      })
+      .where(
+        'id = :logId AND "tenantId" = :tenantId AND status IN (:...open) AND send_attempted = false',
+        {
+          logId,
+          tenantId,
+          open: [
+            WHATSAPP_DELIVERY_STATUS.QUEUED,
+            WHATSAPP_DELIVERY_STATUS.SENDING,
+          ],
+        },
+      )
+      .execute();
   }
 
   /** Finalizes a row claimed via `claimBySourceRef` — same row, no second insert. */
@@ -746,6 +789,32 @@ export class WhatsappExecutionService {
   }
 
   /**
+   * Template first, sender second (audit R4 / G5). The sender is routed ONTO
+   * the template's WABA — an explicit `accountId` still wins and is then held
+   * to the rule — and the WABA rule is asserted unconditionally. So a
+   * notification or workflow bound to the copy approved on WABA B leaves from
+   * the clinic's number on WABA B instead of failing against the default
+   * number on WABA A, and nothing can leave from a number on another WABA.
+   */
+  private async resolveSenderForTemplate(
+    tenantId: string,
+    templateId: string,
+    dto: Pick<SendTemplateMessageDto, 'accountId' | 'branchId'>,
+  ) {
+    const template = await this.templates.getSendableTemplate(
+      tenantId,
+      templateId,
+    );
+    const account = await this.router.resolveForSend(tenantId, {
+      accountId: dto.accountId,
+      branchId: dto.branchId,
+      wabaId: templateWabaId(template),
+    });
+    assertTemplateOnSenderWaba(template, account.wabaId);
+    return { account, template };
+  }
+
+  /**
    * Queues a template message for future send (status QUEUED). Queue-ready seam:
    * a BullMQ delayed job would carry the send params; here we validate and
    * record the QUEUED log so it is auditable.
@@ -762,15 +831,7 @@ export class WhatsappExecutionService {
     }
     // Validate routing + template + recipient up front so scheduling fails fast
     // (the actual account is re-resolved by the worker at send time).
-    const scheduledAccount = await this.router.resolveForSend(tenantId, {
-      accountId: dto.accountId,
-      branchId: dto.branchId,
-    });
-    await this.templates.getSendableTemplate(
-      tenantId,
-      templateId,
-      scheduledAccount.wabaId,
-    );
+    await this.resolveSenderForTemplate(tenantId, templateId, dto);
     const recipient = await this.resolveRecipient(tenantId, dto);
 
     const log = await this.recordLog(
@@ -786,7 +847,10 @@ export class WhatsappExecutionService {
     // jobId (gap-closure pass — see docs/CACHING_QUEUES_AUDIT.md §0.8.11) are
     // what let the worker claim this exact row atomically — this queue
     // previously had NEITHER a jobId NOR any DB-level dedupe.
-    const delay = Math.max(0, parsePlatformInstant(dto.scheduledAt).getTime() - Date.now());
+    const delay = Math.max(
+      0,
+      parsePlatformInstant(dto.scheduledAt).getTime() - Date.now(),
+    );
     await this.queue.enqueueWhatsappSend(
       {
         tenantId,

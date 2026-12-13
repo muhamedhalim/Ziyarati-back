@@ -279,6 +279,15 @@ export class ScheduleRegistrarService
         { tenantId: null },
         '50 3 * * *',
       );
+      // WhatsApp template reconciliation with Meta (webhook-loss recovery) —
+      // 01:40 UTC daily (04:40 Riyadh, outside clinic hours). Fans out one
+      // staggered tenant-scoped sync job per connected WABA; GETs only.
+      await this.queue.addRepeatable(
+        QUEUE.WHATSAPP_OUTBOUND,
+        JOB.WHATSAPP_TEMPLATE_RECONCILE,
+        { tenantId: null },
+        '40 1 * * *',
+      );
       // Campaign dead-letter recovery sweep (FND-020) — every 5 minutes.
       // Lock-guarded in CampaignDlqRecoveryProcessor, mirrors the integration
       // recovery sweep above exactly. A dead-lettered recipient whose DLQ

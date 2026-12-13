@@ -49,7 +49,8 @@ export class WhatsappAnalyticsService {
       (byStatus[WHATSAPP_DELIVERY_STATUS.READ] ?? 0);
     const read = byStatus[WHATSAPP_DELIVERY_STATUS.READ] ?? 0;
     const failed = byStatus[WHATSAPP_DELIVERY_STATUS.FAILED] ?? 0;
-    const rate = (n: number) => (total === 0 ? 0 : +((n / total) * 100).toFixed(2));
+    const rate = (n: number) =>
+      total === 0 ? 0 : +((n / total) * 100).toFixed(2);
 
     return {
       tenantId,
@@ -65,22 +66,48 @@ export class WhatsappAnalyticsService {
   }
 
   /** Per-template performance (counts + delivered/failed) for the tenant. */
-  async templatePerformance(tenantId: string, filter: WhatsappAnalyticsFilterDto) {
+  async templatePerformance(
+    tenantId: string,
+    filter: WhatsappAnalyticsFilterDto,
+  ) {
     const rows = await this.scopedLogs(tenantId, filter)
       .select('l.template_id', 'templateId')
       .addSelect('l.status', 'status')
       .addSelect('COUNT(*)', 'count')
       .groupBy('l.template_id')
       .addGroupBy('l.status')
-      .getRawMany<{ templateId: string | null; status: string | null; count: string }>();
+      .getRawMany<{
+        templateId: string | null;
+        status: string | null;
+        count: string;
+      }>();
 
-    const map = new Map<string, { templateId: string; total: number; delivered: number; failed: number; read: number }>();
+    const map = new Map<
+      string,
+      {
+        templateId: string;
+        total: number;
+        delivered: number;
+        failed: number;
+        read: number;
+      }
+    >();
     for (const r of rows) {
       const key = r.templateId ?? 'unknown';
-      const entry = map.get(key) ?? { templateId: key, total: 0, delivered: 0, failed: 0, read: 0 };
+      const entry = map.get(key) ?? {
+        templateId: key,
+        total: 0,
+        delivered: 0,
+        failed: 0,
+        read: 0,
+      };
       const c = Number(r.count);
       entry.total += c;
-      if (r.status === WHATSAPP_DELIVERY_STATUS.DELIVERED || r.status === WHATSAPP_DELIVERY_STATUS.READ) entry.delivered += c;
+      if (
+        r.status === WHATSAPP_DELIVERY_STATUS.DELIVERED ||
+        r.status === WHATSAPP_DELIVERY_STATUS.READ
+      )
+        entry.delivered += c;
       if (r.status === WHATSAPP_DELIVERY_STATUS.READ) entry.read += c;
       if (r.status === WHATSAPP_DELIVERY_STATUS.FAILED) entry.failed += c;
       map.set(key, entry);
@@ -89,7 +116,11 @@ export class WhatsappAnalyticsService {
   }
 
   /** Top contacts by message volume (engagement). */
-  async engagement(tenantId: string, filter: WhatsappAnalyticsFilterDto, limit = 20) {
+  async engagement(
+    tenantId: string,
+    filter: WhatsappAnalyticsFilterDto,
+    limit = 20,
+  ) {
     const rows = await this.scopedLogs(tenantId, filter)
       .select('l.recipient_type', 'recipientType')
       .addSelect('l.recipient_id', 'recipientId')
@@ -99,7 +130,11 @@ export class WhatsappAnalyticsService {
       .addGroupBy('l.recipient_id')
       .orderBy('COUNT(*)', 'DESC')
       .limit(limit)
-      .getRawMany<{ recipientType: string; recipientId: string; count: string }>();
+      .getRawMany<{
+        recipientType: string;
+        recipientId: string;
+        count: string;
+      }>();
 
     return {
       tenantId,
@@ -139,9 +174,16 @@ export class WhatsappAnalyticsService {
       .leftJoin('l.tenant', 'tenant')
       .where('tenant.id = :tenantId', { tenantId })
       .andWhere('l.channel = :channel', { channel: WHATSAPP_CHANNEL });
-    if (filter.templateId) qb.andWhere('l.template_id = :tid', { tid: filter.templateId });
-    if (filter.from) qb.andWhere('l.created_at >= :from', { from: parsePlatformInstant(filter.from) });
-    if (filter.to) qb.andWhere('l.created_at < :to', { to: parsePlatformInstant(filter.to) });
+    if (filter.templateId)
+      qb.andWhere('l.template_id = :tid', { tid: filter.templateId });
+    if (filter.from)
+      qb.andWhere('l.created_at >= :from', {
+        from: parsePlatformInstant(filter.from),
+      });
+    if (filter.to)
+      qb.andWhere('l.created_at < :to', {
+        to: parsePlatformInstant(filter.to),
+      });
     return qb;
   }
 }

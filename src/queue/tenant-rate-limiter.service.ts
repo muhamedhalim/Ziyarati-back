@@ -63,7 +63,6 @@ export type RateLimitDecision =
  */
 @Injectable()
 export class TenantRateLimiterService {
-
   // KEYS: [bucket, dailyCounter, monthlyCounter]
   // ARGV: [capacity, refillPerSec, nowMs, dailyCap, monthlyCap, dailyTtl, monthlyTtl]
   private static readonly SCRIPT = `

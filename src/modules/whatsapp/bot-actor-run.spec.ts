@@ -1,7 +1,11 @@
 import { runAsBotActor } from './bot-actor-run';
 
 describe('runAsBotActor', () => {
-  const bot = { id: 'bot-1', tenantId: 't1', permissions: ['appointments.create'] } as never;
+  const bot = {
+    id: 'bot-1',
+    tenantId: 't1',
+    permissions: ['appointments.create'],
+  } as never;
 
   function build() {
     const order: string[] = [];
@@ -27,7 +31,9 @@ describe('runAsBotActor', () => {
       order.push('fn');
       return 'done';
     });
-    await expect(runAsBotActor(botActor as never, tenantContext as never, 't1', fn)).resolves.toBe('done');
+    await expect(
+      runAsBotActor(botActor as never, tenantContext as never, 't1', fn),
+    ).resolves.toBe('done');
     expect(order).toEqual(['ensure:t1', 'run', 'setPrincipal', 'fn']);
     expect(tenantContext.setPrincipal).toHaveBeenCalledWith(bot);
     expect(fn).toHaveBeenCalledWith(bot);
@@ -36,7 +42,9 @@ describe('runAsBotActor', () => {
   it('never sets a principal when the bot cannot be resolved', async () => {
     const { botActor, tenantContext } = build();
     botActor.ensureBotActor.mockRejectedValueOnce(new Error('no bot'));
-    await expect(runAsBotActor(botActor as never, tenantContext as never, 't1', jest.fn())).rejects.toThrow('no bot');
+    await expect(
+      runAsBotActor(botActor as never, tenantContext as never, 't1', jest.fn()),
+    ).rejects.toThrow('no bot');
     expect(tenantContext.run).not.toHaveBeenCalled();
     expect(tenantContext.setPrincipal).not.toHaveBeenCalled();
   });
@@ -44,9 +52,14 @@ describe('runAsBotActor', () => {
   it('propagates an error thrown by fn', async () => {
     const { botActor, tenantContext } = build();
     await expect(
-      runAsBotActor(botActor as never, tenantContext as never, 't1', async () => {
-        throw new Error('slot taken');
-      }),
+      runAsBotActor(
+        botActor as never,
+        tenantContext as never,
+        't1',
+        async () => {
+          throw new Error('slot taken');
+        },
+      ),
     ).rejects.toThrow('slot taken');
   });
 });

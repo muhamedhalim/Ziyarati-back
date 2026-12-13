@@ -1,32 +1,5 @@
 /**
  * The platform's DEFAULT system prompt for a turn that has no agent-supplied one.
- *
- * WHY THIS EXISTS. `AiPromptBudgetService.build()` only emits a `system` message
- * when it is given one, and the only source was `agent?.system_prompt`. Agents
- * are Admin-managed platform config that most tenants never have (and the public
- * widget's discovery tenant never has), so those turns reached the model with
- * NOTHING but the user's question and the tool schemas. With no instructions at
- * all, the model followed the only guidance in the prompt — the tool
- * descriptions — and answered a clinic-information question by calling
- * `list_cities`, ignoring the retrieved `<knowledge>` block entirely.
- *
- * PLATFORM-OWNED, NOT CLINIC-SELECTABLE. These are code constants, deliberately
- * NOT rows in `ai_prompts`: agents, models and prompts are Admin-controlled
- * platform configuration, and the clinic owner has no surface that selects one
- * (see `AiSections.no-agent-selection.test.ts`). An agent's own
- * `system_prompt`, when one is provisioned, is added ON TOP of these (F-12,
- * `composeClinicInstructions` at the bottom of this file) — it no longer
- * replaces them.
- *
- * The `<knowledge>` tag named here is the exact wrapper `AiPromptBudgetService`
- * puts retrieved RAG chunks in — keep the two in step.
- *
- * SIZE IS A CORRECTNESS CONSTRAINT, not a style preference. `build()` truncates
- * the system message at `AI_PROMPT_SYSTEM_TOKENS` (default 2000) and cuts from
- * the END — so an over-long prompt does not degrade gracefully, it silently
- * drops whatever guidance happens to be last. `default-system-prompt.spec.ts`
- * asserts both prompts stay clear of that ceiling; if you add a section here,
- * take the space from somewhere else rather than raising the budget.
  */
 
 import { AI_DIRECTIVE_LIMITS } from '../ai.constants';

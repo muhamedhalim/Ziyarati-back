@@ -6,6 +6,7 @@ import { WhatsappWebhookService } from './whatsapp-webhook.service';
 import { WebhookSignatureVerifier } from './webhooks/webhook-signature.verifier';
 import { WhatsappInboundAiService } from './whatsapp-inbound-ai.service';
 import { WhatsappCoexistenceEchoService } from './meta/whatsapp-coexistence-echo.service';
+import { WhatsappAccountUpdateService } from './meta/whatsapp-account-update.service';
 import { WhatsappTemplateSyncService } from './meta/whatsapp-template-sync.service';
 import { MetaConfig } from './meta/meta.config';
 import { WhatsappWebhook } from '../../entities/WhatsApp/WhatsappWebhook';
@@ -121,7 +122,13 @@ const syncConfirmationBody = (
 
 /** Meta's `message_template_status_update` — `entry.time`, no message timestamp. */
 const templateStatusBody = (
-  over: { time?: number; event?: string; reason?: string; templateId?: number | string; waba?: string } = {},
+  over: {
+    time?: number;
+    event?: string;
+    reason?: string;
+    templateId?: number | string;
+    waba?: string;
+  } = {},
 ) => ({
   object: 'whatsapp_business_account',
   entry: [
@@ -146,7 +153,11 @@ const templateStatusBody = (
 
 describe('WhatsappWebhookService', () => {
   let service: WhatsappWebhookService;
-  let templateSync: { tenantsForTemplate: jest.Mock; applyWebhookEvent: jest.Mock };
+  let templateSync: {
+    tenantsForTemplate: jest.Mock;
+    applyWebhookEvent: jest.Mock;
+  };
+  let accountUpdates: { apply: jest.Mock };
   let webhooks: MockRepository;
   let accounts: MockRepository;
   let metrics: { recordWhatsappInboundEvent: jest.Mock };
@@ -155,7 +166,10 @@ describe('WhatsappWebhookService', () => {
   let coexistenceEcho: { handleEchoes: jest.Mock };
   let notifDelivery: { recordDelivery: jest.Mock };
   let recipientDelivery: { recordDelivery: jest.Mock };
-  let queue: { enqueueWhatsappWebhook: jest.Mock; retryWhatsappWebhook: jest.Mock };
+  let queue: {
+    enqueueWhatsappWebhook: jest.Mock;
+    retryWhatsappWebhook: jest.Mock;
+  };
   let messages: MockRepository;
   let messageStatus: {
     markDelivered: jest.Mock;
@@ -192,7 +206,12 @@ describe('WhatsappWebhookService', () => {
     };
     templateSync = {
       tenantsForTemplate: jest.fn().mockResolvedValue([TENANT]),
-      applyWebhookEvent: jest.fn().mockResolvedValue({ applied: true, rows: 1 }),
+      applyWebhookEvent: jest
+        .fn()
+        .mockResolvedValue({ applied: true, rows: 1 }),
+    };
+    accountUpdates = {
+      apply: jest.fn().mockResolvedValue({ applied: true, rows: 1 }),
     };
     messages = createMockRepository();
     messages.findOne.mockResolvedValue(null); // default: no matching conversation message
@@ -218,6 +237,7 @@ describe('WhatsappWebhookService', () => {
         { provide: TenantContextService, useValue: new TenantContextService() },
         { provide: MetricsService, useValue: metrics },
         { provide: WhatsappTemplateSyncService, useValue: templateSync },
+        { provide: WhatsappAccountUpdateService, useValue: accountUpdates },
         {
           provide: MetaConfig,
           useValue: new MetaConfig(
@@ -682,7 +702,10 @@ describe('WhatsappWebhookService', () => {
     let n = 0;
     beforeEach(() => {
       n = 0;
-      webhooks.save.mockImplementation(async (v: object) => ({ ...v, id: `evt-${++n}` }));
+      webhooks.save.mockImplementation(async (v: object) => ({
+        ...v,
+        id: `evt-${++n}`,
+      }));
     });
 
     it('a live message batched BEHIND a stale backlog item is stored and processed', async () => {
@@ -692,14 +715,20 @@ describe('WhatsappWebhookService', () => {
         'sha256=ok',
       );
 
-      expect(webhooks.create.mock.calls.map((c) => c[0].idempotency_key)).toEqual(['message:w.live']);
+      expect(
+        webhooks.create.mock.calls.map((c) => c[0].idempotency_key),
+      ).toEqual(['message:w.live']);
       expect(queue.enqueueWhatsappWebhook).toHaveBeenCalledTimes(1);
       expect(res).toEqual({ accepted: true, id: 'evt-1', skipped: 1 });
     });
 
     it('an all-stale POST is acknowledged (no 401 for Meta to retry) and stores nothing', async () => {
       await expect(
-        service.ingest(post(change('w.a', 9 * DAY), change('w.b', 30 * DAY)) as never, RAW, 'sha256=ok'),
+        service.ingest(
+          post(change('w.a', 9 * DAY), change('w.b', 30 * DAY)) as never,
+          RAW,
+          'sha256=ok',
+        ),
       ).resolves.toEqual({ accepted: false, skipped: 2 });
       expect(webhooks.save).not.toHaveBeenCalled();
       expect(queue.enqueueWhatsappWebhook).not.toHaveBeenCalled();
@@ -707,20 +736,32 @@ describe('WhatsappWebhookService', () => {
 
     it('a future-dated unit is never stored either', async () => {
       await expect(
-        service.ingest(post(change('w.f', -9 * DAY)) as never, RAW, 'sha256=ok'),
+        service.ingest(
+          post(change('w.f', -9 * DAY)) as never,
+          RAW,
+          'sha256=ok',
+        ),
       ).resolves.toEqual({ accepted: false, skipped: 1 });
       expect(webhooks.save).not.toHaveBeenCalled();
     });
 
     it('a message 6 days old is still inside the window and stored (Meta retries for 7 days)', async () => {
-      await service.ingest(post(change('w.six', 6 * DAY)) as never, RAW, 'sha256=ok');
+      await service.ingest(
+        post(change('w.six', 6 * DAY)) as never,
+        RAW,
+        'sha256=ok',
+      );
       expect(webhooks.save).toHaveBeenCalledTimes(1);
     });
 
     it('an invalid signature is still refused with 401 before any freshness verdict', async () => {
       verifier.verify.mockReturnValueOnce(false);
       await expect(
-        service.ingest(post(change('w.x', 30 * DAY)) as never, RAW, 'sha256=bad'),
+        service.ingest(
+          post(change('w.x', 30 * DAY)) as never,
+          RAW,
+          'sha256=bad',
+        ),
       ).rejects.toMatchObject({ code: ErrorCode.UNAUTHORIZED });
     });
   });
@@ -810,11 +851,13 @@ describe('WhatsappWebhookService', () => {
       it('a young job with an unknown wamid is NOT marked processed and asks for a retry', async () => {
         unknownStatus();
         const res = await service.processEvent('evt-u', { jobAgeMs: 1000 });
-        expect(res).toMatchObject({ processed: false, reason: 'status-not-linked' });
-        expect(webhooks.update).not.toHaveBeenCalledWith(
-          expect.anything(),
-          { processed: true },
-        );
+        expect(res).toMatchObject({
+          processed: false,
+          reason: 'status-not-linked',
+        });
+        expect(webhooks.update).not.toHaveBeenCalledWith(expect.anything(), {
+          processed: true,
+        });
       });
 
       it('after the grace period the event is marked processed (not retried forever)', async () => {
@@ -852,7 +895,11 @@ describe('WhatsappWebhookService', () => {
       expect(notifDelivery.recordDelivery).toHaveBeenCalledWith(
         'wamid.11',
         DELIVERY_STATUS.FAILED,
-        { tenantId: TENANT, errorCode: 131026, errorTitle: 'Message undeliverable' },
+        {
+          tenantId: TENANT,
+          errorCode: 131026,
+          errorTitle: 'Message undeliverable',
+        },
       );
     });
 
@@ -1230,6 +1277,181 @@ describe('WhatsappWebhookService', () => {
 
   // ─────────────────── template lifecycle webhooks (Meta) ───────────────────
 
+  describe('template quality / components and account_update webhooks (Phase 4)', () => {
+    const now = () => Math.floor(Date.now() / 1000);
+    const body = (
+      field: string,
+      value: Record<string, unknown>,
+      time = now(),
+    ) => ({
+      object: 'whatsapp_business_account',
+      entry: [{ id: 'waba-1', time, changes: [{ field, value }] }],
+    });
+
+    it('stores a quality update (entry.time is its signed timestamp) keyed on the new score', async () => {
+      const b = body('message_template_quality_update', {
+        message_template_id: 77,
+        previous_quality_score: 'GREEN',
+        new_quality_score: 'YELLOW',
+      });
+      await expect(
+        service.ingest(b as never, RAW, 'sha256=ok'),
+      ).resolves.toMatchObject({
+        accepted: true,
+      });
+      expect(webhooks.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event_type: 'message_template_quality_update',
+          idempotency_key: `tpl:message_template_quality_update:77:YELLOW:${b.entry[0].time}`,
+          tenant: { id: TENANT },
+        }),
+      );
+    });
+
+    it('parses quality, components, impending category and pause info for the worker', async () => {
+      const t = 1_760_000_000;
+      const cases: Array<
+        [string, Record<string, unknown>, Record<string, unknown>]
+      > = [
+        [
+          'message_template_quality_update',
+          { message_template_id: 5, new_quality_score: 'red' },
+          { qualityScore: 'RED' },
+        ],
+        [
+          'message_template_components_update',
+          {
+            message_template_id: 5,
+            message_template_element: 'Hello {{1}}',
+            message_template_footer: 'Bye',
+          },
+          {
+            componentTexts: {
+              body: 'Hello {{1}}',
+              header: undefined,
+              footer: 'Bye',
+            },
+          },
+        ],
+        [
+          'template_category_update',
+          {
+            message_template_id: 5,
+            new_category: 'UTILITY',
+            correct_category: 'MARKETING',
+            category_update_timestamp: t + 86400,
+          },
+          {
+            impendingCategoryChange: true,
+            category: 'UTILITY',
+            correctCategory: 'MARKETING',
+            categoryUpdateAt: t + 86400,
+          },
+        ],
+        [
+          'message_template_status_update',
+          {
+            message_template_id: 5,
+            event: 'PAUSED',
+            reason: 'NONE',
+            other_info: {
+              title: 'FIRST_PAUSE',
+              description: 'Paused for 3 hours',
+            },
+          },
+          { event: 'PAUSED', statusDetail: 'FIRST_PAUSE: Paused for 3 hours' },
+        ],
+      ];
+      for (const [field, value, expected] of cases) {
+        templateSync.applyWebhookEvent.mockClear();
+        webhooks.findOne.mockResolvedValueOnce({
+          id: 'evt-1',
+          processed: false,
+          event_type: field,
+          tenant: { id: TENANT },
+          payload: body(field, value, t),
+        });
+        await service.processEvent('evt-1');
+        expect(templateSync.applyWebhookEvent).toHaveBeenCalledWith(
+          expect.objectContaining({ field, templateId: '5', ...expected }),
+        );
+      }
+    });
+
+    it('account_update: attributed to the ONE clinic holding the WABA, keyed for dedup, applied by the worker', async () => {
+      accounts.find.mockResolvedValueOnce([{ tenant: { id: TENANT } }]);
+      const b = body('account_update', {
+        event: 'ACCOUNT_RESTRICTION',
+        restriction_info: [
+          { restriction_type: 'RESTRICTED_BIZ_INITIATED_MESSAGING' },
+        ],
+      });
+      await expect(
+        service.ingest(b as never, RAW, 'sha256=ok'),
+      ).resolves.toMatchObject({
+        accepted: true,
+      });
+      const created = webhooks.create.mock.calls[0][0];
+      expect(created).toMatchObject({
+        event_type: 'account_update',
+        tenant: { id: TENANT },
+      });
+      expect(created.idempotency_key).toMatch(
+        new RegExp(
+          `^acct:waba-1:ACCOUNT_RESTRICTION:${b.entry[0].time}:[0-9a-f]{64}$`,
+        ),
+      );
+
+      webhooks.findOne.mockResolvedValueOnce({
+        id: 'evt-2',
+        processed: false,
+        event_type: 'account_update',
+        tenant: { id: TENANT },
+        payload: b,
+      });
+      await expect(service.processEvent('evt-2')).resolves.toEqual({
+        processed: true,
+      });
+      expect(accountUpdates.apply).toHaveBeenCalledWith(
+        TENANT,
+        expect.objectContaining({
+          wabaId: 'waba-1',
+          event: 'ACCOUNT_RESTRICTION',
+          eventTime: b.entry[0].time,
+        }),
+      );
+    });
+
+    it('account_update for a WABA two clinics hold (legacy) is stored WITHOUT a tenant — never guessed', async () => {
+      accounts.find.mockResolvedValueOnce([
+        { tenant: { id: TENANT } },
+        { tenant: { id: 'other-clinic' } },
+      ]);
+      await service.ingest(
+        body('account_update', { event: 'ACCOUNT_VIOLATION' }) as never,
+        RAW,
+        'sha256=ok',
+      );
+      expect(webhooks.create).toHaveBeenCalledWith(
+        expect.objectContaining({ tenant: undefined }),
+      );
+    });
+
+    it('an account_update replay older than the freshness window is acknowledged, never stored', async () => {
+      const res = await service.ingest(
+        body(
+          'account_update',
+          { event: 'DISABLED_UPDATE' },
+          now() - 8 * 86400,
+        ) as never,
+        RAW,
+        'sha256=ok',
+      );
+      expect(res).toEqual({ accepted: false, skipped: 1 });
+      expect(webhooks.save).not.toHaveBeenCalled();
+    });
+  });
+
   describe('template status webhooks', () => {
     it('accepts a template event whose only timestamp is entry.time (not 401 as "no verifiable timestamp")', async () => {
       const res = await service.ingest(templateStatusBody(), RAW, 'sha256=ok');
@@ -1244,8 +1466,15 @@ describe('WhatsappWebhookService', () => {
     });
 
     it('attributes the event to the tenant that owns that (waba, template) — not to a phone number', async () => {
-      await service.ingest(templateStatusBody({ waba: 'waba-9', templateId: 4242 }), RAW, 'sha256=ok');
-      expect(templateSync.tenantsForTemplate).toHaveBeenCalledWith('waba-9', '4242');
+      await service.ingest(
+        templateStatusBody({ waba: 'waba-9', templateId: 4242 }),
+        RAW,
+        'sha256=ok',
+      );
+      expect(templateSync.tenantsForTemplate).toHaveBeenCalledWith(
+        'waba-9',
+        '4242',
+      );
       expect(accounts.findOne).not.toHaveBeenCalled();
       expect(webhooks.create).toHaveBeenCalledWith(
         expect.objectContaining({ tenant: { id: TENANT } }),
@@ -1255,11 +1484,17 @@ describe('WhatsappWebhookService', () => {
     it('stores an event for a template nobody owns WITHOUT a tenant (never guessed)', async () => {
       templateSync.tenantsForTemplate.mockResolvedValueOnce([]);
       await service.ingest(templateStatusBody(), RAW, 'sha256=ok');
-      expect(webhooks.create).toHaveBeenCalledWith(expect.objectContaining({ tenant: undefined }));
+      expect(webhooks.create).toHaveBeenCalledWith(
+        expect.objectContaining({ tenant: undefined }),
+      );
     });
 
     it('keys idempotency on field + template + event + time, so a redelivery dedupes', async () => {
-      const body = templateStatusBody({ time: 1_760_000_000, templateId: 77, event: 'REJECTED' });
+      const body = templateStatusBody({
+        time: 1_760_000_000,
+        templateId: 77,
+        event: 'REJECTED',
+      });
       body.entry[0].time = Math.floor(Date.now() / 1000);
       const time = body.entry[0].time;
       await service.ingest(body, RAW, 'sha256=ok');
@@ -1277,15 +1512,27 @@ describe('WhatsappWebhookService', () => {
 
     it('does NOT collapse a template that returns to an earlier state later (time is in the key)', async () => {
       const now = Math.floor(Date.now() / 1000);
-      await service.ingest(templateStatusBody({ time: now - 120, event: 'PAUSED' }), RAW, 'sha256=ok');
-      await service.ingest(templateStatusBody({ time: now - 10, event: 'PAUSED' }), RAW, 'sha256=ok');
-      const keys = webhooks.create.mock.calls.map((c: any[]) => c[0].idempotency_key);
+      await service.ingest(
+        templateStatusBody({ time: now - 120, event: 'PAUSED' }),
+        RAW,
+        'sha256=ok',
+      );
+      await service.ingest(
+        templateStatusBody({ time: now - 10, event: 'PAUSED' }),
+        RAW,
+        'sha256=ok',
+      );
+      const keys = webhooks.create.mock.calls.map(
+        (c: any[]) => c[0].idempotency_key,
+      );
       expect(new Set(keys).size).toBe(2);
     });
 
     it('refuses an invalid signature before resolving anything', async () => {
       verifier.verify.mockReturnValueOnce(false);
-      await expect(service.ingest(templateStatusBody(), RAW, 'sha256=bad')).rejects.toMatchObject({
+      await expect(
+        service.ingest(templateStatusBody(), RAW, 'sha256=bad'),
+      ).rejects.toMatchObject({
         code: ErrorCode.UNAUTHORIZED,
       });
       expect(templateSync.tenantsForTemplate).not.toHaveBeenCalled();
@@ -1296,7 +1543,9 @@ describe('WhatsappWebhookService', () => {
     // re-sending it for 7 days) but never stored or processed.
     it('never stores a replay older than the freshness window, and acknowledges it', async () => {
       const old = Math.floor(Date.now() / 1000) - 8 * 24 * 60 * 60;
-      await expect(service.ingest(templateStatusBody({ time: old }), RAW, 'sha256=ok')).resolves.toEqual({
+      await expect(
+        service.ingest(templateStatusBody({ time: old }), RAW, 'sha256=ok'),
+      ).resolves.toEqual({
         accepted: false,
         skipped: 1,
       });
@@ -1307,12 +1556,18 @@ describe('WhatsappWebhookService', () => {
     it('fails closed when a template event carries no time at all: not stored, acknowledged', async () => {
       const body = templateStatusBody();
       delete (body.entry[0] as { time?: number }).time;
-      await expect(service.ingest(body, RAW, 'sha256=ok')).resolves.toEqual({ accepted: false, skipped: 1 });
+      await expect(service.ingest(body, RAW, 'sha256=ok')).resolves.toEqual({
+        accepted: false,
+        skipped: 1,
+      });
       expect(webhooks.save).not.toHaveBeenCalled();
     });
 
     describe('processing (worker)', () => {
-      const stored = (payload: unknown, over: Record<string, unknown> = {}) => ({
+      const stored = (
+        payload: unknown,
+        over: Record<string, unknown> = {},
+      ) => ({
         id: 'evt-1',
         processed: false,
         event_type: 'message_template_status_update',
@@ -1324,7 +1579,14 @@ describe('WhatsappWebhookService', () => {
       it('applies the verdict, normalising the integer template id to the stored string form', async () => {
         const time = 1_760_000_000;
         webhooks.findOne.mockResolvedValueOnce(
-          stored(templateStatusBody({ time, event: 'REJECTED', reason: 'INVALID_FORMAT', templateId: 1689556908129832 })),
+          stored(
+            templateStatusBody({
+              time,
+              event: 'REJECTED',
+              reason: 'INVALID_FORMAT',
+              templateId: 1689556908129832,
+            }),
+          ),
         );
 
         const out = await service.processEvent('evt-1');
@@ -1375,7 +1637,9 @@ describe('WhatsappWebhookService', () => {
       });
 
       it('does not re-apply an already-processed event (webhook retry)', async () => {
-        webhooks.findOne.mockResolvedValueOnce(stored(templateStatusBody(), { processed: true }));
+        webhooks.findOne.mockResolvedValueOnce(
+          stored(templateStatusBody(), { processed: true }),
+        );
         await expect(service.processEvent('evt-1')).resolves.toMatchObject({
           processed: false,
           reason: 'already-processed',
@@ -1384,14 +1648,20 @@ describe('WhatsappWebhookService', () => {
       });
 
       it('leaves a tenant-less (unknown-template) event unapplied', async () => {
-        webhooks.findOne.mockResolvedValueOnce(stored(templateStatusBody(), { tenant: undefined }));
-        await expect(service.processEvent('evt-1')).resolves.toMatchObject({ reason: 'no-tenant' });
+        webhooks.findOne.mockResolvedValueOnce(
+          stored(templateStatusBody(), { tenant: undefined }),
+        );
+        await expect(service.processEvent('evt-1')).resolves.toMatchObject({
+          reason: 'no-tenant',
+        });
         expect(templateSync.applyWebhookEvent).not.toHaveBeenCalled();
       });
 
       it('ignores a payload missing the template id rather than guessing', async () => {
         const body = templateStatusBody();
-        delete (body.entry[0].changes[0].value as { message_template_id?: unknown }).message_template_id;
+        delete (
+          body.entry[0].changes[0].value as { message_template_id?: unknown }
+        ).message_template_id;
         webhooks.findOne.mockResolvedValueOnce(stored(body));
         await service.processEvent('evt-1');
         expect(templateSync.applyWebhookEvent).not.toHaveBeenCalled();

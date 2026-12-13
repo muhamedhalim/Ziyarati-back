@@ -24,7 +24,7 @@ import {
 } from '../whatsapp.constants';
 import { AdoptLibraryTemplateDto } from '../dto/adopt-library-template.dto';
 import { BulkLibraryTemplatesDto } from '../dto/bulk-library-templates.dto';
-import type { MetaErrorPublicContext } from '../meta/meta-graph.client';
+import { bulkItemError } from './bulk-outcome.util';
 import {
   APP_URL_TOKEN,
   buildLibraryComponents,
@@ -35,18 +35,6 @@ import {
 } from './template-library.catalog';
 
 const PG_UNIQUE_VIOLATION = '23505';
-
-/**
- * Meta answers after which no further template in the same batch can succeed
- * (or may only make things worse), so the batch stops calling Meta:
- *  - throttled / unavailable: more calls only extend the throttle;
- *  - timeout / network: the last outcome is unknown — never pile on;
- *  - 190 / 200 / 10: the token or its permissions are broken for every call;
- *  - 2388019 (subcode) or "limit" in Meta's own words: the WABA is at its
- *    template cap (250 unverified / 6,000 verified) or hourly creation cap.
- */
-const STOPPING_META_CODES = new Set([190, 200, 10]);
-const TEMPLATE_LIMIT_SUBCODE = 2388019;
 
 export type LibraryBulkOutcome =
   /** A draft was created by this call (not submitted). */
@@ -156,7 +144,7 @@ export class WhatsappTemplateLibraryService {
     tenantId: string,
     accountId?: string,
   ): Promise<LibraryEntryView[]> {
-    const account = await this.pickAccount(tenantId, accountId);
+    const account = await this.targetAccount(tenantId, accountId);
     const adoptedRows = (
       await this.templates.find({
         where: { tenant: { id: tenantId }, library_key: Not(IsNull()) },
@@ -219,7 +207,7 @@ export class WhatsappTemplateLibraryService {
     actorUserId?: string,
   ): Promise<{ template: WhatsappTemplateView; created: boolean }> {
     const def = this.requireDef(key);
-    const account = await this.pickAccount(tenantId, dto.accountId);
+    const account = await this.targetAccount(tenantId, dto.accountId);
 
     const existing = await this.findByKey(tenantId, key, account);
     if (existing)
@@ -321,7 +309,7 @@ export class WhatsappTemplateLibraryService {
     const row = await this.findByKey(
       tenantId,
       key,
-      await this.pickAccount(tenantId, accountId),
+      await this.targetAccount(tenantId, accountId),
     );
     if (!row) {
       throw new AppError(ErrorCode.NOT_FOUND, {
@@ -376,44 +364,35 @@ export class WhatsappTemplateLibraryService {
   }
 
   /**
-   * Adopts several entries onto ONE account's WABA and, if asked, submits each
-   * new draft to Meta — the "provision a clinic" path, so an owner does not
-   * click 24 or 100 cards one by one.
+   * Adopts several entries onto ONE account's WABA as local drafts — nothing is
+   * sent to Meta. Safe to repeat: adoption is idempotent.
    *
-   * Safe to repeat: adoption is idempotent and a copy that is already with
-   * Meta is reported, never re-sent. Submission is SEQUENTIAL (one Meta call
-   * at a time, through the same `submit` as a single click, with its double-
-   * submit guard and timeout → find-by-name recovery). There is no automatic
-   * retry: on a Meta answer that would make further calls fail or worse (see
-   * `STOPPING_META_CODES`) the batch stops calling Meta, and the remaining
-   * drafts are reported `not_attempted` — run the batch again later and only
-   * those are sent. A successful call means Meta RECEIVED the template; the
-   * status reported is Meta's own (normally pending), never "approved".
+   * Submitting many drafts to Meta is a background job
+   * (`WhatsappTemplateBulkJobService`, audit R5): paced per WABA, resumable,
+   * and its per-item results are stored as they happen. The controller routes
+   * `submit: true` there; this method refuses it so no caller can fall back to
+   * the old one-request-many-Meta-calls path.
    */
   async bulk(
     tenantId: string,
     dto: BulkLibraryTemplatesDto,
     actorUserId?: string,
   ): Promise<LibraryBulkResult> {
-    // Resolved once and pinned, so every entry lands on the same WABA even if
-    // the tenant's default account changes while the batch runs.
-    const account = await this.pickAccount(tenantId, dto.accountId);
-    const submitRequested = dto.submit === true;
-    if (submitRequested && !account?.waba_id) {
-      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+    if (dto.submit === true) {
+      throw new AppError(ErrorCode.BAD_REQUEST, {
         message:
-          'Choose a connected WhatsApp number before submitting templates to Meta.',
-        publicContext: { reason: 'NO_TARGET_WABA' },
+          'Submitting several templates runs as a background job; use the bulk job endpoint.',
+        publicContext: { reason: 'USE_BULK_JOB' },
       });
     }
+    // Resolved once and pinned, so every entry lands on the same WABA even if
+    // the tenant's default account changes while the batch runs.
+    const account = await this.targetAccount(tenantId, dto.accountId);
 
     const items: LibraryBulkItem[] = [];
-    let stoppedReason: string | null = null;
-
     for (const key of dto.keys) {
-      let adopted: { template: WhatsappTemplateView; created: boolean };
       try {
-        adopted = await this.adopt(
+        const adopted = await this.adopt(
           tenantId,
           key,
           {
@@ -423,56 +402,26 @@ export class WhatsappTemplateLibraryService {
           },
           actorUserId,
         );
-      } catch (err) {
-        items.push({ key, outcome: 'failed', error: this.errorOf(err) });
-        continue;
-      }
-      const t = adopted.template;
-      const base = { key, templateId: t.id, status: t.status };
-
-      if (!submitRequested) {
         items.push({
-          ...base,
+          key,
+          templateId: adopted.template.id,
+          status: adopted.template.status,
           outcome: adopted.created ? 'adopted' : 'existing',
         });
-        continue;
-      }
-      if (
-        t.status !== WHATSAPP_TEMPLATE_STATUS.DRAFT ||
-        t.provider_template_id
-      ) {
-        items.push({ ...base, outcome: 'already_submitted' });
-        continue;
-      }
-      if (stoppedReason) {
-        items.push({ ...base, outcome: 'not_attempted' });
-        continue;
-      }
-      try {
-        const sent = await this.templateService.submit(
-          tenantId,
-          t.id,
-          actorUserId,
-        );
-        items.push({ ...base, outcome: 'submitted', status: sent.status });
       } catch (err) {
-        items.push({ ...base, outcome: 'failed', error: this.errorOf(err) });
-        stoppedReason = this.stoppingReason(err);
+        items.push({ key, outcome: 'failed', error: this.errorOf(err) });
       }
     }
 
     this.logger.log(
-      `Tenant ${tenantId} library bulk on waba=${account?.waba_id ?? '-'}: ` +
-        `${items.length} item(s), submit=${submitRequested}, ` +
-        `submitted=${items.filter((i) => i.outcome === 'submitted').length}, ` +
-        `failed=${items.filter((i) => i.outcome === 'failed').length}` +
-        (stoppedReason ? `, stopped=${stoppedReason}` : ''),
+      `Tenant ${tenantId} library bulk adopt on waba=${account?.waba_id ?? '-'}: ` +
+        `${items.length} item(s), failed=${items.filter((i) => i.outcome === 'failed').length}`,
     );
     return {
       accountId: account?.id ?? null,
       wabaId: account?.waba_id ?? null,
-      submitRequested,
-      stoppedReason,
+      submitRequested: false,
+      stoppedReason: null,
       items,
     };
   }
@@ -480,49 +429,9 @@ export class WhatsappTemplateLibraryService {
   // ───────────────────────────────── internals ───────────────────────────────── //
 
   private errorOf(err: unknown): NonNullable<LibraryBulkItem['error']> {
-    if (err instanceof AppError) {
-      const reason = (err.publicContext as { reason?: unknown } | undefined)
-        ?.reason;
-      return {
-        code: String(err.code),
-        message: err.message,
-        ...(typeof reason === 'string' ? { reason } : {}),
-      };
-    }
-    // Never echo an unexpected error's text (it may carry internals).
-    this.logger.warn(
-      `Library bulk item failed unexpectedly: ${(err as Error)?.message}`,
+    return bulkItemError(err, (message) =>
+      this.logger.warn(`Library bulk item failed unexpectedly: ${message}`),
     );
-    return { code: ErrorCode.INTERNAL_ERROR, message: 'Unexpected error' };
-  }
-
-  /** Meta's words for a WABA-wide template cap (not a per-template length rule). */
-  private isTemplateCapText(text: string): boolean {
-    return /\blimit\b/i.test(text) && !/character|length|parameter/i.test(text);
-  }
-
-  /** The reason to stop calling Meta for the rest of the batch, or `null` to go on. */
-  private stoppingReason(err: unknown): string | null {
-    const meta = (err as AppError)?.publicContext?.meta as
-      | (MetaErrorPublicContext & { outcomeUnknown?: boolean })
-      | undefined;
-    if (!meta) return null;
-    if (
-      meta.outcomeUnknown ||
-      meta.kind === 'timeout' ||
-      meta.kind === 'network'
-    )
-      return 'META_OUTCOME_UNKNOWN';
-    if (meta.kind === 'rate_limited') return 'META_RATE_LIMITED';
-    if (meta.kind === 'unavailable') return 'META_UNAVAILABLE';
-    if (meta.metaCode !== undefined && STOPPING_META_CODES.has(meta.metaCode))
-      return 'META_ACCESS_DENIED';
-    if (
-      meta.metaSubcode === TEMPLATE_LIMIT_SUBCODE ||
-      this.isTemplateCapText(`${meta.metaTitle ?? ''} ${meta.metaDetail ?? ''}`)
-    )
-      return 'META_TEMPLATE_LIMIT';
-    return null;
   }
 
   private requireDef(key: string): LibraryTemplateDef {
@@ -603,9 +512,10 @@ export class WhatsappTemplateLibraryService {
   /**
    * The account a draft will be submitted under: the one named (re-validated
    * against the tenant), else the tenant's default / only usable one, else none
-   * (the draft is still saved; submitting needs an account).
+   * (the draft is still saved; submitting needs an account). Public for the
+   * bulk job, which pins its WABA the same way.
    */
-  private async pickAccount(
+  async targetAccount(
     tenantId: string,
     accountId?: string,
   ): Promise<WhatsappAccount | null> {

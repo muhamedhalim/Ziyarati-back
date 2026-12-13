@@ -57,7 +57,10 @@ describe('analytics.generateReport for a tenant with no active branch (real Bull
     listActiveBranchIds: jest.fn(),
     assertBranch: jest.fn(),
   };
-  const cache = { wrap: jest.fn(), invalidate: jest.fn().mockResolvedValue(undefined) };
+  const cache = {
+    wrap: jest.fn(),
+    invalidate: jest.fn().mockResolvedValue(undefined),
+  };
   // Same attempt count as production defaultJobOptions; fixed tiny backoff to keep the test fast.
   const jobOpts = { attempts: 5, backoff: { type: 'fixed', delay: 10 } };
 
@@ -177,7 +180,9 @@ describe('analytics.generateReport for a tenant with no active branch (real Bull
       { tenantId: 't-db-down', kind: 'daily', date: '2026-10-21' },
       { ...jobOpts, jobId: 'analytics-daily-t-db-down-2026-10-21' },
     );
-    await expect(job.waitUntilFinished(events!, 10_000)).rejects.toThrow('ECONNREFUSED');
+    await expect(job.waitUntilFinished(events!, 10_000)).rejects.toThrow(
+      'ECONNREFUSED',
+    );
     const after = await analytics().getJob(job.id!);
     expect(after!.attemptsMade).toBe(5);
     expect(after!.failedReason).toContain('ECONNREFUSED');
@@ -194,9 +199,11 @@ describe('analytics.generateReport for a tenant with no active branch (real Bull
       { tenantId: 't-blip', kind: 'daily', date: '2026-10-21' },
       { ...jobOpts, jobId: 'analytics-daily-t-blip-2026-10-21' },
     );
-    await expect(job.waitUntilFinished(events!, 10_000)).resolves.toMatchObject({
-      skipped: 'no_active_branches',
-    });
+    await expect(job.waitUntilFinished(events!, 10_000)).resolves.toMatchObject(
+      {
+        skipped: 'no_active_branches',
+      },
+    );
     expect((await analytics().getJob(job.id!))!.attemptsMade).toBe(2);
   }, 20_000);
 
@@ -206,14 +213,26 @@ describe('analytics.generateReport for a tenant with no active branch (real Bull
 
     const counts = (await queueService.queueCounts())[QUEUE.ANALYTICS];
     // From the tests above: 2 failed (pre-fix + exhausted transient), 2 completed, 1 delayed.
-    expect(counts).toMatchObject({ waiting: 0, active: 0, delayed: 1, completed: 2, failed: 2 });
+    expect(counts).toMatchObject({
+      waiting: 0,
+      active: 0,
+      delayed: 1,
+      completed: 2,
+      failed: 2,
+    });
 
-    const failed = await analytics().getJob('analytics-daily-t-db-down-2026-10-21');
+    const failed = await analytics().getJob(
+      'analytics-daily-t-db-down-2026-10-21',
+    );
     const client = await analytics().client;
-    const score = Number(await client.zscore(analytics().keys.failed, failed!.id!));
+    const score = Number(
+      await client.zscore(analytics().keys.failed, failed!.id!),
+    );
     expect(score).toBe(failed!.finishedOn);
 
-    const recent = await queueService.failedSinceCounts(Date.now() - 24 * 3_600_000);
+    const recent = await queueService.failedSinceCounts(
+      Date.now() - 24 * 3_600_000,
+    );
     expect(recent[QUEUE.ANALYTICS]).toBe(2);
     expect(recent[QUEUE.EMAIL]).toBe(0);
     // A window that starts after the failure no longer counts it as recent,

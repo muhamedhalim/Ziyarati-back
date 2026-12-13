@@ -36,7 +36,11 @@ describe('EmailProcessor — suspended-tenant guard (FND-036)', () => {
 
   const job = {
     name: JOB.EMAIL_SEND,
-    data: { tenantId: 't1', to: 'patient@example.test', template: 'appointment-reminder' },
+    data: {
+      tenantId: 't1',
+      to: 'patient@example.test',
+      template: 'appointment-reminder',
+    },
     attemptsMade: 0,
   } as any;
 
@@ -53,7 +57,9 @@ describe('EmailProcessor — suspended-tenant guard (FND-036)', () => {
 
   it('[FND-036] refuses to deliver a job whose tenant has been suspended since it was enqueued', async () => {
     authz.assertAuthorized.mockRejectedValueOnce(
-      new UnrecoverableError('Tenant t1 is not active — job permanently rejected'),
+      new UnrecoverableError(
+        'Tenant t1 is not active — job permanently rejected',
+      ),
     );
 
     await expect(processor.process(job)).rejects.toThrow();
@@ -63,7 +69,10 @@ describe('EmailProcessor — suspended-tenant guard (FND-036)', () => {
   it('[FND-036] consults the existing JOB.EMAIL_SEND authorization policy before delivering (today it never does)', async () => {
     await processor.process(job);
 
-    expect(authz.assertAuthorized).toHaveBeenCalledWith(JOB.EMAIL_SEND, job.data);
+    expect(authz.assertAuthorized).toHaveBeenCalledWith(
+      JOB.EMAIL_SEND,
+      job.data,
+    );
     expect(delivery.deliver).toHaveBeenCalledWith(job.data);
   });
 });

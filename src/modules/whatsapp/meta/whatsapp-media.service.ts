@@ -80,9 +80,12 @@ export class WhatsappMediaService {
     filename?: string;
   } | null {
     const type = message.type;
-    if (!type || !WHATSAPP_MEDIA_TYPES.includes(type as WhatsappMediaType)) return null;
+    if (!type || !WHATSAPP_MEDIA_TYPES.includes(type as WhatsappMediaType))
+      return null;
 
-    const media = (message as unknown as Record<string, MetaMediaObject | undefined>)[type];
+    const media = (
+      message as unknown as Record<string, MetaMediaObject | undefined>
+    )[type];
     if (!media?.id) return null;
 
     return {
@@ -159,7 +162,10 @@ export class WhatsappMediaService {
       });
     }
 
-    const metadata = await this.graph.getMediaMetadata(job.mediaId, account.accessToken);
+    const metadata = await this.graph.getMediaMetadata(
+      job.mediaId,
+      account.accessToken,
+    );
     const mime = this.normalizeMime(metadata.mimeType ?? job.mimeType);
 
     // Unsupported type → record the attachment WITHOUT the bytes. Staff still
@@ -169,7 +175,11 @@ export class WhatsappMediaService {
       this.logger.warn(
         `Inbound media ${job.mediaId} has unsupported type "${mime}" — recorded without content`,
       );
-      await this.saveAttachment(job, { fileType: mime, fileName: job.filename, fileUrl: undefined });
+      await this.saveAttachment(job, {
+        fileType: mime,
+        fileName: job.filename,
+        fileUrl: undefined,
+      });
       return { attached: true, reason: 'unsupported-type' };
     }
 
@@ -216,7 +226,10 @@ export class WhatsappMediaService {
 
   /** Strips any `; charset=…` parameter and normalizes case for matching. */
   private normalizeMime(mime: string | undefined): string {
-    return (mime ?? 'application/octet-stream').toLowerCase().split(';')[0].trim();
+    return (mime ?? 'application/octet-stream')
+      .toLowerCase()
+      .split(';')[0]
+      .trim();
   }
 
   /**

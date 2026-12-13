@@ -197,6 +197,23 @@ export interface WhatsappCoexistenceSyncJob extends BaseJobData {
 }
 
 /**
+ * One slice of a library bulk-submit run. Carries only the run's id: every
+ * item, its outcome and the pacing state live in `whatsapp_template_bulk_jobs`
+ * / `_items`, re-read on every slice, so a redelivered or duplicated job only
+ * continues where the run stands.
+ */
+/** Scheduled full pull of one clinic WABA's templates (reconciliation). */
+export interface WhatsappTemplateSyncJob extends BaseJobData {
+  tenantId: string;
+  accountId: string;
+}
+
+export interface WhatsappTemplateBulkSubmitJob extends BaseJobData {
+  tenantId: string;
+  bulkJobId: string;
+}
+
+/**
  * Dead-letter envelope for the inbound `whatsapp-webhook`/`whatsapp-media`
  * queues, once a job exhausts its retries. Same shape as `CampaignDlqJob` —
  * unlike campaign dispatch there are no counters to reconcile, so replay here

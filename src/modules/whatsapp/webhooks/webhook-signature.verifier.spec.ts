@@ -13,9 +13,13 @@ const sign = (body: Buffer, secret = APP_SECRET) =>
 describe('WebhookSignatureVerifier', () => {
   // Secrets now resolve through MetaConfig (canonical META_* names, with the
   // legacy WHATSAPP_* names still honoured) rather than raw ConfigService.
-  const build = (overrides: Record<string, unknown> = { META_APP_SECRET: APP_SECRET }) =>
+  const build = (
+    overrides: Record<string, unknown> = { META_APP_SECRET: APP_SECRET },
+  ) =>
     new WebhookSignatureVerifier(
-      new MetaConfig(createMockConfigService(overrides) as unknown as ConfigService),
+      new MetaConfig(
+        createMockConfigService(overrides) as unknown as ConfigService,
+      ),
     );
 
   describe('verify (X-Hub-Signature-256 over raw bytes)', () => {
@@ -30,12 +34,16 @@ describe('WebhookSignatureVerifier', () => {
     });
 
     it('FAILS CLOSED when the app secret is not configured', () => {
-      expect(build({ META_APP_SECRET: '' }).verify(sign(body), body)).toBe(false);
+      expect(build({ META_APP_SECRET: '' }).verify(sign(body), body)).toBe(
+        false,
+      );
     });
 
     it('still honours the legacy WHATSAPP_APP_SECRET name during migration', () => {
       // Deploys that have not yet renamed their env must keep verifying.
-      expect(build({ WHATSAPP_APP_SECRET: APP_SECRET }).verify(sign(body), body)).toBe(true);
+      expect(
+        build({ WHATSAPP_APP_SECRET: APP_SECRET }).verify(sign(body), body),
+      ).toBe(true);
     });
 
     it('rejects a missing signature header', () => {
@@ -53,21 +61,42 @@ describe('WebhookSignatureVerifier', () => {
 
   describe('resolveChallenge (GET verification handshake)', () => {
     it('echoes the challenge when mode=subscribe and the token matches', () => {
-      expect(build().resolveChallenge('subscribe', 'verify-tok', 'CHALLENGE', 'verify-tok')).toBe(
-        'CHALLENGE',
-      );
+      expect(
+        build().resolveChallenge(
+          'subscribe',
+          'verify-tok',
+          'CHALLENGE',
+          'verify-tok',
+        ),
+      ).toBe('CHALLENGE');
     });
 
     it('returns null on a token mismatch', () => {
-      expect(build().resolveChallenge('subscribe', 'wrong', 'CHALLENGE', 'verify-tok')).toBeNull();
+      expect(
+        build().resolveChallenge(
+          'subscribe',
+          'wrong',
+          'CHALLENGE',
+          'verify-tok',
+        ),
+      ).toBeNull();
     });
 
     it('returns null when the expected token is not configured', () => {
-      expect(build().resolveChallenge('subscribe', 'x', 'CHALLENGE', undefined)).toBeNull();
+      expect(
+        build().resolveChallenge('subscribe', 'x', 'CHALLENGE', undefined),
+      ).toBeNull();
     });
 
     it('returns null when mode is not subscribe', () => {
-      expect(build().resolveChallenge('unsubscribe', 'verify-tok', 'C', 'verify-tok')).toBeNull();
+      expect(
+        build().resolveChallenge(
+          'unsubscribe',
+          'verify-tok',
+          'C',
+          'verify-tok',
+        ),
+      ).toBeNull();
     });
   });
 });

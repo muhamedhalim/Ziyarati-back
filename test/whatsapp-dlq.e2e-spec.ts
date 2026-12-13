@@ -38,19 +38,28 @@ import { randomUUID } from 'node:crypto';
 import { WhatsappProcessor } from '../src/worker/processors/whatsapp.processor';
 import { WhatsappExecutionService } from '../src/modules/whatsapp/whatsapp-execution.service';
 import { WhatsappCoexistenceSyncService } from '../src/modules/whatsapp/meta/whatsapp-coexistence-sync.service';
+import { WhatsappTemplateBulkJobService } from '../src/modules/whatsapp/template-library/template-bulk-job.service';
+import { WhatsappTemplateReconcileService } from '../src/modules/whatsapp/meta/whatsapp-template-reconcile.service';
 import { TenantContextService } from '../src/core/tenant-context/tenant-context.service';
 import { WorkerAuthorizationService } from '../src/queue/worker-authorization.service';
 import { QueueService } from '../src/queue/queue.service';
 import { QUEUE, JOB, bullPrefix } from '../src/queue/queue.constants';
 import { blockingConnectionOptions } from '../src/queue/redis.config';
-import type { WhatsappSendJob, WhatsappDlqJob } from '../src/queue/job-data.interface';
+import type {
+  WhatsappSendJob,
+  WhatsappDlqJob,
+} from '../src/queue/job-data.interface';
 import { WHATSAPP_DELIVERY_STATUS } from '../src/modules/whatsapp/whatsapp.constants';
 
 const SUITE_MARKER = `t027-${randomUUID().slice(0, 8)}`;
 const TENANT_ID = `${SUITE_MARKER}-tenant`;
 
 /** Polls until the job leaves the active/waiting/delayed states, or times out. */
-async function waitForTerminal(queue: Queue, jobId: string, timeoutMs = 8000): Promise<string> {
+async function waitForTerminal(
+  queue: Queue,
+  jobId: string,
+  timeoutMs = 8000,
+): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const job = await queue.getJob(jobId);
@@ -95,7 +104,18 @@ describe('WhatsApp outbound send — provider failure must reach WHATSAPP_DLQ (F
         { provide: WhatsappExecutionService, useValue: execution },
         // The processor's 5th dependency (coexistence history sync). These specs exercise failed-send
         // routing to the DLQ only, so an inert stand-in is the right size of fake.
-        { provide: WhatsappCoexistenceSyncService, useValue: { run: jest.fn() } },
+        {
+          provide: WhatsappCoexistenceSyncService,
+          useValue: { run: jest.fn() },
+        },
+        {
+          provide: WhatsappTemplateBulkJobService,
+          useValue: { runSlice: jest.fn(), markWorkerFailed: jest.fn() },
+        },
+        {
+          provide: WhatsappTemplateReconcileService,
+          useValue: { fanOut: jest.fn(), syncOne: jest.fn() },
+        },
         TenantContextService,
         { provide: WorkerAuthorizationService, useValue: authz },
         // A REAL-Redis-backed stand-in for QueueService's ONE method this
@@ -134,10 +154,24 @@ describe('WhatsApp outbound send — provider failure must reach WHATSAPP_DLQ (F
 
   afterAll(async () => {
     await worker.close();
-    const outboundJobs = await sendQueue.getJobs(['waiting', 'delayed', 'active', 'completed', 'failed'], 0, 200, false);
-    for (const j of outboundJobs) if (String(j.id).includes(SUITE_MARKER)) await j.remove().catch(() => undefined);
-    const dlqJobs = await dlqQueue.getJobs(['waiting', 'delayed', 'active', 'completed', 'failed'], 0, 200, false);
-    for (const j of dlqJobs) if (JSON.stringify(j.data).includes(SUITE_MARKER)) await j.remove().catch(() => undefined);
+    const outboundJobs = await sendQueue.getJobs(
+      ['waiting', 'delayed', 'active', 'completed', 'failed'],
+      0,
+      200,
+      false,
+    );
+    for (const j of outboundJobs)
+      if (String(j.id).includes(SUITE_MARKER))
+        await j.remove().catch(() => undefined);
+    const dlqJobs = await dlqQueue.getJobs(
+      ['waiting', 'delayed', 'active', 'completed', 'failed'],
+      0,
+      200,
+      false,
+    );
+    for (const j of dlqJobs)
+      if (JSON.stringify(j.data).includes(SUITE_MARKER))
+        await j.remove().catch(() => undefined);
     await moduleRef.close();
   }, 30_000);
 
@@ -170,7 +204,9 @@ describe('WhatsApp outbound send — provider failure must reach WHATSAPP_DLQ (F
     // once despite genuinely failing every time.
     expect(state).toBe('failed');
     expect(job?.attemptsMade).toBe(3);
-    expect(execution.sendTemplateMessage.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(
+      execution.sendTemplateMessage.mock.calls.length,
+    ).toBeGreaterThanOrEqual(3);
   }, 15_000);
 
   it('[FND-022] exhausted retries never reach WHATSAPP_DLQ — the failure is silently discarded', async () => {
@@ -196,8 +232,15 @@ describe('WhatsApp outbound send — provider failure must reach WHATSAPP_DLQ (F
     // it were async/best-effort.
     await new Promise((r) => setTimeout(r, 300));
 
-    const dlqJobs = await dlqQueue.getJobs(['waiting', 'delayed'], 0, 200, false);
-    const parked = dlqJobs.find((j) => (j.data as WhatsappDlqJob).originalJobId === jobId);
+    const dlqJobs = await dlqQueue.getJobs(
+      ['waiting', 'delayed'],
+      0,
+      200,
+      false,
+    );
+    const parked = dlqJobs.find(
+      (j) => (j.data as WhatsappDlqJob).originalJobId === jobId,
+    );
 
     // A forced, repeated, genuine provider failure must end up visible and
     // recoverable in the DLQ — today it does not park anywhere at all.
@@ -212,7 +255,9 @@ describe('WhatsApp outbound send — provider failure must reach WHATSAPP_DLQ (F
   // must still short-circuit with no retry, exactly as it does today.
   it('an UnrecoverableError (e.g. worker-authorization rejection) never retries, regardless of the DLQ fix', async () => {
     execution.sendTemplateMessage.mockImplementation(() => {
-      throw new UnrecoverableError(`simulated permanent rejection (${SUITE_MARKER})`);
+      throw new UnrecoverableError(
+        `simulated permanent rejection (${SUITE_MARKER})`,
+      );
     });
 
     const jobId = `${SUITE_MARKER}-permanent-check`;

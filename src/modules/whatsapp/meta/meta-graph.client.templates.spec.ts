@@ -13,10 +13,16 @@ describe('MetaGraphClient — template lifecycle', () => {
   const config = {
     graphVersion: 'v21.0',
     httpTimeoutMs: 10_000,
-    graphUrl: (path: string) => `https://graph.facebook.com/v21.0/${path.replace(/^\//, '')}`,
+    graphUrl: (path: string) =>
+      `https://graph.facebook.com/v21.0/${path.replace(/^\//, '')}`,
   } as unknown as MetaConfig;
 
-  const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body, headers: new Map() });
+  const ok = (body: unknown) => ({
+    ok: true,
+    status: 200,
+    json: async () => body,
+    headers: new Map(),
+  });
   const fail = (status: number, body: unknown) => ({
     ok: false,
     status,
@@ -70,7 +76,11 @@ describe('MetaGraphClient — template lifecycle', () => {
             paging: { next: 'https://x/next', cursors: { after: 'CUR1' } },
           }),
         )
-        .mockResolvedValueOnce(ok({ data: [{ id: '2', name: 'b', language: 'ar', status: 'PENDING' }] }));
+        .mockResolvedValueOnce(
+          ok({
+            data: [{ id: '2', name: 'b', language: 'ar', status: 'PENDING' }],
+          }),
+        );
 
       const out = await client.listTemplates('waba-1', 'tok');
 
@@ -85,27 +95,98 @@ describe('MetaGraphClient — template lifecycle', () => {
           paging: { next: 'https://x/next', cursors: { after: 'CUR' } },
         }),
       );
-      await expect(client.listTemplates('waba-1', 'tok')).rejects.toBeInstanceOf(AppError);
+      await expect(
+        client.listTemplates('waba-1', 'tok'),
+      ).rejects.toBeInstanceOf(AppError);
       // Exactly the cap — never an unbounded loop on a third party's cursor.
       expect(fetchMock).toHaveBeenCalledTimes(20);
     });
 
     it('steps down to a smaller field list when Meta rejects a field (code 100) — and only then', async () => {
       fetchMock
-        .mockResolvedValueOnce(fail(400, { error: { code: 100, message: '(#100) Tried accessing nonexisting field (parameter_format)' } }))
-        .mockResolvedValueOnce(ok({ data: [{ id: '1', name: 'a', language: 'ar', status: 'APPROVED' }] }));
+        .mockResolvedValueOnce(
+          fail(400, {
+            error: {
+              code: 100,
+              message:
+                '(#100) Tried accessing nonexisting field (parameter_format)',
+            },
+          }),
+        )
+        .mockResolvedValueOnce(
+          ok({
+            data: [{ id: '1', name: 'a', language: 'ar', status: 'APPROVED' }],
+          }),
+        );
 
       const out = await client.listTemplates('waba-1', 'tok');
 
       expect(out).toHaveLength(1);
-      expect(fetchMock.mock.calls[0][0]).toContain('parameter_format');
-      expect(fetchMock.mock.calls[1][0]).not.toContain('parameter_format');
-      expect(fetchMock.mock.calls[1][0]).toContain('rejected_reason');
+      expect(fetchMock.mock.calls[0][0]).toContain('quality_score');
+      // Step 1: drop the quality/category fields, keep the rest.
+      expect(fetchMock.mock.calls[1][0]).not.toContain('quality_score');
+      expect(fetchMock.mock.calls[1][0]).toContain('parameter_format');
+    });
+
+    it('requests and maps the quality rating and (announced) recategorisation', async () => {
+      fetchMock.mockResolvedValueOnce(
+        ok({
+          data: [
+            {
+              id: '1',
+              name: 'a',
+              language: 'ar',
+              status: 'APPROVED',
+              category: 'UTILITY',
+              quality_score: { score: 'YELLOW', date: 1_760_000_000 },
+              previous_category: 'MARKETING',
+              correct_category: 'MARKETING',
+            },
+          ],
+        }),
+      );
+      const out = await client.listTemplates('waba-1', 'tok');
+      const url = fetchMock.mock.calls[0][0] as string;
+      for (const f of [
+        'quality_score',
+        'previous_category',
+        'correct_category',
+      ])
+        expect(url).toContain(f);
+      expect(out[0]).toMatchObject({
+        qualityScore: { score: 'YELLOW', date: 1_760_000_000 },
+        previousCategory: 'MARKETING',
+        correctCategory: 'MARKETING',
+      });
+    });
+
+    it('steps all the way down the field ladder before giving up on field errors', async () => {
+      const bad = () =>
+        fail(400, {
+          error: { code: 100, message: '(#100) nonexisting field' },
+        });
+      fetchMock
+        .mockResolvedValueOnce(bad())
+        .mockResolvedValueOnce(bad())
+        .mockResolvedValueOnce(
+          ok({
+            data: [{ id: '1', name: 'a', language: 'ar', status: 'APPROVED' }],
+          }),
+        );
+      await client.listTemplates('waba-1', 'tok');
+      expect(fetchMock.mock.calls[2][0]).not.toContain('parameter_format');
+      expect(fetchMock.mock.calls[2][0]).toContain('rejected_reason');
     });
 
     it('does NOT retry other failures with a smaller field list (a 401 stays a 401)', async () => {
-      fetchMock.mockResolvedValue(fail(401, { error: { code: 190, message: 'Invalid OAuth access token' } }));
-      await expect(client.listTemplates('waba-1', 'tok')).rejects.toBeInstanceOf(AppError);
+      fetchMock.mockResolvedValue(
+        fail(401, {
+          error: { code: 190, message: 'Invalid OAuth access token' },
+        }),
+      );
+      await expect(
+        client.listTemplates('waba-1', 'tok'),
+      ).rejects.toBeInstanceOf(AppError);
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
   });
@@ -113,7 +194,13 @@ describe('MetaGraphClient — template lifecycle', () => {
   describe('getTemplate', () => {
     it('reads one template by its Meta id', async () => {
       fetchMock.mockResolvedValueOnce(
-        ok({ id: '99', name: 'a', language: 'ar', status: 'APPROVED', category: 'UTILITY' }),
+        ok({
+          id: '99',
+          name: 'a',
+          language: 'ar',
+          status: 'APPROVED',
+          category: 'UTILITY',
+        }),
       );
       const t = await client.getTemplate('99', 'tok');
       expect(t).toMatchObject({ id: '99', status: 'APPROVED' });
@@ -123,13 +210,21 @@ describe('MetaGraphClient — template lifecycle', () => {
 
     it('returns null ONLY for a definite "does not exist" (code 100 / subcode 33)', async () => {
       fetchMock.mockResolvedValueOnce(
-        fail(400, { error: { code: 100, error_subcode: 33, message: 'Unsupported get request' } }),
+        fail(400, {
+          error: {
+            code: 100,
+            error_subcode: 33,
+            message: 'Unsupported get request',
+          },
+        }),
       );
       await expect(client.getTemplate('99', 'tok')).resolves.toBeNull();
     });
 
     it('propagates a timeout rather than reporting the template gone', async () => {
-      fetchMock.mockRejectedValueOnce(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      fetchMock.mockRejectedValueOnce(
+        Object.assign(new Error('aborted'), { name: 'AbortError' }),
+      );
       await expect(client.getTemplate('99', 'tok')).rejects.toMatchObject({
         publicContext: { meta: { kind: 'timeout', retriable: true } },
       });
@@ -142,7 +237,12 @@ describe('MetaGraphClient — template lifecycle', () => {
         ok({
           data: [
             { id: '1', name: 'reminder', language: 'ar', status: 'APPROVED' },
-            { id: '2', name: 'reminder_v2', language: 'ar', status: 'APPROVED' },
+            {
+              id: '2',
+              name: 'reminder_v2',
+              language: 'ar',
+              status: 'APPROVED',
+            },
           ],
         }),
       );
@@ -158,13 +258,17 @@ describe('MetaGraphClient — template lifecycle', () => {
       await client.deleteTemplate('waba-1', 'tok', '555', 'my_template');
       const [url, init] = fetchMock.mock.calls[0];
       expect(init.method).toBe('DELETE');
-      expect(url).toContain('/waba-1/message_templates?hsm_id=555&name=my_template');
+      expect(url).toContain(
+        '/waba-1/message_templates?hsm_id=555&name=my_template',
+      );
       expect(init.headers.Authorization).toBe('Bearer tok');
     });
 
     it('fails when Meta answers success:false', async () => {
       fetchMock.mockResolvedValueOnce(ok({ success: false }));
-      await expect(client.deleteTemplate('waba-1', 'tok', '555', 'n')).rejects.toBeInstanceOf(AppError);
+      await expect(
+        client.deleteTemplate('waba-1', 'tok', '555', 'n'),
+      ).rejects.toBeInstanceOf(AppError);
     });
   });
 
@@ -187,31 +291,53 @@ describe('MetaGraphClient — template lifecycle', () => {
         );
 
     it('a timeout is retriable and flagged as an ambiguous outcome kind', async () => {
-      fetchMock.mockRejectedValueOnce(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      fetchMock.mockRejectedValueOnce(
+        Object.assign(new Error('aborted'), { name: 'AbortError' }),
+      );
       const err = await run();
-      expect(err.publicContext).toMatchObject({ meta: { kind: 'timeout', retriable: true } });
+      expect(err.publicContext).toMatchObject({
+        meta: { kind: 'timeout', retriable: true },
+      });
     });
 
     it('a network error is retriable', async () => {
       fetchMock.mockRejectedValueOnce(new Error('ECONNRESET'));
       const err = await run();
-      expect(err.publicContext).toMatchObject({ meta: { kind: 'network', retriable: true } });
+      expect(err.publicContext).toMatchObject({
+        meta: { kind: 'network', retriable: true },
+      });
     });
 
     it('HTTP 429 and Meta throttling codes are rate_limited and retriable', async () => {
-      fetchMock.mockResolvedValueOnce(fail(429, { error: { code: 80008, message: 'Rate limit hit' } }));
+      fetchMock.mockResolvedValueOnce(
+        fail(429, { error: { code: 80008, message: 'Rate limit hit' } }),
+      );
       const a = await run();
-      expect(a.publicContext).toMatchObject({ meta: { kind: 'rate_limited', retriable: true, metaCode: 80008 } });
+      expect(a.publicContext).toMatchObject({
+        meta: { kind: 'rate_limited', retriable: true, metaCode: 80008 },
+      });
 
-      fetchMock.mockResolvedValueOnce(fail(400, { error: { code: 4, message: 'Application request limit reached' } }));
+      fetchMock.mockResolvedValueOnce(
+        fail(400, {
+          error: { code: 4, message: 'Application request limit reached' },
+        }),
+      );
       const b = await run();
-      expect(b.publicContext).toMatchObject({ meta: { kind: 'rate_limited', retriable: true } });
+      expect(b.publicContext).toMatchObject({
+        meta: { kind: 'rate_limited', retriable: true },
+      });
     });
 
     it('a 5xx is unavailable and retriable', async () => {
-      fetchMock.mockResolvedValueOnce(fail(503, { error: { code: 2, message: 'Service temporarily unavailable' } }));
+      fetchMock.mockResolvedValueOnce(
+        fail(503, {
+          error: { code: 2, message: 'Service temporarily unavailable' },
+        }),
+      );
       const err = await run();
-      expect(err.publicContext).toMatchObject({ meta: { kind: 'unavailable', retriable: true } });
+      expect(err.publicContext).toMatchObject({
+        meta: { kind: 'unavailable', retriable: true },
+      });
     });
 
     it('a 400 validation rejection is NOT retriable and keeps Meta’s own text', async () => {
@@ -238,7 +364,9 @@ describe('MetaGraphClient — template lifecycle', () => {
           metaTitle: 'Too many variables',
         },
       });
-      expect((err.publicContext as any).meta.metaDetail).toMatch(/too many variables for its length/);
+      expect((err.publicContext as any).meta.metaDetail).toMatch(
+        /too many variables for its length/,
+      );
       expect(err.message).toMatch(/too many variables/i);
     });
 
@@ -247,7 +375,8 @@ describe('MetaGraphClient — template lifecycle', () => {
         fail(400, {
           error: {
             code: 190,
-            message: 'Invalid token Bearer EAAGm0PX4ZCpsBAKq8ZB1234567890abcdef for owner@clinic.com',
+            message:
+              'Invalid token Bearer EAAGm0PX4ZCpsBAKq8ZB1234567890abcdef for owner@clinic.com',
           },
         }),
       );

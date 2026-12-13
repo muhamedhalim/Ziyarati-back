@@ -251,6 +251,35 @@ export class WhatsappAccount {
   registration_pin?: string | null;
 
   /**
+   * Meta's restrictions on this account's WABA, from the `account_update`
+   * webhook (ACCOUNT_RESTRICTION): `[{ type, expiresAt, remediation? }]`, e.g.
+   * RESTRICTED_BIZ_INITIATED_MESSAGING. NULL / [] = none known. Shown to the
+   * clinic; Meta itself enforces them (a refused send fails with Meta's error).
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  meta_restrictions?: Array<{
+    type: string;
+    expiresAt: string | null;
+    remediation?: string;
+  }> | null;
+
+  /** Last policy violation Meta reported on the WABA (ACCOUNT_VIOLATION). */
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  meta_violation_type?: string | null;
+
+  /** WABA ban state from DISABLED_UPDATE: SCHEDULE_FOR_DISABLE, DISABLE or REINSTATE. */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  meta_ban_state?: string | null;
+
+  /** Meta's human-readable ban date for that state (as Meta sends it). */
+  @Column({ type: 'varchar', length: 50, nullable: true })
+  meta_ban_date?: string | null;
+
+  /** Time of the last `account_update` applied — later events only (ordering guard). */
+  @Column({ type: 'timestamptz', nullable: true })
+  meta_account_event_at?: Date | null;
+
+  /**
    * The tenant's preferred number when no branch-specific one applies. At most
    * one live default per tenant (partial unique index in the migration) — the
    * explicit answer to "which number?", replacing an implicit oldest-row guess.

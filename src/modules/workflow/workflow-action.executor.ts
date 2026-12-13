@@ -11,10 +11,11 @@ import {
   WHATSAPP_CHANNEL,
   WHATSAPP_DELIVERY_STATUS,
 } from '../whatsapp/whatsapp.constants';
+import { missingVariables } from '../whatsapp/template-variables.util';
 import {
-  missingVariables,
-  renderTemplateBody,
-} from '../whatsapp/template-variables.util';
+  WHATSAPP_SERVICE_WINDOW_HOURS,
+  WhatsappServiceWindowService,
+} from '../whatsapp/whatsapp-service-window.service';
 import {
   WORKFLOW_ACTION_TYPE,
   WORKFLOW_RECIPIENT_TYPE,
@@ -25,6 +26,18 @@ import {
   hasWorkflowPlaceholder,
   renderWorkflowMessage,
 } from './workflow-message-placeholders';
+
+/** Who / how one WHATSAPP action is addressed — resolved once, used by both paths. */
+interface WhatsappRoute {
+  tenantId: string;
+  recipientType: string;
+  phone: string;
+  /** Only for a CUSTOMER recipient: the seam then applies the patient's consent. */
+  customerId?: string;
+  branchId?: string;
+  idempotencyKey: string;
+  dryRun: boolean;
+}
 
 export interface ActionOutcome {
   /**
@@ -40,8 +53,9 @@ export interface ActionOutcome {
  * Executes ONE workflow action by delegating to the EXISTING domain services —
  * the engine adds no business logic of its own:
  *   EMAIL    → EmailService (queued, idempotent, template-rendered)
- *   WHATSAPP → WhatsappMessagingService.sendSession (Cloud API session msg),
- *              optionally sourcing its text from an approved WhatsappTemplate
+ *   WHATSAPP → an approved template through WhatsappExecutionService
+ *              (`type: template`), or free text through
+ *              WhatsappMessagingService.sendSession inside the 24-hour window
  *
  * Both action types resolve their recipient the SAME way, via
  * `WorkflowRecipientResolver` — `recipientType` (CUSTOMER | STAFF) plus the
@@ -61,7 +75,6 @@ export interface ActionOutcome {
  */
 @Injectable()
 export class WorkflowActionExecutor {
-
   constructor(
     private readonly email: EmailService,
     private readonly whatsappMessaging: WhatsappMessagingService,
@@ -69,6 +82,7 @@ export class WorkflowActionExecutor {
     private readonly whatsappExecution: WhatsappExecutionService,
     private readonly whatsappTemplates: WhatsappTemplateService,
     private readonly recipients: WorkflowRecipientResolver,
+    private readonly serviceWindow: WhatsappServiceWindowService,
   ) {}
 
   /**
@@ -193,13 +207,22 @@ export class WorkflowActionExecutor {
   // ── WHATSAPP ──────────────────────────────────────────────────────────────
 
   /**
-   * Unlike EMAIL (which reuses `email_logs`' own content-addressed claim),
-   * `sendSession` has NO persistence or idempotency of its own (see
-   * `WhatsappMessagingService` — "holds no persistence"). A stale-reclaimed
-   * retry of this action would otherwise send the WhatsApp message a second
-   * time with NOTHING stopping it. `WhatsappExecutionService.claimBySourceRef`
-   * gives it the same DB-unique-constraint floor NOTIFICATION used to get —
-   * see migration `WorkflowActionSourceRef1730016000000`.
+   * A workflow message is business-INITIATED. Two shapes (audit R1):
+   *
+   *  - `templateId` → a real TEMPLATE message through
+   *    `WhatsappExecutionService.sendTemplateMessage`, the single send seam
+   *    (approved status, the template's own WABA picks the number, variables,
+   *    opt-out, marketing consent, content policy, quota). Never rendered to
+   *    free text: Meta only delivers free text inside the 24-hour window.
+   *  - `text` → a free-form SESSION message, sent only while the patient's
+   *    24-hour customer service window on that number is open
+   *    (`WhatsappServiceWindowService`); otherwise SKIPPED with the reason.
+   *
+   * Idempotency: both paths claim a `notification_logs` row keyed by the
+   * action's business key (`claimBySourceRef`, unique `source_ref` — migration
+   * `WorkflowActionSourceRef1730016000000`), so a retried action never sends
+   * twice. The template path claims it QUEUED and lets the send seam's atomic
+   * QUEUED -> SENDING claim be the at-most-once guard.
    */
   private async whatsapp_(
     tenantId: string,
@@ -220,50 +243,21 @@ export class WorkflowActionExecutor {
         detail: `Could not resolve a WhatsApp number for recipientType "${recipientType}"`,
       };
     }
-    const to = contact.phone;
 
-    let text = this.str(cfg.text);
     const templateId = this.str(cfg.templateId);
-    if (templateId) {
-      // Throws NOT_FOUND / UNPROCESSABLE_ENTITY (not-approved) — caught by
-      // `execute()`'s try/catch and turned into a FAILED outcome, same as
-      // every other expected failure here.
-      const template = await this.whatsappTemplates.getSendableTemplate(
-        tenantId,
-        templateId,
-      );
-      const variables = this.obj(cfg.variables);
-      const missing = missingVariables(template.components, variables);
-      if (missing.length) {
-        return {
-          status: 'FAILED',
-          detail: `WhatsApp template is missing variable(s): ${missing.join(', ')}`,
-        };
-      }
-      text = renderTemplateBody(template.components, variables);
-    }
-    if (!text) {
+    // A config error is reported as one before any consent decision: an action
+    // with neither text nor template is broken for every recipient.
+    if (!templateId && !this.str(cfg.text)) {
       return {
         status: 'FAILED',
         detail: 'WHATSAPP action requires `text` or an approved `templateId`',
       };
     }
-    // Plain-text messages may address the patient/clinic by placeholder. An
-    // approved template's text has already been fully rendered above.
-    if (!templateId && hasWorkflowPlaceholder(text)) {
-      text = renderWorkflowMessage(
-        text,
-        await this.recipients.placeholderValues(tenantId, context),
-      );
-    }
 
-    // A workflow message is business-INITIATED, so a patient who said STOP (or
-    // unsubscribed, or asked to be erased) must not receive it. Checked BEFORE the
-    // dry-run return and BEFORE the claim: a dry run reports the same decision,
-    // and nothing is claimed, so no log row is left dangling in SENDING.
-    // `sendSession` itself cannot enforce this — it is also the reply channel for
-    // a patient's own message and only sees a phone number, never a customer.
-    // A STAFF recipient carries no opt-out and is never blocked here.
+    // A patient who said STOP (or unsubscribed, or asked to be erased) must not
+    // receive a business-initiated message. Checked BEFORE the dry-run return
+    // and BEFORE any claim, so a dry run reports the same decision and nothing
+    // is left dangling. A STAFF recipient carries no opt-out.
     if (
       recipientType === WORKFLOW_RECIPIENT_TYPE.CUSTOMER &&
       contact.optedOutAt
@@ -271,6 +265,169 @@ export class WorkflowActionExecutor {
       return {
         status: 'SKIPPED',
         detail: `${dryRun ? '[dry run] ' : ''}WhatsApp not sent: the patient has opted out of messages`,
+      };
+    }
+
+    const route = {
+      tenantId,
+      recipientType,
+      phone: contact.phone,
+      customerId:
+        recipientType === WORKFLOW_RECIPIENT_TYPE.CUSTOMER
+          ? this.str(context.customerId)
+          : undefined,
+      branchId: this.str(context.branchId),
+      idempotencyKey,
+      dryRun,
+    };
+    return templateId
+      ? this.whatsappTemplate_(route, templateId, cfg, context)
+      : this.whatsappText_(route, cfg, context);
+  }
+
+  /** The TEMPLATE path: `type: template` through the single send seam. */
+  private async whatsappTemplate_(
+    route: WhatsappRoute,
+    templateId: string,
+    cfg: Record<string, unknown>,
+    context: Record<string, unknown>,
+  ): Promise<ActionOutcome> {
+    const { tenantId, recipientType, idempotencyKey, dryRun } = route;
+    // Throws NOT_FOUND / UNPROCESSABLE_ENTITY (not approved) — caught by
+    // `execute()` and turned into a FAILED outcome. The WABA rule runs inside
+    // the send seam once the number is chosen from the template's WABA.
+    const template = await this.whatsappTemplates.getSendableTemplate(
+      tenantId,
+      templateId,
+    );
+    const variables = await this.templateVariables(tenantId, cfg, context);
+    const missing = missingVariables(template.components, variables);
+    if (missing.length) {
+      return {
+        status: 'FAILED',
+        detail: `WhatsApp template is missing variable(s): ${missing.join(', ')}`,
+      };
+    }
+    if (dryRun) {
+      return {
+        status: 'SUCCEEDED',
+        detail: `[dry run] WhatsApp template "${template.name}" (${template.language}) would be sent to ${recipientType.toLowerCase()}`,
+      };
+    }
+
+    const claim = await this.whatsappExecution.claimBySourceRef(
+      tenantId,
+      WHATSAPP_CHANNEL,
+      idempotencyKey,
+      WHATSAPP_DELIVERY_STATUS.QUEUED,
+    );
+    // A row still QUEUED (a crash before the send, or a definite transient
+    // refusal that re-queued it) is handed to the seam again: its own atomic
+    // claim decides whether this attempt may send. Anything else is final.
+    if (
+      !claim.claimed &&
+      claim.log.status !== WHATSAPP_DELIVERY_STATUS.QUEUED
+    ) {
+      return this.priorOutcome(claim.log.status, idempotencyKey);
+    }
+
+    let res: Awaited<
+      ReturnType<WhatsappExecutionService['sendTemplateMessage']>
+    >;
+    try {
+      res = await this.whatsappExecution.sendTemplateMessage(
+        tenantId,
+        templateId,
+        {
+          // By customer, so the seam applies the patient's own consent and
+          // phone; a staff member is addressed by number.
+          customerId: route.customerId,
+          toWaId: route.customerId ? undefined : route.phone,
+          branchId: route.branchId,
+          variables,
+        },
+        { logId: claim.log.id },
+      );
+    } catch (err) {
+      const detail =
+        (err as Error)?.message ?? 'WhatsApp template send was refused';
+      await this.whatsappExecution.failUnsentClaim(
+        tenantId,
+        claim.log.id,
+        detail,
+      );
+      return { status: 'FAILED', detail };
+    }
+
+    if ('duplicate' in res && res.duplicate) {
+      return {
+        status: 'SUCCEEDED',
+        detail: `whatsapp template already in flight for this action (dedup via ${idempotencyKey})`,
+      };
+    }
+    if (res.status === WHATSAPP_DELIVERY_STATUS.SENT) {
+      return {
+        status: 'SUCCEEDED',
+        detail: `whatsapp template "${template.name}" sent to ${recipientType.toLowerCase()} (${res.providerMessageId ?? 'ok'})`,
+      };
+    }
+    return {
+      status: 'FAILED',
+      detail:
+        'ambiguous' in res && res.ambiguous === true
+          ? `whatsapp outcome unknown (may have been delivered) - not re-sent: ${res.error ?? 'no response'}`
+          : (res.error ?? 'whatsapp template send failed'),
+    };
+  }
+
+  /** The free-text path: a session message, only inside the 24-hour window. */
+  private async whatsappText_(
+    route: WhatsappRoute,
+    cfg: Record<string, unknown>,
+    context: Record<string, unknown>,
+  ): Promise<ActionOutcome> {
+    const { tenantId, recipientType, idempotencyKey, dryRun } = route;
+    let text = this.str(cfg.text);
+    if (!text) {
+      return {
+        status: 'FAILED',
+        detail: 'WHATSAPP action requires `text` or an approved `templateId`',
+      };
+    }
+    if (hasWorkflowPlaceholder(text)) {
+      text = renderWorkflowMessage(
+        text,
+        await this.recipients.placeholderValues(tenantId, context),
+      );
+    }
+
+    // The action can only send from this tenant's own connected number — there
+    // is no shared platform number to fall back to.
+    let account;
+    try {
+      account = await this.whatsappRouter.resolveForSend(tenantId, {
+        branchId: route.branchId,
+      });
+    } catch (err) {
+      return {
+        status: 'FAILED',
+        detail: (err as Error)?.message ?? 'no usable WhatsApp account',
+      };
+    }
+
+    // Meta delivers free text only within 24 h of the patient's last message to
+    // THIS number. Outside it the clinic must use an approved template.
+    const windowOpen = await this.serviceWindow.isOpen(
+      tenantId,
+      account.id,
+      route.customerId,
+    );
+    if (!windowOpen) {
+      return {
+        status: 'SKIPPED',
+        detail:
+          `${dryRun ? '[dry run] ' : ''}WhatsApp text not sent: the ${recipientType.toLowerCase()} has not messaged this number in the last ${WHATSAPP_SERVICE_WINDOW_HOURS} hours, ` +
+          'and WhatsApp only delivers free text inside that window. Use an approved template for this action.',
       };
     }
 
@@ -287,41 +444,7 @@ export class WorkflowActionExecutor {
       idempotencyKey,
     );
     if (!claim.claimed) {
-      // IDM-14: report what the first attempt really ended as. It is never
-      // re-sent, but a failed / unknown attempt must not read as "sent".
-      const prior = claim.log?.status;
-      if (prior === WHATSAPP_DELIVERY_STATUS.UNCERTAIN) {
-        return {
-          status: 'FAILED',
-          detail: `whatsapp outcome unknown for this action - not re-sent (dedup via ${idempotencyKey})`,
-        };
-      }
-      if (prior === WHATSAPP_DELIVERY_STATUS.FAILED) {
-        return {
-          status: 'FAILED',
-          detail: `whatsapp failed on the first attempt of this action - not re-sent (dedup via ${idempotencyKey})`,
-        };
-      }
-      return {
-        status: 'SUCCEEDED',
-        detail: `whatsapp already sent for this action (dedup via ${idempotencyKey})`,
-      };
-    }
-
-    // The action can only send from this tenant's own connected number — there
-    // is no shared platform number to fall back to, so an unresolvable account
-    // is a failed action, not a silent downgrade.
-    let account;
-    try {
-      account = await this.whatsappRouter.resolveForSend(tenantId, {});
-    } catch (err) {
-      const detail = (err as Error)?.message ?? 'no usable WhatsApp account';
-      await this.whatsappExecution.finalizeBySourceRef(
-        claim.log.id,
-        WHATSAPP_DELIVERY_STATUS.FAILED,
-        { error: detail },
-      );
-      return { status: 'FAILED', detail };
+      return this.priorOutcome(claim.log?.status, idempotencyKey);
     }
 
     const res = await this.whatsappMessaging.sendSession({
@@ -329,14 +452,13 @@ export class WorkflowActionExecutor {
       accountId: account.id,
       phoneNumberId: account.phoneNumberId,
       mode: account.mode,
-      to,
+      to: route.phone,
       text,
     });
     // provider_ref is written REGARDLESS of outcome — narrows (does not
     // eliminate; see WhatsappExecutionService.sendTemplateMessage's
-    // RECONCILIATION docstring for the same residual crash window here) the
-    // gap between the provider accepting the message and us durably
-    // recording that fact.
+    // RECONCILIATION docstring) the gap between the provider accepting the
+    // message and us durably recording that fact.
     await this.whatsappExecution.finalizeBySourceRef(
       claim.log.id,
       res.success
@@ -362,6 +484,57 @@ export class WorkflowActionExecutor {
               ? `whatsapp outcome unknown (may have been delivered) - not re-sent: ${res.error ?? 'no response'}`
               : (res.error ?? 'whatsapp send failed'),
         };
+  }
+
+  /**
+   * IDM-14: what an earlier attempt of THIS action really ended as. It is never
+   * re-sent, but a failed / unknown attempt must not read as "sent".
+   */
+  private priorOutcome(
+    prior: string | undefined,
+    idempotencyKey: string,
+  ): ActionOutcome {
+    if (prior === WHATSAPP_DELIVERY_STATUS.UNCERTAIN) {
+      return {
+        status: 'FAILED',
+        detail: `whatsapp outcome unknown for this action - not re-sent (dedup via ${idempotencyKey})`,
+      };
+    }
+    if (prior === WHATSAPP_DELIVERY_STATUS.FAILED) {
+      return {
+        status: 'FAILED',
+        detail: `whatsapp failed on the first attempt of this action - not re-sent (dedup via ${idempotencyKey})`,
+      };
+    }
+    return {
+      status: 'SUCCEEDED',
+      detail: `whatsapp already sent for this action (dedup via ${idempotencyKey})`,
+    };
+  }
+
+  /**
+   * The action's template variables. A value may use the workflow placeholders
+   * ({{customer_name}}, ...): they are filled from the run's patient and clinic,
+   * the same values free-text messages use, and only looked up when present.
+   */
+  private async templateVariables(
+    tenantId: string,
+    cfg: Record<string, unknown>,
+    context: Record<string, unknown>,
+  ): Promise<Record<string, string>> {
+    const raw = Object.entries(this.obj(cfg.variables) ?? {}).map(
+      ([k, v]) => [k, v == null ? '' : String(v)] as const,
+    );
+    if (!raw.some(([, v]) => hasWorkflowPlaceholder(v))) {
+      return Object.fromEntries(raw);
+    }
+    const values = await this.recipients.placeholderValues(tenantId, context);
+    return Object.fromEntries(
+      raw.map(([k, v]) => [
+        k,
+        hasWorkflowPlaceholder(v) ? renderWorkflowMessage(v, values) : v,
+      ]),
+    );
   }
 
   // ── helpers ───────────────────────────────────────────────────────────────

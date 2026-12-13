@@ -59,7 +59,13 @@ export class CampaignLaunchProcessor extends WorkerHost {
   async onFailed(job: Job, err: Error) {
     // Logged at error by the job wrapper (common/logging/job-instrumentation.ts).
     this.logger.debug(`launch job=${job?.id} FAILED: ${err?.message}`);
-    await parkExhaustedOrPermanent(this.queue, QUEUE.CAMPAIGNS_LAUNCH, job, err, this.logger);
+    await parkExhaustedOrPermanent(
+      this.queue,
+      QUEUE.CAMPAIGNS_LAUNCH,
+      job,
+      err,
+      this.logger,
+    );
   }
 }
 
@@ -95,7 +101,13 @@ export class CampaignFanoutProcessor extends WorkerHost {
   async onFailed(job: Job, err: Error) {
     // Logged at error by the job wrapper (common/logging/job-instrumentation.ts).
     this.logger.debug(`fanoutChunk job=${job?.id} FAILED: ${err?.message}`);
-    await parkExhaustedOrPermanent(this.queue, QUEUE.CAMPAIGNS_FANOUT, job, err, this.logger);
+    await parkExhaustedOrPermanent(
+      this.queue,
+      QUEUE.CAMPAIGNS_FANOUT,
+      job,
+      err,
+      this.logger,
+    );
   }
 }
 
@@ -116,7 +128,9 @@ async function parkExhaustedOrPermanent(
   err: Error,
   logger: Logger,
 ): Promise<void> {
-  const data = job?.data as { tenantId?: string | null; correlationId?: string } | undefined;
+  const data = job?.data as
+    | { tenantId?: string | null; correlationId?: string }
+    | undefined;
   if (!data) return;
   const exhausted = (job?.attemptsMade ?? 0) >= (job?.opts?.attempts ?? 1);
   const permanent = err instanceof UnrecoverableError;

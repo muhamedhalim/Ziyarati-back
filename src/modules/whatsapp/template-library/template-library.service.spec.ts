@@ -9,7 +9,7 @@ import { WhatsappTemplate } from '../../../entities/WhatsApp/WhatsappTemplate';
 import { WhatsappAccount } from '../../../entities/WhatsApp/WhatsappAccount';
 import { Tenant } from '../../../entities/SaaS-Core/Tenant';
 import { ActivityAuditService } from '../../activity-log/activity-audit.service';
-import { AppError, ErrorCode } from '../../../common/errors';
+import { ErrorCode } from '../../../common/errors';
 import {
   createMockRepository,
   MockRepository,
@@ -573,17 +573,6 @@ describe('WhatsappTemplateLibraryService', () => {
   describe('bulk', () => {
     const ACC = { id: 'acc-a', waba_id: 'waba-A', is_default: true };
     let submit: jest.Mock;
-    const metaError = (
-      meta: Record<string, unknown>,
-      message = 'Meta said no',
-    ) =>
-      Object.assign(
-        new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-          message,
-          publicContext: { meta },
-        }),
-      );
-
     beforeEach(() => {
       accounts.find.mockResolvedValue([ACC]);
       accounts.findOne.mockImplementation(async ({ where }: any) =>
@@ -618,118 +607,18 @@ describe('WhatsappTemplateLibraryService', () => {
         expect(call[0]).toMatchObject({ waba_id: 'waba-A' });
     });
 
-    it('with submit: sends each new draft once, reporting Meta’s status — never “approved” by itself', async () => {
-      const res = await service.bulk(TENANT, {
-        keys: ['appointment_confirmation', 'appointment_reminder_24h'],
-        submit: true,
-      });
-      expect(submit).toHaveBeenCalledTimes(2);
-      expect(res.items).toEqual([
-        expect.objectContaining({
-          outcome: 'submitted',
-          status: 'pending_review',
+    it('refuses submit: true — submitting many is a background run (no Meta call from here)', async () => {
+      await expect(
+        service.bulk(TENANT, {
+          keys: ['appointment_confirmation'],
+          submit: true,
         }),
-        expect.objectContaining({
-          outcome: 'submitted',
-          status: 'pending_review',
-        }),
-      ]);
-    });
-
-    it('is safe to repeat: a copy already with Meta is reported, not sent again', async () => {
-      templates.find.mockImplementation(async ({ where }: any) =>
-        where.library_key
-          ? [
-              {
-                id: 'tpl-sent',
-                library_key: where.library_key,
-                waba_id: 'waba-A',
-                status: 'pending_review',
-                provider_template_id: 'meta-1',
-              },
-            ]
-          : [],
-      );
-      templateService.toView.mockImplementation((r: any) => r);
-      const res = await service.bulk(TENANT, {
-        keys: ['appointment_confirmation'],
-        submit: true,
-      });
-      expect(res.items[0]).toMatchObject({
-        outcome: 'already_submitted',
-        status: 'pending_review',
+      ).rejects.toMatchObject({
+        code: ErrorCode.BAD_REQUEST,
+        publicContext: { reason: 'USE_BULK_JOB' },
       });
       expect(submit).not.toHaveBeenCalled();
-    });
-
-    it.each([
-      [
-        { kind: 'rate_limited', retriable: true, metaCode: 4 },
-        'META_RATE_LIMITED',
-      ],
-      [
-        { kind: 'timeout', retriable: true, outcomeUnknown: true },
-        'META_OUTCOME_UNKNOWN',
-      ],
-      [
-        { kind: 'unavailable', retriable: true, httpStatus: 503 },
-        'META_UNAVAILABLE',
-      ],
-      [
-        { kind: 'rejected', retriable: false, metaCode: 200 },
-        'META_ACCESS_DENIED',
-      ],
-      [
-        {
-          kind: 'rejected',
-          retriable: false,
-          metaCode: 100,
-          metaSubcode: 2388019,
-        },
-        'META_TEMPLATE_LIMIT',
-      ],
-    ])(
-      'stops calling Meta after %j and reports the rest as not attempted (%s)',
-      async (meta, reason) => {
-        submit
-          .mockResolvedValueOnce({ id: 'tpl-new', status: 'pending_review' })
-          .mockRejectedValueOnce(metaError(meta));
-        const res = await service.bulk(TENANT, {
-          keys: [
-            'appointment_confirmation',
-            'appointment_reminder_24h',
-            'appointment_confirmation_en',
-          ],
-          submit: true,
-        });
-        expect(submit).toHaveBeenCalledTimes(2);
-        expect(res.stoppedReason).toBe(reason);
-        expect(res.items.map((i) => i.outcome)).toEqual([
-          'submitted',
-          'failed',
-          'not_attempted',
-        ]);
-      },
-    );
-
-    it('one template Meta rejects on its own merits does not stop the batch', async () => {
-      submit.mockRejectedValueOnce(
-        metaError({
-          kind: 'rejected',
-          retriable: false,
-          metaCode: 100,
-          metaDetail: 'Body exceeds the character limit',
-        }),
-      );
-      const res = await service.bulk(TENANT, {
-        keys: ['appointment_confirmation', 'appointment_reminder_24h'],
-        submit: true,
-      });
-      expect(res.stoppedReason).toBeNull();
-      expect(res.items.map((i) => i.outcome)).toEqual(['failed', 'submitted']);
-      expect(res.items[0].error).toMatchObject({
-        code: ErrorCode.UNPROCESSABLE_ENTITY,
-      });
+      expect(templates.save).not.toHaveBeenCalled();
     });
 
     it('an unknown key fails alone, without leaking anything', async () => {
@@ -744,28 +633,12 @@ describe('WhatsappTemplateLibraryService', () => {
       expect(res.items[1].outcome).toBe('adopted');
     });
 
-    it('refuses to submit when there is no WABA to submit to', async () => {
-      accounts.find.mockResolvedValue([]);
-      await expect(
-        service.bulk(TENANT, {
-          keys: ['appointment_confirmation'],
-          submit: true,
-        }),
-      ).rejects.toMatchObject({
-        code: ErrorCode.UNPROCESSABLE_ENTITY,
-        publicContext: { reason: 'NO_TARGET_WABA' },
-      });
-      expect(submit).not.toHaveBeenCalled();
-      expect(templates.save).not.toHaveBeenCalled();
-    });
-
     it('never lets a client name another tenant’s account', async () => {
       accounts.findOne.mockResolvedValue(null);
       await expect(
         service.bulk(TENANT, {
           keys: ['appointment_confirmation'],
           accountId: 'foreign',
-          submit: true,
         }),
       ).rejects.toMatchObject({ code: ErrorCode.UNPROCESSABLE_ENTITY });
       expect(accounts.findOne.mock.calls[0][0].where).toMatchObject({

@@ -37,6 +37,7 @@ import {
 import { WhatsappTemplateService } from './whatsapp-template.service';
 import { WhatsappExecutionService } from './whatsapp-execution.service';
 import { WhatsappTemplateLibraryService } from './template-library/template-library.service';
+import { WhatsappTemplateBulkJobService } from './template-library/template-bulk-job.service';
 import { AdoptLibraryTemplateDto } from './dto/adopt-library-template.dto';
 import { BulkLibraryTemplatesDto } from './dto/bulk-library-templates.dto';
 import { ApplyLibraryUpdateDto } from './dto/apply-library-update.dto';
@@ -163,9 +164,9 @@ const S_SEND_RESULT = {
  * ActiveTenantGuard; tenant id from TenantContext.
  */
 /**
- * A bulk library call can make up to 100 sequential Meta calls; Meta allows
- * 100 template creations per WABA per hour. A few calls a minute is plenty
- * for a person, and stops a script from looping it.
+ * Starting / resuming a library run (or a bulk adopt) is a person's click: a
+ * few a minute is plenty, and stops a script from looping it. The Meta calls
+ * themselves are paced by the run, per WABA.
  */
 const LIBRARY_BULK_THROTTLE = {
   default: {
@@ -184,6 +185,7 @@ export class WhatsappTemplateController {
   constructor(
     private readonly templates: WhatsappTemplateService,
     private readonly library_: WhatsappTemplateLibraryService,
+    private readonly bulkJobs: WhatsappTemplateBulkJobService,
     private readonly execution: WhatsappExecutionService,
     private readonly ctx: TenantContextService,
   ) {}
@@ -313,26 +315,21 @@ library is pre-approved, and nothing is ever submitted to Meta by adopting one.
   }
 
   @ApiOperation({
-    summary: 'Adopt (and optionally submit) several library templates',
+    summary:
+      'Adopt several library templates (submit = start a background run)',
     description: `
 **Protected, requires \`whatsapp.templates.manage\`.**
 
-Adopts each listed entry as a draft on ONE account's WABA (idempotent), and with
-\`submit: true\` submits each new draft to Meta, one at a time. A copy already
-with Meta is never sent again. If Meta throttles, times out, refuses the token or
-reports the WABA's template cap, the batch **stops calling Meta**; the rest are
-returned as \`not_attempted\` and a later call sends only those.
+Without \`submit\` (default): adopts each listed entry as a local draft on ONE
+account's WABA (idempotent). Nothing is sent to Meta. Per-item outcomes:
+\`adopted\`, \`existing\`, \`failed\` (with the error).
 
-Per-item outcomes: \`adopted\`, \`existing\`, \`submitted\`, \`already_submitted\`,
-\`not_attempted\`, \`failed\` (with the error). A \`submitted\` item's \`status\` is
-Meta's answer (normally pending) — **never an approval**.
+With \`submit: true\`: starts a **background submission run** and returns it —
+the same as \`POST library/bulk-jobs\` (kept here for clients written before
+runs existed).
     `.trim(),
   })
-  @ApiOkResponse({ description: 'Per-entry outcomes.' })
-  @ApiUnprocessableEntityResponse({
-    description: 'submit requested but no connected account/WABA to submit to.',
-    schema: S_ERROR,
-  })
+  @ApiOkResponse({ description: 'Per-entry outcomes, or the started run.' })
   @Post('library/bulk')
   @HttpCode(HttpStatus.OK)
   @Throttle(LIBRARY_BULK_THROTTLE)
@@ -341,7 +338,91 @@ Meta's answer (normally pending) — **never an approval**.
     @Body() dto: BulkLibraryTemplatesDto,
     @CurrentUser('id') userId: string,
   ) {
-    return this.library_.bulk(this.ctx.requireTenantId(), dto, userId);
+    const tenantId = this.ctx.requireTenantId();
+    return dto.submit === true
+      ? this.bulkJobs.start(tenantId, dto, userId)
+      : this.library_.bulk(tenantId, dto, userId);
+  }
+
+  @ApiOperation({
+    summary: 'Submit several library templates to Meta (background run)',
+    description: `
+**Protected, requires \`whatsapp.templates.manage\`.**
+
+Creates a run for ONE account's WABA and returns at once (202). A background
+worker adopts each entry as this clinic's own copy on that WABA and submits it
+to Meta. The library is only the content: **each WABA's copy is reviewed and
+approved by Meta separately** — nothing here is an approval.
+
+- **Paced:** at most \`WHATSAPP_TEMPLATE_CREATES_PER_HOUR\` (default 60; Meta's cap
+  is 100) template creations per WABA per rolling hour; the run waits and
+  continues by itself.
+- **Safe retries:** a throttled / unavailable Meta answer backs off and resumes;
+  a template is never created twice (Meta refuses a duplicate name + language).
+- **Stops** on answers that would repeat (token or permission refused, the WABA's
+  template cap, an unknown outcome): \`stoppedReason\` says why;
+  \`POST library/bulk-jobs/:id/resume\` continues with the items not attempted.
+- **Durable:** each item's outcome is stored as it happens; poll
+  \`GET library/bulk-jobs/:id\`.
+
+One active run per WABA (409 \`BULK_JOB_ACTIVE\` with the running \`jobId\`).
+    `.trim(),
+  })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'NO_TARGET_WABA (no connected account/WABA), UNKNOWN_LIBRARY_KEY, or QUEUE_UNAVAILABLE.',
+    schema: S_ERROR,
+  })
+  @Post('library/bulk-jobs')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Throttle(LIBRARY_BULK_THROTTLE)
+  @RequirePermissions(PERMISSION.WHATSAPP_TEMPLATES_MANAGE)
+  startBulkJob(
+    @Body() dto: BulkLibraryTemplatesDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.bulkJobs.start(this.ctx.requireTenantId(), dto, userId);
+  }
+
+  @ApiOperation({
+    summary: 'Recent library submission runs (newest first, at most 20)',
+  })
+  @ApiQuery({ name: 'accountId', required: false })
+  @Get('library/bulk-jobs')
+  @RequirePermissions(PERMISSION.WHATSAPP_TEMPLATES_READ)
+  listBulkJobs(
+    @Query('accountId', new ParseUUIDPipe({ optional: true }))
+    accountId?: string,
+  ) {
+    return this.bulkJobs.list(this.ctx.requireTenantId(), accountId);
+  }
+
+  @ApiOperation({ summary: 'One library submission run, with every item' })
+  @Get('library/bulk-jobs/:jobId')
+  @RequirePermissions(PERMISSION.WHATSAPP_TEMPLATES_READ)
+  getBulkJob(@Param('jobId', ParseUUIDPipe) jobId: string) {
+    return this.bulkJobs.get(this.ctx.requireTenantId(), jobId);
+  }
+
+  @ApiOperation({
+    summary: 'Resume a stopped or cancelled run (its not-attempted items)',
+  })
+  @Post('library/bulk-jobs/:jobId/resume')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(LIBRARY_BULK_THROTTLE)
+  @RequirePermissions(PERMISSION.WHATSAPP_TEMPLATES_MANAGE)
+  resumeBulkJob(@Param('jobId', ParseUUIDPipe) jobId: string) {
+    return this.bulkJobs.resume(this.ctx.requireTenantId(), jobId);
+  }
+
+  @ApiOperation({
+    summary: 'Cancel a run before its remaining items are sent',
+  })
+  @Post('library/bulk-jobs/:jobId/cancel')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(PERMISSION.WHATSAPP_TEMPLATES_MANAGE)
+  cancelBulkJob(@Param('jobId', ParseUUIDPipe) jobId: string) {
+    return this.bulkJobs.cancel(this.ctx.requireTenantId(), jobId);
   }
 
   @ApiOperation({

@@ -174,9 +174,9 @@ describe('QueueService (producer facade)', () => {
           ),
       );
 
-      await expect(
-        service.enqueueAiExecute(data as never),
-      ).resolves.toEqual(expect.objectContaining({ id: 'recovered-job' }));
+      await expect(service.enqueueAiExecute(data as never)).resolves.toEqual(
+        expect.objectContaining({ id: 'recovered-job' }),
+      );
     });
 
     it('uses the configured default (8000ms) when AI_QUEUE_ENQUEUE_TIMEOUT_MS is unset', async () => {
@@ -482,10 +482,18 @@ describe('QueueService (producer facade)', () => {
       await service.enqueueAnalyticsAggregateBulk(['t1', 't2']);
       expect(record[QUEUE.ANALYTICS].addBulk).toHaveBeenCalledWith([
         expect.objectContaining({
-          opts: { jobId: expect.stringMatching(/^analytics-aggregate-t1-\d{8}T\d{2}$/) },
+          opts: {
+            jobId: expect.stringMatching(
+              /^analytics-aggregate-t1-\d{8}T\d{2}$/,
+            ),
+          },
         }),
         expect.objectContaining({
-          opts: { jobId: expect.stringMatching(/^analytics-aggregate-t2-\d{8}T\d{2}$/) },
+          opts: {
+            jobId: expect.stringMatching(
+              /^analytics-aggregate-t2-\d{8}T\d{2}$/,
+            ),
+          },
         }),
       ]);
     });
@@ -520,7 +528,9 @@ describe('QueueService (producer facade)', () => {
           opts: { jobId: 'settlements-t1-2026-07-01' },
         }),
         expect.objectContaining({
-          opts: { jobId: expect.stringMatching(/^settlements-t2-default-\d{8}$/) },
+          opts: {
+            jobId: expect.stringMatching(/^settlements-t2-default-\d{8}$/),
+          },
         }),
       ]);
     });

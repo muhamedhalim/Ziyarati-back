@@ -38,12 +38,17 @@ export class WebhookSignatureVerifier {
    * @returns true only if the HMAC-SHA256 of `rawBody` under the app secret
    *          matches the header. Fails closed on any missing/malformed input.
    */
-  verify(signatureHeader: string | undefined, rawBody: Buffer | undefined): boolean {
+  verify(
+    signatureHeader: string | undefined,
+    rawBody: Buffer | undefined,
+  ): boolean {
     const secret = this.meta.appSecret;
     if (!secret) {
       // Fail closed — do NOT accept unverified webhooks just because the secret
       // is unset. (No environment/secret values are logged.)
-      this.logger.error('META_APP_SECRET is not configured — rejecting webhook');
+      this.logger.error(
+        'META_APP_SECRET is not configured — rejecting webhook',
+      );
       return false;
     }
 
@@ -58,8 +63,10 @@ export class WebhookSignatureVerifier {
     }
 
     const separatorIndex = signatureHeader.indexOf('=');
-    const scheme = separatorIndex === -1 ? '' : signatureHeader.slice(0, separatorIndex);
-    const provided = separatorIndex === -1 ? '' : signatureHeader.slice(separatorIndex + 1);
+    const scheme =
+      separatorIndex === -1 ? '' : signatureHeader.slice(0, separatorIndex);
+    const provided =
+      separatorIndex === -1 ? '' : signatureHeader.slice(separatorIndex + 1);
     if (scheme !== 'sha256' || provided.length === 0) {
       this.logger.warn('Rejected webhook: malformed signature header');
       return false;
@@ -86,7 +93,9 @@ export class WebhookSignatureVerifier {
   ): string | null {
     const expected = expectedToken?.trim();
     if (!expected) {
-      this.logger.error('META_WEBHOOK_VERIFY_TOKEN is not configured — rejecting handshake');
+      this.logger.error(
+        'META_WEBHOOK_VERIFY_TOKEN is not configured — rejecting handshake',
+      );
       return null;
     }
 
@@ -101,7 +110,9 @@ export class WebhookSignatureVerifier {
       return challenge ?? '';
     }
 
-    this.logger.warn('Webhook verification handshake failed (mode/token mismatch)');
+    this.logger.warn(
+      'Webhook verification handshake failed (mode/token mismatch)',
+    );
     return null;
   }
 

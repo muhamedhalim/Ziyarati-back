@@ -1,4 +1,7 @@
-import { mapMetaTemplateStatus, normalizeRejectionReason } from './template-status.util';
+import {
+  mapMetaTemplateStatus,
+  normalizeRejectionReason,
+} from './template-status.util';
 import { WHATSAPP_TEMPLATE_STATUS } from './whatsapp.constants';
 
 /**
@@ -25,7 +28,9 @@ describe('mapMetaTemplateStatus', () => {
   });
 
   it('is case-insensitive (Meta has used both cases across API versions)', () => {
-    expect(mapMetaTemplateStatus('approved')).toBe(WHATSAPP_TEMPLATE_STATUS.APPROVED);
+    expect(mapMetaTemplateStatus('approved')).toBe(
+      WHATSAPP_TEMPLATE_STATUS.APPROVED,
+    );
   });
 
   it('never treats an unknown status as sendable, and reports it', () => {
@@ -37,7 +42,9 @@ describe('mapMetaTemplateStatus', () => {
   });
 
   it('treats a missing status as pending rather than approved', () => {
-    expect(mapMetaTemplateStatus(undefined)).toBe(WHATSAPP_TEMPLATE_STATUS.PENDING_REVIEW);
+    expect(mapMetaTemplateStatus(undefined)).toBe(
+      WHATSAPP_TEMPLATE_STATUS.PENDING_REVIEW,
+    );
   });
 });
 
@@ -45,7 +52,9 @@ describe('normalizeRejectionReason', () => {
   it.each([[undefined], [null], [''], ['  '], ['NONE'], ['none']])(
     'treats %j as "no reason"',
     (raw) => {
-      expect(normalizeRejectionReason(raw as string | null | undefined)).toBeUndefined();
+      expect(
+        normalizeRejectionReason(raw as string | null | undefined),
+      ).toBeUndefined();
     },
   );
 

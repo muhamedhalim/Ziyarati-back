@@ -9,7 +9,10 @@ import { QueueService } from '../../../queue/queue.service';
 import { Message } from '../../../entities/Conversations/Message';
 import { MessageAttachment } from '../../../entities/Conversations/MessageAttachment';
 import { WHATSAPP_MEDIA_UPLOAD_POLICY } from '../../storage/storage.constants';
-import { createMockRepository, MockRepository } from '../../../../test/utils/mock-factories';
+import {
+  createMockRepository,
+  MockRepository,
+} from '../../../../test/utils/mock-factories';
 import type { MetaWebhookMessage } from '../webhooks/whatsapp-webhook.types';
 
 const TENANT = 't1';
@@ -39,23 +42,35 @@ describe('WhatsappMediaService', () => {
     attachments.exists.mockResolvedValue(false);
 
     graph = {
-      getMediaMetadata: jest
+      getMediaMetadata: jest.fn().mockResolvedValue({
+        url: 'https://lookaside/x',
+        mimeType: 'image/jpeg',
+      }),
+      downloadMedia: jest
         .fn()
-        .mockResolvedValue({ url: 'https://lookaside/x', mimeType: 'image/jpeg' }),
-      downloadMedia: jest.fn().mockResolvedValue({ buffer: Buffer.from('bytes') }),
+        .mockResolvedValue({ buffer: Buffer.from('bytes') }),
     };
-    resolver = { byId: jest.fn().mockResolvedValue({ id: 'acc-1', accessToken: 'tok' }) };
+    resolver = {
+      byId: jest.fn().mockResolvedValue({ id: 'acc-1', accessToken: 'tok' }),
+    };
     storage = {
-      upload: jest.fn().mockResolvedValue({ storageKey: 't1/whatsapp-image/uuid.jpg' }),
+      upload: jest
+        .fn()
+        .mockResolvedValue({ storageKey: 't1/whatsapp-image/uuid.jpg' }),
       sanitizeFilename: jest.fn((v: string) => v),
     };
-    queue = { enqueueWhatsappMediaDownload: jest.fn().mockResolvedValue(undefined) };
+    queue = {
+      enqueueWhatsappMediaDownload: jest.fn().mockResolvedValue(undefined),
+    };
 
     const moduleRef: TestingModule = await Test.createTestingModule({
       providers: [
         WhatsappMediaService,
         { provide: getRepositoryToken(Message), useValue: messages },
-        { provide: getRepositoryToken(MessageAttachment), useValue: attachments },
+        {
+          provide: getRepositoryToken(MessageAttachment),
+          useValue: attachments,
+        },
         { provide: MetaGraphClient, useValue: graph },
         { provide: WhatsappAccountResolver, useValue: resolver },
         { provide: StorageService, useValue: storage },
@@ -78,18 +93,26 @@ describe('WhatsappMediaService', () => {
     );
 
     it('does not treat text/interactive as media', () => {
-      expect(WhatsappMediaService.isMediaMessage({ type: 'text' } as MetaWebhookMessage)).toBe(
-        false,
-      );
       expect(
-        WhatsappMediaService.isMediaMessage({ type: 'interactive' } as MetaWebhookMessage),
+        WhatsappMediaService.isMediaMessage({
+          type: 'text',
+        } as MetaWebhookMessage),
+      ).toBe(false);
+      expect(
+        WhatsappMediaService.isMediaMessage({
+          type: 'interactive',
+        } as MetaWebhookMessage),
       ).toBe(false);
     });
 
     it('extracts the media id from the type-named key Meta nests it under', () => {
       const extracted = WhatsappMediaService.extract({
         type: 'document',
-        document: { id: 'm-9', mime_type: 'application/pdf', filename: 'report.pdf' },
+        document: {
+          id: 'm-9',
+          mime_type: 'application/pdf',
+          filename: 'report.pdf',
+        },
       } as unknown as MetaWebhookMessage);
 
       expect(extracted).toEqual({
@@ -102,7 +125,10 @@ describe('WhatsappMediaService', () => {
 
     it('returns null when the media object carries no id', () => {
       expect(
-        WhatsappMediaService.extract({ type: 'image', image: {} } as unknown as MetaWebhookMessage),
+        WhatsappMediaService.extract({
+          type: 'image',
+          image: {},
+        } as unknown as MetaWebhookMessage),
       ).toBeNull();
     });
   });
@@ -115,7 +141,11 @@ describe('WhatsappMediaService', () => {
       } as unknown as MetaWebhookMessage);
 
       expect(queue.enqueueWhatsappMediaDownload).toHaveBeenCalledWith(
-        expect.objectContaining({ mediaId: 'm-1', mediaType: 'image', messageId: 'msg-1' }),
+        expect.objectContaining({
+          mediaId: 'm-1',
+          mediaType: 'image',
+          messageId: 'msg-1',
+        }),
       );
     });
 
@@ -128,7 +158,9 @@ describe('WhatsappMediaService', () => {
     });
 
     it('never throws when enqueueing fails — media must not break the turn', async () => {
-      queue.enqueueWhatsappMediaDownload.mockRejectedValueOnce(new Error('redis down'));
+      queue.enqueueWhatsappMediaDownload.mockRejectedValueOnce(
+        new Error('redis down'),
+      );
 
       await expect(
         service.enqueueForMessage(TENANT, 'acc-1', 'msg-1', {
@@ -140,7 +172,7 @@ describe('WhatsappMediaService', () => {
   });
 
   describe('downloadAndAttach', () => {
-    it('downloads with the TENANT\'s credential and stores under the media policy', async () => {
+    it("downloads with the TENANT's credential and stores under the media policy", async () => {
       await service.downloadAndAttach(JOB);
 
       // A media id is only readable with the token of the WABA that received it.
@@ -165,7 +197,9 @@ describe('WhatsappMediaService', () => {
       );
       // Patient media is served only via short-lived signed URLs.
       expect(attachments.create).not.toHaveBeenCalledWith(
-        expect.objectContaining({ file_url: expect.stringContaining('lookaside') }),
+        expect.objectContaining({
+          file_url: expect.stringContaining('lookaside'),
+        }),
       );
     });
 
@@ -181,7 +215,10 @@ describe('WhatsappMediaService', () => {
 
       const res = await service.downloadAndAttach(JOB);
 
-      expect(res).toMatchObject({ attached: false, reason: 'already-attached' });
+      expect(res).toMatchObject({
+        attached: false,
+        reason: 'already-attached',
+      });
       expect(graph.downloadMedia).not.toHaveBeenCalled();
       expect(storage.upload).not.toHaveBeenCalled();
     });
@@ -216,7 +253,10 @@ describe('WhatsappMediaService', () => {
       expect(res).toMatchObject({ attached: true, reason: 'unsupported-type' });
       expect(graph.downloadMedia).not.toHaveBeenCalled();
       expect(attachments.create).toHaveBeenCalledWith(
-        expect.objectContaining({ file_url: undefined, file_type: 'application/x-msdownload' }),
+        expect.objectContaining({
+          file_url: undefined,
+          file_type: 'application/x-msdownload',
+        }),
       );
     });
 

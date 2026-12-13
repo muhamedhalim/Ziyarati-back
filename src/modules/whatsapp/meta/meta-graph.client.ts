@@ -53,6 +53,14 @@ export interface MetaTemplate {
   rejectedReason?: string;
   /** `POSITIONAL` (`{{1}}`) or `NAMED` (`{{first_name}}`). Absent on older responses. */
   parameterFormat?: string;
+  /** GREEN / YELLOW / RED / UNKNOWN, and when Meta rated it (Unix seconds). */
+  qualityScore?: { score?: string; date?: number };
+  previousCategory?: string;
+  /**
+   * The category Meta says the template SHOULD have — when it differs from
+   * `category`, Meta has announced a recategorisation.
+   */
+  correctCategory?: string;
 }
 
 export interface MetaMediaMetadata {
@@ -117,6 +125,9 @@ interface RawMetaTemplate {
   components?: unknown;
   rejected_reason?: string;
   parameter_format?: string;
+  quality_score?: { score?: string; date?: number };
+  previous_category?: string;
+  correct_category?: string;
 }
 
 /**
@@ -506,6 +517,13 @@ export class MetaGraphClient {
    * returned, which is why a rejected template used to show no reason at all.
    */
   private static readonly TEMPLATE_FIELDS =
+    'id,name,language,status,category,components,rejected_reason,parameter_format,quality_score,previous_category,correct_category';
+
+  /**
+   * The list before the quality/category fields, used if Meta rejects the list
+   * above (code 100): the ladder then steps down without losing the status.
+   */
+  private static readonly TEMPLATE_FIELDS_PREVIOUS =
     'id,name,language,status,category,components,rejected_reason,parameter_format';
 
   /** Same minus the newest/least-certain field, used if Meta rejects the list above. */
@@ -522,6 +540,9 @@ export class MetaGraphClient {
       components: t.components,
       rejectedReason: t.rejected_reason,
       parameterFormat: t.parameter_format,
+      qualityScore: t.quality_score,
+      previousCategory: t.previous_category,
+      correctCategory: t.correct_category,
     };
   }
 
@@ -536,6 +557,7 @@ export class MetaGraphClient {
   ): Promise<T> {
     const ladder: Array<string | undefined> = [
       MetaGraphClient.TEMPLATE_FIELDS,
+      MetaGraphClient.TEMPLATE_FIELDS_PREVIOUS,
       MetaGraphClient.TEMPLATE_FIELDS_BASE,
       undefined,
     ];
@@ -577,7 +599,7 @@ export class MetaGraphClient {
 
       // Bounded: templates per WABA are in the hundreds, and an unbounded loop
       // on a third party's paging cursor is a hang waiting to happen.
-      const MAX_PAGES = 20;
+      const MAX_PAGES = this.config.templateSyncMaxPages ?? 20;
       for (let page = 0; path; page++) {
         if (page >= MAX_PAGES) {
           throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {

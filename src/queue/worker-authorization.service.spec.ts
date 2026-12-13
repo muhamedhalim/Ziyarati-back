@@ -175,7 +175,9 @@ describe('WorkerAuthorizationService', () => {
         approval_status: TenantApprovalStatus.SUSPENDED,
       });
       await expect(
-        service.assertAuthorized(JOB.NOTIFICATIONS_DISPATCH, { tenantId: 't1' }),
+        service.assertAuthorized(JOB.NOTIFICATIONS_DISPATCH, {
+          tenantId: 't1',
+        }),
       ).resolves.toBeUndefined();
       expect(tenantLookup.findById).toHaveBeenCalledTimes(1);
 
@@ -186,7 +188,9 @@ describe('WorkerAuthorizationService', () => {
         approval_status: TenantApprovalStatus.SUSPENDED,
       });
       await expect(
-        service.assertAuthorized(JOB.NOTIFICATIONS_DISPATCH, { tenantId: 't1' }),
+        service.assertAuthorized(JOB.NOTIFICATIONS_DISPATCH, {
+          tenantId: 't1',
+        }),
       ).rejects.toBeInstanceOf(UnrecoverableError);
       expect(tenantLookup.findById).toHaveBeenCalledTimes(2);
       jest.restoreAllMocks();
@@ -341,7 +345,10 @@ describe('WorkerAuthorizationService', () => {
       expect(users.findOne).toHaveBeenCalledTimes(1);
 
       jest.spyOn(Date, 'now').mockReturnValue(now + 30_001);
-      users.findOne.mockResolvedValueOnce({ ...activeMember, is_active: false });
+      users.findOne.mockResolvedValueOnce({
+        ...activeMember,
+        is_active: false,
+      });
       await expect(
         service.assertAuthorized(JOB.NOTIFICATIONS_DISPATCH, {
           tenantId: 't1',
@@ -425,9 +432,7 @@ describe('WorkerAuthorizationService', () => {
 
       it('rejects even in shadow mode — the HTTP write gate never had one', async () => {
         tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
-        access.resolve.mockResolvedValueOnce(
-          graceExpired(FeatureKey.WHATSAPP),
-        );
+        access.resolve.mockResolvedValueOnce(graceExpired(FeatureKey.WHATSAPP));
         access.shouldBlock.mockReturnValue(false);
         await expect(
           service.assertAuthorized(JOB.WHATSAPP_SEND, { tenantId: 't1' }),
@@ -438,13 +443,16 @@ describe('WorkerAuthorizationService', () => {
         [JOB.INTEGRATION_IMPORT, FeatureKey.INTEGRATIONS],
         [JOB.ANALYTICS_EXPORT_GENERATE, FeatureKey.ANALYTICS],
         [JOB.WHATSAPP_MEDIA_DOWNLOAD, FeatureKey.WHATSAPP],
-      ])('also refuses non-outbound job %s — a full lock, like an ended trial', async (job, key) => {
-        tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
-        access.resolve.mockResolvedValueOnce(graceExpired(key));
-        await expect(
-          service.assertAuthorized(job, { tenantId: 't1' }),
-        ).rejects.toBeInstanceOf(UnrecoverableError);
-      });
+      ])(
+        'also refuses non-outbound job %s — a full lock, like an ended trial',
+        async (job, key) => {
+          tenantLookup.findById.mockResolvedValueOnce(approvedTenant);
+          access.resolve.mockResolvedValueOnce(graceExpired(key));
+          await expect(
+            service.assertAuthorized(job, { tenantId: 't1' }),
+          ).rejects.toBeInstanceOf(UnrecoverableError);
+        },
+      );
 
       it('runs an outbound job when the decision is allowed and not lapsed', async () => {
         tenantLookup.findById.mockResolvedValueOnce(approvedTenant);

@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { AppError, ErrorCode } from '../../../common/errors';
+import { DEFAULT_GRAPH_API_VERSION } from './graph-api-version';
 
 /**
  * The Meta App's public identifiers — the ONLY Meta values the browser is ever
@@ -48,9 +49,9 @@ export class MetaConfig {
     return this.trimmed('META_EMBEDDED_SIGNUP_CONFIG_ID');
   }
 
-  /** Graph API version, e.g. `v21.0`. Public. */
+  /** Graph API version, e.g. `v25.0`. Public. */
   get graphVersion(): string {
-    return this.trimmed('META_GRAPH_API_VERSION') ?? 'v21.0';
+    return this.trimmed('META_GRAPH_API_VERSION') ?? DEFAULT_GRAPH_API_VERSION;
   }
 
   /**
@@ -59,13 +60,16 @@ export class MetaConfig {
    * server, never logged.
    */
   get appSecret(): string | undefined {
-    return this.trimmed('META_APP_SECRET') ?? this.trimmed('WHATSAPP_APP_SECRET');
+    return (
+      this.trimmed('META_APP_SECRET') ?? this.trimmed('WHATSAPP_APP_SECRET')
+    );
   }
 
   /** Webhook verify token for the GET handshake. SECRET. */
   get webhookVerifyToken(): string | undefined {
     return (
-      this.trimmed('META_WEBHOOK_VERIFY_TOKEN') ?? this.trimmed('WHATSAPP_VERIFY_TOKEN')
+      this.trimmed('META_WEBHOOK_VERIFY_TOKEN') ??
+      this.trimmed('WHATSAPP_VERIFY_TOKEN')
     );
   }
 
@@ -76,8 +80,22 @@ export class MetaConfig {
 
   /** Outbound Graph HTTP timeout (ms). */
   get httpTimeoutMs(): number {
-    const raw = Number(this.config.get<string>('META_HTTP_TIMEOUT_MS') ?? '10000');
+    const raw = Number(
+      this.config.get<string>('META_HTTP_TIMEOUT_MS') ?? '10000',
+    );
     return Number.isFinite(raw) && raw > 0 ? raw : 10_000;
+  }
+
+  /**
+   * Upper bound on `message_templates` pages (100 templates each) read in one
+   * WABA sync. A WABA over it is refused rather than truncated (a partial list
+   * would prune real templates). Default 20 (2,000 templates), 1-100.
+   */
+  get templateSyncMaxPages(): number {
+    const raw = Number(
+      this.config.get<string>('WHATSAPP_TEMPLATE_SYNC_MAX_PAGES') ?? '20',
+    );
+    return Number.isInteger(raw) && raw >= 1 && raw <= 100 ? raw : 20;
   }
 
   /** True when Embedded Signup can actually run (all three public values set). */
@@ -108,7 +126,8 @@ export class MetaConfig {
     if (!secret) {
       this.logger.error('META_APP_SECRET is not configured');
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-        message: 'WhatsApp onboarding is not available: the platform Meta App is not configured.',
+        message:
+          'WhatsApp onboarding is not available: the platform Meta App is not configured.',
       });
     }
     return secret;
@@ -119,7 +138,8 @@ export class MetaConfig {
     const appId = this.appId;
     if (!appId) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-        message: 'WhatsApp onboarding is not available: the platform Meta App is not configured.',
+        message:
+          'WhatsApp onboarding is not available: the platform Meta App is not configured.',
       });
     }
     return appId;

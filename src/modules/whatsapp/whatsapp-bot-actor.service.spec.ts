@@ -144,14 +144,19 @@ describe('WhatsappBotActorService — tenant-qualified bot email (AI-001)', () =
     await svc.ensureBotActor('tenant-a');
 
     expect(users.findOne).toHaveBeenCalledWith({
-      where: { tenant: { id: 'tenant-a' }, email: 'ai-bot+tenant-a@bot.internal' },
+      where: {
+        tenant: { id: 'tenant-a' },
+        email: 'ai-bot+tenant-a@bot.internal',
+      },
     });
     const [[arg]] = users.findOne.mock.calls;
     expect(arg.where.email).not.toBe('ai-bot@bot.internal');
   });
 
   it('creates a new bot row with the SAME tenant-qualified address the lookup used', async () => {
-    const users = usersMock({ findOne: jest.fn().mockResolvedValue(undefined) });
+    const users = usersMock({
+      findOne: jest.fn().mockResolvedValue(undefined),
+    });
     const roles = rolesMock();
     const auth = authMock();
     const svc = build(users, roles, auth);
@@ -167,7 +172,9 @@ describe('WhatsappBotActorService — tenant-qualified bot email (AI-001)', () =
   });
 
   it('two distinct tenants receive two distinct, deterministic addresses', async () => {
-    const users = usersMock({ findOne: jest.fn().mockResolvedValue(undefined) });
+    const users = usersMock({
+      findOne: jest.fn().mockResolvedValue(undefined),
+    });
     const roles = rolesMock();
     const auth = authMock();
     const svc = build(users, roles, auth);
@@ -175,7 +182,9 @@ describe('WhatsappBotActorService — tenant-qualified bot email (AI-001)', () =
     await svc.ensureBotActor('tenant-a');
     await svc.ensureBotActor('tenant-b');
 
-    const emails = users.create.mock.calls.map((c: [{ email: string }]) => c[0].email);
+    const emails = users.create.mock.calls.map(
+      (c: [{ email: string }]) => c[0].email,
+    );
     expect(emails).toEqual([
       'ai-bot+tenant-a@bot.internal',
       'ai-bot+tenant-b@bot.internal',
@@ -230,7 +239,11 @@ describe('WhatsappBotActorService — role re-provisioning (F-25)', () => {
     expect(roles.create).toHaveBeenCalledTimes(1);
     expect(roles.create.mock.calls[0][0]).toMatchObject({ slug: 'ai-bot' });
     expect(roles.create.mock.calls[0][1]).toBe('t1');
-    expect(roles.assignRoleToUser).toHaveBeenCalledWith('user-1', 'role-new', 't1');
+    expect(roles.assignRoleToUser).toHaveBeenCalledWith(
+      'user-1',
+      'role-new',
+      't1',
+    );
   });
 
   it('a concurrent creator winning the race is recovered by re-reading the SAME (tenant, slug) key', async () => {
@@ -240,19 +253,27 @@ describe('WhatsappBotActorService — role re-provisioning (F-25)', () => {
       .mockResolvedValueOnce({ id: 'role-raced' }); // after ROLE_ALREADY_EXISTS
     const roles = rolesMock({
       findTenantRoleBySlug: find,
-      create: jest.fn().mockRejectedValue(new AppError(ErrorCode.ROLE_ALREADY_EXISTS)),
+      create: jest
+        .fn()
+        .mockRejectedValue(new AppError(ErrorCode.ROLE_ALREADY_EXISTS)),
     });
     const svc = build(usersMock(), roles, authMock());
 
     await svc.ensureBotActor('t1');
 
-    expect(roles.assignRoleToUser).toHaveBeenCalledWith('user-1', 'role-raced', 't1');
+    expect(roles.assignRoleToUser).toHaveBeenCalledWith(
+      'user-1',
+      'role-raced',
+      't1',
+    );
   });
 
   it('ROLE_ALREADY_EXISTS with nothing to reload is still surfaced, not swallowed', async () => {
     const roles = rolesMock({
       findTenantRoleBySlug: jest.fn().mockResolvedValue(null),
-      create: jest.fn().mockRejectedValue(new AppError(ErrorCode.ROLE_ALREADY_EXISTS)),
+      create: jest
+        .fn()
+        .mockRejectedValue(new AppError(ErrorCode.ROLE_ALREADY_EXISTS)),
     });
     const svc = build(usersMock(), roles, authMock());
 

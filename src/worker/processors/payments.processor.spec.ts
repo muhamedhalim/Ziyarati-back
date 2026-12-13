@@ -169,7 +169,8 @@ describe('PaymentsProcessor', () => {
     describe('payments.expireUnpaidBookings (decision D-2)', () => {
       const expiryJob = { name: JOB.PAYMENTS_EXPIRE_UNPAID_BOOKINGS } as any;
       const withExpiry = (ttl?: number) => {
-        const { processor, reconciliation, lock, outcome, metrics } = build('t');
+        const { processor, reconciliation, lock, outcome, metrics } =
+          build('t');
         const expire = jest
           .fn()
           .mockResolvedValue({ scanned: 2, expired: 2, skipped: 0 });

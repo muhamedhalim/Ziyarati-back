@@ -21,7 +21,7 @@
  */
 // META_GRAPH_API_VERSION is deliberately NOT in this list: it plays no part
 // in `MetaConfig.embeddedSignupConfigured`/`requireAppId`/`requireAppSecret`
-// (it is just the Graph API version string, always defaulted to 'v21.0' when
+// (it is just the Graph API version string, always defaulted to DEFAULT_GRAPH_API_VERSION when
 // absent), and unlike the other keys `env.validation.ts`'s Joi schema pins it
 // to `.pattern(/^v\d+\.\d+$/)` with no `.allow('')` — forcing it empty would
 // fail env validation instead of simulating "unconfigured".

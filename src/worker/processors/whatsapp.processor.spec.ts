@@ -33,7 +33,17 @@ describe('WhatsappProcessor — pre-deployment payload compatibility (T050)', ()
     opts: { attempts: 3 },
   } as any;
 
+  let templateBulk: { runSlice: jest.Mock; markWorkerFailed: jest.Mock };
+  const templateReconcile = {
+    fanOut: jest.fn().mockResolvedValue(2),
+    syncOne: jest.fn().mockResolvedValue({ synced: true }),
+  };
+
   beforeEach(() => {
+    templateBulk = {
+      runSlice: jest.fn().mockResolvedValue({ status: 'completed' }),
+      markWorkerFailed: jest.fn().mockResolvedValue(undefined),
+    };
     exec = {
       sendTemplateMessage: jest
         .fn()
@@ -48,7 +58,73 @@ describe('WhatsappProcessor — pre-deployment payload compatibility (T050)', ()
       authz as unknown as WorkerAuthorizationService,
       queue as unknown as QueueService,
       {} as never, // WhatsappCoexistenceSyncService — only the coexistence-sync job uses it
+      templateBulk as never,
+      templateReconcile as never,
     );
+  });
+
+  describe('template reconciliation jobs', () => {
+    it('the daily sweep only fans out', async () => {
+      await expect(
+        processor.process({
+          id: 'r1',
+          name: 'whatsapp.templateReconcile',
+          data: { tenantId: null },
+          attemptsMade: 0,
+          opts: {},
+        } as any),
+      ).resolves.toBe(2);
+      expect(templateReconcile.fanOut).toHaveBeenCalled();
+      expect(exec.sendTemplateMessage).not.toHaveBeenCalled();
+    });
+
+    it('a per-WABA sync job runs that clinic account sync, authorized for the tenant', async () => {
+      await processor.process({
+        id: 's1',
+        name: 'whatsapp.templateSync',
+        data: { tenantId: 't1', accountId: 'acc-1' },
+        attemptsMade: 0,
+        opts: {},
+      } as any);
+      expect(authz.assertAuthorized).toHaveBeenCalledWith(
+        'whatsapp.templateSync',
+        expect.objectContaining({ tenantId: 't1' }),
+      );
+      expect(templateReconcile.syncOne).toHaveBeenCalledWith('t1', 'acc-1');
+    });
+  });
+
+  describe('whatsapp.templateBulkSubmit (library bulk-submit run)', () => {
+    const BULK_JOB = {
+      id: 'wa-tpl-bulk-run-1-1',
+      name: 'whatsapp.templateBulkSubmit',
+      data: { tenantId: 't1', bulkJobId: 'run-1' },
+      attemptsMade: 0,
+      opts: { attempts: 3 },
+    } as any;
+
+    it('runs one slice of the run in tenant context, never the template send path', async () => {
+      const result = await processor.process(BULK_JOB);
+      expect(templateBulk.runSlice).toHaveBeenCalledWith('t1', 'run-1');
+      expect(exec.sendTemplateMessage).not.toHaveBeenCalled();
+      expect(result).toEqual({ status: 'completed' });
+    });
+
+    it('stops (never strands as running) a run whose slice exhausted its retries', async () => {
+      await processor.onFailed(
+        { ...BULK_JOB, attemptsMade: 3 },
+        new Error('db down'),
+      );
+      expect(templateBulk.markWorkerFailed).toHaveBeenCalledWith('t1', 'run-1');
+    });
+
+    it('leaves the run alone while BullMQ still has retries', async () => {
+      await processor.onFailed(
+        { ...BULK_JOB, attemptsMade: 1 },
+        new Error('db down'),
+      );
+      expect(templateBulk.markWorkerFailed).not.toHaveBeenCalled();
+    });
   });
 
   it('processes an old-shape job (no logId/correlationId/variables) without crashing', async () => {
@@ -69,7 +145,9 @@ describe('WhatsappProcessor — pre-deployment payload compatibility (T050)', ()
       error: 'provider down',
     });
 
-    await expect(processor.process(OLD_SHAPE_JOB)).rejects.toThrow('provider down');
+    await expect(processor.process(OLD_SHAPE_JOB)).rejects.toThrow(
+      'provider down',
+    );
   });
 
   it('[IDM-07] an ambiguous FAILED result completes the job (no throw => no retry => no resend)', async () => {

@@ -40,6 +40,10 @@ import {
   WhatsappTemplateSyncService,
   TemplateWebhookEvent,
 } from './meta/whatsapp-template-sync.service';
+import {
+  AccountUpdateEvent,
+  WhatsappAccountUpdateService,
+} from './meta/whatsapp-account-update.service';
 import { CreateWhatsappWebhookDto } from './dto/create-whatsapp-webhook.dto';
 import { UpdateWhatsappWebhookDto } from './dto/update-whatsapp-webhook.dto';
 import { WhatsappWebhookFilterDto } from './dto/whatsapp-webhook-filter.dto';
@@ -83,7 +87,19 @@ function isManualEvent(row: Pick<WhatsappWebhook, 'idempotency_key'>): boolean {
 const TEMPLATE_WEBHOOK_FIELDS = new Set([
   'message_template_status_update',
   'template_category_update',
+  'message_template_quality_update',
+  'message_template_components_update',
 ]);
+
+/**
+ * WABA-level Meta events (restrictions, violations, ban state). Like template
+ * events they carry no message timestamp: their signed time is `entry.time`,
+ * and their WABA is `entry.id`.
+ */
+const ACCOUNT_WEBHOOK_FIELDS = new Set(['account_update']);
+
+const textOf = (v: unknown): string | undefined =>
+  typeof v === 'string' && v.trim() ? v : undefined;
 
 /**
  * ZT-H02 — Meta webhook replay-freshness tolerance.
@@ -140,6 +156,8 @@ export class WhatsappWebhookService {
     // Optional + last so existing direct constructions keep working; Nest
     // always injects it (same module).
     @Optional() private readonly templateSync?: WhatsappTemplateSyncService,
+    @Optional()
+    private readonly accountUpdates?: WhatsappAccountUpdateService,
   ) {}
 
   /** GET verification handshake — returns the challenge to echo, or null. */
@@ -518,7 +536,10 @@ export class WhatsappWebhookService {
     if (filter.processed !== undefined)
       where.processed = filter.processed === 'true';
     if (filter.from && filter.to) {
-      where.created_at = Between(parsePlatformInstant(filter.from), parsePlatformInstant(filter.to));
+      where.created_at = Between(
+        parsePlatformInstant(filter.from),
+        parsePlatformInstant(filter.to),
+      );
     } else if (filter.from) {
       where.created_at = MoreThanOrEqual(parsePlatformInstant(filter.from));
     } else if (filter.to) {
@@ -670,8 +691,22 @@ export class WhatsappWebhookService {
       }
       case 'message_template_status_update':
       case 'template_category_update':
+      case 'message_template_quality_update':
+      case 'message_template_components_update':
         await this.applyTemplateEvent(body);
         break;
+      case 'account_update': {
+        const ev = this.accountEventFromBody(body);
+        if (ev && this.accountUpdates) {
+          const outcome = await this.accountUpdates.apply(tenantId, ev);
+          this.logger.debug(
+            `[cid=${this.ctx.getCorrelationId() ?? '-'}] account_update ${ev.event ?? '-'} → ${
+              outcome.applied ? `applied(${outcome.rows})` : outcome.reason
+            }`,
+          );
+        }
+        break;
+      }
       case 'smb_app_state_sync':
         await this.confirmCoexistenceSync(
           tenantId,
@@ -789,6 +824,11 @@ export class WhatsappWebhookService {
       return tenants && tenants.length > 0 ? tenants[0] : undefined;
     }
 
+    const accountEvent = this.accountEventFromBody(
+      payload as WhatsappWebhookBody,
+    );
+    if (accountEvent) return this.soleHolderOfWaba(accountEvent.wabaId);
+
     const phoneNumberId = this.extractPhoneNumberId(payload);
     if (!phoneNumberId) return undefined;
     const account = await this.accounts.findOne({
@@ -835,6 +875,20 @@ export class WhatsappWebhookService {
       | { recommendation?: string }
       | undefined;
     const isCategory = field === 'template_category_update';
+    const other = value.other_info as
+      | { title?: unknown; description?: unknown }
+      | undefined;
+    const disable = value.disable_info as
+      | { disable_date?: unknown }
+      | undefined;
+    const statusDetail =
+      [textOf(other?.title), textOf(other?.description)]
+        .filter(Boolean)
+        .join(': ') ||
+      (disable?.disable_date !== undefined && disable?.disable_date !== null
+        ? `disable_date: ${String(disable.disable_date)}`
+        : '');
+    const categoryUpdateAt = Number(value.category_update_timestamp);
     return {
       field: field as TemplateWebhookEvent['field'],
       wabaId,
@@ -855,6 +909,29 @@ export class WhatsappWebhookService {
           : undefined,
       impendingCategoryChange:
         isCategory && value.correct_category !== undefined,
+      ...(statusDetail ? { statusDetail: statusDetail.slice(0, 500) } : {}),
+      ...(isCategory && textOf(value.previous_category)
+        ? { previousCategory: textOf(value.previous_category) }
+        : {}),
+      ...(isCategory && textOf(value.correct_category)
+        ? { correctCategory: textOf(value.correct_category) }
+        : {}),
+      ...(isCategory && Number.isFinite(categoryUpdateAt)
+        ? { categoryUpdateAt }
+        : {}),
+      ...(field === 'message_template_quality_update' &&
+      textOf(value.new_quality_score)
+        ? { qualityScore: textOf(value.new_quality_score)!.toUpperCase() }
+        : {}),
+      ...(field === 'message_template_components_update'
+        ? {
+            componentTexts: {
+              body: textOf(value.message_template_element),
+              header: textOf(value.message_template_title),
+              footer: textOf(value.message_template_footer),
+            },
+          }
+        : {}),
     };
   }
 
@@ -870,6 +947,51 @@ export class WhatsappWebhookService {
           outcome.applied ? `applied(${outcome.rows})` : outcome.reason
         }`,
     );
+  }
+
+  /** The facts of an `account_update` change, or undefined for anything else. */
+  private accountEventFromBody(
+    body: WhatsappWebhookBody | undefined,
+  ): AccountUpdateEvent | undefined {
+    const entries =
+      body?.entry ??
+      (body?.payload as { entry?: MetaWebhookEntry[] } | undefined)?.entry;
+    const entry = entries?.[0];
+    const change = entry?.changes?.[0];
+    if (!change?.field || !ACCOUNT_WEBHOOK_FIELDS.has(change.field))
+      return undefined;
+    const wabaId = entry?.id !== undefined ? String(entry.id) : undefined;
+    const eventTime = Number(entry?.time);
+    if (!wabaId || !Number.isFinite(eventTime)) return undefined;
+    const value = (change.value ?? {}) as Record<string, unknown>;
+    return {
+      wabaId,
+      eventTime,
+      event: textOf(value.event),
+      value,
+    };
+  }
+
+  /**
+   * The ONE clinic holding a WABA (live accounts). A WABA is never shared
+   * between clinics (refused at connection); should a legacy shared one still
+   * exist, the event is stored WITHOUT a tenant rather than given to a guess.
+   */
+  private async soleHolderOfWaba(wabaId: string): Promise<string | undefined> {
+    const rows = await this.accounts.find({
+      where: { waba_id: wabaId, deleted_at: IsNull() },
+      relations: { tenant: true },
+    });
+    const tenants = [
+      ...new Set(rows.map((r) => r.tenant?.id).filter(Boolean)),
+    ] as string[];
+    if (tenants.length > 1) {
+      this.logger.warn(
+        `[cid=${this.ctx.getCorrelationId() ?? '-'}] account_update for waba=${wabaId} held by ${tenants.length} clinics — stored without a tenant`,
+      );
+      return undefined;
+    }
+    return tenants[0];
   }
 
   private extractPhoneNumberId(
@@ -914,7 +1036,10 @@ export class WhatsappWebhookService {
     // Template events have no message/status object: their authenticated
     // timestamp is the entry's own `time`, inside the same HMAC-covered body.
     const field = body?.entry?.[0]?.changes?.[0]?.field;
-    if (field && TEMPLATE_WEBHOOK_FIELDS.has(field)) {
+    if (
+      field &&
+      (TEMPLATE_WEBHOOK_FIELDS.has(field) || ACCOUNT_WEBHOOK_FIELDS.has(field))
+    ) {
       const time = body?.entry?.[0]?.time;
       if (time !== undefined && time !== null) return String(time);
     }
@@ -1038,9 +1163,21 @@ export class WhatsappWebhookService {
         'tpl',
         templateEvent.field,
         templateEvent.templateId,
-        templateEvent.event ?? templateEvent.category ?? '-',
+        templateEvent.event ??
+          templateEvent.category ??
+          templateEvent.qualityScore ??
+          '-',
         templateEvent.eventTime,
       ].join(':');
+    }
+
+    const accountEvent = this.accountEventFromBody(body);
+    if (accountEvent) {
+      // A content hash too: two different restriction lists can share a time.
+      return contentHashKey(
+        `acct:${accountEvent.wabaId}:${accountEvent.event ?? '-'}:${accountEvent.eventTime}`,
+        accountEvent.value,
+      );
     }
 
     // Coexistence — `history`/`smb_app_state_sync` have no asserted schema

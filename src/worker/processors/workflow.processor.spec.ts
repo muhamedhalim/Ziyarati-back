@@ -22,7 +22,11 @@ describe('WorkflowProcessor.handleAction — atomic claim (gap-closure pass, §0
       finalizeRun: jest.fn().mockResolvedValue(undefined),
       markRunning: jest.fn().mockResolvedValue(undefined),
     };
-    const executor = { execute: jest.fn().mockResolvedValue({ status: 'SUCCEEDED', detail: 'sent' }) };
+    const executor = {
+      execute: jest
+        .fn()
+        .mockResolvedValue({ status: 'SUCCEEDED', detail: 'sent' }),
+    };
     const queue = { enqueueWorkflowAction: jest.fn() };
     const ctx = new TenantContextService();
     const authz = { assertAuthorized: jest.fn().mockResolvedValue(undefined) };
@@ -36,10 +40,11 @@ describe('WorkflowProcessor.handleAction — atomic claim (gap-closure pass, §0
     return { processor, workflows, executor };
   };
 
-  const actionJob = () => ({
-    name: JOB.WORKFLOW_ACTION,
-    data: { tenantId: 't1', runId: 'run-1', actionIndex: 0 },
-  } as any);
+  const actionJob = () =>
+    ({
+      name: JOB.WORKFLOW_ACTION,
+      data: { tenantId: 't1', runId: 'run-1', actionIndex: 0 },
+    }) as any;
 
   it('claims the action, then executes it, when the claim succeeds', async () => {
     const { processor, workflows, executor } = build(true);
@@ -48,7 +53,11 @@ describe('WorkflowProcessor.handleAction — atomic claim (gap-closure pass, §0
     expect(executor.execute).toHaveBeenCalled();
     expect(workflows.appendResult).toHaveBeenCalledWith(
       'run-1',
-      expect.objectContaining({ index: 0, status: 'SUCCEEDED', detail: 'sent' }),
+      expect.objectContaining({
+        index: 0,
+        status: 'SUCCEEDED',
+        detail: 'sent',
+      }),
     );
     expect(res).toMatchObject({ status: 'SUCCEEDED' });
   });
@@ -67,7 +76,10 @@ describe('WorkflowProcessor.handleAction — atomic claim (gap-closure pass, §0
     workflows.evaluateConditions.mockReturnValue(false);
     const res = await processor.process(actionJob());
     expect(workflows.claimAction).toHaveBeenCalled();
-    expect(workflows.appendResult).toHaveBeenCalledWith('run-1', expect.objectContaining({ status: 'SKIPPED' }));
+    expect(workflows.appendResult).toHaveBeenCalledWith(
+      'run-1',
+      expect.objectContaining({ status: 'SKIPPED' }),
+    );
     expect(res).toMatchObject({ skipped: true });
   });
 

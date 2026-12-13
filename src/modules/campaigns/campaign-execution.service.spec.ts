@@ -127,16 +127,40 @@ describe('CampaignExecutionService — Phase 11 (US7) additions', () => {
       campaigns.findOne.mockResolvedValue(whatsappCampaign);
       manager.findOne.mockResolvedValue(whatsappCampaign);
       whatsappRouter.resolveForSend.mockResolvedValueOnce({
-        wabaId: undefined,
+        wabaId: 'waba-1',
       });
+      templates.getSendableTemplate.mockResolvedValueOnce({
+        waba_id: 'waba-1',
+        name: 'tpl',
+      });
+
+      await service.launch(TENANT, CAMPAIGN_ID, { force: true } as never);
+      expect(whatsappRouter.resolveForSend).toHaveBeenCalledWith(TENANT, {
+        accountId: undefined,
+        wabaId: 'waba-1',
+      });
+      expect(templates.getSendableTemplate).toHaveBeenCalled();
+    });
+
+    it('G5: a WHATSAPP campaign whose template WABA is unknown is refused at launch (no longer skipped)', async () => {
+      const whatsappCampaign = {
+        ...baseCampaign,
+        channel: 'WHATSAPP',
+        template: { id: 'tpl-1' },
+      };
+      campaigns.findOne.mockResolvedValue(whatsappCampaign);
+      manager.findOne.mockResolvedValue(whatsappCampaign);
+      whatsappRouter.resolveForSend.mockResolvedValueOnce({ wabaId: 'waba-1' });
       templates.getSendableTemplate.mockResolvedValueOnce({
         waba_id: undefined,
         name: 'tpl',
       });
 
-      await service.launch(TENANT, CAMPAIGN_ID, { force: true } as never);
-      expect(whatsappRouter.resolveForSend).toHaveBeenCalled();
-      expect(templates.getSendableTemplate).toHaveBeenCalled();
+      await expect(
+        service.launch(TENANT, CAMPAIGN_ID, { force: true } as never),
+      ).rejects.toMatchObject({
+        publicContext: { reason: 'TEMPLATE_WABA_UNKNOWN' },
+      });
     });
   });
 

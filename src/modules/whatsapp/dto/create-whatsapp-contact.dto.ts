@@ -1,9 +1,4 @@
-import {
-  IsOptional,
-  IsString,
-  IsUUID,
-  MaxLength,
-} from 'class-validator';
+import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ValidWaId } from '../../../common/validators/phone';
 
@@ -25,7 +20,11 @@ export class CreateWhatsappContactDto {
   @ValidWaId()
   waId!: string;
 
-  @ApiPropertyOptional({ description: 'Display name.', example: 'Sara Al-Amin', maxLength: 255 })
+  @ApiPropertyOptional({
+    description: 'Display name.',
+    example: 'Sara Al-Amin',
+    maxLength: 255,
+  })
   @IsOptional()
   @IsString()
   @MaxLength(255)

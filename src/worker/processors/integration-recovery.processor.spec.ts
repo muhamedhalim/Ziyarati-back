@@ -31,7 +31,16 @@ describe('IntegrationRecoveryProcessor', () => {
       idempotency as unknown as IntegrationIdempotencyService,
       oauth as unknown as IntegrationOAuthService,
     );
-    return { processor, lock, imports, syncs, inbound, idempotency, oauth, metrics };
+    return {
+      processor,
+      lock,
+      imports,
+      syncs,
+      inbound,
+      idempotency,
+      oauth,
+      metrics,
+    };
   };
 
   it('acquires the lock, sweeps all three services, and releases the lock afterwards', async () => {
@@ -83,20 +92,36 @@ describe('IntegrationRecoveryProcessor', () => {
   });
 
   describe('retention purge (integration.purgeExpired)', () => {
-    const purgeJob = { name: JOB.INTEGRATION_PURGE_EXPIRED, data: { tenantId: null } } as any;
+    const purgeJob = {
+      name: JOB.INTEGRATION_PURGE_EXPIRED,
+      data: { tenantId: null },
+    } as any;
 
     it('purges idempotency records, inbound history and OAuth states, then reports the counts', async () => {
-      const { processor, lock, idempotency, inbound, oauth, metrics } = build('token-p');
+      const { processor, lock, idempotency, inbound, oauth, metrics } =
+        build('token-p');
 
       const result = await processor.process(purgeJob);
 
       expect(idempotency.purgeExpired).toHaveBeenCalledTimes(1);
       expect(inbound.purgeExpired).toHaveBeenCalledTimes(1);
       expect(oauth.purgeExpiredStates).toHaveBeenCalledTimes(1);
-      expect(result).toEqual({ idempotencyPurged: 11, inboundEventsPurged: 7, oauthStatesPurged: 2 });
-      expect(lock.acquire).toHaveBeenCalledWith('lock:integration-purge-expired', expect.any(Number));
-      expect(lock.release).toHaveBeenCalledWith('lock:integration-purge-expired', 'token-p');
-      expect(metrics.setWorkerHeartbeat).toHaveBeenCalledWith('integration.purgeExpired');
+      expect(result).toEqual({
+        idempotencyPurged: 11,
+        inboundEventsPurged: 7,
+        oauthStatesPurged: 2,
+      });
+      expect(lock.acquire).toHaveBeenCalledWith(
+        'lock:integration-purge-expired',
+        expect.any(Number),
+      );
+      expect(lock.release).toHaveBeenCalledWith(
+        'lock:integration-purge-expired',
+        'token-p',
+      );
+      expect(metrics.setWorkerHeartbeat).toHaveBeenCalledWith(
+        'integration.purgeExpired',
+      );
     });
 
     it('does NOT run the stale-recovery sweep for a purge job (and vice versa)', async () => {
@@ -106,7 +131,10 @@ describe('IntegrationRecoveryProcessor', () => {
       expect(syncs.recoverStale).not.toHaveBeenCalled();
       expect(inbound.recoverStale).not.toHaveBeenCalled();
 
-      await processor.process({ name: JOB.INTEGRATION_RECOVER_STALE, data: { tenantId: null } } as any);
+      await processor.process({
+        name: JOB.INTEGRATION_RECOVER_STALE,
+        data: { tenantId: null },
+      } as any);
       expect(imports.recoverStale).toHaveBeenCalledTimes(1);
       expect(idempotency.purgeExpired).toHaveBeenCalledTimes(1); // still only the first run's call
     });
@@ -114,7 +142,10 @@ describe('IntegrationRecoveryProcessor', () => {
     it('uses its OWN lock, so a running recovery sweep never blocks the purge', async () => {
       const { processor, lock } = build('t');
       await processor.process(purgeJob);
-      await processor.process({ name: JOB.INTEGRATION_RECOVER_STALE, data: { tenantId: null } } as any);
+      await processor.process({
+        name: JOB.INTEGRATION_RECOVER_STALE,
+        data: { tenantId: null },
+      } as any);
       expect(lock.acquire.mock.calls.map((c) => c[0])).toEqual([
         'lock:integration-purge-expired',
         'lock:integration-recover-stale',
@@ -135,7 +166,10 @@ describe('IntegrationRecoveryProcessor', () => {
       idempotency.purgeExpired.mockRejectedValueOnce(new Error('db down'));
       await expect(processor.process(purgeJob)).rejects.toThrow('db down');
       expect(inbound.purgeExpired).not.toHaveBeenCalled();
-      expect(lock.release).toHaveBeenCalledWith('lock:integration-purge-expired', 't-err');
+      expect(lock.release).toHaveBeenCalledWith(
+        'lock:integration-purge-expired',
+        't-err',
+      );
     });
   });
 });

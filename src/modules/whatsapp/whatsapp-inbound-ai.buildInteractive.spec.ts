@@ -92,9 +92,7 @@ describe('buildInteractive — list_clinic_branches', () => {
       name: 'list_clinic_branches',
       result: { success: true, branches },
     });
-    const rows = (
-      result?.list?.sections[0] as { rows: unknown[] }
-    ).rows;
+    const rows = (result?.list?.sections[0] as { rows: unknown[] }).rows;
     expect(rows).toHaveLength(10);
     // The cap is on the INTERACTIVE affordance only — the model's own text
     // reply (sent alongside `interactive`, never replaced by it — see
@@ -185,8 +183,11 @@ describe('buildInteractive — list_clinic_services', () => {
 
 describe('buildInteractive — booking_* steps', () => {
   const rowsOf = (r: ReturnType<typeof buildInteractive>) =>
-    (r?.list?.sections[0] as { rows: { id: string; title: string; description?: string }[] })
-      .rows;
+    (
+      r?.list?.sections[0] as {
+        rows: { id: string; title: string; description?: string }[];
+      }
+    ).rows;
 
   it('renders booking_get_options’ own options (categories)', () => {
     const result = buildInteractive({
@@ -203,7 +204,11 @@ describe('buildInteractive — booking_* steps', () => {
     expect(result?.list?.buttonText).toBe('Choose a category');
     expect(rowsOf(result)).toEqual([
       { id: 'cat-1', title: 'Dental', description: '2 services' },
-      { id: 'uncategorized', title: 'Other services', description: '1 service' },
+      {
+        id: 'uncategorized',
+        title: 'Other services',
+        description: '1 service',
+      },
     ]);
   });
 
@@ -213,7 +218,11 @@ describe('buildInteractive — booking_* steps', () => {
       result: {
         success: true,
         recorded: { service: 'Cleaning' },
-        next: { success: true, step: 'DOCTOR', options: [{ id: 'd-1', name: 'Dr. Omar' }] },
+        next: {
+          success: true,
+          step: 'DOCTOR',
+          options: [{ id: 'd-1', name: 'Dr. Omar' }],
+        },
       },
     });
     expect(result?.list?.buttonText).toBe('Choose a doctor');
@@ -226,7 +235,11 @@ describe('buildInteractive — booking_* steps', () => {
       result: {
         success: false,
         errorCode: 'STEP_OUT_OF_ORDER',
-        current: { success: true, step: 'SERVICE', options: [{ id: 's-1', name: 'Cleaning' }] },
+        current: {
+          success: true,
+          step: 'SERVICE',
+          options: [{ id: 's-1', name: 'Cleaning' }],
+        },
       },
     });
     expect(result?.list?.buttonText).toBe('Choose a service');
@@ -241,20 +254,28 @@ describe('buildInteractive — booking_* steps', () => {
         next: {
           success: true,
           step: 'SLOT',
-          days: [{ date: '2026-12-20', slots: [{ startAt, localTime: '10:00' }] }],
+          days: [
+            { date: '2026-12-20', slots: [{ startAt, localTime: '10:00' }] },
+          ],
           nextAvailable: [],
         },
       },
     });
     expect(result?.list?.buttonText).toBe('Choose a time');
-    expect(rowsOf(result)[0]).toMatchObject({ id: startAt, title: 'Sun 20 Dec 10:00' });
+    expect(rowsOf(result)[0]).toMatchObject({
+      id: startAt,
+      title: 'Sun 20 Dec 10:00',
+    });
   });
 
   it('renders nothing for the review (it is a summary, not a choice)', () => {
     expect(
       buildInteractive({
         name: 'booking_set_insurance',
-        result: { success: true, next: { success: true, step: 'REVIEW', review: {} } },
+        result: {
+          success: true,
+          next: { success: true, step: 'REVIEW', review: {} },
+        },
       }),
     ).toBeUndefined();
   });

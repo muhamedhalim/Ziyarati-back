@@ -7,6 +7,7 @@ import {
   NotificationPayload,
 } from './notification-channel.interface';
 import { NOTIFICATION_CHANNEL } from '../notification.constants';
+import { DEFAULT_GRAPH_API_VERSION } from '../../whatsapp/meta/graph-api-version';
 
 /**
  * REAL Meta WhatsApp Cloud API provider (Graph API).
@@ -39,10 +40,14 @@ export class MetaWhatsAppCloudProvider implements NotificationChannelProvider {
   private readonly timeoutMs: number;
 
   constructor(config: ConfigService) {
-    this.version = config.get<string>('WHATSAPP_API_VERSION', 'v21.0') ?? 'v21.0';
+    this.version =
+      config.get<string>('WHATSAPP_API_VERSION', DEFAULT_GRAPH_API_VERSION) ??
+      DEFAULT_GRAPH_API_VERSION;
     this.phoneNumberId = config.get<string>('WHATSAPP_PHONE_NUMBER_ID');
     this.accessToken = config.get<string>('WHATSAPP_ACCESS_TOKEN');
-    this.timeoutMs = Number(config.get<string>('WHATSAPP_HTTP_TIMEOUT_MS') ?? '10000');
+    this.timeoutMs = Number(
+      config.get<string>('WHATSAPP_HTTP_TIMEOUT_MS') ?? '10000',
+    );
   }
 
   supports(channel?: string): boolean {
@@ -54,21 +59,31 @@ export class MetaWhatsAppCloudProvider implements NotificationChannelProvider {
       // Misconfiguration is PERMANENT — fail loud, never silently "succeed".
       return {
         success: false,
-        error: 'WhatsApp Cloud API not configured (WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN missing)',
+        error:
+          'WhatsApp Cloud API not configured (WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN missing)',
         transient: false,
       };
     }
     const to = this.normalizeMsisdn(payload.recipientPhone);
     if (!to) {
-      return { success: false, error: 'recipient has no valid WhatsApp number', transient: false };
+      return {
+        success: false,
+        error: 'recipient has no valid WhatsApp number',
+        transient: false,
+      };
     }
 
-    const body = (payload.locale === 'en' ? payload.contentEn : payload.contentAr)
-      ?? payload.contentEn
-      ?? payload.contentAr
-      ?? '';
+    const body =
+      (payload.locale === 'en' ? payload.contentEn : payload.contentAr) ??
+      payload.contentEn ??
+      payload.contentAr ??
+      '';
     if (!body) {
-      return { success: false, error: 'notification has empty content', transient: false };
+      return {
+        success: false,
+        error: 'notification has empty content',
+        transient: false,
+      };
     }
 
     const url = `https://graph.facebook.com/${this.version}/${this.phoneNumberId}/messages`;
@@ -96,7 +111,11 @@ export class MetaWhatsAppCloudProvider implements NotificationChannelProvider {
       if (res.ok) {
         const providerRef = json.messages?.[0]?.id;
         if (!providerRef) {
-          return { success: false, error: 'Meta accepted but returned no message id', transient: true };
+          return {
+            success: false,
+            error: 'Meta accepted but returned no message id',
+            transient: true,
+          };
         }
         return { success: true, providerRef };
       }
@@ -104,13 +123,22 @@ export class MetaWhatsAppCloudProvider implements NotificationChannelProvider {
       // Non-2xx → classify by HTTP status.
       const errMsg = json.error?.message ?? `Meta API HTTP ${res.status}`;
       const transient = res.status === 429 || res.status >= 500;
-      this.logger.warn(`Meta send failed (${res.status}, transient=${transient}): ${errMsg}`);
+      this.logger.warn(
+        `Meta send failed (${res.status}, transient=${transient}): ${errMsg}`,
+      );
       return { success: false, error: `${res.status}: ${errMsg}`, transient };
     } catch (err) {
       // Network/timeout/abort → TRANSIENT.
-      const message = (err as Error)?.name === 'AbortError' ? 'Meta API timeout' : (err as Error)?.message;
+      const message =
+        (err as Error)?.name === 'AbortError'
+          ? 'Meta API timeout'
+          : (err as Error)?.message;
       this.logger.warn(`Meta send threw (transient): ${message}`);
-      return { success: false, error: message ?? 'network error', transient: true };
+      return {
+        success: false,
+        error: message ?? 'network error',
+        transient: true,
+      };
     } finally {
       clearTimeout(timer);
     }

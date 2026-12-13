@@ -103,7 +103,7 @@ the browser has no use for them and no way to obtain them.
       properties: {
         appId: { type: 'string', example: '1234567890123456' },
         configId: { type: 'string', example: '9876543210987654' },
-        graphVersion: { type: 'string', example: 'v21.0' },
+        graphVersion: { type: 'string', example: 'v25.0' },
       },
     },
   })

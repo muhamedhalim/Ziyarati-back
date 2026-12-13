@@ -40,6 +40,8 @@ const REQUIRED_FIELDS: Partial<Record<string, RequiredFields>> = {
     strings: ['accountId', 'messageId', 'mediaId', 'mediaType'],
   },
   [JOB.WHATSAPP_COEXISTENCE_SYNC]: { strings: ['accountId'] },
+  [JOB.WHATSAPP_TEMPLATE_BULK_SUBMIT]: { strings: ['bulkJobId'] },
+  [JOB.WHATSAPP_TEMPLATE_SYNC]: { strings: ['accountId'] },
   [JOB.CAMPAIGNS_LAUNCH]: {
     strings: ['campaignId', 'runId', 'idempotencyKey'],
   },

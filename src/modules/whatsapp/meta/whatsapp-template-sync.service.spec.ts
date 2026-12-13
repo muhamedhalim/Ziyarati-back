@@ -587,8 +587,13 @@ describe('WhatsappTemplateSyncService', () => {
 
   describe('applyWebhookEvent', () => {
     const T = 1_760_000_000; // seconds
+    beforeEach(() => {
+      // t1 holds a live number on waba-1 (the R3 isolation filter).
+      accounts.find.mockResolvedValue([{ tenant: { id: 't1' } }]);
+    });
     const row = (over: Record<string, unknown> = {}) => ({
       id: 'local-1',
+      tenant: { id: 't1' },
       waba_id: 'waba-1',
       provider_template_id: 'meta-tpl-1',
       status: 'pending_review',
@@ -693,15 +698,36 @@ describe('WhatsappTemplateSyncService', () => {
       expect(patches[0]).toEqual(patches[1]);
     });
 
-    it('FLAGGED is a quality warning on a still-approved template: status untouched', async () => {
+    it('FLAGGED is a quality warning on a still-approved template: review status untouched, Meta’s word kept', async () => {
       templates.find.mockResolvedValueOnce([row({ status: 'approved' })]);
-      await expect(
-        service.applyWebhookEvent(ev({ event: 'FLAGGED' })),
-      ).resolves.toEqual({
-        applied: false,
-        reason: 'no-status-change',
+      await service.applyWebhookEvent(
+        ev({ event: 'FLAGGED', statusDetail: 'quality: low' }),
+      );
+      const patch = qb.set.mock.calls[0][0];
+      expect(patch).toMatchObject({
+        meta_status: 'FLAGGED',
+        meta_status_detail: 'quality: low',
       });
-      expect(qb.execute).not.toHaveBeenCalled();
+      expect(patch).not.toHaveProperty('status');
+    });
+
+    it('a status event keeps Meta’s raw word and its explanation next to the mapped status', async () => {
+      templates.find.mockResolvedValueOnce([row({ status: 'approved' })]);
+      await service.applyWebhookEvent(
+        ev({
+          event: 'LIMIT_EXCEEDED',
+          reason: 'NONE',
+          statusDetail: 'FIRST_PAUSE: paused for 3 hours',
+        }),
+      );
+      expect(qb.set).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: 'paused',
+          meta_status: 'LIMIT_EXCEEDED',
+          meta_status_detail: 'FIRST_PAUSE: paused for 3 hours',
+          rejected_reason: null,
+        }),
+      );
     });
 
     it('an unknown event name is treated as pending, never as approved', async () => {
@@ -749,10 +775,161 @@ describe('WhatsappTemplateSyncService', () => {
       ).resolves.toEqual({ applied: false, reason: 'ignored' });
       expect(qb.execute).not.toHaveBeenCalled();
     });
+
+    it('an IMPENDING change with its target is shown as pending — the category itself is NOT changed yet', async () => {
+      templates.find.mockResolvedValueOnce([row()]);
+      await service.applyWebhookEvent({
+        field: 'template_category_update',
+        wabaId: 'waba-1',
+        templateId: 'meta-tpl-1',
+        eventTime: T,
+        category: 'UTILITY',
+        impendingCategoryChange: true,
+        correctCategory: 'MARKETING',
+        categoryUpdateAt: T + 86_400,
+      });
+      const patch = qb.set.mock.calls[0][0];
+      expect(patch).toEqual({
+        pending_category: 'MARKETING',
+        pending_category_at: new Date((T + 86_400) * 1000),
+      });
+    });
+
+    it('the APPLIED change records the previous category and clears the announcement', async () => {
+      templates.find.mockResolvedValueOnce([row({ status: 'approved' })]);
+      await service.applyWebhookEvent({
+        field: 'template_category_update',
+        wabaId: 'waba-1',
+        templateId: 'meta-tpl-1',
+        eventTime: T,
+        category: 'MARKETING',
+        previousCategory: 'UTILITY',
+      });
+      expect(qb.set).toHaveBeenCalledWith(
+        expect.objectContaining({
+          category: 'MARKETING',
+          previous_category: 'UTILITY',
+          pending_category: null,
+          pending_category_at: null,
+        }),
+      );
+    });
+
+    it('a quality update is ordered on its own clock and never touches the review status', async () => {
+      templates.find.mockResolvedValueOnce([row({ status: 'approved' })]);
+      await expect(
+        service.applyWebhookEvent({
+          field: 'message_template_quality_update',
+          wabaId: 'waba-1',
+          templateId: 'meta-tpl-1',
+          eventTime: T,
+          qualityScore: 'RED',
+        }),
+      ).resolves.toEqual({ applied: true, rows: 1 });
+      expect(qb.set).toHaveBeenCalledWith({
+        quality_score: 'RED',
+        quality_score_at: new Date(T * 1000),
+      });
+      expect(
+        qb.andWhere.mock.calls.some((c: unknown[]) =>
+          String(c[0]).includes('quality_score_at'),
+        ),
+      ).toBe(true);
+    });
+
+    it('a components update rewrites the stored body/footer texts in place, keeping buttons', async () => {
+      templates.find.mockResolvedValueOnce([
+        row({
+          status: 'approved',
+          components: {
+            parameter_format: 'POSITIONAL',
+            components: [
+              { type: 'BODY', text: 'old {{1}}' },
+              { type: 'FOOTER', text: 'old footer' },
+              { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Go' }] },
+            ],
+          },
+        }),
+      ]);
+      await service.applyWebhookEvent({
+        field: 'message_template_components_update',
+        wabaId: 'waba-1',
+        templateId: 'meta-tpl-1',
+        eventTime: T,
+        componentTexts: { body: 'new {{1}}', footer: 'new footer' },
+      });
+      const patch = qb.set.mock.calls[0][0];
+      expect(patch.components).toEqual({
+        parameter_format: 'POSITIONAL',
+        components: [
+          { type: 'BODY', text: 'new {{1}}' },
+          { type: 'FOOTER', text: 'new footer' },
+          { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Go' }] },
+        ],
+      });
+      expect(patch.last_synced_at).toEqual(new Date(T * 1000));
+    });
+  });
+
+  describe('applyWebhookEvent — tenant isolation (audit R3)', () => {
+    it('never updates the copy of a clinic that no longer holds the WABA', async () => {
+      templates.find.mockResolvedValueOnce([
+        { id: 'mine', tenant: { id: 't1' }, waba_id: 'waba-1' },
+        { id: 'former-holder', tenant: { id: 't-gone' }, waba_id: 'waba-1' },
+      ]);
+      accounts.find.mockResolvedValueOnce([{ tenant: { id: 't1' } }]);
+      const qbx = createMockQueryBuilder();
+      qbx.execute.mockResolvedValue({ affected: 1 });
+      templates.createQueryBuilder.mockReturnValue(qbx);
+
+      await service.applyWebhookEvent({
+        field: 'message_template_status_update',
+        wabaId: 'waba-1',
+        templateId: 'meta-tpl-1',
+        eventTime: 1_760_000_000,
+        event: 'APPROVED',
+      });
+
+      const idsCall = qbx.where.mock.calls.find((c: unknown[]) =>
+        String(c[0]).includes('id IN'),
+      );
+      expect(idsCall?.[1]).toEqual({ ids: ['mine'] });
+      expect(accounts.find.mock.calls[0][0].where).toMatchObject({
+        waba_id: 'waba-1',
+      });
+    });
+
+    it('is a no-op when no clinic holds the WABA any more', async () => {
+      templates.find.mockResolvedValueOnce([
+        { id: 'x', tenant: { id: 't-gone' } },
+      ]);
+      accounts.find.mockResolvedValueOnce([]);
+      await expect(
+        service.applyWebhookEvent({
+          field: 'message_template_status_update',
+          wabaId: 'waba-1',
+          templateId: 'meta-tpl-1',
+          eventTime: 1_760_000_000,
+          event: 'APPROVED',
+        }),
+      ).resolves.toEqual({ applied: false, reason: 'unknown-template' });
+    });
   });
 
   describe('tenantsForTemplate', () => {
+    it('attributes an event only to tenants that hold the WABA now', async () => {
+      templates.find.mockResolvedValueOnce([
+        { tenant: { id: 't1' } },
+        { tenant: { id: 't-gone' } },
+      ]);
+      accounts.find.mockResolvedValueOnce([{ tenant: { id: 't1' } }]);
+      await expect(
+        service.tenantsForTemplate('waba-1', 'meta-tpl-1'),
+      ).resolves.toEqual(['t1']);
+    });
+
     it('attributes an event only to tenants that own that exact (waba, template) row', async () => {
+      accounts.find.mockResolvedValueOnce([{ tenant: { id: 't1' } }]);
       templates.find.mockResolvedValueOnce([
         { tenant: { id: 't1' } },
         { tenant: { id: 't1' } },

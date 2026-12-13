@@ -67,7 +67,9 @@ describe('WebhookDeliveryProcessor', () => {
       markFailedPermanent: jest.fn().mockResolvedValue(undefined),
       recordTransientFailure: jest.fn().mockResolvedValue(undefined),
       markDeadLettered: jest.fn().mockResolvedValue(true),
-      rootDeliveryId: jest.fn().mockImplementation(async (d: { id: string }) => d.id),
+      rootDeliveryId: jest
+        .fn()
+        .mockImplementation(async (d: { id: string }) => d.id),
     };
     endpoints = {
       findActiveWithSecret: jest.fn().mockResolvedValue({
@@ -154,7 +156,9 @@ describe('WebhookDeliveryProcessor', () => {
 
     it('adds a v2 signature that also authenticates the delivery id and event type', async () => {
       mockDeliverWebhookRequest.mockResolvedValueOnce(ok);
-      await processor.process(makeJob({ tenantId: 't1', webhookDeliveryId: 'd1' }));
+      await processor.process(
+        makeJob({ tenantId: 't1', webhookDeliveryId: 'd1' }),
+      );
       const [, body, headers] = mockDeliverWebhookRequest.mock.calls[0];
       const expected = computeWebhookSignatureV2(
         'whsec_test',
@@ -166,21 +170,41 @@ describe('WebhookDeliveryProcessor', () => {
       expect(headers['X-Webhook-Signature-V2']).toBe(expected);
       // …and the v1 header keeps its exact historical meaning.
       expect(headers['X-Webhook-Signature']).toBe(
-        computeWebhookSignature('whsec_test', Number(headers['X-Webhook-Timestamp']), body),
+        computeWebhookSignature(
+          'whsec_test',
+          Number(headers['X-Webhook-Timestamp']),
+          body,
+        ),
       );
       // A different id or event type must produce a different MAC.
       expect(
-        computeWebhookSignatureV2('whsec_test', Number(headers['X-Webhook-Timestamp']), 'd2', 'appointment.created', body),
+        computeWebhookSignatureV2(
+          'whsec_test',
+          Number(headers['X-Webhook-Timestamp']),
+          'd2',
+          'appointment.created',
+          body,
+        ),
       ).not.toBe(expected);
       expect(
-        computeWebhookSignatureV2('whsec_test', Number(headers['X-Webhook-Timestamp']), 'd1', 'appointment.cancelled', body),
+        computeWebhookSignatureV2(
+          'whsec_test',
+          Number(headers['X-Webhook-Timestamp']),
+          'd1',
+          'appointment.cancelled',
+          body,
+        ),
       ).not.toBe(expected);
     });
 
     it('sends the stable event identity: own id for a first delivery, the ROOT id for a replay', async () => {
       mockDeliverWebhookRequest.mockResolvedValue(ok);
-      await processor.process(makeJob({ tenantId: 't1', webhookDeliveryId: 'd1' }));
-      expect(mockDeliverWebhookRequest.mock.calls[0][2]['X-Webhook-Original-Id']).toBe('d1');
+      await processor.process(
+        makeJob({ tenantId: 't1', webhookDeliveryId: 'd1' }),
+      );
+      expect(
+        mockDeliverWebhookRequest.mock.calls[0][2]['X-Webhook-Original-Id'],
+      ).toBe('d1');
 
       deliveryService.loadForProcessing.mockResolvedValueOnce({
         ...baseDelivery,
@@ -188,7 +212,9 @@ describe('WebhookDeliveryProcessor', () => {
         replayed_from_id: 'd2',
       });
       deliveryService.rootDeliveryId.mockResolvedValueOnce('d1');
-      await processor.process(makeJob({ tenantId: 't1', webhookDeliveryId: 'd3' }));
+      await processor.process(
+        makeJob({ tenantId: 't1', webhookDeliveryId: 'd3' }),
+      );
       const headers = mockDeliverWebhookRequest.mock.calls[1][2];
       expect(headers['X-Webhook-Id']).toBe('d3');
       expect(headers['X-Webhook-Original-Id']).toBe('d1');
@@ -217,7 +243,9 @@ describe('WebhookDeliveryProcessor', () => {
         ...baseDelivery,
         webhook_endpoint_url_snapshot: 'https://example.com/hook',
       });
-      await processor.process(makeJob({ tenantId: 't1', webhookDeliveryId: 'd1' }));
+      await processor.process(
+        makeJob({ tenantId: 't1', webhookDeliveryId: 'd1' }),
+      );
       expect(mockDeliverWebhookRequest).toHaveBeenCalledTimes(1);
     });
   });

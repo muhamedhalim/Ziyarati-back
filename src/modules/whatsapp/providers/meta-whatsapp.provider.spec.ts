@@ -218,7 +218,11 @@ describe('MetaWhatsappProvider — template parameters', () => {
   });
 
   it('[IDM-05] a 2xx with no message id is ambiguous (Meta accepted it; never a blind retry)', async () => {
-    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) });
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({}),
+    });
     await expect(
       provider.send({ ...base, templateParameters: [] }),
     ).resolves.toMatchObject({ success: false, ambiguous: true });
@@ -248,7 +252,9 @@ describe('MetaWhatsappProvider — template parameters', () => {
     fetchMock.mockResolvedValueOnce({
       ok: false,
       status: 400,
-      json: async () => ({ error: { message: 'something went wrong', code: 131000 } }),
+      json: async () => ({
+        error: { message: 'something went wrong', code: 131000 },
+      }),
     });
     await expect(
       provider.send({ ...base, templateParameters: [] }),

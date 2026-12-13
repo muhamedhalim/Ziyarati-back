@@ -24,14 +24,21 @@ describe('metaWebhookBodyParser', () => {
     });
     a.post('/api/v1/other', (_req, res) => res.json({ ok: true }));
     a.use(
-      (err: { status?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) =>
-        res.status(err.status ?? 500).json({ status: err.status }),
+      (
+        err: { status?: number },
+        _req: express.Request,
+        res: express.Response,
+        _next: express.NextFunction,
+      ) => res.status(err.status ?? 500).json({ status: err.status }),
     );
     return a;
   }
 
   const bodyOf = (bytes: number) =>
-    JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: 'w', pad: 'x'.repeat(bytes) }] });
+    JSON.stringify({
+      object: 'whatsapp_business_account',
+      entry: [{ id: 'w', pad: 'x'.repeat(bytes) }],
+    });
 
   it('accepts a 300 KB Meta delivery and keeps the exact raw bytes for the signature', async () => {
     const body = bodyOf(300 * 1024);
@@ -66,7 +73,7 @@ describe('metaWebhookBodyParser', () => {
    * route with an empty body (login answered `email must be an email`). This
    * goes through Nest's real parser registration, as `main.ts` does.
    */
-  it("does not stop Nest from parsing JSON on every other route", async () => {
+  it('does not stop Nest from parsing JSON on every other route', async () => {
     @Controller('other')
     class EchoController {
       @Post()

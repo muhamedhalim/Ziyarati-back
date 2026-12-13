@@ -36,7 +36,9 @@ export class RefundsProcessor extends WorkerHost {
     // the same lookups twice. Held lock => someone else is sweeping: not an error.
     const token = await this.lock.acquire(REAP_LOCK_KEY, REAP_LOCK_TTL_MS);
     if (!token) {
-      this.logger.log('refund reaper already running elsewhere - skipping this run');
+      this.logger.log(
+        'refund reaper already running elsewhere - skipping this run',
+      );
       return { skipped: true };
     }
     try {
@@ -52,6 +54,8 @@ export class RefundsProcessor extends WorkerHost {
   @OnWorkerEvent('failed')
   onFailed(job: Job, err: Error) {
     // Logged at error by the job wrapper (common/logging/job-instrumentation.ts).
-    this.logger.debug(`${job?.name} job=${job?.id} FAILED (attempt ${job?.attemptsMade}): ${err?.message}`);
+    this.logger.debug(
+      `${job?.name} job=${job?.id} FAILED (attempt ${job?.attemptsMade}): ${err?.message}`,
+    );
   }
 }

@@ -25,6 +25,11 @@ import { MessageStatusLog } from '../../entities/Conversations/MessageStatusLog'
 import { WhatsappAccountService } from './whatsapp-account.service';
 import { WhatsappTemplateService } from './whatsapp-template.service';
 import { WhatsappTemplateLibraryService } from './template-library/template-library.service';
+import { WhatsappTemplateBulkJobService } from './template-library/template-bulk-job.service';
+import { WhatsappAccountUpdateService } from './meta/whatsapp-account-update.service';
+import { WhatsappTemplateReconcileService } from './meta/whatsapp-template-reconcile.service';
+import { WhatsappTemplateBulkJob } from '../../entities/WhatsApp/WhatsappTemplateBulkJob';
+import { WhatsappTemplateBulkJobItem } from '../../entities/WhatsApp/WhatsappTemplateBulkJobItem';
 // The single clinic-wide audit INSERT path (ActivityAuditService) — template
 // adoption / submission / resubmission are recorded for the Activity page.
 import { ActivityLogModule } from '../activity-log/activity-log.module';
@@ -32,6 +37,7 @@ import { WhatsappWebhookService } from './whatsapp-webhook.service';
 import { WhatsappDlqService } from './whatsapp-dlq.service';
 import { WhatsappContactService } from './whatsapp-contact.service';
 import { WhatsappMessagingService } from './whatsapp-messaging.service';
+import { WhatsappServiceWindowService } from './whatsapp-service-window.service';
 import { WhatsappExecutionService } from './whatsapp-execution.service';
 import { WhatsappInboundAiService } from './whatsapp-inbound-ai.service';
 import { VisitFeedbackService } from './visit-feedback.service';
@@ -166,6 +172,9 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
       // READ-ONLY: the contact's AI session, to find the timeline thread it is
       // already bound to (`WhatsappInboundAiService.storeOnTimeline`).
       AiConversation,
+      // Background library bulk-submit runs (`WhatsappTemplateBulkJobService`).
+      WhatsappTemplateBulkJob,
+      WhatsappTemplateBulkJobItem,
     ]),
     // Usage-quota enforcement (UsageService) for WhatsApp message metering.
     SubscriptionBillingModule,
@@ -206,10 +215,14 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
     WhatsappAccountService,
     WhatsappTemplateService,
     WhatsappTemplateLibraryService,
+    WhatsappTemplateBulkJobService,
+    WhatsappAccountUpdateService,
+    WhatsappTemplateReconcileService,
     WhatsappWebhookService,
     WhatsappDlqService,
     WhatsappContactService,
     WhatsappMessagingService,
+    WhatsappServiceWindowService,
     WhatsappExecutionService,
     WhatsappInboundAiService,
     VisitFeedbackService,
@@ -263,6 +276,7 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
     WhatsappTemplateService,
     WhatsappContactService,
     WhatsappMessagingService,
+    WhatsappServiceWindowService,
     WhatsappExecutionService,
     // Needed by WorkflowActionExecutor (WHATSAPP action) to resolve the
     // sending account the same way WhatsappInboundAiService does.
@@ -274,6 +288,8 @@ import { AiWsRateLimitService } from '../ai-realtime/ai-ws-rate-limit.service';
     // (outbound) processors.
     WhatsappWebhookService,
     WhatsappMediaService,
+    WhatsappTemplateReconcileService,
+    WhatsappTemplateBulkJobService,
     WhatsappCoexistenceSyncService,
     // Other modules (conversation controls) ask the same question the bridge does.
     WhatsappAiPolicyService,

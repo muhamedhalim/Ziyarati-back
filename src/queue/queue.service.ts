@@ -42,6 +42,8 @@ import {
   WhatsappWebhookProcessJob,
   WhatsappMediaDownloadJob,
   WhatsappCoexistenceSyncJob,
+  WhatsappTemplateBulkSubmitJob,
+  WhatsappTemplateSyncJob,
   WhatsappDlqJob,
   WebhookDeliverJob,
   WebhookDlqJob,
@@ -278,6 +280,36 @@ export class QueueService {
         jobId: `wa-coexistence-sync-${data.accountId}`,
         ...opts,
       },
+    );
+  }
+
+  /**
+   * One slice of a library bulk-submit run. `jobId` is per SLICE (run id +
+   * sequence), so a continuation can be queued while the previous slice is
+   * finishing; duplicates are harmless because the run's state is in the DB.
+   */
+  /** One scheduled template pull of a clinic WABA (reconciliation fan-out). */
+  enqueueWhatsappTemplateSync(
+    data: WhatsappTemplateSyncJob,
+    opts?: JobsOptions,
+  ) {
+    return this.add(
+      QUEUE.WHATSAPP_OUTBOUND,
+      JOB.WHATSAPP_TEMPLATE_SYNC,
+      data,
+      opts,
+    );
+  }
+
+  enqueueWhatsappTemplateBulkSubmit(
+    data: WhatsappTemplateBulkSubmitJob,
+    opts?: JobsOptions,
+  ) {
+    return this.add(
+      QUEUE.WHATSAPP_OUTBOUND,
+      JOB.WHATSAPP_TEMPLATE_BULK_SUBMIT,
+      data,
+      opts,
     );
   }
 

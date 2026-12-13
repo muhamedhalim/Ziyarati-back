@@ -12,4 +12,6 @@ import { CreateWhatsappAccountDto } from './create-whatsapp-account.dto';
  * surface — see CreateWhatsappAccountDto. They change only by re-running
  * Embedded Signup, which re-proves ownership with Meta.
  */
-export class UpdateWhatsappAccountDto extends PartialType(CreateWhatsappAccountDto) {}
+export class UpdateWhatsappAccountDto extends PartialType(
+  CreateWhatsappAccountDto,
+) {}

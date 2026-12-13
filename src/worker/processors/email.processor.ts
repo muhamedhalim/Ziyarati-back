@@ -53,10 +53,16 @@ export class EmailProcessor extends WorkerHost {
         `${job.name} payload was minimised after completion`,
       );
     }
-    return runInTenantContext(this.ctx, this.authz, job.name, data, async () => {
-      await this.delivery.deliver(data);
-      return { ok: true };
-    });
+    return runInTenantContext(
+      this.ctx,
+      this.authz,
+      job.name,
+      data,
+      async () => {
+        await this.delivery.deliver(data);
+        return { ok: true };
+      },
+    );
   }
 
   /**

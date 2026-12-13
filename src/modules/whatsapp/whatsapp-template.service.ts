@@ -7,6 +7,7 @@ import { WhatsappAccount } from '../../entities/WhatsApp/WhatsappAccount';
 import { NotificationTemplate } from '../../entities/Notifications/NotificationTemplate';
 import { Tenant } from '../../entities/SaaS-Core/Tenant';
 import { AppError, ErrorCode } from '../../common/errors';
+import { assertTemplateOnSenderWaba } from './template-waba.util';
 
 import {
   CreateWhatsappTemplateDto,
@@ -249,6 +250,10 @@ export class WhatsappTemplateService {
       ),
     );
     row.rejected_reason = normalizeRejectionReason(created.rejectedReason);
+    row.meta_status = created.status
+      ? created.status.toUpperCase().slice(0, 30)
+      : null;
+    row.meta_status_detail = null;
     row.variable_mapping =
       dto.variableMapping && Object.keys(dto.variableMapping).length > 0
         ? dto.variableMapping
@@ -589,6 +594,10 @@ export class WhatsappTemplateService {
       ),
     );
     row.rejected_reason = normalizeRejectionReason(created.rejectedReason);
+    row.meta_status = created.status
+      ? created.status.toUpperCase().slice(0, 30)
+      : null;
+    row.meta_status_detail = null;
     row.last_synced_at = new Date();
     await this.templates.save(row);
 
@@ -1056,31 +1065,35 @@ export class WhatsappTemplateService {
   /**
    * INTERNAL: returns a template that may be SENT, else 422 with the reason.
    *
-   * `senderWabaId` — when the caller has already resolved the account it will
-   * send from, its WABA. A template belongs to exactly one WABA, and Meta
-   * resolves a template name against the sender's WABA: sending through a
-   * number on a different WABA would be refused by Meta at best, and at worst
-   * hit a same-named template with different content. Refused here instead.
+   * `sender` — the account the caller will send from. When given, the WABA rule
+   * is MANDATORY (`assertTemplateOnSenderWaba`): template and sender must both
+   * name a WABA and it must be the same one. Callers that have not resolved a
+   * sender yet (dry runs, campaign launch before routing) omit it and MUST run
+   * the same assertion once they have one; `WhatsappExecutionService` — the
+   * single send seam — always passes it.
    */
   async getSendableTemplate(
     tenantId: string,
     id: string,
-    senderWabaId?: string,
+    sender?: { wabaId?: string | null },
   ): Promise<WhatsappTemplate> {
-    const template = await this.findOne(tenantId, id);
+    const template = await this.templates.findOne({
+      where: { id, tenant: { id: tenantId } },
+      // The account's WABA is the fallback for a legacy row without `waba_id`.
+      relations: { whatsapp_account: true },
+    });
+    if (!template) {
+      throw new AppError(ErrorCode.NOT_FOUND, {
+        message: 'Template not found',
+      });
+    }
     if (template.status !== WHATSAPP_TEMPLATE_STATUS.APPROVED) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
         message: `Only approved templates can be sent (current: "${template.status}")`,
         publicContext: { templateStatus: template.status },
       });
     }
-    if (senderWabaId && template.waba_id && template.waba_id !== senderWabaId) {
-      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-        message:
-          'This template belongs to a different WhatsApp Business Account than the number you are sending from.',
-        publicContext: { reason: 'WABA_MISMATCH' },
-      });
-    }
+    if (sender) assertTemplateOnSenderWaba(template, sender.wabaId);
     const unsupported = unsupportedTemplateShape(template.components);
     if (unsupported) {
       throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {

@@ -490,7 +490,7 @@ export class MonitoringService {
       embeddedSignupConfigId: has('META_EMBEDDED_SIGNUP_CONFIG_ID'),
       appSecret: has('META_APP_SECRET') || has('WHATSAPP_APP_SECRET'),
       webhookVerifyToken: has('META_WEBHOOK_VERIFY_TOKEN') || has('WHATSAPP_VERIFY_TOKEN'),
-      graphApiVersion: has('META_GRAPH_API_VERSION'), // false = using the v21.0 default, not "broken"
+      graphApiVersion: has('META_GRAPH_API_VERSION'), // false = using the DEFAULT_GRAPH_API_VERSION (v25.0) default, not "broken"
     };
 
     let redis: Health = 'unknown';

@@ -13,7 +13,7 @@ export const TEST_META_ENV = {
   META_APP_ID: 'test-app-id',
   META_APP_SECRET: 'test-app-secret',
   META_EMBEDDED_SIGNUP_CONFIG_ID: 'test-config-id',
-  META_GRAPH_API_VERSION: 'v21.0',
+  META_GRAPH_API_VERSION: 'v25.0',
   META_WEBHOOK_VERIFY_TOKEN: 'test-verify-token',
 };
 

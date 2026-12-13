@@ -139,6 +139,43 @@ export class WhatsappAccountResolver {
   }
 
   /**
+   * Like {@link forBranch}, but the result MUST be on `wabaId` (a template's
+   * WABA). The usual branch/default choice wins when it is already on that
+   * WABA; otherwise the clinic's default-flagged, else oldest, usable number on
+   * that WABA. Never a number of another tenant: `usableAccounts` is
+   * tenant-scoped. Throws NO_ACCOUNT_ON_TEMPLATE_WABA when the clinic has no
+   * usable number there (and the original NO_ACCOUNT when it has none at all).
+   */
+  async forBranchOnWaba(
+    tenantId: string,
+    branchId: string | undefined,
+    wabaId: string,
+  ): Promise<ResolvedWhatsappAccount> {
+    let preferred: ResolvedWhatsappAccount | undefined;
+    let preferredError: unknown;
+    try {
+      preferred = await this.forBranch(tenantId, branchId);
+    } catch (err) {
+      preferredError = err;
+    }
+    if (preferred?.wabaId === wabaId) return preferred;
+
+    const onWaba = (await this.usableAccounts(tenantId)).filter(
+      (a) => a.waba_id === wabaId,
+    );
+    const pick = onWaba.find((a) => a.is_default) ?? onWaba[0];
+    if (pick) return this.fromEntity(pick);
+
+    if (preferredError) throw preferredError;
+    throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+      message:
+        "None of this clinic's connected WhatsApp numbers is on the WhatsApp Business Account this template was approved on. " +
+        "Connect a number on that account, or use the copy of the template approved on your number's account.",
+      publicContext: { reason: 'NO_ACCOUNT_ON_TEMPLATE_WABA' },
+    });
+  }
+
+  /**
    * The tenant's default sending identity, ignoring branch. Used by flows that
    * carry no branch context (campaigns) and as `forBranch`'s final fallback.
    *

@@ -14,10 +14,17 @@ describe('[IDM] reportSendUncertain', () => {
       recordId: 'r1',
     });
 
-    expect(metrics.recordOutcomeUnknown).toHaveBeenCalledWith('meta', 'campaign');
+    expect(metrics.recordOutcomeUnknown).toHaveBeenCalledWith(
+      'meta',
+      'campaign',
+    );
     const line = warn.mock.calls[0][0] as Record<string, unknown>;
     expect(line.event).toBe(LOG_EVENT.WHATSAPP_SEND_UNCERTAIN);
-    expect(line).toMatchObject({ flow: 'campaign', tenant_id: 't1', record_id: 'r1' });
+    expect(line).toMatchObject({
+      flow: 'campaign',
+      tenant_id: 't1',
+      record_id: 'r1',
+    });
     expect(JSON.stringify(line)).not.toMatch(/phone|body|token/i);
   });
 
@@ -36,6 +43,8 @@ describe('[IDM] reportSendUncertain', () => {
   it('works without a metrics service', () => {
     const logger = new Logger('t');
     jest.spyOn(logger, 'warn').mockImplementation(() => undefined);
-    expect(() => reportSendUncertain(logger, undefined, 'workflow', {})).not.toThrow();
+    expect(() =>
+      reportSendUncertain(logger, undefined, 'workflow', {}),
+    ).not.toThrow();
   });
 });

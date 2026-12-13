@@ -15,7 +15,10 @@ import { join, relative, sep } from 'node:path';
  */
 const SRC = join(__dirname, '..', '..');
 
-const POLICY: Record<string, { kind: 'reply' | 'initiated'; mustContain?: string }> = {
+const POLICY: Record<
+  string,
+  { kind: 'reply' | 'initiated'; mustContain?: string }
+> = {
   'modules/whatsapp/whatsapp-inbound-ai.service.ts': { kind: 'reply' },
   // The clinic's after-hours text answers the message the patient just sent
   // (settings audit 2026-12-11, T-02) — a reply inside the service window.

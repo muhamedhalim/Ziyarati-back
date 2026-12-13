@@ -131,6 +131,20 @@ export const JOB = {
   WHATSAPP_MEDIA_DOWNLOAD: 'whatsapp.mediaDownload',
   /** Coexistence smb_app_state_sync → history pair (same queue as sends: it's an outbound Graph call). */
   WHATSAPP_COEXISTENCE_SYNC: 'whatsapp.coexistenceSync',
+  /**
+   * One slice of a library bulk-submit run (WhatsappTemplateBulkJobService):
+   * adopts + submits the run's pending items to ONE WABA, paced per hour, and
+   * re-enqueues itself (delayed) until the run is finished. Outbound queue: it
+   * makes Meta create calls.
+   */
+  WHATSAPP_TEMPLATE_BULK_SUBMIT: 'whatsapp.templateBulkSubmit',
+  /**
+   * Daily SYSTEM sweep (WhatsappTemplateReconcileService.fanOut): queues one
+   * WHATSAPP_TEMPLATE_SYNC per connected (clinic, WABA). Webhook-loss recovery.
+   */
+  WHATSAPP_TEMPLATE_RECONCILE: 'whatsapp.templateReconcile',
+  /** Full pull of one clinic WABA's templates from Meta (read-only toward Meta). */
+  WHATSAPP_TEMPLATE_SYNC: 'whatsapp.templateSync',
   WHATSAPP_DLQ: 'whatsapp.dlq',
   CAMPAIGNS_LAUNCH: 'campaigns.launch',
   CAMPAIGNS_FANOUT_CHUNK: 'campaigns.fanoutChunk',

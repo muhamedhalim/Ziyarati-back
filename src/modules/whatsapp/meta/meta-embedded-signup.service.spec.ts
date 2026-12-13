@@ -53,6 +53,8 @@ describe('MetaEmbeddedSignupService', () => {
   };
   /** The clinic's live account rows, as `countResource` reads them. */
   let liveRows: number;
+  /** Clinics holding a live number on the signup's WABA (the R3 check). */
+  let wabaHolders: Array<{ tenantId: string }>;
   /** The fake `accounts.manager`; `MockRepository` does not declare one. */
   let manager: {
     transaction: jest.Mock;
@@ -112,12 +114,22 @@ describe('MetaEmbeddedSignupService', () => {
     // The repository's own manager: the signup's transaction, the slot lookup
     // and the shared count all go through it.
     liveRows = 0;
+    wabaHolders = [];
     manager = {
       transaction: jest.fn(async (run: (m: unknown) => unknown) =>
         run(manager),
       ),
       getRepository: () => accounts,
-      query: jest.fn(async () => [{ n: String(liveRows) }]),
+      query: jest.fn(async (sql: string) => {
+        if (sql.includes('pg_advisory_xact_lock')) return [];
+        if (
+          sql.includes('FROM whatsapp_accounts') &&
+          sql.includes('waba_id = $1')
+        ) {
+          return wabaHolders;
+        }
+        return [{ n: String(liveRows) }];
+      }),
     };
     (accounts as unknown as { manager: unknown }).manager = manager;
 
@@ -170,7 +182,7 @@ describe('MetaEmbeddedSignupService', () => {
       expect(config).toEqual({
         appId: APP_ID,
         configId: 'cfg-1',
-        graphVersion: 'v21.0',
+        graphVersion: 'v25.0',
       });
       expect(JSON.stringify(config)).not.toContain('secret');
     });
@@ -398,19 +410,24 @@ describe('MetaEmbeddedSignupService', () => {
       ['getWaba', 200, undefined],
       ['listPhoneNumbers', 100, 33],
       ['subscribeAppToWaba', 200, undefined],
-    ] as const)('%s refused with code %s explains it and saves nothing', async (step, code, sub) => {
-      (graph[step] as jest.Mock).mockRejectedValueOnce(metaAccessError(code, sub));
-      const err = await service.complete(TENANT, VALID_DTO).catch((e) => e);
-      expect(err).toBeInstanceOf(AppError);
-      expect(err).toMatchObject({
-        code: ErrorCode.UNPROCESSABLE_ENTITY,
-        publicContext: { reason: 'META_ACCESS_NOT_GRANTED' },
-      });
-      expect(err.message).toMatch(/Meta has not yet approved ZiyaraTech/);
-      // Meta's own text is not what the clinic sees.
-      expect(err.message).not.toMatch(/#10/);
-      expect(accounts.save).not.toHaveBeenCalled();
-    });
+    ] as const)(
+      '%s refused with code %s explains it and saves nothing',
+      async (step, code, sub) => {
+        (graph[step] as jest.Mock).mockRejectedValueOnce(
+          metaAccessError(code, sub),
+        );
+        const err = await service.complete(TENANT, VALID_DTO).catch((e) => e);
+        expect(err).toBeInstanceOf(AppError);
+        expect(err).toMatchObject({
+          code: ErrorCode.UNPROCESSABLE_ENTITY,
+          publicContext: { reason: 'META_ACCESS_NOT_GRANTED' },
+        });
+        expect(err.message).toMatch(/Meta has not yet approved ZiyaraTech/);
+        // Meta's own text is not what the clinic sees.
+        expect(err.message).not.toMatch(/#10/);
+        expect(accounts.save).not.toHaveBeenCalled();
+      },
+    );
 
     it('passes any other Meta error through unchanged', async () => {
       const other = new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
@@ -422,13 +439,22 @@ describe('MetaEmbeddedSignupService', () => {
     });
 
     it('missing permissions says Meta approval may be the cause, with a reason', async () => {
-      graph.debugToken.mockResolvedValueOnce({ appId: APP_ID, isValid: true, scopes: ['public_profile'] });
+      graph.debugToken.mockResolvedValueOnce({
+        appId: APP_ID,
+        isValid: true,
+        scopes: ['public_profile'],
+      });
       await expect(service.complete(TENANT, VALID_DTO)).rejects.toMatchObject({
         publicContext: {
           reason: 'META_PERMISSIONS_NOT_GRANTED',
-          missingScopes: ['whatsapp_business_management', 'whatsapp_business_messaging'],
+          missingScopes: [
+            'whatsapp_business_management',
+            'whatsapp_business_messaging',
+          ],
         },
-        message: expect.stringMatching(/accept all requested permissions.*not yet approved/),
+        message: expect.stringMatching(
+          /accept all requested permissions.*not yet approved/,
+        ),
       });
     });
   });
@@ -456,6 +482,67 @@ describe('MetaEmbeddedSignupService', () => {
       await expect(service.complete(TENANT, VALID_DTO)).rejects.not.toThrow(
         /tenant-2/,
       );
+    });
+
+    describe('one WABA, one clinic (audit R3)', () => {
+      it('refuses a WABA another clinic already holds — before subscribing it, saving nothing', async () => {
+        wabaHolders = [{ tenantId: 'tenant-2' }];
+        await expect(service.complete(TENANT, VALID_DTO)).rejects.toMatchObject(
+          {
+            code: ErrorCode.CONFLICT,
+            publicContext: { reason: 'WABA_HELD_BY_OTHER_CLINIC' },
+          },
+        );
+        expect(graph.subscribeAppToWaba).not.toHaveBeenCalled();
+        expect(accounts.save).not.toHaveBeenCalled();
+      });
+
+      it('does not reveal WHICH clinic holds the WABA', async () => {
+        wabaHolders = [{ tenantId: 'tenant-2' }];
+        await expect(service.complete(TENANT, VALID_DTO)).rejects.not.toThrow(
+          /tenant-2/,
+        );
+      });
+
+      it('lets a clinic re-connect (or add a number on) a WABA it already holds, even a pre-existing shared one', async () => {
+        wabaHolders = [{ tenantId: TENANT }, { tenantId: 'tenant-2' }];
+        await expect(
+          service.complete(TENANT, VALID_DTO),
+        ).resolves.toBeDefined();
+      });
+
+      it('re-checks under a per-WABA advisory lock inside the persisting transaction', async () => {
+        await service.complete(TENANT, VALID_DTO);
+        const sqls = manager.query.mock.calls.map((c) => String(c[0]));
+        const lock = sqls.findIndex((q) => q.includes('pg_advisory_xact_lock'));
+        expect(lock).toBeGreaterThanOrEqual(0);
+        expect(manager.query.mock.calls[lock][1]).toEqual([
+          expect.stringMatching(/^wa-waba:/),
+        ]);
+        const checks = sqls
+          .map((q, i) => (q.includes('waba_id = $1') ? i : -1))
+          .filter((i) => i >= 0);
+        expect(checks.length).toBe(2);
+        expect(checks[1]).toBeGreaterThan(lock);
+      });
+
+      it('a clinic that lost the race under the lock persists nothing', async () => {
+        let call = 0;
+        manager.query.mockImplementation(async (sql: string) => {
+          if (sql.includes('pg_advisory_xact_lock')) return [];
+          if (sql.includes('waba_id = $1')) {
+            call += 1;
+            return call === 1 ? [] : [{ tenantId: 'tenant-2' }];
+          }
+          return [{ n: String(liveRows) }];
+        });
+        await expect(service.complete(TENANT, VALID_DTO)).rejects.toMatchObject(
+          {
+            code: ErrorCode.CONFLICT,
+          },
+        );
+        expect(accounts.save).not.toHaveBeenCalled();
+      });
     });
 
     it('allows the SAME tenant to reconnect its own number (token refresh)', async () => {
@@ -726,10 +813,7 @@ describe('MetaEmbeddedSignupService', () => {
       liveRows = 1;
       await service.complete(TENANT, VALID_DTO);
 
-      expect(usage.lockCountCaps).toHaveBeenCalledWith(
-        TENANT,
-        manager,
-      );
+      expect(usage.lockCountCaps).toHaveBeenCalledWith(TENANT, manager);
       // pre-Meta, pre-webhook, and the deciding one inside the transaction
       expect(usage.assertResourceWithinLimit).toHaveBeenCalledTimes(3);
       expect(usage.assertResourceWithinLimit).toHaveBeenLastCalledWith(

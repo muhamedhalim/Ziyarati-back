@@ -101,15 +101,23 @@ export class IntegrationRecoveryProcessor extends WorkerHost {
   private async purgeExpired() {
     const token = await this.lock.acquire(PURGE_LOCK_KEY, PURGE_LOCK_TTL_MS);
     if (!token) {
-      this.logger.log('integration purge already in progress elsewhere — skipping this run');
+      this.logger.log(
+        'integration purge already in progress elsewhere — skipping this run',
+      );
       return { skipped: true };
     }
     try {
       const idempotencyPurged = await this.idempotency.purgeExpired();
       const inboundEventsPurged = await this.inbound.purgeExpired();
       const oauthStatesPurged = await this.oauth.purgeExpiredStates();
-      const summary = { idempotencyPurged, inboundEventsPurged, oauthStatesPurged };
-      this.logger.log(`integration retention purge removed: ${JSON.stringify(summary)}`);
+      const summary = {
+        idempotencyPurged,
+        inboundEventsPurged,
+        oauthStatesPurged,
+      };
+      this.logger.log(
+        `integration retention purge removed: ${JSON.stringify(summary)}`,
+      );
       this.metrics.setWorkerHeartbeat('integration.purgeExpired');
       return summary;
     } finally {

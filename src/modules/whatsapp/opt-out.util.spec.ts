@@ -7,7 +7,8 @@ import {
 } from './opt-out.util';
 import { SETTINGS_REGISTRY, SettingKey } from '../platform/settings.registry';
 
-const KEYWORDS = 'stop,unsubscribe,cancel,opt out,optout,إلغاء,إيقاف,توقف,الغاء الاشتراك';
+const KEYWORDS =
+  'stop,unsubscribe,cancel,opt out,optout,إلغاء,إيقاف,توقف,الغاء الاشتراك';
 
 describe('isOptOutMessage (FND-024)', () => {
   it('matches the exact keyword regardless of case', () => {
@@ -38,8 +39,12 @@ describe('isOptOutMessage (FND-024)', () => {
   });
 
   it('does NOT match a sentence that merely contains a keyword-shaped word (exact match only, not substring)', () => {
-    expect(isOptOutMessage('please stop calling me at odd hours, thanks', KEYWORDS)).toBe(false);
-    expect(isOptOutMessage('I want to cancel my appointment tomorrow', KEYWORDS)).toBe(false);
+    expect(
+      isOptOutMessage('please stop calling me at odd hours, thanks', KEYWORDS),
+    ).toBe(false);
+    expect(
+      isOptOutMessage('I want to cancel my appointment tomorrow', KEYWORDS),
+    ).toBe(false);
   });
 
   it('does NOT match unrelated content', () => {

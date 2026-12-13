@@ -1,6 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 
 import { MetaConfig } from './meta.config';
+import { DEFAULT_GRAPH_API_VERSION } from './graph-api-version';
 import { AppError, ErrorCode } from '../../../common/errors';
 import { createMockConfigService } from '../../../../test/utils/mock-factories';
 
@@ -22,7 +23,11 @@ const PUBLIC = {
 
 const build = (overrides: Record<string, unknown> = {}) =>
   new MetaConfig(
-    createMockConfigService({ ...SECRETS, ...PUBLIC, ...overrides }) as unknown as ConfigService,
+    createMockConfigService({
+      ...SECRETS,
+      ...PUBLIC,
+      ...overrides,
+    }) as unknown as ConfigService,
   );
 
 describe('MetaConfig', () => {
@@ -38,7 +43,11 @@ describe('MetaConfig', () => {
         configId: PUBLIC.META_EMBEDDED_SIGNUP_CONFIG_ID,
         graphVersion: PUBLIC.META_GRAPH_API_VERSION,
       });
-      expect(Object.keys(config).sort()).toEqual(['appId', 'configId', 'graphVersion']);
+      expect(Object.keys(config).sort()).toEqual([
+        'appId',
+        'configId',
+        'graphVersion',
+      ]);
     });
 
     it.each(Object.entries(SECRETS))(
@@ -59,7 +68,9 @@ describe('MetaConfig', () => {
         expect(serialized).not.toContain(value);
       }
       // Nor any obvious secret-ish key name.
-      expect(serialized.toLowerCase()).not.toMatch(/secret|token|password|key(?!.*graph)/);
+      expect(serialized.toLowerCase()).not.toMatch(
+        /secret|token|password|key(?!.*graph)/,
+      );
     });
 
     it('does not expose the app secret through any public getter', () => {
@@ -68,12 +79,18 @@ describe('MetaConfig', () => {
       // `appSecret` exists for server-side use; it must not be reachable from
       // the shape handed to the client.
       expect(config.appSecret).toBe(SECRETS.META_APP_SECRET);
-      expect(JSON.stringify(config.requirePublicConfig())).not.toContain(config.appSecret!);
+      expect(JSON.stringify(config.requirePublicConfig())).not.toContain(
+        config.appSecret!,
+      );
     });
 
     it('fails with a clean 422 (not a crash) when the app is unconfigured', () => {
-      expect(() => build({ META_APP_ID: '', META_EMBEDDED_SIGNUP_CONFIG_ID: '' }).requirePublicConfig())
-        .toThrow(AppError);
+      expect(() =>
+        build({
+          META_APP_ID: '',
+          META_EMBEDDED_SIGNUP_CONFIG_ID: '',
+        }).requirePublicConfig(),
+      ).toThrow(AppError);
     });
 
     it('does not reveal WHICH value is missing when unconfigured', () => {
@@ -89,7 +106,10 @@ describe('MetaConfig', () => {
 
   describe('secret resolution (server-side only)', () => {
     it('prefers the canonical META_* names', () => {
-      const config = build({ WHATSAPP_APP_SECRET: 'legacy', WHATSAPP_VERIFY_TOKEN: 'legacy-vt' });
+      const config = build({
+        WHATSAPP_APP_SECRET: 'legacy',
+        WHATSAPP_VERIFY_TOKEN: 'legacy-vt',
+      });
 
       expect(config.appSecret).toBe(SECRETS.META_APP_SECRET);
       expect(config.webhookVerifyToken).toBe(SECRETS.META_WEBHOOK_VERIFY_TOKEN);
@@ -120,16 +140,28 @@ describe('MetaConfig', () => {
     it('is true only when app id + config id + secret are all present', () => {
       expect(build().embeddedSignupConfigured).toBe(true);
       expect(build({ META_APP_ID: '' }).embeddedSignupConfigured).toBe(false);
-      expect(build({ META_EMBEDDED_SIGNUP_CONFIG_ID: '' }).embeddedSignupConfigured).toBe(false);
       expect(
-        build({ META_APP_SECRET: '', WHATSAPP_APP_SECRET: '' }).embeddedSignupConfigured,
+        build({ META_EMBEDDED_SIGNUP_CONFIG_ID: '' }).embeddedSignupConfigured,
+      ).toBe(false);
+      expect(
+        build({ META_APP_SECRET: '', WHATSAPP_APP_SECRET: '' })
+          .embeddedSignupConfigured,
       ).toBe(false);
     });
   });
 
   describe('graph version', () => {
     it('defaults to a known version when unset', () => {
-      expect(build({ META_GRAPH_API_VERSION: '' }).graphVersion).toBe('v21.0');
+      expect(build({ META_GRAPH_API_VERSION: '' }).graphVersion).toBe(
+        DEFAULT_GRAPH_API_VERSION,
+      );
+    });
+
+    it('defaults to a version Meta still serves (v21.0 is removed on 2027-01-21)', () => {
+      const major = Number(
+        /^v(\d+)\.\d+$/.exec(DEFAULT_GRAPH_API_VERSION)?.[1],
+      );
+      expect(major).toBeGreaterThanOrEqual(25);
     });
 
     it('builds graph URLs without double slashes', () => {

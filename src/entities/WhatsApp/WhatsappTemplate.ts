@@ -111,6 +111,46 @@ export class WhatsappTemplate {
   @Column({ type: 'timestamptz', nullable: true })
   last_synced_at?: Date;
 
+  /**
+   * Meta's OWN last status/event word for this copy (APPROVED, PAUSED,
+   * LIMIT_EXCEEDED, LOCKED, IN_APPEAL, FLAGGED…), kept verbatim next to the
+   * mapped `status`: several Meta states collapse into one local status, and
+   * the clinic needs the real one to know what to do. Diagnostic only — never
+   * read by the send gate, which uses `status`.
+   */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  meta_status?: string | null;
+
+  /**
+   * Meta's explanation that came with that status, when it sent one: the
+   * pause/lock `other_info` (e.g. "FIRST_PAUSE: …") or a disable date.
+   */
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  meta_status_detail?: string | null;
+
+  /** Meta's quality rating of this copy on its WABA: GREEN, YELLOW, RED or UNKNOWN. */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  quality_score?: string | null;
+
+  /** When Meta last rated it — orders quality webhooks independently of status. */
+  @Column({ type: 'timestamptz', nullable: true })
+  quality_score_at?: Date | null;
+
+  /** The category before Meta's last recategorisation, if any. */
+  @Column({ type: 'varchar', length: 50, nullable: true })
+  previous_category?: string | null;
+
+  /**
+   * A recategorisation Meta has ANNOUNCED but not applied yet (impending
+   * `template_category_update`, or `correct_category` on a read): the template
+   * will become this category at `pending_category_at`. Cleared when applied.
+   */
+  @Column({ type: 'varchar', length: 50, nullable: true })
+  pending_category?: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  pending_category_at?: Date | null;
+
   @CreateDateColumn()
   created_at!: Date;
 
