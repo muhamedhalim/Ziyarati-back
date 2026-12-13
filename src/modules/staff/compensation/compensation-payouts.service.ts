@@ -14,11 +14,7 @@ import { resolveChosenAccount } from '../../treasury/treasury-hooks';
 import { loadAccount } from '../../treasury/treasury-accounts';
 import { recordTreasuryMovement } from '../../treasury/treasury-movements';
 import { lockDoctorLedger, loadStaff, pendingCents } from './compensation-core';
-import type {
-  DecidePayoutDto,
-  QueryPayoutsDto,
-  RequestPayoutDto,
-} from './dto/compensation.dto';
+import type { DecidePayoutDto, RequestPayoutDto } from './dto/compensation.dto';
 
 const MIN_REASON = 3;
 
@@ -84,58 +80,6 @@ export class CompensationPayoutsService {
     private readonly dataSource: DataSource,
     private readonly activity: ActivityAuditService,
   ) {}
-
-  async list(tenantId: string, dto: QueryPayoutsDto) {
-    const params: unknown[] = [
-      tenantId,
-      dto.staffId ?? null,
-      dto.status ?? null,
-    ];
-    const from = `FROM "compensation_payouts" p
-       JOIN "staff_profiles" sp ON sp."id" = p."staffId"
-       LEFT JOIN "users" u ON u."id" = sp."user_id"
-      WHERE p."tenantId" = $1 AND ($2::uuid IS NULL OR p."staffId" = $2::uuid)
-        AND ($3::text IS NULL OR p."status" = $3::text)`;
-    const [{ count }] = (await this.dataSource.query(
-      `SELECT COUNT(*) AS count ${from}`,
-      params,
-    )) as Array<{ count: string }>;
-    const rows = (await this.dataSource.query(
-      `SELECT ${COLUMNS}, u."full_name" AS staff_name, a."name" AS account_name ${from.replace(
-        'WHERE',
-        'JOIN "treasury_accounts" a ON a."id" = p."treasuryAccountId" WHERE',
-      )}
-        ORDER BY p."created_at" DESC, p."id" DESC
-        LIMIT ${Number(dto.limit)} OFFSET ${(dto.page - 1) * dto.limit}`,
-      params,
-    )) as Array<
-      PayoutRow & { staff_name: string | null; account_name: string }
-    >;
-    // Which executed payouts were self-approved: one statement over their transitions.
-    const executed = rows
-      .filter((r) => r.status === 'EXECUTED')
-      .map((r) => r.id);
-    const flagged = new Set<string>();
-    if (executed.length) {
-      const f = (await this.dataSource.query(
-        `SELECT "entity_id" FROM "finance_state_transitions"
-          WHERE "tenantId" = $1 AND "entity_type" = 'compensation_payout'
-            AND "entity_id" = ANY($2::uuid[]) AND "self_approval" = true`,
-        [tenantId, executed],
-      )) as Array<{ entity_id: string }>;
-      f.forEach((x) => flagged.add(x.entity_id));
-    }
-    return {
-      data: rows.map((r) => ({
-        ...view(r, flagged.has(r.id)),
-        staffName: r.staff_name,
-        accountName: r.account_name,
-      })),
-      total: Number(count),
-      page: dto.page,
-      limit: dto.limit,
-    };
-  }
 
   async request(
     tenantId: string,

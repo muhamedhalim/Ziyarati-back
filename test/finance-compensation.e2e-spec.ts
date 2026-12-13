@@ -226,15 +226,23 @@ describe('Doctor compensation — HTTP e2e (spec 018 T107)', () => {
     await e2e.app.close();
   });
 
+  /** What the clinic still owes a doctor: the closing figure of their statement to today. */
+  const pendingOf = async (token: string, staffId: string): Promise<number> =>
+    (await get(token, `/compensation/statements/${staffId}`).expect(200)).body
+      .closing;
+
   // ───────────────────────── who may do what (S9) ───────────────────────── //
 
   describe('role × route matrix', () => {
+    it('the balances and payout list reads no longer exist (404, even for the Owner)', async () => {
+      await get(owner.token, '/compensation/balances').expect(404);
+      await get(owner.token, '/compensation/payouts').expect(404);
+    });
+
     it('anonymous → 401 on every compensation route', async () => {
       for (const [m, url] of [
         ['get', '/compensation/agreements'],
-        ['get', '/compensation/balances'],
         ['get', `/compensation/statements/${doctor.staffId}`],
-        ['get', '/compensation/payouts'],
         ['get', '/staff/me/compensation/statement'],
         ['post', '/compensation/payouts'],
       ] as const) {
@@ -245,11 +253,9 @@ describe('Doctor compensation — HTTP e2e (spec 018 T107)', () => {
     it('Receptionist, Nurse and Branch manager hold no compensation permission → 403 everywhere', async () => {
       for (const tok of [receptionist, nurse, branchManager]) {
         await get(tok, '/compensation/agreements').expect(403);
-        await get(tok, '/compensation/balances').expect(403);
         await get(tok, `/compensation/statements/${doctor.staffId}`).expect(
           403,
         );
-        await get(tok, '/compensation/payouts').expect(403);
         await post(
           tok,
           '/compensation/agreements',
@@ -284,11 +290,9 @@ describe('Doctor compensation — HTTP e2e (spec 018 T107)', () => {
 
     it('the Manager reads, manages agreements and adjustments and requests a payout — but cannot execute, reject or set an opening balance', async () => {
       await get(manager, '/compensation/agreements').expect(200);
-      await get(manager, '/compensation/balances').expect(200);
       await get(manager, `/compensation/statements/${doctor.staffId}`).expect(
         200,
       );
-      await get(manager, '/compensation/payouts').expect(200);
       const fakeId = randomUUID();
       await post(
         manager,
@@ -313,7 +317,7 @@ describe('Doctor compensation — HTTP e2e (spec 018 T107)', () => {
     it('the Doctor reads only their OWN statement and payouts; clinic routes are 403 (S6.6)', async () => {
       await get(doctor.token, '/staff/me/compensation/statement').expect(200);
       await get(doctor.token, '/staff/me/compensation/payouts').expect(200);
-      await get(doctor.token, '/compensation/balances').expect(403);
+      await get(doctor.token, '/compensation/agreements').expect(403);
       await get(
         doctor.token,
         `/compensation/statements/${doctor.staffId}`,
@@ -501,11 +505,7 @@ describe('Doctor compensation — HTTP e2e (spec 018 T107)', () => {
       expect(st.body.totals.earned).toBe(200);
       expect(st.body.closing).toBe(200);
       expect(st.body.tracked).toBe(true);
-      const bal = await get(manager, '/compensation/balances').expect(200);
-      expect(
-        bal.body.data.find((r: { staffId: string }) => r.staffId === dr.staffId)
-          .pending,
-      ).toBe(200);
+      expect(await pendingOf(manager, dr.staffId)).toBe(200);
 
       // The doctor sees their OWN statement.
       const own = await get(
@@ -653,11 +653,7 @@ describe('Doctor compensation — HTTP e2e (spec 018 T107)', () => {
       );
       expect(second.status).toBe(409);
       expect(codeOf(second)).toBe('OPENING_BALANCE_EXISTS');
-      const bal = await get(owner.token, '/compensation/balances').expect(200);
-      expect(
-        bal.body.data.find((r: { staffId: string }) => r.staffId === dr.staffId)
-          .pending,
-      ).toBe(600);
+      expect(await pendingOf(owner.token, dr.staffId)).toBe(600);
     });
   });
 
@@ -679,14 +675,7 @@ describe('Doctor compensation — HTTP e2e (spec 018 T107)', () => {
       ).expect(200);
       expect(req.body.status).toBe('REQUESTED');
       // A request reserves nothing.
-      const before = await get(owner.token, '/compensation/balances').expect(
-        200,
-      );
-      expect(
-        before.body.data.find(
-          (r: { staffId: string }) => r.staffId === dr.staffId,
-        ).pending,
-      ).toBe(1500);
+      expect(await pendingOf(owner.token, dr.staffId)).toBe(1500);
 
       const done = await post(
         owner.token,
@@ -711,14 +700,7 @@ describe('Doctor compensation — HTTP e2e (spec 018 T107)', () => {
         [owner.tenantId, req.body.id],
       );
       expect(c).toBe(1);
-      const after = await get(owner.token, '/compensation/balances').expect(
-        200,
-      );
-      expect(
-        after.body.data.find(
-          (r: { staffId: string }) => r.staffId === dr.staffId,
-        ).pending,
-      ).toBe(500);
+      expect(await pendingOf(owner.token, dr.staffId)).toBe(500);
 
       // The doctor's own payout history shows it.
       const mine = await get(dr.token, '/staff/me/compensation/payouts').expect(
@@ -727,12 +709,6 @@ describe('Doctor compensation — HTTP e2e (spec 018 T107)', () => {
       expect(mine.body.data.map((p: { status: string }) => p.status)).toEqual([
         'EXECUTED',
       ]);
-      // The list view, filtered.
-      const list = await get(
-        manager,
-        `/compensation/payouts?staffId=${dr.staffId}&status=EXECUTED`,
-      ).expect(200);
-      expect(list.body.total).toBe(1);
     });
 
     it('S6.5: two concurrent executions of 1,000 against a pending balance of 1,500 → one 200, one 409 INSUFFICIENT_BALANCE', async () => {
@@ -775,11 +751,7 @@ describe('Doctor compensation — HTTP e2e (spec 018 T107)', () => {
       expect([ra.status, rb.status].sort()).toEqual([200, 409]);
       const failed = ra.status === 409 ? ra : rb;
       expect(codeOf(failed)).toBe('INSUFFICIENT_BALANCE');
-      const bal = await get(owner.token, '/compensation/balances').expect(200);
-      expect(
-        bal.body.data.find((r: { staffId: string }) => r.staffId === dr.staffId)
-          .pending,
-      ).toBe(500);
+      expect(await pendingOf(owner.token, dr.staffId)).toBe(500);
     });
 
     it('a rejection needs a reason, writes no movement and is final; an advance needs a note', async () => {
@@ -919,14 +891,6 @@ describe('Doctor compensation — HTTP e2e (spec 018 T107)', () => {
         { staffId: dr.staffId, amount: '5', treasuryAccountId: cashBoxId },
         k(),
       ).expect(404);
-      const bal = await get(foreign.token, '/compensation/balances').expect(
-        200,
-      );
-      expect(bal.body.data).toEqual([]);
-      const list = await get(foreign.token, '/compensation/payouts').expect(
-        200,
-      );
-      expect(list.body.total).toBe(0);
       const ag = await get(foreign.token, '/compensation/agreements').expect(
         200,
       );

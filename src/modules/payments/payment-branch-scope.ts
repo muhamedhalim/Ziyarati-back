@@ -1,5 +1,6 @@
 import { FindOptionsWhere, In, IsNull } from 'typeorm';
 
+import { AppError, ErrorCode } from '../../common/errors';
 import type { BranchScope } from '../../core/branch-scope/branch-scope.service';
 import type { Payment } from '../../entities/Payments/Payment';
 
@@ -33,6 +34,29 @@ export function paymentBranchAlternatives(
     { branch: { id: inScope } },
     { branch: IsNull(), appointment: { branch: { id: inScope } } },
   ];
+}
+
+/**
+ * The same rule for a write that names one payment: a payment outside the
+ * caller's branches is "not found", exactly like another clinic's.
+ */
+export async function assertPaymentInScope(
+  db: { query(sql: string, params?: unknown[]): Promise<any> },
+  tenantId: string,
+  paymentId: string,
+  scope: BranchScope | undefined,
+): Promise<void> {
+  if (!scope || scope.branchIds === null) return;
+  const rows: unknown[] = await db.query(
+    `SELECT 1 FROM "payments" p
+       LEFT JOIN "appointments" a ON a."id" = p."appointmentId"
+      WHERE p."id" = $1 AND p."tenantId" = $2
+        AND COALESCE(p."branchId", a."branchId") = ANY($3::uuid[])`,
+    [paymentId, tenantId, scope.branchIds],
+  );
+  if (rows.length === 0) {
+    throw new AppError(ErrorCode.NOT_FOUND, { message: 'Payment not found' });
+  }
 }
 
 /** AND the scope into one or several (OR-ed) payment `where`s. */

@@ -512,7 +512,7 @@ describe('Treasury — HTTP e2e (spec 018 T070)', () => {
       await T(bank1.id, fb.id).expect(404);
     });
 
-    it('S3.5 a counter refund goes out of the original receiving account, or the one named', async () => {
+    it('S3.5 a counter refund goes out of the account it names', async () => {
       const t = await createOwnerFixture(e2e, 'tr-refund');
       const b = await makeBranch(t.tenantId, 'Refund Branch');
       const bank = unwrap(
@@ -534,12 +534,14 @@ describe('Treasury — HTTP e2e (spec 018 T070)', () => {
       await post(t.token, '/refunds', {
         paymentId: cashPay.paymentId,
         amount: 50,
+        treasuryAccountId: cash.id,
         idempotencyKey: key,
       }).expect(201);
       // a replay by key creates nothing more
       await post(t.token, '/refunds', {
         paymentId: cashPay.paymentId,
         amount: 50,
+        treasuryAccountId: cash.id,
         idempotencyKey: key,
       }).expect(201);
       let list = unwrap(await get(t.token, '/treasury/accounts').expect(200));
@@ -555,6 +557,7 @@ describe('Treasury — HTTP e2e (spec 018 T070)', () => {
         paymentId: cashPay.paymentId,
         amount: 20,
         treasuryAccountId: bank.id,
+        idempotencyKey: k(),
       }).expect(201);
       list = unwrap(await get(t.token, '/treasury/accounts').expect(200));
       expect(list.data.find((a: any) => a.id === bank.id).balance).toBe(-20);

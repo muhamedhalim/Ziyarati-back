@@ -60,6 +60,10 @@ import {
 @Index('IDX_payments_invoice', ['invoice'], {
   where: `"invoiceId" IS NOT NULL`,
 })
+// The rows of one split submission (migration SplitPaymentGroup).
+@Index('IDX_payments_split_group', ['tenant', 'split_group_id'], {
+  where: `"split_group_id" IS NOT NULL`,
+})
 // Sales reports: collected visit payments by the instant they were taken.
 @Index('IDX_payments_sales_paid_at', ['tenant', 'paid_at'], {
   where: `"appointmentId" IS NOT NULL AND "status" IN (${COLLECTED_PAYMENT_STATUSES_SQL})`,
@@ -94,6 +98,13 @@ export class Payment {
   /** The patient invoice this payment settles (visit/online/instalment payments). */
   @ManyToOne(() => Invoice, { nullable: true, onDelete: 'SET NULL' })
   invoice?: Invoice | null;
+
+  /**
+   * Shared by the payments one split submission created (e.g. cash + card),
+   * NULL for every other payment. Each row is still a payment of its own.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  split_group_id?: string | null;
 
   /** The staff user who took a counter payment; NULL for gateway payments. */
   @Column({ type: 'uuid', nullable: true })

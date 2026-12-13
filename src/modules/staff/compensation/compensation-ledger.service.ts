@@ -114,7 +114,7 @@ type EntryRow = {
 
 /**
  * THE read model of doctor compensation (spec 018, internal-hooks §2): totals,
- * statements and balances. Every figure is a sum of stored, append-only entries
+ * and statements. Every figure is a sum of stored, append-only entries
  * and payouts — nothing is recalculated from agreements, so a statement
  * regenerated later is identical (SC-007). Only display names are read live.
  */
@@ -128,78 +128,6 @@ export class CompensationLedgerService {
   ): Promise<{ tz: string; today: string }> {
     const tz = await queryReportingTimezone(this.dataSource, tenantId);
     return { tz, today: todayInZone(tz) };
-  }
-
-  // ─────────────────────────────── balances ──────────────────────────────── //
-
-  /** Pending balance per doctor, for every doctor with an agreement, an entry or a payout (ONE grouped statement). */
-  async balances(tenantId: string, asOf?: string) {
-    const { tz, today } = await this.today(tenantId);
-    const date = asOf ?? today;
-    const currency = await readClinicCurrency(this.dataSource, tenantId);
-    const settings = await readFinanceSettings(
-      this.dataSource.manager,
-      tenantId,
-    );
-    const rows = (await this.dataSource.query(
-      `WITH e AS (
-         SELECT "staffId", SUM("amount") AS amt, MAX("earned_on") AS last_on
-           FROM "compensation_entries"
-          WHERE "tenantId" = $1 AND "currency" = $2 AND "earned_on" <= $3::date
-          GROUP BY "staffId"),
-       p AS (
-         SELECT "staffId",
-                SUM("amount") FILTER (WHERE "status" = 'EXECUTED'
-                                        AND ("executed_at" AT TIME ZONE $4)::date <= $3::date) AS paid,
-                SUM("amount") FILTER (WHERE "status" = 'REQUESTED') AS requested,
-                COUNT(*) FILTER (WHERE "status" = 'REQUESTED') AS requested_count
-           FROM "compensation_payouts"
-          WHERE "tenantId" = $1 AND "currency" = $2
-          GROUP BY "staffId"),
-       ag AS (
-         SELECT DISTINCT "staffId" FROM "compensation_agreements" WHERE "tenantId" = $1)
-       SELECT sp."id" AS "staffId", u."full_name" AS name,
-              COALESCE(e.amt, 0) - COALESCE(p.paid, 0) AS pending,
-              COALESCE(p.requested, 0) AS requested, COALESCE(p.requested_count, 0) AS requested_count,
-              e.last_on, (ag."staffId" IS NOT NULL) AS has_agreement
-         FROM "staff_profiles" sp
-         LEFT JOIN "users" u ON u."id" = sp."user_id"
-         LEFT JOIN e ON e."staffId" = sp."id"
-         LEFT JOIN p ON p."staffId" = sp."id"
-         LEFT JOIN ag ON ag."staffId" = sp."id"
-        WHERE sp."tenantId" = $1
-          AND (e."staffId" IS NOT NULL OR p."staffId" IS NOT NULL OR ag."staffId" IS NOT NULL)
-        ORDER BY u."full_name" NULLS LAST, sp."id"`,
-      [tenantId, currency, date, tz],
-    )) as Array<{
-      staffId: string;
-      name: string | null;
-      pending: string;
-      requested: string;
-      requested_count: string;
-      last_on: string | Date | null;
-      has_agreement: boolean;
-    }>;
-    return {
-      currency,
-      asOf: date,
-      tracked: settings.compensationTrackingStartedAt !== null,
-      trackingStartedAt:
-        settings.compensationTrackingStartedAt?.toISOString() ?? null,
-      data: rows.map((r) => ({
-        staffId: r.staffId,
-        name: r.name,
-        pending: Number(r.pending),
-        requestedPayouts: {
-          count: Number(r.requested_count),
-          amount: Number(r.requested),
-        },
-        lastEntryOn: r.last_on ? ymd(r.last_on) : null,
-        hasAgreement: r.has_agreement,
-      })),
-      totalPending: fromCents(rows.reduce((a, r) => a + toCents(r.pending), 0)),
-      computedAt: new Date().toISOString(),
-    };
   }
 
   // ─────────────────────────────── statement ─────────────────────────────── //

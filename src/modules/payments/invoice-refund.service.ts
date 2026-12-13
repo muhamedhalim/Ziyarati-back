@@ -25,7 +25,11 @@ import {
   isPlatformRevenuePurpose,
   type PaymentPurpose,
 } from './payments.constants';
-import { RefundService, type RefundIntent } from './refund.service';
+import {
+  RefundService,
+  type RefundIntent,
+  type SettledIntent,
+} from './refund.service';
 import type { CreateInvoiceRefundDto } from './dto/invoice-refund.dto';
 
 /** Machine-readable half of a refusal (`publicContext.reason`). */
@@ -322,6 +326,8 @@ export class InvoiceRefundService {
       intents: RefundIntent[];
       refundIds: string[];
       replay: boolean;
+      /** Legs no gateway takes part in, completed by the same transaction. */
+      settled: SettledIntent[];
     };
     try {
       persisted = await this.dataSource.transaction(async (m) => {
@@ -349,6 +355,7 @@ export class InvoiceRefundService {
             intents: [],
             refundIds: prior.map((r) => r.id),
             replay: true,
+            settled: [],
           };
         }
 
@@ -394,8 +401,7 @@ export class InvoiceRefundService {
                 : undefined,
             },
             args.userId,
-            false,
-            { invoiceId: invoice.id, requestHash },
+            { link: { invoiceId: invoice.id, requestHash }, scope: args.scope },
           );
           intents.push(intent);
 
@@ -411,11 +417,24 @@ export class InvoiceRefundService {
             ),
           );
         }
+        // Counter legs have nothing to wait for: each one's ledger row and
+        // account debit commit with the refunds themselves, or nothing does.
+        const settled: SettledIntent[] = [];
+        for (const intent of intents) {
+          if (intent.gatewayPaymentId) continue;
+          settled.push(
+            await this.refunds.settleIntent(m, tenantId, intent, {
+              success: true,
+              status: 'succeeded',
+            }),
+          );
+        }
         return {
           invoice,
           intents,
           refundIds: intents.map((i) => i.refundId),
           replay: false,
+          settled,
         };
       });
     } catch (err) {
@@ -426,9 +445,14 @@ export class InvoiceRefundService {
       throw err;
     }
 
-    // ── Phases 2 and 3, per payment: gateway outside any lock, then complete ──
+    for (const leg of persisted.settled) {
+      this.refunds.announce(leg);
+    }
+
+    // ── Phases 2 and 3, per online payment: gateway outside any lock, then complete ──
     let firstError: unknown;
     for (const intent of persisted.intents) {
+      if (!intent.gatewayPaymentId) continue;
       try {
         await this.refunds.executeIntent(tenantId, intent, dto.reason);
       } catch (err) {

@@ -1,4 +1,4 @@
-import { resolveChosenAccount } from '../treasury/treasury-hooks';
+import { resolveRefundAccount } from './refund-payout-account';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, FindOptionsWhere, Repository } from 'typeorm';
@@ -18,8 +18,9 @@ import { RefundCompletionService, RefundCompletion } from './refund-completion.s
 import { CreateRefundDto } from './dto/create-refund.dto';
 import { QueryRefundsDto } from './dto/query-refunds.dto';
 import type { BranchScope } from '../../core/branch-scope/branch-scope.service';
-import { scopeViaPayment } from './payment-branch-scope';
+import { assertPaymentInScope, scopeViaPayment } from './payment-branch-scope';
 import {
+  COUNTER_PAYMENT_GATEWAY,
   PAYMENT_PURPOSE,
   REFUND_STATUS,
   TRANSACTION_TYPE,
@@ -38,6 +39,17 @@ export function refundOutcomeOf(
 ): 'succeeded' | 'failed' | 'pending' | 'unknown' {
   if (result.status) return result.status;
   return result.success ? 'succeeded' : 'failed';
+}
+
+/** The answer for a refund no gateway takes part in: done. */
+const NO_GATEWAY_RESULT: GatewayRefundResult = {
+  success: true,
+  status: 'succeeded',
+};
+
+export interface SettledIntent {
+  refund: Refund;
+  completion?: RefundCompletion;
 }
 
 /** A persisted PENDING refund, ready for its gateway call and completion. */
@@ -81,8 +93,16 @@ export class RefundService {
     tenantId: string,
     dto: CreateRefundDto,
     userId?: string,
-    opts: { platformInitiated?: boolean } = {},
+    opts: { platformInitiated?: boolean; scope?: BranchScope } = {},
   ): Promise<Refund> {
+    // R15: a branch-restricted caller refunds only their branches' payments.
+    // Checked before the replay below so a key cannot reveal another branch's row.
+    await assertPaymentInScope(
+      this.dataSource,
+      tenantId,
+      dto.paymentId,
+      opts.scope,
+    );
     // IDM-04: protection against a double submit / retry after a lost response
     // is the CLIENT's Idempotency key (the staff UI now sends one per dialog).
     // A key DERIVED here from payment + amount was tried and rejected: it cannot
@@ -92,15 +112,45 @@ export class RefundService {
     // C1: fast-path replay.
     if (dto.idempotencyKey) {
       const existing = await this.findByKey(tenantId, dto.idempotencyKey);
-      if (existing) return existing;
+      if (existing) return this.replayOf(existing, dto);
     }
 
     // ── Phase 1: short tx — lock, validate, persist PENDING intent (NO gateway) ──
-    let intent: RefundIntent;
+    // A payment no gateway took (counter money) has nothing to wait for, so the
+    // refund, its ledger row and the account debit are committed by THIS one
+    // transaction: all of them, or none.
+    let admitted:
+      | { replay: Refund }
+      | { intent: RefundIntent; settled?: SettledIntent };
     try {
-      intent = await this.dataSource.transaction((m) =>
-        this.persistIntent(m, tenantId, dto, userId, opts.platformInitiated),
-      );
+      admitted = await this.dataSource.transaction(async (m) => {
+        if (dto.idempotencyKey) {
+          // Looked up again under the payment lock: a concurrent copy of this
+          // request has committed by now and must get the original back, not
+          // "nothing left to refund".
+          await this.lockPayment(m, tenantId, dto.paymentId);
+          const prior = await m.getRepository(Refund).findOne({
+            where: {
+              tenant: { id: tenantId },
+              idempotency_key: dto.idempotencyKey,
+            },
+            relations: { payment: true },
+          });
+          if (prior) return { replay: this.replayOf(prior, dto) };
+        }
+        const intent = await this.persistIntent(m, tenantId, dto, userId, {
+          platformInitiated: opts.platformInitiated,
+          scope: opts.scope,
+        });
+        if (intent.gatewayPaymentId) return { intent };
+        const settled = await this.settleIntent(
+          m,
+          tenantId,
+          intent,
+          NO_GATEWAY_RESULT,
+        );
+        return { intent, settled };
+      });
     } catch (err) {
       // C1: lost the unique race → another request already created it; return it.
       if (
@@ -108,16 +158,20 @@ export class RefundService {
         (err as { code?: string })?.code === PG_UNIQUE_VIOLATION
       ) {
         const existing = await this.findByKey(tenantId, dto.idempotencyKey);
-        if (existing) return existing;
+        if (existing) return this.replayOf(existing, dto);
       }
       throw err;
     }
+    if ('replay' in admitted) return admitted.replay;
 
-    const { refund, completion, result } = await this.executeIntent(
-      tenantId,
-      intent,
-      dto.reason,
-    );
+    let outcome: SettledIntent & { result: GatewayRefundResult };
+    if (admitted.settled) {
+      this.completion.emitAfterCommit(admitted.settled.completion);
+      outcome = { ...admitted.settled, result: NO_GATEWAY_RESULT };
+    } else {
+      outcome = await this.executeIntent(tenantId, admitted.intent, dto.reason);
+    }
+    const { refund, completion, result } = outcome;
 
     // The FAILED state is COMMITTED above, so the refusal is raised only now.
     // (It used to be thrown inside the transaction, which rolled the FAILED row
@@ -156,7 +210,7 @@ export class RefundService {
     // 'pending' — accepted, money not yet moved — and a transport error is
     // 'unknown'. Neither is a failure: booking either as FAILED would release the
     // reserved balance while the refund may still complete.
-    let result: GatewayRefundResult = { success: true, status: 'succeeded' };
+    let result: GatewayRefundResult = NO_GATEWAY_RESULT;
     if (intent.gatewayPaymentId) {
       result = await this.gateways.resolve(intent.gateway).refundPayment({
         tenantId,
@@ -170,65 +224,81 @@ export class RefundService {
         reason,
       });
     }
-    const outcome = refundOutcomeOf(result);
 
     // ── Phase 3: short tx — finalize refund + payment status from SQL sum ──
-    const finished = await this.dataSource.transaction(async (m) => {
-      const payment = await m.getRepository(Payment).findOne({
-        where: { id: intent.paymentId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!payment) {
-        throw new AppError(ErrorCode.NOT_FOUND, { message: 'Payment not found' });
-      }
-      const refundRepo = m.getRepository(Refund);
-      const refund = await refundRepo.findOneByOrFail({ id: intent.refundId });
-
-      // A webhook or the reaper may have finished this refund while the gateway
-      // call was in flight (Tap can answer the webhook before the response is
-      // handled). Never apply it twice.
-      if (refund.status !== REFUND_STATUS.PENDING) {
-        return { refund, completion: undefined as RefundCompletion | undefined };
-      }
-
-      if (outcome === 'succeeded' || outcome === 'failed') {
-        const completion = await this.completion.complete(m, {
-          tenantId,
-          payment,
-          refund,
-          outcome,
-          gatewayRefundId: result.gatewayRefundId,
-          failureReason: result.failureReason,
-          gatewayTransactionId: intent.gatewayPaymentId,
-          raw: result.raw,
-        });
-        return { refund, completion };
-      }
-
-      // pending | unknown: stays PENDING and keeps holding its balance. Persist the
-      // provider's refund id (webhook matching, the reaper's verifyRefund) and say
-      // what the gateway said in the ledger.
-      if (result.gatewayRefundId && !refund.gateway_refund_id) {
-        refund.gateway_refund_id = result.gatewayRefundId;
-        await refundRepo.save(refund);
-      }
-      await this.transactions.record(
-        tenantId,
-        intent.paymentId,
-        {
-          type: TRANSACTION_TYPE.REFUND,
-          amount: fromCents(intent.amountC),
-          status: outcome,
-          gatewayTransactionId: intent.gatewayPaymentId,
-          raw: result.raw,
-        },
-        m,
-      );
-      return { refund, completion: undefined as RefundCompletion | undefined };
-    });
+    const finished = await this.dataSource.transaction((m) =>
+      this.settleIntent(m, tenantId, intent, result),
+    );
 
     this.completion.emitAfterCommit(finished.completion);
     return { ...finished, result };
+  }
+
+  /** The events of a completion this service's caller has committed. */
+  announce(settled: SettledIntent): void {
+    this.completion.emitAfterCommit(settled.completion);
+  }
+
+  /**
+   * Applies the gateway's answer to a persisted intent inside the caller's
+   * transaction. The caller emits the completion's events after the commit.
+   */
+  async settleIntent(
+    m: EntityManager,
+    tenantId: string,
+    intent: RefundIntent,
+    result: GatewayRefundResult,
+  ): Promise<SettledIntent> {
+    const outcome = refundOutcomeOf(result);
+    const payment = await m.getRepository(Payment).findOne({
+      where: { id: intent.paymentId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!payment) {
+      throw new AppError(ErrorCode.NOT_FOUND, { message: 'Payment not found' });
+    }
+    const refundRepo = m.getRepository(Refund);
+    const refund = await refundRepo.findOneByOrFail({ id: intent.refundId });
+
+    // A webhook or the reaper may have finished this refund while the gateway
+    // call was in flight (Tap can answer the webhook before the response is
+    // handled). Never apply it twice.
+    if (refund.status !== REFUND_STATUS.PENDING) return { refund };
+
+    if (outcome === 'succeeded' || outcome === 'failed') {
+      const completion = await this.completion.complete(m, {
+        tenantId,
+        payment,
+        refund,
+        outcome,
+        gatewayRefundId: result.gatewayRefundId,
+        failureReason: result.failureReason,
+        gatewayTransactionId: intent.gatewayPaymentId,
+        raw: result.raw,
+      });
+      return { refund, completion };
+    }
+
+    // pending | unknown: stays PENDING and keeps holding its balance. Persist the
+    // provider's refund id (webhook matching, the reaper's verifyRefund) and say
+    // what the gateway said in the ledger.
+    if (result.gatewayRefundId && !refund.gateway_refund_id) {
+      refund.gateway_refund_id = result.gatewayRefundId;
+      await refundRepo.save(refund);
+    }
+    await this.transactions.record(
+      tenantId,
+      intent.paymentId,
+      {
+        type: TRANSACTION_TYPE.REFUND,
+        amount: fromCents(intent.amountC),
+        status: outcome,
+        gatewayTransactionId: intent.gatewayPaymentId,
+        raw: result.raw,
+      },
+      m,
+    );
+    return { refund };
   }
 
   async list(tenantId: string, query: QueryRefundsDto, scope?: BranchScope) {
@@ -302,9 +372,13 @@ export class RefundService {
     tenantId: string,
     dto: CreateRefundDto,
     userId?: string,
-    platformInitiated = false,
-    link?: { invoiceId: string; requestHash: string },
+    opts: {
+      platformInitiated?: boolean;
+      link?: { invoiceId: string; requestHash: string };
+      scope?: BranchScope;
+    } = {},
   ): Promise<RefundIntent> {
+    const { platformInitiated = false, link, scope } = opts;
     const payment = await m.getRepository(Payment).findOne({
       where: { id: dto.paymentId, tenant: { id: tenantId } },
       // CR-47: lock the payment row only, not the joined tenant row.
@@ -347,20 +421,39 @@ export class RefundService {
       });
     }
 
-    // Spec 018 (T061): a counter refund may name the account it pays out of.
+    // Spec 018 (T061): counter money is paid back out of an account the caller
+    // MUST name. Online money returns from gateway clearing, which nobody picks.
     let treasuryAccountId: string | null = null;
-    if (dto.treasuryAccountId) {
-      if (payment.gateway !== 'counter') {
+    if (payment.gateway === COUNTER_PAYMENT_GATEWAY) {
+      if (!dto.treasuryAccountId) {
         throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
-          message: 'Online payments refund from gateway clearing; no account can be chosen',
+          message: 'Choose the account to pay the refund from',
+          publicContext: {
+            field: 'treasuryAccountId',
+            reason: 'REFUND_ACCOUNT_REQUIRED',
+          },
+        });
+      }
+      // No gateway protects this money from a repeated request; the key does.
+      if (!dto.idempotencyKey) {
+        throw new AppError(ErrorCode.BAD_REQUEST, {
+          message: 'An idempotency key is required for this refund',
         });
       }
       treasuryAccountId = (
-        await resolveChosenAccount(m, tenantId, dto.treasuryAccountId, payment.currency, [
-          'BANK',
-          'CASH_BOX',
-        ])
+        await resolveRefundAccount(
+          m,
+          tenantId,
+          dto.treasuryAccountId,
+          payment.currency,
+          scope,
+        )
       ).id;
+    } else if (dto.treasuryAccountId) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message:
+          'Online payments refund from gateway clearing; no account can be chosen',
+      });
     }
 
     const refund = await m.getRepository(Refund).save(
@@ -415,6 +508,34 @@ export class RefundService {
       })
       .getRawOne<{ sum: string }>();
     return toCents(row?.sum ?? 0);
+  }
+
+  /**
+   * A key that already recorded a refund returns it — unless this request asks
+   * for something else, which would look successful while moving nothing.
+   */
+  private replayOf(existing: Refund, dto: CreateRefundDto): Refund {
+    const differs =
+      (!!existing.payment && existing.payment.id !== dto.paymentId) ||
+      (dto.amount != null &&
+        existing.amount != null &&
+        toCents(existing.amount) !== toCents(dto.amount)) ||
+      (!!dto.treasuryAccountId &&
+        existing.treasury_account_id !== undefined &&
+        existing.treasury_account_id !== dto.treasuryAccountId);
+    if (differs) throw new AppError(ErrorCode.KEY_REUSED);
+    return existing;
+  }
+
+  private async lockPayment(
+    m: EntityManager,
+    tenantId: string,
+    paymentId: string,
+  ): Promise<void> {
+    await m.getRepository(Payment).findOne({
+      where: { id: paymentId, tenant: { id: tenantId } },
+      lock: { mode: 'pessimistic_write', tables: ['payments'] },
+    });
   }
 
   private findByKey(tenantId: string, key: string): Promise<Refund | null> {

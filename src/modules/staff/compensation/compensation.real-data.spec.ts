@@ -2,7 +2,7 @@
  * Spec 018, slice 6 (T093–T099, T101) — doctor compensation against REAL Postgres:
  * earning at visit completion (S6.1, S6.2, S6.4, S6.7), SALES-only refund
  * deductions (S6.3, OD-12), agreement versions (OD-8), adjustments, openings,
- * statements and balances (SC-007), payouts (S6.5, OD-16) and the totals the
+ * statements and pending amounts (SC-007), payouts (S6.5, OD-16) and the totals the
  * Financial tab composes.
  *
  * Needs a migrated, RBAC-seeded Postgres via `SeedDataSource` (`DATABASE_URL`) —
@@ -28,6 +28,8 @@ import { CompensationAdjustmentsService } from './compensation-adjustments.servi
 import { CompensationAgreementsService } from './compensation-agreements.service';
 import { CompensationLedgerService } from './compensation-ledger.service';
 import { CompensationPayoutsService } from './compensation-payouts.service';
+import { pendingCents } from './compensation-core';
+import { fromCents } from '../../../common/utils/money.util';
 import {
   recordCompensationForCompletedVisit,
   recordCompensationRefundDeduction,
@@ -52,6 +54,9 @@ describe('doctor compensation — real Postgres', () => {
 
   const payouts = () => new CompensationPayoutsService(ds, activity as any);
   const ledger = () => new CompensationLedgerService(ds);
+  /** Entries − executed payouts: the same sum the payout execution check uses. */
+  const pendingOf = async (staffId: string) =>
+    fromCents(await pendingCents(ds.manager, T, staffId, 'SAR'));
 
   const it_ = (name: string, fn: () => Promise<void>, timeout = 60_000) =>
     it(
@@ -882,8 +887,7 @@ describe('doctor compensation — real Postgres', () => {
         ),
       ).rejects.toMatchObject({ code: ErrorCode.OPENING_BALANCE_EXISTS });
       // The pending balance includes it, the Doctor Compensation total (an expense) does not.
-      const bal = await ledger().balances(T);
-      expect(bal.data.find((r) => r.staffId === dr)?.pending).toBe(1200);
+      expect(await pendingOf(dr)).toBe(1200);
       const total = await queryDoctorCompensation(ds, {
         tenantId: T,
         currency: 'SAR',
@@ -941,10 +945,7 @@ describe('doctor compensation — real Postgres', () => {
         code: ErrorCode.INSUFFICIENT_BALANCE,
       });
 
-      const bal = (await ledger().balances(T)).data.find(
-        (r) => r.staffId === dr,
-      );
-      expect(bal?.pending).toBe(500);
+      expect(await pendingOf(dr)).toBe(500);
       const [{ c }] = await ds.query(
         `SELECT count(*)::int AS c FROM treasury_movements
         WHERE "tenantId" = $1 AND source_type = 'compensation_payout' AND source_id = ANY($2::uuid[])`,
@@ -992,10 +993,7 @@ describe('doctor compensation — real Postgres', () => {
         { staffId: dr, amount: '100.00', treasuryAccountId: account },
         { key: `q1-${dr}`, actorId: ORACLE.user.manager },
       );
-      expect(
-        (await ledger().balances(T)).data.find((r) => r.staffId === dr)
-          ?.pending,
-      ).toBe(300); // reserves nothing
+      expect(await pendingOf(dr)).toBe(300); // reserves nothing
       await expect(
         payouts().reject(T, req.id, {}, { actorId: ORACLE.user.owner }),
       ).rejects.toMatchObject({
@@ -1058,10 +1056,7 @@ describe('doctor compensation — real Postgres', () => {
         {},
         { actorId: ORACLE.user.owner },
       );
-      expect(
-        (await ledger().balances(T)).data.find((r) => r.staffId === dr)
-          ?.pending,
-      ).toBe(-200);
+      expect(await pendingOf(dr)).toBe(-200);
 
       // A non-advance above pending is refused.
       const big = await payouts().request(
@@ -1159,7 +1154,7 @@ describe('doctor compensation — real Postgres', () => {
     },
   );
 
-  // ───────────────────────── statements and balances ────────────────────── //
+  // ───────────────────────── statements ─────────────────────────────────────── //
 
   it_(
     'a statement: closing = opening + earned + adjustments − payouts, and a later window opens with the earlier closing',
@@ -1232,10 +1227,7 @@ describe('doctor compensation — real Postgres', () => {
       });
       expect(oct.payouts).toHaveLength(1);
       expect(oct.tracked).toBe(true);
-      expect(
-        (await ledger().balances(T)).data.find((r) => r.staffId === dr)
-          ?.pending,
-      ).toBe(oct.closing);
+      expect(await pendingOf(dr)).toBe(oct.closing);
 
       // The window is capped at 12 months.
       await expect(

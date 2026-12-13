@@ -34,8 +34,6 @@ import {
   CreateAgreementDto,
   DecidePayoutDto,
   QueryAgreementsDto,
-  QueryBalancesDto,
-  QueryPayoutsDto,
   QueryStatementDto,
   RequestPayoutDto,
 } from './dto/compensation.dto';
@@ -91,14 +89,7 @@ export class CompensationController {
     });
   }
 
-  // ── balances and statements ───────────────────────────────────────────── //
-
-  @ApiOperation({ summary: 'Pending balance per doctor' })
-  @Get('balances')
-  @RequirePermissions(PERMISSION.COMPENSATION_READ)
-  balances(@Query() dto: QueryBalancesDto) {
-    return this.ledger.balances(this.ctx.requireTenantId(), dto.asOf);
-  }
+  // ── statements ────────────────────────────────────────────────────────── //
 
   @ApiOperation({ summary: 'A doctor statement for a period' })
   @Get('statements/:staffId')
@@ -146,13 +137,6 @@ export class CompensationController {
   }
 
   // ── payouts ───────────────────────────────────────────────────────────── //
-
-  @ApiOperation({ summary: 'Payout requests and executed payouts' })
-  @Get('payouts')
-  @RequirePermissions(PERMISSION.COMPENSATION_READ)
-  listPayouts(@Query() dto: QueryPayoutsDto) {
-    return this.payouts.list(this.ctx.requireTenantId(), dto);
-  }
 
   @ApiOperation({
     summary:

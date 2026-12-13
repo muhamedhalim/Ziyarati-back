@@ -241,6 +241,12 @@ export class InvoiceService {
           { status: InvoiceStatus.OPEN, issued_at: issuedAt },
         );
       await applyInvoiceTax(manager, tenantId, id);
+      // Issued, so it is owed from now on. A zero total owes nothing already,
+      // and syncing it would mark it PAID with nothing collected.
+      if (Number(invoice.total_amount) > 0) {
+        await syncInvoiceBalance(manager, tenantId, id);
+        scheduleFinanceCacheBust(manager, tenantId);
+      }
       await recordInvoiceObligation(manager, tenantId, id);
     });
     await this.triggerDocumentRender(tenantId, await this.findOne(tenantId, id));

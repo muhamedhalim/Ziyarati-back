@@ -45,6 +45,8 @@ export interface InvoiceViewPayment {
   status: string;
   paidAt: Date | null;
   collectedBy: string | null;
+  /** Shared by the payments taken together in one split; null otherwise. */
+  splitGroupId: string | null;
 }
 
 /**
@@ -157,10 +159,11 @@ export async function loadInvoiceView(
     change_due: string | null;
     paid_at: Date | null;
     collected_by_name: string | null;
+    split_group_id: string | null;
   }> = await db.query(
     `SELECT p."id", p."amount", p."refunded_amount", p."status", p."gateway",
             p."payment_method", p."card_type", p."amount_received", p."change_due",
-            p."paid_at", u."full_name" AS collected_by_name
+            p."paid_at", p."split_group_id", u."full_name" AS collected_by_name
        FROM "payments" p
        LEFT JOIN "users" u ON u."id" = p."collected_by_user_id"
       WHERE p."invoiceId" = $1 AND p."tenantId" = $2 AND p."deleted_at" IS NULL
@@ -220,6 +223,7 @@ export async function loadInvoiceView(
         status: p.status,
         paidAt: p.paid_at,
         collectedBy: p.collected_by_name,
+        splitGroupId: p.split_group_id ?? null,
       };
     }),
   };

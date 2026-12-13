@@ -72,9 +72,17 @@ describe('Invoice refunds by service — real Postgres', () => {
         ).expect(200),
       );
       paymentIds.push(paid.payment.id);
+      const [movement] = await db().query(
+        `SELECT "accountId" FROM treasury_movements WHERE source_key = $1`,
+        [`payment:${paid.payment.id}:collect`],
+      );
+      receivedInto.set(paid.payment.id, movement.accountId);
     }
     return { invoiceId, paymentIds };
   };
+
+  /** The account each counter payment landed in; its refund must name one. */
+  const receivedInto = new Map<string, string>();
 
   const context = async (paymentId: string, tok = owner.token) =>
     body(
@@ -103,7 +111,12 @@ describe('Invoice refunds by service — real Postgres', () => {
     post(
       tok,
       '/refunds/invoice',
-      { paymentId, itemIds: ids, expectedAmount },
+      {
+        paymentId,
+        itemIds: ids,
+        expectedAmount,
+        treasuryAccountId: receivedInto.get(paymentId),
+      },
       key,
     );
 
@@ -371,7 +384,12 @@ describe('Invoice refunds by service — real Postgres', () => {
     const { paymentIds } = await makeInvoice([100, 200], [300]);
     const [pay] = paymentIds;
     const [s1, s2] = await itemIds(pay);
-    await post(owner.token, '/refunds', { paymentId: pay, amount: 250 }).expect(
+    await post(owner.token, '/refunds', {
+      paymentId: pay,
+      amount: 250,
+      treasuryAccountId: receivedInto.get(pay),
+      idempotencyKey: randomUUID(),
+    }).expect(
       201,
     );
 
@@ -387,7 +405,12 @@ describe('Invoice refunds by service — real Postgres', () => {
     });
     // And the amount-only route cannot take what an invoice refund already took.
     await refund(pay, [s1], 50).expect(201);
-    await post(owner.token, '/refunds', { paymentId: pay, amount: 1 }).expect(
+    await post(owner.token, '/refunds', {
+      paymentId: pay,
+      amount: 1,
+      treasuryAccountId: receivedInto.get(pay),
+      idempotencyKey: randomUUID(),
+    }).expect(
       422,
     );
   });
@@ -407,6 +430,11 @@ describe('Invoice refunds by service — real Postgres', () => {
       ).expect(200),
     );
     const pay = paid.payment.id;
+    const [movement] = await db().query(
+      `SELECT "accountId" FROM treasury_movements WHERE source_key = $1`,
+      [`payment:${pay}:collect`],
+    );
+    receivedInto.set(pay, movement.accountId);
     const ids = await itemIds(pay);
     expect(body(await refund(pay, ids, 250).expect(201))).toMatchObject({
       amount: 250,

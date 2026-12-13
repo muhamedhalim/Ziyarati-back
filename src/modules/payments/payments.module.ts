@@ -26,6 +26,7 @@ import { PaymentLinkService } from './payment-link.service';
 import { TransactionService } from './transaction.service';
 import { RefundService } from './refund.service';
 import { InvoiceRefundService } from './invoice-refund.service';
+import { RefundPayoutAccountsService } from './refund-payout-accounts.service';
 import { RefundCompletionService } from './refund-completion.service';
 import { RefundWebhookService } from './refund-webhook.service';
 import { InvoiceService } from './invoice.service';
@@ -157,6 +158,7 @@ import { TaxProfileService } from './tax-profile.service';
     TransactionService,
     RefundService,
     InvoiceRefundService,
+    RefundPayoutAccountsService,
     RefundCompletionService,
     RefundWebhookService,
     InvoiceService,

@@ -354,11 +354,17 @@ describe('Receivables — concurrency, idempotency and scope (spec 018 T047)', (
           `SELECT id FROM payments WHERE "invoiceId" = $1 AND status = 'PAID' ORDER BY created_at LIMIT 1`,
           [inv.invoiceId],
         );
+        const [received] = await q(
+          `SELECT "accountId" FROM treasury_movements WHERE source_key = $1`,
+          [`payment:${refundTarget.id}:collect`],
+        );
 
         const [refund, payment] = await Promise.all([
           post(owner.token, '/refunds', {
             paymentId: refundTarget.id,
             amount: 100,
+            treasuryAccountId: received.accountId,
+            idempotencyKey: `rf-${randomUUID()}`,
           }),
           post(
             receptionist,

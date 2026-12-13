@@ -190,8 +190,6 @@ describe('Finance — query budgets and N+1 guard (spec 018 T122)', () => {
         ['GET /expenses/categories', '/expenses/categories'],
         ['GET /expenses/recurring-rules', '/expenses/recurring-rules'],
         ['GET /compensation/agreements', '/compensation/agreements'],
-        ['GET /compensation/balances', '/compensation/balances'],
-        ['GET /compensation/payouts', '/compensation/payouts'],
         ['GET /finance/settings', '/finance/settings'],
         ['GET /finance/periods', '/finance/periods'],
         [

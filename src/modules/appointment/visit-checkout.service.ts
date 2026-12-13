@@ -22,8 +22,10 @@ import {
   bumpInvoiceDocumentVersion,
   issueInvoiceForAppointment,
   recordCounterPayment,
+  recordSplitPayment,
   syncInvoiceBalance,
   type CounterPaymentResult,
+  type SplitPaymentLine,
 } from '../payments/invoice-collection';
 import {
   draftInvoiceView,
@@ -68,6 +70,22 @@ export interface CheckoutPaymentInput {
   branchId?: string;
 }
 
+/** One line of a split payment (`recordSplitPayment`). */
+export type SplitLineInput = SplitPaymentLine;
+
+/** A payment as the checkout answers it. */
+export interface CheckoutPaymentView {
+  id: string;
+  amount: number;
+  method: CounterPaymentMethod;
+  paidAt: Date | null;
+  cardType: CardType | null;
+  amountReceived: number | null;
+  changeDue: number | null;
+  /** `true` when the Idempotency-Key had already recorded this payment. */
+  replay: boolean;
+}
+
 export interface VisitCheckoutPreview {
   appointmentId: string;
   appointmentStatus: AppointmentStatus;
@@ -85,22 +103,16 @@ export interface VisitCheckoutResult {
   appointmentId: string;
   /** `true` when THIS call issued the invoice. */
   invoiceCreated: boolean;
-  payment: {
-    id: string;
-    amount: number;
-    method: CounterPaymentMethod;
-    paidAt: Date | null;
-    cardType: CardType | null;
-    amountReceived: number | null;
-    changeDue: number | null;
-    /** `true` when the Idempotency-Key had already recorded this payment. */
-    replay: boolean;
-  } | null;
+  /** The payment taken now; for a split, the first of `payments`. */
+  payment: CheckoutPaymentView | null;
+  /** Every payment taken by this call (one, or one per split line). */
+  payments: CheckoutPaymentView[];
   invoice: InvoiceView;
 }
 
 export interface InvoicePaymentResult {
-  payment: NonNullable<VisitCheckoutResult['payment']>;
+  payment: CheckoutPaymentView;
+  payments: CheckoutPaymentView[];
   invoice: InvoiceView;
 }
 
@@ -238,10 +250,16 @@ export class VisitCheckoutService {
     tenantId: string,
     caller: AppointmentCaller,
     appointmentId: string,
-    input: { payment?: CheckoutPaymentInput; idempotencyKey: string },
+    input: {
+      payment?: CheckoutPaymentInput;
+      /** A split payment; never together with `payment`. */
+      payments?: SplitLineInput[];
+      idempotencyKey: string;
+    },
   ): Promise<VisitCheckoutResult> {
+    this.assertOneKindOfPayment(input);
     let invoiceCreated = false;
-    let payment: CounterPaymentResult | null = null;
+    let taken: CounterPaymentResult[] = [];
     let invoiceId = '';
     let documentVersion: number | null = null;
     let branchId: string | null = null;
@@ -249,7 +267,9 @@ export class VisitCheckoutService {
     await this.dataSource.transaction(async (manager) => {
       const visit = await this.lockVisit(manager, tenantId, appointmentId);
       branchId = visit.branchId;
-      await this.assertRequestedBranch(tenantId, input.payment?.branchId);
+      for (const line of input.payments ?? [input.payment]) {
+        await this.assertRequestedBranch(tenantId, line?.branchId);
+      }
 
       // 1. Invoicing is independent of the consultation: a confirmed, in
       //    progress or completed visit can be invoiced. No status change, no
@@ -273,24 +293,34 @@ export class VisitCheckoutService {
       // Money already taken before this call (an online capture whose invoice
       // was not issued yet) must still be recorded: counted, never refused.
       const alreadyCollected = state.paidAmount > 0;
-      if (input.payment) {
-        payment = await recordCounterPayment(manager, {
+      if (input.payments) {
+        ({ payments: taken } = await recordSplitPayment(manager, {
           tenantId,
           invoiceId,
-          method: input.payment.method,
-          amount: input.payment.amount,
-          cardType: input.payment.cardType,
-          amountReceived: input.payment.amountReceived,
-          treasuryAccountId: input.payment.treasuryAccountId,
-          branchId: input.payment.branchId,
+          lines: input.payments,
           idempotencyKey: input.idempotencyKey,
           actorUserId: caller.id,
-        });
+        }));
+      } else if (input.payment) {
+        taken = [
+          await recordCounterPayment(manager, {
+            tenantId,
+            invoiceId,
+            method: input.payment.method,
+            amount: input.payment.amount,
+            cardType: input.payment.cardType,
+            amountReceived: input.payment.amountReceived,
+            treasuryAccountId: input.payment.treasuryAccountId,
+            branchId: input.payment.branchId,
+            idempotencyKey: input.idempotencyKey,
+            actorUserId: caller.id,
+          }),
+        ];
       }
       // No payment sent: the invoice is simply issued and stays UNPAID /
       // PARTIALLY_PAID; it is collected later (invoices/:id/payments).
 
-      if (invoiceCreated || (payment && !payment.replay)) {
+      if (invoiceCreated || taken.some((p) => !p.replay)) {
         documentVersion = await bumpInvoiceDocumentVersion(
           manager,
           tenantId,
@@ -303,8 +333,8 @@ export class VisitCheckoutService {
     });
 
     // After the commit: payment audit + event, PDF.
-    const paid = payment as CounterPaymentResult | null;
-    if (paid && !paid.replay) {
+    for (const paid of taken) {
+      if (paid.replay) continue;
       await this.afterPayment(
         tenantId,
         appointmentId,
@@ -316,10 +346,12 @@ export class VisitCheckoutService {
     }
     await this.enqueueRender(tenantId, invoiceId, documentVersion);
 
+    const payments = taken.map((p) => this.toPayment(p));
     return {
       appointmentId,
       invoiceCreated,
-      payment: paid ? this.toPayment(paid) : null,
+      payment: payments[0] ?? null,
+      payments,
       invoice: await loadInvoiceView(this.dataSource, tenantId, invoiceId),
     };
   }
@@ -331,42 +363,66 @@ export class VisitCheckoutService {
     tenantId: string,
     caller: AppointmentCaller,
     invoiceId: string,
-    input: { payment: CheckoutPaymentInput; idempotencyKey: string },
+    input: {
+      payment?: CheckoutPaymentInput;
+      /** A split payment of the outstanding balance; never with `payment`. */
+      payments?: SplitLineInput[];
+      idempotencyKey: string;
+    },
   ): Promise<InvoicePaymentResult> {
-    let payment!: CounterPaymentResult;
+    this.assertOneKindOfPayment(input);
+    let taken: CounterPaymentResult[] = [];
     let appointmentId: string | null = null;
     let branchId: string | null = null;
     let documentVersion: number | null = null;
 
-    await this.dataSource.transaction(async (manager) => {
-      payment = await recordCounterPayment(manager, {
+    const assertAccess = async (inv: { branchId: string | null }) => {
+      branchId = inv.branchId;
+      await this.assertBranchAllowed(
         tenantId,
-        invoiceId,
-        method: input.payment.method,
-        amount: input.payment.amount,
-        cardType: input.payment.cardType,
-        amountReceived: input.payment.amountReceived,
-        treasuryAccountId: input.payment.treasuryAccountId,
-        branchId: input.payment.branchId,
-        idempotencyKey: input.idempotencyKey,
-        actorUserId: caller.id,
-        assertAccess: async (inv) => {
-          branchId = inv.branchId;
-          await this.assertBranchAllowed(
+        inv.branchId,
+        'Invoice not found',
+      );
+      for (const line of input.payments ?? [input.payment]) {
+        await this.assertRequestedBranch(tenantId, line?.branchId);
+      }
+    };
+
+    await this.dataSource.transaction(async (manager) => {
+      if (input.payments) {
+        ({ payments: taken } = await recordSplitPayment(manager, {
+          tenantId,
+          invoiceId,
+          lines: input.payments,
+          idempotencyKey: input.idempotencyKey,
+          actorUserId: caller.id,
+          assertAccess,
+        }));
+      } else {
+        const one = input.payment!;
+        taken = [
+          await recordCounterPayment(manager, {
             tenantId,
-            inv.branchId,
-            'Invoice not found',
-          );
-          await this.assertRequestedBranch(tenantId, input.payment.branchId);
-        },
-      });
+            invoiceId,
+            method: one.method,
+            amount: one.amount,
+            cardType: one.cardType,
+            amountReceived: one.amountReceived,
+            treasuryAccountId: one.treasuryAccountId,
+            branchId: one.branchId,
+            idempotencyKey: input.idempotencyKey,
+            actorUserId: caller.id,
+            assertAccess,
+          }),
+        ];
+      }
       const [row]: Array<{ appointmentId: string | null }> =
         await manager.query(
           `SELECT "appointmentId" FROM "invoices" WHERE "id" = $1 AND "tenantId" = $2`,
           [invoiceId, tenantId],
         );
       appointmentId = row?.appointmentId ?? null;
-      if (!payment.replay) {
+      if (taken.some((p) => !p.replay)) {
         documentVersion = await bumpInvoiceDocumentVersion(
           manager,
           tenantId,
@@ -375,19 +431,22 @@ export class VisitCheckoutService {
       }
     });
 
-    if (!payment.replay) {
+    for (const paid of taken) {
+      if (paid.replay) continue;
       await this.afterPayment(
         tenantId,
         appointmentId,
         invoiceId,
-        payment,
+        paid,
         caller.id,
         branchId,
       );
     }
     await this.enqueueRender(tenantId, invoiceId, documentVersion);
+    const payments = taken.map((p) => this.toPayment(p));
     return {
-      payment: this.toPayment(payment),
+      payment: payments[0],
+      payments,
       invoice: await loadInvoiceView(this.dataSource, tenantId, invoiceId),
     };
   }
@@ -583,7 +642,19 @@ export class VisitCheckoutService {
     };
   }
 
-  private toPayment(p: CounterPaymentResult) {
+  private assertOneKindOfPayment(input: {
+    payment?: CheckoutPaymentInput;
+    payments?: SplitLineInput[];
+  }): void {
+    if (input.payment && input.payments) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'Send one payment or a split payment, not both',
+        publicContext: { reason: INVOICE_REFUSAL.SPLIT_INVALID_LINES },
+      });
+    }
+  }
+
+  private toPayment(p: CounterPaymentResult): CheckoutPaymentView {
     return {
       id: p.paymentId,
       amount: p.amount,

@@ -36,10 +36,12 @@ import { parseIdempotencyKey } from '../../common/http/idempotency-key';
 import {
   RecordInvoicePaymentDto,
   VisitCheckoutDto,
+  type SplitPaymentLineDto,
 } from './dto/visit-checkout.dto';
 import {
   VisitCheckoutService,
   type CheckoutPaymentInput,
+  type SplitLineInput,
 } from './visit-checkout.service';
 
 /** A write that takes money MUST be retry-safe: the client names the attempt. */
@@ -66,12 +68,22 @@ function toPaymentInput(dto: {
     amount: Number(dto.amount),
     cardType: dto.cardType,
     amountReceived:
-      dto.amountReceived === undefined
-        ? undefined
-        : Number(dto.amountReceived),
+      dto.amountReceived === undefined ? undefined : Number(dto.amountReceived),
     treasuryAccountId: dto.treasuryAccountId,
     branchId: dto.branchId,
   };
+}
+
+function toSplitLines(lines: SplitPaymentLineDto[]): SplitLineInput[] {
+  return lines.map((l) => ({
+    method: l.method,
+    amount: Number(l.amount),
+    cardType: l.cardType,
+    amountReceived:
+      l.amountReceived === undefined ? undefined : Number(l.amountReceived),
+    treasuryAccountId: l.treasuryAccountId,
+    branchId: l.branchId,
+  }));
 }
 
 /**
@@ -120,7 +132,7 @@ export class VisitCheckoutController {
   @ApiOperation({
     summary: 'End the session, issue the invoice and take a payment',
     description:
-      '**Requires `appointments.payment.collect` (and `appointments.update` or `appointments.status.update` to end an open session).** One transaction: completes the visit (sale recorded, queue entry closed), issues the invoice once, records the payment. Idempotent per `Idempotency-Key`.',
+      '**Requires `appointments.payment.collect` (and `appointments.update` or `appointments.status.update` to end an open session).** One transaction: completes the visit (sale recorded, queue entry closed), issues the invoice once, records the payment — or, with `payments`, every line of a split payment, all or none. Idempotent per `Idempotency-Key`.',
   })
   @ApiHeader({ name: 'Idempotency-Key', required: true })
   @ApiOkResponse({ description: 'The final invoice, as stored.' })
@@ -142,14 +154,15 @@ export class VisitCheckoutController {
   ) {
     return this.checkout.checkout(this.ctx.requireTenantId(), user, id, {
       payment: dto.payment ? toPaymentInput(dto.payment) : undefined,
+      payments: dto.payments ? toSplitLines(dto.payments) : undefined,
       idempotencyKey: requireIdempotencyKey(idempotencyKey),
     });
   }
 
   @ApiOperation({
-    summary: 'Record a further (partial) payment against an invoice',
+    summary: 'Record a further (partial) or split payment against an invoice',
     description:
-      '**Requires `appointments.payment.collect`.** Adds a payment to the SAME invoice (never a new one). The amount may not exceed the outstanding balance. Idempotent per `Idempotency-Key`.',
+      '**Requires `appointments.payment.collect`.** Adds a payment to the SAME invoice (never a new one). The amount may not exceed the outstanding balance. With `payments`, records a split: several methods that together equal the outstanding balance, all or none. Idempotent per `Idempotency-Key`.',
   })
   @ApiHeader({ name: 'Idempotency-Key', required: true })
   @ApiOkResponse({ description: 'The payment and the updated invoice.' })
@@ -171,12 +184,30 @@ export class VisitCheckoutController {
     @Headers('idempotency-key') idempotencyKey: string | undefined,
     @CurrentUser() user: AuthenticatedUser,
   ) {
+    // A split replaces the single-payment fields: refuse a body that mixes them.
+    const mixed =
+      !!dto.payments &&
+      [
+        dto.method,
+        dto.amount,
+        dto.cardType,
+        dto.amountReceived,
+        dto.treasuryAccountId,
+        dto.branchId,
+      ].some((v) => v !== undefined);
+    if (mixed) {
+      throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+        message: 'Send one payment or a split payment, not both',
+      });
+    }
     return this.checkout.recordInvoicePayment(
       this.ctx.requireTenantId(),
       user,
       id,
       {
-        payment: toPaymentInput(dto),
+        ...(dto.payments
+          ? { payments: toSplitLines(dto.payments) }
+          : { payment: toPaymentInput(dto) }),
         idempotencyKey: requireIdempotencyKey(idempotencyKey),
       },
     );

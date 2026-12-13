@@ -31,6 +31,7 @@ import {
   InvoiceRefundQuoteDto,
 } from './dto/invoice-refund.dto';
 import { InvoiceRefundService } from './invoice-refund.service';
+import { RefundPayoutAccountsService } from './refund-payout-accounts.service';
 import { requireIdempotencyKey } from '../../common/http/idempotency-key';
 
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
@@ -70,6 +71,7 @@ export class RefundController {
     private readonly ctx: TenantContextService,
     private readonly branchScope: BranchScopeService,
     private readonly invoiceRefunds: InvoiceRefundService,
+    private readonly payouts: RefundPayoutAccountsService,
   ) {}
 
   @ApiOperation({
@@ -112,6 +114,27 @@ export class RefundController {
       tenantId,
       query.paymentId,
       query.itemIds,
+      await this.branchScope.resolveCurrent(tenantId),
+    );
+  }
+
+  @ApiOperation({
+    summary: 'Accounts a counter refund of this payment can be paid from',
+    description:
+      '**Protected — `refunds.manage`. Clinic active.** Open bank accounts and cash boxes in the payment currency that the caller may use. Names only — no balances or bank details.',
+  })
+  @ApiOkResponse({ description: 'Selectable accounts.' })
+  @ApiNotFoundResponse({
+    description: 'Payment not found in this tenant or branch scope.',
+    schema: S_ERROR,
+  })
+  @Get('payout-accounts')
+  @RequirePermissions(PERMISSION.REFUNDS_MANAGE)
+  async payoutAccounts(@Query() query: InvoiceRefundContextDto) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.payouts.list(
+      tenantId,
+      query.paymentId,
       await this.branchScope.resolveCurrent(tenantId),
     );
   }
@@ -165,12 +188,11 @@ export class RefundController {
   })
   @Post()
   @RequirePermissions(PERMISSION.REFUNDS_MANAGE)
-  create(@Body() dto: CreateRefundDto) {
-    return this.refunds.create(
-      this.ctx.requireTenantId(),
-      dto,
-      this.ctx.getUser()?.id,
-    );
+  async create(@Body() dto: CreateRefundDto) {
+    const tenantId = this.ctx.requireTenantId();
+    return this.refunds.create(tenantId, dto, this.ctx.getUser()?.id, {
+      scope: await this.branchScope.resolveCurrent(tenantId),
+    });
   }
 
   @ApiOperation({

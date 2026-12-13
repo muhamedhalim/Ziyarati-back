@@ -308,6 +308,11 @@ export class ConsultationSalesService {
    * `counter:bank_transfer`, `tap` (or another online gateway), `insurance`,
    * or `unpaid`. The value is always the SALE value — the method is only an
    * attribute, so cash and Tap sales of the same service add up identically.
+   *
+   * A sale paid with several methods (a split, or instalments) is divided among
+   * them in proportion to the money each took, so the rows still add up to the
+   * sales total and nothing is counted twice; `consultations` counts the sales
+   * each method took part in.
    */
   async byPaymentMethod(
     tenantId: string,
@@ -315,15 +320,27 @@ export class ConsultationSalesService {
     currency: string,
     win: SalesWindow,
   ): Promise<SalesByKeyRow[]> {
-    return this.byKey(
-      `CASE WHEN col.method IS NOT NULL THEN col.method
-            WHEN a."payment_status" = 'INSURANCE' THEN 'insurance'
-            ELSE 'unpaid' END`,
-      tenantId,
-      branchId,
-      currency,
-      win,
-    );
+    const rows: { key: string; sales: string; consultations: string }[] =
+      await this.dataSource.query(
+        `SELECT COALESCE(m.method,
+                  CASE WHEN a."payment_status" = 'INSURANCE' THEN 'insurance' ELSE 'unpaid' END) AS key,
+                COALESCE(SUM(COALESCE(m.value, cs."amount")), 0) AS sales,
+                COUNT(*) AS consultations
+           ${SALES_FROM}
+           JOIN "appointments" a ON a."id" = cs."appointmentId"
+           ${SALE_METHOD_JOIN}
+          WHERE ${SALES_BASE} AND ${SALES_IN_WINDOW}
+            AND ($5::uuid IS NULL OR cs."branchId" = $5::uuid)
+            AND (m.value IS NULL OR m.value > 0)
+          GROUP BY 1
+          ORDER BY 2 DESC, 1`,
+        [tenantId, currency, win.start, win.end, branchId ?? null],
+      );
+    return rows.map((r) => ({
+      key: r.key,
+      sales: round2(Number(r.sales)),
+      consultations: Number(r.consultations),
+    }));
   }
 
   /**
@@ -466,26 +483,55 @@ const SALES_BASE = `cs."tenantId" = $1`;
 /** Currency ($2) + recognition window ($3..$4). */
 const SALES_IN_WINDOW = `cs."currency" = $2 AND cs."recognized_at" BETWEEN $3 AND $4`;
 
-/**
- * Per sale (`cs`): the money collected FOR its visit — net of refunds, every
- * captured consultation payment (cash counter or online) — whether any was
- * refunded, and the method of the first one. Read-only attribute of the sale.
- */
-const SALE_COLLECTION_JOIN = `LEFT JOIN LATERAL (
-    SELECT COALESCE(SUM(CASE WHEN p."status" IN (${COLLECTED_PAYMENT_STATUSES_SQL})
-                             THEN ${NET_COLLECTED_SQL} ELSE 0 END), 0) AS net,
-           BOOL_OR(p."refunded_amount" > 0) AS refunded,
-           (ARRAY_AGG(CASE WHEN p."gateway" = '${COUNTER_PAYMENT_GATEWAY}'
-                           THEN '${COUNTER_PAYMENT_GATEWAY}:' || COALESCE(p."payment_method", 'cash')
-                           ELSE LOWER(COALESCE(p."gateway", 'online')) END
-                      ORDER BY p."paid_at" ASC NULLS LAST))[1] AS method
-      FROM "payments" p
+/** The captured consultation payments (`p`) of the sale `cs`. */
+const SALE_PAYMENTS = `FROM "payments" p
      WHERE p."tenantId" = cs."tenantId"
        AND p."appointmentId" = cs."appointmentId"
        AND p."deleted_at" IS NULL
        AND p."purpose" = '${PAYMENT_PURPOSE.BOOKING}'
-       AND p."status" IN (${CAPTURED_PAYMENT_STATUSES_SQL})
+       AND p."status" IN (${CAPTURED_PAYMENT_STATUSES_SQL})`;
+
+/**
+ * Per sale (`cs`): the money collected FOR its visit — net of refunds, every
+ * captured consultation payment (cash counter or online) — and whether any was
+ * refunded. Read-only attribute of the sale.
+ */
+const SALE_COLLECTION_JOIN = `LEFT JOIN LATERAL (
+    SELECT COALESCE(SUM(CASE WHEN p."status" IN (${COLLECTED_PAYMENT_STATUSES_SQL})
+                             THEN ${NET_COLLECTED_SQL} ELSE 0 END), 0) AS net,
+           BOOL_OR(p."refunded_amount" > 0) AS refunded
+      ${SALE_PAYMENTS}
   ) col ON true`;
+
+/**
+ * Per sale (`cs`): one row per payment method that took money for it, with that
+ * method's share (`value`) of the sale amount. No row when nothing was taken.
+ *
+ * The share is weighted by what each method TOOK. A refund that gave a sale back
+ * does not move the sale to another method (refunds are reported on their own);
+ * only money returned while still owed (`RETURN`) stops counting for its method.
+ * If all of it went back, the first method keeps the sale.
+ */
+const SALE_METHOD_JOIN = `LEFT JOIN LATERAL (
+    SELECT g.method,
+           CASE WHEN SUM(g.basis) OVER () > 0
+                THEN cs."amount" * g.basis / SUM(g.basis) OVER ()
+                WHEN ROW_NUMBER() OVER (ORDER BY g.first_paid ASC NULLS LAST, g.method) = 1
+                THEN cs."amount"
+                ELSE 0 END AS value
+      FROM (
+        SELECT CASE WHEN p."gateway" = '${COUNTER_PAYMENT_GATEWAY}'
+                    THEN '${COUNTER_PAYMENT_GATEWAY}:' || COALESCE(p."payment_method", 'cash')
+                    ELSE LOWER(COALESCE(p."gateway", 'online')) END AS method,
+               SUM(p."amount" - COALESCE((SELECT SUM(r."amount") FROM "refunds" r
+                                           WHERE r."paymentId" = p."id"
+                                             AND r."status" = 'SUCCEEDED'
+                                             AND r."invoice_effect" = 'RETURN'), 0)) AS basis,
+               MIN(p."paid_at") AS first_paid
+          ${SALE_PAYMENTS}
+         GROUP BY 1
+      ) g
+  ) m ON true`;
 
 /**
  * The visit's LIVE invoice (non-manual, non-void) — at most one (the partial

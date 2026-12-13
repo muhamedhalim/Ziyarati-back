@@ -5,14 +5,11 @@ import {
   IsArray,
   IsBoolean,
   IsIn,
-  IsInt,
   IsOptional,
   IsString,
   IsUUID,
   Matches,
-  Max,
   MaxLength,
-  Min,
   ValidateNested,
 } from 'class-validator';
 
@@ -114,16 +111,6 @@ export class QueryAgreementsDto {
   staffId?: string;
 }
 
-export class QueryBalancesDto {
-  @ApiPropertyOptional({
-    description:
-      'Pending balance as of this clinic-local date (default today).',
-  })
-  @IsOptional()
-  @Matches(DATE_ONLY)
-  asOf?: string;
-}
-
 export class QueryStatementDto {
   @ApiPropertyOptional({
     description:
@@ -206,33 +193,6 @@ export class RequestPayoutDto {
   @IsString()
   @MaxLength(500)
   note?: string;
-}
-
-export class QueryPayoutsDto {
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsUUID()
-  staffId?: string;
-
-  @ApiPropertyOptional({ enum: ['REQUESTED', 'EXECUTED', 'REJECTED'] })
-  @IsOptional()
-  @IsIn(['REQUESTED', 'EXECUTED', 'REJECTED'])
-  status?: 'REQUESTED' | 'EXECUTED' | 'REJECTED';
-
-  @ApiPropertyOptional({ default: 1 })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  page: number = 1;
-
-  @ApiPropertyOptional({ default: 20, maximum: 100 })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(100)
-  limit: number = 20;
 }
 
 export class DecidePayoutDto {

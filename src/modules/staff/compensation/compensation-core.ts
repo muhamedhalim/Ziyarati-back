@@ -61,8 +61,8 @@ export async function lockDoctorLedger(
 
 /**
  * Pending(staff) = Σ entries − Σ EXECUTED payouts, in integer cents, for one
- * currency. The ONE definition: balances, statements' closing and the payout
- * execution check all agree because they all sum the same two tables.
+ * currency. The ONE definition: statements' closing and the payout execution
+ * check agree because they sum the same two tables.
  */
 export async function pendingCents(
   m: Pick<EntityManager, 'query'>,

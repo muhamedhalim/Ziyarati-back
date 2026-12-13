@@ -292,7 +292,7 @@ describe('Finance — tenant and branch isolation (spec 018 T125)', () => {
       `/compensation/statements/${randomUUID()}`,
     );
     expect(control.status).toBe(404); // unknown id: same answer as a foreign one
-    const own = await call('get', a.token, '/compensation/balances');
+    const own = await call('get', a.token, '/compensation/agreements');
     expect(own.status).toBe(200);
   });
 

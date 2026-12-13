@@ -37,7 +37,7 @@ export class CreateRefundDto {
 
   @ApiPropertyOptional({
     description:
-      'Treasury (spec 018): the account a COUNTER refund pays out of. Defaults to the account that received the original payment. Not accepted for online payments (they refund from gateway clearing).',
+      'Treasury (spec 018): the account a COUNTER refund pays out of. REQUIRED for a counter payment (422 REFUND_ACCOUNT_REQUIRED, together with an idempotencyKey). Not accepted for online payments (they refund from gateway clearing).',
     format: 'uuid',
   })
   @IsOptional()

@@ -1,4 +1,8 @@
-import { recordCounterPaymentMovement } from '../treasury/treasury-hooks';
+import { createHash } from 'node:crypto';
+import {
+  recordCounterPaymentMovement,
+  resolveChosenAccount,
+} from '../treasury/treasury-hooks';
 import { EntityManager } from 'typeorm';
 
 import { AppointmentHistory } from '../../entities/Calendar&Appointments/AppointmentHistory';
@@ -68,6 +72,12 @@ export const INVOICE_REFUSAL = {
   BALANCE_CHANGED: 'BALANCE_CHANGED',
   /** A card type on a non-card payment, or cash tender on a non-cash one. */
   INVALID_TENDER: 'INVALID_TENDER',
+  /** A split's lines do not add up to the outstanding balance. */
+  SPLIT_TOTAL_MISMATCH: 'SPLIT_TOTAL_MISMATCH',
+  /** The same method (and card type) twice in one split. */
+  SPLIT_DUPLICATE_METHOD: 'SPLIT_DUPLICATE_METHOD',
+  /** Fewer than two or too many lines, or a line that is incomplete. */
+  SPLIT_INVALID_LINES: 'SPLIT_INVALID_LINES',
 } as const;
 
 export interface InvoiceBalance {
@@ -124,7 +134,10 @@ export function deriveInvoiceCollection(
   const totalCents = Math.max(input.totalCents, 0);
   const paidCents = Math.max(input.paidCents, 0);
   const refundedCents = Math.min(Math.max(input.refundedCents, 0), paidCents);
-  const returnedCents = Math.min(Math.max(input.returnedCents, 0), refundedCents);
+  const returnedCents = Math.min(
+    Math.max(input.returnedCents, 0),
+    refundedCents,
+  );
   const creditedCents = refundedCents - returnedCents;
   const heldCents = paidCents - refundedCents;
 
@@ -180,10 +193,7 @@ export function balanceDueBeforeRefundCents(input: {
   returnedCents: number;
 }): number {
   const { totalCents, paidCents, creditedCents, returnedCents } = input;
-  return Math.max(
-    totalCents - creditedCents - (paidCents - returnedCents),
-    0,
-  );
+  return Math.max(totalCents - creditedCents - (paidCents - returnedCents), 0);
 }
 
 /**
@@ -676,7 +686,57 @@ interface ExistingPayment {
   paid_at: Date | null;
   card_type: string | null;
   amount_received: string | null;
+  split_group_id: string | null;
 }
+
+/**
+ * Refuses an invoice that can take no further money, on its freshly recomputed
+ * state: void, insured, refunded or already fully paid.
+ */
+function assertCollectable(
+  storedStatus: InvoiceStatus,
+  state: InvoiceBalance,
+): void {
+  if (storedStatus === InvoiceStatus.VOID) {
+    throw new AppError(ErrorCode.CONFLICT, {
+      message: 'This invoice is void',
+      publicContext: { reason: INVOICE_REFUSAL.VOID },
+    });
+  }
+  if (state.paymentStatus === InvoicePaymentStatus.INSURANCE) {
+    throw new AppError(ErrorCode.CONFLICT, {
+      message:
+        'This visit is handled through the patient’s insurance, so no fee is collected here',
+      publicContext: { reason: INVOICE_REFUSAL.INSURANCE },
+    });
+  }
+  if (
+    state.paymentStatus === InvoicePaymentStatus.REFUNDED ||
+    state.paymentStatus === InvoicePaymentStatus.PARTIALLY_REFUNDED
+  ) {
+    throw new AppError(ErrorCode.CONFLICT, {
+      message:
+        'This invoice’s payment was refunded and cannot be re-collected here',
+      publicContext: { reason: INVOICE_REFUSAL.REFUNDED },
+    });
+  }
+  if (state.paymentStatus === InvoicePaymentStatus.PAID) {
+    throw new AppError(ErrorCode.CONFLICT, {
+      message: 'This invoice is already fully paid',
+      publicContext: { reason: INVOICE_REFUSAL.ALREADY_PAID },
+    });
+  }
+}
+
+const keyReused = (message: string): AppError =>
+  new AppError(ErrorCode.CONFLICT, {
+    message,
+    publicContext: { reason: INVOICE_REFUSAL.KEY_REUSED },
+  });
+
+/** `payments.idempotency_key` of a counter payment. */
+const counterKey = (tenantId: string, idempotencyKey: string): string =>
+  `${COUNTER_PAYMENT_GATEWAY}:${tenantId}:${idempotencyKey}`;
 
 /**
  * Records ONE counter payment (cash / in-clinic card) against an invoice.
@@ -711,13 +771,16 @@ export async function recordCounterPayment(
     treasuryAccountId?: string;
     /** Treasury: the branch whose cash box takes cash for an invoice with no branch. */
     branchId?: string;
+    /** Set by `recordSplitPayment` only: the split this line belongs to. */
+    splitGroupId?: string;
     /** Branch / ownership check, run on the locked invoice before anything is written. */
     assertAccess?: (inv: { branchId: string | null }) => void | Promise<void>;
   },
 ): Promise<CounterPaymentResult> {
   const { tenantId, invoiceId, method, idempotencyKey, actorUserId } = args;
   const amountCents = toCents(args.amount);
-  const key = `${COUNTER_PAYMENT_GATEWAY}:${tenantId}:${idempotencyKey}`;
+  const key = counterKey(tenantId, idempotencyKey);
+  const splitGroupId = args.splitGroupId ?? null;
   const cardType = args.cardType ?? null;
   const receivedCents =
     args.amountReceived === undefined ? null : toCents(args.amountReceived);
@@ -744,7 +807,8 @@ export async function recordCounterPayment(
     p.payment_method === method &&
     (p.card_type ?? null) === cardType &&
     (p.amount_received == null ? null : toCents(p.amount_received)) ===
-      receivedCents;
+      receivedCents &&
+    (p.split_group_id ?? null) === splitGroupId;
 
   const inv = await lockInvoice(manager, tenantId, invoiceId);
   if (args.assertAccess) await args.assertAccess({ branchId: inv.branchId });
@@ -772,35 +836,7 @@ export async function recordCounterPayment(
 
   // 2. Eligibility — on the freshly recomputed state (adopts online money).
   const state = await syncInvoiceBalance(manager, tenantId, invoiceId);
-  if (inv.status === InvoiceStatus.VOID) {
-    throw new AppError(ErrorCode.CONFLICT, {
-      message: 'This invoice is void',
-      publicContext: { reason: INVOICE_REFUSAL.VOID },
-    });
-  }
-  if (state.paymentStatus === InvoicePaymentStatus.INSURANCE) {
-    throw new AppError(ErrorCode.CONFLICT, {
-      message:
-        'This visit is handled through the patient’s insurance, so no fee is collected here',
-      publicContext: { reason: INVOICE_REFUSAL.INSURANCE },
-    });
-  }
-  if (
-    state.paymentStatus === InvoicePaymentStatus.REFUNDED ||
-    state.paymentStatus === InvoicePaymentStatus.PARTIALLY_REFUNDED
-  ) {
-    throw new AppError(ErrorCode.CONFLICT, {
-      message:
-        'This invoice’s payment was refunded and cannot be re-collected here',
-      publicContext: { reason: INVOICE_REFUSAL.REFUNDED },
-    });
-  }
-  if (state.paymentStatus === InvoicePaymentStatus.PAID) {
-    throw new AppError(ErrorCode.CONFLICT, {
-      message: 'This invoice is already fully paid',
-      publicContext: { reason: INVOICE_REFUSAL.ALREADY_PAID },
-    });
-  }
+  assertCollectable(inv.status, state);
   if (!(amountCents > 0)) {
     throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
       message: 'The payment amount must be greater than zero',
@@ -859,9 +895,9 @@ export async function recordCounterPayment(
         "gateway_fee", "platform_fee", "net_amount", "payment_method",
         "purpose", "settlement_mode", "fees_reconciled_at", "metadata",
         "paid_at", "collected_by_user_id", "card_type", "amount_received",
-        "change_due")
+        "change_due", "split_group_id")
      VALUES ($1, $2, $3, $4, $5, $6, $7, 'PAID', $8, $9,
-             0, 0, $6, $10, $11, $12, now(), $13::jsonb, now(), $14, $15, $16, $17)
+             0, 0, $6, $10, $11, $12, now(), $13::jsonb, now(), $14, $15, $16, $17, $18)
      ON CONFLICT DO NOTHING
      RETURNING "id", "paid_at"`,
     [
@@ -886,6 +922,7 @@ export async function recordCounterPayment(
       tender.cardType,
       tender.amountReceived,
       tender.changeDue,
+      splitGroupId,
     ],
   );
   if (inserted.length === 0) {
@@ -923,6 +960,7 @@ export async function recordCounterPayment(
         source: 'counter',
         method,
         collectedByUserId: actorUserId,
+        ...(splitGroupId ? { splitGroupId } : {}),
         ...(tender.cardType ? { cardType: tender.cardType } : {}),
         ...(tender.amountReceived !== null
           ? {
@@ -980,6 +1018,274 @@ export async function recordCounterPayment(
   };
 }
 
+// ───────────────────────────── SPLIT PAYMENT ───────────────────────────── //
+
+/** Cash, one line per card type, and bank transfer. */
+export const MAX_SPLIT_LINES = 6;
+
+export interface SplitPaymentLine {
+  method: CounterPaymentMethod;
+  amount: number;
+  cardType?: CardType;
+  amountReceived?: number;
+  treasuryAccountId?: string;
+  branchId?: string;
+}
+
+export interface SplitPaymentResult {
+  splitGroupId: string;
+  payments: CounterPaymentResult[];
+  /** `true` when this idempotency key had already recorded this split. */
+  replay: boolean;
+  balance: InvoiceBalance;
+}
+
+/** Card lines, then bank transfer, then cash (see {@link recordSplitPayment}). */
+const SPLIT_ORDER: Record<CounterPaymentMethod, number> = {
+  card: 0,
+  bank_transfer: 1,
+  cash: 2,
+};
+
+const lineIdentity = (l: { method: string; cardType?: string | null }) =>
+  `${l.method}:${l.cardType ?? ''}`;
+
+/** Everything about a split that can be refused without reading the database. */
+function assertSplitLines(lines: readonly SplitPaymentLine[]): void {
+  const refuse = (message: string, reason: string): never => {
+    throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+      message,
+      publicContext: { reason },
+    });
+  };
+  if (lines.length < 2 || lines.length > MAX_SPLIT_LINES) {
+    refuse(
+      `A split payment needs between 2 and ${MAX_SPLIT_LINES} payment methods`,
+      INVOICE_REFUSAL.SPLIT_INVALID_LINES,
+    );
+  }
+  const seen = new Set<string>();
+  for (const l of lines) {
+    if (!(l.method in SPLIT_ORDER)) {
+      refuse('Unknown payment method', INVOICE_REFUSAL.SPLIT_INVALID_LINES);
+    }
+    if (!(toCents(l.amount) > 0)) {
+      refuse(
+        'Every payment amount must be greater than zero',
+        INVOICE_REFUSAL.INVALID_AMOUNT,
+      );
+    }
+    if (
+      (l.method === 'card') !== (l.cardType !== undefined) ||
+      (l.method !== 'cash' && l.amountReceived !== undefined) ||
+      (l.method === 'cash' && l.treasuryAccountId !== undefined)
+    ) {
+      refuse(
+        'A card type applies to (and is required for) card payments, cash received to cash, and a bank account to card or bank transfer',
+        INVOICE_REFUSAL.INVALID_TENDER,
+      );
+    }
+    if (seen.has(lineIdentity(l))) {
+      refuse(
+        'The same payment method is listed twice',
+        INVOICE_REFUSAL.SPLIT_DUPLICATE_METHOD,
+      );
+    }
+    seen.add(lineIdentity(l));
+  }
+}
+
+/** The group id is derived from the attempt, so a retry finds its own rows. */
+function splitGroupIdOf(tenantId: string, idempotencyKey: string): string {
+  const h = createHash('sha256')
+    .update(`split:${tenantId}:${idempotencyKey}`)
+    .digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+/**
+ * Settles an invoice's WHOLE outstanding balance with several payment methods.
+ *
+ * Each line is recorded by {@link recordCounterPayment} — the same payment row,
+ * ledger row and treasury movement as a single payment — inside the caller's
+ * transaction, so either every line is recorded or none is. What this adds:
+ *
+ *  - the lines must add up to the balance read under the invoice lock (the
+ *    client states no total);
+ *  - no method (card: card type) appears twice;
+ *  - a named bank account must be this clinic's even before treasury tracking
+ *    has started;
+ *  - a retry with the same key and the same lines returns the recorded rows; the
+ *    same key with anything else is a 409.
+ *
+ * Cash is recorded last, when the balance left is exactly the cash line, so the
+ * counter rule "cash settles the whole remaining balance" holds unchanged and
+ * the change is computed against the cash line.
+ */
+export async function recordSplitPayment(
+  manager: EntityManager,
+  args: {
+    tenantId: string;
+    invoiceId: string;
+    lines: readonly SplitPaymentLine[];
+    idempotencyKey: string;
+    actorUserId: string | null;
+    assertAccess?: (inv: { branchId: string | null }) => void | Promise<void>;
+  },
+): Promise<SplitPaymentResult> {
+  const { tenantId, invoiceId, idempotencyKey, actorUserId } = args;
+  assertSplitLines(args.lines);
+  const lines = [...args.lines].sort(
+    (a, b) =>
+      SPLIT_ORDER[a.method] - SPLIT_ORDER[b.method] ||
+      lineIdentity(a).localeCompare(lineIdentity(b)),
+  );
+  const splitGroupId = splitGroupIdOf(tenantId, idempotencyKey);
+  // The first line carries the client's own key, so the unique index also turns
+  // away a single payment (or another split) racing on the same key.
+  const lineKey = (index: number) =>
+    index === 0 ? idempotencyKey : `${idempotencyKey}#split${index + 1}`;
+
+  const inv = await lockInvoice(manager, tenantId, invoiceId);
+  if (args.assertAccess) await args.assertAccess({ branchId: inv.branchId });
+
+  // 1. Replay of a split this key already recorded.
+  const recorded: ExistingPayment[] = await manager.query(
+    `SELECT "id", "invoiceId", "amount", "payment_method", "paid_at",
+            "card_type", "amount_received", "split_group_id"
+       FROM "payments" WHERE "tenantId" = $1 AND "split_group_id" = $2`,
+    [tenantId, splitGroupId],
+  );
+  if (recorded.length > 0) {
+    const signature = (
+      method: string | null,
+      cardType: string | null,
+      amount: number | string,
+      received: number | string | null,
+    ) =>
+      `${method}:${cardType ?? ''}:${toCents(amount)}:${received === null ? '' : toCents(received)}`;
+    const stored = recorded
+      .map((p) =>
+        signature(p.payment_method, p.card_type, p.amount, p.amount_received),
+      )
+      .sort();
+    const asked = lines
+      .map((l) =>
+        signature(
+          l.method,
+          l.cardType ?? null,
+          l.amount,
+          l.amountReceived ?? null,
+        ),
+      )
+      .sort();
+    if (
+      recorded.some((p) => p.invoiceId !== invoiceId) ||
+      stored.join('|') !== asked.join('|')
+    ) {
+      throw keyReused(
+        'This Idempotency-Key was already used for a different payment',
+      );
+    }
+    const balance = await syncInvoiceBalance(manager, tenantId, invoiceId);
+    return {
+      splitGroupId,
+      replay: true,
+      balance,
+      payments: lines.map((l) => {
+        const p = recorded.find(
+          (r) =>
+            lineIdentity({
+              method: r.payment_method!,
+              cardType: r.card_type,
+            }) === lineIdentity(l),
+        )!;
+        const received =
+          p.amount_received === null ? null : Number(p.amount_received);
+        return {
+          paymentId: p.id,
+          amount: Number(p.amount),
+          method: l.method,
+          paidAt: p.paid_at,
+          cardType: l.cardType ?? null,
+          amountReceived: received,
+          changeDue:
+            received === null
+              ? null
+              : fromCents(toCents(received) - toCents(p.amount)),
+          replay: true,
+          balance,
+        };
+      }),
+    };
+  }
+  for (let i = 0; i < lines.length; i++) {
+    if (
+      await findPaymentByKey(
+        manager,
+        tenantId,
+        counterKey(tenantId, lineKey(i)),
+      )
+    ) {
+      throw keyReused(
+        'This Idempotency-Key was already used for a different payment',
+      );
+    }
+  }
+
+  // 2. The balance the lines must add up to, recomputed from the stored payments.
+  const state = await syncInvoiceBalance(manager, tenantId, invoiceId);
+  assertCollectable(inv.status, state);
+  const allocatedCents = lines.reduce((s, l) => s + toCents(l.amount), 0);
+  if (allocatedCents !== toCents(state.balanceDue)) {
+    throw new AppError(ErrorCode.UNPROCESSABLE_ENTITY, {
+      message: 'The payment methods do not add up to the outstanding balance',
+      publicContext: {
+        reason: INVOICE_REFUSAL.SPLIT_TOTAL_MISMATCH,
+        balanceDue: state.balanceDue,
+        allocated: fromCents(allocatedCents),
+      },
+    });
+  }
+  for (const l of lines) {
+    if (l.treasuryAccountId) {
+      await resolveChosenAccount(
+        manager,
+        tenantId,
+        l.treasuryAccountId,
+        inv.currency,
+        ['BANK'],
+      );
+    }
+  }
+
+  // 3. One ordinary payment per line, all in the caller's transaction.
+  const payments: CounterPaymentResult[] = [];
+  for (const [i, line] of lines.entries()) {
+    payments.push(
+      await recordCounterPayment(manager, {
+        tenantId,
+        invoiceId,
+        method: line.method,
+        amount: line.amount,
+        cardType: line.cardType,
+        amountReceived: line.amountReceived,
+        treasuryAccountId: line.treasuryAccountId,
+        branchId: line.branchId,
+        idempotencyKey: lineKey(i),
+        splitGroupId,
+        actorUserId,
+      }),
+    );
+  }
+  return {
+    splitGroupId,
+    payments,
+    replay: false,
+    balance: payments[payments.length - 1].balance,
+  };
+}
+
 /**
  * Tenant-scoped: `payments.idempotency_key` is unique per tenant
  * (`UQ_payments_tenant_idempotency_key`), so the same key string may exist in
@@ -994,7 +1300,7 @@ async function findPaymentByKey(
 ): Promise<ExistingPayment | null> {
   const rows: ExistingPayment[] = await manager.query(
     `SELECT "id", "invoiceId", "amount", "payment_method", "paid_at",
-            "card_type", "amount_received"
+            "card_type", "amount_received", "split_group_id"
        FROM "payments" WHERE "tenantId" = $1 AND "idempotency_key" = $2 LIMIT 1`,
     [tenantId, key],
   );

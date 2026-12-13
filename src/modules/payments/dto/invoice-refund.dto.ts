@@ -69,7 +69,7 @@ export class CreateInvoiceRefundDto extends InvoiceRefundContextDto {
 
   @ApiPropertyOptional({
     description:
-      'The account the money returned from counter payments leaves from. Defaults to the account that received each payment.',
+      'The account the money returned from counter payments leaves from. REQUIRED when any of it was taken at the clinic (422 REFUND_ACCOUNT_REQUIRED).',
     format: 'uuid',
   })
   @IsOptional()

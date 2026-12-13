@@ -572,11 +572,7 @@
       "LINE_LIMIT + 1": 1
     },
     "modules/staff/compensation/compensation-payouts.service.ts": {
-      "(dto.page - 1) * dto.limit": 1,
-      "COLUMNS.replace(/p\\./g, '')": 3,
-      "Number(dto.limit)": 1,
-      "from": 1,
-      "from.replace( 'WHERE', 'JOIN \"treasury_accounts\" a ON a.\"id\" = p.\"treasuryAccountId\" WHERE', )": 1
+      "COLUMNS.replace(/p\\./g, '')": 3
     },
     "modules/staff/compensation/compensation-period-terms.ts": {
       "values.join(', ')": 1

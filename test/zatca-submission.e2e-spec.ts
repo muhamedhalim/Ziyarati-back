@@ -1003,11 +1003,26 @@ describe('ZATCA documents (e2e, against the Wafeq simulator)', () => {
       return payment.id as string;
     }
 
-    const refundAmount = (owner: Clinic, paymentId: string, amount: number) =>
+    /** The account the counter payment landed in; its refund must name one. */
+    const receivingAccountOf = async (paymentId: string): Promise<string> =>
+      (
+        await sql(
+          `SELECT "accountId" FROM "treasury_movements" WHERE "source_key" = $1`,
+          [`payment:${paymentId}:collect`],
+        )
+      )[0].accountId;
+
+    const refundAmount = async (
+      owner: Clinic,
+      paymentId: string,
+      amount: number,
+    ) =>
       post(owner, '/refunds', {
         paymentId,
         amount,
         reason: 'Patient changed plans',
+        treasuryAccountId: await receivingAccountOf(paymentId),
+        idempotencyKey: randomUUID(),
       }).expect(201);
 
     async function refundLine(owner: Clinic, invoiceId: string, index: number) {
@@ -1025,6 +1040,7 @@ describe('ZATCA documents (e2e, against the Wafeq simulator)', () => {
         paymentId,
         itemIds: [items[index].id],
         expectedAmount: items[index].price,
+        treasuryAccountId: await receivingAccountOf(paymentId),
       })
         .set('Idempotency-Key', randomUUID())
         .expect(201);

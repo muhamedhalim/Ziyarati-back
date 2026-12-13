@@ -240,7 +240,12 @@ describe('Cash register shifts + receptionist payment access — HTTP e2e', () =
       }
 
       // refund 30 at the counter (server-side policy; cash leaves the same drawer)
+      const [drawer] = await q(
+        `SELECT "accountId" FROM treasury_movements WHERE source_key = $1`,
+        [`payment:${payment.id}:collect`],
+      );
       await post(recep.token, '/refunds', {
+        treasuryAccountId: drawer.accountId,
         paymentId: payment.id,
         amount: 30,
         reason: 'overcharged',
