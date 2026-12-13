@@ -1,3 +1,4 @@
+import type { AiCostOwner } from '../cost/ai-usage-ledger';
 /**
  * AI completion-provider abstraction (strategy pattern).
  *
@@ -150,6 +151,12 @@ export interface AiEmbeddingContext {
    * the cache key, data residency and the cost-ledger attribution.
    */
   quotaTenantId?: string;
+  /**
+   * Who pays for this embedding (see `AI_COST_OWNER`). PLATFORM for the public
+   * booking assistant's retrieval and for a guest conversion's memory, so the
+   * cost never appears on the clinic's screens. Omitted means CLINIC.
+   */
+  costOwner?: AiCostOwner;
 }
 
 /**

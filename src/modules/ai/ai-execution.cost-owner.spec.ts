@@ -1,0 +1,333 @@
+// Legacy 1-token reservation keeps the settlement arithmetic easy to read here;
+// the estimate-based reservation has its own coverage.
+process.env.AI_TOKEN_RESERVE = '1';
+import { ConfigService } from '@nestjs/config';
+
+import { AiExecutionService } from './ai-execution.service';
+import { AiPromptBudgetService } from './prompt/ai-prompt-budget.service';
+import { USAGE_METRIC } from '../subscription-billing/usage-metric';
+
+/**
+ * Who pays for an AI turn, and what is charged to whose plan.
+ *
+ * The public booking assistant (an anonymous visitor's turn) is paid by
+ * ZiyaraTech. F-20 attributes its ledger rows to the clinic the visitor chose so
+ * the platform can see it per clinic, but it must never count toward that
+ * clinic's plan or appear on its screens. A WhatsApp or dashboard turn is the
+ * clinic's own and is charged to the clinic's plan exactly once.
+ *
+ * Every provider response is mocked: no live provider call is made.
+ */
+
+const DISCOVERY_TENANT = 'guest-discovery-tenant';
+const CLINIC = 'clinic-x';
+const CONVERSATION_ID = 'aiconv-1';
+const ANSWER = 'Clinic X opens at 9am.';
+
+interface Options {
+  guest: boolean;
+  channel: 'WEBSITE' | 'WHATSAPP' | 'DASHBOARD';
+  /** Stream rounds: each yields this usage (undefined = no usage chunk). */
+  rounds?: Array<
+    { promptTokens: number; completionTokens: number } | undefined
+  >;
+  /** Make the turn fail after the provider rounds ran. */
+  failAfterProvider?: boolean;
+  model?: string;
+}
+
+function build(opts: Options) {
+  const config = new ConfigService({});
+  const conversationTenant = opts.guest ? DISCOVERY_TENANT : CLINIC;
+
+  const aiConversations = {
+    findOne: jest.fn().mockResolvedValue({
+      id: CONVERSATION_ID,
+      status: 'ACTIVE',
+      channel: opts.channel,
+      agent: undefined,
+      conversation: undefined,
+      // A guest who has chosen a clinic: F-20 attributes the turn to it.
+      session: opts.guest ? { selectedClinicId: CLINIC } : undefined,
+    }),
+  };
+  const messages = {
+    create: jest.fn((row: Record<string, unknown>) => row),
+    save: jest
+      .fn()
+      .mockImplementation(async (row: Record<string, unknown>) => ({
+        ...row,
+        id: 'msg-1',
+        created_at: new Date('2026-12-13T00:00:00Z'),
+      })),
+    find: jest.fn().mockResolvedValue([]),
+  };
+  const rounds = opts.rounds ?? [{ promptTokens: 120, completionTokens: 30 }];
+  const provider = {
+    name: 'openai',
+    complete: jest.fn(),
+    stream: jest.fn().mockImplementation(async function* () {
+      // Each call is one round; only the last returns a plain answer.
+      const call = provider.stream.mock.calls.length - 1;
+      const last = call === rounds.length - 1;
+      yield { delta: last ? ANSWER : '' };
+      yield {
+        delta: '',
+        done: true,
+        model: opts.model ?? 'gpt-5.6-luna',
+        usage: rounds[call],
+        toolCalls: last
+          ? []
+          : [{ id: `call-${call}`, name: 'get_clinic_info', arguments: '{}' }],
+      };
+    }),
+  };
+  const managerQuery = jest.fn().mockResolvedValue([]);
+  const manager = { query: managerQuery, getRepository: () => messages };
+  const dataSource = {
+    // Knowledge-scope re-proof of the guest's chosen clinic.
+    query: jest.fn().mockResolvedValue([{ id: CLINIC }]),
+    transaction: jest.fn(async (cb: (m: unknown) => Promise<unknown>) => {
+      if (opts.failAfterProvider) throw new Error('persist failed');
+      return cb(manager);
+    }),
+  };
+  const usage = {
+    incrementIfWithinLimit: jest
+      .fn()
+      .mockResolvedValue({ applied: true, fundedBy: 'plan' }),
+    increment: jest.fn().mockResolvedValue(undefined),
+    release: jest.fn().mockResolvedValue(undefined),
+    settleCreditRemainder: jest.fn().mockResolvedValue(undefined),
+  };
+  const costRecord = jest
+    .fn()
+    .mockResolvedValue({ inserted: true, costMicrousd: 1n });
+  const rag = { retrieve: jest.fn().mockResolvedValue([]) };
+  const requests = {
+    claim: jest.fn().mockResolvedValue('CLAIMED'),
+    markProviderStarted: jest.fn().mockResolvedValue(undefined),
+    complete: jest.fn().mockResolvedValue(undefined),
+    completedResponse: jest.fn().mockResolvedValue(null),
+    fail: jest.fn().mockResolvedValue(undefined),
+  };
+  const principal = opts.guest
+    ? { id: 'guest-1', guest: true, permissions: [] }
+    : { id: 'staff-1', guest: false, permissions: [] };
+
+  const service = new AiExecutionService(
+    aiConversations as never,
+    messages as never,
+    rag as never,
+    { resolve: () => provider } as never,
+    dataSource as never,
+    usage as never,
+    {
+      execute: jest.fn().mockResolvedValue({ success: true, data: {} }),
+    } as never,
+    { getUser: () => principal, getCorrelationId: () => null } as never,
+    {} as never,
+    { record: jest.fn().mockResolvedValue(undefined) } as never,
+    { emit: jest.fn() } as never,
+    new AiPromptBudgetService(config),
+    {
+      quoteChat: () => ({
+        status: 'PRICED',
+        provider: 'openai',
+        requestedModel: 'gpt-5.6-luna',
+        executionMode: 'STANDARD',
+        costMicrousd: 1n,
+      }),
+      record: costRecord,
+    } as never,
+    requests as never,
+    { resolve: () => ({ model: 'gpt-5.6-luna' }) } as never,
+    {
+      resolve: jest.fn().mockResolvedValue({
+        executionMode: 'STANDARD',
+        residencyRequired: false,
+        region: null,
+      }),
+    } as never,
+    {
+      assertBillableActionAllowed: jest.fn().mockResolvedValue(undefined),
+    } as never,
+    { assertAccess: jest.fn().mockResolvedValue(undefined) } as never,
+    config,
+    { getTyped: jest.fn().mockResolvedValue(0.2) } as never,
+    { describeSelection: jest.fn().mockResolvedValue(null) } as never,
+    { findActiveForTurn: jest.fn().mockResolvedValue([]) } as never,
+  );
+
+  const transport = opts.channel === 'WHATSAPP' ? 'WHATSAPP' : 'WEBSOCKET';
+  const run = () =>
+    service.streamMessage(
+      conversationTenant,
+      CONVERSATION_ID,
+      { content: 'When do you open?', idempotencyKey: 'wamid.ABC' },
+      () => undefined,
+      undefined,
+      transport,
+    );
+
+  /** Tokens the plan meter of `tenant` ended up charged: reservations + settlements - releases. */
+  const meterCharged = (tenant: string) => {
+    const reserved = usage.incrementIfWithinLimit.mock.calls
+      .filter((c) => c[0] === tenant && c[1] === USAGE_METRIC.AI_TOKENS)
+      .reduce((s, c) => s + Number(c[2]), 0);
+    const added = usage.increment.mock.calls
+      .filter((c) => c[0] === tenant && c[1] === USAGE_METRIC.AI_TOKENS)
+      .reduce((s, c) => s + Number(c[2]), 0);
+    const released = usage.release.mock.calls
+      .filter((c) => c[0] === tenant && c[1] === USAGE_METRIC.AI_TOKENS)
+      .reduce((s, c) => s + Number(c[2]), 0);
+    return reserved + added - released;
+  };
+  /** Tokens on the ledger rows recorded for the turn (provider-reported or estimated). */
+  const ledgerRows = () =>
+    costRecord.mock.calls.map((c) => c[0] as Record<string, unknown>);
+  const ledgerTokens = () =>
+    ledgerRows().reduce(
+      (s, r) => s + Number(r.inputTokens ?? 0) + Number(r.outputTokens ?? 0),
+      0,
+    );
+
+  return {
+    run,
+    usage,
+    costRecord,
+    rag,
+    managerQuery,
+    meterCharged,
+    ledgerRows,
+    ledgerTokens,
+  };
+}
+
+describe('AiExecutionService: who pays for an AI turn', () => {
+  it('a public booking-assistant (guest) turn is PLATFORM-paid and never touches the clinic plan', async () => {
+    const h = build({ guest: true, channel: 'WEBSITE' });
+    await h.run();
+
+    // Attributed to the chosen clinic for the platform's per-clinic view ...
+    expect(h.ledgerRows().length).toBeGreaterThan(0);
+    for (const row of h.ledgerRows()) {
+      expect(row.tenantId).toBe(CLINIC);
+      // ... but paid by the platform, so no clinic screen or plan includes it.
+      expect(row.costOwner).toBe('PLATFORM');
+    }
+    // The retrieval embedding is platform-paid too, on the discovery tenant's meter.
+    expect(h.rag.retrieve.mock.calls[0][5]).toEqual(
+      expect.objectContaining({
+        quotaTenantId: DISCOVERY_TENANT,
+        costOwner: 'PLATFORM',
+      }),
+    );
+    // The clinic's plan meter is never reserved, settled or released.
+    expect(h.meterCharged(CLINIC)).toBe(0);
+    for (const fn of [
+      h.usage.incrementIfWithinLimit,
+      h.usage.increment,
+      h.usage.release,
+    ]) {
+      expect(fn.mock.calls.every((c) => c[0] !== CLINIC)).toBe(true);
+    }
+    // The platform's own meter carries the real usage.
+    expect(h.meterCharged(DISCOVERY_TENANT)).toBe(150);
+    // The monthly usage roll-up is keyed on the payer, not on the clinic.
+    const rollup = h.managerQuery.mock.calls.find((c) =>
+      String(c[0]).includes('ai_usage_logs'),
+    );
+    expect(rollup?.[1]?.[0]).toBe(DISCOVERY_TENANT);
+  });
+
+  it.each([
+    ['WhatsApp', 'WHATSAPP'],
+    ['dashboard', 'DASHBOARD'],
+  ] as const)(
+    'a %s turn is CLINIC-paid and charges the clinic plan exactly what the ledger records',
+    async (_l, channel) => {
+      const h = build({ guest: false, channel });
+      await h.run();
+
+      for (const row of h.ledgerRows()) {
+        expect(row.tenantId).toBe(CLINIC);
+        expect(row.costOwner).toBe('CLINIC');
+      }
+      expect(h.ledgerTokens()).toBe(150);
+      expect(h.meterCharged(CLINIC)).toBe(150);
+      expect(h.rag.retrieve.mock.calls[0][5]).toEqual(
+        expect.objectContaining({ costOwner: 'CLINIC' }),
+      );
+    },
+  );
+
+  it('a multi-round (tool loop) WhatsApp turn records one ledger row per round and meters their sum once', async () => {
+    const h = build({
+      guest: false,
+      channel: 'WHATSAPP',
+      rounds: [
+        { promptTokens: 200, completionTokens: 20 },
+        { promptTokens: 260, completionTokens: 40 },
+      ],
+    });
+    await h.run();
+
+    const chatRows = h.ledgerRows().filter((r) => r.requestKind === 'CHAT');
+    expect(chatRows.map((r) => r.idempotencyKey)).toEqual([
+      'wamid.ABC:chat:0',
+      'wamid.ABC:chat:1',
+    ]);
+    expect(h.ledgerTokens()).toBe(520);
+    expect(h.meterCharged(CLINIC)).toBe(520);
+  });
+
+  it('a turn that fails after the provider billed rounds settles the meter to those rounds, not to zero', async () => {
+    const h = build({
+      guest: false,
+      channel: 'WHATSAPP',
+      rounds: [{ promptTokens: 300, completionTokens: 50 }],
+      failAfterProvider: true,
+    });
+    await expect(h.run()).rejects.toBeDefined();
+
+    const provider = h.ledgerRows().filter((r) => r.success === true);
+    expect(
+      provider.reduce(
+        (s, r) => s + Number(r.inputTokens) + Number(r.outputTokens),
+        0,
+      ),
+    ).toBe(350);
+    // Meter == what the provider reported for this clinic. It used to be released to 0.
+    expect(h.meterCharged(CLINIC)).toBe(350);
+    // The failure marker row is the clinic's too, and carries no tokens.
+    const failure = h
+      .ledgerRows()
+      .find((r) => r.errorCode === 'UNKNOWN_PROVIDER_OUTCOME');
+    expect(failure).toEqual(expect.objectContaining({ costOwner: 'CLINIC' }));
+    expect(failure?.inputTokens ?? 0).toBe(0);
+  });
+
+  it('a stream with no usage chunk is metered on the estimate AND recorded on the ledger as estimated', async () => {
+    const h = build({ guest: false, channel: 'WHATSAPP', rounds: [undefined] });
+    await h.run();
+
+    const estimated = h.ledgerRows().filter((r) => r.usageEstimated === true);
+    expect(estimated).toHaveLength(1);
+    expect(estimated[0]).toEqual(
+      expect.objectContaining({
+        idempotencyKey: 'wamid.ABC:chat:estimated',
+        toolLoopIndex: 0,
+        costOwner: 'CLINIC',
+        errorCode: 'USAGE_ESTIMATED',
+        quote: expect.objectContaining({
+          status: 'UNPRICED',
+          costMicrousd: null,
+        }),
+      }),
+    );
+    // The meter and the ledger agree on the estimated figure.
+    expect(h.ledgerTokens()).toBeGreaterThan(0);
+    expect(h.meterCharged(CLINIC)).toBe(h.ledgerTokens());
+  });
+});

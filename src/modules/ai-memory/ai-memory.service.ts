@@ -10,6 +10,13 @@ import type { AiEmbeddingProvider } from '../ai/providers/ai-provider.interface'
 import { AiMemoryVectorService } from './ai-memory-vector.service';
 import { RememberDto, RecallDto, MemoryFilterDto } from './dto/memory.dto';
 import { parsePlatformInstant } from '../scheduling/timezone.util';
+import { AI_COST_OWNER, AiCostOwner } from '../ai/cost/ai-usage-ledger';
+
+/** Who pays for a memory's embedding when it is not the tenant the memory is written to. */
+interface MemoryEmbeddingBilling {
+  quotaTenantId?: string;
+  costOwner?: AiCostOwner;
+}
 
 export interface RecalledMemory {
   id: string;
@@ -42,7 +49,12 @@ export class AiMemoryService {
   ) {}
 
   /** Persist a memory + (best-effort) its embedding. Only store what matters. */
-  async remember(tenantId: string, dto: RememberDto): Promise<AiMemory> {
+  async remember(
+    tenantId: string,
+    dto: RememberDto,
+    /** Who pays for the memory's embedding; internal callers only (see `summarizeConversation`). */
+    billing: MemoryEmbeddingBilling = {},
+  ): Promise<AiMemory> {
     const memory = await this.memories.save(
       this.memories.create({
         tenant: { id: tenantId } as Tenant,
@@ -55,7 +67,7 @@ export class AiMemoryService {
         expires_at: dto.expiresAt ? parsePlatformInstant(dto.expiresAt) : undefined,
       }),
     );
-    await this.embedMemory(tenantId, memory).catch((err) =>
+    await this.embedMemory(tenantId, memory, billing).catch((err) =>
       this.logger.warn(`memory embed failed (${memory.id}): ${(err as Error).message}`),
     );
     return memory;
@@ -159,22 +171,40 @@ export class AiMemoryService {
       .map((r: { content: string }) => r.content)
       .join(' · ')
       .slice(0, 1000);
-    return this.remember(tenantId, {
-      type: 'summary',
-      content: `Conversation summary: ${summary}`,
-      importance: 2,
-      aiConversationId,
-      customerId,
-    });
+    // A guest conversion reads from the guest-discovery tenant and writes into
+    // the clinic. The summary is a by-product of the PUBLIC booking assistant,
+    // which the platform pays for, so its embedding is charged to the discovery
+    // tenant's meter and recorded as PLATFORM, never to the clinic's plan.
+    const billing: MemoryEmbeddingBilling =
+      sourceTenantId !== tenantId
+        ? { quotaTenantId: sourceTenantId, costOwner: AI_COST_OWNER.PLATFORM }
+        : {};
+    return this.remember(
+      tenantId,
+      {
+        type: 'summary',
+        content: `Conversation summary: ${summary}`,
+        importance: 2,
+        aiConversationId,
+        customerId,
+      },
+      billing,
+    );
   }
 
   // ──────────────────────────── Private helpers ──────────────────────────── //
 
-  private async embedMemory(tenantId: string, memory: AiMemory): Promise<void> {
+  private async embedMemory(
+    tenantId: string,
+    memory: AiMemory,
+    billing: MemoryEmbeddingBilling = {},
+  ): Promise<void> {
     if (!this.embedder.isConfigured() || !this.vector.isAvailable()) return;
     const { vectors } = await this.embedder.embed(tenantId, [memory.content], {
       kind: 'MEMORY', feature: 'memory_write', route: 'ai.memory.remember', channel: 'INTERNAL',
       idempotencyKey: `memory:${tenantId}:${memory.id}`,
+      ...(billing.quotaTenantId ? { quotaTenantId: billing.quotaTenantId } : {}),
+      ...(billing.costOwner ? { costOwner: billing.costOwner } : {}),
     });
     const vec = vectors[0];
     if (vec) await this.vector.upsert(memory.id, tenantId, vec, memory.customer_id);

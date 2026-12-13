@@ -9,6 +9,7 @@ import type { AiEmbeddingProvider } from './providers/ai-provider.interface';
 import { PgVectorBootstrapService } from './rag/pgvector-bootstrap.service';
 import { AI_KB_EMBEDDINGS_TABLE, toSqlVector } from './rag/pgvector.util';
 import { KnowledgeContentCipher } from './knowledge/knowledge-content-cipher.service';
+import type { AiCostOwner } from './cost/ai-usage-ledger';
 
 export interface RetrievedChunk {
   id: string;
@@ -72,6 +73,8 @@ export class AiRagService {
       idempotencyKey?: string;
       /** See `AiEmbeddingContext.quotaTenantId`. */
       quotaTenantId?: string;
+      /** See `AiEmbeddingContext.costOwner`. */
+      costOwner?: AiCostOwner;
     },
   ): Promise<RetrievedChunk[]> {
     const topK = Math.max(1, Math.min(20, limit ?? Number(this.config.get<number>('RAG_TOP_K', 5))));
@@ -143,6 +146,7 @@ export class AiRagService {
       aiConversationId?: string;
       idempotencyKey?: string;
       quotaTenantId?: string;
+      costOwner?: AiCostOwner;
     },
   ): Promise<{ chunks: RetrievedChunk[]; hadCandidates: boolean }> {
     const embedStart = Date.now();
@@ -152,6 +156,7 @@ export class AiRagService {
       aiConversationId: attribution?.aiConversationId,
       idempotencyKey: attribution?.idempotencyKey ? `${attribution.idempotencyKey}:rag` : undefined,
       ...(attribution?.quotaTenantId ? { quotaTenantId: attribution.quotaTenantId } : {}),
+      ...(attribution?.costOwner ? { costOwner: attribution.costOwner } : {}),
     });
     const { vectors } = embedding;
     if (timing) timing.embeddingMs = Date.now() - embedStart;

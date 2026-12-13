@@ -1,4 +1,4 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOkResponse,
@@ -7,6 +7,7 @@ import {
 } from '@nestjs/swagger';
 
 import { AiMonitoringService } from './ai-monitoring.service';
+import { AiReconciliationQueryDto } from './dto/ai-reconciliation-query.dto';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { ROLE } from '../../rbac/rbac.constants';
@@ -27,12 +28,23 @@ export class PlatformAiMonitoringController {
   @ApiOperation({
     summary: 'Platform-wide AI monitoring snapshot (super-admin)',
     description:
-      'Requests, tokens (prompt/completion), cost, conversations (status/channel/active), handover rate, AI queue depth, provider config, and top tenants by tokens/cost — from ai_usage_logs / ai_cost_logs / ai_conversations / handover_requests + the AI queue. Metrics with no schema support (latency, streaming, per-model, revenue) are listed under `notTracked`.',
+      'Requests, tokens (prompt/cached/completion/embedding) and cost from the AI usage ledger (ai_cost_entries), split by who pays (`attribution`: clinic plans vs the platform-paid booking assistant and internal tools), booking-assistant usage per chosen clinic, conversations, handover rate, AI queue depth, provider config, and top clinics by their own (clinic-paid) tokens/cost. Metrics with no schema support are listed under `notTracked`.',
   })
   @ApiOkResponse({ description: 'AI monitoring snapshot.' })
   @Get('overview')
   overview() {
     return this.monitoring.overview();
+  }
+
+  @ApiOperation({
+    summary: 'Ledger vs provider dashboard reconciliation (super-admin)',
+    description:
+      'The AI usage ledger cut the way the provider dashboard cuts it: a UTC window, per provider/model/request kind/cost owner and per UTC day, with input (cached included), cached, output and embedding tokens kept apart, estimated and retry-uncertain rows listed separately. Also lists clinics whose plan meter differs from their clinic-paid ledger tokens for the current plan month. Read-only; no content, no keys.',
+  })
+  @ApiOkResponse({ description: 'Reconciliation report.' })
+  @Get('reconciliation')
+  reconciliation(@Query() query: AiReconciliationQueryDto) {
+    return this.monitoring.reconciliation(query.from, query.to);
   }
 
   @ApiOperation({

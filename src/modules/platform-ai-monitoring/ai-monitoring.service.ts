@@ -5,6 +5,17 @@ import { DataSource } from 'typeorm';
 import { QueueService } from '../../queue/queue.service';
 import { QUEUE } from '../../queue/queue.constants';
 import { currentPeriodMonth } from '../ai/ai.constants';
+import { platformMonthStartUtc } from '../scheduling/timezone.util';
+import { monthlyUsagePerClinic } from '../subscription-billing/usage-rollup';
+import { GUEST_DISCOVERY_TENANT_SLUG } from '../../common/tenancy/system-tenants';
+import {
+  AI_COST_OWNER,
+  LEDGER_CATEGORY_SQL,
+  LEDGER_CLINIC_SQL,
+  LEDGER_TOKENS_SQL,
+  LEDGER_TURN_SQL,
+  PLATFORM_INTERNAL_FEATURES,
+} from '../ai/cost/ai-usage-ledger';
 import { SystemSettingService } from '../platform/system-setting.service';
 import { SettingKey } from '../platform/settings.registry';
 import {
@@ -17,6 +28,10 @@ const n = (v: unknown): number => {
   const x = Number(v);
   return Number.isFinite(x) ? x : 0;
 };
+
+/** `LEDGER_TOKENS_SQL` with its columns qualified by a table alias, for joins. */
+const prefixed = (alias: string) =>
+  LEDGER_TOKENS_SQL.replace(/(\w+_tokens)/g, `${alias}.$1`);
 
 /**
  * Super-admin AI monitoring (Feature 10). Read-only, CROSS-TENANT aggregation over
@@ -104,22 +119,56 @@ export class AiMonitoringService {
   async overview() {
     const period = currentPeriodMonth();
 
+    // Tokens, requests and spend come from the usage LEDGER (`ai_cost_entries`):
+    // one row per provider call with the provider's own reported usage. That is
+    // the source the clinic screens and the plan meter use. The monthly roll-ups
+    // (`ai_usage_logs`, `ai_cost_logs`) used to feed this card. They mixed
+    // sources: tokens came from one table and prompt/completion from another, so
+    // `total` never equalled prompt+completion. They also counted the public
+    // booking assistant as the chosen clinic's usage.
+    const monthStart = platformMonthStartUtc();
     const [usage] = await this.dataSource.query(
-      `SELECT COALESCE(SUM(total_requests),0)::bigint AS requests,
-              COALESCE(SUM(total_tokens),0)::bigint AS tokens,
-              COALESCE(SUM(total_requests) FILTER (WHERE period_month = $1),0)::bigint AS requests_period,
-              COALESCE(SUM(total_tokens) FILTER (WHERE period_month = $1),0)::bigint AS tokens_period
-         FROM ai_usage_logs`,
-      [period],
-    );
-    const [cost] = await this.dataSource.query(
-      `SELECT COALESCE(SUM(input_tokens),0)::bigint AS input,
+      `SELECT COUNT(*) FILTER (WHERE ${LEDGER_TURN_SQL})::bigint AS requests,
+              COUNT(*) FILTER (WHERE ${LEDGER_TURN_SQL} AND created_at >= $1)::bigint AS requests_period,
+              COALESCE(SUM(${LEDGER_TOKENS_SQL}),0)::bigint AS tokens,
+              COALESCE(SUM(${LEDGER_TOKENS_SQL}) FILTER (WHERE created_at >= $1),0)::bigint AS tokens_period,
+              COALESCE(SUM(input_tokens),0)::bigint AS input,
+              COALESCE(SUM(cached_input_tokens),0)::bigint AS cached,
               COALESCE(SUM(output_tokens),0)::bigint AS output,
-              COALESCE(SUM(total_cost_usd),0) AS cost,
-              COALESCE(SUM(total_cost_usd) FILTER (WHERE period_month = $1),0) AS cost_period
-         FROM ai_cost_logs`,
-      [period],
+              COALESCE(SUM(embedding_tokens),0)::bigint AS embedding,
+              COALESCE(SUM(cost_microusd),0)::bigint AS cost_micro,
+              COALESCE(SUM(cost_microusd) FILTER (WHERE created_at >= $1),0)::bigint AS cost_micro_period
+         FROM ai_cost_entries`,
+      [monthStart],
     );
+    const cost = {
+      cost: n(usage?.cost_micro) / 1_000_000,
+      cost_period: n(usage?.cost_micro_period) / 1_000_000,
+    };
+
+    // Who pays, by category. A clinic is only ever shown CLINIC rows; this is
+    // where the platform sees its own share (booking assistant, internal tools).
+    const attributionRows = await this.dataSource.query(
+      `SELECT cost_owner, ${LEDGER_CATEGORY_SQL} AS category,
+              COALESCE(SUM(${LEDGER_TOKENS_SQL}),0)::bigint AS tokens,
+              COALESCE(SUM(${LEDGER_TOKENS_SQL}) FILTER (WHERE created_at >= $1),0)::bigint AS tokens_period,
+              COUNT(*) FILTER (WHERE ${LEDGER_TURN_SQL})::bigint AS requests,
+              COALESCE(SUM(cost_microusd),0)::bigint AS cost_micro,
+              COALESCE(SUM(cost_microusd) FILTER (WHERE created_at >= $1),0)::bigint AS cost_micro_period
+         FROM ai_cost_entries GROUP BY 1, 2 ORDER BY 3 DESC`,
+      [monthStart],
+    );
+    const attribution = (attributionRows as Array<Record<string, unknown>>).map((r) => ({
+      costOwner: r.cost_owner as string,
+      category: r.category as string,
+      tokens: n(r.tokens),
+      tokensThisPeriod: n(r.tokens_period),
+      requests: n(r.requests),
+      costUsd: +(n(r.cost_micro) / 1_000_000).toFixed(6),
+      costThisPeriodUsd: +(n(r.cost_micro_period) / 1_000_000).toFixed(6),
+    }));
+    const ownerTotal = (owner: string, key: 'tokens' | 'tokensThisPeriod' | 'costUsd' | 'costThisPeriodUsd') =>
+      +attribution.filter((a) => a.costOwner === owner).reduce((sum, a) => sum + a[key], 0).toFixed(6);
 
     const convByStatus = await this.dataSource.query(
       `SELECT status, COUNT(*)::int AS count FROM ai_conversations GROUP BY status`,
@@ -142,15 +191,33 @@ export class AiMonitoringService {
     }
     const activeSessions = byStatus['ACTIVE'] ?? 0;
 
+    // Clinic rankings use CLINIC-paid rows only: what each clinic consumed of its
+    // own plan. The booking assistant has its own per-clinic list below.
     const topByTokens = await this.dataSource.query(
-      `SELECT t.id, t.name, COALESCE(SUM(u.total_tokens),0)::bigint AS tokens, COALESCE(SUM(u.total_requests),0)::bigint AS requests
-         FROM ai_usage_logs u JOIN tenants t ON t.id = u."tenantId" AND t.deleted_at IS NULL
+      `SELECT t.id, t.name, COALESCE(SUM(${prefixed('e')}),0)::bigint AS tokens,
+              COUNT(*) FILTER (WHERE e.request_kind = 'CHAT' AND e.tool_loop_index = 0 AND e.success)::bigint AS requests
+         FROM ai_cost_entries e JOIN tenants t ON t.id = e.tenant_id AND t.deleted_at IS NULL
+        WHERE e.${LEDGER_CLINIC_SQL}
         GROUP BY t.id, t.name ORDER BY tokens DESC LIMIT 10`,
     );
     const topByCost = await this.dataSource.query(
-      `SELECT t.id, t.name, COALESCE(SUM(c.total_cost_usd),0) AS cost
-         FROM ai_cost_logs c JOIN tenants t ON t.id = c."tenantId" AND t.deleted_at IS NULL
+      `SELECT t.id, t.name, COALESCE(SUM(e.cost_microusd),0)::numeric / 1000000 AS cost,
+              COUNT(*) FILTER (WHERE e.request_kind = 'CHAT' AND e.tool_loop_index = 0 AND e.success)::int AS requests
+         FROM ai_cost_entries e JOIN tenants t ON t.id = e.tenant_id AND t.deleted_at IS NULL
+        WHERE e.${LEDGER_CLINIC_SQL}
         GROUP BY t.id, t.name ORDER BY cost DESC LIMIT 10`,
+    );
+    // Platform-paid booking-assistant usage, by the clinic each visitor chose
+    // (F-20's attribution). "Guest discovery" is usage before a clinic was chosen.
+    const bookingByClinic = await this.dataSource.query(
+      `SELECT t.id, t.name, t.slug,
+              COALESCE(SUM(${prefixed('e')}),0)::bigint AS tokens,
+              COUNT(*) FILTER (WHERE e.request_kind = 'CHAT' AND e.tool_loop_index = 0 AND e.success)::bigint AS requests,
+              COALESCE(SUM(e.cost_microusd),0)::numeric / 1000000 AS cost
+         FROM ai_cost_entries e JOIN tenants t ON t.id = e.tenant_id
+        WHERE e.cost_owner = '${AI_COST_OWNER.PLATFORM}'
+          AND e.feature NOT IN (${PLATFORM_INTERNAL_FEATURES.map((f) => `'${f}'`).join(', ')})
+        GROUP BY t.id, t.name, t.slug ORDER BY tokens DESC LIMIT 10`,
     );
 
     const queueCounts = await this.queues.queueCounts().catch(() => ({}));
@@ -174,15 +241,16 @@ export class AiMonitoringService {
          COALESCE(sum(total_latency_ms), 0)::bigint AS total_latency_ms_sum
        FROM ai_execution_metrics`,
     );
+    // Spend by model and by clinic from the ledger, not from the per-turn
+    // telemetry rows (`ai_execution_metrics`): telemetry has no embeddings and no
+    // owner, and its cost is null for any turn with one unpriced round.
     const costByModel = await this.dataSource.query(
-      `SELECT model, count(*)::int AS requests, COALESCE(sum(total_tokens),0)::bigint AS tokens, COALESCE(sum(cost_usd),0) AS cost_usd
-         FROM ai_execution_metrics GROUP BY model ORDER BY cost_usd DESC LIMIT 10`,
+      `SELECT model, COUNT(*) FILTER (WHERE ${LEDGER_TURN_SQL} OR request_kind = 'EMBEDDING')::int AS requests,
+              COALESCE(SUM(${LEDGER_TOKENS_SQL}),0)::bigint AS tokens,
+              COALESCE(SUM(cost_microusd),0)::numeric / 1000000 AS cost_usd
+         FROM ai_cost_entries GROUP BY model ORDER BY cost_usd DESC LIMIT 10`,
     );
-    const costPerTenant = await this.dataSource.query(
-      `SELECT t.id, t.name, COALESCE(sum(m.cost_usd),0) AS cost_usd, count(*)::int AS requests
-         FROM ai_execution_metrics m JOIN tenants t ON t.id = m."tenantId" AND t.deleted_at IS NULL
-        GROUP BY t.id, t.name ORDER BY cost_usd DESC LIMIT 10`,
-    );
+    const costPerTenant = topByCost.map((r: Record<string, unknown>) => ({ ...r, cost_usd: r.cost }));
 
     const execRequests = n(execAgg?.n);
     const execCompletionTokens = n(execAgg?.completion_tokens);
@@ -198,15 +266,49 @@ export class AiMonitoringService {
         thisPeriod: n(usage?.requests_period),
       },
       tokens: {
+        // prompt + completion + embedding, every owner. `promptTokens` includes
+        // `cachedInputTokens` (the provider reports cached reads inside prompt).
         total: n(usage?.tokens),
         thisPeriod: n(usage?.tokens_period),
-        promptTokens: n(cost?.input),
-        completionTokens: n(cost?.output),
+        promptTokens: n(usage?.input),
+        cachedInputTokens: n(usage?.cached),
+        completionTokens: n(usage?.output),
+        embeddingTokens: n(usage?.embedding),
       },
       cost: {
         totalUsd: +n(cost?.cost).toFixed(6),
         thisPeriodUsd: +n(cost?.cost_period).toFixed(6),
       },
+      /**
+       * Who pays. `clinic` is what clinics consumed of their own plans (the sum of
+       * every clinic's own AI usage screen); `platform` is ZiyaraTech's share: the
+       * public booking assistant and internal tools. `thisPeriod` is the plan
+       * month in platform time (Asia/Riyadh); for a like-for-like comparison with
+       * the provider's dashboard (UTC days) use `GET reconciliation`.
+       */
+      attribution: {
+        clinic: {
+          tokens: ownerTotal(AI_COST_OWNER.CLINIC, 'tokens'),
+          tokensThisPeriod: ownerTotal(AI_COST_OWNER.CLINIC, 'tokensThisPeriod'),
+          costUsd: ownerTotal(AI_COST_OWNER.CLINIC, 'costUsd'),
+          costThisPeriodUsd: ownerTotal(AI_COST_OWNER.CLINIC, 'costThisPeriodUsd'),
+        },
+        platform: {
+          tokens: ownerTotal(AI_COST_OWNER.PLATFORM, 'tokens'),
+          tokensThisPeriod: ownerTotal(AI_COST_OWNER.PLATFORM, 'tokensThisPeriod'),
+          costUsd: ownerTotal(AI_COST_OWNER.PLATFORM, 'costUsd'),
+          costThisPeriodUsd: ownerTotal(AI_COST_OWNER.PLATFORM, 'costThisPeriodUsd'),
+        },
+        byCategory: attribution,
+      },
+      bookingChatbotByClinic: (bookingByClinic as Array<Record<string, unknown>>).map((r) => ({
+        tenantId: r.id as string,
+        tenantName: r.slug === GUEST_DISCOVERY_TENANT_SLUG ? null : (r.name as string),
+        beforeClinicChosen: r.slug === GUEST_DISCOVERY_TENANT_SLUG,
+        tokens: n(r.tokens),
+        requests: n(r.requests),
+        costUsd: +n(r.cost).toFixed(6),
+      })),
       conversations: {
         total: totalConversations,
         byStatus,
@@ -270,6 +372,139 @@ export class AiMonitoringService {
       },
       notTracked: ['bookingsCreatedByAi', 'revenueGeneratedByAi'],
       collectedAt: new Date().toISOString(),
+    };
+  }
+
+  /**
+   * Like-for-like comparison with the AI provider's own usage dashboard, and a
+   * check that each clinic's plan meter matches its ledger.
+   *
+   * WHY. The provider's dashboard counts by UTC day, per API project, per model,
+   * and reports embeddings as their own model. Our screens count by plan month in
+   * platform time (Asia/Riyadh, UTC+3) and add embeddings into one "tokens"
+   * figure. Putting a platform-month total next to a UTC-month total, or a total
+   * that includes embeddings next to the chat model's line, makes our number
+   * look higher even when every row is right. This returns the ledger cut exactly
+   * as the provider cuts it: UTC window, per model, per request kind, per UTC day,
+   * with input (including cached), cached, output and embedding tokens kept apart.
+   *
+   * What the provider bills but the ledger cannot know is listed separately:
+   * rounds that were retried inside one call (`retryUncertainRows`), turns whose
+   * provider outcome is unknown (`unknownOutcomeRows`), and estimated rows (the
+   * provider sent no usage, so the tokens are our estimate).
+   *
+   * `quotaDrift` compares, for the current plan month, each clinic's plan meter
+   * (`subscription_usage.ai_tokens_used`, the figure that admits or refuses a
+   * turn) with the CLINIC-paid ledger tokens for the same month. They are settled
+   * to the same numbers, so a gap means a reservation that was never settled
+   * (process killed mid-turn), a turn spanning midnight at month end, or usage
+   * recorded before the ledger existed.
+   */
+  async reconciliation(fromIso?: string, toIso?: string) {
+    const now = new Date();
+    const from = fromIso
+      ? new Date(fromIso)
+      : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const to = toIso ? new Date(toIso) : now;
+    const window = [from, to];
+
+    const byModel = await this.dataSource.query(
+      `SELECT provider, model, request_kind, cost_owner,
+              COUNT(*) FILTER (WHERE success AND NOT usage_estimated)::int AS provider_reported_rows,
+              COALESCE(SUM(input_tokens) FILTER (WHERE NOT usage_estimated),0)::bigint AS input_tokens,
+              COALESCE(SUM(cached_input_tokens) FILTER (WHERE NOT usage_estimated),0)::bigint AS cached_input_tokens,
+              COALESCE(SUM(output_tokens) FILTER (WHERE NOT usage_estimated),0)::bigint AS output_tokens,
+              COALESCE(SUM(embedding_tokens) FILTER (WHERE NOT usage_estimated),0)::bigint AS embedding_tokens,
+              COALESCE(SUM(${LEDGER_TOKENS_SQL}) FILTER (WHERE usage_estimated),0)::bigint AS estimated_tokens,
+              COUNT(*) FILTER (WHERE usage_estimated)::int AS estimated_rows,
+              COUNT(*) FILTER (WHERE error_code = 'RETRY_USAGE_UNKNOWN')::int AS retry_uncertain_rows,
+              COUNT(*) FILTER (WHERE error_code = 'UNKNOWN_PROVIDER_OUTCOME')::int AS unknown_outcome_rows,
+              COALESCE(SUM(cost_microusd),0)::bigint AS cost_microusd
+         FROM ai_cost_entries
+        WHERE created_at >= $1 AND created_at < $2
+        GROUP BY provider, model, request_kind, cost_owner
+        ORDER BY model, request_kind, cost_owner`,
+      window,
+    );
+    const byDay = await this.dataSource.query(
+      `SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, model, request_kind,
+              COALESCE(SUM(input_tokens) FILTER (WHERE NOT usage_estimated),0)::bigint AS input_tokens,
+              COALESCE(SUM(output_tokens) FILTER (WHERE NOT usage_estimated),0)::bigint AS output_tokens,
+              COALESCE(SUM(embedding_tokens) FILTER (WHERE NOT usage_estimated),0)::bigint AS embedding_tokens,
+              COUNT(*) FILTER (WHERE success AND NOT usage_estimated)::int AS provider_reported_rows
+         FROM ai_cost_entries
+        WHERE created_at >= $1 AND created_at < $2
+        GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`,
+      window,
+    );
+
+    const period = currentPeriodMonth();
+    const drift = await this.dataSource.query(
+      `WITH meter AS (
+         SELECT tenant_id, ai_tokens_used::bigint AS meter_tokens
+           FROM ${monthlyUsagePerClinic('$1')} m
+       ), ledger AS (
+         -- text, to join the meter's varchar tenant_id
+         SELECT tenant_id::text AS tenant_id, COALESCE(SUM(${LEDGER_TOKENS_SQL}),0)::bigint AS ledger_tokens
+           FROM ai_cost_entries
+          WHERE ${LEDGER_CLINIC_SQL} AND created_at >= $2
+          GROUP BY tenant_id
+       )
+       SELECT t.id, t.name,
+              COALESCE(meter.meter_tokens,0) AS meter_tokens,
+              COALESCE(ledger.ledger_tokens,0) AS ledger_tokens
+         FROM meter FULL OUTER JOIN ledger ON ledger.tenant_id = meter.tenant_id
+         JOIN tenants t ON t.id::text = COALESCE(meter.tenant_id, ledger.tenant_id)
+        WHERE t.slug <> $3
+          AND COALESCE(meter.meter_tokens,0) <> COALESCE(ledger.ledger_tokens,0)
+        ORDER BY abs(COALESCE(meter.meter_tokens,0) - COALESCE(ledger.ledger_tokens,0)) DESC
+        LIMIT 50`,
+      [period, platformMonthStartUtc(), GUEST_DISCOVERY_TENANT_SLUG],
+    );
+
+    return {
+      window: { from: from.toISOString(), to: to.toISOString(), timezone: 'UTC' },
+      byModel: (byModel as Array<Record<string, unknown>>).map((r) => ({
+        provider: r.provider as string,
+        model: r.model as string,
+        requestKind: r.request_kind as string,
+        costOwner: r.cost_owner as string,
+        providerReportedRows: n(r.provider_reported_rows),
+        inputTokens: n(r.input_tokens),
+        cachedInputTokens: n(r.cached_input_tokens),
+        outputTokens: n(r.output_tokens),
+        embeddingTokens: n(r.embedding_tokens),
+        estimatedTokens: n(r.estimated_tokens),
+        estimatedRows: n(r.estimated_rows),
+        retryUncertainRows: n(r.retry_uncertain_rows),
+        unknownOutcomeRows: n(r.unknown_outcome_rows),
+        costUsd: +(n(r.cost_microusd) / 1_000_000).toFixed(6),
+      })),
+      byDay: (byDay as Array<Record<string, unknown>>).map((r) => ({
+        day: r.day as string,
+        model: r.model as string,
+        requestKind: r.request_kind as string,
+        inputTokens: n(r.input_tokens),
+        outputTokens: n(r.output_tokens),
+        embeddingTokens: n(r.embedding_tokens),
+        providerReportedRows: n(r.provider_reported_rows),
+      })),
+      quotaDrift: {
+        periodMonth: period,
+        clinics: (drift as Array<Record<string, unknown>>).map((r) => ({
+          tenantId: r.id as string,
+          tenantName: r.name as string,
+          meterTokens: n(r.meter_tokens),
+          ledgerTokens: n(r.ledger_tokens),
+          difference: n(r.meter_tokens) - n(r.ledger_tokens),
+        })),
+      },
+      notes: [
+        'Compare inputTokens/outputTokens per chat model with the provider dashboard for the same UTC days, the same API project and the same model; compare embeddingTokens with the embedding model line, not with the chat total.',
+        'inputTokens already include cachedInputTokens (the provider reports cached reads inside the prompt count).',
+        'The provider also bills every non-production environment that uses the same API key or project; the ledger of this environment does not contain those calls.',
+        'retryUncertainRows and unknownOutcomeRows mark calls the provider may have billed without reporting usage back.',
+      ],
     };
   }
 

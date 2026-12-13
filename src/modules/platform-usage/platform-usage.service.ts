@@ -1,4 +1,9 @@
 import { monthlyUsagePerClinic } from '../subscription-billing/usage-rollup';
+import {
+  LEDGER_CATEGORY_SQL,
+  LEDGER_CLINIC_SQL,
+  LEDGER_TOKENS_SQL,
+} from '../ai/cost/ai-usage-ledger';
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
@@ -913,7 +918,14 @@ export class PlatformUsageService {
     ] = await Promise.all([
       topConsumers(LIVE_STORAGE_OBJECTS, 'COALESCE(SUM(x.size_bytes),0)'),
       topConsumers('api_logs', 'COUNT(*)', '', `WHERE x.created_at >= now() - interval '30 days'`),
-      topConsumers('ai_usage_logs', 'COALESCE(SUM(x.total_tokens),0)'),
+      // The clinic's own AI usage (CLINIC-paid ledger rows): never the platform's
+      // booking assistant, which used to rank whichever clinic visitors chose.
+      this.dataSource.query(
+        `SELECT t.id, t.name, COALESCE(SUM(${LEDGER_TOKENS_SQL.replace(/(\w+_tokens)/g, 'x.$1')}),0) AS value
+           FROM ai_cost_entries x JOIN tenants t ON t.id = x.tenant_id AND t.deleted_at IS NULL
+          WHERE x.${LEDGER_CLINIC_SQL}
+          GROUP BY t.id, t.name ORDER BY value DESC LIMIT 10`,
+      ),
       this.dataSource.query(
         `SELECT t.id, t.name, MAX(a.created_at) AS last_activity
            FROM tenants t LEFT JOIN api_logs a ON a."tenantId" = t.id
@@ -1113,7 +1125,14 @@ export class PlatformUsageService {
 
   /** High-volume activity metrics shown per-period (not lifetime totals). */
   private isPeriodScoped(key: string): boolean {
-    return key === 'apiCalls' || key === 'whatsappMessages' || key === 'emails';
+    return (
+      key === 'apiCalls' ||
+      key === 'whatsappMessages' ||
+      key === 'emails' ||
+      // Was a `period_month` roll-up (scoped by period); now the ledger's
+      // timestamped rows, so it is scoped to the plan month here instead.
+      key === 'aiRequests'
+    );
   }
 
   // ───────────────────────────── Drill-down ───────────────────────────────
@@ -1326,6 +1345,8 @@ export class PlatformUsageService {
       uploadedFiles: { expr: 'doc_type', measure: 'COALESCE(SUM(size_bytes),0)' },
       payments: { expr: 'status' },
       appointments: { expr: 'status' },
+      aiTokens: { expr: LEDGER_CATEGORY_SQL, measure: `COALESCE(SUM(${LEDGER_TOKENS_SQL}),0)` },
+      aiRequests: { expr: LEDGER_CATEGORY_SQL },
       emails: { expr: 'status' },
       transactions: { expr: 'status' },
       invoices: { expr: 'status' },

@@ -248,6 +248,34 @@ describe('AiBatchService', () => {
       );
     });
 
+    function withUsage(ctx: ReturnType<typeof terminal>) {
+      const usage = { increment: jest.fn().mockResolvedValue(undefined) };
+      const service = new AiBatchService(
+        ctx.jobs as never, ctx.items as never, ctx.provider as never, ctx.ingestion as never,
+        ctx.residency as never, ctx.costs as never, ctx.dataSource as never,
+        { get: jest.fn((_k: string, d: unknown) => d) } as never, ctx.emitter as never,
+        usage as never,
+      );
+      return { service, usage };
+    }
+
+    it('charges the clinic plan meter for collected embeddings, once, inside the ledger transaction', async () => {
+      const ctx = terminal();
+      const { service, usage } = withUsage(ctx);
+      await service.pollJob('job-1');
+      // Same tokens the ledger row carries, same transaction manager.
+      expect(usage.increment).toHaveBeenCalledTimes(1);
+      expect(usage.increment).toHaveBeenCalledWith('t1', 'AI_TOKENS', 3, ctx.manager);
+    });
+
+    it('a replayed collection (ledger row already recorded) charges the meter nothing', async () => {
+      const ctx = terminal();
+      ctx.costs.recordInTransaction.mockResolvedValue({ inserted: false });
+      const { service, usage } = withUsage(ctx);
+      await service.pollJob('job-1');
+      expect(usage.increment).not.toHaveBeenCalled();
+    });
+
     it('emits AiBatchCompletedEvent with the completed/failed split', async () => {
       const { service, emitter } = terminal();
       await service.pollJob('job-1');

@@ -239,4 +239,37 @@ describe('OpenAiEmbeddingProvider - AI-token metering', () => {
       provider.embed('t1', [TEXT], { kind: 'CONTENT' }),
     ).resolves.toMatchObject({ tokens: 2 });
   });
+
+  it('the booking assistant\'s query embedding is PLATFORM-paid: ledger owner PLATFORM, meter on the platform tenant', async () => {
+    const { provider, usage, costs } = setup({ actualTokens: 12 });
+    await provider.embed('clinic-x', ['when do you open?'], {
+      kind: 'QUERY',
+      quotaTenantId: 'guest-discovery',
+      costOwner: 'PLATFORM',
+      idempotencyKey: 'turn-1:rag',
+    });
+    // Scope/cache/attribution stay on the clinic whose knowledge was searched ...
+    expect(costs.record).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: 'clinic-x', costOwner: 'PLATFORM', embeddingTokens: 12 }),
+    );
+    // ... but the clinic's plan meter is never touched.
+    expect(usage.increment).toHaveBeenCalledWith('guest-discovery', AI, 12);
+    for (const fn of [usage.increment, usage.incrementIfWithinLimit, usage.release]) {
+      expect(fn.mock.calls.every((c: unknown[]) => c[0] !== 'clinic-x')).toBe(true);
+    }
+  });
+
+  it('a clinic\'s own query embedding is CLINIC-paid and metered once on the clinic', async () => {
+    const { provider, usage, costs } = setup({ actualTokens: 9 });
+    await provider.embed('clinic-x', ['when do you open?'], {
+      kind: 'QUERY',
+      channel: 'WHATSAPP',
+      idempotencyKey: 'wamid.1:rag',
+    });
+    expect(costs.record).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: 'clinic-x', costOwner: undefined, embeddingTokens: 9 }),
+    );
+    expect(usage.increment).toHaveBeenCalledTimes(1);
+    expect(usage.increment).toHaveBeenCalledWith('clinic-x', AI, 9);
+  });
 });

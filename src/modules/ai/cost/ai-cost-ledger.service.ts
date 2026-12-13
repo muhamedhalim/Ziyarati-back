@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { AiPriceCatalogService, AiPriceQuote } from './ai-price-catalog.service';
 import { currentPeriodMonth } from '../ai.constants';
 import { AI_EXECUTION_MODE, AiExecutionMode } from '../execution/ai-execution.constants';
+import { GUEST_DISCOVERY_TENANT_SLUG } from '../../../common/tenancy/system-tenants';
+import { AI_COST_OWNER, AiCostOwner } from './ai-usage-ledger';
 
 export interface AiCostRecordInput {
   tenantId: string;
@@ -41,6 +43,19 @@ export interface AiCostRecordInput {
   success: boolean;
   errorCode?: string;
   quote: AiPriceQuote;
+  /**
+   * Who pays for this call. CLINIC rows count toward the clinic's plan and show on
+   * its screens; PLATFORM rows (public booking assistant, platform tooling) never
+   * do. Omitted means CLINIC, except that a row on the guest-discovery system
+   * tenant is always PLATFORM: no clinic ever pays for that tenant.
+   */
+  costOwner?: AiCostOwner;
+  /**
+   * The token counts are the server's estimate, not the provider's report. This
+   * happens only when a stream ended without its usage chunk. The plan meter is
+   * charged that estimate, so it is recorded here as well (always UNPRICED).
+   */
+  usageEstimated?: boolean;
 }
 
 @Injectable()
@@ -153,10 +168,14 @@ export class AiCostLedgerService {
              input_price_microusd_per_million, cached_input_price_microusd_per_million,
              output_price_microusd_per_million, embedding_price_microusd_per_million,
              cost_microusd, execution_mode, region, batch_job_id,
-             cache_write_tokens, cache_write_price_microusd_per_million)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)
+             cache_write_tokens, cache_write_price_microusd_per_million,
+             cost_owner, usage_estimated)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,
+             CASE WHEN EXISTS (SELECT 1 FROM tenants st WHERE st.id = $1 AND st.slug = $36)
+                  THEN '${AI_COST_OWNER.PLATFORM}' ELSE $34 END,
+             $35)
            ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
-           RETURNING id`,
+           RETURNING id, cost_owner`,
           [
             input.tenantId, input.aiConversationId ?? null, key, input.requestKind,
             input.provider, input.model, input.feature, input.route, input.channel,
@@ -172,9 +191,18 @@ export class AiCostLedgerService {
             cost?.toString() ?? null, mode, input.region ?? null, input.batchJobId ?? null,
             input.cacheWriteTokens ?? 0,
             input.quote.cacheWriteMicrousdPerMillion ?? null,
+            input.costOwner ?? AI_COST_OWNER.CLINIC,
+            input.usageEstimated ?? false,
+            GUEST_DISCOVERY_TENANT_SLUG,
           ],
         );
         if (!rows[0]?.id) return { inserted: false, costMicrousd: cost };
+        // `ai_cost_logs` is the clinic-billable monthly roll-up. A platform-paid
+        // row (public booking assistant, platform tooling) stays in the ledger,
+        // where the platform screens read it, and never enters a clinic's roll-up.
+        if (rows[0].cost_owner === AI_COST_OWNER.PLATFORM) {
+          return { inserted: true, costMicrousd: cost };
+        }
 
         await m.query(
           `INSERT INTO ai_cost_logs ("tenantId", period_month, input_tokens, output_tokens,

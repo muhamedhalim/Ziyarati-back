@@ -170,8 +170,9 @@ describe('AiCostLedgerService — processing-mode accounting', () => {
     const params = query.mock.calls[0][1] as unknown[];
     // 0 and null, not undefined — an omitted bind parameter is a driver error,
     // and "no cache writes" must be recorded as a fact rather than a gap.
-    expect(params.at(-2)).toBe(0);
-    expect(params.at(-1)).toBeNull();
+    // $32 cache_write_tokens, $33 cache_write_price_microusd_per_million.
+    expect(params[31]).toBe(0);
+    expect(params[32]).toBeNull();
   });
 
   it('defaults to STANDARD + no region when a caller omits both — never "unknown"', async () => {
@@ -266,5 +267,78 @@ describe('AiCostLedgerService — processing-mode accounting', () => {
     const ledger = new AiCostLedgerService({} as never, prices as never);
     ledger.quoteChat('gpt-4o', 10, 5);
     expect(prices.quoteChat).toHaveBeenCalledWith('openai', 'gpt-4o', 10, 5, 0, 'STANDARD', false, 0);
+  });
+});
+
+/**
+ * Who pays. `cost_owner` is what keeps the platform-paid public booking
+ * assistant (and platform tooling) off every clinic screen and out of the
+ * clinic-billable monthly roll-up, while the row itself stays in the ledger for
+ * the platform's own view.
+ */
+describe('AiCostLedgerService — cost owner', () => {
+  const TENANT = '11111111-1111-1111-1111-111111111111';
+  const quote = {
+    status: 'PRICED' as const, provider: 'openai', requestedModel: 'gpt-5.6-luna',
+    executionMode: 'STANDARD' as const, costMicrousd: 2_000n,
+  } as never;
+
+  function ledgerReturning(owner: string | undefined) {
+    const query = jest.fn()
+      .mockResolvedValueOnce([{ id: 'entry-1', cost_owner: owner }])
+      .mockResolvedValue([]);
+    const dataSource = { transaction: (fn: (m: { query: jest.Mock }) => unknown) => fn({ query }) } as never;
+    return { ledger: new AiCostLedgerService(dataSource, {} as never), query };
+  }
+  const base = {
+    tenantId: TENANT, idempotencyKey: 'turn-1:chat:0', requestKind: 'CHAT' as const,
+    provider: 'openai', model: 'gpt-5.6-luna', feature: 'whatsapp_chat',
+    route: 'ai.chat.whatsapp', channel: 'WHATSAPP', inputTokens: 100, outputTokens: 20,
+    success: true, quote,
+  };
+
+  it('defaults to CLINIC, and resolves the guest-discovery tenant to PLATFORM in SQL', async () => {
+    const { ledger, query } = ledgerReturning('CLINIC');
+    await ledger.record(base);
+    const [sql, params] = query.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('cost_owner');
+    expect(sql).toContain('usage_estimated');
+    // $34 cost_owner, $35 usage_estimated, $36 the system-tenant slug.
+    expect(params[33]).toBe('CLINIC');
+    expect(params[34]).toBe(false);
+    expect(params[35]).toBe('__guest_discovery__');
+  });
+
+  it('a CLINIC row updates the clinic-billable monthly roll-up', async () => {
+    const { ledger, query } = ledgerReturning('CLINIC');
+    const result = await ledger.record(base);
+    expect(result.inserted).toBe(true);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(String(query.mock.calls[1][0])).toContain('ai_cost_logs');
+  });
+
+  it('a PLATFORM row is kept in the ledger but never enters a clinic roll-up', async () => {
+    const { ledger, query } = ledgerReturning('PLATFORM');
+    const result = await ledger.record({ ...base, costOwner: 'PLATFORM', feature: 'booking_chat' });
+    expect(result.inserted).toBe(true);
+    expect((query.mock.calls[0][1] as unknown[])[33]).toBe('PLATFORM');
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it('a replayed operation (same key) inserts nothing and updates nothing', async () => {
+    const query = jest.fn().mockResolvedValueOnce([]);
+    const dataSource = { transaction: (fn: (m: { query: jest.Mock }) => unknown) => fn({ query }) } as never;
+    const ledger = new AiCostLedgerService(dataSource, {} as never);
+    const result = await ledger.record(base);
+    expect(result.inserted).toBe(false);
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it('records an estimated-usage row as such', async () => {
+    const { ledger, query } = ledgerReturning('CLINIC');
+    await ledger.record({ ...base, usageEstimated: true, errorCode: 'USAGE_ESTIMATED' });
+    const params = query.mock.calls[0][1] as unknown[];
+    expect(params[34]).toBe(true);
+    expect(params).toContain('USAGE_ESTIMATED');
   });
 });

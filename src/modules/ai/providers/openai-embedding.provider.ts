@@ -260,6 +260,7 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
           feature: context.feature ?? 'embedding',
           route: context.route ?? 'embedding',
           channel: context.channel ?? 'INTERNAL',
+          costOwner: context.costOwner,
           success: false,
           errorCode: 'UNKNOWN_PROVIDER_OUTCOME',
           quote: {
@@ -301,6 +302,7 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
       feature: context.feature ?? 'embedding',
       route: context.route ?? 'embedding',
       channel: context.channel ?? 'INTERNAL',
+      costOwner: context.costOwner,
       embeddingTokens: tokens,
       providerAttempts: Math.max(1, providerAttempts),
       cacheHit: uniqueMisses.length === 0,
@@ -327,6 +329,7 @@ export class OpenAiEmbeddingProvider implements AiEmbeddingProvider {
         feature: context.feature ?? 'embedding',
         route: context.route ?? 'embedding',
         channel: context.channel ?? 'INTERNAL',
+        costOwner: context.costOwner,
         success: false,
         errorCode: 'RETRY_USAGE_UNKNOWN',
         quote: {

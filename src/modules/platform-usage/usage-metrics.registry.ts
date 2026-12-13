@@ -25,6 +25,11 @@
 import { RESOURCE_COUNT_RULES } from '../subscription-billing/resource-counts';
 import { RESOURCE_LIMIT_MAP } from '../subscription-billing/usage-metric';
 import type { ResourceMetric } from '../subscription-billing/usage-metric';
+import {
+  LEDGER_CLINIC_SQL,
+  LEDGER_TOKENS_SQL,
+  LEDGER_TURN_SQL,
+} from '../ai/cost/ai-usage-ledger';
 
 export type MetricKind = 'quota' | 'count' | 'activity';
 export type MetricUnit = 'tokens' | 'count' | 'bytes';
@@ -73,6 +78,24 @@ export interface UsageMetricDef {
 // Relation FK convention (TypeORM default): `@ManyToOne(() => Tenant)` → "tenantId".
 const T = '"tenantId"';
 
+/** The clinic's own (CLINIC-paid) AI tokens, from the usage ledger. */
+const AI_LEDGER_CLINIC_TOKENS: MetricSource = {
+  table: 'ai_cost_entries',
+  tenantColumn: 'tenant_id',
+  measure: `COALESCE(SUM(${LEDGER_TOKENS_SQL}),0)`,
+  timeColumn: 'created_at',
+  where: LEDGER_CLINIC_SQL,
+};
+
+/** The clinic's own (CLINIC-paid) completed AI chat turns, from the usage ledger. */
+const AI_LEDGER_CLINIC_TURNS: MetricSource = {
+  table: 'ai_cost_entries',
+  tenantColumn: 'tenant_id',
+  measure: 'COUNT(*)',
+  timeColumn: 'created_at',
+  where: `${LEDGER_CLINIC_SQL} AND ${LEDGER_TURN_SQL}`,
+};
+
 /**
  * The live-count source of a plan-capped resource, taken from the SAME rule the enforcement seam
  * applies (`RESOURCE_COUNT_RULES`), so the dashboard can never show a different figure than the one
@@ -95,7 +118,10 @@ export const USAGE_METRICS: Record<string, UsageMetricDef> = {
   aiTokens: {
     key: 'aiTokens', label: 'AI Tokens', kind: 'quota', unit: 'tokens', breakdownKey: 'aiTokens',
     drilldown: true, countable: false,
-    source: { table: 'ai_usage_logs', tenantColumn: T, measure: 'SUM(total_tokens)', timeColumn: null, periodColumn: 'period_month' },
+    // Drill-down charts read the AI usage ledger's CLINIC-paid rows: the rows and
+    // token formula the plan meter (the headline `used`) is settled to. Not
+    // `ai_usage_logs`, which also held the platform-paid booking assistant.
+    source: AI_LEDGER_CLINIC_TOKENS,
   },
   whatsappMessages: {
     key: 'whatsappMessages', label: 'WhatsApp Messages', kind: 'quota', unit: 'count', breakdownKey: 'whatsappMessages',
@@ -121,7 +147,7 @@ export const USAGE_METRICS: Record<string, UsageMetricDef> = {
   // ── Count-based caps (plan limit via RESOURCE_LIMIT_MAP + live count) ─────
   aiRequests: {
     key: 'aiRequests', label: 'AI Requests', kind: 'count', unit: 'count', drilldown: true, countable: true,
-    source: { table: 'ai_usage_logs', tenantColumn: T, measure: 'SUM(total_requests)', timeColumn: null, periodColumn: 'period_month' },
+    source: AI_LEDGER_CLINIC_TURNS,
   },
   branches: {
     key: 'branches', label: 'Branches', kind: 'count', unit: 'count', drilldown: false, countable: true,

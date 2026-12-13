@@ -102,6 +102,7 @@ import {
   TurnState,
 } from './execution/ai-turn.types';
 import { AiUsageMeteringService } from './execution/ai-usage-metering.service';
+import { AI_COST_OWNER, AiCostOwner } from './cost/ai-usage-ledger';
 import { PRICING_STATUS } from './cost/ai-price-catalog.service';
 import { AiRequestExecutionService } from './idempotency/ai-request-execution.service';
 import { AiModelRouterService } from './routing/ai-model-router.service';
@@ -763,6 +764,7 @@ export class AiExecutionService {
       tenantId,
     );
     state.meterTenantId = this.meterTenantFor(tenantId, knowledgeTenantId);
+    state.costOwner = this.costOwnerForTurn();
     const chunks = await this.rag.retrieve(
       knowledgeTenantId,
       agent?.id ?? null,
@@ -777,6 +779,7 @@ export class AiExecutionService {
         // embedding is paid from the CONVERSATION's quota (the platform-owned guest tenant): the
         // patient-facing assistant never consumes a clinic's subscription AI tokens.
         ...(knowledgeTenantId !== tenantId ? { quotaTenantId: tenantId } : {}),
+        costOwner: state.costOwner,
       },
     );
     const ragRetrievalMs = Date.now() - ragStart;
@@ -973,6 +976,7 @@ export class AiExecutionService {
     if ((usage.cachedPromptTokens ?? 0) > 0)
       run.accounting.cachedRequestCount += 1;
     run.accounting.providerAttempts += usage.providerAttempts ?? 1;
+    plan.state.providerTokens += usage.promptTokens + usage.completionTokens;
     await this.recordCompletionCost({
       tenantId: plan.state.meterTenantId,
       aiConversationId: plan.aiConversationId,
@@ -985,6 +989,7 @@ export class AiExecutionService {
       completion: usage,
       accounting: run.accounting,
       processing: plan.state.processing,
+      costOwner: plan.state.costOwner,
     });
   }
 
@@ -1120,7 +1125,10 @@ export class AiExecutionService {
     // Persist the assistant message + meter usage/cost in one short transaction.
     const assistant = await this.metering.persistAssistantTurn({
       tenantId,
-      meterTenantId: state.meterTenantId,
+      // The roll-up is keyed on the tenant that PAYS (the conversation tenant,
+      // whose plan meter this turn was charged to), not on F-20's attribution: a
+      // guest turn must never land in a clinic's usage roll-up.
+      meterTenantId: tenantId,
       aiConversationId,
       agentId: plan.agent?.id ?? null,
       content: run.content,
@@ -1231,15 +1239,19 @@ export class AiExecutionService {
   ): Promise<AppError> {
     const { tenantId, aiConversationId, channel, requestKey } = p;
     if (state.quotaReserved) {
-      // FND-034: the turn didn't reach the final tally, so the 1-token
-      // reservation was never topped up or consumed — release it. Best-effort: a
-      // release failure must not mask the real error.
-      await this.usage
-        .release(
+      // FND-034: the turn didn't reach the final tally, so the reservation was
+      // never settled. Settle it to what the provider actually billed for the
+      // rounds that completed (already in the ledger, see `accountRound`): zero
+      // for a turn that never reached the provider, which releases the whole
+      // reservation exactly as before. Releasing it all when rounds HAD run left
+      // the plan meter below the ledger and the provider's bill. Best-effort: a
+      // settlement failure must not mask the real error.
+      await this.metering
+        .settleTokens(
           tenantId,
-          USAGE_METRIC.AI_TOKENS,
-          state.quotaReservedUnits,
+          state.providerTokens,
           state.quotaFundedBy,
+          state.quotaReservedUnits,
         )
         .catch(() => undefined);
     }
@@ -1254,6 +1266,7 @@ export class AiExecutionService {
         feature: state.featureForMetric,
         route: state.routeForMetric,
         channel,
+        costOwner: state.costOwner,
         executionMode: state.processing.executionMode,
         region: state.processing.region,
         success: false,
@@ -1769,6 +1782,7 @@ export class AiExecutionService {
         if (run.lastModel !== 'noop') {
           run.accounting.costMicrousd = null;
           run.accounting.pricingStatus = PRICING_STATUS.UNPRICED;
+          await this.recordEstimatedUsage(plan, run);
         }
       }
       const { assistant, totalTokens, mirroredMessageId } =
@@ -2286,6 +2300,60 @@ export class AiExecutionService {
   }
 
   /**
+   * Who pays for this turn. An anonymous visitor's turn is the public booking
+   * assistant: its plan meter is the guest-discovery tenant (unlimited, owned by
+   * ZiyaraTech), never the clinic, so its ledger rows are PLATFORM even though
+   * `meterTenantFor` attributes them to the chosen clinic. Staff, WhatsApp and
+   * API turns are charged to the clinic's own plan, so they are CLINIC.
+   */
+  private costOwnerForTurn(): AiCostOwner {
+    return this.ctx.getUser()?.guest
+      ? AI_COST_OWNER.PLATFORM
+      : AI_COST_OWNER.CLINIC;
+  }
+
+  /**
+   * A stream that ended without the provider's usage chunk is metered on the
+   * server's estimate (`streamMessage`). The ledger records that same estimate,
+   * marked `usage_estimated` and UNPRICED, so the clinic's screens, which read the
+   * ledger, show what the plan meter was charged. Without this row the two
+   * disagree for exactly these turns. Best-effort, like every interactive ledger
+   * write.
+   */
+  private async recordEstimatedUsage(
+    plan: TurnPlan,
+    run: TurnRun,
+  ): Promise<void> {
+    await this.costs.record({
+      tenantId: plan.state.meterTenantId,
+      aiConversationId: plan.aiConversationId,
+      idempotencyKey: `${plan.requestKey}:chat:estimated`,
+      requestKind: 'CHAT',
+      provider: plan.provider.name,
+      model: run.lastModel,
+      feature: plan.state.featureForMetric,
+      route: plan.route,
+      channel: plan.channel,
+      executionMode: plan.state.processing.executionMode,
+      region: plan.state.processing.region,
+      inputTokens: run.promptTokens,
+      outputTokens: run.completionTokens,
+      toolLoopIndex: 0,
+      success: true,
+      errorCode: 'USAGE_ESTIMATED',
+      usageEstimated: true,
+      costOwner: plan.state.costOwner,
+      quote: {
+        status: PRICING_STATUS.UNPRICED,
+        provider: plan.provider.name,
+        requestedModel: run.lastModel,
+        executionMode: 'STANDARD',
+        costMicrousd: null,
+      },
+    });
+  }
+
+  /**
    * The ESTABLISHED BOOKING CONTEXT block for a PUBLIC turn, or `undefined`.
    *
    * Public surfaces only: it is built from the anonymous booking session, which
@@ -2471,8 +2539,10 @@ export class AiExecutionService {
     >;
     accounting: TurnAccounting;
     processing: ProcessingDescriptor;
+    costOwner: AiCostOwner;
   }): Promise<void> {
     const {
+      costOwner,
       tenantId,
       aiConversationId,
       requestKey,
@@ -2524,6 +2594,7 @@ export class AiExecutionService {
       providerAttempts: completion.providerAttempts ?? 1,
       success: true,
       quote,
+      costOwner,
     });
     if ((completion.providerAttempts ?? 1) > 1) {
       await this.costs.record({
@@ -2536,6 +2607,7 @@ export class AiExecutionService {
         feature,
         route,
         channel,
+        costOwner,
         executionMode: processing.executionMode,
         region: processing.region,
         success: false,

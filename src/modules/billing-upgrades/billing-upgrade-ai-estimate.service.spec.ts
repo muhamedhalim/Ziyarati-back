@@ -197,6 +197,9 @@ describe('BillingUpgradeAiEstimateService', () => {
     expect(entry.inputTokens).toBe(300);
     expect(entry.outputTokens).toBe(80);
     expect(entry.success).toBe(true);
+    // The platform pays for its own pricing tool: the row names the clinic the
+    // estimate was FOR, but must never count as that clinic's AI usage.
+    expect(entry.costOwner).toBe('PLATFORM');
   });
 
   it('does not write a cost entry when only the no-op provider answered — nothing was spent', async () => {

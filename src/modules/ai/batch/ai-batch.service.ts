@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -29,6 +29,8 @@ import type {
 import { isAmbiguousOutcome } from '../providers/openai-request-policy';
 import { AiDataResidencyService } from '../execution/ai-data-residency.service';
 import { AiCostLedgerService } from '../cost/ai-cost-ledger.service';
+import { UsageService } from '../../subscription-billing/usage.service';
+import { USAGE_METRIC } from '../../subscription-billing/usage-metric';
 import { AiKnowledgeIngestionService } from '../ingestion/ai-knowledge-ingestion.service';
 import { AiBatchCompletedEvent } from '../../../events/ai-batch.events';
 
@@ -78,6 +80,8 @@ export class AiBatchService {
     private readonly dataSource: DataSource,
     private readonly config: ConfigService,
     private readonly emitter: EventEmitter2,
+    // Optional so direct-construction specs keep working; Nest injects it.
+    @Optional() private readonly usage?: UsageService,
   ) {}
 
   isConfigured(): boolean {
@@ -666,7 +670,7 @@ export class AiBatchService {
         job.provider,
       );
       if (embeddingTokens > 0) {
-        await this.costs.recordInTransaction(m, {
+        const ledger = await this.costs.recordInTransaction(m, {
           tenantId: job.tenant_id,
           idempotencyKey: `batch:${job.id}:embedding`,
           requestKind: 'EMBEDDING',
@@ -682,6 +686,22 @@ export class AiBatchService {
           success: true,
           quote,
         });
+        // Indexing the clinic's own knowledge is clinic-paid: the synchronous
+        // path (`OpenAiEmbeddingProvider`, kind CONTENT) charges the plan meter,
+        // and the batch path did not, so the same file cost the clinic tokens
+        // or nothing depending on its size. Charged once, only when this
+        // collection actually inserted the ledger row (a replayed collection
+        // finds the row and charges nothing), and in the same transaction, so
+        // the meter and the ledger commit or roll back together. Not refused:
+        // the provider has already done the work.
+        if (ledger.inserted && this.usage) {
+          await this.usage.increment(
+            job.tenant_id,
+            USAGE_METRIC.AI_TOKENS,
+            embeddingTokens,
+            m,
+          );
+        }
       }
 
       await m.query(

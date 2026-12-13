@@ -19,6 +19,8 @@
  * `subscription_usage`. Per-subscription figures (a clinic's own breakdown, a plan-utilisation join on
  * ONE subscription id) are already correct and must not use it.
  */
+import { GUEST_DISCOVERY_TENANT_SLUG } from '../../common/tenancy/system-tenants';
+
 export const METERED_USAGE_COLUMNS = [
   'ai_tokens_used',
   'whatsapp_messages_used',
@@ -39,9 +41,14 @@ export function monthlyUsagePerClinic(periodParam: string): string {
       `COALESCE(MAX("${c}") FILTER (WHERE "subscription_id" IS NOT NULL), 0)
          + COALESCE(SUM("${c}") FILTER (WHERE "subscription_id" IS NULL), 0) AS "${c}"`,
   ).join(',\n           ');
+  // (`subscription_usage.tenant_id` is varchar, `tenants.id` uuid: compared as text.)
+  // System tenants are not clinics. The guest-discovery tenant carries the public
+  // booking assistant's AI meter, which ZiyaraTech pays for, so counting it here
+  // put platform usage into "total clinic AI tokens".
   return `(SELECT "tenant_id",
            ${columns}
       FROM "subscription_usage"
      WHERE "period_month" = ${periodParam}
+       AND "tenant_id" NOT IN (SELECT "id"::text FROM "tenants" WHERE "slug" = '${GUEST_DISCOVERY_TENANT_SLUG}')
      GROUP BY "tenant_id")`;
 }

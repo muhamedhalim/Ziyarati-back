@@ -15,6 +15,7 @@ import {
   DEFAULT_PROCESSING_DESCRIPTOR,
   type ProcessingDescriptor,
 } from './ai-processing-policy.service';
+import { AI_COST_OWNER, AiCostOwner } from '../cost/ai-usage-ledger';
 
 /**
  * CQ-01: the data the two turn transports (`sendMessage`, `streamMessage`)
@@ -60,6 +61,22 @@ export interface TurnState {
    * conversation tenant unless a guest has chosen a clinic.
    */
   meterTenantId: string;
+  /**
+   * Who pays for this turn. PLATFORM for an anonymous visitor on the public
+   * booking assistant (its plan meter is the guest-discovery tenant, never the
+   * clinic), CLINIC otherwise. Every ledger row of the turn carries it, so the
+   * clinic's screens can never include the platform's booking usage, even after
+   * F-20 has attributed the turn to the clinic the visitor chose.
+   */
+  costOwner: AiCostOwner;
+  /**
+   * Provider-reported tokens (prompt + completion) already recorded in the
+   * ledger for this turn. A turn that fails after some rounds still consumed
+   * them, so `failTurn` settles the plan meter to this figure instead of
+   * releasing it to zero. Otherwise the meter falls below the ledger and the
+   * provider's bill.
+   */
+  providerTokens: number;
 }
 
 export function newTurnState(tenantId: string): TurnState {
@@ -75,6 +92,8 @@ export function newTurnState(tenantId: string): TurnState {
     modelForMetric: 'noop',
     providerForMetric: 'unknown',
     meterTenantId: tenantId,
+    costOwner: AI_COST_OWNER.CLINIC,
+    providerTokens: 0,
   };
 }
 

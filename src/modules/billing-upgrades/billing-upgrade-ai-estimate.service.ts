@@ -9,6 +9,7 @@ import { SystemSettingService } from '../platform/system-setting.service';
 import { SettingKey } from '../platform/settings.registry';
 import { BillingUpgradeConfig } from './billing-upgrade.config';
 import { BillingUpgradeType } from './billing-upgrade.constants';
+import { AI_COST_OWNER } from '../ai/cost/ai-usage-ledger';
 
 /** Stable attribution for this workload in the cost ledger and router config. */
 const ESTIMATE_FEATURE = 'billing_upgrade_estimate';
@@ -211,6 +212,10 @@ export class BillingUpgradeAiEstimateService {
         providerAttempts: result.providerAttempts ?? 1,
         success: true,
         quote,
+        // The platform pays for its own pricing tool. `tenantId` only says which
+        // clinic the estimate was FOR; the row must never show on that clinic's
+        // AI usage screens.
+        costOwner: AI_COST_OWNER.PLATFORM,
       });
     } catch (err) {
       this.logger.warn(

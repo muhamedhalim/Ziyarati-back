@@ -1,27 +1,38 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository, SelectQueryBuilder } from 'typeorm';
 
 import { AiConversation } from '../../entities/AI Agent/AiConversation';
 import { AiMessage } from '../../entities/AI Agent/AiMessage';
-import { AiUsageLog } from '../../entities/AI Agent/AiUsageLog';
-import { AiCostLog } from '../../entities/AI Agent/AiCostLog';
 import { AiAgent } from '../../entities/AI Agent/AiAgent';
 import { AiKnowledgeBase } from '../../entities/AI Agent/AiKnowledgeBase';
 import { HandoverRequest } from '../../entities/AI Agent/HandoverRequest';
 import { AiAnalyticsFilterDto } from './dto/ai-analytics-filter.dto';
 import { AI_CONVERSATION_STATUS } from './ai.constants';
-import { parsePlatformInstant, platformMonth } from '../scheduling/timezone.util';
+import {
+  parsePlatformInstant,
+  platformMonthStartUtc,
+  PLATFORM_TIME_ZONE,
+} from '../scheduling/timezone.util';
+import { UsageService } from '../subscription-billing/usage.service';
+import { currentPeriodMonth } from './ai.constants';
+import {
+  LEDGER_CATEGORY_SQL,
+  LEDGER_CLINIC_SQL,
+  LEDGER_TOKENS_SQL,
+  LEDGER_TURN_SQL,
+} from './cost/ai-usage-ledger';
 
 /**
- * AI analytics — all aggregates are tenant-scoped (every query joins `tenant`
- * and filters `tenant.id`; usage/cost queries also use the `period_month` key).
- * Grouping uses relation joins (never raw FK columns) for naming portability.
+ * AI analytics. Every aggregate is scoped to the caller's tenant.
  *
- * Schema notes: `ai_usage_logs`/`ai_cost_logs` have no `created_at` (period is
- * the `period_month` key); `ai_cost_logs` has no agent dimension (cost is
- * tenant+month); knowledge access/retrieval frequency is not counted in the
- * schema, so knowledge analytics report chunk inventory only.
+ * Token and cost figures come from the usage ledger (`ai_cost_entries`,
+ * CLINIC-paid rows only; see `ai-usage-ledger.ts`). That is the same source the
+ * plan meter is settled to and the platform screens read, so the clinic's AI page,
+ * its billing meter and the super-admin views cannot disagree about what the
+ * clinic used. Conversation metrics read the conversation tables. Knowledge
+ * access frequency is not tracked, so knowledge analytics report chunk inventory
+ * only.
  */
 @Injectable()
 export class AiAnalyticsService {
@@ -29,71 +40,142 @@ export class AiAnalyticsService {
     @InjectRepository(AiConversation)
     private readonly aiConversations: Repository<AiConversation>,
     @InjectRepository(AiMessage) private readonly messages: Repository<AiMessage>,
-    @InjectRepository(AiUsageLog) private readonly usageLogs: Repository<AiUsageLog>,
-    @InjectRepository(AiCostLog) private readonly costLogs: Repository<AiCostLog>,
     @InjectRepository(AiAgent) private readonly agents: Repository<AiAgent>,
     @InjectRepository(AiKnowledgeBase) private readonly kb: Repository<AiKnowledgeBase>,
     @InjectRepository(HandoverRequest) private readonly handovers: Repository<HandoverRequest>,
     private readonly dataSource: DataSource,
+    // Optional so a direct construction in a spec needs no billing graph.
+    @Optional() private readonly usageService?: UsageService,
   ) {}
 
-  /** Token consumption, request counts, top agents, and monthly trends. */
+  /**
+   * The clinic's AI consumption, from the usage ledger (`ai_cost_entries`), the
+   * same rows and the same token formula the plan meter is settled to.
+   *
+   * CLINIC-paid rows only. The public booking assistant is attributed to the
+   * clinic a visitor picked (F-20), but ZiyaraTech pays for it and it is never
+   * charged to the clinic's plan, so it must not appear here. The same goes for
+   * the platform's own upgrade-estimate tool. (This used to read `ai_usage_logs`,
+   * which included both.)
+   *
+   * `from`/`to` are applied to the exact row timestamp. Before, they were rounded
+   * to whole months, and with no range the page showed an all-time total next to
+   * a monthly plan meter. `currentPeriod` is the plan month the meter enforces,
+   * returned next to the meter's own figure so the two can be read together.
+   */
   async usage(tenantId: string, filter: AiAnalyticsFilterDto) {
-    const totals = await this.scopedUsage(tenantId, filter)
-      .select('COALESCE(SUM(u.total_tokens), 0)', 'tokens')
-      .addSelect('COALESCE(SUM(u.total_requests), 0)', 'requests')
-      .getRawOne<{ tokens: string; requests: string }>();
+    const { where, params } = this.ledgerScope(tenantId, filter);
 
-    const trends = await this.scopedUsage(tenantId, filter)
-      .select('u.period_month', 'period')
-      .addSelect('COALESCE(SUM(u.total_tokens), 0)', 'tokens')
-      .addSelect('COALESCE(SUM(u.total_requests), 0)', 'requests')
-      .groupBy('u.period_month')
-      .orderBy('u.period_month', 'ASC')
-      .getRawMany<{ period: string; tokens: string; requests: string }>();
+    const [totals] = (await this.dataSource.query(
+      `SELECT COALESCE(SUM(${LEDGER_TOKENS_SQL}),0)::bigint AS tokens,
+              COALESCE(SUM(input_tokens),0)::bigint AS input,
+              COALESCE(SUM(cached_input_tokens),0)::bigint AS cached,
+              COALESCE(SUM(output_tokens),0)::bigint AS output,
+              COALESCE(SUM(embedding_tokens),0)::bigint AS embedding,
+              COUNT(*) FILTER (WHERE ${LEDGER_TURN_SQL})::bigint AS requests,
+              COUNT(*) FILTER (WHERE usage_estimated)::bigint AS estimated_rows
+         FROM ai_cost_entries WHERE ${where}`,
+      params,
+    )) as Array<Record<string, string>>;
 
-    const topAgents = await this.scopedUsage(tenantId, filter)
-      .leftJoin('u.agent', 'a')
-      .andWhere('a.id IS NOT NULL')
-      .select('a.id', 'agentId')
-      .addSelect('COALESCE(SUM(u.total_tokens), 0)', 'tokens')
-      .addSelect('COALESCE(SUM(u.total_requests), 0)', 'requests')
-      .groupBy('a.id')
-      .orderBy('"tokens"', 'DESC')
-      .limit(10)
-      .getRawMany<{ agentId: string; tokens: string; requests: string }>();
+    const trends = (await this.dataSource.query(
+      `SELECT to_char(created_at AT TIME ZONE '${PLATFORM_TIME_ZONE}', 'YYYY-MM') AS period,
+              COALESCE(SUM(${LEDGER_TOKENS_SQL}),0)::bigint AS tokens,
+              COUNT(*) FILTER (WHERE ${LEDGER_TURN_SQL})::bigint AS requests
+         FROM ai_cost_entries WHERE ${where}
+        GROUP BY 1 ORDER BY 1 ASC`,
+      params,
+    )) as Array<{ period: string; tokens: string; requests: string }>;
+
+    const byCategory = (await this.dataSource.query(
+      `SELECT ${LEDGER_CATEGORY_SQL} AS category,
+              COALESCE(SUM(${LEDGER_TOKENS_SQL}),0)::bigint AS tokens,
+              COUNT(*) FILTER (WHERE ${LEDGER_TURN_SQL})::bigint AS requests
+         FROM ai_cost_entries WHERE ${where}
+        GROUP BY 1 ORDER BY 2 DESC`,
+      params,
+    )) as Array<{ category: string; tokens: string; requests: string }>;
+
+    const topAgents = await this.agentUsage(where, params, 10);
 
     return {
       tenantId,
       totalTokens: Number(totals?.tokens ?? 0),
       totalRequests: Number(totals?.requests ?? 0),
+      inputTokens: Number(totals?.input ?? 0),
+      cachedInputTokens: Number(totals?.cached ?? 0),
+      outputTokens: Number(totals?.output ?? 0),
+      embeddingTokens: Number(totals?.embedding ?? 0),
+      /** Rows metered on the server's estimate because the provider sent no usage. */
+      estimatedUsageRows: Number(totals?.estimated_rows ?? 0),
+      byCategory: byCategory.map((c) => ({
+        category: c.category,
+        tokens: Number(c.tokens),
+        requests: Number(c.requests),
+      })),
       trends: trends.map((t) => ({ period: t.period, tokens: Number(t.tokens), requests: Number(t.requests) })),
-      topAgents: topAgents.map((a) => ({ agentId: a.agentId, tokens: Number(a.tokens), requests: Number(a.requests) })),
+      topAgents,
+      currentPeriod: await this.currentPeriod(tenantId),
     };
   }
 
-  /** Total + monthly spend (tenant-level; cost log has no agent dimension). */
+  /**
+   * The plan month the meter enforces. Shows the ledger's figure for that month
+   * next to the meter's own `used`/`limit`, so the screen shows exactly what grants
+   * or refuses the next AI turn. The meter also holds the reservation of any turn
+   * still in flight, so the two can differ by that amount for a few seconds.
+   */
+  private async currentPeriod(tenantId: string) {
+    const periodMonth = currentPeriodMonth();
+    const [row] = (await this.dataSource.query(
+      `SELECT COALESCE(SUM(${LEDGER_TOKENS_SQL}),0)::bigint AS tokens
+         FROM ai_cost_entries
+        WHERE tenant_id = $1 AND ${LEDGER_CLINIC_SQL} AND created_at >= $2`,
+      [tenantId, platformMonthStartUtc()],
+    )) as Array<{ tokens: string }>;
+    let meter: { used: number; limit: number | null; remaining: number | null } | null = null;
+    if (this.usageService) {
+      const breakdown = await this.usageService
+        .getBreakdown(tenantId, periodMonth)
+        .catch(() => null);
+      const line = breakdown?.metrics?.aiTokens as
+        | { used: number; limit: number | null; remaining: number | null }
+        | undefined;
+      if (line) meter = { used: line.used, limit: line.limit, remaining: line.remaining };
+    }
+    return {
+      periodMonth,
+      ledgerTokens: Number(row?.tokens ?? 0),
+      planUsed: meter?.used ?? null,
+      planLimit: meter?.limit ?? null,
+      planRemaining: meter?.remaining ?? null,
+    };
+  }
+
+  /** Total + monthly spend of the clinic's own (CLINIC-paid) AI usage. */
   async cost(tenantId: string, filter: AiAnalyticsFilterDto) {
-    const totals = await this.scopedCost(tenantId, filter)
-      .select('COALESCE(SUM(c.total_cost_usd), 0)', 'cost')
-      .addSelect('COALESCE(SUM(c.input_tokens), 0)', 'input')
-      .addSelect('COALESCE(SUM(c.output_tokens), 0)', 'output')
-      .addSelect('COALESCE(SUM(c.cached_input_tokens), 0)', 'cached')
-      .addSelect('COALESCE(SUM(c.embedding_tokens), 0)', 'embedding')
-      .addSelect('COALESCE(SUM(c.cost_microusd), 0)', 'microusd')
-      .addSelect('COALESCE(SUM(c.unpriced_requests), 0)', 'unpriced')
-      .getRawOne<{ cost: string; input: string; output: string; cached: string; embedding: string; microusd: string; unpriced: string }>();
-
-    const monthly = await this.scopedCost(tenantId, filter)
-      .select('c.period_month', 'period')
-      .addSelect('COALESCE(SUM(c.total_cost_usd), 0)', 'cost')
-      .groupBy('c.period_month')
-      .orderBy('c.period_month', 'ASC')
-      .getRawMany<{ period: string; cost: string }>();
-
+    const { where, params } = this.ledgerScope(tenantId, filter);
+    const [totals] = (await this.dataSource.query(
+      `SELECT COALESCE(SUM(cost_microusd),0)::bigint AS microusd,
+              COALESCE(SUM(input_tokens),0)::bigint AS input,
+              COALESCE(SUM(output_tokens),0)::bigint AS output,
+              COALESCE(SUM(cached_input_tokens),0)::bigint AS cached,
+              COALESCE(SUM(embedding_tokens),0)::bigint AS embedding,
+              COUNT(*) FILTER (WHERE pricing_status = 'UNPRICED')::bigint AS unpriced
+         FROM ai_cost_entries WHERE ${where}`,
+      params,
+    )) as Array<Record<string, string>>;
+    const monthly = (await this.dataSource.query(
+      `SELECT to_char(created_at AT TIME ZONE '${PLATFORM_TIME_ZONE}', 'YYYY-MM') AS period,
+              COALESCE(SUM(cost_microusd),0)::bigint AS microusd
+         FROM ai_cost_entries WHERE ${where}
+        GROUP BY 1 ORDER BY 1 ASC`,
+      params,
+    )) as Array<{ period: string; microusd: string }>;
+    const usd = (micro: string | undefined) => +(Number(micro ?? 0) / 1_000_000).toFixed(6);
     return {
       tenantId,
-      totalSpendUsd: +Number(totals?.cost ?? 0).toFixed(6),
+      totalSpendUsd: usd(totals?.microusd),
       inputTokens: Number(totals?.input ?? 0),
       outputTokens: Number(totals?.output ?? 0),
       cachedInputTokens: Number(totals?.cached ?? 0),
@@ -101,7 +183,7 @@ export class AiAnalyticsService {
       costMicrousd: totals?.microusd ?? '0',
       unpricedRequests: Number(totals?.unpriced ?? 0),
       pricingComplete: Number(totals?.unpriced ?? 0) === 0,
-      monthly: monthly.map((m) => ({ period: m.period, spendUsd: +Number(m.cost).toFixed(6) })),
+      monthly: monthly.map((m) => ({ period: m.period, spendUsd: usd(m.microusd) })),
     };
   }
 
@@ -150,23 +232,32 @@ export class AiAnalyticsService {
     };
   }
 
-  /** Per-agent usage (tokens/requests) + active-agent count. */
+  /** Per-agent usage (tokens/requests) + active-agent count, from the same ledger rows. */
   async agents_(tenantId: string, filter: AiAnalyticsFilterDto) {
-    const rows = await this.scopedUsage(tenantId, filter)
-      .leftJoin('u.agent', 'a')
-      .andWhere('a.id IS NOT NULL')
-      .select('a.id', 'agentId')
-      .addSelect('COALESCE(SUM(u.total_tokens), 0)', 'tokens')
-      .addSelect('COALESCE(SUM(u.total_requests), 0)', 'requests')
-      .groupBy('a.id')
-      .getRawMany<{ agentId: string; tokens: string; requests: string }>();
-
+    const { where, params } = this.ledgerScope(tenantId, filter);
+    const agents = await this.agentUsage(where, params, null);
     const activeAgents = await this.agents.count({ where: { tenant: { id: tenantId }, is_active: true } });
-    return {
-      tenantId,
-      activeAgents,
-      agents: rows.map((r) => ({ agentId: r.agentId, tokens: Number(r.tokens), requests: Number(r.requests) })),
-    };
+    return { tenantId, activeAgents, agents };
+  }
+
+  /**
+   * Ledger usage grouped by the agent of the conversation each row belongs to.
+   * Rows with no conversation (knowledge indexing) or no agent are not an
+   * agent's usage and are left out, as `ai_usage_logs` left out NULL agents.
+   */
+  private async agentUsage(where: string, params: unknown[], limit: number | null) {
+    const rows = (await this.dataSource.query(
+      `SELECT c."agentId" AS "agentId",
+              COALESCE(SUM(${LEDGER_TOKENS_SQL.replace(/(\w+_tokens)/g, 'e.$1')}),0)::bigint AS tokens,
+              COUNT(*) FILTER (WHERE e.request_kind = 'CHAT' AND e.tool_loop_index = 0 AND e.success = true)::bigint AS requests
+         FROM (SELECT * FROM ai_cost_entries WHERE ${where}) e
+         JOIN ai_conversations c ON c.id = e.ai_conversation_id
+        WHERE c."agentId" IS NOT NULL
+        GROUP BY c."agentId"
+        ORDER BY 2 DESC${limit ? ` LIMIT ${Math.trunc(limit)}` : ''}`,
+      params,
+    )) as Array<{ agentId: string; tokens: string; requests: string }>;
+    return rows.map((r) => ({ agentId: r.agentId, tokens: Number(r.tokens), requests: Number(r.requests) }));
   }
 
   /** Knowledge inventory per agent (retrieval frequency is not tracked in schema). */
@@ -192,10 +283,6 @@ export class AiAnalyticsService {
   }
 
   // ──────────────────────────── Private helpers ──────────────────────────── //
-
-  private monthKey(iso: string): string {
-    return platformMonth(new Date(iso));
-  }
 
   private scopedConversations(
     tenantId: string,
@@ -223,29 +310,29 @@ export class AiAnalyticsService {
     return qb;
   }
 
-  private scopedUsage(
+  /**
+   * WHERE clause for the clinic's own ledger rows: this tenant, CLINIC-paid,
+   * optionally one conversation and an exact `created_at` range. The tenant id
+   * comes from the authenticated context, never from the request.
+   */
+  private ledgerScope(
     tenantId: string,
     filter: AiAnalyticsFilterDto,
-  ): SelectQueryBuilder<AiUsageLog> {
-    const qb = this.usageLogs
-      .createQueryBuilder('u')
-      .leftJoin('u.tenant', 't')
-      .where('t.id = :tenantId', { tenantId });
-    if (filter.from) qb.andWhere('u.period_month >= :fromM', { fromM: this.monthKey(filter.from) });
-    if (filter.to) qb.andWhere('u.period_month <= :toM', { toM: this.monthKey(filter.to) });
-    return qb;
-  }
-
-  private scopedCost(
-    tenantId: string,
-    filter: AiAnalyticsFilterDto,
-  ): SelectQueryBuilder<AiCostLog> {
-    const qb = this.costLogs
-      .createQueryBuilder('c')
-      .leftJoin('c.tenant', 't')
-      .where('t.id = :tenantId', { tenantId });
-    if (filter.from) qb.andWhere('c.period_month >= :fromM', { fromM: this.monthKey(filter.from) });
-    if (filter.to) qb.andWhere('c.period_month <= :toM', { toM: this.monthKey(filter.to) });
-    return qb;
+  ): { where: string; params: unknown[] } {
+    const params: unknown[] = [tenantId];
+    const clauses = ['tenant_id = $1', LEDGER_CLINIC_SQL];
+    if (filter.from) {
+      params.push(parsePlatformInstant(filter.from));
+      clauses.push(`created_at >= $${params.length}`);
+    }
+    if (filter.to) {
+      params.push(parsePlatformInstant(filter.to));
+      clauses.push(`created_at < $${params.length}`);
+    }
+    if (filter.conversationId) {
+      params.push(filter.conversationId);
+      clauses.push(`ai_conversation_id = $${params.length}`);
+    }
+    return { where: clauses.join(' AND '), params };
   }
 }
