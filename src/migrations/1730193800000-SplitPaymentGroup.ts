@@ -12,8 +12,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  */
 const INDEX = 'IDX_payments_split_group';
 
-export class SplitPaymentGroup1730193600000 implements MigrationInterface {
-  name = 'SplitPaymentGroup1730193600000';
+export class SplitPaymentGroup1730193800000 implements MigrationInterface {
+  name = 'SplitPaymentGroup1730193800000';
   public transaction = false;
 
   public async up(q: QueryRunner): Promise<void> {
